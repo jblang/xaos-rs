@@ -16,9 +16,12 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-pub mod bigfixed;
-pub mod btrace;
-pub mod mandelbrot;
-pub mod palette;
-pub mod viewport;
-pub mod zoom;
+//! Studio GUI extension registries and (in later phases) `eframe`/`egui` shell.
+
+pub mod registry;
+
+pub use registry::{
+    CanvasOverlay, CanvasOverlayContext, CanvasRect, DropHandler, DropOutcome, DropRegistry,
+    DroppedFile, InspectorRegistry, InspectorSection, InspectorTab, InspectorUiContext,
+    OverlayRegistry, RegistryError,
+};

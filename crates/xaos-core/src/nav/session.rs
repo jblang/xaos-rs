@@ -1,0 +1,1061 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// xaos-rs — real-time interactive fractal zoomer
+// Copyright (C) 2026 J.B. Langston
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+use core::f64::consts::{PI, TAU};
+
+use crate::bigfixed::BigFixed;
+use crate::mandelbrot::MandelbrotConfig;
+use crate::palette::TrueColorPalette;
+use crate::viewport::{Viewport, ZoomKinematics, ZoomTarget};
+use crate::zoom::{FrameStats, ZoomEngine, DEFAULT_SOLID_GUESS_RANGE};
+
+pub const DEFAULT_BASE_MIN_ITER: u32 = 1000;
+pub const DEFAULT_MAX_ITER_CAP: u32 = 50_000;
+pub const DEFAULT_BAILOUT_RADIUS_SQ: f64 = 256.0;
+pub const DEFAULT_PALETTE_CYCLE_SPEED: f32 = 18.0;
+pub const MIN_ITER_MULTIPLIER: f64 = 0.25;
+pub const MAX_ITER_MULTIPLIER: f64 = 8.0;
+
+const MIN_BAILOUT_RADIUS_SQ: f64 = 4.0;
+const MIN_EFFECTIVE_ITERATIONS: u32 = 64;
+
+/// Parameters for committing a rotatable aspect-locked zoom box selection into the viewport.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ZoomBoxCommit {
+    pub center_dx: f64,
+    pub center_dy: f64,
+    pub span_x: f64,
+    pub span_y: f64,
+    pub angle_rad: f64,
+}
+
+impl ZoomBoxCommit {
+    /// Converts a pixel-space zoom box into complex offsets relative to `viewport.center`.
+    pub fn from_pixels(
+        viewport: &Viewport,
+        fb_width: usize,
+        fb_height: usize,
+        center_px: (f64, f64),
+        box_width_px: f64,
+        box_height_px: f64,
+        angle_rad: f64,
+    ) -> Option<Self> {
+        if fb_width == 0
+            || fb_height == 0
+            || !center_px.0.is_finite()
+            || !center_px.1.is_finite()
+            || !box_width_px.is_finite()
+            || !box_height_px.is_finite()
+            || !angle_rad.is_finite()
+            || box_width_px <= 0.0
+            || box_height_px <= 0.0
+        {
+            return None;
+        }
+        let (center_dx, center_dy) =
+            viewport.pixel_offset(center_px.0, center_px.1, fb_width, fb_height);
+        let rect = viewport.complex_rect(fb_width, fb_height);
+        let span_x =
+            ((box_width_px / fb_width as f64) * rect.width()).clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
+        let span_y =
+            ((box_height_px / fb_height as f64) * rect.height()).clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
+        Some(Self {
+            center_dx,
+            center_dy,
+            span_x,
+            span_y,
+            angle_rad,
+        })
+    }
+}
+
+/// Calculation and precision settings stored in [`SessionState`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CalculationSettings {
+    pub base_min_iterations: u32,
+    pub max_iterations_cap: u32,
+    pub iter_multiplier: f64,
+    pub manual_max_iterations: Option<u32>,
+    pub bailout_radius_sq: f64,
+    pub use_periodicity: bool,
+    pub solid_guess_range: usize,
+    pub adaptive_solid_guess: bool,
+    pub force_perturbation: bool,
+}
+
+impl Default for CalculationSettings {
+    fn default() -> Self {
+        Self {
+            base_min_iterations: DEFAULT_BASE_MIN_ITER,
+            max_iterations_cap: DEFAULT_MAX_ITER_CAP,
+            iter_multiplier: 1.0,
+            manual_max_iterations: None,
+            bailout_radius_sq: DEFAULT_BAILOUT_RADIUS_SQ,
+            use_periodicity: true,
+            solid_guess_range: DEFAULT_SOLID_GUESS_RANGE,
+            adaptive_solid_guess: true,
+            force_perturbation: false,
+        }
+    }
+}
+
+impl CalculationSettings {
+    /// Resolves the active iteration limit, honoring manual override when set.
+    pub fn effective_max_iterations(&self, viewport: &Viewport) -> u32 {
+        let cap = self.max_iterations_cap.max(MIN_EFFECTIVE_ITERATIONS);
+        if let Some(manual) = self.manual_max_iterations {
+            return manual.clamp(MIN_EFFECTIVE_ITERATIONS, cap);
+        }
+        let adaptive = viewport.adaptive_max_iterations(self.base_min_iterations, cap);
+        ((adaptive as f64) * self.iter_multiplier)
+            .clamp(MIN_EFFECTIVE_ITERATIONS as f64, cap as f64) as u32
+    }
+
+    /// Builds a [`MandelbrotConfig`] matching these settings for `viewport`.
+    pub fn to_mandelbrot_config(&self, viewport: &Viewport) -> MandelbrotConfig {
+        MandelbrotConfig {
+            max_iterations: self.effective_max_iterations(viewport),
+            bailout_radius_sq: self.bailout_radius_sq.max(MIN_BAILOUT_RADIUS_SQ),
+            use_periodicity: self.use_periodicity,
+        }
+    }
+}
+
+/// Palette and coloring settings stored in [`SessionState`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaletteSettings {
+    pub preset_index: usize,
+    pub smooth_coloring: bool,
+    pub cycle_enabled: bool,
+    pub cycle_speed: f32,
+    pub phase: f32,
+}
+
+impl Default for PaletteSettings {
+    fn default() -> Self {
+        Self {
+            preset_index: 0,
+            smooth_coloring: true,
+            cycle_enabled: false,
+            cycle_speed: DEFAULT_PALETTE_CYCLE_SPEED,
+            phase: 0.0,
+        }
+    }
+}
+
+/// Snapshot of user-facing fractal exploration state.
+#[derive(Clone, Debug)]
+pub struct SessionState {
+    pub viewport: Viewport,
+    pub angle_rad: f64,
+    pub calculation: CalculationSettings,
+    pub palette: PaletteSettings,
+}
+
+impl Default for SessionState {
+    fn default() -> Self {
+        Self {
+            viewport: Viewport::mandelbrot_default(),
+            angle_rad: 0.0,
+            calculation: CalculationSettings::default(),
+            palette: PaletteSettings::default(),
+        }
+    }
+}
+
+/// Dirty flags tracking which engine state needs synchronization.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SessionDirtyFlags {
+    pub needs_redraw: bool,
+    pub invalidate_engine: bool,
+    pub palette_changed: bool,
+    pub smooth_changed: bool,
+    pub phase_changed: bool,
+    pub calc_settings_changed: bool,
+    pub iter_biased_down: bool,
+}
+
+impl SessionDirtyFlags {
+    #[inline]
+    pub fn any(&self) -> bool {
+        self.needs_redraw
+            || self.invalidate_engine
+            || self.palette_changed
+            || self.smooth_changed
+            || self.phase_changed
+            || self.calc_settings_changed
+            || self.iter_biased_down
+    }
+
+    #[inline]
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// Outcome of advancing [`SessionController::step_frame`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TickResult {
+    pub moved: bool,
+    pub auto_zoom_finished: bool,
+    pub palette_cycled: bool,
+    pub needs_render: bool,
+}
+
+fn normalize_angle(angle_rad: f64) -> f64 {
+    if !angle_rad.is_finite() {
+        return 0.0;
+    }
+    let mut a = angle_rad.rem_euclid(TAU);
+    if a > PI {
+        a -= TAU;
+    }
+    a
+}
+
+/// Stateful controller managing viewport navigation, kinematics, auto-zoom,
+/// calculation/palette settings, and synchronization with [`ZoomEngine`].
+pub struct SessionController {
+    state: SessionState,
+    kinematics: ZoomKinematics,
+    auto_zoom: Option<ZoomTarget>,
+    dirty: SessionDirtyFlags,
+    presets: Vec<(&'static str, TrueColorPalette)>,
+    last_stats: FrameStats,
+    last_frame_ms: f64,
+}
+
+impl Default for SessionController {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SessionController {
+    pub fn new() -> Self {
+        Self::with_state(SessionState::default())
+    }
+
+    pub fn with_state(mut state: SessionState) -> Self {
+        let presets = TrueColorPalette::presets();
+        let preset_count = presets.len().max(1);
+        state.palette.preset_index %= preset_count;
+        state.angle_rad = normalize_angle(state.angle_rad);
+        let cycle_len = presets[state.palette.preset_index].1.cycle_len() as f32;
+        state.palette.phase = state.palette.phase.rem_euclid(cycle_len);
+
+        Self {
+            state,
+            kinematics: ZoomKinematics::new(),
+            auto_zoom: None,
+            dirty: SessionDirtyFlags {
+                needs_redraw: true,
+                invalidate_engine: true,
+                palette_changed: true,
+                smooth_changed: true,
+                phase_changed: true,
+                calc_settings_changed: true,
+                iter_biased_down: false,
+            },
+            presets,
+            last_stats: FrameStats::default(),
+            last_frame_ms: 0.0,
+        }
+    }
+
+    #[inline]
+    pub fn state(&self) -> &SessionState {
+        &self.state
+    }
+
+    #[inline]
+    pub fn viewport(&self) -> &Viewport {
+        &self.state.viewport
+    }
+
+    #[inline]
+    pub fn kinematics(&self) -> &ZoomKinematics {
+        &self.kinematics
+    }
+
+    #[inline]
+    pub fn auto_zoom(&self) -> Option<&ZoomTarget> {
+        self.auto_zoom.as_ref()
+    }
+
+    #[inline]
+    pub fn dirty_flags(&self) -> SessionDirtyFlags {
+        self.dirty
+    }
+
+    #[inline]
+    pub fn presets(&self) -> &[(&'static str, TrueColorPalette)] {
+        &self.presets
+    }
+
+    #[inline]
+    pub fn active_palette_name(&self) -> &'static str {
+        self.presets[self.state.palette.preset_index].0
+    }
+
+    #[inline]
+    pub fn active_palette(&self) -> &TrueColorPalette {
+        &self.presets[self.state.palette.preset_index].1
+    }
+
+    #[inline]
+    pub fn last_stats(&self) -> FrameStats {
+        self.last_stats
+    }
+
+    #[inline]
+    pub fn last_frame_ms(&self) -> f64 {
+        self.last_frame_ms
+    }
+
+    #[inline]
+    pub fn effective_max_iterations(&self) -> u32 {
+        self.state
+            .calculation
+            .effective_max_iterations(&self.state.viewport)
+    }
+
+    #[inline]
+    pub fn needs_render(&self, engine_has_pending_work: bool) -> bool {
+        self.dirty.needs_redraw
+            || self.dirty.invalidate_engine
+            || self.last_stats.incomplete
+            || engine_has_pending_work
+    }
+
+    /// Advances continuous zoom, auto-zoom targeting, and palette cycling for one tick.
+    pub fn step_frame(
+        &mut self,
+        zoom_in: bool,
+        zoom_out: bool,
+        focus_px: Option<(f64, f64)>,
+        width: usize,
+        height: usize,
+        dt_secs: f64,
+    ) -> TickResult {
+        if (zoom_in || zoom_out) && self.auto_zoom.is_some() {
+            self.auto_zoom = None;
+        }
+
+        let step_dt = dt_secs.max(0.0).min(1.0 / 60.0);
+        let mut auto_zoom_finished = false;
+        let moved = if !self.last_stats.incomplete {
+            if let Some(target) = self.auto_zoom.clone() {
+                if let Some(scale_factor) = self.kinematics.step(true, false, step_dt) {
+                    if let Some(target_span) = target.target_span {
+                        if self.state.viewport.span_x * scale_factor <= target_span {
+                            let clamped_scale =
+                                (target_span / self.state.viewport.span_x).clamp(0.01, 1.0);
+                            self.state.viewport.zoom_toward_target(
+                                &target.x,
+                                &target.y,
+                                clamped_scale,
+                            );
+                            let target_frac = BigFixed::required_frac_limbs(target_span);
+                            self.state.viewport.center_x = target.x.with_precision(target_frac);
+                            self.state.viewport.center_y = target.y.with_precision(target_frac);
+                            self.kinematics.stop();
+                            auto_zoom_finished = true;
+                            true
+                        } else {
+                            self.state.viewport.zoom_toward_target(
+                                &target.x,
+                                &target.y,
+                                scale_factor,
+                            );
+                            true
+                        }
+                    } else if self.state.viewport.span_x <= Viewport::MIN_SPAN {
+                        self.kinematics.stop();
+                        auto_zoom_finished = true;
+                        false
+                    } else {
+                        self.state.viewport.zoom_toward_target(
+                            &target.x,
+                            &target.y,
+                            scale_factor,
+                        );
+                        true
+                    }
+                } else {
+                    false
+                }
+            } else if let Some(scale_factor) = self.kinematics.step(zoom_in, zoom_out, step_dt) {
+                let (dx, dy) = focus_px
+                    .filter(|_| width > 0 && height > 0)
+                    .map(|(mx, my)| self.state.viewport.pixel_offset(mx, my, width, height))
+                    .unwrap_or((0.0, 0.0));
+                self.state.viewport.zoom_toward_offset(dx, dy, scale_factor);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
+        if auto_zoom_finished {
+            self.auto_zoom = None;
+        }
+        if moved {
+            self.dirty.needs_redraw = true;
+        }
+
+        let mut palette_cycled = false;
+        if self.state.palette.cycle_enabled && dt_secs.is_finite() && dt_secs > 0.0 {
+            let cycle_len = self.active_palette().cycle_len() as f32;
+            let next_phase = (self.state.palette.phase
+                + dt_secs as f32 * self.state.palette.cycle_speed)
+                .rem_euclid(cycle_len);
+            if next_phase != self.state.palette.phase {
+                self.state.palette.phase = next_phase;
+                self.dirty.phase_changed = true;
+                palette_cycled = true;
+            }
+        }
+
+        TickResult {
+            moved,
+            auto_zoom_finished,
+            palette_cycled,
+            needs_render: moved || self.dirty.needs_redraw || self.last_stats.incomplete,
+        }
+    }
+
+    /// Pans the viewport by a pixel drag delta `(delta_px_x, delta_px_y)`.
+    /// Dragging right/down moves the fractal image with the cursor, shifting the center left/up.
+    pub fn pan_by_pixels(
+        &mut self,
+        delta_px_x: f64,
+        delta_px_y: f64,
+        width: usize,
+        height: usize,
+    ) {
+        if width == 0 || height == 0 || !delta_px_x.is_finite() || !delta_px_y.is_finite() {
+            return;
+        }
+        self.auto_zoom = None;
+        self.kinematics.stop();
+        let rect = self.state.viewport.complex_rect(width, height);
+        let dx = -delta_px_x * (rect.width() / width as f64);
+        let dy = -delta_px_y * (rect.height() / height as f64);
+        self.state.viewport.pan_by_offset(dx, dy);
+        self.dirty.needs_redraw = true;
+    }
+
+    /// Performs a discrete/smooth scroll-wheel zoom centered on `focus_px`.
+    pub fn zoom_scroll(
+        &mut self,
+        focus_px: (f64, f64),
+        width: usize,
+        height: usize,
+        scale_factor: f64,
+    ) {
+        if width == 0
+            || height == 0
+            || !scale_factor.is_finite()
+            || scale_factor <= 0.0
+            || !focus_px.0.is_finite()
+            || !focus_px.1.is_finite()
+        {
+            return;
+        }
+        self.auto_zoom = None;
+        let (dx, dy) = self
+            .state
+            .viewport
+            .pixel_offset(focus_px.0, focus_px.1, width, height);
+        self.state.viewport.zoom_toward_offset(dx, dy, scale_factor);
+        self.dirty.needs_redraw = true;
+    }
+
+    pub fn rotate_by_radians(&mut self, delta_rad: f64) {
+        if delta_rad.is_finite() {
+            self.set_angle_rad(self.state.angle_rad + delta_rad);
+        }
+    }
+
+    pub fn set_angle_rad(&mut self, angle_rad: f64) {
+        if !angle_rad.is_finite() {
+            return;
+        }
+        let normalized = normalize_angle(angle_rad);
+        if (normalized - self.state.angle_rad).abs() > f64::EPSILON {
+            self.state.angle_rad = normalized;
+            self.dirty.needs_redraw = true;
+        }
+    }
+
+    /// Commits a zoom-box selection into the viewport center, span, and rotation angle.
+    pub fn commit_zoom_box(&mut self, zoom_box: ZoomBoxCommit) {
+        self.kinematics.stop();
+        self.auto_zoom = None;
+        self.state.viewport.zoom_to_box(
+            zoom_box.center_dx,
+            zoom_box.center_dy,
+            zoom_box.span_x,
+            zoom_box.span_y,
+        );
+        self.state.angle_rad = normalize_angle(zoom_box.angle_rad);
+        self.dirty.needs_redraw = true;
+    }
+
+    /// Applies a jump or animated auto-zoom target and returns a status message.
+    pub fn apply_target(&mut self, target: ZoomTarget) -> String {
+        if target.jump {
+            let span = target.target_span.unwrap_or(self.state.viewport.span_x);
+            self.state.viewport = Viewport::at_high_precision(target.x, target.y, span);
+            self.kinematics.stop();
+            self.auto_zoom = None;
+            self.dirty.invalidate_engine = true;
+            self.dirty.needs_redraw = true;
+            format!(
+                "Jumped to span {span:.3e} (zoom {:.3e}x)",
+                self.state.viewport.zoom_factor()
+            )
+        } else {
+            let dx = target.x.sub_to_f64(&self.state.viewport.center_x).abs();
+            let dy = target.y.sub_to_f64(&self.state.viewport.center_y).abs();
+            let target_wider = target
+                .target_span
+                .map_or(false, |sp| sp > self.state.viewport.span_x);
+            if dx > self.state.viewport.span_x
+                || dy > self.state.viewport.span_y
+                || target_wider
+            {
+                self.state.viewport = Viewport::mandelbrot_default();
+                self.dirty.invalidate_engine = true;
+                self.dirty.needs_redraw = true;
+            }
+            let message = if let Some(sp) = target.target_span {
+                format!("Auto-zooming to target (target span {sp:.3e})... Space to cancel")
+            } else {
+                "Auto-zooming to target continuously... Space to cancel".to_string()
+            };
+            self.auto_zoom = Some(target);
+            message
+        }
+    }
+
+    /// Cancels an active auto-zoom target. Returns `true` if one was active.
+    pub fn cancel_auto_zoom(&mut self) -> bool {
+        if self.auto_zoom.take().is_some() {
+            self.kinematics.stop();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Replaces the viewport with exact `BigFixed` coordinates and spans.
+    pub fn set_view(
+        &mut self,
+        center_x: BigFixed,
+        center_y: BigFixed,
+        span_x: f64,
+        span_y: f64,
+    ) {
+        let clamped_x = span_x.abs().clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
+        let clamped_y = span_y.abs().clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
+        let frac = BigFixed::required_frac_limbs(clamped_x.min(clamped_y));
+        self.kinematics.stop();
+        self.auto_zoom = None;
+        self.state.viewport = Viewport {
+            center_x: center_x.with_precision(frac),
+            center_y: center_y.with_precision(frac),
+            span_x: clamped_x,
+            span_y: clamped_y,
+        };
+        self.dirty.invalidate_engine = true;
+        self.dirty.needs_redraw = true;
+    }
+
+    /// Resets view, zoom speed, iteration bias, and palette cycling to defaults.
+    pub fn reset_view(&mut self) {
+        self.state.viewport = Viewport::mandelbrot_default();
+        self.state.angle_rad = 0.0;
+        self.kinematics.stop();
+        self.kinematics.reset_speed();
+        self.auto_zoom = None;
+        self.state.calculation.iter_multiplier = 1.0;
+        self.state.calculation.manual_max_iterations = None;
+        self.state.palette.phase = 0.0;
+        self.state.palette.cycle_enabled = false;
+        self.dirty.invalidate_engine = true;
+        self.dirty.needs_redraw = true;
+        self.dirty.phase_changed = true;
+        self.dirty.calc_settings_changed = true;
+    }
+
+    pub fn force_recalculate(&mut self) {
+        self.dirty.invalidate_engine = true;
+        self.dirty.needs_redraw = true;
+    }
+
+    pub fn scale_zoom_speed(&mut self, factor: f64) {
+        self.kinematics.scale_speed(factor);
+    }
+
+    pub fn set_zoom_speed(&mut self, mult: f64) {
+        self.kinematics.set_speed_multiplier(mult);
+    }
+
+    pub fn reset_zoom_speed(&mut self) {
+        self.kinematics.reset_speed();
+    }
+
+    /// Scales the adaptive iteration multiplier and clears any manual iteration override.
+    pub fn scale_iter_multiplier(&mut self, factor: f64) {
+        if !factor.is_finite() || factor <= 0.0 {
+            return;
+        }
+        self.state.calculation.manual_max_iterations = None;
+        self.state.calculation.iter_multiplier = (self.state.calculation.iter_multiplier * factor)
+            .clamp(MIN_ITER_MULTIPLIER, MAX_ITER_MULTIPLIER);
+        if factor < 1.0 {
+            self.dirty.iter_biased_down = true;
+        }
+        self.dirty.needs_redraw = true;
+        self.dirty.calc_settings_changed = true;
+    }
+
+    pub fn set_manual_max_iterations(&mut self, iters: Option<u32>) {
+        let cap = self
+            .state
+            .calculation
+            .max_iterations_cap
+            .max(MIN_EFFECTIVE_ITERATIONS);
+        let prev = self.effective_max_iterations();
+        self.state.calculation.manual_max_iterations =
+            iters.map(|v| v.clamp(MIN_EFFECTIVE_ITERATIONS, cap));
+        let next = self.effective_max_iterations();
+        if next < prev {
+            self.dirty.iter_biased_down = true;
+        }
+        self.dirty.needs_redraw = true;
+        self.dirty.calc_settings_changed = true;
+    }
+
+    pub fn set_bailout_radius_sq(&mut self, bailout_sq: f64) {
+        if !bailout_sq.is_finite() {
+            return;
+        }
+        let clamped = bailout_sq.max(MIN_BAILOUT_RADIUS_SQ);
+        if (clamped - self.state.calculation.bailout_radius_sq).abs() > f64::EPSILON {
+            self.state.calculation.bailout_radius_sq = clamped;
+            self.dirty.invalidate_engine = true;
+            self.dirty.calc_settings_changed = true;
+            self.dirty.needs_redraw = true;
+        }
+    }
+
+    pub fn set_use_periodicity(&mut self, enabled: bool) {
+        if self.state.calculation.use_periodicity != enabled {
+            self.state.calculation.use_periodicity = enabled;
+            self.dirty.calc_settings_changed = true;
+            self.dirty.needs_redraw = true;
+        }
+    }
+
+    pub fn toggle_periodicity(&mut self) {
+        self.set_use_periodicity(!self.state.calculation.use_periodicity);
+    }
+
+    pub fn set_solid_guess_range(&mut self, range: usize) {
+        let clamped = range.min(8);
+        self.state.calculation.solid_guess_range = clamped;
+        self.state.calculation.adaptive_solid_guess = false;
+        self.dirty.calc_settings_changed = true;
+    }
+
+    pub fn set_adaptive_solid_guess(&mut self, enabled: bool) {
+        if self.state.calculation.adaptive_solid_guess != enabled {
+            self.state.calculation.adaptive_solid_guess = enabled;
+            self.dirty.calc_settings_changed = true;
+        }
+    }
+
+    pub fn set_force_perturbation(&mut self, force: bool) {
+        if self.state.calculation.force_perturbation != force {
+            self.state.calculation.force_perturbation = force;
+            self.dirty.calc_settings_changed = true;
+            self.dirty.needs_redraw = true;
+        }
+    }
+
+    pub fn toggle_force_perturbation(&mut self) {
+        self.set_force_perturbation(!self.state.calculation.force_perturbation);
+    }
+
+    pub fn next_palette(&mut self) {
+        let next = (self.state.palette.preset_index + 1) % self.presets.len();
+        self.set_palette_preset(next);
+    }
+
+    pub fn prev_palette(&mut self) {
+        let len = self.presets.len();
+        let prev = (self.state.palette.preset_index + len - 1) % len;
+        self.set_palette_preset(prev);
+    }
+
+    pub fn set_palette_preset(&mut self, idx: usize) {
+        let wrapped = idx % self.presets.len();
+        self.state.palette.preset_index = wrapped;
+        let cycle_len = self.presets[wrapped].1.cycle_len() as f32;
+        self.state.palette.phase = self.state.palette.phase.rem_euclid(cycle_len);
+        self.dirty.palette_changed = true;
+        self.dirty.phase_changed = true;
+    }
+
+    pub fn set_smooth_coloring(&mut self, smooth: bool) {
+        if self.state.palette.smooth_coloring != smooth {
+            self.state.palette.smooth_coloring = smooth;
+            self.dirty.smooth_changed = true;
+        }
+    }
+
+    pub fn toggle_smooth_coloring(&mut self) {
+        self.set_smooth_coloring(!self.state.palette.smooth_coloring);
+    }
+
+    pub fn set_palette_cycling(&mut self, enabled: bool) {
+        self.state.palette.cycle_enabled = enabled;
+    }
+
+    pub fn toggle_palette_cycling(&mut self) {
+        self.state.palette.cycle_enabled = !self.state.palette.cycle_enabled;
+    }
+
+    pub fn set_palette_cycle_speed(&mut self, speed: f32) {
+        if speed.is_finite() {
+            self.state.palette.cycle_speed = speed.clamp(-240.0, 240.0);
+        }
+    }
+
+    pub fn set_palette_phase(&mut self, phase: f32) {
+        if phase.is_finite() {
+            let cycle_len = self.active_palette().cycle_len() as f32;
+            self.state.palette.phase = phase.rem_euclid(cycle_len);
+            self.dirty.phase_changed = true;
+        }
+    }
+
+    pub fn snapshot(&self) -> SessionState {
+        self.state.clone()
+    }
+
+    /// Restores a previously captured [`SessionState`] snapshot and marks engine state dirty.
+    pub fn restore_state(&mut self, mut state: SessionState) {
+        state.palette.preset_index %= self.presets.len();
+        state.angle_rad = normalize_angle(state.angle_rad);
+        let cycle_len = self.presets[state.palette.preset_index].1.cycle_len() as f32;
+        state.palette.phase = state.palette.phase.rem_euclid(cycle_len);
+
+        self.state = state;
+        self.kinematics.stop();
+        self.auto_zoom = None;
+        self.dirty = SessionDirtyFlags {
+            needs_redraw: true,
+            invalidate_engine: true,
+            palette_changed: true,
+            smooth_changed: true,
+            phase_changed: true,
+            calc_settings_changed: true,
+            iter_biased_down: false,
+        };
+    }
+
+    pub fn record_frame_stats(&mut self, stats: FrameStats, frame_ms: f64) {
+        self.last_stats = stats;
+        self.last_frame_ms = frame_ms;
+    }
+
+    /// Synchronizes pending session state changes into `engine` and clears dirty flags.
+    pub fn sync_to_engine(&mut self, engine: &mut ZoomEngine, will_render: bool) {
+        if self.dirty.invalidate_engine {
+            engine.invalidate();
+        }
+
+        if self.dirty.calc_settings_changed {
+            let mut cfg = engine.config();
+            cfg.bailout_radius_sq = self
+                .state
+                .calculation
+                .bailout_radius_sq
+                .max(MIN_BAILOUT_RADIUS_SQ);
+            cfg.use_periodicity = self.state.calculation.use_periodicity;
+            engine.set_config(cfg);
+
+            if self.state.calculation.adaptive_solid_guess {
+                engine.set_adaptive_solid_guess(true);
+            } else {
+                engine.set_solid_guess_range(self.state.calculation.solid_guess_range);
+            }
+            engine.set_force_perturbation(self.state.calculation.force_perturbation);
+        }
+
+        if self.dirty.smooth_changed {
+            engine.set_smooth_coloring(self.state.palette.smooth_coloring);
+        }
+
+        if self.dirty.palette_changed {
+            engine.set_palette_phase_deferred(self.state.palette.phase);
+            engine.set_palette(self.active_palette().clone());
+        } else if self.dirty.phase_changed {
+            if will_render {
+                engine.set_palette_phase_deferred(self.state.palette.phase);
+            } else {
+                engine.set_palette_phase(self.state.palette.phase);
+            }
+        }
+
+        if will_render || self.dirty.invalidate_engine || self.dirty.calc_settings_changed {
+            let target_iter = self.effective_max_iterations();
+            let current_iter = if self.last_stats.max_iterations > 0 {
+                self.last_stats.max_iterations
+            } else {
+                engine.config().max_iterations.max(1)
+            };
+
+            if self.dirty.invalidate_engine || self.dirty.iter_biased_down {
+                engine.set_max_iterations(target_iter);
+            } else if target_iter > current_iter.saturating_add(current_iter / 4)
+                || target_iter < current_iter.saturating_sub(current_iter / 3)
+            {
+                engine.update_max_iterations_smooth(target_iter);
+            }
+        }
+
+        self.dirty.clear();
+    }
+
+    /// Formats a multi-line human-readable coordinate dump for stdout/logs.
+    pub fn format_coordinates_dump(&self) -> String {
+        let (cx, cy) = self.state.viewport.format_center_coords();
+        let span = self.state.viewport.span_x.min(self.state.viewport.span_y);
+        format!(
+            "--- center coordinates ---\n\
+             x    = {cx}\n\
+             y    = {cy}\n\
+             span = {span:.6e} (zoom = {:.3e}x)\n\
+             G    : {cx} {cy} {span:.6e}\n\
+             CLI  : xaos-rs --zoom-to {cx} {cy} {span:.6e}\n\
+             Jump : xaos-rs --goto {cx} {cy} {span:.6e}",
+            self.state.viewport.zoom_factor(),
+        )
+    }
+
+    /// Formats a compact single-line coordinate string suitable for clipboard copy.
+    pub fn format_coordinates_compact(&self) -> String {
+        let (cx, cy) = self.state.viewport.format_center_coords();
+        let span = self.state.viewport.span_x.min(self.state.viewport.span_y);
+        format!("{cx} {cy} {span:.6e}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::viewport::parse_zoom_target;
+
+    #[test]
+    fn session_pan_and_scroll_zoom_preserve_deep_bigfixed_precision() {
+        let deep_x =
+            BigFixed::from_decimal_str("-0.74364388703715870475219150611477", 10).unwrap();
+        let deep_y =
+            BigFixed::from_decimal_str("0.13182590420531197493124567890123", 10).unwrap();
+        let span = 1e-40;
+        let mut session = SessionController::new();
+        session.set_view(deep_x.clone(), deep_y.clone(), span, span);
+
+        // Pan 80 pixels right and 60 pixels down on an 800x600 canvas.
+        let rect_before = session.viewport().complex_rect(800, 600);
+        session.pan_by_pixels(80.0, 60.0, 800, 600);
+        let expected_dx = -80.0 * (rect_before.width() / 800.0);
+        let expected_dy = -60.0 * (rect_before.height() / 600.0);
+        let actual_dx = session.viewport().center_x.sub_to_f64(&deep_x);
+        let actual_dy = session.viewport().center_y.sub_to_f64(&deep_y);
+        assert!(
+            (actual_dx - expected_dx).abs() < span * 1e-9,
+            "pan dx mismatch: got {actual_dx:e}, expected {expected_dx:e}"
+        );
+        assert!(
+            (actual_dy - expected_dy).abs() < span * 1e-9,
+            "pan dy mismatch: got {actual_dy:e}, expected {expected_dy:e}"
+        );
+
+        // Scroll zoom keeping the point under pixel (250, 180) fixed.
+        let (focus_dx_before, focus_dy_before) =
+            session.viewport().pixel_offset(250.0, 180.0, 800, 600);
+        let center_x_before = session.viewport().center_x.clone();
+        let center_y_before = session.viewport().center_y.clone();
+
+        session.zoom_scroll((250.0, 180.0), 800, 600, 0.5);
+        assert!((session.viewport().span_x - span * 0.5).abs() < span * 1e-12);
+
+        let (focus_dx_after, focus_dy_after) =
+            session.viewport().pixel_offset(250.0, 180.0, 800, 600);
+        let shift_x = session.viewport().center_x.sub_to_f64(&center_x_before);
+        let shift_y = session.viewport().center_y.sub_to_f64(&center_y_before);
+        assert!(
+            ((shift_x + focus_dx_after) - focus_dx_before).abs() < span * 1e-9,
+            "scroll zoom did not anchor focus x"
+        );
+        assert!(
+            ((shift_y + focus_dy_after) - focus_dy_before).abs() < span * 1e-9,
+            "scroll zoom did not anchor focus y"
+        );
+    }
+
+    #[test]
+    fn session_zoom_box_commit_updates_center_span_and_angle() {
+        let mut session = SessionController::new();
+        assert!(
+            ZoomBoxCommit::from_pixels(session.viewport(), 0, 600, (100.0, 100.0), 50.0, 50.0, 0.0)
+                .is_none()
+        );
+        assert!(
+            ZoomBoxCommit::from_pixels(session.viewport(), 800, 600, (100.0, 100.0), 0.0, 50.0, 0.0)
+                .is_none()
+        );
+
+        let start_center_x = session.viewport().center_x.clone();
+        let start_center_y = session.viewport().center_y.clone();
+        let rect = session.viewport().complex_rect(800, 600);
+        let zb = ZoomBoxCommit::from_pixels(
+            session.viewport(),
+            800,
+            600,
+            (600.0, 150.0),
+            200.0,
+            150.0,
+            0.5,
+        )
+        .expect("valid zoom box");
+
+        session.commit_zoom_box(zb);
+
+        let expected_dx = -rect.half_width + 600.0 * (rect.width() / 800.0);
+        let expected_dy = -rect.half_height + 150.0 * (rect.height() / 600.0);
+        assert!((session.viewport().center_x.sub_to_f64(&start_center_x) - expected_dx).abs() < 1e-12);
+        assert!((session.viewport().center_y.sub_to_f64(&start_center_y) - expected_dy).abs() < 1e-12);
+        assert!((session.viewport().span_x - rect.width() * 0.25).abs() < 1e-12);
+        assert!((session.viewport().span_y - rect.height() * 0.25).abs() < 1e-12);
+        assert!((session.state().angle_rad - 0.5).abs() < 1e-12);
+        assert!(session.auto_zoom().is_none());
+    }
+
+    #[test]
+    fn session_sync_to_engine_applies_calc_and_palette_settings() {
+        let mut session = SessionController::new();
+        let mut engine = ZoomEngine::new(
+            64,
+            48,
+            MandelbrotConfig::default(),
+            TrueColorPalette::xaos_default(),
+        );
+
+        session.set_bailout_radius_sq(512.0);
+        session.set_use_periodicity(false);
+        session.set_solid_guess_range(2);
+        session.set_force_perturbation(true);
+        session.set_manual_max_iterations(Some(320));
+        session.set_smooth_coloring(false);
+        session.next_palette();
+        session.set_palette_phase(12.5);
+
+        session.sync_to_engine(&mut engine, true);
+
+        assert_eq!(engine.config().bailout_radius_sq, 512.0);
+        assert!(!engine.config().use_periodicity);
+        assert_eq!(engine.config().max_iterations, 320);
+        assert_eq!(engine.solid_guess_range(), 2);
+        assert!(!engine.adaptive_solid_guess());
+        assert!(engine.force_perturbation());
+        assert!(!engine.smooth_coloring());
+        assert_eq!(engine.palette().cycle_len(), session.active_palette().cycle_len());
+        assert!((engine.palette_phase() - 12.5).abs() < 1e-5);
+        assert!(!session.dirty_flags().any());
+    }
+
+    #[test]
+    fn session_snapshot_and_restore_round_trip() {
+        let mut session = SessionController::new();
+        session.zoom_scroll((300.0, 200.0), 800, 600, 0.25);
+        session.set_angle_rad(1.2);
+        session.set_bailout_radius_sq(1024.0);
+        session.set_use_periodicity(false);
+        session.next_palette();
+        session.set_palette_phase(7.0);
+        session.set_smooth_coloring(false);
+        session.set_manual_max_iterations(Some(2048));
+
+        let snap = session.snapshot();
+
+        session.reset_view();
+        assert_eq!(session.state().angle_rad, 0.0);
+        assert!(session.state().calculation.manual_max_iterations.is_none());
+
+        session.restore_state(snap.clone());
+        assert_eq!(session.viewport().span_x, snap.viewport.span_x);
+        assert_eq!(
+            session.viewport().center_x.sub_to_f64(&snap.viewport.center_x),
+            0.0
+        );
+        assert_eq!(
+            session.viewport().center_y.sub_to_f64(&snap.viewport.center_y),
+            0.0
+        );
+        assert!((session.state().angle_rad - 1.2).abs() < 1e-12);
+        assert_eq!(session.state().calculation, snap.calculation);
+        assert_eq!(session.state().palette, snap.palette);
+        assert!(session.dirty_flags().invalidate_engine);
+    }
+
+    #[test]
+    fn session_auto_zoom_converges_and_cancels_on_manual_input() {
+        let mut session = SessionController::new();
+        let target = parse_zoom_target("-0.75 0.1 0.5").unwrap();
+        let msg = session.apply_target(target);
+        assert!(msg.contains("Auto-zooming"));
+        assert!(session.auto_zoom().is_some());
+
+        let mut finished = false;
+        for _ in 0..2000 {
+            let tick = session.step_frame(false, false, None, 800, 600, 1.0 / 60.0);
+            if tick.auto_zoom_finished {
+                finished = true;
+                break;
+            }
+        }
+        assert!(finished, "auto-zoom did not reach target span");
+        assert!(session.auto_zoom().is_none());
+        assert!((session.viewport().span_x - 0.5).abs() < 1e-9);
+
+        let target2 = parse_zoom_target("-0.5 0.0 0.05").unwrap();
+        session.apply_target(target2);
+        assert!(session.auto_zoom().is_some());
+        session.step_frame(true, false, Some((400.0, 300.0)), 800, 600, 1.0 / 60.0);
+        assert!(session.auto_zoom().is_none(), "manual zoom must cancel auto-zoom");
+    }
+}

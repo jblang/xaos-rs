@@ -256,6 +256,26 @@ impl ZoomEngine {
         &self.palette
     }
 
+    #[inline(always)]
+    pub fn config(&self) -> MandelbrotConfig {
+        self.config
+    }
+
+    #[inline(always)]
+    pub fn solid_guess_range(&self) -> usize {
+        self.solid_guess_range
+    }
+
+    #[inline(always)]
+    pub fn adaptive_solid_guess(&self) -> bool {
+        self.adaptive_solid_guess
+    }
+
+    #[inline(always)]
+    pub fn force_perturbation(&self) -> bool {
+        self.force_perturbation
+    }
+
     /// Sets a fixed solid-guess radius (`0` disables guessing) and turns off adaptive mode.
     pub fn set_solid_guess_range(&mut self, range: usize) {
         self.solid_guess_range = range.min(8);

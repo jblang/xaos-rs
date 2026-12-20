@@ -696,10 +696,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "xaos-rs"
+name = "xaos-core"
+version = "0.1.0"
+
+[[package]]
+name = "xaos-desktop"
 version = "0.1.0"
 dependencies = [
  "minifb",
+ "xaos-core",
 ]
 
 [[package]]

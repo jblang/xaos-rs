@@ -1,0 +1,1251 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// xaos-rs — real-time interactive fractal zoomer
+// Copyright (C) 2026 J.B. Langston
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+//! Declarative command registry unifying the lean OS menu bar, focus-gated
+//! keyboard shortcuts, Command Palette (`Cmd/Ctrl+K`), CLI actions, and future
+//! JS scripting bindings.
+
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+
+use xaos_core::nav::SessionController;
+
+use crate::gui::InspectorTab;
+
+const SPEED_STEP_FACTOR: f64 = 1.25;
+const ITER_STEP_FACTOR: f64 = 1.25;
+
+/// Lean native OS menu bar groups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MenuBarGroup {
+    File,
+    Edit,
+    View,
+    Window,
+    Help,
+}
+
+impl MenuBarGroup {
+    pub const ALL: [MenuBarGroup; 5] = [
+        Self::File,
+        Self::Edit,
+        Self::View,
+        Self::Window,
+        Self::Help,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::File => "File",
+            Self::Edit => "Edit",
+            Self::View => "View",
+            Self::Window => "Window",
+            Self::Help => "Help",
+        }
+    }
+}
+
+/// Logical category used in the Command Palette and shortcut reference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CommandCategory {
+    File,
+    Edit,
+    Navigation,
+    View,
+    Color,
+    Calculation,
+    Window,
+    Help,
+}
+
+impl CommandCategory {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::File => "File",
+            Self::Edit => "Edit",
+            Self::Navigation => "Navigation",
+            Self::View => "View",
+            Self::Color => "Color",
+            Self::Calculation => "Calculation",
+            Self::Window => "Window",
+            Self::Help => "Help",
+        }
+    }
+}
+
+/// Platform-agnostic keyboard modifiers (`primary` = Cmd on macOS, Ctrl elsewhere).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Modifiers {
+    pub primary: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+impl Modifiers {
+    pub const NONE: Self = Self {
+        primary: false,
+        shift: false,
+        alt: false,
+    };
+    pub const PRIMARY: Self = Self {
+        primary: true,
+        shift: false,
+        alt: false,
+    };
+    pub const SHIFT: Self = Self {
+        primary: false,
+        shift: true,
+        alt: false,
+    };
+    pub const ALT: Self = Self {
+        primary: false,
+        shift: false,
+        alt: true,
+    };
+    pub const PRIMARY_SHIFT: Self = Self {
+        primary: true,
+        shift: true,
+        alt: false,
+    };
+}
+
+/// Platform-agnostic keyboard key identifier with normalized uppercase ASCII characters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KeyCode {
+    Char(char),
+    Tab,
+    Space,
+    Escape,
+    Enter,
+    Up,
+    Down,
+    Left,
+    Right,
+    Plus,
+    Minus,
+    Slash,
+    F11,
+}
+
+impl KeyCode {
+    #[inline]
+    pub const fn char(c: char) -> Self {
+        Self::Char(c.to_ascii_uppercase())
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Self::Char(c) => c.to_string(),
+            Self::Tab => "Tab".to_string(),
+            Self::Space => "Space".to_string(),
+            Self::Escape => "Esc".to_string(),
+            Self::Enter => "Enter".to_string(),
+            Self::Up => "Up".to_string(),
+            Self::Down => "Down".to_string(),
+            Self::Left => "Left".to_string(),
+            Self::Right => "Right".to_string(),
+            Self::Plus => "+".to_string(),
+            Self::Minus => "-".to_string(),
+            Self::Slash => "/".to_string(),
+            Self::F11 => "F11".to_string(),
+        }
+    }
+}
+
+/// Normalized keyboard shortcut binding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Shortcut {
+    pub modifiers: Modifiers,
+    pub key: KeyCode,
+}
+
+impl Shortcut {
+    #[inline]
+    pub const fn new(modifiers: Modifiers, key: KeyCode) -> Self {
+        let normalized_key = match key {
+            KeyCode::Char(c) => KeyCode::Char(c.to_ascii_uppercase()),
+            other => other,
+        };
+        Self {
+            modifiers,
+            key: normalized_key,
+        }
+    }
+
+    #[inline]
+    pub const fn single(key: KeyCode) -> Self {
+        Self::new(Modifiers::NONE, key)
+    }
+
+    #[inline]
+    pub const fn primary(key: KeyCode) -> Self {
+        Self::new(Modifiers::PRIMARY, key)
+    }
+
+    #[inline]
+    pub const fn primary_shift(key: KeyCode) -> Self {
+        Self::new(Modifiers::PRIMARY_SHIFT, key)
+    }
+
+    #[inline]
+    pub const fn shift(key: KeyCode) -> Self {
+        Self::new(Modifiers::SHIFT, key)
+    }
+
+    /// Returns `true` for unmodified single-key shortcuts (including `Tab`) that must be
+    /// suppressed whenever a text field has keyboard focus.
+    #[inline]
+    pub const fn is_single_key(&self) -> bool {
+        !self.modifiers.primary && !self.modifiers.alt && !self.modifiers.shift
+    }
+
+    /// Formats a portable display label for menus and the Command Palette.
+    pub fn display_label(&self) -> String {
+        let mut parts: Vec<String> = Vec::with_capacity(4);
+        if self.modifiers.primary {
+            parts.push(if cfg!(target_os = "macos") {
+                "Cmd".to_string()
+            } else {
+                "Ctrl".to_string()
+            });
+        }
+        if self.modifiers.alt {
+            parts.push(if cfg!(target_os = "macos") {
+                "Opt".to_string()
+            } else {
+                "Alt".to_string()
+            });
+        }
+        if self.modifiers.shift {
+            parts.push("Shift".to_string());
+        }
+        parts.push(self.key.label());
+        parts.join("+")
+    }
+}
+
+/// Parameter metadata for future CLI/JS command introspection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParamKind {
+    Bool,
+    Int,
+    Float,
+    String,
+    Coords,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommandParamSpec {
+    pub name: &'static str,
+    pub kind: ParamKind,
+    pub required: bool,
+}
+
+/// Unified command identifier covering Plan 01 built-ins and later custom extensions.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Command {
+    OpenFile,
+    SaveSnapshot,
+    Quit,
+    CopyCoordinates,
+    PasteCoordinates,
+    DumpCoordinates,
+    ResetView,
+    Recalculate,
+    CancelAutoZoom,
+    SpeedUp,
+    SpeedDown,
+    IncreaseIterations,
+    DecreaseIterations,
+    ToggleSmoothColoring,
+    TogglePaletteCycling,
+    NextPalette,
+    PrevPalette,
+    TogglePerturbation,
+    TogglePeriodicity,
+    ToggleZenMode,
+    ToggleFullscreen,
+    ToggleInspector,
+    ToggleHud,
+    FocusInspectorTab(InspectorTab),
+    OpenCommandPalette,
+    ShowAbout,
+    ShowShortcuts,
+    Custom(String),
+}
+
+impl Command {
+    /// Returns every built-in (non-`Custom`) command variant.
+    pub fn all_builtin() -> Vec<Command> {
+        let mut cmds = vec![
+            Self::OpenFile,
+            Self::SaveSnapshot,
+            Self::Quit,
+            Self::CopyCoordinates,
+            Self::PasteCoordinates,
+            Self::DumpCoordinates,
+            Self::ResetView,
+            Self::Recalculate,
+            Self::CancelAutoZoom,
+            Self::SpeedUp,
+            Self::SpeedDown,
+            Self::IncreaseIterations,
+            Self::DecreaseIterations,
+            Self::ToggleSmoothColoring,
+            Self::TogglePaletteCycling,
+            Self::NextPalette,
+            Self::PrevPalette,
+            Self::TogglePerturbation,
+            Self::TogglePeriodicity,
+            Self::ToggleZenMode,
+            Self::ToggleFullscreen,
+            Self::ToggleInspector,
+            Self::ToggleHud,
+            Self::OpenCommandPalette,
+            Self::ShowAbout,
+            Self::ShowShortcuts,
+        ];
+        for tab in InspectorTab::ALL {
+            cmds.push(Self::FocusInspectorTab(tab));
+        }
+        cmds
+    }
+}
+
+/// Declarative metadata describing a command in menus, Command Palette, and key handling.
+#[derive(Clone, Debug)]
+pub struct CommandSpec {
+    pub id: String,
+    pub command: Command,
+    pub label_key: String,
+    pub default_label: String,
+    pub shortcut: Option<Shortcut>,
+    pub alt_shortcuts: Vec<Shortcut>,
+    pub category: CommandCategory,
+    pub menu_group: Option<MenuBarGroup>,
+    pub inspector_tab: Option<InspectorTab>,
+    pub params: Vec<CommandParamSpec>,
+}
+
+/// Frontend side effect returned when dispatching a command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UiEffect {
+    None,
+    ToggleZenMode,
+    ToggleFullscreen,
+    ToggleInspector,
+    ToggleHud,
+    FocusInspectorTab(InspectorTab),
+    OpenCommandPalette,
+    OpenFileDialog,
+    SaveSnapshotDialog,
+    CopyCoordinates(String),
+    RequestPasteCoordinates,
+    DumpCoordinates(String),
+    ShowAbout,
+    ShowShortcuts,
+    Quit,
+    CustomAction { id: String },
+}
+
+/// Errors produced by [`CommandRegistry`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommandError {
+    DuplicateId(String),
+    DuplicateShortcut(Shortcut),
+    UnknownCommand(String),
+    HandlerError(String),
+}
+
+impl fmt::Display for CommandError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DuplicateId(id) => write!(f, "duplicate command id '{id}'"),
+            Self::DuplicateShortcut(sc) => {
+                write!(f, "duplicate shortcut '{}'", sc.display_label())
+            }
+            Self::UnknownCommand(id) => write!(f, "unknown command '{id}'"),
+            Self::HandlerError(msg) => write!(f, "command handler error: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for CommandError {}
+
+pub type CommandHandler = Box<dyn Fn(&mut SessionController) -> Result<UiEffect, String> + Send>;
+
+/// Central registry of built-in and plugin-registered studio commands.
+#[derive(Default)]
+pub struct CommandRegistry {
+    specs: Vec<CommandSpec>,
+    id_to_index: HashMap<String, usize>,
+    shortcut_to_index: HashMap<Shortcut, usize>,
+    custom_handlers: HashMap<String, CommandHandler>,
+}
+
+impl CommandRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Creates a registry populated with all Plan 01 built-in studio commands.
+    pub fn with_defaults() -> Self {
+        let mut reg = Self::new();
+        let builtins = [
+            // File
+            spec(
+                "file.open",
+                Command::OpenFile,
+                "cmd-file-open",
+                "Open...",
+                Some(Shortcut::primary(KeyCode::char('O'))),
+                vec![],
+                CommandCategory::File,
+                Some(MenuBarGroup::File),
+                None,
+            ),
+            spec(
+                "file.save-snapshot",
+                Command::SaveSnapshot,
+                "cmd-file-save-snapshot",
+                "Save Snapshot...",
+                Some(Shortcut::primary(KeyCode::char('S'))),
+                vec![],
+                CommandCategory::File,
+                Some(MenuBarGroup::File),
+                None,
+            ),
+            spec(
+                "file.quit",
+                Command::Quit,
+                "cmd-file-quit",
+                "Quit",
+                Some(Shortcut::primary(KeyCode::char('Q'))),
+                vec![],
+                CommandCategory::File,
+                Some(MenuBarGroup::File),
+                None,
+            ),
+            // Edit
+            spec(
+                "edit.copy-coords",
+                Command::CopyCoordinates,
+                "cmd-edit-copy-coords",
+                "Copy Coordinates",
+                Some(Shortcut::primary_shift(KeyCode::char('C'))),
+                vec![],
+                CommandCategory::Edit,
+                Some(MenuBarGroup::Edit),
+                Some(InspectorTab::View),
+            ),
+            spec(
+                "edit.paste-coords",
+                Command::PasteCoordinates,
+                "cmd-edit-paste-coords",
+                "Paste Coordinates",
+                Some(Shortcut::primary_shift(KeyCode::char('V'))),
+                vec![],
+                CommandCategory::Edit,
+                Some(MenuBarGroup::Edit),
+                Some(InspectorTab::View),
+            ),
+            // View & Navigation
+            spec(
+                "view.reset",
+                Command::ResetView,
+                "cmd-view-reset",
+                "Reset View",
+                Some(Shortcut::single(KeyCode::char('R'))),
+                vec![],
+                CommandCategory::View,
+                Some(MenuBarGroup::View),
+                Some(InspectorTab::View),
+            ),
+            spec(
+                "view.recalculate",
+                Command::Recalculate,
+                "cmd-view-recalculate",
+                "Recalculate",
+                Some(Shortcut::primary(KeyCode::char('R'))),
+                vec![],
+                CommandCategory::Calculation,
+                Some(MenuBarGroup::View),
+                Some(InspectorTab::EffectsQuality),
+            ),
+            spec(
+                "view.toggle-zen",
+                Command::ToggleZenMode,
+                "cmd-view-toggle-zen",
+                "Toggle Zen Mode",
+                Some(Shortcut::single(KeyCode::Tab)),
+                vec![Shortcut::single(KeyCode::char('F'))],
+                CommandCategory::View,
+                Some(MenuBarGroup::View),
+                None,
+            ),
+            spec(
+                "view.toggle-inspector",
+                Command::ToggleInspector,
+                "cmd-view-toggle-inspector",
+                "Toggle Inspector Sidebar",
+                Some(Shortcut::primary(KeyCode::char('B'))),
+                vec![],
+                CommandCategory::View,
+                Some(MenuBarGroup::View),
+                None,
+            ),
+            spec(
+                "view.toggle-hud",
+                Command::ToggleHud,
+                "cmd-view-toggle-hud",
+                "Toggle Telemetry HUD",
+                Some(Shortcut::single(KeyCode::char('H'))),
+                vec![],
+                CommandCategory::View,
+                Some(MenuBarGroup::View),
+                None,
+            ),
+            // Window
+            spec(
+                "window.command-palette",
+                Command::OpenCommandPalette,
+                "cmd-window-command-palette",
+                "Command Palette...",
+                Some(Shortcut::primary(KeyCode::char('K'))),
+                vec![],
+                CommandCategory::Window,
+                Some(MenuBarGroup::Window),
+                None,
+            ),
+            spec(
+                "window.toggle-fullscreen",
+                Command::ToggleFullscreen,
+                "cmd-window-toggle-fullscreen",
+                "Toggle Fullscreen",
+                Some(Shortcut::single(KeyCode::F11)),
+                vec![],
+                CommandCategory::Window,
+                Some(MenuBarGroup::Window),
+                None,
+            ),
+            spec(
+                "inspector.tab-fractal",
+                Command::FocusInspectorTab(InspectorTab::Fractal),
+                "cmd-inspector-tab-fractal",
+                "Show Fractal Tab",
+                Some(Shortcut::primary(KeyCode::Char('1'))),
+                vec![],
+                CommandCategory::Window,
+                Some(MenuBarGroup::Window),
+                Some(InspectorTab::Fractal),
+            ),
+            spec(
+                "inspector.tab-view",
+                Command::FocusInspectorTab(InspectorTab::View),
+                "cmd-inspector-tab-view",
+                "Show View Tab",
+                Some(Shortcut::primary(KeyCode::Char('2'))),
+                vec![],
+                CommandCategory::Window,
+                Some(MenuBarGroup::Window),
+                Some(InspectorTab::View),
+            ),
+            spec(
+                "inspector.tab-color",
+                Command::FocusInspectorTab(InspectorTab::Color),
+                "cmd-inspector-tab-color",
+                "Show Color Tab",
+                Some(Shortcut::primary(KeyCode::Char('3'))),
+                vec![],
+                CommandCategory::Window,
+                Some(MenuBarGroup::Window),
+                Some(InspectorTab::Color),
+            ),
+            spec(
+                "inspector.tab-effects-quality",
+                Command::FocusInspectorTab(InspectorTab::EffectsQuality),
+                "cmd-inspector-tab-effects-quality",
+                "Show Effects & Quality Tab",
+                Some(Shortcut::primary(KeyCode::Char('4'))),
+                vec![],
+                CommandCategory::Window,
+                Some(MenuBarGroup::Window),
+                Some(InspectorTab::EffectsQuality),
+            ),
+            spec(
+                "inspector.tab-animate-export",
+                Command::FocusInspectorTab(InspectorTab::AnimateExport),
+                "cmd-inspector-tab-animate-export",
+                "Show Animate & Export Tab",
+                Some(Shortcut::primary(KeyCode::Char('5'))),
+                vec![],
+                CommandCategory::Window,
+                Some(MenuBarGroup::Window),
+                Some(InspectorTab::AnimateExport),
+            ),
+            // Help
+            spec(
+                "help.shortcuts",
+                Command::ShowShortcuts,
+                "cmd-help-shortcuts",
+                "Keyboard Shortcuts",
+                Some(Shortcut::primary(KeyCode::Slash)),
+                vec![],
+                CommandCategory::Help,
+                Some(MenuBarGroup::Help),
+                None,
+            ),
+            spec(
+                "help.about",
+                Command::ShowAbout,
+                "cmd-help-about",
+                "About xaos-rs",
+                None,
+                vec![],
+                CommandCategory::Help,
+                Some(MenuBarGroup::Help),
+                None,
+            ),
+            // Palette-only navigation, color, and calculation commands
+            spec(
+                "nav.dump-coords",
+                Command::DumpCoordinates,
+                "cmd-nav-dump-coords",
+                "Dump Center Coordinates",
+                Some(Shortcut::single(KeyCode::char('D'))),
+                vec![],
+                CommandCategory::Navigation,
+                None,
+                Some(InspectorTab::View),
+            ),
+            spec(
+                "nav.cancel-auto-zoom",
+                Command::CancelAutoZoom,
+                "cmd-nav-cancel-auto-zoom",
+                "Cancel Auto-Zoom",
+                Some(Shortcut::single(KeyCode::Space)),
+                vec![],
+                CommandCategory::Navigation,
+                None,
+                Some(InspectorTab::View),
+            ),
+            spec(
+                "nav.speed-up",
+                Command::SpeedUp,
+                "cmd-nav-speed-up",
+                "Increase Zoom Speed",
+                Some(Shortcut::single(KeyCode::Up)),
+                vec![],
+                CommandCategory::Navigation,
+                None,
+                Some(InspectorTab::View),
+            ),
+            spec(
+                "nav.speed-down",
+                Command::SpeedDown,
+                "cmd-nav-speed-down",
+                "Decrease Zoom Speed",
+                Some(Shortcut::single(KeyCode::Down)),
+                vec![],
+                CommandCategory::Navigation,
+                None,
+                Some(InspectorTab::View),
+            ),
+            spec(
+                "calc.iter-up",
+                Command::IncreaseIterations,
+                "cmd-calc-iter-up",
+                "Increase Max Iterations",
+                Some(Shortcut::single(KeyCode::Plus)),
+                vec![],
+                CommandCategory::Calculation,
+                None,
+                Some(InspectorTab::EffectsQuality),
+            ),
+            spec(
+                "calc.iter-down",
+                Command::DecreaseIterations,
+                "cmd-calc-iter-down",
+                "Decrease Max Iterations",
+                Some(Shortcut::single(KeyCode::Minus)),
+                vec![],
+                CommandCategory::Calculation,
+                None,
+                Some(InspectorTab::EffectsQuality),
+            ),
+            spec(
+                "color.toggle-smooth",
+                Command::ToggleSmoothColoring,
+                "cmd-color-toggle-smooth",
+                "Toggle Smooth Coloring",
+                Some(Shortcut::single(KeyCode::char('S'))),
+                vec![],
+                CommandCategory::Color,
+                None,
+                Some(InspectorTab::Color),
+            ),
+            spec(
+                "color.toggle-cycle",
+                Command::TogglePaletteCycling,
+                "cmd-color-toggle-cycle",
+                "Toggle Palette Cycling",
+                Some(Shortcut::single(KeyCode::char('C'))),
+                vec![],
+                CommandCategory::Color,
+                None,
+                Some(InspectorTab::Color),
+            ),
+            spec(
+                "color.next-palette",
+                Command::NextPalette,
+                "cmd-color-next-palette",
+                "Next Palette",
+                Some(Shortcut::single(KeyCode::char('P'))),
+                vec![],
+                CommandCategory::Color,
+                None,
+                Some(InspectorTab::Color),
+            ),
+            spec(
+                "color.prev-palette",
+                Command::PrevPalette,
+                "cmd-color-prev-palette",
+                "Previous Palette",
+                Some(Shortcut::shift(KeyCode::char('P'))),
+                vec![],
+                CommandCategory::Color,
+                None,
+                Some(InspectorTab::Color),
+            ),
+            spec(
+                "calc.toggle-perturbation",
+                Command::TogglePerturbation,
+                "cmd-calc-toggle-perturbation",
+                "Toggle Force Perturbation",
+                None,
+                vec![],
+                CommandCategory::Calculation,
+                None,
+                Some(InspectorTab::EffectsQuality),
+            ),
+            spec(
+                "calc.toggle-periodicity",
+                Command::TogglePeriodicity,
+                "cmd-calc-toggle-periodicity",
+                "Toggle Periodicity Checking",
+                None,
+                vec![],
+                CommandCategory::Calculation,
+                None,
+                Some(InspectorTab::EffectsQuality),
+            ),
+        ];
+
+        for item in builtins {
+            reg.register(item)
+                .expect("built-in command registry must be valid");
+        }
+        reg
+    }
+
+    pub fn register(&mut self, spec: CommandSpec) -> Result<(), CommandError> {
+        if spec.id.trim().is_empty() {
+            return Err(CommandError::HandlerError(
+                "command id must not be empty".to_string(),
+            ));
+        }
+        if self.id_to_index.contains_key(&spec.id) {
+            return Err(CommandError::DuplicateId(spec.id));
+        }
+
+        let mut new_shortcuts = Vec::with_capacity(1 + spec.alt_shortcuts.len());
+        if let Some(sc) = spec.shortcut {
+            new_shortcuts.push(sc);
+        }
+        new_shortcuts.extend(spec.alt_shortcuts.iter().copied());
+
+        let mut seen_local = HashSet::with_capacity(new_shortcuts.len());
+        for &sc in &new_shortcuts {
+            if !seen_local.insert(sc) || self.shortcut_to_index.contains_key(&sc) {
+                return Err(CommandError::DuplicateShortcut(sc));
+            }
+        }
+
+        let idx = self.specs.len();
+        self.id_to_index.insert(spec.id.clone(), idx);
+        for sc in new_shortcuts {
+            self.shortcut_to_index.insert(sc, idx);
+        }
+        self.specs.push(spec);
+        Ok(())
+    }
+
+    pub fn register_with_handler(
+        &mut self,
+        spec: CommandSpec,
+        handler: CommandHandler,
+    ) -> Result<(), CommandError> {
+        let id = spec.id.clone();
+        self.register(spec)?;
+        self.custom_handlers.insert(id, handler);
+        Ok(())
+    }
+
+    #[inline]
+    pub fn specs(&self) -> &[CommandSpec] {
+        &self.specs
+    }
+
+    pub fn get_by_id(&self, id: &str) -> Option<&CommandSpec> {
+        self.id_to_index.get(id).map(|&idx| &self.specs[idx])
+    }
+
+    pub fn get_by_command(&self, cmd: &Command) -> Option<&CommandSpec> {
+        self.specs.iter().find(|s| &s.command == cmd)
+    }
+
+    /// Resolves a shortcut to its registered command, suppressing single-key shortcuts
+    /// whenever `text_input_focused` is true.
+    pub fn lookup_shortcut(
+        &self,
+        shortcut: Shortcut,
+        text_input_focused: bool,
+    ) -> Option<&CommandSpec> {
+        if text_input_focused && shortcut.is_single_key() {
+            return None;
+        }
+        self.shortcut_to_index
+            .get(&shortcut)
+            .map(|&idx| &self.specs[idx])
+    }
+
+    pub fn menu_items(&self, group: MenuBarGroup) -> Vec<&CommandSpec> {
+        self.specs
+            .iter()
+            .filter(|s| s.menu_group == Some(group))
+            .collect()
+    }
+
+    /// Fuzzy-searches registered commands across label, id, and category name.
+    pub fn search(&self, query: &str) -> Vec<&CommandSpec> {
+        let q = query.trim().to_ascii_lowercase();
+        if q.is_empty() {
+            return self.specs.iter().collect();
+        }
+        let mut scored: Vec<(i32, usize, &CommandSpec)> = self
+            .specs
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, s)| {
+                let label_score = fuzzy_score(&q, &s.default_label.to_ascii_lowercase());
+                let id_score = fuzzy_score(&q, &s.id.to_ascii_lowercase());
+                let cat_score = fuzzy_score(&q, &s.category.label().to_ascii_lowercase())
+                    .map(|v| v - 5);
+                let best = [label_score, id_score, cat_score]
+                    .into_iter()
+                    .flatten()
+                    .max()?;
+                Some((best, idx, s))
+            })
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        scored.into_iter().map(|(_, _, s)| s).collect()
+    }
+
+    /// Dispatches a command against `session`, returning any required frontend [`UiEffect`].
+    pub fn dispatch(
+        &self,
+        cmd: &Command,
+        session: &mut SessionController,
+    ) -> Result<UiEffect, CommandError> {
+        match cmd {
+            Command::OpenFile => Ok(UiEffect::OpenFileDialog),
+            Command::SaveSnapshot => Ok(UiEffect::SaveSnapshotDialog),
+            Command::Quit => Ok(UiEffect::Quit),
+            Command::CopyCoordinates => {
+                Ok(UiEffect::CopyCoordinates(session.format_coordinates_compact()))
+            }
+            Command::PasteCoordinates => Ok(UiEffect::RequestPasteCoordinates),
+            Command::DumpCoordinates => {
+                Ok(UiEffect::DumpCoordinates(session.format_coordinates_dump()))
+            }
+            Command::ResetView => {
+                session.reset_view();
+                Ok(UiEffect::None)
+            }
+            Command::Recalculate => {
+                session.force_recalculate();
+                Ok(UiEffect::None)
+            }
+            Command::CancelAutoZoom => {
+                session.cancel_auto_zoom();
+                Ok(UiEffect::None)
+            }
+            Command::SpeedUp => {
+                session.scale_zoom_speed(SPEED_STEP_FACTOR);
+                Ok(UiEffect::None)
+            }
+            Command::SpeedDown => {
+                session.scale_zoom_speed(1.0 / SPEED_STEP_FACTOR);
+                Ok(UiEffect::None)
+            }
+            Command::IncreaseIterations => {
+                session.scale_iter_multiplier(ITER_STEP_FACTOR);
+                Ok(UiEffect::None)
+            }
+            Command::DecreaseIterations => {
+                session.scale_iter_multiplier(1.0 / ITER_STEP_FACTOR);
+                Ok(UiEffect::None)
+            }
+            Command::ToggleSmoothColoring => {
+                session.toggle_smooth_coloring();
+                Ok(UiEffect::None)
+            }
+            Command::TogglePaletteCycling => {
+                session.toggle_palette_cycling();
+                Ok(UiEffect::None)
+            }
+            Command::NextPalette => {
+                session.next_palette();
+                Ok(UiEffect::None)
+            }
+            Command::PrevPalette => {
+                session.prev_palette();
+                Ok(UiEffect::None)
+            }
+            Command::TogglePerturbation => {
+                session.toggle_force_perturbation();
+                Ok(UiEffect::None)
+            }
+            Command::TogglePeriodicity => {
+                session.toggle_periodicity();
+                Ok(UiEffect::None)
+            }
+            Command::ToggleZenMode => Ok(UiEffect::ToggleZenMode),
+            Command::ToggleFullscreen => Ok(UiEffect::ToggleFullscreen),
+            Command::ToggleInspector => Ok(UiEffect::ToggleInspector),
+            Command::ToggleHud => Ok(UiEffect::ToggleHud),
+            Command::FocusInspectorTab(tab) => Ok(UiEffect::FocusInspectorTab(*tab)),
+            Command::OpenCommandPalette => Ok(UiEffect::OpenCommandPalette),
+            Command::ShowAbout => Ok(UiEffect::ShowAbout),
+            Command::ShowShortcuts => Ok(UiEffect::ShowShortcuts),
+            Command::Custom(id) => {
+                if let Some(handler) = self.custom_handlers.get(id) {
+                    handler(session).map_err(CommandError::HandlerError)
+                } else if self.id_to_index.contains_key(id) {
+                    Ok(UiEffect::CustomAction { id: id.clone() })
+                } else {
+                    Err(CommandError::UnknownCommand(id.clone()))
+                }
+            }
+        }
+    }
+
+    pub fn dispatch_by_id(
+        &self,
+        id: &str,
+        session: &mut SessionController,
+    ) -> Result<UiEffect, CommandError> {
+        let spec = self
+            .get_by_id(id)
+            .ok_or_else(|| CommandError::UnknownCommand(id.to_string()))?;
+        self.dispatch(&spec.command, session)
+    }
+
+    /// Validates completeness, non-empty metadata, and shortcut/id uniqueness.
+    pub fn validate(&self) -> Result<(), Vec<String>> {
+        let mut errors = Vec::new();
+        let mut seen_ids = HashSet::new();
+        let mut seen_shortcuts = HashSet::new();
+
+        for s in &self.specs {
+            if s.id.trim().is_empty() {
+                errors.push("command has empty id".to_string());
+            } else if !seen_ids.insert(s.id.as_str()) {
+                errors.push(format!("duplicate command id '{}'", s.id));
+            }
+            if s.label_key.trim().is_empty() {
+                errors.push(format!("command '{}' has empty label_key", s.id));
+            }
+            if s.default_label.trim().is_empty() {
+                errors.push(format!("command '{}' has empty default_label", s.id));
+            }
+            for sc in s.shortcut.iter().chain(s.alt_shortcuts.iter()) {
+                if !seen_shortcuts.insert(*sc) {
+                    errors.push(format!(
+                        "duplicate shortcut '{}' on command '{}'",
+                        sc.display_label(),
+                        s.id
+                    ));
+                }
+            }
+        }
+
+        for builtin in Command::all_builtin() {
+            if self.get_by_command(&builtin).is_none() {
+                errors.push(format!("missing built-in command {builtin:?}"));
+            }
+        }
+
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spec(
+    id: &str,
+    command: Command,
+    label_key: &str,
+    default_label: &str,
+    shortcut: Option<Shortcut>,
+    alt_shortcuts: Vec<Shortcut>,
+    category: CommandCategory,
+    menu_group: Option<MenuBarGroup>,
+    inspector_tab: Option<InspectorTab>,
+) -> CommandSpec {
+    CommandSpec {
+        id: id.to_string(),
+        command,
+        label_key: label_key.to_string(),
+        default_label: default_label.to_string(),
+        shortcut,
+        alt_shortcuts,
+        category,
+        menu_group,
+        inspector_tab,
+        params: Vec::new(),
+    }
+}
+
+/// Simple case-normalized fuzzy scorer favoring exact prefix and contiguous matches.
+fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
+    if candidate == query {
+        return Some(1000);
+    }
+    if candidate.starts_with(query) {
+        return Some(500 - (candidate.len() - query.len()) as i32);
+    }
+    if let Some(pos) = candidate.find(query) {
+        return Some(300 - pos as i32 - (candidate.len() - query.len()) as i32 / 2);
+    }
+    let mut score = 0i32;
+    let mut last_match: Option<usize> = None;
+    let mut q_chars = query.chars().peekable();
+    for (idx, c) in candidate.chars().enumerate() {
+        if q_chars.peek() == Some(&c) {
+            q_chars.next();
+            score += 10;
+            if let Some(prev) = last_match {
+                if idx == prev + 1 {
+                    score += 8;
+                }
+            }
+            last_match = Some(idx);
+        }
+    }
+    if q_chars.peek().is_none() {
+        Some(score - (candidate.len() - query.len()) as i32 / 4)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_command_registry_validates_with_no_duplicate_shortcuts_or_ids() {
+        let reg = CommandRegistry::with_defaults();
+        assert!(reg.validate().is_ok(), "errors: {:?}", reg.validate());
+
+        // Every lean menu group has at least one item.
+        for group in MenuBarGroup::ALL {
+            assert!(
+                !reg.menu_items(group).is_empty(),
+                "menu group {group:?} should not be empty"
+            );
+        }
+
+        // Every InspectorTab has a focus command.
+        for tab in InspectorTab::ALL {
+            let cmd = Command::FocusInspectorTab(tab);
+            let spec = reg
+                .get_by_command(&cmd)
+                .unwrap_or_else(|| panic!("missing command for {tab:?}"));
+            assert_eq!(spec.inspector_tab, Some(tab));
+        }
+
+        // Letter key casing normalizes to the same shortcut.
+        assert_eq!(
+            Shortcut::single(KeyCode::char('r')),
+            Shortcut::single(KeyCode::Char('R'))
+        );
+    }
+
+    #[test]
+    fn command_registry_rejects_duplicate_id_and_shortcut() {
+        let mut reg = CommandRegistry::with_defaults();
+        let dup_id = spec(
+            "view.reset",
+            Command::Custom("dup-id".to_string()),
+            "cmd-dup",
+            "Duplicate ID",
+            None,
+            vec![],
+            CommandCategory::View,
+            None,
+            None,
+        );
+        assert_eq!(
+            reg.register(dup_id),
+            Err(CommandError::DuplicateId("view.reset".to_string()))
+        );
+
+        let dup_sc = spec(
+            "custom.dup-shortcut",
+            Command::Custom("custom.dup-shortcut".to_string()),
+            "cmd-dup-sc",
+            "Duplicate Shortcut",
+            Some(Shortcut::single(KeyCode::char('r'))),
+            vec![],
+            CommandCategory::View,
+            None,
+            None,
+        );
+        assert_eq!(
+            reg.register(dup_sc),
+            Err(CommandError::DuplicateShortcut(Shortcut::single(
+                KeyCode::Char('R')
+            )))
+        );
+
+        // Alt shortcuts also collide with existing primary/alt shortcuts.
+        let dup_alt = spec(
+            "custom.dup-alt",
+            Command::Custom("custom.dup-alt".to_string()),
+            "cmd-dup-alt",
+            "Duplicate Alt",
+            None,
+            vec![Shortcut::single(KeyCode::char('f'))],
+            CommandCategory::View,
+            None,
+            None,
+        );
+        assert_eq!(
+            reg.register(dup_alt),
+            Err(CommandError::DuplicateShortcut(Shortcut::single(
+                KeyCode::Char('F')
+            )))
+        );
+    }
+
+    #[test]
+    fn command_registry_focus_gating_suppresses_single_key_shortcuts() {
+        let reg = CommandRegistry::with_defaults();
+        let tab = Shortcut::single(KeyCode::Tab);
+        let zen_f = Shortcut::single(KeyCode::char('f'));
+        let reset_r = Shortcut::single(KeyCode::char('r'));
+        let cmd_k = Shortcut::primary(KeyCode::char('k'));
+        let shift_p = Shortcut::shift(KeyCode::char('p'));
+
+        assert!(reg.lookup_shortcut(tab, false).is_some());
+        assert!(reg.lookup_shortcut(zen_f, false).is_some());
+        assert!(reg.lookup_shortcut(reset_r, false).is_some());
+        assert!(reg.lookup_shortcut(tab, true).is_none());
+        assert!(reg.lookup_shortcut(zen_f, true).is_none());
+        assert!(reg.lookup_shortcut(reset_r, true).is_none());
+
+        assert_eq!(
+            reg.lookup_shortcut(cmd_k, true).map(|s| s.id.as_str()),
+            Some("window.command-palette")
+        );
+        assert_eq!(
+            reg.lookup_shortcut(shift_p, true).map(|s| s.id.as_str()),
+            Some("color.prev-palette")
+        );
+    }
+
+    #[test]
+    fn command_registry_fuzzy_search_and_dispatch() {
+        let mut reg = CommandRegistry::with_defaults();
+        let results = reg.search("zen");
+        assert!(!results.is_empty());
+        assert_eq!(results[0].id, "view.toggle-zen");
+
+        assert_eq!(reg.search("").len(), reg.specs().len());
+
+        let mut session = SessionController::new();
+        assert!(session.state().palette.smooth_coloring);
+        reg.dispatch(&Command::ToggleSmoothColoring, &mut session)
+            .unwrap();
+        assert!(!session.state().palette.smooth_coloring);
+
+        reg.dispatch_by_id("color.next-palette", &mut session)
+            .unwrap();
+        assert_eq!(session.state().palette.preset_index, 1);
+
+        reg.dispatch_by_id("color.prev-palette", &mut session)
+            .unwrap();
+        assert_eq!(session.state().palette.preset_index, 0);
+
+        reg.dispatch(&Command::SpeedUp, &mut session).unwrap();
+        assert!((session.kinematics().speed_multiplier() - 1.25).abs() < 1e-12);
+
+        let custom_spec = spec(
+            "custom.test-action",
+            Command::Custom("custom.test-action".to_string()),
+            "cmd-custom-test",
+            "Custom Test Action",
+            None,
+            vec![],
+            CommandCategory::Calculation,
+            None,
+            None,
+        );
+        reg.register_with_handler(
+            custom_spec,
+            Box::new(|s| {
+                s.toggle_periodicity();
+                Ok(UiEffect::CustomAction {
+                    id: "custom.test-action".to_string(),
+                })
+            }),
+        )
+        .unwrap();
+
+        assert!(session.state().calculation.use_periodicity);
+        let eff = reg.dispatch_by_id("custom.test-action", &mut session).unwrap();
+        assert_eq!(
+            eff,
+            UiEffect::CustomAction {
+                id: "custom.test-action".to_string()
+            }
+        );
+        assert!(!session.state().calculation.use_periodicity);
+
+        assert!(matches!(
+            reg.dispatch_by_id("does.not.exist", &mut session),
+            Err(CommandError::UnknownCommand(_))
+        ));
+    }
+}

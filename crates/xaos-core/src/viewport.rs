@@ -345,6 +345,44 @@ impl Viewport {
         self.span_y = new_span_y;
     }
 
+    /// Shifts the viewport center by complex offset `(dx, dy)` relative to the current center,
+    /// upgrading `BigFixed` precision as needed for the current span.
+    pub fn pan_by_offset(&mut self, dx: f64, dy: f64) {
+        if !(dx.is_finite() && dy.is_finite()) {
+            return;
+        }
+        let target_frac = BigFixed::required_frac_limbs(self.span_x.min(self.span_y));
+        if self.center_x.frac_limbs() < target_frac {
+            self.center_x = self.center_x.with_precision(target_frac);
+            self.center_y = self.center_y.with_precision(target_frac);
+        }
+        self.center_x = self.center_x.add_f64(dx);
+        self.center_y = self.center_y.add_f64(dy);
+    }
+
+    /// Zooms to a box centered at offset `(center_dx, center_dy)` with complex spans
+    /// `(span_x, span_y)`, clamping spans and upgrading `BigFixed` precision as needed.
+    pub fn zoom_to_box(&mut self, center_dx: f64, center_dy: f64, span_x: f64, span_y: f64) {
+        if !(center_dx.is_finite()
+            && center_dy.is_finite()
+            && span_x.is_finite()
+            && span_y.is_finite())
+        {
+            return;
+        }
+        let new_span_x = span_x.abs().clamp(Self::MIN_SPAN, Self::MAX_SPAN);
+        let new_span_y = span_y.abs().clamp(Self::MIN_SPAN, Self::MAX_SPAN);
+        let target_frac = BigFixed::required_frac_limbs(new_span_x.min(new_span_y));
+        if self.center_x.frac_limbs() < target_frac {
+            self.center_x = self.center_x.with_precision(target_frac);
+            self.center_y = self.center_y.with_precision(target_frac);
+        }
+        self.center_x = self.center_x.add_f64(center_dx);
+        self.center_y = self.center_y.add_f64(center_dy);
+        self.span_x = new_span_x;
+        self.span_y = new_span_y;
+    }
+
     /// Convenience wrapper scaling around an absolute `f64` coordinate (for shallow zooms).
     pub fn zoom_toward(&mut self, focus_x: f64, focus_y: f64, scale_factor: f64) {
         let dx = focus_x - self.center_x.to_f64();
