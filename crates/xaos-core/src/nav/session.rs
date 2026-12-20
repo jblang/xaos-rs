@@ -303,6 +303,14 @@ impl SessionController {
         self.dirty
     }
 
+    /// Returns pending dirty flags and clears them (for async render-thread dispatch).
+    #[inline]
+    pub fn take_dirty_flags(&mut self) -> SessionDirtyFlags {
+        let flags = self.dirty;
+        self.dirty.clear();
+        flags
+    }
+
     #[inline]
     pub fn presets(&self) -> &[(&'static str, TrueColorPalette)] {
         &self.presets

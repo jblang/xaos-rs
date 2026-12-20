@@ -98,11 +98,33 @@ impl fmt::Display for RegistryError {
 impl std::error::Error for RegistryError {}
 
 /// Context passed to [`InspectorSection::show`].
-///
-/// Phase 2 attaches `ui: &'a mut egui::Ui` here without breaking the trait signature.
 pub struct InspectorUiContext<'a> {
     pub active_tab: InspectorTab,
     pub locale: &'a str,
+    #[cfg(feature = "gui")]
+    pub ui: Option<&'a mut egui::Ui>,
+}
+
+impl<'a> InspectorUiContext<'a> {
+    /// Creates a headless context for unit tests or non-GUI callers.
+    pub fn headless(active_tab: InspectorTab, locale: &'a str) -> Self {
+        Self {
+            active_tab,
+            locale,
+            #[cfg(feature = "gui")]
+            ui: None,
+        }
+    }
+
+    /// Creates a context backed by a live `egui::Ui`.
+    #[cfg(feature = "gui")]
+    pub fn with_egui(active_tab: InspectorTab, locale: &'a str, ui: &'a mut egui::Ui) -> Self {
+        Self {
+            active_tab,
+            locale,
+            ui: Some(ui),
+        }
+    }
 }
 
 /// Pluggable section rendered inside one of the five [`InspectorTab`] panels.
@@ -217,9 +239,50 @@ pub struct CanvasOverlayContext<'a> {
     pub pixels_per_point: f32,
     pub zen_mode: bool,
     pub locale: &'a str,
+    #[cfg(feature = "gui")]
+    pub painter: Option<&'a egui::Painter>,
 }
 
 impl<'a> CanvasOverlayContext<'a> {
+    /// Creates a headless overlay context for unit tests or non-GUI callers.
+    pub fn headless(
+        canvas_rect: CanvasRect,
+        framebuffer_size: (usize, usize),
+        pixels_per_point: f32,
+        zen_mode: bool,
+        locale: &'a str,
+    ) -> Self {
+        Self {
+            canvas_rect,
+            framebuffer_size,
+            pixels_per_point,
+            zen_mode,
+            locale,
+            #[cfg(feature = "gui")]
+            painter: None,
+        }
+    }
+
+    /// Creates an overlay context backed by a live `egui::Painter`.
+    #[cfg(feature = "gui")]
+    pub fn with_egui(
+        canvas_rect: CanvasRect,
+        framebuffer_size: (usize, usize),
+        pixels_per_point: f32,
+        zen_mode: bool,
+        locale: &'a str,
+        painter: &'a egui::Painter,
+    ) -> Self {
+        Self {
+            canvas_rect,
+            framebuffer_size,
+            pixels_per_point,
+            zen_mode,
+            locale,
+            painter: Some(painter),
+        }
+    }
+
     /// Maps a logical UI coordinate `(logical_x, logical_y)` inside `canvas_rect`
     /// to physical framebuffer pixel coordinates `(px_x, px_y)`.
     pub fn logical_to_physical(&self, logical_x: f32, logical_y: f32) -> (f64, f64) {
@@ -608,10 +671,7 @@ mod tests {
         assert_eq!(reg.section_ids(), vec!["view.a", "view.b", "color.main"]);
 
         let mut session = SessionController::new();
-        let mut ctx = InspectorUiContext {
-            active_tab: InspectorTab::Fractal,
-            locale: "en-US",
-        };
+        let mut ctx = InspectorUiContext::headless(InspectorTab::Fractal, "en-US");
         reg.show_tab(InspectorTab::View, &mut ctx, &mut session);
         assert_eq!(*log.lock().unwrap(), vec!["view.a", "view.b"]);
     }
@@ -659,24 +719,24 @@ mod tests {
         assert_eq!(reg.overlay_ids(), vec!["disabled", "zoom-box", "hud"]);
 
         let session = SessionController::new();
-        let mut normal_ctx = CanvasOverlayContext {
-            canvas_rect: CanvasRect::new(0.0, 0.0, 800.0, 600.0),
-            framebuffer_size: (800, 600),
-            pixels_per_point: 1.0,
-            zen_mode: false,
-            locale: "en-US",
-        };
+        let mut normal_ctx = CanvasOverlayContext::headless(
+            CanvasRect::new(0.0, 0.0, 800.0, 600.0),
+            (800, 600),
+            1.0,
+            false,
+            "en-US",
+        );
         reg.paint_all(&mut normal_ctx, &session);
         assert_eq!(*log.lock().unwrap(), vec!["zoom-box", "hud"]);
 
         log.lock().unwrap().clear();
-        let mut zen_ctx = CanvasOverlayContext {
-            canvas_rect: CanvasRect::new(0.0, 0.0, 800.0, 600.0),
-            framebuffer_size: (800, 600),
-            pixels_per_point: 1.0,
-            zen_mode: true,
-            locale: "en-US",
-        };
+        let mut zen_ctx = CanvasOverlayContext::headless(
+            CanvasRect::new(0.0, 0.0, 800.0, 600.0),
+            (800, 600),
+            1.0,
+            true,
+            "en-US",
+        );
         reg.paint_all(&mut zen_ctx, &session);
         assert_eq!(*log.lock().unwrap(), vec!["zoom-box"]);
     }
@@ -688,13 +748,13 @@ mod tests {
             let logical_h = 600.0_f32;
             let fb_w = (logical_w * scale) as usize;
             let fb_h = (logical_h * scale) as usize;
-            let ctx = CanvasOverlayContext {
-                canvas_rect: CanvasRect::new(24.0, 12.0, logical_w, logical_h),
-                framebuffer_size: (fb_w, fb_h),
-                pixels_per_point: scale,
-                zen_mode: false,
-                locale: "en-US",
-            };
+            let ctx = CanvasOverlayContext::headless(
+                CanvasRect::new(24.0, 12.0, logical_w, logical_h),
+                (fb_w, fb_h),
+                scale,
+                false,
+                "en-US",
+            );
 
             let (px, py) = ctx.logical_to_physical(224.0, 162.0);
             assert!((px - 200.0 * scale as f64).abs() < 1e-4);

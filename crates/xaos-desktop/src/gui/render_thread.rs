@@ -1,0 +1,385 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// xaos-rs — real-time interactive fractal zoomer
+// Copyright (C) 2026 J.B. Langston
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+//! Dedicated background render thread running [`ZoomEngine`] off the UI thread.
+//!
+//! Uses a latest-request mailbox with automatic settled refinement and recycled
+//! RGBA frame buffers so the `egui` studio shell stays responsive at 60–120 Hz.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use xaos_core::nav::CalculationSettings;
+use xaos_core::palette::{TrueColor, TrueColorPalette};
+use xaos_core::viewport::Viewport;
+use xaos_core::zoom::{FrameStats, ZoomEngine};
+
+const INTERACTIVE_FRAME_BUDGET: Duration = Duration::from_millis(20);
+
+/// Snapshot of state sent from the UI thread to the background [`RenderWorker`].
+#[derive(Clone, Debug)]
+pub struct RenderRequest {
+    pub generation: u64,
+    pub width: usize,
+    pub height: usize,
+    pub viewport: Viewport,
+    pub calculation: CalculationSettings,
+    pub palette_preset_index: usize,
+    pub smooth_coloring: bool,
+    pub palette_phase: f32,
+    pub invalidate: bool,
+    pub iter_biased_down: bool,
+    pub interactive: bool,
+}
+
+/// Completed RGBA8 frame produced by the background [`RenderWorker`].
+#[derive(Clone, Debug)]
+pub struct CompletedFrame {
+    pub generation: u64,
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+    pub stats: FrameStats,
+    pub frame_ms: f64,
+    pub has_pending_work: bool,
+}
+
+/// Converts packed `0x00RRGGBB` truecolor pixels into unmultiplied RGBA8 bytes.
+pub fn pack_truecolor_to_rgba(pixels: &[TrueColor], out: &mut Vec<u8>) {
+    let needed = pixels.len().saturating_mul(4);
+    out.resize(needed, 255);
+    for (dst, &px) in out.chunks_exact_mut(4).zip(pixels.iter()) {
+        dst[0] = ((px >> 16) & 0xFF) as u8;
+        dst[1] = ((px >> 8) & 0xFF) as u8;
+        dst[2] = (px & 0xFF) as u8;
+        dst[3] = 255;
+    }
+}
+
+/// Background worker owning a [`ZoomEngine`] and producing double-buffered RGBA frames.
+pub struct RenderWorker {
+    pending: Arc<(Mutex<Option<RenderRequest>>, Condvar)>,
+    completed: Arc<Mutex<Option<CompletedFrame>>>,
+    recycle_buf: Arc<Mutex<Option<Vec<u8>>>>,
+    shutdown: Arc<AtomicBool>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl RenderWorker {
+    /// Spawns a dedicated render thread. `on_frame_ready` is invoked after each
+    /// completed frame (typically calling `egui::Context::request_repaint()`).
+    pub fn spawn(
+        initial_width: usize,
+        initial_height: usize,
+        on_frame_ready: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        let pending = Arc::new((Mutex::new(None::<RenderRequest>), Condvar::new()));
+        let completed = Arc::new(Mutex::new(None::<CompletedFrame>));
+        let recycle_buf = Arc::new(Mutex::new(None::<Vec<u8>>));
+        let shutdown = Arc::new(AtomicBool::new(false));
+
+        let pending_t = Arc::clone(&pending);
+        let completed_t = Arc::clone(&completed);
+        let recycle_t = Arc::clone(&recycle_buf);
+        let shutdown_t = Arc::clone(&shutdown);
+
+        let init_w = initial_width.max(1);
+        let init_h = initial_height.max(1);
+
+        let handle = thread::Builder::new()
+            .name("xaos-render".to_string())
+            .spawn(move || {
+                worker_loop(
+                    init_w,
+                    init_h,
+                    pending_t,
+                    completed_t,
+                    recycle_t,
+                    shutdown_t,
+                    on_frame_ready,
+                );
+            })
+            .expect("failed to spawn xaos-render thread");
+
+        Self {
+            pending,
+            completed,
+            recycle_buf,
+            shutdown,
+            handle: Some(handle),
+        }
+    }
+
+    /// Submits a render request, coalescing with any unconsumed pending request while
+    /// preserving `invalidate` and `iter_biased_down` flags.
+    pub fn submit(&self, mut req: RenderRequest) {
+        let (lock, cvar) = &*self.pending;
+        let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(prev) = slot.take() {
+            req.invalidate |= prev.invalidate;
+            req.iter_biased_down |= prev.iter_biased_down;
+        }
+        *slot = Some(req);
+        cvar.notify_one();
+    }
+
+    /// Takes the most recently completed frame, if any.
+    pub fn take_latest_frame(&self) -> Option<CompletedFrame> {
+        self.completed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+    }
+
+    /// Returns a previously uploaded RGBA buffer to the worker for reuse.
+    pub fn recycle_rgba(&self, buf: Vec<u8>) {
+        let mut slot = self.recycle_buf.lock().unwrap_or_else(|e| e.into_inner());
+        *slot = Some(buf);
+    }
+}
+
+impl Drop for RenderWorker {
+    fn drop(&mut self) {
+        self.shutdown.store(true, Ordering::Release);
+        let (_, cvar) = &*self.pending;
+        cvar.notify_all();
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn worker_loop(
+    init_w: usize,
+    init_h: usize,
+    pending: Arc<(Mutex<Option<RenderRequest>>, Condvar)>,
+    completed: Arc<Mutex<Option<CompletedFrame>>>,
+    recycle_buf: Arc<Mutex<Option<Vec<u8>>>>,
+    shutdown: Arc<AtomicBool>,
+    on_frame_ready: Arc<dyn Fn() + Send + Sync>,
+) {
+    let presets = TrueColorPalette::presets();
+    let default_calc = CalculationSettings::default();
+    let default_vp = Viewport::mandelbrot_default();
+    let mut engine = ZoomEngine::new(
+        init_w,
+        init_h,
+        default_calc.to_mandelbrot_config(&default_vp),
+        presets[0].1.clone(),
+    );
+    engine.set_smooth_coloring(true);
+
+    let mut active_palette_idx: usize = 0;
+    let mut last_max_iter: u32 = default_calc.effective_max_iterations(&default_vp);
+    let mut continue_req: Option<RenderRequest> = None;
+
+    loop {
+        if shutdown.load(Ordering::Acquire) {
+            break;
+        }
+
+        let req = {
+            let (lock, cvar) = &*pending;
+            let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if shutdown.load(Ordering::Acquire) {
+                    return;
+                }
+                if let Some(next) = slot.take() {
+                    continue_req = None;
+                    break next;
+                }
+                if let Some(refine) = continue_req.take() {
+                    break refine;
+                }
+                slot = cvar.wait(slot).unwrap_or_else(|e| e.into_inner());
+            }
+        };
+
+        let w = req.width.max(1);
+        let h = req.height.max(1);
+        if w != engine.width() || h != engine.height() {
+            engine.resize(w, h);
+        }
+
+        if req.invalidate {
+            engine.invalidate();
+        }
+
+        // Sync calculation config (excluding max_iterations handled below).
+        let mut cfg = engine.config();
+        cfg.bailout_radius_sq = req.calculation.bailout_radius_sq.max(4.0);
+        cfg.use_periodicity = req.calculation.use_periodicity;
+        engine.set_config(cfg);
+
+        if req.calculation.adaptive_solid_guess {
+            engine.set_adaptive_solid_guess(true);
+        } else {
+            engine.set_solid_guess_range(req.calculation.solid_guess_range);
+        }
+        engine.set_force_perturbation(req.calculation.force_perturbation);
+
+        // Sync iteration limit smoothly unless invalidated or biased downward.
+        let target_iter = req.calculation.effective_max_iterations(&req.viewport);
+        let current_iter = last_max_iter.max(1);
+        if req.invalidate || req.iter_biased_down {
+            engine.set_max_iterations(target_iter);
+        } else if target_iter > current_iter.saturating_add(current_iter / 4)
+            || target_iter < current_iter.saturating_sub(current_iter / 3)
+        {
+            engine.update_max_iterations_smooth(target_iter);
+        }
+
+        // Sync palette, smooth coloring, and phase.
+        engine.set_smooth_coloring(req.smooth_coloring);
+        let preset_idx = req.palette_preset_index % presets.len();
+        if preset_idx != active_palette_idx {
+            active_palette_idx = preset_idx;
+            engine.set_palette_phase_deferred(req.palette_phase);
+            engine.set_palette(presets[preset_idx].1.clone());
+        } else {
+            engine.set_palette_phase_deferred(req.palette_phase);
+        }
+
+        let rect = req.viewport.complex_rect(w, h);
+        let budget = if req.interactive {
+            Some(INTERACTIVE_FRAME_BUDGET)
+        } else {
+            None
+        };
+
+        let t0 = Instant::now();
+        let stats = engine.render_frame(rect, budget);
+        let frame_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        last_max_iter = stats.max_iterations;
+
+        let mut rgba = recycle_buf
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .unwrap_or_default();
+        pack_truecolor_to_rgba(engine.pixels(), &mut rgba);
+
+        let has_pending_work = engine.has_pending_work();
+        let frame = CompletedFrame {
+            generation: req.generation,
+            width: w,
+            height: h,
+            rgba,
+            stats,
+            frame_ms,
+            has_pending_work,
+        };
+
+        let old_frame = {
+            let mut slot = completed.lock().unwrap_or_else(|e| e.into_inner());
+            slot.replace(frame)
+        };
+        if let Some(old) = old_frame {
+            let mut rslot = recycle_buf.lock().unwrap_or_else(|e| e.into_inner());
+            *rslot = Some(old.rgba);
+        }
+
+        on_frame_ready();
+
+        // Automatically run a settled refinement pass if this frame was interactive,
+        // timed out, or still has background orbit/interior refinement pending.
+        if req.interactive || stats.incomplete || has_pending_work {
+            let mut next = req;
+            next.invalidate = false;
+            next.iter_biased_down = false;
+            next.interactive = false;
+            continue_req = Some(next);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn pack_truecolor_to_rgba_preserves_rgb_and_opaque_alpha() {
+        let pixels = [0x0012_3456, 0x00AB_CDEF, 0x0000_0000];
+        let mut rgba = Vec::new();
+        pack_truecolor_to_rgba(&pixels, &mut rgba);
+        assert_eq!(
+            rgba,
+            vec![0x12, 0x34, 0x56, 0xFF, 0xAB, 0xCD, 0xEF, 0xFF, 0x00, 0x00, 0x00, 0xFF]
+        );
+    }
+
+    #[test]
+    fn render_worker_renders_frame_coalesces_requests_and_shuts_down_cleanly() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_cb = Arc::clone(&hits);
+        let worker = RenderWorker::spawn(
+            64,
+            48,
+            Arc::new(move || {
+                hits_cb.fetch_add(1, Ordering::Relaxed);
+            }),
+        );
+
+        let base = RenderRequest {
+            generation: 1,
+            width: 64,
+            height: 48,
+            viewport: Viewport::mandelbrot_default(),
+            calculation: CalculationSettings::default(),
+            palette_preset_index: 0,
+            smooth_coloring: true,
+            palette_phase: 0.0,
+            invalidate: true,
+            iter_biased_down: false,
+            interactive: false,
+        };
+        let mut newer = base.clone();
+        newer.generation = 2;
+        newer.invalidate = false;
+
+        worker.submit(base);
+        worker.submit(newer);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let frame = loop {
+            if let Some(f) = worker.take_latest_frame() {
+                if f.generation == 2 {
+                    break f;
+                }
+                worker.recycle_rgba(f.rgba);
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for RenderWorker frame"
+            );
+            thread::sleep(Duration::from_millis(5));
+        };
+
+        assert_eq!(frame.width, 64);
+        assert_eq!(frame.height, 48);
+        assert_eq!(frame.rgba.len(), 64 * 48 * 4);
+        assert!(frame.stats.max_iterations > 0);
+        assert!(hits.load(Ordering::Relaxed) >= 1);
+        worker.recycle_rgba(frame.rgba);
+        drop(worker);
+    }
+}

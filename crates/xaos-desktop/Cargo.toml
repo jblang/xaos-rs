@@ -9,6 +9,14 @@ description = "Desktop frontend and studio shell for xaos-rs"
 name = "xaos-rs"
 path = "src/main.rs"
 
+[features]
+default = ["gui", "clipboard"]
+gui = ["dep:eframe", "dep:egui", "dep:rfd"]
+clipboard = ["dep:arboard"]
+
 [dependencies]
 xaos-core = { path = "../xaos-core" }
-minifb = "0.27"
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "wgpu", "x11", "wayland"], optional = true }
+egui = { version = "0.31", optional = true }
+rfd = { version = "0.15", optional = true }
+arboard = { version = "3.4", optional = true }
