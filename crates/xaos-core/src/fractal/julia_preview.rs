@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// xaos-rs — real-time interactive fractal zoomer
+// Copyright (C) 2026 J.B. Langston
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+//! Fast 4-wide SIMD formula thumbnail rendering and cached live Julia preview
+//! renderer sharing a compact persistent worker pool.
+
+use crate::bigfixed::BigFixed;
+use crate::palette::{FractalSample, TrueColor, TrueColorPalette};
+use crate::viewport::Viewport;
+use crate::zoom::WorkerPool;
+
+use super::{FormulaEvaluator, FormulaId, FractalMode, FractalSpec, PixelEvaluator, PlaneTransform};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PreviewKey {
+    formula: FormulaId,
+    seed_re_bits: u64,
+    seed_im_bits: u64,
+    plane: PlaneTransform,
+    bailout_bits: u64,
+    max_iterations: u32,
+    width: usize,
+    height: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ColorKey {
+    palette_len: usize,
+    first_ext: TrueColor,
+    mid_ext: TrueColor,
+    smooth: bool,
+    phase_bits: u32,
+}
+
+impl ColorKey {
+    fn from_palette(palette: &TrueColorPalette, smooth: bool, phase: f32) -> Self {
+        let len = palette.cycle_len();
+        Self {
+            palette_len: len,
+            first_ext: palette.exterior(0),
+            mid_ext: palette.exterior((len / 2) as u32),
+            smooth,
+            phase_bits: phase.to_bits(),
+        }
+    }
+}
+
+/// Renders a compact truecolor thumbnail for `formula` using its default view and mode.
+pub fn render_formula_thumbnail(
+    formula: FormulaId,
+    width: usize,
+    height: usize,
+    max_iterations: u32,
+    palette: &TrueColorPalette,
+) -> Vec<TrueColor> {
+    if width == 0 || height == 0 {
+        return Vec::new();
+    }
+
+    let mut spec = FractalSpec::for_formula(formula);
+    spec.max_iterations = max_iterations.max(16);
+    spec.use_periodicity = false;
+
+    let rect = Viewport::for_formula(formula).complex_rect(width, height);
+    let evaluator = FormulaEvaluator::from_spec(&spec, 0.0);
+    let origin_x = rect.origin_x.to_f64();
+    let origin_y = rect.origin_y.to_f64();
+    let step_x = rect.width() / width as f64;
+    let step_y = rect.height() / height as f64;
+
+    let mut pixels = vec![0; width * height];
+    for y in 0..height {
+        let cy = origin_y - rect.half_height + y as f64 * step_y;
+        let row = &mut pixels[y * width..(y + 1) * width];
+        let mut x = 0usize;
+        while x + 4 <= width {
+            let x0 = origin_x - rect.half_width + x as f64 * step_x;
+            let cx4 = [x0, x0 + step_x, x0 + 2.0 * step_x, x0 + 3.0 * step_x];
+            let s4 = evaluator.evaluate_4_samples(cx4, [cy; 4], false);
+            for lane in 0..4 {
+                row[x + lane] = palette.color_of_prewrapped(s4[lane], true, 0.0);
+            }
+            x += 4;
+        }
+        while x < width {
+            let cx = origin_x - rect.half_width + x as f64 * step_x;
+            let s = evaluator.evaluate_sample(cx, cy, false);
+            row[x] = palette.color_of_prewrapped(s, true, 0.0);
+            x += 1;
+        }
+    }
+
+    pixels
+}
+
+/// Interactive truecolor Julia preview renderer with sample caching, 180° origin-symmetry
+/// mirroring (zero seam at `x = 0`), and instant palette recoloring.
+pub struct JuliaPreviewRenderer {
+    pool: WorkerPool,
+    samples: Vec<FractalSample>,
+    pixels: Vec<TrueColor>,
+    last_sample_key: Option<PreviewKey>,
+    last_color_key: Option<ColorKey>,
+}
+
+impl Default for JuliaPreviewRenderer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl JuliaPreviewRenderer {
+    pub fn new() -> Self {
+        let num_threads = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(1, 4))
+            .unwrap_or(1);
+        Self {
+            pool: WorkerPool::new(num_threads),
+            samples: Vec::new(),
+            pixels: Vec::new(),
+            last_sample_key: None,
+            last_color_key: None,
+        }
+    }
+
+    /// Renders a live Julia preview for `(seed_re, seed_im)` using `base_spec`'s formula,
+    /// plane, and bailout settings, returning the cached packed `0x00RRGGBB` buffer.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_julia(
+        &mut self,
+        base_spec: &FractalSpec,
+        seed_re: f64,
+        seed_im: f64,
+        width: usize,
+        height: usize,
+        max_iterations: u32,
+        palette: &TrueColorPalette,
+        smooth: bool,
+        palette_phase: f32,
+    ) -> &[TrueColor] {
+        if width == 0 || height == 0 {
+            self.pixels.clear();
+            return &self.pixels;
+        }
+
+        let bailout_sq = base_spec.bailout_sq.max(4.0);
+        let max_iter = max_iterations.clamp(32, 256);
+        let sample_key = PreviewKey {
+            formula: base_spec.formula,
+            seed_re_bits: seed_re.to_bits(),
+            seed_im_bits: seed_im.to_bits(),
+            plane: base_spec.plane,
+            bailout_bits: bailout_sq.to_bits(),
+            max_iterations: max_iter,
+            width,
+            height,
+        };
+        let color_key = ColorKey::from_palette(palette, smooth, palette_phase);
+
+        let needs_samples = self.last_sample_key != Some(sample_key)
+            || self.samples.len() != width * height;
+        let needs_color = needs_samples
+            || self.last_color_key != Some(color_key)
+            || self.pixels.len() != width * height;
+
+        if needs_samples {
+            let spec = FractalSpec {
+                formula: base_spec.formula,
+                mode: FractalMode::Julia {
+                    seed_re: BigFixed::from_f64(seed_re, 2),
+                    seed_im: BigFixed::from_f64(seed_im, 2),
+                },
+                plane: base_spec.plane,
+                z0_offset: (0.0, 0.0),
+                bailout_sq,
+                max_iterations: max_iter,
+                use_periodicity: false,
+            };
+
+            let vp = if base_spec.formula.meta().default_is_julia {
+                Viewport::for_formula(base_spec.formula)
+            } else {
+                Viewport {
+                    center_x: BigFixed::zero(2),
+                    center_y: BigFixed::zero(2),
+                    span_x: 3.2,
+                    span_y: 3.2,
+                }
+            };
+            let rect = vp.complex_rect(width, height);
+            let origin_x = rect.origin_x.to_f64();
+            let origin_y = rect.origin_y.to_f64();
+            let half_w = rect.half_width;
+            let half_h = rect.half_height;
+            let step_x = rect.width() / width as f64;
+            let step_y = rect.height() / height as f64;
+
+            let evaluator = PixelEvaluator::Standard {
+                evaluator: FormulaEvaluator::from_spec(&spec, 0.0),
+                origin_x,
+                origin_y,
+                plane: spec.plane,
+            };
+
+            self.samples.resize(width * height, FractalSample::default());
+            let origin_sym = spec.symmetry().origin_point == Some((0.0, 0.0))
+                && origin_x == 0.0
+                && origin_y == 0.0
+                && height >= 4;
+            let calc_rows = if origin_sym { height / 2 + 1 } else { height };
+
+            let target = &mut self.samples[..calc_rows * width];
+            self.pool.par_chunks_mut(target, width, |row_idx, row_out| {
+                let dy = -half_h + row_idx as f64 * step_y;
+                let mut x = 0usize;
+                while x + 4 <= width {
+                    let dx0 = -half_w + x as f64 * step_x;
+                    let dx4 = [dx0, dx0 + step_x, dx0 + 2.0 * step_x, dx0 + 3.0 * step_x];
+                    let s4 = evaluator.evaluate_4_samples(dx4, [dy; 4], false);
+                    row_out[x..x + 4].copy_from_slice(&s4);
+                    x += 4;
+                }
+                while x < width {
+                    let dx = -half_w + x as f64 * step_x;
+                    row_out[x] = evaluator.evaluate_sample(dx, dy, false);
+                    x += 1;
+                }
+            });
+
+            if origin_sym {
+                // Exact 180° origin reflection:
+                // dx[w - x] == -dx[x] for 1 <= x < w, while x = 0 has dx[0] = -half_w
+                // (no exact partner in 0..w), so evaluate column 0 directly to avoid a seam.
+                for dst_y in calc_rows..height {
+                    let src_y = height - dst_y;
+                    let dy = -half_h + dst_y as f64 * step_y;
+                    let src_off = src_y * width;
+                    let dst_off = dst_y * width;
+                    self.samples[dst_off] = evaluator.evaluate_sample(-half_w, dy, false);
+                    for x in 1..width {
+                        self.samples[dst_off + x] = self.samples[src_off + (width - x)];
+                    }
+                }
+            }
+
+            self.last_sample_key = Some(sample_key);
+            self.last_color_key = None;
+        }
+
+        if needs_color {
+            self.pixels.resize(width * height, 0);
+            let wrapped_phase = palette_phase.rem_euclid(palette.cycle_len() as f32);
+            for (dst, &sample) in self.pixels.iter_mut().zip(self.samples.iter()) {
+                *dst = palette.color_of_prewrapped(sample, smooth, wrapped_phase);
+            }
+            self.last_color_key = Some(color_key);
+        }
+
+        &self.pixels
+    }
+}

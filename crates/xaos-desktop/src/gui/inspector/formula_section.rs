@@ -16,23 +16,110 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! `Fractal` inspector section: 32-formula gallery selector and complex plane selector.
-//!
-//! Expanded in Plan 02 Phase 4 with thumbnails, `z0_offset`, and Julia Explorer controls.
+//! `Fractal` inspector section: thumbnail-backed 32-formula gallery,
+//! Parameter/Julia mode with `BigFixed` seeds, initial `z0_offset`, live
+//! Julia Explorer / Orbit Inspector toggles, and complex plane selector.
 
-use egui::RichText;
-use xaos_core::fractal::{FormulaCategory, FormulaId, PlaneTransform};
-use xaos_core::nav::SessionController;
+use std::collections::HashMap;
+
+use egui::{
+    Color32, CornerRadius, DragValue, RichText, Sense, Stroke, StrokeKind, TextEdit,
+    TextureHandle, TextureOptions, Vec2,
+};
+use xaos_core::bigfixed::BigFixed;
+use xaos_core::fractal::{
+    render_formula_thumbnail, FormulaCategory, FormulaId, FractalMode, PlaneTransform,
+};
+use xaos_core::nav::{JuliaExplorerMode, SessionController};
+use xaos_core::palette::TrueColorPalette;
 
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
+use crate::gui::render_thread::pack_truecolor_to_rgba;
 
-/// Formula and complex plane controls for the `Fractal` Inspector tab.
+const THUMB_W: usize = 48;
+const THUMB_H: usize = 36;
+const THUMB_WARMUP_PER_FRAME: usize = 4;
+
+const JULIA_PRESETS: [(&str, f64, f64); 4] = [
+    ("Dendrite", 0.0, 1.0),
+    ("Rabbit", -0.123, 0.745),
+    ("San Marco", -0.75, 0.0),
+    ("Siegel", -0.391, -0.587),
+];
+
+/// Parses decimal Julia seed strings into exact high-precision [`BigFixed`] values.
+pub fn parse_julia_seed_inputs(re_str: &str, im_str: &str) -> Result<(BigFixed, BigFixed), String> {
+    let re_s = re_str.trim();
+    let im_s = im_str.trim();
+    if re_s.is_empty() || im_s.is_empty() {
+        return Err("Seed Re and Im must both be provided".to_string());
+    }
+    let frac = BigFixed::required_frac_limbs_for_decimal(re_s)
+        .max(BigFixed::required_frac_limbs_for_decimal(im_s));
+    let re = BigFixed::from_decimal_str(re_s, frac)?;
+    let im = BigFixed::from_decimal_str(im_s, frac)?;
+    Ok((re, im))
+}
+
+/// Formula gallery, Julia seed editor, `z0_offset`, explorers, and plane controls
+/// for the `Fractal` Inspector tab.
 #[derive(Default)]
-pub struct FormulaInspectorSection;
+pub struct FormulaInspectorSection {
+    thumbnails: HashMap<FormulaId, TextureHandle>,
+    rgba_scratch: Vec<u8>,
+    selected_category: Option<FormulaCategory>,
+    search_query: String,
+    seed_re_draft: String,
+    seed_im_draft: String,
+    last_synced_seed: Option<(String, String)>,
+    seed_focused_prev_frame: bool,
+    seed_feedback: Option<(String, bool)>,
+}
 
 impl FormulaInspectorSection {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    fn warm_thumbnails(&mut self, ctx: &egui::Context) {
+        let mut built = 0usize;
+        let mut missing_more = false;
+        let palette = TrueColorPalette::xaos_default();
+
+        for id in FormulaId::ALL {
+            if self.thumbnails.contains_key(&id) {
+                continue;
+            }
+            if built >= THUMB_WARMUP_PER_FRAME {
+                missing_more = true;
+                break;
+            }
+            let pixels = render_formula_thumbnail(id, THUMB_W, THUMB_H, 64, &palette);
+            pack_truecolor_to_rgba(&pixels, &mut self.rgba_scratch);
+            let image = egui::ColorImage::from_rgba_unmultiplied(
+                [THUMB_W, THUMB_H],
+                &self.rgba_scratch,
+            );
+            let tex = ctx.load_texture(
+                format!("formula_thumb_{}", id.shortname()),
+                image,
+                TextureOptions::LINEAR,
+            );
+            self.thumbnails.insert(id, tex);
+            built += 1;
+        }
+
+        if missing_more {
+            ctx.request_repaint();
+        }
+    }
+
+    fn sync_seed_drafts(&mut self, re: &BigFixed, im: &BigFixed) {
+        let re_s = re.to_decimal_string(16);
+        let im_s = im.to_decimal_string(16);
+        self.seed_re_draft = re_s.clone();
+        self.seed_im_draft = im_s.clone();
+        self.last_synced_seed = Some((re_s, im_s));
     }
 }
 
@@ -62,49 +149,314 @@ impl InspectorSection for FormulaInspectorSection {
             return;
         };
 
-        ui.heading("Formula & Plane");
-        ui.add_space(4.0);
+        self.warm_thumbnails(ui.ctx());
 
         let active_formula = session.state().formula;
         let formula_meta = active_formula.meta();
+
+        ui.heading("Formula Gallery");
         ui.horizontal(|ui| {
             ui.label(RichText::new("Active:").strong());
             ui.label(formula_meta.display_name);
         });
         ui.add_space(4.0);
 
-        egui::ScrollArea::vertical()
-            .id_salt("formula_gallery_scroll")
-            .max_height(320.0)
-            .show(ui, |ui| {
-                for category in FormulaCategory::ALL {
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(category.display_name())
-                            .small()
-                            .strong()
-                            .color(ui.visuals().weak_text_color()),
-                    );
-                    for id in FormulaId::ALL {
-                        let meta = id.meta();
-                        if meta.category != category {
-                            continue;
-                        }
-                        let selected = id == active_formula;
-                        if ui
-                            .selectable_label(selected, format!("  {}", meta.display_name))
-                            .clicked()
-                            && !selected
-                        {
-                            session.set_formula(id);
-                        }
+        ui.add(
+            TextEdit::singleline(&mut self.search_query)
+                .hint_text("Search formulas...")
+                .desired_width(f32::INFINITY),
+        );
+        ui.add_space(3.0);
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
+            if ui
+                .selectable_label(self.selected_category.is_none(), "All")
+                .clicked()
+            {
+                self.selected_category = None;
+            }
+            for cat in FormulaCategory::ALL {
+                let short = match cat {
+                    FormulaCategory::Geometric => "IFS",
+                    other => other.display_name(),
+                };
+                if ui
+                    .selectable_label(self.selected_category == Some(cat), short)
+                    .clicked()
+                {
+                    self.selected_category = Some(cat);
+                }
+            }
+        });
+        ui.add_space(4.0);
+
+        let query = self.search_query.trim().to_ascii_lowercase();
+        let filtered: Vec<FormulaId> = FormulaId::ALL
+            .iter()
+            .copied()
+            .filter(|id| {
+                let meta = id.meta();
+                if let Some(cat) = self.selected_category {
+                    if meta.category != cat {
+                        return false;
                     }
                 }
+                if query.is_empty() {
+                    return true;
+                }
+                meta.display_name.to_ascii_lowercase().contains(&query)
+                    || meta.shortname.contains(&query)
+            })
+            .collect();
+
+        egui::ScrollArea::vertical()
+            .id_salt("formula_gallery_scroll")
+            .max_height(260.0)
+            .show(ui, |ui| {
+                egui::Grid::new("formula_gallery_grid")
+                    .num_columns(2)
+                    .spacing(Vec2::new(6.0, 6.0))
+                    .show(ui, |ui| {
+                        for (idx, id) in filtered.iter().copied().enumerate() {
+                            let meta = id.meta();
+                            let selected = id == active_formula;
+                            let card_w = ((ui.available_width() - 6.0) * 0.5).max(112.0);
+                            let card_size = Vec2::new(card_w, THUMB_H as f32 + 22.0);
+                            let (rect, resp) = ui.allocate_exact_size(card_size, Sense::click());
+
+                            let bg = if selected {
+                                Color32::from_rgba_unmultiplied(64, 128, 220, 72)
+                            } else if resp.hovered() {
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 22)
+                            } else {
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 10)
+                            };
+                            let border = if selected {
+                                Color32::from_rgb(100, 175, 255)
+                            } else {
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 28)
+                            };
+                            ui.painter().rect_filled(rect, CornerRadius::same(6), bg);
+                            ui.painter().rect_stroke(
+                                rect,
+                                CornerRadius::same(6),
+                                Stroke::new(if selected { 1.5_f32 } else { 1.0_f32 }, border),
+                                StrokeKind::Inside,
+                            );
+
+                            let thumb_rect = egui::Rect::from_center_size(
+                                egui::Pos2::new(rect.center().x, rect.min.y + 4.0 + THUMB_H as f32 * 0.5),
+                                Vec2::new(THUMB_W as f32, THUMB_H as f32),
+                            );
+                            if let Some(tex) = self.thumbnails.get(&id) {
+                                ui.painter().image(
+                                    tex.id(),
+                                    thumb_rect,
+                                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)),
+                                    Color32::WHITE,
+                                );
+                            } else {
+                                ui.painter().rect_filled(
+                                    thumb_rect,
+                                    CornerRadius::same(2),
+                                    Color32::from_rgb(24, 28, 36),
+                                );
+                            }
+
+                            ui.painter().text(
+                                egui::Pos2::new(rect.center().x, rect.max.y - 9.0),
+                                egui::Align2::CENTER_CENTER,
+                                meta.display_name,
+                                egui::FontId::proportional(10.5),
+                                if selected {
+                                    Color32::WHITE
+                                } else {
+                                    ui.visuals().text_color()
+                                },
+                            );
+
+                            if resp.clicked() && !selected {
+                                session.set_formula(id);
+                            }
+                            if idx % 2 == 1 {
+                                ui.end_row();
+                            }
+                        }
+                    });
             });
 
         ui.add_space(8.0);
         ui.separator();
 
+        // --- Mode & Julia Seed ---
+        ui.label(RichText::new("Mode & Julia Seed").strong());
+        ui.colored_label(
+            ui.visuals().weak_text_color(),
+            "Shortcut: M toggles Parameter / Julia",
+        );
+        let is_julia = session.state().mode.is_julia();
+        ui.horizontal(|ui| {
+            if ui.selectable_label(!is_julia, "Parameter").clicked() && is_julia {
+                session.set_mode(FractalMode::Parameter);
+            }
+            if ui.selectable_label(is_julia, "Julia").clicked() && !is_julia {
+                session.toggle_julia_mode(None);
+            }
+        });
+
+        if let FractalMode::Julia { seed_re, seed_im } = session.state().mode.clone() {
+            let cur_re = seed_re.to_decimal_string(16);
+            let cur_im = seed_im.to_decimal_string(16);
+            let external_changed = self
+                .last_synced_seed
+                .as_ref()
+                .map_or(true, |(r, i)| *r != cur_re || *i != cur_im);
+            if external_changed && !self.seed_focused_prev_frame {
+                self.sync_seed_drafts(&seed_re, &seed_im);
+            }
+
+            let mut commit_enter = false;
+            let mut focused = false;
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Re").small().monospace());
+                let r_re = ui.add(
+                    TextEdit::singleline(&mut self.seed_re_draft)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(f32::INFINITY),
+                );
+                focused |= r_re.has_focus();
+                if r_re.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    commit_enter = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Im").small().monospace());
+                let r_im = ui.add(
+                    TextEdit::singleline(&mut self.seed_im_draft)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(f32::INFINITY),
+                );
+                focused |= r_im.has_focus();
+                if r_im.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    commit_enter = true;
+                }
+            });
+            self.seed_focused_prev_frame = focused;
+
+            ui.horizontal(|ui| {
+                if ui.small_button("Apply Seed").clicked() || commit_enter {
+                    match parse_julia_seed_inputs(&self.seed_re_draft, &self.seed_im_draft) {
+                        Ok((re, im)) => {
+                            self.sync_seed_drafts(&re, &im);
+                            session.set_julia_seed(re, im);
+                            self.seed_feedback = Some(("Applied seed".to_string(), false));
+                        }
+                        Err(e) => self.seed_feedback = Some((e, true)),
+                    }
+                }
+            });
+            if let Some((ref msg, is_err)) = self.seed_feedback {
+                ui.colored_label(
+                    if is_err {
+                        Color32::from_rgb(255, 130, 120)
+                    } else {
+                        ui.visuals().weak_text_color()
+                    },
+                    msg,
+                );
+            }
+
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
+                for (label, re, im) in JULIA_PRESETS {
+                    if ui.small_button(label).clicked() {
+                        let br = BigFixed::from_f64(re, 2);
+                        let bi = BigFixed::from_f64(im, 2);
+                        self.sync_seed_drafts(&br, &bi);
+                        session.set_julia_seed(br, bi);
+                        self.seed_feedback = None;
+                    }
+                }
+            });
+        }
+
+        ui.add_space(8.0);
+        ui.separator();
+
+        // --- Initial z0 offset (bre, bim) ---
+        let (mut z0_re, mut z0_im) = session.state().z0_offset;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Initial z₀ Offset").strong());
+            if (z0_re != 0.0 || z0_im != 0.0) && ui.small_button("Reset").clicked() {
+                session.reset_z0_offset();
+                z0_re = 0.0;
+                z0_im = 0.0;
+            }
+        });
+        let mut z0_changed = false;
+        ui.horizontal(|ui| {
+            ui.label("Re");
+            z0_changed |= ui
+                .add(
+                    DragValue::new(&mut z0_re)
+                        .speed(0.005)
+                        .range(-2.0..=2.0)
+                        .fixed_decimals(4),
+                )
+                .changed();
+            ui.add_space(8.0);
+            ui.label("Im");
+            z0_changed |= ui
+                .add(
+                    DragValue::new(&mut z0_im)
+                        .speed(0.005)
+                        .range(-2.0..=2.0)
+                        .fixed_decimals(4),
+                )
+                .changed();
+        });
+        if z0_changed {
+            session.set_z0_offset(z0_re, z0_im);
+        }
+
+        ui.add_space(8.0);
+        ui.separator();
+
+        // --- Interactive Explorers ---
+        ui.label(RichText::new("Interactive Explorers").strong());
+        let explorer_mode = session.state().julia_explorer_mode;
+        ui.horizontal(|ui| {
+            ui.label("Julia:");
+            if ui
+                .selectable_label(explorer_mode == JuliaExplorerMode::Off, "Off")
+                .clicked()
+            {
+                session.set_julia_explorer_mode(JuliaExplorerMode::Off);
+            }
+            if ui
+                .selectable_label(explorer_mode == JuliaExplorerMode::Pip, "PiP (J)")
+                .clicked()
+            {
+                session.set_julia_explorer_mode(JuliaExplorerMode::Pip);
+            }
+            if ui
+                .selectable_label(explorer_mode == JuliaExplorerMode::SplitView, "Split")
+                .clicked()
+            {
+                session.set_julia_explorer_mode(JuliaExplorerMode::SplitView);
+            }
+        });
+        let mut orbit_on = session.state().orbit_inspector_enabled;
+        if ui.checkbox(&mut orbit_on, "Orbit Inspector (O)").changed() {
+            session.set_orbit_inspector(orbit_on);
+        }
+
+        ui.add_space(8.0);
+        ui.separator();
+
+        // --- Complex Plane ---
         let active_plane = session.state().plane;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Complex Plane").strong());
@@ -130,7 +482,7 @@ impl InspectorSection for FormulaInspectorSection {
         }
 
         ui.add_space(6.0);
-        if active_plane == PlaneTransform::Mu && active_formula == FormulaId::Mandel {
+        if active_plane == PlaneTransform::Mu && active_formula == FormulaId::Mandel && !is_julia {
             ui.colored_label(
                 ui.visuals().weak_text_color(),
                 "Deep-zoom perturbation & boundary tracing are active on μ.",
@@ -141,5 +493,26 @@ impl InspectorSection for FormulaInspectorSection {
                 "Uses fast 4-wide f64 SIMD with pole guards and exact symmetry mirroring.",
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_julia_seed_inputs_handles_high_precision_and_errors() {
+        let (re, im) = parse_julia_seed_inputs(
+            "-0.74364388703715870475219150611477",
+            "0.13182590420531197493124567890123",
+        )
+        .expect("high-precision seed must parse");
+        assert!(re.frac_limbs() >= 2);
+        assert!(im.frac_limbs() >= 2);
+        assert!((re.to_f64() - (-0.7436438870371587)).abs() < 1e-15);
+        assert!((im.to_f64() - 0.13182590420531197).abs() < 1e-15);
+
+        assert!(parse_julia_seed_inputs("", "0.5").is_err());
+        assert!(parse_julia_seed_inputs("0.5", "not-a-number").is_err());
     }
 }

@@ -983,3 +983,145 @@ fn zoom_engine_renders_and_dp_zooms_all_32_formulas() {
         );
     }
 }
+
+#[test]
+fn formula_thumbnail_renders_non_uniform_images_for_all_32_formulas() {
+    use std::collections::HashSet;
+
+    let palette = TrueColorPalette::xaos_default();
+    assert!(render_formula_thumbnail(FormulaId::Mandel, 0, 24, 64, &palette).is_empty());
+
+    for id in FormulaId::ALL {
+        let pixels = render_formula_thumbnail(id, 32, 24, 64, &palette);
+        assert_eq!(pixels.len(), 32 * 24, "{id:?} thumbnail size mismatch");
+        let distinct: HashSet<u32> = pixels.into_iter().collect();
+        assert!(
+            distinct.len() >= 2,
+            "{id:?} thumbnail produced fewer than 2 distinct colors ({})",
+            distinct.len()
+        );
+    }
+}
+
+#[test]
+fn julia_preview_renderer_renders_caches_and_recolors_cleanly() {
+    use crate::viewport::Viewport;
+    use std::collections::HashSet;
+
+    let mut renderer = JuliaPreviewRenderer::new();
+    let p1 = TrueColorPalette::xaos_default();
+    let p2 = TrueColorPalette::ocean_fire();
+
+    for id in [
+        FormulaId::Mandel,
+        FormulaId::BurningShip,
+        FormulaId::Phoenix,
+        FormulaId::Newton,
+    ] {
+        let spec = FractalSpec::for_formula(id);
+        let (sr, si) = if id.meta().default_seed != (0.0, 0.0) {
+            id.meta().default_seed
+        } else {
+            (-0.7, 0.27015)
+        };
+        let buf = renderer.render_julia(&spec, sr, si, 48, 36, 96, &p1, true, 0.0);
+        assert_eq!(buf.len(), 48 * 36);
+        let distinct: HashSet<u32> = buf.iter().copied().collect();
+        assert!(
+            distinct.len() >= 2,
+            "{id:?} Julia preview produced fewer than 2 distinct colors"
+        );
+    }
+
+    // Verify cache hit and instant recolor on palette switch.
+    let mandel_spec = FractalSpec::for_formula(FormulaId::Mandel);
+    let first = renderer
+        .render_julia(&mandel_spec, -0.7, 0.27015, 40, 32, 96, &p1, true, 0.0)
+        .to_vec();
+    let cached = renderer
+        .render_julia(&mandel_spec, -0.7, 0.27015, 40, 32, 96, &p1, true, 0.0)
+        .to_vec();
+    assert_eq!(first, cached);
+
+    let recolored = renderer
+        .render_julia(&mandel_spec, -0.7, 0.27015, 40, 32, 96, &p2, true, 0.0)
+        .to_vec();
+    assert_ne!(first, recolored);
+
+    // Verify 180° origin symmetry mirroring matches brute force pixel-for-pixel (zero seam at x = 0).
+    let w = 40usize;
+    let h = 32usize;
+    let got = renderer
+        .render_julia(&mandel_spec, -0.4, 0.6, w, h, 96, &p1, false, 0.0)
+        .to_vec();
+    let julia_spec = FractalSpec {
+        formula: FormulaId::Mandel,
+        mode: FractalMode::Julia {
+            seed_re: BigFixed::from_f64(-0.4, 2),
+            seed_im: BigFixed::from_f64(0.6, 2),
+        },
+        plane: PlaneTransform::Mu,
+        z0_offset: (0.0, 0.0),
+        bailout_sq: mandel_spec.bailout_sq,
+        max_iterations: 96,
+        use_periodicity: false,
+    };
+    let rect = Viewport {
+        center_x: BigFixed::zero(2),
+        center_y: BigFixed::zero(2),
+        span_x: 3.2,
+        span_y: 3.2,
+    }
+    .complex_rect(w, h);
+    let eval = FormulaEvaluator::from_spec(&julia_spec, 0.0);
+    let step_x = rect.width() / w as f64;
+    let step_y = rect.height() / h as f64;
+    for y in 0..h {
+        let cy = rect.origin_y.to_f64() - rect.half_height + y as f64 * step_y;
+        for x in 0..w {
+            let cx = rect.origin_x.to_f64() - rect.half_width + x as f64 * step_x;
+            let expected = p1.color_of_prewrapped(eval.evaluate_sample(cx, cy, false), false, 0.0);
+            assert_eq!(
+                got[y * w + x], expected,
+                "origin-sym Julia mismatch at ({x}, {y})"
+            );
+        }
+    }
+}
+
+#[test]
+fn orbit_trace_produces_valid_orbits_for_all_32_formulas_and_planes() {
+    let mandel = FractalSpec::for_formula(FormulaId::Mandel);
+    let esc = trace_orbit(&mandel, 1.0, 1.0, 128);
+    assert!(esc.escaped);
+    assert!(!esc.converged);
+    assert!(!esc.points.is_empty());
+
+    let bounded = trace_orbit(&mandel, 0.0, 0.0, 64);
+    assert!(!bounded.escaped);
+    assert_eq!(bounded.points.len(), 65);
+
+    let newton = FractalSpec::for_formula(FormulaId::Newton);
+    let conv = trace_orbit(&newton, 0.5, 0.5, 128);
+    assert!(conv.converged);
+    assert!(!conv.escaped);
+
+    let mut inv_mu = mandel.clone();
+    inv_mu.plane = PlaneTransform::InvMu;
+    let pole = trace_orbit(&inv_mu, 0.0, 0.0, 32);
+    assert!(pole.points.is_empty());
+
+    let catseye = FractalSpec::for_formula(FormulaId::Catseye);
+    let cat_pole = trace_orbit(&catseye, 0.0, 0.0, 32);
+    assert!(cat_pole.escaped);
+
+    for id in FormulaId::ALL {
+        let mut spec = FractalSpec::for_formula(id);
+        spec.max_iterations = 64;
+        let dv = id.meta().default_view;
+        let t = trace_orbit(&spec, dv.center_x + 0.1 * dv.span_x, dv.center_y + 0.1 * dv.span_y, 64);
+        for &(zx, zy) in &t.points {
+            assert!(zx.is_finite() && zy.is_finite(), "{id:?} emitted non-finite orbit point");
+        }
+    }
+}

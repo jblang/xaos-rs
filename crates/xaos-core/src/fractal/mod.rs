@@ -21,8 +21,10 @@
 //! deep-zoom perturbation theory.
 
 mod bla;
+pub mod julia_preview;
 pub mod kernels;
 mod orbit;
+pub mod orbit_trace;
 mod perturbation;
 pub mod plane;
 mod standard;
@@ -32,8 +34,10 @@ pub mod symmetry;
 mod tests;
 
 pub use bla::{BlaNode, BlaTable};
+pub use julia_preview::{render_formula_thumbnail, JuliaPreviewRenderer};
 pub use kernels::{FormulaEvaluator, KernelParams};
 pub use orbit::{evaluate_bigfixed, ReferenceOrbit};
+pub use orbit_trace::{trace_orbit, OrbitTrace};
 pub use perturbation::{ExhaustionTracker, PerturbationEvaluator};
 pub use plane::PlaneTransform;
 pub use standard::{is_in_main_cardioid_or_period2_bulb, MandelbrotEvaluator};

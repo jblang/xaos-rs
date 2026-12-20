@@ -158,6 +158,15 @@ impl Default for PaletteSettings {
     }
 }
 
+/// Display mode for the live interactive Julia Explorer preview.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum JuliaExplorerMode {
+    #[default]
+    Off,
+    Pip,
+    SplitView,
+}
+
 /// Snapshot of user-facing fractal exploration state.
 #[derive(Clone, Debug)]
 pub struct SessionState {
@@ -165,6 +174,8 @@ pub struct SessionState {
     pub mode: FractalMode,
     pub plane: PlaneTransform,
     pub z0_offset: (f64, f64),
+    pub julia_explorer_mode: JuliaExplorerMode,
+    pub orbit_inspector_enabled: bool,
     pub viewport: Viewport,
     pub angle_rad: f64,
     pub calculation: CalculationSettings,
@@ -178,6 +189,8 @@ impl Default for SessionState {
             mode: FractalMode::Parameter,
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
+            julia_explorer_mode: JuliaExplorerMode::Off,
+            orbit_inspector_enabled: false,
             viewport: Viewport::mandelbrot_default(),
             angle_rad: 0.0,
             calculation: CalculationSettings::default(),
@@ -689,6 +702,123 @@ impl SessionController {
         self.set_plane(next);
     }
 
+    /// Switches between Parameter and Julia modes, resetting the viewport cleanly when
+    /// crossing mode boundaries.
+    pub fn set_mode(&mut self, mode: FractalMode) {
+        let was_julia = self.state.mode.is_julia();
+        let is_julia = mode.is_julia();
+        if self.state.mode.same_as(&mode) {
+            return;
+        }
+        self.state.mode = mode;
+        if was_julia != is_julia {
+            let meta = self.state.formula.meta();
+            self.state.viewport = if is_julia && !meta.default_is_julia {
+                Viewport {
+                    center_x: BigFixed::zero(2),
+                    center_y: BigFixed::zero(2),
+                    span_x: 3.2,
+                    span_y: 3.2,
+                }
+            } else {
+                Viewport::for_formula(self.state.formula)
+            };
+            self.state.angle_rad = 0.0;
+        }
+        self.kinematics.stop();
+        self.auto_zoom = None;
+        self.dirty.invalidate_engine = true;
+        self.dirty.calc_settings_changed = true;
+        self.dirty.needs_redraw = true;
+    }
+
+    /// Toggles between Parameter and Julia modes. When entering Julia mode, selects
+    /// `cursor_complex` if provided, else the current zoomed center, else the formula's
+    /// default seed (or `(-0.7, 0.27015)` for Mandelbrot).
+    pub fn toggle_julia_mode(&mut self, cursor_complex: Option<(BigFixed, BigFixed)>) {
+        if self.state.mode.is_julia() {
+            self.set_mode(FractalMode::Parameter);
+            return;
+        }
+        let meta = self.state.formula.meta();
+        let (seed_re, seed_im) = if let Some((re, im)) = cursor_complex {
+            (re, im)
+        } else if self.state.viewport.zoom_factor() > 1.5 {
+            (
+                self.state.viewport.center_x.clone(),
+                self.state.viewport.center_y.clone(),
+            )
+        } else if meta.default_seed != (0.0, 0.0) {
+            (
+                BigFixed::from_f64(meta.default_seed.0, 2),
+                BigFixed::from_f64(meta.default_seed.1, 2),
+            )
+        } else {
+            (
+                BigFixed::from_f64(-0.7, 2),
+                BigFixed::from_f64(0.27015, 2),
+            )
+        };
+        self.set_mode(FractalMode::Julia { seed_re, seed_im });
+    }
+
+    /// Updates the Julia seed in place without resetting the viewport so live seed
+    /// editing stays framed.
+    pub fn set_julia_seed(&mut self, seed_re: BigFixed, seed_im: BigFixed) {
+        let next = FractalMode::Julia { seed_re, seed_im };
+        if self.state.mode.same_as(&next) {
+            return;
+        }
+        self.state.mode = next;
+        self.dirty.invalidate_engine = true;
+        self.dirty.calc_settings_changed = true;
+        self.dirty.needs_redraw = true;
+    }
+
+    /// Updates the initial `z0` offset (`bre, bim`), clamped to `[-10.0, 10.0]`.
+    pub fn set_z0_offset(&mut self, re: f64, im: f64) {
+        if !re.is_finite() || !im.is_finite() {
+            return;
+        }
+        let next = (re.clamp(-10.0, 10.0), im.clamp(-10.0, 10.0));
+        if next != self.state.z0_offset {
+            self.state.z0_offset = next;
+            self.dirty.invalidate_engine = true;
+            self.dirty.calc_settings_changed = true;
+            self.dirty.needs_redraw = true;
+        }
+    }
+
+    pub fn reset_z0_offset(&mut self) {
+        self.set_z0_offset(0.0, 0.0);
+    }
+
+    pub fn set_julia_explorer_mode(&mut self, mode: JuliaExplorerMode) {
+        self.state.julia_explorer_mode = mode;
+    }
+
+    pub fn toggle_julia_explorer(&mut self) {
+        self.state.julia_explorer_mode = match self.state.julia_explorer_mode {
+            JuliaExplorerMode::Off => JuliaExplorerMode::Pip,
+            JuliaExplorerMode::Pip | JuliaExplorerMode::SplitView => JuliaExplorerMode::Off,
+        };
+    }
+
+    pub fn toggle_julia_split_view(&mut self) {
+        self.state.julia_explorer_mode = match self.state.julia_explorer_mode {
+            JuliaExplorerMode::Off | JuliaExplorerMode::Pip => JuliaExplorerMode::SplitView,
+            JuliaExplorerMode::SplitView => JuliaExplorerMode::Off,
+        };
+    }
+
+    pub fn set_orbit_inspector(&mut self, enabled: bool) {
+        self.state.orbit_inspector_enabled = enabled;
+    }
+
+    pub fn toggle_orbit_inspector(&mut self) {
+        self.state.orbit_inspector_enabled = !self.state.orbit_inspector_enabled;
+    }
+
     pub fn scale_zoom_speed(&mut self, factor: f64) {
         self.kinematics.scale_speed(factor);
     }
@@ -1154,6 +1284,60 @@ mod tests {
         assert!(session.auto_zoom().is_some());
         session.step_frame(true, false, Some((400.0, 300.0)), 800, 600, 1.0 / 60.0);
         assert!(session.auto_zoom().is_none(), "manual zoom must cancel auto-zoom");
+    }
+
+    #[test]
+    fn session_julia_mode_seed_z0_and_explorers() {
+        let mut session = SessionController::new();
+        assert!(!session.state().mode.is_julia());
+
+        // Toggle into Julia with high-precision cursor seed.
+        let deep_re = BigFixed::from_decimal_str("-0.74364388703715870475219150611477", 4).unwrap();
+        let deep_im = BigFixed::from_decimal_str("0.13182590420531197493124567890123", 4).unwrap();
+        session.toggle_julia_mode(Some((deep_re.clone(), deep_im.clone())));
+        assert!(session.state().mode.is_julia());
+        match &session.state().mode {
+            FractalMode::Julia { seed_re, seed_im } => {
+                assert!(seed_re.exact_eq(&deep_re));
+                assert!(seed_im.exact_eq(&deep_im));
+            }
+            _ => panic!("expected Julia mode"),
+        }
+
+        // set_julia_seed preserves viewport while updating high-precision seed.
+        session.zoom_scroll((400.0, 300.0), 800, 600, 0.5);
+        let span_before = session.viewport().span_x;
+        let next_re = BigFixed::from_decimal_str("-0.123456789012345678901234567890", 4).unwrap();
+        let next_im = BigFixed::from_decimal_str("0.745", 4).unwrap();
+        session.set_julia_seed(next_re.clone(), next_im.clone());
+        assert_eq!(session.viewport().span_x, span_before);
+        assert!(session.state().mode.is_julia());
+
+        // Toggle back to Parameter mode.
+        session.toggle_julia_mode(None);
+        assert!(!session.state().mode.is_julia());
+
+        // z0_offset clamping and reset.
+        session.set_z0_offset(12.0, -0.25);
+        assert_eq!(session.state().z0_offset, (10.0, -0.25));
+        session.reset_z0_offset();
+        assert_eq!(session.state().z0_offset, (0.0, 0.0));
+
+        // Explorer toggles.
+        assert_eq!(session.state().julia_explorer_mode, JuliaExplorerMode::Off);
+        session.toggle_julia_explorer();
+        assert_eq!(session.state().julia_explorer_mode, JuliaExplorerMode::Pip);
+        session.toggle_julia_split_view();
+        assert_eq!(
+            session.state().julia_explorer_mode,
+            JuliaExplorerMode::SplitView
+        );
+        session.toggle_julia_explorer();
+        assert_eq!(session.state().julia_explorer_mode, JuliaExplorerMode::Off);
+
+        assert!(!session.state().orbit_inspector_enabled);
+        session.toggle_orbit_inspector();
+        assert!(session.state().orbit_inspector_enabled);
     }
 
     #[test]

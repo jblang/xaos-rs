@@ -18,26 +18,32 @@
 
 //! Main `eframe`/`egui` studio application shell (`wgpu` backend).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke,
-    TextureHandle, TextureOptions, Vec2, ViewportCommand,
+    Align2, Area, Color32, CornerRadius, FontId, Frame, Id, Margin, Order, Pos2, Rect, RichText,
+    Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Vec2, ViewportCommand,
 };
-use xaos_core::nav::SessionController;
+use xaos_core::bigfixed::BigFixed;
+use xaos_core::fractal::{FractalMode, JuliaPreviewRenderer};
+use xaos_core::nav::{JuliaExplorerMode, SessionController};
 use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
 
 use crate::commands::{CommandRegistry, KeyCode, Modifiers, Shortcut, UiEffect};
 use crate::gui::hud::{self, HudAction};
 use crate::gui::inspector;
 use crate::gui::menus::{CommandPalette, MenuBarController};
+use crate::gui::overlays::{
+    julia_pip_card_rect, JuliaExplorerOverlay, JuliaOverlayState, OrbitInspectorOverlay,
+    OrbitOverlayState, JULIA_PIP_HEADER_HEIGHT,
+};
 use crate::gui::platform;
 use crate::gui::registry::{
     CanvasOverlayContext, CanvasRect, DropOutcome, DropRegistry, DroppedFile, InspectorRegistry,
     InspectorTab, InspectorUiContext, OverlayRegistry,
 };
-use crate::gui::render_thread::{RenderRequest, RenderWorker};
+use crate::gui::render_thread::{pack_truecolor_to_rgba, RenderRequest, RenderWorker};
 use crate::gui::theme::{apply_studio_theme, StudioTheme};
 use crate::gui::tools::CanvasTools;
 use crate::i18n::{install_fallback_fonts, Localizer, SUPPORTED_LOCALES};
@@ -122,6 +128,12 @@ pub struct XaosApp {
     command_palette: CommandPalette,
     tools: CanvasTools,
     canvas_texture: Option<TextureHandle>,
+    julia_renderer: JuliaPreviewRenderer,
+    julia_texture: Option<TextureHandle>,
+    julia_rgba_scratch: Vec<u8>,
+    orbit_overlay_state: Arc<Mutex<OrbitOverlayState>>,
+    julia_overlay_state: Arc<Mutex<JuliaOverlayState>>,
+    last_hover_complex: Option<(BigFixed, BigFixed)>,
     last_fb_size: (usize, usize),
     request_gen: u64,
     zen_mode: bool,
@@ -168,17 +180,43 @@ impl XaosApp {
         inspector::register_default_sections(&mut inspector_registry)
             .expect("default inspector sections must register cleanly");
 
+        let orbit_overlay_state = Arc::new(Mutex::new(OrbitOverlayState::default()));
+        let julia_overlay_state = Arc::new(Mutex::new(JuliaOverlayState {
+            seed: (-0.7, 0.27015),
+            locked: false,
+            last_rect: None,
+            pip_texture_id: None,
+            pip_rect: None,
+        }));
+        let mut overlay_registry = OverlayRegistry::new();
+        overlay_registry
+            .register_overlay(Box::new(OrbitInspectorOverlay::new(Arc::clone(
+                &orbit_overlay_state,
+            ))))
+            .expect("orbit inspector overlay must register cleanly");
+        overlay_registry
+            .register_overlay(Box::new(JuliaExplorerOverlay::new(Arc::clone(
+                &julia_overlay_state,
+            ))))
+            .expect("julia explorer overlay must register cleanly");
+
         Self {
             session,
             commands,
             inspector_registry,
-            overlay_registry: OverlayRegistry::new(),
+            overlay_registry,
             drop_registry: DropRegistry::new(),
             render_worker,
             menu_bar,
             command_palette: CommandPalette::new(),
             tools: CanvasTools::new(),
             canvas_texture: None,
+            julia_renderer: JuliaPreviewRenderer::new(),
+            julia_texture: None,
+            julia_rgba_scratch: Vec::new(),
+            orbit_overlay_state,
+            julia_overlay_state,
+            last_hover_complex: None,
             last_fb_size: (0, 0),
             request_gen: 0,
             zen_mode: false,
@@ -272,6 +310,19 @@ impl XaosApp {
             }
             UiEffect::ShowShortcuts => {
                 self.show_shortcuts = !self.show_shortcuts;
+            }
+            UiEffect::ToggleJuliaMode => {
+                self.session
+                    .toggle_julia_mode(self.last_hover_complex.clone());
+                let msg = match &self.session.state().mode {
+                    FractalMode::Parameter => "Switched to Parameter mode".to_string(),
+                    FractalMode::Julia { seed_re, seed_im } => format!(
+                        "Switched to Julia mode (c = {:.4} {:+.4}i)",
+                        seed_re.to_f64(),
+                        seed_im.to_f64()
+                    ),
+                };
+                self.show_toast(msg);
             }
             UiEffect::Quit => {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -509,8 +560,25 @@ impl XaosApp {
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(Color32::BLACK))
             .show(ctx, |ui| {
-                let avail = ui.available_size();
-                let (rect, response) = ui.allocate_exact_size(avail, Sense::click_and_drag());
+                let total_rect = ui.max_rect();
+                let split_active = !self.zen_mode
+                    && self.session.state().julia_explorer_mode == JuliaExplorerMode::SplitView;
+                let (rect, split_rect_opt) = if split_active && total_rect.width() >= 480.0 {
+                    let split_w = (total_rect.width() * 0.42).clamp(220.0, 520.0);
+                    let main_rect = Rect::from_min_max(
+                        total_rect.min,
+                        Pos2::new(total_rect.max.x - split_w, total_rect.max.y),
+                    );
+                    let split_rect = Rect::from_min_max(
+                        Pos2::new(main_rect.max.x, total_rect.min.y),
+                        total_rect.max,
+                    );
+                    (main_rect, Some(split_rect))
+                } else {
+                    (total_rect, None)
+                };
+
+                let response = ui.interact(rect, Id::new("fractal_main_canvas"), Sense::click_and_drag());
                 let ppp = ctx.pixels_per_point().max(0.5);
                 let fb_w = (rect.width() * ppp).round().max(1.0) as usize;
                 let fb_h = (rect.height() * ppp).round().max(1.0) as usize;
@@ -539,6 +607,98 @@ impl XaosApp {
                     &painter,
                 );
 
+                // Track hovered complex coordinate for Julia mode toggle, Julia Explorer, and Orbit Inspector.
+                let complex_rect = self.session.viewport().complex_rect(fb_w, fb_h);
+                let pointer_pos = ctx.input(|i| i.pointer.hover_pos());
+                let pip_mode = !self.zen_mode
+                    && self.session.state().julia_explorer_mode == JuliaExplorerMode::Pip;
+                let pip_card_rect = pip_mode.then(|| julia_pip_card_rect(canvas_rect));
+                let pip_hovered = pip_card_rect
+                    .zip(pointer_pos)
+                    .map_or(false, |(pr, p)| pr.contains(p));
+
+                let mut hovered_f64 = None;
+                if let Some(pos) = pointer_pos {
+                    if rect.contains(pos) && !pip_hovered {
+                        let (px, py) = overlay_ctx.logical_to_physical(pos.x, pos.y);
+                        let (dx, dy) = self.session.viewport().pixel_offset(px, py, fb_w, fb_h);
+                        let bx = self.session.viewport().center_x.add_f64(dx);
+                        let by = self.session.viewport().center_y.add_f64(dy);
+                        hovered_f64 = Some((bx.to_f64(), by.to_f64()));
+                        self.last_hover_complex = Some((bx, by));
+                    }
+                }
+
+                {
+                    let mut orbit_guard = self
+                        .orbit_overlay_state
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    orbit_guard.cursor_complex = hovered_f64.or_else(|| {
+                        self.last_hover_complex
+                            .as_ref()
+                            .map(|(x, y)| (x.to_f64(), y.to_f64()))
+                    });
+                    orbit_guard.last_rect = Some(complex_rect.clone());
+                }
+
+                let explorer_active = !self.zen_mode
+                    && self.session.state().julia_explorer_mode != JuliaExplorerMode::Off;
+                let (julia_seed, julia_locked) = {
+                    let mut jg = self
+                        .julia_overlay_state
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    jg.last_rect = Some(complex_rect.clone());
+                    if let FractalMode::Julia { seed_re, seed_im } = &self.session.state().mode {
+                        jg.seed = (seed_re.to_f64(), seed_im.to_f64());
+                    } else if !jg.locked {
+                        if let Some(s) = hovered_f64 {
+                            jg.seed = s;
+                        }
+                    }
+                    (jg.seed, jg.locked)
+                };
+
+                if explorer_active {
+                    let preview_dim = if split_rect_opt.is_some() { 256 } else { 224 };
+                    let spec = self.session.state().fractal_spec();
+                    let pixels = self.julia_renderer.render_julia(
+                        &spec,
+                        julia_seed.0,
+                        julia_seed.1,
+                        preview_dim,
+                        preview_dim,
+                        128,
+                        self.session.active_palette(),
+                        self.session.state().palette.smooth_coloring,
+                        self.session.state().palette.phase,
+                    );
+                    pack_truecolor_to_rgba(pixels, &mut self.julia_rgba_scratch);
+                    let image = egui::ColorImage::from_rgba_unmultiplied(
+                        [preview_dim, preview_dim],
+                        &self.julia_rgba_scratch,
+                    );
+                    let tex_id = if let Some(tex) = self.julia_texture.as_mut() {
+                        tex.set(image, TextureOptions::LINEAR);
+                        tex.id()
+                    } else {
+                        let tex = ctx.load_texture(
+                            "julia_explorer_tex",
+                            image,
+                            TextureOptions::LINEAR,
+                        );
+                        let id = tex.id();
+                        self.julia_texture = Some(tex);
+                        id
+                    };
+                    let mut jg = self
+                        .julia_overlay_state
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    jg.pip_texture_id = Some(tex_id);
+                }
+
                 let tool_res = self.tools.handle_input(
                     ctx,
                     rect,
@@ -546,7 +706,7 @@ impl XaosApp {
                     &overlay_ctx,
                     &mut self.session,
                     dt,
-                    modal_open,
+                    modal_open || pip_hovered,
                 );
                 moved = tool_res.moved;
                 interactive = tool_res.interactive;
@@ -562,6 +722,131 @@ impl XaosApp {
                 self.overlay_registry
                     .paint_all(&mut overlay_ctx, &self.session);
                 self.tools.paint(&painter, rect, &self.session);
+
+                // Floating PiP header controls.
+                if let Some(card_rect) = pip_card_rect {
+                    let hdr_pos = card_rect.min;
+                    let hdr_w = card_rect.width();
+                    Area::new(Id::new("julia_pip_header"))
+                        .order(Order::Foreground)
+                        .fixed_pos(hdr_pos)
+                        .show(ctx, |ui| {
+                            ui.set_width(hdr_w);
+                            ui.set_height(JULIA_PIP_HEADER_HEIGHT);
+                            ui.horizontal(|ui| {
+                                ui.add_space(6.0);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{:.2}{:+.2}i",
+                                        julia_seed.0, julia_seed.1
+                                    ))
+                                    .monospace()
+                                    .small()
+                                    .color(Color32::from_rgb(220, 226, 238)),
+                                );
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.spacing_mut().item_spacing.x = 2.0;
+                                    ui.add_space(4.0);
+                                    if ui.small_button("×").on_hover_text("Close Julia Explorer").clicked() {
+                                        self.session.set_julia_explorer_mode(JuliaExplorerMode::Off);
+                                    }
+                                    if ui.small_button("Split").on_hover_text("Switch to Split View").clicked() {
+                                        self.session.set_julia_explorer_mode(JuliaExplorerMode::SplitView);
+                                    }
+                                    if ui.small_button("Adopt").on_hover_text("Switch main canvas to this Julia seed").clicked() {
+                                        self.session.set_mode(FractalMode::Julia {
+                                            seed_re: BigFixed::from_f64(julia_seed.0, 2),
+                                            seed_im: BigFixed::from_f64(julia_seed.1, 2),
+                                        });
+                                        toast_msg = Some(format!(
+                                            "Adopted Julia seed ({:.4}, {:.4})",
+                                            julia_seed.0, julia_seed.1
+                                        ));
+                                    }
+                                    let lock_label = if julia_locked { "Unlock" } else { "Lock" };
+                                    if ui.small_button(lock_label).clicked() {
+                                        let mut jg = self
+                                            .julia_overlay_state
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner());
+                                        jg.locked = !jg.locked;
+                                    }
+                                });
+                            });
+                        });
+                }
+
+                // Split-View right-hand Julia Explorer pane.
+                if let Some(split_rect) = split_rect_opt {
+                    let split_painter = ui.painter_at(split_rect);
+                    split_painter.rect_filled(split_rect, CornerRadius::ZERO, Color32::from_rgb(12, 14, 18));
+                    let bar_h = 30.0_f32;
+                    let img_area = Rect::from_min_max(
+                        Pos2::new(split_rect.min.x + 1.0, split_rect.min.y + bar_h),
+                        split_rect.max,
+                    );
+                    if let Some(tex) = &self.julia_texture {
+                        let side = img_area.width().min(img_area.height()).max(1.0);
+                        let fitted = Rect::from_center_size(img_area.center(), Vec2::splat(side));
+                        split_painter.image(
+                            tex.id(),
+                            fitted,
+                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                    }
+                    split_painter.line_segment(
+                        [split_rect.min, Pos2::new(split_rect.min.x, split_rect.max.y)],
+                        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 42)),
+                    );
+                    Area::new(Id::new("julia_split_toolbar"))
+                        .order(Order::Foreground)
+                        .fixed_pos(split_rect.min)
+                        .show(ctx, |ui| {
+                            ui.set_width(split_rect.width());
+                            ui.set_height(bar_h);
+                            ui.horizontal(|ui| {
+                                ui.add_space(8.0);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Julia · c = {:.4} {:+.4}i",
+                                        julia_seed.0, julia_seed.1
+                                    ))
+                                    .monospace()
+                                    .small()
+                                    .color(Color32::from_rgb(230, 234, 244)),
+                                );
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.add_space(6.0);
+                                    if ui.small_button("×").clicked() {
+                                        self.session.set_julia_explorer_mode(JuliaExplorerMode::Off);
+                                    }
+                                    if ui.small_button("PiP").clicked() {
+                                        self.session.set_julia_explorer_mode(JuliaExplorerMode::Pip);
+                                    }
+                                    if ui.small_button("Adopt").clicked() {
+                                        self.session.set_mode(FractalMode::Julia {
+                                            seed_re: BigFixed::from_f64(julia_seed.0, 2),
+                                            seed_im: BigFixed::from_f64(julia_seed.1, 2),
+                                        });
+                                        toast_msg = Some(format!(
+                                            "Adopted Julia seed ({:.4}, {:.4})",
+                                            julia_seed.0, julia_seed.1
+                                        ));
+                                    }
+                                    let lock_label = if julia_locked { "Unlock" } else { "Lock" };
+                                    if ui.small_button(lock_label).clicked() {
+                                        let mut jg = self
+                                            .julia_overlay_state
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner());
+                                        jg.locked = !jg.locked;
+                                    }
+                                });
+                            });
+                        });
+                    let _ = StrokeKind::Inside;
+                }
 
                 // Floating clickable Telemetry HUD Pill.
                 if !self.zen_mode && self.hud_visible {

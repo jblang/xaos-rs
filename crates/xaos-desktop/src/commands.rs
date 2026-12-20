@@ -282,6 +282,11 @@ pub enum Command {
     NextPlane,
     SetFormula(FormulaId),
     SetPlane(PlaneTransform),
+    ToggleJuliaMode,
+    ToggleJuliaExplorer,
+    ToggleJuliaSplitView,
+    ToggleOrbitInspector,
+    ResetZ0Offset,
     TogglePerturbation,
     TogglePeriodicity,
     ToggleZenMode,
@@ -317,6 +322,11 @@ impl Command {
             Self::NextPalette,
             Self::PrevPalette,
             Self::NextPlane,
+            Self::ToggleJuliaMode,
+            Self::ToggleJuliaExplorer,
+            Self::ToggleJuliaSplitView,
+            Self::ToggleOrbitInspector,
+            Self::ResetZ0Offset,
             Self::TogglePerturbation,
             Self::TogglePeriodicity,
             Self::ToggleZenMode,
@@ -372,6 +382,7 @@ pub enum UiEffect {
     DumpCoordinates(String),
     ShowAbout,
     ShowShortcuts,
+    ToggleJuliaMode,
     Quit,
     CustomAction { id: String },
 }
@@ -757,6 +768,61 @@ impl CommandRegistry {
                 Some(InspectorTab::Fractal),
             ),
             spec(
+                "fractal.toggle-julia",
+                Command::ToggleJuliaMode,
+                "cmd-fractal-toggle-julia",
+                "Toggle Mandelbrot / Julia Mode",
+                Some(Shortcut::single(KeyCode::char('M'))),
+                vec![],
+                CommandCategory::Fractal,
+                None,
+                Some(InspectorTab::Fractal),
+            ),
+            spec(
+                "fractal.toggle-julia-explorer",
+                Command::ToggleJuliaExplorer,
+                "cmd-fractal-toggle-julia-explorer",
+                "Toggle Live Julia Explorer",
+                Some(Shortcut::single(KeyCode::char('J'))),
+                vec![],
+                CommandCategory::Fractal,
+                None,
+                Some(InspectorTab::Fractal),
+            ),
+            spec(
+                "fractal.toggle-julia-split",
+                Command::ToggleJuliaSplitView,
+                "cmd-fractal-toggle-julia-split",
+                "Toggle Julia Explorer Split View",
+                None,
+                vec![],
+                CommandCategory::Fractal,
+                None,
+                Some(InspectorTab::Fractal),
+            ),
+            spec(
+                "fractal.toggle-orbit-inspector",
+                Command::ToggleOrbitInspector,
+                "cmd-fractal-toggle-orbit-inspector",
+                "Toggle Orbit Inspector",
+                Some(Shortcut::single(KeyCode::char('O'))),
+                vec![],
+                CommandCategory::Fractal,
+                None,
+                Some(InspectorTab::Fractal),
+            ),
+            spec(
+                "fractal.reset-z0",
+                Command::ResetZ0Offset,
+                "cmd-fractal-reset-z0",
+                "Reset Initial z0 Offset",
+                None,
+                vec![],
+                CommandCategory::Fractal,
+                None,
+                Some(InspectorTab::Fractal),
+            ),
+            spec(
                 "calc.toggle-perturbation",
                 Command::TogglePerturbation,
                 "cmd-calc-toggle-perturbation",
@@ -995,6 +1061,23 @@ impl CommandRegistry {
             }
             Command::SetPlane(plane) => {
                 session.set_plane(*plane);
+                Ok(UiEffect::None)
+            }
+            Command::ToggleJuliaMode => Ok(UiEffect::ToggleJuliaMode),
+            Command::ToggleJuliaExplorer => {
+                session.toggle_julia_explorer();
+                Ok(UiEffect::None)
+            }
+            Command::ToggleJuliaSplitView => {
+                session.toggle_julia_split_view();
+                Ok(UiEffect::None)
+            }
+            Command::ToggleOrbitInspector => {
+                session.toggle_orbit_inspector();
+                Ok(UiEffect::None)
+            }
+            Command::ResetZ0Offset => {
+                session.reset_z0_offset();
                 Ok(UiEffect::None)
             }
             Command::TogglePerturbation => {
@@ -1339,5 +1422,36 @@ mod tests {
             .unwrap();
         assert_eq!(session.state().formula, FormulaId::BurningShip);
         assert!((session.viewport().center_x.to_f64() - (-0.4)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn julia_and_orbit_commands_dispatch_and_bind_cleanly() {
+        let reg = CommandRegistry::with_defaults();
+        let mut session = SessionController::new();
+
+        let eff = reg.dispatch(&Command::ToggleJuliaMode, &mut session).unwrap();
+        assert_eq!(eff, UiEffect::ToggleJuliaMode);
+
+        reg.dispatch_by_id("fractal.toggle-julia-explorer", &mut session)
+            .unwrap();
+        assert_eq!(
+            session.state().julia_explorer_mode,
+            xaos_core::nav::JuliaExplorerMode::Pip
+        );
+
+        reg.dispatch_by_id("fractal.toggle-julia-split", &mut session)
+            .unwrap();
+        assert_eq!(
+            session.state().julia_explorer_mode,
+            xaos_core::nav::JuliaExplorerMode::SplitView
+        );
+
+        reg.dispatch_by_id("fractal.toggle-orbit-inspector", &mut session)
+            .unwrap();
+        assert!(session.state().orbit_inspector_enabled);
+
+        session.set_z0_offset(0.25, -0.15);
+        reg.dispatch_by_id("fractal.reset-z0", &mut session).unwrap();
+        assert_eq!(session.state().z0_offset, (0.0, 0.0));
     }
 }

@@ -26,6 +26,8 @@ pub mod hud;
 pub mod inspector;
 #[cfg(feature = "gui")]
 pub mod menus;
+#[cfg(feature = "gui")]
+pub mod overlays;
 pub mod platform;
 pub mod registry;
 pub mod render_thread;
@@ -41,6 +43,11 @@ pub use app::XaosApp;
 pub use hud::HudAction;
 #[cfg(feature = "gui")]
 pub use menus::{CommandPalette, MenuBarController};
+#[cfg(feature = "gui")]
+pub use overlays::{
+    julia_pip_card_rect, JuliaExplorerOverlay, JuliaOverlayState, OrbitInspectorOverlay,
+    OrbitOverlayState, JULIA_PIP_HEADER_HEIGHT,
+};
 pub use registry::{
     CanvasOverlay, CanvasOverlayContext, CanvasRect, DropHandler, DropOutcome, DropRegistry,
     DroppedFile, InspectorRegistry, InspectorSection, InspectorTab, InspectorUiContext,
