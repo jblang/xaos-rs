@@ -16,6 +16,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
+use xaos_core::nav::{decode_position_url, looks_like_position_url, SessionState};
 use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
 use xaos_desktop::gui::speedtest::{print_speedtest_report, run_speedtest, SpeedtestConfig};
 
@@ -23,7 +24,10 @@ use xaos_desktop::gui::speedtest::{print_speedtest_report, run_speedtest, Speedt
 use xaos_desktop::gui::XaosApp;
 
 enum CliAction {
-    RunGui(Option<ZoomTarget>),
+    RunGui {
+        target: Option<ZoomTarget>,
+        url_state: Option<SessionState>,
+    },
     Speedtest,
 }
 
@@ -34,6 +38,7 @@ fn print_usage() {
   --goto <X> <Y> [SPAN]             Jump directly to (X, Y) at SPAN (default 2.5)
   --x <X> --y <Y> [--span <SPAN>] [--zoom]
                                     Named target coordinates (--zoom animates)
+  --url <POSITION_URL>              Open a shareable xaos-rs position URL directly
   --speedtest                       Run headless framebuffer/SIMD/perturbation/DP benchmark
   -h, --help                        Show this help message
 
@@ -41,6 +46,9 @@ Controls:
   Left/Right hold: Zoom in/out   Middle-drag: Pan    Scroll: Zoom toward cursor
   Shift+Drag: Rotatable Zoom Box Alt+Drag: Rotate    Tab / F: Zen Mode
   F11: Fullscreen                Cmd/Ctrl+B: Inspector  Cmd/Ctrl+K: Command Palette
+  Cmd/Ctrl+Z / U: Undo           Cmd/Ctrl+Shift+Z / Shift+U: Redo
+  A: Autopilot                   G: Cartesian grid   / or L: Status / Ministatus
+  V: Hide messages               Z: Interrupt calc   Cmd/Ctrl+,: Preferences
   R: Reset                       D: Dump center coords  S: Smooth   C: Cycle
   P/Shift+P: Palette             +/-: Iterations        Up/Down: Zoom speed
   Space/Esc: Cancel auto-zoom"
@@ -50,7 +58,10 @@ Controls:
 fn parse_cli_args() -> Result<CliAction, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
-        return Ok(CliAction::RunGui(None));
+        return Ok(CliAction::RunGui {
+            target: None,
+            url_state: None,
+        });
     }
 
     let mut x_arg: Option<String> = None;
@@ -68,6 +79,24 @@ fn parse_cli_args() -> Result<CliAction, String> {
             }
             "--speedtest" => {
                 return Ok(CliAction::Speedtest);
+            }
+            "--url" => {
+                i += 1;
+                let url = args
+                    .get(i)
+                    .ok_or_else(|| "--url requires a position URL".to_string())?;
+                let state = decode_position_url(url)?;
+                return Ok(CliAction::RunGui {
+                    target: None,
+                    url_state: Some(state),
+                });
+            }
+            other if looks_like_position_url(other) && !other.starts_with("--") => {
+                let state = decode_position_url(other)?;
+                return Ok(CliAction::RunGui {
+                    target: None,
+                    url_state: Some(state),
+                });
             }
             "--zoom-to" | "--goto" => {
                 let is_zoom = args[i] == "--zoom-to";
@@ -124,7 +153,10 @@ fn parse_cli_args() -> Result<CliAction, String> {
     }
 
     if !saw_target {
-        return Ok(CliAction::RunGui(None));
+        return Ok(CliAction::RunGui {
+            target: None,
+            url_state: None,
+        });
     }
 
     let x_s = x_arg.ok_or_else(|| "missing --x coordinate".to_string())?;
@@ -138,18 +170,21 @@ fn parse_cli_args() -> Result<CliAction, String> {
         spec.push(' ');
         spec.push_str(&sp);
     }
-    parse_zoom_target(&spec).map(|t| CliAction::RunGui(Some(t)))
+    parse_zoom_target(&spec).map(|t| CliAction::RunGui {
+        target: Some(t),
+        url_state: None,
+    })
 }
 
 #[cfg(feature = "gui")]
 fn main() -> eframe::Result<()> {
-    let initial_target = match parse_cli_args() {
+    let (initial_target, initial_state) = match parse_cli_args() {
         Ok(CliAction::Speedtest) => {
             let report = run_speedtest(SpeedtestConfig::default());
             print_speedtest_report(&report);
             return Ok(());
         }
-        Ok(CliAction::RunGui(t)) => t,
+        Ok(CliAction::RunGui { target, url_state }) => (target, url_state),
         Err(err) => {
             eprintln!("error: {err}");
             print_usage();
@@ -170,7 +205,7 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "xaos-rs",
         options,
-        Box::new(move |cc| Ok(Box::new(XaosApp::new(cc, initial_target)))),
+        Box::new(move |cc| Ok(Box::new(XaosApp::new(cc, initial_target, initial_state)))),
     )
 }
 
@@ -181,7 +216,7 @@ fn main() {
             let report = run_speedtest(SpeedtestConfig::default());
             print_speedtest_report(&report);
         }
-        Ok(CliAction::RunGui(_)) => {
+        Ok(CliAction::RunGui { .. }) => {
             eprintln!("xaos-rs was built without the 'gui' feature enabled.");
             std::process::exit(1);
         }

@@ -24,20 +24,39 @@ pub mod calc_section;
 pub mod color_editor;
 pub mod effects_stack;
 pub mod formula_section;
+pub mod history_bookmarks;
 pub mod view_section;
 
 pub use calc_section::CalcInspectorSection;
 pub use color_editor::{ColorEditorSection, PaletteDropHandler};
 pub use effects_stack::EffectsStackSection;
 pub use formula_section::FormulaInspectorSection;
+pub use history_bookmarks::{BookmarkPersistFn, HistoryBookmarksSection};
 pub use view_section::ViewInspectorSection;
+
+use std::sync::{Arc, Mutex};
+use xaos_core::nav::{Bookmark, UserConfig};
 
 use crate::gui::registry::{InspectorRegistry, RegistryError};
 
-/// Registers all built-in Inspector sections.
+/// Registers all built-in Inspector sections using default starter bookmarks.
 pub fn register_default_sections(registry: &mut InspectorRegistry) -> Result<(), RegistryError> {
+    register_default_sections_with_bookmarks(
+        registry,
+        Arc::new(Mutex::new(UserConfig::default_bookmarks())),
+        None,
+    )
+}
+
+/// Registers all built-in Inspector sections with shared bookmarks state and persistence hook.
+pub fn register_default_sections_with_bookmarks(
+    registry: &mut InspectorRegistry,
+    bookmarks: Arc<Mutex<Vec<Bookmark>>>,
+    persist_cb: Option<BookmarkPersistFn>,
+) -> Result<(), RegistryError> {
     registry.register_section(Box::new(FormulaInspectorSection::new()))?;
     registry.register_section(Box::new(ViewInspectorSection::new()))?;
+    registry.register_section(Box::new(HistoryBookmarksSection::new(bookmarks, persist_cb)))?;
     registry.register_section(Box::new(ColorEditorSection::new()))?;
     registry.register_section(Box::new(EffectsStackSection::new()))?;
     registry.register_section(Box::new(CalcInspectorSection::new()))?;
@@ -54,7 +73,7 @@ mod tests {
         let mut reg = InspectorRegistry::new();
         register_default_sections(&mut reg).expect("default sections must register cleanly");
 
-        assert_eq!(reg.len(), 5);
+        assert_eq!(reg.len(), 6);
         assert!(reg.has_sections(InspectorTab::Fractal));
         assert!(reg.has_sections(InspectorTab::View));
         assert!(reg.has_sections(InspectorTab::Color));
@@ -65,6 +84,7 @@ mod tests {
             vec![
                 "fractal.formula",
                 "view.coordinates",
+                "view.history_bookmarks",
                 "color.editor",
                 "effects.stack",
                 "calc.quality",

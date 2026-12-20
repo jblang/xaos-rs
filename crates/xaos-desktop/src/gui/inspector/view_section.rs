@@ -21,7 +21,10 @@
 
 use egui::{Color32, RichText, Slider, TextEdit};
 use xaos_core::bigfixed::BigFixed;
-use xaos_core::nav::SessionController;
+use xaos_core::nav::{
+    decode_position_url, encode_position_url, looks_like_position_url, AutopilotPhase,
+    SessionController,
+};
 use xaos_core::viewport::{parse_zoom_target, Viewport, ZoomKinematics, ZoomTarget};
 
 use crate::gui::hud::format_magnification;
@@ -230,18 +233,41 @@ impl InspectorSection for ViewInspectorSection {
                     Err(e) => self.set_feedback(e, true),
                 }
             }
+            if ui.button("Copy URL").clicked() {
+                let url = encode_position_url(session.state());
+                match platform::copy_to_clipboard(&url) {
+                    Ok(()) => self.set_feedback("Position URL copied", false),
+                    Err(e) => self.set_feedback(e, true),
+                }
+            }
             if ui.button("Paste Coords").clicked() {
                 match platform::paste_from_clipboard() {
-                    Ok(text) => match parse_zoom_target(text.trim()) {
-                        Ok(target) => {
-                            let msg = session.apply_target(target);
-                            let (ncx, ncy) = session.viewport().format_center_coords();
-                            let nsp = session.viewport().span_x.min(session.viewport().span_y);
-                            self.sync_from_session(&ncx, &ncy, nsp);
-                            self.set_feedback(msg, false);
+                    Ok(text) => {
+                        let trimmed = text.trim();
+                        if looks_like_position_url(trimmed) {
+                            match decode_position_url(trimmed) {
+                                Ok(state) => {
+                                    session.restore_state_with_history("Paste Position URL", state);
+                                    let (ncx, ncy) = session.viewport().format_center_coords();
+                                    let nsp = session.viewport().span_x.min(session.viewport().span_y);
+                                    self.sync_from_session(&ncx, &ncy, nsp);
+                                    self.set_feedback("Loaded position URL", false);
+                                }
+                                Err(e) => self.set_feedback(format!("Invalid URL: {e}"), true),
+                            }
+                        } else {
+                            match parse_zoom_target(trimmed) {
+                                Ok(target) => {
+                                    let msg = session.apply_target(target);
+                                    let (ncx, ncy) = session.viewport().format_center_coords();
+                                    let nsp = session.viewport().span_x.min(session.viewport().span_y);
+                                    self.sync_from_session(&ncx, &ncy, nsp);
+                                    self.set_feedback(msg, false);
+                                }
+                                Err(e) => self.set_feedback(format!("Invalid clipboard: {e}"), true),
+                            }
                         }
-                        Err(e) => self.set_feedback(format!("Invalid clipboard: {e}"), true),
-                    },
+                    }
                     Err(e) => self.set_feedback(e, true),
                 }
             }
@@ -260,6 +286,32 @@ impl InspectorSection for ViewInspectorSection {
         ui.add_space(8.0);
         ui.separator();
         ui.label(RichText::new("Navigation").strong());
+        ui.add_space(4.0);
+
+        ui.horizontal(|ui| {
+            let ap_active = session.autopilot_enabled();
+            let ap_btn_label = if ap_active {
+                "Stop Autopilot (a)"
+            } else {
+                "Autopilot (a)"
+            };
+            if ui.button(ap_btn_label).clicked() {
+                session.toggle_autopilot();
+            }
+            let phase_str = match session.autopilot_phase() {
+                AutopilotPhase::Idle => "Idle",
+                AutopilotPhase::HuntingZoomIn => "Hunting",
+                AutopilotPhase::BackingOut => "Backing Out",
+            };
+            ui.colored_label(
+                if ap_active {
+                    Color32::from_rgb(130, 225, 175)
+                } else {
+                    ui.visuals().weak_text_color()
+                },
+                RichText::new(phase_str).monospace().small(),
+            );
+        });
         ui.add_space(4.0);
 
         let mut speed = session.kinematics().speed_multiplier();

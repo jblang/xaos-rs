@@ -177,10 +177,13 @@ pub struct ToolStepResult {
 #[derive(Default)]
 pub struct CanvasTools {
     dragging_pan: bool,
+    pan_with_primary: bool,
     zoom_in_held: bool,
     zoom_out_held: bool,
     rotating_last_angle: Option<f64>,
     zoom_box: Option<ZoomBoxState>,
+    active_gesture: Option<&'static str>,
+    scroll_gesture_timer: f64,
 }
 
 impl CanvasTools {
@@ -221,14 +224,30 @@ impl CanvasTools {
 
         if modal_open {
             self.dragging_pan = false;
+            self.pan_with_primary = false;
             self.zoom_in_held = false;
             self.zoom_out_held = false;
             self.rotating_last_angle = None;
+            if self.active_gesture.take().is_some() {
+                session.end_gesture();
+            }
+            self.scroll_gesture_timer = 0.0;
             let tick = session.step_frame(false, false, None, fb_w, fb_h, dt);
             out.moved = tick.moved;
             out.interactive = tick.moved;
             out.auto_zoom_finished = tick.auto_zoom_finished;
             return out;
+        }
+
+        if self.scroll_gesture_timer > 0.0 {
+            self.scroll_gesture_timer -= dt.max(0.0);
+            if self.scroll_gesture_timer <= 0.0 {
+                self.scroll_gesture_timer = 0.0;
+                if self.active_gesture == Some("Scroll Zoom") {
+                    self.active_gesture = None;
+                    session.end_gesture();
+                }
+            }
         }
 
         let (pointer_pos, modifiers, primary_pressed, primary_down, secondary_pressed, secondary_down, middle_pressed, middle_down, delta, scroll_y) =
@@ -355,6 +374,13 @@ impl CanvasTools {
                 self.rotating_last_angle = Some((d.y as f64).atan2(d.x as f64));
                 self.zoom_in_held = false;
                 primary_consumed = true;
+                if self.active_gesture != Some("Rotate") {
+                    if self.active_gesture.is_some() {
+                        session.end_gesture();
+                    }
+                    session.begin_gesture("Rotate");
+                    self.active_gesture = Some("Rotate");
+                }
             }
         }
         if let Some(last_angle) = self.rotating_last_angle {
@@ -373,15 +399,55 @@ impl CanvasTools {
                 }
             } else {
                 self.rotating_last_angle = None;
+                if self.active_gesture == Some("Rotate") {
+                    self.active_gesture = None;
+                    session.end_gesture();
+                }
             }
         }
 
-        // Middle-drag pan.
+        // Middle-drag pan (or primary-drag pan when left_drag_pan preference is enabled).
+        let left_drag_pan = session.state().navigation.left_drag_pan;
+        let can_primary_pan = left_drag_pan
+            && self.zoom_box.is_none()
+            && !primary_consumed
+            && !modifiers.shift
+            && !modifiers.alt
+            && self.rotating_last_angle.is_none();
         if middle_pressed && response.hovered() {
             self.dragging_pan = true;
+            self.pan_with_primary = false;
+            if self.active_gesture != Some("Pan") {
+                if self.active_gesture.is_some() {
+                    session.end_gesture();
+                }
+                session.begin_gesture("Pan");
+                self.active_gesture = Some("Pan");
+            }
+        } else if primary_pressed && can_primary_pan && response.hovered() {
+            self.dragging_pan = true;
+            self.pan_with_primary = true;
+            primary_consumed = true;
+            if self.active_gesture != Some("Pan") {
+                if self.active_gesture.is_some() {
+                    session.end_gesture();
+                }
+                session.begin_gesture("Pan");
+                self.active_gesture = Some("Pan");
+            }
         }
-        if !middle_down {
+        let pan_held = if self.pan_with_primary {
+            primary_down && can_primary_pan
+        } else {
+            middle_down
+        };
+        if !pan_held {
+            if self.dragging_pan && self.active_gesture == Some("Pan") {
+                self.active_gesture = None;
+                session.end_gesture();
+            }
             self.dragging_pan = false;
+            self.pan_with_primary = false;
         }
         if self.dragging_pan && delta != Vec2::ZERO {
             session.pan_by_pixels(
@@ -396,6 +462,14 @@ impl CanvasTools {
 
         // Scroll-wheel zoom toward cursor.
         if response.hovered() && scroll_y.abs() > 0.01 {
+            if self.active_gesture != Some("Scroll Zoom") {
+                if self.active_gesture.is_some() {
+                    session.end_gesture();
+                }
+                session.begin_gesture("Scroll Zoom");
+                self.active_gesture = Some("Scroll Zoom");
+            }
+            self.scroll_gesture_timer = 0.35;
             let anchor = focus_px.unwrap_or((fb_w as f64 * 0.5, fb_h as f64 * 0.5));
             let scale = (0.9985_f64).powf(scroll_y as f64);
             session.zoom_scroll(anchor, fb_w, fb_h, scale);
@@ -403,23 +477,42 @@ impl CanvasTools {
             out.interactive = true;
         }
 
-        // XaoS classic continuous hold-to-zoom (disabled while Zoom Box or Alt-rotate is active).
+        // XaoS classic continuous hold-to-zoom (disabled while Zoom Box, Alt-rotate, or left_drag_pan is active).
         let can_classic_zoom = self.zoom_box.is_none()
             && !primary_consumed
             && !modifiers.shift
             && !modifiers.alt
             && self.rotating_last_angle.is_none();
-        if primary_pressed && can_classic_zoom && response.hovered() {
+        let can_primary_zoom = can_classic_zoom && !left_drag_pan;
+        if primary_pressed && can_primary_zoom && response.hovered() {
             self.zoom_in_held = true;
+            if self.active_gesture != Some("Zoom") {
+                if self.active_gesture.is_some() {
+                    session.end_gesture();
+                }
+                session.begin_gesture("Zoom");
+                self.active_gesture = Some("Zoom");
+            }
         }
-        if !primary_down || !can_classic_zoom {
+        if !primary_down || !can_primary_zoom {
             self.zoom_in_held = false;
         }
         if secondary_pressed && can_classic_zoom && response.hovered() {
             self.zoom_out_held = true;
+            if self.active_gesture != Some("Zoom") {
+                if self.active_gesture.is_some() {
+                    session.end_gesture();
+                }
+                session.begin_gesture("Zoom");
+                self.active_gesture = Some("Zoom");
+            }
         }
         if !secondary_down || !can_classic_zoom {
             self.zoom_out_held = false;
+        }
+        if !self.zoom_in_held && !self.zoom_out_held && self.active_gesture == Some("Zoom") {
+            self.active_gesture = None;
+            session.end_gesture();
         }
 
         let tick = session.step_frame(

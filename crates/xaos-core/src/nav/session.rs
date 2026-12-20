@@ -22,11 +22,14 @@ use crate::bigfixed::BigFixed;
 use crate::filters::{FilterConfig, FilterId, RotateMode};
 use crate::fractal::{FormulaId, FractalMode, FractalSpec, MandelbrotConfig, PlaneTransform};
 use crate::palette::{
-    generate_procedural_palette, ColoringSpec, InColorMode, InterpolationSpace, OutColorMode,
-    PaletteAlgorithm, PaletteSpec, TrueColorMode, TrueColorPalette,
+    generate_procedural_palette, ColoringSpec, FractalSample, InColorMode, InterpolationSpace,
+    OutColorMode, PaletteAlgorithm, PaletteSpec, TrueColorMode, TrueColorPalette,
 };
 use crate::viewport::{Viewport, ZoomKinematics, ZoomTarget};
 use crate::zoom::{FrameStats, ZoomEngine, DEFAULT_SOLID_GUESS_RANGE};
+
+use super::autopilot::{Autopilot, AutopilotConfig, AutopilotPhase, AutopilotTileScore};
+use super::history::HistoryStack;
 
 pub const DEFAULT_BASE_MIN_ITER: u32 = 1000;
 pub const DEFAULT_MAX_ITER_CAP: u32 = 50_000;
@@ -177,6 +180,27 @@ pub enum JuliaExplorerMode {
     SplitView,
 }
 
+/// Interactive navigation preference settings stored in [`SessionState`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NavigationSettings {
+    /// When `true`, dragging with the primary/left mouse button pans instead of zooming.
+    pub left_drag_pan: bool,
+    /// When `true`, hold-to-zoom uses a constant per-frame ratio independent of wall-clock `dt`.
+    pub fixed_step_zoom: bool,
+    /// Per-frame zoom ratio applied when `fixed_step_zoom` is enabled (`0.5..=0.995`).
+    pub fixed_step_factor: f64,
+}
+
+impl Default for NavigationSettings {
+    fn default() -> Self {
+        Self {
+            left_drag_pan: false,
+            fixed_step_zoom: false,
+            fixed_step_factor: 0.96,
+        }
+    }
+}
+
 /// Snapshot of user-facing fractal exploration state.
 #[derive(Clone, Debug)]
 pub struct SessionState {
@@ -191,6 +215,7 @@ pub struct SessionState {
     pub calculation: CalculationSettings,
     pub palette: PaletteSettings,
     pub filters: FilterConfig,
+    pub navigation: NavigationSettings,
 }
 
 impl Default for SessionState {
@@ -207,11 +232,31 @@ impl Default for SessionState {
             calculation: CalculationSettings::default(),
             palette: PaletteSettings::default(),
             filters: FilterConfig::default(),
+            navigation: NavigationSettings::default(),
         }
     }
 }
 
 impl SessionState {
+    /// Structural snapshot equality used by `HistoryStack` for deduplication.
+    pub fn same_snapshot(&self, other: &Self) -> bool {
+        self.formula == other.formula
+            && self.mode.same_as(&other.mode)
+            && self.plane == other.plane
+            && self.z0_offset == other.z0_offset
+            && self.viewport.center_x.exact_eq(&other.viewport.center_x)
+            && self.viewport.center_y.exact_eq(&other.viewport.center_y)
+            && (self.viewport.span_x - other.viewport.span_x).abs()
+                <= f64::EPSILON * self.viewport.span_x.max(1.0)
+            && (self.viewport.span_y - other.viewport.span_y).abs()
+                <= f64::EPSILON * self.viewport.span_y.max(1.0)
+            && (self.angle_rad - other.angle_rad).abs() <= 1e-12
+            && self.calculation == other.calculation
+            && self.palette == other.palette
+            && self.filters == other.filters
+            && self.navigation == other.navigation
+    }
+
     /// Builds an immutable [`FractalSpec`] describing this session's active fractal.
     pub fn fractal_spec(&self) -> FractalSpec {
         FractalSpec {
@@ -280,6 +325,8 @@ fn normalize_angle(angle_rad: f64) -> f64 {
 /// calculation/palette settings, and synchronization with [`ZoomEngine`].
 pub struct SessionController {
     state: SessionState,
+    history: HistoryStack,
+    autopilot: Autopilot,
     kinematics: ZoomKinematics,
     auto_zoom: Option<ZoomTarget>,
     dirty: SessionDirtyFlags,
@@ -326,8 +373,11 @@ impl SessionController {
         let cycle_len = active_palette_cache.cycle_len() as f32;
         state.palette.phase = state.palette.phase.rem_euclid(cycle_len);
 
+        let history = HistoryStack::new(state.clone());
         Self {
             state,
+            history,
+            autopilot: Autopilot::new(),
             kinematics: ZoomKinematics::new(),
             auto_zoom: None,
             dirty: SessionDirtyFlags {
@@ -442,8 +492,9 @@ impl SessionController {
         height: usize,
         dt_secs: f64,
     ) -> TickResult {
-        if (zoom_in || zoom_out) && self.auto_zoom.is_some() {
+        if (zoom_in || zoom_out) && (self.auto_zoom.is_some() || self.autopilot.is_enabled()) {
             self.auto_zoom = None;
+            self.autopilot.set_enabled(false);
         }
 
         let step_dt = dt_secs.max(0.0).min(1.0 / 60.0);
@@ -489,6 +540,15 @@ impl SessionController {
                 } else {
                     false
                 }
+            } else if self.state.navigation.fixed_step_zoom && (zoom_in ^ zoom_out) {
+                let f = self.state.navigation.fixed_step_factor.clamp(0.5, 0.995);
+                let scale_factor = if zoom_in { f } else { 1.0 / f };
+                let (dx, dy) = focus_px
+                    .filter(|_| width > 0 && height > 0)
+                    .map(|(mx, my)| self.state.viewport.pixel_offset(mx, my, width, height))
+                    .unwrap_or((0.0, 0.0));
+                self.state.viewport.zoom_toward_offset(dx, dy, scale_factor);
+                true
             } else if let Some(scale_factor) = self.kinematics.step(zoom_in, zoom_out, step_dt) {
                 let (dx, dy) = focus_px
                     .filter(|_| width > 0 && height > 0)
@@ -496,6 +556,9 @@ impl SessionController {
                     .unwrap_or((0.0, 0.0));
                 self.state.viewport.zoom_toward_offset(dx, dy, scale_factor);
                 true
+            } else if self.autopilot.is_enabled() {
+                self.autopilot
+                    .step_viewport(&mut self.state.viewport, width, height, step_dt)
             } else {
                 false
             }
@@ -520,6 +583,9 @@ impl SessionController {
         }
         if moved {
             self.dirty.needs_redraw = true;
+            if self.history.is_gesture_open() {
+                self.history.update_gesture(self.state.clone());
+            }
         }
 
         let mut palette_cycled = false;
@@ -556,12 +622,16 @@ impl SessionController {
             return;
         }
         self.auto_zoom = None;
+        self.autopilot.set_enabled(false);
         self.kinematics.stop();
         let rect = self.state.viewport.complex_rect(width, height);
         let dx = -delta_px_x * (rect.width() / width as f64);
         let dy = -delta_px_y * (rect.height() / height as f64);
         self.state.viewport.pan_by_offset(dx, dy);
         self.dirty.needs_redraw = true;
+        if self.history.is_gesture_open() {
+            self.history.update_gesture(self.state.clone());
+        }
     }
 
     /// Performs a discrete/smooth scroll-wheel zoom centered on `focus_px`.
@@ -582,12 +652,16 @@ impl SessionController {
             return;
         }
         self.auto_zoom = None;
+        self.autopilot.set_enabled(false);
         let (dx, dy) = self
             .state
             .viewport
             .pixel_offset(focus_px.0, focus_px.1, width, height);
         self.state.viewport.zoom_toward_offset(dx, dy, scale_factor);
         self.dirty.needs_redraw = true;
+        if self.history.is_gesture_open() {
+            self.history.update_gesture(self.state.clone());
+        }
     }
 
     pub fn rotate_by_radians(&mut self, delta_rad: f64) {
@@ -654,6 +728,136 @@ impl SessionController {
             }
             self.dirty.needs_redraw = true;
         }
+    }
+
+    pub fn set_left_drag_pan(&mut self, enabled: bool) {
+        self.state.navigation.left_drag_pan = enabled;
+    }
+
+    pub fn set_fixed_step_zoom(&mut self, enabled: bool) {
+        self.state.navigation.fixed_step_zoom = enabled;
+    }
+
+    pub fn set_fixed_step_factor(&mut self, factor: f64) {
+        if factor.is_finite() {
+            self.state.navigation.fixed_step_factor = factor.clamp(0.5, 0.995);
+        }
+    }
+
+    // === History (256-entry Arc-backed Undo/Redo) ===
+
+    #[inline]
+    pub fn history(&self) -> &HistoryStack {
+        &self.history
+    }
+
+    #[inline]
+    pub fn can_undo(&self) -> bool {
+        self.history.can_undo()
+    }
+
+    #[inline]
+    pub fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
+    pub fn begin_gesture(&mut self, label: impl Into<String>) {
+        self.history.begin_gesture(label);
+    }
+
+    pub fn end_gesture(&mut self) {
+        self.history.end_gesture();
+    }
+
+    pub fn record_history(&mut self, label: impl Into<String>) {
+        self.history.push(label, self.state.clone());
+    }
+
+    pub fn undo(&mut self) -> bool {
+        if let Some(prev) = self.history.undo() {
+            self.autopilot.set_enabled(false);
+            self.restore_state((*prev).clone());
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn redo(&mut self) -> bool {
+        if let Some(next) = self.history.redo() {
+            self.autopilot.set_enabled(false);
+            self.restore_state((*next).clone());
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn jump_to_history(&mut self, index: usize) -> bool {
+        if let Some(target) = self.history.jump_to(index) {
+            self.autopilot.set_enabled(false);
+            self.restore_state((*target).clone());
+            true
+        } else {
+            false
+        }
+    }
+
+    // === Sample-Space Entropy Autopilot ===
+
+    #[inline]
+    pub fn autopilot_enabled(&self) -> bool {
+        self.autopilot.is_enabled()
+    }
+
+    #[inline]
+    pub fn autopilot_phase(&self) -> AutopilotPhase {
+        self.autopilot.phase()
+    }
+
+    pub fn set_autopilot(&mut self, enabled: bool) {
+        if enabled {
+            self.auto_zoom = None;
+            self.kinematics.stop();
+        }
+        self.autopilot.set_enabled(enabled);
+        self.dirty.needs_redraw |= enabled;
+    }
+
+    pub fn toggle_autopilot(&mut self) {
+        self.set_autopilot(!self.autopilot.is_enabled());
+    }
+
+    #[inline]
+    pub fn autopilot_config(&self) -> &AutopilotConfig {
+        self.autopilot.config()
+    }
+
+    pub fn set_autopilot_speed(&mut self, speed: f64) {
+        self.autopilot.set_zoom_speed(speed);
+    }
+
+    pub fn set_navigation(&mut self, nav: NavigationSettings) {
+        self.state.navigation = nav;
+    }
+
+    pub fn observe_autopilot_samples(
+        &mut self,
+        width: usize,
+        height: usize,
+        samples: &[FractalSample],
+    ) {
+        self.autopilot
+            .observe_samples(width, height, samples, self.state.viewport.span_x);
+    }
+
+    pub fn observe_autopilot_score(
+        &mut self,
+        best_opt: Option<AutopilotTileScore>,
+        max_score: f64,
+    ) {
+        self.autopilot
+            .observe_tile_score(best_opt, max_score, self.state.viewport.span_x);
     }
 
     /// Commits a zoom-box selection into the viewport center, span, and rotation angle.
@@ -777,9 +981,12 @@ impl SessionController {
         self.state.calculation.bailout_radius_sq = meta.default_bailout_sq;
         self.kinematics.stop();
         self.auto_zoom = None;
+        self.autopilot.set_enabled(false);
         self.dirty.invalidate_engine = true;
         self.dirty.calc_settings_changed = true;
         self.dirty.needs_redraw = true;
+        self.history
+            .push(format!("Formula: {}", meta.display_name), self.state.clone());
     }
 
     /// Cycles to the next built-in formula in [`FormulaId::ALL`].
@@ -799,6 +1006,8 @@ impl SessionController {
             self.dirty.invalidate_engine = true;
             self.dirty.calc_settings_changed = true;
             self.dirty.needs_redraw = true;
+            self.history
+                .push(format!("Plane: {}", plane.display_name()), self.state.clone());
         }
     }
 
@@ -896,6 +1105,7 @@ impl SessionController {
             self.dirty.invalidate_engine = true;
             self.dirty.calc_settings_changed = true;
             self.dirty.needs_redraw = true;
+            self.history.push("z0 Offset", self.state.clone());
         }
     }
 
@@ -999,6 +1209,7 @@ impl SessionController {
             self.dirty.invalidate_engine = true;
             self.dirty.calc_settings_changed = true;
             self.dirty.needs_redraw = true;
+            self.history.push("Bailout", self.state.clone());
         }
     }
 
@@ -1277,6 +1488,12 @@ impl SessionController {
             calc_settings_changed: true,
             iter_biased_down: false,
         };
+    }
+
+    /// Restores a snapshot and records it as a discrete entry in the Undo/Redo history stack.
+    pub fn restore_state_with_history(&mut self, label: impl Into<String>, state: SessionState) {
+        self.restore_state(state);
+        self.history.push(label, self.state.clone());
     }
 
     pub fn record_frame_stats(&mut self, stats: FrameStats, frame_ms: f64) {
@@ -1670,5 +1887,30 @@ mod tests {
         session.set_iter_multiplier(f64::NAN);
         session.set_iter_multiplier(-2.0);
         assert_eq!(session.state().calculation.iter_multiplier, MIN_ITER_MULTIPLIER);
+    }
+
+    #[test]
+    fn fixed_step_zoom_and_session_undo_redo_work() {
+        let mut s1 = SessionController::new();
+        let mut s2 = SessionController::new();
+        s1.set_fixed_step_zoom(true);
+        s1.set_fixed_step_factor(0.95);
+        s2.set_fixed_step_zoom(true);
+        s2.set_fixed_step_factor(0.95);
+
+        let _ = s1.step_frame(true, false, Some((400.0, 300.0)), 800, 600, 0.008);
+        let _ = s2.step_frame(true, false, Some((400.0, 300.0)), 800, 600, 0.050);
+        assert!((s1.viewport().span_x - s2.viewport().span_x).abs() < 1e-12);
+
+        s1.set_formula(FormulaId::Mandel3);
+        s1.set_plane(PlaneTransform::InvMu);
+        assert!(s1.can_undo());
+        assert!(s1.undo());
+        assert_eq!(s1.state().plane, PlaneTransform::Mu);
+        assert_eq!(s1.state().formula, FormulaId::Mandel3);
+        assert!(s1.undo());
+        assert_eq!(s1.state().formula, FormulaId::Mandel);
+        assert!(s1.redo());
+        assert_eq!(s1.state().formula, FormulaId::Mandel3);
     }
 }

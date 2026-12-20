@@ -22,6 +22,7 @@ pub mod filters;
 pub mod fractal;
 pub mod mandelbrot;
 pub mod nav;
+pub mod overlay;
 pub mod palette;
 pub mod viewport;
 pub mod zoom;

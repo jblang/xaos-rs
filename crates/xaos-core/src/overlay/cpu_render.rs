@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// xaos-rs — real-time interactive fractal zoomer
+// Copyright (C) 2026 J.B. Langston
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+//! Pure-`std` anti-aliased CPU rasterizer for [`OverlayScene`] vector geometry
+//! and Cartesian grids.
+
+use crate::palette::TrueColor;
+use crate::viewport::ComplexRect;
+
+use super::{OverlayColor, OverlayScene};
+
+#[inline]
+fn blend_pixel(
+    pixels: &mut [TrueColor],
+    width: usize,
+    height: usize,
+    x: i32,
+    y: i32,
+    color: OverlayColor,
+    coverage: f64,
+) {
+    if x < 0 || y < 0 || x as usize >= width || y as usize >= height {
+        return;
+    }
+    let alpha = ((color.a as f64 / 255.0) * coverage).clamp(0.0, 1.0);
+    if alpha <= 0.001 {
+        return;
+    }
+    let inv = 1.0 - alpha;
+    let idx = y as usize * width + x as usize;
+    let dst = pixels[idx];
+    let dr = ((dst >> 16) & 0xFF) as f64;
+    let dg = ((dst >> 8) & 0xFF) as f64;
+    let db = (dst & 0xFF) as f64;
+    let r = (color.r as f64 * alpha + dr * inv).round().clamp(0.0, 255.0) as u32;
+    let g = (color.g as f64 * alpha + dg * inv).round().clamp(0.0, 255.0) as u32;
+    let b = (color.b as f64 * alpha + db * inv).round().clamp(0.0, 255.0) as u32;
+    pixels[idx] = (r << 16) | (g << 8) | b;
+}
+
+#[inline]
+fn frac(x: f64) -> f64 {
+    x - x.floor()
+}
+
+/// Draws an anti-aliased line using Xiaolin Wu's algorithm.
+fn draw_line_aa(
+    pixels: &mut [TrueColor],
+    width: usize,
+    height: usize,
+    mut x0: f64,
+    mut y0: f64,
+    mut x1: f64,
+    mut y1: f64,
+    color: OverlayColor,
+) {
+    let steep = (y1 - y0).abs() > (x1 - x0).abs();
+    if steep {
+        core::mem::swap(&mut x0, &mut y0);
+        core::mem::swap(&mut x1, &mut y1);
+    }
+    if x0 > x1 {
+        core::mem::swap(&mut x0, &mut x1);
+        core::mem::swap(&mut y0, &mut y1);
+    }
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let gradient = if dx.abs() < 1e-12 { 1.0 } else { dy / dx };
+
+    let x_start = x0.round() as i32;
+    let x_end = x1.round() as i32;
+    let max_span = (width.max(height) as i32).saturating_mul(2);
+    if (x_end - x_start).abs() > max_span {
+        return;
+    }
+
+    let mut intery = y0 + gradient * (x_start as f64 - x0);
+    for x in x_start..=x_end {
+        let yi = intery.floor() as i32;
+        let f = frac(intery);
+        if steep {
+            blend_pixel(pixels, width, height, yi, x, color, 1.0 - f);
+            blend_pixel(pixels, width, height, yi + 1, x, color, f);
+        } else {
+            blend_pixel(pixels, width, height, x, yi, color, 1.0 - f);
+            blend_pixel(pixels, width, height, x, yi + 1, color, f);
+        }
+        intery += gradient;
+    }
+}
+
+/// Composites `scene`'s Cartesian grid and vector line primitives onto `pixels`
+/// without touching any `ZoomEngine` sample buffer.
+pub fn render_overlay_scene_cpu(
+    scene: &OverlayScene,
+    rect: &ComplexRect,
+    width: usize,
+    height: usize,
+    pixels: &mut [TrueColor],
+) {
+    if width == 0 || height == 0 || pixels.len() < width * height {
+        return;
+    }
+    let wf = width as f64;
+    let hf = height as f64;
+
+    if scene.grid.enabled {
+        for line in scene.grid.project(rect, wf, hf) {
+            let color = if line.is_axis {
+                scene.grid.axis_color
+            } else {
+                scene.grid.line_color
+            };
+            if line.is_vertical {
+                let x = line.pos_px.round() as i32;
+                for y in 0..height as i32 {
+                    blend_pixel(pixels, width, height, x, y, color, 1.0);
+                }
+            } else {
+                let y = line.pos_px.round() as i32;
+                for x in 0..width as i32 {
+                    blend_pixel(pixels, width, height, x, y, color, 1.0);
+                }
+            }
+        }
+    }
+
+    for item in &scene.lines {
+        if item.alpha <= 0.001 {
+            continue;
+        }
+        let (Some((x0, y0)), Some((x1, y1))) =
+            (item.start.project(rect, wf, hf), item.end.project(rect, wf, hf))
+        else {
+            continue;
+        };
+        let eff_alpha = (item.color.a as f32 * item.alpha.clamp(0.0, 1.0))
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        let color = item.color.with_alpha(eff_alpha);
+        draw_line_aa(pixels, width, height, x0, y0, x1, y1, color);
+    }
+}

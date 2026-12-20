@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use xaos_core::filters::{CoordMapping, FilterConfig, FilterPipeline};
 use xaos_core::fractal::{FormulaId, FractalMode, PlaneTransform};
-use xaos_core::nav::CalculationSettings;
+use xaos_core::nav::{score_sample_grid, AutopilotTileScore, CalculationSettings};
 use xaos_core::palette::{ColoringSpec, TrueColor, TrueColorPalette};
 use xaos_core::viewport::Viewport;
 use xaos_core::zoom::{FrameStats, ZoomEngine};
@@ -56,6 +56,7 @@ pub struct RenderRequest {
     pub invalidate: bool,
     pub iter_biased_down: bool,
     pub interactive: bool,
+    pub autopilot_enabled: bool,
 }
 
 /// Completed RGBA8 frame produced by the background [`RenderWorker`].
@@ -68,6 +69,7 @@ pub struct CompletedFrame {
     pub stats: FrameStats,
     pub frame_ms: f64,
     pub has_pending_work: bool,
+    pub autopilot_score: Option<(Option<AutopilotTileScore>, f64)>,
 }
 
 /// Converts packed `0x00RRGGBB` truecolor pixels into unmultiplied RGBA8 bytes.
@@ -87,6 +89,7 @@ pub struct RenderWorker {
     pending: Arc<(Mutex<Option<RenderRequest>>, Condvar)>,
     completed: Arc<Mutex<Option<CompletedFrame>>>,
     recycle_buf: Arc<Mutex<Option<Vec<u8>>>>,
+    cancel_flag: Arc<AtomicBool>,
     shutdown: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
@@ -102,11 +105,13 @@ impl RenderWorker {
         let pending = Arc::new((Mutex::new(None::<RenderRequest>), Condvar::new()));
         let completed = Arc::new(Mutex::new(None::<CompletedFrame>));
         let recycle_buf = Arc::new(Mutex::new(None::<Vec<u8>>));
+        let cancel_flag = Arc::new(AtomicBool::new(false));
         let shutdown = Arc::new(AtomicBool::new(false));
 
         let pending_t = Arc::clone(&pending);
         let completed_t = Arc::clone(&completed);
         let recycle_t = Arc::clone(&recycle_buf);
+        let cancel_t = Arc::clone(&cancel_flag);
         let shutdown_t = Arc::clone(&shutdown);
 
         let init_w = initial_width.max(1);
@@ -121,6 +126,7 @@ impl RenderWorker {
                     pending_t,
                     completed_t,
                     recycle_t,
+                    cancel_t,
                     shutdown_t,
                     on_frame_ready,
                 );
@@ -131,14 +137,21 @@ impl RenderWorker {
             pending,
             completed,
             recycle_buf,
+            cancel_flag,
             shutdown,
             handle: Some(handle),
         }
     }
 
-    /// Submits a render request, coalescing with any unconsumed pending request while
-    /// preserving `invalidate` and `iter_biased_down` flags.
+    /// Requests cooperative mid-frame cancellation of any in-flight render pass.
+    pub fn interrupt(&self) {
+        self.cancel_flag.store(true, Ordering::Release);
+    }
+
+    /// Submits a render request, cancelling any stale in-flight pass and coalescing
+    /// with any unconsumed pending request while preserving `invalidate` and `iter_biased_down`.
     pub fn submit(&self, mut req: RenderRequest) {
+        self.cancel_flag.store(true, Ordering::Release);
         let (lock, cvar) = &*self.pending;
         let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(prev) = slot.take() {
@@ -166,6 +179,7 @@ impl RenderWorker {
 
 impl Drop for RenderWorker {
     fn drop(&mut self) {
+        self.cancel_flag.store(true, Ordering::Release);
         self.shutdown.store(true, Ordering::Release);
         let (_, cvar) = &*self.pending;
         cvar.notify_all();
@@ -175,12 +189,14 @@ impl Drop for RenderWorker {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn worker_loop(
     init_w: usize,
     init_h: usize,
     pending: Arc<(Mutex<Option<RenderRequest>>, Condvar)>,
     completed: Arc<Mutex<Option<CompletedFrame>>>,
     recycle_buf: Arc<Mutex<Option<Vec<u8>>>>,
+    cancel_flag: Arc<AtomicBool>,
     shutdown: Arc<AtomicBool>,
     on_frame_ready: Arc<dyn Fn() + Send + Sync>,
 ) {
@@ -218,9 +234,11 @@ fn worker_loop(
                 }
                 if let Some(next) = slot.take() {
                     continue_req = None;
+                    cancel_flag.store(false, Ordering::Release);
                     break next;
                 }
                 if let Some(refine) = continue_req.take() {
+                    cancel_flag.store(false, Ordering::Release);
                     break refine;
                 }
                 slot = cvar.wait(slot).unwrap_or_else(|e| e.into_inner());
@@ -295,9 +313,23 @@ fn worker_loop(
         };
 
         let t0 = Instant::now();
-        let stats = engine.render_frame(rect.clone(), budget);
+        let stats = engine.render_frame_cancellable(rect.clone(), budget, Some(&cancel_flag));
+        let was_cancelled = cancel_flag.load(Ordering::Acquire);
+        let mut autopilot_score = None;
         out_pixels.resize(w * h, 0);
-        let _aa_stats = pipeline.apply_full_frame(&engine, &rect, req.interactive, mapping, &mut out_pixels);
+        if !was_cancelled {
+            let _aa_stats =
+                pipeline.apply_full_frame(&engine, &rect, req.interactive, mapping, &mut out_pixels);
+            if req.autopilot_enabled {
+                autopilot_score = Some(score_sample_grid(
+                    engine.width(),
+                    engine.height(),
+                    engine.samples(),
+                    12,
+                    12,
+                ));
+            }
+        }
         let frame_ms = t0.elapsed().as_secs_f64() * 1000.0;
         ema_frame_ms = if ema_frame_ms == 0.0 {
             frame_ms
@@ -322,6 +354,7 @@ fn worker_loop(
             stats,
             frame_ms,
             has_pending_work,
+            autopilot_score,
         };
 
         let old_frame = {
@@ -394,6 +427,7 @@ mod tests {
             invalidate: true,
             iter_biased_down: false,
             interactive: false,
+            autopilot_enabled: false,
         };
         let mut newer = base.clone();
         newer.generation = 2;

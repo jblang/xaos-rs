@@ -23,7 +23,7 @@
 //! uniform regions horizontally while linearly interpolating smooth escape fractions.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::fractal::PixelEvaluator;
 use crate::palette::FractalSample;
@@ -43,17 +43,24 @@ fn trace_stripe(
     evaluator: &PixelEvaluator<'_>,
     use_periodicity: bool,
     samples: &mut [FractalSample],
-) -> (usize, usize) {
+    cancel: Option<&AtomicBool>,
+) -> (usize, usize, bool) {
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return (0, 0, true);
+    }
     if width < 4 || stripe_height < 4 {
         let mut evaluated = 0usize;
         for (y, &dy) in stripe_y_offsets.iter().enumerate() {
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                return (evaluated, 0, true);
+            }
             let row = &mut samples[y * width..(y + 1) * width];
             for (x, &dx) in x_offsets.iter().enumerate() {
                 row[x] = evaluator.evaluate_sample(dx, dy, use_periodicity);
                 evaluated += 1;
             }
         }
-        return (evaluated, 0);
+        return (evaluated, 0, false);
     }
 
     let cell_count = width * stripe_height;
@@ -152,7 +159,12 @@ fn trace_stripe(
     // Trace boundaries: whenever a calculated sample differs in iteration count from any
     // calculated 4-neighbor, evaluate its uncalculated 8-neighbors to wrap the edge.
     let mut deferred_eval = Vec::with_capacity(8);
+    let mut pops = 0u32;
     while let Some((x, y)) = queue.pop_front() {
+        pops = pops.wrapping_add(1);
+        if (pops & 255) == 0 && cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return (evaluated, 0, true);
+        }
         let idx = y * width + x;
         let iter = samples[idx].iter;
 
@@ -317,7 +329,7 @@ fn trace_stripe(
         }
     }
 
-    (evaluated, filled)
+    (evaluated, filled, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -331,9 +343,13 @@ fn render_boundary_trace_inner(
     use_periodicity: bool,
     samples: &mut [FractalSample],
     pool: Option<&WorkerPool>,
-) -> (usize, usize, usize) {
+    cancel: Option<&AtomicBool>,
+) -> (usize, usize, usize, bool) {
     if width == 0 || height == 0 {
-        return (0, 0, 0);
+        return (0, 0, 0, false);
+    }
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return (0, 0, 0, true);
     }
 
     // When vertically symmetric around y = 0, trace only the top half including the axis row.
@@ -344,12 +360,13 @@ fn render_boundary_trace_inner(
     };
     let trace_height = trace_height.min(height);
 
-    let (mut evaluated, mut filled) =
+    let (mut evaluated, mut filled, cancelled) =
         if let Some(pool) = pool.filter(|p| p.num_threads() > 1 && trace_height >= 64) {
             let num_stripes = (pool.num_threads() * 2).min(trace_height / 32).max(2);
             let rows_per_stripe = (trace_height + num_stripes - 1) / num_stripes;
             let eval_total = AtomicUsize::new(0);
             let fill_total = AtomicUsize::new(0);
+            let hit_cancel = AtomicBool::new(false);
 
             pool.par_chunks_mut(
                 &mut samples[..trace_height * width],
@@ -357,7 +374,7 @@ fn render_boundary_trace_inner(
                 |stripe_idx, stripe_samples| {
                     let y0 = stripe_idx * rows_per_stripe;
                     let sh = stripe_samples.len() / width;
-                    let (ev, fi) = trace_stripe(
+                    let (ev, fi, cxl) = trace_stripe(
                         width,
                         sh,
                         x_offsets,
@@ -365,6 +382,7 @@ fn render_boundary_trace_inner(
                         evaluator,
                         use_periodicity,
                         stripe_samples,
+                        cancel,
                     );
                     if ev > 0 {
                         eval_total.fetch_add(ev, Ordering::Relaxed);
@@ -372,12 +390,16 @@ fn render_boundary_trace_inner(
                     if fi > 0 {
                         fill_total.fetch_add(fi, Ordering::Relaxed);
                     }
+                    if cxl {
+                        hit_cancel.store(true, Ordering::Relaxed);
+                    }
                 },
             );
 
             (
                 eval_total.load(Ordering::Relaxed),
                 fill_total.load(Ordering::Relaxed),
+                hit_cancel.load(Ordering::Relaxed),
             )
         } else {
             trace_stripe(
@@ -388,8 +410,13 @@ fn render_boundary_trace_inner(
                 evaluator,
                 use_periodicity,
                 &mut samples[..trace_height * width],
+                cancel,
             )
         };
+
+    if cancelled {
+        return (evaluated, filled, 0, true);
+    }
 
     // Mirror bottom half from top half when symmetric around y = 0.
     let mut mirrored_rows = 0usize;
@@ -413,7 +440,7 @@ fn render_boundary_trace_inner(
         }
     }
 
-    (evaluated, filled, mirrored_rows)
+    (evaluated, filled, mirrored_rows, false)
 }
 
 /// Renders the entire `width x height` frame using boundary tracing into `samples`.
@@ -430,7 +457,7 @@ pub fn render_boundary_trace(
     use_periodicity: bool,
     samples: &mut [FractalSample],
 ) -> (usize, usize, usize) {
-    render_boundary_trace_inner(
+    let (ev, fi, mi, _) = render_boundary_trace_inner(
         width,
         height,
         x_offsets,
@@ -440,12 +467,15 @@ pub fn render_boundary_trace(
         use_periodicity,
         samples,
         None,
-    )
+        None,
+    );
+    (ev, fi, mi)
 }
 
-/// Parallel striped variant of [`render_boundary_trace`] backed by `pool`.
+/// Parallel striped variant of [`render_boundary_trace`] backed by `pool` with cooperative
+/// cancellation.
 ///
-/// Returns `(pixels_evaluated, pixels_filled, rows_mirrored)`.
+/// Returns `(pixels_evaluated, pixels_filled, rows_mirrored, cancelled)`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_boundary_trace_parallel(
     width: usize,
@@ -457,7 +487,8 @@ pub(crate) fn render_boundary_trace_parallel(
     use_periodicity: bool,
     samples: &mut [FractalSample],
     pool: &WorkerPool,
-) -> (usize, usize, usize) {
+    cancel: Option<&AtomicBool>,
+) -> (usize, usize, usize, bool) {
     render_boundary_trace_inner(
         width,
         height,
@@ -468,6 +499,7 @@ pub(crate) fn render_boundary_trace_parallel(
         use_periodicity,
         samples,
         Some(pool),
+        cancel,
     )
 }
 
@@ -582,7 +614,7 @@ mod tests {
 
         let pool = WorkerPool::new(4);
         let mut btrace_buf = vec![FractalSample::default(); width * height];
-        let (evaluated, filled, mirrored) = render_boundary_trace_parallel(
+        let (evaluated, filled, mirrored, cancelled) = render_boundary_trace_parallel(
             width,
             height,
             &x_offsets,
@@ -592,7 +624,9 @@ mod tests {
             false,
             &mut btrace_buf,
             &pool,
+            None,
         );
+        assert!(!cancelled);
 
         assert!(filled > 0);
         assert!(mirrored > 0);

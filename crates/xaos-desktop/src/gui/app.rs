@@ -27,7 +27,11 @@ use egui::{
 };
 use xaos_core::bigfixed::BigFixed;
 use xaos_core::fractal::{FractalMode, JuliaPreviewRenderer};
-use xaos_core::nav::{JuliaExplorerMode, SessionController};
+use xaos_core::nav::{
+    decode_position_url, looks_like_position_url, AutopilotPhase, Bookmark, JuliaExplorerMode,
+    SessionController, SessionState, UserConfig,
+};
+use xaos_core::overlay::{OverlayScene, StatusMode, StatusTelemetry};
 use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
 
 use crate::commands::{CommandRegistry, KeyCode, Modifiers, Shortcut, UiEffect};
@@ -36,9 +40,10 @@ use crate::gui::inspector;
 use crate::gui::menus::{CommandPalette, MenuBarController};
 use crate::gui::overlays::{
     julia_pip_card_rect, JuliaExplorerOverlay, JuliaOverlayState, OrbitInspectorOverlay,
-    OrbitOverlayState, JULIA_PIP_HEADER_HEIGHT,
+    OrbitOverlayState, OverlayRenderState, OverlaySceneOverlay, JULIA_PIP_HEADER_HEIGHT,
 };
 use crate::gui::platform;
+use crate::gui::prefs_dialog;
 use crate::gui::registry::{
     CanvasOverlayContext, CanvasRect, DropOutcome, DropRegistry, DroppedFile, InspectorRegistry,
     InspectorTab, InspectorUiContext, OverlayRegistry,
@@ -49,7 +54,7 @@ use crate::gui::tools::CanvasTools;
 use crate::i18n::{install_fallback_fonts, Localizer, SUPPORTED_LOCALES};
 
 const ZEN_HINT_DURATION: Duration = Duration::from_millis(2500);
-const TOAST_DURATION: Duration = Duration::from_secs(3);
+const TOAST_DURATION_SECS: f32 = 3.0;
 
 /// Translates an `egui` key press and modifier state into a platform-agnostic [`Shortcut`].
 pub fn translate_egui_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<Shortcut> {
@@ -102,6 +107,7 @@ pub fn translate_egui_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<
         egui::Key::Equals => KeyCode::Plus,
         egui::Key::Minus => KeyCode::Minus,
         egui::Key::Slash => KeyCode::Slash,
+        egui::Key::Comma => KeyCode::Comma,
         egui::Key::F11 => KeyCode::F11,
         _ => return None,
     };
@@ -133,6 +139,9 @@ pub struct XaosApp {
     julia_rgba_scratch: Vec<u8>,
     orbit_overlay_state: Arc<Mutex<OrbitOverlayState>>,
     julia_overlay_state: Arc<Mutex<JuliaOverlayState>>,
+    overlay_render_state: Arc<Mutex<OverlayRenderState>>,
+    overlay_scene: OverlayScene,
+    user_config: UserConfig,
     last_hover_complex: Option<(BigFixed, BigFixed)>,
     last_fb_size: (usize, usize),
     request_gen: u64,
@@ -146,16 +155,28 @@ pub struct XaosApp {
     localizer: Localizer,
     show_about: bool,
     show_shortcuts: bool,
-    status_toast: Option<(String, Instant)>,
+    show_preferences: bool,
     last_tick: Instant,
 }
 
 impl XaosApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, initial_target: Option<ZoomTarget>) -> Self {
-        let theme = StudioTheme::Dark;
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        initial_target: Option<ZoomTarget>,
+        initial_state: Option<SessionState>,
+    ) -> Self {
+        let user_config = UserConfig::load_default();
+        let theme = if user_config.theme.eq_ignore_ascii_case("light") {
+            StudioTheme::Light
+        } else {
+            StudioTheme::Dark
+        };
         apply_studio_theme(&cc.egui_ctx, theme);
         let _loaded_fonts = install_fallback_fonts(&cc.egui_ctx);
-        let localizer = Localizer::detect_system();
+        let mut localizer = Localizer::detect_system();
+        if !user_config.locale.is_empty() {
+            localizer.set_locale(&user_config.locale);
+        }
 
         let commands = CommandRegistry::with_defaults();
         let menu_bar = MenuBarController::new(&commands, &cc.egui_ctx);
@@ -169,16 +190,42 @@ impl XaosApp {
             }),
         );
 
-        let mut session = SessionController::new();
-        let mut status_toast = None;
+        let mut session = match initial_state {
+            Some(st) => SessionController::with_state(st),
+            None => SessionController::new(),
+        };
+        session.set_left_drag_pan(user_config.left_drag_pan);
+        session.set_fixed_step_zoom(user_config.fixed_step_zoom);
+        session.set_fixed_step_factor(user_config.fixed_step_factor);
+        session.set_autopilot_speed(user_config.autopilot_speed);
+
+        let mut overlay_scene = OverlayScene::new();
+        overlay_scene.grid.enabled = user_config.show_grid;
+        overlay_scene.hide_messages = user_config.hide_messages;
+
         if let Some(target) = initial_target {
             let msg = session.apply_target(target);
-            status_toast = Some((msg, Instant::now() + TOAST_DURATION));
+            overlay_scene.push_toast(msg, TOAST_DURATION_SECS);
         }
 
+        let bookmarks = Arc::new(Mutex::new(user_config.bookmarks.clone()));
+        let persist_base = user_config.clone();
+        let persist_cb: inspector::BookmarkPersistFn = Arc::new(move |items: &[Bookmark]| {
+            let mut cfg = UserConfig::load_default();
+            if cfg.bookmarks.is_empty() && !persist_base.bookmarks.is_empty() {
+                cfg = persist_base.clone();
+            }
+            cfg.bookmarks = items.to_vec();
+            let _ = cfg.save_default();
+        });
+
         let mut inspector_registry = InspectorRegistry::new();
-        inspector::register_default_sections(&mut inspector_registry)
-            .expect("default inspector sections must register cleanly");
+        inspector::register_default_sections_with_bookmarks(
+            &mut inspector_registry,
+            Arc::clone(&bookmarks),
+            Some(persist_cb),
+        )
+        .expect("default inspector sections must register cleanly");
 
         let orbit_overlay_state = Arc::new(Mutex::new(OrbitOverlayState::default()));
         let julia_overlay_state = Arc::new(Mutex::new(JuliaOverlayState {
@@ -188,7 +235,17 @@ impl XaosApp {
             pip_texture_id: None,
             pip_rect: None,
         }));
+        let overlay_render_state = Arc::new(Mutex::new(OverlayRenderState {
+            scene: overlay_scene.clone(),
+            last_rect: None,
+            telemetry: StatusTelemetry::default(),
+        }));
         let mut overlay_registry = OverlayRegistry::new();
+        overlay_registry
+            .register_overlay(Box::new(OverlaySceneOverlay::new(Arc::clone(
+                &overlay_render_state,
+            ))))
+            .expect("overlay scene overlay must register cleanly");
         overlay_registry
             .register_overlay(Box::new(OrbitInspectorOverlay::new(Arc::clone(
                 &orbit_overlay_state,
@@ -205,6 +262,7 @@ impl XaosApp {
             .register_handler(Box::new(crate::gui::inspector::PaletteDropHandler))
             .expect("palette drop handler must register cleanly");
 
+        let hud_visible = user_config.show_hud;
         Self {
             session,
             commands,
@@ -221,6 +279,9 @@ impl XaosApp {
             julia_rgba_scratch: Vec::new(),
             orbit_overlay_state,
             julia_overlay_state,
+            overlay_render_state,
+            overlay_scene,
+            user_config,
             last_hover_complex: None,
             last_fb_size: (0, 0),
             request_gen: 0,
@@ -229,18 +290,18 @@ impl XaosApp {
             fullscreen: false,
             inspector_open: false,
             active_tab: InspectorTab::View,
-            hud_visible: true,
+            hud_visible,
             theme,
             localizer,
             show_about: false,
             show_shortcuts: false,
-            status_toast,
+            show_preferences: false,
             last_tick: Instant::now(),
         }
     }
 
     fn show_toast(&mut self, msg: impl Into<String>) {
-        self.status_toast = Some((msg.into(), Instant::now() + TOAST_DURATION));
+        self.overlay_scene.push_toast(msg, TOAST_DURATION_SECS);
     }
 
     fn apply_ui_effect(&mut self, effect: UiEffect, ctx: &egui::Context) {
@@ -292,20 +353,96 @@ impl XaosApp {
                     }
                 }
             }
+            UiEffect::UndoResult(ok) => {
+                if ok {
+                    self.show_toast("Undo");
+                } else {
+                    self.show_toast("Nothing to undo");
+                }
+            }
+            UiEffect::RedoResult(ok) => {
+                if ok {
+                    self.show_toast("Redo");
+                } else {
+                    self.show_toast("Nothing to redo");
+                }
+            }
             UiEffect::CopyCoordinates(text) => match platform::copy_to_clipboard(&text) {
                 Ok(()) => self.show_toast("Coordinates copied to clipboard"),
                 Err(e) => self.show_toast(format!("Copy failed: {e}")),
             },
+            UiEffect::CopyPositionUrl(url) => match platform::copy_to_clipboard(&url) {
+                Ok(()) => self.show_toast("Position URL copied to clipboard"),
+                Err(e) => self.show_toast(format!("Copy URL failed: {e}")),
+            },
             UiEffect::RequestPasteCoordinates => match platform::paste_from_clipboard() {
-                Ok(text) => match parse_zoom_target(text.trim()) {
-                    Ok(target) => {
-                        let msg = self.session.apply_target(target);
-                        self.show_toast(msg);
+                Ok(text) => {
+                    let trimmed = text.trim();
+                    if looks_like_position_url(trimmed) {
+                        match decode_position_url(trimmed) {
+                            Ok(state) => {
+                                self.session
+                                    .restore_state_with_history("Paste Position URL", state);
+                                self.show_toast("Loaded position URL");
+                            }
+                            Err(e) => self.show_toast(format!("Invalid position URL: {e}")),
+                        }
+                    } else {
+                        match parse_zoom_target(trimmed) {
+                            Ok(target) => {
+                                let msg = self.session.apply_target(target);
+                                self.show_toast(msg);
+                            }
+                            Err(e) => self.show_toast(format!("Invalid clipboard coords: {e}")),
+                        }
                     }
-                    Err(e) => self.show_toast(format!("Invalid clipboard coords: {e}")),
-                },
+                }
                 Err(e) => self.show_toast(format!("Paste failed: {e}")),
             },
+            UiEffect::OpenPreferences => {
+                self.show_preferences = !self.show_preferences;
+            }
+            UiEffect::InterruptCalculation => {
+                self.render_worker.interrupt();
+                self.show_toast("Calculation interrupted");
+            }
+            UiEffect::ToggleAutopilot(enabled) => {
+                self.show_toast(if enabled {
+                    "Autopilot enabled"
+                } else {
+                    "Autopilot stopped"
+                });
+            }
+            UiEffect::ToggleGrid => {
+                let on = self.overlay_scene.toggle_grid();
+                self.user_config.show_grid = on;
+                self.show_toast(if on {
+                    "Cartesian grid enabled"
+                } else {
+                    "Cartesian grid hidden"
+                });
+            }
+            UiEffect::ToggleStatus => {
+                let mode = self.overlay_scene.toggle_status();
+                self.show_toast(match mode {
+                    StatusMode::Full => "Status overlay enabled",
+                    _ => "Status overlay hidden",
+                });
+            }
+            UiEffect::ToggleMinistatus => {
+                let mode = self.overlay_scene.toggle_ministatus();
+                self.show_toast(match mode {
+                    StatusMode::Mini => "Ministatus overlay enabled",
+                    _ => "Ministatus overlay hidden",
+                });
+            }
+            UiEffect::ToggleHideMessages => {
+                let hidden = self.overlay_scene.toggle_hide_messages();
+                self.user_config.hide_messages = hidden;
+                if !hidden {
+                    self.show_toast("Messages shown");
+                }
+            }
             UiEffect::DumpCoordinates(text) => {
                 println!("{text}");
                 self.show_toast("Center coordinates printed to stdout");
@@ -352,6 +489,9 @@ impl XaosApp {
     fn poll_render_worker(&mut self, ctx: &egui::Context) {
         if let Some(frame) = self.render_worker.take_latest_frame() {
             self.session.record_frame_stats(frame.stats, frame.frame_ms);
+            if let Some((best, score)) = frame.autopilot_score {
+                self.session.observe_autopilot_score(best, score);
+            }
             let image =
                 egui::ColorImage::from_rgba_unmultiplied([frame.width, frame.height], &frame.rgba);
             if let Some(tex) = self.canvas_texture.as_mut() {
@@ -429,6 +569,8 @@ impl XaosApp {
             if key == egui::Key::Escape {
                 if self.command_palette.is_open() {
                     self.command_palette.close();
+                } else if self.show_preferences {
+                    self.show_preferences = false;
                 } else if self.show_about {
                     self.show_about = false;
                 } else if self.show_shortcuts {
@@ -560,7 +702,10 @@ impl XaosApp {
         let mut interactive = false;
         let mut hud_action = None;
         let mut toast_msg = None;
-        let modal_open = self.command_palette.is_open() || self.show_about || self.show_shortcuts;
+        let modal_open = self.command_palette.is_open()
+            || self.show_about
+            || self.show_shortcuts
+            || self.show_preferences;
 
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(Color32::BLACK))
@@ -724,6 +869,47 @@ impl XaosApp {
                     ));
                 }
 
+                {
+                    let mut og = self
+                        .overlay_render_state
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    og.scene = self.overlay_scene.clone();
+                    og.last_rect = Some(complex_rect.clone());
+                    let stats = self.session.last_stats();
+                    let (cx, cy) = self.session.viewport().format_center_coords();
+                    let ap_phase = match self.session.autopilot_phase() {
+                        AutopilotPhase::Idle => "Idle",
+                        AutopilotPhase::HuntingZoomIn => "Hunting",
+                        AutopilotPhase::BackingOut => "Backing Out",
+                    };
+                    og.telemetry = StatusTelemetry {
+                        formula: self.session.state().formula.meta().display_name.to_string(),
+                        mode: if self.session.state().mode.is_julia() {
+                            "Julia".to_string()
+                        } else {
+                            "Parameter".to_string()
+                        },
+                        plane: self.session.state().plane.display_name().to_string(),
+                        center_x: cx,
+                        center_y: cy,
+                        span: self.session.viewport().span_x.min(self.session.viewport().span_y),
+                        zoom_factor: self.session.viewport().zoom_factor(),
+                        max_iterations: stats.max_iterations,
+                        used_perturbation: stats.used_perturbation,
+                        ref_orbit_len: stats.ref_orbit_len,
+                        frame_ms: self.session.last_frame_ms(),
+                        reuse_percent: stats.reuse_percent(),
+                        autopilot_phase: ap_phase.to_string(),
+                        active_filters: xaos_core::filters::FilterId::ALL
+                            .iter()
+                            .filter(|&&id| self.session.state().filters.is_enabled(id))
+                            .count(),
+                        history_pos: self.session.history().cursor() + 1,
+                        history_len: self.session.history().len(),
+                    };
+                }
+
                 self.overlay_registry
                     .paint_all(&mut overlay_ctx, &self.session);
                 self.tools.paint(&painter, rect, &self.session);
@@ -868,13 +1054,6 @@ impl XaosApp {
                     }
                 }
 
-                // Transient status toast pill.
-                if let Some((ref msg, until)) = self.status_toast {
-                    if !hud::paint_status_toast(&painter, rect, msg, until) {
-                        self.status_toast = None;
-                    }
-                }
-
                 // Translucent drop-target border while dragging files over the window.
                 if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
                     let stroke = Stroke::new(3.0_f32, Color32::from_rgb(90, 165, 255));
@@ -915,6 +1094,10 @@ impl XaosApp {
                         self.show_toast("Auto-zoom cancelled");
                     }
                 }
+                HudAction::StopAutopilot => {
+                    self.session.set_autopilot(false);
+                    self.show_toast("Autopilot stopped");
+                }
             }
         }
 
@@ -930,6 +1113,20 @@ impl XaosApp {
                 Ok(effect) => self.apply_ui_effect(effect, ctx),
                 Err(e) => self.show_toast(format!("Command error: {e}")),
             }
+        }
+
+        let prefs_out = prefs_dialog::show_preferences_dialog(
+            ctx,
+            &mut self.show_preferences,
+            &mut self.user_config,
+            &mut self.session,
+            &mut self.overlay_scene,
+            &mut self.hud_visible,
+            &mut self.theme,
+            &mut self.localizer,
+        );
+        if let Some(msg) = prefs_out.toast {
+            self.show_toast(msg);
         }
 
         if self.show_about {
@@ -1015,6 +1212,7 @@ impl XaosApp {
             invalidate: consumed.invalidate_engine,
             iter_biased_down: consumed.iter_biased_down,
             interactive,
+            autopilot_enabled: self.session.autopilot_enabled(),
         });
     }
 }
@@ -1024,6 +1222,7 @@ impl eframe::App for XaosApp {
         let now = Instant::now();
         let dt = now.duration_since(self.last_tick).as_secs_f64();
         self.last_tick = now;
+        self.overlay_scene.tick(dt as f32);
 
         self.poll_render_worker(ctx);
         self.poll_native_menus(ctx);
@@ -1052,10 +1251,11 @@ impl eframe::App for XaosApp {
         if self.tools.is_animating()
             || self.session.kinematics().is_moving()
             || self.session.auto_zoom().is_some()
+            || self.session.autopilot_enabled()
             || self.session.state().palette.cycle_enabled
             || cont_rot
             || self.zen_hint_until.is_some()
-            || self.status_toast.is_some()
+            || !self.overlay_scene.toasts.is_empty()
         {
             ctx.request_repaint();
         }

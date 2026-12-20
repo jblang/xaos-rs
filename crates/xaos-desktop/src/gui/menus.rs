@@ -74,6 +74,7 @@ pub fn shortcut_to_muda_accelerator(sc: Shortcut) -> Option<Accelerator> {
         KeyCode::Char('8') => Code::Digit8,
         KeyCode::Char('9') => Code::Digit9,
         KeyCode::Slash => Code::Slash,
+        KeyCode::Comma => Code::Comma,
         KeyCode::Plus => Code::Equal,
         KeyCode::Minus => Code::Minus,
         KeyCode::F11 => Code::F11,

@@ -826,6 +826,7 @@ fn parallel_column_pass_ignores_stale_band_boundary_rows() {
         max_iterations: config.max_iterations,
         pool: &pool,
         evaluator: &eval,
+        cancel: None,
     };
 
     let mut x_plan = AxisPlan::with_len(width);
@@ -1281,4 +1282,35 @@ fn dist_est_buffer_is_opt_in_instant_recolor_and_falls_back_on_non_de_formulas()
         let _ = engine.render_frame(r0.clone(), None);
         assert!(engine.pixels().iter().any(|&p| p != 0));
     }
+}
+
+#[test]
+fn cooperative_cancellation_aborts_btrace_and_dp_cleanly_and_recovers() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let pal = TrueColorPalette::ocean_fire();
+    let cfg = MandelbrotConfig {
+        max_iterations: 400,
+        bailout_radius_sq: 256.0,
+        use_periodicity: true,
+    };
+    let mut engine = ZoomEngine::new(128, 96, cfg, pal);
+    let r0 = ComplexRect::from_f64_bounds(-2.0, 0.5, -1.0, 1.0);
+    let r1 = ComplexRect::from_f64_bounds(-1.7, 0.3, -0.8, 0.8);
+
+    let cancel = AtomicBool::new(true);
+    let st_cxl = engine.render_frame_cancellable(r0.clone(), None, Some(&cancel));
+    assert!(st_cxl.incomplete, "pre-cancelled full reset must return incomplete");
+
+    cancel.store(false, Ordering::Release);
+    let st_ok = engine.render_frame_cancellable(r0, None, Some(&cancel));
+    assert!(!st_ok.incomplete, "uncancelled retry must complete cleanly");
+
+    cancel.store(true, Ordering::Release);
+    let st_dp_cxl = engine.render_frame_cancellable(r1.clone(), None, Some(&cancel));
+    assert!(st_dp_cxl.incomplete, "pre-cancelled DP frame must return incomplete");
+
+    cancel.store(false, Ordering::Release);
+    let st_dp_ok = engine.render_frame_cancellable(r1, None, Some(&cancel));
+    assert!(!st_dp_ok.incomplete);
 }

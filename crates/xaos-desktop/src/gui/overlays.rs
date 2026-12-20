@@ -26,9 +26,283 @@ use egui::{
 };
 use xaos_core::fractal::trace_orbit;
 use xaos_core::nav::{JuliaExplorerMode, SessionController};
+use xaos_core::overlay::{
+    OverlayColor, OverlayScene, StatusMode, StatusTelemetry, TextAlignH, TextAlignV,
+};
 use xaos_core::viewport::ComplexRect;
 
+use crate::gui::hud::format_magnification;
 use crate::gui::registry::{CanvasOverlay, CanvasOverlayContext, CanvasRect};
+
+#[inline]
+fn to_color32(c: OverlayColor, alpha_scale: f32) -> Color32 {
+    let a = (c.a as f32 * alpha_scale.clamp(0.0, 1.0))
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    Color32::from_rgba_unmultiplied(c.r, c.g, c.b, a)
+}
+
+/// Shared state driving [`OverlaySceneOverlay`].
+#[derive(Clone, Debug, Default)]
+pub struct OverlayRenderState {
+    pub scene: OverlayScene,
+    pub last_rect: Option<ComplexRect>,
+    pub telemetry: StatusTelemetry,
+}
+
+/// Non-destructive GPU overlay rendering [`OverlayScene`]: `BigFixed`-anchored
+/// Cartesian grid, vector lines, subtitles, Status/Ministatus HUD, and toast queue.
+pub struct OverlaySceneOverlay {
+    shared: Arc<Mutex<OverlayRenderState>>,
+}
+
+impl OverlaySceneOverlay {
+    pub fn new(shared: Arc<Mutex<OverlayRenderState>>) -> Self {
+        Self { shared }
+    }
+}
+
+impl CanvasOverlay for OverlaySceneOverlay {
+    fn id(&self) -> &'static str {
+        "nav.overlay_scene"
+    }
+
+    fn z_order(&self) -> i32 {
+        5
+    }
+
+    fn visible_in_zen_mode(&self) -> bool {
+        true
+    }
+
+    fn is_enabled(&self, _session: &SessionController) -> bool {
+        true
+    }
+
+    fn paint(&mut self, ctx: &mut CanvasOverlayContext<'_>, _session: &SessionController) {
+        let Some(painter) = ctx.painter else {
+            return;
+        };
+        let (scene, rect_opt, telemetry) = {
+            let guard = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                guard.scene.clone(),
+                guard.last_rect.clone(),
+                guard.telemetry.clone(),
+            )
+        };
+
+        let cr = ctx.canvas_rect;
+        let wf = cr.width as f64;
+        let hf = cr.height as f64;
+
+        // 1. Cartesian coordinate grid (BigFixed-anchored, rock-steady at 1e-250).
+        if scene.grid.enabled {
+            if let Some(ref rect) = rect_opt {
+                let lines = scene.grid.project(rect, wf, hf);
+                let label_font = FontId::monospace(10.5);
+                let label_color = to_color32(scene.grid.label_color, 1.0);
+                for line in lines {
+                    let color = if line.is_axis {
+                        to_color32(scene.grid.axis_color, 1.0)
+                    } else {
+                        to_color32(scene.grid.line_color, 1.0)
+                    };
+                    let width = if line.is_axis { 1.4_f32 } else { 1.0_f32 };
+                    let stroke = Stroke::new(width, color);
+                    if line.is_vertical {
+                        let x = cr.x + line.pos_px as f32;
+                        painter.line_segment(
+                            [Pos2::new(x, cr.y), Pos2::new(x, cr.y + cr.height)],
+                            stroke,
+                        );
+                        if scene.grid.show_labels && !line.label.is_empty() {
+                            painter.text(
+                                Pos2::new(x + 3.0, cr.y + 4.0),
+                                Align2::LEFT_TOP,
+                                &line.label,
+                                label_font.clone(),
+                                label_color,
+                            );
+                        }
+                    } else {
+                        let y = cr.y + line.pos_px as f32;
+                        painter.line_segment(
+                            [Pos2::new(cr.x, y), Pos2::new(cr.x + cr.width, y)],
+                            stroke,
+                        );
+                        if scene.grid.show_labels && !line.label.is_empty() {
+                            painter.text(
+                                Pos2::new(cr.x + 5.0, y + 2.0),
+                                Align2::LEFT_TOP,
+                                &line.label,
+                                label_font.clone(),
+                                label_color,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Declarative vector lines.
+        if let Some(ref rect) = rect_opt {
+            for item in &scene.lines {
+                if item.alpha <= 0.001 {
+                    continue;
+                }
+                let (Some((x0, y0)), Some((x1, y1))) = (
+                    item.start.project(rect, wf, hf),
+                    item.end.project(rect, wf, hf),
+                ) else {
+                    continue;
+                };
+                let p0 = Pos2::new(cr.x + x0 as f32, cr.y + y0 as f32);
+                let p1 = Pos2::new(cr.x + x1 as f32, cr.y + y1 as f32);
+                painter.line_segment(
+                    [p0, p1],
+                    Stroke::new(item.width_px.max(0.5_f32), to_color32(item.color, item.alpha)),
+                );
+            }
+        }
+
+        // 3. Status (/) and Ministatus (l) HUD overlay.
+        match scene.status_mode {
+            StatusMode::None => {}
+            StatusMode::Mini => {
+                let text = format!(
+                    "{} · {} · {} iter · {:.1} ms",
+                    telemetry.formula,
+                    format_magnification(telemetry.zoom_factor),
+                    telemetry.max_iterations,
+                    telemetry.frame_ms
+                );
+                let galley = painter.layout_no_wrap(
+                    text,
+                    FontId::monospace(11.5),
+                    Color32::from_rgb(236, 240, 248),
+                );
+                let pad = Vec2::new(10.0, 5.0);
+                let pill = Rect::from_min_size(
+                    Pos2::new(cr.x + 14.0, cr.y + 14.0),
+                    galley.size() + pad * 2.0,
+                );
+                painter.rect_filled(
+                    pill,
+                    CornerRadius::same(8),
+                    Color32::from_rgba_unmultiplied(16, 18, 24, 210),
+                );
+                painter.rect_stroke(
+                    pill,
+                    CornerRadius::same(8),
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 36)),
+                    StrokeKind::Inside,
+                );
+                painter.galley(pill.min + pad, galley, Color32::WHITE);
+            }
+            StatusMode::Full => {
+                let eng = if telemetry.used_perturbation {
+                    format!("Perturbation+BLA ({} ref pts)", telemetry.ref_orbit_len)
+                } else {
+                    "f64 SIMD".to_string()
+                };
+                let cx_short = if telemetry.center_x.len() > 28 {
+                    format!("{}…", &telemetry.center_x[..28])
+                } else {
+                    telemetry.center_x.clone()
+                };
+                let cy_short = if telemetry.center_y.len() > 28 {
+                    format!("{}…", &telemetry.center_y[..28])
+                } else {
+                    telemetry.center_y.clone()
+                };
+                let lines = [
+                    format!("Formula  : {} [{}] · {}", telemetry.formula, telemetry.mode, telemetry.plane),
+                    format!("Center   : ({cx_short}, {cy_short})"),
+                    format!("Span     : {:.3e}  ({})", telemetry.span, format_magnification(telemetry.zoom_factor)),
+                    format!("Engine   : {eng} · {} iter", telemetry.max_iterations),
+                    format!("Perf     : {:.2} ms · DP reuse {:.1}%", telemetry.frame_ms, telemetry.reuse_percent),
+                    format!(
+                        "State    : History {}/{} · Filters {} · Autopilot {}",
+                        telemetry.history_pos,
+                        telemetry.history_len,
+                        telemetry.active_filters,
+                        telemetry.autopilot_phase
+                    ),
+                ];
+                let body = lines.join("\n");
+                let galley = painter.layout_no_wrap(
+                    body,
+                    FontId::monospace(11.0),
+                    Color32::from_rgb(232, 236, 244),
+                );
+                let pad = Vec2::new(12.0, 8.0);
+                let box_rect = Rect::from_min_size(
+                    Pos2::new(cr.x + 14.0, cr.y + 14.0),
+                    galley.size() + pad * 2.0,
+                );
+                painter.rect_filled(
+                    box_rect,
+                    CornerRadius::same(10),
+                    Color32::from_rgba_unmultiplied(14, 16, 22, 222),
+                );
+                painter.rect_stroke(
+                    box_rect,
+                    CornerRadius::same(10),
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 42)),
+                    StrokeKind::Inside,
+                );
+                painter.galley(box_rect.min + pad, galley, Color32::WHITE);
+            }
+        }
+
+        // 4. Positioned subtitles.
+        for sub in &scene.subtitles {
+            if sub.alpha <= 0.001 || sub.text.is_empty() {
+                continue;
+            }
+            let fg = to_color32(sub.color, sub.alpha);
+            let bg = Color32::from_rgba_unmultiplied(14, 16, 22, (200.0 * sub.alpha.clamp(0.0, 1.0)) as u8);
+            let galley = painter.layout_no_wrap(
+                sub.text.clone(),
+                FontId::proportional(sub.font_size.max(10.0)),
+                fg,
+            );
+            let pad = Vec2::new(14.0, 7.0);
+            let size = galley.size() + pad * 2.0;
+            let x = match sub.h_align {
+                TextAlignH::Left => cr.x + 24.0,
+                TextAlignH::Center => cr.x + (cr.width - size.x) * 0.5,
+                TextAlignH::Right => cr.x + cr.width - size.x - 24.0,
+            };
+            let y = match sub.v_align {
+                TextAlignV::Top => cr.y + 32.0,
+                TextAlignV::Center => cr.y + (cr.height - size.y) * 0.5,
+                TextAlignV::Bottom => cr.y + cr.height - size.y - 96.0,
+            };
+            let pill = Rect::from_min_size(Pos2::new(x, y), size);
+            painter.rect_filled(pill, CornerRadius::same(10), bg);
+            painter.galley(pill.min + pad, galley, fg);
+        }
+
+        // 5. Expiring toast message queue (respects hide_messages).
+        let visible_toasts = scene.toasts.visible(scene.hide_messages);
+        let mut toast_y = cr.y + cr.height - 68.0;
+        for toast in visible_toasts.iter().rev() {
+            let alpha = toast.alpha();
+            let bg = Color32::from_rgba_unmultiplied(22, 24, 30, (215.0 * alpha) as u8);
+            let fg = Color32::from_rgba_unmultiplied(240, 243, 250, (245.0 * alpha) as u8);
+            let galley =
+                painter.layout_no_wrap(toast.text.clone(), FontId::proportional(12.5), fg);
+            let pad = Vec2::new(12.0, 6.0);
+            let size = galley.size() + pad * 2.0;
+            let pill = Rect::from_center_size(Pos2::new(cr.x + cr.width * 0.5, toast_y), size);
+            painter.rect_filled(pill, CornerRadius::same(8), bg);
+            painter.galley(pill.min + pad, galley, fg);
+            toast_y -= size.y + 6.0;
+        }
+    }
+}
 
 pub const JULIA_PIP_SIZE: f32 = 224.0;
 pub const JULIA_PIP_HEADER_HEIGHT: f32 = 26.0;

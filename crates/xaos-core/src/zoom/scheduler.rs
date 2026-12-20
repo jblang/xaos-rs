@@ -89,6 +89,9 @@ fn calculate_rows_batch(
     let mut clean_y_count = clean_ys_len;
     let mut row_chunk_start = 0;
     while row_chunk_start < pending_rows.len() {
+        if ctx.is_cancelled() {
+            return true;
+        }
         if row_chunk_start > 0 {
             if let Some(dl) = deadline {
                 if clean_xs.len() >= 2 && clean_y_count >= 2 && Instant::now() >= dl {
@@ -193,6 +196,10 @@ fn calculate_interleaved_aux(
     if !clean_xs.is_empty() {
         let mut cur_y = 0usize;
         while cur_y < height {
+            if ctx.is_cancelled() {
+                rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
+                return true;
+            }
             if cur_y > 0 {
                 if let Some(dl) = deadline {
                     if clean_xs.len() >= 2 && clean_ys.len() >= 2 && Instant::now() >= dl {
@@ -259,6 +266,9 @@ fn calculate_interleaved_aux(
     if !pending_cols.is_empty() && !clean_ys.is_empty() {
         let mut cur_y = 0usize;
         while cur_y < height {
+            if ctx.is_cancelled() {
+                return true;
+            }
             if cur_y > 0 {
                 if let Some(dl) = deadline {
                     if clean_xs.len() >= 2 && clean_ys.len() >= 2 && Instant::now() >= dl {
@@ -347,6 +357,9 @@ pub(super) fn calculate_interleaved(
     rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
     rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
 
+    if ctx.is_cancelled() {
+        return true;
+    }
     if let Some(dl) = deadline {
         if clean_xs.len() >= 2 && clean_ys.len() >= 2 && Instant::now() >= dl {
             return true;
@@ -425,6 +438,9 @@ pub(super) fn calculate_interleaved(
     let mut pending_cols = Vec::with_capacity(width / stride + 1);
 
     for (pass_idx, &offset) in order[..stride].iter().enumerate() {
+        if ctx.is_cancelled() {
+            return true;
+        }
         if pass_idx > 0 {
             if let Some(dl) = deadline {
                 if clean_xs.len() >= 2 && clean_ys.len() >= 2 && Instant::now() >= dl {

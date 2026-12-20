@@ -321,6 +321,9 @@ pub(super) fn calculate_columns_batch(
     let mut clean_x_count = clean_xs_len;
     let mut chunk_start = 0usize;
     while chunk_start < specs.len() {
+        if ctx.is_cancelled() {
+            return true;
+        }
         if chunk_start > 0 {
             if let Some(dl) = deadline {
                 if clean_x_count >= 2 && n_clean >= 2 && Instant::now() >= dl {

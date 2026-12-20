@@ -25,7 +25,7 @@ use std::fmt;
 
 use xaos_core::filters::{AntialiasMode, EdgeMode, FilterId, RotateMode};
 use xaos_core::fractal::{FormulaId, PlaneTransform};
-use xaos_core::nav::SessionController;
+use xaos_core::nav::{encode_position_url, SessionController};
 use xaos_core::palette::{InterpolationSpace, PaletteAlgorithm};
 
 use crate::gui::InspectorTab;
@@ -144,6 +144,7 @@ pub enum KeyCode {
     Plus,
     Minus,
     Slash,
+    Comma,
     F11,
 }
 
@@ -167,6 +168,7 @@ impl KeyCode {
             Self::Plus => "+".to_string(),
             Self::Minus => "-".to_string(),
             Self::Slash => "/".to_string(),
+            Self::Comma => ",".to_string(),
             Self::F11 => "F11".to_string(),
         }
     }
@@ -267,16 +269,26 @@ pub enum Command {
     OpenFile,
     SaveSnapshot,
     Quit,
+    Undo,
+    Redo,
     CopyCoordinates,
     PasteCoordinates,
+    CopyPositionUrl,
+    OpenPreferences,
     DumpCoordinates,
     ResetView,
     Recalculate,
+    InterruptCalculation,
     CancelAutoZoom,
+    ToggleAutopilot,
     SpeedUp,
     SpeedDown,
     IncreaseIterations,
     DecreaseIterations,
+    ToggleGrid,
+    ToggleStatus,
+    ToggleMinistatus,
+    ToggleHideMessages,
     ToggleSmoothColoring,
     TogglePaletteCycling,
     ReversePaletteCycling,
@@ -324,16 +336,26 @@ impl Command {
             Self::OpenFile,
             Self::SaveSnapshot,
             Self::Quit,
+            Self::Undo,
+            Self::Redo,
             Self::CopyCoordinates,
             Self::PasteCoordinates,
+            Self::CopyPositionUrl,
+            Self::OpenPreferences,
             Self::DumpCoordinates,
             Self::ResetView,
             Self::Recalculate,
+            Self::InterruptCalculation,
             Self::CancelAutoZoom,
+            Self::ToggleAutopilot,
             Self::SpeedUp,
             Self::SpeedDown,
             Self::IncreaseIterations,
             Self::DecreaseIterations,
+            Self::ToggleGrid,
+            Self::ToggleStatus,
+            Self::ToggleMinistatus,
+            Self::ToggleHideMessages,
             Self::ToggleSmoothColoring,
             Self::TogglePaletteCycling,
             Self::ReversePaletteCycling,
@@ -408,8 +430,18 @@ pub enum UiEffect {
     OpenCommandPalette,
     OpenFileDialog,
     SaveSnapshotDialog,
+    UndoResult(bool),
+    RedoResult(bool),
     CopyCoordinates(String),
+    CopyPositionUrl(String),
     RequestPasteCoordinates,
+    OpenPreferences,
+    InterruptCalculation,
+    ToggleAutopilot(bool),
+    ToggleGrid,
+    ToggleStatus,
+    ToggleMinistatus,
+    ToggleHideMessages,
     DumpCoordinates(String),
     ShowAbout,
     ShowShortcuts,
@@ -498,6 +530,28 @@ impl CommandRegistry {
             ),
             // Edit
             spec(
+                "edit.undo",
+                Command::Undo,
+                "cmd-edit-undo",
+                "Undo",
+                Some(Shortcut::primary(KeyCode::char('Z'))),
+                vec![Shortcut::single(KeyCode::char('U'))],
+                CommandCategory::Edit,
+                Some(MenuBarGroup::Edit),
+                Some(InspectorTab::View),
+            ),
+            spec(
+                "edit.redo",
+                Command::Redo,
+                "cmd-edit-redo",
+                "Redo",
+                Some(Shortcut::primary_shift(KeyCode::char('Z'))),
+                vec![Shortcut::shift(KeyCode::char('U'))],
+                CommandCategory::Edit,
+                Some(MenuBarGroup::Edit),
+                Some(InspectorTab::View),
+            ),
+            spec(
                 "edit.copy-coords",
                 Command::CopyCoordinates,
                 "cmd-edit-copy-coords",
@@ -518,6 +572,28 @@ impl CommandRegistry {
                 CommandCategory::Edit,
                 Some(MenuBarGroup::Edit),
                 Some(InspectorTab::View),
+            ),
+            spec(
+                "edit.copy-position-url",
+                Command::CopyPositionUrl,
+                "cmd-edit-copy-position-url",
+                "Copy Position URL",
+                Some(Shortcut::primary_shift(KeyCode::char('U'))),
+                vec![],
+                CommandCategory::Edit,
+                Some(MenuBarGroup::Edit),
+                Some(InspectorTab::View),
+            ),
+            spec(
+                "edit.preferences",
+                Command::OpenPreferences,
+                "cmd-edit-preferences",
+                "Preferences...",
+                Some(Shortcut::primary(KeyCode::Comma)),
+                vec![],
+                CommandCategory::Edit,
+                Some(MenuBarGroup::Edit),
+                None,
             ),
             // View & Navigation
             spec(
@@ -540,6 +616,72 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::Calculation,
                 Some(MenuBarGroup::View),
+                Some(InspectorTab::EffectsQuality),
+            ),
+            spec(
+                "nav.toggle-autopilot",
+                Command::ToggleAutopilot,
+                "cmd-nav-toggle-autopilot",
+                "Toggle Autopilot",
+                Some(Shortcut::single(KeyCode::char('A'))),
+                vec![],
+                CommandCategory::Navigation,
+                Some(MenuBarGroup::View),
+                Some(InspectorTab::View),
+            ),
+            spec(
+                "view.toggle-grid",
+                Command::ToggleGrid,
+                "cmd-view-toggle-grid",
+                "Toggle Cartesian Grid",
+                Some(Shortcut::single(KeyCode::char('G'))),
+                vec![],
+                CommandCategory::View,
+                Some(MenuBarGroup::View),
+                Some(InspectorTab::View),
+            ),
+            spec(
+                "view.toggle-status",
+                Command::ToggleStatus,
+                "cmd-view-toggle-status",
+                "Toggle Status Overlay",
+                Some(Shortcut::single(KeyCode::Slash)),
+                vec![],
+                CommandCategory::View,
+                Some(MenuBarGroup::View),
+                Some(InspectorTab::View),
+            ),
+            spec(
+                "view.toggle-ministatus",
+                Command::ToggleMinistatus,
+                "cmd-view-toggle-ministatus",
+                "Toggle Ministatus Overlay",
+                Some(Shortcut::single(KeyCode::char('L'))),
+                vec![],
+                CommandCategory::View,
+                Some(MenuBarGroup::View),
+                Some(InspectorTab::View),
+            ),
+            spec(
+                "view.toggle-hide-messages",
+                Command::ToggleHideMessages,
+                "cmd-view-toggle-hide-messages",
+                "Hide Messages",
+                Some(Shortcut::single(KeyCode::char('V'))),
+                vec![],
+                CommandCategory::View,
+                Some(MenuBarGroup::View),
+                Some(InspectorTab::View),
+            ),
+            spec(
+                "calc.interrupt",
+                Command::InterruptCalculation,
+                "cmd-calc-interrupt",
+                "Interrupt Calculation",
+                Some(Shortcut::single(KeyCode::char('Z'))),
+                vec![],
+                CommandCategory::Calculation,
+                None,
                 Some(InspectorTab::EffectsQuality),
             ),
             spec(
@@ -1284,10 +1426,16 @@ impl CommandRegistry {
             Command::OpenFile => Ok(UiEffect::OpenFileDialog),
             Command::SaveSnapshot => Ok(UiEffect::SaveSnapshotDialog),
             Command::Quit => Ok(UiEffect::Quit),
+            Command::Undo => Ok(UiEffect::UndoResult(session.undo())),
+            Command::Redo => Ok(UiEffect::RedoResult(session.redo())),
             Command::CopyCoordinates => {
                 Ok(UiEffect::CopyCoordinates(session.format_coordinates_compact()))
             }
+            Command::CopyPositionUrl => {
+                Ok(UiEffect::CopyPositionUrl(encode_position_url(session.state())))
+            }
             Command::PasteCoordinates => Ok(UiEffect::RequestPasteCoordinates),
+            Command::OpenPreferences => Ok(UiEffect::OpenPreferences),
             Command::DumpCoordinates => {
                 Ok(UiEffect::DumpCoordinates(session.format_coordinates_dump()))
             }
@@ -1299,10 +1447,19 @@ impl CommandRegistry {
                 session.force_recalculate();
                 Ok(UiEffect::None)
             }
+            Command::InterruptCalculation => Ok(UiEffect::InterruptCalculation),
             Command::CancelAutoZoom => {
                 session.cancel_auto_zoom();
                 Ok(UiEffect::None)
             }
+            Command::ToggleAutopilot => {
+                session.toggle_autopilot();
+                Ok(UiEffect::ToggleAutopilot(session.autopilot_enabled()))
+            }
+            Command::ToggleGrid => Ok(UiEffect::ToggleGrid),
+            Command::ToggleStatus => Ok(UiEffect::ToggleStatus),
+            Command::ToggleMinistatus => Ok(UiEffect::ToggleMinistatus),
+            Command::ToggleHideMessages => Ok(UiEffect::ToggleHideMessages),
             Command::SpeedUp => {
                 session.scale_zoom_speed(SPEED_STEP_FACTOR);
                 Ok(UiEffect::None)

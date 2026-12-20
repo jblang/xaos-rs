@@ -33,6 +33,7 @@
 //! - Arbitrary-precision perturbation theory with Zhuoran rebasing, rescaling, BLA skipping,
 //!   and a background reference-orbit worker
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::bigfixed::BigFixed;
@@ -96,6 +97,14 @@ pub(super) struct RenderPassCtx<'a> {
     pub max_iterations: u32,
     pub pool: &'a WorkerPool,
     pub evaluator: &'a PixelEvaluator<'a>,
+    pub cancel: Option<&'a AtomicBool>,
+}
+
+impl<'a> RenderPassCtx<'a> {
+    #[inline(always)]
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.is_some_and(|c| c.load(Ordering::Relaxed))
+    }
 }
 
 /// Per-frame performance, reuse, and rendering-mode statistics.
@@ -948,8 +957,9 @@ impl ZoomEngine {
         start_dx: f64,
         start_dy: f64,
         recompute_first: bool,
+        cancel: Option<&AtomicBool>,
         stats: &mut FrameStats,
-    ) -> (usize, usize, usize) {
+    ) -> (usize, usize, usize, bool) {
         let origin_x_f64 = rect.origin_x.to_f64();
         let origin_y_f64 = rect.origin_y.to_f64();
         let mut cur_dx = start_dx;
@@ -957,6 +967,7 @@ impl ZoomEngine {
         let mut total_eval = 0usize;
         let mut last_fill = 0usize;
         let mut last_mirrored = 0usize;
+        let mut was_cancelled = false;
 
         for attempt in 0..3 {
             if recompute_first || attempt > 0 {
@@ -995,7 +1006,7 @@ impl ZoomEngine {
                 self.exact_rotation_rad,
             );
 
-            let (ev, fill, mir) = render_boundary_trace_parallel(
+            let (ev, fill, mir, cxl) = render_boundary_trace_parallel(
                 self.width,
                 self.height,
                 &self.x_plan.coords,
@@ -1005,10 +1016,15 @@ impl ZoomEngine {
                 use_periodicity,
                 &mut self.curr_samples,
                 &self.worker_pool,
+                cancel,
             );
             total_eval += ev;
             last_fill = fill;
             last_mirrored = mir;
+            if cxl {
+                was_cancelled = true;
+                break;
+            }
 
             if let Some((next_dx, next_dy)) = tracker.take() {
                 if attempt < 2 {
@@ -1023,7 +1039,7 @@ impl ZoomEngine {
             break;
         }
 
-        (total_eval, last_fill, last_mirrored)
+        (total_eval, last_fill, last_mirrored, was_cancelled)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1037,8 +1053,9 @@ impl ZoomEngine {
         start_dx: f64,
         start_dy: f64,
         recompute_first: bool,
+        cancel: Option<&AtomicBool>,
         stats: &mut FrameStats,
-    ) -> usize {
+    ) -> (usize, bool) {
         let origin_x_f64 = rect.origin_x.to_f64();
         let origin_y_f64 = rect.origin_y.to_f64();
         let width = self.width;
@@ -1046,6 +1063,7 @@ impl ZoomEngine {
         let mut cur_dx = start_dx;
         let mut cur_dy = start_dy;
         let mut total_eval = 0usize;
+        let mut was_cancelled = false;
 
         let need_de = self.coloring.needs_dist_est();
         let pixel_step = rect.pixel_step(self.width);
@@ -1095,6 +1113,9 @@ impl ZoomEngine {
                 height,
                 width,
                 |row_idx, row_out, aux_row_opt| {
+                    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                        return;
+                    }
                     let dy = y_coords[row_idx];
                     if let Some(mut aux_row) = aux_row_opt {
                         if need_de {
@@ -1128,6 +1149,10 @@ impl ZoomEngine {
                 },
             );
             total_eval += width * height;
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                was_cancelled = true;
+                break;
+            }
 
             if let Some((next_dx, next_dy)) = tracker.take() {
                 if attempt < 2 {
@@ -1142,11 +1167,21 @@ impl ZoomEngine {
             break;
         }
 
-        total_eval
+        (total_eval, was_cancelled)
     }
 
     /// Renders a frame for `rect`, reusing pixels whenever optimal.
     pub fn render_frame(&mut self, rect: ComplexRect, time_budget: Option<Duration>) -> FrameStats {
+        self.render_frame_cancellable(rect, time_budget, None)
+    }
+
+    /// Renders a frame for `rect` with cooperative mid-frame cancellation (`cancel`).
+    pub fn render_frame_cancellable(
+        &mut self,
+        rect: ComplexRect,
+        time_budget: Option<Duration>,
+        cancel: Option<&AtomicBool>,
+    ) -> FrameStats {
         let frame_start = Instant::now();
         let width = self.width;
         let height = self.height;
@@ -1176,6 +1211,11 @@ impl ZoomEngine {
             max_iterations: self.spec.max_iterations,
             ..FrameStats::default()
         };
+
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            stats.incomplete = true;
+            return stats;
+        }
 
         // Ensure reference orbit is ready (or scheduled on background worker when interactive).
         let (ref_dx, ref_dy) = if use_perturbation {
@@ -1235,8 +1275,9 @@ impl ZoomEngine {
                 self.y_plan.mirror_target[y] = NONE_SLOT;
             }
 
+            let mut reset_cancelled = false;
             if aux_active {
-                let total_eval = self.render_full_aux_with_retry(
+                let (total_eval, cxl) = self.render_full_aux_with_retry(
                     &rect,
                     use_perturbation,
                     use_periodicity,
@@ -1245,6 +1286,7 @@ impl ZoomEngine {
                     ref_dx,
                     ref_dy,
                     false,
+                    cancel,
                     &mut stats,
                 );
                 stats.pixels_evaluated = total_eval;
@@ -1253,8 +1295,9 @@ impl ZoomEngine {
                 stats.rows_calculated = height;
                 stats.cols_calculated = width;
                 stats.used_btrace = false;
+                reset_cancelled = cxl;
             } else if self.spec.supports_btrace() {
-                let (total_eval, total_fill, total_mirrored) = self.render_btrace_with_retry(
+                let (total_eval, total_fill, total_mirrored, cxl) = self.render_btrace_with_retry(
                     &rect,
                     use_perturbation,
                     use_periodicity,
@@ -1264,6 +1307,7 @@ impl ZoomEngine {
                     ref_dx,
                     ref_dy,
                     false,
+                    cancel,
                     &mut stats,
                 );
 
@@ -1273,6 +1317,7 @@ impl ZoomEngine {
                 stats.rows_calculated = height - total_mirrored;
                 stats.cols_calculated = width;
                 stats.used_btrace = true;
+                reset_cancelled = cxl;
             } else {
                 let origin_y_f64 = rect.origin_y.to_f64();
                 let evaluator = build_pixel_evaluator(
@@ -1340,6 +1385,10 @@ impl ZoomEngine {
                 stats.used_btrace = false;
             }
 
+            if reset_cancelled {
+                stats.incomplete = true;
+                return stats;
+            }
             self.needs_full_reset = false;
             self.save_frame_state(&rect);
             self.resolve_pixels();
@@ -1517,6 +1566,7 @@ impl ZoomEngine {
             max_iterations: self.spec.max_iterations,
             pool: &self.worker_pool,
             evaluator: &evaluator,
+            cancel,
         };
         let zoom_out_border_first = y_mode == InterpolationMode::ZoomOut;
 
@@ -1601,7 +1651,7 @@ impl ZoomEngine {
                     }
                     self.prev_ref_exhausted = true;
                 } else if aux_active {
-                    let ev = self.render_full_aux_with_retry(
+                    let (ev, cxl) = self.render_full_aux_with_retry(
                         &rect,
                         true,
                         false,
@@ -1610,12 +1660,16 @@ impl ZoomEngine {
                         ex_dx,
                         ex_dy,
                         true,
+                        cancel,
                         &mut stats,
                     );
                     stats.pixels_evaluated += ev;
                     stats.used_btrace = false;
+                    if cxl {
+                        stats.incomplete = true;
+                    }
                 } else {
-                    let (ev, fill, mir) = self.render_btrace_with_retry(
+                    let (ev, fill, mir, cxl) = self.render_btrace_with_retry(
                         &rect,
                         true,
                         false,
@@ -1625,12 +1679,16 @@ impl ZoomEngine {
                         ex_dx,
                         ex_dy,
                         true,
+                        cancel,
                         &mut stats,
                     );
                     stats.pixels_evaluated += ev;
                     stats.pixels_solid_guessed += fill;
                     stats.rows_mirrored = mir;
                     stats.used_btrace = true;
+                    if cxl {
+                        stats.incomplete = true;
+                    }
                 }
             } else {
                 self.prev_ref_exhausted = false;

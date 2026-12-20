@@ -1,6 +1,6 @@
 # Plan 05: Navigation, Autopilot & History
 
-- **Status:** Planned
+- **Status:** Completed
 - **XaoS References:** `src/ui-hlp/autopilot.cpp`, `autod.h`, `ui_helper.cpp`, `wstack.cpp`, `messg.cpp`, `ui/mainwindow.cpp`
 - **Dependencies:** [01](01-desktop-gui-and-i18n.md) (UI expansion), [02](02-formula-engine-and-fractal-library.md), [04](04-image-filter-pipeline.md)
 - **Target Modules:** `src/nav/`, `src/overlay/`, `src/gui/prefs_dialog.rs`

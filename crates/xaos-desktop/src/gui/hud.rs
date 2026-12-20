@@ -36,6 +36,7 @@ use crate::i18n::Localizer;
 pub enum HudAction {
     FocusTab(InspectorTab),
     CancelAutoZoom,
+    StopAutopilot,
 }
 
 /// Formats zoom magnification cleanly (`1.00×`..`999.99×`, then scientific notation).
@@ -267,6 +268,17 @@ pub fn show_telemetry_hud(
                     chip_divider(ui);
                     if palette_chip(ui, palette_name, &swatch, "Open Color tab (palette)") {
                         action = Some(HudAction::FocusTab(InspectorTab::Color));
+                    }
+                    if session.autopilot_enabled() {
+                        chip_divider(ui);
+                        if hud_chip(
+                            ui,
+                            "AUTOPILOT ×",
+                            "Stop autopilot (a)",
+                            Some(Color32::from_rgb(130, 230, 175)),
+                        ) {
+                            action = Some(HudAction::StopAutopilot);
+                        }
                     }
                     if auto_active {
                         chip_divider(ui);

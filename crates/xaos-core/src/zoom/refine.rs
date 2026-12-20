@@ -50,6 +50,9 @@ pub(super) fn refine_interior_pixels(
         let mut cur_y = start_row;
         let slice_rows = if deadline.is_some() { 32 } else { height };
         while cur_y < height {
+            if ctx.is_cancelled() {
+                return cur_y;
+            }
             let end_y = (cur_y + slice_rows).min(height);
             let total = AtomicUsize::new(0);
             ctx.pool.par_samples_and_aux_mut(
@@ -116,6 +119,9 @@ pub(super) fn refine_interior_pixels(
     let slice_rows = if deadline.is_some() { 32 } else { height };
 
     while cur_y < height {
+        if ctx.is_cancelled() {
+            return cur_y;
+        }
         let end_y = (cur_y + slice_rows).min(height);
         let chunk_len = end_y - cur_y;
         let band_slice = &mut samples[cur_y * width..end_y * width];
