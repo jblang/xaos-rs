@@ -23,6 +23,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
+use xaos_core::fractal::PlaneTransform;
 use xaos_core::nav::SessionController;
 
 use crate::gui::InspectorTab;
@@ -67,6 +68,7 @@ pub enum CommandCategory {
     Edit,
     Navigation,
     View,
+    Fractal,
     Color,
     Calculation,
     Window,
@@ -80,6 +82,7 @@ impl CommandCategory {
             Self::Edit => "Edit",
             Self::Navigation => "Navigation",
             Self::View => "View",
+            Self::Fractal => "Fractal",
             Self::Color => "Color",
             Self::Calculation => "Calculation",
             Self::Window => "Window",
@@ -276,6 +279,8 @@ pub enum Command {
     TogglePaletteCycling,
     NextPalette,
     PrevPalette,
+    NextPlane,
+    SetPlane(PlaneTransform),
     TogglePerturbation,
     TogglePeriodicity,
     ToggleZenMode,
@@ -310,6 +315,7 @@ impl Command {
             Self::TogglePaletteCycling,
             Self::NextPalette,
             Self::PrevPalette,
+            Self::NextPlane,
             Self::TogglePerturbation,
             Self::TogglePeriodicity,
             Self::ToggleZenMode,
@@ -320,6 +326,9 @@ impl Command {
             Self::ShowAbout,
             Self::ShowShortcuts,
         ];
+        for plane in PlaneTransform::ALL {
+            cmds.push(Self::SetPlane(plane));
+        }
         for tab in InspectorTab::ALL {
             cmds.push(Self::FocusInspectorTab(tab));
         }
@@ -733,6 +742,17 @@ impl CommandRegistry {
                 Some(InspectorTab::Color),
             ),
             spec(
+                "fractal.next-plane",
+                Command::NextPlane,
+                "cmd-fractal-next-plane",
+                "Next Complex Plane",
+                Some(Shortcut::single(KeyCode::char('I'))),
+                vec![],
+                CommandCategory::Fractal,
+                None,
+                Some(InspectorTab::Fractal),
+            ),
+            spec(
                 "calc.toggle-perturbation",
                 Command::TogglePerturbation,
                 "cmd-calc-toggle-perturbation",
@@ -759,6 +779,22 @@ impl CommandRegistry {
         for item in builtins {
             reg.register(item)
                 .expect("built-in command registry must be valid");
+        }
+        for plane in PlaneTransform::ALL {
+            let item = CommandSpec {
+                id: format!("fractal.plane-{}", plane.id()),
+                command: Command::SetPlane(plane),
+                label_key: format!("cmd-fractal-plane-{}", plane.id()),
+                default_label: format!("Plane: {}", plane.display_name()),
+                shortcut: None,
+                alt_shortcuts: Vec::new(),
+                category: CommandCategory::Fractal,
+                menu_group: None,
+                inspector_tab: Some(InspectorTab::Fractal),
+                params: Vec::new(),
+            };
+            reg.register(item)
+                .expect("built-in plane command must be valid");
         }
         reg
     }
@@ -926,6 +962,14 @@ impl CommandRegistry {
             }
             Command::PrevPalette => {
                 session.prev_palette();
+                Ok(UiEffect::None)
+            }
+            Command::NextPlane => {
+                session.next_plane();
+                Ok(UiEffect::None)
+            }
+            Command::SetPlane(plane) => {
+                session.set_plane(*plane);
                 Ok(UiEffect::None)
             }
             Command::TogglePerturbation => {

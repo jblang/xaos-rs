@@ -23,7 +23,7 @@
 use std::sync::Mutex;
 use std::time::Instant;
 
-use crate::mandelbrot::PixelEvaluator;
+use crate::fractal::PixelEvaluator;
 use crate::palette::FractalSample;
 
 use super::dp::AxisPlan;

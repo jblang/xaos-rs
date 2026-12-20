@@ -19,7 +19,7 @@
 use core::f64::consts::{PI, TAU};
 
 use crate::bigfixed::BigFixed;
-use crate::mandelbrot::MandelbrotConfig;
+use crate::fractal::{FormulaId, FractalMode, FractalSpec, MandelbrotConfig, PlaneTransform};
 use crate::palette::TrueColorPalette;
 use crate::viewport::{Viewport, ZoomKinematics, ZoomTarget};
 use crate::zoom::{FrameStats, ZoomEngine, DEFAULT_SOLID_GUESS_RANGE};
@@ -161,6 +161,10 @@ impl Default for PaletteSettings {
 /// Snapshot of user-facing fractal exploration state.
 #[derive(Clone, Debug)]
 pub struct SessionState {
+    pub formula: FormulaId,
+    pub mode: FractalMode,
+    pub plane: PlaneTransform,
+    pub z0_offset: (f64, f64),
     pub viewport: Viewport,
     pub angle_rad: f64,
     pub calculation: CalculationSettings,
@@ -170,10 +174,29 @@ pub struct SessionState {
 impl Default for SessionState {
     fn default() -> Self {
         Self {
+            formula: FormulaId::Mandel,
+            mode: FractalMode::Parameter,
+            plane: PlaneTransform::Mu,
+            z0_offset: (0.0, 0.0),
             viewport: Viewport::mandelbrot_default(),
             angle_rad: 0.0,
             calculation: CalculationSettings::default(),
             palette: PaletteSettings::default(),
+        }
+    }
+}
+
+impl SessionState {
+    /// Builds an immutable [`FractalSpec`] describing this session's active fractal.
+    pub fn fractal_spec(&self) -> FractalSpec {
+        FractalSpec {
+            formula: self.formula,
+            mode: self.mode.clone(),
+            plane: self.plane,
+            z0_offset: self.z0_offset,
+            bailout_sq: self.calculation.bailout_radius_sq.max(MIN_BAILOUT_RADIUS_SQ),
+            max_iterations: self.calculation.effective_max_iterations(&self.viewport),
+            use_periodicity: self.calculation.use_periodicity,
         }
     }
 }
@@ -600,7 +623,7 @@ impl SessionController {
 
     /// Resets view, zoom speed, iteration bias, and palette cycling to defaults.
     pub fn reset_view(&mut self) {
-        self.state.viewport = Viewport::mandelbrot_default();
+        self.state.viewport = Viewport::for_formula(self.state.formula);
         self.state.angle_rad = 0.0;
         self.kinematics.stop();
         self.kinematics.reset_speed();
@@ -618,6 +641,26 @@ impl SessionController {
     pub fn force_recalculate(&mut self) {
         self.dirty.invalidate_engine = true;
         self.dirty.needs_redraw = true;
+    }
+
+    /// Selects the active complex plane transform and schedules a full recalculation.
+    pub fn set_plane(&mut self, plane: PlaneTransform) {
+        if self.state.plane != plane {
+            self.state.plane = plane;
+            self.dirty.invalidate_engine = true;
+            self.dirty.calc_settings_changed = true;
+            self.dirty.needs_redraw = true;
+        }
+    }
+
+    /// Cycles to the next complex plane transform in [`PlaneTransform::ALL`].
+    pub fn next_plane(&mut self) {
+        let cur = PlaneTransform::ALL
+            .iter()
+            .position(|&p| p == self.state.plane)
+            .unwrap_or(0);
+        let next = PlaneTransform::ALL[(cur + 1) % PlaneTransform::ALL.len()];
+        self.set_plane(next);
     }
 
     pub fn scale_zoom_speed(&mut self, factor: f64) {
@@ -821,14 +864,18 @@ impl SessionController {
         }
 
         if self.dirty.calc_settings_changed {
-            let mut cfg = engine.config();
-            cfg.bailout_radius_sq = self
+            let mut spec = engine.spec().clone();
+            spec.formula = self.state.formula;
+            spec.mode = self.state.mode.clone();
+            spec.plane = self.state.plane;
+            spec.z0_offset = self.state.z0_offset;
+            spec.bailout_sq = self
                 .state
                 .calculation
                 .bailout_radius_sq
                 .max(MIN_BAILOUT_RADIUS_SQ);
-            cfg.use_periodicity = self.state.calculation.use_periodicity;
-            engine.set_config(cfg);
+            spec.use_periodicity = self.state.calculation.use_periodicity;
+            engine.set_spec(spec);
 
             if self.state.calculation.adaptive_solid_guess {
                 engine.set_adaptive_solid_guess(true);

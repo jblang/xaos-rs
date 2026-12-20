@@ -37,9 +37,9 @@ use std::time::{Duration, Instant};
 
 use crate::bigfixed::BigFixed;
 use crate::btrace::render_boundary_trace_parallel;
-use crate::mandelbrot::{
-    ExhaustionTracker, MandelbrotConfig, MandelbrotEvaluator, PerturbationEvaluator,
-    PixelEvaluator, ReferenceOrbit,
+use crate::fractal::{
+    ExhaustionTracker, FractalSpec, MandelbrotConfig, MandelbrotEvaluator, PerturbationEvaluator,
+    PixelEvaluator, PlaneTransform, ReferenceOrbit,
 };
 use crate::palette::{FractalSample, TrueColor, TrueColorPalette};
 use crate::viewport::ComplexRect;
@@ -167,7 +167,7 @@ pub struct ZoomEngine {
     smooth_coloring: bool,
     palette_phase: f32,
     pixels_dirty: bool,
-    config: MandelbrotConfig,
+    spec: FractalSpec,
     solid_guess_range: usize,
     adaptive_solid_guess: bool,
     ema_frame_ms: f64,
@@ -184,6 +184,15 @@ impl ZoomEngine {
         width: usize,
         height: usize,
         config: MandelbrotConfig,
+        palette: TrueColorPalette,
+    ) -> Self {
+        Self::with_spec(width, height, FractalSpec::from(config), palette)
+    }
+
+    pub fn with_spec(
+        width: usize,
+        height: usize,
+        spec: FractalSpec,
         palette: TrueColorPalette,
     ) -> Self {
         let width = width.max(1);
@@ -223,7 +232,7 @@ impl ZoomEngine {
             smooth_coloring: false,
             palette_phase: 0.0,
             pixels_dirty: false,
-            config,
+            spec,
             solid_guess_range: DEFAULT_SOLID_GUESS_RANGE,
             adaptive_solid_guess: true,
             ema_frame_ms: 0.0,
@@ -257,8 +266,13 @@ impl ZoomEngine {
     }
 
     #[inline(always)]
+    pub fn spec(&self) -> &FractalSpec {
+        &self.spec
+    }
+
+    #[inline(always)]
     pub fn config(&self) -> MandelbrotConfig {
-        self.config
+        self.spec.to_mandelbrot_config()
     }
 
     #[inline(always)]
@@ -374,7 +388,7 @@ impl ZoomEngine {
     }
 
     fn choose_guess_range(&self, use_perturbation: bool) -> usize {
-        if !self.adaptive_solid_guess || use_perturbation || self.config.max_iterations > 1200 {
+        if !self.adaptive_solid_guess || use_perturbation || self.spec.max_iterations > 1200 {
             return self.solid_guess_range;
         }
         if self.ema_frame_ms < 5.0 {
@@ -391,9 +405,23 @@ impl ZoomEngine {
         self.force_perturbation = force;
     }
 
+    pub fn set_spec(&mut self, spec: FractalSpec) {
+        if spec.requires_full_reset_from(&self.spec) {
+            self.needs_full_reset = true;
+            self.pending_iter_increase = false;
+            self.refine_next_row = 0;
+            self.prev_ref_exhausted = false;
+            self.ema_frame_ms = 0.0;
+            self.keyframes.clear();
+            self.cached_orbit = None;
+            self.orbit_worker.cancel_in_flight();
+        }
+        self.spec = spec;
+    }
+
     pub fn set_config(&mut self, config: MandelbrotConfig) {
-        if self.config.max_iterations != config.max_iterations
-            || self.config.bailout_radius_sq != config.bailout_radius_sq
+        if self.spec.max_iterations != config.max_iterations
+            || self.spec.bailout_sq != config.bailout_radius_sq
         {
             self.needs_full_reset = true;
             self.pending_iter_increase = false;
@@ -404,13 +432,15 @@ impl ZoomEngine {
             self.cached_orbit = None;
             self.orbit_worker.cancel_in_flight();
         }
-        self.config = config;
+        self.spec.max_iterations = config.max_iterations;
+        self.spec.bailout_sq = config.bailout_radius_sq;
+        self.spec.use_periodicity = config.use_periodicity;
     }
 
     pub fn set_max_iterations(&mut self, max_iterations: u32) {
         let clamped = max_iterations.max(1);
-        if self.config.max_iterations != clamped {
-            self.config.max_iterations = clamped;
+        if self.spec.max_iterations != clamped {
+            self.spec.max_iterations = clamped;
             self.needs_full_reset = true;
             self.pending_iter_increase = false;
             self.refine_next_row = 0;
@@ -428,11 +458,11 @@ impl ZoomEngine {
     /// pixels resolve seamlessly during continuous zooming without blockiness.
     pub fn update_max_iterations_smooth(&mut self, max_iterations: u32) {
         let clamped = max_iterations.max(1);
-        let old = self.config.max_iterations;
+        let old = self.spec.max_iterations;
         if clamped == old {
             return;
         }
-        self.config.max_iterations = clamped;
+        self.spec.max_iterations = clamped;
         if self.has_valid_frame && clamped > old {
             self.pending_iter_increase = true;
             self.refine_next_row = 0;
@@ -509,9 +539,9 @@ impl ZoomEngine {
             self.prev_ref_exhausted = false;
         }
 
-        let max_iter = self.config.max_iterations;
+        let max_iter = self.spec.max_iterations;
         let target_frac = rect.origin_x.frac_limbs().max(rect.origin_y.frac_limbs());
-        let bailout_sq = self.config.bailout_radius_sq;
+        let bailout_sq = self.spec.bailout_sq;
         let pert_scale = if rect.half_width < RESCALE_SPAN_THRESHOLD {
             rect.half_width.max(1e-260)
         } else {
@@ -601,8 +631,8 @@ impl ZoomEngine {
                 let deeper = ReferenceOrbit::compute(
                     &new_cx,
                     &new_cy,
-                    self.config.max_iterations,
-                    self.config.bailout_radius_sq,
+                    self.spec.max_iterations,
+                    self.spec.bailout_sq,
                 );
                 stats.ref_orbit_len = deeper.len();
                 self.cached_orbit = Some(deeper);
@@ -613,7 +643,8 @@ impl ZoomEngine {
             let exhaustion_opt = (use_perturbation && orbit_escaped).then_some(&tracker);
             let evaluator = build_pixel_evaluator(
                 use_perturbation,
-                self.config,
+                self.spec.to_mandelbrot_config(),
+                self.spec.plane,
                 periodicity_tolerance,
                 origin_x_f64,
                 origin_y_f64,
@@ -662,16 +693,17 @@ impl ZoomEngine {
         let height = self.height;
 
         let pixel_step = rect.pixel_step(width);
-        let use_perturbation =
-            self.force_perturbation || pixel_step < PERTURBATION_PIXEL_STEP_THRESHOLD;
-        let use_periodicity = self.config.use_periodicity && !use_perturbation;
+        let use_perturbation = self.spec.supports_perturbation()
+            && (self.force_perturbation || pixel_step < PERTURBATION_PIXEL_STEP_THRESHOLD);
+        let use_periodicity =
+            self.spec.use_periodicity && self.spec.meta().has_periodicity && !use_perturbation;
         let periodicity_tolerance = if use_periodicity { pixel_step } else { 0.0 };
 
         let mut stats = FrameStats {
             width,
             height,
             used_perturbation: use_perturbation,
-            max_iterations: self.config.max_iterations,
+            max_iterations: self.spec.max_iterations,
             ..FrameStats::default()
         };
 
@@ -690,19 +722,14 @@ impl ZoomEngine {
             1.0
         };
 
-        // Exact y = 0 symmetry check (standard Mandelbrot is symmetric across real axis).
-        let origin_y_f64 = rect.origin_y.to_f64();
+        // Declarative geometric symmetry rules from FractalSpec.
         let origin_x_f64 = rect.origin_x.to_f64();
-        let y_sym_offset = if origin_y_f64.abs() <= rect.half_height * 2.0 {
-            Some(-origin_y_f64)
-        } else {
-            None
-        };
-        let exact_center_y = origin_y_f64 == 0.0;
+        let sym = self.spec.symmetry();
+        let x_sym_offset = sym.col_mirror_offset(&rect);
+        let y_sym_offset = sym.row_mirror_offset(&rect);
+        let exact_center_y = sym.btrace_exact_y_symmetry(&rect);
 
-        // === FAST FULL-FRAME BOUNDARY TRACE ON INITIAL/RESET FRAMES ===
-        // Boundary tracing takes ~4 ms at 800x600 (well under the 20 ms interactive budget),
-        // so always use it on full resets instead of wiping to black and hitting timeout gaps.
+        // === FAST FULL-FRAME RESET (BOUNDARY TRACE OR PARALLEL 4-WIDE SIMD) ===
         if self.needs_full_reset {
             let x_step = rect.width() / width as f64;
             let y_step = rect.height() / height as f64;
@@ -723,25 +750,92 @@ impl ZoomEngine {
                 self.y_plan.mirror_target[y] = NONE_SLOT;
             }
 
-            let (total_eval, total_fill, total_mirrored) = self.render_btrace_with_retry(
-                &rect,
-                use_perturbation,
-                use_periodicity,
-                periodicity_tolerance,
-                exact_center_y,
-                pert_scale,
-                ref_dx,
-                ref_dy,
-                false,
-                &mut stats,
-            );
+            if self.spec.supports_btrace() {
+                let (total_eval, total_fill, total_mirrored) = self.render_btrace_with_retry(
+                    &rect,
+                    use_perturbation,
+                    use_periodicity,
+                    periodicity_tolerance,
+                    exact_center_y,
+                    pert_scale,
+                    ref_dx,
+                    ref_dy,
+                    false,
+                    &mut stats,
+                );
 
-            stats.pixels_evaluated = total_eval;
-            stats.pixels_solid_guessed = total_fill;
-            stats.rows_mirrored = total_mirrored;
-            stats.rows_calculated = height - total_mirrored;
-            stats.cols_calculated = width;
-            stats.used_btrace = true;
+                stats.pixels_evaluated = total_eval;
+                stats.pixels_solid_guessed = total_fill;
+                stats.rows_mirrored = total_mirrored;
+                stats.rows_calculated = height - total_mirrored;
+                stats.cols_calculated = width;
+                stats.used_btrace = true;
+            } else {
+                let origin_y_f64 = rect.origin_y.to_f64();
+                let evaluator = build_pixel_evaluator(
+                    use_perturbation,
+                    self.spec.to_mandelbrot_config(),
+                    self.spec.plane,
+                    periodicity_tolerance,
+                    origin_x_f64,
+                    origin_y_f64,
+                    self.cached_orbit.as_ref(),
+                    ref_dx,
+                    ref_dy,
+                    pert_scale,
+                    None,
+                );
+                let sym_rows = exact_center_y && height >= 4;
+                let calc_rows = if sym_rows { height / 2 + 1 } else { height };
+                let x_coords = &self.x_plan.coords;
+                let y_coords = &self.y_plan.coords;
+                let target_slice = &mut self.curr_samples[..calc_rows * width];
+                self.worker_pool
+                    .par_chunks_mut(target_slice, width, |row_idx, row_out| {
+                        let dy = y_coords[row_idx];
+                        let mut x = 0usize;
+                        while x + 4 <= width {
+                            let dx4 = [
+                                x_coords[x],
+                                x_coords[x + 1],
+                                x_coords[x + 2],
+                                x_coords[x + 3],
+                            ];
+                            let s4 = evaluator.evaluate_4_samples(
+                                dx4,
+                                [dy, dy, dy, dy],
+                                use_periodicity,
+                            );
+                            row_out[x..x + 4].copy_from_slice(&s4);
+                            x += 4;
+                        }
+                        while x < width {
+                            row_out[x] =
+                                evaluator.evaluate_sample(x_coords[x], dy, use_periodicity);
+                            x += 1;
+                        }
+                    });
+
+                let mut mirrored_rows = 0usize;
+                if sym_rows {
+                    // Match `btrace.rs`: `y_coords[dst_y] == -y_coords[height - dst_y]`.
+                    for dst_y in calc_rows..height {
+                        let src_y = height - dst_y;
+                        let src_off = src_y * width;
+                        let dst_off = dst_y * width;
+                        self.curr_samples
+                            .copy_within(src_off..src_off + width, dst_off);
+                        mirrored_rows += 1;
+                    }
+                }
+
+                stats.pixels_evaluated = calc_rows * width;
+                stats.pixels_solid_guessed = 0;
+                stats.rows_mirrored = mirrored_rows;
+                stats.rows_calculated = calc_rows;
+                stats.cols_calculated = width;
+                stats.used_btrace = false;
+            }
 
             self.needs_full_reset = false;
             self.save_frame_state(&rect);
@@ -751,7 +845,7 @@ impl ZoomEngine {
                 &self.x_plan.coords,
                 &self.y_plan.coords,
                 &self.curr_samples,
-                self.config.max_iterations,
+                self.spec.max_iterations,
             );
             let elapsed_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
             self.ema_frame_ms = if self.ema_frame_ms == 0.0 {
@@ -767,7 +861,7 @@ impl ZoomEngine {
 
         if self.keyframes.try_restore(
             &rect,
-            self.config.max_iterations,
+            self.spec.max_iterations,
             &mut self.prev_samples,
             &mut self.prev_origin_x,
             &mut self.prev_origin_y,
@@ -803,7 +897,7 @@ impl ZoomEngine {
             &mut self.x_plan,
             -rect.half_width,
             rect.half_width,
-            None,
+            x_sym_offset,
             &mut self.x_workspace,
         );
         let (y_mode, mirrored_rows) = plan_axis_approximation(
@@ -872,9 +966,11 @@ impl ZoomEngine {
             None
         };
 
+        let origin_y_f64 = rect.origin_y.to_f64();
         let evaluator = build_pixel_evaluator(
             use_perturbation,
-            self.config,
+            self.spec.to_mandelbrot_config(),
+            self.spec.plane,
             periodicity_tolerance,
             origin_x_f64,
             origin_y_f64,
@@ -892,7 +988,7 @@ impl ZoomEngine {
             height,
             guess_range: effective_guess_range,
             use_periodicity,
-            max_iterations: self.config.max_iterations,
+            max_iterations: self.spec.max_iterations,
             pool: &self.worker_pool,
             evaluator: &evaluator,
         };
@@ -922,7 +1018,7 @@ impl ZoomEngine {
         // === STEP 4b: TIME-SLICED INTERIOR REFINEMENT AFTER ITERATION INCREASE ===
         let orbit_ready = !use_perturbation
             || self.cached_orbit.as_ref().map_or(false, |o| {
-                o.max_iterations >= self.config.max_iterations || o.escaped
+                o.max_iterations >= self.spec.max_iterations || o.escaped
             });
         if self.pending_iter_increase && !stats.incomplete && orbit_ready {
             let row_deadline = if let Some(b) = time_budget {
@@ -967,8 +1063,8 @@ impl ZoomEngine {
                         self.orbit_worker.submit_compute(
                             new_cx,
                             new_cy,
-                            self.config.max_iterations,
-                            self.config.bailout_radius_sq,
+                            self.spec.max_iterations,
+                            self.spec.bailout_sq,
                         );
                     }
                     self.prev_ref_exhausted = true;
@@ -1017,7 +1113,7 @@ impl ZoomEngine {
                 &self.x_plan.coords,
                 &self.y_plan.coords,
                 &self.curr_samples,
-                self.config.max_iterations,
+                self.spec.max_iterations,
             );
         }
 
@@ -1037,6 +1133,7 @@ impl ZoomEngine {
 fn build_pixel_evaluator<'a>(
     use_perturbation: bool,
     config: MandelbrotConfig,
+    plane: PlaneTransform,
     periodicity_tolerance: f64,
     origin_x: f64,
     origin_y: f64,
@@ -1063,5 +1160,6 @@ fn build_pixel_evaluator<'a>(
         evaluator: MandelbrotEvaluator::new(config, periodicity_tolerance),
         origin_x,
         origin_y,
+        plane,
     }
 }

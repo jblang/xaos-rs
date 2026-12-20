@@ -197,6 +197,11 @@ impl Viewport {
         }
     }
 
+    /// Default viewport bounds for the given [`crate::fractal::FormulaId`].
+    pub fn for_formula(formula: crate::fractal::FormulaId) -> Self {
+        formula.meta().default_view.to_viewport()
+    }
+
     /// Constructs a deep-zoom viewport centered at exact `BigFixed` coordinates.
     pub fn at_high_precision(center_x: BigFixed, center_y: BigFixed, span: f64) -> Self {
         let span = span.clamp(Self::MIN_SPAN, Self::MAX_SPAN);

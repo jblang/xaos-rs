@@ -19,7 +19,7 @@
 //! Row evaluation with O(1) clean-neighbor lookups, exact iteration-based solid guessing
 //! with smooth-fraction averaging, 4-wide SIMD batching, and horizontal tiling.
 
-use crate::mandelbrot::PixelEvaluator;
+use crate::fractal::PixelEvaluator;
 use crate::palette::FractalSample;
 
 use super::dp::AxisPlan;

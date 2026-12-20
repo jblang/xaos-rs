@@ -26,6 +26,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use xaos_core::fractal::PlaneTransform;
 use xaos_core::nav::CalculationSettings;
 use xaos_core::palette::{TrueColor, TrueColorPalette};
 use xaos_core::viewport::Viewport;
@@ -40,6 +41,7 @@ pub struct RenderRequest {
     pub width: usize,
     pub height: usize,
     pub viewport: Viewport,
+    pub plane: PlaneTransform,
     pub calculation: CalculationSettings,
     pub palette_preset_index: usize,
     pub smooth_coloring: bool,
@@ -223,11 +225,12 @@ fn worker_loop(
             engine.invalidate();
         }
 
-        // Sync calculation config (excluding max_iterations handled below).
-        let mut cfg = engine.config();
-        cfg.bailout_radius_sq = req.calculation.bailout_radius_sq.max(4.0);
-        cfg.use_periodicity = req.calculation.use_periodicity;
-        engine.set_config(cfg);
+        // Sync fractal spec / calculation config (excluding max_iterations handled below).
+        let mut spec = engine.spec().clone();
+        spec.plane = req.plane;
+        spec.bailout_sq = req.calculation.bailout_radius_sq.max(4.0);
+        spec.use_periodicity = req.calculation.use_periodicity;
+        engine.set_spec(spec);
 
         if req.calculation.adaptive_solid_guess {
             engine.set_adaptive_solid_guess(true);
@@ -344,6 +347,7 @@ mod tests {
             width: 64,
             height: 48,
             viewport: Viewport::mandelbrot_default(),
+            plane: PlaneTransform::Mu,
             calculation: CalculationSettings::default(),
             palette_preset_index: 0,
             smooth_coloring: true,

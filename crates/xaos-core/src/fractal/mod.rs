@@ -1,0 +1,895 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// xaos-rs — real-time interactive fractal zoomer
+// Copyright (C) 2026 J.B. Langston
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+//! Zero-global-state fractal formula metadata, plane transforms, symmetry rules,
+//! `f64` SIMD evaluators, arbitrary-precision reference orbits, BLA trees, and
+//! deep-zoom perturbation theory.
+
+mod bla;
+mod orbit;
+mod perturbation;
+pub mod plane;
+mod standard;
+pub mod symmetry;
+
+#[cfg(test)]
+mod tests;
+
+pub use bla::{BlaNode, BlaTable};
+pub use orbit::{evaluate_bigfixed, ReferenceOrbit};
+pub use perturbation::{ExhaustionTracker, PerturbationEvaluator};
+pub use plane::PlaneTransform;
+pub use standard::{is_in_main_cardioid_or_period2_bulb, MandelbrotEvaluator};
+pub use symmetry::SymmetrySpec;
+
+use crate::bigfixed::BigFixed;
+use crate::palette::FractalSample;
+use crate::viewport::Viewport;
+
+/// Logical grouping for the formula gallery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FormulaCategory {
+    Multibrot,
+    Newton,
+    Barnsley,
+    Classic,
+    Geometric,
+}
+
+/// All 31 built-in XaoS formulas plus bonus `BurningShip`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FormulaId {
+    #[default]
+    Mandel,
+    Mandel3,
+    Mandel4,
+    Mandel5,
+    Mandel6,
+    Mandel9,
+    BurningShip,
+    Newton,
+    Newton4,
+    Barnsley,
+    Barnsley2,
+    Barnsley3,
+    Symbarn,
+    Octo,
+    Phoenix,
+    Magnet,
+    Magnet2,
+    Trice,
+    Catseye,
+    Mbar,
+    Mlambda,
+    Manowar,
+    Spider,
+    Beryl,
+    Sier,
+    Goldsier,
+    Carpet,
+    Carpet4,
+    Koch,
+    Hornflake,
+    Circle7,
+    Clock,
+}
+
+impl FormulaId {
+    pub const ALL: [FormulaId; 32] = [
+        Self::Mandel,
+        Self::Mandel3,
+        Self::Mandel4,
+        Self::Mandel5,
+        Self::Mandel6,
+        Self::Mandel9,
+        Self::BurningShip,
+        Self::Newton,
+        Self::Newton4,
+        Self::Barnsley,
+        Self::Barnsley2,
+        Self::Barnsley3,
+        Self::Symbarn,
+        Self::Octo,
+        Self::Phoenix,
+        Self::Magnet,
+        Self::Magnet2,
+        Self::Trice,
+        Self::Catseye,
+        Self::Mbar,
+        Self::Mlambda,
+        Self::Manowar,
+        Self::Spider,
+        Self::Beryl,
+        Self::Sier,
+        Self::Goldsier,
+        Self::Carpet,
+        Self::Carpet4,
+        Self::Koch,
+        Self::Hornflake,
+        Self::Circle7,
+        Self::Clock,
+    ];
+
+    #[inline]
+    pub const fn shortname(self) -> &'static str {
+        self.meta().shortname
+    }
+
+    pub fn from_shortname(name: &str) -> Option<Self> {
+        let lower = name.trim().to_ascii_lowercase();
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|id| id.meta().shortname.eq_ignore_ascii_case(&lower))
+    }
+
+    /// Declarative metadata for this formula.
+    pub const fn meta(self) -> FormulaMeta {
+        const fn v(center_x: f64, center_y: f64, span_x: f64, span_y: f64) -> DefaultView {
+            DefaultView {
+                center_x,
+                center_y,
+                span_x,
+                span_y,
+            }
+        }
+
+        match self {
+            Self::Mandel => FormulaMeta {
+                id: self,
+                shortname: "mandel",
+                display_name: "Mandelbrot",
+                category: FormulaCategory::Multibrot,
+                default_view: v(-0.75, 0.0, 2.5, 2.5),
+                default_bailout_sq: 256.0,
+                smooth_degree: Some(2.0),
+                supports_perturbation: true,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: true,
+            },
+            Self::Mandel3 => FormulaMeta {
+                id: self,
+                shortname: "mandel3",
+                display_name: "Mandelbrot³",
+                category: FormulaCategory::Multibrot,
+                default_view: v(0.0, 0.0, 2.8, 2.8),
+                default_bailout_sq: 256.0,
+                smooth_degree: Some(3.0),
+                supports_perturbation: true,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Mandel4 => FormulaMeta {
+                id: self,
+                shortname: "mandel4",
+                display_name: "Mandelbrot⁴",
+                category: FormulaCategory::Multibrot,
+                default_view: v(0.0, 0.0, 2.6, 2.6),
+                default_bailout_sq: 256.0,
+                smooth_degree: Some(4.0),
+                supports_perturbation: true,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Mandel5 => FormulaMeta {
+                id: self,
+                shortname: "mandel5",
+                display_name: "Mandelbrot⁵",
+                category: FormulaCategory::Multibrot,
+                default_view: v(0.0, 0.0, 2.6, 2.6),
+                default_bailout_sq: 256.0,
+                smooth_degree: Some(5.0),
+                supports_perturbation: true,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Mandel6 => FormulaMeta {
+                id: self,
+                shortname: "mandel6",
+                display_name: "Mandelbrot⁶",
+                category: FormulaCategory::Multibrot,
+                default_view: v(0.0, 0.0, 2.5, 2.5),
+                default_bailout_sq: 256.0,
+                smooth_degree: Some(6.0),
+                supports_perturbation: true,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Mandel9 => FormulaMeta {
+                id: self,
+                shortname: "mandel9",
+                display_name: "Mandelbrot⁹",
+                category: FormulaCategory::Multibrot,
+                default_view: v(0.0, 0.0, 2.4, 2.4),
+                default_bailout_sq: 256.0,
+                smooth_degree: Some(9.0),
+                supports_perturbation: true,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::BurningShip => FormulaMeta {
+                id: self,
+                shortname: "burningship",
+                display_name: "Burning Ship",
+                category: FormulaCategory::Multibrot,
+                default_view: v(-0.4, -0.5, 3.2, 3.2),
+                default_bailout_sq: 256.0,
+                smooth_degree: Some(2.0),
+                supports_perturbation: true,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Newton => FormulaMeta {
+                id: self,
+                shortname: "newton",
+                display_name: "Newton (z³ - 1)",
+                category: FormulaCategory::Newton,
+                default_view: v(0.0, 0.0, 2.5, 2.5),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: true,
+                supports_julia: false,
+                has_periodicity: false,
+                is_convergent: true,
+                is_implemented: false,
+            },
+            Self::Newton4 => FormulaMeta {
+                id: self,
+                shortname: "newton4",
+                display_name: "Newton (z⁴ - 1)",
+                category: FormulaCategory::Newton,
+                default_view: v(0.0, 0.0, 2.5, 2.5),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: true,
+                supports_julia: false,
+                has_periodicity: false,
+                is_convergent: true,
+                is_implemented: false,
+            },
+            Self::Barnsley => FormulaMeta {
+                id: self,
+                shortname: "barnsley",
+                display_name: "Barnsley 1",
+                category: FormulaCategory::Barnsley,
+                default_view: v(0.0, 0.0, 4.0, 4.0),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Barnsley2 => FormulaMeta {
+                id: self,
+                shortname: "barnsley2",
+                display_name: "Barnsley 2",
+                category: FormulaCategory::Barnsley,
+                default_view: v(0.0, 0.0, 4.0, 4.0),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Barnsley3 => FormulaMeta {
+                id: self,
+                shortname: "barnsley3",
+                display_name: "Barnsley 3",
+                category: FormulaCategory::Barnsley,
+                default_view: v(0.0, 0.0, 4.0, 4.0),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Symbarn => FormulaMeta {
+                id: self,
+                shortname: "symbarn",
+                display_name: "Symmetric Barnsley",
+                category: FormulaCategory::Barnsley,
+                default_view: v(0.0, 0.0, 4.0, 4.0),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Octo => FormulaMeta {
+                id: self,
+                shortname: "octo",
+                display_name: "Octo",
+                category: FormulaCategory::Classic,
+                default_view: v(0.0, 0.0, 3.0, 3.0),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Phoenix => FormulaMeta {
+                id: self,
+                shortname: "phoenix",
+                display_name: "Phoenix",
+                category: FormulaCategory::Classic,
+                default_view: v(0.0, 0.0, 3.2, 3.2),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Magnet => FormulaMeta {
+                id: self,
+                shortname: "magnet",
+                display_name: "Magnet 1",
+                category: FormulaCategory::Classic,
+                default_view: v(0.5, 0.0, 4.0, 4.0),
+                default_bailout_sq: 100.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Magnet2 => FormulaMeta {
+                id: self,
+                shortname: "magnet2",
+                display_name: "Magnet 2",
+                category: FormulaCategory::Classic,
+                default_view: v(0.5, 0.0, 4.0, 4.0),
+                default_bailout_sq: 100.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Trice => FormulaMeta {
+                id: self,
+                shortname: "trice",
+                display_name: "Triceratops",
+                category: FormulaCategory::Classic,
+                default_view: v(0.0, 0.0, 3.0, 3.0),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Catseye => FormulaMeta {
+                id: self,
+                shortname: "catseye",
+                display_name: "Catseye",
+                category: FormulaCategory::Classic,
+                default_view: v(0.0, 0.0, 3.0, 3.0),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Mbar => FormulaMeta {
+                id: self,
+                shortname: "mbar",
+                display_name: "Mandelbar",
+                category: FormulaCategory::Classic,
+                default_view: v(-0.25, 0.0, 3.0, 3.0),
+                default_bailout_sq: 256.0,
+                smooth_degree: Some(2.0),
+                supports_perturbation: true,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Mlambda => FormulaMeta {
+                id: self,
+                shortname: "mlambda",
+                display_name: "Lambda",
+                category: FormulaCategory::Classic,
+                default_view: v(1.0, 0.0, 4.0, 4.0),
+                default_bailout_sq: 16.0,
+                smooth_degree: Some(2.0),
+                supports_perturbation: false,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Manowar => FormulaMeta {
+                id: self,
+                shortname: "manowar",
+                display_name: "Manowar",
+                category: FormulaCategory::Classic,
+                default_view: v(-0.3, 0.0, 3.2, 3.2),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Spider => FormulaMeta {
+                id: self,
+                shortname: "spider",
+                display_name: "Spider",
+                category: FormulaCategory::Classic,
+                default_view: v(-0.5, 0.0, 3.0, 3.0),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Beryl => FormulaMeta {
+                id: self,
+                shortname: "beryl",
+                display_name: "Beryl",
+                category: FormulaCategory::Classic,
+                default_view: v(0.0, 0.0, 3.0, 3.0),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: true,
+                supports_julia: true,
+                has_periodicity: true,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Sier => FormulaMeta {
+                id: self,
+                shortname: "sier",
+                display_name: "Sierpinski",
+                category: FormulaCategory::Geometric,
+                default_view: v(0.5, 0.5, 1.2, 1.2),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: false,
+                supports_julia: false,
+                has_periodicity: false,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Goldsier => FormulaMeta {
+                id: self,
+                shortname: "goldsier",
+                display_name: "Golden Sierpinski",
+                category: FormulaCategory::Geometric,
+                default_view: v(0.5, 0.5, 1.2, 1.2),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: false,
+                supports_julia: false,
+                has_periodicity: false,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Carpet => FormulaMeta {
+                id: self,
+                shortname: "carpet",
+                display_name: "Sierpinski Carpet",
+                category: FormulaCategory::Geometric,
+                default_view: v(0.5, 0.5, 1.2, 1.2),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: false,
+                supports_julia: false,
+                has_periodicity: false,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Carpet4 => FormulaMeta {
+                id: self,
+                shortname: "carpet4",
+                display_name: "Carpet 4",
+                category: FormulaCategory::Geometric,
+                default_view: v(0.5, 0.5, 1.2, 1.2),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: false,
+                supports_julia: false,
+                has_periodicity: false,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Koch => FormulaMeta {
+                id: self,
+                shortname: "koch",
+                display_name: "Koch Snowflake",
+                category: FormulaCategory::Geometric,
+                default_view: v(0.5, 0.5, 1.2, 1.2),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: false,
+                supports_julia: false,
+                has_periodicity: false,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Hornflake => FormulaMeta {
+                id: self,
+                shortname: "hornflake",
+                display_name: "Hornflake",
+                category: FormulaCategory::Geometric,
+                default_view: v(0.5, 0.5, 1.2, 1.2),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: false,
+                supports_julia: false,
+                has_periodicity: false,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Circle7 => FormulaMeta {
+                id: self,
+                shortname: "circle7",
+                display_name: "Circle 7",
+                category: FormulaCategory::Geometric,
+                default_view: v(0.0, 0.0, 2.2, 2.2),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: false,
+                supports_julia: false,
+                has_periodicity: false,
+                is_convergent: false,
+                is_implemented: false,
+            },
+            Self::Clock => FormulaMeta {
+                id: self,
+                shortname: "clock",
+                display_name: "Clock",
+                category: FormulaCategory::Geometric,
+                default_view: v(0.0, 0.0, 2.2, 2.2),
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: false,
+                supports_julia: false,
+                has_periodicity: false,
+                is_convergent: false,
+                is_implemented: false,
+            },
+        }
+    }
+}
+
+/// Default viewport bounds for a formula.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DefaultView {
+    pub center_x: f64,
+    pub center_y: f64,
+    pub span_x: f64,
+    pub span_y: f64,
+}
+
+impl DefaultView {
+    pub fn to_viewport(self) -> Viewport {
+        Viewport {
+            center_x: BigFixed::from_f64(self.center_x, 2),
+            center_y: BigFixed::from_f64(self.center_y, 2),
+            span_x: self.span_x,
+            span_y: self.span_y,
+        }
+    }
+}
+
+/// Static declarative metadata describing a built-in fractal formula.
+#[derive(Clone, Copy, Debug)]
+pub struct FormulaMeta {
+    pub id: FormulaId,
+    pub shortname: &'static str,
+    pub display_name: &'static str,
+    pub category: FormulaCategory,
+    pub default_view: DefaultView,
+    pub default_bailout_sq: f64,
+    pub smooth_degree: Option<f64>,
+    pub supports_perturbation: bool,
+    pub supports_btrace: bool,
+    pub supports_julia: bool,
+    pub has_periodicity: bool,
+    pub is_convergent: bool,
+    pub is_implemented: bool,
+}
+
+/// Parameter-space (`c` varies) vs. Julia-space (`z0` varies, fixed `c` seed).
+#[derive(Clone, Debug, Default)]
+pub enum FractalMode {
+    #[default]
+    Parameter,
+    Julia {
+        seed_re: BigFixed,
+        seed_im: BigFixed,
+    },
+}
+
+impl FractalMode {
+    #[inline]
+    pub fn is_julia(&self) -> bool {
+        matches!(self, Self::Julia { .. })
+    }
+
+    /// Exact comparison including high-precision `BigFixed` Julia seeds.
+    pub fn same_as(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Parameter, Self::Parameter) => true,
+            (
+                Self::Julia {
+                    seed_re: ar,
+                    seed_im: ai,
+                },
+                Self::Julia {
+                    seed_re: br,
+                    seed_im: bi,
+                },
+            ) => ar.exact_eq(br) && ai.exact_eq(bi),
+            _ => false,
+        }
+    }
+}
+
+/// Legacy configuration struct preserved for Mandelbrot callers and tests.
+#[derive(Clone, Copy, Debug)]
+pub struct MandelbrotConfig {
+    pub max_iterations: u32,
+    pub bailout_radius_sq: f64,
+    pub use_periodicity: bool,
+}
+
+impl Default for MandelbrotConfig {
+    fn default() -> Self {
+        Self {
+            max_iterations: 1000,
+            bailout_radius_sq: 4.0,
+            use_periodicity: true,
+        }
+    }
+}
+
+/// Immutable per-frame specification describing what fractal to compute.
+#[derive(Clone, Debug)]
+pub struct FractalSpec {
+    pub formula: FormulaId,
+    pub mode: FractalMode,
+    pub plane: PlaneTransform,
+    pub z0_offset: (f64, f64),
+    pub bailout_sq: f64,
+    pub max_iterations: u32,
+    pub use_periodicity: bool,
+}
+
+impl Default for FractalSpec {
+    fn default() -> Self {
+        Self {
+            formula: FormulaId::Mandel,
+            mode: FractalMode::Parameter,
+            plane: PlaneTransform::Mu,
+            z0_offset: (0.0, 0.0),
+            bailout_sq: 256.0,
+            max_iterations: 1000,
+            use_periodicity: true,
+        }
+    }
+}
+
+impl From<MandelbrotConfig> for FractalSpec {
+    fn from(cfg: MandelbrotConfig) -> Self {
+        Self {
+            formula: FormulaId::Mandel,
+            mode: FractalMode::Parameter,
+            plane: PlaneTransform::Mu,
+            z0_offset: (0.0, 0.0),
+            bailout_sq: cfg.bailout_radius_sq,
+            max_iterations: cfg.max_iterations,
+            use_periodicity: cfg.use_periodicity,
+        }
+    }
+}
+
+impl FractalSpec {
+    #[inline]
+    pub fn to_mandelbrot_config(&self) -> MandelbrotConfig {
+        MandelbrotConfig {
+            max_iterations: self.max_iterations,
+            bailout_radius_sq: self.bailout_sq,
+            use_periodicity: self.use_periodicity,
+        }
+    }
+
+    #[inline]
+    pub const fn meta(&self) -> FormulaMeta {
+        self.formula.meta()
+    }
+
+    #[inline]
+    pub fn symmetry(&self) -> SymmetrySpec {
+        SymmetrySpec::for_spec(self)
+    }
+
+    /// Deep-zoom perturbation theory is enabled only when supported by the formula,
+    /// using the `Mu` plane, and without a nonzero `z0_offset`.
+    #[inline]
+    pub fn supports_perturbation(&self) -> bool {
+        self.meta().supports_perturbation
+            && self.plane == PlaneTransform::Mu
+            && self.z0_offset == (0.0, 0.0)
+    }
+
+    /// Boundary tracing is enabled when the formula supports uniform-band fills on `Mu`.
+    #[inline]
+    pub fn supports_btrace(&self) -> bool {
+        self.meta().supports_btrace && self.plane == PlaneTransform::Mu
+    }
+
+    /// Returns `true` when transitioning from `other` requires discarding cached frames/orbits.
+    pub fn requires_full_reset_from(&self, other: &Self) -> bool {
+        self.formula != other.formula
+            || !self.mode.same_as(&other.mode)
+            || self.plane != other.plane
+            || self.z0_offset != other.z0_offset
+            || self.max_iterations != other.max_iterations
+            || self.bailout_sq != other.bailout_sq
+    }
+}
+
+/// Unified pixel evaluator allowing `zoom` and `btrace` to stay agnostic to whether
+/// the current zoom depth uses standard `f64` or arbitrary-precision perturbation theory.
+#[derive(Clone, Copy)]
+pub enum PixelEvaluator<'a> {
+    Standard {
+        evaluator: MandelbrotEvaluator,
+        origin_x: f64,
+        origin_y: f64,
+        plane: PlaneTransform,
+    },
+    Perturbation(PerturbationEvaluator<'a>),
+}
+
+impl<'a> PixelEvaluator<'a> {
+    #[inline]
+    pub fn evaluate_sample(&self, dx: f64, dy: f64, check_periodicity: bool) -> FractalSample {
+        match self {
+            PixelEvaluator::Standard {
+                evaluator,
+                origin_x,
+                origin_y,
+                plane,
+            } => {
+                let cx = origin_x + dx;
+                let cy = origin_y + dy;
+                if *plane == PlaneTransform::Mu {
+                    evaluator.evaluate_sample(cx, cy, check_periodicity)
+                } else {
+                    match plane.apply(cx, cy) {
+                        Some((px, py)) => evaluator.evaluate_sample(px, py, check_periodicity),
+                        None => FractalSample::interior(),
+                    }
+                }
+            }
+            PixelEvaluator::Perturbation(p) => p.evaluate_sample(dx, dy),
+        }
+    }
+
+    #[inline]
+    pub fn evaluate_4_samples(
+        &self,
+        dx: [f64; 4],
+        dy: [f64; 4],
+        check_periodicity: bool,
+    ) -> [FractalSample; 4] {
+        match self {
+            PixelEvaluator::Standard {
+                evaluator,
+                origin_x,
+                origin_y,
+                plane,
+            } => {
+                let cx = [
+                    origin_x + dx[0],
+                    origin_x + dx[1],
+                    origin_x + dx[2],
+                    origin_x + dx[3],
+                ];
+                let cy = [
+                    origin_y + dy[0],
+                    origin_y + dy[1],
+                    origin_y + dy[2],
+                    origin_y + dy[3],
+                ];
+                if *plane == PlaneTransform::Mu {
+                    evaluator.evaluate_4_samples(cx, cy, check_periodicity)
+                } else {
+                    let (px, py, valid) = plane.apply_4(cx, cy);
+                    let mut out = evaluator.evaluate_4_samples(px, py, check_periodicity);
+                    for lane in 0..4 {
+                        if !valid[lane] {
+                            out[lane] = FractalSample::interior();
+                        }
+                    }
+                    out
+                }
+            }
+            PixelEvaluator::Perturbation(p) => p.evaluate_4_samples(dx, dy),
+        }
+    }
+}

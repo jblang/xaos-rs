@@ -711,6 +711,7 @@ impl XaosApp {
             width: fb_size.0.max(1),
             height: fb_size.1.max(1),
             viewport: state.viewport.clone(),
+            plane: state.plane,
             calculation: state.calculation,
             palette_preset_index: state.palette.preset_index,
             smooth_coloring: state.palette.smooth_coloring,

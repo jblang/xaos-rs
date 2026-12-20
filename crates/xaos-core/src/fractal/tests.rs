@@ -397,3 +397,195 @@ fn bla_and_partial_rebase_match_bigfixed_on_period3_needle() {
         );
     }
 }
+
+#[test]
+fn formula_registry_metadata_is_complete_and_unique() {
+    use std::collections::HashSet;
+
+    assert_eq!(FormulaId::ALL.len(), 32);
+    let mut names = HashSet::new();
+    for id in FormulaId::ALL {
+        let meta = id.meta();
+        assert_eq!(meta.id, id);
+        assert!(!meta.shortname.is_empty());
+        assert!(!meta.display_name.is_empty());
+        assert!(names.insert(meta.shortname), "duplicate shortname {}", meta.shortname);
+        assert_eq!(FormulaId::from_shortname(meta.shortname), Some(id));
+        assert!(meta.default_view.span_x > 0.0 && meta.default_view.span_y > 0.0);
+        assert!(meta.default_bailout_sq >= 4.0);
+    }
+
+    let mandel = FormulaId::Mandel.meta();
+    assert!(mandel.is_implemented);
+    assert_eq!(mandel.default_view.center_x, -0.75);
+    assert_eq!(mandel.default_view.center_y, 0.0);
+    assert_eq!(mandel.default_view.span_x, 2.5);
+    assert_eq!(mandel.default_view.span_y, 2.5);
+    assert!(FormulaId::from_shortname("unknown-formula").is_none());
+}
+
+#[test]
+fn symmetry_spec_respects_formula_plane_and_z0_offset() {
+    use crate::viewport::Viewport;
+
+    let mut spec = FractalSpec::default();
+    let sym = spec.symmetry();
+    assert_eq!(sym, SymmetrySpec::REAL_AXIS);
+
+    let default_rect = Viewport::mandelbrot_default().complex_rect(128, 96);
+    assert_eq!(sym.row_mirror_offset(&default_rect), Some(0.0));
+    assert!(sym.btrace_exact_y_symmetry(&default_rect));
+
+    // Nonzero imaginary z0_offset breaks real-axis symmetry.
+    spec.z0_offset = (0.0, 0.1);
+    assert_eq!(spec.symmetry(), SymmetrySpec::NONE);
+
+    // Odd multibrot gets real, imaginary, and origin symmetry on Mu.
+    spec.z0_offset = (0.0, 0.0);
+    spec.formula = FormulaId::Mandel3;
+    let m3_sym = spec.symmetry();
+    assert_eq!(m3_sym.x_axis, Some(0.0));
+    assert_eq!(m3_sym.y_axis, Some(0.0));
+    assert_eq!(m3_sym.origin_point, Some((0.0, 0.0)));
+
+    // Julia set with nonzero imaginary seed retains origin point reflection on Mu.
+    spec.formula = FormulaId::Mandel;
+    spec.mode = FractalMode::Julia {
+        seed_re: BigFixed::from_f64(-0.4, 2),
+        seed_im: BigFixed::from_f64(0.6, 2),
+    };
+    let julia_sym = spec.symmetry();
+    assert_eq!(julia_sym.x_axis, None);
+    assert_eq!(julia_sym.origin_point, Some((0.0, 0.0)));
+
+    // Non-Mu plane disables origin symmetry.
+    spec.plane = PlaneTransform::Lambda;
+    assert_eq!(spec.symmetry().origin_point, None);
+}
+
+#[test]
+fn fractal_spec_conversion_and_reset_detection() {
+    let cfg = MandelbrotConfig {
+        max_iterations: 512,
+        bailout_radius_sq: 64.0,
+        use_periodicity: false,
+    };
+    let spec = FractalSpec::from(cfg);
+    assert_eq!(spec.formula, FormulaId::Mandel);
+    assert_eq!(spec.plane, PlaneTransform::Mu);
+    assert_eq!(spec.max_iterations, 512);
+    assert_eq!(spec.bailout_sq, 64.0);
+    assert!(!spec.use_periodicity);
+    assert!(spec.supports_perturbation());
+    assert!(spec.supports_btrace());
+
+    let mut period_only = spec.clone();
+    period_only.use_periodicity = true;
+    assert!(!period_only.requires_full_reset_from(&spec));
+
+    let mut plane_changed = spec.clone();
+    plane_changed.plane = PlaneTransform::InvMu;
+    assert!(plane_changed.requires_full_reset_from(&spec));
+    assert!(!plane_changed.supports_perturbation());
+    assert!(!plane_changed.supports_btrace());
+
+    let mut julia_changed = spec.clone();
+    julia_changed.mode = FractalMode::Julia {
+        seed_re: BigFixed::from_f64(-0.7, 2),
+        seed_im: BigFixed::from_f64(0.27015, 2),
+    };
+    assert!(julia_changed.requires_full_reset_from(&spec));
+}
+
+#[test]
+fn zoom_engine_with_spec_matches_legacy_mandelbrot_output() {
+    use crate::viewport::Viewport;
+    use crate::zoom::ZoomEngine;
+
+    let palette = TrueColorPalette::xaos_default();
+    let cfg = MandelbrotConfig {
+        max_iterations: 400,
+        bailout_radius_sq: 256.0,
+        use_periodicity: true,
+    };
+    let spec = FractalSpec::from(cfg);
+
+    let mut legacy = ZoomEngine::new(96, 72, cfg, palette.clone());
+    let mut modern = ZoomEngine::with_spec(96, 72, spec, palette);
+
+    // 1. Standard f64 render parity.
+    let rect_std = Viewport::mandelbrot_default().complex_rect(96, 72);
+    let st_l = legacy.render_frame(rect_std.clone(), None);
+    let st_m = modern.render_frame(rect_std, None);
+    assert_eq!(legacy.pixels(), modern.pixels());
+    assert_eq!(st_l.pixels_evaluated, st_m.pixels_evaluated);
+    assert_eq!(st_l.rows_mirrored, st_m.rows_mirrored);
+    assert_eq!(st_l.used_perturbation, st_m.used_perturbation);
+
+    // 2. Deep perturbation render parity (1e-40).
+    let deep_x = BigFixed::from_decimal_str("-0.74364388703715870475219150611477", 10).unwrap();
+    let deep_y = BigFixed::from_decimal_str("0.13182590420531197493124567890123", 10).unwrap();
+    let rect_deep = Viewport::at_high_precision(deep_x, deep_y, 1e-40).complex_rect(96, 72);
+    let st_lp = legacy.render_frame(rect_deep.clone(), None);
+    let st_mp = modern.render_frame(rect_deep, None);
+    assert_eq!(legacy.pixels(), modern.pixels());
+    assert!(st_lp.used_perturbation && st_mp.used_perturbation);
+    assert_eq!(st_lp.ref_orbit_len, st_mp.ref_orbit_len);
+}
+
+#[test]
+fn zoom_engine_renders_all_seven_planes_without_nan_and_reuses_dp_frames() {
+    use crate::viewport::Viewport;
+    use crate::zoom::ZoomEngine;
+
+    let palette = TrueColorPalette::xaos_default();
+    for plane in PlaneTransform::ALL {
+        let spec = FractalSpec {
+            formula: FormulaId::Mandel,
+            mode: FractalMode::Parameter,
+            plane,
+            z0_offset: (0.0, 0.0),
+            bailout_sq: 256.0,
+            max_iterations: 160,
+            use_periodicity: true,
+        };
+        let mut engine = ZoomEngine::with_spec(64, 48, spec, palette.clone());
+
+        // Center directly on (0, 0) so all pole-bearing planes hit singularities.
+        let mut vp = Viewport::at_high_precision(
+            BigFixed::zero(2),
+            BigFixed::zero(2),
+            4.0,
+        );
+        let st0 = engine.render_frame(vp.complex_rect(64, 48), None);
+        if plane == PlaneTransform::Mu {
+            assert!(st0.used_btrace);
+        } else {
+            assert!(!st0.used_btrace);
+            assert!(
+                st0.rows_mirrored > 0,
+                "{plane:?}: expected real-axis row mirroring on reset"
+            );
+            // Verify mirrored rows match exact symmetric counterparts.
+            let pixels = engine.pixels();
+            for dst_y in (48 / 2 + 1)..48 {
+                let src_y = 48 - dst_y;
+                assert_eq!(
+                    &pixels[dst_y * 64..(dst_y + 1) * 64],
+                    &pixels[src_y * 64..(src_y + 1) * 64],
+                    "{plane:?}: row {dst_y} does not match mirrored row {src_y}"
+                );
+            }
+        }
+
+        // Subsequent DP zoom frame must reuse pixels cleanly and stay free of artifacts.
+        vp.zoom_toward_offset(0.0, 0.0, 0.9);
+        let st1 = engine.render_frame(vp.complex_rect(64, 48), None);
+        assert!(
+            st1.reuse_percent() > 50.0,
+            "{plane:?}: expected DP reuse > 50%, got {:.1}%",
+            st1.reuse_percent()
+        );
+        assert!(st1.rows_mirrored > 0, "{plane:?}: expected DP row mirroring");
+    }
+}

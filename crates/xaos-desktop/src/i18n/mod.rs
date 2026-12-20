@@ -375,6 +375,7 @@ mod tests {
             );
         }
         for key in [
+            "inspector-section-fractal",
             "inspector-section-view",
             "inspector-section-color-basic",
             "inspector-section-calc-quality",

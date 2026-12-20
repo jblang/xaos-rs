@@ -25,7 +25,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::mandelbrot::PixelEvaluator;
+use crate::fractal::PixelEvaluator;
 use crate::palette::FractalSample;
 use crate::zoom::WorkerPool;
 
@@ -500,6 +500,7 @@ mod tests {
             evaluator: MandelbrotEvaluator::new(config, 0.0),
             origin_x: rect.origin_x.to_f64(),
             origin_y: rect.origin_y.to_f64(),
+            plane: crate::fractal::PlaneTransform::Mu,
         };
 
         let mut btrace_buf = vec![FractalSample::default(); width * height];
@@ -572,6 +573,7 @@ mod tests {
             evaluator: MandelbrotEvaluator::new(config, 0.0),
             origin_x: rect.origin_x.to_f64(),
             origin_y: rect.origin_y.to_f64(),
+            plane: crate::fractal::PlaneTransform::Mu,
         };
 
         let pool = WorkerPool::new(4);

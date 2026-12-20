@@ -43,6 +43,33 @@ impl BigFixed {
         self.limbs.len() - 1
     }
 
+    /// Exact numerical equality across possibly different fractional precisions
+    /// (treating `+0` and `-0` as equal).
+    pub fn exact_eq(&self, other: &Self) -> bool {
+        let a_zero = self.limbs.iter().all(|&w| w == 0);
+        let b_zero = other.limbs.iter().all(|&w| w == 0);
+        if a_zero && b_zero {
+            return true;
+        }
+        if a_zero || b_zero || self.neg != other.neg {
+            return false;
+        }
+        let af = self.frac_limbs();
+        let bf = other.frac_limbs();
+        if self.limbs[af] != other.limbs[bf] {
+            return false;
+        }
+        let max_f = af.max(bf);
+        for k in 0..max_f {
+            let aw = if k < af { self.limbs[af - 1 - k] } else { 0 };
+            let bw = if k < bf { other.limbs[bf - 1 - k] } else { 0 };
+            if aw != bw {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Creates zero with `frac_limbs` fractional limbs (clamped to `2..=MAX_FRAC_LIMBS`).
     pub fn zero(frac_limbs: usize) -> Self {
         let f = frac_limbs.clamp(2, MAX_FRAC_LIMBS);

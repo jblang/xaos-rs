@@ -730,7 +730,7 @@ fn continuous_zoom_to_1e35x_matches_bigfixed_ground_truth() {
 
         if !checked_1e30 && vp.zoom_factor() >= 1e30 {
             checked_1e30 = true;
-            let max_iter = engine.config.max_iterations;
+            let max_iter = engine.spec.max_iterations;
             let mut mismatches = 0usize;
             for gy in 0..5 {
                 let y = 6 + gy * ((height - 12) / 4);
@@ -800,6 +800,7 @@ fn parallel_column_pass_ignores_stale_band_boundary_rows() {
         evaluator: MandelbrotEvaluator::new(config, 0.0),
         origin_x: -0.75,
         origin_y: 0.0,
+        plane: crate::fractal::PlaneTransform::Mu,
     };
     let pool = WorkerPool::new(4);
     let ctx = RenderPassCtx {

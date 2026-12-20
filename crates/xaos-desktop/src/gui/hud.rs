@@ -245,8 +245,14 @@ pub fn show_telemetry_hud(
                         action = Some(HudAction::FocusTab(InspectorTab::EffectsQuality));
                     }
                     chip_divider(ui);
-                    let formula_label = localizer.text_or("ui-formula-mandelbrot", "Mandelbrot");
-                    if hud_chip(ui, &formula_label, "Open Fractal tab", None) {
+                    let base_formula = localizer.text_or("ui-formula-mandelbrot", "Mandelbrot");
+                    let plane = session.state().plane;
+                    let formula_label = if plane == xaos_core::fractal::PlaneTransform::Mu {
+                        base_formula
+                    } else {
+                        format!("{base_formula} · {}", plane.display_name())
+                    };
+                    if hud_chip(ui, &formula_label, "Open Fractal tab (formula & plane)", None) {
                         action = Some(HudAction::FocusTab(InspectorTab::Fractal));
                     }
                     chip_divider(ui);
