@@ -20,7 +20,7 @@
 //! reusing off-screen regions on large outward jumps.
 
 use crate::bigfixed::BigFixed;
-use crate::palette::FractalSample;
+use crate::palette::{FractalSample, SampleAux};
 use crate::viewport::ComplexRect;
 
 /// Maximum number of zoom-in snapshots retained for instant zoom-out pixel reuse.
@@ -36,6 +36,7 @@ struct Keyframe {
     x_offsets: Vec<f64>,
     y_offsets: Vec<f64>,
     samples: Vec<FractalSample>,
+    aux: SampleAux,
     max_iterations: u32,
 }
 
@@ -65,6 +66,13 @@ impl KeyframeCache {
         self.keyframes.clear();
     }
 
+    pub(super) fn aux_allocated_bytes(&self) -> usize {
+        self.keyframes
+            .iter()
+            .map(|kf| kf.aux.allocated_bytes())
+            .sum()
+    }
+
     /// Checks if a cached zoom-in keyframe matches the current zoom-out viewport better than
     /// the previous frame; if so, swaps it in as the DP source frame.
     #[allow(clippy::too_many_arguments)]
@@ -73,6 +81,7 @@ impl KeyframeCache {
         rect: &ComplexRect,
         max_iterations: u32,
         prev_samples: &mut [FractalSample],
+        prev_aux: &mut SampleAux,
         prev_origin_x: &mut BigFixed,
         prev_origin_y: &mut BigFixed,
         prev_half_width: &mut f64,
@@ -86,11 +95,12 @@ impl KeyframeCache {
             return false;
         }
 
+        let want_aux = prev_aux.is_active();
         let mut best_idx: Option<usize> = None;
         let mut best_score = f64::INFINITY;
 
         for (idx, kf) in self.keyframes.iter().enumerate() {
-            if kf.max_iterations != max_iterations {
+            if kf.max_iterations != max_iterations || kf.aux.is_active() != want_aux {
                 continue;
             }
             let ratio = kf.half_width / rect.half_width;
@@ -115,6 +125,9 @@ impl KeyframeCache {
 
         let kf = &self.keyframes[idx];
         prev_samples.copy_from_slice(&kf.samples);
+        if want_aux {
+            prev_aux.copy_from(&kf.aux);
+        }
         *prev_origin_x = kf.origin_x.clone();
         *prev_origin_y = kf.origin_y.clone();
         *prev_half_width = kf.half_width;
@@ -130,6 +143,7 @@ impl KeyframeCache {
         x_offsets: &[f64],
         y_offsets: &[f64],
         samples: &[FractalSample],
+        aux: &SampleAux,
         max_iterations: u32,
     ) {
         let should_save = match self.keyframes.last() {
@@ -144,6 +158,10 @@ impl KeyframeCache {
         if self.keyframes.len() >= MAX_KEYFRAMES {
             self.keyframes.remove(0);
         }
+        let mut aux_clone = SampleAux::new();
+        if aux.is_active() {
+            aux_clone.copy_from(aux);
+        }
         self.keyframes.push(Keyframe {
             origin_x: rect.origin_x.clone(),
             origin_y: rect.origin_y.clone(),
@@ -152,6 +170,7 @@ impl KeyframeCache {
             x_offsets: x_offsets.to_vec(),
             y_offsets: y_offsets.to_vec(),
             samples: samples.to_vec(),
+            aux: aux_clone,
             max_iterations,
         });
     }

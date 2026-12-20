@@ -19,7 +19,7 @@
 //! Coalesced horizontal block copying, row/column symmetry mirroring, and gap filling
 //! for interrupted frames.
 
-use crate::palette::FractalSample;
+use crate::palette::{FractalSample, SampleAux};
 
 use super::dp::{AxisPlan, NONE_SLOT};
 use super::worker_pool::WorkerPool;
@@ -105,6 +105,8 @@ pub(super) fn copy_reused_samples(
     width: usize,
     prev_samples: &[FractalSample],
     curr_samples: &mut [FractalSample],
+    prev_aux: &SampleAux,
+    curr_aux: &mut SampleAux,
     y_plan: &AxisPlan,
     spans: &[CopySpan],
     pool: &WorkerPool,
@@ -114,6 +116,39 @@ pub(super) fn copy_reused_samples(
     }
 
     let height = y_plan.len();
+    let aux_active = curr_aux.is_active() && prev_aux.is_active();
+    if aux_active {
+        let y_dirty = &y_plan.needs_pixels;
+        let y_src = &y_plan.source_index;
+        pool.par_samples_and_aux_mut(
+            curr_samples,
+            curr_aux,
+            0,
+            height,
+            width,
+            |dst_y, dst_row, aux_row_opt| {
+                if y_dirty[dst_y] {
+                    return;
+                }
+                let src_off = y_src[dst_y] * width;
+                let src_row = &prev_samples[src_off..src_off + width];
+                if let Some(mut aux_row) = aux_row_opt {
+                    for span in spans {
+                        dst_row[span.dst_start..span.dst_start + span.len]
+                            .copy_from_slice(&src_row[span.src_start..span.src_start + span.len]);
+                        aux_row.copy_span_from(
+                            span.dst_start,
+                            prev_aux,
+                            src_off + span.src_start,
+                            span.len,
+                        );
+                    }
+                }
+            },
+        );
+        return;
+    }
+
     let total_pixels = width * height;
     if pool.num_threads() > 1 && total_pixels >= 1_500_000 && height >= 256 {
         let threads = pool.num_threads().min(height / 32).max(1);
@@ -199,6 +234,7 @@ pub(super) fn fill_uncalculated_gaps(
     width: usize,
     height: usize,
     samples: &mut [FractalSample],
+    aux: &mut SampleAux,
     x_plan: &mut AxisPlan,
     y_plan: &mut AxisPlan,
     gap_spans: &mut Vec<GapFillSpan>,
@@ -284,14 +320,23 @@ pub(super) fn fill_uncalculated_gaps(
     }
 
     if !gap_spans.is_empty() {
+        let aux_active = aux.is_active();
         for y in 0..height {
             if y_plan.needs_pixels[y] {
                 continue;
             }
-            let row = &mut samples[y * width..(y + 1) * width];
+            let row_off = y * width;
+            let row = &mut samples[row_off..row_off + width];
             for span in gap_spans.iter() {
                 let sample = row[span.src_x];
                 row[span.dst_start..span.dst_end].fill(sample);
+                if aux_active {
+                    let a = aux.get(row_off + span.src_x);
+                    aux.z_re[row_off + span.dst_start..row_off + span.dst_end].fill(a.z_re);
+                    aux.z_im[row_off + span.dst_start..row_off + span.dst_end].fill(a.z_im);
+                    aux.c_re[row_off + span.dst_start..row_off + span.dst_end].fill(a.c_re);
+                    aux.c_im[row_off + span.dst_start..row_off + span.dst_end].fill(a.c_im);
+                }
             }
         }
     }
@@ -337,6 +382,9 @@ pub(super) fn fill_uncalculated_gaps(
             let src_off = src_y * width;
             let dst_off = dst_y * width;
             samples.copy_within(src_off..src_off + width, dst_off);
+            if aux.is_active() {
+                aux.copy_within_row(src_off, dst_off, width);
+            }
             y_plan.coords[dst_y] = y_plan.coords[src_y];
             y_plan.needs_pixels[dst_y] = false;
         }

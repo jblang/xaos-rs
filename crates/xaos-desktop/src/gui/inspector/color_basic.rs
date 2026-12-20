@@ -25,7 +25,9 @@ use egui::{
     Vec2,
 };
 use xaos_core::nav::{SessionController, DEFAULT_PALETTE_CYCLE_SPEED};
-use xaos_core::palette::{InterpolationSpace, PaletteAlgorithm};
+use xaos_core::palette::{
+    InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm, TrueColorMode,
+};
 
 use crate::gui::hud::sample_palette_swatch;
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
@@ -221,6 +223,73 @@ impl InspectorSection for ColorBasicSection {
         if ui.checkbox(&mut smooth, "Smooth Coloring").changed() {
             session.set_smooth_coloring(smooth);
         }
+
+        ui.add_space(4.0);
+        let coloring = session.state().palette.coloring;
+        let mut selected_out = coloring.out_mode;
+        ui.horizontal(|ui| {
+            ui.label("Outcoloring");
+            egui::ComboBox::from_id_salt("out_color_mode")
+                .selected_text(selected_out.display_name())
+                .show_ui(ui, |ui| {
+                    for mode in OutColorMode::ALL {
+                        ui.selectable_value(&mut selected_out, mode, mode.display_name());
+                    }
+                });
+        });
+        if selected_out != coloring.out_mode {
+            session.set_out_color_mode(selected_out);
+        }
+
+        if selected_out == OutColorMode::TrueColor {
+            let mut selected_otc = coloring.out_tcolor;
+            ui.horizontal(|ui| {
+                ui.label("Out Truecolor");
+                egui::ComboBox::from_id_salt("out_tcolor_mode")
+                    .selected_text(selected_otc.display_name())
+                    .show_ui(ui, |ui| {
+                        for mode in TrueColorMode::ALL {
+                            ui.selectable_value(&mut selected_otc, mode, mode.display_name());
+                        }
+                    });
+            });
+            if selected_otc != coloring.out_tcolor {
+                session.set_out_tcolor_mode(selected_otc);
+            }
+        }
+
+        let mut selected_in = coloring.in_mode;
+        ui.horizontal(|ui| {
+            ui.label("Incoloring");
+            egui::ComboBox::from_id_salt("in_color_mode")
+                .selected_text(selected_in.display_name())
+                .show_ui(ui, |ui| {
+                    for mode in InColorMode::ALL {
+                        ui.selectable_value(&mut selected_in, mode, mode.display_name());
+                    }
+                });
+        });
+        if selected_in != coloring.in_mode {
+            session.set_in_color_mode(selected_in);
+        }
+
+        if selected_in == InColorMode::TrueColor {
+            let mut selected_itc = coloring.in_tcolor;
+            ui.horizontal(|ui| {
+                ui.label("In Truecolor");
+                egui::ComboBox::from_id_salt("in_tcolor_mode")
+                    .selected_text(selected_itc.display_name())
+                    .show_ui(ui, |ui| {
+                        for mode in TrueColorMode::ALL {
+                            ui.selectable_value(&mut selected_itc, mode, mode.display_name());
+                        }
+                    });
+            });
+            if selected_itc != coloring.in_tcolor {
+                session.set_in_tcolor_mode(selected_itc);
+            }
+        }
+        ui.add_space(4.0);
 
         let mut cycle_enabled = session.state().palette.cycle_enabled;
         if ui

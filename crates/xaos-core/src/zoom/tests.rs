@@ -235,7 +235,18 @@ fn copy_spans_match_naive_pixel_copy() {
 
     let pool = WorkerPool::new(1);
     let mut fast = vec![FractalSample::interior(); width * height];
-    copy_reused_samples(width, &prev, &mut fast, &y_plan, &spans, &pool);
+    let empty_aux = SampleAux::new();
+    let mut dst_empty_aux = SampleAux::new();
+    copy_reused_samples(
+        width,
+        &prev,
+        &mut fast,
+        &empty_aux,
+        &mut dst_empty_aux,
+        &y_plan,
+        &spans,
+        &pool,
+    );
 
     for y in 0..height {
         if y_plan.needs_pixels[y] {
@@ -861,4 +872,193 @@ fn parallel_column_pass_ignores_stale_band_boundary_rows() {
         stats.pixels_evaluated == dirty_cols.len() * height,
         "expected every dirty column pixel to be evaluated cleanly"
     );
+}
+
+#[test]
+fn sample_aux_is_zero_cost_when_disabled_and_frees_on_disable() {
+    use crate::palette::{ColoringSpec, InColorMode, OutColorMode};
+
+    let pal = TrueColorPalette::ocean_fire();
+    let cfg = MandelbrotConfig {
+        max_iterations: 200,
+        bailout_radius_sq: 256.0,
+        use_periodicity: true,
+    };
+    let mut engine = ZoomEngine::new(96, 72, cfg, pal);
+    let r0 = ComplexRect::from_f64_bounds(-2.0, 0.5, -1.0, 1.0);
+    let r1 = ComplexRect::from_f64_bounds(-1.75, 0.25, -0.8, 0.8);
+
+    for out_mode in [
+        OutColorMode::Iter,
+        OutColorMode::Smooth,
+        OutColorMode::SmoothLog,
+    ] {
+        engine.set_coloring(ColoringSpec {
+            out_mode,
+            in_mode: InColorMode::Zero,
+            ..ColoringSpec::default()
+        });
+        let _ = engine.render_frame(r0.clone(), None);
+        let _ = engine.render_frame(r1.clone(), None);
+        assert_eq!(
+            engine.aux_allocated_bytes(),
+            0,
+            "mode {out_mode:?} must allocate 0 aux bytes"
+        );
+    }
+
+    // Enabling aux allocates buffers and disables btrace + solid guessing + symmetry.
+    engine.set_coloring(ColoringSpec {
+        out_mode: OutColorMode::Potential,
+        in_mode: InColorMode::Zero,
+        ..ColoringSpec::default()
+    });
+    let st_aux = engine.render_frame(r0.clone(), None);
+    assert!(engine.aux_allocated_bytes() > 0);
+    assert!(!st_aux.used_btrace);
+    assert_eq!(st_aux.pixels_solid_guessed, 0);
+    assert_eq!(st_aux.effective_guess_range, 0);
+    assert_eq!(st_aux.rows_mirrored, 0);
+    assert_eq!(st_aux.cols_mirrored, 0);
+
+    // Disabling aux frees all backing allocations immediately.
+    engine.set_coloring(ColoringSpec {
+        out_mode: OutColorMode::Smooth,
+        in_mode: InColorMode::Zero,
+        ..ColoringSpec::default()
+    });
+    assert_eq!(engine.aux_allocated_bytes(), 0);
+}
+
+#[test]
+fn coloring_switches_recolor_instantly_without_recomputation_and_dp_zoom_reuses_aux() {
+    use crate::palette::{ColoringSpec, InColorMode, OutColorMode};
+
+    let pal = TrueColorPalette::ocean_fire();
+    let cfg = MandelbrotConfig {
+        max_iterations: 200,
+        bailout_radius_sq: 256.0,
+        use_periodicity: true,
+    };
+    let mut engine = ZoomEngine::new(96, 72, cfg, pal);
+    let r0 = ComplexRect::from_f64_bounds(-2.0, 0.5, -1.0, 1.0);
+    let r1 = ComplexRect::from_f64_bounds(-1.75, 0.25, -0.8, 0.8);
+
+    // Aux-using outcoloring mode switch should recolor in place with zero recomputation.
+    engine.set_coloring(ColoringSpec {
+        out_mode: OutColorMode::Potential,
+        in_mode: InColorMode::Zero,
+        ..ColoringSpec::default()
+    });
+    let _ = engine.render_frame(r0.clone(), None);
+    let px_potential = engine.pixels().to_vec();
+
+    engine.set_coloring(ColoringSpec {
+        out_mode: OutColorMode::BinaryDecomposition,
+        in_mode: InColorMode::Zero,
+        ..ColoringSpec::default()
+    });
+    let st_bin = engine.render_frame(r0.clone(), None);
+    let px_binary = engine.pixels().to_vec();
+    assert!(st_bin.zero_copy, "expected zero-copy recolor frame");
+    assert_eq!(st_bin.pixels_evaluated, 0);
+    assert_ne!(px_potential, px_binary);
+
+    engine.set_coloring(ColoringSpec {
+        out_mode: OutColorMode::ColorDecomposition,
+        in_mode: InColorMode::Zero,
+        ..ColoringSpec::default()
+    });
+    let st_dec = engine.render_frame(r0.clone(), None);
+    assert!(st_dec.zero_copy);
+    assert_eq!(st_dec.pixels_evaluated, 0);
+    assert_ne!(px_binary, engine.pixels());
+
+    // Non-zero incoloring populates true final orbits and switches instantly between modes.
+    engine.set_coloring(ColoringSpec {
+        out_mode: OutColorMode::Smooth,
+        in_mode: InColorMode::ZMag,
+        ..ColoringSpec::default()
+    });
+    let _ = engine.render_frame(r0.clone(), None);
+    let center_idx = (72 / 2) * 96 + (96 / 2);
+    let zmag_center = engine.pixels()[center_idx];
+    assert_ne!(zmag_center, 0, "interior pixel should be colored by zmag");
+
+    engine.set_coloring(ColoringSpec {
+        out_mode: OutColorMode::Smooth,
+        in_mode: InColorMode::Squares,
+        ..ColoringSpec::default()
+    });
+    let st_sq = engine.render_frame(r0.clone(), None);
+    assert!(st_sq.zero_copy);
+    assert_eq!(st_sq.pixels_evaluated, 0);
+    assert_ne!(engine.pixels()[center_idx], zmag_center);
+
+    // DP zoom frame with SampleAux active should reuse rows/cols cleanly with zero solid guessing.
+    let st_zoom = engine.render_frame(r1, None);
+    assert!(st_zoom.rows_reused > 0 || st_zoom.cols_reused > 0);
+    assert_eq!(st_zoom.pixels_solid_guessed, 0);
+    assert_eq!(st_zoom.effective_guess_range, 0);
+}
+
+#[test]
+fn all_32_formulas_aux_eval_matches_scalar_iter_counts_and_perturbation_aux() {
+    use crate::bigfixed::BigFixed;
+    use crate::fractal::{
+        FormulaEvaluator, FormulaId, FractalSpec, PerturbFormula, PerturbationEvaluator,
+        ReferenceOrbit,
+    };
+
+    for id in FormulaId::ALL {
+        let mut spec = FractalSpec::for_formula(id);
+        spec.max_iterations = 80;
+        let eval = FormulaEvaluator::from_spec(&spec, 0.0);
+        let view = id.meta().default_view;
+        let pts = [
+            (view.center_x, view.center_y),
+            (view.center_x + 0.31 * view.span_x, view.center_y + 0.23 * view.span_y),
+            (view.center_x - 0.19 * view.span_x, view.center_y + 0.14 * view.span_y),
+        ];
+        for (x, y) in pts {
+            let s_fast = eval.evaluate_sample(x, y, false);
+            let (s_aux, aux) = eval.evaluate_sample_with_aux(x, y, false);
+            assert_eq!(
+                s_fast.iter, s_aux.iter,
+                "{}: iter mismatch at ({x}, {y})",
+                id.shortname()
+            );
+            assert!(aux.z_re.is_finite() || s_aux.iter < spec.max_iterations);
+        }
+    }
+
+    // Verify perturbation aux matches standard f64 aux on Mandelbrot.
+    let cx = BigFixed::from_f64(-0.75, 2);
+    let cy = BigFixed::from_f64(0.1, 2);
+    let orbit = ReferenceOrbit::compute_for_formula(
+        PerturbFormula::Mandel,
+        &crate::fractal::FractalMode::Parameter,
+        &cx,
+        &cy,
+        200,
+        256.0,
+        None,
+    )
+    .unwrap();
+    let pe = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 1.0, 200, 256.0, None);
+    let se = FormulaEvaluator::MandelFast(MandelbrotEvaluator::new(
+        MandelbrotConfig {
+            max_iterations: 200,
+            bailout_radius_sq: 256.0,
+            use_periodicity: false,
+        },
+        0.0,
+    ));
+    for (dx, dy) in [(0.1, -0.05), (0.35, 0.22), (-0.12, 0.04)] {
+        let (ps, pa) = pe.evaluate_sample_with_aux(dx, dy);
+        let (ss, sa) = se.evaluate_sample_with_aux(-0.75 + dx, 0.1 + dy, false);
+        assert_eq!(ps.iter, ss.iter);
+        assert!((pa.z_re - sa.z_re).abs() < 1e-3, "z_re mismatch: {pa:?} vs {sa:?}");
+        assert!((pa.z_im - sa.z_im).abs() < 1e-3, "z_im mismatch: {pa:?} vs {sa:?}");
+    }
 }

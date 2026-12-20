@@ -22,10 +22,11 @@
 //! legacy single-threaded scalar priority-queue cliff) while still checking frame deadlines
 //! between passes and between row/column sweeps.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use crate::palette::FractalSample;
+use crate::palette::{FractalSample, SampleAux};
 
 use super::cols::calculate_columns_batch;
 use super::dp::AxisPlan;
@@ -169,6 +170,134 @@ fn calculate_rows_batch(
     false
 }
 
+#[allow(clippy::too_many_arguments)]
+fn calculate_interleaved_aux(
+    ctx: RenderPassCtx<'_>,
+    samples: &mut [FractalSample],
+    aux: &mut SampleAux,
+    x_plan: &mut AxisPlan,
+    y_plan: &mut AxisPlan,
+    clean_xs: &mut Vec<usize>,
+    clean_ys: &mut Vec<usize>,
+    deadline: Option<Instant>,
+    stats: &mut FrameStats,
+) -> bool {
+    let width = ctx.width;
+    let height = ctx.height;
+    rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
+    rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
+
+    let chunk_rows = (ctx.pool.num_threads() * 4).max(32);
+
+    // Pass 1: Dirty rows across clean columns (row-major, zero-mutex).
+    if !clean_xs.is_empty() {
+        let mut cur_y = 0usize;
+        while cur_y < height {
+            if cur_y > 0 {
+                if let Some(dl) = deadline {
+                    if clean_xs.len() >= 2 && clean_ys.len() >= 2 && Instant::now() >= dl {
+                        rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
+                        return true;
+                    }
+                }
+            }
+            let end_y = (cur_y + chunk_rows).min(height);
+            let y_calc = &y_plan.needs_calc;
+            let x_coords = &x_plan.coords;
+            let y_coords = &y_plan.coords;
+            let cxs = &clean_xs[..];
+            let total = AtomicUsize::new(0);
+            ctx.pool.par_samples_and_aux_mut(
+                samples,
+                aux,
+                cur_y,
+                end_y - cur_y,
+                width,
+                |local_y, row, aux_row_opt| {
+                    let ry = cur_y + local_y;
+                    if !y_calc[ry] {
+                        return;
+                    }
+                    let dy = y_coords[ry];
+                    if let Some(mut aux_row) = aux_row_opt {
+                        for &x in cxs {
+                            let (s, a) =
+                                ctx.evaluator
+                                    .evaluate_sample_with_aux(x_coords[x], dy, ctx.use_periodicity);
+                            row[x] = s;
+                            aux_row.set(x, a);
+                        }
+                        total.fetch_add(cxs.len(), Ordering::Relaxed);
+                    }
+                },
+            );
+            stats.pixels_evaluated += total.load(Ordering::Relaxed);
+            for ry in cur_y..end_y {
+                if y_plan.needs_calc[ry] {
+                    y_plan.needs_calc[ry] = false;
+                    y_plan.needs_pixels[ry] = false;
+                }
+            }
+            cur_y = end_y;
+        }
+        rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
+    }
+
+    // Pass 2: Dirty columns across all clean rows (row-major sweep for cache locality).
+    let pending_cols: Vec<usize> = (0..width).filter(|&x| x_plan.needs_calc[x]).collect();
+    if !pending_cols.is_empty() && !clean_ys.is_empty() {
+        let mut cur_y = 0usize;
+        while cur_y < height {
+            if cur_y > 0 {
+                if let Some(dl) = deadline {
+                    if clean_xs.len() >= 2 && clean_ys.len() >= 2 && Instant::now() >= dl {
+                        return true;
+                    }
+                }
+            }
+            let end_y = (cur_y + chunk_rows).min(height);
+            let y_dirty = &y_plan.needs_pixels;
+            let x_coords = &x_plan.coords;
+            let y_coords = &y_plan.coords;
+            let pcols = &pending_cols[..];
+            let total = AtomicUsize::new(0);
+            ctx.pool.par_samples_and_aux_mut(
+                samples,
+                aux,
+                cur_y,
+                end_y - cur_y,
+                width,
+                |local_y, row, aux_row_opt| {
+                    let ry = cur_y + local_y;
+                    if y_dirty[ry] {
+                        return;
+                    }
+                    let dy = y_coords[ry];
+                    if let Some(mut aux_row) = aux_row_opt {
+                        for &x in pcols {
+                            let (s, a) =
+                                ctx.evaluator
+                                    .evaluate_sample_with_aux(x_coords[x], dy, ctx.use_periodicity);
+                            row[x] = s;
+                            aux_row.set(x, a);
+                        }
+                        total.fetch_add(pcols.len(), Ordering::Relaxed);
+                    }
+                },
+            );
+            stats.pixels_evaluated += total.load(Ordering::Relaxed);
+            cur_y = end_y;
+        }
+        for &x in &pending_cols {
+            x_plan.needs_calc[x] = false;
+            x_plan.needs_pixels[x] = false;
+        }
+        rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
+    }
+
+    false
+}
+
 /// Evaluates all newly needed rows and columns in binary-subdivision stride order
 /// (`stride = 1` when `guess_range == 0` for exact zero-guessing frames).
 ///
@@ -177,6 +306,7 @@ fn calculate_rows_batch(
 pub(super) fn calculate_interleaved(
     ctx: RenderPassCtx<'_>,
     samples: &mut [FractalSample],
+    aux: &mut SampleAux,
     x_plan: &mut AxisPlan,
     y_plan: &mut AxisPlan,
     clean_xs: &mut Vec<usize>,
@@ -185,6 +315,11 @@ pub(super) fn calculate_interleaved(
     deadline: Option<Instant>,
     stats: &mut FrameStats,
 ) -> bool {
+    if aux.is_active() {
+        return calculate_interleaved_aux(
+            ctx, samples, aux, x_plan, y_plan, clean_xs, clean_ys, deadline, stats,
+        );
+    }
     let width = ctx.width;
     let height = ctx.height;
     rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);

@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use xaos_core::fractal::{FormulaId, FractalMode, PlaneTransform};
 use xaos_core::nav::CalculationSettings;
-use xaos_core::palette::{TrueColor, TrueColorPalette};
+use xaos_core::palette::{ColoringSpec, TrueColor, TrueColorPalette};
 use xaos_core::viewport::Viewport;
 use xaos_core::zoom::{FrameStats, ZoomEngine};
 
@@ -48,6 +48,7 @@ pub struct RenderRequest {
     pub calculation: CalculationSettings,
     pub palette_version: u64,
     pub palette: TrueColorPalette,
+    pub coloring: ColoringSpec,
     pub smooth_coloring: bool,
     pub palette_phase: f32,
     pub invalidate: bool,
@@ -257,8 +258,8 @@ fn worker_loop(
             engine.update_max_iterations_smooth(target_iter);
         }
 
-        // Sync palette, smooth coloring, and phase.
-        engine.set_smooth_coloring(req.smooth_coloring);
+        // Sync palette, coloring mode, and phase.
+        engine.set_coloring(req.coloring);
         if req.palette_version != active_palette_ver {
             active_palette_ver = req.palette_version;
             engine.set_palette_phase_deferred(req.palette_phase);
@@ -360,6 +361,7 @@ mod tests {
             calculation: CalculationSettings::default(),
             palette_version: 1,
             palette: TrueColorPalette::xaos_default(),
+            coloring: ColoringSpec::default(),
             smooth_coloring: true,
             palette_phase: 0.0,
             invalidate: true,

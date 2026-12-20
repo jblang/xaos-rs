@@ -21,8 +21,8 @@ use core::f64::consts::{PI, TAU};
 use crate::bigfixed::BigFixed;
 use crate::fractal::{FormulaId, FractalMode, FractalSpec, MandelbrotConfig, PlaneTransform};
 use crate::palette::{
-    generate_procedural_palette, InterpolationSpace, PaletteAlgorithm, PaletteSpec,
-    TrueColorPalette,
+    generate_procedural_palette, ColoringSpec, InColorMode, InterpolationSpace, OutColorMode,
+    PaletteAlgorithm, PaletteSpec, TrueColorMode, TrueColorPalette,
 };
 use crate::viewport::{Viewport, ZoomKinematics, ZoomTarget};
 use crate::zoom::{FrameStats, ZoomEngine, DEFAULT_SOLID_GUESS_RANGE};
@@ -146,6 +146,7 @@ pub struct PaletteSettings {
     pub interpolation: InterpolationSpace,
     pub procedural_seed: Option<(u32, PaletteAlgorithm)>,
     pub smooth_coloring: bool,
+    pub coloring: ColoringSpec,
     pub cycle_enabled: bool,
     pub cycle_speed: f32,
     pub phase: f32,
@@ -158,6 +159,7 @@ impl Default for PaletteSettings {
             interpolation: InterpolationSpace::Srgb,
             procedural_seed: None,
             smooth_coloring: true,
+            coloring: ColoringSpec::default(),
             cycle_enabled: false,
             cycle_speed: DEFAULT_PALETTE_CYCLE_SPEED,
             phase: 0.0,
@@ -1081,10 +1083,55 @@ impl SessionController {
     }
 
     pub fn set_smooth_coloring(&mut self, smooth: bool) {
-        if self.state.palette.smooth_coloring != smooth {
+        let mut next = self.state.palette.coloring;
+        next.out_mode = if smooth {
+            OutColorMode::Smooth
+        } else {
+            OutColorMode::Iter
+        };
+        self.set_coloring(next);
+    }
+
+    pub fn set_coloring(&mut self, coloring: ColoringSpec) {
+        let smooth = coloring.out_mode == OutColorMode::Smooth;
+        if self.state.palette.coloring != coloring || self.state.palette.smooth_coloring != smooth {
+            self.state.palette.coloring = coloring;
             self.state.palette.smooth_coloring = smooth;
             self.dirty.smooth_changed = true;
+            self.dirty.needs_redraw = true;
         }
+    }
+
+    pub fn set_out_color_mode(&mut self, mode: OutColorMode) {
+        let mut next = self.state.palette.coloring;
+        next.out_mode = mode;
+        self.set_coloring(next);
+    }
+
+    pub fn set_in_color_mode(&mut self, mode: InColorMode) {
+        let mut next = self.state.palette.coloring;
+        next.in_mode = mode;
+        self.set_coloring(next);
+    }
+
+    pub fn set_out_tcolor_mode(&mut self, mode: TrueColorMode) {
+        let mut next = self.state.palette.coloring;
+        next.out_tcolor = mode;
+        self.set_coloring(next);
+    }
+
+    pub fn set_in_tcolor_mode(&mut self, mode: TrueColorMode) {
+        let mut next = self.state.palette.coloring;
+        next.in_tcolor = mode;
+        self.set_coloring(next);
+    }
+
+    pub fn next_out_color_mode(&mut self) {
+        self.set_out_color_mode(self.state.palette.coloring.out_mode.next());
+    }
+
+    pub fn next_in_color_mode(&mut self) {
+        self.set_in_color_mode(self.state.palette.coloring.in_mode.next());
     }
 
     pub fn toggle_smooth_coloring(&mut self) {
@@ -1188,7 +1235,7 @@ impl SessionController {
         }
 
         if self.dirty.smooth_changed {
-            engine.set_smooth_coloring(self.state.palette.smooth_coloring);
+            engine.set_coloring(self.state.palette.coloring);
         }
 
         if self.dirty.palette_changed {

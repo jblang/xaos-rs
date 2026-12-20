@@ -1003,6 +1003,7 @@ impl XaosApp {
             calculation: state.calculation,
             palette_version: self.session.palette_version(),
             palette: self.session.active_palette().clone(),
+            coloring: state.palette.coloring,
             smooth_coloring: state.palette.smooth_coloring,
             palette_phase: state.palette.phase,
             invalidate: consumed.invalidate_engine,

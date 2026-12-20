@@ -283,6 +283,8 @@ pub enum Command {
     ShiftPaletteBackward,
     RandomPalette,
     CycleInterpolationSpace,
+    NextOutColorMode,
+    NextInColorMode,
     NextPalette,
     PrevPalette,
     NextPlane,
@@ -330,6 +332,8 @@ impl Command {
             Self::ShiftPaletteBackward,
             Self::RandomPalette,
             Self::CycleInterpolationSpace,
+            Self::NextOutColorMode,
+            Self::NextInColorMode,
             Self::NextPalette,
             Self::PrevPalette,
             Self::NextPlane,
@@ -801,6 +805,28 @@ impl CommandRegistry {
                 Some(InspectorTab::Color),
             ),
             spec(
+                "color.next-out-mode",
+                Command::NextOutColorMode,
+                "cmd-color-next-out-mode",
+                "Next Outcoloring Mode",
+                None,
+                vec![],
+                CommandCategory::Color,
+                None,
+                Some(InspectorTab::Color),
+            ),
+            spec(
+                "color.next-in-mode",
+                Command::NextInColorMode,
+                "cmd-color-next-in-mode",
+                "Next Incoloring Mode",
+                None,
+                vec![],
+                CommandCategory::Color,
+                None,
+                Some(InspectorTab::Color),
+            ),
+            spec(
                 "color.next-palette",
                 Command::NextPalette,
                 "cmd-color-next-palette",
@@ -1138,6 +1164,14 @@ impl CommandRegistry {
                     .unwrap_or(0);
                 let next = InterpolationSpace::ALL[(idx + 1) % InterpolationSpace::ALL.len()];
                 session.set_palette_interpolation(next);
+                Ok(UiEffect::None)
+            }
+            Command::NextOutColorMode => {
+                session.next_out_color_mode();
+                Ok(UiEffect::None)
+            }
+            Command::NextInColorMode => {
+                session.next_in_color_mode();
                 Ok(UiEffect::None)
             }
             Command::NextPalette => {

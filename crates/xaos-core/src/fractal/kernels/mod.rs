@@ -19,13 +19,14 @@
 //! Zero-dyn-dispatch formula kernels implementing all 31 built-in XaoS formulas
 //! plus bonus `BurningShip`, each with scalar and 4-wide lockstep SIMD loops.
 
+mod aux;
 mod barnsley;
 mod classic;
 mod geometric;
 mod multibrot;
 mod newton;
 
-use crate::palette::FractalSample;
+use crate::palette::{AuxSample, FractalSample};
 
 use super::{FormulaId, FractalMode, FractalSpec, MandelbrotEvaluator};
 
@@ -231,6 +232,34 @@ impl FormulaEvaluator {
                     | FormulaId::Clock => geometric::eval_scalar(p, x, y),
                 }
             }
+        }
+    }
+
+    #[inline]
+    pub fn evaluate_sample_with_aux(
+        &self,
+        x: f64,
+        y: f64,
+        check_periodicity: bool,
+    ) -> (FractalSample, AuxSample) {
+        match self {
+            Self::MandelFast(ev) => {
+                let p = KernelParams {
+                    formula: FormulaId::Mandel,
+                    is_julia: false,
+                    seed_re: 0.0,
+                    seed_im: 0.0,
+                    z0_offset_re: 0.0,
+                    z0_offset_im: 0.0,
+                    start_zero: false,
+                    max_iterations: ev.max_iterations,
+                    bailout_sq: ev.bailout_sq,
+                    log_bailout: ev.log_bailout,
+                    periodicity_tolerance: ev.periodicity_tolerance,
+                };
+                aux::eval_scalar_with_aux(&p, x, y, check_periodicity)
+            }
+            Self::Kernel(p) => aux::eval_scalar_with_aux(p, x, y, check_periodicity),
         }
     }
 

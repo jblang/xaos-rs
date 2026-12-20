@@ -24,6 +24,7 @@ pub mod generate;
 pub mod io;
 pub mod lut;
 pub mod oklab;
+pub mod transfer;
 
 pub use generate::{generate_procedural_palette, PaletteAlgorithm};
 pub use io::{
@@ -37,6 +38,10 @@ pub use lut::{
 pub use oklab::{
     interpolate_rgb, linear_to_srgb, oklab_to_oklch, oklab_to_rgb, oklch_to_oklab, oklch_to_rgb,
     rgb_to_oklab, srgb_to_linear, InterpolationSpace,
+};
+pub use transfer::{
+    color_sample, AuxRowMut, AuxSample, ColoringSpec, InColorMode, OutColorMode, SampleAux,
+    TrueColorMode,
 };
 
 /// Continuous escape-time sample stored in zoom buffers so palette changes, smooth coloring,
@@ -341,5 +346,140 @@ mod tests {
         assert_eq!(rt.stops.len(), orig_spec.stops.len());
         assert_eq!(rt_auto, rt);
         assert!(parse_palette_toml("bad = field\n").is_err());
+    }
+
+    #[test]
+    fn all_coloring_and_truecolor_modes_handle_edge_values_safely() {
+        let pal = TrueColorPalette::ocean_fire();
+        let samples = [
+            FractalSample::interior(),
+            FractalSample::exterior_discrete(0),
+            FractalSample::exterior_smooth(15, 300.0, 256.0),
+            FractalSample {
+                iter: 999,
+                smooth_frac: 0.999,
+            },
+        ];
+        let aux_cases = [
+            None,
+            Some(AuxSample::default()),
+            Some(AuxSample {
+                z_re: 1.25,
+                z_im: 0.0,
+                c_re: -0.75,
+                c_im: 0.25,
+            }),
+            Some(AuxSample {
+                z_re: -3.5,
+                z_im: 18.2,
+                c_re: -1.1,
+                c_im: 0.3,
+            }),
+            Some(AuxSample {
+                z_re: f32::NAN,
+                z_im: f32::INFINITY,
+                c_re: f32::NEG_INFINITY,
+                c_im: 1e20,
+            }),
+        ];
+
+        for out_mode in OutColorMode::ALL {
+            for in_mode in InColorMode::ALL {
+                let spec = ColoringSpec {
+                    out_mode,
+                    in_mode,
+                    out_tcolor: TrueColorMode::ReImSinReSqAngle,
+                    in_tcolor: TrueColorMode::Hsv,
+                };
+                for &sample in &samples {
+                    for &aux in &aux_cases {
+                        let px = color_sample(&pal, sample, aux, &spec, 1000, 0.0);
+                        assert!(px <= 0x00FF_FFFF, "invalid RGB {px:#x} for {spec:?}");
+                        let px_shifted = color_sample(&pal, sample, aux, &spec, 1000, 12.5);
+                        assert!(px_shifted <= 0x00FF_FFFF);
+                    }
+                }
+            }
+        }
+
+        let aux_pos = AuxSample {
+            z_re: 2.0,
+            z_im: 3.0,
+            c_re: -0.5,
+            c_im: 0.1,
+        };
+        let aux_neg = AuxSample {
+            z_re: 2.0,
+            z_im: -3.0,
+            c_re: -0.5,
+            c_im: 0.1,
+        };
+        let ext = FractalSample::exterior_discrete(10);
+
+        let red = color_sample(
+            &pal,
+            ext,
+            Some(aux_pos),
+            &ColoringSpec {
+                out_mode: OutColorMode::TrueColor,
+                out_tcolor: TrueColorMode::SimpleRed,
+                ..ColoringSpec::default()
+            },
+            1000,
+            0.0,
+        );
+        let blue = color_sample(
+            &pal,
+            ext,
+            Some(aux_pos),
+            &ColoringSpec {
+                out_mode: OutColorMode::TrueColor,
+                out_tcolor: TrueColorMode::SimpleBlue,
+                ..ColoringSpec::default()
+            },
+            1000,
+            0.0,
+        );
+        assert_eq!(red, pack_rgb(255, 50, 50));
+        assert_eq!(blue, pack_rgb(0, 0, 255));
+
+        for tmode in TrueColorMode::ALL {
+            for &aux in &aux_cases {
+                let c_out = color_sample(
+                    &pal,
+                    ext,
+                    aux,
+                    &ColoringSpec {
+                        out_mode: OutColorMode::TrueColor,
+                        out_tcolor: tmode,
+                        ..ColoringSpec::default()
+                    },
+                    1000,
+                    0.0,
+                );
+                let c_in = color_sample(
+                    &pal,
+                    FractalSample::interior(),
+                    aux,
+                    &ColoringSpec {
+                        in_mode: InColorMode::TrueColor,
+                        in_tcolor: tmode,
+                        ..ColoringSpec::default()
+                    },
+                    1000,
+                    0.0,
+                );
+                assert!(c_out <= 0x00FF_FFFF && c_in <= 0x00FF_FFFF);
+            }
+        }
+
+        let bin_spec = ColoringSpec {
+            out_mode: OutColorMode::BinaryDecomposition,
+            ..ColoringSpec::default()
+        };
+        assert_ne!(
+            color_sample(&pal, ext, Some(aux_pos), &bin_spec, 1000, 0.0),
+            color_sample(&pal, ext, Some(aux_neg), &bin_spec, 1000, 0.0)
+        );
     }
 }

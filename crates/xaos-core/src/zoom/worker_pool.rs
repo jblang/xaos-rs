@@ -25,6 +25,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
+use crate::palette::{AuxRowMut, FractalSample, SampleAux};
+
 type TaskFn = dyn Fn(usize) + Sync;
 
 struct ActiveJob {
@@ -234,6 +236,94 @@ impl WorkerPool {
             // completion before returning.
             let chunk = unsafe { core::slice::from_raw_parts_mut(desc.ptr, desc.len) };
             f(idx, chunk);
+        });
+    }
+
+    /// Splits `samples` (and, when `aux.is_active()`, the 4 `f32` planes of `aux`) into
+    /// strictly disjoint per-row mutable slices covering `row_offset..row_offset + row_count`.
+    ///
+    /// When `aux` is inactive (`!aux.is_active()`), delegates directly to `par_chunks_mut`
+    /// with zero extra allocations.
+    pub(crate) fn par_samples_and_aux_mut<
+        F: Fn(usize, &mut [FractalSample], Option<AuxRowMut<'_>>) + Sync,
+    >(
+        &self,
+        samples: &mut [FractalSample],
+        aux: &mut SampleAux,
+        row_offset: usize,
+        row_count: usize,
+        width: usize,
+        f: F,
+    ) {
+        if row_count == 0 || width == 0 {
+            return;
+        }
+        let start_elem = row_offset * width;
+        let end_elem = start_elem + row_count * width;
+        if !aux.is_active() {
+            self.par_chunks_mut(&mut samples[start_elem..end_elem], width, |local_y, row| {
+                f(local_y, row, None);
+            });
+            return;
+        }
+
+        if self.num_threads <= 1 || row_count == 1 {
+            for local_y in 0..row_count {
+                let s = start_elem + local_y * width;
+                let e = s + width;
+                let aux_row = AuxRowMut {
+                    z_re: &mut aux.z_re[s..e],
+                    z_im: &mut aux.z_im[s..e],
+                    c_re: &mut aux.c_re[s..e],
+                    c_im: &mut aux.c_im[s..e],
+                };
+                f(local_y, &mut samples[s..e], Some(aux_row));
+            }
+            return;
+        }
+
+        let s_desc = ChunkDesc {
+            ptr: unsafe { samples.as_mut_ptr().add(start_elem) },
+            len: width,
+        };
+        let zr_desc = ChunkDesc {
+            ptr: unsafe { aux.z_re.as_mut_ptr().add(start_elem) },
+            len: width,
+        };
+        let zi_desc = ChunkDesc {
+            ptr: unsafe { aux.z_im.as_mut_ptr().add(start_elem) },
+            len: width,
+        };
+        let cr_desc = ChunkDesc {
+            ptr: unsafe { aux.c_re.as_mut_ptr().add(start_elem) },
+            len: width,
+        };
+        let ci_desc = ChunkDesc {
+            ptr: unsafe { aux.c_im.as_mut_ptr().add(start_elem) },
+            len: width,
+        };
+
+        self.par_for(row_count, |local_y| {
+            let s_d = &s_desc;
+            let zr_d = &zr_desc;
+            let zi_d = &zi_desc;
+            let cr_d = &cr_desc;
+            let ci_d = &ci_desc;
+            let off = local_y * width;
+            // Safety: Each `local_y` in `0..row_count` is claimed at most once by
+            // `next_idx.fetch_add(1, ...)`. Every slice spans `[off, off + width)`,
+            // which is strictly disjoint from all other rows, and all buffers remain
+            // exclusively borrowed for the entire duration of `par_for`.
+            unsafe {
+                let s_row = core::slice::from_raw_parts_mut(s_d.ptr.add(off), s_d.len);
+                let aux_row = AuxRowMut {
+                    z_re: core::slice::from_raw_parts_mut(zr_d.ptr.add(off), zr_d.len),
+                    z_im: core::slice::from_raw_parts_mut(zi_d.ptr.add(off), zi_d.len),
+                    c_re: core::slice::from_raw_parts_mut(cr_d.ptr.add(off), cr_d.len),
+                    c_im: core::slice::from_raw_parts_mut(ci_d.ptr.add(off), ci_d.len),
+                };
+                f(local_y, s_row, Some(aux_row));
+            }
         });
     }
 }

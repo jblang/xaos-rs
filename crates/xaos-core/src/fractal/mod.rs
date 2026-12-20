@@ -44,7 +44,7 @@ pub use standard::{is_in_main_cardioid_or_period2_bulb, MandelbrotEvaluator};
 pub use symmetry::SymmetrySpec;
 
 use crate::bigfixed::BigFixed;
-use crate::palette::FractalSample;
+use crate::palette::{AuxSample, FractalSample};
 use crate::viewport::Viewport;
 
 /// Logical grouping for the formula gallery.
@@ -1000,6 +1000,37 @@ impl<'a> PixelEvaluator<'a> {
                 }
             }
             PixelEvaluator::Perturbation(p) => p.evaluate_sample(dx, dy),
+        }
+    }
+
+    #[inline]
+    pub fn evaluate_sample_with_aux(
+        &self,
+        dx: f64,
+        dy: f64,
+        check_periodicity: bool,
+    ) -> (FractalSample, AuxSample) {
+        match self {
+            PixelEvaluator::Standard {
+                evaluator,
+                origin_x,
+                origin_y,
+                plane,
+            } => {
+                let cx = origin_x + dx;
+                let cy = origin_y + dy;
+                if *plane == PlaneTransform::Mu {
+                    evaluator.evaluate_sample_with_aux(cx, cy, check_periodicity)
+                } else {
+                    match plane.apply(cx, cy) {
+                        Some((px, py)) => {
+                            evaluator.evaluate_sample_with_aux(px, py, check_periodicity)
+                        }
+                        None => (FractalSample::interior(), AuxSample::default()),
+                    }
+                }
+            }
+            PixelEvaluator::Perturbation(p) => p.evaluate_sample_with_aux(dx, dy),
         }
     }
 

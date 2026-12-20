@@ -21,7 +21,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use crate::palette::FractalSample;
+use crate::palette::{FractalSample, SampleAux};
 
 use super::rows::RowBatch;
 use super::{FrameStats, RenderPassCtx};
@@ -37,11 +37,57 @@ pub(super) fn refine_interior_pixels(
     y_coords: &[f64],
     deadline: Option<Instant>,
     samples: &mut [FractalSample],
+    aux: &mut SampleAux,
     stats: &mut FrameStats,
 ) -> usize {
     let width = ctx.width;
     let height = ctx.height;
     if width == 0 || height == 0 || start_row >= height {
+        return height;
+    }
+
+    if aux.is_active() {
+        let mut cur_y = start_row;
+        let slice_rows = if deadline.is_some() { 32 } else { height };
+        while cur_y < height {
+            let end_y = (cur_y + slice_rows).min(height);
+            let total = AtomicUsize::new(0);
+            ctx.pool.par_samples_and_aux_mut(
+                samples,
+                aux,
+                cur_y,
+                end_y - cur_y,
+                width,
+                |local_y, row, aux_row_opt| {
+                    let dy = y_coords[cur_y + local_y];
+                    let mut count = 0usize;
+                    if let Some(mut aux_row) = aux_row_opt {
+                        for x in 0..width {
+                            if row[x].is_interior() {
+                                let (s, a) = ctx.evaluator.evaluate_sample_with_aux(
+                                    x_coords[x],
+                                    dy,
+                                    ctx.use_periodicity,
+                                );
+                                row[x] = s;
+                                aux_row.set(x, a);
+                                count += 1;
+                            }
+                        }
+                    }
+                    if count > 0 {
+                        total.fetch_add(count, Ordering::Relaxed);
+                    }
+                },
+            );
+            stats.pixels_evaluated += total.load(Ordering::Relaxed);
+            cur_y = end_y;
+            if let Some(dl) = deadline {
+                if cur_y < height && Instant::now() >= dl {
+                    return cur_y;
+                }
+            }
+        }
         return height;
     }
 
