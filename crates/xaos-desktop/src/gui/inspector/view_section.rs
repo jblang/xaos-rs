@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// xaos-rs — real-time interactive fractal zoomer
+// Copyright (C) 2026 J.B. Langston
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+//! `View` inspector section: exact `BigFixed` center/span entry, 1-click clipboard
+//! copy/paste, jump/auto-zoom actions, zoom speed, and rotation angle.
+
+use egui::{Color32, RichText, Slider, TextEdit};
+use xaos_core::bigfixed::BigFixed;
+use xaos_core::nav::SessionController;
+use xaos_core::viewport::{parse_zoom_target, Viewport, ZoomKinematics, ZoomTarget};
+
+use crate::gui::hud::format_magnification;
+use crate::gui::platform;
+use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
+
+/// Parses decimal `Center X`, `Center Y`, and `Span` strings into exact `BigFixed`
+/// coordinates and a clamped span.
+pub fn parse_view_inputs(
+    x_str: &str,
+    y_str: &str,
+    span_str: &str,
+) -> Result<(BigFixed, BigFixed, f64), String> {
+    let x_s = x_str.trim();
+    let y_s = y_str.trim();
+    let sp_s = span_str.trim();
+    if x_s.is_empty() || y_s.is_empty() || sp_s.is_empty() {
+        return Err("X, Y, and Span must all be provided".to_string());
+    }
+
+    let raw_span: f64 = sp_s
+        .parse()
+        .map_err(|_| format!("invalid span value '{sp_s}'"))?;
+    if !(raw_span.is_finite() && raw_span > 0.0) {
+        return Err(format!("span must be positive and finite, got '{sp_s}'"));
+    }
+    let span = raw_span.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
+
+    let frac = BigFixed::required_frac_limbs_for_decimal(x_s)
+        .max(BigFixed::required_frac_limbs_for_decimal(y_s))
+        .max(BigFixed::required_frac_limbs(span));
+
+    let x = BigFixed::from_decimal_str(x_s, frac)?;
+    let y = BigFixed::from_decimal_str(y_s, frac)?;
+    Ok((x, y, span))
+}
+
+/// Inspector section for exact `BigFixed` coordinates, clipboard actions, and view controls.
+#[derive(Default)]
+pub struct ViewInspectorSection {
+    x_draft: String,
+    y_draft: String,
+    span_draft: String,
+    last_synced: (String, String, f64),
+    initialized: bool,
+    feedback: Option<(String, bool)>,
+    edit_focus_prev_frame: bool,
+}
+
+impl ViewInspectorSection {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn sync_from_session(&mut self, cx: &str, cy: &str, span: f64) {
+        self.x_draft.clear();
+        self.x_draft.push_str(cx);
+        self.y_draft.clear();
+        self.y_draft.push_str(cy);
+        self.span_draft = format!("{span:.6e}");
+        self.last_synced = (cx.to_string(), cy.to_string(), span);
+        self.initialized = true;
+    }
+
+    fn set_feedback(&mut self, msg: impl Into<String>, is_error: bool) {
+        self.feedback = Some((msg.into(), is_error));
+    }
+}
+
+impl InspectorSection for ViewInspectorSection {
+    fn id(&self) -> &'static str {
+        "view.coordinates"
+    }
+
+    fn tab(&self) -> InspectorTab {
+        InspectorTab::View
+    }
+
+    fn title_key(&self) -> &'static str {
+        "inspector-section-view"
+    }
+
+    fn default_title(&self) -> &'static str {
+        "View & Coordinates"
+    }
+
+    fn order(&self) -> i32 {
+        0
+    }
+
+    fn show(&mut self, ctx: &mut InspectorUiContext<'_>, session: &mut SessionController) {
+        let Some(ui) = ctx.ui.as_deref_mut() else {
+            return;
+        };
+
+        let (cx, cy) = session.viewport().format_center_coords();
+        let span = session.viewport().span_x.min(session.viewport().span_y);
+        let external_changed = !self.initialized
+            || self.last_synced.0 != cx
+            || self.last_synced.1 != cy
+            || (self.last_synced.2 - span).abs() > span * 1e-12;
+        if external_changed && !self.edit_focus_prev_frame {
+            self.sync_from_session(&cx, &cy, span);
+        }
+
+        ui.heading("View & Coordinates");
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!(
+                    "Zoom: {}",
+                    format_magnification(session.viewport().zoom_factor())
+                ))
+                .monospace()
+                .strong(),
+            );
+            ui.separator();
+            ui.colored_label(
+                ui.visuals().weak_text_color(),
+                format!("{} limbs", session.viewport().center_x.frac_limbs()),
+            );
+        });
+
+        ui.add_space(6.0);
+        let mut commit_enter = false;
+        let mut any_focused = false;
+
+        ui.label(RichText::new("Center X").small().color(ui.visuals().weak_text_color()));
+        let rx = ui.add(
+            TextEdit::singleline(&mut self.x_draft)
+                .font(egui::TextStyle::Monospace)
+                .desired_width(f32::INFINITY),
+        );
+        any_focused |= rx.has_focus();
+        if rx.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            commit_enter = true;
+        }
+
+        ui.add_space(3.0);
+        ui.label(RichText::new("Center Y").small().color(ui.visuals().weak_text_color()));
+        let ry = ui.add(
+            TextEdit::singleline(&mut self.y_draft)
+                .font(egui::TextStyle::Monospace)
+                .desired_width(f32::INFINITY),
+        );
+        any_focused |= ry.has_focus();
+        if ry.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            commit_enter = true;
+        }
+
+        ui.add_space(3.0);
+        ui.label(RichText::new("Span").small().color(ui.visuals().weak_text_color()));
+        let rs = ui.add(
+            TextEdit::singleline(&mut self.span_draft)
+                .font(egui::TextStyle::Monospace)
+                .desired_width(f32::INFINITY),
+        );
+        any_focused |= rs.has_focus();
+        if rs.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            commit_enter = true;
+        }
+
+        self.edit_focus_prev_frame = any_focused;
+
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if ui.button("Jump").clicked() || commit_enter {
+                match parse_view_inputs(&self.x_draft, &self.y_draft, &self.span_draft) {
+                    Ok((x, y, sp)) => {
+                        session.set_view(x, y, sp, sp);
+                        let (ncx, ncy) = session.viewport().format_center_coords();
+                        self.sync_from_session(&ncx, &ncy, sp);
+                        self.set_feedback("Jumped to coordinates", false);
+                    }
+                    Err(e) => self.set_feedback(e, true),
+                }
+            }
+            if ui.button("Auto-Zoom").clicked() {
+                match parse_view_inputs(&self.x_draft, &self.y_draft, &self.span_draft) {
+                    Ok((x, y, sp)) => {
+                        let msg = session.apply_target(ZoomTarget {
+                            x,
+                            y,
+                            target_span: Some(sp),
+                            jump: false,
+                        });
+                        self.set_feedback(msg, false);
+                    }
+                    Err(e) => self.set_feedback(e, true),
+                }
+            }
+            if ui.button("Reset").clicked() {
+                session.reset_view();
+                let (ncx, ncy) = session.viewport().format_center_coords();
+                let nsp = session.viewport().span_x.min(session.viewport().span_y);
+                self.sync_from_session(&ncx, &ncy, nsp);
+                self.set_feedback("Reset to default view", false);
+            }
+        });
+
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if ui.button("Copy Coords").clicked() {
+                let compact = session.format_coordinates_compact();
+                match platform::copy_to_clipboard(&compact) {
+                    Ok(()) => self.set_feedback("Copied to clipboard", false),
+                    Err(e) => self.set_feedback(e, true),
+                }
+            }
+            if ui.button("Paste Coords").clicked() {
+                match platform::paste_from_clipboard() {
+                    Ok(text) => match parse_zoom_target(text.trim()) {
+                        Ok(target) => {
+                            let msg = session.apply_target(target);
+                            let (ncx, ncy) = session.viewport().format_center_coords();
+                            let nsp = session.viewport().span_x.min(session.viewport().span_y);
+                            self.sync_from_session(&ncx, &ncy, nsp);
+                            self.set_feedback(msg, false);
+                        }
+                        Err(e) => self.set_feedback(format!("Invalid clipboard: {e}"), true),
+                    },
+                    Err(e) => self.set_feedback(e, true),
+                }
+            }
+        });
+
+        if let Some((ref msg, is_err)) = self.feedback {
+            ui.add_space(4.0);
+            let color = if is_err {
+                Color32::from_rgb(255, 130, 130)
+            } else {
+                Color32::from_rgb(150, 225, 170)
+            };
+            ui.colored_label(color, RichText::new(msg).small());
+        }
+
+        ui.add_space(8.0);
+        ui.separator();
+        ui.label(RichText::new("Navigation").strong());
+        ui.add_space(4.0);
+
+        let mut speed = session.kinematics().speed_multiplier();
+        ui.horizontal(|ui| {
+            ui.label("Zoom Speed");
+            if ui.small_button("1×").clicked() {
+                session.reset_zoom_speed();
+                speed = session.kinematics().speed_multiplier();
+            }
+        });
+        if ui
+            .add(
+                Slider::new(
+                    &mut speed,
+                    ZoomKinematics::MIN_SPEED_MULTIPLIER..=ZoomKinematics::MAX_SPEED_MULTIPLIER,
+                )
+                .logarithmic(true)
+                .suffix("×"),
+            )
+            .changed()
+        {
+            session.set_zoom_speed(speed);
+        }
+
+        ui.add_space(6.0);
+        let mut angle_deg = session.state().angle_rad.to_degrees();
+        ui.horizontal(|ui| {
+            ui.label("Rotation");
+            if ui.small_button("0°").clicked() {
+                session.set_angle_rad(0.0);
+                angle_deg = 0.0;
+            }
+        });
+        if ui
+            .add(Slider::new(&mut angle_deg, -180.0..=180.0).suffix("°"))
+            .changed()
+        {
+            session.set_angle_rad(angle_deg.to_radians());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_view_inputs_handles_deep_bigfixed_and_rejects_invalid() {
+        let (x, y, span) = parse_view_inputs(
+            " -0.74364388703715870475219150611477 ",
+            " 0.13182590420531197493124567890123 ",
+            "1e-40",
+        )
+        .expect("deep coords should parse");
+        assert!((span - 1e-40).abs() < 1e-52);
+        assert!(x.frac_limbs() >= 4);
+        assert!(y.frac_limbs() >= 4);
+
+        assert!(parse_view_inputs("", "0.0", "2.5").is_err());
+        assert!(parse_view_inputs("-0.75", "0.0", "-1.0").is_err());
+        assert!(parse_view_inputs("-0.75", "0.0", "nan").is_err());
+        assert!(parse_view_inputs("not-a-number", "0.0", "2.5").is_err());
+    }
+}

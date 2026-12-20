@@ -30,6 +30,7 @@ use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
 
 use crate::commands::{CommandRegistry, KeyCode, Modifiers, Shortcut, UiEffect};
 use crate::gui::hud::{self, HudAction};
+use crate::gui::inspector;
 use crate::gui::menus::{CommandPalette, MenuBarController};
 use crate::gui::platform;
 use crate::gui::registry::{
@@ -159,10 +160,14 @@ impl XaosApp {
             status_toast = Some((msg, Instant::now() + TOAST_DURATION));
         }
 
+        let mut inspector_registry = InspectorRegistry::new();
+        inspector::register_default_sections(&mut inspector_registry)
+            .expect("default inspector sections must register cleanly");
+
         Self {
             session,
             commands,
-            inspector_registry: InspectorRegistry::new(),
+            inspector_registry,
             overlay_registry: OverlayRegistry::new(),
             drop_registry: DropRegistry::new(),
             render_worker,

@@ -647,6 +647,22 @@ impl SessionController {
         self.dirty.calc_settings_changed = true;
     }
 
+    /// Sets the adaptive iteration multiplier directly and clears any manual override.
+    pub fn set_iter_multiplier(&mut self, mult: f64) {
+        if !mult.is_finite() || mult <= 0.0 {
+            return;
+        }
+        let prev = self.state.calculation.iter_multiplier;
+        let clamped = mult.clamp(MIN_ITER_MULTIPLIER, MAX_ITER_MULTIPLIER);
+        self.state.calculation.manual_max_iterations = None;
+        self.state.calculation.iter_multiplier = clamped;
+        if clamped < prev {
+            self.dirty.iter_biased_down = true;
+        }
+        self.dirty.needs_redraw = true;
+        self.dirty.calc_settings_changed = true;
+    }
+
     pub fn set_manual_max_iterations(&mut self, iters: Option<u32>) {
         let cap = self
             .state
@@ -1065,5 +1081,29 @@ mod tests {
         assert!(session.auto_zoom().is_some());
         session.step_frame(true, false, Some((400.0, 300.0)), 800, 600, 1.0 / 60.0);
         assert!(session.auto_zoom().is_none(), "manual zoom must cancel auto-zoom");
+    }
+
+    #[test]
+    fn session_set_iter_multiplier_clamps_and_tracks_downward_bias() {
+        let mut session = SessionController::new();
+        session.set_manual_max_iterations(Some(500));
+        let _ = session.take_dirty_flags();
+
+        session.set_iter_multiplier(100.0);
+        assert_eq!(session.state().calculation.iter_multiplier, MAX_ITER_MULTIPLIER);
+        assert!(session.state().calculation.manual_max_iterations.is_none());
+        let flags = session.take_dirty_flags();
+        assert!(flags.calc_settings_changed && flags.needs_redraw);
+        assert!(!flags.iter_biased_down);
+
+        session.set_iter_multiplier(0.01);
+        assert_eq!(session.state().calculation.iter_multiplier, MIN_ITER_MULTIPLIER);
+        let flags = session.take_dirty_flags();
+        assert!(flags.iter_biased_down && flags.calc_settings_changed);
+
+        // Non-finite and non-positive values are ignored.
+        session.set_iter_multiplier(f64::NAN);
+        session.set_iter_multiplier(-2.0);
+        assert_eq!(session.state().calculation.iter_multiplier, MIN_ITER_MULTIPLIER);
     }
 }

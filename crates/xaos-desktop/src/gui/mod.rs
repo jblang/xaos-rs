@@ -23,6 +23,8 @@ pub mod app;
 #[cfg(feature = "gui")]
 pub mod hud;
 #[cfg(feature = "gui")]
+pub mod inspector;
+#[cfg(feature = "gui")]
 pub mod menus;
 pub mod platform;
 pub mod registry;
