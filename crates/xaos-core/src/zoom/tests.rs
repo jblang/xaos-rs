@@ -19,6 +19,7 @@
 use super::dp::*;
 use super::transfer::*;
 use super::*;
+use crate::fractal::MandelbrotEvaluator;
 use crate::viewport::Viewport;
 
 fn brute_force_optimal_cost(old_coords: &[f64], new_begin: f64, new_end: f64) -> u64 {
@@ -797,7 +798,7 @@ fn parallel_column_pass_ignores_stale_band_boundary_rows() {
         use_periodicity: false,
     };
     let eval = PixelEvaluator::Standard {
-        evaluator: MandelbrotEvaluator::new(config, 0.0),
+        evaluator: FormulaEvaluator::MandelFast(MandelbrotEvaluator::new(config, 0.0)),
         origin_x: -0.75,
         origin_y: 0.0,
         plane: crate::fractal::PlaneTransform::Mu,

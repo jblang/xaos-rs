@@ -245,7 +245,12 @@ pub fn show_telemetry_hud(
                         action = Some(HudAction::FocusTab(InspectorTab::EffectsQuality));
                     }
                     chip_divider(ui);
-                    let base_formula = localizer.text_or("ui-formula-mandelbrot", "Mandelbrot");
+                    let formula = session.state().formula;
+                    let base_formula = if formula == xaos_core::fractal::FormulaId::Mandel {
+                        localizer.text_or("ui-formula-mandelbrot", "Mandelbrot")
+                    } else {
+                        formula.meta().display_name.to_string()
+                    };
                     let plane = session.state().plane;
                     let formula_label = if plane == xaos_core::fractal::PlaneTransform::Mu {
                         base_formula

@@ -26,7 +26,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use xaos_core::fractal::PlaneTransform;
+use xaos_core::fractal::{FormulaId, FractalMode, PlaneTransform};
 use xaos_core::nav::CalculationSettings;
 use xaos_core::palette::{TrueColor, TrueColorPalette};
 use xaos_core::viewport::Viewport;
@@ -41,7 +41,10 @@ pub struct RenderRequest {
     pub width: usize,
     pub height: usize,
     pub viewport: Viewport,
+    pub formula: FormulaId,
+    pub mode: FractalMode,
     pub plane: PlaneTransform,
+    pub z0_offset: (f64, f64),
     pub calculation: CalculationSettings,
     pub palette_preset_index: usize,
     pub smooth_coloring: bool,
@@ -227,7 +230,10 @@ fn worker_loop(
 
         // Sync fractal spec / calculation config (excluding max_iterations handled below).
         let mut spec = engine.spec().clone();
+        spec.formula = req.formula;
+        spec.mode = req.mode.clone();
         spec.plane = req.plane;
+        spec.z0_offset = req.z0_offset;
         spec.bailout_sq = req.calculation.bailout_radius_sq.max(4.0);
         spec.use_periodicity = req.calculation.use_periodicity;
         engine.set_spec(spec);
@@ -347,7 +353,10 @@ mod tests {
             width: 64,
             height: 48,
             viewport: Viewport::mandelbrot_default(),
+            formula: FormulaId::Mandel,
+            mode: FractalMode::Parameter,
             plane: PlaneTransform::Mu,
+            z0_offset: (0.0, 0.0),
             calculation: CalculationSettings::default(),
             palette_preset_index: 0,
             smooth_coloring: true,

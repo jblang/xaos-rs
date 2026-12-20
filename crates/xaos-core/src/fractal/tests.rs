@@ -589,3 +589,397 @@ fn zoom_engine_renders_all_seven_planes_without_nan_and_reuses_dp_frames() {
         assert!(st1.rows_mirrored > 0, "{plane:?}: expected DP row mirroring");
     }
 }
+
+#[test]
+fn all_32_formulas_marked_implemented_and_simd_matches_scalar() {
+    for id in FormulaId::ALL {
+        let meta = id.meta();
+        assert!(meta.is_implemented, "{id:?} must be marked implemented");
+
+        let mut spec = FractalSpec::for_formula(id);
+        spec.max_iterations = 120;
+        let dv = meta.default_view;
+        let tol = if meta.has_periodicity {
+            dv.span_x / 64.0
+        } else {
+            0.0
+        };
+        let eval = FormulaEvaluator::from_spec(&spec, tol);
+
+        let peri_modes: &[bool] = if meta.has_periodicity {
+            &[false, true]
+        } else {
+            &[false]
+        };
+
+        for &check_peri in peri_modes {
+            for iy in 0..8 {
+                let y = dv.center_y - 0.45 * dv.span_y + (iy as f64 / 7.0) * 0.9 * dv.span_y;
+                for ix in (0..8).step_by(4) {
+                    let x4 = [
+                        dv.center_x - 0.45 * dv.span_x + (ix as f64 / 7.0) * 0.9 * dv.span_x,
+                        dv.center_x - 0.45 * dv.span_x + ((ix + 1) as f64 / 7.0) * 0.9 * dv.span_x,
+                        dv.center_x - 0.45 * dv.span_x + ((ix + 2) as f64 / 7.0) * 0.9 * dv.span_x,
+                        dv.center_x - 0.45 * dv.span_x + ((ix + 3) as f64 / 7.0) * 0.9 * dv.span_x,
+                    ];
+                    let got = eval.evaluate_4_samples(x4, [y; 4], check_peri);
+                    for lane in 0..4 {
+                        let exp = eval.evaluate_sample(x4[lane], y, check_peri);
+                        assert_eq!(
+                            got[lane].iter, exp.iter,
+                            "{id:?} (peri={check_peri}) iter mismatch at ({}, {y})",
+                            x4[lane]
+                        );
+                        assert!(
+                            got[lane].smooth_frac.is_finite()
+                                && (0.0..1.0).contains(&got[lane].smooth_frac),
+                            "{id:?} invalid smooth_frac {}",
+                            got[lane].smooth_frac
+                        );
+                        assert!(
+                            (got[lane].smooth_frac - exp.smooth_frac).abs() < 1e-5,
+                            "{id:?} (peri={check_peri}) smooth_frac mismatch at ({}, {y}): {} vs {}",
+                            x4[lane],
+                            got[lane].smooth_frac,
+                            exp.smooth_frac
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn xaos_reference_parity_all_32_formulas() {
+    let max_iter = 120u32;
+
+    // Spot-check exact iteration counts computed directly from XaoS/src/engine/formulas.cpp.
+    let ref_mandel3 = |cx: f64, cy: f64| -> u32 {
+        let (mut zr, mut zi) = (cx, cy);
+        let mut rem = max_iter;
+        while zr * zr + zi * zi < 256.0 && rem > 0 {
+            let rp = zr * zr;
+            let ip = zi * zi;
+            let nr = zr * (rp - 3.0 * ip) + cx;
+            let ni = zi * (3.0 * rp - ip) + cy;
+            zr = nr;
+            zi = ni;
+            rem -= 1;
+        }
+        if rem == 0 { u32::MAX } else { max_iter - rem }
+    };
+
+    let ref_burning_ship = |cx: f64, cy: f64| -> u32 {
+        let (mut zr, mut zi) = (cx, cy);
+        let mut rem = max_iter;
+        while zr * zr + zi * zi < 256.0 && rem > 0 {
+            let ar = zr.abs();
+            let ai = zi.abs();
+            let nr = ar * ar - ai * ai + cx;
+            let ni = 2.0 * ar * ai + cy;
+            zr = nr;
+            zi = ni;
+            rem -= 1;
+        }
+        if rem == 0 { u32::MAX } else { max_iter - rem }
+    };
+
+    let ref_mbar = |cx: f64, cy: f64| -> u32 {
+        let (mut zr, mut zi) = (cx, cy);
+        let mut rem = max_iter;
+        while zr * zr + zi * zi < 256.0 && rem > 0 {
+            let nr = zr * zr - zi * zi + cx;
+            let ni = -2.0 * zr * zi + cy;
+            zr = nr;
+            zi = ni;
+            rem -= 1;
+        }
+        if rem == 0 { u32::MAX } else { max_iter - rem }
+    };
+
+    let ref_newton3 = |x: f64, y: f64| -> u32 {
+        // XaoS Newton INIT swaps z and p with STARTZERO (so z0 = (x, y), p = (0, 0)).
+        let (mut zr, mut zi) = (x, y);
+        let mut n = 1.0_f64;
+        let mut rem = max_iter;
+        while n > 1e-6 && rem > 0 {
+            let zr2 = zr * zr;
+            let zi2 = zi * zi;
+            let sqrr = zr2 - zi2;
+            let sqri = zr2 + zi2;
+            let inv = (1.0 / 3.0) / (sqri * sqri);
+            let nzi = (2.0 / 3.0) * zi - 2.0 * zr * zi * inv;
+            let nzr = (2.0 / 3.0) * zr + sqrr * inv;
+            let dzr = zr - nzr;
+            let dzi = zi - nzi;
+            n = dzr * dzr + dzi * dzi;
+            zr = nzr;
+            zi = nzi;
+            rem -= 1;
+        }
+        if n > 1e-6 { u32::MAX } else { max_iter - rem }
+    };
+
+    let ref_phoenix_default = |x: f64, y: f64| -> u32 {
+        let (mut zr, mut zi) = (x, y);
+        let (pr, pi) = (0.56667, -0.5);
+        let (mut zpr, mut zpi) = (0.0, 0.0);
+        let mut rem = max_iter;
+        while zr * zr + zi * zi < 256.0 && rem > 0 {
+            let nr = zr * zr - zi * zi + pr + pi * zpr;
+            let ni = 2.0 * zr * zi + pi * zpi;
+            zpr = zr;
+            zpi = zi;
+            zr = nr;
+            zi = ni;
+            rem -= 1;
+        }
+        if rem == 0 { u32::MAX } else { max_iter - rem }
+    };
+
+    let ref_barnsley1_default = |x: f64, y: f64| -> u32 {
+        let (mut zr, mut zi) = (x, y);
+        let (pr, pi) = (-0.6, 1.1);
+        let mut rem = max_iter;
+        while zr * zr + zi * zi < 4.0 && rem > 0 {
+            let rx = if zr < 0.0 { zr + 1.0 } else { zr - 1.0 };
+            let nr = rx * pr - zi * pi;
+            let ni = rx * pi + zi * pr;
+            zr = nr;
+            zi = ni;
+            rem -= 1;
+        }
+        if rem == 0 { u32::MAX } else { max_iter - rem }
+    };
+
+    let ref_carpet_default = |x: f64, y: f64| -> u32 {
+        let (mut zr, mut zi) = (x, y);
+        let (pr, pi) = (1.0, 1.0);
+        if zr < 0.0 || zr > pr || zi < 0.0 || zi > pi {
+            zr = 0.5;
+            zi = 0.5;
+        }
+        let mut rem = max_iter;
+        while (zr < pr / 3.0 || zr > 2.0 * pr / 3.0 || zi < pi / 3.0 || zi > 2.0 * pi / 3.0)
+            && rem > 0
+        {
+            zr *= 3.0;
+            zi *= 3.0;
+            if zr > 2.0 * pr {
+                zr -= 2.0 * pr;
+            } else if zr > pr {
+                zr -= pr;
+            }
+            if zi > 2.0 * pi {
+                zi -= 2.0 * pi;
+            } else if zi > pi {
+                zi -= pi;
+            }
+            rem -= 1;
+        }
+        if rem == 0 { u32::MAX } else { max_iter - rem }
+    };
+
+    let ref_circle7 = |x: f64, y: f64| -> u32 {
+        let (mut zr, mut zi) = (x, y);
+        let mut rem = max_iter;
+        while zr * zr + zi * zi < 1.0 && rem > 0 {
+            zr *= 3.0;
+            zi *= 3.0;
+            if (zi - 2.0) * (zi - 2.0) + zr * zr < 1.0 {
+                zi -= 2.0;
+            }
+            if (zi + 2.0) * (zi + 2.0) + zr * zr < 1.0 {
+                zi += 2.0;
+            }
+            if (zi - 1.0) * (zi - 1.0) + (zr - 1.732_050_8) * (zr - 1.732_050_8) < 1.0 {
+                zi -= 1.0;
+                zr -= 1.732_050_8;
+            }
+            if (zi + 1.0) * (zi + 1.0) + (zr - 1.732_050_8) * (zr - 1.732_050_8) < 1.0 {
+                zi += 1.0;
+                zr -= 1.732_050_8;
+            }
+            if (zi - 1.0) * (zi - 1.0) + (zr + 1.732_050_8) * (zr + 1.732_050_8) < 1.0 {
+                zi -= 1.0;
+                zr += 1.732_050_8;
+            }
+            if (zi + 1.0) * (zi + 1.0) + (zr + 1.732_050_8) * (zr + 1.732_050_8) < 1.0 {
+                zi += 1.0;
+                zr += 1.732_050_8;
+            }
+            rem -= 1;
+        }
+        if rem == 0 { u32::MAX } else { max_iter - rem }
+    };
+
+    let check_points = |id: FormulaId, pts: &[(f64, f64)], expected: &dyn Fn(f64, f64) -> u32| {
+        let mut spec = FractalSpec::for_formula(id);
+        spec.max_iterations = max_iter;
+        let eval = FormulaEvaluator::from_spec(&spec, 0.0);
+        for &(x, y) in pts {
+            assert_eq!(
+                eval.evaluate_sample(x, y, false).iter,
+                expected(x, y),
+                "{id:?} parity mismatch at ({x}, {y})"
+            );
+        }
+    };
+
+    let pts = [
+        (0.0, 0.0),
+        (0.25, 0.35),
+        (-0.5, 0.6),
+        (0.8, -0.4),
+        (1.1, 0.2),
+        (0.45, 0.45),
+        (0.12, 0.78),
+    ];
+    check_points(FormulaId::Mandel3, &pts, &ref_mandel3);
+    check_points(FormulaId::BurningShip, &pts, &ref_burning_ship);
+    check_points(FormulaId::Mbar, &pts, &ref_mbar);
+    check_points(FormulaId::Newton, &[(0.5, 0.5), (-0.5, 0.8), (1.0, 0.0), (0.1, -0.2)], &ref_newton3);
+    check_points(FormulaId::Phoenix, &pts, &ref_phoenix_default);
+    check_points(FormulaId::Barnsley, &pts, &ref_barnsley1_default);
+    check_points(FormulaId::Carpet, &pts, &ref_carpet_default);
+    check_points(FormulaId::Circle7, &pts, &ref_circle7);
+
+    // Every single one of the 32 formulas must produce non-trivial contrast (at least 2 distinct
+    // iteration values) across its default viewport.
+    for id in FormulaId::ALL {
+        let mut spec = FractalSpec::for_formula(id);
+        spec.max_iterations = max_iter;
+        let eval = FormulaEvaluator::from_spec(&spec, 0.0);
+        let dv = id.meta().default_view;
+        let mut seen = std::collections::HashSet::new();
+        for iy in 0..16 {
+            let y = dv.center_y - 0.48 * dv.span_y + (iy as f64 / 15.0) * 0.96 * dv.span_y;
+            for ix in 0..16 {
+                let x = dv.center_x - 0.48 * dv.span_x + (ix as f64 / 15.0) * 0.96 * dv.span_x;
+                seen.insert(eval.evaluate_sample(x, y, false).iter);
+            }
+        }
+        assert!(
+            seen.len() >= 2,
+            "{id:?} produced uniform output ({seen:?}) across default_view"
+        );
+    }
+}
+
+#[test]
+fn pole_and_singularity_safety_rational_and_newton_formulas() {
+    let poles = [
+        (0.0, 0.0),
+        (-1.0, 0.0),
+        (1.0, 0.0),
+        (2.0, 0.0),
+        (-2.0, 0.0),
+    ];
+    for id in [
+        FormulaId::Newton,
+        FormulaId::Newton4,
+        FormulaId::Magnet,
+        FormulaId::Magnet2,
+        FormulaId::Catseye,
+    ] {
+        let mut spec = FractalSpec::for_formula(id);
+        spec.max_iterations = 80;
+        let eval = FormulaEvaluator::from_spec(&spec, 0.0);
+
+        for &(x, y) in &poles {
+            let s = eval.evaluate_sample(x, y, false);
+            assert!(
+                s.smooth_frac.is_finite() && (0.0..1.0).contains(&s.smooth_frac),
+                "{id:?} scalar pole ({x}, {y}) produced bad smooth_frac {}",
+                s.smooth_frac
+            );
+            let s4 = eval.evaluate_4_samples([x, x + 0.01, x, x - 0.01], [y; 4], false);
+            for sample in s4 {
+                assert!(
+                    sample.smooth_frac.is_finite() && (0.0..1.0).contains(&sample.smooth_frac),
+                    "{id:?} 4-wide pole ({x}, {y}) produced bad smooth_frac {}",
+                    sample.smooth_frac
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn symmetry_spec_empirical_verification_all_32_formulas() {
+    for id in FormulaId::ALL {
+        let mut spec = FractalSpec::for_formula(id);
+        spec.max_iterations = 100;
+        let sym = spec.symmetry();
+        let eval = FormulaEvaluator::from_spec(&spec, 0.0);
+        let dv = id.meta().default_view;
+
+        if sym.x_axis == Some(0.0) {
+            for ix in 0..8 {
+                let x = -0.4 * dv.span_x + (ix as f64 / 7.0) * 0.8 * dv.span_x;
+                for iy in 1..=5 {
+                    let y = (iy as f64 / 6.0) * 0.4 * dv.span_y;
+                    let a = eval.evaluate_sample(x, y, false).iter;
+                    let b = eval.evaluate_sample(x, -y, false).iter;
+                    assert_eq!(
+                        a, b,
+                        "{id:?} claims real-axis symmetry but ({x}, {y}) -> {a} vs ({x}, -{y}) -> {b}"
+                    );
+                }
+            }
+        }
+
+        if sym.y_axis == Some(0.0) {
+            for iy in 0..8 {
+                let y = -0.4 * dv.span_y + (iy as f64 / 7.0) * 0.8 * dv.span_y;
+                for ix in 1..=5 {
+                    let x = (ix as f64 / 6.0) * 0.4 * dv.span_x;
+                    let a = eval.evaluate_sample(x, y, false).iter;
+                    let b = eval.evaluate_sample(-x, y, false).iter;
+                    assert_eq!(
+                        a, b,
+                        "{id:?} claims imag-axis symmetry but ({x}, {y}) -> {a} vs (-{x}, {y}) -> {b}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn zoom_engine_renders_and_dp_zooms_all_32_formulas() {
+    use crate::viewport::Viewport;
+    use crate::zoom::ZoomEngine;
+    use std::collections::HashSet;
+
+    let palette = TrueColorPalette::xaos_default();
+    for id in FormulaId::ALL {
+        let mut spec = FractalSpec::for_formula(id);
+        spec.max_iterations = 100;
+        let mut engine = ZoomEngine::with_spec(48, 36, spec, palette.clone());
+
+        let mut vp = Viewport::for_formula(id);
+        let st0 = engine.render_frame(vp.complex_rect(48, 36), None);
+        assert_eq!(st0.width, 48);
+        assert_eq!(st0.height, 36);
+        assert!(
+            !st0.used_perturbation || id == FormulaId::Mandel,
+            "{id:?} must not use Mandelbrot perturbation yet"
+        );
+        let distinct_colors: HashSet<u32> = engine.pixels().iter().copied().collect();
+        assert!(
+            distinct_colors.len() >= 2,
+            "{id:?} rendered fewer than 2 distinct colors ({})",
+            distinct_colors.len()
+        );
+
+        vp.zoom_toward_offset(0.0, 0.0, 0.9);
+        let st1 = engine.render_frame(vp.complex_rect(48, 36), None);
+        assert!(
+            st1.reuse_percent() > 30.0,
+            "{id:?} expected DP reuse > 30%, got {:.1}%",
+            st1.reuse_percent()
+        );
+    }
+}

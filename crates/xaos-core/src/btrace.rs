@@ -497,7 +497,9 @@ mod tests {
             .collect();
 
         let eval = PixelEvaluator::Standard {
-            evaluator: MandelbrotEvaluator::new(config, 0.0),
+            evaluator: crate::fractal::FormulaEvaluator::MandelFast(
+                MandelbrotEvaluator::new(config, 0.0),
+            ),
             origin_x: rect.origin_x.to_f64(),
             origin_y: rect.origin_y.to_f64(),
             plane: crate::fractal::PlaneTransform::Mu,
@@ -570,7 +572,9 @@ mod tests {
             .collect();
 
         let eval = PixelEvaluator::Standard {
-            evaluator: MandelbrotEvaluator::new(config, 0.0),
+            evaluator: crate::fractal::FormulaEvaluator::MandelFast(
+                MandelbrotEvaluator::new(config, 0.0),
+            ),
             origin_x: rect.origin_x.to_f64(),
             origin_y: rect.origin_y.to_f64(),
             plane: crate::fractal::PlaneTransform::Mu,

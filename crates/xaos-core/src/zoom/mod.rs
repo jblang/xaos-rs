@@ -38,8 +38,8 @@ use std::time::{Duration, Instant};
 use crate::bigfixed::BigFixed;
 use crate::btrace::render_boundary_trace_parallel;
 use crate::fractal::{
-    ExhaustionTracker, FractalSpec, MandelbrotConfig, MandelbrotEvaluator, PerturbationEvaluator,
-    PixelEvaluator, PlaneTransform, ReferenceOrbit,
+    ExhaustionTracker, FormulaEvaluator, FractalSpec, MandelbrotConfig, PerturbationEvaluator,
+    PixelEvaluator, ReferenceOrbit,
 };
 use crate::palette::{FractalSample, TrueColor, TrueColorPalette};
 use crate::viewport::ComplexRect;
@@ -643,8 +643,7 @@ impl ZoomEngine {
             let exhaustion_opt = (use_perturbation && orbit_escaped).then_some(&tracker);
             let evaluator = build_pixel_evaluator(
                 use_perturbation,
-                self.spec.to_mandelbrot_config(),
-                self.spec.plane,
+                &self.spec,
                 periodicity_tolerance,
                 origin_x_f64,
                 origin_y_f64,
@@ -774,8 +773,7 @@ impl ZoomEngine {
                 let origin_y_f64 = rect.origin_y.to_f64();
                 let evaluator = build_pixel_evaluator(
                     use_perturbation,
-                    self.spec.to_mandelbrot_config(),
-                    self.spec.plane,
+                    &self.spec,
                     periodicity_tolerance,
                     origin_x_f64,
                     origin_y_f64,
@@ -969,8 +967,7 @@ impl ZoomEngine {
         let origin_y_f64 = rect.origin_y.to_f64();
         let evaluator = build_pixel_evaluator(
             use_perturbation,
-            self.spec.to_mandelbrot_config(),
-            self.spec.plane,
+            &self.spec,
             periodicity_tolerance,
             origin_x_f64,
             origin_y_f64,
@@ -1132,8 +1129,7 @@ impl ZoomEngine {
 #[inline]
 fn build_pixel_evaluator<'a>(
     use_perturbation: bool,
-    config: MandelbrotConfig,
-    plane: PlaneTransform,
+    spec: &FractalSpec,
     periodicity_tolerance: f64,
     origin_x: f64,
     origin_y: f64,
@@ -1150,16 +1146,16 @@ fn build_pixel_evaluator<'a>(
                 ref_dx,
                 ref_dy,
                 pert_scale,
-                config.max_iterations,
-                config.bailout_radius_sq,
+                spec.max_iterations,
+                spec.bailout_sq,
                 exhaustion,
             ));
         }
     }
     PixelEvaluator::Standard {
-        evaluator: MandelbrotEvaluator::new(config, periodicity_tolerance),
+        evaluator: FormulaEvaluator::from_spec(spec, periodicity_tolerance),
         origin_x,
         origin_y,
-        plane,
+        plane: spec.plane,
     }
 }

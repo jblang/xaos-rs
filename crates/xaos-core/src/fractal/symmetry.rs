@@ -53,14 +53,29 @@ impl SymmetrySpec {
 
         match &spec.mode {
             FractalMode::Parameter => match spec.formula {
-                FormulaId::Mandel | FormulaId::Mandel4 | FormulaId::Mandel6 => {
+                FormulaId::Mandel
+                | FormulaId::Mandel4
+                | FormulaId::Mandel6
+                | FormulaId::Newton
+                | FormulaId::Magnet
+                | FormulaId::Magnet2
+                | FormulaId::Trice
+                | FormulaId::Mbar
+                | FormulaId::Manowar
+                | FormulaId::Spider
+                | FormulaId::Hornflake => {
                     if zero_z0_im && spec.plane.preserves_real_axis_symmetry() {
                         Self::REAL_AXIS
                     } else {
                         Self::NONE
                     }
                 }
-                FormulaId::Mandel3 | FormulaId::Mandel5 | FormulaId::Mandel9 => {
+                FormulaId::Mandel3
+                | FormulaId::Mandel5
+                | FormulaId::Mandel9
+                | FormulaId::Newton4
+                | FormulaId::Octo
+                | FormulaId::Catseye => {
                     if !zero_z0_im {
                         Self::NONE
                     } else {
@@ -78,28 +93,64 @@ impl SymmetrySpec {
                 }
                 _ => Self::NONE,
             },
-            FractalMode::Julia { seed_im, .. } => match spec.formula {
-                FormulaId::Mandel
-                | FormulaId::Mandel3
-                | FormulaId::Mandel4
-                | FormulaId::Mandel5
-                | FormulaId::Mandel6
-                | FormulaId::Mandel9 => {
-                    let seed_is_real = seed_im.to_f64() == 0.0 && seed_im.exact_eq(&crate::bigfixed::BigFixed::zero(2));
-                    let x_axis = (seed_is_real
-                        && zero_z0_im
-                        && spec.plane.preserves_real_axis_symmetry())
-                    .then_some(0.0);
-                    let origin_point = (zero_z0 && spec.plane.preserves_origin_symmetry())
-                        .then_some((0.0, 0.0));
-                    Self {
-                        x_axis,
-                        y_axis: None,
-                        origin_point,
+            FractalMode::Julia { seed_im, .. } => {
+                let seed_is_real = seed_im.to_f64() == 0.0
+                    && seed_im.exact_eq(&crate::bigfixed::BigFixed::zero(2));
+                match spec.formula {
+                    FormulaId::Mandel
+                    | FormulaId::Mandel3
+                    | FormulaId::Mandel4
+                    | FormulaId::Mandel5
+                    | FormulaId::Mandel6
+                    | FormulaId::Mandel9 => {
+                        let x_axis = (seed_is_real
+                            && zero_z0_im
+                            && spec.plane.preserves_real_axis_symmetry())
+                        .then_some(0.0);
+                        let origin_point = (zero_z0 && spec.plane.preserves_origin_symmetry())
+                            .then_some((0.0, 0.0));
+                        Self {
+                            x_axis,
+                            y_axis: None,
+                            origin_point,
+                        }
                     }
+                    FormulaId::Phoenix => {
+                        if spec.plane.preserves_real_axis_symmetry() {
+                            Self::REAL_AXIS
+                        } else {
+                            Self::NONE
+                        }
+                    }
+                    FormulaId::Mlambda
+                    | FormulaId::Mbar
+                    | FormulaId::Trice
+                    | FormulaId::Manowar
+                    | FormulaId::Spider
+                    | FormulaId::Magnet
+                    | FormulaId::Magnet2
+                    | FormulaId::Newton
+                    | FormulaId::Newton4 => {
+                        if seed_is_real && spec.plane.preserves_real_axis_symmetry() {
+                            Self::REAL_AXIS
+                        } else {
+                            Self::NONE
+                        }
+                    }
+                    FormulaId::Circle7 | FormulaId::Clock => {
+                        if spec.plane == crate::fractal::PlaneTransform::Mu {
+                            Self {
+                                x_axis: Some(0.0),
+                                y_axis: Some(0.0),
+                                origin_point: None,
+                            }
+                        } else {
+                            Self::NONE
+                        }
+                    }
+                    _ => Self::NONE,
                 }
-                _ => Self::NONE,
-            },
+            }
         }
     }
 

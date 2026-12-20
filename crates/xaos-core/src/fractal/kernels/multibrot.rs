@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// xaos-rs — real-time interactive fractal zoomer
+// Copyright (C) 2026 J.B. Langston
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+//! Multibrot (`z^p + c` for `p = 2, 3, 4, 5, 6, 9`) and `BurningShip` kernels.
+
+use crate::palette::FractalSample;
+
+use super::{FormulaId, KernelParams, PeriodTracker};
+
+const INV_LOG2_3: f64 = 0.630_929_753_571_457_5; // 1.0 / log2(3.0)
+const INV_LOG2_4: f64 = 0.5;
+const INV_LOG2_5: f64 = 0.430_676_558_073_393_06; // 1.0 / log2(5.0)
+const INV_LOG2_6: f64 = 0.386_852_807_234_541_63; // 1.0 / log2(6.0)
+const INV_LOG2_9: f64 = 0.315_464_876_785_728_77; // 1.0 / log2(9.0)
+
+#[inline(always)]
+fn step_mandel2(zr: &mut f64, zi: &mut f64, rp: &mut f64, ip: &mut f64, pr: f64, pi: f64) {
+    *zi = (*zi * *zr) * 2.0 + pi;
+    *zr = *rp - *ip + pr;
+    *rp = *zr * *zr;
+    *ip = *zi * *zi;
+}
+
+#[inline(always)]
+fn step_mandel3(zr: &mut f64, zi: &mut f64, rp: &mut f64, ip: &mut f64, pr: f64, pi: f64) {
+    let nr = *zr * (*rp - 3.0 * *ip) + pr;
+    *zi = *zi * (3.0 * *rp - *ip) + pi;
+    *zr = nr;
+    *rp = *zr * *zr;
+    *ip = *zi * *zi;
+}
+
+#[inline(always)]
+fn step_mandel4(zr: &mut f64, zi: &mut f64, rp: &mut f64, ip: &mut f64, pr: f64, pi: f64) {
+    let nr = *rp * *rp - 6.0 * *rp * *ip + *ip * *ip + pr;
+    *zi = 4.0 * *zr * *zi * (*rp - *ip) + pi;
+    *zr = nr;
+    *rp = *zr * *zr;
+    *ip = *zi * *zi;
+}
+
+#[inline(always)]
+fn step_mandel5(zr: &mut f64, zi: &mut f64, rp: &mut f64, ip: &mut f64, pr: f64, pi: f64) {
+    let r4 = *rp * *rp - 6.0 * *rp * *ip + *ip * *ip;
+    let i4 = 4.0 * *zr * *zi * (*rp - *ip);
+    let nr = *zr * r4 - *zi * i4 + pr;
+    *zi = *zr * i4 + *zi * r4 + pi;
+    *zr = nr;
+    *rp = *zr * *zr;
+    *ip = *zi * *zi;
+}
+
+#[inline(always)]
+fn step_mandel6(zr: &mut f64, zi: &mut f64, rp: &mut f64, ip: &mut f64, pr: f64, pi: f64) {
+    let r3 = *zr * (*rp - 3.0 * *ip);
+    let i3 = *zi * (3.0 * *rp - *ip);
+    let nr = r3 * r3 - i3 * i3 + pr;
+    *zi = 2.0 * r3 * i3 + pi;
+    *zr = nr;
+    *rp = *zr * *zr;
+    *ip = *zi * *zi;
+}
+
+#[inline(always)]
+fn step_mandel9(zr: &mut f64, zi: &mut f64, rp: &mut f64, ip: &mut f64, pr: f64, pi: f64) {
+    let r3 = *zr * (*rp - 3.0 * *ip);
+    let i3 = *zi * (3.0 * *rp - *ip);
+    let r3s = r3 * r3;
+    let i3s = i3 * i3;
+    let nr = r3 * (r3s - 3.0 * i3s) + pr;
+    *zi = i3 * (3.0 * r3s - i3s) + pi;
+    *zr = nr;
+    *rp = *zr * *zr;
+    *ip = *zi * *zi;
+}
+
+#[inline(always)]
+fn step_burning_ship(zr: &mut f64, zi: &mut f64, rp: &mut f64, ip: &mut f64, pr: f64, pi: f64) {
+    let ar = zr.abs();
+    let ai = zi.abs();
+    *zi = 2.0 * ar * ai + pi;
+    *zr = *rp - *ip + pr;
+    *rp = *zr * *zr;
+    *ip = *zi * *zi;
+}
+
+#[inline(always)]
+fn finish_scalar<F>(
+    p: &KernelParams,
+    mut zr: f64,
+    mut zi: f64,
+    mut rp: f64,
+    mut ip: f64,
+    pr: f64,
+    pi: f64,
+    mut rem: u32,
+    inv_log2_degree: f64,
+    use_peri: bool,
+    step: F,
+) -> FractalSample
+where
+    F: Fn(&mut f64, &mut f64, &mut f64, &mut f64, f64, f64),
+{
+    let bailout = p.bailout_sq;
+    if use_peri {
+        let mut tracker = PeriodTracker::new(zr, zi, p.periodicity_tolerance);
+        while rp + ip < bailout && rem > 0 {
+            step(&mut zr, &mut zi, &mut rp, &mut ip, pr, pi);
+            rem -= 1;
+            if tracker.check_and_update(zr, zi) {
+                return FractalSample::interior();
+            }
+        }
+    } else {
+        while rp + ip < bailout && rem > 0 {
+            step(&mut zr, &mut zi, &mut rp, &mut ip, pr, pi);
+            rem -= 1;
+        }
+    }
+    if rem == 0 {
+        FractalSample::interior()
+    } else {
+        FractalSample::exterior_smooth_degree(
+            p.max_iterations - rem,
+            rp + ip,
+            p.log_bailout,
+            inv_log2_degree,
+        )
+    }
+}
+
+#[inline(always)]
+fn run_scalar<F>(
+    p: &KernelParams,
+    x: f64,
+    y: f64,
+    inv_log2_degree: f64,
+    use_peri: bool,
+    step: F,
+) -> FractalSample
+where
+    F: Fn(&mut f64, &mut f64, &mut f64, &mut f64, f64, f64),
+{
+    let (zr, zi, pr, pi) = p.init_zp(x, y);
+    let rp = zr * zr;
+    let ip = zi * zi;
+    finish_scalar(
+        p,
+        zr,
+        zi,
+        rp,
+        ip,
+        pr,
+        pi,
+        p.max_iterations,
+        inv_log2_degree,
+        use_peri,
+        step,
+    )
+}
+
+#[inline(always)]
+fn run_4<F>(
+    p: &KernelParams,
+    x: [f64; 4],
+    y: [f64; 4],
+    inv_log2_degree: f64,
+    use_peri: bool,
+    step: F,
+) -> [FractalSample; 4]
+where
+    F: Fn(&mut f64, &mut f64, &mut f64, &mut f64, f64, f64) + Copy,
+{
+    if use_peri {
+        return [
+            run_scalar(p, x[0], y[0], inv_log2_degree, true, step),
+            run_scalar(p, x[1], y[1], inv_log2_degree, true, step),
+            run_scalar(p, x[2], y[2], inv_log2_degree, true, step),
+            run_scalar(p, x[3], y[3], inv_log2_degree, true, step),
+        ];
+    }
+
+    let (mut zr, mut zi, pr, pi) = p.init_zp_4(x, y);
+    let mut rp = [
+        zr[0] * zr[0],
+        zr[1] * zr[1],
+        zr[2] * zr[2],
+        zr[3] * zr[3],
+    ];
+    let mut ip = [
+        zi[0] * zi[0],
+        zi[1] * zi[1],
+        zi[2] * zi[2],
+        zi[3] * zi[3],
+    ];
+    let bailout = p.bailout_sq;
+    let mut rem = p.max_iterations;
+
+    while rem > 0
+        && (rp[0] + ip[0] < bailout)
+        && (rp[1] + ip[1] < bailout)
+        && (rp[2] + ip[2] < bailout)
+        && (rp[3] + ip[3] < bailout)
+    {
+        for lane in 0..4 {
+            step(
+                &mut zr[lane],
+                &mut zi[lane],
+                &mut rp[lane],
+                &mut ip[lane],
+                pr[lane],
+                pi[lane],
+            );
+        }
+        rem -= 1;
+    }
+
+    [
+        finish_scalar(p, zr[0], zi[0], rp[0], ip[0], pr[0], pi[0], rem, inv_log2_degree, false, step),
+        finish_scalar(p, zr[1], zi[1], rp[1], ip[1], pr[1], pi[1], rem, inv_log2_degree, false, step),
+        finish_scalar(p, zr[2], zi[2], rp[2], ip[2], pr[2], pi[2], rem, inv_log2_degree, false, step),
+        finish_scalar(p, zr[3], zi[3], rp[3], ip[3], pr[3], pi[3], rem, inv_log2_degree, false, step),
+    ]
+}
+
+#[inline]
+pub fn eval_scalar(p: &KernelParams, x: f64, y: f64, use_peri: bool) -> FractalSample {
+    match p.formula {
+        FormulaId::Mandel => run_scalar(p, x, y, 1.0, use_peri, step_mandel2),
+        FormulaId::Mandel3 => run_scalar(p, x, y, INV_LOG2_3, use_peri, step_mandel3),
+        FormulaId::Mandel4 => run_scalar(p, x, y, INV_LOG2_4, use_peri, step_mandel4),
+        FormulaId::Mandel5 => run_scalar(p, x, y, INV_LOG2_5, use_peri, step_mandel5),
+        FormulaId::Mandel6 => run_scalar(p, x, y, INV_LOG2_6, use_peri, step_mandel6),
+        FormulaId::Mandel9 => run_scalar(p, x, y, INV_LOG2_9, use_peri, step_mandel9),
+        FormulaId::BurningShip => run_scalar(p, x, y, 1.0, use_peri, step_burning_ship),
+        _ => FractalSample::interior(),
+    }
+}
+
+#[inline]
+pub fn eval_4(p: &KernelParams, x: [f64; 4], y: [f64; 4], use_peri: bool) -> [FractalSample; 4] {
+    match p.formula {
+        FormulaId::Mandel => run_4(p, x, y, 1.0, use_peri, step_mandel2),
+        FormulaId::Mandel3 => run_4(p, x, y, INV_LOG2_3, use_peri, step_mandel3),
+        FormulaId::Mandel4 => run_4(p, x, y, INV_LOG2_4, use_peri, step_mandel4),
+        FormulaId::Mandel5 => run_4(p, x, y, INV_LOG2_5, use_peri, step_mandel5),
+        FormulaId::Mandel6 => run_4(p, x, y, INV_LOG2_6, use_peri, step_mandel6),
+        FormulaId::Mandel9 => run_4(p, x, y, INV_LOG2_9, use_peri, step_mandel9),
+        FormulaId::BurningShip => run_4(p, x, y, 1.0, use_peri, step_burning_ship),
+        _ => [FractalSample::interior(); 4],
+    }
+}

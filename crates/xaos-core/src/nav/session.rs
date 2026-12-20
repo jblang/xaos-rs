@@ -643,6 +643,32 @@ impl SessionController {
         self.dirty.needs_redraw = true;
     }
 
+    /// Selects the active fractal formula, resetting viewport, mode, and default bailout.
+    pub fn set_formula(&mut self, formula: FormulaId) {
+        let meta = formula.meta();
+        self.state.formula = formula;
+        self.state.mode = meta.default_mode();
+        self.state.z0_offset = (0.0, 0.0);
+        self.state.viewport = Viewport::for_formula(formula);
+        self.state.angle_rad = 0.0;
+        self.state.calculation.bailout_radius_sq = meta.default_bailout_sq;
+        self.kinematics.stop();
+        self.auto_zoom = None;
+        self.dirty.invalidate_engine = true;
+        self.dirty.calc_settings_changed = true;
+        self.dirty.needs_redraw = true;
+    }
+
+    /// Cycles to the next built-in formula in [`FormulaId::ALL`].
+    pub fn next_formula(&mut self) {
+        let cur = FormulaId::ALL
+            .iter()
+            .position(|&f| f == self.state.formula)
+            .unwrap_or(0);
+        let next = FormulaId::ALL[(cur + 1) % FormulaId::ALL.len()];
+        self.set_formula(next);
+    }
+
     /// Selects the active complex plane transform and schedules a full recalculation.
     pub fn set_plane(&mut self, plane: PlaneTransform) {
         if self.state.plane != plane {

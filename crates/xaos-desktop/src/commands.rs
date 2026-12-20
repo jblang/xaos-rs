@@ -23,7 +23,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-use xaos_core::fractal::PlaneTransform;
+use xaos_core::fractal::{FormulaId, PlaneTransform};
 use xaos_core::nav::SessionController;
 
 use crate::gui::InspectorTab;
@@ -280,6 +280,7 @@ pub enum Command {
     NextPalette,
     PrevPalette,
     NextPlane,
+    SetFormula(FormulaId),
     SetPlane(PlaneTransform),
     TogglePerturbation,
     TogglePeriodicity,
@@ -326,6 +327,9 @@ impl Command {
             Self::ShowAbout,
             Self::ShowShortcuts,
         ];
+        for formula in FormulaId::ALL {
+            cmds.push(Self::SetFormula(formula));
+        }
         for plane in PlaneTransform::ALL {
             cmds.push(Self::SetPlane(plane));
         }
@@ -780,6 +784,23 @@ impl CommandRegistry {
             reg.register(item)
                 .expect("built-in command registry must be valid");
         }
+        for formula in FormulaId::ALL {
+            let meta = formula.meta();
+            let item = CommandSpec {
+                id: format!("fractal.formula.{}", meta.shortname),
+                command: Command::SetFormula(formula),
+                label_key: format!("cmd-fractal-formula-{}", meta.shortname),
+                default_label: format!("Formula: {}", meta.display_name),
+                shortcut: None,
+                alt_shortcuts: Vec::new(),
+                category: CommandCategory::Fractal,
+                menu_group: None,
+                inspector_tab: Some(InspectorTab::Fractal),
+                params: Vec::new(),
+            };
+            reg.register(item)
+                .expect("built-in formula command must be valid");
+        }
         for plane in PlaneTransform::ALL {
             let item = CommandSpec {
                 id: format!("fractal.plane-{}", plane.id()),
@@ -966,6 +987,10 @@ impl CommandRegistry {
             }
             Command::NextPlane => {
                 session.next_plane();
+                Ok(UiEffect::None)
+            }
+            Command::SetFormula(formula) => {
+                session.set_formula(*formula);
                 Ok(UiEffect::None)
             }
             Command::SetPlane(plane) => {
@@ -1291,5 +1316,28 @@ mod tests {
             reg.dispatch_by_id("does.not.exist", &mut session),
             Err(CommandError::UnknownCommand(_))
         ));
+    }
+
+    #[test]
+    fn set_formula_command_updates_session_mode_viewport_and_bailout() {
+        let reg = CommandRegistry::with_defaults();
+        let mut session = SessionController::new();
+
+        reg.dispatch(&Command::SetFormula(FormulaId::Newton), &mut session)
+            .unwrap();
+        assert_eq!(session.state().formula, FormulaId::Newton);
+        assert_eq!(session.state().calculation.bailout_radius_sq, 4.0);
+        assert!(!session.state().mode.is_julia());
+
+        reg.dispatch(&Command::SetFormula(FormulaId::Phoenix), &mut session)
+            .unwrap();
+        assert_eq!(session.state().formula, FormulaId::Phoenix);
+        assert!(session.state().mode.is_julia());
+        assert_eq!(session.state().calculation.bailout_radius_sq, 256.0);
+
+        reg.dispatch_by_id("fractal.formula.burningship", &mut session)
+            .unwrap();
+        assert_eq!(session.state().formula, FormulaId::BurningShip);
+        assert!((session.viewport().center_x.to_f64() - (-0.4)).abs() < 1e-9);
     }
 }

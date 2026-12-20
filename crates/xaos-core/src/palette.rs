@@ -80,6 +80,53 @@ impl FractalSample {
     pub fn exterior_smooth(iter: u32, z_mag2: f64, bailout_sq: f64) -> Self {
         Self::exterior_smooth_with_log(iter, z_mag2, Self::log_bailout(bailout_sq))
     }
+
+    /// Computes a normalized fractional escape count for degree-`p` multibrot formulas
+    /// using precomputed `log_bailout` and `inv_log2_degree = 1.0 / log2(p)`.
+    #[inline(always)]
+    pub fn exterior_smooth_degree(
+        iter: u32,
+        z_mag2: f64,
+        log_bailout: f64,
+        inv_log2_degree: f64,
+    ) -> Self {
+        if !(z_mag2.is_finite() && z_mag2 > 1.0) {
+            return Self::exterior_discrete(iter);
+        }
+        let log_z = (0.5 * z_mag2.log2()).max(1.0).log2();
+        let frac = (1.0 + (log_bailout - log_z) * inv_log2_degree).clamp(0.0, 0.999_999) as f32;
+        Self {
+            iter,
+            smooth_frac: frac,
+        }
+    }
+
+    /// Implements XaoS's general `SMOOTHOUTPUT` (`log(threshold / prev) / log(curr / prev)`),
+    /// working for both escape (`prev < threshold <= curr`) and convergence
+    /// (`prev > threshold >= curr`).
+    #[inline(always)]
+    pub fn exterior_smooth_ratio(
+        iter: u32,
+        prev_val: f64,
+        curr_val: f64,
+        threshold: f64,
+    ) -> Self {
+        let p = prev_val + 1e-12;
+        let c = curr_val + 1e-12;
+        let t = threshold + 1e-12;
+        if !(p.is_finite() && c.is_finite() && t.is_finite() && p > 0.0 && c > 0.0 && t > 0.0) {
+            return Self::exterior_discrete(iter);
+        }
+        let denom = (c / p).ln();
+        if denom.abs() < 1e-12 || !denom.is_finite() {
+            return Self::exterior_discrete(iter);
+        }
+        let frac = ((t / p).ln() / denom).clamp(0.0, 0.999_999) as f32;
+        Self {
+            iter,
+            smooth_frac: frac,
+        }
+    }
 }
 
 /// Number of interpolation steps between consecutive color stops in XaoS's default palette.

@@ -16,13 +16,12 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! `Fractal` inspector section: active formula summary and complex plane selector.
+//! `Fractal` inspector section: 32-formula gallery selector and complex plane selector.
 //!
-//! Expanded in Plan 02 Phases 3–4 with the full 32-formula gallery, `z0_offset`,
-//! and Julia Explorer controls.
+//! Expanded in Plan 02 Phase 4 with thumbnails, `z0_offset`, and Julia Explorer controls.
 
 use egui::RichText;
-use xaos_core::fractal::PlaneTransform;
+use xaos_core::fractal::{FormulaCategory, FormulaId, PlaneTransform};
 use xaos_core::nav::SessionController;
 
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
@@ -66,11 +65,42 @@ impl InspectorSection for FormulaInspectorSection {
         ui.heading("Formula & Plane");
         ui.add_space(4.0);
 
-        let formula_meta = session.state().formula.meta();
+        let active_formula = session.state().formula;
+        let formula_meta = active_formula.meta();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Formula:").strong());
+            ui.label(RichText::new("Active:").strong());
             ui.label(formula_meta.display_name);
         });
+        ui.add_space(4.0);
+
+        egui::ScrollArea::vertical()
+            .id_salt("formula_gallery_scroll")
+            .max_height(320.0)
+            .show(ui, |ui| {
+                for category in FormulaCategory::ALL {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(category.display_name())
+                            .small()
+                            .strong()
+                            .color(ui.visuals().weak_text_color()),
+                    );
+                    for id in FormulaId::ALL {
+                        let meta = id.meta();
+                        if meta.category != category {
+                            continue;
+                        }
+                        let selected = id == active_formula;
+                        if ui
+                            .selectable_label(selected, format!("  {}", meta.display_name))
+                            .clicked()
+                            && !selected
+                        {
+                            session.set_formula(id);
+                        }
+                    }
+                }
+            });
 
         ui.add_space(8.0);
         ui.separator();
@@ -100,7 +130,7 @@ impl InspectorSection for FormulaInspectorSection {
         }
 
         ui.add_space(6.0);
-        if active_plane == PlaneTransform::Mu {
+        if active_plane == PlaneTransform::Mu && active_formula == FormulaId::Mandel {
             ui.colored_label(
                 ui.visuals().weak_text_color(),
                 "Deep-zoom perturbation & boundary tracing are active on μ.",
@@ -108,7 +138,7 @@ impl InspectorSection for FormulaInspectorSection {
         } else {
             ui.colored_label(
                 ui.visuals().weak_text_color(),
-                "Non-μ planes use fast 4-wide f64 SIMD with pole guards and real-axis symmetry.",
+                "Uses fast 4-wide f64 SIMD with pole guards and exact symmetry mirroring.",
             );
         }
     }
