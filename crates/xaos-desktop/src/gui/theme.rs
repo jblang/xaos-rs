@@ -39,6 +39,14 @@ impl StudioTheme {
             Self::System => "System",
         }
     }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::Dark => "ui-theme-dark",
+            Self::Light => "ui-theme-light",
+            Self::System => "ui-theme-system",
+        }
+    }
 }
 
 /// Applies the neutral charcoal dark-first or crisp neutral light theme to `ctx`.

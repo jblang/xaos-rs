@@ -86,6 +86,7 @@ impl InspectorSection for EffectsStackSection {
     }
 
     fn show(&mut self, ctx: &mut InspectorUiContext<'_>, session: &mut SessionController) {
+        let loc = ctx.localizer;
         let Some(ui) = ctx.ui.as_deref_mut() else {
             return;
         };
@@ -94,10 +95,13 @@ impl InspectorSection for EffectsStackSection {
         let orig = cfg;
 
         ui.horizontal(|ui| {
-            ui.heading("Effects Stack");
+            ui.heading(loc.text_or("inspector-section-effects-stack", "Effects Stack"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .add_enabled(cfg.has_any_active(), egui::Button::new("Reset All").small())
+                    .add_enabled(
+                        cfg.has_any_active(),
+                        egui::Button::new(loc.text_or("effects-reset-all", "Reset All")).small(),
+                    )
                     .clicked()
                 {
                     cfg.reset_all();
@@ -105,18 +109,24 @@ impl InspectorSection for EffectsStackSection {
             });
         });
         ui.label(
-            RichText::new("Sample-space effects run on continuous potential before shading; image-space filters run after.")
-                .small()
-                .color(ui.visuals().weak_text_color()),
+            RichText::new(loc.text_or(
+                "effects-description",
+                "Sample-space effects run on continuous potential before shading; image-space filters run after.",
+            ))
+            .small()
+            .color(ui.visuals().weak_text_color()),
         );
         ui.add_space(6.0);
 
         // === Edge Detection ===
         Self::card(ui, cfg.edge.enabled, |ui| {
-            ui.checkbox(&mut cfg.edge.enabled, RichText::new("Edge Detection").strong());
+            ui.checkbox(
+                &mut cfg.edge.enabled,
+                RichText::new(loc.text_or("effects-edge", "Edge Detection")).strong(),
+            );
             if cfg.edge.enabled {
                 ui.horizontal(|ui| {
-                    ui.label("Mode");
+                    ui.label(loc.text_or("effects-mode", "Mode"));
                     for (mode, label) in [
                         (EdgeMode::Xaos1, "XaoS 1"),
                         (EdgeMode::Xaos2, "XaoS 2"),
@@ -127,7 +137,8 @@ impl InspectorSection for EffectsStackSection {
                 });
                 if cfg.edge.mode == EdgeMode::Sobel {
                     ui.add(
-                        Slider::new(&mut cfg.edge.strength, 0.1_f32..=3.0_f32).text("Strength"),
+                        Slider::new(&mut cfg.edge.strength, 0.1_f32..=3.0_f32)
+                            .text(loc.text_or("effects-strength", "Strength")),
                     );
                 }
             }
@@ -136,15 +147,19 @@ impl InspectorSection for EffectsStackSection {
 
         // === Emboss ===
         Self::card(ui, cfg.emboss.enabled, |ui| {
-            ui.checkbox(&mut cfg.emboss.enabled, RichText::new("Emboss").strong());
+            ui.checkbox(
+                &mut cfg.emboss.enabled,
+                RichText::new(loc.text_or("effects-emboss", "Emboss")).strong(),
+            );
             if cfg.emboss.enabled {
                 ui.add(
                     Slider::new(&mut cfg.emboss.angle_deg, 0.0_f32..=360.0_f32)
-                        .text("Light Angle")
+                        .text(loc.text_or("effects-light-angle", "Light Angle"))
                         .suffix("°"),
                 );
                 ui.add(
-                    Slider::new(&mut cfg.emboss.strength, 0.0_f32..=2.0_f32).text("Strength"),
+                    Slider::new(&mut cfg.emboss.strength, 0.0_f32..=2.0_f32)
+                        .text(loc.text_or("effects-strength", "Strength")),
                 );
             }
         });
@@ -152,15 +167,18 @@ impl InspectorSection for EffectsStackSection {
 
         // === Starfield ===
         Self::card(ui, cfg.starfield.enabled, |ui| {
-            ui.checkbox(&mut cfg.starfield.enabled, RichText::new("Starfield").strong());
+            ui.checkbox(
+                &mut cfg.starfield.enabled,
+                RichText::new(loc.text_or("effects-starfield", "Starfield")).strong(),
+            );
             if cfg.starfield.enabled {
                 ui.add(
                     Slider::new(&mut cfg.starfield.density, 0.002_f32..=0.15_f32)
-                        .text("Density")
+                        .text(loc.text_or("effects-density", "Density"))
                         .logarithmic(true),
                 );
                 ui.horizontal(|ui| {
-                    ui.label("Seed");
+                    ui.label(loc.text_or("color-seed", "Seed"));
                     ui.add(DragValue::new(&mut cfg.starfield.seed).range(0..=u32::MAX));
                 });
             }
@@ -171,7 +189,10 @@ impl InspectorSection for EffectsStackSection {
         Self::card(ui, cfg.threed.enabled, |ui| {
             let mut on = cfg.threed.enabled;
             if ui
-                .checkbox(&mut on, RichText::new("Pseudo-3D Heightmap").strong())
+                .checkbox(
+                    &mut on,
+                    RichText::new(loc.text_or("effects-threed", "Pseudo-3D Heightmap")).strong(),
+                )
                 .changed()
             {
                 cfg.set_threed_enabled(on);
@@ -179,21 +200,21 @@ impl InspectorSection for EffectsStackSection {
             if cfg.threed.enabled {
                 ui.add(
                     Slider::new(&mut cfg.threed.height_scale, 0.05_f32..=1.0_f32)
-                        .text("Height"),
+                        .text(loc.text_or("effects-height", "Height")),
                 );
                 ui.add(
                     Slider::new(&mut cfg.threed.elevation_deg, 12.0_f32..=75.0_f32)
-                        .text("Elevation")
+                        .text(loc.text_or("effects-elevation", "Elevation"))
                         .suffix("°"),
                 );
                 ui.add(
                     Slider::new(&mut cfg.threed.light_azimuth_deg, 0.0_f32..=360.0_f32)
-                        .text("Light")
+                        .text(loc.text_or("effects-light", "Light"))
                         .suffix("°"),
                 );
                 ui.add(
                     Slider::new(&mut cfg.threed.shininess, 4.0_f32..=96.0_f32)
-                        .text("Shininess"),
+                        .text(loc.text_or("effects-shininess", "Shininess")),
                 );
             }
         });
@@ -203,7 +224,10 @@ impl InspectorSection for EffectsStackSection {
         Self::card(ui, cfg.stereogram.enabled, |ui| {
             let mut on = cfg.stereogram.enabled;
             if ui
-                .checkbox(&mut on, RichText::new("SIRDS Stereogram").strong())
+                .checkbox(
+                    &mut on,
+                    RichText::new(loc.text_or("effects-stereogram", "SIRDS Stereogram")).strong(),
+                )
                 .changed()
             {
                 cfg.set_stereogram_enabled(on);
@@ -211,15 +235,15 @@ impl InspectorSection for EffectsStackSection {
             if cfg.stereogram.enabled {
                 ui.add(
                     Slider::new(&mut cfg.stereogram.eye_separation_px, 40.0_f32..=240.0_f32)
-                        .text("Eye Sep")
+                        .text(loc.text_or("effects-eye-sep", "Eye Sep"))
                         .suffix(" px"),
                 );
                 ui.add(
                     Slider::new(&mut cfg.stereogram.depth_scale, 0.05_f32..=0.85_f32)
-                        .text("Depth"),
+                        .text(loc.text_or("effects-depth", "Depth")),
                 );
                 ui.horizontal(|ui| {
-                    ui.label("Seed");
+                    ui.label(loc.text_or("color-seed", "Seed"));
                     ui.add(DragValue::new(&mut cfg.stereogram.seed).range(0..=u32::MAX));
                 });
             }
@@ -232,12 +256,13 @@ impl InspectorSection for EffectsStackSection {
         Self::card(ui, cfg.antialias.enabled, |ui| {
             ui.checkbox(
                 &mut cfg.antialias.enabled,
-                RichText::new("Antialiasing (Settled)").strong(),
+                RichText::new(loc.text_or("effects-antialias", "Antialiasing (Settled)")).strong(),
             );
             if cfg.antialias.enabled {
+                let adaptive_lbl = loc.text_or("effects-adaptive", "Adaptive");
                 ui.horizontal(|ui| {
                     for (mode, label) in [
-                        (AntialiasMode::Adaptive, "Adaptive"),
+                        (AntialiasMode::Adaptive, adaptive_lbl.as_str()),
                         (AntialiasMode::Ssaa2x2, "2×2 SSAA"),
                         (AntialiasMode::Ssaa4x4, "4×4 SSAA"),
                     ] {
@@ -247,7 +272,7 @@ impl InspectorSection for EffectsStackSection {
                 if cfg.antialias.mode == AntialiasMode::Adaptive {
                     ui.add(
                         Slider::new(&mut cfg.antialias.contrast_threshold, 0.02_f32..=0.4_f32)
-                            .text("Threshold"),
+                            .text(loc.text_or("effects-threshold", "Threshold")),
                     );
                 }
             }
@@ -258,11 +283,13 @@ impl InspectorSection for EffectsStackSection {
         Self::card(ui, cfg.motion_blur.enabled, |ui| {
             ui.checkbox(
                 &mut cfg.motion_blur.enabled,
-                RichText::new("Motion Blur (Linear RGB)").strong(),
+                RichText::new(loc.text_or("effects-motion-blur", "Motion Blur (Linear RGB)"))
+                    .strong(),
             );
             if cfg.motion_blur.enabled {
                 ui.add(
-                    Slider::new(&mut cfg.motion_blur.decay, 0.1_f32..=0.92_f32).text("Decay"),
+                    Slider::new(&mut cfg.motion_blur.decay, 0.1_f32..=0.92_f32)
+                        .text(loc.text_or("effects-decay", "Decay")),
                 );
             }
         });
@@ -270,7 +297,10 @@ impl InspectorSection for EffectsStackSection {
 
         // === Rotation ===
         Self::card(ui, cfg.rotate.enabled, |ui| {
-            ui.checkbox(&mut cfg.rotate.enabled, RichText::new("Rotation").strong());
+            ui.checkbox(
+                &mut cfg.rotate.enabled,
+                RichText::new(loc.text_or("effects-rotation", "Rotation")).strong(),
+            );
             if cfg.rotate.enabled {
                 ui.horizontal_wrapped(|ui| {
                     for mode in RotateMode::ALL {
@@ -279,7 +309,11 @@ impl InspectorSection for EffectsStackSection {
                 });
                 let mut deg = cfg.rotate.angle_rad.rem_euclid(TAU).to_degrees() as f32;
                 if ui
-                    .add(Slider::new(&mut deg, 0.0_f32..=360.0_f32).text("Angle").suffix("°"))
+                    .add(
+                        Slider::new(&mut deg, 0.0_f32..=360.0_f32)
+                            .text(loc.text_or("effects-angle", "Angle"))
+                            .suffix("°"),
+                    )
                     .changed()
                 {
                     cfg.rotate.angle_rad = (deg as f64).to_radians();
@@ -288,7 +322,7 @@ impl InspectorSection for EffectsStackSection {
                 if ui
                     .add(
                         Slider::new(&mut speed_deg, -90.0_f32..=90.0_f32)
-                            .text("Spin")
+                            .text(loc.text_or("effects-spin", "Spin"))
                             .suffix(" °/s"),
                     )
                     .changed()
@@ -296,10 +330,16 @@ impl InspectorSection for EffectsStackSection {
                     cfg.rotate.continuous_speed_rad = (speed_deg as f64).to_radians();
                 }
                 ui.horizontal(|ui| {
-                    if ui.small_button("Reset Angle").clicked() {
+                    if ui
+                        .small_button(loc.text_or("effects-reset-angle", "Reset Angle"))
+                        .clicked()
+                    {
                         cfg.rotate.angle_rad = 0.0;
                     }
-                    if ui.small_button("Stop Spin").clicked() {
+                    if ui
+                        .small_button(loc.text_or("effects-stop-spin", "Stop Spin"))
+                        .clicked()
+                    {
                         cfg.rotate.continuous_speed_rad = 0.0;
                     }
                 });
@@ -311,17 +351,17 @@ impl InspectorSection for EffectsStackSection {
         Self::card(ui, cfg.dynamic_res.enabled, |ui| {
             ui.checkbox(
                 &mut cfg.dynamic_res.enabled,
-                RichText::new("Dynamic Resolution").strong(),
+                RichText::new(loc.text_or("effects-dynres", "Dynamic Resolution")).strong(),
             );
             if cfg.dynamic_res.enabled {
                 ui.horizontal(|ui| {
-                    ui.label("Max Scale");
+                    ui.label(loc.text_or("effects-max-scale", "Max Scale"));
                     ui.selectable_value(&mut cfg.dynamic_res.max_divisor, 2, "1/2×");
                     ui.selectable_value(&mut cfg.dynamic_res.max_divisor, 4, "1/4×");
                 });
                 ui.add(
                     Slider::new(&mut cfg.dynamic_res.target_frame_ms, 8.0_f64..=50.0_f64)
-                        .text("Budget")
+                        .text(loc.text_or("effects-budget", "Budget"))
                         .suffix(" ms"),
                 );
             }

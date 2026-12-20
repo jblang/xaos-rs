@@ -3,20 +3,170 @@
 
 await xaos.reset();
 overlay.clearScreen();
-overlay.setSubtitle(t("cat-incolor1"), { pos: "center", align: "center" });
+overlay.setSubtitle({
+  "en": "Usually, points inside the set are\ndisplayed using a single solid\ncolor.",
+  "ar": "عادةً تُعرض النقاط داخل المجموعة\nبلون واحد ثابت.",
+  "bn": "সাধারণত সেটের ভেতরের বিন্দুগুলো\nএকটি একক গাঢ় রঙে দেখানো হয়।",
+  "cs": "Většinou se body\nuvnitř množiny kreslí jednou\nbarvou",
+  "de": "Normalerweise werden die Bildpunkte\nim Innern der berechneten Menge als\neinheitliche Farbe dargestellt.",
+  "es": "Normalmente, los puntos dentro\ndel conjunto se ponen usando un único\ncolor solido.",
+  "fr": "Normalement les points à\nl'intérieur de l'ensemble sont\nd'une seule couleur.",
+  "he": "בדרך כלל, נקודות בתוך הקבוצה\nמוצגות בצבע אחיד יחיד.",
+  "hi": "आमतौर पर सेट के भीतर के बिंदु\nएक ही ठोस रंग में दिखाए जाते हैं।",
+  "hu": "Általában a halmaz belsejében\nlévő pontokat ugyanazzal\na színnel ábrázoljuk.",
+  "hy": "Սովորաբար բազմության ներսի կետերը\nցուցադրվում են մեկ հոծ գույնով։",
+  "id": "Biasanya titik di dalam himpunan\nditampilkan dengan satu warna solid.",
+  "is": "Venjulega birtast punktar innan\nmengisins í einum heilum lit.",
+  "it": "Di solito i punti interni dell'insieme\nsono visualizzati utilizzando un singolo\ncolore a tinta unita.",
+  "ja": "通常、集合の内側の点は\n単色で塗りつぶされます。",
+  "ko": "보통 집합 내부의 점은\n단일한 단색으로 표시됩니다.",
+  "nl": "Gewoonlijk krijgen punten binnen de\nverzameling één enkele effen kleur.",
+  "pl": "Zwykle punkty wewnątrz zbioru są\nwyświetlane jednym jednolitym kolorem.",
+  "pt": "Em geral,pontos internos do conjunto são\nexibidos utilizando uma única cor\nsólida.",
+  "ro": "De obicei, punctele care apartin\nmultimii se afiseaza folosind o singura\nculoare.",
+  "ru": "Обычно точки внутри множества\nотображаются одним сплошным\nцветом.",
+  "sk": "Body vnútri množiny sa zvyčajne\nzobrazujú jedinou plnou farbou.",
+  "sr": "Обично се тачке унутар скупа\nприказују једном пуном бојом.",
+  "sv": "Vanligtvis visas punkter inuti\nmängden med en enda enfärgad yta.",
+  "tr": "Genellikle küme içindeki noktalar tek\nbir düz renkle gösterilir.",
+  "uk": "Зазвичай точки всередині множини\nвідображаються одним суцільним кольором.",
+  "vi": "Thông thường, các điểm trong tập hợp\nđược hiển thị bằng một màu đặc duy nhất.",
+  "zh": "通常，集合内部的点\n会用单一的纯色显示。",
+  "zh-TW": "通常，集合內部的點會以\n單一純色顯示。",
+}, { pos: "center", align: "center" });
 await overlay.textSleep();
 overlay.clearScreen();
-overlay.setSubtitle(t("cat-incolor2"), { pos: "center", align: "center" });
+overlay.setSubtitle({
+  "en": "This makes the set boundaries\nvery visible, but the areas inside the\nset are quite boring.",
+  "ar": "هذا يجعل حدود المجموعة واضحة جداً،\nلكن المناطق الداخلية\nتكون مملة نوعاً ما.",
+  "bn": "এতে সেটের সীমানা স্পষ্ট হয়,\nকিন্তু ভেতরের অংশগুলো বেশ\nএকঘেয়ে দেখায়।",
+  "cs": "To pěkně zvýrazní hranice\nale oblasti ivnitř vypadají poněkud\nnudně.",
+  "de": "Dies macht die Ränder der Menge deutlich\nsichtbar, aber der Innenraum kann durch\ndie Farbfläche recht langweilig werden.",
+  "es": "Esto hace los límites del\nconjunto muy visibles, pero las áreas\ndentro del conjunto son muy aburridas.",
+  "fr": "Cela rend les frontières\nbien visibles mais peut cacher\ncertains détails",
+  "he": "דבר זה מדגיש מאוד את גבולות\nהקבוצה, אך השטח הפנימי\nמשעמם למדי.",
+  "hi": "इससे सेट की सीमाएँ साफ़ दिखती हैं,\nपर भीतर का क्षेत्र काफ़ी\nउबाऊ लगता है।",
+  "hu": "A halmaz határai ily módon\njól láthatóak, de a halmaz\nbelseje unalmas látvány.",
+  "hy": "Դա սահմանները շատ տեսանելի է\nդարձնում, բայց ներսի տիրույթները\nբավականին ձանձրալի են։",
+  "id": "Ini membuat batas himpunan sangat jelas,\ntetapi bagian dalamnya agak membosankan.",
+  "is": "Það gerir jaðra mengisins mjög\nskýra, en svæðin innan í menginu\neru fremur leiðinleg.",
+  "it": "Ciò rende molto visibili i contorni\ndell'insieme, ma le aree interne\nall'insieme stesso risultano\npiuttosto soporifere.",
+  "ja": "こうすると集合の境界は\n見やすくなりますが、\n内側の領域はかなり単調です。",
+  "ko": "그러면 집합 경계는 아주 잘 보이지만,\n집합 내부는 꽤 지루합니다.",
+  "nl": "Zo zijn de randen goed zichtbaar,\nmaar is de binnenkant vrij saai.",
+  "pl": "Dobrze uwidacznia to brzeg zbioru,\nale wnętrze bywa dość nudne.",
+  "pt": "Isso torna os perímetros do conjunto\nvisíveis, mas as áreas internas do\nconjunto, desinteressantes.",
+  "ro": "Acest lucru face granita multimii\nfoarte vizibila, dar zonele din\ninteriorul multimii sunt destul de\nplictisitoare.",
+  "ru": "Это делает границы множества очень\nвидимыми, но области внутри\nмножества довольно скучные.",
+  "sk": "Vďaka tomu sú hranice množiny\nveľmi výrazné, no oblasti vnútri sú\ndosť nudné.",
+  "sr": "То чини границе скупа веома\nуочљивим, али су области унутар\nскупа прилично досадне.",
+  "sv": "Det gör mängdens gränser mycket\ntydliga, men områdena inuti mängden\när ganska tråkiga.",
+  "tr": "Bu, küme sınırlarını çok belirgin yapar\nama küme içi alanlar oldukça sıkıcıdır.",
+  "uk": "Це добре підкреслює межі множини,\nале внутрішня область досить нудна.",
+  "vi": "Điều này giúp biên tập rất rõ,\nnhưng vùng bên trong khá nhàm chán.",
+  "zh": "这样集合边界非常清晰，\n但集合内部却相当单调。",
+  "zh-TW": "這讓集合的邊界非常清楚，\n但集合內部的區域卻很單調。",
+}, { pos: "center", align: "center" });
 await overlay.textSleep();
 overlay.clearScreen();
-overlay.setSubtitle(t("cat-incolor3"), { pos: "center", align: "center" });
+overlay.setSubtitle({
+  "en": "To make it a bit more\ninteresting, you can use the\nvalue of the last orbit to assign\ncolor to points inside the set.",
+  "ar": "لجعلها أكثر تشويقاً، يمكنك استخدام\nقيمة آخر مدار لتعيين\nلون للنقاط داخل المجموعة.",
+  "bn": "একে কিছুটা আকর্ষণীয় করতে\nশেষ কক্ষপথের মান দিয়ে সেটের ভেতরের\nবিন্দুগুলোতে রঙ দিতে পারেন।",
+  "cs": "Pokud je chcete mít\ntrochu zábavnější, můžete použit\nhodnotu posledního orbitu\nk určení barvy",
+  "de": "Um ihn etwas interessanter zu machen,\nkann der letzte Orbitwert benutzt\nwerden, um die Farbe zu bestimmen.",
+  "es": "Para hacerlas un poco más\ninteresantes, puedes usar el valor de\nla última orbita para asignar el\ncolor de los puntos dentro del\nconjunto.",
+  "fr": "Il est possible de coloriser\nles points à l'intérieur de l'ensemble\npour rendre intéressantes à regarder\ncertaines zones",
+  "he": "כדי להפוך אותו למעניין יותר,\nאפשר להשתמש בערך המסלול האחרון\nלצביעת נקודות בתוך הקבוצה.",
+  "hi": "इसे अधिक रोचक बनाने के लिए आप\nअंतिम कक्षा के मान से सेट के भीतर\nके बिंदुओं को रंग सकते हैं।",
+  "hu": "Érdekesebbé tehető a kép,\nha a pálya utoljára számított\npontjának koordinátái alapján\nrendelünk színt a belső pontokhoz.",
+  "hy": "Ավելի հետաքրքիր դարձնելու համար\nկարող եք ներսի կետերին գույն տալ\nվերջին ուղեծրի արժեքով։",
+  "id": "Agar lebih menarik, Anda dapat memakai\nnilai orbit terakhir untuk mewarnai\ntitik-titik di dalam himpunan.",
+  "is": "Til að gera þau áhugaverðari geturðu\nnotað gildi síðustu brautar til að\nlita punkta inni í menginu.",
+  "it": "Per rendere il tutto un po' più\ninteressante, è possibile utilizzare il\nvalore dell'ultima orbita per assegnare\nun colore ai punti interni all'insieme.",
+  "ja": "もう少し面白くするために、\n最後の軌道の値を使って\n内側の点に色を付けることができます。",
+  "ko": "조금 더 흥미롭게 만들기 위해,\n마지막 궤도의 값으로 집합 내부의\n점에 색을 지정할 수 있습니다.",
+  "nl": "Om het boeiender te maken, kun je de\nlaatste baanwaarde gebruiken om punten\nbinnenin te kleuren.",
+  "pl": "Aby było ciekawiej, można użyć\nwartości ostatniej orbity do nadania\nkolorów punktom wewnątrz zbioru.",
+  "pt": "Para torná-las um pouco mais\ninteresantes, você pode utilizar o\nvalor da última órbita para especificar\na cor dos pontos internos do conjunto.",
+  "ro": "Pentru a le face mai interesante,\nputeti folosi valoarea ultimei orbite\npentru a atribui o culoare punctelor\ndin interiorul multimii.",
+  "ru": "Чтобы сделать его немного\nинтереснее, вы можете использовать\nзначение последней орбиты, чтобы\nназначить цвет точкам внутри множества.",
+  "sk": "Aby to bolo zaujímavejšie, môžete\nna priradenie farby bodom vnútri\npoužiť hodnotu poslednej orbity.",
+  "sr": "Да би било занимљивије, можете\nвредност последње орбите искористити\nза бојење тачака унутар скупа.",
+  "sv": "För att göra det mer intressant kan\ndu använda värdet på den sista\nbanpunkten för att färglägga punkter\ninuti mängden.",
+  "tr": "Bunu biraz daha ilginç kılmak için\nküme içindeki noktalara son yörüngenin\ndeğerine göre renk atayabilirsiniz.",
+  "uk": "Щоб зробити її цікавішою, можна\nвикористати значення останньої орбіти\nдля кольору точок усередині.",
+  "vi": "Để thú vị hơn, bạn có thể dùng\ngiá trị quỹ đạo cuối để gán màu\ncho các điểm bên trong tập.",
+  "zh": "为了让它更有趣一些，\n你可以用最后一次轨道的值\n给集合内部的点着色。",
+  "zh-TW": "為了讓它更有趣一點，\n您可以利用最後軌道的值來為\n集合內部的點指定顏色。",
+}, { pos: "center", align: "center" });
 await overlay.textSleep();
 overlay.clearScreen();
-overlay.setSubtitle(t("cat-incolor4"), { pos: "center", align: "center" });
+overlay.setSubtitle({
+  "en": "XaoS has ten different\nways to do that. They are called\n\"in coloring modes\".",
+  "ar": "يمتلك XaoS عشر طرق مختلفة\nلذلك، وتُسمى\n\"أوضاع التلوين الداخلي\".",
+  "bn": "XaoS-এ এর দশটি ভিন্ন উপায় আছে।\nএগুলোকে \"ইন-কালারিং মোড\" বলে।",
+  "cs": "XaoS má deset různých\ntakových výpočtů, které nazývá\n\"incoloring modes\"",
+  "de": "XaoS besitzt zehn verschiedene Methoden\ndafür, genannt \"Innere Färbungs Modi\".",
+  "es": "XaoS tiene diez formas\ndiferentes de hacerlo. Se denominan\n\"in coloring modes\".",
+  "fr": "Xaos utilise dix méthodes\ndifférentes pour le faire. Elles sont\nappelées les colorations internes.",
+  "he": "ל-XaoS יש עשר דרכים שונות\nלעשות זאת. הן נקראות\n\"מצבי צביעה פנימיים\".",
+  "hi": "XaoS में इसके दस अलग तरीके हैं।\nइन्हें \"आंतरिक रंग मोड\"\nकहा जाता है।",
+  "hu": "A XaoS program 10-féle\nlehetőséget kínál ennek\nmegvalósítására. Ezek az ún.\nbelső színezési módok\n(\"in coloring modes\").",
+  "hy": "XaoS-ն ունի դրա տասը տարբերակ։\nԴրանք կոչվում են «ներքին\nգունավորման ռեժիմներ»։",
+  "id": "XaoS punya sepuluh cara berbeda untuk\nitu. Semuanya disebut \"mode pewarnaan\ndalam\".",
+  "is": "XaoS hefur tíu ólíkar leiðir til þess.\nÞær nefnast „innri litunaraðferðir“.",
+  "it": "XaoS ha dieci modi\ndifferenti per farlo. Sono chiamati\n\"modi di colorazione interna\".",
+  "ja": "XaoSには10通りの方法があり、\n「内側カラーリングモード」と\n呼ばれます。",
+  "ko": "XaoS에는 이를 위한 10가지 방법이\n있으며, \"내부 채색 모드\"라 부릅니다.",
+  "nl": "XaoS heeft daar tien manieren voor.\nZe heten \"binnenkleurmodi\".",
+  "pl": "XaoS oferuje dziesięć takich metod.\nNazywają się „trybami kolorowania\nwewnętrznego”.",
+  "pt": "O XaoS tem dez maneiras\npara isso. Elas são chamadas\n\"modos de cor interna\".",
+  "ro": "XaoS are zece feluri diferite de\na face aceasta. Ele se numesc\n\"moduri de colorare interioara\".",
+  "ru": "У XaoS есть десять разных способов\nсделать это. Они называются «режимами\nокрашивания снаружи»",
+  "sk": "XaoS ponúka desať rôznych spôsobov.\nVolajú sa „režimy vnútorného\nfarbenia“.",
+  "sr": "XaoS има десет различитих начина\nза то. Зову се „режими унутрашњег\nбојења“.",
+  "sv": "XaoS har tio olika sätt att göra\ndetta. De kallas ”inre\nfärgläggningslägen”.",
+  "tr": "XaoS'ta bunu yapmanın on farklı yolu\nvardır. Bunlara \"iç renklendirme\nkipleri\" denir.",
+  "uk": "У XaoS є десять способів для цього.\nВони називаються «режимами внутрішнього\nрозфарбування».",
+  "vi": "XaoS có mười cách khác nhau.\nChúng được gọi là các chế độ\n\"tô màu trong\" (in-coloring).",
+  "zh": "XaoS 提供了十种不同的方法。\n它们被称为“内部着色模式”。",
+  "zh-TW": "XaoS 提供了十種不同的做法，\n稱之為「內部著色模式」。",
+}, { pos: "center", align: "center" });
 await overlay.textSleep();
 overlay.display();
 overlay.clearScreen();
-overlay.setSubtitle(t("cat-zmag"), { pos: "center", align: "center" });
+overlay.setSubtitle({
+  "en": "zmag\n\nColor is calculated from\nthe magnitude of the last orbit.",
+  "ar": "zmag\n\nيُحسب اللون من مقدار\n(معيار) آخر مدار.",
+  "bn": "zmag\n\nশেষ কক্ষপথের মান (magnitude) থেকে\nরঙ হিসাব করা হয়।",
+  "cs": "zmag\n\nBarva se počítá podle\nvzdálenosti posledního\norbitu od počátku",
+  "de": "zmag\n\nDie Farbe wird aus dem Betrag\ndes letzten Orbits berechnet.",
+  "es": "zmag\n\nEl color se calcula a traves de la\nmagnitud de la última órbita.",
+  "fr": "zmag\n\nLa couleur est calculée d'après \nla valeur de la dernière orbite",
+  "he": "zmag\n\nהצבע מחושב מתוך הגודל\nשל המסלול האחרון.",
+  "hi": "zmag\n\nरंग की गणना अंतिम कक्षा के\nपरिमाण से की जाती है।",
+  "hu": "zmag (z-nagyság)\n\nA pálya utolsó pontjának\nabszolút értéke alapján\nszínezzük a belső pontot.",
+  "hy": "zmag\n\nԳույնը հաշվվում է վերջին ուղեծրի\nմեծությունից։",
+  "id": "zmag\n\nWarna dihitung dari magnitudo orbit\nterakhir.",
+  "is": "zmag\n\nLiturinn er reiknaður úr lengd\nsíðustu brautar.",
+  "it": "zmag\n\nIl colore viene calcolato a partire\ndall'ampiezza dell'ultima orbita.",
+  "ja": "zmag\n\n最後の軌道の大きさ（絶対値）から\n色を計算します。",
+  "ko": "zmag\n\n마지막 궤도의 크기(절댓값)로부터\n색을 계산합니다.",
+  "nl": "zmag\n\nDe kleur wordt berekend uit de grootte\n(magnitude) van de laatste baanwaarde.",
+  "pl": "zmag\n\nKolor obliczany jest na podstawie\nmodułu ostatniej orbity.",
+  "pt": "zmag\n\nA cor é calculada pela\nmagnitude da última órbita.",
+  "ro": "zmag\n\nCuloarea se calculeaza folosind\nmagnitudinea ultimei orbite.",
+  "ru": "zmag\n\nЦвет рассчитывается по\nвеличине последней орбиты.",
+  "sk": "zmag\n\nFarba sa počíta z veľkosti\n(modulu) poslednej orbity.",
+  "sr": "zmag\n\nБоја се рачуна из величине\n(модула) последње орбите.",
+  "sv": "zmag\n\nFärgen beräknas utifrån beloppet\nav den sista banpunkten.",
+  "tr": "zmag\n\nRenk, son yörüngenin büyüklüğünden\nhesaplanır.",
+  "uk": "zmag\n\nКолір обчислюється за модулем\nостанньої орбіти.",
+  "vi": "zmag\n\nMàu sắc được tính từ độ lớn\ncủa quỹ đạo cuối.",
+  "zh": "zmag\n\n根据最后一次轨道的模长\n计算颜色。",
+  "zh-TW": "zmag\n\n顏色是根據最後軌道位置的\n量值（大小）計算出來的。",
+}, { pos: "center", align: "center" });
 await overlay.textSleep();
 overlay.display();
 await xaos.setPalette({ preset: 0, phase: 0.0000 });
@@ -126,7 +276,37 @@ await xaos.setView({ x: "0.1426", y: "-0.07279", span: 4.545000000000e+00 });
 await sleep(2.000);
 await xaos.reset();
 overlay.clearScreen();
-overlay.setSubtitle(t("cat-innew1"), { pos: "bottom", align: "center" });
+overlay.setSubtitle({
+  "en": "Decomposition like\n\nThis works in same way\nas color decomposition\nin outside coloring modes",
+  "ar": "شبيه التفكيك (Decomposition like)\n\nيعمل بنفس طريقة تفكيك الألوان\nفي أوضاع التلوين الخارجي.",
+  "bn": "ডিকম্পোজিশন লাইক\n\nএটি আউট-কালারিং মোডের\nকালার ডিকম্পোজিশনের মতোই\nকাজ করে।",
+  "cs": "Decomposition like\n\nFunguje stejne jako\n\"color decomposition\"\nv \"outcoloring modes\"\ntedy podle úhlu posledního\norbitu",
+  "de": "decomposition like\n\nArbeitet in derselben Weise wie die\nFarbzerlegung bei der Einfärbung\nder äußeren Bildpunkte.",
+  "es": "Parecido a decomposition\n\nEste modo funciona como\nla descomposición del color\nen los modos outside coloring",
+  "fr": "Décomposition\n\nMême méthode que pour\nl'ensemble externe.",
+  "he": "דמוי פירוק\n\nפועל באותה דרך כמו פירוק צבע\nבמצבי צביעה חיצוניים.",
+  "hi": "अपघटन जैसा\n\nयह बाहरी रंग मोड के रंग अपघटन\nकी ही तरह काम करता है।",
+  "hu": "Decomposition like\n(dekompozíciószerű)\n\nLásd a külső színezéseket,\nez teljesen ugyanaz,\nmint az ott leírt.",
+  "hy": "Վերլուծության նման\n\nԱշխատում է նույն կերպ, ինչ արտաքին\nգույների վերլուծությունը",
+  "id": "Mirip dekomposisi\n\nBekerja dengan cara yang sama seperti\ndekomposisi warna pada mode pewarnaan\nluar.",
+  "is": "Eins og skipting\n\nÞetta virkar á sama hátt og\nlitaskipting í ytri\nlitunaraðferðum.",
+  "it": "Genere scomposizione\n\nFunziona allo stesso modo\ndella scomposizione colore\nper i modi di colorazione esterna.",
+  "ja": "Decomposition like\n\n外側カラーリングの\ncolor decomposition と\n同じ仕組みで動作します。",
+  "ko": "Decomposition like\n\n외부 채색 모드의\ncolor decomposition과\n같은 방식으로 작동합니다.",
+  "nl": "Decompositie-achtig\n\nDit werkt op dezelfde manier als\nkleurdecompositie bij buitenkleurmodi.",
+  "pl": "Jak dekompozycja\n\nDziała tak samo jak dekompozycja\nkolorów w trybach zewnętrznych.",
+  "pt": "Modo de decomposição\n\nFunciona da mesma maneira\nque a decomposição de cores\ndo modo de cor externa",
+  "ro": "Descompunere\n\nAceasta functioneaza la fel ca\ndescompunerea culorilor din modurile\nde colorare exterioara",
+  "ru": "Разложение как\n\nЭто работает так же, как\nразложение цвета в режимах\nокрашивания снаружи",
+  "sk": "Decomposition like\n\nFunguje rovnako ako farebný rozklad\nv režimoch vonkajšieho farbenia.",
+  "sr": "Decomposition like\n\nРади на исти начин као декомпозиција\nбоја код спољашњих режима бојења.",
+  "sv": "Uppdelningsliknande\n\nFungerar på samma sätt som\nfärguppdelning i yttre\nfärgläggningslägen.",
+  "tr": "Ayrıştırma benzeri\n\nDış renklendirme kiplerindeki renk\nayrıştırmayla aynı şekilde çalışır",
+  "uk": "Подібний до розкладу\n\nПрацює так само, як колірний розклад\nу зовнішніх режимах.",
+  "vi": "Kiểu phân rã (Decomposition like)\n\nHoạt động tương tự phân rã màu\nở chế độ tô màu ngoài.",
+  "zh": "类分解 (Decomposition like)\n\n工作方式与外部着色模式中的\n色彩分解相同。",
+  "zh-TW": "類分解（Decomposition like）\n\n運作方式與外部著色模式中的\n色彩分解相同。",
+}, { pos: "bottom", align: "center" });
 await overlay.textSleep();
 overlay.display();
 await xaos.setPalette({ preset: 0, phase: 0.0000 });
@@ -194,7 +374,37 @@ await sleep(2.000);
 overlay.clearScreen();
 await sleep(1.000);
 overlay.clearScreen();
-overlay.setSubtitle(t("cat-innew2"), { pos: "center", align: "center" });
+overlay.setSubtitle({
+  "en": "Real / Imag\n\nColor is calculated from the\nreal part of the last orbit divided\nby the imaginary part.",
+  "ar": "Real / Imag\n\nيُحسب اللون من الجزء الحقيقي\nلآخر مدار مقسوماً على\nالجزء التخيلي.",
+  "bn": "Real / Imag\n\nশেষ কক্ষপথের বাস্তব অংশকে\nকাল্পনিক অংশ দিয়ে ভাগ করে\nরঙ হিসাব করা হয়।",
+  "cs": "real/imag\n\nJak název napovídá, barva\nse vypočte podle reálné části\nposledního orbitu vydělené imaginární",
+  "de": "real/imag\n\nDie Farbe errechnet sich aus dem\nRealteil des letzten Orbits, geteilt\ndurch den Imaginärteil.",
+  "es": "Real / Imag\n\nEl color es calculado a partir\nde la parte real de la última\nórbita dividido por la parte \nimaginaria.",
+  "fr": "real/imag\n\nLa couleur dépend de la partie réelle\nde la dernière orbite divisée par\nla partie imaginaire",
+  "he": "Real / Imag\n\nהצבע מחושב מתוך החלק הממשי\nשל המסלול האחרון חלקי\nהחלק המדומה.",
+  "hi": "Real / Imag\n\nरंग की गणना अंतिम कक्षा के वास्तविक\nभाग को काल्पनिक भाग से भाग देकर\nकी जाती है।",
+  "hu": "real/imag\n(valós/képzetes)\n\nA pálya utolsó pontjának\nvalós részét elosztjuk\na képzetes résszel,\ns ez alapján színezünk.",
+  "hy": "Իրական / Կեղծ\n\nԳույնը հաշվվում է վերջին ուղեծրի\nիրական մասը կեղծ մասի վրա\nբաժանելով։",
+  "id": "Real / Imag\n\nWarna dihitung dari bagian riil orbit\nterakhir dibagi bagian imajinernya.",
+  "is": "Real / Imag\n\nLiturinn er reiknaður úr raunhluta\nsíðustu brautar deilt með\nþverhlutanum.",
+  "it": "Real / Imag\n\nIl colore viene calcolato a partire\ndalla divisione tra la parte reale\ndell'ultima orbita e la sua parte\nimmaginaria.",
+  "ja": "Real / Imag\n\n最後の軌道の実部を虚部で割った値\nから色を計算します。",
+  "ko": "Real / Imag\n\n마지막 궤도의 실수부를 허수부로\n나눈 값으로 색을 계산합니다.",
+  "nl": "Real / Imag\n\nDe kleur wordt berekend uit het reële\ndeel van de laatste baanwaarde gedeeld\ndoor het imaginaire deel.",
+  "pl": "Real / Imag\n\nKolor obliczany jest z ilorazu\nczęści rzeczywistej i urojonej\nostatniej orbity.",
+  "pt": "Real / Imag\n\nA cor é calculada pela\nparte real da última órbita dividida\npela parte imaginária.",
+  "ro": "Real / Imag\n\nCuloarea se calculeaza din partea reala\na ultimei orbite, impartita la\npartea imaginara.",
+  "ru": "Действ / Мним\n\nЦвет вычисляется из действительной\nчасти последней орбиты, делённой на\nмнимую часть.",
+  "sk": "Real / Imag\n\nFarba sa počíta ako podiel reálnej\na imaginárnej časti poslednej orbity.",
+  "sr": "Real / Imag\n\nБоја се рачуна из реалног дела\nпоследње орбите подељеног\nимагинарним делом.",
+  "sv": "Real / Imag\n\nFärgen beräknas utifrån realdelen\nav den sista banpunkten dividerat\nmed imaginärdelen.",
+  "tr": "Reel / Sanal\n\nRenk, son yörüngenin reel kısmının\nsanal kısmına bölümünden hesaplanır.",
+  "uk": "Real / Imag\n\nКолір обчислюється як частка дійсної\nчастини останньої орбіти, поділеної\nна уявну.",
+  "vi": "Real / Imag\n\nMàu sắc được tính từ phần thực\nchia cho phần ảo của quỹ đạo cuối.",
+  "zh": "Real / Imag\n\n根据最后一次轨道的实部\n除以虚部来计算颜色。",
+  "zh-TW": "Real / Imag\n\n顏色是根據最後軌道位置的\n實部除以虛部來計算的。",
+}, { pos: "center", align: "center" });
 await overlay.textSleep();
 overlay.display();
 await xaos.setPalette({ algo: "xaos-0", seed: 316179017, phase: 0.0000 });
@@ -331,7 +541,37 @@ await sleep(2.000);
 overlay.clearScreen();
 await sleep(1.000);
 overlay.clearScreen();
-overlay.setSubtitle(t("cat-innew3"), { pos: "center", align: "center" });
+overlay.setSubtitle({
+  "en": "The next 6 coloring modes are\nformulas mostly chosen at random, or\ncopied from other programs.",
+  "ar": "أوضاع التلوين الستة التالية هي\nصيغ اختيرت في الغالب عشوائياً\nأو نُسخت من برامج أخرى.",
+  "bn": "পরের ৬টি কালারিং মোডের সূত্র\nপ্রায়ই এলোমেলোভাবে নেওয়া হয়েছে\nবা অন্য প্রোগ্রাম থেকে কপি করা।",
+  "cs": "Následujících 6 režimů\nnemá nějaké hlubší opodstatnění\nsnad mimo toho, že vypadají zajímavě.\nČást je opsána z programu flarium.",
+  "de": "Die anderen 6 Modi sind meist zufällig\ngewählte oder aus dem Programm\n\"Flarium\" stammende Formeln.",
+  "es": "Los 6 siguientes modos son\nfórmulas elegidas aleatoriamente,\no copiadas de otros programas.",
+  "fr": "les 6 méthodes de coloration\nsuivantes sont choisis au hasard ou\nrepris du logiciel Flarium.",
+  "he": "6 מצבי הצביעה הבאים הם נוסחאות\nשנבחרו ברובן באקראי, או הועתקו\nמתוכנות אחרות.",
+  "hi": "अगले 6 रंग मोड ऐसे सूत्र हैं जिन्हें\nमुख्यतः बेतरतीब चुना गया या अन्य\nप्रोग्रामों से कॉपी किया गया।",
+  "hu": "A következő hatféle színezési\nmód formulái vagy véletlenszerűek,\nvagy más programokból\nlettek átvéve.",
+  "hy": "Հաջորդ 6 գունավորման ռեժիմները\nհիմնականում պատահական ընտրված կամ\nայլ ծրագրերից պատճենված բանաձևեր են։",
+  "id": "Enam mode pewarnaan berikutnya adalah\nrumus yang sebagian besar dipilih acak\natau disalin dari program lain.",
+  "is": "Næstu 6 litunaraðferðir eru formúlur\nsem að mestu voru valdar af handahófi\neða afritaðar úr öðrum forritum.",
+  "it": "I prossimi 6 modi di colorazione sono\nper la maggior parte formule scelte a\ncaso o copiate da altri programmi.",
+  "ja": "残りの6つのモードは、\nほとんどがランダムに選ばれた式や\n他のプログラムからの移植です。",
+  "ko": "나머지 6가지 채색 모드는 대부분\n무작위로 고르거나 다른 프로그램에서\n가져온 공식들입니다.",
+  "nl": "De volgende 6 kleurmodi zijn formules\ndie grotendeels willekeurig gekozen of\nuit andere programma's overgenomen zijn.",
+  "pl": "Kolejne 6 trybów to wzory wybrane\ngłównie losowo albo skopiowane\nz innych programów.",
+  "pt": "Os próximos 6 modos de cor são\nfórmulas escolhidas ao acaso ou\ncopiadas de outros programas.",
+  "ro": "Urmatoarele 6 moduri de colorare\nsunt formule alese aleator sau copiate\ndin alte programe.",
+  "ru": "Следующие 6 режимов окрашивания -\nэто формулы, которые выбираются в\nосновном случайным образом или\nкопируются из других программ.",
+  "sk": "Ďalších 6 režimov farbenia sú vzorce\nvybrané prevažne náhodne alebo\nskopírované z iných programov.",
+  "sr": "Следећих 6 режима бојења су формуле\nуглавном изабране насумично или\nскопиране из других програма.",
+  "sv": "De följande 6 färgläggningslägena är\nformler som mest valts slumpmässigt,\neller kopierats från andra program.",
+  "tr": "Sonraki 6 renklendirme kipi, çoğunlukla\nrastgele seçilmiş veya başka programlardan\nalınmış formüllerdir.",
+  "uk": "Наступні 6 режимів — це формули,\nпереважно вибрані випадково або\nскопійовані з інших програм.",
+  "vi": "6 chế độ tô màu tiếp theo là các\ncông thức chọn ngẫu nhiên, hoặc\nsao chép từ các chương trình khác.",
+  "zh": "接下来的 6 种着色模式\n多是随机选择的公式，\n或从其他程序复制而来。",
+  "zh-TW": "接下來的 6 種著色模式，\n大多是隨機挑選的公式，\n或參考自其他程式。",
+}, { pos: "center", align: "center" });
 await overlay.textSleep();
 overlay.display();
 await xaos.setPalette({ algo: "xaos-2", seed: 468582392, phase: 0.0000 });

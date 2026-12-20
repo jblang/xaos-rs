@@ -24,6 +24,8 @@ use egui::{
     RichText, ScrollArea, Stroke, TextEdit,
 };
 
+use crate::i18n::Localizer;
+
 /// Action emitted by [`show_playback_bar`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PlaybackAction {
@@ -57,7 +59,12 @@ impl JsConsoleDrawer {
     }
 
     /// Renders the console drawer. Returns `(submitted_code, clear_logs_clicked)`.
-    pub fn show(&mut self, ctx: &egui::Context, logs: &[String]) -> (Option<String>, bool) {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        logs: &[String],
+        localizer: &Localizer,
+    ) -> (Option<String>, bool) {
         if !self.open {
             return (None, false);
         }
@@ -77,16 +84,26 @@ impl JsConsoleDrawer {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.strong(RichText::new("JS Console").color(Color32::from_rgb(225, 232, 245)));
+                    ui.strong(
+                        RichText::new(localizer.text_or("console-title", "JS Console"))
+                            .color(Color32::from_rgb(225, 232, 245)),
+                    );
                     ui.colored_label(
                         ui.visuals().weak_text_color(),
                         RichText::new("xaos · overlay · ease · sleep · t").monospace().small(),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.small_button("×").on_hover_text("Close JS Console").clicked() {
+                        if ui
+                            .small_button("×")
+                            .on_hover_text(localizer.text_or("console-close", "Close JS Console"))
+                            .clicked()
+                        {
                             close_clicked = true;
                         }
-                        if ui.small_button("Clear").clicked() {
+                        if ui
+                            .small_button(localizer.text_or("console-clear", "Clear"))
+                            .clicked()
+                        {
                             clear_logs = true;
                         }
                     });
@@ -102,9 +119,10 @@ impl JsConsoleDrawer {
                         if logs.is_empty() {
                             ui.colored_label(
                                 ui.visuals().weak_text_color(),
-                                RichText::new(
+                                RichText::new(localizer.text_or(
+                                    "console-empty-hint",
                                     "Try: await xaos.setFormula(\"burningship\")  or  xaos.getView()",
-                                )
+                                ))
                                 .monospace()
                                 .small(),
                             );
@@ -134,7 +152,10 @@ impl JsConsoleDrawer {
                         TextEdit::singleline(&mut self.input)
                             .font(egui::TextStyle::Monospace)
                             .desired_width(input_w)
-                            .hint_text("Enter JavaScript... (Enter to run, ↑/↓ history)"),
+                            .hint_text(localizer.text_or(
+                                "console-input-hint",
+                                "Enter JavaScript... (Enter to run, ↑/↓ history)",
+                            )),
                     );
                     if self.focus_input {
                         resp.request_focus();
@@ -162,7 +183,9 @@ impl JsConsoleDrawer {
                     }
 
                     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                    let run_clicked = ui.button("Run").clicked();
+                    let run_clicked = ui
+                        .button(localizer.text_or("console-run", "Run"))
+                        .clicked();
                     if (enter || run_clicked) && !self.input.trim().is_empty() {
                         let cmd = self.input.trim().to_string();
                         self.history.push(cmd.clone());
@@ -194,6 +217,7 @@ fn format_mm_ss(secs: f64) -> String {
 }
 
 /// Floating compact playback bar displayed while a `.js` tutorial or script runs.
+#[allow(clippy::too_many_arguments)]
 pub fn show_playback_bar(
     ctx: &egui::Context,
     canvas_rect: Rect,
@@ -202,6 +226,7 @@ pub fn show_playback_bar(
     total_duration_secs: Option<f64>,
     paused: bool,
     speed: f64,
+    localizer: &Localizer,
 ) -> Option<PlaybackAction> {
     let mut action = None;
     let bar_pos = Pos2::new(canvas_rect.center().x - 240.0, canvas_rect.min.y + 14.0);
@@ -224,14 +249,19 @@ pub fn show_playback_bar(
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
                     let play_label = if paused { "▶" } else { "⏸" };
-                    if ui
-                        .small_button(play_label)
-                        .on_hover_text(if paused { "Resume" } else { "Pause" })
-                        .clicked()
-                    {
+                    let play_tip = if paused {
+                        localizer.text_or("playback-resume", "Resume")
+                    } else {
+                        localizer.text_or("playback-pause", "Pause")
+                    };
+                    if ui.small_button(play_label).on_hover_text(play_tip).clicked() {
                         action = Some(PlaybackAction::TogglePause);
                     }
-                    if ui.small_button("↺").on_hover_text("Restart").clicked() {
+                    if ui
+                        .small_button("↺")
+                        .on_hover_text(localizer.text_or("playback-restart", "Restart"))
+                        .clicked()
+                    {
                         action = Some(PlaybackAction::Restart);
                     }
                     ui.label(
@@ -287,7 +317,11 @@ pub fn show_playback_bar(
                         }
                     }
 
-                    if ui.small_button("×").on_hover_text("Stop Script").clicked() {
+                    if ui
+                        .small_button("×")
+                        .on_hover_text(localizer.text_or("playback-stop", "Stop Script"))
+                        .clicked()
+                    {
                         action = Some(PlaybackAction::Stop);
                     }
                 });

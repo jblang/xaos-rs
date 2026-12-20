@@ -203,7 +203,7 @@ impl XaosApp {
         }
 
         let commands = CommandRegistry::with_defaults();
-        let menu_bar = MenuBarController::new(&commands, &cc.egui_ctx);
+        let menu_bar = MenuBarController::new(&commands, &localizer, &cc.egui_ctx);
 
         let egui_ctx = cc.egui_ctx.clone();
         let render_worker = RenderWorker::spawn(
@@ -857,18 +857,22 @@ impl XaosApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .small_button("X")
-                            .on_hover_text("Close Inspector")
+                            .on_hover_text(self.localizer.text_or("ui-inspector-close", "Close Inspector"))
                             .clicked()
                         {
                             self.inspector_open = false;
                         }
+                        let selected_theme_label =
+                            self.localizer.text_or(self.theme.label_key(), self.theme.label());
                         egui::ComboBox::from_id_salt("studio_theme_picker")
                             .width(68.0)
-                            .selected_text(self.theme.label())
+                            .selected_text(selected_theme_label)
                             .show_ui(ui, |ui| {
                                 for theme in StudioTheme::ALL {
+                                    let lbl =
+                                        self.localizer.text_or(theme.label_key(), theme.label());
                                     if ui
-                                        .selectable_value(&mut self.theme, theme, theme.label())
+                                        .selectable_value(&mut self.theme, theme, lbl)
                                         .changed()
                                     {
                                         apply_studio_theme(ctx, self.theme);
@@ -887,6 +891,7 @@ impl XaosApp {
                                         .clicked()
                                     {
                                         self.localizer.set_locale(loc.code);
+                                        self.menu_bar.rebuild(&self.commands, &self.localizer);
                                     }
                                 }
                             });
@@ -910,18 +915,22 @@ impl XaosApp {
                     if self.inspector_registry.has_sections(self.active_tab) {
                         let mut ui_ctx = InspectorUiContext::with_egui(
                             self.active_tab,
-                            self.localizer.active_locale(),
+                            &self.localizer,
                             ui,
                         );
                         self.inspector_registry
                             .show_tab(self.active_tab, &mut ui_ctx, &mut self.session);
                     } else {
+                        let tab_label = self
+                            .localizer
+                            .text_or(self.active_tab.title_key(), self.active_tab.default_title());
                         ui.add_space(12.0);
                         ui.colored_label(
                             ui.visuals().weak_text_color(),
-                            format!(
-                                "{} controls will be added in upcoming phases.",
-                                self.active_tab.default_title()
+                            self.localizer.text_args(
+                                "ui-inspector-empty-tab",
+                                "{ $tab } controls will be added in upcoming phases.",
+                                &[("tab", &tab_label)],
                             ),
                         );
                     }
@@ -1102,9 +1111,11 @@ impl XaosApp {
                 if let Some(t) = tool_res.toast {
                     toast_msg = Some(t);
                 } else if tool_res.auto_zoom_finished {
-                    toast_msg = Some(format!(
-                        "Reached target ({:.2e}x)",
-                        self.session.viewport().zoom_factor()
+                    let zoom_s = format!("{:.2e}×", self.session.viewport().zoom_factor());
+                    toast_msg = Some(self.localizer.text_args(
+                        "toast-reached-target",
+                        "Reached target ({ $zoom })",
+                        &[("zoom", &zoom_s)],
                     ));
                 }
 
@@ -1177,23 +1188,55 @@ impl XaosApp {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     ui.spacing_mut().item_spacing.x = 2.0;
                                     ui.add_space(4.0);
-                                    if ui.small_button("×").on_hover_text("Close Julia Explorer").clicked() {
+                                    if ui
+                                        .small_button("×")
+                                        .on_hover_text(
+                                            self.localizer
+                                                .text_or("ui-julia-close", "Close Julia Explorer"),
+                                        )
+                                        .clicked()
+                                    {
                                         self.session.set_julia_explorer_mode(JuliaExplorerMode::Off);
                                     }
-                                    if ui.small_button("Split").on_hover_text("Switch to Split View").clicked() {
+                                    if ui
+                                        .small_button(self.localizer.text_or("ui-julia-split", "Split"))
+                                        .on_hover_text(
+                                            self.localizer.text_or(
+                                                "ui-julia-split-tooltip",
+                                                "Switch to Split View",
+                                            ),
+                                        )
+                                        .clicked()
+                                    {
                                         self.session.set_julia_explorer_mode(JuliaExplorerMode::SplitView);
                                     }
-                                    if ui.small_button("Adopt").on_hover_text("Switch main canvas to this Julia seed").clicked() {
+                                    if ui
+                                        .small_button(self.localizer.text_or("ui-julia-adopt", "Adopt"))
+                                        .on_hover_text(
+                                            self.localizer.text_or(
+                                                "ui-julia-adopt-tooltip",
+                                                "Switch main canvas to this Julia seed",
+                                            ),
+                                        )
+                                        .clicked()
+                                    {
                                         self.session.set_mode(FractalMode::Julia {
                                             seed_re: BigFixed::from_f64(julia_seed.0, 2),
                                             seed_im: BigFixed::from_f64(julia_seed.1, 2),
                                         });
-                                        toast_msg = Some(format!(
-                                            "Adopted Julia seed ({:.4}, {:.4})",
-                                            julia_seed.0, julia_seed.1
+                                        let re_s = format!("{:.4}", julia_seed.0);
+                                        let im_s = format!("{:.4}", julia_seed.1);
+                                        toast_msg = Some(self.localizer.text_args(
+                                            "toast-julia-adopted",
+                                            "Adopted Julia seed ({ $re }, { $im })",
+                                            &[("re", &re_s), ("im", &im_s)],
                                         ));
                                     }
-                                    let lock_label = if julia_locked { "Unlock" } else { "Lock" };
+                                    let lock_label = if julia_locked {
+                                        self.localizer.text_or("ui-julia-unlock", "Unlock")
+                                    } else {
+                                        self.localizer.text_or("ui-julia-lock", "Lock")
+                                    };
                                     if ui.small_button(lock_label).clicked() {
                                         let mut jg = self
                                             .julia_overlay_state
@@ -1251,20 +1294,33 @@ impl XaosApp {
                                     if ui.small_button("×").clicked() {
                                         self.session.set_julia_explorer_mode(JuliaExplorerMode::Off);
                                     }
-                                    if ui.small_button("PiP").clicked() {
+                                    if ui
+                                        .small_button(self.localizer.text_or("ui-julia-pip", "PiP"))
+                                        .clicked()
+                                    {
                                         self.session.set_julia_explorer_mode(JuliaExplorerMode::Pip);
                                     }
-                                    if ui.small_button("Adopt").clicked() {
+                                    if ui
+                                        .small_button(self.localizer.text_or("ui-julia-adopt", "Adopt"))
+                                        .clicked()
+                                    {
                                         self.session.set_mode(FractalMode::Julia {
                                             seed_re: BigFixed::from_f64(julia_seed.0, 2),
                                             seed_im: BigFixed::from_f64(julia_seed.1, 2),
                                         });
-                                        toast_msg = Some(format!(
-                                            "Adopted Julia seed ({:.4}, {:.4})",
-                                            julia_seed.0, julia_seed.1
+                                        let re_s = format!("{:.4}", julia_seed.0);
+                                        let im_s = format!("{:.4}", julia_seed.1);
+                                        toast_msg = Some(self.localizer.text_args(
+                                            "toast-julia-adopted",
+                                            "Adopted Julia seed ({ $re }, { $im })",
+                                            &[("re", &re_s), ("im", &im_s)],
                                         ));
                                     }
-                                    let lock_label = if julia_locked { "Unlock" } else { "Lock" };
+                                    let lock_label = if julia_locked {
+                                        self.localizer.text_or("ui-julia-unlock", "Unlock")
+                                    } else {
+                                        self.localizer.text_or("ui-julia-lock", "Lock")
+                                    };
                                     if ui.small_button(lock_label).clicked() {
                                         let mut jg = self
                                             .julia_overlay_state
@@ -1330,12 +1386,18 @@ impl XaosApp {
                 }
                 HudAction::CancelAutoZoom => {
                     if self.session.cancel_auto_zoom() {
-                        self.show_toast("Auto-zoom cancelled");
+                        let msg = self
+                            .localizer
+                            .text_or("toast-auto-zoom-cancelled", "Auto-zoom cancelled");
+                        self.show_toast(msg);
                     }
                 }
                 HudAction::StopAutopilot => {
                     self.session.set_autopilot(false);
-                    self.show_toast("Autopilot stopped");
+                    let msg = self
+                        .localizer
+                        .text_or("toast-autopilot-stopped", "Autopilot stopped");
+                    self.show_toast(msg);
                 }
             }
         }
@@ -1361,6 +1423,9 @@ impl XaosApp {
             &mut self.theme,
             &mut self.localizer,
         );
+        if prefs_out.locale_changed.is_some() {
+            self.menu_bar.rebuild(&self.commands, &self.localizer);
+        }
         if let Some(msg) = prefs_out.toast {
             self.show_toast(msg);
         }
@@ -1375,13 +1440,28 @@ impl XaosApp {
                 .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(ctx, |ui| {
                     ui.heading("xaos-rs");
-                    ui.label("Real-time interactive fractal zoomer in Rust");
+                    ui.label(self.localizer.text_or(
+                        "ui-about-subtitle",
+                        "Real-time interactive fractal zoomer in Rust",
+                    ));
                     ui.add_space(6.0);
-                    ui.label("Controls: Left-hold zoom in, Right-hold zoom out, Middle-drag pan, Scroll zoom.");
-                    ui.label("Shift+Drag draws a rotatable Zoom Box (Enter/double-click to zoom); Alt+Drag rotates.");
-                    ui.label("Press Cmd/Ctrl+K for the Command Palette or Tab/F for Zen Mode.");
+                    ui.label(self.localizer.text_or(
+                        "ui-about-controls-1",
+                        "Controls: Left-hold zoom in, Right-hold zoom out, Middle-drag pan, Scroll zoom.",
+                    ));
+                    ui.label(self.localizer.text_or(
+                        "ui-about-controls-2",
+                        "Shift+Drag draws a rotatable Zoom Box (Enter/double-click to zoom); Alt+Drag rotates.",
+                    ));
+                    ui.label(self.localizer.text_or(
+                        "ui-about-controls-3",
+                        "Press Cmd/Ctrl+K for the Command Palette or Tab/F for Zen Mode.",
+                    ));
                     ui.add_space(6.0);
-                    ui.small("Licensed under GPL-2.0-or-later.");
+                    ui.small(
+                        self.localizer
+                            .text_or("ui-about-license", "Licensed under GPL-2.0-or-later."),
+                    );
                 });
             self.show_about = open;
         }
@@ -1405,7 +1485,10 @@ impl XaosApp {
                             .show(ui, |ui| {
                                 for spec in self.commands.specs() {
                                     if let Some(sc) = spec.shortcut {
-                                        ui.label(&spec.default_label);
+                                        let label = self
+                                            .localizer
+                                            .text_or(&spec.label_key, &spec.default_label);
+                                        ui.label(label);
                                         ui.label(RichText::new(sc.display_label()).monospace());
                                         ui.end_row();
                                     }
@@ -1477,7 +1560,8 @@ impl eframe::App for XaosApp {
         self.render_inspector_sidebar(ctx);
         if self.js_console.open {
             let logs = self.script_runtime.logs();
-            let (submitted, clear_logs) = self.js_console.show(ctx, &logs);
+            let (submitted, clear_logs) =
+                self.js_console.show(ctx, &logs, &self.localizer);
             if clear_logs {
                 self.script_runtime.clear_logs();
             }
@@ -1495,8 +1579,8 @@ impl eframe::App for XaosApp {
             let title = self
                 .script_runtime
                 .active_title()
-                .unwrap_or("Script")
-                .to_string();
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| self.localizer.text_or("playback-default-title", "Script"));
             let canvas_rect = ctx.screen_rect();
             if let Some(act) = show_playback_bar(
                 ctx,
@@ -1506,6 +1590,7 @@ impl eframe::App for XaosApp {
                 self.script_runtime.total_duration_secs(),
                 self.script_runtime.is_paused(),
                 self.script_runtime.speed(),
+                &self.localizer,
             ) {
                 match act {
                     PlaybackAction::TogglePause => self.script_runtime.toggle_pause(),
@@ -1527,7 +1612,10 @@ impl eframe::App for XaosApp {
                     }
                     PlaybackAction::Stop => {
                         self.script_runtime.cancel(&mut self.overlay_scene);
-                        self.show_toast("Script stopped");
+                        let msg = self
+                            .localizer
+                            .text_or("toast-script-stopped", "Script stopped");
+                        self.show_toast(msg);
                     }
                 }
             }

@@ -145,6 +145,7 @@ impl InspectorSection for FormulaInspectorSection {
     }
 
     fn show(&mut self, ctx: &mut InspectorUiContext<'_>, session: &mut SessionController) {
+        let loc = ctx.localizer;
         let Some(ui) = ctx.ui.as_deref_mut() else {
             return;
         };
@@ -154,16 +155,16 @@ impl InspectorSection for FormulaInspectorSection {
         let active_formula = session.state().formula;
         let formula_meta = active_formula.meta();
 
-        ui.heading("Formula Gallery");
+        ui.heading(loc.text_or("formula-gallery-heading", "Formula Gallery"));
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Active:").strong());
+            ui.label(RichText::new(loc.text_or("formula-active", "Active:")).strong());
             ui.label(formula_meta.display_name);
         });
         ui.add_space(4.0);
 
         ui.add(
             TextEdit::singleline(&mut self.search_query)
-                .hint_text("Search formulas...")
+                .hint_text(loc.text_or("formula-search-hint", "Search formulas..."))
                 .desired_width(f32::INFINITY),
         );
         ui.add_space(3.0);
@@ -171,7 +172,10 @@ impl InspectorSection for FormulaInspectorSection {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
             if ui
-                .selectable_label(self.selected_category.is_none(), "All")
+                .selectable_label(
+                    self.selected_category.is_none(),
+                    loc.text_or("formula-category-all", "All"),
+                )
                 .clicked()
             {
                 self.selected_category = None;
@@ -290,17 +294,25 @@ impl InspectorSection for FormulaInspectorSection {
         ui.separator();
 
         // --- Mode & Julia Seed ---
-        ui.label(RichText::new("Mode & Julia Seed").strong());
+        ui.label(RichText::new(loc.text_or("formula-mode-heading", "Mode & Julia Seed")).strong());
         ui.colored_label(
             ui.visuals().weak_text_color(),
-            "Shortcut: M toggles Parameter / Julia",
+            loc.text_or("formula-mode-shortcut", "Shortcut: M toggles Parameter / Julia"),
         );
         let is_julia = session.state().mode.is_julia();
         ui.horizontal(|ui| {
-            if ui.selectable_label(!is_julia, "Parameter").clicked() && is_julia {
+            if ui
+                .selectable_label(!is_julia, loc.text_or("formula-mode-parameter", "Parameter"))
+                .clicked()
+                && is_julia
+            {
                 session.set_mode(FractalMode::Parameter);
             }
-            if ui.selectable_label(is_julia, "Julia").clicked() && !is_julia {
+            if ui
+                .selectable_label(is_julia, loc.text_or("formula-mode-julia", "Julia"))
+                .clicked()
+                && !is_julia
+            {
                 session.toggle_julia_mode(None);
             }
         });
@@ -346,12 +358,19 @@ impl InspectorSection for FormulaInspectorSection {
             self.seed_focused_prev_frame = focused;
 
             ui.horizontal(|ui| {
-                if ui.small_button("Apply Seed").clicked() || commit_enter {
+                if ui
+                    .small_button(loc.text_or("formula-apply-seed", "Apply Seed"))
+                    .clicked()
+                    || commit_enter
+                {
                     match parse_julia_seed_inputs(&self.seed_re_draft, &self.seed_im_draft) {
                         Ok((re, im)) => {
                             self.sync_seed_drafts(&re, &im);
                             session.set_julia_seed(re, im);
-                            self.seed_feedback = Some(("Applied seed".to_string(), false));
+                            self.seed_feedback = Some((
+                                loc.text_or("formula-seed-applied", "Applied seed"),
+                                false,
+                            ));
                         }
                         Err(e) => self.seed_feedback = Some((e, true)),
                     }
@@ -388,8 +407,10 @@ impl InspectorSection for FormulaInspectorSection {
         // --- Initial z0 offset (bre, bim) ---
         let (mut z0_re, mut z0_im) = session.state().z0_offset;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Initial z₀ Offset").strong());
-            if (z0_re != 0.0 || z0_im != 0.0) && ui.small_button("Reset").clicked() {
+            ui.label(RichText::new(loc.text_or("formula-z0-heading", "Initial z₀ Offset")).strong());
+            if (z0_re != 0.0 || z0_im != 0.0)
+                && ui.small_button(loc.text_or("ui-reset", "Reset")).clicked()
+            {
                 session.reset_z0_offset();
                 z0_re = 0.0;
                 z0_im = 0.0;
@@ -425,31 +446,49 @@ impl InspectorSection for FormulaInspectorSection {
         ui.separator();
 
         // --- Interactive Explorers ---
-        ui.label(RichText::new("Interactive Explorers").strong());
+        ui.label(
+            RichText::new(loc.text_or("formula-explorers-heading", "Interactive Explorers"))
+                .strong(),
+        );
         let explorer_mode = session.state().julia_explorer_mode;
         ui.horizontal(|ui| {
-            ui.label("Julia:");
+            ui.label(loc.text_or("formula-explorer-julia", "Julia:"));
             if ui
-                .selectable_label(explorer_mode == JuliaExplorerMode::Off, "Off")
+                .selectable_label(
+                    explorer_mode == JuliaExplorerMode::Off,
+                    loc.text_or("formula-explorer-off", "Off"),
+                )
                 .clicked()
             {
                 session.set_julia_explorer_mode(JuliaExplorerMode::Off);
             }
             if ui
-                .selectable_label(explorer_mode == JuliaExplorerMode::Pip, "PiP (J)")
+                .selectable_label(
+                    explorer_mode == JuliaExplorerMode::Pip,
+                    loc.text_or("formula-explorer-pip", "PiP (J)"),
+                )
                 .clicked()
             {
                 session.set_julia_explorer_mode(JuliaExplorerMode::Pip);
             }
             if ui
-                .selectable_label(explorer_mode == JuliaExplorerMode::SplitView, "Split")
+                .selectable_label(
+                    explorer_mode == JuliaExplorerMode::SplitView,
+                    loc.text_or("formula-explorer-split", "Split"),
+                )
                 .clicked()
             {
                 session.set_julia_explorer_mode(JuliaExplorerMode::SplitView);
             }
         });
         let mut orbit_on = session.state().orbit_inspector_enabled;
-        if ui.checkbox(&mut orbit_on, "Orbit Inspector (O)").changed() {
+        if ui
+            .checkbox(
+                &mut orbit_on,
+                loc.text_or("formula-orbit-inspector", "Orbit Inspector (O)"),
+            )
+            .changed()
+        {
             session.set_orbit_inspector(orbit_on);
         }
 
@@ -459,14 +498,21 @@ impl InspectorSection for FormulaInspectorSection {
         // --- Complex Plane ---
         let active_plane = session.state().plane;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Complex Plane").strong());
-            if active_plane != PlaneTransform::Mu && ui.small_button("Reset (μ)").clicked() {
+            ui.label(RichText::new(loc.text_or("formula-plane-heading", "Complex Plane")).strong());
+            if active_plane != PlaneTransform::Mu
+                && ui
+                    .small_button(loc.text_or("formula-plane-reset", "Reset (μ)"))
+                    .clicked()
+            {
                 session.set_plane(PlaneTransform::Mu);
             }
         });
         ui.colored_label(
             ui.visuals().weak_text_color(),
-            "Shortcut: I cycles planes • Cmd/Ctrl+K to search",
+            loc.text_or(
+                "formula-plane-shortcut",
+                "Shortcut: I cycles planes • Cmd/Ctrl+K to search",
+            ),
         );
         ui.add_space(4.0);
 
@@ -485,12 +531,18 @@ impl InspectorSection for FormulaInspectorSection {
         if session.state().fractal_spec().supports_perturbation() {
             ui.colored_label(
                 ui.visuals().weak_text_color(),
-                "Deep-zoom perturbation & BLA active on μ (auto-engages past 1e13×).",
+                loc.text_or(
+                    "formula-note-perturbation",
+                    "Deep-zoom perturbation & BLA active on μ (auto-engages past 1e13×).",
+                ),
             );
         } else {
             ui.colored_label(
                 ui.visuals().weak_text_color(),
-                "Uses fast 4-wide f64 SIMD with pole guards and exact symmetry mirroring.",
+                loc.text_or(
+                    "formula-note-simd",
+                    "Uses fast 4-wide f64 SIMD with pole guards and exact symmetry mirroring.",
+                ),
             );
         }
     }

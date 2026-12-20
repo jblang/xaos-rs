@@ -91,13 +91,14 @@ impl InspectorSection for HistoryBookmarksSection {
     }
 
     fn show(&mut self, ctx: &mut InspectorUiContext<'_>, session: &mut SessionController) {
+        let loc = ctx.localizer;
         let Some(ui) = ctx.ui.as_deref_mut() else {
             return;
         };
 
         ui.add_space(10.0);
         ui.separator();
-        ui.label(RichText::new("Undo / Redo History").strong());
+        ui.label(RichText::new(loc.text_or("history-heading", "Undo / Redo History")).strong());
         ui.add_space(4.0);
 
         let can_undo = session.can_undo();
@@ -107,15 +108,17 @@ impl InspectorSection for HistoryBookmarksSection {
 
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(can_undo, egui::Button::new("Undo"))
-                .on_hover_text("Undo (Cmd/Ctrl+Z or u)")
+                .add_enabled(can_undo, egui::Button::new(loc.text_or("cmd-edit-undo", "Undo")))
+                .on_hover_text(loc.text_or("history-undo-tooltip", "Undo (Cmd/Ctrl+Z or u)"))
                 .clicked()
             {
                 session.undo();
             }
             if ui
-                .add_enabled(can_redo, egui::Button::new("Redo"))
-                .on_hover_text("Redo (Cmd/Ctrl+Shift+Z or Shift+U)")
+                .add_enabled(can_redo, egui::Button::new(loc.text_or("cmd-edit-redo", "Redo")))
+                .on_hover_text(
+                    loc.text_or("history-redo-tooltip", "Redo (Cmd/Ctrl+Shift+Z or Shift+U)"),
+                )
                 .clicked()
             {
                 session.redo();
@@ -217,17 +220,20 @@ impl InspectorSection for HistoryBookmarksSection {
 
         ui.add_space(10.0);
         ui.separator();
-        ui.label(RichText::new("Bookmarks & Favorites").strong());
+        ui.label(RichText::new(loc.text_or("bookmarks-heading", "Bookmarks & Favorites")).strong());
         ui.add_space(4.0);
 
         ui.horizontal(|ui| {
             let input_w = (ui.available_width() - 96.0).max(80.0);
             ui.add(
                 TextEdit::singleline(&mut self.bookmark_name_draft)
-                    .hint_text("Bookmark name...")
+                    .hint_text(loc.text_or("bookmarks-name-hint", "Bookmark name..."))
                     .desired_width(input_w),
             );
-            if ui.button("+ Save").clicked() {
+            if ui
+                .button(loc.text_or("bookmarks-save", "+ Save"))
+                .clicked()
+            {
                 let raw_name = self.bookmark_name_draft.trim();
                 let formula_label = session.state().formula.meta().display_name.to_string();
                 let zoom_label = format_magnification(session.viewport().zoom_factor());
@@ -250,7 +256,10 @@ impl InspectorSection for HistoryBookmarksSection {
                 };
                 self.notify_persist(&snapshot);
                 self.bookmark_name_draft.clear();
-                self.set_feedback(format!("Saved '{name}'"), false);
+                self.set_feedback(
+                    loc.text_args("bookmarks-saved", "Saved '{ $name }'", &[("name", &name)]),
+                    false,
+                );
             }
         });
 
@@ -284,7 +293,12 @@ impl InspectorSection for HistoryBookmarksSection {
                                         )
                                         .sense(Sense::click()),
                                     )
-                                    .on_hover_text("Click to jump to bookmark");
+                                    .on_hover_text(
+                                        loc.text_or(
+                                            "bookmarks-jump-tooltip",
+                                            "Click to jump to bookmark",
+                                        ),
+                                    );
                                 if name_resp.hovered() {
                                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                 }
@@ -296,14 +310,24 @@ impl InspectorSection for HistoryBookmarksSection {
                                     |ui| {
                                         if ui
                                             .small_button("×")
-                                            .on_hover_text("Remove bookmark")
+                                            .on_hover_text(
+                                                loc.text_or(
+                                                    "bookmarks-remove-tooltip",
+                                                    "Remove bookmark",
+                                                ),
+                                            )
                                             .clicked()
                                         {
                                             delete_idx = Some(idx);
                                         }
                                         if ui
                                             .small_button("URL")
-                                            .on_hover_text("Copy Position URL")
+                                            .on_hover_text(
+                                                loc.text_or(
+                                                    "cmd-edit-copy-position-url",
+                                                    "Copy Position URL",
+                                                ),
+                                            )
                                             .clicked()
                                         {
                                             copy_url = Some(bm.url.clone());
@@ -326,14 +350,24 @@ impl InspectorSection for HistoryBookmarksSection {
             match decode_position_url(&bm.url) {
                 Ok(state) => {
                     session.restore_state_with_history(format!("Bookmark: {}", bm.name), state);
-                    self.set_feedback(format!("Loaded '{}'", bm.name), false);
+                    self.set_feedback(
+                        loc.text_args(
+                            "bookmarks-loaded",
+                            "Loaded '{ $name }'",
+                            &[("name", &bm.name)],
+                        ),
+                        false,
+                    );
                 }
                 Err(e) => self.set_feedback(format!("Invalid bookmark URL: {e}"), true),
             }
         }
         if let Some(url) = copy_url {
             match platform::copy_to_clipboard(&url) {
-                Ok(()) => self.set_feedback("Copied bookmark URL", false),
+                Ok(()) => self.set_feedback(
+                    loc.text_or("bookmarks-url-copied", "Copied bookmark URL"),
+                    false,
+                ),
                 Err(e) => self.set_feedback(e, true),
             }
         }
@@ -346,7 +380,10 @@ impl InspectorSection for HistoryBookmarksSection {
                 guard.clone()
             };
             self.notify_persist(&snapshot);
-            self.set_feedback("Removed bookmark", false);
+            self.set_feedback(
+                loc.text_or("bookmarks-removed", "Removed bookmark"),
+                false,
+            );
         }
 
         if let Some((ref msg, is_err)) = self.feedback {

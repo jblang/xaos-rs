@@ -56,6 +56,7 @@ impl InspectorSection for CalcInspectorSection {
     }
 
     fn show(&mut self, ctx: &mut InspectorUiContext<'_>, session: &mut SessionController) {
+        let loc = ctx.localizer;
         let Some(ui) = ctx.ui.as_deref_mut() else {
             return;
         };
@@ -63,16 +64,24 @@ impl InspectorSection for CalcInspectorSection {
         let calc = session.state().calculation;
         let stats = session.last_stats();
 
-        ui.heading("Calculation & Precision");
+        ui.heading(loc.text_or("inspector-section-calc-quality", "Calculation & Precision"));
         ui.add_space(4.0);
-        ui.label(RichText::new("Iterations").strong());
+        ui.label(RichText::new(loc.text_or("calc-iterations", "Iterations")).strong());
 
         let is_manual = calc.manual_max_iterations.is_some();
         ui.horizontal(|ui| {
-            if ui.selectable_label(!is_manual, "Auto (Adaptive)").clicked() && is_manual {
+            if ui
+                .selectable_label(!is_manual, loc.text_or("calc-auto-adaptive", "Auto (Adaptive)"))
+                .clicked()
+                && is_manual
+            {
                 session.set_manual_max_iterations(None);
             }
-            if ui.selectable_label(is_manual, "Manual").clicked() && !is_manual {
+            if ui
+                .selectable_label(is_manual, loc.text_or("calc-manual", "Manual"))
+                .clicked()
+                && !is_manual
+            {
                 let current = session.effective_max_iterations();
                 session.set_manual_max_iterations(Some(current));
             }
@@ -82,22 +91,30 @@ impl InspectorSection for CalcInspectorSection {
             let mut iters = manual_val;
             let cap = session.state().calculation.max_iterations_cap.max(64);
             if ui
-                .add(Slider::new(&mut iters, 1..=cap).logarithmic(true).text("Max"))
+                .add(
+                    Slider::new(&mut iters, 1..=cap)
+                        .logarithmic(true)
+                        .text(loc.text_or("calc-max", "Max")),
+                )
                 .changed()
             {
                 session.set_manual_max_iterations(Some(iters));
             }
         } else {
-            let effective = session.effective_max_iterations();
+            let effective_s = session.effective_max_iterations().to_string();
             ui.label(
-                RichText::new(format!("Effective limit: {effective} iter"))
-                    .monospace()
-                    .small()
-                    .color(ui.visuals().weak_text_color()),
+                RichText::new(loc.text_args(
+                    "calc-effective-limit",
+                    "Effective limit: { $count } iter",
+                    &[("count", &effective_s)],
+                ))
+                .monospace()
+                .small()
+                .color(ui.visuals().weak_text_color()),
             );
             let mut mult = session.state().calculation.iter_multiplier;
             ui.horizontal(|ui| {
-                ui.label("Iteration Bias");
+                ui.label(loc.text_or("calc-iteration-bias", "Iteration Bias"));
                 if ui.small_button("1×").clicked() {
                     mult = 1.0;
                     session.set_iter_multiplier(1.0);
@@ -117,12 +134,14 @@ impl InspectorSection for CalcInspectorSection {
 
         ui.add_space(8.0);
         ui.separator();
-        ui.label(RichText::new("Escape & Acceleration").strong());
+        ui.label(
+            RichText::new(loc.text_or("calc-escape-heading", "Escape & Acceleration")).strong(),
+        );
         ui.add_space(4.0);
 
         let mut bailout = session.state().calculation.bailout_radius_sq;
         ui.horizontal(|ui| {
-            ui.label("Bailout²");
+            ui.label(loc.text_or("calc-bailout", "Bailout²"));
             for preset in [4.0, 256.0, 1024.0] {
                 if ui.small_button(format!("{preset:.0}")).clicked() {
                     bailout = preset;
@@ -139,7 +158,10 @@ impl InspectorSection for CalcInspectorSection {
 
         let mut periodicity = session.state().calculation.use_periodicity;
         if ui
-            .checkbox(&mut periodicity, "Periodicity Checking")
+            .checkbox(
+                &mut periodicity,
+                loc.text_or("calc-periodicity", "Periodicity Checking"),
+            )
             .changed()
         {
             session.set_use_periodicity(periodicity);
@@ -147,7 +169,10 @@ impl InspectorSection for CalcInspectorSection {
 
         let mut adaptive_guess = session.state().calculation.adaptive_solid_guess;
         if ui
-            .checkbox(&mut adaptive_guess, "Adaptive Solid Guessing")
+            .checkbox(
+                &mut adaptive_guess,
+                loc.text_or("calc-adaptive-guess", "Adaptive Solid Guessing"),
+            )
             .changed()
         {
             session.set_adaptive_solid_guess(adaptive_guess);
@@ -155,9 +180,17 @@ impl InspectorSection for CalcInspectorSection {
 
         if !adaptive_guess {
             let mut range = session.state().calculation.solid_guess_range;
-            let suffix = if range == 0 { " (exact)" } else { " px" };
+            let suffix = if range == 0 {
+                format!(" {}", loc.text_or("calc-exact", "(exact)"))
+            } else {
+                " px".to_string()
+            };
             if ui
-                .add(Slider::new(&mut range, 0..=8).text("Guess Range").suffix(suffix))
+                .add(
+                    Slider::new(&mut range, 0..=8)
+                        .text(loc.text_or("calc-guess-range", "Guess Range"))
+                        .suffix(suffix),
+                )
                 .changed()
             {
                 session.set_solid_guess_range(range);
@@ -166,11 +199,20 @@ impl InspectorSection for CalcInspectorSection {
 
         ui.add_space(8.0);
         ui.separator();
-        ui.label(RichText::new("Perturbation & Telemetry").strong());
+        ui.label(
+            RichText::new(loc.text_or("calc-perturbation-heading", "Perturbation & Telemetry"))
+                .strong(),
+        );
         ui.add_space(4.0);
 
         let mut force_pert = session.state().calculation.force_perturbation;
-        if ui.checkbox(&mut force_pert, "Force Perturbation").changed() {
+        if ui
+            .checkbox(
+                &mut force_pert,
+                loc.text_or("calc-force-perturbation", "Force Perturbation"),
+            )
+            .changed()
+        {
             session.set_force_perturbation(force_pert);
         }
 
@@ -180,44 +222,47 @@ impl InspectorSection for CalcInspectorSection {
             .spacing([12.0, 4.0])
             .striped(true)
             .show(ui, |ui| {
-                ui.label("Engine");
+                ui.label(loc.text_or("calc-engine", "Engine"));
                 ui.label(
                     RichText::new(if stats.used_perturbation {
-                        "PERT (arbitrary)"
+                        loc.text_or("calc-engine-pert", "PERT (arbitrary)")
                     } else {
-                        "f64 (4-wide SIMD)"
+                        loc.text_or("calc-engine-simd", "f64 (4-wide SIMD)")
                     })
                     .monospace(),
                 );
                 ui.end_row();
 
                 if stats.used_perturbation {
-                    ui.label("Ref Orbit");
+                    ui.label(loc.text_or("calc-ref-orbit", "Ref Orbit"));
                     ui.label(RichText::new(format!("{} pts", stats.ref_orbit_len)).monospace());
                     ui.end_row();
                 }
 
-                ui.label("Guess Range");
+                ui.label(loc.text_or("calc-guess-range", "Guess Range"));
                 ui.label(RichText::new(format!("{}", stats.effective_guess_range)).monospace());
                 ui.end_row();
 
-                ui.label("DP Reuse");
+                ui.label(loc.text_or("calc-dp-reuse", "DP Reuse"));
                 ui.label(RichText::new(format!("{:.1}%", stats.reuse_percent())).monospace());
                 ui.end_row();
 
-                ui.label("Solid Guessed");
+                ui.label(loc.text_or("calc-solid-guessed", "Solid Guessed"));
                 ui.label(
                     RichText::new(format!("{:.1}%", stats.solid_guess_percent())).monospace(),
                 );
                 ui.end_row();
 
-                ui.label("Frame Time");
+                ui.label(loc.text_or("calc-frame-time", "Frame Time"));
                 ui.label(RichText::new(format!("{:.2} ms", session.last_frame_ms())).monospace());
                 ui.end_row();
             });
 
         ui.add_space(8.0);
-        if ui.button("Force Recalculate").clicked() {
+        if ui
+            .button(loc.text_or("calc-force-recalculate", "Force Recalculate"))
+            .clicked()
+        {
             session.force_recalculate();
         }
     }

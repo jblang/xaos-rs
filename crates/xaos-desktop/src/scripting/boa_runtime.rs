@@ -1453,11 +1453,53 @@ fn build_sandboxed_context() -> JsResult<Context> {
         })
     });
 
+    fn lookup_dict_string(
+        obj: &boa_engine::JsObject,
+        key: &str,
+        ctx: &mut Context,
+    ) -> JsResult<Option<String>> {
+        let v = obj.get(js_string!(key), ctx)?;
+        if v.is_string() {
+            Ok(Some(v.to_string(ctx)?.to_std_string_escaped()))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn resolve_localized_text(val: &JsValue, ctx: &mut Context) -> JsResult<String> {
+        if val.is_string() {
+            return Ok(val.to_string(ctx)?.to_std_string_escaped());
+        }
+        if let Some(obj) = val.as_object() {
+            let locale = with_bridge(|b| Ok(b.cached_locale.clone()))?;
+            let trimmed = locale.trim().replace('_', "-");
+            let lower = trimmed.to_ascii_lowercase();
+            let primary = lower.split('-').next().unwrap_or("en");
+
+            let mut candidates: Vec<&str> = Vec::with_capacity(5);
+            for cand in [trimmed.as_str(), lower.as_str(), primary, "en", "en-US"] {
+                if !cand.is_empty() && !candidates.contains(&cand) {
+                    candidates.push(cand);
+                }
+            }
+            for cand in candidates {
+                if let Some(found) = lookup_dict_string(&obj, cand, ctx)? {
+                    return Ok(found);
+                }
+            }
+            for prop_key in obj.own_property_keys(ctx)? {
+                let v = obj.get(prop_key, ctx)?;
+                if v.is_string() {
+                    return Ok(v.to_string(ctx)?.to_std_string_escaped());
+                }
+            }
+            return Ok(String::new());
+        }
+        Ok(val.to_string(ctx)?.to_std_string_escaped())
+    }
+
     let set_subtitle = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let text = args
-            .get_or_undefined(0)
-            .to_string(ctx)?
-            .to_std_string_escaped();
+        let text = resolve_localized_text(&args.get_or_undefined(0), ctx)?;
         let char_count = text.chars().count();
         let mut item = TextItem::subtitle(text);
         if let Some(opts) = args.get_or_undefined(1).as_object() {
@@ -1568,10 +1610,7 @@ fn build_sandboxed_context() -> JsResult<Context> {
     });
 
     let notify = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let msg = args
-            .get_or_undefined(0)
-            .to_string(ctx)?
-            .to_std_string_escaped();
+        let msg = resolve_localized_text(&args.get_or_undefined(0), ctx)?;
         let dur_v = args.get_or_undefined(1);
         let duration_secs = if dur_v.is_number() {
             dur_v.to_number(ctx)? as f32
@@ -2291,5 +2330,166 @@ mod tests {
             }
         }
         assert!(saw_scene, "did not reach the mset scene after cat-nat7");
+    }
+
+    #[test]
+    fn boa_localized_subtitle_dict_resolution_and_fallback() {
+        let mut session = SessionController::new();
+        let mut overlay = OverlayScene::new();
+
+        let dict_script = r#"
+            overlay.setSubtitle({ en: "Hello", es: "Hola" }, { pos: "bottom" });
+        "#;
+        let en_loc = Localizer::for_locale("en-US");
+        let es_loc = Localizer::for_locale("es");
+        let tr_loc = Localizer::for_locale("tr");
+
+        let mut rt = BoaScriptRuntime::new();
+        rt.load_script("dict_en", dict_script, &mut session, &mut overlay, &en_loc)
+            .expect("en loads");
+        assert_eq!(overlay.subtitles[0].text, "Hello");
+
+        rt.load_script("dict_es", dict_script, &mut session, &mut overlay, &es_loc)
+            .expect("es loads");
+        assert_eq!(overlay.subtitles[0].text, "Hola");
+
+        rt.load_script("dict_tr", dict_script, &mut session, &mut overlay, &tr_loc)
+            .expect("tr loads");
+        assert_eq!(overlay.subtitles[0].text, "Hello");
+
+        let exact_script = r#"
+            overlay.setSubtitle({ "en-US": "US", en: "Generic" }, { pos: "bottom" });
+        "#;
+        rt.load_script("exact_en_us", exact_script, &mut session, &mut overlay, &en_loc)
+            .expect("exact en-US loads");
+        assert_eq!(overlay.subtitles[0].text, "US");
+
+        let no_en_script = r#"
+            overlay.setSubtitle({ hu: "Szia" }, { pos: "bottom" });
+        "#;
+        rt.load_script("no_en", no_en_script, &mut session, &mut overlay, &en_loc)
+            .expect("no-en dict loads");
+        assert_eq!(overlay.subtitles[0].text, "Szia");
+
+        let sleep_script = r#"
+            overlay.setLettersPerSec(10);
+            overlay.setSubtitle({ en: "Hi", es: "Hola mucho gusto amigo" }, { pos: "bottom" });
+            await overlay.textSleep();
+        "#;
+        rt.load_script("sleep_en", sleep_script, &mut session, &mut overlay, &en_loc)
+            .expect("sleep en loads");
+        let en_dur = rt.total_duration_secs().expect("en finite duration");
+
+        rt.load_script("sleep_es", sleep_script, &mut session, &mut overlay, &es_loc)
+            .expect("sleep es loads");
+        let es_dur = rt.total_duration_secs().expect("es finite duration");
+        assert!(
+            es_dur > en_dur,
+            "expected longer duration in es ({es_dur}) than en ({en_dur})"
+        );
+
+        let mset = crate::bundled_assets::find_bundled_tutorial("mset").expect("mset");
+        assert!(
+            !mset.content.contains("t(\"cat-"),
+            "mset tutorial must not contain t(\"cat- lookups"
+        );
+        rt.load_script(mset.title, mset.content, &mut session, &mut overlay, &en_loc)
+            .expect("mset loads in en-US");
+        assert_eq!(
+            overlay.subtitles[0].text,
+            "Undoubtedly the most famous fractal is.."
+        );
+        rt.load_script(mset.title, mset.content, &mut session, &mut overlay, &es_loc)
+            .expect("mset loads in es");
+        assert_eq!(
+            overlay.subtitles[0].text,
+            "Sin lugar a dudas el fractal\nmás famoso es..."
+        );
+    }
+
+    #[test]
+    fn all_tutorial_subtitle_dicts_cover_all_supported_languages() {
+        use crate::bundled_assets::BUNDLED_TUTORIALS;
+        use crate::i18n::SUPPORTED_LOCALES;
+
+        let expected_langs: Vec<&str> = SUPPORTED_LOCALES
+            .iter()
+            .map(|info| if info.code == "en-US" { "en" } else { info.code })
+            .collect();
+
+        let mut total_dicts = 0usize;
+        for tut in BUNDLED_TUTORIALS {
+            let mut rest = tut.content;
+            while let Some(idx) = rest.find("overlay.setSubtitle({\n") {
+                let after = &rest[idx + "overlay.setSubtitle({\n".len()..];
+                let end = after
+                    .find("\n}, ")
+                    .unwrap_or_else(|| panic!("unterminated subtitle dict in {}", tut.id));
+                let body = &after[..end];
+                let mut found_keys = std::collections::BTreeSet::new();
+                for line in body.lines() {
+                    let trimmed = line.trim();
+                    if let Some(after_q) = trimmed.strip_prefix('"') {
+                        if let Some((lang, _)) = after_q.split_once("\": ") {
+                            found_keys.insert(lang);
+                        }
+                    }
+                }
+                for lang in &expected_langs {
+                    assert!(
+                        found_keys.contains(lang),
+                        "tutorial {} subtitle #{} missing language '{}'",
+                        tut.id,
+                        total_dicts,
+                        lang
+                    );
+                }
+                total_dicts += 1;
+                rest = &after[end..];
+            }
+        }
+        assert!(total_dicts > 900, "expected >900 subtitle dicts, got {total_dicts}");
+
+        let mset = crate::bundled_assets::find_bundled_tutorial("mset").expect("mset");
+        let en_text = "Undoubtedly the most famous fractal is..";
+        for code in [
+            "ar", "bn", "he", "hi", "hy", "id", "is", "ja", "ko", "nl", "pl", "sk", "sr", "sv",
+            "tr", "uk", "vi", "zh", "zh-TW",
+        ] {
+            let mut rt = BoaScriptRuntime::new();
+            let mut session = SessionController::new();
+            let mut overlay = OverlayScene::new();
+            let loc = Localizer::for_locale(code);
+            rt.load_script(mset.title, mset.content, &mut session, &mut overlay, &loc)
+                .unwrap_or_else(|e| panic!("mset failed in {code}: {e}"));
+            assert_eq!(overlay.subtitles.len(), 1);
+            assert_ne!(
+                overlay.subtitles[0].text, en_text,
+                "mset first subtitle stayed English in locale {code}"
+            );
+        }
+
+        // Verify Traditional Chinese resolves distinctly from Simplified Chinese.
+        let mut rt = BoaScriptRuntime::new();
+        let mut session = SessionController::new();
+        let mut overlay_zh = OverlayScene::new();
+        let mut overlay_tw = OverlayScene::new();
+        rt.load_script(
+            mset.title,
+            mset.content,
+            &mut session,
+            &mut overlay_zh,
+            &Localizer::for_locale("zh"),
+        )
+        .expect("mset loads in zh");
+        rt.load_script(
+            mset.title,
+            mset.content,
+            &mut session,
+            &mut overlay_tw,
+            &Localizer::for_locale("zh-TW"),
+        )
+        .expect("mset loads in zh-TW");
+        assert_ne!(overlay_zh.subtitles[0].text, overlay_tw.subtitles[0].text);
     }
 }

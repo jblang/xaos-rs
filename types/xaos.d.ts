@@ -77,6 +77,8 @@ declare global {
     alpha?: number;
   }
 
+  type LocalizedText = string | Record<string, string>;
+
   const ease: {
     readonly linear: "linear";
     readonly smoothInOut: "smoothInOut";
@@ -121,7 +123,7 @@ declare global {
   const overlay: {
     addLine(line: LineCoords): LineHandle;
     clearLines(): void;
-    setSubtitle(text: string, options?: SubtitleOptions): void;
+    setSubtitle(text: LocalizedText, options?: SubtitleOptions): void;
     clearSubtitle(): void;
     clearScreen(): void;
     display(): void;
@@ -129,7 +131,7 @@ declare global {
     textSleepDuration(): number;
     textSleep(): Promise<void>;
     setGrid(enabled: boolean): void;
-    notify(message: string, durationSecs?: number): void;
+    notify(message: LocalizedText, durationSecs?: number): void;
   };
 
   /** Non-blocking delay driven by the deterministic VirtualClock. */

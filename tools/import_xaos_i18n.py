@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# Offline importer converting XaoS Qt Linguist (.ts) and tutorial catalog (.cat)
-# files into Mozilla Fluent (.ftl) resources under crates/xaos-desktop/locales/.
+# Offline importer converting XaoS Qt Linguist (.ts) files into Mozilla
+# Fluent (.ftl) resources under crates/xaos-desktop/locales/.
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ import xml.etree.ElementTree as ET
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 XAOS_I18N_DIR = REPO_ROOT / "XaoS" / "i18n"
-XAOS_CAT_DIR = REPO_ROOT / "XaoS" / "catalogs"
 OUT_LOCALES_DIR = REPO_ROOT / "crates" / "xaos-desktop" / "locales"
 
 # XaoS filename code -> BCP 47 locale directory code.
@@ -230,72 +229,11 @@ def parse_ts_file(path: pathlib.Path) -> tuple[dict[str, str], dict[str, str]]:
     return studio, raw_entries
 
 
-def parse_cat_file(path: pathlib.Path) -> dict[str, str]:
-    """Parses XaoS's `identifier \"multiline value\"` tutorial catalog files."""
-    entries: dict[str, str] = {}
-    if not path.is_file():
-        return entries
-
-    text = path.read_text(encoding="utf-8", errors="replace")
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if ch.isspace():
-            i += 1
-            continue
-        if ch == "#":
-            while i < n and text[i] != "\n":
-                i += 1
-            continue
-
-        key_start = i
-        while i < n and not text[i].isspace() and text[i] != '"':
-            i += 1
-        raw_key = text[key_start:i].strip()
-        while i < n and text[i].isspace():
-            i += 1
-        if i >= n or text[i] != '"':
-            while i < n and text[i] != "\n":
-                i += 1
-            continue
-
-        i += 1  # opening quote
-        buf: list[str] = []
-        while i < n:
-            c = text[i]
-            if c == "\\" and i + 1 < n:
-                nxt = text[i + 1]
-                if nxt == '"':
-                    buf.append('"')
-                elif nxt == "\\":
-                    buf.append("\\")
-                elif nxt == "n":
-                    buf.append("\n")
-                else:
-                    buf.append(nxt)
-                i += 2
-                continue
-            if c == '"':
-                i += 1
-                break
-            buf.append(c)
-            i += 1
-
-        val = "".join(buf).strip()
-        ftl_key = sanitize_id(raw_key, "cat-")
-        if ftl_key and val and ftl_key not in entries:
-            entries[ftl_key] = val
-
-    return entries
-
-
 def write_locale_ftl(
     locale_code: str,
     studio_entries: dict[str, str],
     xaos_ui_entries: dict[str, str],
-    cat_entries: dict[str, str],
-) -> tuple[int, int, int]:
+) -> tuple[int, int]:
     out_dir = OUT_LOCALES_DIR / locale_code
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / "main.ftl"
@@ -327,37 +265,23 @@ def write_locale_ftl(
             lines.append(format_fluent_entry(k, v).rstrip("\n"))
             ui_count += 1
 
-    cat_count = 0
-    if cat_entries:
-        lines.append("")
-        lines.append("# --- Imported XaoS Tutorial Catalog (.cat) ---")
-        for k, v in sorted(cat_entries.items()):
-            if k in seen:
-                continue
-            seen.add(k)
-            lines.append(format_fluent_entry(k, v).rstrip("\n"))
-            cat_count += 1
-
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return studio_count, ui_count, cat_count
+    return studio_count, ui_count
 
 
 def main() -> None:
     OUT_LOCALES_DIR.mkdir(parents=True, exist_ok=True)
 
-    # English (en-US): full studio keys + en.cat
-    en_cats = parse_cat_file(XAOS_CAT_DIR / "en.cat")
-    sc, uc, cc = write_locale_ftl("en-US", ENGLISH_STUDIO_STRINGS, {}, en_cats)
-    print(f"en-US: studio={sc}, ts={uc}, cat={cc}")
+    # English (en-US): full studio keys
+    sc, uc = write_locale_ftl("en-US", ENGLISH_STUDIO_STRINGS, {})
+    print(f"en-US: studio={sc}, ts={uc}")
 
-    # All 19 XaoS .ts locales (plus matching .cat files where present).
+    # All 19 XaoS .ts locales.
     for xaos_code, bcp47 in sorted(LOCALE_CODE_MAP.items()):
         ts_path = XAOS_I18N_DIR / f"XaoS_{xaos_code}.ts"
-        cat_path = XAOS_CAT_DIR / f"{xaos_code}.cat"
         studio, ui = parse_ts_file(ts_path)
-        cats = parse_cat_file(cat_path)
-        sc, uc, cc = write_locale_ftl(bcp47, studio, ui, cats)
-        print(f"{bcp47:5s} (from {xaos_code}): studio={sc}, ts={uc}, cat={cc}")
+        sc, uc = write_locale_ftl(bcp47, studio, ui)
+        print(f"{bcp47:5s} (from {xaos_code}): studio={sc}, ts={uc}")
 
 
 if __name__ == "__main__":

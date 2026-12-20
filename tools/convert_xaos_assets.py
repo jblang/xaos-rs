@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 XAOS_EXAMPLES = ROOT / "XaoS" / "examples"
 XAOS_TUTORIAL = ROOT / "XaoS" / "tutorial"
+XAOS_CATALOGS = ROOT / "XaoS" / "catalogs"
 OUT_EXAMPLES = ROOT / "crates" / "xaos-desktop" / "assets" / "examples"
 OUT_TUTORIALS = ROOT / "crates" / "xaos-desktop" / "assets" / "tutorials"
 OUT_RS = ROOT / "crates" / "xaos-desktop" / "src" / "bundled_assets.rs"
@@ -497,7 +498,91 @@ def format_line_coord(val, mode: str) -> str:
     return f"{parse_float(val, 0.0):.6f}".rstrip("0").rstrip(".") or "0"
 
 
-def convert_tutorial(xaf_path: Path):
+def parse_cat_file(path: Path) -> dict[str, str]:
+    """Parses XaoS's `identifier \"multiline value\"` tutorial catalog files."""
+    entries: dict[str, str] = {}
+    if not path.is_file():
+        return entries
+
+    text = path.read_text(encoding="utf-8", errors="replace")
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch.isspace():
+            i += 1
+            continue
+        if ch == "#":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+
+        key_start = i
+        while i < n and not text[i].isspace() and text[i] != '"':
+            i += 1
+        raw_key = text[key_start:i].strip()
+        while i < n and text[i].isspace():
+            i += 1
+        if i >= n or text[i] != '"':
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+
+        i += 1  # opening quote
+        buf: list[str] = []
+        while i < n:
+            c = text[i]
+            if c == "\\" and i + 1 < n:
+                nxt = text[i + 1]
+                if nxt == '"':
+                    buf.append('"')
+                elif nxt == "\\":
+                    buf.append("\\")
+                elif nxt == "n":
+                    buf.append("\n")
+                else:
+                    buf.append(nxt)
+                i += 2
+                continue
+            if c == '"':
+                i += 1
+                break
+            buf.append(c)
+            i += 1
+
+        val = "".join(buf).strip()
+        if raw_key and val and raw_key not in entries:
+            entries[raw_key] = val
+
+    return entries
+
+
+def load_catalogs() -> dict[str, dict[str, str]]:
+    """Loads all XaoS/catalogs/*.cat keyed by message id -> {lang: text}."""
+    by_lang: dict[str, dict[str, str]] = {}
+    all_keys: set[str] = set()
+    for cat_path in sorted(XAOS_CATALOGS.glob("*.cat")):
+        lang = cat_path.stem
+        entries = parse_cat_file(cat_path)
+        by_lang[lang] = entries
+        all_keys.update(entries.keys())
+
+    ordered_langs = (["en"] if "en" in by_lang else []) + sorted(
+        l for l in by_lang if l != "en"
+    )
+    catalogs: dict[str, dict[str, str]] = {}
+    for key in all_keys:
+        translations: dict[str, str] = {}
+        for lang in ordered_langs:
+            val = by_lang[lang].get(key)
+            if val is not None:
+                translations[lang] = val
+        if translations:
+            catalogs[key] = translations
+    return catalogs
+
+
+def convert_tutorial(xaf_path: Path, catalogs: dict[str, dict[str, str]]):
     forms = expand_xaf_forms(xaf_path, set())
     lines = [
         f"// Converted from XaoS tutorial/{xaf_path.name}",
@@ -799,11 +884,17 @@ def convert_tutorial(xaf_path: Path):
                 text_pos = "center" if po == "middle" else po
         elif cmd == "message" and args:
             key = sym_str(args[0])
-            ftl_key = f"cat-{key}"
             opts = f'pos: {js_str(text_pos)}, align: {js_str(text_align)}'
             if subtitle_color:
                 opts += f', color: {js_str(subtitle_color)}'
-            lines.append(f'overlay.setSubtitle(t({js_str(ftl_key)}), {{ {opts} }});')
+            translations = catalogs.get(key)
+            if translations:
+                lines.append("overlay.setSubtitle({")
+                for lang, val in translations.items():
+                    lines.append(f"  {js_str(lang)}: {js_str(val)},")
+                lines.append(f"}}, {{ {opts} }});")
+            else:
+                lines.append(f'overlay.setSubtitle({js_str(key)}, {{ {opts} }});')
         elif cmd == "text" and args:
             txt = sym_str(args[0])
             opts = f'pos: {js_str(text_pos)}, align: {js_str(text_align)}'
@@ -878,9 +969,10 @@ def main():
         out_file.write_text(content, encoding="utf-8")
         examples.append((slug, title, author, out_file.name))
 
+    catalogs = load_catalogs()
     tutorials = []
     for path in sorted(XAOS_TUTORIAL.glob("*.xaf")):
-        slug, title, content = convert_tutorial(path)
+        slug, title, content = convert_tutorial(path, catalogs)
         out_file = OUT_TUTORIALS / f"{slug}.js"
         out_file.write_text(content, encoding="utf-8")
         tutorials.append((slug, title, "tutorial", out_file.name))

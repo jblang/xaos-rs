@@ -22,6 +22,8 @@ use std::path::PathBuf;
 
 use xaos_core::nav::SessionController;
 
+use crate::i18n::Localizer;
+
 /// Task-oriented tabs inside the collapsible Inspector sidebar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum InspectorTab {
@@ -101,16 +103,18 @@ impl std::error::Error for RegistryError {}
 pub struct InspectorUiContext<'a> {
     pub active_tab: InspectorTab,
     pub locale: &'a str,
+    pub localizer: &'a Localizer,
     #[cfg(feature = "gui")]
     pub ui: Option<&'a mut egui::Ui>,
 }
 
 impl<'a> InspectorUiContext<'a> {
     /// Creates a headless context for unit tests or non-GUI callers.
-    pub fn headless(active_tab: InspectorTab, locale: &'a str) -> Self {
+    pub fn headless(active_tab: InspectorTab, localizer: &'a Localizer) -> Self {
         Self {
             active_tab,
-            locale,
+            locale: localizer.active_locale(),
+            localizer,
             #[cfg(feature = "gui")]
             ui: None,
         }
@@ -118,12 +122,27 @@ impl<'a> InspectorUiContext<'a> {
 
     /// Creates a context backed by a live `egui::Ui`.
     #[cfg(feature = "gui")]
-    pub fn with_egui(active_tab: InspectorTab, locale: &'a str, ui: &'a mut egui::Ui) -> Self {
+    pub fn with_egui(
+        active_tab: InspectorTab,
+        localizer: &'a Localizer,
+        ui: &'a mut egui::Ui,
+    ) -> Self {
         Self {
             active_tab,
-            locale,
+            locale: localizer.active_locale(),
+            localizer,
             ui: Some(ui),
         }
+    }
+
+    #[inline]
+    pub fn t(&self, key: &str, fallback: &str) -> String {
+        self.localizer.text_or(key, fallback)
+    }
+
+    #[inline]
+    pub fn t_args(&self, key: &str, fallback: &str, args: &[(&str, &str)]) -> String {
+        self.localizer.text_args(key, fallback, args)
     }
 }
 
@@ -671,7 +690,8 @@ mod tests {
         assert_eq!(reg.section_ids(), vec!["view.a", "view.b", "color.main"]);
 
         let mut session = SessionController::new();
-        let mut ctx = InspectorUiContext::headless(InspectorTab::Fractal, "en-US");
+        let loc = Localizer::for_locale("en-US");
+        let mut ctx = InspectorUiContext::headless(InspectorTab::Fractal, &loc);
         reg.show_tab(InspectorTab::View, &mut ctx, &mut session);
         assert_eq!(*log.lock().unwrap(), vec!["view.a", "view.b"]);
     }

@@ -189,7 +189,8 @@ pub fn show_telemetry_hud(
         "— ms".to_string()
     };
 
-    let iter_label = format!("{} iter", stats.max_iterations);
+    let iter_s = stats.max_iterations.to_string();
+    let iter_label = localizer.text_args("hud-iter-unit", "{ $count } iter", &[("count", &iter_s)]);
     let palette_name = session.active_palette_name();
     let swatch = sample_palette_swatch(session.active_palette(), 14);
     let auto_active = session.auto_zoom().is_some();
@@ -215,34 +216,35 @@ pub fn show_telemetry_hud(
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
 
-                    if hud_chip(ui, &zoom_label, "Open View tab (magnification)", None) {
+                    let zoom_tip = localizer.text_or(
+                        "hud-tooltip-zoom",
+                        "Open View tab (magnification)",
+                    );
+                    if hud_chip(ui, &zoom_label, &zoom_tip, None) {
                         action = Some(HudAction::FocusTab(InspectorTab::View));
                     }
                     chip_divider(ui);
-                    if hud_chip(
-                        ui,
-                        &engine_label,
+                    let engine_tip = localizer.text_or(
+                        "hud-tooltip-engine",
                         "Open Effects & Quality tab (precision engine)",
-                        engine_accent,
-                    ) {
+                    );
+                    if hud_chip(ui, &engine_label, &engine_tip, engine_accent) {
                         action = Some(HudAction::FocusTab(InspectorTab::EffectsQuality));
                     }
                     chip_divider(ui);
-                    if hud_chip(
-                        ui,
-                        &perf_label,
+                    let perf_tip = localizer.text_or(
+                        "hud-tooltip-perf",
                         "Open Effects & Quality tab (render timing)",
-                        None,
-                    ) {
+                    );
+                    if hud_chip(ui, &perf_label, &perf_tip, None) {
                         action = Some(HudAction::FocusTab(InspectorTab::EffectsQuality));
                     }
                     chip_divider(ui);
-                    if hud_chip(
-                        ui,
-                        &iter_label,
+                    let iter_tip = localizer.text_or(
+                        "hud-tooltip-iter",
                         "Open Effects & Quality tab (max iterations)",
-                        None,
-                    ) {
+                    );
+                    if hud_chip(ui, &iter_label, &iter_tip, None) {
                         action = Some(HudAction::FocusTab(InspectorTab::EffectsQuality));
                     }
                     chip_divider(ui);
@@ -262,19 +264,29 @@ pub fn show_telemetry_hud(
                     if plane != xaos_core::fractal::PlaneTransform::Mu {
                         formula_label.push_str(&format!(" · {}", plane.display_name()));
                     }
-                    if hud_chip(ui, &formula_label, "Open Fractal tab (formula & plane)", None) {
+                    let formula_tip = localizer.text_or(
+                        "hud-tooltip-formula",
+                        "Open Fractal tab (formula & plane)",
+                    );
+                    if hud_chip(ui, &formula_label, &formula_tip, None) {
                         action = Some(HudAction::FocusTab(InspectorTab::Fractal));
                     }
                     chip_divider(ui);
-                    if palette_chip(ui, palette_name, &swatch, "Open Color tab (palette)") {
+                    let pal_tip = localizer.text_or(
+                        "hud-tooltip-palette",
+                        "Open Color tab (palette)",
+                    );
+                    if palette_chip(ui, palette_name, &swatch, &pal_tip) {
                         action = Some(HudAction::FocusTab(InspectorTab::Color));
                     }
                     if session.autopilot_enabled() {
                         chip_divider(ui);
+                        let ap_label = localizer.text_or("hud-chip-autopilot", "AUTOPILOT ×");
+                        let ap_tip = localizer.text_or("hud-autopilot-stop", "Stop autopilot (a)");
                         if hud_chip(
                             ui,
-                            "AUTOPILOT ×",
-                            "Stop autopilot (a)",
+                            &ap_label,
+                            &ap_tip,
                             Some(Color32::from_rgb(130, 230, 175)),
                         ) {
                             action = Some(HudAction::StopAutopilot);
@@ -282,10 +294,15 @@ pub fn show_telemetry_hud(
                     }
                     if auto_active {
                         chip_divider(ui);
+                        let auto_label = localizer.text_or("hud-chip-auto", "AUTO ×");
+                        let auto_tip = localizer.text_or(
+                            "hud-autozoom-cancel",
+                            "Cancel auto-zoom (Space / Esc)",
+                        );
                         if hud_chip(
                             ui,
-                            "AUTO ×",
-                            "Cancel auto-zoom (Space / Esc)",
+                            &auto_label,
+                            &auto_tip,
                             Some(Color32::from_rgb(255, 200, 110)),
                         ) {
                             action = Some(HudAction::CancelAutoZoom);

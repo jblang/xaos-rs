@@ -92,6 +92,20 @@ impl CommandCategory {
             Self::Help => "Help",
         }
     }
+
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::File => "cmd-category-file",
+            Self::Edit => "cmd-category-edit",
+            Self::Navigation => "cmd-category-navigation",
+            Self::View => "cmd-category-view",
+            Self::Fractal => "cmd-category-fractal",
+            Self::Color => "cmd-category-color",
+            Self::Calculation => "cmd-category-calculation",
+            Self::Window => "cmd-category-window",
+            Self::Help => "cmd-category-help",
+        }
+    }
 }
 
 /// Platform-agnostic keyboard modifiers (`primary` = Cmd on macOS, Ctrl elsewhere).

@@ -89,6 +89,7 @@ impl InspectorSection for TutorialsInspectorSection {
     }
 
     fn show(&mut self, ctx: &mut InspectorUiContext<'_>, _session: &mut SessionController) {
+        let loc = ctx.localizer;
         let Some(ui) = ctx.ui.as_deref_mut() else {
             return;
         };
@@ -105,37 +106,57 @@ impl InspectorSection for TutorialsInspectorSection {
 
         let mut actions = Vec::new();
 
-        ui.heading("Scripts & Examples");
+        ui.heading(loc.text_or("inspector-section-tutorials", "Scripts & Examples"));
         ui.add_space(4.0);
-        ui.label(RichText::new("JavaScript Recording & Console").strong());
+        ui.label(
+            RichText::new(loc.text_or("scripts-recording-heading", "JavaScript Recording & Console"))
+                .strong(),
+        );
         ui.add_space(3.0);
 
         ui.horizontal_wrapped(|ui| {
             if is_rec {
+                let count_s = rec_events.to_string();
+                let stop_lbl = loc.text_args(
+                    "scripts-stop-save",
+                    "■ Stop & Save ({ $count })",
+                    &[("count", &count_s)],
+                );
                 if ui
-                    .button(
-                        RichText::new(format!("■ Stop & Save ({rec_events})"))
-                            .color(Color32::from_rgb(255, 130, 130)),
-                    )
+                    .button(RichText::new(stop_lbl).color(Color32::from_rgb(255, 130, 130)))
                     .clicked()
                 {
                     actions.push(ScriptUiAction::StopAndSaveRecording);
                 }
-            } else if ui.button("● Record .js").clicked() {
+            } else if ui
+                .button(loc.text_or("scripts-record", "● Record .js"))
+                .clicked()
+            {
                 actions.push(ScriptUiAction::StartRecording);
             }
             if ui
-                .add_enabled(has_rec && !is_rec, egui::Button::new("Play Recorded"))
+                .add_enabled(
+                    has_rec && !is_rec,
+                    egui::Button::new(loc.text_or("scripts-play-recorded", "Play Recorded")),
+                )
                 .clicked()
             {
                 actions.push(ScriptUiAction::PlayRecorded);
             }
-            if ui.button("Open .js...").clicked() {
+            if ui
+                .button(loc.text_or("scripts-open-js", "Open .js..."))
+                .clicked()
+            {
                 actions.push(ScriptUiAction::OpenScriptDialog);
             }
             if ui
-                .button("JS Console")
-                .on_hover_text("Toggle JS Console (Cmd/Ctrl+Shift+J)")
+                .button(loc.text_or("cmd-window-js-console", "JS Console"))
+                .on_hover_text(
+                    loc.text_or(
+                        "scripts-console-tooltip",
+                        "Toggle JS Console (Cmd/Ctrl+Shift+J)",
+                    ),
+                )
                 .clicked()
             {
                 actions.push(ScriptUiAction::ToggleConsole);
@@ -146,18 +167,32 @@ impl InspectorSection for TutorialsInspectorSection {
             ui.add_space(2.0);
             ui.colored_label(
                 Color32::from_rgb(130, 225, 175),
-                RichText::new(format!("Playing: {name}")).small(),
+                RichText::new(loc.text_args(
+                    "scripts-playing",
+                    "Playing: { $name }",
+                    &[("name", name)],
+                ))
+                .small(),
             );
         }
 
         ui.add_space(8.0);
         ui.separator();
+        let ex_count_s = BUNDLED_EXAMPLES.len().to_string();
         ui.label(
-            RichText::new(format!("Example Scenes ({})", BUNDLED_EXAMPLES.len())).strong(),
+            RichText::new(loc.text_args(
+                "scripts-examples-heading",
+                "Example Scenes ({ $count })",
+                &[("count", &ex_count_s)],
+            ))
+            .strong(),
         );
         ui.add(
             TextEdit::singleline(&mut self.ex_query)
-                .hint_text("Filter examples by title or author...")
+                .hint_text(loc.text_or(
+                    "scripts-filter-hint",
+                    "Filter examples by title or author...",
+                ))
                 .desired_width(f32::INFINITY),
         );
         ui.add_space(3.0);

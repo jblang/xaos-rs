@@ -111,87 +111,95 @@ pub struct MenuBarController {
     _menu: Option<muda::Menu>,
 }
 
+#[cfg(target_os = "macos")]
+fn build_native_menu(commands: &CommandRegistry, localizer: &Localizer) -> muda::Menu {
+    use muda::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+
+    let menu = Menu::new();
+
+    // Idiomatic macOS Application menu.
+    let app_menu = Submenu::new("xaos-rs", true);
+    let about_accel = commands
+        .get_by_id("help.about")
+        .and_then(|s| s.shortcut)
+        .and_then(shortcut_to_muda_accelerator);
+    let quit_accel = commands
+        .get_by_id("file.quit")
+        .and_then(|s| s.shortcut)
+        .and_then(shortcut_to_muda_accelerator);
+    let about_label = localizer.text_or("cmd-help-about", "About xaos-rs");
+    let quit_label = localizer.text_or("ui-quit-app", "Quit xaos-rs");
+    let _ = app_menu.append(&MenuItem::with_id("help.about", about_label, true, about_accel));
+    let _ = app_menu.append(&PredefinedMenuItem::separator());
+    let _ = app_menu.append(&PredefinedMenuItem::hide(None));
+    let _ = app_menu.append(&PredefinedMenuItem::hide_others(None));
+    let _ = app_menu.append(&PredefinedMenuItem::show_all(None));
+    let _ = app_menu.append(&PredefinedMenuItem::separator());
+    let _ = app_menu.append(&MenuItem::with_id("file.quit", quit_label, true, quit_accel));
+    let _ = menu.append(&app_menu);
+
+    // Lean OS menu bar groups derived directly from CommandRegistry.
+    for group in MenuBarGroup::ALL {
+        let group_key = format!("menu-{}", group.label().to_ascii_lowercase());
+        let group_label = localizer.text_or(&group_key, group.label());
+        let submenu = Submenu::new(group_label, true);
+        let mut added = false;
+        if group == MenuBarGroup::Help {
+            let tutorials_label = localizer.text_or("menu-tutorials", "Tutorials");
+            let tutorials_menu = Submenu::new(tutorials_label, true);
+            for tgroup in TUTORIAL_MENU_GROUPS {
+                let tgroup_key = format!("tutorial-group-{}", tgroup.id);
+                let tgroup_title = localizer.text_or(&tgroup_key, tgroup.title);
+                let tsub = Submenu::new(tgroup_title, true);
+                for entry in tgroup.items {
+                    match *entry {
+                        TutorialMenuEntry::Separator => {
+                            let _ = tsub.append(&PredefinedMenuItem::separator());
+                        }
+                        TutorialMenuEntry::Item { id, title } => {
+                            let item_key = format!("tutorial-item-{id}");
+                            let item_title = localizer.text_or(&item_key, title);
+                            let item = MenuItem::with_id(
+                                &format!("help.tutorial.{id}"),
+                                item_title,
+                                true,
+                                None,
+                            );
+                            let _ = tsub.append(&item);
+                        }
+                    }
+                }
+                let _ = tutorials_menu.append(&tsub);
+            }
+            let _ = submenu.append(&tutorials_menu);
+            let _ = submenu.append(&PredefinedMenuItem::separator());
+            added = true;
+        }
+        for spec in commands.menu_items(group) {
+            if spec.id == "file.quit" || spec.id == "help.about" {
+                continue;
+            }
+            let accel = spec.shortcut.and_then(shortcut_to_muda_accelerator);
+            let label = localizer.text_or(&spec.label_key, &spec.default_label);
+            let item = MenuItem::with_id(&spec.id, label, true, accel);
+            let _ = submenu.append(&item);
+            added = true;
+        }
+        if added {
+            let _ = menu.append(&submenu);
+        }
+    }
+
+    menu
+}
+
 impl MenuBarController {
-    pub fn new(commands: &CommandRegistry, egui_ctx: &egui::Context) -> Self {
+    pub fn new(commands: &CommandRegistry, localizer: &Localizer, egui_ctx: &egui::Context) -> Self {
         #[cfg(target_os = "macos")]
         {
-            use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+            use muda::MenuEvent;
 
-            let menu = Menu::new();
-
-            // Idiomatic macOS Application menu.
-            let app_menu = Submenu::new("xaos-rs", true);
-            let about_accel = commands
-                .get_by_id("help.about")
-                .and_then(|s| s.shortcut)
-                .and_then(shortcut_to_muda_accelerator);
-            let quit_accel = commands
-                .get_by_id("file.quit")
-                .and_then(|s| s.shortcut)
-                .and_then(shortcut_to_muda_accelerator);
-            let _ = app_menu.append(&MenuItem::with_id(
-                "help.about",
-                "About xaos-rs",
-                true,
-                about_accel,
-            ));
-            let _ = app_menu.append(&PredefinedMenuItem::separator());
-            let _ = app_menu.append(&PredefinedMenuItem::hide(None));
-            let _ = app_menu.append(&PredefinedMenuItem::hide_others(None));
-            let _ = app_menu.append(&PredefinedMenuItem::show_all(None));
-            let _ = app_menu.append(&PredefinedMenuItem::separator());
-            let _ = app_menu.append(&MenuItem::with_id(
-                "file.quit",
-                "Quit xaos-rs",
-                true,
-                quit_accel,
-            ));
-            let _ = menu.append(&app_menu);
-
-            // Lean OS menu bar groups derived directly from CommandRegistry.
-            for group in MenuBarGroup::ALL {
-                let submenu = Submenu::new(group.label(), true);
-                let mut added = false;
-                if group == MenuBarGroup::Help {
-                    let tutorials_menu = Submenu::new("Tutorials", true);
-                    for tgroup in TUTORIAL_MENU_GROUPS {
-                        let tsub = Submenu::new(tgroup.title, true);
-                        for entry in tgroup.items {
-                            match *entry {
-                                TutorialMenuEntry::Separator => {
-                                    let _ = tsub.append(&PredefinedMenuItem::separator());
-                                }
-                                TutorialMenuEntry::Item { id, title } => {
-                                    let item = MenuItem::with_id(
-                                        &format!("help.tutorial.{id}"),
-                                        title,
-                                        true,
-                                        None,
-                                    );
-                                    let _ = tsub.append(&item);
-                                }
-                            }
-                        }
-                        let _ = tutorials_menu.append(&tsub);
-                    }
-                    let _ = submenu.append(&tutorials_menu);
-                    let _ = submenu.append(&PredefinedMenuItem::separator());
-                    added = true;
-                }
-                for spec in commands.menu_items(group) {
-                    if spec.id == "file.quit" || spec.id == "help.about" {
-                        continue;
-                    }
-                    let accel = spec.shortcut.and_then(shortcut_to_muda_accelerator);
-                    let item = MenuItem::with_id(&spec.id, &spec.default_label, true, accel);
-                    let _ = submenu.append(&item);
-                    added = true;
-                }
-                if added {
-                    let _ = menu.append(&submenu);
-                }
-            }
-
+            let menu = build_native_menu(commands, localizer);
             menu.init_for_nsapp();
 
             let (tx, rx) = mpsc::channel::<String>();
@@ -209,11 +217,25 @@ impl MenuBarController {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = (commands, egui_ctx);
+            let _ = (commands, localizer, egui_ctx);
             Self {
                 native_active: false,
                 rx: None,
             }
+        }
+    }
+
+    /// Rebuilds the native OS menu bar to reflect an updated UI locale.
+    pub fn rebuild(&mut self, commands: &CommandRegistry, localizer: &Localizer) {
+        #[cfg(target_os = "macos")]
+        {
+            let menu = build_native_menu(commands, localizer);
+            menu.init_for_nsapp();
+            self._menu = Some(menu);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (commands, localizer);
         }
     }
 
@@ -253,16 +275,22 @@ impl MenuBarController {
                     let group_label = localizer.text_or(&group_key, group.label());
                     ui.menu_button(group_label, |ui| {
                         if group == MenuBarGroup::Help {
-                            ui.menu_button("Tutorials", |ui| {
+                            let tutorials_label = localizer.text_or("menu-tutorials", "Tutorials");
+                            ui.menu_button(tutorials_label, |ui| {
                                 for tgroup in TUTORIAL_MENU_GROUPS {
-                                    ui.menu_button(tgroup.title, |ui| {
+                                    let tgroup_key = format!("tutorial-group-{}", tgroup.id);
+                                    let tgroup_title = localizer.text_or(&tgroup_key, tgroup.title);
+                                    ui.menu_button(tgroup_title, |ui| {
                                         for entry in tgroup.items {
                                             match *entry {
                                                 TutorialMenuEntry::Separator => {
                                                     ui.separator();
                                                 }
                                                 TutorialMenuEntry::Item { id, title } => {
-                                                    if ui.button(title).clicked() {
+                                                    let item_key = format!("tutorial-item-{id}");
+                                                    let item_title =
+                                                        localizer.text_or(&item_key, title);
+                                                    if ui.button(item_title).clicked() {
                                                         triggered = Some(Command::PlayTutorial(
                                                             id.to_string(),
                                                         ));
@@ -394,7 +422,10 @@ impl CommandPalette {
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut self.query)
                         .desired_width(f32::INFINITY)
-                        .hint_text("Search commands... (↑/↓ navigate, Enter run, Esc close)"),
+                        .hint_text(localizer.text_or(
+                            "ui-command-palette-hint",
+                            "Search commands... (↑/↓ navigate, Enter run, Esc close)",
+                        )),
                 );
                 if self.focus_input {
                     resp.request_focus();
@@ -409,7 +440,10 @@ impl CommandPalette {
 
                 if matches.is_empty() {
                     ui.add_space(8.0);
-                    ui.colored_label(ui.visuals().weak_text_color(), "No matching commands.");
+                    ui.colored_label(
+                        ui.visuals().weak_text_color(),
+                        localizer.text_or("ui-command-palette-empty", "No matching commands."),
+                    );
                 } else {
                     egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                         for (idx, spec) in matches.iter().enumerate() {
@@ -439,9 +473,12 @@ impl CommandPalette {
                                 .show(ui, |ui| {
                                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                         ui.label(
-                                            RichText::new(spec.category.label())
-                                                .small()
-                                                .color(weak_color),
+                                            RichText::new(localizer.text_or(
+                                                spec.category.label_key(),
+                                                spec.category.label(),
+                                            ))
+                                            .small()
+                                            .color(weak_color),
                                         );
                                         ui.add_space(6.0);
                                         let label = localizer

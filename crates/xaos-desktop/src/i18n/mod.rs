@@ -32,9 +32,11 @@ pub struct LocaleInfo {
     pub is_rtl: bool,
 }
 
-/// All 20 locales imported from XaoS (`.ts` / `.cat`) plus `en-US`.
+/// All 29 supported studio locales (English first, then sorted alphabetically).
 pub const SUPPORTED_LOCALES: &[LocaleInfo] = &[
     LocaleInfo { code: "en-US", native_name: "English", is_rtl: false },
+    LocaleInfo { code: "ar", native_name: "العربية", is_rtl: true },
+    LocaleInfo { code: "bn", native_name: "বাংলা", is_rtl: false },
     LocaleInfo { code: "cs", native_name: "Čeština", is_rtl: false },
     LocaleInfo { code: "de", native_name: "Deutsch", is_rtl: false },
     LocaleInfo { code: "es", native_name: "Español", is_rtl: false },
@@ -43,8 +45,13 @@ pub const SUPPORTED_LOCALES: &[LocaleInfo] = &[
     LocaleInfo { code: "hi", native_name: "हिन्दी", is_rtl: false },
     LocaleInfo { code: "hu", native_name: "Magyar", is_rtl: false },
     LocaleInfo { code: "hy", native_name: "Հայերեն", is_rtl: false },
+    LocaleInfo { code: "id", native_name: "Bahasa Indonesia", is_rtl: false },
     LocaleInfo { code: "is", native_name: "Íslenska", is_rtl: false },
     LocaleInfo { code: "it", native_name: "Italiano", is_rtl: false },
+    LocaleInfo { code: "ja", native_name: "日本語", is_rtl: false },
+    LocaleInfo { code: "ko", native_name: "한국어", is_rtl: false },
+    LocaleInfo { code: "nl", native_name: "Nederlands", is_rtl: false },
+    LocaleInfo { code: "pl", native_name: "Polski", is_rtl: false },
     LocaleInfo { code: "pt", native_name: "Português", is_rtl: false },
     LocaleInfo { code: "ro", native_name: "Română", is_rtl: false },
     LocaleInfo { code: "ru", native_name: "Русский", is_rtl: false },
@@ -52,12 +59,16 @@ pub const SUPPORTED_LOCALES: &[LocaleInfo] = &[
     LocaleInfo { code: "sr", native_name: "Српски", is_rtl: false },
     LocaleInfo { code: "sv", native_name: "Svenska", is_rtl: false },
     LocaleInfo { code: "tr", native_name: "Türkçe", is_rtl: false },
+    LocaleInfo { code: "uk", native_name: "Українська", is_rtl: false },
     LocaleInfo { code: "vi", native_name: "Tiếng Việt", is_rtl: false },
-    LocaleInfo { code: "zh", native_name: "中文", is_rtl: false },
+    LocaleInfo { code: "zh", native_name: "简体中文", is_rtl: false },
+    LocaleInfo { code: "zh-TW", native_name: "繁體中文", is_rtl: false },
 ];
 
 fn ftl_source_for(code: &str) -> &'static str {
     match code {
+        "ar" => include_str!("../../locales/ar/main.ftl"),
+        "bn" => include_str!("../../locales/bn/main.ftl"),
         "cs" => include_str!("../../locales/cs/main.ftl"),
         "de" => include_str!("../../locales/de/main.ftl"),
         "es" => include_str!("../../locales/es/main.ftl"),
@@ -66,8 +77,13 @@ fn ftl_source_for(code: &str) -> &'static str {
         "hi" => include_str!("../../locales/hi/main.ftl"),
         "hu" => include_str!("../../locales/hu/main.ftl"),
         "hy" => include_str!("../../locales/hy/main.ftl"),
+        "id" => include_str!("../../locales/id/main.ftl"),
         "is" => include_str!("../../locales/is/main.ftl"),
         "it" => include_str!("../../locales/it/main.ftl"),
+        "ja" => include_str!("../../locales/ja/main.ftl"),
+        "ko" => include_str!("../../locales/ko/main.ftl"),
+        "nl" => include_str!("../../locales/nl/main.ftl"),
+        "pl" => include_str!("../../locales/pl/main.ftl"),
         "pt" => include_str!("../../locales/pt/main.ftl"),
         "ro" => include_str!("../../locales/ro/main.ftl"),
         "ru" => include_str!("../../locales/ru/main.ftl"),
@@ -75,8 +91,10 @@ fn ftl_source_for(code: &str) -> &'static str {
         "sr" => include_str!("../../locales/sr/main.ftl"),
         "sv" => include_str!("../../locales/sv/main.ftl"),
         "tr" => include_str!("../../locales/tr/main.ftl"),
+        "uk" => include_str!("../../locales/uk/main.ftl"),
         "vi" => include_str!("../../locales/vi/main.ftl"),
         "zh" => include_str!("../../locales/zh/main.ftl"),
+        "zh-TW" => include_str!("../../locales/zh-TW/main.ftl"),
         _ => include_str!("../../locales/en-US/main.ftl"),
     }
 }
@@ -90,6 +108,20 @@ pub fn normalize_locale(input: &str) -> &'static str {
     let lower = trimmed.to_ascii_lowercase();
     if lower == "rs" || lower.starts_with("rs-") {
         return "sr";
+    }
+    if lower == "in" || lower.starts_with("in-") {
+        return "id";
+    }
+    if lower == "iw" || lower.starts_with("iw-") {
+        return "he";
+    }
+    if matches!(lower.as_str(), "zh-tw" | "zh-hk" | "zh-mo" | "zh-hant")
+        || lower.starts_with("zh-hant-")
+        || lower.starts_with("zh-tw-")
+        || lower.starts_with("zh-hk-")
+        || lower.starts_with("zh-mo-")
+    {
+        return "zh-TW";
     }
     for info in SUPPORTED_LOCALES {
         if info.code.eq_ignore_ascii_case(&lower) {
@@ -138,12 +170,21 @@ fn build_bundle(code: &'static str) -> ConcurrentBundle {
 }
 
 #[cfg(feature = "i18n")]
-fn format_from_bundle(bundle: &ConcurrentBundle, key: &str) -> Option<String> {
+fn format_from_bundle_with_args(
+    bundle: &ConcurrentBundle,
+    key: &str,
+    args: Option<&fluent_bundle::FluentArgs<'_>>,
+) -> Option<String> {
     let msg = bundle.get_message(key)?;
     let pattern = msg.value()?;
     let mut errors = Vec::new();
-    let value = bundle.format_pattern(pattern, None, &mut errors);
+    let value = bundle.format_pattern(pattern, args, &mut errors);
     Some(value.into_owned())
+}
+
+#[cfg(feature = "i18n")]
+fn format_from_bundle(bundle: &ConcurrentBundle, key: &str) -> Option<String> {
+    format_from_bundle_with_args(bundle, key, None)
 }
 
 /// Runtime localizer providing active locale lookups with automatic `en-US` fallback.
@@ -230,6 +271,33 @@ impl Localizer {
         fallback.to_string()
     }
 
+    /// Looks up `key` with named Fluent arguments, falling back to `en-US`, then `fallback`.
+    pub fn text_args(&self, key: &str, fallback: &str, args: &[(&str, &str)]) -> String {
+        #[cfg(feature = "i18n")]
+        {
+            let mut fargs = fluent_bundle::FluentArgs::new();
+            for &(k, v) in args {
+                fargs.set(k, v);
+            }
+            if let Some(val) = format_from_bundle_with_args(&self.active_bundle, key, Some(&fargs)) {
+                return val;
+            }
+            if self.active_code != "en-US" {
+                if let Some(val) =
+                    format_from_bundle_with_args(&self.fallback_bundle, key, Some(&fargs))
+                {
+                    return val;
+                }
+            }
+        }
+        let mut out = fallback.to_string();
+        for &(k, v) in args {
+            out = out.replace(&format!("{{ ${k} }}"), v);
+            out = out.replace(&format!("{{${k}}}"), v);
+        }
+        out
+    }
+
     /// Returns `true` if `key` is defined in the embedded `en-US` Fluent resource.
     pub fn has_key_in_english(&self, key: &str) -> bool {
         #[cfg(feature = "i18n")]
@@ -274,10 +342,39 @@ pub fn install_fallback_fonts(ctx: &egui::Context) -> Vec<String> {
             ],
         ),
         (
+            "system-arabic",
+            &[
+                "/System/Library/Fonts/SFArabic.ttf",
+                "/System/Library/Fonts/GeezaPro.ttc",
+                "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
+                "/usr/share/fonts/noto/NotoSansArabic-Regular.ttf",
+                r"C:\Windows\Fonts\segoeui.ttf",
+            ],
+        ),
+        (
+            "system-bengali",
+            &[
+                "/System/Library/Fonts/KohinoorBangla.ttc",
+                "/System/Library/Fonts/Supplemental/Bangla Sangam MN.ttc",
+                "/usr/share/fonts/truetype/noto/NotoSansBengali-Regular.ttf",
+                "/usr/share/fonts/noto/NotoSansBengali-Regular.ttf",
+                r"C:\Windows\Fonts\Nirmala.ttf",
+            ],
+        ),
+        (
             "system-hebrew",
             &[
+                "/System/Library/Fonts/SFHebrew.ttf",
                 "/usr/share/fonts/truetype/noto/NotoSansHebrew-Regular.ttf",
                 "/usr/share/fonts/noto/NotoSansHebrew-Regular.ttf",
+            ],
+        ),
+        (
+            "system-korean",
+            &[
+                "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                r"C:\Windows\Fonts\malgun.ttf",
             ],
         ),
         (
@@ -332,6 +429,26 @@ mod tests {
     use crate::commands::{CommandRegistry, MenuBarGroup};
     use crate::gui::registry::InspectorTab;
 
+    fn extract_message_ids(src: &str) -> Vec<String> {
+        let mut ids = Vec::new();
+        for line in src.lines() {
+            if line.starts_with('#') || line.starts_with(' ') || line.starts_with('\t') {
+                continue;
+            }
+            if let Some((lhs, _)) = line.split_once('=') {
+                let key = lhs.trim();
+                if !key.is_empty()
+                    && key
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                {
+                    ids.push(key.to_string());
+                }
+            }
+        }
+        ids
+    }
+
     #[test]
     fn all_supported_locales_parse_without_fluent_errors() {
         for info in SUPPORTED_LOCALES {
@@ -342,6 +459,41 @@ mod tests {
                 "locale {} failed to parse cleanly: {:?}",
                 info.code,
                 res.err().map(|(_, errs)| errs)
+            );
+            assert!(
+                !src.lines().any(|l| l.starts_with("cat-")),
+                "locale {} must not contain tutorial cat-* keys",
+                info.code
+            );
+            assert!(
+                !src.lines().any(|l| l.starts_with("xaos-ui-")),
+                "locale {} must not contain unused xaos-ui-* keys",
+                info.code
+            );
+        }
+    }
+
+    #[test]
+    fn all_locales_match_english_key_set_with_no_missing_or_extra_keys() {
+        use std::collections::BTreeSet;
+        let en_keys: BTreeSet<String> = extract_message_ids(ftl_source_for("en-US"))
+            .into_iter()
+            .collect();
+        assert!(!en_keys.is_empty());
+
+        for info in SUPPORTED_LOCALES {
+            if info.code == "en-US" {
+                continue;
+            }
+            let keys: BTreeSet<String> = extract_message_ids(ftl_source_for(info.code))
+                .into_iter()
+                .collect();
+            let missing: Vec<&String> = en_keys.difference(&keys).collect();
+            let extra: Vec<&String> = keys.difference(&en_keys).collect();
+            assert!(
+                missing.is_empty() && extra.is_empty(),
+                "locale {} key mismatch: missing={missing:?}, extra={extra:?}",
+                info.code
             );
         }
     }
@@ -398,15 +550,43 @@ mod tests {
         assert_eq!(normalize_locale("de_DE"), "de");
         assert_eq!(normalize_locale("en_GB"), "en-US");
         assert_eq!(normalize_locale("zz-ZZ"), "en-US");
+        assert_eq!(normalize_locale("zh_TW"), "zh-TW");
+        assert_eq!(normalize_locale("zh-Hant"), "zh-TW");
+        assert_eq!(normalize_locale("zh-HK"), "zh-TW");
+        assert_eq!(normalize_locale("zh_CN"), "zh");
+        assert_eq!(normalize_locale("ar_SA"), "ar");
+        assert_eq!(normalize_locale("ja_JP"), "ja");
+        assert_eq!(normalize_locale("ko_KR"), "ko");
+        assert_eq!(normalize_locale("pl_PL"), "pl");
+        assert_eq!(normalize_locale("uk_UA"), "uk");
+        assert_eq!(normalize_locale("nl_NL"), "nl");
+        assert_eq!(normalize_locale("id_ID"), "id");
+        assert_eq!(normalize_locale("in_ID"), "id");
+        assert_eq!(normalize_locale("bn_BD"), "bn");
+        assert_eq!(normalize_locale("iw_IL"), "he");
+
+        let ar = Localizer::for_locale("ar");
+        assert!(ar.is_rtl());
+        assert_ne!(ar.text("cmd-window-command-palette"), "Command Palette...");
 
         let he = Localizer::for_locale("he");
         assert!(he.is_rtl());
-        assert_eq!(he.text("cmd-window-command-palette"), "Command Palette...");
+        assert_ne!(he.text("cmd-window-command-palette"), "Command Palette...");
 
         let de = Localizer::for_locale("de");
         assert!(!de.is_rtl());
-        assert_eq!(de.text("cmd-window-command-palette"), "Command Palette...");
+        assert_ne!(de.text("cmd-window-command-palette"), "Command Palette...");
         assert_ne!(de.text("menu-file"), "File");
+
+        let en = Localizer::for_locale("en-US");
+        assert_eq!(
+            en.text_args("scripts-playing", "Playing: { $name }", &[("name", "mset")]),
+            "Playing: mset"
+        );
+        let es = Localizer::for_locale("es");
+        let es_playing = es.text_args("scripts-playing", "Playing: { $name }", &[("name", "mset")]);
+        assert!(es_playing.contains("mset"), "unexpected es interpolation: {es_playing}");
+        assert_ne!(es_playing, "Playing: mset");
 
         let unknown_fallback = de.text_or("nonexistent.key", "Fallback Label");
         assert_eq!(unknown_fallback, "Fallback Label");

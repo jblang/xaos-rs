@@ -116,6 +116,7 @@ impl InspectorSection for ViewInspectorSection {
     }
 
     fn show(&mut self, ctx: &mut InspectorUiContext<'_>, session: &mut SessionController) {
+        let loc = ctx.localizer;
         let Some(ui) = ctx.ui.as_deref_mut() else {
             return;
         };
@@ -130,20 +131,23 @@ impl InspectorSection for ViewInspectorSection {
             self.sync_from_session(&cx, &cy, span);
         }
 
-        ui.heading("View & Coordinates");
+        ui.heading(loc.text_or("inspector-section-view", "View & Coordinates"));
         ui.horizontal(|ui| {
+            let zoom_s = format_magnification(session.viewport().zoom_factor());
             ui.label(
-                RichText::new(format!(
-                    "Zoom: {}",
-                    format_magnification(session.viewport().zoom_factor())
+                RichText::new(loc.text_args(
+                    "view-zoom-label",
+                    "Zoom: { $zoom }",
+                    &[("zoom", &zoom_s)],
                 ))
                 .monospace()
                 .strong(),
             );
             ui.separator();
+            let limbs_s = session.viewport().center_x.frac_limbs().to_string();
             ui.colored_label(
                 ui.visuals().weak_text_color(),
-                format!("{} limbs", session.viewport().center_x.frac_limbs()),
+                loc.text_args("view-limbs", "{ $count } limbs", &[("count", &limbs_s)]),
             );
         });
 
@@ -151,7 +155,11 @@ impl InspectorSection for ViewInspectorSection {
         let mut commit_enter = false;
         let mut any_focused = false;
 
-        ui.label(RichText::new("Center X").small().color(ui.visuals().weak_text_color()));
+        ui.label(
+            RichText::new(loc.text_or("view-center-x", "Center X"))
+                .small()
+                .color(ui.visuals().weak_text_color()),
+        );
         let rx = ui.add(
             TextEdit::singleline(&mut self.x_draft)
                 .font(egui::TextStyle::Monospace)
@@ -163,7 +171,11 @@ impl InspectorSection for ViewInspectorSection {
         }
 
         ui.add_space(3.0);
-        ui.label(RichText::new("Center Y").small().color(ui.visuals().weak_text_color()));
+        ui.label(
+            RichText::new(loc.text_or("view-center-y", "Center Y"))
+                .small()
+                .color(ui.visuals().weak_text_color()),
+        );
         let ry = ui.add(
             TextEdit::singleline(&mut self.y_draft)
                 .font(egui::TextStyle::Monospace)
@@ -175,7 +187,11 @@ impl InspectorSection for ViewInspectorSection {
         }
 
         ui.add_space(3.0);
-        ui.label(RichText::new("Span").small().color(ui.visuals().weak_text_color()));
+        ui.label(
+            RichText::new(loc.text_or("view-span", "Span"))
+                .small()
+                .color(ui.visuals().weak_text_color()),
+        );
         let rs = ui.add(
             TextEdit::singleline(&mut self.span_draft)
                 .font(egui::TextStyle::Monospace)
@@ -190,18 +206,24 @@ impl InspectorSection for ViewInspectorSection {
 
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.button("Jump").clicked() || commit_enter {
+            if ui.button(loc.text_or("view-jump", "Jump")).clicked() || commit_enter {
                 match parse_view_inputs(&self.x_draft, &self.y_draft, &self.span_draft) {
                     Ok((x, y, sp)) => {
                         session.set_view(x, y, sp, sp);
                         let (ncx, ncy) = session.viewport().format_center_coords();
                         self.sync_from_session(&ncx, &ncy, sp);
-                        self.set_feedback("Jumped to coordinates", false);
+                        self.set_feedback(
+                            loc.text_or("view-feedback-jumped", "Jumped to coordinates"),
+                            false,
+                        );
                     }
                     Err(e) => self.set_feedback(e, true),
                 }
             }
-            if ui.button("Auto-Zoom").clicked() {
+            if ui
+                .button(loc.text_or("view-auto-zoom", "Auto-Zoom"))
+                .clicked()
+            {
                 match parse_view_inputs(&self.x_draft, &self.y_draft, &self.span_draft) {
                     Ok((x, y, sp)) => {
                         let msg = session.apply_target(ZoomTarget {
@@ -215,32 +237,50 @@ impl InspectorSection for ViewInspectorSection {
                     Err(e) => self.set_feedback(e, true),
                 }
             }
-            if ui.button("Reset").clicked() {
+            if ui.button(loc.text_or("ui-reset", "Reset")).clicked() {
                 session.reset_view();
                 let (ncx, ncy) = session.viewport().format_center_coords();
                 let nsp = session.viewport().span_x.min(session.viewport().span_y);
                 self.sync_from_session(&ncx, &ncy, nsp);
-                self.set_feedback("Reset to default view", false);
+                self.set_feedback(
+                    loc.text_or("view-feedback-reset", "Reset to default view"),
+                    false,
+                );
             }
         });
 
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            if ui.button("Copy Coords").clicked() {
+            if ui
+                .button(loc.text_or("view-copy-coords", "Copy Coords"))
+                .clicked()
+            {
                 let compact = session.format_coordinates_compact();
                 match platform::copy_to_clipboard(&compact) {
-                    Ok(()) => self.set_feedback("Copied to clipboard", false),
+                    Ok(()) => self.set_feedback(
+                        loc.text_or("view-feedback-copied", "Copied to clipboard"),
+                        false,
+                    ),
                     Err(e) => self.set_feedback(e, true),
                 }
             }
-            if ui.button("Copy URL").clicked() {
+            if ui
+                .button(loc.text_or("view-copy-url", "Copy URL"))
+                .clicked()
+            {
                 let url = encode_position_url(session.state());
                 match platform::copy_to_clipboard(&url) {
-                    Ok(()) => self.set_feedback("Position URL copied", false),
+                    Ok(()) => self.set_feedback(
+                        loc.text_or("view-feedback-url-copied", "Position URL copied"),
+                        false,
+                    ),
                     Err(e) => self.set_feedback(e, true),
                 }
             }
-            if ui.button("Paste Coords").clicked() {
+            if ui
+                .button(loc.text_or("view-paste-coords", "Paste Coords"))
+                .clicked()
+            {
                 match platform::paste_from_clipboard() {
                     Ok(text) => {
                         let trimmed = text.trim();
@@ -251,7 +291,13 @@ impl InspectorSection for ViewInspectorSection {
                                     let (ncx, ncy) = session.viewport().format_center_coords();
                                     let nsp = session.viewport().span_x.min(session.viewport().span_y);
                                     self.sync_from_session(&ncx, &ncy, nsp);
-                                    self.set_feedback("Loaded position URL", false);
+                                    self.set_feedback(
+                                        loc.text_or(
+                                            "view-feedback-url-loaded",
+                                            "Loaded position URL",
+                                        ),
+                                        false,
+                                    );
                                 }
                                 Err(e) => self.set_feedback(format!("Invalid URL: {e}"), true),
                             }
@@ -285,23 +331,27 @@ impl InspectorSection for ViewInspectorSection {
 
         ui.add_space(8.0);
         ui.separator();
-        ui.label(RichText::new("Navigation").strong());
+        ui.label(
+            RichText::new(loc.text_or("prefs-section-navigation", "Navigation")).strong(),
+        );
         ui.add_space(4.0);
 
         ui.horizontal(|ui| {
             let ap_active = session.autopilot_enabled();
             let ap_btn_label = if ap_active {
-                "Stop Autopilot (a)"
+                loc.text_or("view-autopilot-stop", "Stop Autopilot (a)")
             } else {
-                "Autopilot (a)"
+                loc.text_or("view-autopilot-start", "Autopilot (a)")
             };
             if ui.button(ap_btn_label).clicked() {
                 session.toggle_autopilot();
             }
             let phase_str = match session.autopilot_phase() {
-                AutopilotPhase::Idle => "Idle",
-                AutopilotPhase::HuntingZoomIn => "Hunting",
-                AutopilotPhase::BackingOut => "Backing Out",
+                AutopilotPhase::Idle => loc.text_or("view-autopilot-idle", "Idle"),
+                AutopilotPhase::HuntingZoomIn => loc.text_or("view-autopilot-hunting", "Hunting"),
+                AutopilotPhase::BackingOut => {
+                    loc.text_or("view-autopilot-backing-out", "Backing Out")
+                }
             };
             ui.colored_label(
                 if ap_active {
@@ -316,7 +366,7 @@ impl InspectorSection for ViewInspectorSection {
 
         let mut speed = session.kinematics().speed_multiplier();
         ui.horizontal(|ui| {
-            ui.label("Zoom Speed");
+            ui.label(loc.text_or("view-zoom-speed", "Zoom Speed"));
             if ui.small_button("1×").clicked() {
                 session.reset_zoom_speed();
                 speed = session.kinematics().speed_multiplier();
@@ -339,7 +389,7 @@ impl InspectorSection for ViewInspectorSection {
         ui.add_space(6.0);
         let mut angle_deg = session.state().angle_rad.to_degrees();
         ui.horizontal(|ui| {
-            ui.label("Rotation");
+            ui.label(loc.text_or("view-rotation", "Rotation"));
             if ui.small_button("0°").clicked() {
                 session.set_angle_rad(0.0);
                 angle_deg = 0.0;

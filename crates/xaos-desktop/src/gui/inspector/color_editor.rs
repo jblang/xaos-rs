@@ -36,6 +36,7 @@ use crate::gui::hud::sample_palette_swatch;
 use crate::gui::registry::{
     DropHandler, DropOutcome, DroppedFile, InspectorSection, InspectorTab, InspectorUiContext,
 };
+use crate::i18n::Localizer;
 
 /// Drag-and-drop handler importing `.pal` and `.toml` palette files directly into the session.
 pub struct PaletteDropHandler;
@@ -120,8 +121,13 @@ impl ColorEditorSection {
         session.set_custom_palette(spec);
     }
 
-    fn draw_gradient_editor(&mut self, ui: &mut egui::Ui, session: &mut SessionController) {
-        ui.label(RichText::new("Gradient Editor").strong());
+    fn draw_gradient_editor(
+        &mut self,
+        ui: &mut egui::Ui,
+        session: &mut SessionController,
+        loc: &Localizer,
+    ) {
+        ui.label(RichText::new(loc.text_or("color-gradient-editor", "Gradient Editor")).strong());
         ui.add_space(4.0);
 
         let mut spec = session.active_palette_spec().clone();
@@ -273,7 +279,10 @@ impl ColorEditorSection {
 
         // Stop action buttons.
         ui.horizontal_wrapped(|ui| {
-            if ui.small_button("+ Add Stop").clicked() {
+            if ui
+                .small_button(loc.text_or("color-add-stop", "+ Add Stop"))
+                .clicked()
+            {
                 let p = spec
                     .stops
                     .get(self.selected_stop)
@@ -293,14 +302,20 @@ impl ColorEditorSection {
             }
             let can_delete = spec.stops.len() > 2;
             if ui
-                .add_enabled(can_delete, egui::Button::new("Delete").small())
+                .add_enabled(
+                    can_delete,
+                    egui::Button::new(loc.text_or("color-delete", "Delete")).small(),
+                )
                 .clicked()
             {
                 spec.stops.remove(self.selected_stop);
                 self.selected_stop = self.selected_stop.min(spec.stops.len() - 1);
                 modified = true;
             }
-            if ui.small_button("Reverse").clicked() {
+            if ui
+                .small_button(loc.text_or("color-reverse", "Reverse"))
+                .clicked()
+            {
                 for s in &mut spec.stops {
                     s.pos = (1.0 - s.pos).clamp(0.0, 1.0);
                 }
@@ -308,7 +323,10 @@ impl ColorEditorSection {
                 self.selected_stop = spec.stops.len().saturating_sub(1 + self.selected_stop);
                 modified = true;
             }
-            if ui.small_button("Evenly Space").clicked() {
+            if ui
+                .small_button(loc.text_or("color-evenly-space", "Evenly Space"))
+                .clicked()
+            {
                 let n = spec.stops.len();
                 for (i, s) in spec.stops.iter_mut().enumerate() {
                     s.pos = i as f32 / n.max(1) as f32;
@@ -321,13 +339,14 @@ impl ColorEditorSection {
         ui.add_space(4.0);
         if let Some(stop) = spec.stops.get_mut(self.selected_stop) {
             ui.horizontal(|ui| {
-                ui.label(format!("Stop #{}", self.selected_stop + 1));
+                let idx_s = (self.selected_stop + 1).to_string();
+                ui.label(loc.text_args("color-stop-label", "Stop #{ $index }", &[("index", &idx_s)]));
                 let mut srgb = stop.rgb;
                 if ui.color_edit_button_srgb(&mut srgb).changed() {
                     stop.rgb = srgb;
                     modified = true;
                 }
-                ui.label("Pos");
+                ui.label(loc.text_or("color-pos", "Pos"));
                 let mut p = stop.pos;
                 if ui
                     .add(
@@ -376,17 +395,18 @@ impl ColorEditorSection {
         // Interior color & LUT density.
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label("Interior");
+            ui.label(loc.text_or("color-interior", "Interior"));
             let mut intr = spec.interior_rgb;
             if ui.color_edit_button_srgb(&mut intr).changed() {
                 spec.interior_rgb = intr;
                 modified = true;
             }
             ui.add_space(8.0);
-            ui.label("Density");
+            ui.label(loc.text_or("color-density", "Density"));
             let mut lut_size = spec.lut_size as u32;
+            let suffix = format!(" {}", loc.text_or("color-steps-unit", "steps"));
             if ui
-                .add(Slider::new(&mut lut_size, 16..=1024).suffix(" steps"))
+                .add(Slider::new(&mut lut_size, 16..=1024).suffix(suffix))
                 .changed()
             {
                 spec.lut_size = lut_size as usize;
@@ -399,9 +419,17 @@ impl ColorEditorSection {
         }
     }
 
-    fn draw_file_io(&mut self, ui: &mut egui::Ui, session: &mut SessionController) {
+    fn draw_file_io(
+        &mut self,
+        ui: &mut egui::Ui,
+        session: &mut SessionController,
+        loc: &Localizer,
+    ) {
         ui.horizontal_wrapped(|ui| {
-            if ui.small_button("Load...").clicked() {
+            if ui
+                .small_button(loc.text_or("color-load", "Load..."))
+                .clicked()
+            {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("Palette", &["toml", "pal"])
                     .pick_file()
@@ -414,7 +442,14 @@ impl ColorEditorSection {
                             let name = spec.name.clone();
                             session.set_custom_palette(spec);
                             self.selected_stop = 0;
-                            self.io_status = Some((format!("Loaded {name}"), false));
+                            self.io_status = Some((
+                                loc.text_args(
+                                    "color-loaded-palette",
+                                    "Loaded { $name }",
+                                    &[("name", &name)],
+                                ),
+                                false,
+                            ));
                         }
                         Err(err) => {
                             self.io_status = Some((err, true));
@@ -422,7 +457,10 @@ impl ColorEditorSection {
                     }
                 }
             }
-            if ui.small_button("Save TOML...").clicked() {
+            if ui
+                .small_button(loc.text_or("color-save-toml", "Save TOML..."))
+                .clicked()
+            {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("TOML Palette", &["toml"])
                     .set_file_name("palette.toml")
@@ -431,7 +469,10 @@ impl ColorEditorSection {
                     let txt = export_palette_toml(session.active_palette_spec());
                     match std::fs::write(&path, txt) {
                         Ok(()) => {
-                            self.io_status = Some(("Saved TOML palette".to_string(), false));
+                            self.io_status = Some((
+                                loc.text_or("color-saved-toml", "Saved TOML palette"),
+                                false,
+                            ));
                         }
                         Err(e) => {
                             self.io_status = Some((format!("Save failed: {e}"), true));
@@ -439,7 +480,10 @@ impl ColorEditorSection {
                     }
                 }
             }
-            if ui.small_button("Export XaoS 31...").clicked() {
+            if ui
+                .small_button(loc.text_or("color-export-xaos", "Export XaoS 31..."))
+                .clicked()
+            {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("XaoS Palette", &["pal"])
                     .set_file_name("xaos_palette.pal")
@@ -448,7 +492,10 @@ impl ColorEditorSection {
                     let txt = export_xaos_31_stops(session.active_palette());
                     match std::fs::write(&path, txt) {
                         Ok(()) => {
-                            self.io_status = Some(("Exported 31-stop .pal".to_string(), false));
+                            self.io_status = Some((
+                                loc.text_or("color-exported-pal", "Exported 31-stop .pal"),
+                                false,
+                            ));
                         }
                         Err(e) => {
                             self.io_status = Some((format!("Export failed: {e}"), true));
@@ -490,19 +537,22 @@ impl InspectorSection for ColorEditorSection {
     }
 
     fn show(&mut self, ctx: &mut InspectorUiContext<'_>, session: &mut SessionController) {
+        let loc = ctx.localizer;
         let Some(ui) = ctx.ui.as_deref_mut() else {
             return;
         };
 
-        ui.heading("Palette & Coloring");
+        ui.heading(loc.text_or("inspector-section-color-basic", "Palette & Coloring"));
         ui.add_space(4.0);
 
         // === Visual Gradient Editor ===
-        self.draw_gradient_editor(ui, session);
+        self.draw_gradient_editor(ui, session, loc);
 
         ui.add_space(6.0);
         ui.separator();
-        ui.label(RichText::new("Interpolation Space").strong());
+        ui.label(
+            RichText::new(loc.text_or("color-interpolation-space", "Interpolation Space")).strong(),
+        );
         let active_space = session.state().palette.interpolation;
         ui.horizontal_wrapped(|ui| {
             for space in InterpolationSpace::ALL {
@@ -518,7 +568,7 @@ impl InspectorSection for ColorEditorSection {
 
         ui.add_space(6.0);
         ui.separator();
-        ui.label(RichText::new("Presets").strong());
+        ui.label(RichText::new(loc.text_or("color-presets", "Presets")).strong());
         ui.add_space(4.0);
 
         let active_is_procedural = session.state().palette.procedural_seed.is_some();
@@ -591,7 +641,7 @@ impl InspectorSection for ColorEditorSection {
                 ui.painter().text(
                     Pos2::new(rect.max.x - 8.0, bar_rect.max.y + 2.0),
                     egui::Align2::RIGHT_TOP,
-                    "Active",
+                    loc.text_or("color-active", "Active"),
                     egui::FontId::proportional(10.5),
                     ui.visuals().selection.stroke.color,
                 );
@@ -612,7 +662,10 @@ impl InspectorSection for ColorEditorSection {
 
         ui.add_space(6.0);
         ui.separator();
-        ui.label(RichText::new("Procedural Generator & File I/O").strong());
+        ui.label(
+            RichText::new(loc.text_or("color-procedural-heading", "Procedural Generator & File I/O"))
+                .strong(),
+        );
         ui.horizontal_wrapped(|ui| {
             for algo in PaletteAlgorithm::ALL {
                 if ui
@@ -624,28 +677,45 @@ impl InspectorSection for ColorEditorSection {
             }
         });
         ui.horizontal(|ui| {
-            ui.label("Seed");
+            ui.label(loc.text_or("color-seed", "Seed"));
             ui.add(DragValue::new(&mut self.seed_draft).range(0..=u32::MAX));
-            if ui.small_button("Generate").clicked() {
+            if ui
+                .small_button(loc.text_or("color-generate", "Generate"))
+                .clicked()
+            {
                 session.generate_random_palette(self.seed_draft, self.algo_draft);
                 self.selected_stop = 0;
             }
-            if ui.small_button("Randomize").clicked() {
+            if ui
+                .small_button(loc.text_or("color-randomize", "Randomize"))
+                .clicked()
+            {
                 self.seed_draft = self.seed_draft.wrapping_add(1).max(1);
                 session.generate_random_palette(self.seed_draft, self.algo_draft);
                 self.selected_stop = 0;
             }
         });
         ui.add_space(3.0);
-        self.draw_file_io(ui, session);
+        self.draw_file_io(ui, session, loc);
 
         ui.add_space(6.0);
         ui.separator();
-        ui.label(RichText::new("Coloring & Distance Estimation").strong());
+        ui.label(
+            RichText::new(
+                loc.text_or("color-coloring-heading", "Coloring & Distance Estimation"),
+            )
+            .strong(),
+        );
         ui.add_space(4.0);
 
         let mut smooth = session.state().palette.smooth_coloring;
-        if ui.checkbox(&mut smooth, "Smooth Coloring").changed() {
+        if ui
+            .checkbox(
+                &mut smooth,
+                loc.text_or("color-smooth-coloring", "Smooth Coloring"),
+            )
+            .changed()
+        {
             session.set_smooth_coloring(smooth);
         }
 
@@ -653,23 +723,29 @@ impl InspectorSection for ColorEditorSection {
         let formula_supports_de = session.state().formula.supports_distance_estimation();
         let mut de_shading = coloring.de_shading;
         if ui
-            .checkbox(&mut de_shading, "Distance Estimation Shading")
+            .checkbox(
+                &mut de_shading,
+                loc.text_or("color-de-shading", "Distance Estimation Shading"),
+            )
             .changed()
         {
             session.set_de_shading(de_shading);
         }
         if (de_shading || coloring.out_mode == OutColorMode::DistanceEst) && !formula_supports_de {
             ui.label(
-                RichText::new("Analytic DE applies to Mandelbrot and Multibrots (fallback active).")
-                    .small()
-                    .color(ui.visuals().weak_text_color()),
+                RichText::new(loc.text_or(
+                    "color-de-note",
+                    "Analytic DE applies to Mandelbrot and Multibrots (fallback active).",
+                ))
+                .small()
+                .color(ui.visuals().weak_text_color()),
             );
         }
 
         ui.add_space(4.0);
         let mut selected_out = coloring.out_mode;
         ui.horizontal(|ui| {
-            ui.label("Outcoloring");
+            ui.label(loc.text_or("color-outcoloring", "Outcoloring"));
             egui::ComboBox::from_id_salt("out_color_mode")
                 .selected_text(selected_out.display_name())
                 .show_ui(ui, |ui| {
@@ -685,7 +761,7 @@ impl InspectorSection for ColorEditorSection {
         if selected_out == OutColorMode::TrueColor {
             let mut selected_otc = coloring.out_tcolor;
             ui.horizontal(|ui| {
-                ui.label("Out Truecolor");
+                ui.label(loc.text_or("color-out-truecolor", "Out Truecolor"));
                 egui::ComboBox::from_id_salt("out_tcolor_mode")
                     .selected_text(selected_otc.display_name())
                     .show_ui(ui, |ui| {
@@ -701,7 +777,7 @@ impl InspectorSection for ColorEditorSection {
 
         let mut selected_in = coloring.in_mode;
         ui.horizontal(|ui| {
-            ui.label("Incoloring");
+            ui.label(loc.text_or("color-incoloring", "Incoloring"));
             egui::ComboBox::from_id_salt("in_color_mode")
                 .selected_text(selected_in.display_name())
                 .show_ui(ui, |ui| {
@@ -717,7 +793,7 @@ impl InspectorSection for ColorEditorSection {
         if selected_in == InColorMode::TrueColor {
             let mut selected_itc = coloring.in_tcolor;
             ui.horizontal(|ui| {
-                ui.label("In Truecolor");
+                ui.label(loc.text_or("color-in-truecolor", "In Truecolor"));
                 egui::ComboBox::from_id_salt("in_tcolor_mode")
                     .selected_text(selected_itc.display_name())
                     .show_ui(ui, |ui| {
@@ -733,10 +809,13 @@ impl InspectorSection for ColorEditorSection {
 
         ui.add_space(6.0);
         ui.separator();
-        ui.label(RichText::new("Cycling & Phase").strong());
+        ui.label(RichText::new(loc.text_or("color-cycling-heading", "Cycling & Phase")).strong());
         let mut cycle_enabled = session.state().palette.cycle_enabled;
         if ui
-            .checkbox(&mut cycle_enabled, "Live Palette Cycling (C / Shift+C)")
+            .checkbox(
+                &mut cycle_enabled,
+                loc.text_or("color-live-cycling", "Live Palette Cycling (C / Shift+C)"),
+            )
             .changed()
         {
             session.set_palette_cycling(cycle_enabled);
@@ -745,12 +824,18 @@ impl InspectorSection for ColorEditorSection {
         ui.add_space(4.0);
         let mut cycle_speed = session.state().palette.cycle_speed;
         ui.horizontal(|ui| {
-            ui.label("Cycle Speed");
-            if ui.small_button("Reverse").clicked() {
+            ui.label(loc.text_or("color-cycle-speed", "Cycle Speed"));
+            if ui
+                .small_button(loc.text_or("color-reverse", "Reverse"))
+                .clicked()
+            {
                 session.reverse_palette_cycling();
                 cycle_speed = session.state().palette.cycle_speed;
             }
-            if ui.small_button("Default").clicked() {
+            if ui
+                .small_button(loc.text_or("color-default", "Default"))
+                .clicked()
+            {
                 cycle_speed = DEFAULT_PALETTE_CYCLE_SPEED;
                 session.set_palette_cycle_speed(cycle_speed);
             }
@@ -766,7 +851,7 @@ impl InspectorSection for ColorEditorSection {
         let cycle_len = session.active_palette().cycle_len() as f32;
         let mut phase = session.state().palette.phase;
         ui.horizontal(|ui| {
-            ui.label("Phase Offset");
+            ui.label(loc.text_or("color-phase-offset", "Phase Offset"));
             if ui.small_button("-8").clicked() {
                 session.shift_palette_steps(-8);
                 phase = session.state().palette.phase;
@@ -775,7 +860,7 @@ impl InspectorSection for ColorEditorSection {
                 session.shift_palette_steps(8);
                 phase = session.state().palette.phase;
             }
-            if ui.small_button("Reset").clicked() {
+            if ui.small_button(loc.text_or("ui-reset", "Reset")).clicked() {
                 phase = 0.0;
                 session.set_palette_phase(0.0);
             }

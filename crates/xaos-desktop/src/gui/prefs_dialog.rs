@@ -62,12 +62,20 @@ pub fn show_preferences_dialog(
         .default_width(380.0)
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
         .show(ctx, |ui| {
-            ui.label(RichText::new("Navigation").strong());
+            ui.label(
+                RichText::new(localizer.text_or("prefs-section-navigation", "Navigation")).strong(),
+            );
             ui.add_space(2.0);
             let mut left_pan = session.state().navigation.left_drag_pan;
             if ui
-                .checkbox(&mut left_pan, "Left-drag pans (trackpad mode)")
-                .on_hover_text("When disabled, left-hold zooms in and middle-drag pans.")
+                .checkbox(
+                    &mut left_pan,
+                    localizer.text_or("prefs-left-drag-pan", "Left-drag pans (trackpad mode)"),
+                )
+                .on_hover_text(localizer.text_or(
+                    "prefs-left-drag-pan-hint",
+                    "When disabled, left-hold zooms in and middle-drag pans.",
+                ))
                 .changed()
             {
                 session.set_left_drag_pan(left_pan);
@@ -76,7 +84,10 @@ pub fn show_preferences_dialog(
 
             let mut fixed_zoom = session.state().navigation.fixed_step_zoom;
             if ui
-                .checkbox(&mut fixed_zoom, "Fixed-step zoom per frame")
+                .checkbox(
+                    &mut fixed_zoom,
+                    localizer.text_or("prefs-fixed-step-zoom", "Fixed-step zoom per frame"),
+                )
                 .changed()
             {
                 session.set_fixed_step_zoom(fixed_zoom);
@@ -86,7 +97,10 @@ pub fn show_preferences_dialog(
             if fixed_zoom {
                 let mut factor = session.state().navigation.fixed_step_factor;
                 if ui
-                    .add(Slider::new(&mut factor, 0.85_f64..=0.99_f64).text("Step ratio"))
+                    .add(
+                        Slider::new(&mut factor, 0.85_f64..=0.99_f64)
+                            .text(localizer.text_or("prefs-step-ratio", "Step ratio")),
+                    )
                     .changed()
                 {
                     session.set_fixed_step_factor(factor);
@@ -96,7 +110,10 @@ pub fn show_preferences_dialog(
 
             let mut ap_speed = session.autopilot_config().zoom_speed;
             if ui
-                .add(Slider::new(&mut ap_speed, 0.88_f64..=0.99_f64).text("Autopilot zoom speed"))
+                .add(
+                    Slider::new(&mut ap_speed, 0.88_f64..=0.99_f64)
+                        .text(localizer.text_or("prefs-autopilot-speed", "Autopilot zoom speed")),
+                )
                 .changed()
             {
                 session.set_autopilot_speed(ap_speed);
@@ -105,20 +122,35 @@ pub fn show_preferences_dialog(
 
             ui.add_space(8.0);
             ui.separator();
-            ui.label(RichText::new("Display & Overlays").strong());
+            ui.label(
+                RichText::new(localizer.text_or("prefs-section-display", "Display & Overlays"))
+                    .strong(),
+            );
             ui.add_space(2.0);
 
-            if ui.checkbox(hud_visible, "Show telemetry HUD pill").changed() {
+            if ui
+                .checkbox(
+                    hud_visible,
+                    localizer.text_or("prefs-show-hud", "Show telemetry HUD pill"),
+                )
+                .changed()
+            {
                 config.show_hud = *hud_visible;
             }
             if ui
-                .checkbox(&mut overlay_scene.grid.enabled, "Show Cartesian grid (g)")
+                .checkbox(
+                    &mut overlay_scene.grid.enabled,
+                    localizer.text_or("prefs-show-grid", "Show Cartesian grid (g)"),
+                )
                 .changed()
             {
                 config.show_grid = overlay_scene.grid.enabled;
             }
             if ui
-                .checkbox(&mut overlay_scene.hide_messages, "Hide toast messages (v)")
+                .checkbox(
+                    &mut overlay_scene.hide_messages,
+                    localizer.text_or("prefs-hide-messages", "Hide toast messages (v)"),
+                )
                 .changed()
             {
                 config.hide_messages = overlay_scene.hide_messages;
@@ -126,12 +158,14 @@ pub fn show_preferences_dialog(
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label("Theme");
+                ui.label(localizer.text_or("prefs-theme", "Theme"));
+                let selected_theme_label = localizer.text_or(theme.label_key(), theme.label());
                 egui::ComboBox::from_id_salt("prefs_theme_picker")
-                    .selected_text(theme.label())
+                    .selected_text(selected_theme_label)
                     .show_ui(ui, |ui| {
                         for t in StudioTheme::ALL {
-                            if ui.selectable_value(theme, t, t.label()).changed() {
+                            let lbl = localizer.text_or(t.label_key(), t.label());
+                            if ui.selectable_value(theme, t, lbl).changed() {
                                 apply_studio_theme(ctx, *theme);
                                 config.theme = t.label().to_ascii_lowercase();
                                 out.theme_changed = Some(t);
@@ -140,7 +174,7 @@ pub fn show_preferences_dialog(
                     });
 
                 ui.add_space(10.0);
-                ui.label("Locale");
+                ui.label(localizer.text_or("prefs-locale", "Locale"));
                 let active_code = localizer.active_locale().to_string();
                 let active_name = localizer.active_info().native_name;
                 egui::ComboBox::from_id_salt("prefs_locale_picker")
@@ -163,27 +197,48 @@ pub fn show_preferences_dialog(
             ui.add_space(8.0);
             ui.separator();
             if let Some(path) = default_config_path() {
+                let path_s = path.display().to_string();
                 ui.colored_label(
                     ui.visuals().weak_text_color(),
-                    RichText::new(format!("Config: {}", path.display()))
-                        .small()
-                        .monospace(),
+                    RichText::new(localizer.text_args(
+                        "prefs-config-path",
+                        "Config: { $path }",
+                        &[("path", &path_s)],
+                    ))
+                    .small()
+                    .monospace(),
                 );
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.button("Save Preferences").clicked() {
+                if ui
+                    .button(localizer.text_or("prefs-save", "Save Preferences"))
+                    .clicked()
+                {
                     match config.save_default() {
                         Ok(path) => {
+                            let path_s = path.display().to_string();
                             out.saved = true;
-                            out.toast = Some(format!("Saved preferences to {}", path.display()));
+                            out.toast = Some(localizer.text_args(
+                                "prefs-saved-toast",
+                                "Saved preferences to { $path }",
+                                &[("path", &path_s)],
+                            ));
                         }
                         Err(e) => {
-                            out.toast = Some(format!("Save failed: {e}"));
+                            let err_s = e.to_string();
+                            out.toast = Some(localizer.text_args(
+                                "prefs-save-failed-toast",
+                                "Save failed: { $error }",
+                                &[("error", &err_s)],
+                            ));
                         }
                     }
                 }
-                if ui.button("Reset Defaults").clicked() {
+                if ui
+                    .button(localizer.text_or("prefs-reset", "Reset Defaults"))
+                    .clicked()
+                {
                     let keep_bookmarks = config.bookmarks.clone();
                     let mut defaults = UserConfig::default();
                     defaults.bookmarks = keep_bookmarks;
@@ -199,7 +254,10 @@ pub fn show_preferences_dialog(
                     apply_studio_theme(ctx, *theme);
                     out.reset = true;
                     out.theme_changed = Some(StudioTheme::Dark);
-                    out.toast = Some("Preferences reset to defaults".to_string());
+                    out.toast = Some(localizer.text_or(
+                        "prefs-reset-toast",
+                        "Preferences reset to defaults",
+                    ));
                 }
             });
         });
