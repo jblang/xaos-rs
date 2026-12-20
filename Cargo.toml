@@ -1,0 +1,13 @@
+[package]
+name = "xaos-rs"
+version = "0.1.0"
+edition = "2021"
+description = "Rust port of XaoS's core dynamic-programming fractal zooming algorithm with a minimal Mandelbrot GUI"
+
+[dependencies]
+minifb = "0.27"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
