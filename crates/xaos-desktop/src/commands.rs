@@ -25,6 +25,7 @@ use std::fmt;
 
 use xaos_core::fractal::{FormulaId, PlaneTransform};
 use xaos_core::nav::SessionController;
+use xaos_core::palette::{InterpolationSpace, PaletteAlgorithm};
 
 use crate::gui::InspectorTab;
 
@@ -277,6 +278,11 @@ pub enum Command {
     DecreaseIterations,
     ToggleSmoothColoring,
     TogglePaletteCycling,
+    ReversePaletteCycling,
+    ShiftPaletteForward,
+    ShiftPaletteBackward,
+    RandomPalette,
+    CycleInterpolationSpace,
     NextPalette,
     PrevPalette,
     NextPlane,
@@ -319,6 +325,11 @@ impl Command {
             Self::DecreaseIterations,
             Self::ToggleSmoothColoring,
             Self::TogglePaletteCycling,
+            Self::ReversePaletteCycling,
+            Self::ShiftPaletteForward,
+            Self::ShiftPaletteBackward,
+            Self::RandomPalette,
+            Self::CycleInterpolationSpace,
             Self::NextPalette,
             Self::PrevPalette,
             Self::NextPlane,
@@ -735,6 +746,61 @@ impl CommandRegistry {
                 Some(InspectorTab::Color),
             ),
             spec(
+                "color.reverse-cycle",
+                Command::ReversePaletteCycling,
+                "cmd-color-reverse-cycle",
+                "Reverse Palette Cycling",
+                Some(Shortcut::shift(KeyCode::char('C'))),
+                vec![],
+                CommandCategory::Color,
+                None,
+                Some(InspectorTab::Color),
+            ),
+            spec(
+                "color.shift-forward",
+                Command::ShiftPaletteForward,
+                "cmd-color-shift-forward",
+                "Shift Palette Forward (+8)",
+                None,
+                vec![],
+                CommandCategory::Color,
+                None,
+                Some(InspectorTab::Color),
+            ),
+            spec(
+                "color.shift-backward",
+                Command::ShiftPaletteBackward,
+                "cmd-color-shift-backward",
+                "Shift Palette Backward (-8)",
+                None,
+                vec![],
+                CommandCategory::Color,
+                None,
+                Some(InspectorTab::Color),
+            ),
+            spec(
+                "color.random-palette",
+                Command::RandomPalette,
+                "cmd-color-random-palette",
+                "Generate Random Palette (Oklch)",
+                None,
+                vec![],
+                CommandCategory::Color,
+                None,
+                Some(InspectorTab::Color),
+            ),
+            spec(
+                "color.cycle-interpolation",
+                Command::CycleInterpolationSpace,
+                "cmd-color-cycle-interpolation",
+                "Cycle Gradient Interpolation Space",
+                None,
+                vec![],
+                CommandCategory::Color,
+                None,
+                Some(InspectorTab::Color),
+            ),
+            spec(
                 "color.next-palette",
                 Command::NextPalette,
                 "cmd-color-next-palette",
@@ -1041,6 +1107,37 @@ impl CommandRegistry {
             }
             Command::TogglePaletteCycling => {
                 session.toggle_palette_cycling();
+                Ok(UiEffect::None)
+            }
+            Command::ReversePaletteCycling => {
+                session.reverse_palette_cycling();
+                Ok(UiEffect::None)
+            }
+            Command::ShiftPaletteForward => {
+                session.shift_palette_steps(8);
+                Ok(UiEffect::None)
+            }
+            Command::ShiftPaletteBackward => {
+                session.shift_palette_steps(-8);
+                Ok(UiEffect::None)
+            }
+            Command::RandomPalette => {
+                let next_seed = session
+                    .state()
+                    .palette
+                    .procedural_seed
+                    .map_or(1u32, |(s, _)| s.wrapping_add(1).max(1));
+                session.generate_random_palette(next_seed, PaletteAlgorithm::OklchHarmonic);
+                Ok(UiEffect::None)
+            }
+            Command::CycleInterpolationSpace => {
+                let cur = session.state().palette.interpolation;
+                let idx = InterpolationSpace::ALL
+                    .iter()
+                    .position(|&sp| sp == cur)
+                    .unwrap_or(0);
+                let next = InterpolationSpace::ALL[(idx + 1) % InterpolationSpace::ALL.len()];
+                session.set_palette_interpolation(next);
                 Ok(UiEffect::None)
             }
             Command::NextPalette => {
@@ -1453,5 +1550,37 @@ mod tests {
         session.set_z0_offset(0.25, -0.15);
         reg.dispatch_by_id("fractal.reset-z0", &mut session).unwrap();
         assert_eq!(session.state().z0_offset, (0.0, 0.0));
+    }
+
+    #[test]
+    fn palette_commands_dispatch_and_bind_cleanly() {
+        let reg = CommandRegistry::with_defaults();
+        let mut session = SessionController::new();
+
+        reg.dispatch_by_id("color.reverse-cycle", &mut session)
+            .unwrap();
+        assert!(session.state().palette.cycle_enabled);
+        assert!(session.state().palette.cycle_speed < 0.0);
+
+        reg.dispatch_by_id("color.shift-forward", &mut session)
+            .unwrap();
+        assert!((session.state().palette.phase - 8.0).abs() < 1e-5);
+        reg.dispatch_by_id("color.shift-backward", &mut session)
+            .unwrap();
+        assert!(session.state().palette.phase.abs() < 1e-5);
+
+        reg.dispatch_by_id("color.cycle-interpolation", &mut session)
+            .unwrap();
+        assert_eq!(
+            session.state().palette.interpolation,
+            InterpolationSpace::LinearSrgb
+        );
+
+        reg.dispatch_by_id("color.random-palette", &mut session)
+            .unwrap();
+        assert_eq!(
+            session.state().palette.procedural_seed,
+            Some((1, PaletteAlgorithm::OklchHarmonic))
+        );
     }
 }

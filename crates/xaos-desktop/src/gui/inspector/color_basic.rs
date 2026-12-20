@@ -16,22 +16,38 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Basic `Color` inspector section: preset swatch switcher, smooth coloring toggle,
-//! and live palette cycling controls (upgraded to the visual Gradient Editor in Plan 03).
+//! `Color` inspector section: preset swatch switcher, interpolation space
+//! (sRGB / Linear / Oklch), seeded procedural palette generators, smooth coloring,
+//! discrete phase shifts, and live forward/reverse palette cycling.
 
-use egui::{Color32, CornerRadius, Pos2, Rect, RichText, Sense, Slider, Stroke, StrokeKind, Vec2};
+use egui::{
+    Color32, CornerRadius, DragValue, Pos2, Rect, RichText, Sense, Slider, Stroke, StrokeKind,
+    Vec2,
+};
 use xaos_core::nav::{SessionController, DEFAULT_PALETTE_CYCLE_SPEED};
+use xaos_core::palette::{InterpolationSpace, PaletteAlgorithm};
 
 use crate::gui::hud::sample_palette_swatch;
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
 
-/// Initial palette & coloring controls for Plan 01.
-#[derive(Default)]
-pub struct ColorBasicSection;
+/// Palette & coloring controls for the `Color` Inspector tab.
+pub struct ColorBasicSection {
+    seed_draft: u32,
+    algo_draft: PaletteAlgorithm,
+}
+
+impl Default for ColorBasicSection {
+    fn default() -> Self {
+        Self {
+            seed_draft: 1,
+            algo_draft: PaletteAlgorithm::OklchHarmonic,
+        }
+    }
+}
 
 impl ColorBasicSection {
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 }
 
@@ -66,6 +82,7 @@ impl InspectorSection for ColorBasicSection {
         ui.label(RichText::new("Presets").strong());
         ui.add_space(4.0);
 
+        let active_is_procedural = session.state().palette.procedural_seed.is_some();
         let active_idx = session.state().palette.preset_index;
         let mut chosen_idx = None;
         let presets: Vec<(&'static str, Vec<Color32>)> = session
@@ -75,7 +92,7 @@ impl InspectorSection for ColorBasicSection {
             .collect();
 
         for (idx, (name, swatch)) in presets.iter().enumerate() {
-            let selected = idx == active_idx;
+            let selected = !active_is_procedural && idx == active_idx;
             let bar_height = 18.0_f32;
             let card_height = bar_height + 24.0;
             let width = ui.available_width().max(80.0);
@@ -156,6 +173,47 @@ impl InspectorSection for ColorBasicSection {
 
         ui.add_space(6.0);
         ui.separator();
+        ui.label(RichText::new("Interpolation Space").strong());
+        let active_space = session.state().palette.interpolation;
+        ui.horizontal_wrapped(|ui| {
+            for space in InterpolationSpace::ALL {
+                if ui
+                    .selectable_label(active_space == space, space.display_name())
+                    .clicked()
+                    && active_space != space
+                {
+                    session.set_palette_interpolation(space);
+                }
+            }
+        });
+
+        ui.add_space(6.0);
+        ui.separator();
+        ui.label(RichText::new("Procedural Generator").strong());
+        ui.horizontal_wrapped(|ui| {
+            for algo in PaletteAlgorithm::ALL {
+                if ui
+                    .selectable_label(self.algo_draft == algo, algo.display_name())
+                    .clicked()
+                {
+                    self.algo_draft = algo;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Seed");
+            ui.add(DragValue::new(&mut self.seed_draft).range(0..=u32::MAX));
+            if ui.small_button("Generate").clicked() {
+                session.generate_random_palette(self.seed_draft, self.algo_draft);
+            }
+            if ui.small_button("Randomize").clicked() {
+                self.seed_draft = self.seed_draft.wrapping_add(1).max(1);
+                session.generate_random_palette(self.seed_draft, self.algo_draft);
+            }
+        });
+
+        ui.add_space(6.0);
+        ui.separator();
         ui.label(RichText::new("Coloring & Cycling").strong());
         ui.add_space(4.0);
 
@@ -166,7 +224,7 @@ impl InspectorSection for ColorBasicSection {
 
         let mut cycle_enabled = session.state().palette.cycle_enabled;
         if ui
-            .checkbox(&mut cycle_enabled, "Live Palette Cycling")
+            .checkbox(&mut cycle_enabled, "Live Palette Cycling (C / Shift+C)")
             .changed()
         {
             session.set_palette_cycling(cycle_enabled);
@@ -177,8 +235,8 @@ impl InspectorSection for ColorBasicSection {
         ui.horizontal(|ui| {
             ui.label("Cycle Speed");
             if ui.small_button("Reverse").clicked() {
-                cycle_speed = -cycle_speed;
-                session.set_palette_cycle_speed(cycle_speed);
+                session.reverse_palette_cycling();
+                cycle_speed = session.state().palette.cycle_speed;
             }
             if ui.small_button("Default").clicked() {
                 cycle_speed = DEFAULT_PALETTE_CYCLE_SPEED;
@@ -197,6 +255,14 @@ impl InspectorSection for ColorBasicSection {
         let mut phase = session.state().palette.phase;
         ui.horizontal(|ui| {
             ui.label("Phase Offset");
+            if ui.small_button("-8").clicked() {
+                session.shift_palette_steps(-8);
+                phase = session.state().palette.phase;
+            }
+            if ui.small_button("+8").clicked() {
+                session.shift_palette_steps(8);
+                phase = session.state().palette.phase;
+            }
             if ui.small_button("Reset").clicked() {
                 phase = 0.0;
                 session.set_palette_phase(0.0);

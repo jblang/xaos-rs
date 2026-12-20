@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// xaos-rs — real-time interactive fractal zoomer
+// Copyright (C) 2026 J.B. Langston
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+//! Modular truecolor palette system with Oklab/Oklch perceptual interpolation,
+//! exact XaoS legacy procedural generators, modern Oklch harmonic generator,
+//! arbitrary positioned gradient stops, and pure-`std` XaoS/TOML I/O.
+
+pub mod generate;
+pub mod io;
+pub mod lut;
+pub mod oklab;
+
+pub use generate::{generate_procedural_palette, PaletteAlgorithm};
+pub use io::{
+    export_palette_toml, export_xaos_31_stops, parse_palette_auto, parse_palette_toml,
+    parse_xaos_palette,
+};
+pub use lut::{
+    pack_rgb, unpack_rgb, GradientStop, PaletteSpec, TrueColor, TrueColorPalette,
+    DEFAULT_SEGMENT_SIZE, DEFAULT_STOPS,
+};
+pub use oklab::{
+    interpolate_rgb, linear_to_srgb, oklab_to_oklch, oklab_to_rgb, oklch_to_oklab, oklch_to_rgb,
+    rgb_to_oklab, srgb_to_linear, InterpolationSpace,
+};
+
+/// Continuous escape-time sample stored in zoom buffers so palette changes, smooth coloring,
+/// and live color cycling happen instantaneously without recomputing the fractal.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct FractalSample {
+    /// Escape iteration count, or [`Self::INTERIOR`] for non-escaping points.
+    pub iter: u32,
+    /// Normalized fractional escape count in `[0.0, 1.0)` for C¹ smooth coloring.
+    pub smooth_frac: f32,
+}
+
+impl FractalSample {
+    /// Sentinel value marking interior (non-escaping) points.
+    pub const INTERIOR: u32 = u32::MAX;
+
+    #[inline(always)]
+    pub const fn interior() -> Self {
+        Self {
+            iter: Self::INTERIOR,
+            smooth_frac: 0.0,
+        }
+    }
+
+    #[inline(always)]
+    pub const fn is_interior(self) -> bool {
+        self.iter == Self::INTERIOR
+    }
+
+    #[inline(always)]
+    pub const fn exterior_discrete(iter: u32) -> Self {
+        Self {
+            iter,
+            smooth_frac: 0.0,
+        }
+    }
+
+    /// Precomputes the bailout term used by [`Self::exterior_smooth_with_log`].
+    #[inline(always)]
+    pub fn log_bailout(bailout_sq: f64) -> f64 {
+        (0.5 * bailout_sq.max(4.0).log2()).max(1.0).log2()
+    }
+
+    /// Computes a normalized fractional escape count using a precomputed `log_bailout`.
+    #[inline(always)]
+    pub fn exterior_smooth_with_log(iter: u32, z_mag2: f64, log_bailout: f64) -> Self {
+        if !(z_mag2.is_finite() && z_mag2 > 1.0) {
+            return Self::exterior_discrete(iter);
+        }
+        let log_z = (0.5 * z_mag2.log2()).max(1.0).log2();
+        let frac = (1.0 + log_bailout - log_z).clamp(0.0, 0.999_999) as f32;
+        Self {
+            iter,
+            smooth_frac: frac,
+        }
+    }
+
+    /// Computes a normalized fractional escape count using continuous potential smoothing.
+    #[inline(always)]
+    pub fn exterior_smooth(iter: u32, z_mag2: f64, bailout_sq: f64) -> Self {
+        Self::exterior_smooth_with_log(iter, z_mag2, Self::log_bailout(bailout_sq))
+    }
+
+    /// Computes a normalized fractional escape count for degree-`p` multibrot formulas
+    /// using precomputed `log_bailout` and `inv_log2_degree = 1.0 / log2(p)`.
+    #[inline(always)]
+    pub fn exterior_smooth_degree(
+        iter: u32,
+        z_mag2: f64,
+        log_bailout: f64,
+        inv_log2_degree: f64,
+    ) -> Self {
+        if !(z_mag2.is_finite() && z_mag2 > 1.0) {
+            return Self::exterior_discrete(iter);
+        }
+        let log_z = (0.5 * z_mag2.log2()).max(1.0).log2();
+        let frac = (1.0 + (log_bailout - log_z) * inv_log2_degree).clamp(0.0, 0.999_999) as f32;
+        Self {
+            iter,
+            smooth_frac: frac,
+        }
+    }
+
+    /// Implements XaoS's general `SMOOTHOUTPUT` (`log(threshold / prev) / log(curr / prev)`),
+    /// working for both escape (`prev < threshold <= curr`) and convergence
+    /// (`prev > threshold >= curr`).
+    #[inline(always)]
+    pub fn exterior_smooth_ratio(
+        iter: u32,
+        prev_val: f64,
+        curr_val: f64,
+        threshold: f64,
+    ) -> Self {
+        let p = prev_val + 1e-12;
+        let c = curr_val + 1e-12;
+        let t = threshold + 1e-12;
+        if !(p.is_finite() && c.is_finite() && t.is_finite() && p > 0.0 && c > 0.0 && t > 0.0) {
+            return Self::exterior_discrete(iter);
+        }
+        let denom = (c / p).ln();
+        if denom.abs() < 1e-12 || !denom.is_finite() {
+            return Self::exterior_discrete(iter);
+        }
+        let frac = ((t / p).ln() / denom).clamp(0.0, 0.999_999) as f32;
+        Self {
+            iter,
+            smooth_frac: frac,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fractal_sample_is_strictly_8_bytes() {
+        assert_eq!(core::mem::size_of::<FractalSample>(), 8);
+    }
+
+    #[test]
+    fn preset_palettes_have_black_interior_and_no_flat_wrap_stall() {
+        assert_eq!(TrueColorPalette::from_stops(&[], 8).interior(), 0x0000_0000);
+
+        for (name, pal) in TrueColorPalette::presets() {
+            assert_eq!(
+                pal.interior(),
+                0x0000_0000,
+                "{name}: interior must be black"
+            );
+            if name == "Ocean Fire" || name == "Electric Ice" {
+                assert_eq!(pal.cycle_len(), 7 * 24, "{name}: unexpected cycle length");
+                let tail_start = pal.cycle_len() - 24;
+                let tail_all_equal = (tail_start..pal.cycle_len())
+                    .all(|i| pal.exterior(i as u32) == pal.exterior(tail_start as u32));
+                assert!(!tail_all_equal, "{name}: tail segment is flat/duplicated");
+            }
+        }
+    }
+
+    #[test]
+    fn color_of_preserves_precision_at_high_iterations_and_wraps_by_cycle_len() {
+        let pal = TrueColorPalette::ocean_fire();
+        let cycle = pal.cycle_len() as u32;
+        let base_iter = 50_000u32;
+        let s0 = FractalSample {
+            iter: base_iter,
+            smooth_frac: 0.25,
+        };
+        let s1 = FractalSample {
+            iter: base_iter,
+            smooth_frac: 0.75,
+        };
+        assert_ne!(pal.color_of(s0, true, 0.0), pal.color_of(s1, true, 0.0));
+        assert_eq!(
+            pal.color_of(s0, true, 0.0),
+            pal.color_of(
+                FractalSample {
+                    iter: base_iter + cycle,
+                    smooth_frac: 0.25,
+                },
+                true,
+                0.0
+            )
+        );
+        assert_eq!(
+            pal.color_of(s0, true, 0.0),
+            pal.color_of(s0, true, cycle as f32)
+        );
+    }
+
+    #[test]
+    fn fast_mod_cycle_matches_exact_modulo() {
+        for (name, pal) in TrueColorPalette::presets() {
+            let cycle = pal.cycle_len();
+            for iter in (0..50_000u32).step_by(37) {
+                assert_eq!(
+                    pal.fast_mod_cycle(iter),
+                    iter as usize % cycle,
+                    "{name}: fast_mod_cycle mismatch at {iter}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn oklab_and_oklch_round_trip_within_1_lsb_across_rgb_cube() {
+        let mut vals: Vec<u8> = (0..=255).step_by(15).collect();
+        if *vals.last().unwrap() != 255 {
+            vals.push(255);
+        }
+        for &r in &vals {
+            for &g in &vals {
+                for &b in &vals {
+                    let src = [r, g, b];
+                    let via_lab = oklab_to_rgb(rgb_to_oklab(src));
+                    let via_lch = oklch_to_rgb(oklab_to_oklch(rgb_to_oklab(src)));
+                    for c in 0..3 {
+                        assert!(
+                            (src[c] as i32 - via_lab[c] as i32).abs() <= 1,
+                            "Oklab round-trip error for {src:?}: got {via_lab:?}"
+                        );
+                        assert!(
+                            (src[c] as i32 - via_lch[c] as i32).abs() <= 1,
+                            "Oklch round-trip error for {src:?}: got {via_lch:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn arbitrary_gradient_stops_oklch_and_shift_wrap_cleanly() {
+        let stops = [
+            GradientStop {
+                pos: 0.0,
+                rgb: [10, 20, 120],
+            },
+            GradientStop {
+                pos: 0.2,
+                rgb: [240, 180, 40],
+            },
+            GradientStop {
+                pos: 0.75,
+                rgb: [30, 220, 170],
+            },
+        ];
+
+        for space in InterpolationSpace::ALL {
+            for lut_size in [17usize, 64, 248, 256, 512] {
+                let pal = TrueColorPalette::from_gradient_stops([0, 0, 0], &stops, lut_size, space);
+                assert_eq!(pal.interior(), 0x0000_0000);
+                assert_eq!(pal.cycle_len(), lut_size);
+
+                for iter in (0..5_000u32).step_by(29) {
+                    assert_eq!(pal.fast_mod_cycle(iter), iter as usize % lut_size);
+                }
+
+                let fwd = pal.shifted(8);
+                let back = fwd.shifted(-8);
+                assert_eq!(fwd.interior(), 0x0000_0000);
+                assert_eq!(back.exterior(0), pal.exterior(0));
+                assert_eq!(back.exterior((lut_size - 1) as u32), pal.exterior((lut_size - 1) as u32));
+            }
+        }
+    }
+
+    #[test]
+    fn xaos_procedural_palettes_are_deterministic_and_oklch_harmonic_has_contrast() {
+        for algo in PaletteAlgorithm::ALL {
+            let (s1, p1) = generate_procedural_palette(42, algo, InterpolationSpace::Oklch);
+            let (s2, p2) = generate_procedural_palette(42, algo, InterpolationSpace::Oklch);
+            let (_, p3) = generate_procedural_palette(43, algo, InterpolationSpace::Oklch);
+            assert_eq!(s1, s2, "{algo:?} spec must be deterministic");
+            assert_eq!(p1.cycle_len(), p2.cycle_len());
+            for i in 0..p1.cycle_len() {
+                assert_eq!(p1.exterior(i as u32), p2.exterior(i as u32));
+            }
+            let differs = (0..p1.cycle_len())
+                .any(|i| p1.exterior(i as u32) != p3.exterior(i as u32));
+            assert!(differs, "{algo:?} different seeds must differ");
+        }
+
+        for seed in 0..16u32 {
+            let (spec, _) = generate_procedural_palette(
+                seed,
+                PaletteAlgorithm::OklchHarmonic,
+                InterpolationSpace::Oklch,
+            );
+            let ls: Vec<f32> = spec.stops.iter().map(|s| rgb_to_oklab(s.rgb)[0]).collect();
+            let has_dark = ls.iter().any(|&l| l < 0.35);
+            let has_bright = ls.iter().any(|&l| l > 0.65);
+            assert!(has_dark && has_bright, "seed {seed}: expected contrast, got L={ls:?}");
+        }
+    }
+
+    #[test]
+    fn palette_io_round_trips_xaos_31_and_toml_formats() {
+        let pal = TrueColorPalette::xaos_default();
+        let xaos_txt = export_xaos_31_stops(&pal);
+        let parsed = parse_xaos_palette(&xaos_txt).expect("xaos 31-stop export must parse");
+        assert_eq!(parsed.stops.len(), 31);
+
+        let with_comments = "# header comment\n// second comment\n#112233\n255 0 128\n";
+        let hex_parsed = parse_xaos_palette(with_comments).expect("hex + comments must parse");
+        assert_eq!(hex_parsed.stops.len(), 2);
+        assert_eq!(hex_parsed.stops[0].rgb, [0x11, 0x22, 0x33]);
+        assert_eq!(hex_parsed.stops[1].rgb, [255, 0, 128]);
+        assert!(parse_xaos_palette("255 0 0\n").is_err());
+
+        let (orig_spec, _) =
+            generate_procedural_palette(7, PaletteAlgorithm::OklchHarmonic, InterpolationSpace::Oklch);
+        let toml_txt = export_palette_toml(&orig_spec);
+        let rt = parse_palette_toml(&toml_txt).expect("toml round-trip must succeed");
+        let rt_auto = parse_palette_auto(&toml_txt).expect("auto-detect toml must succeed");
+        assert_eq!(rt.name, orig_spec.name);
+        assert_eq!(rt.interpolation, orig_spec.interpolation);
+        assert_eq!(rt.lut_size, orig_spec.lut_size);
+        assert_eq!(rt.interior_rgb, orig_spec.interior_rgb);
+        assert_eq!(rt.stops.len(), orig_spec.stops.len());
+        assert_eq!(rt_auto, rt);
+        assert!(parse_palette_toml("bad = field\n").is_err());
+    }
+}

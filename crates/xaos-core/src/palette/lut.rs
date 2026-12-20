@@ -1,0 +1,506 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// xaos-rs — real-time interactive fractal zoomer
+// Copyright (C) 2026 J.B. Langston
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+//! Truecolor LUT palette construction with Lemire fastmod wrapping, arbitrary
+//! gradient stops, interpolation space selection, and cyclic shifting.
+
+use super::oklab::{interpolate_rgb, InterpolationSpace};
+use super::FractalSample;
+
+/// Packed 32-bit truecolor pixel in `0x00RRGGBB` format.
+pub type TrueColor = u32;
+
+#[inline(always)]
+pub const fn pack_rgb(r: u8, g: u8, b: u8) -> TrueColor {
+    ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
+}
+
+#[inline(always)]
+pub const fn unpack_rgb(c: TrueColor) -> [u8; 3] {
+    [
+        ((c >> 16) & 0xFF) as u8,
+        ((c >> 8) & 0xFF) as u8,
+        (c & 0xFF) as u8,
+    ]
+}
+
+/// Number of interpolation steps between consecutive color stops in XaoS's default palette.
+pub const DEFAULT_SEGMENT_SIZE: usize = 8;
+
+/// XaoS's default 31-stop RGB palette (`colors1` from `src/util/palette.cpp`).
+pub const DEFAULT_STOPS: [[u8; 3]; 31] = [
+    [0, 0, 0],
+    [120, 119, 238],
+    [24, 7, 25],
+    [197, 66, 28],
+    [29, 18, 11],
+    [135, 46, 71],
+    [24, 27, 13],
+    [241, 230, 128],
+    [17, 31, 24],
+    [240, 162, 139],
+    [11, 4, 30],
+    [106, 87, 189],
+    [29, 21, 14],
+    [12, 140, 118],
+    [10, 6, 29],
+    [50, 144, 77],
+    [22, 0, 24],
+    [148, 188, 243],
+    [4, 32, 7],
+    [231, 146, 14],
+    [10, 13, 20],
+    [184, 147, 68],
+    [13, 28, 3],
+    [169, 248, 152],
+    [4, 0, 34],
+    [62, 83, 48],
+    [7, 21, 22],
+    [152, 97, 184],
+    [8, 3, 12],
+    [247, 92, 235],
+    [31, 32, 16],
+];
+
+const OCEAN_FIRE_STOPS: [[u8; 3]; 7] = [
+    [0, 7, 100],
+    [32, 107, 203],
+    [237, 255, 255],
+    [255, 170, 0],
+    [200, 60, 10],
+    [40, 8, 20],
+    [8, 2, 48],
+];
+
+const ELECTRIC_ICE_STOPS: [[u8; 3]; 7] = [
+    [6, 10, 28],
+    [12, 64, 148],
+    [28, 188, 232],
+    [220, 250, 255],
+    [142, 112, 255],
+    [58, 16, 120],
+    [14, 6, 44],
+];
+
+/// Single positioned RGB color stop inside a cyclic `[0.0, 1.0]` gradient.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GradientStop {
+    pub pos: f32,
+    pub rgb: [u8; 3],
+}
+
+/// Declarative, serializable specification of a fractal color palette.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaletteSpec {
+    pub name: String,
+    pub interior_rgb: [u8; 3],
+    pub stops: Vec<GradientStop>,
+    pub lut_size: usize,
+    pub interpolation: InterpolationSpace,
+}
+
+impl PaletteSpec {
+    /// Builds a cyclic `PaletteSpec` from evenly spaced RGB stops.
+    pub fn from_even_stops(
+        name: impl Into<String>,
+        stops: &[[u8; 3]],
+        segment_size: usize,
+        interpolation: InterpolationSpace,
+    ) -> Self {
+        let seg = segment_size.max(1);
+        let n = stops.len();
+        if n == 0 {
+            return Self {
+                name: name.into(),
+                interior_rgb: [0, 0, 0],
+                stops: vec![GradientStop {
+                    pos: 0.0,
+                    rgb: [255, 255, 255],
+                }],
+                lut_size: 1,
+                interpolation,
+            };
+        }
+        let interior_rgb = [0, 0, 0];
+        let lut_size = n * seg;
+        let grad_stops = stops
+            .iter()
+            .enumerate()
+            .map(|(i, &rgb)| GradientStop {
+                pos: i as f32 / n as f32,
+                rgb,
+            })
+            .collect();
+        Self {
+            name: name.into(),
+            interior_rgb,
+            stops: grad_stops,
+            lut_size,
+            interpolation,
+        }
+    }
+
+    /// Builds a compiled [`TrueColorPalette`] LUT from this specification.
+    pub fn build(&self) -> TrueColorPalette {
+        TrueColorPalette::from_gradient_stops(
+            self.interior_rgb,
+            &self.stops,
+            self.lut_size,
+            self.interpolation,
+        )
+    }
+}
+
+/// Precomputed truecolor lookup table mapping iteration counts to packed `0x00RRGGBB` values.
+///
+/// Index `0` is reserved for points inside the fractal set.
+/// Indices `1..colors.len()` cycle smoothly through exterior escape colors.
+#[derive(Clone, Debug)]
+pub struct TrueColorPalette {
+    colors: Vec<TrueColor>,
+    cycle_len: u32,
+    /// Lemire fastmod multiplier `ceil(2^64 / cycle_len)` for division-free `% cycle_len`.
+    fastmod_m: u64,
+}
+
+impl TrueColorPalette {
+    #[inline(always)]
+    fn compute_fastmod(cycle_len: u32) -> u64 {
+        (u64::MAX / cycle_len as u64).wrapping_add(1)
+    }
+
+    /// Builds a smooth cyclic palette by linearly interpolating between RGB `stops` in sRGB.
+    pub fn from_stops(stops: &[[u8; 3]], segment_size: usize) -> Self {
+        Self::from_stops_in_space(stops, segment_size, InterpolationSpace::Srgb)
+    }
+
+    /// Builds a smooth cyclic palette interpolating between evenly spaced RGB `stops` in `space`.
+    pub fn from_stops_in_space(
+        stops: &[[u8; 3]],
+        segment_size: usize,
+        space: InterpolationSpace,
+    ) -> Self {
+        let stop_count = stops.len();
+        if stop_count == 0 {
+            let colors = vec![0x0000_0000, 0x00FF_FFFF];
+            return Self {
+                colors,
+                cycle_len: 1,
+                fastmod_m: Self::compute_fastmod(1),
+            };
+        }
+
+        let seg = segment_size.max(1);
+        let prepend_interior = stops[0] != [0, 0, 0];
+        let mut colors = Vec::with_capacity(stop_count * seg + usize::from(prepend_interior));
+        if prepend_interior {
+            colors.push(0x0000_0000);
+        }
+
+        for i in 0..stop_count {
+            let start = stops[i];
+            let end = stops[(i + 1) % stop_count];
+
+            if space == InterpolationSpace::Srgb {
+                let mut r = start[0] as f32;
+                let mut g = start[1] as f32;
+                let mut b = start[2] as f32;
+
+                let dr = (end[0] as f32 - r) / seg as f32;
+                let dg = (end[1] as f32 - g) / seg as f32;
+                let db = (end[2] as f32 - b) / seg as f32;
+
+                for _ in 0..seg {
+                    colors.push(pack_rgb(r as u8, g as u8, b as u8));
+                    r += dr;
+                    g += dg;
+                    b += db;
+                }
+            } else {
+                for step in 0..seg {
+                    let t = step as f32 / seg as f32;
+                    let [r, g, b] = interpolate_rgb(start, end, t, space);
+                    colors.push(pack_rgb(r, g, b));
+                }
+            }
+        }
+
+        // Ensure interior color is strictly black regardless of rounding.
+        colors[0] = 0x0000_0000;
+        let cycle_len = (colors.len().saturating_sub(1).max(1)) as u32;
+        Self {
+            colors,
+            cycle_len,
+            fastmod_m: Self::compute_fastmod(cycle_len),
+        }
+    }
+
+    /// Builds a smooth cyclic palette from arbitrary positioned [`GradientStop`]s.
+    pub fn from_gradient_stops(
+        interior_rgb: [u8; 3],
+        stops: &[GradientStop],
+        lut_size: usize,
+        space: InterpolationSpace,
+    ) -> Self {
+        let interior = pack_rgb(interior_rgb[0], interior_rgb[1], interior_rgb[2]);
+        if stops.is_empty() || lut_size == 0 {
+            let colors = vec![interior, 0x00FF_FFFF];
+            return Self {
+                colors,
+                cycle_len: 1,
+                fastmod_m: Self::compute_fastmod(1),
+            };
+        }
+
+        let size = lut_size.clamp(1, 65_536);
+        if stops.len() == 1 {
+            let ext = pack_rgb(stops[0].rgb[0], stops[0].rgb[1], stops[0].rgb[2]);
+            let mut colors = Vec::with_capacity(size + 1);
+            colors.push(interior);
+            colors.resize(size + 1, ext);
+            return Self {
+                colors,
+                cycle_len: size as u32,
+                fastmod_m: Self::compute_fastmod(size as u32),
+            };
+        }
+
+        let mut sorted: Vec<GradientStop> = stops
+            .iter()
+            .map(|s| GradientStop {
+                pos: if s.pos.is_finite() {
+                    s.pos.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                },
+                rgb: s.rgb,
+            })
+            .collect();
+        sorted.sort_by(|a, b| a.pos.total_cmp(&b.pos));
+
+        let n = sorted.len();
+        let mut colors = Vec::with_capacity(size + 1);
+        colors.push(interior);
+
+        for i in 0..size {
+            let u = i as f32 / size as f32;
+            let (s0, s1, span, rel) = if u < sorted[0].pos {
+                let last = sorted[n - 1];
+                let first = sorted[0];
+                let wrap_span = (1.0 - last.pos) + first.pos;
+                (last, first, wrap_span, u + (1.0 - last.pos))
+            } else {
+                let mut seg = n - 1;
+                for k in 0..(n - 1) {
+                    if u >= sorted[k].pos && u < sorted[k + 1].pos {
+                        seg = k;
+                        break;
+                    }
+                }
+                if seg + 1 < n {
+                    let s0 = sorted[seg];
+                    let s1 = sorted[seg + 1];
+                    (s0, s1, s1.pos - s0.pos, u - s0.pos)
+                } else {
+                    let last = sorted[n - 1];
+                    let first = sorted[0];
+                    let wrap_span = (1.0 - last.pos) + first.pos;
+                    (last, first, wrap_span, u - last.pos)
+                }
+            };
+
+            let t = if span > 1e-6 {
+                (rel / span).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let [r, g, b] = interpolate_rgb(s0.rgb, s1.rgb, t, space);
+            colors.push(pack_rgb(r, g, b));
+        }
+
+        let cycle_len = size as u32;
+        Self {
+            colors,
+            cycle_len,
+            fastmod_m: Self::compute_fastmod(cycle_len),
+        }
+    }
+
+    /// Circularly shifts exterior palette entries by `steps` (keeping interior fixed at index `0`).
+    pub fn shifted(&self, steps: i32) -> Self {
+        let len = self.cycle_len as usize;
+        if len <= 1 {
+            return self.clone();
+        }
+        let rot = steps.rem_euclid(len as i32) as usize;
+        if rot == 0 {
+            return self.clone();
+        }
+        let mut colors = Vec::with_capacity(self.colors.len());
+        colors.push(self.colors[0]);
+        for i in 0..len {
+            let src = (i + rot) % len;
+            colors.push(self.colors[src + 1]);
+        }
+        Self {
+            colors,
+            cycle_len: self.cycle_len,
+            fastmod_m: self.fastmod_m,
+        }
+    }
+
+    /// Returns the RGB triple of exterior entry `idx` (wrapping modulo `cycle_len`).
+    #[inline]
+    pub fn exterior_rgb(&self, idx: usize) -> [u8; 3] {
+        let wrapped = idx % (self.cycle_len as usize);
+        unpack_rgb(self.colors[wrapped + 1])
+    }
+
+    /// Builds XaoS's default smooth palette (`mkdefaultpalette` / `mksmooth` in `palette.cpp`).
+    pub fn xaos_default() -> Self {
+        Self::from_stops(&DEFAULT_STOPS, DEFAULT_SEGMENT_SIZE)
+    }
+
+    /// High-contrast blue-white-amber cyclic palette.
+    pub fn ocean_fire() -> Self {
+        Self::from_stops(&OCEAN_FIRE_STOPS, 24)
+    }
+
+    /// Cool cyan-white-violet cyclic palette.
+    pub fn electric_ice() -> Self {
+        Self::from_stops(&ELECTRIC_ICE_STOPS, 24)
+    }
+
+    /// Named built-in palette presets for interactive cycling.
+    pub fn presets() -> Vec<(&'static str, Self)> {
+        vec![
+            ("XaoS", Self::xaos_default()),
+            ("Ocean Fire", Self::ocean_fire()),
+            ("Electric Ice", Self::electric_ice()),
+        ]
+    }
+
+    /// Named built-in [`PaletteSpec`] presets built for `space`.
+    pub fn preset_specs(space: InterpolationSpace) -> Vec<PaletteSpec> {
+        vec![
+            PaletteSpec::from_even_stops("XaoS", &DEFAULT_STOPS, DEFAULT_SEGMENT_SIZE, space),
+            PaletteSpec::from_even_stops("Ocean Fire", &OCEAN_FIRE_STOPS, 24, space),
+            PaletteSpec::from_even_stops("Electric Ice", &ELECTRIC_ICE_STOPS, 24, space),
+        ]
+    }
+
+    /// Number of exterior color entries in the cycle (excluding interior index `0`).
+    #[inline(always)]
+    pub fn cycle_len(&self) -> usize {
+        self.cycle_len as usize
+    }
+
+    /// Division-free Lemire fastmod computing `iter as usize % self.cycle_len()`.
+    #[inline(always)]
+    pub(super) fn fast_mod_cycle(&self, iter: u32) -> usize {
+        if self.cycle_len == 1 {
+            return 0;
+        }
+        let low = self.fastmod_m.wrapping_mul(iter as u64);
+        ((low as u128 * self.cycle_len as u128) >> 64) as usize
+    }
+
+    /// Returns the packed color used for interior (non-escaping) points.
+    #[inline(always)]
+    pub fn interior(&self) -> TrueColor {
+        self.colors[0]
+    }
+
+    /// Maps an exterior escape iteration count to a packed truecolor pixel.
+    #[inline(always)]
+    pub fn exterior(&self, iterations: u32) -> TrueColor {
+        self.colors[self.fast_mod_cycle(iterations) + 1]
+    }
+
+    /// Maps a [`FractalSample`] to packed RGB with a phase already wrapped into `[0, cycle_len)`.
+    #[inline(always)]
+    pub fn color_of_prewrapped(
+        &self,
+        sample: FractalSample,
+        smooth: bool,
+        wrapped_phase: f32,
+    ) -> TrueColor {
+        if sample.is_interior() {
+            return self.colors[0];
+        }
+        let cycle_u = self.cycle_len as usize;
+        let cycle_f = self.cycle_len as f32;
+        let base_idx = self.fast_mod_cycle(sample.iter);
+        let frac = if smooth { sample.smooth_frac } else { 0.0 };
+        let mut pos = base_idx as f32 + frac + wrapped_phase;
+        if pos >= cycle_f {
+            pos -= cycle_f;
+            if pos >= cycle_f {
+                pos -= cycle_f;
+            }
+        }
+
+        let i0 = (pos as usize).min(cycle_u - 1);
+        let i1 = if i0 + 1 < cycle_u { i0 + 1 } else { 0 };
+        let t = (pos - i0 as f32).clamp(0.0, 1.0);
+        let w = (t * 256.0) as u32;
+        let inv = 256 - w;
+
+        let c0 = self.colors[i0 + 1];
+        let c1 = self.colors[i1 + 1];
+        let r = ((((c0 >> 16) & 0xff) * inv + ((c1 >> 16) & 0xff) * w) >> 8) as u8;
+        let g = ((((c0 >> 8) & 0xff) * inv + ((c1 >> 8) & 0xff) * w) >> 8) as u8;
+        let b = (((c0 & 0xff) * inv + (c1 & 0xff) * w) >> 8) as u8;
+        pack_rgb(r, g, b)
+    }
+
+    /// Maps a [`FractalSample`] to packed RGB with optional continuous smoothing and phase shift.
+    #[inline]
+    pub fn color_of(&self, sample: FractalSample, smooth: bool, phase: f32) -> TrueColor {
+        if sample.is_interior() {
+            return self.colors[0];
+        }
+        if !smooth && phase == 0.0 {
+            return self.exterior(sample.iter);
+        }
+        let cycle_f = self.cycle_len as f32;
+        let wrapped_phase = if phase >= 0.0 && phase < cycle_f {
+            phase
+        } else {
+            phase.rem_euclid(cycle_f)
+        };
+        self.color_of_prewrapped(sample, smooth, wrapped_phase)
+    }
+
+    /// Total number of palette entries including the interior entry at index 0.
+    #[inline(always)]
+    pub fn len(&self) -> usize {
+        self.colors.len()
+    }
+
+    #[inline(always)]
+    pub fn is_empty(&self) -> bool {
+        self.colors.is_empty()
+    }
+}
+
+impl Default for TrueColorPalette {
+    fn default() -> Self {
+        Self::xaos_default()
+    }
+}

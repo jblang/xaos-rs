@@ -20,7 +20,10 @@ use core::f64::consts::{PI, TAU};
 
 use crate::bigfixed::BigFixed;
 use crate::fractal::{FormulaId, FractalMode, FractalSpec, MandelbrotConfig, PlaneTransform};
-use crate::palette::TrueColorPalette;
+use crate::palette::{
+    generate_procedural_palette, InterpolationSpace, PaletteAlgorithm, PaletteSpec,
+    TrueColorPalette,
+};
 use crate::viewport::{Viewport, ZoomKinematics, ZoomTarget};
 use crate::zoom::{FrameStats, ZoomEngine, DEFAULT_SOLID_GUESS_RANGE};
 
@@ -140,6 +143,8 @@ impl CalculationSettings {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaletteSettings {
     pub preset_index: usize,
+    pub interpolation: InterpolationSpace,
+    pub procedural_seed: Option<(u32, PaletteAlgorithm)>,
     pub smooth_coloring: bool,
     pub cycle_enabled: bool,
     pub cycle_speed: f32,
@@ -150,6 +155,8 @@ impl Default for PaletteSettings {
     fn default() -> Self {
         Self {
             preset_index: 0,
+            interpolation: InterpolationSpace::Srgb,
+            procedural_seed: None,
             smooth_coloring: true,
             cycle_enabled: false,
             cycle_speed: DEFAULT_PALETTE_CYCLE_SPEED,
@@ -272,6 +279,10 @@ pub struct SessionController {
     auto_zoom: Option<ZoomTarget>,
     dirty: SessionDirtyFlags,
     presets: Vec<(&'static str, TrueColorPalette)>,
+    active_palette_cache: TrueColorPalette,
+    active_palette_spec: PaletteSpec,
+    active_palette_name: String,
+    palette_version: u64,
     last_stats: FrameStats,
     last_frame_ms: f64,
 }
@@ -292,7 +303,22 @@ impl SessionController {
         let preset_count = presets.len().max(1);
         state.palette.preset_index %= preset_count;
         state.angle_rad = normalize_angle(state.angle_rad);
-        let cycle_len = presets[state.palette.preset_index].1.cycle_len() as f32;
+
+        let (active_palette_spec, active_palette_cache) =
+            if let Some((seed, algo)) = state.palette.procedural_seed {
+                generate_procedural_palette(seed, algo, state.palette.interpolation)
+            } else {
+                let specs = TrueColorPalette::preset_specs(state.palette.interpolation);
+                let spec = specs[state.palette.preset_index].clone();
+                let lut = if state.palette.interpolation == InterpolationSpace::Srgb {
+                    presets[state.palette.preset_index].1.clone()
+                } else {
+                    spec.build()
+                };
+                (spec, lut)
+            };
+        let active_palette_name = active_palette_spec.name.clone();
+        let cycle_len = active_palette_cache.cycle_len() as f32;
         state.palette.phase = state.palette.phase.rem_euclid(cycle_len);
 
         Self {
@@ -309,6 +335,10 @@ impl SessionController {
                 iter_biased_down: false,
             },
             presets,
+            active_palette_cache,
+            active_palette_spec,
+            active_palette_name,
+            palette_version: 1,
             last_stats: FrameStats::default(),
             last_frame_ms: 0.0,
         }
@@ -353,13 +383,23 @@ impl SessionController {
     }
 
     #[inline]
-    pub fn active_palette_name(&self) -> &'static str {
-        self.presets[self.state.palette.preset_index].0
+    pub fn active_palette_name(&self) -> &str {
+        &self.active_palette_name
     }
 
     #[inline]
     pub fn active_palette(&self) -> &TrueColorPalette {
-        &self.presets[self.state.palette.preset_index].1
+        &self.active_palette_cache
+    }
+
+    #[inline]
+    pub fn active_palette_spec(&self) -> &PaletteSpec {
+        &self.active_palette_spec
+    }
+
+    #[inline]
+    pub fn palette_version(&self) -> u64 {
+        self.palette_version
     }
 
     #[inline]
@@ -944,10 +984,100 @@ impl SessionController {
     pub fn set_palette_preset(&mut self, idx: usize) {
         let wrapped = idx % self.presets.len();
         self.state.palette.preset_index = wrapped;
-        let cycle_len = self.presets[wrapped].1.cycle_len() as f32;
+        self.state.palette.procedural_seed = None;
+        let specs = TrueColorPalette::preset_specs(self.state.palette.interpolation);
+        let spec = specs[wrapped].clone();
+        let lut = if self.state.palette.interpolation == InterpolationSpace::Srgb {
+            self.presets[wrapped].1.clone()
+        } else {
+            spec.build()
+        };
+        let cycle_len = lut.cycle_len() as f32;
+        self.active_palette_name = spec.name.clone();
+        self.active_palette_spec = spec;
+        self.active_palette_cache = lut;
+        self.palette_version = self.palette_version.wrapping_add(1);
         self.state.palette.phase = self.state.palette.phase.rem_euclid(cycle_len);
         self.dirty.palette_changed = true;
         self.dirty.phase_changed = true;
+    }
+
+    /// Rebuilds the active palette using `space` interpolation.
+    pub fn set_palette_interpolation(&mut self, space: InterpolationSpace) {
+        if self.state.palette.interpolation == space {
+            return;
+        }
+        self.state.palette.interpolation = space;
+        let (spec, lut) = if let Some((seed, algo)) = self.state.palette.procedural_seed {
+            generate_procedural_palette(seed, algo, space)
+        } else {
+            let mut spec = self.active_palette_spec.clone();
+            spec.interpolation = space;
+            let lut = if space == InterpolationSpace::Srgb
+                && self.state.palette.preset_index < self.presets.len()
+                && spec.name == self.presets[self.state.palette.preset_index].0
+            {
+                self.presets[self.state.palette.preset_index].1.clone()
+            } else {
+                spec.build()
+            };
+            (spec, lut)
+        };
+        let cycle_len = lut.cycle_len() as f32;
+        self.active_palette_name = spec.name.clone();
+        self.active_palette_spec = spec;
+        self.active_palette_cache = lut;
+        self.palette_version = self.palette_version.wrapping_add(1);
+        self.state.palette.phase = self.state.palette.phase.rem_euclid(cycle_len);
+        self.dirty.palette_changed = true;
+        self.dirty.phase_changed = true;
+    }
+
+    /// Generates and activates a deterministic procedural palette.
+    pub fn generate_random_palette(&mut self, seed: u32, algorithm: PaletteAlgorithm) {
+        let (spec, lut) =
+            generate_procedural_palette(seed, algorithm, self.state.palette.interpolation);
+        let cycle_len = lut.cycle_len() as f32;
+        self.state.palette.procedural_seed = Some((seed, algorithm));
+        self.active_palette_name = spec.name.clone();
+        self.active_palette_spec = spec;
+        self.active_palette_cache = lut;
+        self.palette_version = self.palette_version.wrapping_add(1);
+        self.state.palette.phase = self.state.palette.phase.rem_euclid(cycle_len);
+        self.dirty.palette_changed = true;
+        self.dirty.phase_changed = true;
+    }
+
+    /// Activates a custom user-defined or imported [`PaletteSpec`].
+    pub fn set_custom_palette(&mut self, spec: PaletteSpec) {
+        let lut = spec.build();
+        let cycle_len = lut.cycle_len() as f32;
+        self.state.palette.procedural_seed = None;
+        self.state.palette.interpolation = spec.interpolation;
+        self.active_palette_name = spec.name.clone();
+        self.active_palette_spec = spec;
+        self.active_palette_cache = lut;
+        self.palette_version = self.palette_version.wrapping_add(1);
+        self.state.palette.phase = self.state.palette.phase.rem_euclid(cycle_len);
+        self.dirty.palette_changed = true;
+        self.dirty.phase_changed = true;
+    }
+
+    /// Shifts the palette phase by a discrete number of LUT steps (positive or negative).
+    pub fn shift_palette_steps(&mut self, steps: i32) {
+        let cycle_len = self.active_palette_cache.cycle_len() as f32;
+        self.state.palette.phase = (self.state.palette.phase + steps as f32).rem_euclid(cycle_len);
+        self.dirty.phase_changed = true;
+    }
+
+    /// Flips live palette cycling direction and ensures cycling is enabled.
+    pub fn reverse_palette_cycling(&mut self) {
+        if self.state.palette.cycle_speed.abs() < 0.01 {
+            self.state.palette.cycle_speed = -DEFAULT_PALETTE_CYCLE_SPEED;
+        } else {
+            self.state.palette.cycle_speed = -self.state.palette.cycle_speed;
+        }
+        self.state.palette.cycle_enabled = true;
     }
 
     pub fn set_smooth_coloring(&mut self, smooth: bool) {
@@ -991,9 +1121,25 @@ impl SessionController {
     pub fn restore_state(&mut self, mut state: SessionState) {
         state.palette.preset_index %= self.presets.len();
         state.angle_rad = normalize_angle(state.angle_rad);
-        let cycle_len = self.presets[state.palette.preset_index].1.cycle_len() as f32;
+        let (spec, lut) = if let Some((seed, algo)) = state.palette.procedural_seed {
+            generate_procedural_palette(seed, algo, state.palette.interpolation)
+        } else {
+            let specs = TrueColorPalette::preset_specs(state.palette.interpolation);
+            let spec = specs[state.palette.preset_index].clone();
+            let lut = if state.palette.interpolation == InterpolationSpace::Srgb {
+                self.presets[state.palette.preset_index].1.clone()
+            } else {
+                spec.build()
+            };
+            (spec, lut)
+        };
+        let cycle_len = lut.cycle_len() as f32;
         state.palette.phase = state.palette.phase.rem_euclid(cycle_len);
 
+        self.active_palette_name = spec.name.clone();
+        self.active_palette_spec = spec;
+        self.active_palette_cache = lut;
+        self.palette_version = self.palette_version.wrapping_add(1);
         self.state = state;
         self.kinematics.stop();
         self.auto_zoom = None;
@@ -1338,6 +1484,43 @@ mod tests {
         assert!(!session.state().orbit_inspector_enabled);
         session.toggle_orbit_inspector();
         assert!(session.state().orbit_inspector_enabled);
+    }
+
+    #[test]
+    fn session_palette_shift_reverse_interpolation_and_procedural() {
+        let mut session = SessionController::new();
+        let v0 = session.palette_version();
+
+        session.shift_palette_steps(8);
+        assert!((session.state().palette.phase - 8.0).abs() < 1e-5);
+        session.shift_palette_steps(-8);
+        assert!(session.state().palette.phase.abs() < 1e-5);
+
+        session.reverse_palette_cycling();
+        assert!(session.state().palette.cycle_enabled);
+        assert!(session.state().palette.cycle_speed < 0.0);
+
+        session.set_palette_interpolation(InterpolationSpace::Oklch);
+        assert_eq!(session.state().palette.interpolation, InterpolationSpace::Oklch);
+        assert!(session.palette_version() > v0);
+
+        let v1 = session.palette_version();
+        session.generate_random_palette(123, PaletteAlgorithm::OklchHarmonic);
+        assert_eq!(
+            session.state().palette.procedural_seed,
+            Some((123, PaletteAlgorithm::OklchHarmonic))
+        );
+        assert!(session.palette_version() > v1);
+        assert!(session.active_palette_name().contains("Oklch #123"));
+
+        let snap = session.snapshot();
+        session.set_palette_preset(0);
+        assert!(session.state().palette.procedural_seed.is_none());
+        session.restore_state(snap);
+        assert_eq!(
+            session.state().palette.procedural_seed,
+            Some((123, PaletteAlgorithm::OklchHarmonic))
+        );
     }
 
     #[test]

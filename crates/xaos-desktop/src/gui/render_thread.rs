@@ -46,7 +46,8 @@ pub struct RenderRequest {
     pub plane: PlaneTransform,
     pub z0_offset: (f64, f64),
     pub calculation: CalculationSettings,
-    pub palette_preset_index: usize,
+    pub palette_version: u64,
+    pub palette: TrueColorPalette,
     pub smooth_coloring: bool,
     pub palette_phase: f32,
     pub invalidate: bool,
@@ -191,7 +192,7 @@ fn worker_loop(
     );
     engine.set_smooth_coloring(true);
 
-    let mut active_palette_idx: usize = 0;
+    let mut active_palette_ver: u64 = 0;
     let mut last_max_iter: u32 = default_calc.effective_max_iterations(&default_vp);
     let mut continue_req: Option<RenderRequest> = None;
 
@@ -258,11 +259,10 @@ fn worker_loop(
 
         // Sync palette, smooth coloring, and phase.
         engine.set_smooth_coloring(req.smooth_coloring);
-        let preset_idx = req.palette_preset_index % presets.len();
-        if preset_idx != active_palette_idx {
-            active_palette_idx = preset_idx;
+        if req.palette_version != active_palette_ver {
+            active_palette_ver = req.palette_version;
             engine.set_palette_phase_deferred(req.palette_phase);
-            engine.set_palette(presets[preset_idx].1.clone());
+            engine.set_palette(req.palette.clone());
         } else {
             engine.set_palette_phase_deferred(req.palette_phase);
         }
@@ -358,7 +358,8 @@ mod tests {
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
             calculation: CalculationSettings::default(),
-            palette_preset_index: 0,
+            palette_version: 1,
+            palette: TrueColorPalette::xaos_default(),
             smooth_coloring: true,
             palette_phase: 0.0,
             invalidate: true,
