@@ -1011,6 +1011,7 @@ impl XaosApp {
             coloring: state.palette.coloring,
             smooth_coloring: state.palette.smooth_coloring,
             palette_phase: state.palette.phase,
+            filters: state.filters,
             invalidate: consumed.invalidate_engine,
             iter_biased_down: consumed.iter_biased_down,
             interactive,
@@ -1046,10 +1047,13 @@ impl eframe::App for XaosApp {
         self.render_modals(ctx);
         self.maybe_submit_render(fb_size, moved, interactive);
 
+        let cont_rot = self.session.state().filters.rotate.enabled
+            && self.session.state().filters.rotate.continuous_speed_rad.abs() > 1e-6;
         if self.tools.is_animating()
             || self.session.kinematics().is_moving()
             || self.session.auto_zoom().is_some()
             || self.session.state().palette.cycle_enabled
+            || cont_rot
             || self.zen_hint_until.is_some()
             || self.status_toast.is_some()
         {

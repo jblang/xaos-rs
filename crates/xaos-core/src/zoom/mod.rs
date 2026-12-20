@@ -71,7 +71,7 @@ use transfer::{
     apply_column_symmetry, apply_row_symmetry, build_horizontal_copy_spans, copy_reused_samples,
     fill_uncalculated_gaps, CopySpan, GapFillSpan,
 };
-pub(crate) use worker_pool::WorkerPool;
+pub use worker_pool::WorkerPool;
 
 pub const DEFAULT_SOLID_GUESS_RANGE: usize = 3;
 
@@ -184,6 +184,7 @@ pub struct ZoomEngine {
     refine_next_row: usize,
     prev_ref_exhausted: bool,
     force_perturbation: bool,
+    exact_rotation_rad: f64,
 }
 
 impl ZoomEngine {
@@ -251,6 +252,7 @@ impl ZoomEngine {
             refine_next_row: 0,
             prev_ref_exhausted: false,
             force_perturbation: false,
+            exact_rotation_rad: 0.0,
         }
     }
 
@@ -267,6 +269,204 @@ impl ZoomEngine {
     #[inline(always)]
     pub fn pixels(&self) -> &[TrueColor] {
         &self.curr_pixels
+    }
+
+    #[inline(always)]
+    pub fn samples(&self) -> &[FractalSample] {
+        &self.curr_samples
+    }
+
+    #[inline(always)]
+    pub fn aux(&self) -> Option<&SampleAux> {
+        self.curr_aux.is_active().then_some(&self.curr_aux)
+    }
+
+    #[inline(always)]
+    pub fn worker_pool(&self) -> &WorkerPool {
+        &self.worker_pool
+    }
+
+    /// Supersamples high-contrast boundary pixels (`Adaptive`) or the full frame
+    /// (`Ssaa2x2` / `Ssaa4x4`) in linear RGB using the engine's active formula,
+    /// perturbation orbit, exact rotation, palette, and coloring specification.
+    pub fn supersample_pixels(
+        &self,
+        rect: &ComplexRect,
+        config: &crate::filters::AntialiasConfig,
+        out_pixels: &mut [TrueColor],
+    ) -> crate::filters::AntialiasStats {
+        use crate::filters::antialias::{average_linear_rgb, detect_contrast_edges, AntialiasStats};
+        use crate::filters::AntialiasMode;
+
+        let width = self.width;
+        let height = self.height;
+        let len = width * height;
+        out_pixels[..len].copy_from_slice(&self.curr_pixels[..len]);
+        if !config.enabled || len == 0 {
+            return AntialiasStats {
+                pixels_supersampled: 0,
+                total_pixels: len,
+            };
+        }
+
+        let mut mask = Vec::new();
+        let adaptive = config.mode == AntialiasMode::Adaptive;
+        let pixels_supersampled = if adaptive {
+            detect_contrast_edges(
+                width,
+                height,
+                &self.curr_samples,
+                &self.curr_pixels,
+                config.contrast_threshold,
+                &mut mask,
+                &self.worker_pool,
+            )
+        } else {
+            len
+        };
+
+        let pixel_step = rect.pixel_step(width);
+        let use_perturbation = self.spec.supports_perturbation()
+            && (self.force_perturbation || pixel_step < PERTURBATION_PIXEL_STEP_THRESHOLD);
+        let use_periodicity = self.spec.use_periodicity
+            && self.spec.meta().has_periodicity
+            && !use_perturbation
+            && !self.coloring.disables_periodicity();
+        let periodicity_tolerance = if use_periodicity { pixel_step } else { 0.0 };
+        let pert_scale = if rect.half_width < RESCALE_SPAN_THRESHOLD {
+            rect.half_width.max(1e-260)
+        } else {
+            1.0
+        };
+        let (ref_dx, ref_dy) = if use_perturbation {
+            if let Some(ref orbit) = self.cached_orbit {
+                (
+                    orbit.c_re.sub_to_f64(&rect.origin_x),
+                    orbit.c_im.sub_to_f64(&rect.origin_y),
+                )
+            } else {
+                (0.0, 0.0)
+            }
+        } else {
+            (0.0, 0.0)
+        };
+        let evaluator = build_pixel_evaluator(
+            use_perturbation && self.cached_orbit.is_some(),
+            &self.spec,
+            periodicity_tolerance,
+            rect.origin_x.to_f64(),
+            rect.origin_y.to_f64(),
+            self.cached_orbit.as_ref(),
+            ref_dx,
+            ref_dy,
+            pert_scale,
+            None,
+            self.exact_rotation_rad,
+        );
+
+        let palette = &self.palette;
+        let coloring = self.coloring;
+        let need_aux = coloring.needs_aux();
+        let need_de = coloring.needs_dist_est();
+        let max_iter = self.spec.max_iterations;
+        let wrapped_phase = self.palette_phase.rem_euclid(palette.cycle_len() as f32);
+        let x_step = rect.width() / width as f64;
+        let y_step = rect.height() / height as f64;
+        let sub_n = match config.mode {
+            AntialiasMode::Adaptive | AntialiasMode::Ssaa2x2 => 2usize,
+            AntialiasMode::Ssaa4x4 => 4usize,
+        };
+        let mask_ro: &[u8] = &mask;
+
+        self.worker_pool
+            .par_chunks_mut(&mut out_pixels[..len], width, |y, row| {
+                let row_off = y * width;
+                let base_dy = -rect.half_height + y as f64 * y_step;
+                let mut taps = [0u32; 16];
+                for (x, out) in row.iter_mut().enumerate() {
+                    if adaptive && mask_ro[row_off + x] == 0 {
+                        continue;
+                    }
+                    let base_dx = -rect.half_width + x as f64 * x_step;
+                    let mut count = 0usize;
+                    for sy in 0..sub_n {
+                        let oy = ((sy as f64 + 0.5) / sub_n as f64 - 0.5) * y_step;
+                        let dy = base_dy + oy;
+                        for sx in 0..sub_n {
+                            let ox = ((sx as f64 + 0.5) / sub_n as f64 - 0.5) * x_step;
+                            let dx = base_dx + ox;
+                            let (sample, aux_opt) = if need_de {
+                                let (s, a) = evaluator.evaluate_sample_with_de(
+                                    dx,
+                                    dy,
+                                    use_periodicity,
+                                    pixel_step,
+                                );
+                                (s, Some(a))
+                            } else if need_aux {
+                                let (s, a) = evaluator.evaluate_sample_with_aux(
+                                    dx,
+                                    dy,
+                                    use_periodicity,
+                                );
+                                (s, Some(a))
+                            } else {
+                                (evaluator.evaluate_sample(dx, dy, use_periodicity), None)
+                            };
+                            taps[count] = if coloring.is_fast_path() {
+                                palette.color_of_prewrapped(
+                                    sample,
+                                    coloring.out_mode == OutColorMode::Smooth,
+                                    wrapped_phase,
+                                )
+                            } else {
+                                color_sample(
+                                    palette,
+                                    sample,
+                                    aux_opt,
+                                    &coloring,
+                                    max_iter,
+                                    wrapped_phase,
+                                )
+                            };
+                            count += 1;
+                        }
+                    }
+                    *out = average_linear_rgb(&taps[..count]);
+                }
+            });
+
+        AntialiasStats {
+            pixels_supersampled,
+            total_pixels: len,
+        }
+    }
+
+    #[inline(always)]
+    pub fn exact_rotation_rad(&self) -> f64 {
+        self.exact_rotation_rad
+    }
+
+    /// Sets exact analytic rotation (in radians) applied inside [`PixelEvaluator`] before
+    /// formula/plane evaluation. Setting `0.0` restores the unrotated symmetry fast path.
+    pub fn set_exact_rotation_rad(&mut self, angle_rad: f64) {
+        let normalized = if angle_rad.is_finite() {
+            angle_rad.rem_euclid(core::f64::consts::TAU)
+        } else {
+            0.0
+        };
+        let clamped = if normalized < 1e-9 || (core::f64::consts::TAU - normalized) < 1e-9 {
+            0.0
+        } else {
+            normalized
+        };
+        if (self.exact_rotation_rad - clamped).abs() > 1e-9 {
+            self.exact_rotation_rad = clamped;
+            self.needs_full_reset = true;
+            self.pending_iter_increase = false;
+            self.refine_next_row = 0;
+            self.keyframes.clear();
+        }
     }
 
     #[inline(always)]
@@ -792,6 +992,7 @@ impl ZoomEngine {
                 cur_dy,
                 pert_scale,
                 exhaustion_opt,
+                self.exact_rotation_rad,
             );
 
             let (ev, fill, mir) = render_boundary_trace_parallel(
@@ -882,6 +1083,7 @@ impl ZoomEngine {
                 cur_dy,
                 pert_scale,
                 exhaustion_opt,
+                self.exact_rotation_rad,
             );
 
             let x_coords = &self.x_plan.coords;
@@ -991,21 +1193,22 @@ impl ZoomEngine {
         };
 
         // Declarative geometric symmetry rules from FractalSpec.
-        // Disabled whenever auxiliary coloring is active because most coloring modes
-        // depend on signed `(z_re, z_im)`.
+        // Disabled whenever auxiliary coloring or exact analytic rotation is active because
+        // signed `(z_re, z_im)` and rotated axes break axis-aligned symmetry mirroring.
         let origin_x_f64 = rect.origin_x.to_f64();
         let sym = self.spec.symmetry();
-        let x_sym_offset = if aux_active {
+        let sym_disabled = aux_active || self.exact_rotation_rad != 0.0;
+        let x_sym_offset = if sym_disabled {
             None
         } else {
             sym.col_mirror_offset(&rect)
         };
-        let y_sym_offset = if aux_active {
+        let y_sym_offset = if sym_disabled {
             None
         } else {
             sym.row_mirror_offset(&rect)
         };
-        let exact_center_y = if aux_active {
+        let exact_center_y = if sym_disabled {
             false
         } else {
             sym.btrace_exact_y_symmetry(&rect)
@@ -1083,6 +1286,7 @@ impl ZoomEngine {
                     ref_dy,
                     pert_scale,
                     None,
+                    self.exact_rotation_rad,
                 );
                 let sym_rows = exact_center_y && height >= 4;
                 let calc_rows = if sym_rows { height / 2 + 1 } else { height };
@@ -1294,6 +1498,7 @@ impl ZoomEngine {
             ref_dy,
             pert_scale,
             exhaustion_opt,
+            self.exact_rotation_rad,
         );
 
         let effective_guess_range = if aux_active {
@@ -1484,10 +1689,11 @@ fn build_pixel_evaluator<'a>(
     ref_dy: f64,
     pert_scale: f64,
     exhaustion: Option<&'a ExhaustionTracker>,
+    exact_rotation_rad: f64,
 ) -> PixelEvaluator<'a> {
-    if use_perturbation {
+    let base = if use_perturbation {
         if let Some(orbit) = orbit {
-            return PixelEvaluator::Perturbation(PerturbationEvaluator::new(
+            PixelEvaluator::Perturbation(PerturbationEvaluator::new(
                 orbit,
                 ref_dx,
                 ref_dy,
@@ -1495,13 +1701,26 @@ fn build_pixel_evaluator<'a>(
                 spec.max_iterations,
                 spec.bailout_sq,
                 exhaustion,
-            ));
+            ))
+        } else {
+            PixelEvaluator::Standard {
+                evaluator: FormulaEvaluator::from_spec(spec, periodicity_tolerance),
+                origin_x,
+                origin_y,
+                plane: spec.plane,
+            }
         }
-    }
-    PixelEvaluator::Standard {
-        evaluator: FormulaEvaluator::from_spec(spec, periodicity_tolerance),
-        origin_x,
-        origin_y,
-        plane: spec.plane,
+    } else {
+        PixelEvaluator::Standard {
+            evaluator: FormulaEvaluator::from_spec(spec, periodicity_tolerance),
+            origin_x,
+            origin_y,
+            plane: spec.plane,
+        }
+    };
+    if exact_rotation_rad != 0.0 {
+        base.rotated(exact_rotation_rad)
+    } else {
+        base
     }
 }

@@ -26,6 +26,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use xaos_core::filters::{CoordMapping, FilterConfig, FilterPipeline};
 use xaos_core::fractal::{FormulaId, FractalMode, PlaneTransform};
 use xaos_core::nav::CalculationSettings;
 use xaos_core::palette::{ColoringSpec, TrueColor, TrueColorPalette};
@@ -51,6 +52,7 @@ pub struct RenderRequest {
     pub coloring: ColoringSpec,
     pub smooth_coloring: bool,
     pub palette_phase: f32,
+    pub filters: FilterConfig,
     pub invalidate: bool,
     pub iter_biased_down: bool,
     pub interactive: bool,
@@ -195,6 +197,11 @@ fn worker_loop(
 
     let mut active_palette_ver: u64 = 0;
     let mut last_max_iter: u32 = default_calc.effective_max_iterations(&default_vp);
+    let mut last_screen_size = (init_w, init_h);
+    let mut last_formula = FormulaId::Mandel;
+    let mut pipeline = FilterPipeline::new();
+    let mut out_pixels: Vec<TrueColor> = vec![0; init_w * init_h];
+    let mut ema_frame_ms = 0.0_f64;
     let mut continue_req: Option<RenderRequest> = None;
 
     loop {
@@ -222,13 +229,21 @@ fn worker_loop(
 
         let w = req.width.max(1);
         let h = req.height.max(1);
-        if w != engine.width() || h != engine.height() {
-            engine.resize(w, h);
+        if req.invalidate || (w, h) != last_screen_size || req.formula != last_formula {
+            pipeline.reset_temporal();
+            last_screen_size = (w, h);
+            last_formula = req.formula;
         }
-
         if req.invalidate {
             engine.invalidate();
         }
+
+        pipeline.set_config(req.filters);
+        let mapping: CoordMapping = pipeline.prepare_mapping(w, h, req.interactive, ema_frame_ms);
+        if mapping.render_width != engine.width() || mapping.render_height != engine.height() {
+            engine.resize(mapping.render_width, mapping.render_height);
+        }
+        engine.set_exact_rotation_rad(mapping.exact_rotation_rad);
 
         // Sync fractal spec / calculation config (excluding max_iterations handled below).
         let mut spec = engine.spec().clone();
@@ -268,7 +283,11 @@ fn worker_loop(
             engine.set_palette_phase_deferred(req.palette_phase);
         }
 
-        let rect = req.viewport.complex_rect(w, h);
+        let mut rect = req.viewport.complex_rect(w, h);
+        if mapping.base_render_width != w || mapping.base_render_height != h {
+            rect.half_width *= mapping.base_render_width as f64 / w as f64;
+            rect.half_height *= mapping.base_render_height as f64 / h as f64;
+        }
         let budget = if req.interactive {
             Some(INTERACTIVE_FRAME_BUDGET)
         } else {
@@ -276,8 +295,15 @@ fn worker_loop(
         };
 
         let t0 = Instant::now();
-        let stats = engine.render_frame(rect, budget);
+        let stats = engine.render_frame(rect.clone(), budget);
+        out_pixels.resize(w * h, 0);
+        let _aa_stats = pipeline.apply_full_frame(&engine, &rect, req.interactive, mapping, &mut out_pixels);
         let frame_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        ema_frame_ms = if ema_frame_ms == 0.0 {
+            frame_ms
+        } else {
+            ema_frame_ms * 0.75 + frame_ms * 0.25
+        };
         last_max_iter = stats.max_iterations;
 
         let mut rgba = recycle_buf
@@ -285,7 +311,7 @@ fn worker_loop(
             .unwrap_or_else(|e| e.into_inner())
             .take()
             .unwrap_or_default();
-        pack_truecolor_to_rgba(engine.pixels(), &mut rgba);
+        pack_truecolor_to_rgba(&out_pixels, &mut rgba);
 
         let has_pending_work = engine.has_pending_work();
         let frame = CompletedFrame {
@@ -310,8 +336,8 @@ fn worker_loop(
         on_frame_ready();
 
         // Automatically run a settled refinement pass if this frame was interactive,
-        // timed out, or still has background orbit/interior refinement pending.
-        if req.interactive || stats.incomplete || has_pending_work {
+        // downsampled, timed out, or still has background orbit/interior refinement pending.
+        if req.interactive || stats.incomplete || has_pending_work || mapping.dyn_res_divisor > 1 {
             let mut next = req;
             next.invalidate = false;
             next.iter_biased_down = false;
@@ -364,6 +390,7 @@ mod tests {
             coloring: ColoringSpec::default(),
             smooth_coloring: true,
             palette_phase: 0.0,
+            filters: FilterConfig::default(),
             invalidate: true,
             iter_biased_down: false,
             interactive: false,

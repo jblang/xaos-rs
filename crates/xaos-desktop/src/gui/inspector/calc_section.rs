@@ -52,7 +52,7 @@ impl InspectorSection for CalcInspectorSection {
     }
 
     fn order(&self) -> i32 {
-        0
+        10
     }
 
     fn show(&mut self, ctx: &mut InspectorUiContext<'_>, session: &mut SessionController) {

@@ -980,7 +980,8 @@ impl FractalSpec {
 }
 
 /// Unified pixel evaluator allowing `zoom` and `btrace` to stay agnostic to whether
-/// the current zoom depth uses standard `f64` or arbitrary-precision perturbation theory.
+/// the current zoom depth uses standard `f64`, arbitrary-precision perturbation theory,
+/// or exact analytic viewport rotation.
 #[derive(Clone, Copy)]
 pub enum PixelEvaluator<'a> {
     Standard {
@@ -990,9 +991,54 @@ pub enum PixelEvaluator<'a> {
         plane: PlaneTransform,
     },
     Perturbation(PerturbationEvaluator<'a>),
+    RotatedStandard {
+        evaluator: FormulaEvaluator,
+        origin_x: f64,
+        origin_y: f64,
+        plane: PlaneTransform,
+        cos_a: f64,
+        sin_a: f64,
+    },
+    RotatedPerturbation {
+        inner: PerturbationEvaluator<'a>,
+        cos_a: f64,
+        sin_a: f64,
+    },
 }
 
 impl<'a> PixelEvaluator<'a> {
+    /// Wraps this evaluator with exact analytic rotation by `angle_rad`.
+    #[inline]
+    pub fn rotated(self, angle_rad: f64) -> Self {
+        let (sin_a, cos_a) = angle_rad.sin_cos();
+        match self {
+            PixelEvaluator::Standard {
+                evaluator,
+                origin_x,
+                origin_y,
+                plane,
+            } => PixelEvaluator::RotatedStandard {
+                evaluator,
+                origin_x,
+                origin_y,
+                plane,
+                cos_a,
+                sin_a,
+            },
+            PixelEvaluator::Perturbation(inner) => PixelEvaluator::RotatedPerturbation {
+                inner,
+                cos_a,
+                sin_a,
+            },
+            other => other,
+        }
+    }
+
+    #[inline(always)]
+    fn rotate_xy(dx: f64, dy: f64, cos_a: f64, sin_a: f64) -> (f64, f64) {
+        (dx * cos_a - dy * sin_a, dx * sin_a + dy * cos_a)
+    }
+
     #[inline]
     pub fn evaluate_sample(&self, dx: f64, dy: f64, check_periodicity: bool) -> FractalSample {
         match self {
@@ -1014,6 +1060,30 @@ impl<'a> PixelEvaluator<'a> {
                 }
             }
             PixelEvaluator::Perturbation(p) => p.evaluate_sample(dx, dy),
+            PixelEvaluator::RotatedStandard {
+                evaluator,
+                origin_x,
+                origin_y,
+                plane,
+                cos_a,
+                sin_a,
+            } => {
+                let (rdx, rdy) = Self::rotate_xy(dx, dy, *cos_a, *sin_a);
+                let cx = origin_x + rdx;
+                let cy = origin_y + rdy;
+                if *plane == PlaneTransform::Mu {
+                    evaluator.evaluate_sample(cx, cy, check_periodicity)
+                } else {
+                    match plane.apply(cx, cy) {
+                        Some((px, py)) => evaluator.evaluate_sample(px, py, check_periodicity),
+                        None => FractalSample::interior(),
+                    }
+                }
+            }
+            PixelEvaluator::RotatedPerturbation { inner, cos_a, sin_a } => {
+                let (rdx, rdy) = Self::rotate_xy(dx, dy, *cos_a, *sin_a);
+                inner.evaluate_sample(rdx, rdy)
+            }
         }
     }
 
@@ -1045,6 +1115,32 @@ impl<'a> PixelEvaluator<'a> {
                 }
             }
             PixelEvaluator::Perturbation(p) => p.evaluate_sample_with_aux(dx, dy),
+            PixelEvaluator::RotatedStandard {
+                evaluator,
+                origin_x,
+                origin_y,
+                plane,
+                cos_a,
+                sin_a,
+            } => {
+                let (rdx, rdy) = Self::rotate_xy(dx, dy, *cos_a, *sin_a);
+                let cx = origin_x + rdx;
+                let cy = origin_y + rdy;
+                if *plane == PlaneTransform::Mu {
+                    evaluator.evaluate_sample_with_aux(cx, cy, check_periodicity)
+                } else {
+                    match plane.apply(cx, cy) {
+                        Some((px, py)) => {
+                            evaluator.evaluate_sample_with_aux(px, py, check_periodicity)
+                        }
+                        None => (FractalSample::interior(), AuxSample::default()),
+                    }
+                }
+            }
+            PixelEvaluator::RotatedPerturbation { inner, cos_a, sin_a } => {
+                let (rdx, rdy) = Self::rotate_xy(dx, dy, *cos_a, *sin_a);
+                inner.evaluate_sample_with_aux(rdx, rdy)
+            }
         }
     }
 
@@ -1077,6 +1173,32 @@ impl<'a> PixelEvaluator<'a> {
                 }
             }
             PixelEvaluator::Perturbation(p) => p.evaluate_sample_with_de(dx, dy, pixel_step),
+            PixelEvaluator::RotatedStandard {
+                evaluator,
+                origin_x,
+                origin_y,
+                plane,
+                cos_a,
+                sin_a,
+            } => {
+                let (rdx, rdy) = Self::rotate_xy(dx, dy, *cos_a, *sin_a);
+                let cx = origin_x + rdx;
+                let cy = origin_y + rdy;
+                if *plane == PlaneTransform::Mu {
+                    evaluator.evaluate_sample_with_de(cx, cy, check_periodicity, pixel_step)
+                } else {
+                    match plane.apply(cx, cy) {
+                        Some((px, py)) => {
+                            evaluator.evaluate_sample_with_de(px, py, check_periodicity, pixel_step)
+                        }
+                        None => (FractalSample::interior(), AuxSample::default()),
+                    }
+                }
+            }
+            PixelEvaluator::RotatedPerturbation { inner, cos_a, sin_a } => {
+                let (rdx, rdy) = Self::rotate_xy(dx, dy, *cos_a, *sin_a);
+                inner.evaluate_sample_with_de(rdx, rdy, pixel_step)
+            }
         }
     }
 
@@ -1120,6 +1242,44 @@ impl<'a> PixelEvaluator<'a> {
                 }
             }
             PixelEvaluator::Perturbation(p) => p.evaluate_4_samples(dx, dy),
+            PixelEvaluator::RotatedStandard {
+                evaluator,
+                origin_x,
+                origin_y,
+                plane,
+                cos_a,
+                sin_a,
+            } => {
+                let mut cx = [0.0; 4];
+                let mut cy = [0.0; 4];
+                for lane in 0..4 {
+                    let (rdx, rdy) = Self::rotate_xy(dx[lane], dy[lane], *cos_a, *sin_a);
+                    cx[lane] = origin_x + rdx;
+                    cy[lane] = origin_y + rdy;
+                }
+                if *plane == PlaneTransform::Mu {
+                    evaluator.evaluate_4_samples(cx, cy, check_periodicity)
+                } else {
+                    let (px, py, valid) = plane.apply_4(cx, cy);
+                    let mut out = evaluator.evaluate_4_samples(px, py, check_periodicity);
+                    for lane in 0..4 {
+                        if !valid[lane] {
+                            out[lane] = FractalSample::interior();
+                        }
+                    }
+                    out
+                }
+            }
+            PixelEvaluator::RotatedPerturbation { inner, cos_a, sin_a } => {
+                let mut rdx = [0.0; 4];
+                let mut rdy = [0.0; 4];
+                for lane in 0..4 {
+                    let (rx, ry) = Self::rotate_xy(dx[lane], dy[lane], *cos_a, *sin_a);
+                    rdx[lane] = rx;
+                    rdy[lane] = ry;
+                }
+                inner.evaluate_4_samples(rdx, rdy)
+            }
         }
     }
 }

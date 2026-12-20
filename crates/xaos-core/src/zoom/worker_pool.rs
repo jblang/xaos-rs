@@ -52,7 +52,7 @@ struct PoolState {
 }
 
 /// Persistent worker pool reusing OS threads across frames with dynamic index stealing.
-pub(crate) struct WorkerPool {
+pub struct WorkerPool {
     num_threads: usize,
     state: Arc<PoolState>,
     handles: Mutex<Vec<JoinHandle<()>>>,

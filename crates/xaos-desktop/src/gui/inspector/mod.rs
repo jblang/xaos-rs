@@ -22,11 +22,13 @@
 
 pub mod calc_section;
 pub mod color_editor;
+pub mod effects_stack;
 pub mod formula_section;
 pub mod view_section;
 
 pub use calc_section::CalcInspectorSection;
 pub use color_editor::{ColorEditorSection, PaletteDropHandler};
+pub use effects_stack::EffectsStackSection;
 pub use formula_section::FormulaInspectorSection;
 pub use view_section::ViewInspectorSection;
 
@@ -37,6 +39,7 @@ pub fn register_default_sections(registry: &mut InspectorRegistry) -> Result<(),
     registry.register_section(Box::new(FormulaInspectorSection::new()))?;
     registry.register_section(Box::new(ViewInspectorSection::new()))?;
     registry.register_section(Box::new(ColorEditorSection::new()))?;
+    registry.register_section(Box::new(EffectsStackSection::new()))?;
     registry.register_section(Box::new(CalcInspectorSection::new()))?;
     Ok(())
 }
@@ -51,7 +54,7 @@ mod tests {
         let mut reg = InspectorRegistry::new();
         register_default_sections(&mut reg).expect("default sections must register cleanly");
 
-        assert_eq!(reg.len(), 4);
+        assert_eq!(reg.len(), 5);
         assert!(reg.has_sections(InspectorTab::Fractal));
         assert!(reg.has_sections(InspectorTab::View));
         assert!(reg.has_sections(InspectorTab::Color));
@@ -63,6 +66,7 @@ mod tests {
                 "fractal.formula",
                 "view.coordinates",
                 "color.editor",
+                "effects.stack",
                 "calc.quality",
             ]
         );

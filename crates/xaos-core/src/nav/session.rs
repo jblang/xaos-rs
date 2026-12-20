@@ -19,6 +19,7 @@
 use core::f64::consts::{PI, TAU};
 
 use crate::bigfixed::BigFixed;
+use crate::filters::{FilterConfig, FilterId, RotateMode};
 use crate::fractal::{FormulaId, FractalMode, FractalSpec, MandelbrotConfig, PlaneTransform};
 use crate::palette::{
     generate_procedural_palette, ColoringSpec, InColorMode, InterpolationSpace, OutColorMode,
@@ -189,6 +190,7 @@ pub struct SessionState {
     pub angle_rad: f64,
     pub calculation: CalculationSettings,
     pub palette: PaletteSettings,
+    pub filters: FilterConfig,
 }
 
 impl Default for SessionState {
@@ -204,6 +206,7 @@ impl Default for SessionState {
             angle_rad: 0.0,
             calculation: CalculationSettings::default(),
             palette: PaletteSettings::default(),
+            filters: FilterConfig::default(),
         }
     }
 }
@@ -445,7 +448,7 @@ impl SessionController {
 
         let step_dt = dt_secs.max(0.0).min(1.0 / 60.0);
         let mut auto_zoom_finished = false;
-        let moved = if !self.last_stats.incomplete {
+        let mut moved = if !self.last_stats.incomplete {
             if let Some(target) = self.auto_zoom.clone() {
                 if let Some(scale_factor) = self.kinematics.step(true, false, step_dt) {
                     if let Some(target_span) = target.target_span {
@@ -502,6 +505,18 @@ impl SessionController {
 
         if auto_zoom_finished {
             self.auto_zoom = None;
+        }
+        if self.state.filters.rotate.enabled
+            && self.state.filters.rotate.continuous_speed_rad.abs() > 1e-6
+            && dt_secs.is_finite()
+            && dt_secs > 0.0
+        {
+            let next_angle = normalize_angle(
+                self.state.angle_rad + dt_secs * self.state.filters.rotate.continuous_speed_rad,
+            );
+            self.state.angle_rad = next_angle;
+            self.state.filters.rotate.angle_rad = next_angle;
+            moved = true;
         }
         if moved {
             self.dirty.needs_redraw = true;
@@ -588,6 +603,55 @@ impl SessionController {
         let normalized = normalize_angle(angle_rad);
         if (normalized - self.state.angle_rad).abs() > f64::EPSILON {
             self.state.angle_rad = normalized;
+            self.state.filters.rotate.angle_rad = normalized;
+            if normalized.abs() > 1e-9 && (TAU - normalized).abs() > 1e-9 {
+                self.state.filters.rotate.enabled = true;
+            }
+            self.dirty.needs_redraw = true;
+        }
+    }
+
+    pub fn set_filters(&mut self, mut filters: FilterConfig) {
+        if filters.rotate.angle_rad.is_finite() {
+            let norm = normalize_angle(filters.rotate.angle_rad);
+            filters.rotate.angle_rad = norm;
+            self.state.angle_rad = norm;
+        }
+        if self.state.filters != filters {
+            self.state.filters = filters;
+            self.dirty.needs_redraw = true;
+        }
+    }
+
+    pub fn set_filter_enabled(&mut self, id: FilterId, enabled: bool) {
+        self.state.filters.set_enabled(id, enabled);
+        self.dirty.needs_redraw = true;
+    }
+
+    pub fn toggle_filter(&mut self, id: FilterId) {
+        let cur = self.state.filters.is_enabled(id);
+        self.set_filter_enabled(id, !cur);
+    }
+
+    pub fn reset_filters(&mut self) {
+        self.state.filters.reset_all();
+        self.state.angle_rad = 0.0;
+        self.dirty.needs_redraw = true;
+    }
+
+    pub fn set_rotate_mode(&mut self, mode: RotateMode) {
+        if self.state.filters.rotate.mode != mode {
+            self.state.filters.rotate.mode = mode;
+            self.dirty.needs_redraw = true;
+        }
+    }
+
+    pub fn set_continuous_rotation_speed(&mut self, speed_rad: f64) {
+        if speed_rad.is_finite() {
+            self.state.filters.rotate.continuous_speed_rad = speed_rad.clamp(-TAU, TAU);
+            if speed_rad.abs() > 1e-6 {
+                self.state.filters.rotate.enabled = true;
+            }
             self.dirty.needs_redraw = true;
         }
     }
@@ -603,6 +667,10 @@ impl SessionController {
             zoom_box.span_y,
         );
         self.state.angle_rad = normalize_angle(zoom_box.angle_rad);
+        self.state.filters.rotate.angle_rad = self.state.angle_rad;
+        if self.state.angle_rad.abs() > 1e-9 && (TAU - self.state.angle_rad).abs() > 1e-9 {
+            self.state.filters.rotate.enabled = true;
+        }
         self.dirty.needs_redraw = true;
     }
 

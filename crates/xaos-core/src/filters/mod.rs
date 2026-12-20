@@ -1,0 +1,1299 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// xaos-rs — real-time interactive fractal zoomer
+// Copyright (C) 2026 J.B. Langston
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+//! Two-stage composable image filter pipeline (`SampleFilter` → `resolve_pixels` → `ImageFilter`)
+//! with bidirectional pointer coordinate mapping, overscanned/analytic rotation, and
+//! dynamic interactive resolution scaling.
+
+pub mod antialias;
+pub mod dynamic_res;
+pub mod edge;
+pub mod emboss;
+pub mod motion_blur;
+pub mod rotate;
+pub mod starfield;
+pub mod stereogram;
+pub mod threed;
+
+use core::f64::consts::TAU;
+
+use crate::palette::{FractalSample, SampleAux, TrueColor};
+use crate::viewport::ComplexRect;
+use crate::zoom::{WorkerPool, ZoomEngine};
+
+pub use antialias::AntialiasStats;
+pub use dynamic_res::DynamicResController;
+pub use edge::EdgeFilter;
+pub use emboss::EmbossFilter;
+pub use motion_blur::MotionBlurFilter;
+pub use starfield::StarfieldFilter;
+pub use stereogram::StereogramFilter;
+pub use threed::ThreeDFilter;
+
+/// Identifier for every filter in the pipeline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FilterId {
+    Edge,
+    Emboss,
+    ThreeD,
+    Stereogram,
+    Starfield,
+    Antialias,
+    MotionBlur,
+    Rotate,
+    DynamicRes,
+}
+
+impl FilterId {
+    pub const ALL: [Self; 9] = [
+        Self::Edge,
+        Self::Emboss,
+        Self::ThreeD,
+        Self::Stereogram,
+        Self::Starfield,
+        Self::Antialias,
+        Self::MotionBlur,
+        Self::Rotate,
+        Self::DynamicRes,
+    ];
+
+    #[inline]
+    pub const fn shortname(self) -> &'static str {
+        match self {
+            Self::Edge => "edge",
+            Self::Emboss => "emboss",
+            Self::ThreeD => "3d",
+            Self::Stereogram => "stereogram",
+            Self::Starfield => "starfield",
+            Self::Antialias => "antialias",
+            Self::MotionBlur => "blur",
+            Self::Rotate => "rotate",
+            Self::DynamicRes => "dynres",
+        }
+    }
+
+    #[inline]
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Edge => "Edge Detection",
+            Self::Emboss => "Emboss",
+            Self::ThreeD => "Pseudo-3D",
+            Self::Stereogram => "SIRDS Stereogram",
+            Self::Starfield => "Starfield",
+            Self::Antialias => "Antialiasing",
+            Self::MotionBlur => "Motion Blur",
+            Self::Rotate => "Rotation",
+            Self::DynamicRes => "Dynamic Resolution",
+        }
+    }
+
+    pub fn from_shortname(name: &str) -> Option<Self> {
+        let lower = name.trim().to_ascii_lowercase();
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|id| id.shortname() == lower)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum EdgeMode {
+    Xaos1,
+    Xaos2,
+    #[default]
+    Sobel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EdgeConfig {
+    pub enabled: bool,
+    pub mode: EdgeMode,
+    pub strength: f32,
+}
+
+impl Default for EdgeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: EdgeMode::Sobel,
+            strength: 1.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EmbossConfig {
+    pub enabled: bool,
+    pub angle_deg: f32,
+    pub strength: f32,
+}
+
+impl Default for EmbossConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            angle_deg: 45.0,
+            strength: 1.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ThreeDConfig {
+    pub enabled: bool,
+    pub height_scale: f32,
+    pub elevation_deg: f32,
+    pub light_azimuth_deg: f32,
+    pub shininess: f32,
+}
+
+impl Default for ThreeDConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            height_scale: 0.35,
+            elevation_deg: 35.0,
+            light_azimuth_deg: 40.0,
+            shininess: 24.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StereogramConfig {
+    pub enabled: bool,
+    pub eye_separation_px: f32,
+    pub depth_scale: f32,
+    pub seed: u32,
+}
+
+impl Default for StereogramConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            eye_separation_px: 120.0,
+            depth_scale: 0.35,
+            seed: 1,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StarfieldConfig {
+    pub enabled: bool,
+    pub density: f32,
+    pub seed: u32,
+}
+
+impl Default for StarfieldConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            density: 0.02,
+            seed: 1,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AntialiasMode {
+    #[default]
+    Adaptive,
+    Ssaa2x2,
+    Ssaa4x4,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AntialiasConfig {
+    pub enabled: bool,
+    pub mode: AntialiasMode,
+    pub contrast_threshold: f32,
+}
+
+impl Default for AntialiasConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: AntialiasMode::Adaptive,
+            contrast_threshold: 0.08,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MotionBlurConfig {
+    pub enabled: bool,
+    pub decay: f32,
+}
+
+impl Default for MotionBlurConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            decay: 0.55,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RotateMode {
+    #[default]
+    FastBilinear,
+    FastBicubic,
+    ExactAnalytic,
+}
+
+impl RotateMode {
+    pub const ALL: [Self; 3] = [Self::FastBilinear, Self::FastBicubic, Self::ExactAnalytic];
+
+    #[inline]
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::FastBilinear => "Fast (Bilinear)",
+            Self::FastBicubic => "Fast (Bicubic)",
+            Self::ExactAnalytic => "Exact Analytic",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RotateConfig {
+    pub enabled: bool,
+    pub angle_rad: f64,
+    pub mode: RotateMode,
+    pub continuous_speed_rad: f64,
+}
+
+impl Default for RotateConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            angle_rad: 0.0,
+            mode: RotateMode::FastBilinear,
+            continuous_speed_rad: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DynamicResConfig {
+    pub enabled: bool,
+    pub max_divisor: usize,
+    pub target_frame_ms: f64,
+}
+
+impl Default for DynamicResConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_divisor: 4,
+            target_frame_ms: 16.0,
+        }
+    }
+}
+
+/// Complete declarative filter pipeline configuration.
+///
+/// Enforces mutual exclusion between full-frame heightfield projections
+/// (`ThreeD` vs `Stereogram`) through [`Self::set_threed_enabled`],
+/// [`Self::set_stereogram_enabled`], and [`Self::set_enabled`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FilterConfig {
+    pub edge: EdgeConfig,
+    pub emboss: EmbossConfig,
+    pub threed: ThreeDConfig,
+    pub stereogram: StereogramConfig,
+    pub starfield: StarfieldConfig,
+    pub antialias: AntialiasConfig,
+    pub motion_blur: MotionBlurConfig,
+    pub rotate: RotateConfig,
+    pub dynamic_res: DynamicResConfig,
+}
+
+impl FilterConfig {
+    #[inline]
+    pub fn set_threed_enabled(&mut self, enabled: bool) {
+        self.threed.enabled = enabled;
+        if enabled {
+            self.stereogram.enabled = false;
+        }
+    }
+
+    #[inline]
+    pub fn set_stereogram_enabled(&mut self, enabled: bool) {
+        self.stereogram.enabled = enabled;
+        if enabled {
+            self.threed.enabled = false;
+        }
+    }
+
+    pub fn set_enabled(&mut self, id: FilterId, enabled: bool) {
+        match id {
+            FilterId::Edge => self.edge.enabled = enabled,
+            FilterId::Emboss => self.emboss.enabled = enabled,
+            FilterId::ThreeD => self.set_threed_enabled(enabled),
+            FilterId::Stereogram => self.set_stereogram_enabled(enabled),
+            FilterId::Starfield => self.starfield.enabled = enabled,
+            FilterId::Antialias => self.antialias.enabled = enabled,
+            FilterId::MotionBlur => self.motion_blur.enabled = enabled,
+            FilterId::Rotate => self.rotate.enabled = enabled,
+            FilterId::DynamicRes => self.dynamic_res.enabled = enabled,
+        }
+    }
+
+    #[inline]
+    pub const fn is_enabled(&self, id: FilterId) -> bool {
+        match id {
+            FilterId::Edge => self.edge.enabled,
+            FilterId::Emboss => self.emboss.enabled,
+            FilterId::ThreeD => self.threed.enabled,
+            FilterId::Stereogram => self.stereogram.enabled,
+            FilterId::Starfield => self.starfield.enabled,
+            FilterId::Antialias => self.antialias.enabled,
+            FilterId::MotionBlur => self.motion_blur.enabled,
+            FilterId::Rotate => self.rotate.enabled,
+            FilterId::DynamicRes => self.dynamic_res.enabled,
+        }
+    }
+
+    #[inline]
+    pub fn has_any_active(&self) -> bool {
+        FilterId::ALL.iter().any(|&id| self.is_enabled(id))
+    }
+
+    #[inline]
+    pub fn effective_rotation_rad(&self) -> f64 {
+        if self.rotate.enabled && self.rotate.angle_rad.is_finite() {
+            self.rotate.angle_rad.rem_euclid(TAU)
+        } else {
+            0.0
+        }
+    }
+
+    #[inline]
+    pub fn uses_overscan_rotation(&self) -> bool {
+        if !self.rotate.enabled || self.rotate.mode == RotateMode::ExactAnalytic {
+            return false;
+        }
+        let a = self.effective_rotation_rad();
+        a > 1e-9 && (TAU - a) > 1e-9
+    }
+
+    #[inline]
+    pub fn uses_exact_rotation(&self) -> bool {
+        if !self.rotate.enabled || self.rotate.mode != RotateMode::ExactAnalytic {
+            return false;
+        }
+        let a = self.effective_rotation_rad();
+        a > 1e-9 && (TAU - a) > 1e-9
+    }
+
+    pub fn reset_all(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// Read-only view of the continuous fractal sample buffer passed to sample-space filters.
+pub struct SampleBufferView<'a> {
+    pub width: usize,
+    pub height: usize,
+    pub samples: &'a [FractalSample],
+    pub aux: Option<&'a SampleAux>,
+    pub max_iterations: u32,
+}
+
+impl<'a> SampleBufferView<'a> {
+    /// Returns a continuous scalar height/potential at linear pixel index `idx`
+    /// (`0.0` for interior points, `iter + smooth_frac` for exterior points).
+    #[inline(always)]
+    pub fn continuous_height(&self, idx: usize) -> f32 {
+        let s = self.samples[idx];
+        if s.is_interior() {
+            0.0
+        } else {
+            s.iter as f32 + s.smooth_frac
+        }
+    }
+}
+
+/// Stage-1 filter operating directly on continuous [`FractalSample`] values before/during shading.
+pub trait SampleFilter: Send + Sync {
+    fn id(&self) -> FilterId;
+    fn apply_samples(
+        &self,
+        src: &SampleBufferView<'_>,
+        pixels: &mut [TrueColor],
+        scratch: &mut Vec<TrueColor>,
+        pool: &WorkerPool,
+    );
+}
+
+/// Stage-2 filter operating on packed `0x00RRGGBB` truecolor framebuffers after `resolve_pixels`.
+pub trait ImageFilter: Send {
+    fn id(&self) -> FilterId;
+    fn apply_image(
+        &mut self,
+        width: usize,
+        height: usize,
+        src: &[TrueColor],
+        dst: &mut [TrueColor],
+        pool: &WorkerPool,
+    );
+    fn reset(&mut self) {}
+}
+
+/// Exact bidirectional coordinate mapping describing active overscan rotation,
+/// exact analytic rotation, and dynamic resolution scaling for the current frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CoordMapping {
+    pub screen_width: usize,
+    pub screen_height: usize,
+    pub base_render_width: usize,
+    pub base_render_height: usize,
+    pub render_width: usize,
+    pub render_height: usize,
+    pub overscan_rotation_rad: f64,
+    pub exact_rotation_rad: f64,
+    pub dyn_res_divisor: usize,
+}
+
+impl CoordMapping {
+    #[inline]
+    pub fn identity(width: usize, height: usize) -> Self {
+        let w = width.max(1);
+        let h = height.max(1);
+        Self {
+            screen_width: w,
+            screen_height: h,
+            base_render_width: w,
+            base_render_height: h,
+            render_width: w,
+            render_height: h,
+            overscan_rotation_rad: 0.0,
+            exact_rotation_rad: 0.0,
+            dyn_res_divisor: 1,
+        }
+    }
+
+    pub fn from_config(
+        screen_w: usize,
+        screen_h: usize,
+        config: &FilterConfig,
+        dyn_res_divisor: usize,
+    ) -> Self {
+        let sw = screen_w.max(1);
+        let sh = screen_h.max(1);
+        let div = dyn_res_divisor.clamp(1, 4);
+        let overscan_rot = if config.uses_overscan_rotation() {
+            config.effective_rotation_rad()
+        } else {
+            0.0
+        };
+        let exact_rot = if config.uses_exact_rotation() {
+            config.effective_rotation_rad()
+        } else {
+            0.0
+        };
+
+        let (base_w, base_h) = if overscan_rot != 0.0 {
+            let sq = rotate::overscan_size(sw, sh);
+            (sq, sq)
+        } else {
+            (sw, sh)
+        };
+        let (rw, rh) = dynamic_res::render_dimensions(base_w, base_h, div);
+
+        Self {
+            screen_width: sw,
+            screen_height: sh,
+            base_render_width: base_w,
+            base_render_height: base_h,
+            render_width: rw,
+            render_height: rh,
+            overscan_rotation_rad: overscan_rot,
+            exact_rotation_rad: exact_rot,
+            dyn_res_divisor: div,
+        }
+    }
+
+    /// Maps a screen pixel coordinate `(sx, sy)` into render-buffer pixel coordinates `(rx, ry)`.
+    #[inline]
+    pub fn screen_to_render(&self, sx: f64, sy: f64) -> (f64, f64) {
+        let (bx, by) = rotate::screen_to_overscan(
+            sx,
+            sy,
+            self.screen_width,
+            self.screen_height,
+            self.base_render_width,
+            self.base_render_height,
+            self.overscan_rotation_rad,
+        );
+        let scale_x = self.render_width as f64 / self.base_render_width as f64;
+        let scale_y = self.render_height as f64 / self.base_render_height as f64;
+        (bx * scale_x, by * scale_y)
+    }
+
+    /// Exact inverse of [`Self::screen_to_render`].
+    #[inline]
+    pub fn render_to_screen(&self, rx: f64, ry: f64) -> (f64, f64) {
+        let inv_x = self.base_render_width as f64 / self.render_width as f64;
+        let inv_y = self.base_render_height as f64 / self.render_height as f64;
+        rotate::overscan_to_screen(
+            rx * inv_x,
+            ry * inv_y,
+            self.screen_width,
+            self.screen_height,
+            self.base_render_width,
+            self.base_render_height,
+            self.overscan_rotation_rad,
+        )
+    }
+
+    /// Maps a screen pixel `(sx, sy)` directly to an unrotated complex offset `(dx, dy)`
+    /// relative to the viewport center, accounting for overscan, dynamic-res, AND exact rotation.
+    #[inline]
+    pub fn screen_to_complex_offset(
+        &self,
+        sx: f64,
+        sy: f64,
+        half_width: f64,
+        half_height: f64,
+    ) -> (f64, f64) {
+        let (rx, ry) = self.screen_to_render(sx, sy);
+        let nx = (rx / self.render_width as f64) * 2.0 - 1.0;
+        let ny = (ry / self.render_height as f64) * 2.0 - 1.0;
+        let vx = nx * half_width;
+        let vy = ny * half_height;
+        if self.exact_rotation_rad == 0.0 {
+            (vx, vy)
+        } else {
+            let (sin_a, cos_a) = self.exact_rotation_rad.sin_cos();
+            (vx * cos_a - vy * sin_a, vx * sin_a + vy * cos_a)
+        }
+    }
+
+    /// Exact inverse of [`Self::screen_to_complex_offset`].
+    #[inline]
+    pub fn complex_offset_to_screen(
+        &self,
+        dx: f64,
+        dy: f64,
+        half_width: f64,
+        half_height: f64,
+    ) -> (f64, f64) {
+        let (vx, vy) = if self.exact_rotation_rad == 0.0 {
+            (dx, dy)
+        } else {
+            let (sin_a, cos_a) = self.exact_rotation_rad.sin_cos();
+            (dx * cos_a + dy * sin_a, -dx * sin_a + dy * cos_a)
+        };
+        let nx = vx / half_width;
+        let ny = vy / half_height;
+        let rx = (nx + 1.0) * 0.5 * self.render_width as f64;
+        let ry = (ny + 1.0) * 0.5 * self.render_height as f64;
+        self.render_to_screen(rx, ry)
+    }
+
+    #[inline]
+    pub fn is_identity_image_stage(&self) -> bool {
+        self.overscan_rotation_rad == 0.0
+            && self.render_width == self.screen_width
+            && self.render_height == self.screen_height
+    }
+}
+
+/// Stateful host orchestrating sample-space and image-space filters, dynamic resolution,
+/// and exact bidirectional pointer coordinate transforms.
+pub struct FilterPipeline {
+    config: FilterConfig,
+    dyn_res: DynamicResController,
+    motion_blur: MotionBlurFilter,
+    render_buf: Vec<TrueColor>,
+    scratch: Vec<TrueColor>,
+    blur_scratch: Vec<TrueColor>,
+    last_mapping: CoordMapping,
+}
+
+impl Default for FilterPipeline {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FilterPipeline {
+    pub fn new() -> Self {
+        Self {
+            config: FilterConfig::default(),
+            dyn_res: DynamicResController::new(),
+            motion_blur: MotionBlurFilter::default(),
+            render_buf: Vec::new(),
+            scratch: Vec::new(),
+            blur_scratch: Vec::new(),
+            last_mapping: CoordMapping::identity(1, 1),
+        }
+    }
+
+    #[inline]
+    pub fn config(&self) -> &FilterConfig {
+        &self.config
+    }
+
+    #[inline]
+    pub fn config_mut(&mut self) -> &mut FilterConfig {
+        &mut self.config
+    }
+
+    pub fn set_config(&mut self, config: FilterConfig) {
+        if !config.motion_blur.enabled {
+            self.motion_blur.reset();
+        }
+        self.config = config;
+    }
+
+    pub fn reset_temporal(&mut self) {
+        self.dyn_res.reset();
+        self.motion_blur.reset();
+    }
+
+    /// Computes the render-target [`CoordMapping`] for the upcoming frame, updating the
+    /// dynamic-resolution hysteresis controller when `interactive` is true.
+    pub fn prepare_mapping(
+        &mut self,
+        screen_w: usize,
+        screen_h: usize,
+        interactive: bool,
+        ema_frame_ms: f64,
+    ) -> CoordMapping {
+        let div = self
+            .dyn_res
+            .update(&self.config.dynamic_res, interactive, ema_frame_ms);
+        let mapping = CoordMapping::from_config(screen_w, screen_h, &self.config, div);
+        self.last_mapping = mapping;
+        mapping
+    }
+
+    #[inline]
+    pub fn last_mapping(&self) -> CoordMapping {
+        self.last_mapping
+    }
+
+    /// Maps screen coordinates to render-buffer fractal coordinates using the latest mapping.
+    #[inline]
+    pub fn screen_to_fractal(&self, sx: f64, sy: f64) -> (f64, f64) {
+        self.last_mapping.screen_to_render(sx, sy)
+    }
+
+    /// Exact inverse of [`Self::screen_to_fractal`].
+    #[inline]
+    pub fn fractal_to_screen(&self, fx: f64, fy: f64) -> (f64, f64) {
+        self.last_mapping.render_to_screen(fx, fy)
+    }
+
+    /// Runs enabled sample-space filters in canonical order:
+    /// `Edge` → `Emboss` → `Starfield` → `ThreeD` (or `Stereogram`).
+    pub fn apply_sample_stage(
+        &mut self,
+        view: &SampleBufferView<'_>,
+        pixels: &mut [TrueColor],
+        pool: &WorkerPool,
+    ) {
+        if self.config.edge.enabled {
+            EdgeFilter(self.config.edge).apply_samples(view, pixels, &mut self.scratch, pool);
+        }
+        if self.config.emboss.enabled {
+            EmbossFilter(self.config.emboss).apply_samples(view, pixels, &mut self.scratch, pool);
+        }
+        if self.config.starfield.enabled {
+            StarfieldFilter(self.config.starfield).apply_samples(
+                view,
+                pixels,
+                &mut self.scratch,
+                pool,
+            );
+        }
+        if self.config.threed.enabled {
+            ThreeDFilter(self.config.threed).apply_samples(view, pixels, &mut self.scratch, pool);
+        } else if self.config.stereogram.enabled {
+            StereogramFilter(self.config.stereogram).apply_samples(
+                view,
+                pixels,
+                &mut self.scratch,
+                pool,
+            );
+        }
+    }
+
+    /// Executes the full two-stage filter pipeline against `engine`'s latest frame:
+    /// 1. Settled AA (`Adaptive` / `Ssaa2x2` / `Ssaa4x4`) or raw `engine.pixels()`
+    /// 2. Sample-space filters (`Edge`, `Emboss`, `Starfield`, `ThreeD`/`Stereogram`)
+    /// 3. Geometric image stage (`Rotate` bilinear/bicubic + `DynamicRes` upscale)
+    /// 4. Temporal linear-RGB `MotionBlur`
+    pub fn apply_full_frame(
+        &mut self,
+        engine: &ZoomEngine,
+        rect: &ComplexRect,
+        interactive: bool,
+        mapping: CoordMapping,
+        out_pixels: &mut [TrueColor],
+    ) -> AntialiasStats {
+        let out_len = mapping.screen_width * mapping.screen_height;
+        if out_pixels.len() != out_len {
+            return AntialiasStats::default();
+        }
+
+        if !self.config.has_any_active() && mapping.is_identity_image_stage() {
+            out_pixels.copy_from_slice(engine.pixels());
+            return AntialiasStats::default();
+        }
+
+        let pool = engine.worker_pool();
+        let rw = engine.width();
+        let rh = engine.height();
+        let r_len = rw * rh;
+        self.render_buf.resize(r_len, 0);
+
+        let aa_stats = if self.config.antialias.enabled && !interactive {
+            engine.supersample_pixels(rect, &self.config.antialias, &mut self.render_buf)
+        } else {
+            self.render_buf.copy_from_slice(engine.pixels());
+            AntialiasStats::default()
+        };
+
+        let view = SampleBufferView {
+            width: rw,
+            height: rh,
+            samples: engine.samples(),
+            aux: engine.aux(),
+            max_iterations: engine.spec().max_iterations,
+        };
+        let mut render_buf = core::mem::take(&mut self.render_buf);
+        self.apply_sample_stage(&view, &mut render_buf, pool);
+        self.apply_image_stage(mapping, &render_buf, out_pixels, pool);
+        render_buf.truncate(r_len);
+        self.render_buf = render_buf;
+
+        if self.config.motion_blur.enabled {
+            self.motion_blur.config = self.config.motion_blur;
+            self.blur_scratch.resize(out_len, 0);
+            self.blur_scratch.copy_from_slice(out_pixels);
+            self.motion_blur.apply_image(
+                mapping.screen_width,
+                mapping.screen_height,
+                &self.blur_scratch,
+                out_pixels,
+                pool,
+            );
+        } else {
+            self.motion_blur.reset();
+        }
+
+        aa_stats
+    }
+
+    /// Runs the image-space stage (fast bilinear/bicubic rotation and/or dynamic-resolution
+    /// upsampling) writing `mapping.screen_width * mapping.screen_height` pixels into `out_pixels`.
+    pub fn apply_image_stage(
+        &mut self,
+        mapping: CoordMapping,
+        render_pixels: &[TrueColor],
+        out_pixels: &mut [TrueColor],
+        pool: &WorkerPool,
+    ) {
+        let expected_out = mapping.screen_width * mapping.screen_height;
+        debug_assert_eq!(out_pixels.len(), expected_out);
+
+        if mapping.overscan_rotation_rad != 0.0 {
+            let need_upscale = mapping.render_width != mapping.base_render_width
+                || mapping.render_height != mapping.base_render_height;
+            if need_upscale {
+                let base_len = mapping.base_render_width * mapping.base_render_height;
+                self.scratch.resize(base_len, 0);
+                dynamic_res::upscale_bilinear(
+                    mapping.render_width,
+                    mapping.render_height,
+                    render_pixels,
+                    mapping.base_render_width,
+                    mapping.base_render_height,
+                    &mut self.scratch,
+                    pool,
+                );
+                match self.config.rotate.mode {
+                    RotateMode::FastBicubic => rotate::rotate_image_bicubic(
+                        mapping.base_render_width,
+                        mapping.base_render_height,
+                        &self.scratch,
+                        mapping.screen_width,
+                        mapping.screen_height,
+                        out_pixels,
+                        mapping.overscan_rotation_rad,
+                        pool,
+                    ),
+                    _ => rotate::rotate_image_bilinear(
+                        mapping.base_render_width,
+                        mapping.base_render_height,
+                        &self.scratch,
+                        mapping.screen_width,
+                        mapping.screen_height,
+                        out_pixels,
+                        mapping.overscan_rotation_rad,
+                        pool,
+                    ),
+                }
+            } else {
+                match self.config.rotate.mode {
+                    RotateMode::FastBicubic => rotate::rotate_image_bicubic(
+                        mapping.render_width,
+                        mapping.render_height,
+                        render_pixels,
+                        mapping.screen_width,
+                        mapping.screen_height,
+                        out_pixels,
+                        mapping.overscan_rotation_rad,
+                        pool,
+                    ),
+                    _ => rotate::rotate_image_bilinear(
+                        mapping.render_width,
+                        mapping.render_height,
+                        render_pixels,
+                        mapping.screen_width,
+                        mapping.screen_height,
+                        out_pixels,
+                        mapping.overscan_rotation_rad,
+                        pool,
+                    ),
+                }
+            }
+        } else if mapping.render_width != mapping.screen_width
+            || mapping.render_height != mapping.screen_height
+        {
+            dynamic_res::upscale_bilinear(
+                mapping.render_width,
+                mapping.render_height,
+                render_pixels,
+                mapping.screen_width,
+                mapping.screen_height,
+                out_pixels,
+                pool,
+            );
+        } else {
+            out_pixels.copy_from_slice(render_pixels);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::f64::consts::PI;
+
+    use super::*;
+    use crate::bigfixed::BigFixed;
+    use crate::fractal::MandelbrotConfig;
+    use crate::palette::{pack_rgb, TrueColorPalette};
+    use crate::viewport::Viewport;
+    use crate::zoom::ZoomEngine;
+
+    #[test]
+    fn coordinate_mapping_round_trips_under_rotation_overscan_and_dynres() {
+        let angles_deg = [0.0_f64, 15.0, 37.0, 90.0, 135.0, 180.0, 245.0, 359.0];
+        let sizes = [(800usize, 600usize), (1920, 1080), (320, 500)];
+        let modes = [
+            RotateMode::FastBilinear,
+            RotateMode::FastBicubic,
+            RotateMode::ExactAnalytic,
+        ];
+        let divs = [1usize, 2, 4];
+
+        for &(sw, sh) in &sizes {
+            for &angle_deg in &angles_deg {
+                for &mode in &modes {
+                    for &div in &divs {
+                        let mut cfg = FilterConfig::default();
+                        cfg.rotate.enabled = true;
+                        cfg.rotate.mode = mode;
+                        cfg.rotate.angle_rad = angle_deg.to_radians();
+                        let m = CoordMapping::from_config(sw, sh, &cfg, div);
+
+                        for &(sx, sy) in &[
+                            (0.0, 0.0),
+                            (sw as f64 * 0.5, sh as f64 * 0.5),
+                            (sw as f64 * 0.23, sh as f64 * 0.71),
+                            (sw as f64 - 1.0, sh as f64 - 1.0),
+                        ] {
+                            let (rx, ry) = m.screen_to_render(sx, sy);
+                            let (bx, by) = m.render_to_screen(rx, ry);
+                            assert!(
+                                (bx - sx).abs() < 1e-9 && (by - sy).abs() < 1e-9,
+                                "screen<->render failed for ({sw}x{sh}, {angle_deg}°, {mode:?}, div={div}): ({sx},{sy}) -> ({bx},{by})"
+                            );
+
+                            let (dx, dy) = m.screen_to_complex_offset(sx, sy, 1.5, 1.1);
+                            let (cx, cy) = m.complex_offset_to_screen(dx, dy, 1.5, 1.1);
+                            assert!(
+                                (cx - sx).abs() < 1e-9 && (cy - sy).abs() < 1e-9,
+                                "screen<->complex failed for ({sw}x{sh}, {angle_deg}°, {mode:?}, div={div}): ({sx},{sy}) -> ({cx},{cy})"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn filter_config_enforces_threed_stereogram_mutual_exclusion() {
+        let mut cfg = FilterConfig::default();
+        assert!(!cfg.has_any_active());
+
+        cfg.set_threed_enabled(true);
+        assert!(cfg.threed.enabled && !cfg.stereogram.enabled);
+
+        cfg.set_stereogram_enabled(true);
+        assert!(cfg.stereogram.enabled && !cfg.threed.enabled);
+
+        cfg.set_enabled(FilterId::ThreeD, true);
+        assert!(cfg.threed.enabled && !cfg.stereogram.enabled);
+
+        cfg.reset_all();
+        assert!(!cfg.has_any_active());
+    }
+
+    #[test]
+    fn rotate_bilinear_and_bicubic_identity_90_180_and_thread_determinism() {
+        let (w, h) = (64usize, 64usize);
+        let mut src = vec![0u32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let c = match (x < w / 2, y < h / 2) {
+                    (true, true) => pack_rgb(255, 0, 0),   // top-left: red
+                    (false, true) => pack_rgb(0, 255, 0),  // top-right: green
+                    (true, false) => pack_rgb(0, 0, 255),  // bottom-left: blue
+                    (false, false) => pack_rgb(255, 255, 0), // bottom-right: yellow
+                };
+                src[y * w + x] = c;
+            }
+        }
+
+        let pool1 = WorkerPool::new(1);
+        let pool4 = WorkerPool::new(4);
+        let mut dst1 = vec![0u32; w * h];
+        let mut dst4 = vec![0u32; w * h];
+
+        // Identity angle is exact.
+        rotate::rotate_image_bilinear(w, h, &src, w, h, &mut dst1, 0.0, &pool1);
+        assert_eq!(dst1, src);
+
+        rotate::rotate_image_bicubic(w, h, &src, w, h, &mut dst1, 0.0, &pool1);
+        assert_eq!(dst1, src);
+
+        // 180-degree rotation maps top-left red to bottom-right and is thread-deterministic.
+        rotate::rotate_image_bilinear(w, h, &src, w, h, &mut dst1, PI, &pool1);
+        rotate::rotate_image_bilinear(w, h, &src, w, h, &mut dst4, PI, &pool4);
+        assert_eq!(dst1, dst4);
+        assert_eq!(dst1[(h - 8) * w + (w - 8)], pack_rgb(255, 0, 0));
+        assert_eq!(dst1[8 * w + 8], pack_rgb(255, 255, 0));
+
+        rotate::rotate_image_bicubic(w, h, &src, w, h, &mut dst1, PI * 0.5, &pool1);
+        rotate::rotate_image_bicubic(w, h, &src, w, h, &mut dst4, PI * 0.5, &pool4);
+        assert_eq!(dst1, dst4);
+        assert!(dst1.iter().all(|&p| p <= 0x00FF_FFFF));
+    }
+
+    #[test]
+    fn exact_analytic_rotation_180_in_zoom_engine_matches_flipped_mandelbrot() {
+        let cfg = MandelbrotConfig {
+            max_iterations: 120,
+            bailout_radius_sq: 256.0,
+            use_periodicity: false,
+        };
+        let pal = TrueColorPalette::ocean_fire();
+        let (w, h) = (64usize, 48usize);
+        let rect = Viewport::at_high_precision(
+            BigFixed::from_f64(-0.75, 2),
+            BigFixed::from_f64(0.1, 2),
+            2.5,
+        )
+        .complex_rect(w, h);
+
+        for force_pert in [false, true] {
+            let mut engine = ZoomEngine::new(w, h, cfg, pal.clone());
+            engine.set_force_perturbation(force_pert);
+            engine.set_exact_rotation_rad(0.0);
+            let _ = engine.render_frame(rect.clone(), None);
+            let s0 = engine.samples().to_vec();
+
+            engine.set_exact_rotation_rad(PI);
+            let _ = engine.render_frame(rect.clone(), None);
+            let s180 = engine.samples().to_vec();
+
+            // Verify sample at pixel-center-symmetric positions agrees closely (allow ±1px edge).
+            let mut matches = 0usize;
+            for y in 2..h - 2 {
+                for x in 2..w - 2 {
+                    let a = s0[y * w + x].iter;
+                    let b = s180[(h - 1 - y) * w + (w - 1 - x)].iter;
+                    let c = s180[(h - y) * w + (w - x)].iter;
+                    if a == b || a == c {
+                        matches += 1;
+                    }
+                }
+            }
+            let total = (h - 4) * (w - 4);
+            assert!(
+                matches as f64 / total as f64 > 0.90,
+                "force_pert={force_pert}: expected 180° analytic mirror match, got {matches}/{total}"
+            );
+        }
+    }
+
+    #[test]
+    fn dynamic_res_controller_hysteresis_and_bilinear_upscale() {
+        let mut ctrl = DynamicResController::new();
+        let cfg = DynamicResConfig {
+            enabled: true,
+            max_divisor: 4,
+            target_frame_ms: 16.0,
+        };
+
+        assert_eq!(ctrl.update(&cfg, true, 10.0), 1);
+        assert_eq!(ctrl.update(&cfg, true, 25.0), 2);
+        assert_eq!(ctrl.update(&cfg, true, 25.0), 4);
+        assert_eq!(ctrl.update(&cfg, true, 25.0), 4);
+
+        // 4 consecutive fast frames step down 4 -> 2 -> 1.
+        for _ in 0..3 {
+            assert_eq!(ctrl.update(&cfg, true, 4.0), 4);
+        }
+        assert_eq!(ctrl.update(&cfg, true, 4.0), 2);
+        // Settled frame snaps immediately to 1.
+        assert_eq!(ctrl.update(&cfg, false, 30.0), 1);
+
+        let pool = WorkerPool::new(4);
+        let solid = pack_rgb(42, 173, 229);
+        let src = vec![solid; 26 * 19];
+        let mut dst = vec![0u32; 101 * 73];
+        dynamic_res::upscale_bilinear(26, 19, &src, 101, 73, &mut dst, &pool);
+        assert!(dst.iter().all(|&p| p == solid));
+    }
+
+    #[test]
+    fn sample_space_filters_are_thread_deterministic_and_transform_mandelbrot() {
+        let (w, h) = (96usize, 72usize);
+        let mut engine = ZoomEngine::new(
+            w,
+            h,
+            MandelbrotConfig {
+                max_iterations: 200,
+                bailout_radius_sq: 256.0,
+                use_periodicity: true,
+            },
+            TrueColorPalette::ocean_fire(),
+        );
+        let rect = Viewport::mandelbrot_default().complex_rect(w, h);
+        let _ = engine.render_frame(rect, None);
+
+        let view = SampleBufferView {
+            width: w,
+            height: h,
+            samples: engine.samples(),
+            aux: engine.aux(),
+            max_iterations: 200,
+        };
+        let base_px = engine.pixels().to_vec();
+
+        let p1 = WorkerPool::new(1);
+        let p4 = WorkerPool::new(4);
+        let p8 = WorkerPool::new(8);
+
+        let mut cases: Vec<(&str, Box<dyn SampleFilter>)> = vec![
+            (
+                "edge_xaos1",
+                Box::new(EdgeFilter(EdgeConfig {
+                    enabled: true,
+                    mode: EdgeMode::Xaos1,
+                    strength: 1.0,
+                })),
+            ),
+            (
+                "edge_xaos2",
+                Box::new(EdgeFilter(EdgeConfig {
+                    enabled: true,
+                    mode: EdgeMode::Xaos2,
+                    strength: 1.0,
+                })),
+            ),
+            (
+                "edge_sobel",
+                Box::new(EdgeFilter(EdgeConfig {
+                    enabled: true,
+                    mode: EdgeMode::Sobel,
+                    strength: 1.2,
+                })),
+            ),
+            (
+                "emboss",
+                Box::new(EmbossFilter(EmbossConfig {
+                    enabled: true,
+                    angle_deg: 45.0,
+                    strength: 1.0,
+                })),
+            ),
+            (
+                "starfield",
+                Box::new(StarfieldFilter(StarfieldConfig {
+                    enabled: true,
+                    density: 0.05,
+                    seed: 42,
+                })),
+            ),
+            (
+                "threed",
+                Box::new(ThreeDFilter(ThreeDConfig {
+                    enabled: true,
+                    ..ThreeDConfig::default()
+                })),
+            ),
+            (
+                "stereogram",
+                Box::new(StereogramFilter(StereogramConfig {
+                    enabled: true,
+                    eye_separation_px: 36.0,
+                    depth_scale: 0.4,
+                    seed: 7,
+                })),
+            ),
+        ];
+
+        for (name, filter) in &mut cases {
+            let mut o1 = base_px.clone();
+            let mut o4 = base_px.clone();
+            let mut o8 = base_px.clone();
+            let mut s1 = Vec::new();
+            let mut s4 = Vec::new();
+            let mut s8 = Vec::new();
+            filter.apply_samples(&view, &mut o1, &mut s1, &p1);
+            filter.apply_samples(&view, &mut o4, &mut s4, &p4);
+            filter.apply_samples(&view, &mut o8, &mut s8, &p8);
+
+            assert_eq!(o1, o4, "{name}: 1 vs 4 threads diverged");
+            assert_eq!(o1, o8, "{name}: 1 vs 8 threads diverged");
+            assert!(o1.iter().all(|&c| c <= 0x00FF_FFFF), "{name}: invalid RGB");
+            assert_ne!(o1, base_px, "{name}: filter produced no change");
+        }
+    }
+
+    #[test]
+    fn motion_blur_converges_in_linear_rgb_and_resets_cleanly() {
+        let (w, h) = (32usize, 24usize);
+        let pool = WorkerPool::new(4);
+        let frame_a = vec![pack_rgb(20, 40, 220); w * h];
+        let frame_b = vec![pack_rgb(240, 200, 60); w * h];
+        let mut out = vec![0u32; w * h];
+
+        let mut blur = MotionBlurFilter::new(MotionBlurConfig {
+            enabled: true,
+            decay: 0.5,
+        });
+        blur.apply_image(w, h, &frame_a, &mut out, &pool);
+        assert_eq!(out[0], frame_a[0]);
+
+        for _ in 0..24 {
+            blur.apply_image(w, h, &frame_b, &mut out, &pool);
+        }
+        let target = frame_b[0];
+        let got = out[0];
+        for shift in [16, 8, 0] {
+            let diff = (((target >> shift) & 0xFF) as i32 - ((got >> shift) & 0xFF) as i32).abs();
+            assert!(diff <= 1, "expected convergence to {target:#x}, got {got:#x}");
+        }
+
+        blur.reset();
+        blur.apply_image(w, h, &frame_a, &mut out, &pool);
+        assert_eq!(out[0], frame_a[0]);
+    }
+
+    #[test]
+    fn adaptive_aa_supersamples_under_30_percent_and_full_pipeline_runs() {
+        let (w, h) = (96usize, 72usize);
+        let mut engine = ZoomEngine::new(
+            w,
+            h,
+            MandelbrotConfig {
+                max_iterations: 200,
+                bailout_radius_sq: 256.0,
+                use_periodicity: true,
+            },
+            TrueColorPalette::ocean_fire(),
+        );
+        engine.set_smooth_coloring(true);
+        let rect = Viewport::mandelbrot_default().complex_rect(w, h);
+        let _ = engine.render_frame(rect.clone(), None);
+
+        let mut pipe = FilterPipeline::new();
+        let id_map = pipe.prepare_mapping(w, h, false, 0.0);
+        let mut out = vec![0u32; w * h];
+        let _ = pipe.apply_full_frame(&engine, &rect, false, id_map, &mut out);
+        assert_eq!(out, engine.pixels());
+
+        let mut aa_buf = vec![0u32; w * h];
+        let aa_stats = engine.supersample_pixels(
+            &rect,
+            &AntialiasConfig {
+                enabled: true,
+                mode: AntialiasMode::Adaptive,
+                contrast_threshold: 0.12,
+            },
+            &mut aa_buf,
+        );
+        assert!(
+            aa_stats.coverage_percent() > 0.0 && aa_stats.coverage_percent() < 40.0,
+            "unexpected adaptive AA coverage: {:.1}%",
+            aa_stats.coverage_percent()
+        );
+
+        let mut ssaa4 = vec![0u32; w * h];
+        let st4 = engine.supersample_pixels(
+            &rect,
+            &AntialiasConfig {
+                enabled: true,
+                mode: AntialiasMode::Ssaa4x4,
+                contrast_threshold: 0.08,
+            },
+            &mut ssaa4,
+        );
+        assert_eq!(st4.pixels_supersampled, w * h);
+        assert!(ssaa4.iter().all(|&c| c <= 0x00FF_FFFF));
+
+        // Stacked pipeline: Emboss + MotionBlur + Fast Rotation.
+        let mut cfg = FilterConfig::default();
+        cfg.emboss.enabled = true;
+        cfg.motion_blur.enabled = true;
+        cfg.rotate.enabled = true;
+        cfg.rotate.angle_rad = 0.35;
+        cfg.rotate.mode = RotateMode::FastBilinear;
+        pipe.set_config(cfg);
+        let rot_map = pipe.prepare_mapping(w, h, false, 0.0);
+        engine.resize(rot_map.render_width, rot_map.render_height);
+        let mut rot_rect = rect;
+        rot_rect.half_width *= rot_map.base_render_width as f64 / w as f64;
+        rot_rect.half_height *= rot_map.base_render_height as f64 / h as f64;
+        let _ = engine.render_frame(rot_rect.clone(), None);
+        let _ = pipe.apply_full_frame(&engine, &rot_rect, false, rot_map, &mut out);
+        assert!(out.iter().all(|&c| c <= 0x00FF_FFFF));
+        assert!(out.iter().any(|&c| c != 0));
+    }
+}

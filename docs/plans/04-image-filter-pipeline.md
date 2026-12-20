@@ -1,6 +1,6 @@
 # Plan 04: Image Filter Pipeline
 
-- **Status:** Planned
+- **Status:** Completed
 - **XaoS References:** `src/engine/filter.cpp`, `anti.cpp`, `blur.cpp`, `edge.cpp`, `edge2.cpp`, `emboss.cpp`, `3d.cpp`, `stereogram.cpp`, `star.cpp`, `rotate.cpp`, `interlace.cpp`, `itersmall.cpp`, `palettef.cpp`
 - **Dependencies:** [01](01-desktop-gui-and-i18n.md) (UI expansion), [02](02-formula-engine-and-fractal-library.md), [03](03-coloring-modes-and-palette-system.md)
 - **Target Modules:** `src/filters/`, `src/gui/inspector/effects_stack.rs`

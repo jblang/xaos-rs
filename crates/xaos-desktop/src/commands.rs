@@ -23,6 +23,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
+use xaos_core::filters::{AntialiasMode, EdgeMode, FilterId, RotateMode};
 use xaos_core::fractal::{FormulaId, PlaneTransform};
 use xaos_core::nav::SessionController;
 use xaos_core::palette::{InterpolationSpace, PaletteAlgorithm};
@@ -300,6 +301,11 @@ pub enum Command {
     ResetZ0Offset,
     TogglePerturbation,
     TogglePeriodicity,
+    ToggleFilter(FilterId),
+    ResetFilters,
+    CycleEdgeMode,
+    CycleRotateMode,
+    CycleAntialiasMode,
     ToggleZenMode,
     ToggleFullscreen,
     ToggleInspector,
@@ -350,6 +356,10 @@ impl Command {
             Self::ResetZ0Offset,
             Self::TogglePerturbation,
             Self::TogglePeriodicity,
+            Self::ResetFilters,
+            Self::CycleEdgeMode,
+            Self::CycleRotateMode,
+            Self::CycleAntialiasMode,
             Self::ToggleZenMode,
             Self::ToggleFullscreen,
             Self::ToggleInspector,
@@ -975,6 +985,149 @@ impl CommandRegistry {
                 None,
                 Some(InspectorTab::EffectsQuality),
             ),
+            spec(
+                "filter.toggle-edge",
+                Command::ToggleFilter(FilterId::Edge),
+                "cmd-filter-toggle-edge",
+                "Filter: Toggle Edge Detection",
+                None,
+                vec![],
+                CommandCategory::View,
+                None,
+                Some(InspectorTab::EffectsQuality),
+            ),
+            spec(
+                "filter.toggle-emboss",
+                Command::ToggleFilter(FilterId::Emboss),
+                "cmd-filter-toggle-emboss",
+                "Filter: Toggle Emboss",
+                None,
+                vec![],
+                CommandCategory::View,
+                None,
+                Some(InspectorTab::EffectsQuality),
+            ),
+            spec(
+                "filter.toggle-3d",
+                Command::ToggleFilter(FilterId::ThreeD),
+                "cmd-filter-toggle-3d",
+                "Filter: Toggle Pseudo-3D",
+                None,
+                vec![],
+                CommandCategory::View,
+                None,
+                Some(InspectorTab::EffectsQuality),
+            ),
+            spec(
+                "filter.toggle-stereogram",
+                Command::ToggleFilter(FilterId::Stereogram),
+                "cmd-filter-toggle-stereogram",
+                "Filter: Toggle SIRDS Stereogram",
+                None,
+                vec![],
+                CommandCategory::View,
+                None,
+                Some(InspectorTab::EffectsQuality),
+            ),
+            spec(
+                "filter.toggle-starfield",
+                Command::ToggleFilter(FilterId::Starfield),
+                "cmd-filter-toggle-starfield",
+                "Filter: Toggle Starfield",
+                None,
+                vec![],
+                CommandCategory::View,
+                None,
+                Some(InspectorTab::EffectsQuality),
+            ),
+            spec(
+                "filter.toggle-antialias",
+                Command::ToggleFilter(FilterId::Antialias),
+                "cmd-filter-toggle-antialias",
+                "Filter: Toggle Antialiasing",
+                None,
+                vec![],
+                CommandCategory::View,
+                None,
+                Some(InspectorTab::EffectsQuality),
+            ),
+            spec(
+                "filter.toggle-blur",
+                Command::ToggleFilter(FilterId::MotionBlur),
+                "cmd-filter-toggle-blur",
+                "Filter: Toggle Motion Blur",
+                None,
+                vec![],
+                CommandCategory::View,
+                None,
+                Some(InspectorTab::EffectsQuality),
+            ),
+            spec(
+                "filter.toggle-rotate",
+                Command::ToggleFilter(FilterId::Rotate),
+                "cmd-filter-toggle-rotate",
+                "Filter: Toggle Rotation",
+                None,
+                vec![],
+                CommandCategory::View,
+                None,
+                Some(InspectorTab::EffectsQuality),
+            ),
+            spec(
+                "filter.toggle-dynres",
+                Command::ToggleFilter(FilterId::DynamicRes),
+                "cmd-filter-toggle-dynres",
+                "Filter: Toggle Dynamic Resolution",
+                None,
+                vec![],
+                CommandCategory::View,
+                None,
+                Some(InspectorTab::EffectsQuality),
+            ),
+            spec(
+                "filter.reset-all",
+                Command::ResetFilters,
+                "cmd-filter-reset-all",
+                "Filters: Reset All",
+                None,
+                vec![],
+                CommandCategory::View,
+                None,
+                Some(InspectorTab::EffectsQuality),
+            ),
+            spec(
+                "filter.cycle-edge",
+                Command::CycleEdgeMode,
+                "cmd-filter-cycle-edge",
+                "Filter: Cycle Edge Mode",
+                None,
+                vec![],
+                CommandCategory::View,
+                None,
+                Some(InspectorTab::EffectsQuality),
+            ),
+            spec(
+                "filter.cycle-rotate",
+                Command::CycleRotateMode,
+                "cmd-filter-cycle-rotate",
+                "Filter: Cycle Rotation Mode",
+                None,
+                vec![],
+                CommandCategory::View,
+                None,
+                Some(InspectorTab::EffectsQuality),
+            ),
+            spec(
+                "filter.cycle-aa",
+                Command::CycleAntialiasMode,
+                "cmd-filter-cycle-aa",
+                "Filter: Cycle Antialiasing Mode",
+                None,
+                vec![],
+                CommandCategory::View,
+                None,
+                Some(InspectorTab::EffectsQuality),
+            ),
         ];
 
         for item in builtins {
@@ -1270,6 +1423,43 @@ impl CommandRegistry {
             }
             Command::TogglePeriodicity => {
                 session.toggle_periodicity();
+                Ok(UiEffect::None)
+            }
+            Command::ToggleFilter(id) => {
+                session.toggle_filter(*id);
+                Ok(UiEffect::None)
+            }
+            Command::ResetFilters => {
+                session.reset_filters();
+                Ok(UiEffect::None)
+            }
+            Command::CycleEdgeMode => {
+                let mut cfg = session.state().filters;
+                cfg.edge.mode = match cfg.edge.mode {
+                    EdgeMode::Xaos1 => EdgeMode::Xaos2,
+                    EdgeMode::Xaos2 => EdgeMode::Sobel,
+                    EdgeMode::Sobel => EdgeMode::Xaos1,
+                };
+                session.set_filters(cfg);
+                Ok(UiEffect::None)
+            }
+            Command::CycleRotateMode => {
+                let next = match session.state().filters.rotate.mode {
+                    RotateMode::FastBilinear => RotateMode::FastBicubic,
+                    RotateMode::FastBicubic => RotateMode::ExactAnalytic,
+                    RotateMode::ExactAnalytic => RotateMode::FastBilinear,
+                };
+                session.set_rotate_mode(next);
+                Ok(UiEffect::None)
+            }
+            Command::CycleAntialiasMode => {
+                let mut cfg = session.state().filters;
+                cfg.antialias.mode = match cfg.antialias.mode {
+                    AntialiasMode::Adaptive => AntialiasMode::Ssaa2x2,
+                    AntialiasMode::Ssaa2x2 => AntialiasMode::Ssaa4x4,
+                    AntialiasMode::Ssaa4x4 => AntialiasMode::Adaptive,
+                };
+                session.set_filters(cfg);
                 Ok(UiEffect::None)
             }
             Command::ToggleZenMode => Ok(UiEffect::ToggleZenMode),
@@ -1683,5 +1873,38 @@ mod tests {
         reg.dispatch_by_id("color.toggle-distance-est", &mut session)
             .unwrap();
         assert!(session.state().palette.coloring.de_shading);
+    }
+
+    #[test]
+    fn filter_commands_enforce_mutual_exclusion_and_cycle_modes() {
+        let reg = CommandRegistry::with_defaults();
+        let mut session = SessionController::new();
+
+        reg.dispatch_by_id("filter.toggle-3d", &mut session).unwrap();
+        assert!(session.state().filters.threed.enabled);
+        assert!(!session.state().filters.stereogram.enabled);
+
+        reg.dispatch_by_id("filter.toggle-stereogram", &mut session)
+            .unwrap();
+        assert!(session.state().filters.stereogram.enabled);
+        assert!(!session.state().filters.threed.enabled);
+
+        reg.dispatch_by_id("filter.cycle-edge", &mut session).unwrap();
+        assert_eq!(session.state().filters.edge.mode, EdgeMode::Xaos1);
+
+        reg.dispatch_by_id("filter.cycle-rotate", &mut session).unwrap();
+        assert_eq!(
+            session.state().filters.rotate.mode,
+            RotateMode::FastBicubic
+        );
+
+        reg.dispatch_by_id("filter.cycle-aa", &mut session).unwrap();
+        assert_eq!(
+            session.state().filters.antialias.mode,
+            AntialiasMode::Ssaa2x2
+        );
+
+        reg.dispatch_by_id("filter.reset-all", &mut session).unwrap();
+        assert!(!session.state().filters.has_any_active());
     }
 }

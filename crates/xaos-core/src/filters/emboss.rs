@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// xaos-rs — real-time interactive fractal zoomer
+// Copyright (C) 2026 J.B. Langston
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+//! Smooth continuous-potential emboss / directional bump shading filter.
+
+use crate::palette::{pack_rgb, TrueColor};
+use crate::zoom::WorkerPool;
+
+use super::{EmbossConfig, FilterId, SampleBufferView, SampleFilter};
+
+pub struct EmbossFilter(pub EmbossConfig);
+
+#[inline(always)]
+fn height_at(src: &SampleBufferView<'_>, x: isize, y: isize) -> f32 {
+    let cx = x.clamp(0, src.width as isize - 1) as usize;
+    let cy = y.clamp(0, src.height as isize - 1) as usize;
+    (src.continuous_height(cy * src.width + cx) + 1.0).ln()
+}
+
+impl SampleFilter for EmbossFilter {
+    fn id(&self) -> FilterId {
+        FilterId::Emboss
+    }
+
+    fn apply_samples(
+        &self,
+        src: &SampleBufferView<'_>,
+        pixels: &mut [TrueColor],
+        scratch: &mut Vec<TrueColor>,
+        pool: &WorkerPool,
+    ) {
+        let w = src.width;
+        let h = src.height;
+        if w == 0 || h == 0 || pixels.len() < w * h {
+            return;
+        }
+        scratch.resize(w * h, 0);
+
+        let rad = self.0.angle_deg.to_radians();
+        let lx = rad.cos();
+        let ly = rad.sin();
+        let lz = 0.7_f32;
+        let l_inv = 1.0 / (lx * lx + ly * ly + lz * lz).sqrt();
+        let (nlx, nly, nlz) = (lx * l_inv, ly * l_inv, lz * l_inv);
+        let s = self.0.strength.clamp(0.0, 2.0);
+        let gain = 6.0_f32;
+
+        pool.par_chunks_mut(&mut scratch[..w * h], w, |y, row_out| {
+            let yi = y as isize;
+            let row_off = y * w;
+            for x in 0..w {
+                let xi = x as isize;
+                let dh_dx = 0.5 * (height_at(src, xi + 1, yi) - height_at(src, xi - 1, yi));
+                let dh_dy = 0.5 * (height_at(src, xi, yi + 1) - height_at(src, xi, yi - 1));
+                let nx = -dh_dx * gain;
+                let ny = -dh_dy * gain;
+                let nz = 1.0_f32;
+                let n_inv = 1.0 / (nx * nx + ny * ny + nz * nz).sqrt();
+                let dot = ((nx * nlx + ny * nly + nz * nlz) * n_inv).max(0.0);
+                let shade = (1.0 - s) + s * (0.25 + 1.15 * dot);
+
+                let c = pixels[row_off + x];
+                let r = (((c >> 16) & 0xFF) as f32 * shade).round().clamp(0.0, 255.0) as u8;
+                let g = (((c >> 8) & 0xFF) as f32 * shade).round().clamp(0.0, 255.0) as u8;
+                let b = ((c & 0xFF) as f32 * shade).round().clamp(0.0, 255.0) as u8;
+                row_out[x] = pack_rgb(r, g, b);
+            }
+        });
+
+        pixels[..w * h].copy_from_slice(&scratch[..w * h]);
+    }
+}
