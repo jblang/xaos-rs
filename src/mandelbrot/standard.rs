@@ -1,7 +1,7 @@
 //! Fast standard `f64` Mandelbrot evaluator with XaoS-style loop unrolling, periodicity
 //! checking, cardioid/period-2 bulb rejection, and 4-wide lockstep SIMD batching.
 
-use crate::palette::{TrueColor, TrueColorPalette};
+use crate::palette::FractalSample;
 
 use super::MandelbrotConfig;
 
@@ -43,33 +43,30 @@ fn run_exact_escape(
 /// detection loops (`src/engine/docalc.h` and `src/engine/formulas.cpp`), plus a 4-wide
 /// lockstep batch path that lets LLVM emit NEON/AVX2 SIMD instructions.
 #[derive(Clone, Copy)]
-pub struct MandelbrotEvaluator<'a> {
+pub struct MandelbrotEvaluator {
     pub max_iterations: u32,
     pub bailout_sq: f64,
+    pub log_bailout: f64,
     pub periodicity_tolerance: f64,
-    pub palette: &'a TrueColorPalette,
 }
 
-impl<'a> MandelbrotEvaluator<'a> {
+impl MandelbrotEvaluator {
     #[inline]
-    pub fn new(
-        config: MandelbrotConfig,
-        periodicity_tolerance: f64,
-        palette: &'a TrueColorPalette,
-    ) -> Self {
+    pub fn new(config: MandelbrotConfig, periodicity_tolerance: f64) -> Self {
+        let bailout_sq = config.bailout_radius_sq.max(0.0);
         Self {
             max_iterations: config.max_iterations.max(1),
-            bailout_sq: config.bailout_radius_sq.max(0.0),
+            bailout_sq,
+            log_bailout: FractalSample::log_bailout(bailout_sq),
             periodicity_tolerance,
-            palette,
         }
     }
 
-    /// Evaluates a single complex point `c = c_re + i * c_im` and returns its packed truecolor.
+    /// Evaluates a single complex point `c = c_re + i * c_im` and returns its escape sample.
     #[inline]
-    pub fn evaluate_pixel(&self, c_re: f64, c_im: f64, check_periodicity: bool) -> TrueColor {
+    pub fn evaluate_sample(&self, c_re: f64, c_im: f64, check_periodicity: bool) -> FractalSample {
         if is_in_main_cardioid_or_period2_bulb(c_re, c_im) {
-            return self.palette.interior();
+            return FractalSample::interior();
         }
         if check_periodicity {
             self.evaluate_with_periodicity(c_re, c_im)
@@ -78,16 +75,15 @@ impl<'a> MandelbrotEvaluator<'a> {
         }
     }
 
-    /// Evaluates 4 complex points in lockstep to break loop-carried FP dependency chains
-    /// and enable auto-vectorization (NEON/AVX2) without `unsafe` intrinsics.
+    /// Evaluates 4 complex points in lockstep, returning continuous [`FractalSample`] values.
     #[inline]
-    pub fn evaluate_4_pixels(
+    pub fn evaluate_4_samples(
         &self,
         c_re: [f64; 4],
         c_im: [f64; 4],
         check_periodicity: bool,
-    ) -> [TrueColor; 4] {
-        let interior = self.palette.interior();
+    ) -> [FractalSample; 4] {
+        let interior = FractalSample::interior();
         let mut inside_mask = [false; 4];
         let mut all_inside = true;
         for lane in 0..4 {
@@ -102,8 +98,6 @@ impl<'a> MandelbrotEvaluator<'a> {
         }
 
         if check_periodicity {
-            // Lanes inside periodicity-checked zones often diverge into early cycle hits,
-            // so evaluate active lanes cleanly while still avoiding cardioid/bulb work.
             let mut out = [interior; 4];
             for lane in 0..4 {
                 if !inside_mask[lane] {
@@ -117,8 +111,6 @@ impl<'a> MandelbrotEvaluator<'a> {
         let bailout = self.bailout_sq;
         let mut out = [interior; 4];
 
-        // If any lane is in the cardioid/bulb, fall back per active lane so the lockstep
-        // batch stays 100% full-width without wasting work on already-known interior lanes.
         if inside_mask.iter().any(|&b| b) || max_iter < 16 {
             for lane in 0..4 {
                 if !inside_mask[lane] {
@@ -143,7 +135,6 @@ impl<'a> MandelbrotEvaluator<'a> {
             c_im[3] * c_im[3],
         ];
 
-        // Run lockstep 8-iteration chunks while all 4 lanes remain bounded.
         let mut iter_done = 0u32;
         let mut saved_re = z_re;
         let mut saved_im = z_im;
@@ -171,8 +162,6 @@ impl<'a> MandelbrotEvaluator<'a> {
             iter_done += 8;
         }
 
-        // Check if any lane escaped during the last chunk; if so, rewind all 4 lanes
-        // to the saved checkpoint so every lane finds its exact escape iteration.
         let any_escaped = !(re_sq[0] + im_sq[0] < bailout)
             || !(re_sq[1] + im_sq[1] < bailout)
             || !(re_sq[2] + im_sq[2] < bailout)
@@ -204,7 +193,7 @@ impl<'a> MandelbrotEvaluator<'a> {
         mut z_re: f64,
         mut z_im: f64,
         mut remaining: u32,
-    ) -> TrueColor {
+    ) -> FractalSample {
         let max_iter = self.max_iterations;
         let bailout = self.bailout_sq;
         let mut re_sq = z_re * z_re;
@@ -258,20 +247,24 @@ impl<'a> MandelbrotEvaluator<'a> {
         }
 
         if remaining == 0 {
-            self.palette.interior()
+            FractalSample::interior()
         } else {
-            self.palette.exterior(max_iter - remaining)
+            FractalSample::exterior_smooth_with_log(
+                max_iter - remaining,
+                re_sq + im_sq,
+                self.log_bailout,
+            )
         }
     }
 
     #[inline]
-    fn evaluate_unrolled(&self, c_re: f64, c_im: f64) -> TrueColor {
+    fn evaluate_unrolled(&self, c_re: f64, c_im: f64) -> FractalSample {
         self.finish_scalar_unrolled(c_re, c_im, c_re, c_im, self.max_iterations)
     }
 
     /// Unrolled escape-time loop with XaoS's adaptive periodicity checking (`mand_peri`).
     #[inline]
-    fn evaluate_with_periodicity(&self, c_re: f64, c_im: f64) -> TrueColor {
+    fn evaluate_with_periodicity(&self, c_re: f64, c_im: f64) -> FractalSample {
         let max_iter = self.max_iterations;
         let bailout = self.bailout_sq;
         let tol = self.periodicity_tolerance;
@@ -307,7 +300,7 @@ impl<'a> MandelbrotEvaluator<'a> {
                     for _ in 0..8 {
                         mandel_step(&mut z_re, &mut z_im, &mut re_sq, &mut im_sq, c_re, c_im);
                         if (ref_re - z_re).abs() < tol && (ref_im - z_im).abs() < tol {
-                            return self.palette.interior();
+                            return FractalSample::interior();
                         }
                     }
 
@@ -351,9 +344,13 @@ impl<'a> MandelbrotEvaluator<'a> {
         };
 
         if remaining == 0 {
-            self.palette.interior()
+            FractalSample::interior()
         } else {
-            self.palette.exterior(max_iter - remaining)
+            FractalSample::exterior_smooth_with_log(
+                max_iter - remaining,
+                re_sq + im_sq,
+                self.log_bailout,
+            )
         }
     }
 }

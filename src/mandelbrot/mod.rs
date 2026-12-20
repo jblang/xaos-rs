@@ -14,7 +14,7 @@ pub use orbit::{evaluate_bigfixed, ReferenceOrbit};
 pub use perturbation::{ExhaustionTracker, PerturbationEvaluator};
 pub use standard::{is_in_main_cardioid_or_period2_bulb, MandelbrotEvaluator};
 
-use crate::palette::TrueColor;
+use crate::palette::FractalSample;
 
 /// Parameters controlling Mandelbrot set evaluation.
 #[derive(Clone, Copy, Debug)]
@@ -39,7 +39,7 @@ impl Default for MandelbrotConfig {
 #[derive(Clone, Copy)]
 pub enum PixelEvaluator<'a> {
     Standard {
-        evaluator: MandelbrotEvaluator<'a>,
+        evaluator: MandelbrotEvaluator,
         origin_x: f64,
         origin_y: f64,
     },
@@ -47,39 +47,31 @@ pub enum PixelEvaluator<'a> {
 }
 
 impl<'a> PixelEvaluator<'a> {
-    #[inline(always)]
-    pub fn interior(&self) -> TrueColor {
-        match self {
-            PixelEvaluator::Standard { evaluator, .. } => evaluator.palette.interior(),
-            PixelEvaluator::Perturbation(p) => p.palette.interior(),
-        }
-    }
-
     #[inline]
-    pub fn evaluate_pixel(&self, dx: f64, dy: f64, check_periodicity: bool) -> TrueColor {
+    pub fn evaluate_sample(&self, dx: f64, dy: f64, check_periodicity: bool) -> FractalSample {
         match self {
             PixelEvaluator::Standard {
                 evaluator,
                 origin_x,
                 origin_y,
-            } => evaluator.evaluate_pixel(origin_x + dx, origin_y + dy, check_periodicity),
-            PixelEvaluator::Perturbation(p) => p.evaluate_pixel(dx, dy),
+            } => evaluator.evaluate_sample(origin_x + dx, origin_y + dy, check_periodicity),
+            PixelEvaluator::Perturbation(p) => p.evaluate_sample(dx, dy),
         }
     }
 
     #[inline]
-    pub fn evaluate_4_pixels(
+    pub fn evaluate_4_samples(
         &self,
         dx: [f64; 4],
         dy: [f64; 4],
         check_periodicity: bool,
-    ) -> [TrueColor; 4] {
+    ) -> [FractalSample; 4] {
         match self {
             PixelEvaluator::Standard {
                 evaluator,
                 origin_x,
                 origin_y,
-            } => evaluator.evaluate_4_pixels(
+            } => evaluator.evaluate_4_samples(
                 [
                     origin_x + dx[0],
                     origin_x + dx[1],
@@ -94,7 +86,7 @@ impl<'a> PixelEvaluator<'a> {
                 ],
                 check_periodicity,
             ),
-            PixelEvaluator::Perturbation(p) => p.evaluate_4_pixels(dx, dy),
+            PixelEvaluator::Perturbation(p) => p.evaluate_4_samples(dx, dy),
         }
     }
 }

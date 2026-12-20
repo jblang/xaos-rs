@@ -41,12 +41,14 @@ pub struct BlaTable {
     level_offsets: Vec<usize>,
     /// `level_lens[lvl - 1]` is the number of nodes at `skip_len = 1 << lvl`.
     level_lens: Vec<usize>,
+    /// Maximum `r_z_sq` across all valid merged nodes for a single-compare fast-reject.
+    pub max_r_z_sq: f64,
 }
 
 impl BlaTable {
-    const BLA_EPS: f64 = 1e-9;
+    const BLA_EPS: f64 = 1e-7;
     const BLA_MAX_COEFF: f64 = 1e140;
-    const BLA_MERGE_SAFETY: f64 = 0.45;
+    const BLA_MERGE_SAFETY: f64 = 0.49;
 
     /// Builds a BLA table from reference orbit arrays in `O(N)` time using pure `f64` math.
     pub fn build(z_re: &[f64], z_im: &[f64], bailout_sq: f64) -> Self {
@@ -86,6 +88,7 @@ impl BlaTable {
         let mut nodes = Vec::with_capacity(num_leaves);
         let mut level_offsets = Vec::new();
         let mut level_lens = Vec::new();
+        let mut max_r_z_sq = 0.0_f64;
         let mut next = Vec::with_capacity(num_leaves / 2);
 
         while prev.len() >= 2 {
@@ -138,6 +141,9 @@ impl BlaTable {
                 }
 
                 let r_z_sq = if r_z >= 1e-150 { r_z * r_z } else { 0.0 };
+                if r_z_sq > max_r_z_sq {
+                    max_r_z_sq = r_z_sq;
+                }
                 any_valid = true;
                 next.push(BlaNode {
                     a_re,
@@ -164,6 +170,7 @@ impl BlaTable {
             nodes,
             level_offsets,
             level_lens,
+            max_r_z_sq,
         }
     }
 

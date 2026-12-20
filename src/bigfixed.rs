@@ -44,6 +44,262 @@ impl BigFixed {
         ((depth_bits + 128 + 63) / 64).clamp(3, MAX_FRAC_LIMBS)
     }
 
+    /// Recommended number of fractional decimal digits to preserve full precision for `span`.
+    pub fn decimal_digits_for_span(span: f64) -> usize {
+        if !(span.is_finite() && span > 0.0) {
+            return 18;
+        }
+        ((-span.log10()).ceil().max(0.0) as usize + 8).clamp(16, 385)
+    }
+
+    /// Estimates the fractional 64-bit limbs required to represent a decimal string accurately.
+    pub fn required_frac_limbs_for_decimal(s: &str) -> usize {
+        let s = s.trim();
+        let mant = s.split(['e', 'E']).next().unwrap_or(s);
+        let exp: i64 = s
+            .split(['e', 'E'])
+            .nth(1)
+            .and_then(|e| e.trim().parse().ok())
+            .unwrap_or(0);
+        let frac_digits = mant
+            .split_once('.')
+            .map(|(_, f)| f.trim_end_matches('0').len())
+            .unwrap_or(0) as i64;
+        let needed_dec = (frac_digits - exp).max(0) as usize;
+        // log2(10) ≈ 3.32193; add 128 guard bits.
+        let bits = (needed_dec as f64 * 3.321_928_095).ceil() as usize + 128;
+        ((bits + 63) / 64).clamp(3, MAX_FRAC_LIMBS)
+    }
+
+    /// Formats this value as an exact-rounded decimal string with up to `decimal_places`
+    /// fractional digits (trailing fractional zeros trimmed).
+    pub fn to_decimal_string(&self, decimal_places: usize) -> String {
+        if self.limbs.iter().all(|&w| w == 0) {
+            return "0".to_string();
+        }
+
+        const BASE: u128 = 1_000_000_000;
+        let f = self.frac_limbs();
+        let mut int_part: u128 = self.limbs[f] as u128;
+
+        let mut frac = self.limbs[..f].to_vec();
+        let need_digits = decimal_places.saturating_add(1);
+        let mut digits = Vec::with_capacity(need_digits + 9);
+        while digits.len() < need_digits {
+            if frac.iter().all(|&w| w == 0) {
+                break;
+            }
+            let mut carry = 0u128;
+            for limb in &mut frac {
+                let prod = (*limb as u128) * BASE + carry;
+                *limb = prod as u64;
+                carry = prod >> 64;
+            }
+            let block = carry as u32;
+            let mut buf = [b'0'; 9];
+            let mut v = block;
+            for slot in buf.iter_mut().rev() {
+                *slot = b'0' + (v % 10) as u8;
+                v /= 10;
+            }
+            digits.extend_from_slice(&buf);
+        }
+
+        let round_up = digits.get(decimal_places).map_or(false, |&d| d >= b'5');
+        digits.truncate(decimal_places);
+
+        if round_up {
+            let mut carry = true;
+            for d in digits.iter_mut().rev() {
+                if !carry {
+                    break;
+                }
+                if *d == b'9' {
+                    *d = b'0';
+                } else {
+                    *d += 1;
+                    carry = false;
+                }
+            }
+            if carry {
+                int_part += 1;
+            }
+        }
+
+        while digits.last() == Some(&b'0') {
+            digits.pop();
+        }
+
+        let mut out = String::with_capacity(2 + 20 + digits.len() + 1);
+        if self.neg && (int_part != 0 || !digits.is_empty()) {
+            out.push('-');
+        }
+        out.push_str(&int_part.to_string());
+        if !digits.is_empty() {
+            out.push('.');
+            out.push_str(core::str::from_utf8(&digits).unwrap());
+        }
+        out
+    }
+
+    /// Parses a signed decimal string (supporting optional fractional part and scientific
+    /// notation such as `-7.436e-1` or `2.5e-50`) into a `BigFixed` with `frac_limbs`.
+    pub fn from_decimal_str(s: &str, frac_limbs: usize) -> Result<Self, String> {
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            return Err("empty coordinate".to_string());
+        }
+
+        let (neg, unsigned) = if let Some(rest) = trimmed.strip_prefix('-') {
+            (true, rest)
+        } else if let Some(rest) = trimmed.strip_prefix('+') {
+            (false, rest)
+        } else {
+            (false, trimmed)
+        };
+
+        if unsigned.is_empty() {
+            return Err(format!("invalid coordinate '{trimmed}'"));
+        }
+
+        let (mantissa, exp): (&str, i64) = if let Some(pos) = unsigned.find(['e', 'E']) {
+            let exp_str = &unsigned[pos + 1..];
+            let parsed_exp: i64 = exp_str
+                .parse()
+                .map_err(|_| format!("invalid exponent in '{trimmed}'"))?;
+            (&unsigned[..pos], parsed_exp)
+        } else {
+            (unsigned, 0)
+        };
+
+        let (int_str, frac_str) = if let Some(pos) = mantissa.find('.') {
+            let rest = &mantissa[pos + 1..];
+            if rest.contains('.') {
+                return Err(format!("multiple decimal points in '{trimmed}'"));
+            }
+            (&mantissa[..pos], rest)
+        } else {
+            (mantissa, "")
+        };
+
+        if (int_str.is_empty() && frac_str.is_empty())
+            || !int_str.bytes().all(|b| b.is_ascii_digit())
+            || !frac_str.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err(format!("invalid decimal number '{trimmed}'"));
+        }
+
+        let mut all_digits = Vec::with_capacity(int_str.len() + frac_str.len());
+        all_digits.extend_from_slice(int_str.as_bytes());
+        all_digits.extend_from_slice(frac_str.as_bytes());
+
+        // Decimal point position measured from the start of `all_digits`.
+        let mut point_pos = (int_str.len() as i64)
+            .checked_add(exp)
+            .ok_or_else(|| format!("exponent overflow in '{trimmed}'"))?;
+
+        let first_nz = match all_digits.iter().position(|&b| b != b'0') {
+            Some(i) => i,
+            None => return Ok(Self::zero(frac_limbs)),
+        };
+        point_pos = point_pos
+            .checked_sub(first_nz as i64)
+            .ok_or_else(|| format!("exponent underflow in '{trimmed}'"))?;
+        let sig = &all_digits[first_nz..];
+
+        let f = frac_limbs.clamp(2, MAX_FRAC_LIMBS);
+        let mut result = Self::zero(f);
+        result.neg = neg;
+
+        if point_pos > 20 {
+            return Err(format!("value '{trimmed}' exceeds BigFixed integer range"));
+        }
+
+        let mut int_val: u64 = 0;
+        let frac_leading_zeros: usize;
+        let frac_sig: &[u8];
+
+        if point_pos > 0 {
+            let int_len = point_pos as usize;
+            let take = int_len.min(sig.len());
+            for &b in &sig[..take] {
+                int_val = int_val
+                    .checked_mul(10)
+                    .and_then(|v| v.checked_add((b - b'0') as u64))
+                    .ok_or_else(|| format!("value '{trimmed}' exceeds BigFixed integer range"))?;
+            }
+            for _ in take..int_len {
+                int_val = int_val
+                    .checked_mul(10)
+                    .ok_or_else(|| format!("value '{trimmed}' exceeds BigFixed integer range"))?;
+            }
+            frac_leading_zeros = 0;
+            frac_sig = &sig[take..];
+        } else {
+            let z = (-point_pos) as usize;
+            frac_leading_zeros = z;
+            frac_sig = sig;
+        }
+
+        result.limbs[f] = int_val;
+
+        // Pack fractional decimal digits into big-endian base-10^9 chunks.
+        let max_frac_digits = f * 20 + 20;
+        if frac_leading_zeros < max_frac_digits && !frac_sig.is_empty() {
+            let take_sig = frac_sig
+                .len()
+                .min(max_frac_digits.saturating_sub(frac_leading_zeros));
+            let total_digits = frac_leading_zeros + take_sig;
+            let padded_len = ((total_digits + 8) / 9) * 9;
+            let mut dec_buf = vec![0u8; padded_len];
+            for (i, &b) in frac_sig[..take_sig].iter().enumerate() {
+                dec_buf[frac_leading_zeros + i] = b - b'0';
+            }
+
+            const BASE: u128 = 1_000_000_000;
+            let mut chunks = Vec::with_capacity(padded_len / 9);
+            for block in dec_buf.chunks_exact(9) {
+                let mut val = 0u32;
+                for &d in block {
+                    val = val * 10 + d as u32;
+                }
+                chunks.push(val);
+            }
+
+            // Extract 64-bit binary fractional limbs from MSB down to LSB.
+            for k in (0..f).rev() {
+                let mut carry = 0u128;
+                for chunk in chunks.iter_mut().rev() {
+                    let t = ((*chunk as u128) << 64) + carry;
+                    *chunk = (t % BASE) as u32;
+                    carry = t / BASE;
+                }
+                result.limbs[k] = carry as u64;
+            }
+
+            // Half-up rounding of the final residual bit into `limbs[0..=f]`.
+            if (chunks[0] as u128) * 2 >= BASE {
+                let mut carry = 1u64;
+                for limb in &mut result.limbs[..f] {
+                    let (v, ov) = limb.overflowing_add(carry);
+                    *limb = v;
+                    carry = u64::from(ov);
+                    if carry == 0 {
+                        break;
+                    }
+                }
+                if carry != 0 {
+                    result.limbs[f] = result.limbs[f].checked_add(1).ok_or_else(|| {
+                        format!("value '{trimmed}' exceeds BigFixed integer range")
+                    })?;
+                }
+            }
+        }
+
+        result.normalize_sign();
+        Ok(result)
+    }
+
     /// Constructs a `BigFixed` from an `f64`, accurately handling values from `~1e-290`
     /// up to `< 2^63`.
     pub fn from_f64(value: f64, frac_limbs: usize) -> Self {
@@ -492,6 +748,57 @@ mod tests {
                     "square_into != mul_into at f={f}, val={val:e}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn decimal_format_and_parse_round_trip_and_errors() {
+        let f = 10; // 640 fractional bits (~192 decimal digits)
+        for &(s, expected_fmt) in &[
+            ("0", "0"),
+            ("-0.000", "0"),
+            ("1", "1"),
+            ("-0.75", "-0.75"),
+            ("-7.436e-1", "-0.7436"),
+            (
+                "2.5e-50",
+                "0.000000000000000000000000000000000000000000000000025",
+            ),
+        ] {
+            let bf = BigFixed::from_decimal_str(s, f).unwrap();
+            assert_eq!(bf.to_decimal_string(60), expected_fmt, "input={s}");
+        }
+
+        // Half-up rounding carry into integer part.
+        let almost_one = BigFixed::from_decimal_str("0.9999999", 4).unwrap();
+        assert_eq!(almost_one.to_decimal_string(6), "1");
+
+        // Deep 80+ digit Seahorse coordinate round-trip.
+        let deep_s = "-0.7436438870371587047521915061147741234567890123456789012345678901234567890123456789123";
+        let limbs = BigFixed::required_frac_limbs_for_decimal(deep_s);
+        let parsed = BigFixed::from_decimal_str(deep_s, limbs).unwrap();
+        let printed = parsed.to_decimal_string(90);
+        let reparsed = BigFixed::from_decimal_str(&printed, limbs).unwrap();
+        let diff = parsed.sub_to_f64(&reparsed).abs();
+        assert!(
+            diff < 1e-88,
+            "deep round-trip error too large: {diff:e} (printed={printed})"
+        );
+
+        // Error cases.
+        for bad in [
+            "",
+            "   ",
+            "-",
+            "abc",
+            "1.2.3",
+            "18446744073709551616",
+            "1e99",
+        ] {
+            assert!(
+                BigFixed::from_decimal_str(bad, 4).is_err(),
+                "expected error for '{bad}'"
+            );
         }
     }
 }

@@ -1,9 +1,10 @@
 //! Coalesced horizontal block copying, row/column symmetry mirroring, and gap filling
 //! for interrupted frames.
 
-use crate::palette::TrueColor;
+use crate::palette::FractalSample;
 
 use super::dp::{AxisPlan, NONE_SLOT};
+use super::worker_pool::WorkerPool;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct CopySpan {
@@ -82,13 +83,13 @@ pub(super) fn build_horizontal_copy_spans(x_plan: &AxisPlan, spans: &mut Vec<Cop
     });
 }
 
-pub(super) fn copy_reused_pixels(
+pub(super) fn copy_reused_samples(
     width: usize,
-    prev_pixels: &[TrueColor],
-    curr_pixels: &mut [TrueColor],
+    prev_samples: &[FractalSample],
+    curr_samples: &mut [FractalSample],
     y_plan: &AxisPlan,
     spans: &[CopySpan],
-    num_threads: usize,
+    pool: &WorkerPool,
 ) {
     if spans.is_empty() {
         return;
@@ -96,33 +97,26 @@ pub(super) fn copy_reused_pixels(
 
     let height = y_plan.len();
     let total_pixels = width * height;
-    // Only parallelize memcpy at high resolutions (>= 1.5M pixels) where bandwidth gains
-    // outweigh `std::thread::scope` spawn overhead.
-    if num_threads > 1 && total_pixels >= 1_500_000 && height >= 256 {
-        let threads = num_threads.min(height / 32).max(1);
+    if pool.num_threads() > 1 && total_pixels >= 1_500_000 && height >= 256 {
+        let threads = pool.num_threads().min(height / 32).max(1);
         let rows_per_band = (height + threads - 1) / threads;
-        let band_pixels = rows_per_band * width;
+        let band_len = rows_per_band * width;
         let y_dirty = &y_plan.needs_pixels;
         let y_src = &y_plan.source_index;
 
-        std::thread::scope(|scope| {
-            for (band_idx, dst_band) in curr_pixels.chunks_mut(band_pixels).enumerate() {
-                let y_start = band_idx * rows_per_band;
-                scope.spawn(move || {
-                    for (local_y, dst_row) in dst_band.chunks_exact_mut(width).enumerate() {
-                        let dst_y = y_start + local_y;
-                        if y_dirty[dst_y] {
-                            continue;
-                        }
-                        let src_off = y_src[dst_y] * width;
-                        let src_row = &prev_pixels[src_off..src_off + width];
-                        for span in spans {
-                            dst_row[span.dst_start..span.dst_start + span.len].copy_from_slice(
-                                &src_row[span.src_start..span.src_start + span.len],
-                            );
-                        }
-                    }
-                });
+        pool.par_chunks_mut(curr_samples, band_len, |band_idx, dst_band| {
+            let y_start = band_idx * rows_per_band;
+            for (local_y, dst_row) in dst_band.chunks_exact_mut(width).enumerate() {
+                let dst_y = y_start + local_y;
+                if y_dirty[dst_y] {
+                    continue;
+                }
+                let src_off = y_src[dst_y] * width;
+                let src_row = &prev_samples[src_off..src_off + width];
+                for span in spans {
+                    dst_row[span.dst_start..span.dst_start + span.len]
+                        .copy_from_slice(&src_row[span.src_start..span.src_start + span.len]);
+                }
             }
         });
         return;
@@ -134,8 +128,8 @@ pub(super) fn copy_reused_pixels(
         }
         let src_off = y_plan.source_index[dst_y] * width;
         let dst_off = dst_y * width;
-        let src_row = &prev_pixels[src_off..src_off + width];
-        let dst_row = &mut curr_pixels[dst_off..dst_off + width];
+        let src_row = &prev_samples[src_off..src_off + width];
+        let dst_row = &mut curr_samples[dst_off..dst_off + width];
         for span in spans {
             dst_row[span.dst_start..span.dst_start + span.len]
                 .copy_from_slice(&src_row[span.src_start..span.src_start + span.len]);
@@ -143,7 +137,11 @@ pub(super) fn copy_reused_pixels(
     }
 }
 
-pub(super) fn apply_row_symmetry(width: usize, pixels: &mut [TrueColor], y_plan: &mut AxisPlan) {
+pub(super) fn apply_row_symmetry(
+    width: usize,
+    samples: &mut [FractalSample],
+    y_plan: &mut AxisPlan,
+) {
     for dst_y in 0..y_plan.len() {
         let src = y_plan.mirror_source[dst_y];
         if src != NONE_SLOT {
@@ -151,7 +149,7 @@ pub(super) fn apply_row_symmetry(width: usize, pixels: &mut [TrueColor], y_plan:
             if !y_plan.needs_pixels[src_y] {
                 let src_off = src_y * width;
                 let dst_off = dst_y * width;
-                pixels.copy_within(src_off..src_off + width, dst_off);
+                samples.copy_within(src_off..src_off + width, dst_off);
                 y_plan.needs_pixels[dst_y] = false;
             }
         }
@@ -161,7 +159,7 @@ pub(super) fn apply_row_symmetry(width: usize, pixels: &mut [TrueColor], y_plan:
 pub(super) fn apply_column_symmetry(
     width: usize,
     height: usize,
-    pixels: &mut [TrueColor],
+    samples: &mut [FractalSample],
     x_plan: &mut AxisPlan,
 ) {
     for dst_x in 0..x_plan.len() {
@@ -171,7 +169,7 @@ pub(super) fn apply_column_symmetry(
             if !x_plan.needs_pixels[src_x] {
                 for y in 0..height {
                     let row_off = y * width;
-                    pixels[row_off + dst_x] = pixels[row_off + src_x];
+                    samples[row_off + dst_x] = samples[row_off + src_x];
                 }
                 x_plan.needs_pixels[dst_x] = false;
             }
@@ -182,7 +180,7 @@ pub(super) fn apply_column_symmetry(
 pub(super) fn fill_uncalculated_gaps(
     width: usize,
     height: usize,
-    pixels: &mut [TrueColor],
+    samples: &mut [FractalSample],
     x_plan: &mut AxisPlan,
     y_plan: &mut AxisPlan,
     gap_spans: &mut Vec<GapFillSpan>,
@@ -272,10 +270,10 @@ pub(super) fn fill_uncalculated_gaps(
             if y_plan.needs_pixels[y] {
                 continue;
             }
-            let row = &mut pixels[y * width..(y + 1) * width];
+            let row = &mut samples[y * width..(y + 1) * width];
             for span in gap_spans.iter() {
-                let color = row[span.src_x];
-                row[span.dst_start..span.dst_end].fill(color);
+                let sample = row[span.src_x];
+                row[span.dst_start..span.dst_end].fill(sample);
             }
         }
     }
@@ -320,7 +318,7 @@ pub(super) fn fill_uncalculated_gaps(
             };
             let src_off = src_y * width;
             let dst_off = dst_y * width;
-            pixels.copy_within(src_off..src_off + width, dst_off);
+            samples.copy_within(src_off..src_off + width, dst_off);
             y_plan.coords[dst_y] = y_plan.coords[src_y];
             y_plan.needs_pixels[dst_y] = false;
         }

@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 
-use crate::palette::{TrueColor, TrueColorPalette};
+use crate::palette::FractalSample;
 
 use super::orbit::ReferenceOrbit;
 
@@ -64,6 +64,18 @@ impl Default for ExhaustionTracker {
 }
 
 #[inline(always)]
+fn outlived_escaped_ref(ref_escaped: bool, ref_max: usize, iter: u32, hit_exhausted: bool) -> bool {
+    if hit_exhausted {
+        return true;
+    }
+    if !ref_escaped {
+        return false;
+    }
+    let rm = ref_max as u32;
+    iter >= rm.saturating_add((rm >> 2).max(32))
+}
+
+#[inline(always)]
 fn max_mag2_4(re: [f64; 4], im: [f64; 4]) -> f64 {
     let mut best = 0.0_f64;
     for lane in 0..4 {
@@ -86,7 +98,7 @@ pub struct PerturbationEvaluator<'a> {
     pub scale: f64,
     pub max_iterations: u32,
     pub bailout_sq: f64,
-    pub palette: &'a TrueColorPalette,
+    pub log_bailout: f64,
     /// Optional tracker invoked only when `orbit.escaped` and a pixel hits `ref_idx == ref_max`.
     pub exhaustion: Option<&'a ExhaustionTracker>,
 }
@@ -96,35 +108,68 @@ impl<'a> PerturbationEvaluator<'a> {
     /// the fast unscaled loop without risking `dz^2` underflow.
     const UNSCALE_MAG_THRESHOLD: f64 = 1e-110;
 
+    #[inline]
+    pub fn new(
+        orbit: &'a ReferenceOrbit,
+        ref_offset_x: f64,
+        ref_offset_y: f64,
+        scale: f64,
+        max_iterations: u32,
+        bailout_sq: f64,
+        exhaustion: Option<&'a ExhaustionTracker>,
+    ) -> Self {
+        let bailout_sq = bailout_sq.max(4.0);
+        Self {
+            orbit,
+            ref_offset_x,
+            ref_offset_y,
+            scale,
+            max_iterations: max_iterations.max(1),
+            bailout_sq,
+            log_bailout: FractalSample::log_bailout(bailout_sq),
+            exhaustion,
+        }
+    }
+
     #[inline(always)]
     fn use_bla(&self) -> bool {
         self.orbit.bla.num_levels() > 0 && self.bailout_sq >= self.orbit.bailout_sq
     }
 
     #[inline(always)]
-    fn finish_color(&self, dx: f64, dy: f64, (iter, hit_exhausted): (u32, bool)) -> TrueColor {
+    fn finish_sample(
+        &self,
+        dx: f64,
+        dy: f64,
+        (iter, z_mag2, hit_exhausted): (u32, f64, bool),
+    ) -> FractalSample {
         if hit_exhausted {
             if let Some(tracker) = self.exhaustion {
                 tracker.record(dx, dy, iter);
             }
         }
         if iter >= self.max_iterations {
-            self.palette.interior()
+            FractalSample::interior()
         } else {
-            self.palette.exterior(iter)
+            FractalSample::exterior_smooth_with_log(iter, z_mag2, self.log_bailout)
         }
     }
 
     #[inline]
-    pub fn evaluate_pixel(&self, dx_from_origin: f64, dy_from_origin: f64) -> TrueColor {
-        let res = self.evaluate_iterations(dx_from_origin, dy_from_origin);
-        self.finish_color(dx_from_origin, dy_from_origin, res)
+    pub fn evaluate_sample(&self, dx_from_origin: f64, dy_from_origin: f64) -> FractalSample {
+        let res = self.trace_iterations(dx_from_origin, dy_from_origin);
+        self.finish_sample(dx_from_origin, dy_from_origin, res)
     }
 
-    /// Evaluates `(escape_iter_or_max, exhausted_escaped_ref)` for reference-orbit probing
-    /// and pixel rendering.
+    /// Evaluates `(escape_iter_or_max, exhausted_escaped_ref)` for reference-orbit probing.
     #[inline]
     pub fn evaluate_iterations(&self, dx_from_origin: f64, dy_from_origin: f64) -> (u32, bool) {
+        let (iter, _, exhausted) = self.trace_iterations(dx_from_origin, dy_from_origin);
+        (iter, exhausted)
+    }
+
+    #[inline]
+    fn trace_iterations(&self, dx_from_origin: f64, dy_from_origin: f64) -> (u32, f64, bool) {
         let dc_re = dx_from_origin - self.ref_offset_x;
         let dc_im = dy_from_origin - self.ref_offset_y;
 
@@ -138,10 +183,10 @@ impl<'a> PerturbationEvaluator<'a> {
         }
     }
 
-    /// Evaluates 4 pixels in lockstep using BLA skipping when valid, diverging cleanly to
-    /// scalar completion once any lane escapes, rebases, or transitions to unscaled mode.
+    /// Evaluates 4 pixels in lockstep using BLA skipping when valid, returning continuous
+    /// [`FractalSample`] values.
     #[inline]
-    pub fn evaluate_4_pixels(&self, dx: [f64; 4], dy: [f64; 4]) -> [TrueColor; 4] {
+    pub fn evaluate_4_samples(&self, dx: [f64; 4], dy: [f64; 4]) -> [FractalSample; 4] {
         let dc_re = [
             dx[0] - self.ref_offset_x,
             dx[1] - self.ref_offset_x,
@@ -269,19 +314,44 @@ impl<'a> PerturbationEvaluator<'a> {
                     ref_idx,
                     iter,
                 );
-                self.finish_color(dx[lane], dy[lane], res)
+                self.finish_sample(dx[lane], dy[lane], res)
             });
         }
 
+        let orig_dc_re = dc_re;
+        let orig_dc_im = dc_im;
+        let mut dc_re = dc_re;
+        let mut dc_im = dc_im;
         let mut dz_re = dc_re;
         let mut dz_im = dc_im;
         let dc_mag_max = max_mag2_4(dc_re, dc_im).sqrt();
+        let bla_max_r_z_sq = if use_bla {
+            self.orbit.bla.max_r_z_sq
+        } else {
+            0.0
+        };
+        let ref_escaped = self.orbit.escaped;
+        let mut active: u8 = 0b1111;
+        let mut stashed_mask: u8 = 0;
+        let mut stash_re = [0.0_f64; 4];
+        let mut stash_im = [0.0_f64; 4];
+        let mut stash_iter = [0u32; 4];
+        let mut out_iter = [max_iter; 4];
+        let mut out_mag2 = [0.0_f64; 4];
+        let mut out_ex = [false; 4];
         let mut ref_idx = 1usize;
         let mut iter = 0u32;
 
-        while iter < max_iter && ref_idx < ref_max {
-            if use_bla && ref_idx >= 1 {
-                let max_dz2 = max_mag2_4(dz_re, dz_im);
+        while iter < max_iter && active != 0 {
+            let dz_mag2 = [
+                dz_re[0] * dz_re[0] + dz_im[0] * dz_im[0],
+                dz_re[1] * dz_re[1] + dz_im[1] * dz_im[1],
+                dz_re[2] * dz_re[2] + dz_im[2] * dz_im[2],
+                dz_re[3] * dz_re[3] + dz_im[3] * dz_im[3],
+            ];
+            let max_dz2 = dz_mag2[0].max(dz_mag2[1]).max(dz_mag2[2]).max(dz_mag2[3]);
+
+            if max_dz2 < bla_max_r_z_sq && ref_idx >= 1 && ref_idx < ref_max {
                 let max_skip = ((max_iter - iter) as usize).min(ref_max - ref_idx);
                 if let Some((node, skip)) = self
                     .orbit
@@ -304,47 +374,158 @@ impl<'a> PerturbationEvaluator<'a> {
                 }
             }
 
-            let zr = ref_re[ref_idx];
-            let zi = ref_im[ref_idx];
-            let mut any_diverge = false;
-            let mut next_re = [0.0; 4];
-            let mut next_im = [0.0; 4];
+            let mut zr = ref_re[ref_idx];
+            let mut zi = ref_im[ref_idx];
+            let mut z_r = [0.0_f64; 4];
+            let mut z_i = [0.0_f64; 4];
+            let mut z_mag2 = [0.0_f64; 4];
+            let mut esc_mask = 0u8;
+            let mut rebase_mask = 0u8;
 
             for lane in 0..4 {
-                let d_r = dz_re[lane];
-                let d_i = dz_im[lane];
-                let z_r = zr + d_r;
-                let z_i = zi + d_i;
-                let z_mag2 = z_r * z_r + z_i * z_i;
-                let dz_mag2 = d_r * d_r + d_i * d_i;
-                if !(z_mag2 < bailout) || z_mag2 < dz_mag2 {
-                    any_diverge = true;
+                let r = zr + dz_re[lane];
+                let i = zi + dz_im[lane];
+                z_r[lane] = r;
+                z_i[lane] = i;
+                z_mag2[lane] = r * r + i * i;
+            }
+            for lane in 0..4 {
+                let bit = 1u8 << lane;
+                if (active & bit) != 0 {
+                    if !(z_mag2[lane] < bailout) {
+                        esc_mask |= bit;
+                    } else if z_mag2[lane] < dz_mag2[lane] {
+                        rebase_mask |= bit;
+                    }
                 }
-                next_re[lane] = (2.0 * zr + d_r) * d_r - (2.0 * zi + d_i) * d_i + dc_re[lane];
-                next_im[lane] = 2.0 * (zr * d_i + zi * d_r + d_r * d_i) + dc_im[lane];
             }
 
-            if any_diverge {
-                break;
+            if esc_mask != 0 {
+                for lane in 0..4 {
+                    let bit = 1u8 << lane;
+                    if (esc_mask & bit) != 0 {
+                        out_iter[lane] = iter;
+                        out_mag2[lane] = z_mag2[lane];
+                        out_ex[lane] =
+                            outlived_escaped_ref(ref_escaped, ref_max, iter, out_ex[lane]);
+                        active &= !bit;
+                        dz_re[lane] = 0.0;
+                        dz_im[lane] = 0.0;
+                        dc_re[lane] = 0.0;
+                        dc_im[lane] = 0.0;
+                    }
+                }
+                if active == 0 || active.count_ones() == 1 {
+                    break;
+                }
             }
 
-            dz_re = next_re;
-            dz_im = next_im;
+            let rebase_active = rebase_mask & active;
+            if ref_idx == ref_max || rebase_active == active {
+                let mark_ex = ref_idx == ref_max && ref_escaped;
+                for lane in 0..4 {
+                    if (active & (1u8 << lane)) != 0 {
+                        if mark_ex {
+                            out_ex[lane] = true;
+                        }
+                        dz_re[lane] = z_r[lane];
+                        dz_im[lane] = z_i[lane];
+                    }
+                }
+                ref_idx = 0;
+                zr = 0.0;
+                zi = 0.0;
+            } else if rebase_active != 0 {
+                let remaining = active & !rebase_active;
+                if remaining.count_ones() >= 2 {
+                    for lane in 0..4 {
+                        let bit = 1u8 << lane;
+                        if (rebase_active & bit) != 0 {
+                            stash_re[lane] = z_r[lane];
+                            stash_im[lane] = z_i[lane];
+                            stash_iter[lane] = iter;
+                            stashed_mask |= bit;
+                            active &= !bit;
+                            dz_re[lane] = 0.0;
+                            dz_im[lane] = 0.0;
+                            dc_re[lane] = 0.0;
+                            dc_im[lane] = 0.0;
+                        }
+                    }
+                } else {
+                    break;
+                }
+            }
+
+            let two_zr = 2.0 * zr;
+            let two_zi = 2.0 * zi;
+            for lane in 0..4 {
+                let dr = dz_re[lane];
+                let di = dz_im[lane];
+                let tr = two_zr + dr;
+                let ti = two_zi + di;
+                dz_re[lane] = tr * dr - ti * di + dc_re[lane];
+                dz_im[lane] = tr * di + ti * dr + dc_im[lane];
+            }
             ref_idx += 1;
             iter += 1;
         }
 
+        if active != 0 {
+            if iter < max_iter {
+                for lane in 0..4 {
+                    if (active & (1u8 << lane)) != 0 {
+                        let (it, m2, ex) = self.trace_unscaled(
+                            orig_dc_re[lane],
+                            orig_dc_im[lane],
+                            dz_re[lane],
+                            dz_im[lane],
+                            ref_idx,
+                            iter,
+                            out_ex[lane],
+                        );
+                        out_iter[lane] = it;
+                        out_mag2[lane] = m2;
+                        out_ex[lane] = ex;
+                    }
+                }
+            } else {
+                for lane in 0..4 {
+                    if (active & (1u8 << lane)) != 0 {
+                        out_iter[lane] = max_iter;
+                        out_mag2[lane] = 0.0;
+                        out_ex[lane] =
+                            outlived_escaped_ref(ref_escaped, ref_max, max_iter, out_ex[lane]);
+                    }
+                }
+            }
+        }
+
+        if stashed_mask != 0 {
+            for lane in 0..4 {
+                if (stashed_mask & (1u8 << lane)) != 0 {
+                    let (it, m2, ex) = self.trace_unscaled(
+                        orig_dc_re[lane],
+                        orig_dc_im[lane],
+                        stash_re[lane],
+                        stash_im[lane],
+                        0,
+                        stash_iter[lane],
+                        out_ex[lane],
+                    );
+                    out_iter[lane] = it;
+                    out_mag2[lane] = m2;
+                    out_ex[lane] = ex;
+                }
+            }
+        }
+
         core::array::from_fn(|lane| {
-            let res = self.trace_unscaled(
-                dc_re[lane],
-                dc_im[lane],
-                dz_re[lane],
-                dz_im[lane],
-                ref_idx,
-                iter,
-                false,
-            );
-            self.finish_color(dx[lane], dy[lane], res)
+            self.finish_sample(
+                dx[lane],
+                dy[lane],
+                (out_iter[lane], out_mag2[lane], out_ex[lane]),
+            )
         })
     }
 
@@ -359,7 +540,7 @@ impl<'a> PerturbationEvaluator<'a> {
         mut ref_idx: usize,
         mut iter: u32,
         mut hit_exhausted: bool,
-    ) -> (u32, bool) {
+    ) -> (u32, f64, bool) {
         let ref_re = &self.orbit.z_re;
         let ref_im = &self.orbit.z_im;
         let ref_max = ref_re.len() - 1;
@@ -367,12 +548,17 @@ impl<'a> PerturbationEvaluator<'a> {
         let bailout = self.bailout_sq;
         let ref_escaped = self.orbit.escaped;
         let use_bla = self.use_bla();
+        let bla_max_r_z_sq = if use_bla {
+            self.orbit.bla.max_r_z_sq
+        } else {
+            0.0
+        };
         let dc_mag = (dc_re * dc_re + dc_im * dc_im).sqrt();
 
         while iter < max_iter {
-            if use_bla && ref_idx >= 1 {
+            let dz_mag2 = dz_re * dz_re + dz_im * dz_im;
+            if dz_mag2 < bla_max_r_z_sq && ref_idx >= 1 {
                 let max_skip = ((max_iter - iter) as usize).min(ref_max.saturating_sub(ref_idx));
-                let dz_mag2 = dz_re * dz_re + dz_im * dz_im;
                 if let Some((node, skip)) = self
                     .orbit
                     .bla
@@ -399,10 +585,13 @@ impl<'a> PerturbationEvaluator<'a> {
             let z_mag2 = z_r * z_r + z_i * z_i;
 
             if !(z_mag2 < bailout) {
-                return (iter, hit_exhausted);
+                return (
+                    iter,
+                    z_mag2,
+                    outlived_escaped_ref(ref_escaped, ref_max, iter, hit_exhausted),
+                );
             }
 
-            let dz_mag2 = dz_re * dz_re + dz_im * dz_im;
             if z_mag2 < dz_mag2 || ref_idx == ref_max {
                 if ref_idx == ref_max && ref_escaped {
                     hit_exhausted = true;
@@ -415,15 +604,21 @@ impl<'a> PerturbationEvaluator<'a> {
                 zi = 0.0;
             }
 
-            let next_re = (2.0 * zr + dz_re) * dz_re - (2.0 * zi + dz_im) * dz_im + dc_re;
-            let next_im = 2.0 * (zr * dz_im + zi * dz_re + dz_re * dz_im) + dc_im;
+            let tr = 2.0 * zr + dz_re;
+            let ti = 2.0 * zi + dz_im;
+            let next_re = tr * dz_re - ti * dz_im + dc_re;
+            let next_im = tr * dz_im + ti * dz_re + dc_im;
             dz_re = next_re;
             dz_im = next_im;
             ref_idx += 1;
             iter += 1;
         }
 
-        (max_iter, hit_exhausted)
+        (
+            max_iter,
+            0.0,
+            outlived_escaped_ref(ref_escaped, ref_max, max_iter, hit_exhausted),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -438,7 +633,7 @@ impl<'a> PerturbationEvaluator<'a> {
         mut u_im: f64,
         mut ref_idx: usize,
         mut iter: u32,
-    ) -> (u32, bool) {
+    ) -> (u32, f64, bool) {
         let s = self.scale;
         let inv_s = 1.0 / s;
 
@@ -503,7 +698,11 @@ impl<'a> PerturbationEvaluator<'a> {
             let z_mag2 = z_r * z_r + z_i * z_i;
 
             if !(z_mag2 < bailout) {
-                return (iter, hit_exhausted);
+                return (
+                    iter,
+                    z_mag2,
+                    outlived_escaped_ref(ref_escaped, ref_max, iter, hit_exhausted),
+                );
             }
 
             let dz_mag2 = dz_r * dz_r + dz_i * dz_i;
@@ -545,6 +744,10 @@ impl<'a> PerturbationEvaluator<'a> {
             }
         }
 
-        (max_iter, hit_exhausted)
+        (
+            max_iter,
+            0.0,
+            outlived_escaped_ref(ref_escaped, ref_max, max_iter, hit_exhausted),
+        )
     }
 }

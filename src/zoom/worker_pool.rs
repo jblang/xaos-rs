@@ -1,0 +1,278 @@
+//! Persistent pure-`std` work-stealing thread pool eliminating per-pass OS thread
+//! creation overhead across interleaved frame passes.
+
+use std::any::Any;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+
+type TaskFn = dyn Fn(usize) + Sync;
+
+struct ActiveJob {
+    /// Erased pointer to the caller's stack-allocated closure. Sound because `par_for`
+    /// blocks via `WaitGuard` until every worker finishes the job before returning.
+    task_fn: *const TaskFn,
+    total: usize,
+    epoch: u64,
+    panic: Option<Box<dyn Any + Send + 'static>>,
+    shutdown: bool,
+}
+
+// Safety: `task_fn` is only dereferenced while `remaining > 0` during `par_for`, and `TaskFn`
+// requires `Sync`. Access to `ActiveJob` itself is serialized by `Mutex`.
+unsafe impl Send for ActiveJob {}
+
+struct PoolState {
+    next_idx: AtomicUsize,
+    remaining: AtomicUsize,
+    job: Mutex<ActiveJob>,
+    work_cv: Condvar,
+    done_cv: Condvar,
+}
+
+/// Persistent worker pool reusing OS threads across frames with dynamic index stealing.
+pub(crate) struct WorkerPool {
+    num_threads: usize,
+    state: Arc<PoolState>,
+    handles: Mutex<Vec<JoinHandle<()>>>,
+    /// Serializes concurrent `par_for` submissions on `&WorkerPool` so `ActiveJob` is never overwritten.
+    submit_lock: Mutex<()>,
+}
+
+struct WaitGuard<'a> {
+    state: &'a PoolState,
+}
+
+impl<'a> WaitGuard<'a> {
+    fn wait_and_clear(state: &PoolState) -> Option<Box<dyn Any + Send + 'static>> {
+        for _ in 0..64 {
+            if state.remaining.load(Ordering::Acquire) == 0 {
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        let mut job = state.job.lock().unwrap_or_else(|e| e.into_inner());
+        while state.remaining.load(Ordering::Acquire) > 0 {
+            job = state.done_cv.wait(job).unwrap_or_else(|e| e.into_inner());
+        }
+        job.task_fn = core::ptr::null::<fn(usize)>() as *const TaskFn;
+        job.total = 0;
+        job.panic.take()
+    }
+
+    fn finish(self) -> Option<Box<dyn Any + Send + 'static>> {
+        let panic = Self::wait_and_clear(self.state);
+        core::mem::forget(self);
+        panic
+    }
+}
+
+impl Drop for WaitGuard<'_> {
+    fn drop(&mut self) {
+        let _ = Self::wait_and_clear(self.state);
+    }
+}
+
+struct ChunkDesc<T> {
+    ptr: *mut T,
+    len: usize,
+}
+
+// Safety: `par_chunks_mut` constructs strictly disjoint chunks from a uniquely borrowed `&mut [T]`
+// and waits for all tasks to finish before returning.
+unsafe impl<T: Send> Sync for ChunkDesc<T> {}
+unsafe impl<T: Send> Send for ChunkDesc<T> {}
+
+impl WorkerPool {
+    pub(crate) fn new(num_threads: usize) -> Self {
+        let num_threads = num_threads.max(1);
+        let state = Arc::new(PoolState {
+            next_idx: AtomicUsize::new(0),
+            remaining: AtomicUsize::new(0),
+            job: Mutex::new(ActiveJob {
+                task_fn: core::ptr::null::<fn(usize)>() as *const TaskFn,
+                total: 0,
+                epoch: 0,
+                panic: None,
+                shutdown: false,
+            }),
+            work_cv: Condvar::new(),
+            done_cv: Condvar::new(),
+        });
+        Self {
+            num_threads,
+            state,
+            handles: Mutex::new(Vec::new()),
+            submit_lock: Mutex::new(()),
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn num_threads(&self) -> usize {
+        self.num_threads
+    }
+
+    fn ensure_started(&self) {
+        let worker_count = self.num_threads.saturating_sub(1);
+        if worker_count == 0 {
+            return;
+        }
+        let mut handles = self.handles.lock().unwrap();
+        if !handles.is_empty() {
+            return;
+        }
+        handles.reserve(worker_count);
+        for _ in 0..worker_count {
+            let state = Arc::clone(&self.state);
+            handles.push(thread::spawn(move || worker_loop(state)));
+        }
+    }
+
+    /// Executes `f(0..count)` across the pool and calling thread with dynamic work stealing.
+    pub(crate) fn par_for<F: Fn(usize) + Sync>(&self, count: usize, f: F) {
+        if count == 0 {
+            return;
+        }
+        if count == 1 || self.num_threads <= 1 {
+            for idx in 0..count {
+                f(idx);
+            }
+            return;
+        }
+
+        let _submit = self.submit_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.ensure_started();
+        let worker_count = self.num_threads - 1;
+        let task_ref: &(dyn Fn(usize) + Sync) = &f;
+        // Safety: Erase the local stack lifetime only for the duration of this call; `WaitGuard`
+        // guarantees every worker completes before `par_for` returns or unwinds.
+        let erased_ptr: *const TaskFn = unsafe {
+            core::mem::transmute::<*const (dyn Fn(usize) + Sync), *const TaskFn>(task_ref)
+        };
+
+        self.state.next_idx.store(0, Ordering::Release);
+        {
+            let mut job = self.state.job.lock().unwrap();
+            job.task_fn = erased_ptr;
+            job.total = count;
+            job.epoch = job.epoch.wrapping_add(1);
+            job.panic = None;
+            self.state.remaining.store(worker_count, Ordering::Release);
+        }
+        self.state.work_cv.notify_all();
+
+        let guard = WaitGuard { state: &self.state };
+
+        let caller_res = catch_unwind(AssertUnwindSafe(|| loop {
+            let idx = self.state.next_idx.fetch_add(1, Ordering::AcqRel);
+            if idx >= count {
+                break;
+            }
+            f(idx);
+        }));
+
+        // Block until all worker threads finish, clear `task_fn`, and retrieve any panic under one lock.
+        let worker_panic = guard.finish();
+        if let Err(payload) = caller_res {
+            resume_unwind(payload);
+        }
+        if let Some(payload) = worker_panic {
+            resume_unwind(payload);
+        }
+    }
+
+    /// Splits `slice` into disjoint mutable chunks of length `chunk_len` and invokes
+    /// `f(chunk_idx, chunk)` in parallel across the pool.
+    pub(crate) fn par_chunks_mut<T: Send, F: Fn(usize, &mut [T]) + Sync>(
+        &self,
+        slice: &mut [T],
+        chunk_len: usize,
+        f: F,
+    ) {
+        if slice.is_empty() {
+            return;
+        }
+        let chunk_len = chunk_len.max(1);
+        if self.num_threads <= 1 || slice.len() <= chunk_len {
+            for (idx, chunk) in slice.chunks_mut(chunk_len).enumerate() {
+                f(idx, chunk);
+            }
+            return;
+        }
+
+        let chunks: Vec<ChunkDesc<T>> = slice
+            .chunks_mut(chunk_len)
+            .map(|chunk| ChunkDesc {
+                ptr: chunk.as_mut_ptr(),
+                len: chunk.len(),
+            })
+            .collect();
+
+        self.par_for(chunks.len(), |idx| {
+            let desc = &chunks[idx];
+            // Safety: `chunks` holds disjoint slices derived from `slice`, each index `idx` is
+            // handed out at most once by `next_idx.fetch_add(1, ...)`, and `par_for` waits for
+            // completion before returning.
+            let chunk = unsafe { core::slice::from_raw_parts_mut(desc.ptr, desc.len) };
+            f(idx, chunk);
+        });
+    }
+}
+
+impl Drop for WorkerPool {
+    fn drop(&mut self) {
+        {
+            let mut job = self.state.job.lock().unwrap_or_else(|e| e.into_inner());
+            job.shutdown = true;
+            job.epoch = job.epoch.wrapping_add(1);
+        }
+        self.state.work_cv.notify_all();
+        if let Ok(mut handles) = self.handles.lock() {
+            for handle in handles.drain(..) {
+                let _ = handle.join();
+            }
+        }
+    }
+}
+
+fn worker_loop(state: Arc<PoolState>) {
+    let mut last_epoch = 0u64;
+    loop {
+        let (task_ptr, total) = {
+            let mut job = state.job.lock().unwrap_or_else(|e| e.into_inner());
+            while !job.shutdown && job.epoch == last_epoch {
+                job = state.work_cv.wait(job).unwrap_or_else(|e| e.into_inner());
+            }
+            if job.shutdown {
+                return;
+            }
+            last_epoch = job.epoch;
+            (job.task_fn, job.total)
+        };
+
+        let res = catch_unwind(AssertUnwindSafe(|| {
+            // Safety: `task_ptr` remains valid until `in_flight` drops to 0.
+            let task = unsafe { &*task_ptr };
+            loop {
+                let idx = state.next_idx.fetch_add(1, Ordering::AcqRel);
+                if idx >= total {
+                    break;
+                }
+                task(idx);
+            }
+        }));
+
+        if let Err(payload) = res {
+            let mut job = state.job.lock().unwrap_or_else(|e| e.into_inner());
+            if job.panic.is_none() {
+                job.panic = Some(payload);
+            }
+        }
+        if state.remaining.fetch_sub(1, Ordering::AcqRel) == 1 {
+            // Lock `job` before notifying so `WaitGuard` can never miss this wakeup.
+            let _job = state.job.lock().unwrap_or_else(|e| e.into_inner());
+            state.done_cv.notify_all();
+        }
+    }
+}

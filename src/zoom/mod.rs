@@ -6,7 +6,9 @@
 //! - O(1) clean-neighbor lookups and short-circuit cache-line-friendly solid guessing
 //! - 4-wide SIMD-friendly lockstep pixel batching for both `f64` and perturbation theory
 //! - Row-major multi-column sweeping to eliminate vertical framebuffer cache thrashing
-//! - Race-free multithreading via `std::thread::scope` for heavy/deep/high-resolution passes
+//! - Persistent work-stealing [`WorkerPool`] eliminating per-pass OS thread spawns
+//! - Tighter ±2 px DP reuse tolerance and adaptive solid guessing (exact pixels when fast)
+//! - Continuous [`FractalSample`] zoom buffers for smooth coloring & live palette cycling
 //! - Queue-based boundary tracing on full-screen initial/reset frames
 //! - Zoom-out border-first ordering and a zoom-out keyframe snapshot cache
 //! - Zero-copy identity fast path when the viewport has not moved
@@ -16,12 +18,12 @@
 use std::time::{Duration, Instant};
 
 use crate::bigfixed::BigFixed;
-use crate::btrace::render_boundary_trace;
+use crate::btrace::render_boundary_trace_parallel;
 use crate::mandelbrot::{
     ExhaustionTracker, MandelbrotConfig, MandelbrotEvaluator, PerturbationEvaluator,
     PixelEvaluator, ReferenceOrbit,
 };
-use crate::palette::{TrueColor, TrueColorPalette};
+use crate::palette::{FractalSample, TrueColor, TrueColorPalette};
 use crate::viewport::ComplexRect;
 
 mod cols;
@@ -32,6 +34,7 @@ mod refine;
 mod rows;
 mod scheduler;
 mod transfer;
+mod worker_pool;
 
 #[cfg(test)]
 mod tests;
@@ -42,18 +45,19 @@ use dp::{plan_axis_approximation, DpWorkspace, InterpolationMode, NONE_SLOT};
 use keyframe::KeyframeCache;
 use orbit_worker::{compute_best_reference_orbit, OrbitWorker};
 use refine::refine_interior_pixels;
-use scheduler::{calculate_interleaved, calculate_prioritized, AxisTask};
+use scheduler::calculate_interleaved;
 use transfer::{
-    apply_column_symmetry, apply_row_symmetry, build_horizontal_copy_spans, copy_reused_pixels,
+    apply_column_symmetry, apply_row_symmetry, build_horizontal_copy_spans, copy_reused_samples,
     fill_uncalculated_gaps, CopySpan, GapFillSpan,
 };
+pub(crate) use worker_pool::WorkerPool;
 
 pub const DEFAULT_SOLID_GUESS_RANGE: usize = 3;
 
 /// Switch automatically from standard `f64` to perturbation theory below this pixel step.
-/// `1e-11` switches around `~4e8x` zoom, giving 4+ orders of magnitude of safety margin before
-/// `f64` precision limits.
-const PERTURBATION_PIXEL_STEP_THRESHOLD: f64 = 1e-11;
+/// `1e-13` keeps 4-wide `f64` SIMD active 100x deeper while retaining ~225 ULPs/pixel of
+/// safety margin at `|c| <= 2`.
+const PERTURBATION_PIXEL_STEP_THRESHOLD: f64 = 1e-13;
 
 /// Switch perturbation theory from unscaled `dz` to rescaled `u = dz / scale` below this span.
 const RESCALE_SPAN_THRESHOLD: f64 = 1e-130;
@@ -67,7 +71,7 @@ pub(super) struct RenderPassCtx<'a> {
     pub guess_range: usize,
     pub use_periodicity: bool,
     pub max_iterations: u32,
-    pub num_threads: usize,
+    pub pool: &'a WorkerPool,
     pub evaluator: &'a PixelEvaluator<'a>,
 }
 
@@ -84,6 +88,7 @@ pub struct FrameStats {
     pub cols_mirrored: usize,
     pub pixels_evaluated: usize,
     pub pixels_solid_guessed: usize,
+    pub effective_guess_range: usize,
     pub incomplete: bool,
     pub used_perturbation: bool,
     pub used_btrace: bool,
@@ -117,8 +122,9 @@ impl FrameStats {
 pub struct ZoomEngine {
     width: usize,
     height: usize,
+    curr_samples: Vec<FractalSample>,
+    prev_samples: Vec<FractalSample>,
     curr_pixels: Vec<TrueColor>,
-    prev_pixels: Vec<TrueColor>,
     prev_origin_x: BigFixed,
     prev_origin_y: BigFixed,
     prev_half_width: f64,
@@ -135,20 +141,24 @@ pub struct ZoomEngine {
     gap_spans: Vec<GapFillSpan>,
     clean_xs: Vec<usize>,
     clean_ys: Vec<usize>,
-    task_queue: Vec<AxisTask>,
     keyframes: KeyframeCache,
     cached_orbit: Option<ReferenceOrbit>,
     orbit_worker: OrbitWorker,
+    worker_pool: WorkerPool,
     palette: TrueColorPalette,
+    smooth_coloring: bool,
+    palette_phase: f32,
+    pixels_dirty: bool,
     config: MandelbrotConfig,
     solid_guess_range: usize,
+    adaptive_solid_guess: bool,
+    ema_frame_ms: f64,
     needs_full_reset: bool,
     has_valid_frame: bool,
     pending_iter_increase: bool,
     refine_next_row: usize,
     prev_ref_exhausted: bool,
     force_perturbation: bool,
-    num_threads: usize,
 }
 
 impl ZoomEngine {
@@ -168,8 +178,9 @@ impl ZoomEngine {
         Self {
             width,
             height,
+            curr_samples: vec![FractalSample::default(); pixel_count],
+            prev_samples: vec![FractalSample::default(); pixel_count],
             curr_pixels: vec![0; pixel_count],
-            prev_pixels: vec![0; pixel_count],
             prev_origin_x: BigFixed::zero(2),
             prev_origin_y: BigFixed::zero(2),
             prev_half_width: 1.0,
@@ -186,20 +197,24 @@ impl ZoomEngine {
             gap_spans: Vec::with_capacity(width / 2 + 1),
             clean_xs: Vec::with_capacity(width),
             clean_ys: Vec::with_capacity(height),
-            task_queue: Vec::with_capacity(width + height),
             keyframes: KeyframeCache::new(),
             cached_orbit: None,
             orbit_worker: OrbitWorker::new(),
+            worker_pool: WorkerPool::new(num_threads),
             palette,
+            smooth_coloring: false,
+            palette_phase: 0.0,
+            pixels_dirty: false,
             config,
             solid_guess_range: DEFAULT_SOLID_GUESS_RANGE,
+            adaptive_solid_guess: true,
+            ema_frame_ms: 0.0,
             needs_full_reset: true,
             has_valid_frame: false,
             pending_iter_increase: false,
             refine_next_row: 0,
             prev_ref_exhausted: false,
             force_perturbation: false,
-            num_threads,
         }
     }
 
@@ -223,8 +238,114 @@ impl ZoomEngine {
         &self.palette
     }
 
+    /// Sets a fixed solid-guess radius (`0` disables guessing) and turns off adaptive mode.
     pub fn set_solid_guess_range(&mut self, range: usize) {
-        self.solid_guess_range = range.clamp(1, 8);
+        self.solid_guess_range = range.min(8);
+        self.adaptive_solid_guess = false;
+    }
+
+    /// Enables or disables adaptive solid guessing (exact `range = 0` when frames are `< 5 ms`).
+    pub fn set_adaptive_solid_guess(&mut self, enabled: bool) {
+        self.adaptive_solid_guess = enabled;
+    }
+
+    #[inline(always)]
+    pub fn smooth_coloring(&self) -> bool {
+        self.smooth_coloring
+    }
+
+    /// Toggles continuous smooth coloring and recolors the current framebuffer immediately.
+    pub fn set_smooth_coloring(&mut self, smooth: bool) {
+        if self.smooth_coloring != smooth {
+            self.smooth_coloring = smooth;
+            if self.has_valid_frame {
+                self.resolve_pixels();
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub fn palette_phase(&self) -> f32 {
+        self.palette_phase
+    }
+
+    /// Updates the live palette cycling phase and recolors immediately (zero fractal work).
+    pub fn set_palette_phase(&mut self, phase: f32) {
+        if self.palette_phase != phase {
+            self.palette_phase = phase;
+            if self.has_valid_frame {
+                self.resolve_pixels();
+            } else {
+                self.pixels_dirty = true;
+            }
+        }
+    }
+
+    /// Updates the palette cycling phase without recoloring immediately; the next
+    /// `render_frame` call (including the zero-copy fast path) applies it once.
+    pub fn set_palette_phase_deferred(&mut self, phase: f32) {
+        if self.palette_phase != phase {
+            self.palette_phase = phase;
+            self.pixels_dirty = true;
+        }
+    }
+
+    /// Replaces the active palette and recolors immediately (zero fractal work).
+    pub fn set_palette(&mut self, palette: TrueColorPalette) {
+        self.palette = palette;
+        if self.has_valid_frame {
+            self.resolve_pixels();
+        }
+    }
+
+    fn resolve_pixels(&mut self) {
+        let samples = &self.curr_samples;
+        let palette = &self.palette;
+        let smooth = self.smooth_coloring;
+        let wrapped_phase = self.palette_phase.rem_euclid(palette.cycle_len() as f32);
+        let discrete_zero_phase = !smooth && wrapped_phase == 0.0;
+        let total = self.curr_pixels.len();
+
+        let color_slice = |dst: &mut [TrueColor], src: &[FractalSample]| {
+            if discrete_zero_phase {
+                for (out, &sample) in dst.iter_mut().zip(src.iter()) {
+                    *out = if sample.is_interior() {
+                        palette.interior()
+                    } else {
+                        palette.exterior(sample.iter)
+                    };
+                }
+            } else {
+                for (out, &sample) in dst.iter_mut().zip(src.iter()) {
+                    *out = palette.color_of_prewrapped(sample, smooth, wrapped_phase);
+                }
+            }
+        };
+
+        if self.worker_pool.num_threads() > 1 && total >= 100_000 {
+            let chunk = (total / self.worker_pool.num_threads()).max(16_384);
+            self.worker_pool
+                .par_chunks_mut(&mut self.curr_pixels, chunk, |chunk_idx, dst| {
+                    let base = chunk_idx * chunk;
+                    color_slice(dst, &samples[base..base + dst.len()]);
+                });
+        } else {
+            color_slice(&mut self.curr_pixels, samples);
+        }
+        self.pixels_dirty = false;
+    }
+
+    fn choose_guess_range(&self, use_perturbation: bool) -> usize {
+        if !self.adaptive_solid_guess || use_perturbation || self.config.max_iterations > 1200 {
+            return self.solid_guess_range;
+        }
+        if self.ema_frame_ms < 5.0 {
+            0
+        } else if self.ema_frame_ms < 12.0 {
+            1
+        } else {
+            self.solid_guess_range
+        }
     }
 
     /// Forces perturbation theory even on shallow zooms (useful for testing/verification).
@@ -240,6 +361,7 @@ impl ZoomEngine {
             self.pending_iter_increase = false;
             self.refine_next_row = 0;
             self.prev_ref_exhausted = false;
+            self.ema_frame_ms = 0.0;
             self.keyframes.clear();
             self.cached_orbit = None;
             self.orbit_worker.cancel_in_flight();
@@ -255,6 +377,7 @@ impl ZoomEngine {
             self.pending_iter_increase = false;
             self.refine_next_row = 0;
             self.prev_ref_exhausted = false;
+            self.ema_frame_ms = 0.0;
             self.keyframes.clear();
             self.orbit_worker.cancel_in_flight();
         }
@@ -290,6 +413,7 @@ impl ZoomEngine {
         self.pending_iter_increase = false;
         self.refine_next_row = 0;
         self.prev_ref_exhausted = false;
+        self.ema_frame_ms = 0.0;
         self.keyframes.clear();
         self.cached_orbit = None;
         self.orbit_worker.cancel_in_flight();
@@ -304,8 +428,11 @@ impl ZoomEngine {
         self.width = width;
         self.height = height;
         let pixel_count = width * height;
+        self.curr_samples
+            .resize(pixel_count, FractalSample::default());
+        self.prev_samples
+            .resize(pixel_count, FractalSample::default());
         self.curr_pixels.resize(pixel_count, 0);
-        self.prev_pixels.resize(pixel_count, 0);
         self.prev_x_offsets.resize(width, 0.0);
         self.prev_y_offsets.resize(height, 0.0);
         self.shifted_x_offsets.resize(width, 0.0);
@@ -318,6 +445,7 @@ impl ZoomEngine {
         self.pending_iter_increase = false;
         self.refine_next_row = 0;
         self.prev_ref_exhausted = false;
+        self.ema_frame_ms = 0.0;
     }
 
     pub fn x_plan(&self) -> &AxisPlan {
@@ -355,7 +483,7 @@ impl ZoomEngine {
         if let Some(ref mut orbit) = self.cached_orbit {
             let dx = orbit.c_re.sub_to_f64(&rect.origin_x);
             let dy = orbit.c_im.sub_to_f64(&rect.origin_y);
-            let in_range = dx.abs() <= 1.5 * rect.half_width && dy.abs() <= 1.5 * rect.half_height;
+            let in_range = dx.abs() <= 3.0 * rect.half_width && dy.abs() <= 3.0 * rect.half_height;
             let good_prec = orbit.c_re.frac_limbs() >= target_frac;
             let good_iter = orbit.max_iterations >= max_iter;
             let survived = !orbit.escaped || !self.prev_ref_exhausted;
@@ -370,11 +498,11 @@ impl ZoomEngine {
                         let clone = orbit.clone_without_bla();
                         self.orbit_worker.submit_extend(clone, max_iter, bailout_sq);
                     } else if !in_range || !good_prec || !survived {
-                        self.orbit_worker.submit_compute(
-                            rect.origin_x.clone(),
-                            rect.origin_y.clone(),
+                        self.orbit_worker.submit_compute_best(
+                            rect.clone(),
                             max_iter,
                             bailout_sq,
+                            pert_scale,
                         );
                     }
                 }
@@ -390,7 +518,7 @@ impl ZoomEngine {
 
         // Compute synchronously (first entry into perturbation mode or settled frame).
         let (best_orbit, best_dx, best_dy) =
-            compute_best_reference_orbit(rect, max_iter, bailout_sq, pert_scale, &self.palette);
+            compute_best_reference_orbit(rect, max_iter, bailout_sq, pert_scale);
         self.cached_orbit = Some(best_orbit);
         self.prev_ref_exhausted = false;
         (best_dx, best_dy)
@@ -449,7 +577,6 @@ impl ZoomEngine {
                 use_perturbation,
                 self.config,
                 periodicity_tolerance,
-                &self.palette,
                 origin_x_f64,
                 origin_y_f64,
                 self.cached_orbit.as_ref(),
@@ -459,7 +586,7 @@ impl ZoomEngine {
                 exhaustion_opt,
             );
 
-            let (ev, fill, mir) = render_boundary_trace(
+            let (ev, fill, mir) = render_boundary_trace_parallel(
                 self.width,
                 self.height,
                 &self.x_plan.coords,
@@ -467,7 +594,8 @@ impl ZoomEngine {
                 exact_center_y,
                 &evaluator,
                 use_periodicity,
-                &mut self.curr_pixels,
+                &mut self.curr_samples,
+                &self.worker_pool,
             );
             total_eval += ev;
             last_fill = fill;
@@ -579,23 +707,30 @@ impl ZoomEngine {
 
             self.needs_full_reset = false;
             self.save_frame_state(&rect);
+            self.resolve_pixels();
             self.keyframes.maybe_record(
                 &rect,
                 &self.x_plan.coords,
                 &self.y_plan.coords,
-                &self.curr_pixels,
+                &self.curr_samples,
                 self.config.max_iterations,
             );
+            let elapsed_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
+            self.ema_frame_ms = if self.ema_frame_ms == 0.0 {
+                elapsed_ms
+            } else {
+                self.ema_frame_ms * 0.75 + elapsed_ms * 0.25
+            };
             return stats;
         }
 
         // Flip double buffers so previous frame becomes read-only source.
-        core::mem::swap(&mut self.curr_pixels, &mut self.prev_pixels);
+        core::mem::swap(&mut self.curr_samples, &mut self.prev_samples);
 
         if self.keyframes.try_restore(
             &rect,
             self.config.max_iterations,
-            &mut self.prev_pixels,
+            &mut self.prev_samples,
             &mut self.prev_origin_x,
             &mut self.prev_origin_y,
             &mut self.prev_half_width,
@@ -671,20 +806,23 @@ impl ZoomEngine {
             && (0..width).all(|x| self.x_plan.source_index[x] == x)
             && (0..height).all(|y| self.y_plan.source_index[y] == y)
         {
-            core::mem::swap(&mut self.curr_pixels, &mut self.prev_pixels);
+            core::mem::swap(&mut self.curr_samples, &mut self.prev_samples);
+            if self.pixels_dirty {
+                self.resolve_pixels();
+            }
             stats.zero_copy = true;
             return stats;
         }
 
         // === STEP 2: COALESCED HORIZONTAL BLOCK COPY ===
         build_horizontal_copy_spans(&self.x_plan, &mut self.copy_spans);
-        copy_reused_pixels(
+        copy_reused_samples(
             width,
-            &self.prev_pixels,
-            &mut self.curr_pixels,
+            &self.prev_samples,
+            &mut self.curr_samples,
             &self.y_plan,
             &self.copy_spans,
-            self.num_threads,
+            &self.worker_pool,
         );
 
         // === STEP 3: EVALUATE NEW ROWS & COLUMNS (SIMD + MULTITHREADED) ===
@@ -700,7 +838,6 @@ impl ZoomEngine {
             use_perturbation,
             self.config,
             periodicity_tolerance,
-            &self.palette,
             origin_x_f64,
             origin_y_f64,
             self.cached_orbit.as_ref(),
@@ -710,66 +847,38 @@ impl ZoomEngine {
             exhaustion_opt,
         );
 
+        let effective_guess_range = self.choose_guess_range(use_perturbation);
+        stats.effective_guess_range = effective_guess_range;
         let ctx = RenderPassCtx {
             width,
             height,
-            guess_range: self.solid_guess_range,
+            guess_range: effective_guess_range,
             use_periodicity,
             max_iterations: self.config.max_iterations,
-            num_threads: self.num_threads,
+            pool: &self.worker_pool,
             evaluator: &evaluator,
         };
         let zoom_out_border_first = y_mode == InterpolationMode::ZoomOut;
 
-        let lines_to_calc = stats.rows_calculated + stats.cols_calculated;
-        stats.incomplete = if let Some(budget) = time_budget {
-            let deadline = Instant::now() + budget;
-            if lines_to_calc <= 120 {
-                // Normal continuous zoom: use fast multithreaded row-major interleaved pass.
-                calculate_interleaved(
-                    ctx,
-                    &mut self.curr_pixels,
-                    &mut self.x_plan,
-                    &mut self.y_plan,
-                    &mut self.clean_xs,
-                    &mut self.clean_ys,
-                    zoom_out_border_first,
-                    Some(deadline),
-                    &mut stats,
-                )
-            } else {
-                calculate_prioritized(
-                    ctx,
-                    &mut self.curr_pixels,
-                    &mut self.x_plan,
-                    &mut self.y_plan,
-                    &mut self.task_queue,
-                    &mut self.clean_xs,
-                    &mut self.clean_ys,
-                    deadline,
-                    &mut stats,
-                )
-            }
-        } else {
-            calculate_interleaved(
-                ctx,
-                &mut self.curr_pixels,
-                &mut self.x_plan,
-                &mut self.y_plan,
-                &mut self.clean_xs,
-                &mut self.clean_ys,
-                zoom_out_border_first,
-                None,
-                &mut stats,
-            )
-        };
+        let deadline = time_budget.map(|b| Instant::now() + b);
+        stats.incomplete = calculate_interleaved(
+            ctx,
+            &mut self.curr_samples,
+            &mut self.x_plan,
+            &mut self.y_plan,
+            &mut self.clean_xs,
+            &mut self.clean_ys,
+            zoom_out_border_first,
+            deadline,
+            &mut stats,
+        );
 
         // === STEP 4: SYMMETRY MIRRORING ===
         if mirrored_rows > 0 {
-            apply_row_symmetry(width, &mut self.curr_pixels, &mut self.y_plan);
+            apply_row_symmetry(width, &mut self.curr_samples, &mut self.y_plan);
         }
         if mirrored_cols > 0 {
-            apply_column_symmetry(width, height, &mut self.curr_pixels, &mut self.x_plan);
+            apply_column_symmetry(width, height, &mut self.curr_samples, &mut self.x_plan);
         }
 
         // === STEP 4b: TIME-SLICED INTERIOR REFINEMENT AFTER ITERATION INCREASE ===
@@ -780,9 +889,10 @@ impl ZoomEngine {
         if self.pending_iter_increase && !stats.incomplete && orbit_ready {
             let row_deadline = if let Some(b) = time_budget {
                 let frame_dl = frame_start + b;
+                let cap = frame_dl.min(frame_start + Duration::from_millis(10));
                 let now = Instant::now();
-                if now + Duration::from_millis(2) < frame_dl {
-                    Some(frame_dl.min(now + Duration::from_millis(6)))
+                if now + Duration::from_millis(2) < cap {
+                    Some(cap)
                 } else {
                     None
                 }
@@ -796,7 +906,7 @@ impl ZoomEngine {
                     &self.x_plan.coords,
                     &self.y_plan.coords,
                     row_deadline,
-                    &mut self.curr_pixels,
+                    &mut self.curr_samples,
                     &mut stats,
                 );
                 if self.refine_next_row >= height {
@@ -852,25 +962,33 @@ impl ZoomEngine {
             fill_uncalculated_gaps(
                 width,
                 height,
-                &mut self.curr_pixels,
+                &mut self.curr_samples,
                 &mut self.x_plan,
                 &mut self.y_plan,
                 &mut self.gap_spans,
             );
         }
 
-        // Save coordinates for next frame.
+        // Save coordinates for next frame and resolve samples to packed RGB.
         self.save_frame_state(&rect);
+        self.resolve_pixels();
 
         if !stats.incomplete {
             self.keyframes.maybe_record(
                 &rect,
                 &self.x_plan.coords,
                 &self.y_plan.coords,
-                &self.curr_pixels,
+                &self.curr_samples,
                 self.config.max_iterations,
             );
         }
+
+        let elapsed_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
+        self.ema_frame_ms = if self.ema_frame_ms == 0.0 {
+            elapsed_ms
+        } else {
+            self.ema_frame_ms * 0.75 + elapsed_ms * 0.25
+        };
 
         stats
     }
@@ -882,7 +1000,6 @@ fn build_pixel_evaluator<'a>(
     use_perturbation: bool,
     config: MandelbrotConfig,
     periodicity_tolerance: f64,
-    palette: &'a TrueColorPalette,
     origin_x: f64,
     origin_y: f64,
     orbit: Option<&'a ReferenceOrbit>,
@@ -893,20 +1010,19 @@ fn build_pixel_evaluator<'a>(
 ) -> PixelEvaluator<'a> {
     if use_perturbation {
         if let Some(orbit) = orbit {
-            return PixelEvaluator::Perturbation(PerturbationEvaluator {
+            return PixelEvaluator::Perturbation(PerturbationEvaluator::new(
                 orbit,
-                ref_offset_x: ref_dx,
-                ref_offset_y: ref_dy,
-                scale: pert_scale,
-                max_iterations: config.max_iterations.max(1),
-                bailout_sq: config.bailout_radius_sq.max(4.0),
-                palette,
+                ref_dx,
+                ref_dy,
+                pert_scale,
+                config.max_iterations,
+                config.bailout_radius_sq,
                 exhaustion,
-            });
+            ));
         }
     }
     PixelEvaluator::Standard {
-        evaluator: MandelbrotEvaluator::new(config, periodicity_tolerance, palette),
+        evaluator: MandelbrotEvaluator::new(config, periodicity_tolerance),
         origin_x,
         origin_y,
     }

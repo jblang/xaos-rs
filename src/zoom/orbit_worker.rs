@@ -7,7 +7,6 @@ use std::thread::{self, JoinHandle};
 
 use crate::bigfixed::BigFixed;
 use crate::mandelbrot::{PerturbationEvaluator, ReferenceOrbit};
-use crate::palette::TrueColorPalette;
 use crate::viewport::ComplexRect;
 
 enum OrbitJob {
@@ -17,6 +16,14 @@ enum OrbitJob {
         c_im: BigFixed,
         max_iterations: u32,
         bailout_sq: f64,
+        cancel: Arc<AtomicBool>,
+    },
+    ComputeBest {
+        job_id: u64,
+        rect: ComplexRect,
+        max_iterations: u32,
+        bailout_sq: f64,
+        pert_scale: f64,
         cancel: Arc<AtomicBool>,
     },
     Extend {
@@ -87,6 +94,26 @@ impl OrbitWorker {
                             }
                         }
                     }
+                    OrbitJob::ComputeBest {
+                        job_id,
+                        rect,
+                        max_iterations,
+                        bailout_sq,
+                        pert_scale,
+                        cancel,
+                    } => {
+                        if let Some((orbit, _, _)) = compute_best_reference_orbit_cancellable(
+                            &rect,
+                            max_iterations,
+                            bailout_sq,
+                            pert_scale,
+                            Some(&cancel),
+                        ) {
+                            if !cancel.load(Ordering::Relaxed) {
+                                let _ = result_tx.send((job_id, orbit));
+                            }
+                        }
+                    }
                     OrbitJob::Extend {
                         job_id,
                         mut orbit,
@@ -128,6 +155,32 @@ impl OrbitWorker {
                 c_im,
                 max_iterations,
                 bailout_sq,
+                cancel: Arc::clone(&cancel),
+            });
+            self.active_cancel = Some(cancel);
+            self.in_flight = true;
+        }
+    }
+
+    pub(super) fn submit_compute_best(
+        &mut self,
+        rect: ComplexRect,
+        max_iterations: u32,
+        bailout_sq: f64,
+        pert_scale: f64,
+    ) {
+        self.ensure_started();
+        self.cancel_in_flight();
+        self.latest_job_id += 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let job_id = self.latest_job_id;
+        if let Some(tx) = &self.job_tx {
+            let _ = tx.send(OrbitJob::ComputeBest {
+                job_id,
+                rect,
+                max_iterations,
+                bailout_sq,
+                pert_scale,
                 cancel: Arc::clone(&cancel),
             });
             self.active_cancel = Some(cancel);
@@ -205,10 +258,25 @@ pub(super) fn compute_best_reference_orbit(
     max_iter: u32,
     bailout_sq: f64,
     pert_scale: f64,
-    palette: &TrueColorPalette,
 ) -> (ReferenceOrbit, f64, f64) {
-    let mut best_orbit =
-        ReferenceOrbit::compute(&rect.origin_x, &rect.origin_y, max_iter, bailout_sq);
+    compute_best_reference_orbit_cancellable(rect, max_iter, bailout_sq, pert_scale, None).unwrap()
+}
+
+/// Cancellable variant of [`compute_best_reference_orbit`] for background worker execution.
+pub(super) fn compute_best_reference_orbit_cancellable(
+    rect: &ComplexRect,
+    max_iter: u32,
+    bailout_sq: f64,
+    pert_scale: f64,
+    cancel: Option<&AtomicBool>,
+) -> Option<(ReferenceOrbit, f64, f64)> {
+    let mut best_orbit = ReferenceOrbit::compute_cancellable(
+        &rect.origin_x,
+        &rect.origin_y,
+        max_iter,
+        bailout_sq,
+        cancel,
+    )?;
     let mut best_dx = 0.0_f64;
     let mut best_dy = 0.0_f64;
 
@@ -220,20 +288,20 @@ pub(super) fn compute_best_reference_orbit(
                                 cy_off: f64,
                                 rx: f64,
                                 ry: f64,
-                                grid_n: usize| {
-            let eval = PerturbationEvaluator {
-                orbit: best_orbit,
-                ref_offset_x: *best_dx,
-                ref_offset_y: *best_dy,
-                scale: pert_scale,
-                max_iterations: max_iter,
-                bailout_sq,
-                palette,
-                exhaustion: None,
-            };
+                                grid_n: usize|
+         -> bool {
+            if cancel.map_or(false, |f| f.load(Ordering::Relaxed)) {
+                return false;
+            }
+            let eval = PerturbationEvaluator::new(
+                best_orbit, *best_dx, *best_dy, pert_scale, max_iter, bailout_sq, None,
+            );
             let mut best_score: Option<(bool, u32, f64, f64, f64)> = None;
             let denom = (grid_n - 1) as f64;
             for iy in 0..grid_n {
+                if cancel.map_or(false, |f| f.load(Ordering::Relaxed)) {
+                    return false;
+                }
                 let fy = -1.0 + 2.0 * (iy as f64 / denom);
                 let dy = cy_off + fy * ry;
                 for ix in 0..grid_n {
@@ -258,7 +326,11 @@ pub(super) fn compute_best_reference_orbit(
                 if ex || it as usize + 1 > best_orbit.len() {
                     let cx = rect.origin_x.add_f64(gdx);
                     let cy = rect.origin_y.add_f64(gdy);
-                    let cand = ReferenceOrbit::compute(&cx, &cy, max_iter, bailout_sq);
+                    let Some(cand) =
+                        ReferenceOrbit::compute_cancellable(&cx, &cy, max_iter, bailout_sq, cancel)
+                    else {
+                        return false;
+                    };
                     if !cand.escaped || cand.len() > best_orbit.len() {
                         *best_orbit = cand;
                         *best_dx = gdx;
@@ -266,9 +338,10 @@ pub(super) fn compute_best_reference_orbit(
                     }
                 }
             }
+            true
         };
 
-        probe_and_update(
+        if !probe_and_update(
             &mut best_orbit,
             &mut best_dx,
             &mut best_dy,
@@ -277,12 +350,14 @@ pub(super) fn compute_best_reference_orbit(
             0.85 * rect.half_width,
             0.85 * rect.half_height,
             9,
-        );
+        ) {
+            return None;
+        }
 
         if best_orbit.escaped {
             let cx_off = best_dx;
             let cy_off = best_dy;
-            probe_and_update(
+            if !probe_and_update(
                 &mut best_orbit,
                 &mut best_dx,
                 &mut best_dy,
@@ -291,9 +366,11 @@ pub(super) fn compute_best_reference_orbit(
                 0.2 * rect.half_width,
                 0.2 * rect.half_height,
                 5,
-            );
+            ) {
+                return None;
+            }
         }
     }
 
-    (best_orbit, best_dx, best_dy)
+    Some((best_orbit, best_dx, best_dy))
 }

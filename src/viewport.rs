@@ -60,6 +60,98 @@ impl ComplexRect {
     }
 }
 
+/// Parsed coordinate destination for either smooth auto-zoom or an instant jump.
+#[derive(Clone, Debug)]
+pub struct ZoomTarget {
+    pub x: BigFixed,
+    pub y: BigFixed,
+    pub target_span: Option<f64>,
+    pub jump: bool,
+}
+
+/// Parses a coordinate target specification such as:
+/// - `<x> <y> [span]` (smooth auto-zoom)
+/// - `jump <x> <y> [span]` or `goto <x> <y> [span]` (instant jump)
+/// - labeled/comma-separated copy-pastes like `x = -0.75, y = 0, span = 1e-40`
+pub fn parse_zoom_target(input: &str) -> Result<ZoomTarget, String> {
+    let normalized = input.replace(',', " ").replace('=', " ");
+    let raw_tokens: Vec<&str> = normalized.split_whitespace().collect();
+    if raw_tokens.is_empty() {
+        return Err("empty target".to_string());
+    }
+
+    let mut jump = false;
+    let mut start = 0usize;
+    if raw_tokens[0].eq_ignore_ascii_case("jump") || raw_tokens[0].eq_ignore_ascii_case("goto") {
+        jump = true;
+        start = 1;
+    }
+
+    let mut x_str: Option<&str> = None;
+    let mut y_str: Option<&str> = None;
+    let mut span_str: Option<&str> = None;
+    let mut positional: Vec<&str> = Vec::with_capacity(3);
+
+    let mut i = start;
+    while i < raw_tokens.len() {
+        let tok = raw_tokens[i];
+        if tok.eq_ignore_ascii_case("x") && i + 1 < raw_tokens.len() {
+            x_str = Some(raw_tokens[i + 1]);
+            i += 2;
+        } else if tok.eq_ignore_ascii_case("y") && i + 1 < raw_tokens.len() {
+            y_str = Some(raw_tokens[i + 1]);
+            i += 2;
+        } else if (tok.eq_ignore_ascii_case("span") || tok.eq_ignore_ascii_case("s"))
+            && i + 1 < raw_tokens.len()
+        {
+            span_str = Some(raw_tokens[i + 1]);
+            i += 2;
+        } else {
+            positional.push(tok);
+            i += 1;
+        }
+    }
+
+    let mut pos_iter = positional.into_iter();
+    let x_s = x_str
+        .or_else(|| pos_iter.next())
+        .ok_or_else(|| "missing x coordinate".to_string())?;
+    let y_s = y_str
+        .or_else(|| pos_iter.next())
+        .ok_or_else(|| "missing y coordinate".to_string())?;
+    let span_s = span_str.or_else(|| pos_iter.next());
+    if let Some(extra) = pos_iter.next() {
+        return Err(format!("unexpected extra token '{extra}'"));
+    }
+
+    let target_span = match span_s {
+        Some(s) => {
+            let v: f64 = s.parse().map_err(|_| format!("invalid span value '{s}'"))?;
+            if !(v.is_finite() && v > 0.0) {
+                return Err(format!("span must be a positive finite number, got '{s}'"));
+            }
+            Some(v.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN))
+        }
+        None => None,
+    };
+
+    let mut frac = BigFixed::required_frac_limbs_for_decimal(x_s)
+        .max(BigFixed::required_frac_limbs_for_decimal(y_s));
+    if let Some(sp) = target_span {
+        frac = frac.max(BigFixed::required_frac_limbs(sp));
+    }
+
+    let x = BigFixed::from_decimal_str(x_s, frac)?;
+    let y = BigFixed::from_decimal_str(y_s, frac)?;
+
+    Ok(ZoomTarget {
+        x,
+        y,
+        target_span,
+        jump,
+    })
+}
+
 /// Logical fractal viewport described by an arbitrary-precision center and requested spans.
 #[derive(Clone, Debug)]
 pub struct Viewport {
@@ -170,6 +262,58 @@ impl Viewport {
 
         let shift_x = focus_dx * (1.0 - eff_scale);
         let shift_y = focus_dy * (1.0 - eff_scale);
+
+        let target_frac = BigFixed::required_frac_limbs(new_span_x.min(new_span_y));
+        if self.center_x.frac_limbs() < target_frac {
+            self.center_x = self.center_x.with_precision(target_frac);
+            self.center_y = self.center_y.with_precision(target_frac);
+        }
+
+        self.center_x = self.center_x.add_f64(shift_x);
+        self.center_y = self.center_y.add_f64(shift_y);
+        self.span_x = new_span_x;
+        self.span_y = new_span_y;
+    }
+
+    /// Formats the center coordinates with enough decimal digits to preserve precision at the
+    /// current zoom depth.
+    pub fn format_center_coords(&self) -> (String, String) {
+        let digits = BigFixed::decimal_digits_for_span(self.span_x.min(self.span_y));
+        (
+            self.center_x.to_decimal_string(digits),
+            self.center_y.to_decimal_string(digits),
+        )
+    }
+
+    /// Smoothly zooms toward an arbitrary-precision target `(target_x, target_y)` while
+    /// gliding it toward the viewport center so pixel reuse remains high.
+    pub fn zoom_toward_target(
+        &mut self,
+        target_x: &BigFixed,
+        target_y: &BigFixed,
+        scale_factor: f64,
+    ) {
+        let dx = target_x.sub_to_f64(&self.center_x);
+        let dy = target_y.sub_to_f64(&self.center_y);
+
+        let new_span_x = (self.span_x * scale_factor).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
+        let new_span_y = (self.span_y * scale_factor).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
+
+        let eff_scale = if self.span_x > 0.0 && self.span_y > 0.0 {
+            let sx = new_span_x / self.span_x;
+            let sy = new_span_y / self.span_y;
+            if scale_factor < 1.0 {
+                sx.max(sy)
+            } else {
+                sx.min(sy)
+            }
+        } else {
+            scale_factor
+        };
+
+        let recenter_blend = (1.0 - eff_scale.powf(2.5)).clamp(0.0, 1.0);
+        let shift_x = dx * recenter_blend;
+        let shift_y = dy * recenter_blend;
 
         let target_frac = BigFixed::required_frac_limbs(new_span_x.min(new_span_y));
         if self.center_x.frac_limbs() < target_frac {
@@ -329,12 +473,70 @@ mod tests {
 
         // Bounds clamping and non-finite guards.
         fast.scale_speed(1000.0);
-        assert_eq!(fast.speed_multiplier(), ZoomKinematics::MAX_SPEED_MULTIPLIER);
+        assert_eq!(
+            fast.speed_multiplier(),
+            ZoomKinematics::MAX_SPEED_MULTIPLIER
+        );
         fast.scale_speed(1e-6);
-        assert_eq!(fast.speed_multiplier(), ZoomKinematics::MIN_SPEED_MULTIPLIER);
+        assert_eq!(
+            fast.speed_multiplier(),
+            ZoomKinematics::MIN_SPEED_MULTIPLIER
+        );
         fast.set_speed_multiplier(f64::NAN);
-        assert_eq!(fast.speed_multiplier(), ZoomKinematics::MIN_SPEED_MULTIPLIER);
+        assert_eq!(
+            fast.speed_multiplier(),
+            ZoomKinematics::MIN_SPEED_MULTIPLIER
+        );
         fast.reset_speed();
         assert_eq!(fast.speed_multiplier(), 1.0);
+    }
+
+    #[test]
+    fn parse_zoom_target_accepts_flexible_forms_and_rejects_bad_input() {
+        let t1 = parse_zoom_target("-0.7436438870371587 0.13182590420531197").unwrap();
+        assert!(!t1.jump);
+        assert!(t1.target_span.is_none());
+
+        let t2 = parse_zoom_target("goto -0.75, 0.1, 1e-40").unwrap();
+        assert!(t2.jump);
+        assert_eq!(t2.target_span, Some(1e-40));
+
+        let t3 = parse_zoom_target("x = -0.75, y = 0.125, span = 2.5e-20").unwrap();
+        assert!(!t3.jump);
+        assert_eq!(t3.target_span, Some(2.5e-20));
+        assert!((t3.x.to_f64() - (-0.75)).abs() < 1e-15);
+        assert!((t3.y.to_f64() - 0.125).abs() < 1e-15);
+
+        let t4 = parse_zoom_target("jump -0.5 0.0 1e-5").unwrap();
+        assert!(t4.jump);
+        assert_eq!(t4.target_span, Some(1e-5));
+
+        for bad in ["", "only_x", "x=1 y=2 3 4", "0 0 -1", "0 0 abc"] {
+            assert!(
+                parse_zoom_target(bad).is_err(),
+                "expected error for '{bad}'"
+            );
+        }
+    }
+
+    #[test]
+    fn zoom_toward_target_converges_onto_deep_coordinate() {
+        let target_x =
+            BigFixed::from_decimal_str("-0.74364388703715870475219150611477", 8).unwrap();
+        let target_y = BigFixed::from_decimal_str("0.13182590420531197493124567890123", 8).unwrap();
+        let mut vp = Viewport::mandelbrot_default();
+
+        while vp.span_x > 1e-40 {
+            let step = (1e-40 / vp.span_x).max(0.95);
+            vp.zoom_toward_target(&target_x, &target_y, step);
+        }
+
+        let err_x = target_x.sub_to_f64(&vp.center_x).abs();
+        let err_y = target_y.sub_to_f64(&vp.center_y).abs();
+        assert!(
+            err_x < vp.span_x * 0.01 && err_y < vp.span_y * 0.01,
+            "did not converge: err=({err_x:e}, {err_y:e}), span={:e}",
+            vp.span_x
+        );
     }
 }

@@ -1,81 +1,68 @@
 //! Queue-based boundary-tracing renderer modeled on XaoS's `src/engine/btrace.cpp`.
 //!
 //! Used for full-screen initial and reset frames: evaluates the outer border and traces
-//! along color boundaries with a 4-neighbor frontier queue, then fills enclosed uniform
-//! regions horizontally in a single pass. This avoids evaluating large interior lakes
-//! and uniform exterior bands while preserving connected filaments.
+//! along iteration-count boundaries with a 4-neighbor frontier queue, then fills enclosed
+//! uniform regions horizontally while linearly interpolating smooth escape fractions.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::mandelbrot::PixelEvaluator;
-use crate::palette::TrueColor;
+use crate::palette::FractalSample;
+use crate::zoom::WorkerPool;
 
 const STATE_UNKNOWN: u8 = 0;
 const STATE_QUEUED: u8 = 1;
 const STATE_CALCULATED: u8 = 2;
 
-/// Renders the entire `width x height` frame using boundary tracing.
-///
-/// Returns `(pixels_evaluated, pixels_filled, rows_mirrored)`.
-#[allow(clippy::too_many_arguments)]
-pub fn render_boundary_trace(
+/// Traces and fills a single horizontal stripe (`width x stripe_height`).
+/// Returns `(pixels_evaluated, pixels_filled)`.
+fn trace_stripe(
     width: usize,
-    height: usize,
+    stripe_height: usize,
     x_offsets: &[f64],
-    y_offsets: &[f64],
-    symmetric_y: bool,
+    stripe_y_offsets: &[f64],
     evaluator: &PixelEvaluator<'_>,
     use_periodicity: bool,
-    pixels: &mut [TrueColor],
-) -> (usize, usize, usize) {
-    if width == 0 || height == 0 {
-        return (0, 0, 0);
-    }
-
-    if width < 4 || height < 4 {
+    samples: &mut [FractalSample],
+) -> (usize, usize) {
+    if width < 4 || stripe_height < 4 {
         let mut evaluated = 0usize;
-        for (y, &dy) in y_offsets.iter().enumerate() {
-            let row = &mut pixels[y * width..(y + 1) * width];
+        for (y, &dy) in stripe_y_offsets.iter().enumerate() {
+            let row = &mut samples[y * width..(y + 1) * width];
             for (x, &dx) in x_offsets.iter().enumerate() {
-                row[x] = evaluator.evaluate_pixel(dx, dy, use_periodicity);
+                row[x] = evaluator.evaluate_sample(dx, dy, use_periodicity);
                 evaluated += 1;
             }
         }
-        return (evaluated, 0, 0);
+        return (evaluated, 0);
     }
 
-    // When vertically symmetric around y = 0, trace only the top half including the axis row.
-    let trace_height = if symmetric_y {
-        (height / 2) + 1
-    } else {
-        height
-    };
-    let trace_height = trace_height.min(height);
-
-    let cell_count = width * trace_height;
+    let cell_count = width * stripe_height;
     let mut state = vec![STATE_UNKNOWN; cell_count];
-    let mut queue = VecDeque::with_capacity((width + trace_height) * 4);
+    let mut queue = VecDeque::with_capacity((width + stripe_height) * 4);
     let mut evaluated = 0usize;
 
     let eval_and_enqueue = |x: usize,
                             y: usize,
                             state: &mut [u8],
-                            pixels: &mut [TrueColor],
+                            samples: &mut [FractalSample],
                             queue: &mut VecDeque<(usize, usize)>,
                             evaluated: &mut usize| {
         let idx = y * width + x;
         if state[idx] == STATE_CALCULATED {
             return;
         }
-        pixels[idx] = evaluator.evaluate_pixel(x_offsets[x], y_offsets[y], use_periodicity);
+        samples[idx] =
+            evaluator.evaluate_sample(x_offsets[x], stripe_y_offsets[y], use_periodicity);
         state[idx] = STATE_CALCULATED;
         *evaluated += 1;
         queue.push_back((x, y));
     };
 
-    // Seed top and bottom borders of the traced region using 4-wide SIMD batches.
-    for &border_y in &[0usize, trace_height - 1] {
-        let dy = y_offsets[border_y];
+    // Seed top and bottom borders of the stripe using 4-wide SIMD batches.
+    for &border_y in &[0usize, stripe_height - 1] {
+        let dy = stripe_y_offsets[border_y];
         let row_off = border_y * width;
         let mut x = 0;
         while x + 4 <= width {
@@ -85,10 +72,10 @@ pub fn render_boundary_trace(
                 x_offsets[x + 2],
                 x_offsets[x + 3],
             ];
-            let colors = evaluator.evaluate_4_pixels(dx4, [dy; 4], use_periodicity);
+            let batch = evaluator.evaluate_4_samples(dx4, [dy; 4], use_periodicity);
             for lane in 0..4 {
                 let idx = row_off + x + lane;
-                pixels[idx] = colors[lane];
+                samples[idx] = batch[lane];
                 state[idx] = STATE_CALCULATED;
                 queue.push_back((x + lane, border_y));
             }
@@ -96,37 +83,72 @@ pub fn render_boundary_trace(
             x += 4;
         }
         while x < width {
-            eval_and_enqueue(x, border_y, &mut state, pixels, &mut queue, &mut evaluated);
+            eval_and_enqueue(x, border_y, &mut state, samples, &mut queue, &mut evaluated);
             x += 1;
         }
     }
 
-    // Seed left and right borders.
-    for y in 1..(trace_height - 1) {
-        eval_and_enqueue(0, y, &mut state, pixels, &mut queue, &mut evaluated);
-        eval_and_enqueue(width - 1, y, &mut state, pixels, &mut queue, &mut evaluated);
+    // Seed left and right borders (4-wide vertical batches when `!use_periodicity`).
+    if !use_periodicity && stripe_height >= 6 {
+        let inner_end = stripe_height - 1;
+        for &border_x in &[0usize, width - 1] {
+            let dx = x_offsets[border_x];
+            let mut y = 1usize;
+            while y + 4 <= inner_end {
+                let dy4 = [
+                    stripe_y_offsets[y],
+                    stripe_y_offsets[y + 1],
+                    stripe_y_offsets[y + 2],
+                    stripe_y_offsets[y + 3],
+                ];
+                let batch = evaluator.evaluate_4_samples([dx; 4], dy4, false);
+                for lane in 0..4 {
+                    let cy = y + lane;
+                    let idx = cy * width + border_x;
+                    samples[idx] = batch[lane];
+                    state[idx] = STATE_CALCULATED;
+                    queue.push_back((border_x, cy));
+                }
+                evaluated += 4;
+                y += 4;
+            }
+            while y < inner_end {
+                eval_and_enqueue(border_x, y, &mut state, samples, &mut queue, &mut evaluated);
+                y += 1;
+            }
+        }
+    } else {
+        for y in 1..(stripe_height - 1) {
+            eval_and_enqueue(0, y, &mut state, samples, &mut queue, &mut evaluated);
+            eval_and_enqueue(
+                width - 1,
+                y,
+                &mut state,
+                samples,
+                &mut queue,
+                &mut evaluated,
+            );
+        }
     }
 
-    // Trace boundaries: whenever a calculated pixel differs from any calculated 4-neighbor,
-    // evaluate its uncalculated 4-neighbors (and diagonals when on a boundary) to wrap the edge.
+    // Trace boundaries: whenever a calculated sample differs in iteration count from any
+    // calculated 4-neighbor, evaluate its uncalculated 8-neighbors to wrap the edge.
     let mut deferred_eval = Vec::with_capacity(8);
     while let Some((x, y)) = queue.pop_front() {
         let idx = y * width + x;
-        let color = pixels[idx];
+        let iter = samples[idx].iter;
 
-        let mut differs = false;
-        if x > 0 && state[idx - 1] == STATE_CALCULATED && pixels[idx - 1] != color {
-            differs = true;
-        } else if x + 1 < width && state[idx + 1] == STATE_CALCULATED && pixels[idx + 1] != color {
-            differs = true;
-        } else if y > 0 && state[idx - width] == STATE_CALCULATED && pixels[idx - width] != color {
-            differs = true;
-        } else if y + 1 < trace_height
-            && state[idx + width] == STATE_CALCULATED
-            && pixels[idx + width] != color
-        {
-            differs = true;
-        }
+        let differs =
+            (x > 0 && state[idx - 1] == STATE_CALCULATED && samples[idx - 1].iter != iter)
+                || (x + 1 < width
+                    && state[idx + 1] == STATE_CALCULATED
+                    && samples[idx + 1].iter != iter)
+                || (y > 0
+                    && state[idx - width] == STATE_CALCULATED
+                    && samples[idx - width].iter != iter)
+                || (y + 1 < stripe_height
+                    && state[idx + width] == STATE_CALCULATED
+                    && samples[idx + width].iter != iter);
 
         if !differs {
             continue;
@@ -136,7 +158,7 @@ pub fn render_boundary_trace(
         let x_lo = x.saturating_sub(1);
         let x_hi = (x + 1).min(width - 1);
         let y_lo = y.saturating_sub(1);
-        let y_hi = (y + 1).min(trace_height - 1);
+        let y_hi = (y + 1).min(stripe_height - 1);
 
         for ny in y_lo..=y_hi {
             let row_off = ny * width;
@@ -149,14 +171,13 @@ pub fn render_boundary_trace(
             }
         }
 
-        // Evaluate newly discovered neighbors (in 4-wide batches when at least 4 exist).
         let mut i = 0;
         while i + 4 <= deferred_eval.len() {
             let p0 = deferred_eval[i];
             let p1 = deferred_eval[i + 1];
             let p2 = deferred_eval[i + 2];
             let p3 = deferred_eval[i + 3];
-            let colors = evaluator.evaluate_4_pixels(
+            let batch = evaluator.evaluate_4_samples(
                 [
                     x_offsets[p0.0],
                     x_offsets[p1.0],
@@ -164,48 +185,193 @@ pub fn render_boundary_trace(
                     x_offsets[p3.0],
                 ],
                 [
-                    y_offsets[p0.1],
-                    y_offsets[p1.1],
-                    y_offsets[p2.1],
-                    y_offsets[p3.1],
+                    stripe_y_offsets[p0.1],
+                    stripe_y_offsets[p1.1],
+                    stripe_y_offsets[p2.1],
+                    stripe_y_offsets[p3.1],
                 ],
                 use_periodicity,
             );
             for (lane, &(nx, ny)) in deferred_eval[i..i + 4].iter().enumerate() {
                 let nidx = ny * width + nx;
-                pixels[nidx] = colors[lane];
+                samples[nidx] = batch[lane];
                 state[nidx] = STATE_CALCULATED;
                 queue.push_back((nx, ny));
             }
             evaluated += 4;
             i += 4;
         }
-        while i < deferred_eval.len() {
-            let (nx, ny) = deferred_eval[i];
-            let nidx = ny * width + nx;
-            pixels[nidx] = evaluator.evaluate_pixel(x_offsets[nx], y_offsets[ny], use_periodicity);
-            state[nidx] = STATE_CALCULATED;
-            queue.push_back((nx, ny));
-            evaluated += 1;
-            i += 1;
-        }
-    }
-
-    // Fill enclosed monochromatic interiors left-to-right.
-    let mut filled = 0usize;
-    for y in 0..trace_height {
-        let row_off = y * width;
-        let mut last_color = pixels[row_off];
-        for x in 1..width {
-            let idx = row_off + x;
-            if state[idx] == STATE_CALCULATED {
-                last_color = pixels[idx];
-            } else {
-                pixels[idx] = last_color;
-                filled += 1;
+        let rem = deferred_eval.len() - i;
+        if rem >= 2 && !use_periodicity {
+            let p0 = deferred_eval[i];
+            let mut dx4 = [x_offsets[p0.0]; 4];
+            let mut dy4 = [stripe_y_offsets[p0.1]; 4];
+            for lane in 1..rem {
+                let p = deferred_eval[i + lane];
+                dx4[lane] = x_offsets[p.0];
+                dy4[lane] = stripe_y_offsets[p.1];
+            }
+            let batch = evaluator.evaluate_4_samples(dx4, dy4, false);
+            for (lane, &(nx, ny)) in deferred_eval[i..deferred_eval.len()].iter().enumerate() {
+                let nidx = ny * width + nx;
+                samples[nidx] = batch[lane];
+                state[nidx] = STATE_CALCULATED;
+                queue.push_back((nx, ny));
+            }
+            evaluated += rem;
+        } else {
+            while i < deferred_eval.len() {
+                let (nx, ny) = deferred_eval[i];
+                let nidx = ny * width + nx;
+                samples[nidx] =
+                    evaluator.evaluate_sample(x_offsets[nx], stripe_y_offsets[ny], use_periodicity);
+                state[nidx] = STATE_CALCULATED;
+                queue.push_back((nx, ny));
+                evaluated += 1;
+                i += 1;
             }
         }
     }
+
+    // Fill enclosed monochromatic iteration bands left-to-right, linearly interpolating
+    // `smooth_frac` between matching exterior endpoints so smooth gradients stay seamless.
+    let mut filled = 0usize;
+    for y in 0..stripe_height {
+        let row_off = y * width;
+        let mut x = 1usize;
+        while x < width {
+            if state[row_off + x] == STATE_CALCULATED {
+                x += 1;
+                continue;
+            }
+            let run_start = x;
+            while x < width && state[row_off + x] != STATE_CALCULATED {
+                x += 1;
+            }
+            let run_end = x;
+            let left = samples[row_off + run_start - 1];
+            let right = (run_end < width).then(|| samples[row_off + run_end]);
+
+            if left.is_interior() {
+                samples[row_off + run_start..row_off + run_end].fill(left);
+                filled += run_end - run_start;
+            } else if left.iter <= 16
+                && (run_end - run_start >= 8 || right.map_or(true, |r| r.iter != left.iter))
+            {
+                // Evaluate wide or unmatched shallow exterior spans directly (4-wide SIMD)
+                // to avoid horizontal smooth-gradient streaking across curved outer bands.
+                let dy = stripe_y_offsets[y];
+                let mut k = run_start;
+                while k + 4 <= run_end {
+                    let dx4 = [
+                        x_offsets[k],
+                        x_offsets[k + 1],
+                        x_offsets[k + 2],
+                        x_offsets[k + 3],
+                    ];
+                    let batch = evaluator.evaluate_4_samples(dx4, [dy; 4], use_periodicity);
+                    samples[row_off + k..row_off + k + 4].copy_from_slice(&batch);
+                    evaluated += 4;
+                    k += 4;
+                }
+                while k < run_end {
+                    samples[row_off + k] =
+                        evaluator.evaluate_sample(x_offsets[k], dy, use_periodicity);
+                    evaluated += 1;
+                    k += 1;
+                }
+            } else if right.map_or(false, |r| r.iter == left.iter) {
+                let r_frac = right.unwrap().smooth_frac;
+                let l_frac = left.smooth_frac;
+                let inv_span = 1.0 / (run_end - run_start + 1) as f32;
+                for k in run_start..run_end {
+                    let t = (k - run_start + 1) as f32 * inv_span;
+                    samples[row_off + k] = FractalSample {
+                        iter: left.iter,
+                        smooth_frac: l_frac + (r_frac - l_frac) * t,
+                    };
+                }
+                filled += run_end - run_start;
+            } else {
+                samples[row_off + run_start..row_off + run_end].fill(left);
+                filled += run_end - run_start;
+            }
+        }
+    }
+
+    (evaluated, filled)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_boundary_trace_inner(
+    width: usize,
+    height: usize,
+    x_offsets: &[f64],
+    y_offsets: &[f64],
+    symmetric_y: bool,
+    evaluator: &PixelEvaluator<'_>,
+    use_periodicity: bool,
+    samples: &mut [FractalSample],
+    pool: Option<&WorkerPool>,
+) -> (usize, usize, usize) {
+    if width == 0 || height == 0 {
+        return (0, 0, 0);
+    }
+
+    // When vertically symmetric around y = 0, trace only the top half including the axis row.
+    let trace_height = if symmetric_y {
+        (height / 2) + 1
+    } else {
+        height
+    };
+    let trace_height = trace_height.min(height);
+
+    let (mut evaluated, mut filled) =
+        if let Some(pool) = pool.filter(|p| p.num_threads() > 1 && trace_height >= 64) {
+            let num_stripes = (pool.num_threads() * 2).min(trace_height / 32).max(2);
+            let rows_per_stripe = (trace_height + num_stripes - 1) / num_stripes;
+            let eval_total = AtomicUsize::new(0);
+            let fill_total = AtomicUsize::new(0);
+
+            pool.par_chunks_mut(
+                &mut samples[..trace_height * width],
+                rows_per_stripe * width,
+                |stripe_idx, stripe_samples| {
+                    let y0 = stripe_idx * rows_per_stripe;
+                    let sh = stripe_samples.len() / width;
+                    let (ev, fi) = trace_stripe(
+                        width,
+                        sh,
+                        x_offsets,
+                        &y_offsets[y0..y0 + sh],
+                        evaluator,
+                        use_periodicity,
+                        stripe_samples,
+                    );
+                    if ev > 0 {
+                        eval_total.fetch_add(ev, Ordering::Relaxed);
+                    }
+                    if fi > 0 {
+                        fill_total.fetch_add(fi, Ordering::Relaxed);
+                    }
+                },
+            );
+
+            (
+                eval_total.load(Ordering::Relaxed),
+                fill_total.load(Ordering::Relaxed),
+            )
+        } else {
+            trace_stripe(
+                width,
+                trace_height,
+                x_offsets,
+                &y_offsets[..trace_height],
+                evaluator,
+                use_periodicity,
+                &mut samples[..trace_height * width],
+            )
+        };
 
     // Mirror bottom half from top half when symmetric around y = 0.
     let mut mirrored_rows = 0usize;
@@ -215,14 +381,14 @@ pub fn render_boundary_trace(
             if src_y < trace_height {
                 let src_off = src_y * width;
                 let dst_off = dst_y * width;
-                pixels.copy_within(src_off..src_off + width, dst_off);
+                samples.copy_within(src_off..src_off + width, dst_off);
                 mirrored_rows += 1;
                 filled += width;
             } else {
                 let dy = y_offsets[dst_y];
                 for x in 0..width {
-                    pixels[dst_y * width + x] =
-                        evaluator.evaluate_pixel(x_offsets[x], dy, use_periodicity);
+                    samples[dst_y * width + x] =
+                        evaluator.evaluate_sample(x_offsets[x], dy, use_periodicity);
                     evaluated += 1;
                 }
             }
@@ -232,18 +398,71 @@ pub fn render_boundary_trace(
     (evaluated, filled, mirrored_rows)
 }
 
+/// Renders the entire `width x height` frame using boundary tracing into `samples`.
+///
+/// Returns `(pixels_evaluated, pixels_filled, rows_mirrored)`.
+#[allow(clippy::too_many_arguments)]
+pub fn render_boundary_trace(
+    width: usize,
+    height: usize,
+    x_offsets: &[f64],
+    y_offsets: &[f64],
+    symmetric_y: bool,
+    evaluator: &PixelEvaluator<'_>,
+    use_periodicity: bool,
+    samples: &mut [FractalSample],
+) -> (usize, usize, usize) {
+    render_boundary_trace_inner(
+        width,
+        height,
+        x_offsets,
+        y_offsets,
+        symmetric_y,
+        evaluator,
+        use_periodicity,
+        samples,
+        None,
+    )
+}
+
+/// Parallel striped variant of [`render_boundary_trace`] backed by `pool`.
+///
+/// Returns `(pixels_evaluated, pixels_filled, rows_mirrored)`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_boundary_trace_parallel(
+    width: usize,
+    height: usize,
+    x_offsets: &[f64],
+    y_offsets: &[f64],
+    symmetric_y: bool,
+    evaluator: &PixelEvaluator<'_>,
+    use_periodicity: bool,
+    samples: &mut [FractalSample],
+    pool: &WorkerPool,
+) -> (usize, usize, usize) {
+    render_boundary_trace_inner(
+        width,
+        height,
+        x_offsets,
+        y_offsets,
+        symmetric_y,
+        evaluator,
+        use_periodicity,
+        samples,
+        Some(pool),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::mandelbrot::{MandelbrotConfig, MandelbrotEvaluator};
-    use crate::palette::TrueColorPalette;
     use crate::viewport::Viewport;
 
     #[test]
     fn boundary_trace_matches_brute_force_and_skips_pixels() {
         let width = 160;
         let height = 120;
-        let palette = TrueColorPalette::xaos_default();
         let config = MandelbrotConfig {
             max_iterations: 200,
             bailout_radius_sq: 4.0,
@@ -260,12 +479,12 @@ mod tests {
             .collect();
 
         let eval = PixelEvaluator::Standard {
-            evaluator: MandelbrotEvaluator::new(config, 0.0, &palette),
+            evaluator: MandelbrotEvaluator::new(config, 0.0),
             origin_x: rect.origin_x.to_f64(),
             origin_y: rect.origin_y.to_f64(),
         };
 
-        let mut btrace_buf = vec![0; width * height];
+        let mut btrace_buf = vec![FractalSample::default(); width * height];
         let (evaluated, filled, mirrored) = render_boundary_trace(
             width,
             height,
@@ -289,10 +508,10 @@ mod tests {
         );
 
         // Compare against brute force (using same exact symmetry pairing for bottom half).
-        let mut ref_buf = vec![0; width * height];
+        let mut ref_buf = vec![FractalSample::default(); width * height];
         for y in 0..=(height / 2) {
             for x in 0..width {
-                ref_buf[y * width + x] = eval.evaluate_pixel(x_offsets[x], y_offsets[y], false);
+                ref_buf[y * width + x] = eval.evaluate_sample(x_offsets[x], y_offsets[y], false);
             }
         }
         for dst_y in (height / 2 + 1)..height {
@@ -303,13 +522,81 @@ mod tests {
         let mismatches = btrace_buf
             .iter()
             .zip(ref_buf.iter())
-            .filter(|(a, b)| a != b)
+            .filter(|(a, b)| a.iter != b.iter)
             .count();
-        // Allow tiny edge differences only if a disconnected single-pixel speck sits inside
-        // a uniform lake; on default view this should be virtually zero.
         assert!(
             mismatches <= 2,
             "boundary trace had {mismatches} mismatched pixels out of {}",
+            width * height
+        );
+    }
+
+    #[test]
+    fn parallel_boundary_trace_matches_brute_force() {
+        let width = 160;
+        let height = 160;
+        let config = MandelbrotConfig {
+            max_iterations: 200,
+            bailout_radius_sq: 4.0,
+            use_periodicity: false,
+        };
+        let rect = Viewport::mandelbrot_default().complex_rect(width, height);
+        let x_step = rect.width() / width as f64;
+        let y_step = rect.height() / height as f64;
+        let x_offsets: Vec<f64> = (0..width)
+            .map(|x| -rect.half_width + x as f64 * x_step)
+            .collect();
+        let y_offsets: Vec<f64> = (0..height)
+            .map(|y| -rect.half_height + y as f64 * y_step)
+            .collect();
+
+        let eval = PixelEvaluator::Standard {
+            evaluator: MandelbrotEvaluator::new(config, 0.0),
+            origin_x: rect.origin_x.to_f64(),
+            origin_y: rect.origin_y.to_f64(),
+        };
+
+        let pool = WorkerPool::new(4);
+        let mut btrace_buf = vec![FractalSample::default(); width * height];
+        let (evaluated, filled, mirrored) = render_boundary_trace_parallel(
+            width,
+            height,
+            &x_offsets,
+            &y_offsets,
+            true,
+            &eval,
+            false,
+            &mut btrace_buf,
+            &pool,
+        );
+
+        assert!(filled > 0);
+        assert!(mirrored > 0);
+        assert!(
+            evaluated < width * height / 2,
+            "expected < 50% evaluated pixels, got {evaluated}/{}",
+            width * height
+        );
+
+        let mut ref_buf = vec![FractalSample::default(); width * height];
+        for y in 0..=(height / 2) {
+            for x in 0..width {
+                ref_buf[y * width + x] = eval.evaluate_sample(x_offsets[x], y_offsets[y], false);
+            }
+        }
+        for dst_y in (height / 2 + 1)..height {
+            let src_y = height - dst_y;
+            ref_buf.copy_within(src_y * width..(src_y + 1) * width, dst_y * width);
+        }
+
+        let mismatches = btrace_buf
+            .iter()
+            .zip(ref_buf.iter())
+            .filter(|(a, b)| a.iter != b.iter)
+            .count();
+        assert!(
+            mismatches <= 2,
+            "parallel boundary trace had {mismatches} mismatched pixels out of {}",
             width * height
         );
     }

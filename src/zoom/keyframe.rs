@@ -1,13 +1,14 @@
-//! Zoom-out keyframe snapshot cache for reusing off-screen pixels on large outward jumps.
+//! Zoom-out keyframe snapshot cache storing continuous [`FractalSample`] frames for
+//! reusing off-screen regions on large outward jumps.
 
 use crate::bigfixed::BigFixed;
-use crate::palette::TrueColor;
+use crate::palette::FractalSample;
 use crate::viewport::ComplexRect;
 
 /// Maximum number of zoom-in snapshots retained for instant zoom-out pixel reuse.
 const MAX_KEYFRAMES: usize = 8;
 
-/// Cached zoom-in snapshot used to reuse off-screen pixels when zooming back out.
+/// Cached zoom-in snapshot used to reuse off-screen samples when zooming back out.
 #[derive(Clone)]
 struct Keyframe {
     origin_x: BigFixed,
@@ -16,7 +17,7 @@ struct Keyframe {
     half_height: f64,
     x_offsets: Vec<f64>,
     y_offsets: Vec<f64>,
-    pixels: Vec<TrueColor>,
+    samples: Vec<FractalSample>,
     max_iterations: u32,
 }
 
@@ -53,7 +54,7 @@ impl KeyframeCache {
         &self,
         rect: &ComplexRect,
         max_iterations: u32,
-        prev_pixels: &mut [TrueColor],
+        prev_samples: &mut [FractalSample],
         prev_origin_x: &mut BigFixed,
         prev_origin_y: &mut BigFixed,
         prev_half_width: &mut f64,
@@ -62,7 +63,7 @@ impl KeyframeCache {
         prev_y_offsets: &mut [f64],
     ) -> bool {
         // Only jump to a keyframe on a large outward step (> 12%); smooth frame-to-frame
-        // zoom-out already achieves ~97%+ reuse against the immediately preceding frame.
+        // zoom-out already achieves ~95%+ reuse against the immediately preceding frame.
         if self.keyframes.is_empty() || rect.half_width <= *prev_half_width * 1.12 {
             return false;
         }
@@ -95,7 +96,7 @@ impl KeyframeCache {
         };
 
         let kf = &self.keyframes[idx];
-        prev_pixels.copy_from_slice(&kf.pixels);
+        prev_samples.copy_from_slice(&kf.samples);
         *prev_origin_x = kf.origin_x.clone();
         *prev_origin_y = kf.origin_y.clone();
         *prev_half_width = kf.half_width;
@@ -110,7 +111,7 @@ impl KeyframeCache {
         rect: &ComplexRect,
         x_offsets: &[f64],
         y_offsets: &[f64],
-        pixels: &[TrueColor],
+        samples: &[FractalSample],
         max_iterations: u32,
     ) {
         let should_save = match self.keyframes.last() {
@@ -132,7 +133,7 @@ impl KeyframeCache {
             half_height: rect.half_height,
             x_offsets: x_offsets.to_vec(),
             y_offsets: y_offsets.to_vec(),
-            pixels: pixels.to_vec(),
+            samples: samples.to_vec(),
             max_iterations,
         });
     }

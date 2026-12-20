@@ -181,7 +181,9 @@ fn multi_frame_zoom_preserves_monotonicity_and_uses_keyframes_on_zoom_out() {
 fn copy_spans_match_naive_pixel_copy() {
     let width = 32;
     let height = 24;
-    let prev: Vec<TrueColor> = (0..(width * height) as u32).collect();
+    let prev: Vec<FractalSample> = (0..(width * height) as u32)
+        .map(FractalSample::exterior_discrete)
+        .collect();
 
     let mut x_plan = AxisPlan::with_len(width);
     for x in 0..width {
@@ -212,8 +214,9 @@ fn copy_spans_match_naive_pixel_copy() {
     let mut spans = Vec::new();
     build_horizontal_copy_spans(&x_plan, &mut spans);
 
-    let mut fast = vec![0xDEAD_BEEF; width * height];
-    copy_reused_pixels(width, &prev, &mut fast, &y_plan, &spans, 1);
+    let pool = WorkerPool::new(1);
+    let mut fast = vec![FractalSample::interior(); width * height];
+    copy_reused_samples(width, &prev, &mut fast, &y_plan, &spans, &pool);
 
     for y in 0..height {
         if y_plan.needs_pixels[y] {
@@ -227,6 +230,83 @@ fn copy_spans_match_naive_pixel_copy() {
             assert_eq!(fast[y * width + x], expected, "mismatch at ({x}, {y})");
         }
     }
+}
+
+#[test]
+fn worker_pool_par_for_and_par_chunks_mut_are_exact() {
+    let pool = WorkerPool::new(4);
+    let mut data = vec![0usize; 1024];
+    pool.par_chunks_mut(&mut data, 137, |chunk_idx, chunk| {
+        for (i, slot) in chunk.iter_mut().enumerate() {
+            *slot = chunk_idx * 137 + i + 1;
+        }
+    });
+    for (i, &val) in data.iter().enumerate() {
+        assert_eq!(val, i + 1, "par_chunks_mut mismatch at {i}");
+    }
+
+    let hits: Vec<std::sync::atomic::AtomicUsize> = (0..250)
+        .map(|_| std::sync::atomic::AtomicUsize::new(0))
+        .collect();
+    pool.par_for(hits.len(), |idx| {
+        hits[idx].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    });
+    assert!(hits
+        .iter()
+        .all(|h| h.load(std::sync::atomic::Ordering::Relaxed) == 1));
+}
+
+#[test]
+fn smooth_coloring_and_live_palette_recolor_require_zero_recomputation() {
+    let width = 120;
+    let height = 90;
+    let config = MandelbrotConfig {
+        max_iterations: 200,
+        bailout_radius_sq: 256.0,
+        use_periodicity: false,
+    };
+    let mut engine = ZoomEngine::new(width, height, config, TrueColorPalette::xaos_default());
+    let rect = Viewport::mandelbrot_default().complex_rect(width, height);
+    let s0 = engine.render_frame(rect.clone(), None);
+    assert!(s0.pixels_evaluated > 0);
+    let discrete_snapshot = engine.pixels().to_vec();
+
+    // Toggling smooth coloring must update pixels without re-evaluating the fractal.
+    engine.set_smooth_coloring(true);
+    let smooth_snapshot = engine.pixels().to_vec();
+    assert_ne!(discrete_snapshot, smooth_snapshot);
+
+    // Shifting palette phase and switching palette preset recolor instantaneously.
+    engine.set_palette_phase(37.5);
+    let shifted_snapshot = engine.pixels().to_vec();
+    assert_ne!(smooth_snapshot, shifted_snapshot);
+
+    engine.set_palette(TrueColorPalette::electric_ice());
+    let preset_snapshot = engine.pixels().to_vec();
+    assert_ne!(shifted_snapshot, preset_snapshot);
+
+    // Subsequent render on the same viewport still takes the zero-copy fast path.
+    let s1 = engine.render_frame(rect, None);
+    assert!(s1.zero_copy);
+    assert_eq!(s1.pixels_evaluated, 0);
+}
+
+#[test]
+fn adaptive_solid_guessing_uses_exact_pixels_when_fast() {
+    let width = 120;
+    let height = 90;
+    let mut engine = ZoomEngine::new(
+        width,
+        height,
+        MandelbrotConfig::default(),
+        TrueColorPalette::xaos_default(),
+    );
+    let mut vp = Viewport::mandelbrot_default();
+    let _ = engine.render_frame(vp.complex_rect(width, height), None);
+    vp.zoom_toward(-0.743643887037151, 0.13182590420533, 0.96);
+    let s1 = engine.render_frame(vp.complex_rect(width, height), None);
+    assert_eq!(s1.effective_guess_range, 0);
+    assert_eq!(s1.pixels_solid_guessed, 0);
 }
 
 #[test]
@@ -401,6 +481,56 @@ fn benchmark_800x600_zoom_and_perturbation() {
             guess_deep / 30.0
         );
     }
+
+    // 5. Realistic interactive deep perturbation (bailout=256, smooth=true, 33 ms budget)
+    let mut smooth_engine = ZoomEngine::new(
+        800,
+        600,
+        MandelbrotConfig {
+            max_iterations: 6000,
+            bailout_radius_sq: 256.0,
+            use_periodicity: true,
+        },
+        TrueColorPalette::xaos_default(),
+    );
+    smooth_engine.set_smooth_coloring(true);
+    let budget = Some(Duration::from_millis(33));
+    for (span, max_iter) in [(2.5e-25_f64, 6000u32), (2.5e-50_f64, 13000u32)] {
+        let frac = BigFixed::required_frac_limbs(span);
+        let mut deep_vp = Viewport::at_high_precision(
+            BigFixed::from_f64(-0.7436438870371587, frac),
+            BigFixed::from_f64(0.13182590420531197, frac),
+            span,
+        );
+        smooth_engine.set_max_iterations(max_iter);
+        smooth_engine.invalidate();
+        let _ = smooth_engine.render_frame(deep_vp.complex_rect(800, 600), None);
+
+        let mut total_ms = 0.0_f64;
+        let mut max_ms = 0.0_f64;
+        let mut guess_sum = 0.0_f64;
+        let mut incomplete = 0usize;
+        for _ in 0..30 {
+            deep_vp.zoom_toward_offset(0.0, 0.0, 0.976);
+            let t = Instant::now();
+            let s = smooth_engine.render_frame(deep_vp.complex_rect(800, 600), budget);
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            total_ms += ms;
+            if ms > max_ms {
+                max_ms = ms;
+            }
+            guess_sum += s.solid_guess_percent();
+            if s.incomplete {
+                incomplete += 1;
+            }
+        }
+        println!(
+            "Interactive smooth PERT span={span:.1e} (iter={max_iter}): avg {:.2} ms, max {:.2} ms, guess {:.1}%, incomplete={incomplete}",
+            total_ms / 30.0,
+            max_ms,
+            guess_sum / 30.0
+        );
+    }
 }
 
 #[test]
@@ -450,7 +580,7 @@ fn smooth_max_iterations_increase_preserves_reuse_and_refines_interior() {
 
     // Verify pixels resolved in the frame match direct evaluation at max_iterations = 300
     // and that at least some previously-interior pixels newly escaped.
-    let eval_60 = MandelbrotEvaluator::new(initial_config, 0.0, &palette);
+    let eval_60 = MandelbrotEvaluator::new(initial_config, 0.0);
     let eval_300 = MandelbrotEvaluator::new(
         MandelbrotConfig {
             max_iterations: 300,
@@ -458,11 +588,9 @@ fn smooth_max_iterations_increase_preserves_reuse_and_refines_interior() {
             use_periodicity: false,
         },
         0.0,
-        &palette,
     );
     let origin_x = rect1.origin_x.to_f64();
     let origin_y = rect1.origin_y.to_f64();
-    let interior = palette.interior();
     let mut newly_escaped = 0usize;
     let mut exterior_mismatches = 0usize;
 
@@ -471,9 +599,10 @@ fn smooth_max_iterations_increase_preserves_reuse_and_refines_interior() {
         for x in 0..width {
             let cx = origin_x + engine.x_plan().coords[x];
             let got = engine.pixels()[y * width + x];
-            let at_60 = eval_60.evaluate_pixel(cx, cy, false);
-            let at_300 = eval_300.evaluate_pixel(cx, cy, false);
-            if at_60 == interior && at_300 != interior {
+            let at_60_s = eval_60.evaluate_sample(cx, cy, false);
+            let at_300_s = eval_300.evaluate_sample(cx, cy, false);
+            let at_300 = palette.color_of(at_300_s, false, 0.0);
+            if at_60_s.is_interior() && !at_300_s.is_interior() {
                 assert_eq!(
                     got, at_300,
                     "newly escaping pixel at ({x}, {y}) was not refined"
@@ -613,4 +742,103 @@ fn continuous_zoom_to_1e35x_matches_bigfixed_ground_truth() {
 
     assert!(checked_1e30, "never crossed 1e30x zoom");
     assert!(vp.zoom_factor() >= 1e35, "expected to reach 1e35x zoom");
+}
+
+#[test]
+fn worker_pool_serializes_concurrent_submissions() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let pool = Arc::new(WorkerPool::new(4));
+    std::thread::scope(|s| {
+        for t in 0..4usize {
+            let pool = Arc::clone(&pool);
+            s.spawn(move || {
+                for _ in 0..8 {
+                    let sum = AtomicUsize::new(0);
+                    pool.par_for(64, |i| {
+                        sum.fetch_add(i + 1 + t, Ordering::Relaxed);
+                    });
+                    let expected = (1..=64).map(|k| k + t).sum::<usize>();
+                    assert_eq!(sum.load(Ordering::Relaxed), expected);
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn parallel_column_pass_ignores_stale_band_boundary_rows() {
+    use super::cols::calculate_columns_batch;
+
+    let width = 16;
+    let height = 256;
+    let config = MandelbrotConfig {
+        max_iterations: 120,
+        bailout_radius_sq: 4.0,
+        use_periodicity: false,
+    };
+    let eval = PixelEvaluator::Standard {
+        evaluator: MandelbrotEvaluator::new(config, 0.0),
+        origin_x: -0.75,
+        origin_y: 0.0,
+    };
+    let pool = WorkerPool::new(4);
+    let ctx = RenderPassCtx {
+        width,
+        height,
+        guess_range: 3,
+        use_periodicity: false,
+        max_iterations: config.max_iterations,
+        pool: &pool,
+        evaluator: &eval,
+    };
+
+    let mut x_plan = AxisPlan::with_len(width);
+    let mut y_plan = AxisPlan::with_len(height);
+    for x in 0..width {
+        x_plan.coords[x] = -1.2 + x as f64 * 0.15;
+    }
+    for y in 0..height {
+        y_plan.coords[y] = -1.0 + y as f64 * (2.0 / height as f64);
+    }
+
+    // Dirty columns surrounded by clean uniform neighbors (forcing solid-guess checks)
+    // and poisoned sentinel values in the dirty columns themselves.
+    let sentinel = FractalSample::exterior_discrete(42_424);
+    let clean_sample = FractalSample::exterior_discrete(7);
+    let mut samples = vec![clean_sample; width * height];
+    let dirty_cols: Vec<usize> = (1..15).collect();
+    for &x in &dirty_cols {
+        x_plan.needs_calc[x] = true;
+        x_plan.needs_pixels[x] = true;
+        for y in 0..height {
+            samples[y * width + x] = sentinel;
+        }
+    }
+    let clean_ys: Vec<usize> = (0..height).collect();
+    let mut stats = FrameStats::default();
+    let clean_xs_len = x_plan.needs_pixels.iter().filter(|&&d| !d).count();
+    let timed_out = calculate_columns_batch(
+        ctx,
+        &dirty_cols,
+        &mut samples,
+        &mut x_plan,
+        &y_plan,
+        &clean_ys,
+        clean_xs_len,
+        None,
+        &mut stats,
+    );
+    assert!(!timed_out);
+
+    // No evaluated pixel in any dirty column may ever retain or guess the poisoned sentinel.
+    assert!(
+        samples.iter().all(|s| s.iter != sentinel.iter),
+        "parallel column pass read stale sentinel across band boundary"
+    );
+    assert!(
+        stats.pixels_evaluated == dirty_cols.len() * height,
+        "expected every dirty column pixel to be evaluated cleanly"
+    );
 }

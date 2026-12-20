@@ -2,12 +2,12 @@
 //! and symmetry slot pairing.
 
 pub(super) const FIXED_POINT_SCALE: i32 = 64;
-const MAX_REUSE_OFFSET: i32 = 4;
+const MAX_REUSE_OFFSET: i32 = 2;
 pub(super) const MAX_REUSE_FIXED: i32 = MAX_REUSE_OFFSET * FIXED_POINT_SCALE;
 
 const RING_WIDTH: usize = (2 * MAX_REUSE_OFFSET) as usize;
 const RING_MASK: usize = RING_WIDTH - 1;
-const RING_SHIFT: usize = 3;
+const RING_SHIFT: usize = 2;
 
 pub(super) const FRESH_CALC_COST: u32 = (MAX_REUSE_FIXED as u32) * (MAX_REUSE_FIXED as u32);
 const NONE_NODE: u32 = u32::MAX;
@@ -71,7 +71,6 @@ impl Default for DpNode {
 #[derive(Clone, Debug, Default)]
 pub struct AxisPlan {
     pub coords: Vec<f64>,
-    pub priorities: Vec<f64>,
     pub source_index: Vec<usize>,
     pub needs_calc: Vec<bool>,
     pub needs_pixels: Vec<bool>,
@@ -83,7 +82,6 @@ impl AxisPlan {
     pub fn with_len(size: usize) -> Self {
         Self {
             coords: vec![0.0; size],
-            priorities: vec![0.0; size],
             source_index: vec![0; size],
             needs_calc: vec![false; size],
             needs_pixels: vec![false; size],
@@ -94,7 +92,6 @@ impl AxisPlan {
 
     pub fn resize(&mut self, size: usize) {
         self.coords.resize(size, 0.0);
-        self.priorities.resize(size, 0.0);
         self.source_index.resize(size, 0);
         self.needs_calc.resize(size, false);
         self.needs_pixels.resize(size, false);
@@ -444,7 +441,7 @@ pub(super) fn plan_axis_approximation(
     workspace.best_curr = best_curr;
 
     // === POST-PROCESSING ===
-    interpolate_fresh_coords(plan, new_begin, new_end, old_coords, mode);
+    interpolate_fresh_coords(plan, new_begin, new_end);
 
     let mirrored = if let Some(sym_i) = sym_index {
         pair_symmetric_slots(plan, sym_i, symmetry_axis.unwrap(), step)
@@ -455,15 +452,8 @@ pub(super) fn plan_axis_approximation(
     (mode, mirrored)
 }
 
-fn interpolate_fresh_coords(
-    plan: &mut AxisPlan,
-    new_begin: f64,
-    new_end: f64,
-    old_coords: &[f64],
-    mode: InterpolationMode,
-) {
+fn interpolate_fresh_coords(plan: &mut AxisPlan, new_begin: f64, new_end: f64) {
     let size = plan.len();
-    let inv_step = size as f64 / (new_end - new_begin);
     let mut idx = 0;
 
     while idx < size {
@@ -498,19 +488,6 @@ fn interpolate_fresh_coords(
         for k in run_start..run_end {
             start_coord += delta;
             plan.coords[k] = start_coord;
-            plan.priorities[k] = match mode {
-                InterpolationMode::ZoomIn => {
-                    1.0 / (1.0 + (old_coords[k] - start_coord).abs() * inv_step)
-                }
-                InterpolationMode::ZoomOut => {
-                    let mut p = (old_coords[k] - start_coord).abs() * inv_step;
-                    if k == 0 || k == size - 1 {
-                        p *= 500.0;
-                    }
-                    p
-                }
-                InterpolationMode::PanOrMixed => 1.0,
-            };
         }
     }
 }

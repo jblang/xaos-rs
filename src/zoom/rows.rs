@@ -1,14 +1,14 @@
-//! Row evaluation with O(1) clean-neighbor lookups, short-circuit solid guessing,
-//! 4-wide SIMD batching, and horizontal tiling for low-row-count deep-zoom passes.
+//! Row evaluation with O(1) clean-neighbor lookups, exact iteration-based solid guessing
+//! with smooth-fraction averaging, 4-wide SIMD batching, and horizontal tiling.
 
 use crate::mandelbrot::PixelEvaluator;
-use crate::palette::TrueColor;
+use crate::palette::FractalSample;
 
 use super::dp::AxisPlan;
 use super::{FrameStats, RenderPassCtx};
 
-/// Small 4-lane stack batcher for row pixel evaluation.
-struct RowBatch {
+/// Small 4-lane stack batcher for row sample evaluation.
+pub(super) struct RowBatch {
     slots: [usize; 4],
     dx: [f64; 4],
     len: usize,
@@ -16,7 +16,7 @@ struct RowBatch {
 
 impl RowBatch {
     #[inline(always)]
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             slots: [0; 4],
             dx: [0.0; 4],
@@ -28,7 +28,7 @@ impl RowBatch {
     fn flush_if_last(
         &mut self,
         slot: usize,
-        out: &mut [TrueColor],
+        out: &mut [FractalSample],
         y: f64,
         check_peri: bool,
         evaluator: &PixelEvaluator<'_>,
@@ -41,11 +41,11 @@ impl RowBatch {
     }
 
     #[inline(always)]
-    fn push(
+    pub(super) fn push(
         &mut self,
         slot: usize,
         dx: f64,
-        out: &mut [TrueColor],
+        out: &mut [FractalSample],
         y: f64,
         check_peri: bool,
         evaluator: &PixelEvaluator<'_>,
@@ -61,9 +61,9 @@ impl RowBatch {
     }
 
     #[inline(always)]
-    fn flush(
+    pub(super) fn flush(
         &mut self,
-        out: &mut [TrueColor],
+        out: &mut [FractalSample],
         y: f64,
         check_peri: bool,
         evaluator: &PixelEvaluator<'_>,
@@ -73,13 +73,22 @@ impl RowBatch {
             return 0;
         }
         if n == 4 {
-            let colors = evaluator.evaluate_4_pixels(self.dx, [y; 4], check_peri);
+            let batch = evaluator.evaluate_4_samples(self.dx, [y; 4], check_peri);
             for lane in 0..4 {
-                out[self.slots[lane]] = colors[lane];
+                out[self.slots[lane]] = batch[lane];
+            }
+        } else if n >= 2 && !check_peri {
+            let pad_dx = self.dx[0];
+            for lane in n..4 {
+                self.dx[lane] = pad_dx;
+            }
+            let batch = evaluator.evaluate_4_samples(self.dx, [y; 4], false);
+            for lane in 0..n {
+                out[self.slots[lane]] = batch[lane];
             }
         } else {
             for lane in 0..n {
-                out[self.slots[lane]] = evaluator.evaluate_pixel(self.dx[lane], y, check_peri);
+                out[self.slots[lane]] = evaluator.evaluate_sample(self.dx[lane], y, check_peri);
             }
         }
         self.len = 0;
@@ -91,19 +100,18 @@ impl RowBatch {
 /// while horizontal tiles write into a compact `out[ci - ci_start]` buffer with zero overhead.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn compute_row_pixels_inner<const TILE_LOCAL: bool>(
+fn compute_row_samples_inner<const TILE_LOCAL: bool>(
     y_coord: f64,
     x_coords: &[f64],
     clean_xs: &[usize],
     ci_start: usize,
     ci_end: usize,
-    up_row: Option<&[TrueColor]>,
-    down_row: Option<&[TrueColor]>,
-    out: &mut [TrueColor],
+    up_row: Option<&[FractalSample]>,
+    down_row: Option<&[FractalSample]>,
+    out: &mut [FractalSample],
     use_periodicity: bool,
     evaluator: &PixelEvaluator<'_>,
 ) -> (usize, usize) {
-    let interior = evaluator.interior();
     let mut evaluated = 0usize;
     let mut guessed = 0usize;
     let mut batch = RowBatch::new();
@@ -117,36 +125,43 @@ fn compute_row_pixels_inner<const TILE_LOCAL: bool>(
             let slot = if TILE_LOCAL { ci - ci_start } else { x };
 
             if ci > ci_start && ci + 1 < n_clean {
-                // Short-circuit: compare `up[x] == down[x]` before touching left/right neighbors.
                 let p_u = up[x];
                 let p_d = down[x];
                 let lx = clean_xs[ci - 1];
                 let rx = clean_xs[ci + 1];
                 let prev_slot = if TILE_LOCAL { ci - ci_start - 1 } else { lx };
 
-                if p_u == p_d
-                    && p_d == up[lx]
-                    && p_d == up[rx]
-                    && p_d == down[lx]
-                    && p_d == down[rx]
+                if p_u.iter == p_d.iter
+                    && p_d.iter == up[lx].iter
+                    && p_d.iter == up[rx].iter
+                    && p_d.iter == down[lx].iter
+                    && p_d.iter == down[rx].iter
                 {
                     evaluated += batch.flush_if_last(prev_slot, out, y_coord, false, evaluator);
                     evaluated +=
                         peri.flush_if_last(prev_slot, out, y_coord, use_periodicity, evaluator);
-                    if out[prev_slot] == p_d {
-                        out[slot] = p_d;
+                    let p_l = out[prev_slot];
+                    if p_l.iter == p_d.iter {
+                        out[slot] = if p_d.is_interior() {
+                            p_d
+                        } else {
+                            FractalSample {
+                                iter: p_d.iter,
+                                smooth_frac: 0.5 * (p_u.smooth_frac + p_d.smooth_frac),
+                            }
+                        };
                         guessed += 1;
                         continue;
                     }
                 }
 
                 let need_peri = use_periodicity
-                    && (p_u == interior
-                        || p_d == interior
-                        || up[lx] == interior
-                        || up[rx] == interior
-                        || down[lx] == interior
-                        || down[rx] == interior
+                    && (p_u.is_interior()
+                        || p_d.is_interior()
+                        || up[lx].is_interior()
+                        || up[rx].is_interior()
+                        || down[lx].is_interior()
+                        || down[rx].is_interior()
                         || {
                             evaluated +=
                                 batch.flush_if_last(prev_slot, out, y_coord, false, evaluator);
@@ -157,7 +172,7 @@ fn compute_row_pixels_inner<const TILE_LOCAL: bool>(
                                 use_periodicity,
                                 evaluator,
                             );
-                            out[prev_slot] == interior
+                            out[prev_slot].is_interior()
                         });
 
                 if need_peri {
@@ -179,28 +194,29 @@ fn compute_row_pixels_inner<const TILE_LOCAL: bool>(
         }
     }
 
-    evaluated += batch.flush(out, y_coord, up_row.is_none() && use_periodicity, evaluator);
+    evaluated += batch.flush(
+        out,
+        y_coord,
+        (up_row.is_none() || down_row.is_none()) && use_periodicity,
+        evaluator,
+    );
     evaluated += peri.flush(out, y_coord, use_periodicity, evaluator);
 
     (evaluated, guessed)
 }
 
-/// Evaluates a single row into `curr_row` using O(1) clean-neighbor lookups, short-circuit
-/// cache-line-friendly solid guessing, and 4-wide SIMD batching.
-///
-/// Reads `up_row` and `down_row` immutably, making it directly parallelizable across rows!
 #[allow(clippy::too_many_arguments)]
-pub(super) fn compute_row_pixels(
+pub(super) fn compute_row_samples(
     y_coord: f64,
     x_coords: &[f64],
     clean_xs: &[usize],
-    up_row: Option<&[TrueColor]>,
-    down_row: Option<&[TrueColor]>,
-    curr_row: &mut [TrueColor],
+    up_row: Option<&[FractalSample]>,
+    down_row: Option<&[FractalSample]>,
+    curr_row: &mut [FractalSample],
     use_periodicity: bool,
     evaluator: &PixelEvaluator<'_>,
 ) -> (usize, usize) {
-    compute_row_pixels_inner::<false>(
+    compute_row_samples_inner::<false>(
         y_coord,
         x_coords,
         clean_xs,
@@ -214,22 +230,20 @@ pub(super) fn compute_row_pixels(
     )
 }
 
-/// Evaluates a horizontal slice `clean_xs[ci_start..ci_end]` of a single row into a compact
-/// buffer of length `ci_end - ci_start` for multi-core tiling on low-row-count deep zooms.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn compute_row_pixels_tile(
+pub(super) fn compute_row_samples_tile(
     y_coord: f64,
     x_coords: &[f64],
     clean_xs: &[usize],
     ci_start: usize,
     ci_end: usize,
-    up_row: Option<&[TrueColor]>,
-    down_row: Option<&[TrueColor]>,
+    up_row: Option<&[FractalSample]>,
+    down_row: Option<&[FractalSample]>,
     use_periodicity: bool,
     evaluator: &PixelEvaluator<'_>,
-) -> (Vec<TrueColor>, usize, usize) {
-    let mut out = vec![0u32; ci_end - ci_start];
-    let (ev, gu) = compute_row_pixels_inner::<true>(
+) -> (Vec<FractalSample>, usize, usize) {
+    let mut out = vec![FractalSample::default(); ci_end - ci_start];
+    let (ev, gu) = compute_row_samples_inner::<true>(
         y_coord,
         x_coords,
         clean_xs,
@@ -251,6 +265,9 @@ pub(super) fn find_symmetric_neighbors(
     needs_pixels: &[bool],
     guess_range: usize,
 ) -> (Option<usize>, Option<usize>) {
+    if guess_range == 0 {
+        return (None, None);
+    }
     let lo = idx.saturating_sub(guess_range);
     let prev = if idx == 0 {
         None
@@ -274,7 +291,7 @@ pub(super) fn rebuild_clean_indices(needs_pixels: &[bool], out: &mut Vec<usize>)
 pub(super) fn calculate_row(
     ctx: RenderPassCtx<'_>,
     row_y: usize,
-    pixels: &mut [TrueColor],
+    samples: &mut [FractalSample],
     x_plan: &AxisPlan,
     y_plan: &mut AxisPlan,
     clean_xs: &[usize],
@@ -288,12 +305,12 @@ pub(super) fn calculate_row(
     let (ev, gu) = if let (Some(uy), Some(dy)) = (up_y, down_y) {
         let curr_start = row_y * width;
         let down_start = (row_y + 1) * width;
-        let (above_all, curr_and_below) = pixels.split_at_mut(curr_start);
+        let (above_all, curr_and_below) = samples.split_at_mut(curr_start);
         let (curr_row, below_all) = curr_and_below.split_at_mut(width);
         let up_row = &above_all[uy * width..(uy + 1) * width];
         let down_off = dy * width - down_start;
         let down_row = &below_all[down_off..down_off + width];
-        compute_row_pixels(
+        compute_row_samples(
             y_coord,
             &x_plan.coords,
             clean_xs,
@@ -304,8 +321,8 @@ pub(super) fn calculate_row(
             ctx.evaluator,
         )
     } else {
-        let curr_row = &mut pixels[row_y * width..(row_y + 1) * width];
-        compute_row_pixels(
+        let curr_row = &mut samples[row_y * width..(row_y + 1) * width];
+        compute_row_samples(
             y_coord,
             &x_plan.coords,
             clean_xs,
