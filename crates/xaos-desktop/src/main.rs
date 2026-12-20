@@ -17,9 +17,15 @@
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
 use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
+use xaos_desktop::gui::speedtest::{print_speedtest_report, run_speedtest, SpeedtestConfig};
 
 #[cfg(feature = "gui")]
 use xaos_desktop::gui::XaosApp;
+
+enum CliAction {
+    RunGui(Option<ZoomTarget>),
+    Speedtest,
+}
 
 fn print_usage() {
     eprintln!(
@@ -28,21 +34,23 @@ fn print_usage() {
   --goto <X> <Y> [SPAN]             Jump directly to (X, Y) at SPAN (default 2.5)
   --x <X> --y <Y> [--span <SPAN>] [--zoom]
                                     Named target coordinates (--zoom animates)
+  --speedtest                       Run headless framebuffer/SIMD/perturbation/DP benchmark
   -h, --help                        Show this help message
 
 Controls:
   Left/Right hold: Zoom in/out   Middle-drag: Pan    Scroll: Zoom toward cursor
-  Tab / F: Zen Mode              F11: Fullscreen     Cmd/Ctrl+B: Inspector
-  Cmd/Ctrl+K: Command Palette    R: Reset            D: Dump center coords
-  S: Smooth   C: Cycle           P/Shift+P: Palette  +/-: Iterations
-  Up/Down: Zoom speed            Space/Esc: Cancel auto-zoom"
+  Shift+Drag: Rotatable Zoom Box Alt+Drag: Rotate    Tab / F: Zen Mode
+  F11: Fullscreen                Cmd/Ctrl+B: Inspector  Cmd/Ctrl+K: Command Palette
+  R: Reset                       D: Dump center coords  S: Smooth   C: Cycle
+  P/Shift+P: Palette             +/-: Iterations        Up/Down: Zoom speed
+  Space/Esc: Cancel auto-zoom"
     );
 }
 
-fn parse_cli_args() -> Result<Option<ZoomTarget>, String> {
+fn parse_cli_args() -> Result<CliAction, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
-        return Ok(None);
+        return Ok(CliAction::RunGui(None));
     }
 
     let mut x_arg: Option<String> = None;
@@ -57,6 +65,9 @@ fn parse_cli_args() -> Result<Option<ZoomTarget>, String> {
             "-h" | "--help" => {
                 print_usage();
                 std::process::exit(0);
+            }
+            "--speedtest" => {
+                return Ok(CliAction::Speedtest);
             }
             "--zoom-to" | "--goto" => {
                 let is_zoom = args[i] == "--zoom-to";
@@ -113,7 +124,7 @@ fn parse_cli_args() -> Result<Option<ZoomTarget>, String> {
     }
 
     if !saw_target {
-        return Ok(None);
+        return Ok(CliAction::RunGui(None));
     }
 
     let x_s = x_arg.ok_or_else(|| "missing --x coordinate".to_string())?;
@@ -127,13 +138,18 @@ fn parse_cli_args() -> Result<Option<ZoomTarget>, String> {
         spec.push(' ');
         spec.push_str(&sp);
     }
-    parse_zoom_target(&spec).map(Some)
+    parse_zoom_target(&spec).map(|t| CliAction::RunGui(Some(t)))
 }
 
 #[cfg(feature = "gui")]
 fn main() -> eframe::Result<()> {
     let initial_target = match parse_cli_args() {
-        Ok(t) => t,
+        Ok(CliAction::Speedtest) => {
+            let report = run_speedtest(SpeedtestConfig::default());
+            print_speedtest_report(&report);
+            return Ok(());
+        }
+        Ok(CliAction::RunGui(t)) => t,
         Err(err) => {
             eprintln!("error: {err}");
             print_usage();
@@ -160,7 +176,19 @@ fn main() -> eframe::Result<()> {
 
 #[cfg(not(feature = "gui"))]
 fn main() {
-    let _ = parse_cli_args();
-    eprintln!("xaos-rs was built without the 'gui' feature enabled.");
-    std::process::exit(1);
+    match parse_cli_args() {
+        Ok(CliAction::Speedtest) => {
+            let report = run_speedtest(SpeedtestConfig::default());
+            print_speedtest_report(&report);
+        }
+        Ok(CliAction::RunGui(_)) => {
+            eprintln!("xaos-rs was built without the 'gui' feature enabled.");
+            std::process::exit(1);
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            print_usage();
+            std::process::exit(2);
+        }
+    }
 }

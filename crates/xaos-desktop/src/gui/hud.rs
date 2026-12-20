@@ -29,6 +29,7 @@ use xaos_core::nav::SessionController;
 use xaos_core::palette::TrueColorPalette;
 
 use crate::gui::registry::InspectorTab;
+use crate::i18n::Localizer;
 
 /// Action emitted when the user clicks a chip on the floating Telemetry HUD pill.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,6 +162,7 @@ pub fn show_telemetry_hud(
     ctx: &egui::Context,
     canvas_rect: Rect,
     session: &SessionController,
+    localizer: &Localizer,
 ) -> Option<HudAction> {
     let stats = session.last_stats();
     let zoom_label = format_magnification(session.viewport().zoom_factor());
@@ -243,7 +245,8 @@ pub fn show_telemetry_hud(
                         action = Some(HudAction::FocusTab(InspectorTab::EffectsQuality));
                     }
                     chip_divider(ui);
-                    if hud_chip(ui, "Mandelbrot", "Open Fractal tab", None) {
+                    let formula_label = localizer.text_or("ui-formula-mandelbrot", "Mandelbrot");
+                    if hud_chip(ui, &formula_label, "Open Fractal tab", None) {
                         action = Some(HudAction::FocusTab(InspectorTab::Fractal));
                     }
                     chip_divider(ui);
@@ -269,7 +272,12 @@ pub fn show_telemetry_hud(
 }
 
 /// Paints the auto-fading Zen Mode restore hint. Returns `true` while still visible.
-pub fn paint_zen_hint(painter: &egui::Painter, rect: Rect, until: Instant) -> bool {
+pub fn paint_zen_hint(
+    painter: &egui::Painter,
+    rect: Rect,
+    until: Instant,
+    localizer: &Localizer,
+) -> bool {
     let now = Instant::now();
     if now >= until {
         return false;
@@ -278,8 +286,8 @@ pub fn paint_zen_hint(painter: &egui::Painter, rect: Rect, until: Instant) -> bo
     let alpha = (rem / 0.6).clamp(0.0, 1.0);
     let bg = Color32::from_rgba_unmultiplied(18, 19, 24, (190.0 * alpha) as u8);
     let fg = Color32::from_rgba_unmultiplied(235, 238, 245, (235.0 * alpha) as u8);
-    let text = "Zen Mode — press Tab or F to restore UI";
-    let galley = painter.layout_no_wrap(text.to_string(), FontId::proportional(13.0), fg);
+    let text = localizer.text_or("ui-zen-hint", "Zen Mode — press Tab or F to restore UI");
+    let galley = painter.layout_no_wrap(text, FontId::proportional(13.0), fg);
     let pad = Vec2::new(14.0, 7.0);
     let pill_size = galley.size() + pad * 2.0;
     let pill_rect = Rect::from_center_size(

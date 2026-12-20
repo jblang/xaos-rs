@@ -16,7 +16,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Studio GUI shell, HUD, canvas tools, menu bar, render thread, and extension registries.
+//! Studio GUI shell, HUD, canvas tools, menu bar, inspector, speedtest, and registries.
 
 #[cfg(feature = "gui")]
 pub mod app;
@@ -29,6 +29,7 @@ pub mod menus;
 pub mod platform;
 pub mod registry;
 pub mod render_thread;
+pub mod speedtest;
 #[cfg(feature = "gui")]
 pub mod theme;
 #[cfg(feature = "gui")]
@@ -46,6 +47,7 @@ pub use registry::{
     OverlayRegistry, RegistryError,
 };
 pub use render_thread::{pack_truecolor_to_rgba, CompletedFrame, RenderRequest, RenderWorker};
+pub use speedtest::{print_speedtest_report, run_speedtest, SpeedtestConfig, SpeedtestReport};
 #[cfg(feature = "gui")]
 pub use theme::{apply_studio_theme, StudioTheme};
 #[cfg(feature = "gui")]

@@ -1,6 +1,6 @@
 # Plan 01: Desktop GUI & Internationalization (i18n)
 
-- **Status:** Planned
+- **Status:** Completed
 - **XaoS References:** `src/ui/mainwindow.cpp`, `fractalwidget.cpp`, `customdialog.cpp`, `src/ui-hlp/menu.cpp`, `src/util/xmenu.cpp`, `i18n/*.ts`, `catalogs/*.cat`
 - **Dependencies:** Current `xaos-rs` core (`src/zoom/`, `src/mandelbrot/`, `src/bigfixed.rs`, `src/palette.rs`, `src/viewport.rs`)
 - **Target Modules:** Cargo workspace split (`crates/xaos-core`, `crates/xaos-desktop`), establishing `src/gui/` and `src/nav/session.rs`

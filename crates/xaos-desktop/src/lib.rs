@@ -16,7 +16,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Desktop frontend library crate exposing command and studio UI extension registries.
+//! Desktop frontend library crate exposing commands, i18n, and studio UI registries.
 
 pub mod commands;
 pub mod gui;
+pub mod i18n;

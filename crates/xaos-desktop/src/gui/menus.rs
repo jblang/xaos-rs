@@ -25,6 +25,7 @@ use egui::{Align, Align2, Color32, CornerRadius, Key, Layout, RichText, Vec2};
 use muda::accelerator::{Accelerator, Code, Modifiers as MudaMods};
 
 use crate::commands::{Command, CommandRegistry, KeyCode, MenuBarGroup, Shortcut};
+use crate::i18n::Localizer;
 
 /// Converts a [`Shortcut`] to a native `muda` accelerator.
 ///
@@ -210,6 +211,7 @@ impl MenuBarController {
         &self,
         ctx: &egui::Context,
         commands: &CommandRegistry,
+        localizer: &Localizer,
         zen_mode: bool,
     ) -> Option<Command> {
         if self.native_active || zen_mode {
@@ -219,14 +221,16 @@ impl MenuBarController {
         egui::TopBottomPanel::top("studio_fallback_menu").show(ctx, |ui| {
             egui::menu::bar(ui, |ui| {
                 for group in MenuBarGroup::ALL {
-                    ui.menu_button(group.label(), |ui| {
+                    let group_key = format!("menu-{}", group.label().to_ascii_lowercase());
+                    let group_label = localizer.text_or(&group_key, group.label());
+                    ui.menu_button(group_label, |ui| {
                         for spec in commands.menu_items(group) {
+                            let label = localizer.text_or(&spec.label_key, &spec.default_label);
                             let shortcut = spec
                                 .shortcut
                                 .map(|s| s.display_label())
                                 .unwrap_or_default();
-                            let btn = egui::Button::new(&spec.default_label)
-                                .shortcut_text(shortcut);
+                            let btn = egui::Button::new(label).shortcut_text(shortcut);
                             if ui.add(btn).clicked() {
                                 triggered = Some(spec.command.clone());
                                 ui.close_menu();
@@ -290,7 +294,12 @@ impl CommandPalette {
     }
 
     /// Renders the floating Command Palette and returns any executed [`Command`].
-    pub fn show(&mut self, ctx: &egui::Context, commands: &CommandRegistry) -> Option<Command> {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        commands: &CommandRegistry,
+        localizer: &Localizer,
+    ) -> Option<Command> {
         if !self.open {
             return None;
         }
@@ -320,7 +329,8 @@ impl CommandPalette {
         let mut open = self.open;
         let prev_query_len = self.query.len();
 
-        egui::Window::new("Command Palette")
+        let title = localizer.text_or("ui-command-palette", "Command Palette");
+        egui::Window::new(title)
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -382,9 +392,9 @@ impl CommandPalette {
                                                 .color(weak_color),
                                         );
                                         ui.add_space(6.0);
-                                        ui.label(
-                                            RichText::new(&spec.default_label).color(text_color),
-                                        );
+                                        let label = localizer
+                                            .text_or(&spec.label_key, &spec.default_label);
+                                        ui.label(RichText::new(label).color(text_color));
                                         ui.with_layout(
                                             Layout::right_to_left(Align::Center),
                                             |ui| {

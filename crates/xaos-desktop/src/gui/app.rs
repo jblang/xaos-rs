@@ -40,6 +40,7 @@ use crate::gui::registry::{
 use crate::gui::render_thread::{RenderRequest, RenderWorker};
 use crate::gui::theme::{apply_studio_theme, StudioTheme};
 use crate::gui::tools::CanvasTools;
+use crate::i18n::{install_fallback_fonts, Localizer, SUPPORTED_LOCALES};
 
 const ZEN_HINT_DURATION: Duration = Duration::from_millis(2500);
 const TOAST_DURATION: Duration = Duration::from_secs(3);
@@ -130,6 +131,7 @@ pub struct XaosApp {
     active_tab: InspectorTab,
     hud_visible: bool,
     theme: StudioTheme,
+    localizer: Localizer,
     show_about: bool,
     show_shortcuts: bool,
     status_toast: Option<(String, Instant)>,
@@ -140,6 +142,8 @@ impl XaosApp {
     pub fn new(cc: &eframe::CreationContext<'_>, initial_target: Option<ZoomTarget>) -> Self {
         let theme = StudioTheme::Dark;
         apply_studio_theme(&cc.egui_ctx, theme);
+        let _loaded_fonts = install_fallback_fonts(&cc.egui_ctx);
+        let localizer = Localizer::detect_system();
 
         let commands = CommandRegistry::with_defaults();
         let menu_bar = MenuBarController::new(&commands, &cc.egui_ctx);
@@ -184,6 +188,7 @@ impl XaosApp {
             active_tab: InspectorTab::View,
             hud_visible: true,
             theme,
+            localizer,
             show_about: false,
             show_shortcuts: false,
             status_toast,
@@ -413,7 +418,7 @@ impl XaosApp {
             .frame(Frame::side_top_panel(&ctx.style()).inner_margin(Margin::same(10)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.strong("Inspector");
+                    ui.strong(self.localizer.text_or("ui-inspector", "Inspector"));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .small_button("X")
@@ -423,7 +428,7 @@ impl XaosApp {
                             self.inspector_open = false;
                         }
                         egui::ComboBox::from_id_salt("studio_theme_picker")
-                            .width(74.0)
+                            .width(68.0)
                             .selected_text(self.theme.label())
                             .show_ui(ui, |ui| {
                                 for theme in StudioTheme::ALL {
@@ -435,6 +440,21 @@ impl XaosApp {
                                     }
                                 }
                             });
+                        let active_code = self.localizer.active_locale();
+                        let active_name = self.localizer.active_info().native_name;
+                        egui::ComboBox::from_id_salt("studio_locale_picker")
+                            .width(86.0)
+                            .selected_text(active_name)
+                            .show_ui(ui, |ui| {
+                                for loc in SUPPORTED_LOCALES {
+                                    if ui
+                                        .selectable_label(loc.code == active_code, loc.native_name)
+                                        .clicked()
+                                    {
+                                        self.localizer.set_locale(loc.code);
+                                    }
+                                }
+                            });
                     });
                 });
 
@@ -443,7 +463,8 @@ impl XaosApp {
                     ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
                     for tab in InspectorTab::ALL {
                         let selected = self.active_tab == tab;
-                        if ui.selectable_label(selected, tab.default_title()).clicked() {
+                        let label = self.localizer.text_or(tab.title_key(), tab.default_title());
+                        if ui.selectable_label(selected, label).clicked() {
                             self.active_tab = tab;
                         }
                     }
@@ -452,8 +473,11 @@ impl XaosApp {
 
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     if self.inspector_registry.has_sections(self.active_tab) {
-                        let mut ui_ctx =
-                            InspectorUiContext::with_egui(self.active_tab, "en-US", ui);
+                        let mut ui_ctx = InspectorUiContext::with_egui(
+                            self.active_tab,
+                            self.localizer.active_locale(),
+                            ui,
+                        );
                         self.inspector_registry
                             .show_tab(self.active_tab, &mut ui_ctx, &mut self.session);
                     } else {
@@ -511,7 +535,7 @@ impl XaosApp {
                     fb_size,
                     ppp,
                     self.zen_mode,
-                    "en-US",
+                    self.localizer.active_locale(),
                     &painter,
                 );
 
@@ -541,13 +565,14 @@ impl XaosApp {
 
                 // Floating clickable Telemetry HUD Pill.
                 if !self.zen_mode && self.hud_visible {
-                    hud_action = hud::show_telemetry_hud(ctx, rect, &self.session);
+                    hud_action =
+                        hud::show_telemetry_hud(ctx, rect, &self.session, &self.localizer);
                 }
 
                 // Auto-fading Zen Mode restore hint.
                 if self.zen_mode {
                     if let Some(until) = self.zen_hint_until {
-                        if !hud::paint_zen_hint(&painter, rect, until) {
+                        if !hud::paint_zen_hint(&painter, rect, until, &self.localizer) {
                             self.zen_hint_until = None;
                         }
                     }
@@ -577,7 +602,7 @@ impl XaosApp {
                     painter.text(
                         rect.center(),
                         Align2::CENTER_CENTER,
-                        "Drop file to open",
+                        self.localizer.text_or("ui-drop-hint", "Drop file to open"),
                         FontId::proportional(20.0),
                         Color32::WHITE,
                     );
@@ -607,7 +632,10 @@ impl XaosApp {
     }
 
     fn render_modals(&mut self, ctx: &egui::Context) {
-        if let Some(cmd) = self.command_palette.show(ctx, &self.commands) {
+        if let Some(cmd) = self
+            .command_palette
+            .show(ctx, &self.commands, &self.localizer)
+        {
             match self.commands.dispatch(&cmd, &mut self.session) {
                 Ok(effect) => self.apply_ui_effect(effect, ctx),
                 Err(e) => self.show_toast(format!("Command error: {e}")),
@@ -616,7 +644,8 @@ impl XaosApp {
 
         if self.show_about {
             let mut open = self.show_about;
-            egui::Window::new("About xaos-rs")
+            let about_title = self.localizer.text_or("ui-about-title", "About xaos-rs");
+            egui::Window::new(about_title)
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
@@ -636,7 +665,10 @@ impl XaosApp {
 
         if self.show_shortcuts {
             let mut open = self.show_shortcuts;
-            egui::Window::new("Keyboard Shortcuts")
+            let shortcuts_title = self
+                .localizer
+                .text_or("ui-shortcuts-title", "Keyboard Shortcuts");
+            egui::Window::new(shortcuts_title)
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(true)
@@ -701,10 +733,12 @@ impl eframe::App for XaosApp {
         self.handle_dropped_files(ctx);
         self.handle_keyboard_shortcuts(ctx);
 
-        if let Some(cmd) =
-            self.menu_bar
-                .show_fallback_menu_bar(ctx, &self.commands, self.zen_mode)
-        {
+        if let Some(cmd) = self.menu_bar.show_fallback_menu_bar(
+            ctx,
+            &self.commands,
+            &self.localizer,
+            self.zen_mode,
+        ) {
             match self.commands.dispatch(&cmd, &mut self.session) {
                 Ok(effect) => self.apply_ui_effect(effect, ctx),
                 Err(e) => self.show_toast(format!("Menu command error: {e}")),
