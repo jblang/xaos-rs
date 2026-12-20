@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Julia2",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/julia2.xpf"
+  },
+  "formula": {
+    "id": "mandel5",
+    "mode": "julia",
+    "plane": "inv-mu",
+    "z0_offset": [
+      0.0,
+      0.0
+    ],
+    "julia_seed": [
+      "0.33669790083813088669",
+      "-0.70478147175782891021"
+    ]
+  },
+  "view": {
+    "x": "0.092",
+    "y": "0.164",
+    "span": 11.2,
+    "angle": 0.0
+  },
+  "calculation": {
+    "iter_multiplier": 1.0,
+    "bailout_sq": 256.0,
+    "periodicity": true,
+    "solid_guess_range": 3,
+    "adaptive_solid_guess": true,
+    "force_perturbation": false
+  },
+  "coloring": {
+    "out": "smooth",
+    "in": "zero",
+    "out_tcolor": 1,
+    "in_tcolor": 1,
+    "de_shading": false,
+    "palette": {
+      "preset": 0,
+      "interpolation": "srgb",
+      "phase": 0.0,
+      "cycle_enabled": false,
+      "cycle_speed": 18.0,
+      "procedural_seed": 2087220895,
+      "procedural_algo": "xaos-0"
+    }
+  },
+  "filters": []
+}

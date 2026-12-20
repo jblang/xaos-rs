@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Kovzsi3.1",
+    "author": "ZsKovacs",
+    "description": "Converted from XaoS examples/ZsKovacs/kovzsi3.1.xpf"
+  },
+  "formula": {
+    "id": "magnet",
+    "mode": "parameter",
+    "plane": "inv-mu",
+    "z0_offset": [
+      0.0,
+      0.0
+    ]
+  },
+  "view": {
+    "x": "0.4514631",
+    "y": "-0.4518334",
+    "span": 0.003683064,
+    "angle": 0.0,
+    "span_y": 0.005401828
+  },
+  "calculation": {
+    "iter_multiplier": 1.0,
+    "bailout_sq": 256.0,
+    "periodicity": true,
+    "solid_guess_range": 3,
+    "adaptive_solid_guess": true,
+    "force_perturbation": false,
+    "max_iterations": 400
+  },
+  "coloring": {
+    "out": "iter+real",
+    "in": "zero",
+    "out_tcolor": 1,
+    "in_tcolor": 1,
+    "de_shading": false,
+    "palette": {
+      "preset": 0,
+      "interpolation": "srgb",
+      "phase": 0.0,
+      "cycle_enabled": false,
+      "cycle_speed": 18.0,
+      "procedural_seed": 1896280930,
+      "procedural_algo": "xaos-0"
+    }
+  },
+  "filters": []
+}

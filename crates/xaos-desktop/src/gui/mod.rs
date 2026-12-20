@@ -25,6 +25,8 @@ pub mod hud;
 #[cfg(feature = "gui")]
 pub mod inspector;
 #[cfg(feature = "gui")]
+pub mod js_console;
+#[cfg(feature = "gui")]
 pub mod menus;
 #[cfg(feature = "gui")]
 pub mod overlays;
@@ -45,6 +47,8 @@ pub mod tools;
 pub use app::XaosApp;
 #[cfg(feature = "gui")]
 pub use hud::HudAction;
+#[cfg(feature = "gui")]
+pub use js_console::{show_playback_bar, JsConsoleDrawer, PlaybackAction};
 #[cfg(feature = "gui")]
 pub use menus::{CommandPalette, MenuBarController};
 #[cfg(feature = "gui")]

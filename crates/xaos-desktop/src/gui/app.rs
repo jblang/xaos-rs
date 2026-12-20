@@ -33,11 +33,13 @@ use xaos_core::nav::{
 };
 use xaos_core::overlay::{OverlayScene, StatusMode, StatusTelemetry};
 use xaos_core::scene::{SceneFile, SceneMeta};
+use xaos_core::scripting::SessionRecorder;
 use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
 
 use crate::commands::{CommandRegistry, KeyCode, Modifiers, Shortcut, UiEffect};
 use crate::gui::hud::{self, HudAction};
-use crate::gui::inspector;
+use crate::gui::inspector::{self, ScriptUiAction, ScriptUiState};
+use crate::gui::js_console::{show_playback_bar, JsConsoleDrawer, PlaybackAction};
 use crate::gui::menus::{CommandPalette, MenuBarController};
 use crate::gui::overlays::{
     julia_pip_card_rect, JuliaExplorerOverlay, JuliaOverlayState, OrbitInspectorOverlay,
@@ -45,6 +47,7 @@ use crate::gui::overlays::{
 };
 use crate::gui::platform;
 use crate::gui::prefs_dialog;
+use crate::scripting::ScriptRuntime;
 use crate::gui::registry::{
     CanvasOverlayContext, CanvasRect, DropOutcome, DropRegistry, DroppedFile, InspectorRegistry,
     InspectorTab, InspectorUiContext, OverlayRegistry,
@@ -142,6 +145,11 @@ pub struct XaosApp {
     julia_overlay_state: Arc<Mutex<JuliaOverlayState>>,
     overlay_render_state: Arc<Mutex<OverlayRenderState>>,
     overlay_scene: OverlayScene,
+    script_runtime: ScriptRuntime,
+    recorder: SessionRecorder,
+    last_recorded_script: Option<String>,
+    js_console: JsConsoleDrawer,
+    script_ui_state: Arc<Mutex<ScriptUiState>>,
     user_config: UserConfig,
     last_hover_complex: Option<(BigFixed, BigFixed)>,
     last_fb_size: (usize, usize),
@@ -165,6 +173,7 @@ impl XaosApp {
         cc: &eframe::CreationContext<'_>,
         initial_target: Option<ZoomTarget>,
         initial_state: Option<SessionState>,
+        initial_script: Option<(String, String)>,
     ) -> Self {
         let user_config = UserConfig::load_default();
         let theme = if user_config.theme.eq_ignore_ascii_case("light") {
@@ -220,11 +229,13 @@ impl XaosApp {
             let _ = cfg.save_default();
         });
 
+        let script_ui_state = Arc::new(Mutex::new(ScriptUiState::default()));
         let mut inspector_registry = InspectorRegistry::new();
-        inspector::register_default_sections_with_bookmarks(
+        inspector::register_default_sections_with_state(
             &mut inspector_registry,
             Arc::clone(&bookmarks),
             Some(persist_cb),
+            Arc::clone(&script_ui_state),
         )
         .expect("default inspector sections must register cleanly");
 
@@ -266,6 +277,21 @@ impl XaosApp {
             .register_handler(Box::new(crate::gui::inspector::PaletteDropHandler))
             .expect("palette drop handler must register cleanly");
 
+        let mut script_runtime = ScriptRuntime::new();
+        if let Some((title, src)) = initial_script {
+            if let Err(e) = script_runtime.load_script(
+                title.clone(),
+                src,
+                &mut session,
+                &mut overlay_scene,
+                &localizer,
+            ) {
+                overlay_scene.push_toast(format!("Script error: {e}"), TOAST_DURATION_SECS);
+            } else {
+                overlay_scene.push_toast(format!("Playing '{title}'"), TOAST_DURATION_SECS);
+            }
+        }
+
         let hud_visible = user_config.show_hud;
         Self {
             session,
@@ -285,6 +311,11 @@ impl XaosApp {
             julia_overlay_state,
             overlay_render_state,
             overlay_scene,
+            script_runtime,
+            recorder: SessionRecorder::new(),
+            last_recorded_script: None,
+            js_console: JsConsoleDrawer::new(),
+            script_ui_state,
             user_config,
             last_hover_complex: None,
             last_fb_size: (0, 0),
@@ -332,6 +363,23 @@ impl XaosApp {
             }
             UiEffect::ToggleHud => {
                 self.hud_visible = !self.hud_visible;
+            }
+            UiEffect::ToggleJsConsole => {
+                self.js_console.toggle();
+            }
+            UiEffect::ToggleRecording => {
+                self.toggle_recording();
+            }
+            UiEffect::ToggleScriptPause => {
+                if self.script_runtime.is_running() {
+                    self.script_runtime.toggle_pause();
+                }
+            }
+            UiEffect::StopScript => {
+                if self.script_runtime.is_running() {
+                    self.script_runtime.cancel(&mut self.overlay_scene);
+                    self.show_toast("Script stopped");
+                }
             }
             UiEffect::FocusInspectorTab(tab) => {
                 self.active_tab = tab;
@@ -497,7 +545,123 @@ impl XaosApp {
         }
     }
 
+    fn toggle_recording(&mut self) {
+        if self.recorder.is_recording() {
+            let script = self.recorder.stop();
+            self.last_recorded_script = Some(script.clone());
+            if let Some(path) = platform::save_script_dialog() {
+                match std::fs::write(&path, &script) {
+                    Ok(()) => self.show_toast(format!("Saved recording to {}", path.display())),
+                    Err(e) => self.show_toast(format!("Save failed: {e}")),
+                }
+            } else {
+                self.show_toast("Recording stopped (ready to play)");
+            }
+        } else {
+            self.recorder.start(self.session.state());
+            self.show_toast("Recording session to .js...");
+        }
+    }
+
+    fn process_script_ui_actions(&mut self) {
+        let actions: Vec<ScriptUiAction> = {
+            let mut g = self
+                .script_ui_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut g.pending_actions)
+        };
+        for action in actions {
+            match action {
+                ScriptUiAction::PlayTutorial { title, source } => {
+                    match self.script_runtime.load_script(
+                        title.clone(),
+                        source,
+                        &mut self.session,
+                        &mut self.overlay_scene,
+                        &self.localizer,
+                    ) {
+                        Ok(()) => self.show_toast(format!("Tutorial: {title}")),
+                        Err(e) => self.show_toast(format!("Tutorial error: {e}")),
+                    }
+                }
+                ScriptUiAction::LoadExample { title, json } => match SceneFile::from_json(&json) {
+                    Ok(scene) => {
+                        self.script_runtime.cancel(&mut self.overlay_scene);
+                        self.session
+                            .restore_state_with_history(format!("Example: {title}"), scene.state);
+                        self.show_toast(format!("Loaded '{title}'"));
+                    }
+                    Err(e) => self.show_toast(format!("Example error: {e}")),
+                },
+                ScriptUiAction::StartRecording | ScriptUiAction::StopAndSaveRecording => {
+                    self.toggle_recording();
+                }
+                ScriptUiAction::PlayRecorded => {
+                    if let Some(src) = self.last_recorded_script.clone() {
+                        match self.script_runtime.load_script(
+                            "Recorded Session",
+                            src,
+                            &mut self.session,
+                            &mut self.overlay_scene,
+                            &self.localizer,
+                        ) {
+                            Ok(()) => self.show_toast("Playing recorded session"),
+                            Err(e) => self.show_toast(format!("Playback error: {e}")),
+                        }
+                    }
+                }
+                ScriptUiAction::ToggleConsole => {
+                    self.js_console.toggle();
+                }
+                ScriptUiAction::OpenScriptDialog => {
+                    if let Some(path) = platform::open_file_dialog() {
+                        let dropped = DroppedFile::from_path(path);
+                        self.dispatch_dropped_file(&dropped);
+                    }
+                }
+            }
+        }
+        let mut g = self
+            .script_ui_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        g.is_recording = self.recorder.is_recording();
+        g.recorded_events = self.recorder.event_count();
+        g.has_recorded_script = self.last_recorded_script.is_some();
+        g.active_script = if self.script_runtime.is_running() {
+            self.script_runtime.active_title().map(str::to_string)
+        } else {
+            None
+        };
+    }
+
     fn dispatch_dropped_file(&mut self, file: &DroppedFile) {
+        if file.matches_extension("js") {
+            let text_res = if let Some(ref bytes) = file.bytes {
+                String::from_utf8(bytes.clone())
+                    .map_err(|_| format!("'{}' is not valid UTF-8", file.name))
+            } else if let Some(ref path) = file.path {
+                std::fs::read_to_string(path)
+                    .map_err(|e| format!("failed to read '{}': {e}", path.display()))
+            } else {
+                return;
+            };
+            match text_res {
+                Ok(src) => match self.script_runtime.load_script(
+                    file.name.clone(),
+                    src,
+                    &mut self.session,
+                    &mut self.overlay_scene,
+                    &self.localizer,
+                ) {
+                    Ok(()) => self.show_toast(format!("Running '{}'", file.name)),
+                    Err(e) => self.show_toast(format!("Script error: {e}")),
+                },
+                Err(e) => self.show_toast(format!("Open script error: {e}")),
+            }
+            return;
+        }
         match self.drop_registry.dispatch_drop(file, &mut self.session) {
             Ok(DropOutcome::Handled(Some(msg))) => self.show_toast(msg),
             Ok(DropOutcome::Handled(None)) => self.show_toast(format!("Opened {}", file.name)),
@@ -1264,7 +1428,74 @@ impl eframe::App for XaosApp {
         }
 
         self.render_inspector_sidebar(ctx);
+        if self.js_console.open {
+            let logs = self.script_runtime.logs();
+            let (submitted, clear_logs) = self.js_console.show(ctx, &logs);
+            if clear_logs {
+                self.script_runtime.clear_logs();
+            }
+            if let Some(code) = submitted {
+                let _ = self.script_runtime.eval_repl(
+                    &code,
+                    &mut self.session,
+                    &mut self.overlay_scene,
+                    &self.localizer,
+                );
+            }
+        }
         let (fb_size, moved, interactive) = self.render_canvas_panel(ctx, dt);
+        if self.script_runtime.is_running() {
+            let title = self
+                .script_runtime
+                .active_title()
+                .unwrap_or("Script")
+                .to_string();
+            let canvas_rect = ctx.screen_rect();
+            if let Some(act) = show_playback_bar(
+                ctx,
+                canvas_rect,
+                &title,
+                self.script_runtime.elapsed_secs(),
+                self.script_runtime.is_paused(),
+                self.script_runtime.speed(),
+            ) {
+                match act {
+                    PlaybackAction::TogglePause => self.script_runtime.toggle_pause(),
+                    PlaybackAction::Restart => {
+                        let _ = self.script_runtime.restart(
+                            &mut self.session,
+                            &mut self.overlay_scene,
+                            &self.localizer,
+                        );
+                    }
+                    PlaybackAction::SetSpeed(spd) => self.script_runtime.set_speed(spd),
+                    PlaybackAction::Seek(t) => {
+                        let _ = self.script_runtime.seek(
+                            t,
+                            &mut self.session,
+                            &mut self.overlay_scene,
+                            &self.localizer,
+                        );
+                    }
+                    PlaybackAction::Stop => {
+                        self.script_runtime.cancel(&mut self.overlay_scene);
+                        self.show_toast("Script stopped");
+                    }
+                }
+            }
+        }
+        self.process_script_ui_actions();
+        let render_complete = !self.session.last_stats().incomplete;
+        let script_active = self.script_runtime.tick(
+            dt,
+            &mut self.session,
+            &mut self.overlay_scene,
+            &self.localizer,
+            render_complete,
+        );
+        if self.recorder.is_recording() {
+            self.recorder.record_snapshot(dt, self.session.state());
+        }
         self.render_modals(ctx);
         self.maybe_submit_render(fb_size, moved, interactive);
 
@@ -1274,6 +1505,7 @@ impl eframe::App for XaosApp {
             || self.session.kinematics().is_moving()
             || self.session.auto_zoom().is_some()
             || self.session.autopilot_enabled()
+            || script_active
             || self.session.state().palette.cycle_enabled
             || cont_rot
             || self.zen_hint_until.is_some()

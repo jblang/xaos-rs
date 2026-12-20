@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Fract0",
+    "author": "ZKovacs",
+    "description": "Converted from XaoS examples/ZKovacs/fract0.xpf"
+  },
+  "formula": {
+    "id": "newton",
+    "mode": "parameter",
+    "plane": "mu",
+    "z0_offset": [
+      0.0,
+      0.0
+    ]
+  },
+  "view": {
+    "x": "-0.0008614612",
+    "y": "0.0005988902",
+    "span": 0.002088403,
+    "angle": -150.19
+  },
+  "calculation": {
+    "iter_multiplier": 1.0,
+    "bailout_sq": 256.0,
+    "periodicity": true,
+    "solid_guess_range": 3,
+    "adaptive_solid_guess": true,
+    "force_perturbation": false
+  },
+  "coloring": {
+    "out": "smooth",
+    "in": "zero",
+    "out_tcolor": 1,
+    "in_tcolor": 1,
+    "de_shading": false,
+    "palette": {
+      "preset": 0,
+      "interpolation": "srgb",
+      "phase": 0.0,
+      "cycle_enabled": false,
+      "cycle_speed": 18.0,
+      "procedural_seed": 1171241641,
+      "procedural_algo": "xaos-2"
+    }
+  },
+  "filters": []
+}

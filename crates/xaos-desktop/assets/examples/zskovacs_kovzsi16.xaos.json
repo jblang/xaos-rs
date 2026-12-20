@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Kovzsi16",
+    "author": "ZsKovacs",
+    "description": "Converted from XaoS examples/ZsKovacs/kovzsi16.xpf"
+  },
+  "formula": {
+    "id": "mandel",
+    "mode": "parameter",
+    "plane": "mu",
+    "z0_offset": [
+      0.0,
+      0.0
+    ]
+  },
+  "view": {
+    "x": "-1.94257718068738",
+    "y": "-1.77233235868353E-05",
+    "span": 9.16863387512637e-11,
+    "angle": 7.2443,
+    "span_y": 9.16863397212306e-11
+  },
+  "calculation": {
+    "iter_multiplier": 1.0,
+    "bailout_sq": 256.0,
+    "periodicity": true,
+    "solid_guess_range": 3,
+    "adaptive_solid_guess": true,
+    "force_perturbation": false
+  },
+  "coloring": {
+    "out": "iter+real",
+    "in": "zero",
+    "out_tcolor": 1,
+    "in_tcolor": 1,
+    "de_shading": false,
+    "palette": {
+      "preset": 0,
+      "interpolation": "srgb",
+      "phase": 0.0,
+      "cycle_enabled": false,
+      "cycle_speed": 18.0,
+      "procedural_seed": 867832577,
+      "procedural_algo": "xaos-0"
+    }
+  },
+  "filters": []
+}

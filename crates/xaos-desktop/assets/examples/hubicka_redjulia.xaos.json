@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Redjulia",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/redjulia.xpf"
+  },
+  "formula": {
+    "id": "mandel",
+    "mode": "julia",
+    "plane": "mu",
+    "z0_offset": [
+      0.0,
+      0.0
+    ],
+    "julia_seed": [
+      "0.29449576229535342093",
+      "-0.016332967445424519366"
+    ]
+  },
+  "view": {
+    "x": "0.000765158",
+    "y": "-0.000268691",
+    "span": 0.0186372,
+    "angle": 0.0
+  },
+  "calculation": {
+    "iter_multiplier": 1.0,
+    "bailout_sq": 256.0,
+    "periodicity": true,
+    "solid_guess_range": 3,
+    "adaptive_solid_guess": true,
+    "force_perturbation": false,
+    "max_iterations": 127
+  },
+  "coloring": {
+    "out": "iter+real",
+    "in": "zero",
+    "out_tcolor": 1,
+    "in_tcolor": 1,
+    "de_shading": false,
+    "palette": {
+      "preset": 0,
+      "interpolation": "srgb",
+      "phase": 0.0,
+      "cycle_enabled": false,
+      "cycle_speed": 18.0,
+      "procedural_seed": 155652149,
+      "procedural_algo": "xaos-0"
+    }
+  },
+  "filters": []
+}

@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Head",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/head.xpf"
+  },
+  "formula": {
+    "id": "newton",
+    "mode": "julia",
+    "plane": "inv-mu-plus-quarter",
+    "z0_offset": [
+      0.0,
+      0.0
+    ],
+    "julia_seed": [
+      "-1.1275436046511628632",
+      "0"
+    ]
+  },
+  "view": {
+    "x": "0.5762",
+    "y": "0.1221",
+    "span": 8.249,
+    "angle": 90.841
+  },
+  "calculation": {
+    "iter_multiplier": 1.0,
+    "bailout_sq": 256.0,
+    "periodicity": true,
+    "solid_guess_range": 3,
+    "adaptive_solid_guess": true,
+    "force_perturbation": false,
+    "max_iterations": 246
+  },
+  "coloring": {
+    "out": "smooth",
+    "in": "zero",
+    "out_tcolor": 1,
+    "in_tcolor": 1,
+    "de_shading": false,
+    "palette": {
+      "preset": 0,
+      "interpolation": "srgb",
+      "phase": 0.0,
+      "cycle_enabled": false,
+      "cycle_speed": 18.0,
+      "procedural_seed": 1357086155,
+      "procedural_algo": "xaos-0"
+    }
+  },
+  "filters": []
+}

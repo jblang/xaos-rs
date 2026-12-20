@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Golden",
+    "author": "ZsKovacs",
+    "description": "Converted from XaoS examples/ZsKovacs/golden.xpf"
+  },
+  "formula": {
+    "id": "mandel3",
+    "mode": "parameter",
+    "plane": "mu",
+    "z0_offset": [
+      0.0,
+      0.0
+    ]
+  },
+  "view": {
+    "x": "-0.55067212",
+    "y": "-0.17451537",
+    "span": 0.00078012605,
+    "angle": -23.274
+  },
+  "calculation": {
+    "iter_multiplier": 1.0,
+    "bailout_sq": 256.0,
+    "periodicity": true,
+    "solid_guess_range": 3,
+    "adaptive_solid_guess": true,
+    "force_perturbation": false,
+    "max_iterations": 411
+  },
+  "coloring": {
+    "out": "smooth",
+    "in": "zero",
+    "out_tcolor": 1,
+    "in_tcolor": 1,
+    "de_shading": false,
+    "palette": {
+      "preset": 0,
+      "interpolation": "srgb",
+      "phase": 0.0,
+      "cycle_enabled": false,
+      "cycle_speed": 18.0,
+      "procedural_seed": 1307004302,
+      "procedural_algo": "xaos-0"
+    }
+  },
+  "filters": []
+}

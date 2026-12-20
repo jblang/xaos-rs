@@ -10,10 +10,11 @@ name = "xaos-rs"
 path = "src/main.rs"
 
 [features]
-default = ["gui", "clipboard", "i18n"]
+default = ["gui", "clipboard", "i18n", "scripting"]
 gui = ["dep:eframe", "dep:egui", "dep:muda", "dep:rfd"]
 clipboard = ["dep:arboard"]
 i18n = ["dep:fluent-bundle", "dep:unic-langid", "dep:sys-locale"]
+scripting = ["dep:boa_engine"]
 
 [dependencies]
 xaos-core = { path = "../xaos-core" }
@@ -25,3 +26,4 @@ arboard = { version = "3.4", optional = true }
 fluent-bundle = { version = "0.16", optional = true }
 unic-langid = { version = "0.9", optional = true }
 sys-locale = { version = "0.3", optional = true }
+boa_engine = { version = "0.21", optional = true }

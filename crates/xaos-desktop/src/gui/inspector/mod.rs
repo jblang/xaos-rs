@@ -25,6 +25,7 @@ pub mod color_editor;
 pub mod effects_stack;
 pub mod formula_section;
 pub mod history_bookmarks;
+pub mod tutorials_section;
 pub mod view_section;
 
 pub use calc_section::CalcInspectorSection;
@@ -32,6 +33,7 @@ pub use color_editor::{ColorEditorSection, PaletteDropHandler};
 pub use effects_stack::EffectsStackSection;
 pub use formula_section::FormulaInspectorSection;
 pub use history_bookmarks::{BookmarkPersistFn, HistoryBookmarksSection};
+pub use tutorials_section::{ScriptUiAction, ScriptUiState, TutorialsInspectorSection};
 pub use view_section::ViewInspectorSection;
 
 use std::sync::{Arc, Mutex};
@@ -54,12 +56,28 @@ pub fn register_default_sections_with_bookmarks(
     bookmarks: Arc<Mutex<Vec<Bookmark>>>,
     persist_cb: Option<BookmarkPersistFn>,
 ) -> Result<(), RegistryError> {
+    register_default_sections_with_state(
+        registry,
+        bookmarks,
+        persist_cb,
+        Arc::new(Mutex::new(ScriptUiState::default())),
+    )
+}
+
+/// Registers all built-in Inspector sections with shared bookmarks and scripting UI state.
+pub fn register_default_sections_with_state(
+    registry: &mut InspectorRegistry,
+    bookmarks: Arc<Mutex<Vec<Bookmark>>>,
+    persist_cb: Option<BookmarkPersistFn>,
+    script_ui: Arc<Mutex<ScriptUiState>>,
+) -> Result<(), RegistryError> {
     registry.register_section(Box::new(FormulaInspectorSection::new()))?;
     registry.register_section(Box::new(ViewInspectorSection::new()))?;
     registry.register_section(Box::new(HistoryBookmarksSection::new(bookmarks, persist_cb)))?;
     registry.register_section(Box::new(ColorEditorSection::new()))?;
     registry.register_section(Box::new(EffectsStackSection::new()))?;
     registry.register_section(Box::new(CalcInspectorSection::new()))?;
+    registry.register_section(Box::new(TutorialsInspectorSection::new(script_ui)))?;
     Ok(())
 }
 
@@ -73,12 +91,12 @@ mod tests {
         let mut reg = InspectorRegistry::new();
         register_default_sections(&mut reg).expect("default sections must register cleanly");
 
-        assert_eq!(reg.len(), 6);
+        assert_eq!(reg.len(), 7);
         assert!(reg.has_sections(InspectorTab::Fractal));
         assert!(reg.has_sections(InspectorTab::View));
         assert!(reg.has_sections(InspectorTab::Color));
         assert!(reg.has_sections(InspectorTab::EffectsQuality));
-        assert!(!reg.has_sections(InspectorTab::AnimateExport));
+        assert!(reg.has_sections(InspectorTab::AnimateExport));
         assert_eq!(
             reg.section_ids(),
             vec![
@@ -88,6 +106,7 @@ mod tests {
                 "color.editor",
                 "effects.stack",
                 "calc.quality",
+                "animate.tutorials",
             ]
         );
     }

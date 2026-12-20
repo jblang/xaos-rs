@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Sprial",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/sprial.xpf"
+  },
+  "formula": {
+    "id": "mandel",
+    "mode": "julia",
+    "plane": "mu",
+    "z0_offset": [
+      0.0,
+      0.0
+    ],
+    "julia_seed": [
+      "-0.080850290697674375517",
+      "0.68229166666666671054"
+    ]
+  },
+  "view": {
+    "x": "0.239593",
+    "y": "-0.462394",
+    "span": 0.0574963,
+    "angle": 0.0
+  },
+  "calculation": {
+    "iter_multiplier": 1.0,
+    "bailout_sq": 256.0,
+    "periodicity": true,
+    "solid_guess_range": 3,
+    "adaptive_solid_guess": true,
+    "force_perturbation": false
+  },
+  "coloring": {
+    "out": "iter+real",
+    "in": "zmag",
+    "out_tcolor": 1,
+    "in_tcolor": 1,
+    "de_shading": false,
+    "palette": {
+      "preset": 0,
+      "interpolation": "srgb",
+      "phase": 0.0,
+      "cycle_enabled": false,
+      "cycle_speed": 18.0,
+      "procedural_seed": 1112927008,
+      "procedural_algo": "xaos-0"
+    }
+  },
+  "filters": []
+}

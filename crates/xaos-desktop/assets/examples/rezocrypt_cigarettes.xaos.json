@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Cigarettes",
+    "author": "Rezocrypt",
+    "description": "Converted from XaoS examples/Rezocrypt/cigarettes.xpf"
+  },
+  "formula": {
+    "id": "beryl",
+    "mode": "parameter",
+    "plane": "mu",
+    "z0_offset": [
+      0.0,
+      0.0
+    ]
+  },
+  "view": {
+    "x": "-1.008654273848654444595962800236293",
+    "y": "-0.10810516136296357490411888664455",
+    "span": 0.08275846382508721,
+    "angle": 0.0
+  },
+  "calculation": {
+    "iter_multiplier": 1.0,
+    "bailout_sq": 256.0,
+    "periodicity": true,
+    "solid_guess_range": 3,
+    "adaptive_solid_guess": true,
+    "force_perturbation": false,
+    "max_iterations": 997
+  },
+  "coloring": {
+    "out": "iter",
+    "in": "zero",
+    "out_tcolor": 1,
+    "in_tcolor": 1,
+    "de_shading": false,
+    "palette": {
+      "preset": 0,
+      "interpolation": "srgb",
+      "phase": 0.0,
+      "cycle_enabled": false,
+      "cycle_speed": 30.0
+    }
+  },
+  "filters": [
+    {
+      "id": "3d",
+      "height_scale": 0.35,
+      "elevation_deg": 35.0,
+      "light_azimuth_deg": 40.0,
+      "shininess": 24.0
+    }
+  ]
+}

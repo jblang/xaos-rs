@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Incolor4",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/incolor4.xpf"
+  },
+  "formula": {
+    "id": "newton",
+    "mode": "julia",
+    "plane": "mu",
+    "z0_offset": [
+      0.0,
+      0.0
+    ],
+    "julia_seed": [
+      "1.0221656976744186705",
+      "-0.012500000000000000802"
+    ]
+  },
+  "view": {
+    "x": "-0.14459",
+    "y": "-0.49429",
+    "span": 0.16755,
+    "angle": -33.232
+  },
+  "calculation": {
+    "iter_multiplier": 1.0,
+    "bailout_sq": 256.0,
+    "periodicity": true,
+    "solid_guess_range": 3,
+    "adaptive_solid_guess": true,
+    "force_perturbation": false,
+    "max_iterations": 64
+  },
+  "coloring": {
+    "out": "truecolor",
+    "in": "truecolor",
+    "out_tcolor": 3,
+    "in_tcolor": 8,
+    "de_shading": false,
+    "palette": {
+      "preset": 0,
+      "interpolation": "srgb",
+      "phase": 0.0,
+      "cycle_enabled": false,
+      "cycle_speed": 18.0,
+      "procedural_seed": 1335687195,
+      "procedural_algo": "xaos-0"
+    }
+  },
+  "filters": []
+}

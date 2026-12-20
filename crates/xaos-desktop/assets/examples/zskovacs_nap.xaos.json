@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Nap",
+    "author": "ZsKovacs",
+    "description": "Converted from XaoS examples/ZsKovacs/nap.xpf"
+  },
+  "formula": {
+    "id": "mandel",
+    "mode": "parameter",
+    "plane": "mu",
+    "z0_offset": [
+      0.0,
+      0.0
+    ]
+  },
+  "view": {
+    "x": "-1.94257718068927",
+    "y": "-1.7723323966725E-05",
+    "span": 8.87044377837973e-11,
+    "angle": 7.2443,
+    "span_y": 8.87044386274255e-11
+  },
+  "calculation": {
+    "iter_multiplier": 1.0,
+    "bailout_sq": 256.0,
+    "periodicity": true,
+    "solid_guess_range": 3,
+    "adaptive_solid_guess": true,
+    "force_perturbation": false
+  },
+  "coloring": {
+    "out": "iter+real",
+    "in": "zero",
+    "out_tcolor": 1,
+    "in_tcolor": 1,
+    "de_shading": false,
+    "palette": {
+      "preset": 0,
+      "interpolation": "srgb",
+      "phase": 0.0,
+      "cycle_enabled": false,
+      "cycle_speed": 18.0,
+      "procedural_seed": 456523380,
+      "procedural_algo": "xaos-1"
+    }
+  },
+  "filters": []
+}

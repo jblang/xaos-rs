@@ -18,6 +18,8 @@
 
 //! Desktop frontend library crate exposing commands, i18n, and studio UI registries.
 
+pub mod bundled_assets;
 pub mod commands;
 pub mod gui;
 pub mod i18n;
+pub mod scripting;

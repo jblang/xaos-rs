@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Truecol1",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/truecol1.xpf"
+  },
+  "formula": {
+    "id": "barnsley",
+    "mode": "parameter",
+    "plane": "inv-mu",
+    "z0_offset": [
+      0.0,
+      0.0
+    ]
+  },
+  "view": {
+    "x": "-0.009958",
+    "y": "-0.03939",
+    "span": 3.504,
+    "angle": 309.72
+  },
+  "calculation": {
+    "iter_multiplier": 1.0,
+    "bailout_sq": 256.0,
+    "periodicity": true,
+    "solid_guess_range": 3,
+    "adaptive_solid_guess": true,
+    "force_perturbation": false,
+    "max_iterations": 64
+  },
+  "coloring": {
+    "out": "truecolor",
+    "in": "truecolor",
+    "out_tcolor": 2,
+    "in_tcolor": 7,
+    "de_shading": false,
+    "palette": {
+      "preset": 0,
+      "interpolation": "srgb",
+      "phase": 0.0,
+      "cycle_enabled": false,
+      "cycle_speed": 18.0
+    }
+  },
+  "filters": []
+}

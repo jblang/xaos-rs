@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Newcolor",
+    "author": "Langston",
+    "description": "Converted from XaoS examples/Langston/newcolor.xpf"
+  },
+  "formula": {
+    "id": "mandel",
+    "mode": "parameter",
+    "plane": "mu",
+    "z0_offset": [
+      0.0,
+      0.0
+    ]
+  },
+  "view": {
+    "x": "-1.0396579104749",
+    "y": "0.34832155577314",
+    "span": 2.6578793094374e-10,
+    "angle": -237.16,
+    "span_y": 2.645819675818e-10
+  },
+  "calculation": {
+    "iter_multiplier": 1.0,
+    "bailout_sq": 256.0,
+    "periodicity": true,
+    "solid_guess_range": 3,
+    "adaptive_solid_guess": true,
+    "force_perturbation": false,
+    "max_iterations": 2980
+  },
+  "coloring": {
+    "out": "smooth",
+    "in": "zero",
+    "out_tcolor": 1,
+    "in_tcolor": 1,
+    "de_shading": false,
+    "palette": {
+      "preset": 0,
+      "interpolation": "srgb",
+      "phase": 0.0,
+      "cycle_enabled": false,
+      "cycle_speed": 18.0,
+      "procedural_seed": 427368893,
+      "procedural_algo": "xaos-0"
+    }
+  },
+  "filters": [
+    {
+      "id": "antialias",
+      "mode": "adaptive",
+      "contrast_threshold": 0.08
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Royal",
+    "author": "Langston",
+    "description": "Converted from XaoS examples/Langston/royal.xpf"
+  },
+  "formula": {
+    "id": "mandel",
+    "mode": "parameter",
+    "plane": "mu",
+    "z0_offset": [
+      0.0,
+      0.0
+    ]
+  },
+  "view": {
+    "x": "-1.0760893740981335",
+    "y": "-0.27889499350977533",
+    "span": 1.0706333822968483e-13,
+    "angle": 0.0,
+    "span_y": 1.0706396164593401e-13
+  },
+  "calculation": {
+    "iter_multiplier": 1.0,
+    "bailout_sq": 256.0,
+    "periodicity": true,
+    "solid_guess_range": 3,
+    "adaptive_solid_guess": true,
+    "force_perturbation": false,
+    "max_iterations": 2290
+  },
+  "coloring": {
+    "out": "smooth",
+    "in": "zero",
+    "out_tcolor": 1,
+    "in_tcolor": 1,
+    "de_shading": false,
+    "palette": {
+      "preset": 0,
+      "interpolation": "srgb",
+      "phase": 0.0,
+      "cycle_enabled": false,
+      "cycle_speed": 18.0,
+      "procedural_seed": 196425230,
+      "procedural_algo": "xaos-0"
+    }
+  },
+  "filters": [
+    {
+      "id": "antialias",
+      "mode": "adaptive",
+      "contrast_threshold": 0.08
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Spiral4",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/spiral4.xpf"
+  },
+  "formula": {
+    "id": "mandel",
+    "mode": "julia",
+    "plane": "inv-mu",
+    "z0_offset": [
+      0.0,
+      0.0
+    ],
+    "julia_seed": [
+      "0.25701005261873154242",
+      "-0.00095118413200572324323"
+    ]
+  },
+  "view": {
+    "x": "0.627",
+    "y": "0.869",
+    "span": 43.7,
+    "angle": 0.0
+  },
+  "calculation": {
+    "iter_multiplier": 1.0,
+    "bailout_sq": 256.0,
+    "periodicity": true,
+    "solid_guess_range": 3,
+    "adaptive_solid_guess": true,
+    "force_perturbation": false
+  },
+  "coloring": {
+    "out": "truecolor",
+    "in": "zero",
+    "out_tcolor": 4,
+    "in_tcolor": 1,
+    "de_shading": false,
+    "palette": {
+      "preset": 0,
+      "interpolation": "srgb",
+      "phase": 0.0,
+      "cycle_enabled": false,
+      "cycle_speed": 18.0
+    }
+  },
+  "filters": []
+}

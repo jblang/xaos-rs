@@ -65,6 +65,16 @@ pub fn open_file_dialog() -> Option<PathBuf> {
         .pick_file()
 }
 
+/// Opens a native OS save dialog for exporting recorded `.js` scripts.
+#[cfg(feature = "gui")]
+pub fn save_script_dialog() -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Save Recorded Script")
+        .set_file_name("xaos-recording.js")
+        .add_filter("JavaScript", &["js"])
+        .save_file()
+}
+
 /// Opens a native OS save dialog for exporting `.xaos.json` scenes or coordinate dumps.
 #[cfg(feature = "gui")]
 pub fn save_snapshot_dialog() -> Option<PathBuf> {

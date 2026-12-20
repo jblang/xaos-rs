@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Barnsl2",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/barnsl2.xpf"
+  },
+  "formula": {
+    "id": "barnsley",
+    "mode": "parameter",
+    "plane": "lambda",
+    "z0_offset": [
+      0.0,
+      0.0
+    ]
+  },
+  "view": {
+    "x": "1.066",
+    "y": "0.01309",
+    "span": 4.98,
+    "angle": 0.0
+  },
+  "calculation": {
+    "iter_multiplier": 1.0,
+    "bailout_sq": 256.0,
+    "periodicity": true,
+    "solid_guess_range": 3,
+    "adaptive_solid_guess": true,
+    "force_perturbation": false
+  },
+  "coloring": {
+    "out": "smooth",
+    "in": "zmag",
+    "out_tcolor": 1,
+    "in_tcolor": 1,
+    "de_shading": false,
+    "palette": {
+      "preset": 0,
+      "interpolation": "srgb",
+      "phase": 0.0,
+      "cycle_enabled": false,
+      "cycle_speed": 18.0,
+      "procedural_seed": 1356055581,
+      "procedural_algo": "xaos-0"
+    }
+  },
+  "filters": []
+}

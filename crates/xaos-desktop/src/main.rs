@@ -18,10 +18,13 @@
 
 use std::path::Path;
 
-use xaos_core::nav::{decode_position_url, looks_like_position_url, SessionState};
+use xaos_core::nav::{decode_position_url, looks_like_position_url, SessionController, SessionState};
+use xaos_core::overlay::OverlayScene;
 use xaos_core::scene::load_scene;
 use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
 use xaos_desktop::gui::speedtest::{print_speedtest_report, run_speedtest, SpeedtestConfig};
+use xaos_desktop::i18n::Localizer;
+use xaos_desktop::scripting::ScriptRuntime;
 
 #[cfg(feature = "gui")]
 use xaos_desktop::gui::XaosApp;
@@ -30,7 +33,9 @@ enum CliAction {
     RunGui {
         target: Option<ZoomTarget>,
         url_state: Option<SessionState>,
+        script: Option<(String, String)>,
     },
+    Eval(String),
     Speedtest,
 }
 
@@ -43,6 +48,8 @@ fn print_usage() {
                                     Named target coordinates (--zoom animates)
   --url <POSITION_URL>              Open a shareable xaos-rs position URL directly
   --scene <FILE.xaos.json>          Open a versioned JSON scene file directly
+  --script <FILE.js>                Run a JavaScript animation/tutorial on launch
+  eval \"<JS_CODE>\"                  Evaluate JavaScript headlessly and print result
   --speedtest                       Run headless framebuffer/SIMD/perturbation/DP benchmark
   -h, --help                        Show this help message
 
@@ -51,7 +58,7 @@ Controls:
   Shift+Drag: Rotatable Zoom Box Alt+Drag: Rotate    Tab / F: Zen Mode
   F11: Fullscreen                Cmd/Ctrl+B: Inspector  Cmd/Ctrl+K: Command Palette
   Cmd/Ctrl+Z / U: Undo           Cmd/Ctrl+Shift+Z / Shift+U: Redo
-  A: Autopilot                   G: Cartesian grid   / or L: Status / Ministatus
+  Cmd/Ctrl+Shift+J: JS Console   A: Autopilot        G: Cartesian grid
   V: Hide messages               Z: Interrupt calc   Cmd/Ctrl+,: Preferences
   R: Reset                       D: Dump center coords  S: Smooth   C: Cycle
   P/Shift+P: Palette             +/-: Iterations        Up/Down: Zoom speed
@@ -65,7 +72,15 @@ fn parse_cli_args() -> Result<CliAction, String> {
         return Ok(CliAction::RunGui {
             target: None,
             url_state: None,
+            script: None,
         });
+    }
+
+    if args[0] == "eval" {
+        let code = args
+            .get(1)
+            .ok_or_else(|| "eval requires a JavaScript snippet".to_string())?;
+        return Ok(CliAction::Eval(code.clone()));
     }
 
     let mut x_arg: Option<String> = None;
@@ -93,6 +108,7 @@ fn parse_cli_args() -> Result<CliAction, String> {
                 return Ok(CliAction::RunGui {
                     target: None,
                     url_state: Some(state),
+                    script: None,
                 });
             }
             "--scene" => {
@@ -104,6 +120,29 @@ fn parse_cli_args() -> Result<CliAction, String> {
                 return Ok(CliAction::RunGui {
                     target: None,
                     url_state: Some(scene.state),
+                    script: None,
+                });
+            }
+            "--script" => {
+                i += 1;
+                let path_s = args
+                    .get(i)
+                    .ok_or_else(|| "--script requires a .js file path".to_string())?;
+                let src = std::fs::read_to_string(path_s)
+                    .map_err(|e| format!("failed to read script '{path_s}': {e}"))?;
+                return Ok(CliAction::RunGui {
+                    target: None,
+                    url_state: None,
+                    script: Some((path_s.clone(), src)),
+                });
+            }
+            other if other.to_ascii_lowercase().ends_with(".js") && !other.starts_with("--") => {
+                let src = std::fs::read_to_string(other)
+                    .map_err(|e| format!("failed to read script '{other}': {e}"))?;
+                return Ok(CliAction::RunGui {
+                    target: None,
+                    url_state: None,
+                    script: Some((other.to_string(), src)),
                 });
             }
             other if other.to_ascii_lowercase().ends_with(".xaos.json") && !other.starts_with("--") => {
@@ -111,6 +150,7 @@ fn parse_cli_args() -> Result<CliAction, String> {
                 return Ok(CliAction::RunGui {
                     target: None,
                     url_state: Some(scene.state),
+                    script: None,
                 });
             }
             other if looks_like_position_url(other) && !other.starts_with("--") => {
@@ -118,6 +158,7 @@ fn parse_cli_args() -> Result<CliAction, String> {
                 return Ok(CliAction::RunGui {
                     target: None,
                     url_state: Some(state),
+                    script: None,
                 });
             }
             "--zoom-to" | "--goto" => {
@@ -178,6 +219,7 @@ fn parse_cli_args() -> Result<CliAction, String> {
         return Ok(CliAction::RunGui {
             target: None,
             url_state: None,
+            script: None,
         });
     }
 
@@ -195,18 +237,47 @@ fn parse_cli_args() -> Result<CliAction, String> {
     parse_zoom_target(&spec).map(|t| CliAction::RunGui {
         target: Some(t),
         url_state: None,
+        script: None,
     })
+}
+
+fn run_headless_eval(code: &str) -> Result<(), String> {
+    let mut rt = ScriptRuntime::new();
+    let mut session = SessionController::new();
+    let mut overlay = OverlayScene::new();
+    let loc = Localizer::for_locale("en-US");
+    let result = rt.eval_repl(code, &mut session, &mut overlay, &loc)?;
+    for line in rt.logs() {
+        if !line.starts_with('>') && !line.starts_with("<-") {
+            println!("{line}");
+        }
+    }
+    if result != "undefined" {
+        println!("{result}");
+    }
+    Ok(())
 }
 
 #[cfg(feature = "gui")]
 fn main() -> eframe::Result<()> {
-    let (initial_target, initial_state) = match parse_cli_args() {
+    let (initial_target, initial_state, initial_script) = match parse_cli_args() {
         Ok(CliAction::Speedtest) => {
             let report = run_speedtest(SpeedtestConfig::default());
             print_speedtest_report(&report);
             return Ok(());
         }
-        Ok(CliAction::RunGui { target, url_state }) => (target, url_state),
+        Ok(CliAction::Eval(code)) => {
+            if let Err(err) = run_headless_eval(&code) {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        Ok(CliAction::RunGui {
+            target,
+            url_state,
+            script,
+        }) => (target, url_state, script),
         Err(err) => {
             eprintln!("error: {err}");
             print_usage();
@@ -227,7 +298,14 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "xaos-rs",
         options,
-        Box::new(move |cc| Ok(Box::new(XaosApp::new(cc, initial_target, initial_state)))),
+        Box::new(move |cc| {
+            Ok(Box::new(XaosApp::new(
+                cc,
+                initial_target,
+                initial_state,
+                initial_script,
+            )))
+        }),
     )
 }
 
@@ -237,6 +315,12 @@ fn main() {
         Ok(CliAction::Speedtest) => {
             let report = run_speedtest(SpeedtestConfig::default());
             print_speedtest_report(&report);
+        }
+        Ok(CliAction::Eval(code)) => {
+            if let Err(err) = run_headless_eval(&code) {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
         }
         Ok(CliAction::RunGui { .. }) => {
             eprintln!("xaos-rs was built without the 'gui' feature enabled.");
