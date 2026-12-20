@@ -1,6 +1,6 @@
 # Plan 06: JavaScript Scripting, JSON Position Files & Tutorials
 
-- **Status:** Planned
+- **Status:** In Progress (Phases 1–2 Complete)
 - **XaoS References:** `src/ui-hlp/play.cpp`, `playtext.cpp`, `save.cpp`, `src/util/catalog.cpp`, `tutorial/*.xaf`, `tutorial/*.xhf`, `examples/*`, `catalogs/*.cat`
 - **Dependencies:** [01](01-desktop-gui-and-i18n.md)–[05](05-navigation-autopilot-and-history.md)
 - **Target Modules:** `src/scene/`, `src/scripting/`, `src/gui/inspector/tutorials_section.rs`, `src/gui/js_console.rs`

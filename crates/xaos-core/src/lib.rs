@@ -24,5 +24,7 @@ pub mod mandelbrot;
 pub mod nav;
 pub mod overlay;
 pub mod palette;
+pub mod scene;
+pub mod scripting;
 pub mod viewport;
 pub mod zoom;

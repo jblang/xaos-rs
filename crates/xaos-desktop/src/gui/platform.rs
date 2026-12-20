@@ -54,19 +54,24 @@ pub fn paste_from_clipboard() -> Result<String, String> {
     }
 }
 
-/// Opens a native OS file picker dialog for fractal scenes, scripts, or snapshots.
+/// Opens a native OS file picker dialog for fractal scenes, scripts, or palettes.
 #[cfg(feature = "gui")]
 pub fn open_file_dialog() -> Option<PathBuf> {
     rfd::FileDialog::new()
         .set_title("Open Fractal File")
+        .add_filter("XaoS Files", &["json", "js", "toml", "pal"])
+        .add_filter("JSON Scenes", &["json"])
+        .add_filter("Palettes", &["toml", "pal"])
         .pick_file()
 }
 
-/// Opens a native OS save dialog for exporting view coordinates or snapshots.
+/// Opens a native OS save dialog for exporting `.xaos.json` scenes or coordinate dumps.
 #[cfg(feature = "gui")]
 pub fn save_snapshot_dialog() -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .set_title("Save View Coordinates")
-        .set_file_name("xaos-view.txt")
+        .set_title("Save Fractal Scene")
+        .set_file_name("xaos-scene.xaos.json")
+        .add_filter("XaoS JSON Scene", &["json"])
+        .add_filter("Text Coordinates", &["txt"])
         .save_file()
 }

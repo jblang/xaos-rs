@@ -1,0 +1,546 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// xaos-rs — real-time interactive fractal zoomer
+// Copyright (C) 2026 J.B. Langston
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+//! Deterministic virtual clock and smooth morph track scheduler driving
+//! `sleep`, `morphView`, `morphJulia`, `morphAngle`, `line.morphTo`, and
+//! `waitComplete` with zero wall-clock drift.
+
+use core::f64::consts::{PI, TAU};
+
+use crate::bigfixed::BigFixed;
+use crate::overlay::OverlayPoint;
+use crate::viewport::Viewport;
+
+use super::host::ScriptHost;
+
+/// Easing curves exposed to scripts via `ease.*`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum EasingKind {
+    Linear,
+    #[default]
+    SmoothInOut,
+    CubicInOut,
+    ExpoInOut,
+}
+
+impl EasingKind {
+    /// Evaluates the easing curve for normalized progress `t` in `[0.0, 1.0]`.
+    #[inline]
+    pub fn eval(self, t: f64) -> f64 {
+        let u = t.clamp(0.0, 1.0);
+        match self {
+            Self::Linear => u,
+            // Exact XaoS MORPHVALUE cubic Hermite curve.
+            Self::SmoothInOut => u * u * (3.0 - 2.0 * u),
+            Self::CubicInOut => {
+                if u < 0.5 {
+                    4.0 * u * u * u
+                } else {
+                    1.0 - (-2.0 * u + 2.0).powi(3) * 0.5
+                }
+            }
+            Self::ExpoInOut => {
+                if u <= 0.0 {
+                    0.0
+                } else if u >= 1.0 {
+                    1.0
+                } else if u < 0.5 {
+                    2.0_f64.powf(20.0 * u - 10.0) * 0.5
+                } else {
+                    (2.0 - 2.0_f64.powf(-20.0 * u + 10.0)) * 0.5
+                }
+            }
+        }
+    }
+}
+
+/// Opaque handle returned when scheduling an asynchronous virtual-clock track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct WaitHandle(pub u64);
+
+/// Interpolated track executed deterministically by [`VirtualClock`].
+#[derive(Clone, Debug)]
+pub enum MorphTrack {
+    Sleep,
+    ViewMorph {
+        start_x: BigFixed,
+        start_y: BigFixed,
+        start_span_x: f64,
+        start_span_y: f64,
+        end_x: BigFixed,
+        end_y: BigFixed,
+        end_span_x: f64,
+        end_span_y: f64,
+        easing: EasingKind,
+    },
+    JuliaMorph {
+        start_re: BigFixed,
+        start_im: BigFixed,
+        end_re: BigFixed,
+        end_im: BigFixed,
+        easing: EasingKind,
+    },
+    AngleMorph {
+        start_rad: f64,
+        delta_rad: f64,
+        easing: EasingKind,
+    },
+    LineMorph {
+        line_id: u32,
+        start_p0: OverlayPoint,
+        start_p1: OverlayPoint,
+        start_alpha: f32,
+        end_p0: OverlayPoint,
+        end_p1: OverlayPoint,
+        end_alpha: f32,
+        easing: EasingKind,
+    },
+    WaitComplete,
+}
+
+#[derive(Clone, Debug)]
+struct ActiveTrack {
+    handle: WaitHandle,
+    elapsed: f64,
+    duration: f64,
+    track: MorphTrack,
+}
+
+/// Computes shortest signed angular difference `end - start` in `[-π, π]`.
+#[inline]
+fn shortest_angle_delta(start: f64, end: f64) -> f64 {
+    let mut d = (end - start).rem_euclid(TAU);
+    if d > PI {
+        d -= TAU;
+    }
+    d
+}
+
+/// Zoom-compensated arbitrary-precision center interpolation so the destination
+/// remains visually locked during deep logarithmic zooms down to `1e-250`.
+fn interp_zoom_compensated_coord(
+    start: &BigFixed,
+    end: &BigFixed,
+    s0: f64,
+    s1: f64,
+    s_cur: f64,
+    e: f64,
+) -> BigFixed {
+    let span_diff = (s1 - s0).abs();
+    if span_diff <= 1e-12 * s0.max(s1) {
+        let delta = end.sub_to_f64(start) * e;
+        start.add_f64(delta)
+    } else if s1 < s0 {
+        // Zooming in: anchor relative to destination `end`.
+        let one_minus_w = ((s_cur - s1) / (s0 - s1)).clamp(0.0, 1.0);
+        let offset = start.sub_to_f64(end) * one_minus_w;
+        end.add_f64(offset)
+    } else {
+        // Zooming out: anchor relative to `start`.
+        let w = ((s0 - s_cur) / (s0 - s1)).clamp(0.0, 1.0);
+        let offset = end.sub_to_f64(start) * w;
+        start.add_f64(offset)
+    }
+}
+
+fn interp_overlay_point(a: &OverlayPoint, b: &OverlayPoint, e: f64) -> OverlayPoint {
+    match (a, b) {
+        (OverlayPoint::Screen { x: x0, y: y0 }, OverlayPoint::Screen { x: x1, y: y1 }) => {
+            OverlayPoint::Screen {
+                x: x0 + (x1 - x0) * e,
+                y: y0 + (y1 - y0) * e,
+            }
+        }
+        (OverlayPoint::Window { x: x0, y: y0 }, OverlayPoint::Window { x: x1, y: y1 }) => {
+            OverlayPoint::Window {
+                x: x0 + (x1 - x0) * e,
+                y: y0 + (y1 - y0) * e,
+            }
+        }
+        (
+            OverlayPoint::Complex { re: r0, im: i0 },
+            OverlayPoint::Complex { re: r1, im: i1 },
+        ) => OverlayPoint::Complex {
+            re: r0.add_f64(r1.sub_to_f64(r0) * e),
+            im: i0.add_f64(i1.sub_to_f64(i0) * e),
+        },
+        _ => b.clone(),
+    }
+}
+
+/// Deterministic virtual-clock Promise/morph scheduler.
+#[derive(Clone, Debug)]
+pub struct VirtualClock {
+    now_secs: f64,
+    speed: f64,
+    paused: bool,
+    next_id: u64,
+    tracks: Vec<ActiveTrack>,
+}
+
+impl Default for VirtualClock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl VirtualClock {
+    pub fn new() -> Self {
+        Self {
+            now_secs: 0.0,
+            speed: 1.0,
+            paused: false,
+            next_id: 1,
+            tracks: Vec::new(),
+        }
+    }
+
+    #[inline]
+    pub fn now(&self) -> f64 {
+        self.now_secs
+    }
+
+    #[inline]
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    pub fn pause(&mut self) {
+        self.paused = true;
+    }
+
+    pub fn resume(&mut self) {
+        self.paused = false;
+    }
+
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    #[inline]
+    pub fn speed(&self) -> f64 {
+        self.speed
+    }
+
+    pub fn set_speed(&mut self, speed: f64) {
+        if speed.is_finite() {
+            self.speed = speed.clamp(0.25, 4.0);
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.now_secs = 0.0;
+        self.paused = false;
+        self.tracks.clear();
+    }
+
+    #[inline]
+    pub fn has_active_tracks(&self) -> bool {
+        !self.tracks.is_empty()
+    }
+
+    #[inline]
+    pub fn active_track_count(&self) -> usize {
+        self.tracks.len()
+    }
+
+    fn alloc_handle(&mut self) -> WaitHandle {
+        let h = WaitHandle(self.next_id);
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        h
+    }
+
+    pub fn schedule_sleep(&mut self, duration_secs: f64) -> WaitHandle {
+        let handle = self.alloc_handle();
+        self.tracks.push(ActiveTrack {
+            handle,
+            elapsed: 0.0,
+            duration: duration_secs.max(0.0),
+            track: MorphTrack::Sleep,
+        });
+        handle
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn schedule_view_morph(
+        &mut self,
+        start: &Viewport,
+        end_x: BigFixed,
+        end_y: BigFixed,
+        end_span_x: f64,
+        end_span_y: f64,
+        duration_secs: f64,
+        easing: EasingKind,
+    ) -> WaitHandle {
+        let handle = self.alloc_handle();
+        let ex = end_span_x.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
+        let ey = end_span_y.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
+        self.tracks.push(ActiveTrack {
+            handle,
+            elapsed: 0.0,
+            duration: duration_secs.max(0.0),
+            track: MorphTrack::ViewMorph {
+                start_x: start.center_x.clone(),
+                start_y: start.center_y.clone(),
+                start_span_x: start.span_x,
+                start_span_y: start.span_y,
+                end_x,
+                end_y,
+                end_span_x: ex,
+                end_span_y: ey,
+                easing,
+            },
+        });
+        handle
+    }
+
+    pub fn schedule_julia_morph(
+        &mut self,
+        start_re: BigFixed,
+        start_im: BigFixed,
+        end_re: BigFixed,
+        end_im: BigFixed,
+        duration_secs: f64,
+        easing: EasingKind,
+    ) -> WaitHandle {
+        let handle = self.alloc_handle();
+        self.tracks.push(ActiveTrack {
+            handle,
+            elapsed: 0.0,
+            duration: duration_secs.max(0.0),
+            track: MorphTrack::JuliaMorph {
+                start_re,
+                start_im,
+                end_re,
+                end_im,
+                easing,
+            },
+        });
+        handle
+    }
+
+    pub fn schedule_angle_morph(
+        &mut self,
+        start_rad: f64,
+        end_rad: f64,
+        duration_secs: f64,
+        easing: EasingKind,
+    ) -> WaitHandle {
+        let handle = self.alloc_handle();
+        self.tracks.push(ActiveTrack {
+            handle,
+            elapsed: 0.0,
+            duration: duration_secs.max(0.0),
+            track: MorphTrack::AngleMorph {
+                start_rad,
+                delta_rad: shortest_angle_delta(start_rad, end_rad),
+                easing,
+            },
+        });
+        handle
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn schedule_line_morph(
+        &mut self,
+        line_id: u32,
+        start_p0: OverlayPoint,
+        start_p1: OverlayPoint,
+        start_alpha: f32,
+        end_p0: OverlayPoint,
+        end_p1: OverlayPoint,
+        end_alpha: f32,
+        duration_secs: f64,
+        easing: EasingKind,
+    ) -> WaitHandle {
+        let handle = self.alloc_handle();
+        self.tracks.push(ActiveTrack {
+            handle,
+            elapsed: 0.0,
+            duration: duration_secs.max(0.0),
+            track: MorphTrack::LineMorph {
+                line_id,
+                start_p0,
+                start_p1,
+                start_alpha,
+                end_p0,
+                end_p1,
+                end_alpha,
+                easing,
+            },
+        });
+        handle
+    }
+
+    pub fn schedule_wait_complete(&mut self) -> WaitHandle {
+        let handle = self.alloc_handle();
+        self.tracks.push(ActiveTrack {
+            handle,
+            elapsed: 0.0,
+            duration: 0.0,
+            track: MorphTrack::WaitComplete,
+        });
+        handle
+    }
+
+    /// Advances all active tracks by `dt_secs * speed` (unless paused), applies
+    /// interpolated values to `host`, and returns handles that resolved this tick.
+    pub fn tick(
+        &mut self,
+        dt_secs: f64,
+        host: &mut dyn ScriptHost,
+        render_complete: bool,
+    ) -> Vec<WaitHandle> {
+        if self.paused || !dt_secs.is_finite() || dt_secs < 0.0 {
+            return Vec::new();
+        }
+        let scaled_dt = dt_secs * self.speed;
+        self.now_secs += scaled_dt;
+
+        let mut completed = Vec::new();
+        let mut remaining = Vec::with_capacity(self.tracks.len());
+
+        for mut active in self.tracks.drain(..) {
+            active.elapsed += scaled_dt;
+            let done = match &active.track {
+                MorphTrack::Sleep => active.elapsed + 1e-12 >= active.duration,
+                MorphTrack::WaitComplete => render_complete,
+                MorphTrack::ViewMorph {
+                    start_x,
+                    start_y,
+                    start_span_x,
+                    start_span_y,
+                    end_x,
+                    end_y,
+                    end_span_x,
+                    end_span_y,
+                    easing,
+                } => {
+                    let u = if active.duration <= 0.0 {
+                        1.0
+                    } else {
+                        (active.elapsed / active.duration).clamp(0.0, 1.0)
+                    };
+                    if u >= 1.0 - 1e-12 {
+                        host.set_view(end_x.clone(), end_y.clone(), *end_span_x, *end_span_y);
+                        true
+                    } else {
+                        let e = easing.eval(u);
+                        let sx = start_span_x * (end_span_x / start_span_x).powf(e);
+                        let sy = start_span_y * (end_span_y / start_span_y).powf(e);
+                        let cx = interp_zoom_compensated_coord(
+                            start_x,
+                            end_x,
+                            *start_span_x,
+                            *end_span_x,
+                            sx,
+                            e,
+                        );
+                        let cy = interp_zoom_compensated_coord(
+                            start_y,
+                            end_y,
+                            *start_span_y,
+                            *end_span_y,
+                            sy,
+                            e,
+                        );
+                        host.set_view(cx, cy, sx, sy);
+                        false
+                    }
+                }
+                MorphTrack::JuliaMorph {
+                    start_re,
+                    start_im,
+                    end_re,
+                    end_im,
+                    easing,
+                } => {
+                    let u = if active.duration <= 0.0 {
+                        1.0
+                    } else {
+                        (active.elapsed / active.duration).clamp(0.0, 1.0)
+                    };
+                    if u >= 1.0 - 1e-12 {
+                        host.set_julia_seed(end_re.clone(), end_im.clone());
+                        true
+                    } else {
+                        let e = easing.eval(u);
+                        let re = start_re.add_f64(end_re.sub_to_f64(start_re) * e);
+                        let im = start_im.add_f64(end_im.sub_to_f64(start_im) * e);
+                        host.set_julia_seed(re, im);
+                        false
+                    }
+                }
+                MorphTrack::AngleMorph {
+                    start_rad,
+                    delta_rad,
+                    easing,
+                } => {
+                    let u = if active.duration <= 0.0 {
+                        1.0
+                    } else {
+                        (active.elapsed / active.duration).clamp(0.0, 1.0)
+                    };
+                    if u >= 1.0 - 1e-12 {
+                        host.set_angle_rad(start_rad + delta_rad);
+                        true
+                    } else {
+                        host.set_angle_rad(start_rad + delta_rad * easing.eval(u));
+                        false
+                    }
+                }
+                MorphTrack::LineMorph {
+                    line_id,
+                    start_p0,
+                    start_p1,
+                    start_alpha,
+                    end_p0,
+                    end_p1,
+                    end_alpha,
+                    easing,
+                } => {
+                    let u = if active.duration <= 0.0 {
+                        1.0
+                    } else {
+                        (active.elapsed / active.duration).clamp(0.0, 1.0)
+                    };
+                    if u >= 1.0 - 1e-12 {
+                        host.update_line(*line_id, end_p0.clone(), end_p1.clone(), *end_alpha);
+                        true
+                    } else {
+                        let e = easing.eval(u);
+                        let p0 = interp_overlay_point(start_p0, end_p0, e);
+                        let p1 = interp_overlay_point(start_p1, end_p1, e);
+                        let alpha = start_alpha + (end_alpha - start_alpha) * e as f32;
+                        host.update_line(*line_id, p0, p1, alpha);
+                        false
+                    }
+                }
+            };
+
+            if done {
+                completed.push(active.handle);
+            } else {
+                remaining.push(active);
+            }
+        }
+
+        self.tracks = remaining;
+        completed
+    }
+}

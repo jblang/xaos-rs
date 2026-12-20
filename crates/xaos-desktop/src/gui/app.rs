@@ -32,6 +32,7 @@ use xaos_core::nav::{
     SessionController, SessionState, UserConfig,
 };
 use xaos_core::overlay::{OverlayScene, StatusMode, StatusTelemetry};
+use xaos_core::scene::{SceneFile, SceneMeta};
 use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
 
 use crate::commands::{CommandRegistry, KeyCode, Modifiers, Shortcut, UiEffect};
@@ -259,6 +260,9 @@ impl XaosApp {
 
         let mut drop_registry = DropRegistry::new();
         drop_registry
+            .register_handler(Box::new(crate::gui::SceneDropHandler))
+            .expect("scene drop handler must register cleanly");
+        drop_registry
             .register_handler(Box::new(crate::gui::inspector::PaletteDropHandler))
             .expect("palette drop handler must register cleanly");
 
@@ -346,8 +350,26 @@ impl XaosApp {
             }
             UiEffect::SaveSnapshotDialog => {
                 if let Some(path) = platform::save_snapshot_dialog() {
-                    let dump = self.session.format_coordinates_dump();
-                    match std::fs::write(&path, dump) {
+                    let is_json = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map_or(false, |e| e.eq_ignore_ascii_case("json"));
+                    let contents = if is_json {
+                        SceneFile::from_session_state(
+                            self.session.state().clone(),
+                            SceneMeta {
+                                title: path
+                                    .file_stem()
+                                    .and_then(|s| s.to_str())
+                                    .map(|s| s.trim_end_matches(".xaos").to_string()),
+                                ..Default::default()
+                            },
+                        )
+                        .to_json()
+                    } else {
+                        self.session.format_coordinates_dump()
+                    };
+                    match std::fs::write(&path, contents) {
                         Ok(()) => self.show_toast(format!("Saved {}", path.display())),
                         Err(e) => self.show_toast(format!("Save failed: {e}")),
                     }

@@ -16,7 +16,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
+use std::path::Path;
+
 use xaos_core::nav::{decode_position_url, looks_like_position_url, SessionState};
+use xaos_core::scene::load_scene;
 use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
 use xaos_desktop::gui::speedtest::{print_speedtest_report, run_speedtest, SpeedtestConfig};
 
@@ -39,6 +42,7 @@ fn print_usage() {
   --x <X> --y <Y> [--span <SPAN>] [--zoom]
                                     Named target coordinates (--zoom animates)
   --url <POSITION_URL>              Open a shareable xaos-rs position URL directly
+  --scene <FILE.xaos.json>          Open a versioned JSON scene file directly
   --speedtest                       Run headless framebuffer/SIMD/perturbation/DP benchmark
   -h, --help                        Show this help message
 
@@ -89,6 +93,24 @@ fn parse_cli_args() -> Result<CliAction, String> {
                 return Ok(CliAction::RunGui {
                     target: None,
                     url_state: Some(state),
+                });
+            }
+            "--scene" => {
+                i += 1;
+                let path = args
+                    .get(i)
+                    .ok_or_else(|| "--scene requires a file path".to_string())?;
+                let scene = load_scene(Path::new(path))?;
+                return Ok(CliAction::RunGui {
+                    target: None,
+                    url_state: Some(scene.state),
+                });
+            }
+            other if other.to_ascii_lowercase().ends_with(".xaos.json") && !other.starts_with("--") => {
+                let scene = load_scene(Path::new(other))?;
+                return Ok(CliAction::RunGui {
+                    target: None,
+                    url_state: Some(scene.state),
                 });
             }
             other if looks_like_position_url(other) && !other.starts_with("--") => {
