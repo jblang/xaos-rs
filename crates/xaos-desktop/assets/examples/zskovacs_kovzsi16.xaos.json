@@ -23,27 +23,35 @@
   },
   "calculation": {
     "iter_multiplier": 1.0,
-    "bailout_sq": 256.0,
+    "bailout_sq": 4.0,
     "periodicity": true,
     "solid_guess_range": 3,
     "adaptive_solid_guess": true,
-    "force_perturbation": false
+    "force_perturbation": false,
+    "max_iterations": 170
   },
   "coloring": {
     "out": "iter+real",
     "in": "zero",
-    "out_tcolor": 1,
-    "in_tcolor": 1,
+    "out_tcolor": 0,
+    "in_tcolor": 0,
     "de_shading": false,
     "palette": {
       "preset": 0,
       "interpolation": "srgb",
       "phase": 0.0,
       "cycle_enabled": false,
-      "cycle_speed": 18.0,
+      "cycle_speed": 30.0,
       "procedural_seed": 867832577,
       "procedural_algo": "xaos-0"
     }
   },
-  "filters": []
+  "filters": [
+    {
+      "id": "rotate",
+      "mode": "exact",
+      "angle_rad": 0.12643688700222522,
+      "continuous_speed_rad": 0.0
+    }
+  ]
 }

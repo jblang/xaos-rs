@@ -680,7 +680,7 @@ fn hsv_to_rgb_i32(h: i32, s: i32, v: i32) -> (i32, i32, i32) {
 }
 
 #[inline(always)]
-fn palette_continuous(palette: &TrueColorPalette, pos: f32, wrapped_phase: f32) -> TrueColor {
+pub fn palette_continuous(palette: &TrueColorPalette, pos: f32, wrapped_phase: f32) -> TrueColor {
     if !pos.is_finite() {
         return palette.exterior(0);
     }
@@ -865,7 +865,7 @@ pub fn color_sample(
             InColorMode::AbsDiff => {
                 // Note: uses distinct |c_re| and |c_im| (correcting XaoS's duplicate `pre` typo).
                 let diff = (pre.abs() - zre.abs()).abs() + (pim.abs() - zim.abs()).abs();
-                diff * 64.0
+                (max_iterations as f64 / 256.0) + diff * 64.0
             }
             InColorMode::CosMag => {
                 let prod = zre * zim * pre * pim;
@@ -924,8 +924,17 @@ pub fn color_sample(
         OutColorMode::SmoothLog => {
             let max_it = max_iterations.max(1) as f64;
             let raw = (iter as f64 + sample.smooth_frac as f64).max(0.0);
-            let denom = (max_it + 1.0).ln().max(1e-6);
-            let pos = ((raw + 1.0).ln() * palette.cycle_len() as f64 / denom) as f32;
+            let cycle = palette.cycle_len() as f64;
+            let pos = if palette.cycle_len() > 512 {
+                // Match XaoS 4.x TRUECOLOR `SMOOTHOUTPUT`: `log(iter_fp) * (size - 1) / log(maxiter * 256) + 1`,
+                // then `>> 8` (dividing by 256 so 65533-entry palettes span ~256 entries smoothly).
+                let raw_fp = (raw * 256.0).max(1.0);
+                let max_fp = (max_it * 256.0).max(2.0);
+                ((raw_fp.ln() * cycle / max_fp.ln() + 1.0) / 256.0) as f32
+            } else {
+                let denom = (max_it + 1.0).ln().max(1e-6);
+                ((raw + 1.0).ln() * cycle / denom) as f32
+            };
             palette_continuous(palette, pos, wrapped_phase)
         }
         OutColorMode::IterPlusReal => {
@@ -970,7 +979,7 @@ pub fn color_sample(
             let a = aux.unwrap_or_default();
             let z2 = a.z_re as f64 * a.z_re as f64 + a.z_im as f64 * a.z_im as f64;
             let pos = if iter > 0 && z2 > 1.0 && z2.is_finite() {
-                (z2.ln() / iter as f64).max(0.0).sqrt() * 256.0
+                (z2.ln() / iter as f64).max(0.0).sqrt() * 16.0
             } else {
                 0.0
             };

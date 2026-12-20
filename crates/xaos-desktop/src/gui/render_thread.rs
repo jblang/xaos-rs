@@ -148,10 +148,14 @@ impl RenderWorker {
         self.cancel_flag.store(true, Ordering::Release);
     }
 
-    /// Submits a render request, cancelling any stale in-flight pass and coalescing
-    /// with any unconsumed pending request while preserving `invalidate` and `iter_biased_down`.
+    /// Submits a render request, cancelling an in-flight pass only on hard invalidation
+    /// (`req.invalidate == true`) so smooth zoom streams never starve themselves.
+    /// Coalesces with any unconsumed pending request while preserving `invalidate`
+    /// and `iter_biased_down`.
     pub fn submit(&self, mut req: RenderRequest) {
-        self.cancel_flag.store(true, Ordering::Release);
+        if req.invalidate {
+            self.cancel_flag.store(true, Ordering::Release);
+        }
         let (lock, cvar) = &*self.pending;
         let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(prev) = slot.take() {
@@ -218,7 +222,8 @@ fn worker_loop(
     let mut pipeline = FilterPipeline::new();
     let mut out_pixels: Vec<TrueColor> = vec![0; init_w * init_h];
     let mut ema_frame_ms = 0.0_f64;
-    let mut continue_req: Option<RenderRequest> = None;
+    let mut continue_req: Option<(RenderRequest, bool)> = None;
+    let mut last_blur_tick = Instant::now();
 
     loop {
         if shutdown.load(Ordering::Acquire) {
@@ -237,7 +242,20 @@ fn worker_loop(
                     cancel_flag.store(false, Ordering::Release);
                     break next;
                 }
-                if let Some(refine) = continue_req.take() {
+                if let Some((refine, pace_for_blur)) = continue_req.take() {
+                    if pace_for_blur {
+                        let (next_slot, _) = cvar
+                            .wait_timeout(slot, Duration::from_millis(16))
+                            .unwrap_or_else(|e| e.into_inner());
+                        slot = next_slot;
+                        if shutdown.load(Ordering::Acquire) {
+                            return;
+                        }
+                        if let Some(next) = slot.take() {
+                            cancel_flag.store(false, Ordering::Release);
+                            break next;
+                        }
+                    }
                     cancel_flag.store(false, Ordering::Release);
                     break refine;
                 }
@@ -247,7 +265,7 @@ fn worker_loop(
 
         let w = req.width.max(1);
         let h = req.height.max(1);
-        if req.invalidate || (w, h) != last_screen_size || req.formula != last_formula {
+        if (w, h) != last_screen_size || req.formula != last_formula {
             pipeline.reset_temporal();
             last_screen_size = (w, h);
             last_formula = req.formula;
@@ -269,7 +287,7 @@ fn worker_loop(
         spec.mode = req.mode.clone();
         spec.plane = req.plane;
         spec.z0_offset = req.z0_offset;
-        spec.bailout_sq = req.calculation.bailout_radius_sq.max(4.0);
+        spec.bailout_sq = req.calculation.bailout_radius_sq.max(0.0);
         spec.use_periodicity = req.calculation.use_periodicity;
         engine.set_spec(spec);
 
@@ -280,10 +298,12 @@ fn worker_loop(
         }
         engine.set_force_perturbation(req.calculation.force_perturbation);
 
-        // Sync iteration limit smoothly unless invalidated or biased downward.
+        // Sync iteration limit smoothly unless invalidated, biased downward, or explicitly manual.
         let target_iter = req.calculation.effective_max_iterations(&req.viewport);
         let current_iter = last_max_iter.max(1);
         if req.invalidate || req.iter_biased_down {
+            engine.set_max_iterations(target_iter);
+        } else if req.calculation.manual_max_iterations.is_some() && target_iter != current_iter {
             engine.set_max_iterations(target_iter);
         } else if target_iter > current_iter.saturating_add(current_iter / 4)
             || target_iter < current_iter.saturating_sub(current_iter / 3)
@@ -315,20 +335,30 @@ fn worker_loop(
         let t0 = Instant::now();
         let stats = engine.render_frame_cancellable(rect.clone(), budget, Some(&cancel_flag));
         let was_cancelled = cancel_flag.load(Ordering::Acquire);
+        if was_cancelled {
+            continue;
+        }
         let mut autopilot_score = None;
         out_pixels.resize(w * h, 0);
-        if !was_cancelled {
-            let _aa_stats =
-                pipeline.apply_full_frame(&engine, &rect, req.interactive, mapping, &mut out_pixels);
-            if req.autopilot_enabled {
-                autopilot_score = Some(score_sample_grid(
-                    engine.width(),
-                    engine.height(),
-                    engine.samples(),
-                    12,
-                    12,
-                ));
-            }
+        let now_blur = Instant::now();
+        let blur_dt = now_blur.duration_since(last_blur_tick).as_secs_f64();
+        last_blur_tick = now_blur;
+        let _aa_stats = pipeline.apply_full_frame_dt(
+            &engine,
+            &rect,
+            req.interactive,
+            mapping,
+            blur_dt,
+            &mut out_pixels,
+        );
+        if req.autopilot_enabled {
+            autopilot_score = Some(score_sample_grid(
+                engine.width(),
+                engine.height(),
+                engine.samples(),
+                12,
+                12,
+            ));
         }
         let frame_ms = t0.elapsed().as_secs_f64() * 1000.0;
         ema_frame_ms = if ema_frame_ms == 0.0 {
@@ -345,7 +375,9 @@ fn worker_loop(
             .unwrap_or_default();
         pack_truecolor_to_rgba(&out_pixels, &mut rgba);
 
-        let has_pending_work = engine.has_pending_work();
+        let engine_pending = engine.has_pending_work();
+        let blur_pending = !pipeline.is_temporal_settled();
+        let has_pending_work = engine_pending || blur_pending;
         let frame = CompletedFrame {
             generation: req.generation,
             width: w,
@@ -369,13 +401,15 @@ fn worker_loop(
         on_frame_ready();
 
         // Automatically run a settled refinement pass if this frame was interactive,
-        // downsampled, timed out, or still has background orbit/interior refinement pending.
-        if req.interactive || stats.incomplete || has_pending_work || mapping.dyn_res_divisor > 1 {
+        // downsampled, timed out, or still has background orbit/interior/blur refinement pending.
+        let needs_immediate_refine =
+            req.interactive || stats.incomplete || engine_pending || mapping.dyn_res_divisor > 1;
+        if needs_immediate_refine || blur_pending {
             let mut next = req;
             next.invalidate = false;
             next.iter_biased_down = false;
             next.interactive = false;
-            continue_req = Some(next);
+            continue_req = Some((next, !needs_immediate_refine && blur_pending));
         }
     }
 }
@@ -457,6 +491,157 @@ mod tests {
         assert!(frame.stats.max_iterations > 0);
         assert!(hits.load(Ordering::Relaxed) >= 1);
         worker.recycle_rgba(frame.rgba);
+        drop(worker);
+    }
+
+    #[test]
+    fn render_worker_blur_paces_and_settles_after_disabling_edge() {
+        let worker = RenderWorker::spawn(64, 48, Arc::new(|| {}));
+        let mut filters = FilterConfig::default();
+        filters.motion_blur.enabled = true;
+        filters.edge.enabled = true;
+
+        let req1 = RenderRequest {
+            generation: 1,
+            width: 64,
+            height: 48,
+            viewport: Viewport::mandelbrot_default(),
+            formula: FormulaId::Mandel,
+            mode: FractalMode::Parameter,
+            plane: PlaneTransform::Mu,
+            z0_offset: (0.0, 0.0),
+            calculation: CalculationSettings::default(),
+            palette_version: 1,
+            palette: TrueColorPalette::xaos_default(),
+            coloring: ColoringSpec::default(),
+            smooth_coloring: true,
+            palette_phase: 0.0,
+            filters,
+            invalidate: true,
+            iter_biased_down: false,
+            interactive: false,
+            autopilot_enabled: false,
+        };
+        worker.submit(req1.clone());
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Some(f) = worker.take_latest_frame() {
+                let done = f.generation == 1 && !f.has_pending_work;
+                worker.recycle_rgba(f.rgba);
+                if done {
+                    break;
+                }
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for initial edge+blur frame");
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        let mut req2 = req1;
+        req2.generation = 2;
+        req2.invalidate = false;
+        req2.filters.edge.enabled = false;
+        worker.submit(req2);
+
+        let mut saw_pending = false;
+        let deadline2 = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Some(f) = worker.take_latest_frame() {
+                if f.generation == 2 {
+                    if f.has_pending_work {
+                        saw_pending = true;
+                    } else {
+                        worker.recycle_rgba(f.rgba);
+                        break;
+                    }
+                }
+                worker.recycle_rgba(f.rgba);
+            }
+            assert!(Instant::now() < deadline2, "timed out waiting for blur to settle");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            saw_pending,
+            "disabling edge filter with motion blur enabled must report has_pending_work while fading"
+        );
+        drop(worker);
+    }
+
+    #[test]
+    fn render_worker_smooth_zoom_stream_produces_updated_frames_without_starvation() {
+        let worker = RenderWorker::spawn(128, 96, Arc::new(|| {}));
+        let base_vp = Viewport::mandelbrot_default();
+        let mut req = RenderRequest {
+            generation: 1,
+            width: 128,
+            height: 96,
+            viewport: base_vp.clone(),
+            formula: FormulaId::Mandel,
+            mode: FractalMode::Parameter,
+            plane: PlaneTransform::Mu,
+            z0_offset: (0.0, 0.0),
+            calculation: CalculationSettings::default(),
+            palette_version: 1,
+            palette: TrueColorPalette::xaos_default(),
+            coloring: ColoringSpec::default(),
+            smooth_coloring: true,
+            palette_phase: 0.0,
+            filters: FilterConfig::default(),
+            invalidate: true,
+            iter_biased_down: false,
+            interactive: true,
+            autopilot_enabled: false,
+        };
+        worker.submit(req.clone());
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut prev_rgba = loop {
+            if let Some(f) = worker.take_latest_frame() {
+                let bytes = f.rgba.clone();
+                worker.recycle_rgba(f.rgba);
+                break bytes;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for initial frame");
+            thread::sleep(Duration::from_millis(5));
+        };
+
+        let mut distinct_frames = 0usize;
+        for step in 2..=25u64 {
+            let scale = 0.88_f64.powi((step - 1) as i32);
+            req.generation = step;
+            req.invalidate = false;
+            req.interactive = true;
+            req.viewport = Viewport {
+                center_x: base_vp.center_x.clone(),
+                center_y: base_vp.center_y.clone(),
+                span_x: base_vp.span_x * scale,
+                span_y: base_vp.span_y * scale,
+            };
+            worker.submit(req.clone());
+            thread::sleep(Duration::from_millis(4));
+            if let Some(f) = worker.take_latest_frame() {
+                if f.rgba != prev_rgba {
+                    distinct_frames += 1;
+                    prev_rgba = f.rgba.clone();
+                }
+                worker.recycle_rgba(f.rgba);
+            }
+        }
+        let drain_deadline = Instant::now() + Duration::from_secs(2);
+        while distinct_frames < 2 && Instant::now() < drain_deadline {
+            if let Some(f) = worker.take_latest_frame() {
+                if f.rgba != prev_rgba {
+                    distinct_frames += 1;
+                    prev_rgba = f.rgba.clone();
+                }
+                worker.recycle_rgba(f.rgba);
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            distinct_frames >= 2,
+            "expected smooth zoom stream to emit multiple distinct frames, got {distinct_frames}"
+        );
         drop(worker);
     }
 }

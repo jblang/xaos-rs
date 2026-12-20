@@ -741,7 +741,7 @@ where
             prev_mag = mag;
             prev_dist1 = dist1;
             if !step(&mut zr, &mut zi, &mut rp, &mut ip, pr, pi, inre, inim) {
-                return FractalSample::exterior_discrete(p.max_iterations - rem);
+                return FractalSample::exterior_discrete(rem.saturating_sub(1));
             }
             mag = rp + ip;
             dist1 = rp - 2.0 * zr + 1.0 + ip;
@@ -755,7 +755,7 @@ where
             prev_mag = mag;
             prev_dist1 = dist1;
             if !step(&mut zr, &mut zi, &mut rp, &mut ip, pr, pi, inre, inim) {
-                return FractalSample::exterior_discrete(p.max_iterations - rem);
+                return FractalSample::exterior_discrete(rem.saturating_sub(1));
             }
             mag = rp + ip;
             dist1 = rp - 2.0 * zr + 1.0 + ip;
@@ -768,14 +768,14 @@ where
     } else if dist1 <= conv_thresh {
         FractalSample::exterior_smooth_ratio(p.max_iterations - rem, prev_dist1, dist1, conv_thresh)
     } else if mag >= MAGNET_INF_BAILOUT {
-        FractalSample::exterior_smooth_ratio(
-            p.max_iterations - rem,
-            prev_mag,
-            mag,
-            MAGNET_INF_BAILOUT,
-        )
+        let inv_iter = rem - 1;
+        let s = FractalSample::exterior_smooth_ratio(inv_iter, prev_mag, mag, MAGNET_INF_BAILOUT);
+        FractalSample {
+            iter: inv_iter,
+            smooth_frac: (1.0 - s.smooth_frac).clamp(0.0, 0.999_999),
+        }
     } else {
-        FractalSample::exterior_discrete(p.max_iterations - rem)
+        FractalSample::exterior_discrete(rem - 1)
     }
 }
 

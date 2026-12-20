@@ -45,13 +45,15 @@ declare global {
 
   interface PaletteOptions {
     preset?: number;
+    algo?: "xaos-0" | "xaos-1" | "xaos-2" | "oklch-harmonic";
+    seed?: number;
     phase?: number;
     cycleEnabled?: boolean;
     cycleSpeed?: number;
   }
 
   interface LineCoords {
-    mode?: "screen" | "window" | "complex";
+    mode?: "screen" | "scaled" | "window" | "complex";
     x1: string | number;
     y1: string | number;
     x2: string | number;
@@ -70,6 +72,7 @@ declare global {
   interface SubtitleOptions {
     pos?: "top" | "center" | "bottom";
     align?: "left" | "center" | "right";
+    color?: string;
     size?: number;
     alpha?: number;
   }
@@ -83,16 +86,29 @@ declare global {
 
   const xaos: {
     setView(target: ViewTarget): Promise<void>;
+    animateView(target: ViewTarget): Promise<void>;
     getView(): ViewState;
     morphView(target: ViewTarget, options: MorphOptions): Promise<void>;
     setFormula(id: string): Promise<void>;
     setUserFormula(expr: string): Promise<void>;
     setPlane(planeId: string): Promise<void>;
+    setJuliaMode(enabled: boolean): Promise<void>;
+    setFastJulia(enabled: boolean): Promise<void>;
     setParameterMode(): Promise<void>;
     setJuliaSeed(seed: JuliaSeed): Promise<void>;
+    setJuliaPreviewSeed(seed: JuliaSeed): Promise<void>;
     morphJulia(seed: JuliaSeed, options: MorphOptions): Promise<void>;
+    setZ0Offset(re: number, im: number): Promise<void>;
     setAngle(degrees: number): Promise<void>;
     morphAngle(degrees: number, options: MorphOptions): Promise<void>;
+    setAutoRotate(enabled: boolean, speedDeg?: number): Promise<void>;
+    setMaxIterations(iterations: number | null): Promise<void>;
+    setBailout(radiusSq: number): Promise<void>;
+    setPeriodicity(enabled: boolean): Promise<void>;
+    setSolidGuessRange(range: number): Promise<void>;
+    setZoomCenter(x: string | number, y: string | number): Promise<void>;
+    setContinuousZoom(direction: -1 | 0 | 1): Promise<void>;
+    setZoomSpeed(multiplier: number): Promise<void>;
     setColoring(options: ColoringOptions): Promise<void>;
     setPalette(options: PaletteOptions): Promise<void>;
     setFilter(id: string, enabled: boolean): Promise<void>;
@@ -107,6 +123,11 @@ declare global {
     clearLines(): void;
     setSubtitle(text: string, options?: SubtitleOptions): void;
     clearSubtitle(): void;
+    clearScreen(): void;
+    display(): void;
+    setLettersPerSec(charsPerSec: number): void;
+    textSleepDuration(): number;
+    textSleep(): Promise<void>;
     setGrid(enabled: boolean): void;
     notify(message: string, durationSecs?: number): void;
   };

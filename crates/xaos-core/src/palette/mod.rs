@@ -40,8 +40,8 @@ pub use oklab::{
     rgb_to_oklab, srgb_to_linear, InterpolationSpace,
 };
 pub use transfer::{
-    color_sample, AuxRowMut, AuxSample, ColoringSpec, InColorMode, OutColorMode, SampleAux,
-    TrueColorMode,
+    color_sample, palette_continuous, AuxRowMut, AuxSample, ColoringSpec, InColorMode,
+    OutColorMode, SampleAux, TrueColorMode,
 };
 
 /// Continuous escape-time sample stored in zoom buffers so palette changes, smooth coloring,
@@ -346,6 +346,49 @@ mod tests {
         assert_eq!(rt.stops.len(), orig_spec.stops.len());
         assert_eq!(rt_auto, rt);
         assert!(parse_palette_toml("bad = field\n").is_err());
+    }
+
+    #[test]
+    fn xaos_procedural_palette_matches_xaos_palette_cpp_reference() {
+        let (_spec, lut) = generate_procedural_palette(
+            1_034_201_341,
+            PaletteAlgorithm::Xaos0,
+            InterpolationSpace::Srgb,
+        );
+        assert_eq!(lut.interior(), pack_rgb(255, 255, 255));
+        assert_eq!(lut.cycle_len(), 65_533);
+
+        // Segment 0 runs from white (255,255,255) over segmentsize = 46 steps to a dark stop (< 35).
+        let end_seg0 = unpack_rgb(lut.exterior(45));
+        assert!(
+            end_seg0[0] < 35 && end_seg0[1] < 35 && end_seg0[2] < 35,
+            "expected dark stop at exterior(45), got {end_seg0:?}"
+        );
+        let first_step = unpack_rgb(lut.exterior(0));
+        assert!(first_step[0] > 240 && first_step[1] > 240 && first_step[2] > 240);
+
+        let def = TrueColorPalette::xaos_default();
+        assert_eq!(def.interior(), 0x0000_0000);
+        assert_eq!(def.cycle_len(), 248);
+        assert_eq!(def.exterior(247), 0x0000_0000);
+
+        // Potential coloring matches XaoS scale factor `sqrt(ln(z2) / iter) * 16.0`.
+        let sample = FractalSample::exterior_discrete(10);
+        let aux = AuxSample {
+            z_re: 3.0,
+            z_im: 4.0,
+            c_re: 0.0,
+            c_im: 0.0,
+            dist_est: -1.0,
+        };
+        let pot_spec = ColoringSpec {
+            out_mode: OutColorMode::Potential,
+            ..ColoringSpec::default()
+        };
+        let got = color_sample(&def, sample, Some(aux), &pot_spec, 170, 0.0);
+        let z2 = 25.0_f64;
+        let expected_pos = ((z2.ln() / 10.0).sqrt() * 16.0) as f32;
+        assert_eq!(got, palette_continuous(&def, expected_pos, 0.0));
     }
 
     #[test]

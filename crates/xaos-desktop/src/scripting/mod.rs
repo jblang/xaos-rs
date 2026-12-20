@@ -41,11 +41,17 @@ mod stub {
         pub fn is_running(&self) -> bool {
             false
         }
+        pub fn is_animating_view(&self) -> bool {
+            false
+        }
         pub fn is_paused(&self) -> bool {
             false
         }
         pub fn elapsed_secs(&self) -> f64 {
             0.0
+        }
+        pub fn total_duration_secs(&self) -> Option<f64> {
+            None
         }
         pub fn speed(&self) -> f64 {
             1.0

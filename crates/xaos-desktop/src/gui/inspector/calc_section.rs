@@ -82,7 +82,7 @@ impl InspectorSection for CalcInspectorSection {
             let mut iters = manual_val;
             let cap = session.state().calculation.max_iterations_cap.max(64);
             if ui
-                .add(Slider::new(&mut iters, 64..=cap).logarithmic(true).text("Max"))
+                .add(Slider::new(&mut iters, 1..=cap).logarithmic(true).text("Max"))
                 .changed()
             {
                 session.set_manual_max_iterations(Some(iters));

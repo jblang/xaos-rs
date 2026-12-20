@@ -16,21 +16,20 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! `Animate & Export` inspector section hosting session recording, bundled
-//! XaoS tutorials (`.js`), and the converted example scenes gallery (`.xaos.json`).
+//! `Animate & Export` inspector section hosting session recording (`.js`),
+//! JS Console toggle, and the converted example scenes gallery (`.xaos.json`).
 
 use std::sync::{Arc, Mutex};
 
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Sense, TextEdit};
 use xaos_core::nav::SessionController;
 
-use crate::bundled_assets::{BUNDLED_EXAMPLES, BUNDLED_TUTORIALS};
+use crate::bundled_assets::BUNDLED_EXAMPLES;
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
 
 /// Action emitted by [`TutorialsInspectorSection`] and handled on the main app loop.
 #[derive(Clone, Debug)]
 pub enum ScriptUiAction {
-    PlayTutorial { title: String, source: String },
     LoadExample { title: String, json: String },
     StartRecording,
     StopAndSaveRecording,
@@ -49,10 +48,9 @@ pub struct ScriptUiState {
     pub pending_actions: Vec<ScriptUiAction>,
 }
 
-/// Inspector section for Tutorials, Example Scenes, and `.js` Session Recording.
+/// Inspector section for `.js` Session Recording and Example Scenes.
 pub struct TutorialsInspectorSection {
     shared: Arc<Mutex<ScriptUiState>>,
-    tut_query: String,
     ex_query: String,
 }
 
@@ -60,7 +58,6 @@ impl TutorialsInspectorSection {
     pub fn new(shared: Arc<Mutex<ScriptUiState>>) -> Self {
         Self {
             shared,
-            tut_query: String::new(),
             ex_query: String::new(),
         }
     }
@@ -84,7 +81,7 @@ impl InspectorSection for TutorialsInspectorSection {
     }
 
     fn default_title(&self) -> &'static str {
-        "Tutorials & Scripts"
+        "Scripts & Examples"
     }
 
     fn order(&self) -> i32 {
@@ -108,7 +105,7 @@ impl InspectorSection for TutorialsInspectorSection {
 
         let mut actions = Vec::new();
 
-        ui.heading("Tutorials & Scripts");
+        ui.heading("Scripts & Examples");
         ui.add_space(4.0);
         ui.label(RichText::new("JavaScript Recording & Console").strong());
         ui.add_space(3.0);
@@ -152,54 +149,6 @@ impl InspectorSection for TutorialsInspectorSection {
                 RichText::new(format!("Playing: {name}")).small(),
             );
         }
-
-        ui.add_space(8.0);
-        ui.separator();
-        ui.label(
-            RichText::new(format!("Interactive Tutorials ({})", BUNDLED_TUTORIALS.len())).strong(),
-        );
-        ui.add(
-            TextEdit::singleline(&mut self.tut_query)
-                .hint_text("Filter tutorials...")
-                .desired_width(f32::INFINITY),
-        );
-        ui.add_space(3.0);
-
-        let tq = self.tut_query.trim().to_ascii_lowercase();
-        ScrollArea::vertical()
-            .id_salt("tutorials_list_scroll")
-            .max_height(180.0)
-            .show(ui, |ui| {
-                for tut in BUNDLED_TUTORIALS {
-                    if !tq.is_empty()
-                        && !tut.title.to_ascii_lowercase().contains(&tq)
-                        && !tut.id.contains(&tq)
-                    {
-                        continue;
-                    }
-                    let resp = Frame::NONE
-                        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 10))
-                        .corner_radius(CornerRadius::same(5))
-                        .inner_margin(Margin::symmetric(8, 4))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("▶").small().color(Color32::from_rgb(135, 200, 255)));
-                                ui.label(RichText::new(tut.title).small());
-                            });
-                        })
-                        .response
-                        .interact(Sense::click());
-                    if resp.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if resp.clicked() {
-                        actions.push(ScriptUiAction::PlayTutorial {
-                            title: tut.title.to_string(),
-                            source: tut.content.to_string(),
-                        });
-                    }
-                }
-            });
 
         ui.add_space(8.0);
         ui.separator();

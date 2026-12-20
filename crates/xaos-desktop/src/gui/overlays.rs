@@ -96,8 +96,17 @@ impl CanvasOverlay for OverlaySceneOverlay {
         let wf = cr.width as f64;
         let hf = cr.height as f64;
 
+        // 0. Screen blanking (exact XaoS `clearscreen` semantics).
+        if scene.screen_blanked {
+            painter.rect_filled(
+                Rect::from_min_size(Pos2::new(cr.x, cr.y), Vec2::new(cr.width, cr.height)),
+                CornerRadius::ZERO,
+                Color32::BLACK,
+            );
+        }
+
         // 1. Cartesian coordinate grid (BigFixed-anchored, rock-steady at 1e-250).
-        if scene.grid.enabled {
+        if scene.grid.enabled && !scene.screen_blanked {
             if let Some(ref rect) = rect_opt {
                 let lines = scene.grid.project(rect, wf, hf);
                 let label_font = FontId::monospace(10.5);
@@ -256,33 +265,73 @@ impl CanvasOverlay for OverlaySceneOverlay {
             }
         }
 
-        // 4. Positioned subtitles.
+        // 4. Positioned subtitles (3 independent vertical slots, per-line horizontal alignment).
         for sub in &scene.subtitles {
             if sub.alpha <= 0.001 || sub.text.is_empty() {
                 continue;
             }
             let fg = to_color32(sub.color, sub.alpha);
-            let bg = Color32::from_rgba_unmultiplied(14, 16, 22, (200.0 * sub.alpha.clamp(0.0, 1.0)) as u8);
-            let galley = painter.layout_no_wrap(
-                sub.text.clone(),
-                FontId::proportional(sub.font_size.max(10.0)),
-                fg,
+            let font_size = if sub.v_align == TextAlignV::Center && (sub.font_size - 18.0).abs() < 0.1 {
+                22.0
+            } else {
+                sub.font_size.max(12.0)
+            };
+            let font = FontId::proportional(font_size);
+            let text_lines: Vec<&str> = sub.text.split('\n').collect();
+            let galleys: Vec<_> = text_lines
+                .iter()
+                .map(|line| painter.layout_no_wrap((*line).to_string(), font.clone(), fg))
+                .collect();
+            let max_w = galleys
+                .iter()
+                .map(|g| g.size().x)
+                .fold(0.0_f32, f32::max);
+            let line_h = (font_size * 1.32).max(
+                galleys
+                    .iter()
+                    .map(|g| g.size().y)
+                    .fold(0.0_f32, f32::max),
             );
-            let pad = Vec2::new(14.0, 7.0);
-            let size = galley.size() + pad * 2.0;
-            let x = match sub.h_align {
+            let total_h = line_h * text_lines.len().max(1) as f32;
+            let pad = Vec2::new(18.0, 10.0);
+            let size = Vec2::new(max_w, total_h) + pad * 2.0;
+
+            let raw_x = match sub.h_align {
                 TextAlignH::Left => cr.x + 24.0,
                 TextAlignH::Center => cr.x + (cr.width - size.x) * 0.5,
                 TextAlignH::Right => cr.x + cr.width - size.x - 24.0,
             };
-            let y = match sub.v_align {
+            let raw_y = match sub.v_align {
                 TextAlignV::Top => cr.y + 32.0,
                 TextAlignV::Center => cr.y + (cr.height - size.y) * 0.5,
-                TextAlignV::Bottom => cr.y + cr.height - size.y - 96.0,
+                TextAlignV::Bottom => cr.y + cr.height - size.y - 84.0,
             };
+            let max_x = (cr.x + cr.width - size.x - 8.0).max(cr.x + 8.0);
+            let max_y = (cr.y + cr.height - size.y - 8.0).max(cr.y + 8.0);
+            let x = raw_x.clamp(cr.x + 8.0, max_x);
+            let y = raw_y.clamp(cr.y + 8.0, max_y);
+
             let pill = Rect::from_min_size(Pos2::new(x, y), size);
-            painter.rect_filled(pill, CornerRadius::same(10), bg);
-            painter.galley(pill.min + pad, galley, fg);
+            if !scene.screen_blanked {
+                let bg = Color32::from_rgba_unmultiplied(
+                    12,
+                    14,
+                    20,
+                    (205.0 * sub.alpha.clamp(0.0, 1.0)) as u8,
+                );
+                painter.rect_filled(pill, CornerRadius::same(10), bg);
+            }
+            let origin = pill.min + pad;
+            for (i, galley) in galleys.into_iter().enumerate() {
+                let line_w = galley.size().x;
+                let dx = match sub.h_align {
+                    TextAlignH::Left => 0.0,
+                    TextAlignH::Center => (max_w - line_w) * 0.5,
+                    TextAlignH::Right => max_w - line_w,
+                };
+                let pos = Pos2::new(origin.x + dx, origin.y + i as f32 * line_h);
+                painter.galley(pos, galley, fg);
+            }
         }
 
         // 5. Expiring toast message queue (respects hide_messages).

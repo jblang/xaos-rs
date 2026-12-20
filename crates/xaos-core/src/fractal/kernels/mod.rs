@@ -143,6 +143,25 @@ impl PeriodTracker {
         }
     }
 
+    #[inline(always)]
+    pub(super) fn from_state(
+        ref_re: f64,
+        ref_im: f64,
+        tol: f64,
+        step_count: u32,
+        save_mask: u32,
+        widen_countdown: u32,
+    ) -> Self {
+        Self {
+            ref_re,
+            ref_im,
+            tol,
+            step_count,
+            save_mask,
+            widen_countdown,
+        }
+    }
+
     /// Returns `true` when `(z_re, z_im)` matches the saved reference point within `tol`.
     #[inline(always)]
     pub fn check_and_update(&mut self, z_re: f64, z_im: f64) -> bool {
@@ -260,6 +279,34 @@ impl FormulaEvaluator {
                 aux::eval_scalar_with_aux(&p, x, y, check_periodicity)
             }
             Self::Kernel(p) => aux::eval_scalar_with_aux(p, x, y, check_periodicity),
+        }
+    }
+
+    #[inline]
+    pub fn evaluate_4_samples_with_aux(
+        &self,
+        x: [f64; 4],
+        y: [f64; 4],
+        check_periodicity: bool,
+    ) -> [(FractalSample, AuxSample); 4] {
+        match self {
+            Self::MandelFast(ev) => {
+                let p = KernelParams {
+                    formula: FormulaId::Mandel,
+                    is_julia: false,
+                    seed_re: 0.0,
+                    seed_im: 0.0,
+                    z0_offset_re: 0.0,
+                    z0_offset_im: 0.0,
+                    start_zero: false,
+                    max_iterations: ev.max_iterations,
+                    bailout_sq: ev.bailout_sq,
+                    log_bailout: ev.log_bailout,
+                    periodicity_tolerance: ev.periodicity_tolerance,
+                };
+                aux::eval_4_with_aux(&p, x, y, check_periodicity)
+            }
+            Self::Kernel(p) => aux::eval_4_with_aux(p, x, y, check_periodicity),
         }
     }
 

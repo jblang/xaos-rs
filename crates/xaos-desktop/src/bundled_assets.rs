@@ -1186,10 +1186,122 @@ pub static BUNDLED_EXAMPLES: &[BundledAsset] = &[
     },
 ];
 
+/// Entry inside a [`TutorialMenuGroup`] matching original XaoS `Help → Tutorials`.
+#[derive(Clone, Copy, Debug)]
+pub enum TutorialMenuEntry {
+    Separator,
+    Item { id: &'static str, title: &'static str },
+}
+
+/// Submenu group matching `XaoS/src/ui-hlp/menu.cpp` lines 1438–1487 verbatim.
+#[derive(Clone, Copy, Debug)]
+pub struct TutorialMenuGroup {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub items: &'static [TutorialMenuEntry],
+}
+
+pub static TUTORIAL_MENU_GROUPS: &[TutorialMenuGroup] = &[
+    TutorialMenuGroup {
+        id: "intro",
+        title: "An introduction to fractals",
+        items: &[
+            TutorialMenuEntry::Item { id: "fractal", title: "Whole story" },
+            TutorialMenuEntry::Separator,
+            TutorialMenuEntry::Item { id: "intro", title: "Introduction" },
+            TutorialMenuEntry::Item { id: "mset", title: "Mandelbrot set" },
+            TutorialMenuEntry::Item { id: "julia", title: "Julia set" },
+            TutorialMenuEntry::Item { id: "power", title: "Higher power Mandelbrots" },
+            TutorialMenuEntry::Item { id: "newton", title: "Newton's method" },
+            TutorialMenuEntry::Item { id: "barnsley", title: "Barnsley's formula" },
+            TutorialMenuEntry::Item { id: "phoenix", title: "Phoenix" },
+            TutorialMenuEntry::Item { id: "octo", title: "Octo" },
+            TutorialMenuEntry::Item { id: "magnet", title: "Magnet" },
+        ],
+    },
+    TutorialMenuGroup {
+        id: "features",
+        title: "XaoS features overview",
+        items: &[
+            TutorialMenuEntry::Item { id: "features", title: "All features" },
+            TutorialMenuEntry::Separator,
+            TutorialMenuEntry::Item { id: "outcolor", title: "Outcoloring modes" },
+            TutorialMenuEntry::Item { id: "incolor", title: "Incoloring modes" },
+            TutorialMenuEntry::Item { id: "truecol", title: "True-color coloring modes" },
+            TutorialMenuEntry::Item { id: "filter", title: "Filters" },
+            TutorialMenuEntry::Item { id: "plane", title: "Planes" },
+            TutorialMenuEntry::Item { id: "anim", title: "Animations and position files" },
+            TutorialMenuEntry::Item { id: "pert", title: "Perturbation" },
+            TutorialMenuEntry::Item { id: "palette", title: "Random palettes" },
+            TutorialMenuEntry::Item { id: "other", title: "Other noteworthy features" },
+        ],
+    },
+    TutorialMenuGroup {
+        id: "fmath",
+        title: "Math behind fractals",
+        items: &[
+            TutorialMenuEntry::Item { id: "fmath", title: "Whole story" },
+            TutorialMenuEntry::Separator,
+            TutorialMenuEntry::Item { id: "dimension", title: "The definition and fractal dimension" },
+            TutorialMenuEntry::Item { id: "escape", title: "Escape time fractals" },
+        ],
+    },
+    TutorialMenuGroup {
+        id: "otherf",
+        title: "Other fractal types in XaoS",
+        items: &[
+            TutorialMenuEntry::Item { id: "otherfr", title: "Other fractal types in XaoS" },
+            TutorialMenuEntry::Separator,
+            TutorialMenuEntry::Item { id: "trice", title: "Triceratops and Catseye fractals" },
+            TutorialMenuEntry::Item { id: "fourfr", title: "Mandelbar, Lambda, Manowar and Spider" },
+            TutorialMenuEntry::Item { id: "classic", title: "Sierpinski Gasket, S.Carpet, Koch Snowflake" },
+        ],
+    },
+    TutorialMenuGroup {
+        id: "new",
+        title: "What's new?",
+        items: &[
+            TutorialMenuEntry::Item { id: "new30", title: "What's new in 3.0?" },
+            TutorialMenuEntry::Item { id: "new40", title: "What's new in 4.0?" },
+        ],
+    },
+];
+
+pub fn find_bundled_tutorial(id: &str) -> Option<&'static BundledAsset> {
+    BUNDLED_TUTORIALS.iter().find(|t| t.id == id)
+}
+
+pub fn find_tutorial_menu_title(id: &str) -> Option<&'static str> {
+    for group in TUTORIAL_MENU_GROUPS {
+        for entry in group.items {
+            if let TutorialMenuEntry::Item { id: eid, title } = *entry {
+                if eid == id {
+                    return Some(title);
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use xaos_core::scene::SceneFile;
+
+    #[test]
+    fn all_tutorial_menu_entries_resolve_to_bundled_scripts() {
+        let mut count = 0usize;
+        for group in TUTORIAL_MENU_GROUPS {
+            for entry in group.items {
+                if let TutorialMenuEntry::Item { id, .. } = *entry {
+                    assert!(find_bundled_tutorial(id).is_some(), "tutorial menu entry '{id}' missing");
+                    count += 1;
+                }
+            }
+        }
+        assert_eq!(count, 29);
+    }
 
     #[test]
     fn all_bundled_examples_decode_cleanly() {
@@ -1200,21 +1312,130 @@ mod tests {
     }
 
     #[test]
-    fn key_bundled_tutorials_load_and_step_in_script_runtime() {
+    fn bundled_examples_preserve_xaos_palette_and_coloring_defaults() {
+        use xaos_core::palette::{OutColorMode, PaletteAlgorithm};
+        let zsig = BUNDLED_EXAMPLES.iter().find(|e| e.id == "zskovacs_zsigapro").expect("zsigapro exists");
+        let scene = SceneFile::from_json(zsig.content).expect("zsigapro parses");
+        assert_eq!(scene.state.calculation.bailout_radius_sq, 4.0);
+        assert_eq!(scene.state.palette.coloring.out_mode, OutColorMode::IterPlusImag);
+        assert_eq!(scene.state.palette.procedural_seed, Some((1034201341, PaletteAlgorithm::Xaos0)));
+        assert!(scene.state.filters.rotate.enabled);
+        let spiral = BUNDLED_EXAMPLES.iter().find(|e| e.id == "hubicka_spiral").expect("spiral exists");
+        let sp = SceneFile::from_json(spiral.content).expect("spiral parses");
+        assert_eq!(sp.state.palette.coloring.out_mode, OutColorMode::Iter);
+        assert_eq!(sp.state.calculation.manual_max_iterations, Some(590));
+        let o0 = BUNDLED_EXAMPLES.iter().find(|e| e.id == "0rfelyus_0rfel1").expect("0rfel1 exists");
+        let s0 = SceneFile::from_json(o0.content).expect("0rfel1 parses");
+        assert_eq!(s0.state.palette.coloring.out_mode, OutColorMode::Iter);
+        assert_eq!(s0.state.calculation.manual_max_iterations, Some(170));
+    }
+
+    #[test]
+    fn all_tutorial_menu_entries_load_and_step_without_errors() {
         use xaos_core::nav::SessionController;
         use xaos_core::overlay::OverlayScene;
         use crate::i18n::Localizer;
         use crate::scripting::ScriptRuntime;
         let loc = Localizer::for_locale("en-US");
-        for id in ["mset", "julia", "intro"] {
-            let tut = BUNDLED_TUTORIALS.iter().find(|t| t.id == id).expect("tutorial exists");
-            let mut rt = ScriptRuntime::new();
-            let mut session = SessionController::new();
-            let mut overlay = OverlayScene::new();
-            rt.load_script(tut.title, tut.content, &mut session, &mut overlay, &loc).unwrap_or_else(|e| panic!("tutorial {id} failed: {e}"));
-            for _ in 0..5 {
-                rt.tick(0.1, &mut session, &mut overlay, &loc, true);
+        for group in TUTORIAL_MENU_GROUPS {
+            for entry in group.items {
+                if let TutorialMenuEntry::Item { id, .. } = *entry {
+                    let tut = find_bundled_tutorial(id).expect("tutorial exists");
+                    let mut rt = ScriptRuntime::new();
+                    let mut session = SessionController::new();
+                    let mut overlay = OverlayScene::new();
+                    rt.load_script(tut.title, tut.content, &mut session, &mut overlay, &loc).unwrap_or_else(|e| panic!("tutorial {id} failed: {e}"));
+                    assert!(rt.last_error().is_none(), "tutorial {id} startup error: {:?}", rt.last_error());
+                    for _ in 0..5 {
+                        rt.tick(0.1, &mut session, &mut overlay, &loc, true);
+                    }
+                    assert!(rt.last_error().is_none(), "tutorial {id} runtime error: {:?}", rt.last_error());
+                }
             }
+        }
+    }
+
+    #[test]
+    fn intro_and_mset_fidelity() {
+        use xaos_core::nav::SessionController;
+        use xaos_core::overlay::OverlayScene;
+        use crate::i18n::Localizer;
+        use crate::scripting::ScriptRuntime;
+        let loc = Localizer::for_locale("en-US");
+        let intro = find_bundled_tutorial("intro").expect("intro exists");
+        let mut rt = ScriptRuntime::new();
+        let mut session = SessionController::new();
+        let mut overlay = OverlayScene::new();
+        rt.load_script(intro.title, intro.content, &mut session, &mut overlay, &loc).expect("intro loads");
+        assert!(overlay.screen_blanked, "intro must blank screen on keys card");
+        for _ in 0..40 { rt.tick(0.5, &mut session, &mut overlay, &loc, true); }
+        assert!(overlay.screen_blanked, "intro must blank screen on fractal title card");
+        assert_eq!(session.state().calculation.manual_max_iterations, Some(7), "intro starts Barnsley at 7 iters");
+        assert_eq!(session.effective_max_iterations(), 7);
+        let mset = find_bundled_tutorial("mset").expect("mset exists");
+        let mut rt2 = ScriptRuntime::new();
+        let mut s2 = SessionController::new();
+        let mut o2 = OverlayScene::new();
+        rt2.load_script(mset.title, mset.content, &mut s2, &mut o2, &loc).expect("mset loads");
+        assert!(mset.content.contains("setMaxIterations(1)"), "mset must step from 1 iteration");
+        assert!(mset.content.contains("setFilter(\"edge\", true)"), "mset must enable edge filter");
+    }
+
+    #[test]
+    fn outcoloring_10_distinguishes_smoothlog_from_legacy_truecolor() {
+        use xaos_core::palette::OutColorMode;
+        let outcolor = find_bundled_tutorial("outcolor").expect("outcolor exists");
+        assert!(outcolor.content.contains("out: \"smoothlog\""), "outnew.xhf (included by outcolor.xaf) must convert outcoloring 10 to smoothlog");
+        assert!(outcolor.content.contains("out: \"truecolor\""), "outcolor.xaf legacy outcoloring 10 must map to truecolor");
+        let features = find_bundled_tutorial("features").expect("features exists");
+        assert!(features.content.contains("out: \"smoothlog\""), "outnew.xhf (included by features.xaf) must convert outcoloring 10 to smoothlog");
+        assert!(features.content.contains("out: \"truecolor\""), "features.xaf (pert/truecol) legacy outcoloring 10 must map to truecolor");
+        let tc1 = BUNDLED_EXAMPLES.iter().find(|e| e.id == "hubicka_truecol1").expect("hubicka_truecol1 exists");
+        let tc1_scene = SceneFile::from_json(tc1.content).expect("hubicka_truecol1 parses");
+        assert_eq!(tc1_scene.state.palette.coloring.out_mode, OutColorMode::TrueColor);
+        let other = find_bundled_tutorial("other").expect("other exists");
+        assert!(other.content.contains("setBailout(0.4)"), "other.xaf must preserve sub-4 bailout values");
+        let trice = find_bundled_tutorial("trice").expect("trice exists");
+        assert!(trice.content.contains("setBailout(1.0)"), "trice.xaf must preserve bailout 1.0");
+    }
+
+    #[test]
+    fn bundled_examples_honor_xaos_formula_default_julia_mode_and_seeds() {
+        use xaos_core::fractal::{FormulaId, FractalMode, PlaneTransform};
+        use xaos_core::palette::OutColorMode;
+        let lk = BUNDLED_EXAMPLES.iter().find(|e| e.id == "zskovacs_light_kovzsi").expect("light_kovzsi exists");
+        let lk_scene = SceneFile::from_json(lk.content).expect("light_kovzsi parses");
+        assert_eq!(lk_scene.state.formula, FormulaId::Barnsley);
+        assert_eq!(lk_scene.state.plane, PlaneTransform::InvMu);
+        assert_eq!(lk_scene.state.palette.coloring.out_mode, OutColorMode::IterPlusReal);
+        assert_eq!(lk_scene.state.calculation.bailout_radius_sq, 4.0);
+        match &lk_scene.state.mode {
+            FractalMode::Julia { seed_re, seed_im } => {
+                assert!((seed_re.to_f64() - 1.0485101744186047).abs() < 1e-12);
+                assert!((seed_im.to_f64() - (-0.04166666666666667)).abs() < 1e-12);
+            }
+            FractalMode::Parameter => panic!("light_kovzsi must be Julia mode"),
+        }
+        let b9 = BUNDLED_EXAMPLES.iter().find(|e| e.id == "hubicka_barnsl9").expect("barnsl9 exists");
+        let b9_scene = SceneFile::from_json(b9.content).expect("barnsl9 parses");
+        assert!(!b9_scene.state.mode.is_julia(), "barnsl9 has explicit (julia #f)");
+        let d7 = BUNDLED_EXAMPLES.iter().find(|e| e.id == "hubicka_3d7").expect("3d7 exists");
+        let d7_scene = SceneFile::from_json(d7.content).expect("3d7 parses");
+        match &d7_scene.state.mode {
+            FractalMode::Julia { seed_re, seed_im } => {
+                assert!((seed_re.to_f64() - 0.56667).abs() < 1e-6);
+                assert!((seed_im.to_f64() - (-0.5)).abs() < 1e-6);
+            }
+            FractalMode::Parameter => panic!("3d7 (phoenix) must default to Julia mode"),
+        }
+        let cig = BUNDLED_EXAMPLES.iter().find(|e| e.id == "rezocrypt_cigarettes").expect("cigarettes exists");
+        let cig_scene = SceneFile::from_json(cig.content).expect("cigarettes parses");
+        match &cig_scene.state.mode {
+            FractalMode::Julia { seed_re, seed_im } => {
+                assert!((seed_re.to_f64() - 1.0).abs() < 1e-9);
+                assert!((seed_im.to_f64() - 0.0).abs() < 1e-9);
+            }
+            FractalMode::Parameter => panic!("cigarettes (beryl) must default to Julia mode"),
         }
     }
 }

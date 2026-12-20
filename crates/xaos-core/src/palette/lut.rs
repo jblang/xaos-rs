@@ -371,9 +371,50 @@ impl TrueColorPalette {
         unpack_rgb(self.colors[wrapped + 1])
     }
 
+    /// Builds a [`TrueColorPalette`] directly from a precomputed table whose entry `0`
+    /// is the interior color and entries `1..` form the cyclic exterior LUT.
+    pub fn from_raw_colors(mut colors: Vec<TrueColor>) -> Self {
+        if colors.len() < 2 {
+            colors = vec![colors.first().copied().unwrap_or(0x0000_0000), 0x00FF_FFFF];
+        }
+        let cycle_len = (colors.len() - 1) as u32;
+        Self {
+            colors,
+            cycle_len,
+            fastmod_m: Self::compute_fastmod(cycle_len),
+        }
+    }
+
     /// Builds XaoS's default smooth palette (`mkdefaultpalette` / `mksmooth` in `palette.cpp`).
     pub fn xaos_default() -> Self {
-        Self::from_stops(&DEFAULT_STOPS, DEFAULT_SEGMENT_SIZE)
+        let seg = DEFAULT_SEGMENT_SIZE;
+        let n = DEFAULT_STOPS.len();
+        let mut colors = Vec::with_capacity(n * seg + 1);
+        for i in 0..n {
+            let c0 = DEFAULT_STOPS[i];
+            let c1 = DEFAULT_STOPS[(i + 1) % n];
+            let mut r = c0[0] as f32;
+            let mut g = c0[1] as f32;
+            let mut b = c0[2] as f32;
+            let rs = (c1[0] as i32 as f32 - r) / seg as f32;
+            let gs = (c1[1] as i32 as f32 - g) / seg as f32;
+            let bs = (c1[2] as i32 as f32 - b) / seg as f32;
+            for _ in 0..seg {
+                colors.push(pack_rgb(
+                    r.clamp(0.0, 255.0) as u8,
+                    g.clamp(0.0, 255.0) as u8,
+                    b.clamp(0.0, 255.0) as u8,
+                ));
+                r += rs;
+                g += gs;
+                b += bs;
+            }
+        }
+        // Match XaoS `mksmooth` wrapping so `colors.len() == 31 * 8 + 1 == 249` (`cycle_len == 248`)
+        // with `colors[0]` interior black and `colors[248]` wrapping back to `DEFAULT_STOPS[0]`.
+        let wrap = DEFAULT_STOPS[0];
+        colors.push(pack_rgb(wrap[0], wrap[1], wrap[2]));
+        Self::from_raw_colors(colors)
     }
 
     /// High-contrast blue-white-amber cyclic palette.

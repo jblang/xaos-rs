@@ -22,8 +22,12 @@
 
 use core::f32::consts::TAU;
 
-use super::lut::{GradientStop, PaletteSpec, TrueColorPalette, DEFAULT_SEGMENT_SIZE};
-use super::oklab::{oklch_to_rgb, InterpolationSpace};
+use super::lut::{pack_rgb, GradientStop, PaletteSpec, TrueColor, TrueColorPalette};
+use super::oklab::{interpolate_rgb, oklch_to_rgb, InterpolationSpace};
+
+const XAOS_MAX_ENTRIES: usize = 65_536;
+const XAOS_MAX_NSEGMENTS: usize = 4_096;
+const MYLONG_MAX: f64 = 0x00ff_ffff as f64;
 
 /// Procedural palette generation algorithm.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -129,20 +133,41 @@ fn xaos_hsv_to_rgb(h: i32, s: i32, v: i32) -> [u8; 3] {
     ]
 }
 
-fn generate_xaos_stops(seed: u32, algorithm: PaletteAlgorithm) -> Vec<[u8; 3]> {
-    const N: usize = 31;
+fn generate_xaos_palette(
+    seed: u32,
+    algorithm: PaletteAlgorithm,
+    interpolation: InterpolationSpace,
+) -> (PaletteSpec, TrueColorPalette) {
     let mut rng = XaosLcg::new(seed);
     let seed2 = rng.next();
     let whitemode = (rng.next() % 2) != 0;
-    let mut rng = XaosLcg::new(seed2);
 
-    let mut colors = vec![[0u8; 3]; N];
+    let mut rrandom = |bound: i32| -> i32 {
+        ((rng.next() as f64 / MYLONG_MAX) * (bound as f64)) as i32
+    };
+    let qq = 255_i32;
+    let mut seg = rrandom(qq / 3 + 4);
+    seg += rrandom(qq / 3 + 4);
+    seg += rrandom(qq / 3 + 4);
+    seg += rrandom(qq / 3 + 4);
+    let mut segmentsize = (seg / 2 - qq / 3 + 3).abs();
+    if segmentsize < 8 {
+        segmentsize = 8;
+    }
+    if segmentsize > (XAOS_MAX_ENTRIES as i32) / 3 {
+        segmentsize = (XAOS_MAX_ENTRIES as i32) / 3;
+    }
+    let setsegments = ((XAOS_MAX_ENTRIES as i32 + segmentsize - 5) / segmentsize).max(1) as usize;
+    let nsegments = setsegments.min(XAOS_MAX_NSEGMENTS);
+
+    let mut rng = XaosLcg::new(seed2);
+    let mut colors = vec![[0u8; 3]; nsegments];
     match algorithm {
         PaletteAlgorithm::Xaos0 => {
             if whitemode {
                 colors[0] = [255, 255, 255];
                 let mut i = 0;
-                while i < N {
+                while i < nsegments {
                     if i != 0 {
                         colors[i] = [
                             (rng.next() % 256) as u8,
@@ -150,7 +175,7 @@ fn generate_xaos_stops(seed: u32, algorithm: PaletteAlgorithm) -> Vec<[u8; 3]> {
                             (rng.next() % 256) as u8,
                         ];
                     }
-                    if i + 1 < N {
+                    if i + 1 < nsegments {
                         colors[i + 1] = [
                             (rng.next() % 35) as u8,
                             (rng.next() % 35) as u8,
@@ -161,13 +186,13 @@ fn generate_xaos_stops(seed: u32, algorithm: PaletteAlgorithm) -> Vec<[u8; 3]> {
                 }
             } else {
                 let mut i = 0;
-                while i < N {
+                while i < nsegments {
                     colors[i] = [
                         (rng.next() % 35) as u8,
                         (rng.next() % 35) as u8,
                         (rng.next() % 35) as u8,
                     ];
-                    if i + 1 < N {
+                    if i + 1 < nsegments {
                         colors[i + 1] = [
                             (rng.next() % 256) as u8,
                             (rng.next() % 256) as u8,
@@ -176,6 +201,11 @@ fn generate_xaos_stops(seed: u32, algorithm: PaletteAlgorithm) -> Vec<[u8; 3]> {
                     }
                     i += 2;
                 }
+            }
+            // Matches XaoS `randomize_segments`: `for (i = 0; i < nsegments; i += 2)` ends with
+            // `i == nsegments` when even (so `colors[i - 1]` is `colors[nsegments - 1]`).
+            if nsegments > 0 && nsegments % 2 == 0 {
+                colors[nsegments - 1] = colors[0];
             }
         }
         PaletteAlgorithm::Xaos1 => {
@@ -193,6 +223,9 @@ fn generate_xaos_stops(seed: u32, algorithm: PaletteAlgorithm) -> Vec<[u8; 3]> {
                         (rng.next() % 256) as u8,
                     ];
                 }
+            }
+            if nsegments > 0 {
+                colors[nsegments - 1] = colors[0];
             }
         }
         PaletteAlgorithm::Xaos2 | PaletteAlgorithm::OklchHarmonic => {
@@ -216,10 +249,78 @@ fn generate_xaos_stops(seed: u32, algorithm: PaletteAlgorithm) -> Vec<[u8; 3]> {
                     *slot = xaos_hsv_to_rgb(h, s, v);
                 }
             }
+            if nsegments > 0 {
+                colors[nsegments - 1] = colors[0];
+            }
         }
     }
-    colors[N - 1] = colors[0];
-    colors
+
+    let mut pixels: Vec<TrueColor> = Vec::with_capacity(XAOS_MAX_ENTRIES);
+    let seg_usize = segmentsize as usize;
+    for i in 0..setsegments {
+        let seg_len = if i == setsegments - 1 {
+            XAOS_MAX_ENTRIES
+                .saturating_sub(pixels.len())
+                .saturating_sub(2)
+        } else {
+            seg_usize
+        };
+        if seg_len == 0 {
+            break;
+        }
+        let c0 = colors[i % nsegments];
+        let c1 = colors[((i + 1) % setsegments) % nsegments];
+        if interpolation == InterpolationSpace::Srgb {
+            let mut r = c0[0] as f32;
+            let mut g = c0[1] as f32;
+            let mut b = c0[2] as f32;
+            let denom = seg_len as f32;
+            let rs = (c1[0] as i32 as f32 - r) / denom;
+            let gs = (c1[1] as i32 as f32 - g) / denom;
+            let bs = (c1[2] as i32 as f32 - b) / denom;
+            for _ in 0..seg_len {
+                if pixels.len() >= XAOS_MAX_ENTRIES {
+                    break;
+                }
+                pixels.push(pack_rgb(
+                    r.clamp(0.0, 255.0) as u8,
+                    g.clamp(0.0, 255.0) as u8,
+                    b.clamp(0.0, 255.0) as u8,
+                ));
+                r += rs;
+                g += gs;
+                b += bs;
+            }
+        } else {
+            for y in 0..seg_len {
+                if pixels.len() >= XAOS_MAX_ENTRIES {
+                    break;
+                }
+                let t = y as f32 / seg_len as f32;
+                let [r, g, b] = interpolate_rgb(c0, c1, t, interpolation);
+                pixels.push(pack_rgb(r, g, b));
+            }
+        }
+    }
+    let lut = TrueColorPalette::from_raw_colors(pixels);
+
+    let preview_count = nsegments.min(31);
+    let stops = colors[..preview_count]
+        .iter()
+        .enumerate()
+        .map(|(idx, &rgb)| GradientStop {
+            pos: idx as f32 / preview_count as f32,
+            rgb,
+        })
+        .collect();
+    let spec = PaletteSpec {
+        name: format!("{} #{seed}", algorithm.display_name()),
+        interior_rgb: colors[0],
+        stops,
+        lut_size: (preview_count * seg_usize).clamp(1, 2048),
+        interpolation,
+    };
+    (spec, lut)
 }
 
 fn generate_oklch_harmonic_spec(seed: u32, interpolation: InterpolationSpace) -> PaletteSpec {
@@ -275,11 +376,7 @@ pub fn generate_procedural_palette(
             (spec, lut)
         }
         PaletteAlgorithm::Xaos0 | PaletteAlgorithm::Xaos1 | PaletteAlgorithm::Xaos2 => {
-            let raw = generate_xaos_stops(seed, algorithm);
-            let name = format!("{} #{seed}", algorithm.display_name());
-            let spec = PaletteSpec::from_even_stops(name, &raw, DEFAULT_SEGMENT_SIZE, interpolation);
-            let lut = spec.build();
-            (spec, lut)
+            generate_xaos_palette(seed, algorithm, interpolation)
         }
     }
 }

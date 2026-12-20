@@ -7,11 +7,15 @@
   },
   "formula": {
     "id": "phoenix",
-    "mode": "parameter",
+    "mode": "julia",
     "plane": "mu",
     "z0_offset": [
       0.0,
       0.0
+    ],
+    "julia_seed": [
+      "0.1901522684107088305",
+      "0.76657698818178892958"
     ]
   },
   "view": {
@@ -22,7 +26,7 @@
   },
   "calculation": {
     "iter_multiplier": 1.0,
-    "bailout_sq": 256.0,
+    "bailout_sq": 4.0,
     "periodicity": true,
     "solid_guess_range": 3,
     "adaptive_solid_guess": true,
@@ -32,18 +36,25 @@
   "coloring": {
     "out": "iter+real",
     "in": "zero",
-    "out_tcolor": 1,
-    "in_tcolor": 1,
+    "out_tcolor": 0,
+    "in_tcolor": 0,
     "de_shading": false,
     "palette": {
       "preset": 0,
       "interpolation": "srgb",
       "phase": 0.0,
       "cycle_enabled": false,
-      "cycle_speed": 18.0,
+      "cycle_speed": 30.0,
       "procedural_seed": 1283437285,
       "procedural_algo": "xaos-0"
     }
   },
-  "filters": []
+  "filters": [
+    {
+      "id": "rotate",
+      "mode": "exact",
+      "angle_rad": -2.7141615197763818,
+      "continuous_speed_rad": 0.0
+    }
+  ]
 }

@@ -36,7 +36,8 @@ use xaos_core::scene::{SceneFile, SceneMeta};
 use xaos_core::scripting::SessionRecorder;
 use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
 
-use crate::commands::{CommandRegistry, KeyCode, Modifiers, Shortcut, UiEffect};
+use crate::bundled_assets::{find_bundled_tutorial, find_tutorial_menu_title};
+use crate::commands::{Command, CommandRegistry, KeyCode, Modifiers, Shortcut, UiEffect};
 use crate::gui::hud::{self, HudAction};
 use crate::gui::inspector::{self, ScriptUiAction, ScriptUiState};
 use crate::gui::js_console::{show_playback_bar, JsConsoleDrawer, PlaybackAction};
@@ -124,6 +125,17 @@ pub fn translate_egui_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<
     Some(Shortcut::new(mods, key_code))
 }
 
+fn is_zoom_control_command(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::ResetView
+            | Command::SpeedUp
+            | Command::SpeedDown
+            | Command::ToggleAutopilot
+            | Command::CancelAutoZoom
+    )
+}
+
 /// Primary `eframe` studio shell hosting the full-bleed canvas, render worker,
 /// clickable HUD pill, direct-manipulation canvas tools, lean menu bar,
 /// Command Palette, drag-and-drop hooks, and collapsible Inspector.
@@ -154,6 +166,8 @@ pub struct XaosApp {
     last_hover_complex: Option<(BigFixed, BigFixed)>,
     last_fb_size: (usize, usize),
     request_gen: u64,
+    last_completed_gen: u64,
+    last_frame_has_pending_work: bool,
     zen_mode: bool,
     zen_hint_until: Option<Instant>,
     fullscreen: bool,
@@ -279,6 +293,8 @@ impl XaosApp {
 
         let mut script_runtime = ScriptRuntime::new();
         if let Some((title, src)) = initial_script {
+            session.cancel_auto_zoom();
+            session.set_autopilot(false);
             if let Err(e) = script_runtime.load_script(
                 title.clone(),
                 src,
@@ -320,6 +336,8 @@ impl XaosApp {
             last_hover_complex: None,
             last_fb_size: (0, 0),
             request_gen: 0,
+            last_completed_gen: 0,
+            last_frame_has_pending_work: false,
             zen_mode: false,
             zen_hint_until: None,
             fullscreen: false,
@@ -337,6 +355,22 @@ impl XaosApp {
 
     fn show_toast(&mut self, msg: impl Into<String>) {
         self.overlay_scene.push_toast(msg, TOAST_DURATION_SECS);
+    }
+
+    fn stop_interactive_zoom_for_playback(&mut self) {
+        self.tools.cancel_zoom_box();
+        self.session.cancel_auto_zoom();
+        self.session.set_autopilot(false);
+    }
+
+    fn dispatch_command(&mut self, cmd: &Command, ctx: &egui::Context, err_prefix: &str) {
+        if self.script_runtime.is_running() && is_zoom_control_command(cmd) {
+            return;
+        }
+        match self.commands.dispatch(cmd, &mut self.session) {
+            Ok(effect) => self.apply_ui_effect(effect, ctx),
+            Err(e) => self.show_toast(format!("{err_prefix}: {e}")),
+        }
     }
 
     fn apply_ui_effect(&mut self, effect: UiEffect, ctx: &egui::Context) {
@@ -523,6 +557,24 @@ impl XaosApp {
             UiEffect::ShowShortcuts => {
                 self.show_shortcuts = !self.show_shortcuts;
             }
+            UiEffect::PlayTutorial(id) => {
+                if let Some(tut) = find_bundled_tutorial(&id) {
+                    let display_title = find_tutorial_menu_title(&id).unwrap_or(tut.title);
+                    self.stop_interactive_zoom_for_playback();
+                    match self.script_runtime.load_script(
+                        display_title,
+                        tut.content,
+                        &mut self.session,
+                        &mut self.overlay_scene,
+                        &self.localizer,
+                    ) {
+                        Ok(()) => self.show_toast(format!("Tutorial: {display_title}")),
+                        Err(e) => self.show_toast(format!("Tutorial error: {e}")),
+                    }
+                } else {
+                    self.show_toast(format!("Unknown tutorial '{id}'"));
+                }
+            }
             UiEffect::ToggleJuliaMode => {
                 self.session
                     .toggle_julia_mode(self.last_hover_complex.clone());
@@ -573,18 +625,6 @@ impl XaosApp {
         };
         for action in actions {
             match action {
-                ScriptUiAction::PlayTutorial { title, source } => {
-                    match self.script_runtime.load_script(
-                        title.clone(),
-                        source,
-                        &mut self.session,
-                        &mut self.overlay_scene,
-                        &self.localizer,
-                    ) {
-                        Ok(()) => self.show_toast(format!("Tutorial: {title}")),
-                        Err(e) => self.show_toast(format!("Tutorial error: {e}")),
-                    }
-                }
                 ScriptUiAction::LoadExample { title, json } => match SceneFile::from_json(&json) {
                     Ok(scene) => {
                         self.script_runtime.cancel(&mut self.overlay_scene);
@@ -599,6 +639,7 @@ impl XaosApp {
                 }
                 ScriptUiAction::PlayRecorded => {
                     if let Some(src) = self.last_recorded_script.clone() {
+                        self.stop_interactive_zoom_for_playback();
                         match self.script_runtime.load_script(
                             "Recorded Session",
                             src,
@@ -648,16 +689,19 @@ impl XaosApp {
                 return;
             };
             match text_res {
-                Ok(src) => match self.script_runtime.load_script(
-                    file.name.clone(),
-                    src,
-                    &mut self.session,
-                    &mut self.overlay_scene,
-                    &self.localizer,
-                ) {
-                    Ok(()) => self.show_toast(format!("Running '{}'", file.name)),
-                    Err(e) => self.show_toast(format!("Script error: {e}")),
-                },
+                Ok(src) => {
+                    self.stop_interactive_zoom_for_playback();
+                    match self.script_runtime.load_script(
+                        file.name.clone(),
+                        src,
+                        &mut self.session,
+                        &mut self.overlay_scene,
+                        &self.localizer,
+                    ) {
+                        Ok(()) => self.show_toast(format!("Running '{}'", file.name)),
+                        Err(e) => self.show_toast(format!("Script error: {e}")),
+                    }
+                }
                 Err(e) => self.show_toast(format!("Open script error: {e}")),
             }
             return;
@@ -674,6 +718,8 @@ impl XaosApp {
 
     fn poll_render_worker(&mut self, ctx: &egui::Context) {
         if let Some(frame) = self.render_worker.take_latest_frame() {
+            self.last_completed_gen = self.last_completed_gen.max(frame.generation);
+            self.last_frame_has_pending_work = frame.has_pending_work;
             self.session.record_frame_stats(frame.stats, frame.frame_ms);
             if let Some((best, score)) = frame.autopilot_score {
                 self.session.observe_autopilot_score(best, score);
@@ -695,9 +741,19 @@ impl XaosApp {
 
     fn poll_native_menus(&mut self, ctx: &egui::Context) {
         for id in self.menu_bar.poll_native_events() {
-            match self.commands.dispatch_by_id(&id, &mut self.session) {
-                Ok(effect) => self.apply_ui_effect(effect, ctx),
-                Err(e) => self.show_toast(format!("Menu command error: {e}")),
+            if let Some(cmd) = self
+                .commands
+                .specs()
+                .iter()
+                .find(|s| s.id == id)
+                .map(|s| s.command.clone())
+            {
+                self.dispatch_command(&cmd, ctx, "Menu command error");
+            } else {
+                match self.commands.dispatch_by_id(&id, &mut self.session) {
+                    Ok(effect) => self.apply_ui_effect(effect, ctx),
+                    Err(e) => self.show_toast(format!("Menu command error: {e}")),
+                }
             }
         }
     }
@@ -730,9 +786,7 @@ impl XaosApp {
             let tab_sc = Shortcut::single(KeyCode::Tab);
             if let Some(spec) = self.commands.lookup_shortcut(tab_sc, false) {
                 let cmd = spec.command.clone();
-                if let Ok(effect) = self.commands.dispatch(&cmd, &mut self.session) {
-                    self.apply_ui_effect(effect, ctx);
-                }
+                self.dispatch_command(&cmd, ctx, "Command error");
             }
         }
 
@@ -783,10 +837,7 @@ impl XaosApp {
                 continue;
             };
             let cmd = spec.command.clone();
-            match self.commands.dispatch(&cmd, &mut self.session) {
-                Ok(effect) => self.apply_ui_effect(effect, ctx),
-                Err(e) => self.show_toast(format!("Command error: {e}")),
-            }
+            self.dispatch_command(&cmd, ctx, "Command error");
         }
     }
 
@@ -988,6 +1039,8 @@ impl XaosApp {
                     jg.last_rect = Some(complex_rect.clone());
                     if let FractalMode::Julia { seed_re, seed_im } = &self.session.state().mode {
                         jg.seed = (seed_re.to_f64(), seed_im.to_f64());
+                    } else if let Some(s) = self.session.state().scripted_julia_seed {
+                        jg.seed = s;
                     } else if !jg.locked {
                         if let Some(s) = hovered_f64 {
                             jg.seed = s;
@@ -1042,7 +1095,7 @@ impl XaosApp {
                     &overlay_ctx,
                     &mut self.session,
                     dt,
-                    modal_open || pip_hovered,
+                    modal_open || pip_hovered || self.script_runtime.is_running(),
                 );
                 moved = tool_res.moved;
                 interactive = tool_res.interactive;
@@ -1295,10 +1348,7 @@ impl XaosApp {
             .command_palette
             .show(ctx, &self.commands, &self.localizer)
         {
-            match self.commands.dispatch(&cmd, &mut self.session) {
-                Ok(effect) => self.apply_ui_effect(effect, ctx),
-                Err(e) => self.show_toast(format!("Command error: {e}")),
-            }
+            self.dispatch_command(&cmd, ctx, "Command error");
         }
 
         let prefs_out = prefs_dialog::show_preferences_dialog(
@@ -1421,10 +1471,7 @@ impl eframe::App for XaosApp {
             &self.localizer,
             self.zen_mode,
         ) {
-            match self.commands.dispatch(&cmd, &mut self.session) {
-                Ok(effect) => self.apply_ui_effect(effect, ctx),
-                Err(e) => self.show_toast(format!("Menu command error: {e}")),
-            }
+            self.dispatch_command(&cmd, ctx, "Menu command error");
         }
 
         self.render_inspector_sidebar(ctx);
@@ -1456,6 +1503,7 @@ impl eframe::App for XaosApp {
                 canvas_rect,
                 &title,
                 self.script_runtime.elapsed_secs(),
+                self.script_runtime.total_duration_secs(),
                 self.script_runtime.is_paused(),
                 self.script_runtime.speed(),
             ) {
@@ -1485,7 +1533,10 @@ impl eframe::App for XaosApp {
             }
         }
         self.process_script_ui_actions();
-        let render_complete = !self.session.last_stats().incomplete;
+        let render_complete = self.last_completed_gen >= self.request_gen
+            && !self.session.dirty_flags().any()
+            && !self.session.last_stats().incomplete
+            && !self.last_frame_has_pending_work;
         let script_active = self.script_runtime.tick(
             dt,
             &mut self.session,
@@ -1497,7 +1548,8 @@ impl eframe::App for XaosApp {
             self.recorder.record_snapshot(dt, self.session.state());
         }
         self.render_modals(ctx);
-        self.maybe_submit_render(fb_size, moved, interactive);
+        let interactive_render = interactive || self.script_runtime.is_animating_view();
+        self.maybe_submit_render(fb_size, moved, interactive_render);
 
         let cont_rot = self.session.state().filters.rotate.enabled
             && self.session.state().filters.rotate.continuous_speed_rad.abs() > 1e-6;
@@ -1608,5 +1660,26 @@ mod tests {
             reg.lookup_shortcut(cmd_k, true).map(|s| s.id.as_str()),
             Some("window.command-palette")
         );
+    }
+
+    #[test]
+    fn zoom_control_commands_are_classified_for_playback_gating() {
+        for cmd in [
+            Command::ResetView,
+            Command::SpeedUp,
+            Command::SpeedDown,
+            Command::ToggleAutopilot,
+            Command::CancelAutoZoom,
+        ] {
+            assert!(is_zoom_control_command(&cmd), "{cmd:?} should be gated during playback");
+        }
+        for cmd in [
+            Command::ToggleZenMode,
+            Command::ToggleInspector,
+            Command::ToggleFullscreen,
+            Command::PlayTutorial("intro".to_string()),
+        ] {
+            assert!(!is_zoom_control_command(&cmd), "{cmd:?} should remain available during playback");
+        }
     }
 }

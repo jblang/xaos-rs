@@ -73,6 +73,8 @@ impl OverlayColor {
 pub enum OverlayPoint {
     /// Normalized screen coordinates `[0.0, 1.0]` (top-left origin).
     Screen { x: f64, y: f64 },
+    /// Aspect-preserving centered square coordinates (`[0,1]×[0,1]` mapped by `min(w, h)`).
+    Scaled { x: f64, y: f64 },
     /// Centered window coordinates `[-1.0, 1.0]` (`(0, 0)` at center).
     Window { x: f64, y: f64 },
     /// Arbitrary-precision complex-plane coordinates anchored in [`BigFixed`].
@@ -87,6 +89,15 @@ impl OverlayPoint {
         }
         let (u, v) = match self {
             Self::Screen { x, y } => (*x, *y),
+            Self::Scaled { x, y } => {
+                if !(x.is_finite() && y.is_finite()) || x.abs() > 1e6 || y.abs() > 1e6 {
+                    return None;
+                }
+                let scale = width.min(height);
+                let px = width * 0.5 + (*x - 0.5) * scale;
+                let py = height * 0.5 + (*y - 0.5) * scale;
+                return Some((px, py));
+            }
             Self::Window { x, y } => (*x * 0.5 + 0.5, *y * 0.5 + 0.5),
             Self::Complex { re, im } => {
                 let span_x = 2.0 * rect.half_width;
@@ -153,7 +164,7 @@ impl TextItem {
             h_align: TextAlignH::Center,
             v_align: TextAlignV::Bottom,
             color: OverlayColor::rgba(244, 246, 252, 245),
-            font_size: 16.0,
+            font_size: 18.0,
             alpha: 1.0,
         }
     }
@@ -573,6 +584,7 @@ pub struct OverlayScene {
     pub grid: GridOverlay,
     pub status_mode: StatusMode,
     pub hide_messages: bool,
+    pub screen_blanked: bool,
     pub toasts: ToastQueue,
     pub lines: Vec<LineItem>,
     pub subtitles: Vec<TextItem>,
@@ -626,12 +638,34 @@ impl OverlayScene {
     }
 
     pub fn set_subtitle(&mut self, text: impl Into<String>) {
-        self.subtitles.clear();
-        self.subtitles.push(TextItem::subtitle(text));
+        self.set_subtitle_slot(TextItem::subtitle(text));
+    }
+
+    /// Updates one of XaoS's 3 independent vertical text slots (`Top`, `Center`, `Bottom`).
+    /// An empty `item.text` removes only that slot without affecting `screen_blanked` or lines.
+    pub fn set_subtitle_slot(&mut self, item: TextItem) {
+        self.subtitles.retain(|s| s.v_align != item.v_align);
+        if !item.text.is_empty() {
+            self.subtitles.push(item);
+        }
     }
 
     pub fn clear_subtitles(&mut self) {
         self.subtitles.clear();
+    }
+
+    /// Exact XaoS `(clearscreen)` semantics: blanks the canvas black and clears text and lines.
+    pub fn clear_screen(&mut self) {
+        self.screen_blanked = true;
+        self.subtitles.clear();
+        self.lines.clear();
+    }
+
+    /// Exact XaoS `(display)` semantics: unblanks the canvas and clears text and lines.
+    pub fn display(&mut self) {
+        self.screen_blanked = false;
+        self.subtitles.clear();
+        self.lines.clear();
     }
 }
 
@@ -776,5 +810,51 @@ mod tests {
 
         scene.tick(2.0);
         assert!(scene.toasts.is_empty());
+    }
+
+    #[test]
+    fn scaled_point_clear_screen_display_and_subtitle_slots() {
+        let vp = Viewport::mandelbrot_default();
+        let rect = vp.complex_rect(1600, 900);
+        let center = OverlayPoint::Scaled { x: 0.5, y: 0.5 }
+            .project(&rect, 1600.0, 900.0)
+            .expect("center projects");
+        assert!((center.0 - 800.0).abs() < 1e-6);
+        assert!((center.1 - 450.0).abs() < 1e-6);
+
+        let left = OverlayPoint::Scaled { x: 0.0, y: 0.5 }
+            .project(&rect, 1600.0, 900.0)
+            .expect("left projects");
+        assert!((left.0 - 350.0).abs() < 1e-6);
+        assert!((left.1 - 450.0).abs() < 1e-6);
+
+        let mut scene = OverlayScene::new();
+        scene.clear_screen();
+        assert!(scene.screen_blanked);
+        let mut top = TextItem::subtitle("Top");
+        top.v_align = TextAlignV::Top;
+        let mut mid = TextItem::subtitle("Center");
+        mid.v_align = TextAlignV::Center;
+        let mut bot = TextItem::subtitle("Bottom");
+        bot.v_align = TextAlignV::Bottom;
+        scene.set_subtitle_slot(top);
+        scene.set_subtitle_slot(mid);
+        scene.set_subtitle_slot(bot);
+        assert_eq!(scene.subtitles.len(), 3);
+
+        let mut clear_mid = TextItem::subtitle("");
+        clear_mid.v_align = TextAlignV::Center;
+        scene.set_subtitle_slot(clear_mid);
+        assert_eq!(scene.subtitles.len(), 2);
+        assert!(scene.screen_blanked);
+
+        let mut fb = vec![0x00FF_0000_u32; 8 * 6];
+        render_overlay_scene_cpu(&scene, &rect, 8, 6, &mut fb);
+        assert!(fb.iter().all(|&p| p == 0), "screen_blanked must clear canvas to black");
+
+        scene.display();
+        assert!(!scene.screen_blanked);
+        assert!(scene.subtitles.is_empty());
+        assert!(scene.lines.is_empty());
     }
 }

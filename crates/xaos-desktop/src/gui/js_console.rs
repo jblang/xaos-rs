@@ -181,17 +181,30 @@ impl JsConsoleDrawer {
     }
 }
 
+fn format_mm_ss(secs: f64) -> String {
+    let total = secs.max(0.0).floor() as u64;
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let s = total % 60;
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
 /// Floating compact playback bar displayed while a `.js` tutorial or script runs.
 pub fn show_playback_bar(
     ctx: &egui::Context,
     canvas_rect: Rect,
     title: &str,
     elapsed_secs: f64,
+    total_duration_secs: Option<f64>,
     paused: bool,
     speed: f64,
 ) -> Option<PlaybackAction> {
     let mut action = None;
-    let bar_pos = Pos2::new(canvas_rect.center().x - 210.0, canvas_rect.min.y + 14.0);
+    let bar_pos = Pos2::new(canvas_rect.center().x - 240.0, canvas_rect.min.y + 14.0);
 
     let frame = Frame::NONE
         .fill(Color32::from_rgba_unmultiplied(16, 18, 24, 224))
@@ -230,7 +243,10 @@ pub fn show_playback_bar(
                     ui.separator();
 
                     let mut scrub = elapsed_secs.max(0.0);
-                    let max_t = (elapsed_secs + 10.0).max(30.0);
+                    let max_t = match total_duration_secs {
+                        Some(total) if total.is_finite() && total > 0.0 => total.max(scrub),
+                        _ => (scrub + 10.0).max(30.0),
+                    };
                     if ui
                         .add(
                             egui::Slider::new(&mut scrub, 0.0_f64..=max_t)
@@ -241,8 +257,14 @@ pub fn show_playback_bar(
                     {
                         action = Some(PlaybackAction::Seek(scrub));
                     }
+                    let time_label = match total_duration_secs {
+                        Some(total) if total.is_finite() && total > 0.0 => {
+                            format!("{} / {}", format_mm_ss(elapsed_secs), format_mm_ss(total))
+                        }
+                        _ => format_mm_ss(elapsed_secs),
+                    };
                     ui.label(
-                        RichText::new(format!("{elapsed_secs:.1}s"))
+                        RichText::new(time_label)
                             .monospace()
                             .small()
                             .color(Color32::from_rgb(210, 218, 232)),

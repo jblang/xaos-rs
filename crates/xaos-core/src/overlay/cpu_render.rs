@@ -119,7 +119,11 @@ pub fn render_overlay_scene_cpu(
     let wf = width as f64;
     let hf = height as f64;
 
-    if scene.grid.enabled {
+    if scene.screen_blanked {
+        pixels[..width * height].fill(0);
+    }
+
+    if scene.grid.enabled && !scene.screen_blanked {
         for line in scene.grid.project(rect, wf, hf) {
             let color = if line.is_axis {
                 scene.grid.axis_color

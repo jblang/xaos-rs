@@ -348,13 +348,13 @@ impl SceneFile {
         if let Some(calc) = root.get("calculation") {
             if let Some(mi) = calc.get("max_iterations").and_then(|v| v.as_u64()) {
                 state.calculation.manual_max_iterations =
-                    Some((mi as u32).clamp(64, state.calculation.max_iterations_cap));
+                    Some((mi as u32).clamp(1, state.calculation.max_iterations_cap));
             }
             if let Some(im) = calc.get("iter_multiplier").and_then(|v| v.as_f64()) {
                 state.calculation.iter_multiplier = im.clamp(0.25, 8.0);
             }
             if let Some(b) = calc.get("bailout_sq").and_then(|v| v.as_f64()) {
-                if b >= 4.0 {
+                if b.is_finite() && b >= 0.0 {
                     state.calculation.bailout_radius_sq = b;
                 }
             }
@@ -435,6 +435,14 @@ impl SceneFile {
         // Filters.
         if let Some(filters) = root.get("filters").and_then(|v| v.as_array()) {
             state.filters = decode_filters(filters)?;
+        }
+        if !state.filters.rotate.enabled && state.angle_rad.is_finite() {
+            let wrapped = state.angle_rad.rem_euclid(core::f64::consts::TAU);
+            if wrapped > 1e-9 && (core::f64::consts::TAU - wrapped) > 1e-9 {
+                state.filters.rotate.enabled = true;
+                state.filters.rotate.angle_rad = state.angle_rad;
+                state.filters.rotate.mode = RotateMode::ExactAnalytic;
+            }
         }
 
         Ok(Self {
@@ -868,5 +876,25 @@ mod tests {
             r#"{"schema_version": 1, "future_field": 123, "view": {"x":"-0.75","y":"0","span":2.5,"extra":true}}"#,
         );
         assert!(ok.is_ok());
+    }
+
+    #[test]
+    fn view_angle_enables_exact_rotation_when_no_rotate_filter_specified() {
+        let scene = SceneFile::from_json(
+            r#"{"schema_version": 1, "view": {"x":"0.396","y":"0.209","span":19.1,"angle":-30.559}, "filters": []}"#,
+        )
+        .expect("scene should parse");
+        assert!(scene.state.filters.rotate.enabled);
+        assert_eq!(scene.state.filters.rotate.mode, RotateMode::ExactAnalytic);
+        assert!((scene.state.filters.rotate.angle_rad - (-30.559_f64.to_radians())).abs() < 1e-9);
+    }
+
+    #[test]
+    fn scene_json_preserves_sub_four_bailout() {
+        let scene = SceneFile::from_json(
+            r#"{"schema_version": 1, "view": {"x":"-0.75","y":"0","span":2.5}, "calculation": {"bailout_sq": 0.4}}"#,
+        )
+        .expect("scene should parse");
+        assert!((scene.state.calculation.bailout_radius_sq - 0.4).abs() < 1e-12);
     }
 }

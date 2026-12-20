@@ -145,6 +145,43 @@ where
 }
 
 #[inline(always)]
+fn finish_scalar_with_tracker<F>(
+    p: &KernelParams,
+    mut zr: f64,
+    mut zi: f64,
+    mut rp: f64,
+    mut ip: f64,
+    pr: f64,
+    pi: f64,
+    mut rem: u32,
+    inv_log2_degree: f64,
+    mut tracker: PeriodTracker,
+    step: F,
+) -> FractalSample
+where
+    F: Fn(&mut f64, &mut f64, &mut f64, &mut f64, f64, f64),
+{
+    let bailout = p.bailout_sq;
+    while rp + ip < bailout && rem > 0 {
+        step(&mut zr, &mut zi, &mut rp, &mut ip, pr, pi);
+        rem -= 1;
+        if tracker.check_and_update(zr, zi) {
+            return FractalSample::interior();
+        }
+    }
+    if rem == 0 {
+        FractalSample::interior()
+    } else {
+        FractalSample::exterior_smooth_degree(
+            p.max_iterations - rem,
+            rp + ip,
+            p.log_bailout,
+            inv_log2_degree,
+        )
+    }
+}
+
+#[inline(always)]
 fn run_scalar<F>(
     p: &KernelParams,
     x: f64,
@@ -186,15 +223,6 @@ fn run_4<F>(
 where
     F: Fn(&mut f64, &mut f64, &mut f64, &mut f64, f64, f64) + Copy,
 {
-    if use_peri {
-        return [
-            run_scalar(p, x[0], y[0], inv_log2_degree, true, step),
-            run_scalar(p, x[1], y[1], inv_log2_degree, true, step),
-            run_scalar(p, x[2], y[2], inv_log2_degree, true, step),
-            run_scalar(p, x[3], y[3], inv_log2_degree, true, step),
-        ];
-    }
-
     let (mut zr, mut zi, pr, pi) = p.init_zp_4(x, y);
     let mut rp = [
         zr[0] * zr[0],
@@ -210,6 +238,90 @@ where
     ];
     let bailout = p.bailout_sq;
     let mut rem = p.max_iterations;
+
+    if use_peri {
+        let mut ref_re = zr;
+        let mut ref_im = zi;
+        let tol = p.periodicity_tolerance;
+        let mut step_count = 0u32;
+        let mut save_mask = 7u32;
+        let mut widen_countdown = 10u32;
+        let mut periodic = [false; 4];
+
+        while rem > 0
+            && (rp[0] + ip[0] < bailout)
+            && (rp[1] + ip[1] < bailout)
+            && (rp[2] + ip[2] < bailout)
+            && (rp[3] + ip[3] < bailout)
+        {
+            for lane in 0..4 {
+                step(
+                    &mut zr[lane],
+                    &mut zi[lane],
+                    &mut rp[lane],
+                    &mut ip[lane],
+                    pr[lane],
+                    pi[lane],
+                );
+            }
+            rem -= 1;
+            let p0 = (ref_re[0] - zr[0]).abs() < tol && (ref_im[0] - zi[0]).abs() < tol;
+            let p1 = (ref_re[1] - zr[1]).abs() < tol && (ref_im[1] - zi[1]).abs() < tol;
+            let p2 = (ref_re[2] - zr[2]).abs() < tol && (ref_im[2] - zi[2]).abs() < tol;
+            let p3 = (ref_re[3] - zr[3]).abs() < tol && (ref_im[3] - zi[3]).abs() < tol;
+            step_count += 1;
+            if (step_count & save_mask) == 0 {
+                ref_re = zr;
+                ref_im = zi;
+                widen_countdown -= 1;
+                if widen_countdown == 0 {
+                    save_mask = ((save_mask + 1) << 1) - 1;
+                    widen_countdown = 10;
+                }
+            }
+            if p0 || p1 || p2 || p3 {
+                periodic = [p0, p1, p2, p3];
+                break;
+            }
+        }
+
+        let mut out = [FractalSample::interior(); 4];
+        for lane in 0..4 {
+            if periodic[lane] || rem == 0 {
+                out[lane] = FractalSample::interior();
+            } else if rp[lane] + ip[lane] >= bailout {
+                out[lane] = FractalSample::exterior_smooth_degree(
+                    p.max_iterations - rem,
+                    rp[lane] + ip[lane],
+                    p.log_bailout,
+                    inv_log2_degree,
+                );
+            } else {
+                let tracker = PeriodTracker::from_state(
+                    ref_re[lane],
+                    ref_im[lane],
+                    tol,
+                    step_count,
+                    save_mask,
+                    widen_countdown,
+                );
+                out[lane] = finish_scalar_with_tracker(
+                    p,
+                    zr[lane],
+                    zi[lane],
+                    rp[lane],
+                    ip[lane],
+                    pr[lane],
+                    pi[lane],
+                    rem,
+                    inv_log2_degree,
+                    tracker,
+                    step,
+                );
+            }
+        }
+        return out;
+    }
 
     while rem > 0
         && (rp[0] + ip[0] < bailout)

@@ -80,6 +80,7 @@ impl KeyframeCache {
         &self,
         rect: &ComplexRect,
         max_iterations: u32,
+        exact_rotation_rad: f64,
         prev_samples: &mut [FractalSample],
         prev_aux: &mut SampleAux,
         prev_origin_x: &mut BigFixed,
@@ -111,8 +112,19 @@ impl KeyframeCache {
             if !(0.90..=1.10).contains(&ratio) {
                 continue;
             }
-            let dx = kf.origin_x.sub_to_f64(&rect.origin_x).abs();
-            let dy = kf.origin_y.sub_to_f64(&rect.origin_y).abs();
+            let raw_dx = kf.origin_x.sub_to_f64(&rect.origin_x);
+            let raw_dy = kf.origin_y.sub_to_f64(&rect.origin_y);
+            let (rot_dx, rot_dy) = if exact_rotation_rad != 0.0 {
+                let (sin_a, cos_a) = exact_rotation_rad.sin_cos();
+                (
+                    raw_dx * cos_a - raw_dy * sin_a,
+                    raw_dx * sin_a + raw_dy * cos_a,
+                )
+            } else {
+                (raw_dx, raw_dy)
+            };
+            let dx = rot_dx.abs();
+            let dy = rot_dy.abs();
             if dx > 0.25 * rect.half_width || dy > 0.25 * rect.half_height {
                 continue;
             }

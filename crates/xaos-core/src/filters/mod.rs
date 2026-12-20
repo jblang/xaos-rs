@@ -415,6 +415,7 @@ pub struct SampleBufferView<'a> {
     pub samples: &'a [FractalSample],
     pub aux: Option<&'a SampleAux>,
     pub max_iterations: u32,
+    pub interior_color: TrueColor,
 }
 
 impl<'a> SampleBufferView<'a> {
@@ -583,7 +584,7 @@ impl CoordMapping {
             (vx, vy)
         } else {
             let (sin_a, cos_a) = self.exact_rotation_rad.sin_cos();
-            (vx * cos_a - vy * sin_a, vx * sin_a + vy * cos_a)
+            (vx * cos_a + vy * sin_a, -vx * sin_a + vy * cos_a)
         }
     }
 
@@ -600,7 +601,7 @@ impl CoordMapping {
             (dx, dy)
         } else {
             let (sin_a, cos_a) = self.exact_rotation_rad.sin_cos();
-            (dx * cos_a + dy * sin_a, -dx * sin_a + dy * cos_a)
+            (dx * cos_a - dy * sin_a, dx * sin_a + dy * cos_a)
         };
         let nx = vx / half_width;
         let ny = vy / half_height;
@@ -738,6 +739,12 @@ impl FilterPipeline {
         }
     }
 
+    /// Returns `true` when temporal filters (motion blur) have finished converging.
+    #[inline]
+    pub fn is_temporal_settled(&self) -> bool {
+        !self.config.motion_blur.enabled || self.motion_blur.is_settled()
+    }
+
     /// Executes the full two-stage filter pipeline against `engine`'s latest frame:
     /// 1. Settled AA (`Adaptive` / `Ssaa2x2` / `Ssaa4x4`) or raw `engine.pixels()`
     /// 2. Sample-space filters (`Edge`, `Emboss`, `Starfield`, `ThreeD`/`Stereogram`)
@@ -751,12 +758,27 @@ impl FilterPipeline {
         mapping: CoordMapping,
         out_pixels: &mut [TrueColor],
     ) -> AntialiasStats {
+        self.apply_full_frame_dt(engine, rect, interactive, mapping, 1.0 / 30.0, out_pixels)
+    }
+
+    /// Executes the full two-stage filter pipeline with explicit elapsed `dt_secs`
+    /// for time-based temporal motion blur convergence.
+    pub fn apply_full_frame_dt(
+        &mut self,
+        engine: &ZoomEngine,
+        rect: &ComplexRect,
+        interactive: bool,
+        mapping: CoordMapping,
+        dt_secs: f64,
+        out_pixels: &mut [TrueColor],
+    ) -> AntialiasStats {
         let out_len = mapping.screen_width * mapping.screen_height;
         if out_pixels.len() != out_len {
             return AntialiasStats::default();
         }
 
         if !self.config.has_any_active() && mapping.is_identity_image_stage() {
+            self.motion_blur.reset();
             out_pixels.copy_from_slice(engine.pixels());
             return AntialiasStats::default();
         }
@@ -780,6 +802,7 @@ impl FilterPipeline {
             samples: engine.samples(),
             aux: engine.aux(),
             max_iterations: engine.spec().max_iterations,
+            interior_color: engine.palette().interior(),
         };
         let mut render_buf = core::mem::take(&mut self.render_buf);
         self.apply_sample_stage(&view, &mut render_buf, pool);
@@ -791,11 +814,12 @@ impl FilterPipeline {
             self.motion_blur.config = self.config.motion_blur;
             self.blur_scratch.resize(out_len, 0);
             self.blur_scratch.copy_from_slice(out_pixels);
-            self.motion_blur.apply_image(
+            self.motion_blur.apply_image_dt(
                 mapping.screen_width,
                 mapping.screen_height,
                 &self.blur_scratch,
                 out_pixels,
+                dt_secs,
                 pool,
             );
         } else {
@@ -950,6 +974,35 @@ mod tests {
                         }
                     }
                 }
+
+                // Overscan FastBilinear and ExactAnalytic must agree on screen -> complex offset.
+                let mut cfg_bi = FilterConfig::default();
+                cfg_bi.rotate.enabled = true;
+                cfg_bi.rotate.mode = RotateMode::FastBilinear;
+                cfg_bi.rotate.angle_rad = angle_deg.to_radians();
+                let m_bi = CoordMapping::from_config(sw, sh, &cfg_bi, 1);
+
+                let mut cfg_ex = cfg_bi;
+                cfg_ex.rotate.mode = RotateMode::ExactAnalytic;
+                let m_ex = CoordMapping::from_config(sw, sh, &cfg_ex, 1);
+
+                let hw = 1.5_f64;
+                let hh = hw * sh as f64 / sw as f64;
+                let bi_hw = hw * m_bi.base_render_width as f64 / sw as f64;
+                let bi_hh = hh * m_bi.base_render_height as f64 / sh as f64;
+                for &(sx, sy) in &[
+                    (0.0, 0.0),
+                    (sw as f64 * 0.5, sh as f64 * 0.5),
+                    (sw as f64 * 0.23, sh as f64 * 0.71),
+                    (sw as f64 - 1.0, sh as f64 - 1.0),
+                ] {
+                    let (bx, by) = m_bi.screen_to_complex_offset(sx, sy, bi_hw, bi_hh);
+                    let (ex, ey) = m_ex.screen_to_complex_offset(sx, sy, hw, hh);
+                    assert!(
+                        (bx - ex).abs() < 1e-6 && (by - ey).abs() < 1e-6,
+                        "FastBilinear vs ExactAnalytic mismatch for ({sw}x{sh}, {angle_deg}°) at ({sx},{sy}): ({bx},{by}) vs ({ex},{ey})"
+                    );
+                }
             }
         }
     }
@@ -1061,6 +1114,56 @@ mod tests {
     }
 
     #[test]
+    fn exact_analytic_rotation_matches_fast_bilinear_at_oblique_angle() {
+        let (w, h) = (200usize, 150usize);
+        let vp = Viewport::mandelbrot_default();
+        let cfg = MandelbrotConfig {
+            max_iterations: 100,
+            bailout_radius_sq: 256.0,
+            use_periodicity: false,
+        };
+        let pal = TrueColorPalette::ocean_fire();
+        let angle = -30.559_f64.to_radians();
+
+        let mut fcfg = FilterConfig::default();
+        fcfg.rotate.enabled = true;
+        fcfg.rotate.mode = RotateMode::FastBilinear;
+        fcfg.rotate.angle_rad = angle;
+        let mut pipe = FilterPipeline::new();
+        pipe.set_config(fcfg);
+        let m = pipe.prepare_mapping(w, h, false, 0.0);
+
+        let mut e_bi = ZoomEngine::new(m.render_width, m.render_height, cfg, pal.clone());
+        let mut r_bi = vp.complex_rect(w, h);
+        r_bi.half_width *= m.base_render_width as f64 / w as f64;
+        r_bi.half_height *= m.base_render_height as f64 / h as f64;
+        let _ = e_bi.render_frame(r_bi.clone(), None);
+        let mut out_bi = vec![0u32; w * h];
+        pipe.apply_full_frame(&e_bi, &r_bi, false, m, &mut out_bi);
+
+        let rect = vp.complex_rect(w, h);
+        let mut e_ex = ZoomEngine::new(w, h, cfg, pal);
+        e_ex.set_exact_rotation_rad(angle);
+        let _ = e_ex.render_frame(rect, None);
+
+        let sum: f64 = out_bi
+            .iter()
+            .zip(e_ex.pixels().iter())
+            .map(|(&x, &y)| {
+                let dr = (((x >> 16) & 255) as f64 - ((y >> 16) & 255) as f64).abs();
+                let dg = (((x >> 8) & 255) as f64 - ((y >> 8) & 255) as f64).abs();
+                let db = ((x & 255) as f64 - (y & 255) as f64).abs();
+                (dr + dg + db) / 3.0
+            })
+            .sum();
+        let mean_diff = sum / (w * h) as f64;
+        assert!(
+            mean_diff < 6.0,
+            "ExactAnalytic vs FastBilinear mean RGB diff too high at -30.559°: {mean_diff:.2}"
+        );
+    }
+
+    #[test]
     fn dynamic_res_controller_hysteresis_and_bilinear_upscale() {
         let mut ctrl = DynamicResController::new();
         let cfg = DynamicResConfig {
@@ -1112,6 +1215,7 @@ mod tests {
             samples: engine.samples(),
             aux: engine.aux(),
             max_iterations: 200,
+            interior_color: engine.palette().interior(),
         };
         let base_px = engine.pixels().to_vec();
 
@@ -1227,6 +1331,43 @@ mod tests {
     }
 
     #[test]
+    fn motion_blur_temporal_settles_and_clears_edge_ghosting() {
+        let (w, h) = (16usize, 16usize);
+        let pool = WorkerPool::new(2);
+        let mut edge_frame = vec![0u32; w * h];
+        edge_frame[w * 4 + 4] = pack_rgb(255, 255, 255);
+        let solid_frame = vec![pack_rgb(40, 80, 160); w * h];
+        let mut out = vec![0u32; w * h];
+
+        let mut blur = MotionBlurFilter::new(MotionBlurConfig {
+            enabled: true,
+            decay: 0.55,
+        });
+        // First frame initializes and settles immediately.
+        blur.apply_image_dt(w, h, &edge_frame, &mut out, 1.0 / 60.0, &pool);
+        assert!(blur.is_settled());
+        assert_eq!(out[w * 4 + 4], edge_frame[w * 4 + 4]);
+
+        // Switching to solid_frame starts temporal crossfade and stays unsettled mid-fade.
+        for _ in 0..30 {
+            blur.apply_image_dt(w, h, &solid_frame, &mut out, 1.0 / 60.0, &pool);
+        }
+        assert!(!blur.is_settled(), "blur must remain unsettled at 0.5s");
+        assert_ne!(
+            out[w * 4 + 4],
+            solid_frame[w * 4 + 4],
+            "edge pixel should still be fading at 0.5s"
+        );
+
+        // After ~0.85s total, blur snaps cleanly to solid_frame with zero ghosting.
+        for _ in 0..22 {
+            blur.apply_image_dt(w, h, &solid_frame, &mut out, 1.0 / 60.0, &pool);
+        }
+        assert!(blur.is_settled(), "blur must settle by ~0.85s");
+        assert_eq!(out, solid_frame, "zero leftover brighter edges after settling");
+    }
+
+    #[test]
     fn adaptive_aa_supersamples_under_30_percent_and_full_pipeline_runs() {
         let (w, h) = (96usize, 72usize);
         let mut engine = ZoomEngine::new(
@@ -1295,5 +1436,90 @@ mod tests {
         let _ = pipe.apply_full_frame(&engine, &rot_rect, false, rot_map, &mut out);
         assert!(out.iter().all(|&c| c <= 0x00FF_FFFF));
         assert!(out.iter().any(|&c| c != 0));
+    }
+
+    #[test]
+    fn starfield_matches_xaos_black_sky_and_palette() {
+        use crate::filters::starfield::STAR_PALETTE;
+        use crate::palette::FractalSample;
+
+        let w = 64;
+        let h = 64;
+        let mut samples = vec![FractalSample::exterior_discrete(1); w * h];
+        // Bottom half is interior.
+        for y in (h / 2)..h {
+            for x in 0..w {
+                samples[y * w + x] = FractalSample::interior();
+            }
+        }
+        let view = SampleBufferView {
+            width: w,
+            height: h,
+            samples: &samples,
+            aux: None,
+            max_iterations: 100,
+            interior_color: 0,
+        };
+        // Start from bright magenta so any preserved background pixels fail clearly.
+        let mut pixels = vec![0x00FF_00FF; w * h];
+        let mut scratch = Vec::new();
+        let pool = WorkerPool::new(1);
+        let filter = StarfieldFilter(StarfieldConfig {
+            enabled: true,
+            density: 0.02,
+            seed: 1,
+        });
+        filter.apply_samples(&view, &mut pixels, &mut scratch, &pool);
+
+        // Low-iteration exterior pixels (iter=1, p=1/2^24) should be pure black sky.
+        let ext_black = pixels[..(h / 2) * w].iter().filter(|&&c| c == 0).count();
+        assert_eq!(ext_black, (h / 2) * w);
+
+        // Interior pixels must come strictly from XaoS's 16-entry star palette and contain stars.
+        let interior = &pixels[(h / 2) * w..];
+        assert!(interior.iter().all(|c| STAR_PALETTE.contains(c)));
+        assert!(interior.iter().any(|&c| c != 0));
+    }
+
+    #[test]
+    fn edge_xaos2_treats_interior_as_zero_and_uses_interior_background() {
+        use crate::palette::FractalSample;
+
+        let w = 5;
+        let h = 5;
+        let mut samples = vec![FractalSample::exterior_discrete(5); w * h];
+        // Center pixel is interior.
+        samples[2 * w + 2] = FractalSample::interior();
+
+        let bg = 0x00FF_FFFF;
+        let ext_color = 0x0011_88CC;
+        let view = SampleBufferView {
+            width: w,
+            height: h,
+            samples: &samples,
+            aux: None,
+            max_iterations: 100,
+            interior_color: bg,
+        };
+        let mut pixels = vec![ext_color; w * h];
+        let mut scratch = Vec::new();
+        let pool = WorkerPool::new(1);
+
+        EdgeFilter(EdgeConfig {
+            enabled: true,
+            mode: EdgeMode::Xaos2,
+            strength: 1.0,
+        })
+        .apply_samples(&view, &mut pixels, &mut scratch, &pool);
+
+        // Interior pixel must NOT be treated as an edge (key 0 < 6) and must get interior_color.
+        assert_eq!(pixels[2 * w + 2], bg);
+        // Its 4 cardinal exterior neighbors (key 6 > 0) must keep their exterior color.
+        assert_eq!(pixels[1 * w + 2], ext_color);
+        assert_eq!(pixels[3 * w + 2], ext_color);
+        assert_eq!(pixels[2 * w + 1], ext_color);
+        assert_eq!(pixels[2 * w + 3], ext_color);
+        // Flat exterior pixel away from the boundary gets interior_color background.
+        assert_eq!(pixels[1 * w + 1], bg);
     }
 }

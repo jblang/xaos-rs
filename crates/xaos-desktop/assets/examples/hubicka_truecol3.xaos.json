@@ -7,11 +7,15 @@
   },
   "formula": {
     "id": "barnsley",
-    "mode": "parameter",
+    "mode": "julia",
     "plane": "inv-mu",
     "z0_offset": [
       0.0,
       0.0
+    ],
+    "julia_seed": [
+      "-1.1486191860465117017",
+      "-0.0052083333333333336947"
     ]
   },
   "view": {
@@ -22,12 +26,12 @@
   },
   "calculation": {
     "iter_multiplier": 1.0,
-    "bailout_sq": 256.0,
+    "bailout_sq": 4.0,
     "periodicity": true,
     "solid_guess_range": 3,
     "adaptive_solid_guess": true,
     "force_perturbation": false,
-    "max_iterations": 64
+    "max_iterations": 6
   },
   "coloring": {
     "out": "truecolor",
@@ -40,7 +44,7 @@
       "interpolation": "srgb",
       "phase": 0.0,
       "cycle_enabled": false,
-      "cycle_speed": 18.0
+      "cycle_speed": 30.0
     }
   },
   "filters": []

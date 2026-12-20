@@ -38,8 +38,9 @@ pub const DEFAULT_PALETTE_CYCLE_SPEED: f32 = 18.0;
 pub const MIN_ITER_MULTIPLIER: f64 = 0.25;
 pub const MAX_ITER_MULTIPLIER: f64 = 8.0;
 
-const MIN_BAILOUT_RADIUS_SQ: f64 = 4.0;
+const MIN_BAILOUT_RADIUS_SQ: f64 = 0.0;
 const MIN_EFFECTIVE_ITERATIONS: u32 = 64;
+const MIN_MANUAL_ITERATIONS: u32 = 1;
 
 /// Parameters for committing a rotatable aspect-locked zoom box selection into the viewport.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -126,7 +127,7 @@ impl CalculationSettings {
     pub fn effective_max_iterations(&self, viewport: &Viewport) -> u32 {
         let cap = self.max_iterations_cap.max(MIN_EFFECTIVE_ITERATIONS);
         if let Some(manual) = self.manual_max_iterations {
-            return manual.clamp(MIN_EFFECTIVE_ITERATIONS, cap);
+            return manual.clamp(MIN_MANUAL_ITERATIONS, cap);
         }
         let adaptive = viewport.adaptive_max_iterations(self.base_min_iterations, cap);
         ((adaptive as f64) * self.iter_multiplier)
@@ -209,6 +210,7 @@ pub struct SessionState {
     pub plane: PlaneTransform,
     pub z0_offset: (f64, f64),
     pub julia_explorer_mode: JuliaExplorerMode,
+    pub scripted_julia_seed: Option<(f64, f64)>,
     pub orbit_inspector_enabled: bool,
     pub viewport: Viewport,
     pub angle_rad: f64,
@@ -226,6 +228,7 @@ impl Default for SessionState {
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
             julia_explorer_mode: JuliaExplorerMode::Off,
+            scripted_julia_seed: None,
             orbit_inspector_enabled: false,
             viewport: Viewport::mandelbrot_default(),
             angle_rad: 0.0,
@@ -545,14 +548,20 @@ impl SessionController {
                 let scale_factor = if zoom_in { f } else { 1.0 / f };
                 let (dx, dy) = focus_px
                     .filter(|_| width > 0 && height > 0)
-                    .map(|(mx, my)| self.state.viewport.pixel_offset(mx, my, width, height))
+                    .map(|(mx, my)| {
+                        let (vx, vy) = self.state.viewport.pixel_offset(mx, my, width, height);
+                        self.rotate_screen_offset(vx, vy)
+                    })
                     .unwrap_or((0.0, 0.0));
                 self.state.viewport.zoom_toward_offset(dx, dy, scale_factor);
                 true
             } else if let Some(scale_factor) = self.kinematics.step(zoom_in, zoom_out, step_dt) {
                 let (dx, dy) = focus_px
                     .filter(|_| width > 0 && height > 0)
-                    .map(|(mx, my)| self.state.viewport.pixel_offset(mx, my, width, height))
+                    .map(|(mx, my)| {
+                        let (vx, vy) = self.state.viewport.pixel_offset(mx, my, width, height);
+                        self.rotate_screen_offset(vx, vy)
+                    })
                     .unwrap_or((0.0, 0.0));
                 self.state.viewport.zoom_toward_offset(dx, dy, scale_factor);
                 true
@@ -609,6 +618,17 @@ impl SessionController {
         }
     }
 
+    #[inline]
+    fn rotate_screen_offset(&self, vx: f64, vy: f64) -> (f64, f64) {
+        let angle = self.state.filters.effective_rotation_rad();
+        if angle == 0.0 {
+            (vx, vy)
+        } else {
+            let (sin_a, cos_a) = angle.sin_cos();
+            (vx * cos_a + vy * sin_a, -vx * sin_a + vy * cos_a)
+        }
+    }
+
     /// Pans the viewport by a pixel drag delta `(delta_px_x, delta_px_y)`.
     /// Dragging right/down moves the fractal image with the cursor, shifting the center left/up.
     pub fn pan_by_pixels(
@@ -625,8 +645,9 @@ impl SessionController {
         self.autopilot.set_enabled(false);
         self.kinematics.stop();
         let rect = self.state.viewport.complex_rect(width, height);
-        let dx = -delta_px_x * (rect.width() / width as f64);
-        let dy = -delta_px_y * (rect.height() / height as f64);
+        let vx = -delta_px_x * (rect.width() / width as f64);
+        let vy = -delta_px_y * (rect.height() / height as f64);
+        let (dx, dy) = self.rotate_screen_offset(vx, vy);
         self.state.viewport.pan_by_offset(dx, dy);
         self.dirty.needs_redraw = true;
         if self.history.is_gesture_open() {
@@ -653,10 +674,11 @@ impl SessionController {
         }
         self.auto_zoom = None;
         self.autopilot.set_enabled(false);
-        let (dx, dy) = self
+        let (vx, vy) = self
             .state
             .viewport
             .pixel_offset(focus_px.0, focus_px.1, width, height);
+        let (dx, dy) = self.rotate_screen_offset(vx, vy);
         self.state.viewport.zoom_toward_offset(dx, dy, scale_factor);
         self.dirty.needs_redraw = true;
         if self.history.is_gesture_open() {
@@ -676,10 +698,14 @@ impl SessionController {
         }
         let normalized = normalize_angle(angle_rad);
         if (normalized - self.state.angle_rad).abs() > f64::EPSILON {
+            let was_enabled = self.state.filters.rotate.enabled;
             self.state.angle_rad = normalized;
             self.state.filters.rotate.angle_rad = normalized;
             if normalized.abs() > 1e-9 && (TAU - normalized).abs() > 1e-9 {
                 self.state.filters.rotate.enabled = true;
+                if !was_enabled && self.state.filters.rotate.continuous_speed_rad.abs() <= 1e-9 {
+                    self.state.filters.rotate.mode = RotateMode::ExactAnalytic;
+                }
             }
             self.dirty.needs_redraw = true;
         }
@@ -948,6 +974,83 @@ impl SessionController {
         self.dirty.needs_redraw = true;
     }
 
+    /// Smoothly updates the viewport without invalidating cached DP samples.
+    ///
+    /// Matches XaoS `(animateview ...)` semantics and preserves frame reuse
+    /// during scripted `morphView` and continuous zoom playback.
+    pub fn set_view_smooth(
+        &mut self,
+        center_x: BigFixed,
+        center_y: BigFixed,
+        span_x: f64,
+        span_y: f64,
+    ) {
+        let clamped_x = span_x.abs().clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
+        let clamped_y = span_y.abs().clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
+        let frac = BigFixed::required_frac_limbs(clamped_x.min(clamped_y));
+        self.kinematics.stop();
+        self.auto_zoom = None;
+        self.state.viewport = Viewport {
+            center_x: center_x.with_precision(frac),
+            center_y: center_y.with_precision(frac),
+            span_x: clamped_x,
+            span_y: clamped_y,
+        };
+        self.dirty.needs_redraw = true;
+    }
+
+    /// Updates continuous scripted rotation (XaoS `autorotate` / `rotationspeed`).
+    pub fn set_auto_rotate(&mut self, enabled: bool, speed_deg_per_sec: Option<f64>) {
+        let mut cfg = self.state.filters;
+        if enabled {
+            cfg.rotate.enabled = true;
+            cfg.rotate.mode = RotateMode::FastBilinear;
+            if let Some(deg) = speed_deg_per_sec {
+                if deg.is_finite() {
+                    cfg.rotate.continuous_speed_rad = deg.to_radians();
+                }
+            } else if cfg.rotate.continuous_speed_rad.abs() < 1e-9 {
+                cfg.rotate.continuous_speed_rad = 10.0_f64.to_radians();
+            }
+        } else {
+            if let Some(deg) = speed_deg_per_sec {
+                if deg.is_finite() {
+                    cfg.rotate.continuous_speed_rad = deg.to_radians();
+                }
+            } else {
+                cfg.rotate.continuous_speed_rad = 0.0;
+                cfg.rotate.enabled = self.state.angle_rad.abs() > 1e-9;
+            }
+        }
+        self.set_filters(cfg);
+    }
+
+    /// Updates the edge-detection filter enable flag and optional mode (`Xaos1` vs `Xaos2`).
+    pub fn set_edge_filter(&mut self, enabled: bool, mode: Option<crate::filters::EdgeMode>) {
+        let mut cfg = self.state.filters;
+        cfg.edge.enabled = enabled;
+        if let Some(m) = mode {
+            cfg.edge.mode = m;
+        }
+        self.set_filters(cfg);
+    }
+
+    /// Full XaoS `(initstate)` reset while preserving user navigation preferences.
+    pub fn reset_full_state(&mut self) {
+        let nav = self.state.navigation;
+        let mut next = SessionState::default();
+        next.navigation = nav;
+        next.calculation.manual_max_iterations = Some(170);
+        next.calculation.bailout_radius_sq = 4.0;
+        next.palette.coloring.out_mode = OutColorMode::Iter;
+        next.palette.coloring.in_mode = InColorMode::Zero;
+        next.palette.coloring.out_tcolor = TrueColorMode::Black;
+        next.palette.coloring.in_tcolor = TrueColorMode::Black;
+        next.palette.smooth_coloring = false;
+        next.palette.cycle_speed = 30.0;
+        self.restore_state(next);
+    }
+
     /// Resets view, zoom speed, iteration bias, and palette cycling to defaults.
     pub fn reset_view(&mut self) {
         self.state.viewport = Viewport::for_formula(self.state.formula);
@@ -970,15 +1073,16 @@ impl SessionController {
         self.dirty.needs_redraw = true;
     }
 
-    /// Selects the active fractal formula, resetting viewport, mode, and default bailout.
-    pub fn set_formula(&mut self, formula: FormulaId) {
+    fn apply_formula_selection(&mut self, formula: FormulaId, update_bailout: bool) {
         let meta = formula.meta();
         self.state.formula = formula;
         self.state.mode = meta.default_mode();
         self.state.z0_offset = (0.0, 0.0);
         self.state.viewport = Viewport::for_formula(formula);
         self.state.angle_rad = 0.0;
-        self.state.calculation.bailout_radius_sq = meta.default_bailout_sq;
+        if update_bailout {
+            self.state.calculation.bailout_radius_sq = meta.default_bailout_sq;
+        }
         self.kinematics.stop();
         self.auto_zoom = None;
         self.autopilot.set_enabled(false);
@@ -987,6 +1091,22 @@ impl SessionController {
         self.dirty.needs_redraw = true;
         self.history
             .push(format!("Formula: {}", meta.display_name), self.state.clone());
+    }
+
+    /// Selects the active fractal formula, resetting viewport and mode.
+    ///
+    /// Updates `bailout_radius_sq` to the formula's default only when in `Smooth` coloring
+    /// mode; other coloring modes (such as `Iter`, `Iter+Real`, etc.) preserve the active
+    /// bailout radius matching original XaoS behavior.
+    pub fn set_formula(&mut self, formula: FormulaId) {
+        let update_bailout = self.state.palette.coloring.out_mode == OutColorMode::Smooth;
+        self.apply_formula_selection(formula, update_bailout);
+    }
+
+    /// Selects the active fractal formula while preserving `bailout_radius_sq` verbatim
+    /// (matching XaoS `set_formula` for scripted tutorials and animations).
+    pub fn set_formula_preserving_bailout(&mut self, formula: FormulaId) {
+        self.apply_formula_selection(formula, false);
     }
 
     /// Cycles to the next built-in formula in [`FormulaId::ALL`].
@@ -1044,6 +1164,22 @@ impl SessionController {
             };
             self.state.angle_rad = 0.0;
         }
+        self.kinematics.stop();
+        self.auto_zoom = None;
+        self.dirty.invalidate_engine = true;
+        self.dirty.calc_settings_changed = true;
+        self.dirty.needs_redraw = true;
+    }
+
+    /// Switches between Parameter and Julia modes without resetting the viewport or rotation.
+    ///
+    /// Matches XaoS `(julia #t/#f)` scripting semantics so tutorials can zoom in on
+    /// Mandelbrot, switch to Julia at the same viewport, and morph back out smoothly.
+    pub fn set_mode_preserving_viewport(&mut self, mode: FractalMode) {
+        if self.state.mode.same_as(&mode) {
+            return;
+        }
+        self.state.mode = mode;
         self.kinematics.stop();
         self.auto_zoom = None;
         self.dirty.invalidate_engine = true;
@@ -1115,6 +1251,11 @@ impl SessionController {
 
     pub fn set_julia_explorer_mode(&mut self, mode: JuliaExplorerMode) {
         self.state.julia_explorer_mode = mode;
+    }
+
+    /// Overrides the Julia Explorer PiP preview seed from scripted tutorials (`fastjulia` + `juliaseed`).
+    pub fn set_scripted_julia_seed(&mut self, seed: Option<(f64, f64)>) {
+        self.state.scripted_julia_seed = seed;
     }
 
     pub fn toggle_julia_explorer(&mut self) {
@@ -1190,7 +1331,7 @@ impl SessionController {
             .max(MIN_EFFECTIVE_ITERATIONS);
         let prev = self.effective_max_iterations();
         self.state.calculation.manual_max_iterations =
-            iters.map(|v| v.clamp(MIN_EFFECTIVE_ITERATIONS, cap));
+            iters.map(|v| v.clamp(MIN_MANUAL_ITERATIONS, cap));
         let next = self.effective_max_iterations();
         if next < prev {
             self.dirty.iter_biased_down = true;
@@ -1554,6 +1695,10 @@ impl SessionController {
 
             if self.dirty.invalidate_engine || self.dirty.iter_biased_down {
                 engine.set_max_iterations(target_iter);
+            } else if self.state.calculation.manual_max_iterations.is_some()
+                && target_iter != current_iter
+            {
+                engine.set_max_iterations(target_iter);
             } else if target_iter > current_iter.saturating_add(current_iter / 4)
                 || target_iter < current_iter.saturating_sub(current_iter / 3)
             {
@@ -1912,5 +2057,53 @@ mod tests {
         assert_eq!(s1.state().formula, FormulaId::Mandel);
         assert!(s1.redo());
         assert_eq!(s1.state().formula, FormulaId::Mandel3);
+    }
+
+    #[test]
+    fn manual_low_iterations_sync_immediately_without_hysteresis() {
+        let mut session = SessionController::new();
+        let vp = session.viewport().clone();
+        let mut engine = ZoomEngine::new(
+            16,
+            16,
+            session.state().calculation.to_mandelbrot_config(&vp),
+            TrueColorPalette::xaos_default(),
+        );
+
+        session.set_manual_max_iterations(Some(1));
+        assert_eq!(session.effective_max_iterations(), 1);
+        session.sync_to_engine(&mut engine, true);
+        assert_eq!(engine.config().max_iterations, 1);
+
+        for target in [7_u32, 9, 11, 12, 13, 14, 15, 17, 20, 25] {
+            session.set_manual_max_iterations(Some(target));
+            assert_eq!(session.effective_max_iterations(), target);
+            session.sync_to_engine(&mut engine, true);
+            assert_eq!(engine.config().max_iterations, target);
+        }
+    }
+
+    #[test]
+    fn rotated_pan_and_zoom_respect_rotation_angle() {
+        let mut session = SessionController::new();
+        session.set_view(
+            BigFixed::zero(2),
+            BigFixed::zero(2),
+            4.0,
+            4.0,
+        );
+        session.set_angle_rad(core::f64::consts::FRAC_PI_2);
+        session.pan_by_pixels(100.0, 0.0, 400, 400);
+
+        let cx = session.viewport().center_x.to_f64();
+        let cy = session.viewport().center_y.to_f64();
+        assert!(
+            cx.abs() < 1e-6,
+            "at 90° rotation, horizontal pan should leave center_x near 0, got {cx}"
+        );
+        assert!(
+            (cy - 1.0).abs() < 1e-6,
+            "at 90° rotation, dragging +100 px right should shift center_y by +1.0 (rotateback), got {cy}"
+        );
     }
 }

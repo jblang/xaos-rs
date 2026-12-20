@@ -166,6 +166,12 @@ fn interp_overlay_point(a: &OverlayPoint, b: &OverlayPoint, e: f64) -> OverlayPo
                 y: y0 + (y1 - y0) * e,
             }
         }
+        (OverlayPoint::Scaled { x: x0, y: y0 }, OverlayPoint::Scaled { x: x1, y: y1 }) => {
+            OverlayPoint::Scaled {
+                x: x0 + (x1 - x0) * e,
+                y: y0 + (y1 - y0) * e,
+            }
+        }
         (OverlayPoint::Window { x: x0, y: y0 }, OverlayPoint::Window { x: x1, y: y1 }) => {
             OverlayPoint::Window {
                 x: x0 + (x1 - x0) * e,
@@ -191,6 +197,9 @@ pub struct VirtualClock {
     paused: bool,
     next_id: u64,
     tracks: Vec<ActiveTrack>,
+    zoom_center: Option<(BigFixed, BigFixed)>,
+    zoom_dir: i8,
+    zoom_speed: f64,
 }
 
 impl Default for VirtualClock {
@@ -207,6 +216,23 @@ impl VirtualClock {
             paused: false,
             next_id: 1,
             tracks: Vec::new(),
+            zoom_center: None,
+            zoom_dir: 0,
+            zoom_speed: 1.0,
+        }
+    }
+
+    pub fn set_zoom_center(&mut self, center: Option<(BigFixed, BigFixed)>) {
+        self.zoom_center = center;
+    }
+
+    pub fn set_continuous_zoom(&mut self, dir: i8) {
+        self.zoom_dir = dir.clamp(-1, 1);
+    }
+
+    pub fn set_zoom_speed(&mut self, mult: f64) {
+        if mult.is_finite() && mult > 0.0 {
+            self.zoom_speed = mult.clamp(0.05, 16.0);
         }
     }
 
@@ -247,6 +273,9 @@ impl VirtualClock {
         self.now_secs = 0.0;
         self.paused = false;
         self.tracks.clear();
+        self.zoom_center = None;
+        self.zoom_dir = 0;
+        self.zoom_speed = 1.0;
     }
 
     #[inline]
@@ -255,8 +284,40 @@ impl VirtualClock {
     }
 
     #[inline]
+    pub fn is_animating_view(&self) -> bool {
+        if self.paused {
+            return false;
+        }
+        self.zoom_dir != 0
+            || self.tracks.iter().any(|t| {
+                matches!(
+                    t.track,
+                    MorphTrack::ViewMorph { .. }
+                        | MorphTrack::JuliaMorph { .. }
+                        | MorphTrack::AngleMorph { .. }
+                )
+            })
+    }
+
+    #[inline]
     pub fn active_track_count(&self) -> usize {
         self.tracks.len()
+    }
+
+    /// Returns the time remaining until the next scheduled track completes,
+    /// or `None` when no tracks are active. `WaitComplete` reports `0.0`.
+    pub fn next_event_dt(&self) -> Option<f64> {
+        let mut min_rem = f64::INFINITY;
+        for t in &self.tracks {
+            let rem = match t.track {
+                MorphTrack::WaitComplete => 0.0,
+                _ => (t.duration - t.elapsed).max(0.0),
+            };
+            if rem < min_rem {
+                min_rem = rem;
+            }
+        }
+        min_rem.is_finite().then_some(min_rem)
     }
 
     fn alloc_handle(&mut self) -> WaitHandle {
@@ -410,7 +471,34 @@ impl VirtualClock {
             return Vec::new();
         }
         let scaled_dt = dt_secs * self.speed;
-        self.now_secs += scaled_dt;
+        let blocked_on_wait_only = self.zoom_dir == 0
+            && !self.tracks.is_empty()
+            && self
+                .tracks
+                .iter()
+                .all(|t| matches!(t.track, MorphTrack::WaitComplete));
+        if !blocked_on_wait_only {
+            self.now_secs += scaled_dt;
+        }
+
+        if self.zoom_dir != 0 && scaled_dt > 0.0 {
+            let vp = host.get_viewport();
+            let rate = 1.4 * self.zoom_speed;
+            let factor = (-(self.zoom_dir as f64) * rate * scaled_dt).exp();
+            let next_sx = (vp.span_x * factor).clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
+            let next_sy = (vp.span_y * factor).clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
+            let actual_factor = next_sx / vp.span_x.max(Viewport::MIN_SPAN);
+            let (next_cx, next_cy) = if let Some((ref tx, ref ty)) = self.zoom_center {
+                let w = 1.0 - actual_factor;
+                (
+                    vp.center_x.add_f64(tx.sub_to_f64(&vp.center_x) * w),
+                    vp.center_y.add_f64(ty.sub_to_f64(&vp.center_y) * w),
+                )
+            } else {
+                (vp.center_x.clone(), vp.center_y.clone())
+            };
+            host.set_view_smooth(next_cx, next_cy, next_sx, next_sy);
+        }
 
         let mut completed = Vec::new();
         let mut remaining = Vec::with_capacity(self.tracks.len());
@@ -437,7 +525,7 @@ impl VirtualClock {
                         (active.elapsed / active.duration).clamp(0.0, 1.0)
                     };
                     if u >= 1.0 - 1e-12 {
-                        host.set_view(end_x.clone(), end_y.clone(), *end_span_x, *end_span_y);
+                        host.set_view_smooth(end_x.clone(), end_y.clone(), *end_span_x, *end_span_y);
                         true
                     } else {
                         let e = easing.eval(u);
@@ -459,7 +547,7 @@ impl VirtualClock {
                             sy,
                             e,
                         );
-                        host.set_view(cx, cy, sx, sy);
+                        host.set_view_smooth(cx, cy, sx, sy);
                         false
                     }
                 }
@@ -476,13 +564,13 @@ impl VirtualClock {
                         (active.elapsed / active.duration).clamp(0.0, 1.0)
                     };
                     if u >= 1.0 - 1e-12 {
-                        host.set_julia_seed(end_re.clone(), end_im.clone());
+                        host.set_scripted_julia_seed(end_re.clone(), end_im.clone());
                         true
                     } else {
                         let e = easing.eval(u);
                         let re = start_re.add_f64(end_re.sub_to_f64(start_re) * e);
                         let im = start_im.add_f64(end_im.sub_to_f64(start_im) * e);
-                        host.set_julia_seed(re, im);
+                        host.set_scripted_julia_seed(re, im);
                         false
                     }
                 }
@@ -542,5 +630,32 @@ impl VirtualClock {
 
         self.tracks = remaining;
         completed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nav::{SessionController, SessionState};
+    use crate::overlay::OverlayScene;
+    use crate::scripting::host::SessionScriptHost;
+
+    #[test]
+    fn tick_does_not_advance_clock_while_only_waiting_for_render() {
+        let mut clock = VirtualClock::new();
+        let mut session = SessionController::with_state(SessionState::default());
+        let mut overlay = OverlayScene::new();
+        let mut host = SessionScriptHost::new(&mut session, &mut overlay);
+
+        let handle = clock.schedule_wait_complete();
+        assert_eq!(clock.now(), 0.0);
+
+        let done = clock.tick(1.5, &mut host, false);
+        assert!(done.is_empty());
+        assert_eq!(clock.now(), 0.0, "clock must not drift during WaitComplete");
+
+        let done = clock.tick(0.25, &mut host, true);
+        assert_eq!(done, vec![handle]);
+        assert_eq!(clock.now(), 0.0, "WaitComplete tick itself should not add elapsed time");
     }
 }

@@ -24,6 +24,7 @@ use std::sync::mpsc;
 use egui::{Align, Align2, Color32, CornerRadius, Key, Layout, RichText, Vec2};
 use muda::accelerator::{Accelerator, Code, Modifiers as MudaMods};
 
+use crate::bundled_assets::{TutorialMenuEntry, TUTORIAL_MENU_GROUPS};
 use crate::commands::{Command, CommandRegistry, KeyCode, MenuBarGroup, Shortcut};
 use crate::i18n::Localizer;
 
@@ -151,6 +152,32 @@ impl MenuBarController {
             for group in MenuBarGroup::ALL {
                 let submenu = Submenu::new(group.label(), true);
                 let mut added = false;
+                if group == MenuBarGroup::Help {
+                    let tutorials_menu = Submenu::new("Tutorials", true);
+                    for tgroup in TUTORIAL_MENU_GROUPS {
+                        let tsub = Submenu::new(tgroup.title, true);
+                        for entry in tgroup.items {
+                            match *entry {
+                                TutorialMenuEntry::Separator => {
+                                    let _ = tsub.append(&PredefinedMenuItem::separator());
+                                }
+                                TutorialMenuEntry::Item { id, title } => {
+                                    let item = MenuItem::with_id(
+                                        &format!("help.tutorial.{id}"),
+                                        title,
+                                        true,
+                                        None,
+                                    );
+                                    let _ = tsub.append(&item);
+                                }
+                            }
+                        }
+                        let _ = tutorials_menu.append(&tsub);
+                    }
+                    let _ = submenu.append(&tutorials_menu);
+                    let _ = submenu.append(&PredefinedMenuItem::separator());
+                    added = true;
+                }
                 for spec in commands.menu_items(group) {
                     if spec.id == "file.quit" || spec.id == "help.about" {
                         continue;
@@ -225,6 +252,30 @@ impl MenuBarController {
                     let group_key = format!("menu-{}", group.label().to_ascii_lowercase());
                     let group_label = localizer.text_or(&group_key, group.label());
                     ui.menu_button(group_label, |ui| {
+                        if group == MenuBarGroup::Help {
+                            ui.menu_button("Tutorials", |ui| {
+                                for tgroup in TUTORIAL_MENU_GROUPS {
+                                    ui.menu_button(tgroup.title, |ui| {
+                                        for entry in tgroup.items {
+                                            match *entry {
+                                                TutorialMenuEntry::Separator => {
+                                                    ui.separator();
+                                                }
+                                                TutorialMenuEntry::Item { id, title } => {
+                                                    if ui.button(title).clicked() {
+                                                        triggered = Some(Command::PlayTutorial(
+                                                            id.to_string(),
+                                                        ));
+                                                        ui.close_menu();
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    });
+                                }
+                            });
+                            ui.separator();
+                        }
                         for spec in commands.menu_items(group) {
                             let label = localizer.text_or(&spec.label_key, &spec.default_label);
                             let shortcut = spec

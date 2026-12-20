@@ -1329,3 +1329,141 @@ fn zoom_engine_deep_perturbation_works_for_mandel3_mbar_burningship_and_julia() 
         );
     }
 }
+
+#[test]
+fn simd_4_aux_and_periodicity_match_scalar_lane_for_lane() {
+    use super::kernels::{FormulaEvaluator, KernelParams};
+
+    let xs = [-2.1, -0.75, 0.25, 0.42];
+    let ys = [0.15, -0.1, 0.0, 0.61];
+    let formulas = [
+        FormulaId::Mandel,
+        FormulaId::Mandel3,
+        FormulaId::Mandel4,
+        FormulaId::Mandel5,
+        FormulaId::Mandel6,
+        FormulaId::Mandel9,
+        FormulaId::BurningShip,
+    ];
+
+    for formula in formulas {
+        for is_julia in [false, true] {
+            for check_peri in [false, true] {
+                let spec = FractalSpec {
+                    formula,
+                    mode: if is_julia {
+                        FractalMode::Julia {
+                            seed_re: BigFixed::from_f64(0.2754172970839669, 4),
+                            seed_im: BigFixed::from_f64(-0.0067143955333554, 4),
+                        }
+                    } else {
+                        FractalMode::Parameter
+                    },
+                    plane: PlaneTransform::InvLambda,
+                    z0_offset: (0.0, 0.0),
+                    max_iterations: 227,
+                    bailout_sq: 256.0,
+                    use_periodicity: check_peri,
+                };
+                let ev = FormulaEvaluator::Kernel(KernelParams::from_spec(&spec, 1e-4));
+                let s4 = ev.evaluate_4_samples(xs, ys, check_peri);
+                let a4 = ev.evaluate_4_samples_with_aux(xs, ys, check_peri);
+                for lane in 0..4 {
+                    let s1 = ev.evaluate_sample(xs[lane], ys[lane], check_peri);
+                    let (a1s, a1) = ev.evaluate_sample_with_aux(xs[lane], ys[lane], check_peri);
+                    assert_eq!(s4[lane].iter, s1.iter, "{formula:?} julia={is_julia} peri={check_peri} lane={lane}");
+                    assert!((s4[lane].smooth_frac - s1.smooth_frac).abs() < 1e-5);
+                    assert_eq!(a4[lane].0.iter, a1s.iter, "{formula:?} aux julia={is_julia} peri={check_peri} lane={lane}");
+                    assert_eq!(a4[lane].1.z_re.to_bits(), a1.z_re.to_bits());
+                    assert_eq!(a4[lane].1.z_im.to_bits(), a1.z_im.to_bits());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn zoom_engine_iter_plus_imag_specialized_matches_color_sample() {
+    use crate::palette::{color_sample, ColoringSpec, InColorMode, OutColorMode, TrueColorMode};
+
+    let spec = FractalSpec {
+        formula: FormulaId::Mandel,
+        mode: FractalMode::Julia {
+            seed_re: BigFixed::from_f64(0.2754172970839669, 4),
+            seed_im: BigFixed::from_f64(-0.0067143955333554, 4),
+        },
+        plane: PlaneTransform::InvLambda,
+        z0_offset: (0.0, 0.0),
+        max_iterations: 227,
+        bailout_sq: 256.0,
+        use_periodicity: true,
+    };
+    let palette = TrueColorPalette::xaos_default();
+    let coloring = ColoringSpec {
+        out_mode: OutColorMode::IterPlusImag,
+        in_mode: InColorMode::Zero,
+        out_tcolor: TrueColorMode::ReImSinReSqAngle,
+        in_tcolor: TrueColorMode::ReImSinReSqAngle,
+        de_shading: false,
+    };
+    let vp = Viewport::at_high_precision(
+        BigFixed::from_f64(-2.0763569621459872, 4),
+        BigFixed::from_f64(-0.2950629190352544, 4),
+        10.068163613955683,
+    );
+    let mut engine = crate::zoom::ZoomEngine::new(64, 48, spec.to_mandelbrot_config(), palette.clone());
+    engine.set_spec(spec);
+    engine.set_coloring(coloring);
+    let _ = engine.render_frame(vp.complex_rect(64, 48), None);
+    let got = engine.pixels();
+    let samples = engine.samples();
+    let aux = engine.aux().expect("aux buffer active");
+    for i in 0..got.len() {
+        let expected = color_sample(&palette, samples[i], Some(aux.get(i)), &coloring, 227, 0.0);
+        assert_eq!(got[i], expected, "pixel {i} mismatch");
+    }
+}
+
+#[test]
+fn magnet_postcalc_matches_xaos_for_escape_and_aux() {
+    for id in [FormulaId::Magnet, FormulaId::Magnet2] {
+        let mut spec = FractalSpec::for_formula(id);
+        spec.max_iterations = 100;
+        spec.bailout_sq = 4.0;
+        let eval = FormulaEvaluator::from_spec(&spec, 0.0);
+
+        // Escaping to infinity: (1.4, -1.3) escapes quickly in both Magnet and Magnet2,
+        // so inverted iter = rem - 1 is > 80.
+        let s_inf = eval.evaluate_sample(1.4, -1.3, false);
+        let (s_inf_aux, a_inf) = eval.evaluate_sample_with_aux(1.4, -1.3, false);
+        assert_eq!(s_inf.iter, s_inf_aux.iter, "{id:?} scalar vs aux iter mismatch");
+        assert!((s_inf.smooth_frac - s_inf_aux.smooth_frac).abs() < 1e-6);
+        let (exp_iter, exp_zr, exp_zi) = match id {
+            FormulaId::Magnet => (86, -12.716_408_f32, 0.616_732_7_f32),
+            FormulaId::Magnet2 => (89, 2.211_165_f32, 3.172_272_5_f32),
+            _ => unreachable!(),
+        };
+        assert_eq!(s_inf.iter, exp_iter, "{id:?} should invert infinity-escape iter");
+        assert!(
+            (a_inf.z_re - exp_zr).abs() < 1e-4 && (a_inf.z_im - exp_zi).abs() < 1e-4,
+            "{id:?} POSTCALC must scale z by 0.08/bailout, got ({}, {}), expected ({exp_zr}, {exp_zi})",
+            a_inf.z_re,
+            a_inf.z_im
+        );
+
+        // Converging to 1: (-2.0, 0.0) converges in very few steps (not inverted).
+        let s_conv = eval.evaluate_sample(-2.0, 0.0, false);
+        let (s_conv_aux, a_conv) = eval.evaluate_sample_with_aux(-2.0, 0.0, false);
+        assert_eq!(s_conv.iter, s_conv_aux.iter);
+        assert!(!s_conv.is_interior() && s_conv.iter < 20, "{id:?} converging iter should be small, got {}", s_conv.iter);
+        assert!(
+            (a_conv.z_re as f64 - 1.0).hypot(a_conv.z_im as f64) < 0.2,
+            "{id:?} converging aux should stay near (1, 0), got ({}, {})",
+            a_conv.z_re,
+            a_conv.z_im
+        );
+    }
+
+    assert!(!FormulaId::Beryl.meta().has_periodicity);
+    assert!(!FormulaId::Mlambda.meta().has_periodicity);
+}

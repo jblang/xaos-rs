@@ -54,6 +54,25 @@ FORMULAS = {
     "clock": "clock",
 }
 
+# Exact default mode (mandelbrot=0 -> "julia") and (pre, pim) seed from XaoS/src/engine/formulas.cpp.
+FORMULA_DEFAULTS = {
+    "barnsley": ("julia", ["-0.6", "1.1"]),
+    "barnsley2": ("julia", ["-0.6", "1.1"]),
+    "barnsley3": ("julia", ["0.0", "0.4"]),
+    "phoenix": ("julia", ["0.56667", "-0.5"]),
+    "mlambda": ("julia", ["0.5", "0.0"]),
+    "sier": ("julia", ["0.5", "0.8660254"]),
+    "carpet": ("julia", ["1.0", "1.0"]),
+    "beryl": ("julia", ["1.0", "0.0"]),
+    "goldsier": ("julia", ["0.5", "0.8660254"]),
+    "circle7": ("julia", ["0.0", "0.0"]),
+    "clock": ("julia", ["0.0", "0.0"]),
+    "symbarn": ("julia", ["1.3", "1.3"]),
+    "carpet4": ("julia", ["1.0", "1.0"]),
+    "newton": ("parameter", ["1.019950220204832", "0.0"]),
+    "newton4": ("parameter", ["1.019950220204832", "0.0"]),
+}
+
 PLANES = [
     "mu",
     "inv-mu",
@@ -75,8 +94,23 @@ OUT_MODES = [
     "potential",
     "decomp",
     "smooth",
+    "smoothlog",
     "truecolor",
 ]
+
+
+def resolve_outcoloring_mode(idx: int, source_text: str, has_tcolor_nearby: bool) -> str | None:
+    if idx == 10:
+        lower = source_text.lower()
+        is_legacy_truecolor = (
+            "xaos 3." in lower
+            or "pre-3.1" in lower
+            or has_tcolor_nearby
+        ) and "smoothlog" not in lower
+        return "truecolor" if is_legacy_truecolor else "smoothlog"
+    if 0 <= idx < len(OUT_MODES):
+        return OUT_MODES[idx]
+    return None
 
 IN_MODES = [
     "zero",
@@ -232,22 +266,30 @@ def convert_example(xpf_path: Path):
     formula = "mandel"
     plane = "mu"
     mode = "parameter"
-    julia_seed = None
+    julia_seed = ["0.0", "0.0"]
     x_s, y_s, span_x, span_y = "-0.75", "0", 2.5, 2.5
     angle = 0.0
-    max_iter = None
-    bailout = 256.0
-    out_mode = "smooth"
+    max_iter = 170
+    bailout = 4.0
+    periodicity = True
+    z0_offset = [0.0, 0.0]
+    out_mode = "iter"
     in_mode = "zero"
-    out_tc = 1
-    in_tc = 1
+    out_tc = 0
+    in_tc = 0
     pal_preset = 0
     proc_seed = None
     proc_algo = None
     phase = 0.0
     cycle_enabled = False
-    cycle_speed = 18.0
+    cycle_speed = 30.0
     filters_map = {}
+
+    has_tcolor_file = any(
+        sym_str(f[0]).lower() in ("outtcoloring", "intcoloring")
+        or (sym_str(f[0]).lower() == "incoloring" and len(f) >= 2 and parse_int(f[1], 0) == 10)
+        for f in forms
+    )
 
     for f in forms:
         cmd = sym_str(f[0]).lower()
@@ -256,6 +298,13 @@ def convert_example(xpf_path: Path):
             fn = sym_str(args[0]).lower()
             if fn in FORMULAS:
                 formula = FORMULAS[fn]
+                default_mode, default_seed = FORMULA_DEFAULTS.get(
+                    formula, ("parameter", ["0.0", "0.0"])
+                )
+                mode = default_mode
+                julia_seed = list(default_seed)
+                angle = 0.0
+                z0_offset = [0.0, 0.0]
             else:
                 return None
         elif cmd == "plane" and args:
@@ -276,36 +325,50 @@ def convert_example(xpf_path: Path):
         elif cmd == "angle" and args:
             angle = parse_float(args[0], 0.0)
         elif cmd == "maxiter" and args:
-            max_iter = max(64, min(50000, parse_int(args[0], 1000)))
+            max_iter = max(1, min(50000, parse_int(args[0], 170)))
         elif cmd == "bailout" and args:
-            bailout = max(4.0, parse_float(args[0], 256.0))
+            bailout = max(0.0, parse_float(args[0], 4.0))
+        elif cmd == "periodicity" and args:
+            periodicity = is_truthy(args[0])
+        elif cmd == "perturbation" and len(args) >= 2:
+            z0_offset = [parse_float(args[0], 0.0), parse_float(args[1], 0.0)]
         elif cmd == "outcoloring" and args:
             idx = parse_int(args[0], 0)
-            if 0 <= idx < len(OUT_MODES):
-                out_mode = OUT_MODES[idx]
+            resolved = resolve_outcoloring_mode(idx, text, has_tcolor_file)
+            if resolved is not None:
+                out_mode = resolved
         elif cmd == "incoloring" and args:
             idx = parse_int(args[0], 0)
             if 0 <= idx < len(IN_MODES):
                 in_mode = IN_MODES[idx]
         elif cmd == "outtcoloring" and args:
-            out_tc = max(0, min(13, parse_int(args[0], 1)))
+            out_tc = max(0, min(13, parse_int(args[0], 0)))
         elif cmd == "intcoloring" and args:
-            in_tc = max(0, min(13, parse_int(args[0], 1)))
+            in_tc = max(0, min(13, parse_int(args[0], 0)))
         elif cmd == "palette" and len(args) >= 2:
             algo_num = parse_int(args[0], 1)
             seed_num = parse_int(args[1], 1) & 0xFFFFFFFF
             shift = parse_float(args[2], 0.0) if len(args) >= 3 else 0.0
-            proc_algo = PAL_ALGOS.get(algo_num, "xaos-0")
-            proc_seed = seed_num
-            phase = shift
+            if algo_num == 0:
+                proc_seed = None
+                proc_algo = None
+                pal_preset = 0
+                phase = shift
+            else:
+                proc_algo = PAL_ALGOS.get(algo_num, "xaos-0")
+                proc_seed = seed_num
+                phase = shift
+        elif cmd == "shiftpalette" and args:
+            phase += parse_float(args[0], 0.0)
         elif cmd == "defaultpalette" and args:
             proc_seed = None
             proc_algo = None
-            pal_preset = max(0, parse_int(args[0], 0)) % 8
+            pal_preset = 0
+            phase = parse_float(args[0], 0.0)
         elif cmd == "cycling" and args:
             cycle_enabled = is_truthy(args[0])
         elif cmd == "cyclingspeed" and args:
-            cycle_speed = max(-240.0, min(240.0, parse_float(args[0], 18.0)))
+            cycle_speed = max(-240.0, min(240.0, parse_float(args[0], 30.0)))
         elif cmd == "filter" and len(args) >= 2:
             fname = sym_str(args[0]).lower()
             if fname in FILTERS:
@@ -326,6 +389,14 @@ def convert_example(xpf_path: Path):
     if "3d" in filters_map and "stereogram" in filters_map:
         filters_map.pop("stereogram", None)
 
+    if abs(angle) > 1e-9 and "rotate" not in filters_map:
+        filters_map["rotate"] = {
+            "id": "rotate",
+            "mode": "exact",
+            "angle_rad": math.radians(angle),
+            "continuous_speed_rad": 0.0,
+        }
+
     author = xpf_path.parent.name
     stem = xpf_path.stem
     title = nice_title(stem)
@@ -338,9 +409,9 @@ def convert_example(xpf_path: Path):
         },
         "formula": {
             "id": formula,
-            "mode": mode if julia_seed else "parameter",
+            "mode": mode,
             "plane": plane,
-            "z0_offset": [0.0, 0.0],
+            "z0_offset": z0_offset,
         },
         "view": {
             "x": x_s,
@@ -351,7 +422,7 @@ def convert_example(xpf_path: Path):
         "calculation": {
             "iter_multiplier": 1.0,
             "bailout_sq": bailout,
-            "periodicity": True,
+            "periodicity": periodicity,
             "solid_guess_range": 3,
             "adaptive_solid_guess": True,
             "force_perturbation": False,
@@ -372,7 +443,7 @@ def convert_example(xpf_path: Path):
         },
         "filters": list(filters_map.values()),
     }
-    if mode == "julia" and julia_seed:
+    if mode == "julia":
         scene["formula"]["julia_seed"] = julia_seed
     if abs(span_y - span_x) > span_x * 1e-12:
         scene["view"]["span_y"] = span_y
@@ -400,13 +471,30 @@ def expand_xaf_forms(path: Path, seen: set):
             inc_path = path.parent / inc_name
             out.extend(expand_xaf_forms(inc_path, seen))
         else:
-            out.append(f)
+            out.append((f, text))
     seen.discard(key)
     return out
 
 
 def js_str(s: str) -> str:
     return json.dumps(s, ensure_ascii=False)
+
+
+def map_line_mode(raw: str) -> str:
+    m = raw.lower()
+    if m == "scaled":
+        return "scaled"
+    if m == "fractal":
+        return "complex"
+    if m == "window":
+        return "window"
+    return "screen"
+
+
+def format_line_coord(val, mode: str) -> str:
+    if mode == "complex":
+        return js_str(sym_str(val))
+    return f"{parse_float(val, 0.0):.6f}".rstrip("0").rstrip(".") or "0"
 
 
 def convert_tutorial(xaf_path: Path):
@@ -418,15 +506,104 @@ def convert_tutorial(xaf_path: Path):
     ]
     text_pos = "bottom"
     text_align = "center"
-    has_line = False
-    line_idx = 0
     in_julia = False
+    edge1_on = False
+    edge2_on = False
+    rot_enabled = False
+    rot_speed = None
     cur_color = "#ffe182"
+    subtitle_color = None
+    morph_easing = "ease.smoothInOut"
 
-    for f in forms:
+    line_vars = {}
+    curr_key = 0
+    last_key = None
+    next_var_id = 0
+
+    pending_view_morph = None
+    pending_julia_morph = None
+    pending_angle_morph = None
+    pending_line_morphs = {}
+
+    def has_pending_morphs() -> bool:
+        return bool(
+            pending_view_morph is not None
+            or pending_julia_morph is not None
+            or pending_angle_morph is not None
+            or pending_line_morphs
+        )
+
+    def clear_pending_morphs():
+        nonlocal pending_view_morph, pending_julia_morph, pending_angle_morph
+        pending_view_morph = None
+        pending_julia_morph = None
+        pending_angle_morph = None
+        pending_line_morphs.clear()
+
+    def build_morph_calls(dur_expr: str):
+        calls = []
+        if pending_view_morph is not None:
+            x_s, y_s, sx, sy, easing = pending_view_morph
+            if abs(sy - sx) > sx * 1e-12:
+                calls.append(
+                    f'xaos.morphView({{ x: {js_str(x_s)}, y: {js_str(y_s)}, span: {sx:.12e}, spanY: {sy:.12e} }}, {{ duration: {dur_expr}, easing: {easing} }})'
+                )
+            else:
+                calls.append(
+                    f'xaos.morphView({{ x: {js_str(x_s)}, y: {js_str(y_s)}, span: {sx:.12e} }}, {{ duration: {dur_expr}, easing: {easing} }})'
+                )
+        if pending_julia_morph is not None:
+            re_s, im_s, easing = pending_julia_morph
+            calls.append(
+                f'xaos.morphJulia({{ re: {js_str(re_s)}, im: {js_str(im_s)} }}, {{ duration: {dur_expr}, easing: {easing} }})'
+            )
+        if pending_angle_morph is not None:
+            deg, easing = pending_angle_morph
+            calls.append(
+                f'xaos.morphAngle({deg:.4f}, {{ duration: {dur_expr}, easing: {easing} }})'
+            )
+        for vname, (mode, c1, c2, c3, c4, easing) in pending_line_morphs.items():
+            calls.append(
+                f'{vname}.morphTo({{ mode: {js_str(mode)}, x1: {c1}, y1: {c2}, x2: {c3}, y2: {c4} }}, {{ duration: {dur_expr}, easing: {easing} }})'
+            )
+        return calls
+
+    def flush_morphs_with_duration(dur_expr: str):
+        calls = build_morph_calls(dur_expr)
+        if len(calls) == 1:
+            lines.append(f"await {calls[0]};")
+        elif len(calls) > 1:
+            lines.append("await Promise.all([")
+            for c in calls:
+                lines.append(f"  {c},")
+            lines.append("]);")
+        clear_pending_morphs()
+
+    def clear_line_state():
+        nonlocal curr_key, last_key
+        pending_line_morphs.clear()
+        line_vars.clear()
+        curr_key = 0
+        last_key = None
+
+    for f_idx, (f, src_text) in enumerate(forms):
         cmd = sym_str(f[0]).lower()
         args = f[1:]
-        if cmd == "formula" and args:
+        if cmd == "initstate":
+            clear_pending_morphs()
+            clear_line_state()
+            in_julia = False
+            edge1_on = False
+            edge2_on = False
+            rot_enabled = False
+            rot_speed = None
+            text_pos = "bottom"
+            text_align = "center"
+            cur_color = "#ffe182"
+            subtitle_color = None
+            morph_easing = "ease.smoothInOut"
+            lines.append("await xaos.reset();")
+        elif cmd == "formula" and args:
             fn = sym_str(args[0]).lower()
             if fn in FORMULAS:
                 lines.append(f'await xaos.setFormula({js_str(FORMULAS[fn])});')
@@ -436,17 +613,21 @@ def convert_tutorial(xaf_path: Path):
                 lines.append(f'await xaos.setPlane({js_str(PLANES[idx])});')
         elif cmd == "julia" and args:
             in_julia = is_truthy(args[0])
-            if not in_julia:
-                lines.append("await xaos.setParameterMode();")
+            en = "true" if in_julia else "false"
+            lines.append(f"await xaos.setJuliaMode({en});")
+        elif cmd == "fastjulia" and args:
+            en = "true" if is_truthy(args[0]) else "false"
+            lines.append(f"await xaos.setFastJulia({en});")
         elif cmd == "juliaseed" and len(args) >= 2:
             re_s, im_s = sym_str(args[0]), sym_str(args[1])
-            if in_julia:
-                lines.append(f'await xaos.setJuliaSeed({{ re: {js_str(re_s)}, im: {js_str(im_s)} }});')
+            lines.append(f'await xaos.setJuliaPreviewSeed({{ re: {js_str(re_s)}, im: {js_str(im_s)} }});')
         elif cmd == "morphjulia" and len(args) >= 2:
             re_s, im_s = sym_str(args[0]), sym_str(args[1])
-            lines.append(
-                f'await xaos.morphJulia({{ re: {js_str(re_s)}, im: {js_str(im_s)} }}, {{ duration: 2.0, easing: ease.smoothInOut }});'
-            )
+            pending_julia_morph = (re_s, im_s, morph_easing)
+        elif cmd == "perturbation" and len(args) >= 2:
+            re = parse_float(args[0], 0.0)
+            im = parse_float(args[1], 0.0)
+            lines.append(f"await xaos.setZ0Offset({re}, {im});")
         elif cmd == "view" and len(args) >= 4:
             x_s, y_s = sym_str(args[0]), sym_str(args[1])
             sx = max(1e-250, min(1e6, abs(parse_float(args[2], 2.5))))
@@ -455,46 +636,159 @@ def convert_tutorial(xaf_path: Path):
                 lines.append(f'await xaos.setView({{ x: {js_str(x_s)}, y: {js_str(y_s)}, span: {sx:.12e}, spanY: {sy:.12e} }});')
             else:
                 lines.append(f'await xaos.setView({{ x: {js_str(x_s)}, y: {js_str(y_s)}, span: {sx:.12e} }});')
+        elif cmd == "animateview" and len(args) >= 4:
+            x_s, y_s = sym_str(args[0]), sym_str(args[1])
+            sx = max(1e-250, min(1e6, abs(parse_float(args[2], 2.5))))
+            sy = max(1e-250, min(1e6, abs(parse_float(args[3], sx))))
+            if abs(sy - sx) > sx * 1e-12:
+                lines.append(f'await xaos.animateView({{ x: {js_str(x_s)}, y: {js_str(y_s)}, span: {sx:.12e}, spanY: {sy:.12e} }});')
+            else:
+                lines.append(f'await xaos.animateView({{ x: {js_str(x_s)}, y: {js_str(y_s)}, span: {sx:.12e} }});')
         elif cmd == "morphview" and len(args) >= 4:
             x_s, y_s = sym_str(args[0]), sym_str(args[1])
             sx = max(1e-250, min(1e6, abs(parse_float(args[2], 2.5))))
             sy = max(1e-250, min(1e6, abs(parse_float(args[3], sx))))
-            lines.append(
-                f'await xaos.morphView({{ x: {js_str(x_s)}, y: {js_str(y_s)}, span: {sx:.12e} }}, {{ duration: 2.5, easing: ease.smoothInOut }});'
-            )
+            pending_view_morph = (x_s, y_s, sx, sy, morph_easing)
+        elif cmd == "smoothmorph" and len(args) >= 3:
+            t_in = parse_float(args[1], 0.0)
+            t_out = parse_float(args[2], 0.0)
+            morph_easing = "ease.linear" if (t_in == 0.0 and t_out == 0.0) else "ease.smoothInOut"
         elif cmd == "angle" and args:
             deg = parse_float(args[0], 0.0)
             lines.append(f"await xaos.setAngle({deg:.4f});")
         elif cmd == "morphangle" and args:
             deg = parse_float(args[0], 0.0)
-            lines.append(f"await xaos.morphAngle({deg:.4f}, {{ duration: 2.0, easing: ease.smoothInOut }});")
+            pending_angle_morph = (deg, morph_easing)
+        elif cmd == "autorotate" and args:
+            rot_enabled = is_truthy(args[0])
+            en = "true" if rot_enabled else "false"
+            if rot_enabled and rot_speed is not None:
+                lines.append(f"await xaos.setAutoRotate({en}, {rot_speed:.4f});")
+            else:
+                lines.append(f"await xaos.setAutoRotate({en});")
+        elif cmd == "rotationspeed" and args:
+            rot_speed = parse_float(args[0], 0.0)
+            en = "true" if rot_enabled else "false"
+            lines.append(f"await xaos.setAutoRotate({en}, {rot_speed:.4f});")
+        elif cmd == "fastrotate" and args:
+            en = "true" if is_truthy(args[0]) else "false"
+            if is_truthy(args[0]) or not rot_enabled:
+                lines.append(f'await xaos.setFilter("rotate", {en});')
         elif cmd == "maxiter" and args:
-            mi = max(64, min(50000, parse_int(args[0], 1000)))
+            mi = max(1, min(50000, parse_int(args[0], 1000)))
             lines.append(f"await xaos.setMaxIterations({mi});")
+        elif cmd == "bailout" and args:
+            b = max(0.0, parse_float(args[0], 4.0))
+            lines.append(f"await xaos.setBailout({b});")
+        elif cmd == "periodicity" and args:
+            en = "true" if is_truthy(args[0]) else "false"
+            lines.append(f"await xaos.setPeriodicity({en});")
+        elif cmd == "range" and args:
+            r = max(0, parse_int(args[0], 3))
+            lines.append(f"await xaos.setSolidGuessRange({r});")
         elif cmd == "outcoloring" and args:
             idx = parse_int(args[0], 0)
-            if 0 <= idx < len(OUT_MODES):
-                lines.append(f'await xaos.setColoring({{ out: {js_str(OUT_MODES[idx])} }});')
+            window = forms[max(0, f_idx - 6):min(len(forms), f_idx + 7)]
+            has_tcolor_nearby = any(
+                sym_str(wf[0]).lower() in ("outtcoloring", "intcoloring")
+                or (sym_str(wf[0]).lower() == "incoloring" and len(wf) >= 2 and parse_int(wf[1], 0) == 10)
+                for wf, _ in window
+            )
+            resolved = resolve_outcoloring_mode(idx, src_text, has_tcolor_nearby)
+            if resolved is not None:
+                lines.append(f'await xaos.setColoring({{ out: {js_str(resolved)} }});')
         elif cmd == "incoloring" and args:
             idx = parse_int(args[0], 0)
             if 0 <= idx < len(IN_MODES):
                 lines.append(f'await xaos.setColoring({{ in: {js_str(IN_MODES[idx])} }});')
+        elif cmd == "outtcoloring" and args:
+            idx = max(0, min(13, parse_int(args[0], 1)))
+            lines.append(f"await xaos.setColoring({{ outTrueColor: {idx} }});")
+        elif cmd == "intcoloring" and args:
+            idx = max(0, min(13, parse_int(args[0], 1)))
+            lines.append(f"await xaos.setColoring({{ inTrueColor: {idx} }});")
+        elif cmd == "palette" and len(args) >= 2:
+            algo_num = parse_int(args[0], 1)
+            seed_num = parse_int(args[1], 1) & 0xFFFFFFFF
+            shift = parse_float(args[2], 0.0) if len(args) >= 3 else 0.0
+            if algo_num == 0:
+                lines.append(f"await xaos.setPalette({{ preset: 0, phase: {shift:.4f} }});")
+            else:
+                algo = PAL_ALGOS.get(algo_num, "xaos-0")
+                lines.append(
+                    f'await xaos.setPalette({{ algo: {js_str(algo)}, seed: {seed_num}, phase: {shift:.4f} }});'
+                )
         elif cmd == "defaultpalette" and args:
-            idx = max(0, parse_int(args[0], 0)) % 8
-            lines.append(f"await xaos.setPalette({{ preset: {idx} }});")
+            shift = parse_float(args[0], 0.0)
+            lines.append(f"await xaos.setPalette({{ preset: 0, phase: {shift:.4f} }});")
+        elif cmd == "cycling" and args:
+            en = "true" if is_truthy(args[0]) else "false"
+            lines.append(f"await xaos.setPalette({{ cycleEnabled: {en} }});")
+        elif cmd == "cyclingspeed" and args:
+            spd = max(-240.0, min(240.0, parse_float(args[0], 18.0)))
+            lines.append(f"await xaos.setPalette({{ cycleSpeed: {spd:.4f} }});")
         elif cmd == "filter" and len(args) >= 2:
             fname = sym_str(args[0]).lower()
-            if fname in FILTERS:
+            en_b = is_truthy(args[1])
+            if fname == "edge":
+                edge1_on = en_b
+                if edge1_on:
+                    lines.append('await xaos.setFilter("edge", true);')
+                elif edge2_on:
+                    lines.append('await xaos.setFilter("edge2", true);')
+                else:
+                    lines.append('await xaos.setFilter("edge", false);')
+            elif fname == "edge2":
+                edge2_on = en_b
+                if edge2_on:
+                    lines.append('await xaos.setFilter("edge2", true);')
+                elif edge1_on:
+                    lines.append('await xaos.setFilter("edge", true);')
+                else:
+                    lines.append('await xaos.setFilter("edge2", false);')
+            elif fname in FILTERS:
                 fid, _ = FILTERS[fname]
-                en = "true" if is_truthy(args[1]) else "false"
+                en = "true" if en_b else "false"
                 lines.append(f'await xaos.setFilter({js_str(fid)}, {en});')
+        elif cmd == "zoomcenter" and len(args) >= 2:
+            cx_s, cy_s = sym_str(args[0]), sym_str(args[1])
+            lines.append(f'await xaos.setZoomCenter({js_str(cx_s)}, {js_str(cy_s)});')
+        elif cmd == "zoom":
+            lines.append("await xaos.setContinuousZoom(1);")
+        elif cmd == "unzoom":
+            lines.append("await xaos.setContinuousZoom(-1);")
+        elif cmd == "stop":
+            lines.append("await xaos.setContinuousZoom(0);")
+        elif cmd == "speedup" and args:
+            spd = max(0.05, min(16.0, parse_float(args[0], 1.0)))
+            lines.append(f"await xaos.setZoomSpeed({spd:.4f});")
+        elif cmd == "letterspersec" and args:
+            rate = max(1.0, min(200.0, parse_float(args[0], 15.0)))
+            lines.append(f"overlay.setLettersPerSec({rate:.2f});")
         elif cmd == "usleep" and args:
-            secs = max(0.0, min(10.0, parse_float(args[0], 0.0) / 1_000_000.0))
-            if secs >= 0.05:
+            secs = max(0.0, min(30.0, parse_float(args[0], 0.0) / 1_000_000.0))
+            if has_pending_morphs():
+                flush_morphs_with_duration(f"{secs:.3f}")
+            elif secs > 0.0:
                 lines.append(f"await sleep({secs:.3f});")
         elif cmd == "textsleep":
-            lines.append("await sleep(2.5);")
+            if has_pending_morphs():
+                lines.append("{ const _td = overlay.textSleepDuration();")
+                calls = build_morph_calls("_td")
+                if len(calls) == 1:
+                    lines.append(f"  await {calls[0]};")
+                else:
+                    lines.append("  await Promise.all([")
+                    for c in calls:
+                        lines.append(f"    {c},")
+                    lines.append("  ]);")
+                lines.append("}")
+                clear_pending_morphs()
+            else:
+                lines.append("await overlay.textSleep();")
         elif cmd == "wait":
+            if pending_view_morph is not None or pending_julia_morph is not None or pending_angle_morph is not None:
+                flush_morphs_with_duration("0.0")
             lines.append("await xaos.waitComplete();")
         elif cmd == "textposition" and len(args) >= 2:
             al = sym_str(args[0]).lower()
@@ -506,45 +800,57 @@ def convert_tutorial(xaf_path: Path):
         elif cmd == "message" and args:
             key = sym_str(args[0])
             ftl_key = f"cat-{key}"
-            lines.append(
-                f'overlay.setSubtitle(t({js_str(ftl_key)}), {{ pos: {js_str(text_pos)}, align: {js_str(text_align)} }});'
-            )
+            opts = f'pos: {js_str(text_pos)}, align: {js_str(text_align)}'
+            if subtitle_color:
+                opts += f', color: {js_str(subtitle_color)}'
+            lines.append(f'overlay.setSubtitle(t({js_str(ftl_key)}), {{ {opts} }});')
         elif cmd == "text" and args:
             txt = sym_str(args[0])
-            lines.append(
-                f'overlay.setSubtitle({js_str(txt)}, {{ pos: {js_str(text_pos)}, align: {js_str(text_align)} }});'
-            )
+            opts = f'pos: {js_str(text_pos)}, align: {js_str(text_align)}'
+            if subtitle_color:
+                opts += f', color: {js_str(subtitle_color)}'
+            lines.append(f'overlay.setSubtitle({js_str(txt)}, {{ {opts} }});')
         elif cmd == "clearscreen":
-            lines.append("overlay.clearSubtitle();")
+            clear_line_state()
+            lines.append("overlay.clearScreen();")
+        elif cmd == "display":
+            clear_line_state()
+            lines.append("overlay.display();")
         elif cmd == "color" and args:
             c = sym_str(args[0]).lower()
             cur_color = {"white": "#f5f7fc", "black": "#101218", "red": "#ff7070"}.get(c, "#ffe182")
+            subtitle_color = "#ff7070" if c == "red" else ("#f5f7fc" if c == "white" else None)
+        elif cmd == "linekey" and args:
+            curr_key = parse_int(args[0], 0)
         elif cmd == "line" and len(args) >= 5:
-            mode = sym_str(args[0]).lower()
-            if mode not in ("screen", "window", "complex"):
-                mode = "screen"
-            x1, y1, x2, y2 = (parse_float(args[k], 0.0) for k in range(1, 5))
-            line_idx += 1
+            mode = map_line_mode(sym_str(args[0]))
+            c1, c2, c3, c4 = (format_line_coord(args[k], mode) for k in range(1, 5))
+            vname = f"_ln{next_var_id}"
+            next_var_id += 1
+            line_vars[curr_key] = vname
+            last_key = curr_key
+            curr_key += 1
             lines.append(
-                f'var _ln = overlay.addLine({{ mode: {js_str(mode)}, x1: {x1}, y1: {y1}, x2: {x2}, y2: {y2}, color: {js_str(cur_color)} }});'
+                f'const {vname} = overlay.addLine({{ mode: {js_str(mode)}, x1: {c1}, y1: {c2}, x2: {c3}, y2: {c4}, color: {js_str(cur_color)} }});'
             )
-            has_line = True
-        elif cmd == "morphlastline" and len(args) >= 5 and has_line:
-            mode = sym_str(args[0]).lower()
-            if mode not in ("screen", "window", "complex"):
-                mode = "screen"
-            x1, y1, x2, y2 = (parse_float(args[k], 0.0) for k in range(1, 5))
-            lines.append(
-                f'await _ln.morphTo({{ mode: {js_str(mode)}, x1: {x1}, y1: {y1}, x2: {x2}, y2: {y2} }}, {{ duration: 0.6 }});'
-            )
+        elif cmd == "morphlastline" and len(args) >= 5:
+            if last_key is not None and last_key in line_vars:
+                mode = map_line_mode(sym_str(args[0]))
+                c1, c2, c3, c4 = (format_line_coord(args[k], mode) for k in range(1, 5))
+                pending_line_morphs[line_vars[last_key]] = (mode, c1, c2, c3, c4, morph_easing)
+        elif cmd == "morphline" and len(args) >= 5:
+            if curr_key in line_vars:
+                mode = map_line_mode(sym_str(args[0]))
+                c1, c2, c3, c4 = (format_line_coord(args[k], mode) for k in range(1, 5))
+                pending_line_morphs[line_vars[curr_key]] = (mode, c1, c2, c3, c4, morph_easing)
+            curr_key += 1
         elif cmd == "clearlines":
+            clear_line_state()
             lines.append("overlay.clearLines();")
-            has_line = False
-        elif cmd == "initstate":
-            lines.append("await xaos.reset();")
 
-    lines.append("overlay.clearSubtitle();")
-    lines.append("overlay.clearLines();")
+    if has_pending_morphs():
+        flush_morphs_with_duration("0.0")
+    lines.append("overlay.display();")
     slug = safe_id(xaf_path.stem)
     title = nice_title(xaf_path.stem)
     return slug, title, "\n".join(lines) + "\n"
@@ -613,10 +919,117 @@ def main():
         rs.append("    },")
     rs.append("];")
     rs.append("")
+    rs.append("/// Entry inside a [`TutorialMenuGroup`] matching original XaoS `Help → Tutorials`.")
+    rs.append("#[derive(Clone, Copy, Debug)]")
+    rs.append("pub enum TutorialMenuEntry {")
+    rs.append("    Separator,")
+    rs.append("    Item { id: &'static str, title: &'static str },")
+    rs.append("}")
+    rs.append("")
+    rs.append("/// Submenu group matching `XaoS/src/ui-hlp/menu.cpp` lines 1438–1487 verbatim.")
+    rs.append("#[derive(Clone, Copy, Debug)]")
+    rs.append("pub struct TutorialMenuGroup {")
+    rs.append("    pub id: &'static str,")
+    rs.append("    pub title: &'static str,")
+    rs.append("    pub items: &'static [TutorialMenuEntry],")
+    rs.append("}")
+    rs.append("")
+    tutorial_groups = [
+        ("intro", "An introduction to fractals", [
+            ("fractal", "Whole story"),
+            None,
+            ("intro", "Introduction"),
+            ("mset", "Mandelbrot set"),
+            ("julia", "Julia set"),
+            ("power", "Higher power Mandelbrots"),
+            ("newton", "Newton's method"),
+            ("barnsley", "Barnsley's formula"),
+            ("phoenix", "Phoenix"),
+            ("octo", "Octo"),
+            ("magnet", "Magnet"),
+        ]),
+        ("features", "XaoS features overview", [
+            ("features", "All features"),
+            None,
+            ("outcolor", "Outcoloring modes"),
+            ("incolor", "Incoloring modes"),
+            ("truecol", "True-color coloring modes"),
+            ("filter", "Filters"),
+            ("plane", "Planes"),
+            ("anim", "Animations and position files"),
+            ("pert", "Perturbation"),
+            ("palette", "Random palettes"),
+            ("other", "Other noteworthy features"),
+        ]),
+        ("fmath", "Math behind fractals", [
+            ("fmath", "Whole story"),
+            None,
+            ("dimension", "The definition and fractal dimension"),
+            ("escape", "Escape time fractals"),
+        ]),
+        ("otherf", "Other fractal types in XaoS", [
+            ("otherfr", "Other fractal types in XaoS"),
+            None,
+            ("trice", "Triceratops and Catseye fractals"),
+            ("fourfr", "Mandelbar, Lambda, Manowar and Spider"),
+            ("classic", "Sierpinski Gasket, S.Carpet, Koch Snowflake"),
+        ]),
+        ("new", "What's new?", [
+            ("new30", "What's new in 3.0?"),
+            ("new40", "What's new in 4.0?"),
+        ]),
+    ]
+    rs.append("pub static TUTORIAL_MENU_GROUPS: &[TutorialMenuGroup] = &[")
+    for gid, gtitle, items in tutorial_groups:
+        rs.append("    TutorialMenuGroup {")
+        rs.append(f'        id: {js_str(gid)},')
+        rs.append(f'        title: {js_str(gtitle)},')
+        rs.append("        items: &[")
+        for it in items:
+            if it is None:
+                rs.append("            TutorialMenuEntry::Separator,")
+            else:
+                iid, ititle = it
+                rs.append(f'            TutorialMenuEntry::Item {{ id: {js_str(iid)}, title: {js_str(ititle)} }},')
+        rs.append("        ],")
+        rs.append("    },")
+    rs.append("];")
+    rs.append("")
+    rs.append("pub fn find_bundled_tutorial(id: &str) -> Option<&'static BundledAsset> {")
+    rs.append("    BUNDLED_TUTORIALS.iter().find(|t| t.id == id)")
+    rs.append("}")
+    rs.append("")
+    rs.append("pub fn find_tutorial_menu_title(id: &str) -> Option<&'static str> {")
+    rs.append("    for group in TUTORIAL_MENU_GROUPS {")
+    rs.append("        for entry in group.items {")
+    rs.append("            if let TutorialMenuEntry::Item { id: eid, title } = *entry {")
+    rs.append("                if eid == id {")
+    rs.append("                    return Some(title);")
+    rs.append("                }")
+    rs.append("            }")
+    rs.append("        }")
+    rs.append("    }")
+    rs.append("    None")
+    rs.append("}")
+    rs.append("")
     rs.append("#[cfg(test)]")
     rs.append("mod tests {")
     rs.append("    use super::*;")
     rs.append("    use xaos_core::scene::SceneFile;")
+    rs.append("")
+    rs.append("    #[test]")
+    rs.append("    fn all_tutorial_menu_entries_resolve_to_bundled_scripts() {")
+    rs.append("        let mut count = 0usize;")
+    rs.append("        for group in TUTORIAL_MENU_GROUPS {")
+    rs.append("            for entry in group.items {")
+    rs.append("                if let TutorialMenuEntry::Item { id, .. } = *entry {")
+    rs.append('                    assert!(find_bundled_tutorial(id).is_some(), "tutorial menu entry \'{id}\' missing");')
+    rs.append("                    count += 1;")
+    rs.append("                }")
+    rs.append("            }")
+    rs.append("        }")
+    rs.append("        assert_eq!(count, 29);")
+    rs.append("    }")
     rs.append("")
     rs.append("    #[test]")
     rs.append("    fn all_bundled_examples_decode_cleanly() {")
@@ -627,21 +1040,130 @@ def main():
     rs.append("    }")
     rs.append("")
     rs.append("    #[test]")
-    rs.append("    fn key_bundled_tutorials_load_and_step_in_script_runtime() {")
+    rs.append("    fn bundled_examples_preserve_xaos_palette_and_coloring_defaults() {")
+    rs.append("        use xaos_core::palette::{OutColorMode, PaletteAlgorithm};")
+    rs.append('        let zsig = BUNDLED_EXAMPLES.iter().find(|e| e.id == "zskovacs_zsigapro").expect("zsigapro exists");')
+    rs.append('        let scene = SceneFile::from_json(zsig.content).expect("zsigapro parses");')
+    rs.append("        assert_eq!(scene.state.calculation.bailout_radius_sq, 4.0);")
+    rs.append("        assert_eq!(scene.state.palette.coloring.out_mode, OutColorMode::IterPlusImag);")
+    rs.append("        assert_eq!(scene.state.palette.procedural_seed, Some((1034201341, PaletteAlgorithm::Xaos0)));")
+    rs.append("        assert!(scene.state.filters.rotate.enabled);")
+    rs.append('        let spiral = BUNDLED_EXAMPLES.iter().find(|e| e.id == "hubicka_spiral").expect("spiral exists");')
+    rs.append('        let sp = SceneFile::from_json(spiral.content).expect("spiral parses");')
+    rs.append("        assert_eq!(sp.state.palette.coloring.out_mode, OutColorMode::Iter);")
+    rs.append("        assert_eq!(sp.state.calculation.manual_max_iterations, Some(590));")
+    rs.append('        let o0 = BUNDLED_EXAMPLES.iter().find(|e| e.id == "0rfelyus_0rfel1").expect("0rfel1 exists");')
+    rs.append('        let s0 = SceneFile::from_json(o0.content).expect("0rfel1 parses");')
+    rs.append("        assert_eq!(s0.state.palette.coloring.out_mode, OutColorMode::Iter);")
+    rs.append("        assert_eq!(s0.state.calculation.manual_max_iterations, Some(170));")
+    rs.append("    }")
+    rs.append("")
+    rs.append("    #[test]")
+    rs.append("    fn all_tutorial_menu_entries_load_and_step_without_errors() {")
     rs.append("        use xaos_core::nav::SessionController;")
     rs.append("        use xaos_core::overlay::OverlayScene;")
     rs.append("        use crate::i18n::Localizer;")
     rs.append("        use crate::scripting::ScriptRuntime;")
     rs.append('        let loc = Localizer::for_locale("en-US");')
-    rs.append('        for id in ["mset", "julia", "intro"] {')
-    rs.append("            let tut = BUNDLED_TUTORIALS.iter().find(|t| t.id == id).expect(\"tutorial exists\");")
-    rs.append("            let mut rt = ScriptRuntime::new();")
-    rs.append("            let mut session = SessionController::new();")
-    rs.append("            let mut overlay = OverlayScene::new();")
-    rs.append('            rt.load_script(tut.title, tut.content, &mut session, &mut overlay, &loc).unwrap_or_else(|e| panic!("tutorial {id} failed: {e}"));')
-    rs.append("            for _ in 0..5 {")
-    rs.append("                rt.tick(0.1, &mut session, &mut overlay, &loc, true);")
+    rs.append("        for group in TUTORIAL_MENU_GROUPS {")
+    rs.append("            for entry in group.items {")
+    rs.append("                if let TutorialMenuEntry::Item { id, .. } = *entry {")
+    rs.append('                    let tut = find_bundled_tutorial(id).expect("tutorial exists");')
+    rs.append("                    let mut rt = ScriptRuntime::new();")
+    rs.append("                    let mut session = SessionController::new();")
+    rs.append("                    let mut overlay = OverlayScene::new();")
+    rs.append('                    rt.load_script(tut.title, tut.content, &mut session, &mut overlay, &loc).unwrap_or_else(|e| panic!("tutorial {id} failed: {e}"));')
+    rs.append('                    assert!(rt.last_error().is_none(), "tutorial {id} startup error: {:?}", rt.last_error());')
+    rs.append("                    for _ in 0..5 {")
+    rs.append("                        rt.tick(0.1, &mut session, &mut overlay, &loc, true);")
+    rs.append("                    }")
+    rs.append('                    assert!(rt.last_error().is_none(), "tutorial {id} runtime error: {:?}", rt.last_error());')
+    rs.append("                }")
     rs.append("            }")
+    rs.append("        }")
+    rs.append("    }")
+    rs.append("")
+    rs.append("    #[test]")
+    rs.append("    fn intro_and_mset_fidelity() {")
+    rs.append("        use xaos_core::nav::SessionController;")
+    rs.append("        use xaos_core::overlay::OverlayScene;")
+    rs.append("        use crate::i18n::Localizer;")
+    rs.append("        use crate::scripting::ScriptRuntime;")
+    rs.append('        let loc = Localizer::for_locale("en-US");')
+    rs.append('        let intro = find_bundled_tutorial("intro").expect("intro exists");')
+    rs.append("        let mut rt = ScriptRuntime::new();")
+    rs.append("        let mut session = SessionController::new();")
+    rs.append("        let mut overlay = OverlayScene::new();")
+    rs.append("        rt.load_script(intro.title, intro.content, &mut session, &mut overlay, &loc).expect(\"intro loads\");")
+    rs.append("        assert!(overlay.screen_blanked, \"intro must blank screen on keys card\");")
+    rs.append("        for _ in 0..40 { rt.tick(0.5, &mut session, &mut overlay, &loc, true); }")
+    rs.append("        assert!(overlay.screen_blanked, \"intro must blank screen on fractal title card\");")
+    rs.append("        assert_eq!(session.state().calculation.manual_max_iterations, Some(7), \"intro starts Barnsley at 7 iters\");")
+    rs.append("        assert_eq!(session.effective_max_iterations(), 7);")
+    rs.append('        let mset = find_bundled_tutorial("mset").expect("mset exists");')
+    rs.append("        let mut rt2 = ScriptRuntime::new();")
+    rs.append("        let mut s2 = SessionController::new();")
+    rs.append("        let mut o2 = OverlayScene::new();")
+    rs.append("        rt2.load_script(mset.title, mset.content, &mut s2, &mut o2, &loc).expect(\"mset loads\");")
+    rs.append('        assert!(mset.content.contains("setMaxIterations(1)"), "mset must step from 1 iteration");')
+    rs.append('        assert!(mset.content.contains("setFilter(\\"edge\\", true)"), "mset must enable edge filter");')
+    rs.append("    }")
+    rs.append("")
+    rs.append("    #[test]")
+    rs.append("    fn outcoloring_10_distinguishes_smoothlog_from_legacy_truecolor() {")
+    rs.append("        use xaos_core::palette::OutColorMode;")
+    rs.append('        let outcolor = find_bundled_tutorial("outcolor").expect("outcolor exists");')
+    rs.append('        assert!(outcolor.content.contains("out: \\"smoothlog\\""), "outnew.xhf (included by outcolor.xaf) must convert outcoloring 10 to smoothlog");')
+    rs.append('        assert!(outcolor.content.contains("out: \\"truecolor\\""), "outcolor.xaf legacy outcoloring 10 must map to truecolor");')
+    rs.append('        let features = find_bundled_tutorial("features").expect("features exists");')
+    rs.append('        assert!(features.content.contains("out: \\"smoothlog\\""), "outnew.xhf (included by features.xaf) must convert outcoloring 10 to smoothlog");')
+    rs.append('        assert!(features.content.contains("out: \\"truecolor\\""), "features.xaf (pert/truecol) legacy outcoloring 10 must map to truecolor");')
+    rs.append('        let tc1 = BUNDLED_EXAMPLES.iter().find(|e| e.id == "hubicka_truecol1").expect("hubicka_truecol1 exists");')
+    rs.append('        let tc1_scene = SceneFile::from_json(tc1.content).expect("hubicka_truecol1 parses");')
+    rs.append("        assert_eq!(tc1_scene.state.palette.coloring.out_mode, OutColorMode::TrueColor);")
+    rs.append('        let other = find_bundled_tutorial("other").expect("other exists");')
+    rs.append('        assert!(other.content.contains("setBailout(0.4)"), "other.xaf must preserve sub-4 bailout values");')
+    rs.append('        let trice = find_bundled_tutorial("trice").expect("trice exists");')
+    rs.append('        assert!(trice.content.contains("setBailout(1.0)"), "trice.xaf must preserve bailout 1.0");')
+    rs.append("    }")
+    rs.append("")
+    rs.append("    #[test]")
+    rs.append("    fn bundled_examples_honor_xaos_formula_default_julia_mode_and_seeds() {")
+    rs.append("        use xaos_core::fractal::{FormulaId, FractalMode, PlaneTransform};")
+    rs.append("        use xaos_core::palette::OutColorMode;")
+    rs.append('        let lk = BUNDLED_EXAMPLES.iter().find(|e| e.id == "zskovacs_light_kovzsi").expect("light_kovzsi exists");')
+    rs.append('        let lk_scene = SceneFile::from_json(lk.content).expect("light_kovzsi parses");')
+    rs.append("        assert_eq!(lk_scene.state.formula, FormulaId::Barnsley);")
+    rs.append("        assert_eq!(lk_scene.state.plane, PlaneTransform::InvMu);")
+    rs.append("        assert_eq!(lk_scene.state.palette.coloring.out_mode, OutColorMode::IterPlusReal);")
+    rs.append("        assert_eq!(lk_scene.state.calculation.bailout_radius_sq, 4.0);")
+    rs.append("        match &lk_scene.state.mode {")
+    rs.append("            FractalMode::Julia { seed_re, seed_im } => {")
+    rs.append("                assert!((seed_re.to_f64() - 1.0485101744186047).abs() < 1e-12);")
+    rs.append("                assert!((seed_im.to_f64() - (-0.04166666666666667)).abs() < 1e-12);")
+    rs.append("            }")
+    rs.append('            FractalMode::Parameter => panic!("light_kovzsi must be Julia mode"),')
+    rs.append("        }")
+    rs.append('        let b9 = BUNDLED_EXAMPLES.iter().find(|e| e.id == "hubicka_barnsl9").expect("barnsl9 exists");')
+    rs.append('        let b9_scene = SceneFile::from_json(b9.content).expect("barnsl9 parses");')
+    rs.append("        assert!(!b9_scene.state.mode.is_julia(), \"barnsl9 has explicit (julia #f)\");")
+    rs.append('        let d7 = BUNDLED_EXAMPLES.iter().find(|e| e.id == "hubicka_3d7").expect("3d7 exists");')
+    rs.append('        let d7_scene = SceneFile::from_json(d7.content).expect("3d7 parses");')
+    rs.append("        match &d7_scene.state.mode {")
+    rs.append("            FractalMode::Julia { seed_re, seed_im } => {")
+    rs.append("                assert!((seed_re.to_f64() - 0.56667).abs() < 1e-6);")
+    rs.append("                assert!((seed_im.to_f64() - (-0.5)).abs() < 1e-6);")
+    rs.append("            }")
+    rs.append('            FractalMode::Parameter => panic!("3d7 (phoenix) must default to Julia mode"),')
+    rs.append("        }")
+    rs.append('        let cig = BUNDLED_EXAMPLES.iter().find(|e| e.id == "rezocrypt_cigarettes").expect("cigarettes exists");')
+    rs.append('        let cig_scene = SceneFile::from_json(cig.content).expect("cigarettes parses");')
+    rs.append("        match &cig_scene.state.mode {")
+    rs.append("            FractalMode::Julia { seed_re, seed_im } => {")
+    rs.append("                assert!((seed_re.to_f64() - 1.0).abs() < 1e-9);")
+    rs.append("                assert!((seed_im.to_f64() - 0.0).abs() < 1e-9);")
+    rs.append("            }")
+    rs.append('            FractalMode::Parameter => panic!("cigarettes (beryl) must default to Julia mode"),')
     rs.append("        }")
     rs.append("    }")
     rs.append("}")

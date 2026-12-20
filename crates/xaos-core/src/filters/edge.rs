@@ -19,12 +19,23 @@
 //! Edge detection sample-space filter supporting XaoS's discrete `edge` & `edge2`
 //! modes plus a smooth continuous-potential Scharr gradient magnitude mode.
 
-use crate::palette::{pack_rgb, TrueColor};
+use crate::palette::{pack_rgb, FractalSample, TrueColor};
 use crate::zoom::WorkerPool;
 
 use super::{EdgeConfig, EdgeMode, FilterId, SampleBufferView, SampleFilter};
 
 pub struct EdgeFilter(pub EdgeConfig);
+
+/// Maps samples to XaoS's interior-is-zero ordering (`edge2d.h`) so interior pixels
+/// compare less than all exterior pixels instead of `u32::MAX`.
+#[inline(always)]
+fn edge_key(s: FractalSample) -> u32 {
+    if s.is_interior() {
+        0
+    } else {
+        s.iter.saturating_add(1)
+    }
+}
 
 #[inline(always)]
 fn sample_log_height(src: &SampleBufferView<'_>, x: isize, y: isize) -> f32 {
@@ -54,6 +65,7 @@ impl SampleFilter for EdgeFilter {
         let samples = src.samples;
         let mode = self.0.mode;
         let strength = self.0.strength.clamp(0.0, 4.0);
+        let bg = src.interior_color;
 
         pool.par_chunks_mut(&mut scratch[..w * h], w, |y, row_out| {
             let row_off = y * w;
@@ -64,7 +76,7 @@ impl SampleFilter for EdgeFilter {
                 EdgeMode::Xaos1 => {
                     for x in 0..w {
                         if x == 0 || x + 1 == w {
-                            row_out[x] = 0;
+                            row_out[x] = bg;
                             continue;
                         }
                         let cur = samples[row_off + x].iter;
@@ -72,21 +84,21 @@ impl SampleFilter for EdgeFilter {
                             || samples[row_off + x - 1].iter != cur
                             || samples[up_off + x + 1].iter != cur
                             || samples[dn_off + x + 1].iter != cur;
-                        row_out[x] = if is_edge { pixels[row_off + x] } else { 0 };
+                        row_out[x] = if is_edge { pixels[row_off + x] } else { bg };
                     }
                 }
                 EdgeMode::Xaos2 => {
                     for x in 0..w {
                         if x == 0 || x + 1 == w {
-                            row_out[x] = 0;
+                            row_out[x] = bg;
                             continue;
                         }
-                        let cur = samples[row_off + x].iter;
-                        let is_edge = cur > samples[up_off + x].iter
-                            || cur > samples[dn_off + x].iter
-                            || cur > samples[row_off + x + 1].iter
-                            || cur > samples[row_off + x - 1].iter;
-                        row_out[x] = if is_edge { pixels[row_off + x] } else { 0 };
+                        let cur = edge_key(samples[row_off + x]);
+                        let is_edge = cur > edge_key(samples[up_off + x])
+                            || cur > edge_key(samples[dn_off + x])
+                            || cur > edge_key(samples[row_off + x + 1])
+                            || cur > edge_key(samples[row_off + x - 1]);
+                        row_out[x] = if is_edge { pixels[row_off + x] } else { bg };
                     }
                 }
                 EdgeMode::Sobel => {

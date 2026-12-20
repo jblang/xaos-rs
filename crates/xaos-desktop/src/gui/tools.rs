@@ -215,19 +215,20 @@ impl CanvasTools {
         overlay_ctx: &CanvasOverlayContext<'_>,
         session: &mut SessionController,
         dt: f64,
-        modal_open: bool,
+        input_blocked: bool,
     ) -> ToolStepResult {
         let mut out = ToolStepResult::default();
         let (fb_w, fb_h) = overlay_ctx.framebuffer_size;
         let ppp = overlay_ctx.pixels_per_point.max(0.5);
         let aspect = (rect.width() / rect.height().max(1.0)).max(1e-4);
 
-        if modal_open {
+        if input_blocked {
             self.dragging_pan = false;
             self.pan_with_primary = false;
             self.zoom_in_held = false;
             self.zoom_out_held = false;
             self.rotating_last_angle = None;
+            self.zoom_box = None;
             if self.active_gesture.take().is_some() {
                 session.end_gesture();
             }
@@ -701,5 +702,47 @@ mod tests {
                 baseline = Some(commit);
             }
         }
+    }
+
+    #[test]
+    fn input_blocked_clears_zoom_box_and_held_zoom_state() {
+        let mut tools = CanvasTools::new();
+        tools.zoom_in_held = true;
+        tools.zoom_out_held = true;
+        tools.dragging_pan = true;
+        tools.zoom_box = Some(ZoomBoxState {
+            center: Pos2::new(400.0, 300.0),
+            half_width: 120.0,
+            angle_rad: 0.0,
+            drag: ZoomBoxDrag::Idle,
+        });
+
+        let mut session = SessionController::new();
+        let before_span = session.viewport().span_x;
+        let before_cx = session.viewport().center_x.clone();
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let overlay_ctx = CanvasOverlayContext::headless(
+            CanvasRect::new(0.0, 0.0, 800.0, 600.0),
+            (800, 600),
+            1.0,
+            false,
+            "en-US",
+        );
+        let mut resp_opt = None;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                resp_opt = Some(ui.interact(rect, egui::Id::new("test_canvas"), egui::Sense::click_and_drag()));
+            });
+        });
+        let response = resp_opt.expect("response");
+        let res = tools.handle_input(&ctx, rect, &response, &overlay_ctx, &mut session, 0.016, true);
+
+        assert!(!tools.has_active_zoom_box());
+        assert!(!tools.is_animating());
+        assert!(!tools.dragging_pan);
+        assert!(!res.moved);
+        assert_eq!(session.viewport().span_x, before_span);
+        assert!(session.viewport().center_x.exact_eq(&before_cx));
     }
 }

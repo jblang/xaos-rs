@@ -30,9 +30,12 @@ use super::{FilterId, ImageFilter, MotionBlurConfig};
 pub struct MotionBlurFilter {
     pub config: MotionBlurConfig,
     accum: Vec<[f32; 3]>,
+    last_src: Vec<TrueColor>,
     width: usize,
     height: usize,
     initialized: bool,
+    settled: bool,
+    settled_elapsed_secs: f64,
 }
 
 impl Default for MotionBlurFilter {
@@ -46,28 +49,30 @@ impl MotionBlurFilter {
         Self {
             config,
             accum: Vec::new(),
+            last_src: Vec::new(),
             width: 0,
             height: 0,
             initialized: false,
+            settled: true,
+            settled_elapsed_secs: 0.0,
         }
     }
-}
 
-impl ImageFilter for MotionBlurFilter {
-    fn id(&self) -> FilterId {
-        FilterId::MotionBlur
+    /// Returns `true` when the temporal accumulator has fully converged to the latest frame.
+    #[inline]
+    pub fn is_settled(&self) -> bool {
+        !self.initialized || self.settled
     }
 
-    fn reset(&mut self) {
-        self.initialized = false;
-    }
-
-    fn apply_image(
+    /// Applies time-based linear-RGB EMA convergence matching XaoS `blur.cpp`
+    /// (`tau ≈ 0.20s`, full settle snap at `4 * tau ≈ 0.80s` for default `decay = 0.55`).
+    pub fn apply_image_dt(
         &mut self,
         width: usize,
         height: usize,
         src: &[TrueColor],
         dst: &mut [TrueColor],
+        dt_secs: f64,
         pool: &WorkerPool,
     ) {
         let len = width * height;
@@ -89,19 +94,78 @@ impl ImageFilter for MotionBlurFilter {
                     ];
                 }
             });
+            self.last_src.resize(len, 0);
+            self.last_src.copy_from_slice(&src[..len]);
             dst[..len].copy_from_slice(&src[..len]);
             self.initialized = true;
+            self.settled = true;
+            self.settled_elapsed_secs = 0.0;
+            return;
+        }
+
+        let changed = self.last_src.len() != len || self.last_src.as_slice() != &src[..len];
+        if changed {
+            self.last_src.resize(len, 0);
+            self.last_src.copy_from_slice(&src[..len]);
+            self.settled = false;
+            self.settled_elapsed_secs = 0.0;
+        }
+
+        if self.settled {
+            dst[..len].copy_from_slice(&src[..len]);
             return;
         }
 
         let decay = self.config.decay.clamp(0.0, 0.95);
-        let alpha = 1.0 - decay;
+        if decay <= 1e-4 {
+            pool.par_chunks_mut(&mut self.accum[..len], width, |y, row| {
+                let src_row = &src[y * width..][..width];
+                for (acc, &c) in row.iter_mut().zip(src_row.iter()) {
+                    *acc = [
+                        srgb_to_linear(((c >> 16) & 0xFF) as u8),
+                        srgb_to_linear(((c >> 8) & 0xFF) as u8),
+                        srgb_to_linear((c & 0xFF) as u8),
+                    ];
+                }
+            });
+            dst[..len].copy_from_slice(&src[..len]);
+            self.settled = true;
+            return;
+        }
+
+        let tau_secs = (0.20 * (decay as f64 / 0.55)).clamp(0.04, 0.60);
+        let settle_secs = 4.0 * tau_secs;
+        let step_dt = if changed {
+            dt_secs.clamp(0.004, 1.0 / 60.0)
+        } else {
+            dt_secs.clamp(0.001, 0.1)
+        };
+        self.settled_elapsed_secs += step_dt;
+
+        if self.settled_elapsed_secs >= settle_secs {
+            pool.par_chunks_mut(&mut self.accum[..len], width, |y, row| {
+                let src_row = &src[y * width..][..width];
+                for (acc, &c) in row.iter_mut().zip(src_row.iter()) {
+                    *acc = [
+                        srgb_to_linear(((c >> 16) & 0xFF) as u8),
+                        srgb_to_linear(((c >> 8) & 0xFF) as u8),
+                        srgb_to_linear((c & 0xFF) as u8),
+                    ];
+                }
+            });
+            dst[..len].copy_from_slice(&src[..len]);
+            self.settled = true;
+            return;
+        }
+
+        let alpha = (1.0 - (-step_dt / tau_secs).exp()).clamp(0.01, 1.0) as f32;
+        let keep = 1.0 - alpha;
         pool.par_chunks_mut(&mut self.accum[..len], width, |y, row| {
             let src_row = &src[y * width..][..width];
             for (acc, &c) in row.iter_mut().zip(src_row.iter()) {
-                acc[0] = acc[0] * decay + srgb_to_linear(((c >> 16) & 0xFF) as u8) * alpha;
-                acc[1] = acc[1] * decay + srgb_to_linear(((c >> 8) & 0xFF) as u8) * alpha;
-                acc[2] = acc[2] * decay + srgb_to_linear((c & 0xFF) as u8) * alpha;
+                acc[0] = acc[0] * keep + srgb_to_linear(((c >> 16) & 0xFF) as u8) * alpha;
+                acc[1] = acc[1] * keep + srgb_to_linear(((c >> 8) & 0xFF) as u8) * alpha;
+                acc[2] = acc[2] * keep + srgb_to_linear((c & 0xFF) as u8) * alpha;
             }
         });
 
@@ -116,5 +180,29 @@ impl ImageFilter for MotionBlurFilter {
                 );
             }
         });
+    }
+}
+
+impl ImageFilter for MotionBlurFilter {
+    fn id(&self) -> FilterId {
+        FilterId::MotionBlur
+    }
+
+    fn reset(&mut self) {
+        self.initialized = false;
+        self.last_src.clear();
+        self.settled = true;
+        self.settled_elapsed_secs = 0.0;
+    }
+
+    fn apply_image(
+        &mut self,
+        width: usize,
+        height: usize,
+        src: &[TrueColor],
+        dst: &mut [TrueColor],
+        pool: &WorkerPool,
+    ) {
+        self.apply_image_dt(width, height, src, dst, 1.0 / 30.0, pool);
     }
 }

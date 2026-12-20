@@ -1314,3 +1314,189 @@ fn cooperative_cancellation_aborts_btrace_and_dp_cleanly_and_recovers() {
     let st_dp_ok = engine.render_frame_cancellable(r1, None, Some(&cancel));
     assert!(!st_dp_ok.incomplete);
 }
+
+#[test]
+fn exact_analytic_rotation_morph_matches_full_reset() {
+    use crate::fractal::{FormulaId, FractalMode, PlaneTransform};
+    use crate::viewport::Viewport;
+
+    let angle = -30.559_f64.to_radians();
+    let pal = TrueColorPalette::ocean_fire();
+
+    // 1. Smooth Mandelbrot pan + zoom-out at -30.559°.
+    let (w, h) = (160usize, 120usize);
+    let mut mandel_spec = FractalSpec::for_formula(FormulaId::Mandel);
+    mandel_spec.max_iterations = 150;
+    mandel_spec.use_periodicity = false;
+
+    let mut e_morph = ZoomEngine::with_spec(w, h, mandel_spec.clone(), pal.clone());
+    e_morph.set_exact_rotation_rad(angle);
+    e_morph.set_solid_guess_range(0);
+    let steps = 8usize;
+    let mut final_rect = ComplexRect::from_f64_bounds(-2.0, 1.0, -1.0, 1.0);
+    for i in 0..=steps {
+        let t = i as f64 / steps as f64;
+        let cx = -0.5 + (-0.75 - (-0.5)) * t;
+        let cy = 0.25 + (-0.1 - 0.25) * t;
+        let span = 1.2_f64.powf(1.0 - t) * 2.8_f64.powf(t);
+        let vp = Viewport::at_high_precision(
+            BigFixed::from_f64(cx, 2),
+            BigFixed::from_f64(cy, 2),
+            span,
+        );
+        final_rect = vp.complex_rect(w, h);
+        let _ = e_morph.render_frame(final_rect.clone(), None);
+    }
+
+    let mut e_truth = ZoomEngine::with_spec(w, h, mandel_spec, pal.clone());
+    e_truth.set_exact_rotation_rad(angle);
+    e_truth.set_solid_guess_range(0);
+    let _ = e_truth.render_frame(final_rect, None);
+
+    let mean_diff: f64 = e_morph
+        .pixels()
+        .iter()
+        .zip(e_truth.pixels().iter())
+        .map(|(&x, &y)| {
+            let dr = (((x >> 16) & 255) as f64 - ((y >> 16) & 255) as f64).abs();
+            let dg = (((x >> 8) & 255) as f64 - ((y >> 8) & 255) as f64).abs();
+            let db = ((x & 255) as f64 - (y & 255) as f64).abs();
+            (dr + dg + db) / 3.0
+        })
+        .sum::<f64>()
+        / (w * h) as f64;
+    let close_iters = e_morph
+        .samples()
+        .iter()
+        .zip(e_truth.samples().iter())
+        .filter(|(a, b)| {
+            (a.is_interior() && b.is_interior())
+                || (!a.is_interior() && !b.is_interior() && a.iter.abs_diff(b.iter) <= 2)
+        })
+        .count();
+    assert!(
+        mean_diff < 4.0,
+        "rotated Mandelbrot DP morph mean RGB diff too high: {mean_diff:.2}"
+    );
+    assert!(
+        close_iters as f64 / (w * h) as f64 >= 0.95,
+        "rotated Mandelbrot DP morph matched only {close_iters}/{} samples within ±2 iter",
+        w * h
+    );
+
+    // 2. xaos-scene.xaos.json InvLambda Julia parameters with IterPlusImag.
+    let mut inv_spec = FractalSpec::for_formula(FormulaId::Mandel);
+    inv_spec.mode = FractalMode::Julia {
+        seed_re: BigFixed::from_f64(0.275_417_297_083_966_9, 2),
+        seed_im: BigFixed::from_f64(-0.006_714_395_533_355_4, 2),
+    };
+    inv_spec.plane = PlaneTransform::InvLambda;
+    inv_spec.max_iterations = 227;
+    inv_spec.bailout_sq = 256.0;
+    inv_spec.use_periodicity = true;
+    let coloring = ColoringSpec {
+        out_mode: OutColorMode::IterPlusImag,
+        in_mode: InColorMode::Zero,
+        ..ColoringSpec::default()
+    };
+
+    let mut j_morph = ZoomEngine::with_spec(w, h, inv_spec.clone(), pal.clone());
+    j_morph.set_coloring(coloring);
+    j_morph.set_exact_rotation_rad(angle);
+    let mut j_final = ComplexRect::from_f64_bounds(-2.0, 1.0, -1.0, 1.0);
+    for i in 0..=steps {
+        let t = i as f64 / steps as f64;
+        let cx = 3.348_979_8 + (-2.076_356_962_145_987_2 - 3.348_979_8) * t;
+        let cy = 1.160_106_7 + (-0.295_062_919_035_254_4 - 1.160_106_7) * t;
+        let span = 1.0_f64.powf(1.0 - t) * 10.068_163_613_955_683_f64.powf(t);
+        let vp = Viewport::at_high_precision(
+            BigFixed::from_f64(cx, 2),
+            BigFixed::from_f64(cy, 2),
+            span,
+        );
+        j_final = vp.complex_rect(w, h);
+        let _ = j_morph.render_frame(j_final.clone(), None);
+    }
+
+    let mut j_truth = ZoomEngine::with_spec(w, h, inv_spec, pal);
+    j_truth.set_coloring(coloring);
+    j_truth.set_exact_rotation_rad(angle);
+    let _ = j_truth.render_frame(j_final, None);
+
+    let int_morph = j_morph
+        .samples()
+        .iter()
+        .filter(|s| s.is_interior())
+        .count();
+    let int_truth = j_truth
+        .samples()
+        .iter()
+        .filter(|s| s.is_interior())
+        .count();
+    let int_diff_frac = int_morph.abs_diff(int_truth) as f64 / (w * h) as f64;
+    assert!(
+        int_diff_frac <= 0.01,
+        "InvLambda Julia interior mismatch: morph={int_morph} truth={int_truth} ({:.2}%)",
+        int_diff_frac * 100.0
+    );
+    assert!(
+        j_morph.x_plan().coords.iter().all(|c| c.is_finite())
+            && j_morph.y_plan().coords.iter().all(|c| c.is_finite())
+    );
+    assert!(j_morph
+        .x_plan()
+        .coords
+        .windows(2)
+        .all(|pair| pair[0] <= pair[1]));
+    assert!(j_morph
+        .y_plan()
+        .coords
+        .windows(2)
+        .all(|pair| pair[0] <= pair[1]));
+}
+
+#[test]
+fn julia_mode_disables_periodicity_on_inv_lambda() {
+    use crate::fractal::{FormulaId, FractalMode, PlaneTransform};
+    use crate::viewport::Viewport;
+
+    let (w, h) = (160usize, 100usize);
+    let angle = -30.559_f64.to_radians();
+    let vp = Viewport::at_high_precision(
+        BigFixed::from_f64(-2.076_356_962_145_987_2, 2),
+        BigFixed::from_f64(-0.295_062_919_035_254_4, 2),
+        10.068_163_613_955_683,
+    );
+    let rect = vp.complex_rect(w, h);
+    let pal = TrueColorPalette::ocean_fire();
+    let coloring = ColoringSpec {
+        out_mode: OutColorMode::IterPlusImag,
+        in_mode: InColorMode::Zero,
+        ..ColoringSpec::default()
+    };
+
+    let mut spec_p = FractalSpec::for_formula(FormulaId::Mandel);
+    spec_p.mode = FractalMode::Julia {
+        seed_re: BigFixed::from_f64(0.275_417_297_083_966_9, 2),
+        seed_im: BigFixed::from_f64(-0.006_714_395_533_355_4, 2),
+    };
+    spec_p.plane = PlaneTransform::InvLambda;
+    spec_p.max_iterations = 227;
+    spec_p.bailout_sq = 256.0;
+    spec_p.use_periodicity = true;
+
+    let mut spec_np = spec_p.clone();
+    spec_np.use_periodicity = false;
+
+    let mut e_p = ZoomEngine::with_spec(w, h, spec_p, pal.clone());
+    e_p.set_coloring(coloring);
+    e_p.set_exact_rotation_rad(angle);
+    let _ = e_p.render_frame(rect.clone(), None);
+
+    let mut e_np = ZoomEngine::with_spec(w, h, spec_np, pal);
+    e_np.set_coloring(coloring);
+    e_np.set_exact_rotation_rad(angle);
+    let _ = e_np.render_frame(rect, None);
+
+    assert_eq!(e_p.pixels(), e_np.pixels());
+}

@@ -16,12 +16,36 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Deterministic spatial-hash starfield overlay independent of thread scheduling.
+//! Deterministic starfield filter matching XaoS (`star.cpp`, `stard.h`,
+//! and `mkstarfieldpalette`): black sky with a 16-entry blue/white star palette,
+//! starry interiors, and cubic exterior density `iter^3 / 2^24`.
 
 use crate::palette::{pack_rgb, TrueColor};
 use crate::zoom::WorkerPool;
 
 use super::{FilterId, SampleBufferView, SampleFilter, StarfieldConfig};
+
+/// Exact 16-entry `mkstarfieldpalette` LUT from `XaoS/src/util/palette.cpp`:
+/// odd indices are `(i*4, i*4, i*16)` (blue tint), even indices are `(i*16, i*16, i*16)` (white/gray),
+/// and index `0` is pure black.
+pub const STAR_PALETTE: [TrueColor; 16] = [
+    pack_rgb(0, 0, 0),
+    pack_rgb(4, 4, 16),
+    pack_rgb(32, 32, 32),
+    pack_rgb(12, 12, 48),
+    pack_rgb(64, 64, 64),
+    pack_rgb(20, 20, 80),
+    pack_rgb(96, 96, 96),
+    pack_rgb(28, 28, 112),
+    pack_rgb(128, 128, 128),
+    pack_rgb(36, 36, 144),
+    pack_rgb(160, 160, 160),
+    pack_rgb(44, 44, 176),
+    pack_rgb(192, 192, 192),
+    pack_rgb(52, 52, 208),
+    pack_rgb(224, 224, 224),
+    pack_rgb(60, 60, 240),
+];
 
 pub struct StarfieldFilter(pub StarfieldConfig);
 
@@ -51,35 +75,26 @@ impl SampleFilter for StarfieldFilter {
             return;
         }
         let samples = src.samples;
-        let density = self.0.density.clamp(0.0005, 0.25);
         let seed_mix = (self.0.seed as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93);
-        let max_it = src.max_iterations.max(1) as f32;
+        let density_scale = (self.0.density / 0.02).clamp(0.025, 12.5) as f64;
 
         pool.par_chunks_mut(&mut pixels[..w * h], w, |y, row| {
             let row_off = y * w;
             for (x, px) in row.iter_mut().enumerate() {
                 let s = samples[row_off + x];
-                if s.is_interior() {
-                    continue;
-                }
                 let hash = splitmix64(((x as u64) | ((y as u64) << 32)) ^ seed_mix);
-                let prob = ((hash >> 40) as f32) / ((1u32 << 24) as f32);
-                // Keep dense boundary filaments crisp; favor stars in outer smooth regions.
-                let weight = (1.0 - (s.iter as f32 / max_it) * 2.5).clamp(0.25, 1.0);
-                if prob < density * weight {
-                    let bright = 175 + ((hash >> 8) & 0x50) as u32;
-                    let tint = (hash & 3) as u32;
-                    let (sr, sg, sb) = match tint {
-                        0 => (bright, bright, (bright + 25).min(255)),          // cool white
-                        1 => ((bright * 4) / 5, (bright * 9) / 10, 255),        // pale blue
-                        2 => (255, (bright * 9) / 10, (bright * 7) / 10),       // warm gold
-                        _ => (bright, bright, bright),                          // pure white
+                let c_idx = ((hash >> 7) & 15) as usize;
+                let rand24 = (hash >> 24) & 0x00ff_ffff;
+                if s.is_interior() {
+                    *px = STAR_PALETTE[c_idx];
+                } else {
+                    let iter_u = s.iter.min(255) as u64;
+                    let prob_num = ((iter_u * iter_u * iter_u) as f64 * density_scale) as u64;
+                    *px = if prob_num > rand24 {
+                        STAR_PALETTE[c_idx]
+                    } else {
+                        0x0000_0000
                     };
-                    let c = *px;
-                    let r = ((c >> 16) & 0xFF).max(sr) as u8;
-                    let g = ((c >> 8) & 0xFF).max(sg) as u8;
-                    let b = (c & 0xFF).max(sb) as u8;
-                    *px = pack_rgb(r, g, b);
                 }
             }
         });

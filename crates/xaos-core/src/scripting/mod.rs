@@ -202,4 +202,30 @@ mod tests {
         assert!(js.contains("xaos.setPalette({ preset: 2"));
         assert!(js.contains("xaos.setFilter(\"edge\", true)"));
     }
+
+    #[test]
+    fn script_host_set_formula_preserves_bailout_and_allows_sub_four() {
+        let mut session = SessionController::new();
+        let mut overlay = OverlayScene::new();
+        let mut host = SessionScriptHost::new(&mut session, &mut overlay);
+
+        host.reset_full_state();
+        assert_eq!(host.session.state().calculation.bailout_radius_sq, 4.0);
+
+        host.set_formula(FormulaId::Mandel);
+        assert_eq!(
+            host.session.state().calculation.bailout_radius_sq,
+            4.0,
+            "scripted setFormula must preserve reset bailout=4.0"
+        );
+
+        host.set_bailout_sq(0.4);
+        assert!((host.session.state().calculation.bailout_radius_sq - 0.4).abs() < 1e-12);
+
+        host.set_formula(FormulaId::Newton);
+        assert!(
+            (host.session.state().calculation.bailout_radius_sq - 0.4).abs() < 1e-12,
+            "scripted setFormula must preserve explicit sub-4 bailout"
+        );
+    }
 }

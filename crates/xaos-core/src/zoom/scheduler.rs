@@ -190,7 +190,11 @@ fn calculate_interleaved_aux(
     rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
     rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
 
-    let chunk_rows = (ctx.pool.num_threads() * 4).max(32);
+    let chunk_rows = if deadline.is_some() {
+        (ctx.pool.num_threads() * 4).max(32)
+    } else {
+        height.max(1)
+    };
 
     // Pass 1: Dirty rows across clean columns (row-major, zero-mutex).
     if !clean_xs.is_empty() {
@@ -209,6 +213,10 @@ fn calculate_interleaved_aux(
                 }
             }
             let end_y = (cur_y + chunk_rows).min(height);
+            if !y_plan.needs_calc[cur_y..end_y].iter().any(|&dirty| dirty) {
+                cur_y = end_y;
+                continue;
+            }
             let y_calc = &y_plan.needs_calc;
             let x_coords = &x_plan.coords;
             let y_coords = &y_plan.coords;
@@ -227,23 +235,50 @@ fn calculate_interleaved_aux(
                     }
                     let dy = y_coords[ry];
                     if let Some(mut aux_row) = aux_row_opt {
-                        for &x in cxs {
-                            let (s, a) = if ctx.need_dist_est {
-                                ctx.evaluator.evaluate_sample_with_de(
+                        if ctx.need_dist_est {
+                            for &x in cxs {
+                                let (s, a) = ctx.evaluator.evaluate_sample_with_de(
                                     x_coords[x],
                                     dy,
                                     ctx.use_periodicity,
                                     ctx.pixel_step,
-                                )
-                            } else {
-                                ctx.evaluator.evaluate_sample_with_aux(
+                                );
+                                row[x] = s;
+                                aux_row.set(x, a);
+                            }
+                        } else {
+                            let mut i = 0usize;
+                            while i + 4 <= cxs.len() {
+                                let x0 = cxs[i];
+                                let x1 = cxs[i + 1];
+                                let x2 = cxs[i + 2];
+                                let x3 = cxs[i + 3];
+                                let out4 = ctx.evaluator.evaluate_4_samples_with_aux(
+                                    [x_coords[x0], x_coords[x1], x_coords[x2], x_coords[x3]],
+                                    [dy, dy, dy, dy],
+                                    ctx.use_periodicity,
+                                );
+                                row[x0] = out4[0].0;
+                                aux_row.set(x0, out4[0].1);
+                                row[x1] = out4[1].0;
+                                aux_row.set(x1, out4[1].1);
+                                row[x2] = out4[2].0;
+                                aux_row.set(x2, out4[2].1);
+                                row[x3] = out4[3].0;
+                                aux_row.set(x3, out4[3].1);
+                                i += 4;
+                            }
+                            while i < cxs.len() {
+                                let x = cxs[i];
+                                let (s, a) = ctx.evaluator.evaluate_sample_with_aux(
                                     x_coords[x],
                                     dy,
                                     ctx.use_periodicity,
-                                )
-                            };
-                            row[x] = s;
-                            aux_row.set(x, a);
+                                );
+                                row[x] = s;
+                                aux_row.set(x, a);
+                                i += 1;
+                            }
                         }
                         total.fetch_add(cxs.len(), Ordering::Relaxed);
                     }
@@ -295,23 +330,50 @@ fn calculate_interleaved_aux(
                     }
                     let dy = y_coords[ry];
                     if let Some(mut aux_row) = aux_row_opt {
-                        for &x in pcols {
-                            let (s, a) = if ctx.need_dist_est {
-                                ctx.evaluator.evaluate_sample_with_de(
+                        if ctx.need_dist_est {
+                            for &x in pcols {
+                                let (s, a) = ctx.evaluator.evaluate_sample_with_de(
                                     x_coords[x],
                                     dy,
                                     ctx.use_periodicity,
                                     ctx.pixel_step,
-                                )
-                            } else {
-                                ctx.evaluator.evaluate_sample_with_aux(
+                                );
+                                row[x] = s;
+                                aux_row.set(x, a);
+                            }
+                        } else {
+                            let mut i = 0usize;
+                            while i + 4 <= pcols.len() {
+                                let x0 = pcols[i];
+                                let x1 = pcols[i + 1];
+                                let x2 = pcols[i + 2];
+                                let x3 = pcols[i + 3];
+                                let out4 = ctx.evaluator.evaluate_4_samples_with_aux(
+                                    [x_coords[x0], x_coords[x1], x_coords[x2], x_coords[x3]],
+                                    [dy, dy, dy, dy],
+                                    ctx.use_periodicity,
+                                );
+                                row[x0] = out4[0].0;
+                                aux_row.set(x0, out4[0].1);
+                                row[x1] = out4[1].0;
+                                aux_row.set(x1, out4[1].1);
+                                row[x2] = out4[2].0;
+                                aux_row.set(x2, out4[2].1);
+                                row[x3] = out4[3].0;
+                                aux_row.set(x3, out4[3].1);
+                                i += 4;
+                            }
+                            while i < pcols.len() {
+                                let x = pcols[i];
+                                let (s, a) = ctx.evaluator.evaluate_sample_with_aux(
                                     x_coords[x],
                                     dy,
                                     ctx.use_periodicity,
-                                )
-                            };
-                            row[x] = s;
-                            aux_row.set(x, a);
+                                );
+                                row[x] = s;
+                                aux_row.set(x, a);
+                                i += 1;
+                            }
                         }
                         total.fetch_add(pcols.len(), Ordering::Relaxed);
                     }
