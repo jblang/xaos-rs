@@ -33,10 +33,10 @@ pub mod symmetry;
 #[cfg(test)]
 mod tests;
 
-pub use bla::{BlaNode, BlaTable};
+pub use bla::{BlaNode, BlaTable, PerturbFormula, RealBlaNode, RealBlaTable};
 pub use julia_preview::{render_formula_thumbnail, JuliaPreviewRenderer};
 pub use kernels::{FormulaEvaluator, KernelParams};
-pub use orbit::{evaluate_bigfixed, ReferenceOrbit};
+pub use orbit::{evaluate_bigfixed, evaluate_bigfixed_for_spec, ReferenceOrbit};
 pub use orbit_trace::{trace_orbit, OrbitTrace};
 pub use perturbation::{ExhaustionTracker, PerturbationEvaluator};
 pub use plane::PlaneTransform;
@@ -939,12 +939,11 @@ impl FractalSpec {
         SymmetrySpec::for_spec(self)
     }
 
-    /// Deep-zoom perturbation theory is currently implemented only for parameter-space
-    /// Mandelbrot on the `Mu` plane without a nonzero `z0_offset` (extended in Phase 5).
+    /// Deep-zoom perturbation theory is enabled for `Mandel`, `Mandel3..9`, `Mbar`,
+    /// and `BurningShip` in both Parameter and Julia modes on the `Mu` plane without `z0_offset`.
     #[inline]
     pub fn supports_perturbation(&self) -> bool {
-        self.formula == FormulaId::Mandel
-            && !self.mode.is_julia()
+        PerturbFormula::from_formula_id(self.formula).is_some()
             && self.plane == PlaneTransform::Mu
             && self.z0_offset == (0.0, 0.0)
     }

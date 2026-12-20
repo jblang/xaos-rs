@@ -24,12 +24,14 @@ use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 
 use crate::bigfixed::BigFixed;
-use crate::mandelbrot::{PerturbationEvaluator, ReferenceOrbit};
+use crate::fractal::{FractalMode, PerturbFormula, PerturbationEvaluator, ReferenceOrbit};
 use crate::viewport::ComplexRect;
 
 enum OrbitJob {
     Compute {
         job_id: u64,
+        formula: PerturbFormula,
+        mode: FractalMode,
         c_re: BigFixed,
         c_im: BigFixed,
         max_iterations: u32,
@@ -38,6 +40,8 @@ enum OrbitJob {
     },
     ComputeBest {
         job_id: u64,
+        formula: PerturbFormula,
+        mode: FractalMode,
         rect: ComplexRect,
         max_iterations: u32,
         bailout_sq: f64,
@@ -94,13 +98,17 @@ impl OrbitWorker {
                 match job {
                     OrbitJob::Compute {
                         job_id,
+                        formula,
+                        mode,
                         c_re,
                         c_im,
                         max_iterations,
                         bailout_sq,
                         cancel,
                     } => {
-                        if let Some(orbit) = ReferenceOrbit::compute_cancellable(
+                        if let Some(orbit) = ReferenceOrbit::compute_for_formula(
+                            formula,
+                            &mode,
                             &c_re,
                             &c_im,
                             max_iterations,
@@ -114,6 +122,8 @@ impl OrbitWorker {
                     }
                     OrbitJob::ComputeBest {
                         job_id,
+                        formula,
+                        mode,
                         rect,
                         max_iterations,
                         bailout_sq,
@@ -121,6 +131,8 @@ impl OrbitWorker {
                         cancel,
                     } => {
                         if let Some((orbit, _, _)) = compute_best_reference_orbit_cancellable(
+                            formula,
+                            &mode,
                             &rect,
                             max_iterations,
                             bailout_sq,
@@ -156,6 +168,8 @@ impl OrbitWorker {
 
     pub(super) fn submit_compute(
         &mut self,
+        formula: PerturbFormula,
+        mode: FractalMode,
         c_re: BigFixed,
         c_im: BigFixed,
         max_iterations: u32,
@@ -169,6 +183,8 @@ impl OrbitWorker {
         if let Some(tx) = &self.job_tx {
             let _ = tx.send(OrbitJob::Compute {
                 job_id,
+                formula,
+                mode,
                 c_re,
                 c_im,
                 max_iterations,
@@ -182,6 +198,8 @@ impl OrbitWorker {
 
     pub(super) fn submit_compute_best(
         &mut self,
+        formula: PerturbFormula,
+        mode: FractalMode,
         rect: ComplexRect,
         max_iterations: u32,
         bailout_sq: f64,
@@ -195,6 +213,8 @@ impl OrbitWorker {
         if let Some(tx) = &self.job_tx {
             let _ = tx.send(OrbitJob::ComputeBest {
                 job_id,
+                formula,
+                mode,
                 rect,
                 max_iterations,
                 bailout_sq,
@@ -272,23 +292,32 @@ impl Drop for OrbitWorker {
 /// Computes a reference orbit covering `rect`. If the center escapes, scans a full 9x9 grid
 /// to find the globally deepest point and refines with a local 5x5 pass.
 pub(super) fn compute_best_reference_orbit(
+    formula: PerturbFormula,
+    mode: &FractalMode,
     rect: &ComplexRect,
     max_iter: u32,
     bailout_sq: f64,
     pert_scale: f64,
 ) -> (ReferenceOrbit, f64, f64) {
-    compute_best_reference_orbit_cancellable(rect, max_iter, bailout_sq, pert_scale, None).unwrap()
+    compute_best_reference_orbit_cancellable(
+        formula, mode, rect, max_iter, bailout_sq, pert_scale, None,
+    )
+    .unwrap()
 }
 
 /// Cancellable variant of [`compute_best_reference_orbit`] for background worker execution.
 pub(super) fn compute_best_reference_orbit_cancellable(
+    formula: PerturbFormula,
+    mode: &FractalMode,
     rect: &ComplexRect,
     max_iter: u32,
     bailout_sq: f64,
     pert_scale: f64,
     cancel: Option<&AtomicBool>,
 ) -> Option<(ReferenceOrbit, f64, f64)> {
-    let mut best_orbit = ReferenceOrbit::compute_cancellable(
+    let mut best_orbit = ReferenceOrbit::compute_for_formula(
+        formula,
+        mode,
         &rect.origin_x,
         &rect.origin_y,
         max_iter,
@@ -344,9 +373,9 @@ pub(super) fn compute_best_reference_orbit_cancellable(
                 if ex || it as usize + 1 > best_orbit.len() {
                     let cx = rect.origin_x.add_f64(gdx);
                     let cy = rect.origin_y.add_f64(gdy);
-                    let Some(cand) =
-                        ReferenceOrbit::compute_cancellable(&cx, &cy, max_iter, bailout_sq, cancel)
-                    else {
+                    let Some(cand) = ReferenceOrbit::compute_for_formula(
+                        formula, mode, &cx, &cy, max_iter, bailout_sq, cancel,
+                    ) else {
                         return false;
                     };
                     if !cand.escaped || cand.len() > best_orbit.len() {

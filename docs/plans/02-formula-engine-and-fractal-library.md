@@ -1,6 +1,6 @@
 # Plan 02: Formula Engine & Fractal Library
 
-- **Status:** Planned
+- **Status:** Completed
 - **XaoS References:** `src/engine/formulas.cpp`, `docalc.h`, `calculate.h`, `fractal.cpp`, `plane.cpp`, `julia.cpp`, `subwindow.cpp`, `include/fractal.h`, `include/formulas.h`, `include/plane.h`
 - **Dependencies:** Current `xaos-rs` core, [01](01-desktop-gui-and-i18n.md) (UI expansion)
 - **Target Modules:** `crates/xaos-core/src/fractal/`, `crates/xaos-desktop/src/gui/inspector/formula_section.rs`

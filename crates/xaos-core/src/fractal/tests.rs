@@ -1125,3 +1125,207 @@ fn orbit_trace_produces_valid_orbits_for_all_32_formulas_and_planes() {
         }
     }
 }
+
+#[test]
+fn perturbation_and_bla_match_bigfixed_for_multibrots_mbar_burningship_and_julia() {
+    let palette = TrueColorPalette::xaos_default();
+
+    struct Case {
+        label: &'static str,
+        formula: FormulaId,
+        mode_julia: Option<(f64, f64)>,
+        cx: f64,
+        cy: f64,
+        span: f64,
+        scale: f64,
+        max_iter: u32,
+        bailout_sq: f64,
+    }
+
+    let cases = [
+        // Multibrots (conformal BLA)
+        Case { label: "mandel3-1e25", formula: FormulaId::Mandel3, mode_julia: None, cx: -0.5, cy: 0.45, span: 1e-25, scale: 1.0, max_iter: 400, bailout_sq: 256.0 },
+        Case { label: "mandel3-1e160", formula: FormulaId::Mandel3, mode_julia: None, cx: -0.5, cy: 0.45, span: 1e-160, scale: 1e-160, max_iter: 400, bailout_sq: 256.0 },
+        Case { label: "mandel4-1e22", formula: FormulaId::Mandel4, mode_julia: None, cx: 0.4, cy: 0.55, span: 1e-22, scale: 1.0, max_iter: 350, bailout_sq: 256.0 },
+        Case { label: "mandel5-1e22", formula: FormulaId::Mandel5, mode_julia: None, cx: 0.35, cy: 0.55, span: 1e-22, scale: 1.0, max_iter: 350, bailout_sq: 256.0 },
+        Case { label: "mandel6-1e22", formula: FormulaId::Mandel6, mode_julia: None, cx: 0.4, cy: 0.5, span: 1e-22, scale: 1.0, max_iter: 350, bailout_sq: 256.0 },
+        Case { label: "mandel9-1e22", formula: FormulaId::Mandel9, mode_julia: None, cx: 0.5, cy: 0.4, span: 1e-22, scale: 1.0, max_iter: 350, bailout_sq: 256.0 },
+        // Non-conformal real Jacobian BLA
+        Case { label: "mbar-1e25", formula: FormulaId::Mbar, mode_julia: None, cx: -0.75, cy: 0.2, span: 1e-25, scale: 1.0, max_iter: 400, bailout_sq: 256.0 },
+        Case { label: "mbar-1e160", formula: FormulaId::Mbar, mode_julia: None, cx: -0.75, cy: 0.2, span: 1e-160, scale: 1e-160, max_iter: 400, bailout_sq: 256.0 },
+        Case { label: "burningship-1e25", formula: FormulaId::BurningShip, mode_julia: None, cx: -1.755, cy: -0.025, span: 1e-25, scale: 1.0, max_iter: 400, bailout_sq: 256.0 },
+        Case { label: "burningship-1e160", formula: FormulaId::BurningShip, mode_julia: None, cx: -1.755, cy: -0.025, span: 1e-160, scale: 1e-160, max_iter: 400, bailout_sq: 256.0 },
+        // Deep Julia sets (dc = 0)
+        Case { label: "julia-mandel-1e25", formula: FormulaId::Mandel, mode_julia: Some((-0.7, 0.27015)), cx: 0.1, cy: 0.2, span: 1e-25, scale: 1.0, max_iter: 400, bailout_sq: 256.0 },
+        Case { label: "julia-mandel-1e160", formula: FormulaId::Mandel, mode_julia: Some((-0.7, 0.27015)), cx: 0.1, cy: 0.2, span: 1e-160, scale: 1e-160, max_iter: 400, bailout_sq: 256.0 },
+        Case { label: "julia-mandel3-1e25", formula: FormulaId::Mandel3, mode_julia: Some((-0.4, 0.5)), cx: 0.15, cy: 0.15, span: 1e-25, scale: 1.0, max_iter: 350, bailout_sq: 256.0 },
+        Case { label: "julia-mbar-1e25", formula: FormulaId::Mbar, mode_julia: Some((-0.5, 0.4)), cx: 0.1, cy: 0.1, span: 1e-25, scale: 1.0, max_iter: 350, bailout_sq: 256.0 },
+        Case { label: "julia-burningship-1e25", formula: FormulaId::BurningShip, mode_julia: Some((-0.6, -0.5)), cx: 0.1, cy: -0.1, span: 1e-25, scale: 1.0, max_iter: 350, bailout_sq: 256.0 },
+    ];
+
+    for c in cases {
+        let pf = PerturbFormula::from_formula_id(c.formula).unwrap();
+        let frac = BigFixed::required_frac_limbs(c.span);
+        let cx = BigFixed::from_f64(c.cx, frac);
+        let cy = BigFixed::from_f64(c.cy, frac);
+        let mode = match c.mode_julia {
+            None => FractalMode::Parameter,
+            Some((sr, si)) => FractalMode::Julia {
+                seed_re: BigFixed::from_f64(sr, frac),
+                seed_im: BigFixed::from_f64(si, frac),
+            },
+        };
+        let spec = FractalSpec {
+            formula: c.formula,
+            mode: mode.clone(),
+            plane: PlaneTransform::Mu,
+            z0_offset: (0.0, 0.0),
+            bailout_sq: c.bailout_sq,
+            max_iterations: c.max_iter,
+            use_periodicity: false,
+        };
+        let orbit_bla = ReferenceOrbit::compute_for_formula(
+            pf, &mode, &cx, &cy, c.max_iter, c.bailout_sq, None,
+        )
+        .unwrap();
+        let orbit_nobla = orbit_bla.clone_without_bla();
+
+        let levels = if pf.is_conformal() {
+            orbit_bla.bla.num_levels()
+        } else {
+            orbit_bla.real_bla.num_levels()
+        };
+        if !orbit_bla.escaped {
+            assert!(
+                levels >= 2,
+                "{}: expected BLA table with >= 2 levels for unescaped ref, got {levels}",
+                c.label
+            );
+        }
+
+        let eval_bla = PerturbationEvaluator::new(&orbit_bla, 0.0, 0.0, c.scale, c.max_iter, c.bailout_sq, None);
+        let eval_nobla = PerturbationEvaluator::new(&orbit_nobla, 0.0, 0.0, c.scale, c.max_iter, c.bailout_sq, None);
+
+        let step = c.span / 4.0;
+        let mut mismatches = 0usize;
+        for iy in -1..=1 {
+            let dy = iy as f64 * step;
+            let py = cy.add_f64(dy);
+            let dx4 = [-2.0 * step, -step, 0.0, step];
+            let b4 = eval_bla.evaluate_4_samples(dx4, [dy; 4]);
+            let n4 = eval_nobla.evaluate_4_samples(dx4, [dy; 4]);
+            for lane in 0..4 {
+                let dx = dx4[lane];
+                let px = cx.add_f64(dx);
+                let expected = evaluate_bigfixed_for_spec(&spec, &px, &py, &palette);
+                let b1 = palette.color_of(eval_bla.evaluate_sample(dx, dy), false, 0.0);
+                let n1 = palette.color_of(eval_nobla.evaluate_sample(dx, dy), false, 0.0);
+                let b4c = palette.color_of(b4[lane], false, 0.0);
+                let n4c = palette.color_of(n4[lane], false, 0.0);
+                if b1 != expected || n1 != expected || b4c != expected || n4c != expected {
+                    mismatches += 1;
+                }
+            }
+        }
+        assert_eq!(mismatches, 0, "{}: {mismatches}/12 mismatched BigFixed ground truth", c.label);
+    }
+}
+
+#[test]
+fn burning_ship_diffabs_handles_all_sign_combinations_and_fold_axes() {
+    let palette = TrueColorPalette::xaos_default();
+    let span = 1e-6_f64;
+    let max_iter = 200u32;
+    let frac = BigFixed::required_frac_limbs(span);
+
+    // Points directly straddling Re(c) = 0 and Im(c) = 0 fold lines.
+    for (cx_f, cy_f) in [(0.0, 0.0), (1e-7, -1e-7), (-1e-7, 1e-7), (-0.5, 0.0), (0.0, -0.5)] {
+        let cx = BigFixed::from_f64(cx_f, frac);
+        let cy = BigFixed::from_f64(cy_f, frac);
+        let spec = FractalSpec {
+            formula: FormulaId::BurningShip,
+            mode: FractalMode::Parameter,
+            plane: PlaneTransform::Mu,
+            z0_offset: (0.0, 0.0),
+            bailout_sq: 256.0,
+            max_iterations: max_iter,
+            use_periodicity: false,
+        };
+        let orbit = ReferenceOrbit::compute_for_formula(
+            PerturbFormula::BurningShip,
+            &FractalMode::Parameter,
+            &cx,
+            &cy,
+            max_iter,
+            256.0,
+            None,
+        )
+        .unwrap();
+        let pert = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 1.0, max_iter, 256.0, None);
+        for iy in -2..=2 {
+            let dy = iy as f64 * (span * 0.4);
+            let py = cy.add_f64(dy);
+            for ix in -2..=2 {
+                let dx = ix as f64 * (span * 0.4);
+                let px = cx.add_f64(dx);
+                let expected = evaluate_bigfixed_for_spec(&spec, &px, &py, &palette);
+                let got = palette.color_of(pert.evaluate_sample(dx, dy), false, 0.0);
+                assert_eq!(got, expected, "BurningShip fold mismatch near ({cx_f}, {cy_f}) at ({dx}, {dy})");
+            }
+        }
+    }
+}
+
+#[test]
+fn zoom_engine_deep_perturbation_works_for_mandel3_mbar_burningship_and_julia() {
+    use crate::viewport::Viewport;
+    use crate::zoom::ZoomEngine;
+
+    let palette = TrueColorPalette::xaos_default();
+    let cases = [
+        (FormulaId::Mandel3, FractalMode::Parameter, -0.5, 0.45),
+        (FormulaId::Mbar, FractalMode::Parameter, -0.75, 0.2),
+        (FormulaId::BurningShip, FractalMode::Parameter, -1.755, -0.025),
+        (
+            FormulaId::Mandel,
+            FractalMode::Julia {
+                seed_re: BigFixed::from_f64(-0.7, 6),
+                seed_im: BigFixed::from_f64(0.27015, 6),
+            },
+            0.0,
+            0.0,
+        ),
+    ];
+
+    for (formula, mode, cx_f, cy_f) in cases {
+        let spec = FractalSpec {
+            formula,
+            mode,
+            plane: PlaneTransform::Mu,
+            z0_offset: (0.0, 0.0),
+            bailout_sq: 256.0,
+            max_iterations: 400,
+            use_periodicity: false,
+        };
+        assert!(spec.supports_perturbation(), "{formula:?} must support perturbation");
+        let mut engine = ZoomEngine::with_spec(48, 36, spec, palette.clone());
+        let frac = BigFixed::required_frac_limbs(1e-30);
+        let mut vp = Viewport::at_high_precision(
+            BigFixed::from_f64(cx_f, frac),
+            BigFixed::from_f64(cy_f, frac),
+            1e-30,
+        );
+        let st0 = engine.render_frame(vp.complex_rect(48, 36), None);
+        assert!(st0.used_perturbation, "{formula:?} did not engage perturbation at 1e-30");
+        assert!(st0.ref_orbit_len > 0, "{formula:?} ref_orbit_len was 0");
+
+        vp.zoom_toward_offset(0.0, 0.0, 0.9);
+        let st1 = engine.render_frame(vp.complex_rect(48, 36), None);
+        assert!(st1.used_perturbation);
+        assert!(
+            st1.reuse_percent() > 30.0,
+            "{formula:?} expected DP reuse > 30%, got {:.1}%",
+            st1.reuse_percent()
+        );
+    }
+}

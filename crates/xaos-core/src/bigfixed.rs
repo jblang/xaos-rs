@@ -448,6 +448,25 @@ impl BigFixed {
         out
     }
 
+    /// Negates `self` in place without allocating.
+    #[inline(always)]
+    pub fn neg_in_place(&mut self) {
+        if self.limbs.iter().any(|&w| w != 0) {
+            self.neg = !self.neg;
+        }
+    }
+
+    /// Copies `|self|` into `out` (zero heap allocation when `out` has matching precision).
+    #[inline(always)]
+    pub fn abs_into(&self, out: &mut Self) {
+        if out.limbs.len() == self.limbs.len() {
+            out.limbs.copy_from_slice(&self.limbs);
+        } else {
+            *out = self.with_precision(out.frac_limbs());
+        }
+        out.neg = false;
+    }
+
     /// Returns `self + rhs` at `max(self.frac_limbs(), rhs.frac_limbs())` precision.
     pub fn add(&self, rhs: &Self) -> Self {
         let nf = self.frac_limbs().max(rhs.frac_limbs());

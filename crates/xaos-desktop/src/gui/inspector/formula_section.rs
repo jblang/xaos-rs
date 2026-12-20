@@ -482,10 +482,10 @@ impl InspectorSection for FormulaInspectorSection {
         }
 
         ui.add_space(6.0);
-        if active_plane == PlaneTransform::Mu && active_formula == FormulaId::Mandel && !is_julia {
+        if session.state().fractal_spec().supports_perturbation() {
             ui.colored_label(
                 ui.visuals().weak_text_color(),
-                "Deep-zoom perturbation & boundary tracing are active on μ.",
+                "Deep-zoom perturbation & BLA active on μ (auto-engages past 1e13×).",
             );
         } else {
             ui.colored_label(

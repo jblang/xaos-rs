@@ -38,8 +38,8 @@ use std::time::{Duration, Instant};
 use crate::bigfixed::BigFixed;
 use crate::btrace::render_boundary_trace_parallel;
 use crate::fractal::{
-    ExhaustionTracker, FormulaEvaluator, FractalSpec, MandelbrotConfig, PerturbationEvaluator,
-    PixelEvaluator, ReferenceOrbit,
+    ExhaustionTracker, FormulaEvaluator, FractalSpec, MandelbrotConfig, PerturbFormula,
+    PerturbationEvaluator, PixelEvaluator, ReferenceOrbit,
 };
 use crate::palette::{FractalSample, TrueColor, TrueColorPalette};
 use crate::viewport::ComplexRect;
@@ -542,6 +542,9 @@ impl ZoomEngine {
         let max_iter = self.spec.max_iterations;
         let target_frac = rect.origin_x.frac_limbs().max(rect.origin_y.frac_limbs());
         let bailout_sq = self.spec.bailout_sq;
+        let pf = PerturbFormula::from_formula_id(self.spec.formula)
+            .unwrap_or(PerturbFormula::Mandel);
+        let is_julia = self.spec.mode.is_julia();
         let pert_scale = if rect.half_width < RESCALE_SPAN_THRESHOLD {
             rect.half_width.max(1e-260)
         } else {
@@ -551,7 +554,9 @@ impl ZoomEngine {
         if let Some(ref mut orbit) = self.cached_orbit {
             let dx = orbit.c_re.sub_to_f64(&rect.origin_x);
             let dy = orbit.c_im.sub_to_f64(&rect.origin_y);
-            let in_range = dx.abs() <= 3.0 * rect.half_width && dy.abs() <= 3.0 * rect.half_height;
+            let same_kind = orbit.formula == pf && orbit.is_julia == is_julia;
+            let in_range =
+                same_kind && dx.abs() <= 3.0 * rect.half_width && dy.abs() <= 3.0 * rect.half_height;
             let good_prec = orbit.c_re.frac_limbs() >= target_frac;
             let good_iter = orbit.max_iterations >= max_iter;
             let survived = !orbit.escaped || !self.prev_ref_exhausted;
@@ -567,6 +572,8 @@ impl ZoomEngine {
                         self.orbit_worker.submit_extend(clone, max_iter, bailout_sq);
                     } else if !in_range || !good_prec || !survived {
                         self.orbit_worker.submit_compute_best(
+                            pf,
+                            self.spec.mode.clone(),
                             rect.clone(),
                             max_iter,
                             bailout_sq,
@@ -585,8 +592,14 @@ impl ZoomEngine {
         }
 
         // Compute synchronously (first entry into perturbation mode or settled frame).
-        let (best_orbit, best_dx, best_dy) =
-            compute_best_reference_orbit(rect, max_iter, bailout_sq, pert_scale);
+        let (best_orbit, best_dx, best_dy) = compute_best_reference_orbit(
+            pf,
+            &self.spec.mode,
+            rect,
+            max_iter,
+            bailout_sq,
+            pert_scale,
+        );
         self.cached_orbit = Some(best_orbit);
         self.prev_ref_exhausted = false;
         (best_dx, best_dy)
@@ -628,12 +641,18 @@ impl ZoomEngine {
             if recompute_first || attempt > 0 {
                 let new_cx = rect.origin_x.add_f64(cur_dx);
                 let new_cy = rect.origin_y.add_f64(cur_dy);
-                let deeper = ReferenceOrbit::compute(
+                let pf = PerturbFormula::from_formula_id(self.spec.formula)
+                    .unwrap_or(PerturbFormula::Mandel);
+                let deeper = ReferenceOrbit::compute_for_formula(
+                    pf,
+                    &self.spec.mode,
                     &new_cx,
                     &new_cy,
                     self.spec.max_iterations,
                     self.spec.bailout_sq,
-                );
+                    None,
+                )
+                .unwrap();
                 stats.ref_orbit_len = deeper.len();
                 self.cached_orbit = Some(deeper);
             }
@@ -1057,7 +1076,11 @@ impl ZoomEngine {
                     if !self.orbit_worker.is_in_flight() {
                         let new_cx = rect.origin_x.add_f64(ex_dx);
                         let new_cy = rect.origin_y.add_f64(ex_dy);
+                        let pf = PerturbFormula::from_formula_id(self.spec.formula)
+                            .unwrap_or(PerturbFormula::Mandel);
                         self.orbit_worker.submit_compute(
+                            pf,
+                            self.spec.mode.clone(),
                             new_cx,
                             new_cy,
                             self.spec.max_iterations,
