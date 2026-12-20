@@ -221,9 +221,20 @@ fn calculate_interleaved_aux(
                     let dy = y_coords[ry];
                     if let Some(mut aux_row) = aux_row_opt {
                         for &x in cxs {
-                            let (s, a) =
-                                ctx.evaluator
-                                    .evaluate_sample_with_aux(x_coords[x], dy, ctx.use_periodicity);
+                            let (s, a) = if ctx.need_dist_est {
+                                ctx.evaluator.evaluate_sample_with_de(
+                                    x_coords[x],
+                                    dy,
+                                    ctx.use_periodicity,
+                                    ctx.pixel_step,
+                                )
+                            } else {
+                                ctx.evaluator.evaluate_sample_with_aux(
+                                    x_coords[x],
+                                    dy,
+                                    ctx.use_periodicity,
+                                )
+                            };
                             row[x] = s;
                             aux_row.set(x, a);
                         }
@@ -275,9 +286,20 @@ fn calculate_interleaved_aux(
                     let dy = y_coords[ry];
                     if let Some(mut aux_row) = aux_row_opt {
                         for &x in pcols {
-                            let (s, a) =
-                                ctx.evaluator
-                                    .evaluate_sample_with_aux(x_coords[x], dy, ctx.use_periodicity);
+                            let (s, a) = if ctx.need_dist_est {
+                                ctx.evaluator.evaluate_sample_with_de(
+                                    x_coords[x],
+                                    dy,
+                                    ctx.use_periodicity,
+                                    ctx.pixel_step,
+                                )
+                            } else {
+                                ctx.evaluator.evaluate_sample_with_aux(
+                                    x_coords[x],
+                                    dy,
+                                    ctx.use_periodicity,
+                                )
+                            };
                             row[x] = s;
                             aux_row.set(x, a);
                         }

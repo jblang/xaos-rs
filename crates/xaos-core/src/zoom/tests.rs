@@ -243,6 +243,7 @@ fn copy_spans_match_naive_pixel_copy() {
         &mut fast,
         &empty_aux,
         &mut dst_empty_aux,
+        1.0,
         &y_plan,
         &spans,
         &pool,
@@ -820,6 +821,8 @@ fn parallel_column_pass_ignores_stale_band_boundary_rows() {
         height,
         guess_range: 3,
         use_periodicity: false,
+        need_dist_est: false,
+        pixel_step: 0.01,
         max_iterations: config.max_iterations,
         pool: &pool,
         evaluator: &eval,
@@ -1060,5 +1063,222 @@ fn all_32_formulas_aux_eval_matches_scalar_iter_counts_and_perturbation_aux() {
         assert_eq!(ps.iter, ss.iter);
         assert!((pa.z_re - sa.z_re).abs() < 1e-3, "z_re mismatch: {pa:?} vs {sa:?}");
         assert!((pa.z_im - sa.z_im).abs() < 1e-3, "z_im mismatch: {pa:?} vs {sa:?}");
+    }
+}
+
+#[test]
+fn distance_estimation_accuracy_perturbation_parity_and_deep_zoom() {
+    use crate::bigfixed::BigFixed;
+    use crate::fractal::{
+        FormulaEvaluator, FormulaId, FractalMode, FractalSpec, PerturbFormula,
+        PerturbationEvaluator, ReferenceOrbit,
+    };
+
+    let pixel_step = 0.005;
+    for id in [FormulaId::Mandel, FormulaId::Mandel3, FormulaId::Mandel4] {
+        let mut spec = FractalSpec::for_formula(id);
+        spec.max_iterations = 250;
+        let eval = FormulaEvaluator::from_spec(&spec, 0.0);
+
+        let (_, inside_aux) = eval.evaluate_sample_with_de(0.0, 0.0, false, pixel_step);
+        assert_eq!(inside_aux.dist_est, 0.0, "{}: interior DE must be 0", id.shortname());
+
+        let (s_far, far_aux) = eval.evaluate_sample_with_de(2.5, 0.0, false, pixel_step);
+        assert!(!s_far.is_interior());
+        assert!(far_aux.dist_est.is_finite() && far_aux.dist_est > 10.0);
+
+        // Near the positive real boundary (c = 0.25 for Mandel, ~0.4 for Mandel3, ~0.5 for Mandel4).
+        let near_x = match id {
+            FormulaId::Mandel => 0.26,
+            FormulaId::Mandel3 => 0.40,
+            _ => 0.50,
+        };
+        let (_, near_aux) = eval.evaluate_sample_with_de(near_x, 0.0, false, pixel_step);
+        assert!(
+            near_aux.dist_est >= 0.0 && near_aux.dist_est < far_aux.dist_est,
+            "{}: near DE ({}) must be smaller than far DE ({})",
+            id.shortname(),
+            near_aux.dist_est,
+            far_aux.dist_est
+        );
+    }
+
+    // Julia set DE must return 0 inside and positive finite distance outside.
+    let mut jspec = FractalSpec::for_formula(FormulaId::Mandel);
+    jspec.mode = FractalMode::Julia {
+        seed_re: BigFixed::from_f64(-0.75, 2),
+        seed_im: BigFixed::from_f64(0.1, 2),
+    };
+    jspec.max_iterations = 200;
+    let jeval = FormulaEvaluator::from_spec(&jspec, 0.0);
+    let (_, j_in) = jeval.evaluate_sample_with_de(0.0, 0.0, false, pixel_step);
+    let (_, j_out) = jeval.evaluate_sample_with_de(1.8, 0.2, false, pixel_step);
+    assert_eq!(j_in.dist_est, 0.0);
+    assert!(j_out.dist_est.is_finite() && j_out.dist_est > 0.0);
+
+    // Perturbation DE matches f64 DE on Mandel and Mandel3.
+    for (id, pf, cx_f, cy_f) in [
+        (FormulaId::Mandel, PerturbFormula::Mandel, -0.75, 0.1),
+        (FormulaId::Mandel3, PerturbFormula::Mandel3, -0.5, 0.35),
+    ] {
+        let mut spec = FractalSpec::for_formula(id);
+        spec.max_iterations = 200;
+        let se = FormulaEvaluator::from_spec(&spec, 0.0);
+        let cx = BigFixed::from_f64(cx_f, 2);
+        let cy = BigFixed::from_f64(cy_f, 2);
+        let orbit = ReferenceOrbit::compute_for_formula(
+            pf,
+            &FractalMode::Parameter,
+            &cx,
+            &cy,
+            200,
+            256.0,
+            None,
+        )
+        .unwrap();
+        let pe = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 1.0, 200, 256.0, None);
+        for (dx, dy) in [(0.35, 0.22), (0.95, 0.5), (-0.15, 0.08)] {
+            let (ps, pa) = pe.evaluate_sample_with_de(dx, dy, pixel_step);
+            let (ss, sa) = se.evaluate_sample_with_de(cx_f + dx, cy_f + dy, false, pixel_step);
+            assert_eq!(ps.iter, ss.iter, "{}: iter mismatch", id.shortname());
+            let tol = (sa.dist_est.abs() * 1e-2).max(1e-2);
+            assert!(
+                (pa.dist_est - sa.dist_est).abs() <= tol,
+                "{}: DE mismatch at ({dx}, {dy}): perturb={} vs f64={}",
+                id.shortname(),
+                pa.dist_est,
+                sa.dist_est
+            );
+        }
+    }
+
+    // Deep zoom (3.23e-49) on period-3 needle DE must stay finite & positive without underflow.
+    let deep_span = 3.23e-49_f64;
+    let deep_step = deep_span / 8.0;
+    let cx_str = "-1.749537683632485566575574276330602499422104432836416014507880676442368964044700991059703329846040084247558587165154074765120196";
+    let cy_str = "-0.000000027258065366883578991225136724747072101139991917290800878812830941482806934148604531517504545905329402302181293935151585";
+    let frac = BigFixed::required_frac_limbs(deep_span)
+        .max(BigFixed::required_frac_limbs_for_decimal(cx_str))
+        .max(BigFixed::required_frac_limbs_for_decimal(cy_str));
+    let deep_cx = BigFixed::from_decimal_str(cx_str, frac).unwrap();
+    let deep_cy = BigFixed::from_decimal_str(cy_str, frac).unwrap();
+    let deep_orbit = ReferenceOrbit::compute_for_formula(
+        PerturbFormula::Mandel,
+        &FractalMode::Parameter,
+        &deep_cx,
+        &deep_cy,
+        11_763,
+        256.0,
+        None,
+    )
+    .unwrap();
+    let deep_pe = PerturbationEvaluator::new(&deep_orbit, 0.0, 0.0, 1.0, 11_763, 256.0, None);
+    let mut saw_positive = false;
+    let mut saw_exterior = false;
+    let mut samples_seen = Vec::new();
+    for iy in -4..=4 {
+        for ix in -4..=4 {
+            let dx = ix as f64 * deep_step;
+            let dy = iy as f64 * deep_step;
+            let ps = deep_pe.evaluate_sample(dx, dy);
+            let (ds, da) = deep_pe.evaluate_sample_with_de(dx, dy, deep_step);
+            assert_eq!(ps.iter, ds.iter, "DE iter mismatch at ({ix}, {iy})");
+            assert!(da.dist_est.is_finite() && da.dist_est >= 0.0);
+            if !ds.is_interior() {
+                saw_exterior = true;
+            }
+            if da.dist_est > 0.0 {
+                saw_positive = true;
+            }
+            if samples_seen.len() < 8 {
+                samples_seen.push((ds.iter, da.dist_est));
+            }
+        }
+    }
+    assert!(
+        saw_exterior && saw_positive,
+        "expected finite positive DE at 1e-50 deep zoom (escaped={}, ref_len={}); sample outputs: {samples_seen:?}",
+        deep_orbit.escaped,
+        deep_orbit.len()
+    );
+}
+
+#[test]
+fn dist_est_buffer_is_opt_in_instant_recolor_and_falls_back_on_non_de_formulas() {
+    use crate::fractal::{FormulaId, FractalSpec};
+    use crate::palette::{ColoringSpec, InColorMode, OutColorMode};
+
+    let pal = TrueColorPalette::ocean_fire();
+    let cfg = MandelbrotConfig {
+        max_iterations: 200,
+        bailout_radius_sq: 256.0,
+        use_periodicity: true,
+    };
+    let mut engine = ZoomEngine::new(96, 72, cfg, pal);
+    let r0 = ComplexRect::from_f64_bounds(-2.0, 0.5, -1.0, 1.0);
+
+    // Default Smooth mode allocates 0 aux bytes.
+    engine.set_coloring(ColoringSpec::default());
+    let _ = engine.render_frame(r0.clone(), None);
+    assert_eq!(engine.aux_allocated_bytes(), 0);
+
+    // Non-DE aux mode allocates z/c only (dist_est stays 0 bytes).
+    engine.set_coloring(ColoringSpec {
+        out_mode: OutColorMode::Potential,
+        in_mode: InColorMode::Zero,
+        ..ColoringSpec::default()
+    });
+    let _ = engine.render_frame(r0.clone(), None);
+    let bytes_without_de = engine.aux_allocated_bytes();
+    assert!(bytes_without_de > 0);
+
+    // Enabling DE allocates dist_est on top of z/c.
+    engine.set_coloring(ColoringSpec {
+        out_mode: OutColorMode::DistanceEst,
+        in_mode: InColorMode::Zero,
+        ..ColoringSpec::default()
+    });
+    let _ = engine.render_frame(r0.clone(), None);
+    let bytes_with_de = engine.aux_allocated_bytes();
+    assert!(bytes_with_de > bytes_without_de);
+    let px_de_only = engine.pixels().to_vec();
+
+    // Switching DistanceEst -> Smooth + de_shading is instant zero-copy recolor.
+    engine.set_coloring(ColoringSpec {
+        out_mode: OutColorMode::Smooth,
+        in_mode: InColorMode::Zero,
+        de_shading: true,
+        ..ColoringSpec::default()
+    });
+    let st_overlay = engine.render_frame(r0.clone(), None);
+    assert!(st_overlay.zero_copy);
+    assert_eq!(st_overlay.pixels_evaluated, 0);
+    assert_ne!(px_de_only, engine.pixels());
+
+    // Disabling DE while keeping Potential drops dist_est immediately.
+    engine.set_coloring(ColoringSpec {
+        out_mode: OutColorMode::Potential,
+        in_mode: InColorMode::Zero,
+        de_shading: false,
+        ..ColoringSpec::default()
+    });
+    assert!(engine.aux_allocated_bytes() < bytes_with_de);
+
+    // Disabling aux frees everything back to 0.
+    engine.set_coloring(ColoringSpec::default());
+    assert_eq!(engine.aux_allocated_bytes(), 0);
+
+    // Unsupported formulas (Newton, BurningShip) fall back gracefully without panics.
+    for id in [FormulaId::Newton, FormulaId::BurningShip] {
+        let mut spec = FractalSpec::for_formula(id);
+        spec.max_iterations = 80;
+        engine.set_spec(spec);
+        engine.set_coloring(ColoringSpec {
+            out_mode: OutColorMode::DistanceEst,
+            in_mode: InColorMode::Zero,
+            ..ColoringSpec::default()
+        });
+        let _ = engine.render_frame(r0.clone(), None);
+        assert!(engine.pixels().iter().any(|&p| p != 0));
     }
 }

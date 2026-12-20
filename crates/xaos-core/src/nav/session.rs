@@ -1134,6 +1134,16 @@ impl SessionController {
         self.set_in_color_mode(self.state.palette.coloring.in_mode.next());
     }
 
+    pub fn set_de_shading(&mut self, enabled: bool) {
+        let mut next = self.state.palette.coloring;
+        next.de_shading = enabled;
+        self.set_coloring(next);
+    }
+
+    pub fn toggle_de_shading(&mut self) {
+        self.set_de_shading(!self.state.palette.coloring.de_shading);
+    }
+
     pub fn toggle_smooth_coloring(&mut self) {
         self.set_smooth_coloring(!self.state.palette.smooth_coloring);
     }

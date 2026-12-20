@@ -21,12 +21,12 @@
 //! Subsequent plans (02–08) plug additional sections directly into [`InspectorRegistry`].
 
 pub mod calc_section;
-pub mod color_basic;
+pub mod color_editor;
 pub mod formula_section;
 pub mod view_section;
 
 pub use calc_section::CalcInspectorSection;
-pub use color_basic::ColorBasicSection;
+pub use color_editor::{ColorEditorSection, PaletteDropHandler};
 pub use formula_section::FormulaInspectorSection;
 pub use view_section::ViewInspectorSection;
 
@@ -36,7 +36,7 @@ use crate::gui::registry::{InspectorRegistry, RegistryError};
 pub fn register_default_sections(registry: &mut InspectorRegistry) -> Result<(), RegistryError> {
     registry.register_section(Box::new(FormulaInspectorSection::new()))?;
     registry.register_section(Box::new(ViewInspectorSection::new()))?;
-    registry.register_section(Box::new(ColorBasicSection::new()))?;
+    registry.register_section(Box::new(ColorEditorSection::new()))?;
     registry.register_section(Box::new(CalcInspectorSection::new()))?;
     Ok(())
 }
@@ -62,7 +62,7 @@ mod tests {
             vec![
                 "fractal.formula",
                 "view.coordinates",
-                "color.basic",
+                "color.editor",
                 "calc.quality",
             ]
         );

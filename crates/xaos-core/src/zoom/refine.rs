@@ -64,11 +64,20 @@ pub(super) fn refine_interior_pixels(
                     if let Some(mut aux_row) = aux_row_opt {
                         for x in 0..width {
                             if row[x].is_interior() {
-                                let (s, a) = ctx.evaluator.evaluate_sample_with_aux(
-                                    x_coords[x],
-                                    dy,
-                                    ctx.use_periodicity,
-                                );
+                                let (s, a) = if ctx.need_dist_est {
+                                    ctx.evaluator.evaluate_sample_with_de(
+                                        x_coords[x],
+                                        dy,
+                                        ctx.use_periodicity,
+                                        ctx.pixel_step,
+                                    )
+                                } else {
+                                    ctx.evaluator.evaluate_sample_with_aux(
+                                        x_coords[x],
+                                        dy,
+                                        ctx.use_periodicity,
+                                    )
+                                };
                                 row[x] = s;
                                 aux_row.set(x, a);
                                 count += 1;

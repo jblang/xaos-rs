@@ -285,6 +285,9 @@ pub enum Command {
     CycleInterpolationSpace,
     NextOutColorMode,
     NextInColorMode,
+    NextOutTrueColorMode,
+    NextInTrueColorMode,
+    ToggleDistanceEstimation,
     NextPalette,
     PrevPalette,
     NextPlane,
@@ -334,6 +337,9 @@ impl Command {
             Self::CycleInterpolationSpace,
             Self::NextOutColorMode,
             Self::NextInColorMode,
+            Self::NextOutTrueColorMode,
+            Self::NextInTrueColorMode,
+            Self::ToggleDistanceEstimation,
             Self::NextPalette,
             Self::PrevPalette,
             Self::NextPlane,
@@ -827,6 +833,39 @@ impl CommandRegistry {
                 Some(InspectorTab::Color),
             ),
             spec(
+                "color.next-out-tcolor",
+                Command::NextOutTrueColorMode,
+                "cmd-color-next-out-tcolor",
+                "Next Out Truecolor Mode",
+                None,
+                vec![],
+                CommandCategory::Color,
+                None,
+                Some(InspectorTab::Color),
+            ),
+            spec(
+                "color.next-in-tcolor",
+                Command::NextInTrueColorMode,
+                "cmd-color-next-in-tcolor",
+                "Next In Truecolor Mode",
+                None,
+                vec![],
+                CommandCategory::Color,
+                None,
+                Some(InspectorTab::Color),
+            ),
+            spec(
+                "color.toggle-distance-est",
+                Command::ToggleDistanceEstimation,
+                "cmd-color-toggle-distance-est",
+                "Toggle Distance Estimation Shading",
+                None,
+                vec![],
+                CommandCategory::Color,
+                None,
+                Some(InspectorTab::Color),
+            ),
+            spec(
                 "color.next-palette",
                 Command::NextPalette,
                 "cmd-color-next-palette",
@@ -1172,6 +1211,20 @@ impl CommandRegistry {
             }
             Command::NextInColorMode => {
                 session.next_in_color_mode();
+                Ok(UiEffect::None)
+            }
+            Command::NextOutTrueColorMode => {
+                let next = session.state().palette.coloring.out_tcolor.next();
+                session.set_out_tcolor_mode(next);
+                Ok(UiEffect::None)
+            }
+            Command::NextInTrueColorMode => {
+                let next = session.state().palette.coloring.in_tcolor.next();
+                session.set_in_tcolor_mode(next);
+                Ok(UiEffect::None)
+            }
+            Command::ToggleDistanceEstimation => {
+                session.toggle_de_shading();
                 Ok(UiEffect::None)
             }
             Command::NextPalette => {
@@ -1616,5 +1669,19 @@ mod tests {
             session.state().palette.procedural_seed,
             Some((1, PaletteAlgorithm::OklchHarmonic))
         );
+
+        let before_otc = session.state().palette.coloring.out_tcolor;
+        let before_itc = session.state().palette.coloring.in_tcolor;
+        reg.dispatch_by_id("color.next-out-tcolor", &mut session)
+            .unwrap();
+        reg.dispatch_by_id("color.next-in-tcolor", &mut session)
+            .unwrap();
+        assert_ne!(session.state().palette.coloring.out_tcolor, before_otc);
+        assert_ne!(session.state().palette.coloring.in_tcolor, before_itc);
+
+        assert!(!session.state().palette.coloring.de_shading);
+        reg.dispatch_by_id("color.toggle-distance-est", &mut session)
+            .unwrap();
+        assert!(session.state().palette.coloring.de_shading);
     }
 }

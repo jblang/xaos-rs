@@ -200,12 +200,17 @@ impl XaosApp {
             ))))
             .expect("julia explorer overlay must register cleanly");
 
+        let mut drop_registry = DropRegistry::new();
+        drop_registry
+            .register_handler(Box::new(crate::gui::inspector::PaletteDropHandler))
+            .expect("palette drop handler must register cleanly");
+
         Self {
             session,
             commands,
             inspector_registry,
             overlay_registry,
-            drop_registry: DropRegistry::new(),
+            drop_registry,
             render_worker,
             menu_bar,
             command_palette: CommandPalette::new(),

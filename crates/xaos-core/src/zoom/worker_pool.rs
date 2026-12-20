@@ -267,6 +267,7 @@ impl WorkerPool {
             return;
         }
 
+        let has_de = aux.has_dist_est();
         if self.num_threads <= 1 || row_count == 1 {
             for local_y in 0..row_count {
                 let s = start_elem + local_y * width;
@@ -276,6 +277,7 @@ impl WorkerPool {
                     z_im: &mut aux.z_im[s..e],
                     c_re: &mut aux.c_re[s..e],
                     c_im: &mut aux.c_im[s..e],
+                    dist_est: has_de.then(|| &mut aux.dist_est[s..e]),
                 };
                 f(local_y, &mut samples[s..e], Some(aux_row));
             }
@@ -302,6 +304,10 @@ impl WorkerPool {
             ptr: unsafe { aux.c_im.as_mut_ptr().add(start_elem) },
             len: width,
         };
+        let de_desc = has_de.then(|| ChunkDesc {
+            ptr: unsafe { aux.dist_est.as_mut_ptr().add(start_elem) },
+            len: width,
+        });
 
         self.par_for(row_count, |local_y| {
             let s_d = &s_desc;
@@ -309,6 +315,7 @@ impl WorkerPool {
             let zi_d = &zi_desc;
             let cr_d = &cr_desc;
             let ci_d = &ci_desc;
+            let de_d = &de_desc;
             let off = local_y * width;
             // Safety: Each `local_y` in `0..row_count` is claimed at most once by
             // `next_idx.fetch_add(1, ...)`. Every slice spans `[off, off + width)`,
@@ -316,11 +323,15 @@ impl WorkerPool {
             // exclusively borrowed for the entire duration of `par_for`.
             unsafe {
                 let s_row = core::slice::from_raw_parts_mut(s_d.ptr.add(off), s_d.len);
+                let dist_est = de_d
+                    .as_ref()
+                    .map(|d| core::slice::from_raw_parts_mut(d.ptr.add(off), d.len));
                 let aux_row = AuxRowMut {
                     z_re: core::slice::from_raw_parts_mut(zr_d.ptr.add(off), zr_d.len),
                     z_im: core::slice::from_raw_parts_mut(zi_d.ptr.add(off), zi_d.len),
                     c_re: core::slice::from_raw_parts_mut(cr_d.ptr.add(off), cr_d.len),
                     c_im: core::slice::from_raw_parts_mut(ci_d.ptr.add(off), ci_d.len),
+                    dist_est,
                 };
                 f(local_y, s_row, Some(aux_row));
             }

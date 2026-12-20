@@ -368,18 +368,21 @@ mod tests {
                 z_im: 0.0,
                 c_re: -0.75,
                 c_im: 0.25,
+                dist_est: 0.5,
             }),
             Some(AuxSample {
                 z_re: -3.5,
                 z_im: 18.2,
                 c_re: -1.1,
                 c_im: 0.3,
+                dist_est: 12.0,
             }),
             Some(AuxSample {
                 z_re: f32::NAN,
                 z_im: f32::INFINITY,
                 c_re: f32::NEG_INFINITY,
                 c_im: 1e20,
+                dist_est: f32::NAN,
             }),
         ];
 
@@ -390,6 +393,7 @@ mod tests {
                     in_mode,
                     out_tcolor: TrueColorMode::ReImSinReSqAngle,
                     in_tcolor: TrueColorMode::Hsv,
+                    de_shading: false,
                 };
                 for &sample in &samples {
                     for &aux in &aux_cases {
@@ -407,12 +411,14 @@ mod tests {
             z_im: 3.0,
             c_re: -0.5,
             c_im: 0.1,
+            dist_est: 1.0,
         };
         let aux_neg = AuxSample {
             z_re: 2.0,
             z_im: -3.0,
             c_re: -0.5,
             c_im: 0.1,
+            dist_est: 1.0,
         };
         let ext = FractalSample::exterior_discrete(10);
 

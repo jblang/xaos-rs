@@ -91,6 +91,8 @@ pub(super) struct RenderPassCtx<'a> {
     pub height: usize,
     pub guess_range: usize,
     pub use_periodicity: bool,
+    pub need_dist_est: bool,
+    pub pixel_step: f64,
     pub max_iterations: u32,
     pub pool: &'a WorkerPool,
     pub evaluator: &'a PixelEvaluator<'a>,
@@ -351,8 +353,9 @@ impl ZoomEngine {
 
         if !old.needs_aux() && coloring.needs_aux() {
             let n = self.width * self.height;
-            self.curr_aux.ensure_len(n);
-            self.prev_aux.ensure_len(n);
+            let need_de = coloring.needs_dist_est();
+            self.curr_aux.ensure_len_with_de(n, need_de);
+            self.prev_aux.ensure_len_with_de(n, need_de);
             self.keyframes.clear();
             self.needs_full_reset = true;
             self.pending_iter_increase = false;
@@ -366,7 +369,27 @@ impl ZoomEngine {
             } else {
                 self.pixels_dirty = true;
             }
-        } else if coloring.needs_aux() && !old.disables_periodicity() && coloring.disables_periodicity() {
+        } else if !old.needs_dist_est() && coloring.needs_dist_est() {
+            let n = self.width * self.height;
+            self.curr_aux.ensure_len_with_de(n, true);
+            self.prev_aux.ensure_len_with_de(n, true);
+            self.keyframes.clear();
+            self.needs_full_reset = true;
+            self.pending_iter_increase = false;
+            self.refine_next_row = 0;
+        } else if old.needs_dist_est() && !coloring.needs_dist_est() {
+            self.curr_aux.deallocate_dist_est();
+            self.prev_aux.deallocate_dist_est();
+            self.keyframes.clear();
+            if self.has_valid_frame {
+                self.resolve_pixels();
+            } else {
+                self.pixels_dirty = true;
+            }
+        } else if coloring.needs_aux()
+            && !old.disables_periodicity()
+            && coloring.disables_periodicity()
+        {
             // Switching from solid interior (`Zero`) to an interior coloring mode requires
             // non-shortcut final orbit coordinates for interior pixels.
             self.keyframes.clear();
@@ -591,8 +614,9 @@ impl ZoomEngine {
         self.prev_samples
             .resize(pixel_count, FractalSample::default());
         if self.coloring.needs_aux() {
-            self.curr_aux.ensure_len(pixel_count);
-            self.prev_aux.ensure_len(pixel_count);
+            let need_de = self.coloring.needs_dist_est();
+            self.curr_aux.ensure_len_with_de(pixel_count, need_de);
+            self.prev_aux.ensure_len_with_de(pixel_count, need_de);
         } else {
             self.curr_aux.deallocate();
             self.prev_aux.deallocate();
@@ -822,6 +846,8 @@ impl ZoomEngine {
         let mut cur_dy = start_dy;
         let mut total_eval = 0usize;
 
+        let need_de = self.coloring.needs_dist_est();
+        let pixel_step = rect.pixel_step(self.width);
         for attempt in 0..3 {
             if recompute_first || attempt > 0 {
                 let new_cx = rect.origin_x.add_f64(cur_dx);
@@ -869,11 +895,27 @@ impl ZoomEngine {
                 |row_idx, row_out, aux_row_opt| {
                     let dy = y_coords[row_idx];
                     if let Some(mut aux_row) = aux_row_opt {
-                        for x in 0..width {
-                            let (s, a) =
-                                evaluator.evaluate_sample_with_aux(x_coords[x], dy, use_periodicity);
-                            row_out[x] = s;
-                            aux_row.set(x, a);
+                        if need_de {
+                            for x in 0..width {
+                                let (s, a) = evaluator.evaluate_sample_with_de(
+                                    x_coords[x],
+                                    dy,
+                                    use_periodicity,
+                                    pixel_step,
+                                );
+                                row_out[x] = s;
+                                aux_row.set(x, a);
+                            }
+                        } else {
+                            for x in 0..width {
+                                let (s, a) = evaluator.evaluate_sample_with_aux(
+                                    x_coords[x],
+                                    dy,
+                                    use_periodicity,
+                                );
+                                row_out[x] = s;
+                                aux_row.set(x, a);
+                            }
                         }
                     } else {
                         for x in 0..width {
@@ -908,9 +950,12 @@ impl ZoomEngine {
         let height = self.height;
 
         let aux_active = self.coloring.needs_aux();
-        if aux_active && self.curr_aux.len() != width * height {
-            self.curr_aux.ensure_len(width * height);
-            self.prev_aux.ensure_len(width * height);
+        let need_de = self.coloring.needs_dist_est();
+        if aux_active
+            && (self.curr_aux.len() != width * height || self.curr_aux.has_dist_est() != need_de)
+        {
+            self.curr_aux.ensure_len_with_de(width * height, need_de);
+            self.prev_aux.ensure_len_with_de(width * height, need_de);
         }
 
         let pixel_step = rect.pixel_step(width);
@@ -1210,12 +1255,19 @@ impl ZoomEngine {
 
         // === STEP 2: COALESCED HORIZONTAL BLOCK COPY ===
         build_horizontal_copy_spans(&self.x_plan, &mut self.copy_spans);
+        let de_scale = if aux_active && self.curr_aux.has_dist_est() && self.prev_aux.has_dist_est()
+        {
+            (self.prev_half_width / rect.half_width.max(1e-300)) as f32
+        } else {
+            1.0
+        };
         copy_reused_samples(
             width,
             &self.prev_samples,
             &mut self.curr_samples,
             &self.prev_aux,
             &mut self.curr_aux,
+            de_scale,
             &self.y_plan,
             &self.copy_spans,
             &self.worker_pool,
@@ -1255,6 +1307,8 @@ impl ZoomEngine {
             height,
             guess_range: effective_guess_range,
             use_periodicity,
+            need_dist_est: need_de,
+            pixel_step,
             max_iterations: self.spec.max_iterations,
             pool: &self.worker_pool,
             evaluator: &evaluator,

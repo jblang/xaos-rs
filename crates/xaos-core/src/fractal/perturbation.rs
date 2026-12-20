@@ -244,8 +244,92 @@ impl<'a> PerturbationEvaluator<'a> {
             z_im: z_i as f32,
             c_re: c_re as f32,
             c_im: c_im as f32,
+            dist_est: -1.0,
         };
         (sample, aux)
+    }
+
+    /// Evaluates one pixel with pixel-normalized analytic Distance Estimation (`dist_est`).
+    ///
+    /// Tracks the scaled derivative `d_n = pixel_step * (dz_n / dc)` (or `pixel_step * dz_n/dz_0`
+    /// for Julia sets) including conformal BLA skips so deep zooms down to `~1e-250` never
+    /// underflow `f32`. Non-conformal formulas (`Mbar`, `BurningShip`) fall back to `dist_est = -1.0`.
+    #[inline]
+    pub fn evaluate_sample_with_de(
+        &self,
+        dx_from_origin: f64,
+        dy_from_origin: f64,
+        pixel_step: f64,
+    ) -> (FractalSample, AuxSample) {
+        if !self.orbit.formula.is_conformal() {
+            return self.evaluate_sample_with_aux(dx_from_origin, dy_from_origin);
+        }
+        let d_re = dx_from_origin - self.ref_offset_x;
+        let d_im = dy_from_origin - self.ref_offset_y;
+        let (dc_re, dc_im, ref_idx, c_re, c_im) = if self.orbit.is_julia {
+            (
+                0.0,
+                0.0,
+                0usize,
+                self.orbit.seed_re.to_f64(),
+                self.orbit.seed_im.to_f64(),
+            )
+        } else {
+            (
+                d_re,
+                d_im,
+                1usize,
+                self.orbit.c_re.to_f64() + d_re,
+                self.orbit.c_im.to_f64() + d_im,
+            )
+        };
+        let step = pixel_step.max(1e-300);
+        let add_c = if self.orbit.is_julia { 0.0 } else { step };
+        let (iter, z_r, z_i, hit_ex, dr, di, de_overflow) = if self.scale == 1.0 {
+            self.trace_with_de_unscaled(dc_re, dc_im, d_re, d_im, ref_idx, 0, false, step, 0.0, add_c, false)
+        } else {
+            let inv_s = 1.0 / self.scale;
+            self.trace_with_de_rescaled(
+                dc_re,
+                dc_im,
+                dc_re * inv_s,
+                dc_im * inv_s,
+                d_re * inv_s,
+                d_im * inv_s,
+                ref_idx,
+                0,
+                step,
+                0.0,
+                add_c,
+            )
+        };
+        let z_mag2 = z_r * z_r + z_i * z_i;
+        let sample = self.finish_sample(dx_from_origin, dy_from_origin, (iter, z_mag2, hit_ex));
+        let d_px = if sample.is_interior() || de_overflow || !(z_mag2.is_finite() && z_mag2 > 1.0) {
+            0.0
+        } else {
+            let dz_mag = dr.hypot(di);
+            if dz_mag.is_finite() && dz_mag > 1e-300 {
+                let d = 0.5 * z_mag2.sqrt() * z_mag2.ln() / dz_mag;
+                if d.is_finite() {
+                    d.clamp(0.0, 1e6) as f32
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            }
+        };
+        (
+            sample,
+            AuxSample {
+                z_re: z_r as f32,
+                z_im: z_i as f32,
+                c_re: c_re as f32,
+                c_im: c_im as f32,
+                dist_est: d_px,
+            },
+        )
     }
 
     /// Evaluates `(escape_iter_or_max, exhausted_escaped_ref)` for reference-orbit probing.
@@ -1871,6 +1955,470 @@ impl<'a> PerturbationEvaluator<'a> {
             outlived_escaped_ref(ref_escaped, ref_max, max_iter, hit_exhausted),
         )
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn trace_with_de_unscaled(
+        &self,
+        dc_re: f64,
+        dc_im: f64,
+        mut dz_re: f64,
+        mut dz_im: f64,
+        mut ref_idx: usize,
+        mut iter: u32,
+        mut hit_exhausted: bool,
+        mut dr: f64,
+        mut di: f64,
+        add_c: f64,
+        mut de_overflow: bool,
+    ) -> (u32, f64, f64, bool, f64, f64, bool) {
+        let formula = self.orbit.formula;
+        let is_julia = self.orbit.is_julia;
+        let ref_re = &self.orbit.z_re;
+        let ref_im = &self.orbit.z_im;
+        let ref_max = ref_re.len().saturating_sub(1);
+        let max_iter = self.max_iterations;
+        let bailout = self.bailout_sq;
+        let ref_escaped = self.orbit.escaped;
+        let start_ref_idx = usize::from(!is_julia);
+        let use_c_bla = self.use_bla();
+        let bla_max_r_z_sq = if use_c_bla {
+            self.orbit.bla.max_r_z_sq
+        } else {
+            0.0
+        };
+        let dc_mag = (dc_re * dc_re + dc_im * dc_im).sqrt();
+
+        while iter < max_iter {
+            let dz_mag2 = dz_re * dz_re + dz_im * dz_im;
+            if use_c_bla && dz_mag2 < bla_max_r_z_sq && ref_idx >= start_ref_idx && ref_idx < ref_max
+            {
+                let max_skip = ((max_iter - iter) as usize).min(ref_max - ref_idx);
+                if let Some((node, skip)) =
+                    self.orbit
+                        .bla
+                        .find_unscaled(ref_idx, max_skip, dz_mag2, dc_mag)
+                {
+                    let nr = node.a_re * dz_re - node.a_im * dz_im + node.b_re * dc_re
+                        - node.b_im * dc_im;
+                    let ni = node.a_re * dz_im
+                        + node.a_im * dz_re
+                        + node.b_re * dc_im
+                        + node.b_im * dc_re;
+                    if !de_overflow {
+                        let ndr = node.a_re * dr - node.a_im * di + add_c * node.b_re;
+                        let ndi = node.a_re * di + node.a_im * dr + add_c * node.b_im;
+                        if ndr.is_finite()
+                            && ndi.is_finite()
+                            && ndr.abs() < 1e150
+                            && ndi.abs() < 1e150
+                        {
+                            dr = ndr;
+                            di = ndi;
+                        } else {
+                            de_overflow = true;
+                        }
+                    }
+                    dz_re = nr;
+                    dz_im = ni;
+                    ref_idx += skip;
+                    iter += skip as u32;
+                    continue;
+                }
+            }
+
+            let mut zr = ref_re[ref_idx];
+            let mut zi = ref_im[ref_idx];
+            let z_r = zr + dz_re;
+            let z_i = zi + dz_im;
+            let z_mag2 = z_r * z_r + z_i * z_i;
+
+            if !(z_mag2 < bailout) {
+                return (
+                    iter,
+                    z_r,
+                    z_i,
+                    outlived_escaped_ref(ref_escaped, ref_max, iter, hit_exhausted),
+                    dr,
+                    di,
+                    de_overflow,
+                );
+            }
+
+            if !de_overflow {
+                let (ndr, ndi) = step_conformal_deriv(formula, z_r, z_i, dr, di, add_c);
+                if ndr.is_finite() && ndi.is_finite() && ndr.abs() < 1e150 && ndi.abs() < 1e150 {
+                    dr = ndr;
+                    di = ndi;
+                } else {
+                    de_overflow = true;
+                }
+            }
+
+            if is_julia {
+                if ref_idx == ref_max {
+                    if ref_escaped {
+                        let cr = self.orbit.seed_re.to_f64();
+                        let ci = self.orbit.seed_im.to_f64();
+                        let (mut fr, mut fi) = (z_r, z_i);
+                        while iter < max_iter {
+                            if !(fr * fr + fi * fi < bailout) {
+                                return (iter, fr, fi, true, dr, di, de_overflow);
+                            }
+                            let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
+                            fr = nr;
+                            fi = ni;
+                            iter += 1;
+                            if iter < max_iter && !de_overflow && fr * fr + fi * fi < bailout {
+                                let (ndr, ndi) = step_conformal_deriv(formula, fr, fi, dr, di, 0.0);
+                                if ndr.is_finite()
+                                    && ndi.is_finite()
+                                    && ndr.abs() < 1e150
+                                    && ndi.abs() < 1e150
+                                {
+                                    dr = ndr;
+                                    di = ndi;
+                                } else {
+                                    de_overflow = true;
+                                }
+                            }
+                        }
+                        return (max_iter, fr, fi, true, dr, di, de_overflow);
+                    }
+                    return (max_iter, z_r, z_i, false, dr, di, de_overflow);
+                }
+                let d0r = z_r - ref_re[0];
+                let d0i = z_i - ref_im[0];
+                if d0r * d0r + d0i * d0i < dz_mag2 {
+                    dz_re = d0r;
+                    dz_im = d0i;
+                    ref_idx = 0;
+                    zr = ref_re[0];
+                    zi = ref_im[0];
+                }
+            } else if z_mag2 < dz_mag2 || ref_idx == ref_max {
+                if ref_idx == ref_max && ref_escaped {
+                    hit_exhausted = true;
+                }
+                dz_re = z_r;
+                dz_im = z_i;
+                ref_idx = 0;
+                zr = 0.0;
+                zi = 0.0;
+            }
+
+            let (nr, ni) = step_delta_unscaled(formula, zr, zi, dz_re, dz_im, dc_re, dc_im);
+            dz_re = nr;
+            dz_im = ni;
+            ref_idx += 1;
+            iter += 1;
+        }
+
+        let final_idx = ref_idx.min(ref_max);
+        let z_r = ref_re[final_idx] + dz_re;
+        let z_i = ref_im[final_idx] + dz_im;
+        (
+            max_iter,
+            z_r,
+            z_i,
+            outlived_escaped_ref(ref_escaped, ref_max, max_iter, hit_exhausted),
+            dr,
+            di,
+            de_overflow,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn trace_with_de_rescaled(
+        &self,
+        dc_re: f64,
+        dc_im: f64,
+        dcr_u: f64,
+        dci_u: f64,
+        mut ur: f64,
+        mut ui: f64,
+        mut ref_idx: usize,
+        mut iter: u32,
+        mut dr: f64,
+        mut di: f64,
+        add_c: f64,
+    ) -> (u32, f64, f64, bool, f64, f64, bool) {
+        let s = self.scale;
+        let inv_s = 1.0 / s;
+        let formula = self.orbit.formula;
+        let is_julia = self.orbit.is_julia;
+        let ref_re = &self.orbit.z_re;
+        let ref_im = &self.orbit.z_im;
+        let ref_max = ref_re.len().saturating_sub(1);
+        let max_iter = self.max_iterations;
+        let bailout = self.bailout_sq;
+        let ref_escaped = self.orbit.escaped;
+        let start_ref_idx = usize::from(!is_julia);
+        let use_c_bla = self.use_bla();
+        let dc_mag = s * (dcr_u * dcr_u + dci_u * dci_u).sqrt();
+        let transition_u_sq = (Self::UNSCALE_MAG_THRESHOLD * inv_s).powi(2);
+
+        let mut hit_exhausted = false;
+        let mut de_overflow = false;
+        let init_u2 = ur * ur + ui * ui;
+        if iter < max_iter && (init_u2 >= transition_u_sq || !init_u2.is_finite()) {
+            return self.trace_with_de_unscaled(
+                dc_re,
+                dc_im,
+                s * ur,
+                s * ui,
+                ref_idx,
+                iter,
+                false,
+                dr,
+                di,
+                add_c,
+                de_overflow,
+            );
+        }
+
+        while iter < max_iter {
+            if use_c_bla && ref_idx >= start_ref_idx && ref_idx < ref_max {
+                let max_skip = ((max_iter - iter) as usize).min(ref_max - ref_idx);
+                let u_mag2 = ur * ur + ui * ui;
+                if let Some((node, skip)) =
+                    self.orbit
+                        .bla
+                        .find_rescaled(ref_idx, max_skip, u_mag2, inv_s, dc_mag)
+                {
+                    let nr = node.a_re * ur - node.a_im * ui + node.b_re * dcr_u
+                        - node.b_im * dci_u;
+                    let ni = node.a_re * ui
+                        + node.a_im * ur
+                        + node.b_re * dci_u
+                        + node.b_im * dcr_u;
+                    if !de_overflow {
+                        let ndr = node.a_re * dr - node.a_im * di + add_c * node.b_re;
+                        let ndi = node.a_re * di + node.a_im * dr + add_c * node.b_im;
+                        if ndr.is_finite()
+                            && ndi.is_finite()
+                            && ndr.abs() < 1e150
+                            && ndi.abs() < 1e150
+                        {
+                            dr = ndr;
+                            di = ndi;
+                        } else {
+                            de_overflow = true;
+                        }
+                    }
+                    ur = nr;
+                    ui = ni;
+                    ref_idx += skip;
+                    iter += skip as u32;
+                    let new_u2 = ur * ur + ui * ui;
+                    if iter < max_iter && (new_u2 >= transition_u_sq || !new_u2.is_finite()) {
+                        return self.trace_with_de_unscaled(
+                            dc_re,
+                            dc_im,
+                            s * ur,
+                            s * ui,
+                            ref_idx,
+                            iter,
+                            hit_exhausted,
+                            dr,
+                            di,
+                            add_c,
+                            de_overflow,
+                        );
+                    }
+                    continue;
+                }
+            }
+
+            let mut zr = ref_re[ref_idx];
+            let mut zi = ref_im[ref_idx];
+            let dz_r = s * ur;
+            let dz_i = s * ui;
+            let z_r = zr + dz_r;
+            let z_i = zi + dz_i;
+            let z_mag2 = z_r * z_r + z_i * z_i;
+
+            if !(z_mag2 < bailout) {
+                return (
+                    iter,
+                    z_r,
+                    z_i,
+                    outlived_escaped_ref(ref_escaped, ref_max, iter, hit_exhausted),
+                    dr,
+                    di,
+                    de_overflow,
+                );
+            }
+
+            if !de_overflow {
+                let (ndr, ndi) = step_conformal_deriv(formula, z_r, z_i, dr, di, add_c);
+                if ndr.is_finite() && ndi.is_finite() && ndr.abs() < 1e150 && ndi.abs() < 1e150 {
+                    dr = ndr;
+                    di = ndi;
+                } else {
+                    de_overflow = true;
+                }
+            }
+
+            let dz_mag2 = dz_r * dz_r + dz_i * dz_i;
+            if is_julia {
+                if ref_idx == ref_max {
+                    if ref_escaped {
+                        let cr = self.orbit.seed_re.to_f64();
+                        let ci = self.orbit.seed_im.to_f64();
+                        let (mut fr, mut fi) = (z_r, z_i);
+                        while iter < max_iter {
+                            if !(fr * fr + fi * fi < bailout) {
+                                return (iter, fr, fi, true, dr, di, de_overflow);
+                            }
+                            let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
+                            fr = nr;
+                            fi = ni;
+                            iter += 1;
+                            if iter < max_iter && !de_overflow && fr * fr + fi * fi < bailout {
+                                let (ndr, ndi) = step_conformal_deriv(formula, fr, fi, dr, di, 0.0);
+                                if ndr.is_finite()
+                                    && ndi.is_finite()
+                                    && ndr.abs() < 1e150
+                                    && ndi.abs() < 1e150
+                                {
+                                    dr = ndr;
+                                    di = ndi;
+                                } else {
+                                    de_overflow = true;
+                                }
+                            }
+                        }
+                        return (max_iter, fr, fi, true, dr, di, de_overflow);
+                    }
+                    return (max_iter, z_r, z_i, false, dr, di, de_overflow);
+                }
+                let d0r = z_r - ref_re[0];
+                let d0i = z_i - ref_im[0];
+                let d0_mag2 = d0r * d0r + d0i * d0i;
+                if d0_mag2 < dz_mag2 {
+                    if d0_mag2 >= Self::UNSCALE_MAG_THRESHOLD * Self::UNSCALE_MAG_THRESHOLD
+                        || !d0_mag2.is_finite()
+                    {
+                        return self.trace_with_de_unscaled(
+                            dc_re,
+                            dc_im,
+                            d0r,
+                            d0i,
+                            0,
+                            iter,
+                            hit_exhausted,
+                            dr,
+                            di,
+                            add_c,
+                            de_overflow,
+                        );
+                    }
+                    ur = d0r * inv_s;
+                    ui = d0i * inv_s;
+                    ref_idx = 0;
+                    zr = ref_re[0];
+                    zi = ref_im[0];
+                }
+            } else if z_mag2 < dz_mag2 || ref_idx == ref_max {
+                if ref_idx == ref_max && ref_escaped {
+                    hit_exhausted = true;
+                }
+                if z_mag2 >= Self::UNSCALE_MAG_THRESHOLD * Self::UNSCALE_MAG_THRESHOLD
+                    || !z_mag2.is_finite()
+                {
+                    return self.trace_with_de_unscaled(
+                        dc_re,
+                        dc_im,
+                        z_r,
+                        z_i,
+                        0,
+                        iter,
+                        hit_exhausted,
+                        dr,
+                        di,
+                        add_c,
+                        de_overflow,
+                    );
+                }
+                ur = z_r * inv_s;
+                ui = z_i * inv_s;
+                ref_idx = 0;
+                zr = 0.0;
+                zi = 0.0;
+            }
+
+            let (nur, nui) = step_delta_rescaled(formula, zr, zi, ur, ui, dcr_u, dci_u, s);
+            ur = nur;
+            ui = nui;
+            ref_idx += 1;
+            iter += 1;
+
+            let u2 = ur * ur + ui * ui;
+            if u2 >= transition_u_sq || !u2.is_finite() {
+                return self.trace_with_de_unscaled(
+                    dc_re,
+                    dc_im,
+                    s * ur,
+                    s * ui,
+                    ref_idx,
+                    iter,
+                    hit_exhausted,
+                    dr,
+                    di,
+                    add_c,
+                    de_overflow,
+                );
+            }
+        }
+
+        let final_idx = ref_idx.min(ref_max);
+        let z_r = ref_re[final_idx] + s * ur;
+        let z_i = ref_im[final_idx] + s * ui;
+        (
+            max_iter,
+            z_r,
+            z_i,
+            outlived_escaped_ref(ref_escaped, ref_max, max_iter, hit_exhausted),
+            dr,
+            di,
+            de_overflow,
+        )
+    }
+}
+
+/// Evaluates `p * z^(p - 1) * d + add_c` for conformal multibrot formulas.
+#[inline(always)]
+fn step_conformal_deriv(
+    formula: PerturbFormula,
+    zr: f64,
+    zi: f64,
+    dr: f64,
+    di: f64,
+    add_c: f64,
+) -> (f64, f64) {
+    let rp = zr * zr;
+    let ip = zi * zi;
+    let (mr, mi) = match formula {
+        PerturbFormula::Mandel => (2.0 * zr, 2.0 * zi),
+        PerturbFormula::Mandel3 => (3.0 * (rp - ip), 6.0 * zr * zi),
+        PerturbFormula::Mandel4 => (4.0 * zr * (rp - 3.0 * ip), 4.0 * zi * (3.0 * rp - ip)),
+        PerturbFormula::Mandel5 => (
+            5.0 * (rp * rp - 6.0 * rp * ip + ip * ip),
+            20.0 * zr * zi * (rp - ip),
+        ),
+        PerturbFormula::Mandel6 => {
+            let r4 = rp * rp - 6.0 * rp * ip + ip * ip;
+            let i4 = 4.0 * zr * zi * (rp - ip);
+            (6.0 * (zr * r4 - zi * i4), 6.0 * (zr * i4 + zi * r4))
+        }
+        PerturbFormula::Mandel9 => {
+            let r4 = rp * rp - 6.0 * rp * ip + ip * ip;
+            let i4 = 4.0 * zr * zi * (rp - ip);
+            (9.0 * (r4 * r4 - i4 * i4), 18.0 * r4 * i4)
+        }
+        _ => (1.0, 0.0),
+    };
+    (mr * dr - mi * di + add_c, mr * di + mi * dr)
 }
 
 /// Cancellation-free `|a + b| - |a|`.

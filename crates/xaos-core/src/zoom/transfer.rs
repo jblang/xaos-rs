@@ -107,6 +107,7 @@ pub(super) fn copy_reused_samples(
     curr_samples: &mut [FractalSample],
     prev_aux: &SampleAux,
     curr_aux: &mut SampleAux,
+    de_scale: f32,
     y_plan: &AxisPlan,
     spans: &[CopySpan],
     pool: &WorkerPool,
@@ -136,11 +137,12 @@ pub(super) fn copy_reused_samples(
                     for span in spans {
                         dst_row[span.dst_start..span.dst_start + span.len]
                             .copy_from_slice(&src_row[span.src_start..span.src_start + span.len]);
-                        aux_row.copy_span_from(
+                        aux_row.copy_span_from_scaled(
                             span.dst_start,
                             prev_aux,
                             src_off + span.src_start,
                             span.len,
+                            de_scale,
                         );
                     }
                 }
@@ -336,6 +338,10 @@ pub(super) fn fill_uncalculated_gaps(
                     aux.z_im[row_off + span.dst_start..row_off + span.dst_end].fill(a.z_im);
                     aux.c_re[row_off + span.dst_start..row_off + span.dst_end].fill(a.c_re);
                     aux.c_im[row_off + span.dst_start..row_off + span.dst_end].fill(a.c_im);
+                    if aux.has_dist_est() {
+                        aux.dist_est[row_off + span.dst_start..row_off + span.dst_end]
+                            .fill(a.dist_est);
+                    }
                 }
             }
         }

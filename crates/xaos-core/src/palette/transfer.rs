@@ -27,12 +27,27 @@ use super::lut::{pack_rgb, TrueColor, TrueColorPalette};
 use super::FractalSample;
 
 /// Compact per-pixel auxiliary orbit data returned only when `ColoringSpec::needs_aux()` is true.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AuxSample {
     pub z_re: f32,
     pub z_im: f32,
     pub c_re: f32,
     pub c_im: f32,
+    /// Pixel-normalized analytic distance estimate `d(c) / pixel_step`, or `-1.0` if unavailable.
+    pub dist_est: f32,
+}
+
+impl Default for AuxSample {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            z_re: 0.0,
+            z_im: 0.0,
+            c_re: 0.0,
+            c_im: 0.0,
+            dist_est: -1.0,
+        }
+    }
 }
 
 /// Structure-of-Arrays auxiliary sample buffer allocated strictly on demand.
@@ -77,6 +92,11 @@ impl SampleAux {
         self.z_re.is_empty()
     }
 
+    #[inline(always)]
+    pub fn has_dist_est(&self) -> bool {
+        !self.dist_est.is_empty()
+    }
+
     /// Total heap capacity across all SoA planes in bytes.
     #[inline]
     pub fn allocated_bytes(&self) -> usize {
@@ -88,8 +108,14 @@ impl SampleAux {
             * size_of::<f32>()
     }
 
-    /// Ensures the active planes (`z_re`, `z_im`, `c_re`, `c_im`) have exact length `len`.
+    /// Ensures the active planes (`z_re`, `z_im`, `c_re`, `c_im`) have exact length `len`,
+    /// keeping `dist_est` strictly unallocated (`0` bytes).
     pub fn ensure_len(&mut self, len: usize) {
+        self.ensure_len_with_de(len, false);
+    }
+
+    /// Ensures active planes have length `len`, allocating `dist_est` only when `need_de` is true.
+    pub fn ensure_len_with_de(&mut self, len: usize, need_de: bool) {
         if self.z_re.len() != len {
             self.z_re.resize(len, 0.0);
         }
@@ -102,6 +128,18 @@ impl SampleAux {
         if self.c_im.len() != len {
             self.c_im.resize(len, 0.0);
         }
+        if need_de {
+            if self.dist_est.len() != len {
+                self.dist_est.resize(len, -1.0);
+            }
+        } else if !self.dist_est.is_empty() || self.dist_est.capacity() > 0 {
+            self.dist_est = Vec::new();
+        }
+    }
+
+    /// Drops only the optional `dist_est` allocation immediately.
+    pub fn deallocate_dist_est(&mut self) {
+        self.dist_est = Vec::new();
     }
 
     /// Drops all backing allocations immediately so `allocated_bytes() == 0`.
@@ -120,6 +158,11 @@ impl SampleAux {
             z_im: self.z_im[idx],
             c_re: self.c_re[idx],
             c_im: self.c_im[idx],
+            dist_est: if self.dist_est.is_empty() {
+                -1.0
+            } else {
+                self.dist_est[idx]
+            },
         }
     }
 
@@ -129,6 +172,9 @@ impl SampleAux {
         self.z_im[idx] = aux.z_im;
         self.c_re[idx] = aux.c_re;
         self.c_im[idx] = aux.c_im;
+        if !self.dist_est.is_empty() {
+            self.dist_est[idx] = aux.dist_est;
+        }
     }
 
     #[inline(always)]
@@ -137,6 +183,9 @@ impl SampleAux {
         self.z_im[dst] = self.z_im[src];
         self.c_re[dst] = self.c_re[src];
         self.c_im[dst] = self.c_im[src];
+        if !self.dist_est.is_empty() {
+            self.dist_est[dst] = self.dist_est[src];
+        }
     }
 
     #[inline(always)]
@@ -146,6 +195,9 @@ impl SampleAux {
         self.z_im.copy_within(src_start..src_end, dst_start);
         self.c_re.copy_within(src_start..src_end, dst_start);
         self.c_im.copy_within(src_start..src_end, dst_start);
+        if !self.dist_est.is_empty() {
+            self.dist_est.copy_within(src_start..src_end, dst_start);
+        }
     }
 
     /// Copies the active auxiliary planes from `other` (or deallocates if `other` is inactive).
@@ -155,11 +207,15 @@ impl SampleAux {
             return;
         }
         let n = other.len();
-        self.ensure_len(n);
+        let need_de = other.has_dist_est();
+        self.ensure_len_with_de(n, need_de);
         self.z_re.copy_from_slice(&other.z_re);
         self.z_im.copy_from_slice(&other.z_im);
         self.c_re.copy_from_slice(&other.c_re);
         self.c_im.copy_from_slice(&other.c_im);
+        if need_de {
+            self.dist_est.copy_from_slice(&other.dist_est);
+        }
     }
 }
 
@@ -169,6 +225,7 @@ pub struct AuxRowMut<'a> {
     pub z_im: &'a mut [f32],
     pub c_re: &'a mut [f32],
     pub c_im: &'a mut [f32],
+    pub dist_est: Option<&'a mut [f32]>,
 }
 
 impl<'a> AuxRowMut<'a> {
@@ -178,20 +235,53 @@ impl<'a> AuxRowMut<'a> {
         self.z_im[x] = aux.z_im;
         self.c_re[x] = aux.c_re;
         self.c_im[x] = aux.c_im;
+        if let Some(ref mut de) = self.dist_est {
+            de[x] = aux.dist_est;
+        }
     }
 
     #[inline(always)]
     pub fn copy_span_from(&mut self, dst_x: usize, src: &SampleAux, src_idx: usize, len: usize) {
+        self.copy_span_from_scaled(dst_x, src, src_idx, len, 1.0);
+    }
+
+    #[inline(always)]
+    pub fn copy_span_from_scaled(
+        &mut self,
+        dst_x: usize,
+        src: &SampleAux,
+        src_idx: usize,
+        len: usize,
+        de_scale: f32,
+    ) {
         let src_end = src_idx + len;
         let dst_end = dst_x + len;
         self.z_re[dst_x..dst_end].copy_from_slice(&src.z_re[src_idx..src_end]);
         self.z_im[dst_x..dst_end].copy_from_slice(&src.z_im[src_idx..src_end]);
         self.c_re[dst_x..dst_end].copy_from_slice(&src.c_re[src_idx..src_end]);
         self.c_im[dst_x..dst_end].copy_from_slice(&src.c_im[src_idx..src_end]);
+        if let Some(ref mut dst_de) = self.dist_est {
+            if src.has_dist_est() {
+                if (de_scale - 1.0).abs() <= f32::EPSILON {
+                    dst_de[dst_x..dst_end].copy_from_slice(&src.dist_est[src_idx..src_end]);
+                } else {
+                    for (d, &s) in dst_de[dst_x..dst_end]
+                        .iter_mut()
+                        .zip(src.dist_est[src_idx..src_end].iter())
+                    {
+                        *d = if s >= 0.0 && s.is_finite() {
+                            (s * de_scale).clamp(0.0, 1e6)
+                        } else {
+                            s
+                        };
+                    }
+                }
+            }
+        }
     }
 }
 
-/// All 12 exterior coloring modes matching `XaoS/src/engine/formulas.cpp`.
+/// All 12 XaoS exterior coloring modes plus modern analytic `DistanceEst`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum OutColorMode {
     Iter,
@@ -207,10 +297,11 @@ pub enum OutColorMode {
     Smooth,
     SmoothLog,
     TrueColor,
+    DistanceEst,
 }
 
 impl OutColorMode {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Iter,
         Self::IterPlusReal,
         Self::IterPlusImag,
@@ -223,6 +314,7 @@ impl OutColorMode {
         Self::Smooth,
         Self::SmoothLog,
         Self::TrueColor,
+        Self::DistanceEst,
     ];
 
     #[inline]
@@ -240,6 +332,7 @@ impl OutColorMode {
             Self::Smooth => "smooth",
             Self::SmoothLog => "smoothlog",
             Self::TrueColor => "truecolor",
+            Self::DistanceEst => "de",
         }
     }
 
@@ -258,6 +351,7 @@ impl OutColorMode {
             Self::Smooth => "Smooth",
             Self::SmoothLog => "Smooth Log",
             Self::TrueColor => "Truecolor",
+            Self::DistanceEst => "Distance Estimation",
         }
     }
 
@@ -461,13 +555,16 @@ impl TrueColorMode {
     }
 }
 
-/// Complete active coloring specification controlling exterior, interior, and truecolor modes.
+/// Complete active coloring specification controlling exterior, interior, truecolor,
+/// and optional analytic Distance Estimation (DE) shading.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ColoringSpec {
     pub out_mode: OutColorMode,
     pub in_mode: InColorMode,
     pub out_tcolor: TrueColorMode,
     pub in_tcolor: TrueColorMode,
+    /// When enabled, multiplies exterior colors by an anti-aliased DE filament edge falloff.
+    pub de_shading: bool,
 }
 
 impl Default for ColoringSpec {
@@ -477,6 +574,7 @@ impl Default for ColoringSpec {
             in_mode: InColorMode::Zero,
             out_tcolor: TrueColorMode::ReImSinReSqAngle,
             in_tcolor: TrueColorMode::ReImSinReSqAngle,
+            de_shading: false,
         }
     }
 }
@@ -491,13 +589,20 @@ impl ColoringSpec {
             in_mode: InColorMode::Zero,
             out_tcolor: TrueColorMode::ReImSinReSqAngle,
             in_tcolor: TrueColorMode::ReImSinReSqAngle,
+            de_shading: false,
         }
+    }
+
+    /// Returns `true` when analytic Distance Estimation (`SampleAux::dist_est`) is required.
+    #[inline(always)]
+    pub const fn needs_dist_est(&self) -> bool {
+        matches!(self.out_mode, OutColorMode::DistanceEst) || self.de_shading
     }
 
     /// Returns `true` when either exterior or interior coloring requires [`SampleAux`].
     #[inline(always)]
     pub const fn needs_aux(&self) -> bool {
-        self.out_mode.needs_aux() || self.in_mode.needs_aux()
+        self.out_mode.needs_aux() || self.in_mode.needs_aux() || self.needs_dist_est()
     }
 
     /// Returns `true` when periodicity and cardioid/bulb shortcuts must be disabled so
@@ -507,7 +612,7 @@ impl ColoringSpec {
         self.in_mode.needs_aux()
     }
 
-    /// Returns `true` when the fast zero-aux path (`Iter` / `Smooth` + `Zero`) applies.
+    /// Returns `true` when the fast zero-aux path (`Iter` / `Smooth` + `Zero`, no DE) applies.
     #[inline(always)]
     pub const fn is_fast_path(&self) -> bool {
         !self.needs_aux() && matches!(self.out_mode, OutColorMode::Iter | OutColorMode::Smooth)
@@ -805,7 +910,15 @@ pub fn color_sample(
 
     // Exterior sample
     let iter = sample.iter;
-    match coloring.out_mode {
+    let base_rgb = match coloring.out_mode {
+        OutColorMode::DistanceEst => {
+            let a = aux.unwrap_or_default();
+            if a.dist_est >= 0.0 && a.dist_est.is_finite() {
+                let shade = ((a.dist_est * 0.75).clamp(0.0, 1.0).powf(0.45) * 255.0).round() as u8;
+                return pack_rgb(shade, shade, shade);
+            }
+            palette.color_of_prewrapped(sample, true, wrapped_phase)
+        }
         OutColorMode::Iter => palette_discrete(palette, iter as i64, wrapped_phase),
         OutColorMode::Smooth => palette.color_of_prewrapped(sample, true, wrapped_phase),
         OutColorMode::SmoothLog => {
@@ -873,5 +986,18 @@ pub fn color_sample(
             let fallback = palette.color_of_prewrapped(sample, true, wrapped_phase);
             eval_truecolor(coloring.out_tcolor, a, false, fallback)
         }
+    };
+
+    if coloring.de_shading {
+        if let Some(a) = aux {
+            if a.dist_est >= 0.0 && a.dist_est.is_finite() {
+                let edge = 0.12 + 0.88 * (a.dist_est * 0.65).clamp(0.0, 1.0).powf(0.45);
+                let r = (((base_rgb >> 16) & 0xFF) as f32 * edge).round().clamp(0.0, 255.0) as u8;
+                let g = (((base_rgb >> 8) & 0xFF) as f32 * edge).round().clamp(0.0, 255.0) as u8;
+                let b = ((base_rgb & 0xFF) as f32 * edge).round().clamp(0.0, 255.0) as u8;
+                return pack_rgb(r, g, b);
+            }
+        }
     }
+    base_rgb
 }

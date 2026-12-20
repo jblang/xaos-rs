@@ -96,11 +96,15 @@ impl KeyframeCache {
         }
 
         let want_aux = prev_aux.is_active();
+        let want_de = prev_aux.has_dist_est();
         let mut best_idx: Option<usize> = None;
         let mut best_score = f64::INFINITY;
 
         for (idx, kf) in self.keyframes.iter().enumerate() {
-            if kf.max_iterations != max_iterations || kf.aux.is_active() != want_aux {
+            if kf.max_iterations != max_iterations
+                || kf.aux.is_active() != want_aux
+                || kf.aux.has_dist_est() != want_de
+            {
                 continue;
             }
             let ratio = kf.half_width / rect.half_width;

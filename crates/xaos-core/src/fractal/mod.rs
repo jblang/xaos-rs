@@ -156,6 +156,20 @@ impl FormulaId {
         self.meta().shortname
     }
 
+    /// Returns `true` for conformal multibrot formulas supporting analytic Distance Estimation.
+    #[inline]
+    pub const fn supports_distance_estimation(self) -> bool {
+        matches!(
+            self,
+            Self::Mandel
+                | Self::Mandel3
+                | Self::Mandel4
+                | Self::Mandel5
+                | Self::Mandel6
+                | Self::Mandel9
+        )
+    }
+
     pub fn from_shortname(name: &str) -> Option<Self> {
         let lower = name.trim().to_ascii_lowercase();
         Self::ALL
@@ -1031,6 +1045,38 @@ impl<'a> PixelEvaluator<'a> {
                 }
             }
             PixelEvaluator::Perturbation(p) => p.evaluate_sample_with_aux(dx, dy),
+        }
+    }
+
+    #[inline]
+    pub fn evaluate_sample_with_de(
+        &self,
+        dx: f64,
+        dy: f64,
+        check_periodicity: bool,
+        pixel_step: f64,
+    ) -> (FractalSample, AuxSample) {
+        match self {
+            PixelEvaluator::Standard {
+                evaluator,
+                origin_x,
+                origin_y,
+                plane,
+            } => {
+                let cx = origin_x + dx;
+                let cy = origin_y + dy;
+                if *plane == PlaneTransform::Mu {
+                    evaluator.evaluate_sample_with_de(cx, cy, check_periodicity, pixel_step)
+                } else {
+                    match plane.apply(cx, cy) {
+                        Some((px, py)) => {
+                            evaluator.evaluate_sample_with_de(px, py, check_periodicity, pixel_step)
+                        }
+                        None => (FractalSample::interior(), AuxSample::default()),
+                    }
+                }
+            }
+            PixelEvaluator::Perturbation(p) => p.evaluate_sample_with_de(dx, dy, pixel_step),
         }
     }
 

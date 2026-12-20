@@ -1,6 +1,6 @@
 # Plan 03: Coloring Modes & Palette System
 
-- **Status:** Planned
+- **Status:** Completed
 - **XaoS References:** `src/engine/formulas.cpp` (`incolorname`, `outcolorname`, `tcolorname`), `docalc.h`, `src/util/palette.cpp`
 - **Dependencies:** [01](01-desktop-gui-and-i18n.md) (UI expansion), [02](02-formula-engine-and-fractal-library.md) (`FractalSpec`, `FormulaKernel`)
 - **Target Modules:** `crates/xaos-core/src/palette/`, `crates/xaos-desktop/src/gui/inspector/color_editor.rs`

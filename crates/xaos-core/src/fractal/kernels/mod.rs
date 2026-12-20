@@ -264,6 +264,35 @@ impl FormulaEvaluator {
     }
 
     #[inline]
+    pub fn evaluate_sample_with_de(
+        &self,
+        x: f64,
+        y: f64,
+        check_periodicity: bool,
+        pixel_step: f64,
+    ) -> (FractalSample, AuxSample) {
+        match self {
+            Self::MandelFast(ev) => {
+                let p = KernelParams {
+                    formula: FormulaId::Mandel,
+                    is_julia: false,
+                    seed_re: 0.0,
+                    seed_im: 0.0,
+                    z0_offset_re: 0.0,
+                    z0_offset_im: 0.0,
+                    start_zero: false,
+                    max_iterations: ev.max_iterations,
+                    bailout_sq: ev.bailout_sq,
+                    log_bailout: ev.log_bailout,
+                    periodicity_tolerance: ev.periodicity_tolerance,
+                };
+                aux::eval_scalar_with_de(&p, x, y, check_periodicity, pixel_step)
+            }
+            Self::Kernel(p) => aux::eval_scalar_with_de(p, x, y, check_periodicity, pixel_step),
+        }
+    }
+
+    #[inline]
     pub fn evaluate_4_samples(
         &self,
         x: [f64; 4],
