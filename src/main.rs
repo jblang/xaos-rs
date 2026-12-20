@@ -15,7 +15,7 @@ const MAX_ITER_CAP: u32 = 50_000;
 
 fn main() {
     let mut window = Window::new(
-        "xaos-rs — Mandelbrot (Left: Zoom In, Right: Zoom Out, R: Reset, Esc: Quit)",
+        "xaos-rs — Mandelbrot (L:In R:Out Up/Dn:Speed +/-:Iter R:Reset Esc:Quit)",
         INITIAL_WIDTH,
         INITIAL_HEIGHT,
         WindowOptions {
@@ -44,6 +44,7 @@ fn main() {
 
     let mut last_tick = Instant::now();
     let mut last_title_update = Instant::now();
+    let mut title_dirty = true;
     let mut last_frame_ms = 0.0_f64;
 
     while window.is_open() && !window.is_key_down(Key::Escape) {
@@ -62,19 +63,37 @@ fn main() {
         if window.is_key_pressed(Key::R, KeyRepeat::No) {
             viewport = Viewport::mandelbrot_default();
             kinematics.stop();
+            kinematics.reset_speed();
             iter_multiplier = 1.0;
             engine.set_max_iterations(BASE_MIN_ITER);
             engine.invalidate();
             needs_redraw = true;
+            title_dirty = true;
         }
 
-        // Manual iteration bias with Up/Down arrow keys.
-        let mut iter_biased_down = false;
+        // Zoom speed control with Up/Down arrow keys.
         if window.is_key_pressed(Key::Up, KeyRepeat::Yes) {
+            kinematics.scale_speed(1.25);
+            title_dirty = true;
+        }
+        if window.is_key_pressed(Key::Down, KeyRepeat::Yes) {
+            kinematics.scale_speed(1.0 / 1.25);
+            title_dirty = true;
+        }
+
+        // Manual iteration bias with +/- (or [/]) keys.
+        let mut iter_biased_down = false;
+        if window.is_key_pressed(Key::Equal, KeyRepeat::Yes)
+            || window.is_key_pressed(Key::NumPadPlus, KeyRepeat::Yes)
+            || window.is_key_pressed(Key::RightBracket, KeyRepeat::Yes)
+        {
             iter_multiplier = (iter_multiplier * 1.25).min(8.0);
             needs_redraw = true;
         }
-        if window.is_key_pressed(Key::Down, KeyRepeat::Yes) {
+        if window.is_key_pressed(Key::Minus, KeyRepeat::Yes)
+            || window.is_key_pressed(Key::NumPadMinus, KeyRepeat::Yes)
+            || window.is_key_pressed(Key::LeftBracket, KeyRepeat::Yes)
+        {
             iter_multiplier = (iter_multiplier / 1.25).max(0.25);
             iter_biased_down = true;
             needs_redraw = true;
@@ -105,7 +124,8 @@ fn main() {
 
         if moved || needs_redraw || last_stats.incomplete || engine.has_pending_work() {
             let adaptive = viewport.adaptive_max_iterations(BASE_MIN_ITER, MAX_ITER_CAP);
-            let target_iter = ((adaptive as f64) * iter_multiplier).clamp(64.0, MAX_ITER_CAP as f64) as u32;
+            let target_iter =
+                ((adaptive as f64) * iter_multiplier).clamp(64.0, MAX_ITER_CAP as f64) as u32;
             // Quantize updates to 25% steps and refine smoothly without wiping the frame.
             let current_iter = last_stats.max_iterations.max(1);
             if iter_biased_down {
@@ -129,22 +149,24 @@ fn main() {
             needs_redraw = false;
         }
 
-        if now.duration_since(last_title_update) >= Duration::from_millis(120) {
+        if title_dirty || now.duration_since(last_title_update) >= Duration::from_millis(120) {
             let mode = if last_stats.used_perturbation {
                 "PERT"
             } else {
                 "f64"
             };
             let title = format!(
-                "xaos-rs [{mode}] | {:.1} ms | {:.2e}x | iter {} | reuse {:.0}% | guess {:.0}% | L:In R:Out Up/Dn:Iter R:Reset",
+                "xaos-rs [{mode}] | {:.1} ms | {:.2e}x | speed {:.2}x | iter {} | reuse {:.0}% | guess {:.0}% | L:In R:Out Up/Dn:Speed +/-:Iter R:Reset",
                 last_frame_ms,
                 viewport.zoom_factor(),
+                kinematics.speed_multiplier(),
                 last_stats.max_iterations,
                 last_stats.reuse_percent(),
                 last_stats.solid_guess_percent(),
             );
             window.set_title(&title);
             last_title_update = now;
+            title_dirty = false;
         }
 
         window

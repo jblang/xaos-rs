@@ -1,0 +1,328 @@
+//! Coalesced horizontal block copying, row/column symmetry mirroring, and gap filling
+//! for interrupted frames.
+
+use crate::palette::TrueColor;
+
+use super::dp::{AxisPlan, NONE_SLOT};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct CopySpan {
+    src_start: usize,
+    dst_start: usize,
+    len: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct GapFillSpan {
+    src_x: usize,
+    dst_start: usize,
+    dst_end: usize,
+}
+
+pub(super) fn build_horizontal_copy_spans(x_plan: &AxisPlan, spans: &mut Vec<CopySpan>) {
+    spans.clear();
+    let width = x_plan.len();
+    if width == 0 {
+        return;
+    }
+
+    let first_clean = match x_plan.needs_pixels.iter().position(|&d| !d) {
+        Some(idx) => idx,
+        None => return,
+    };
+    let last_clean = x_plan.needs_pixels.iter().rposition(|&d| !d).unwrap();
+
+    let mut cur_src = x_plan.source_index[first_clean];
+    let mut cur_dst = first_clean;
+    let mut cur_len = 1usize;
+
+    let mut x = first_clean + 1;
+    while x <= last_clean {
+        if x_plan.needs_pixels[x] {
+            let mut next_clean = x + 1;
+            while next_clean <= last_clean && x_plan.needs_pixels[next_clean] {
+                next_clean += 1;
+            }
+            let gap = next_clean - x;
+            let next_src = x_plan.source_index[next_clean];
+            if next_src == cur_src + cur_len + gap {
+                cur_len += gap + 1;
+                x = next_clean + 1;
+            } else {
+                spans.push(CopySpan {
+                    src_start: cur_src,
+                    dst_start: cur_dst,
+                    len: cur_len,
+                });
+                cur_src = next_src;
+                cur_dst = next_clean;
+                cur_len = 1;
+                x = next_clean + 1;
+            }
+        } else if x_plan.source_index[x] == cur_src + cur_len {
+            cur_len += 1;
+            x += 1;
+        } else {
+            spans.push(CopySpan {
+                src_start: cur_src,
+                dst_start: cur_dst,
+                len: cur_len,
+            });
+            cur_src = x_plan.source_index[x];
+            cur_dst = x;
+            cur_len = 1;
+            x += 1;
+        }
+    }
+
+    spans.push(CopySpan {
+        src_start: cur_src,
+        dst_start: cur_dst,
+        len: cur_len,
+    });
+}
+
+pub(super) fn copy_reused_pixels(
+    width: usize,
+    prev_pixels: &[TrueColor],
+    curr_pixels: &mut [TrueColor],
+    y_plan: &AxisPlan,
+    spans: &[CopySpan],
+    num_threads: usize,
+) {
+    if spans.is_empty() {
+        return;
+    }
+
+    let height = y_plan.len();
+    let total_pixels = width * height;
+    // Only parallelize memcpy at high resolutions (>= 1.5M pixels) where bandwidth gains
+    // outweigh `std::thread::scope` spawn overhead.
+    if num_threads > 1 && total_pixels >= 1_500_000 && height >= 256 {
+        let threads = num_threads.min(height / 32).max(1);
+        let rows_per_band = (height + threads - 1) / threads;
+        let band_pixels = rows_per_band * width;
+        let y_dirty = &y_plan.needs_pixels;
+        let y_src = &y_plan.source_index;
+
+        std::thread::scope(|scope| {
+            for (band_idx, dst_band) in curr_pixels.chunks_mut(band_pixels).enumerate() {
+                let y_start = band_idx * rows_per_band;
+                scope.spawn(move || {
+                    for (local_y, dst_row) in dst_band.chunks_exact_mut(width).enumerate() {
+                        let dst_y = y_start + local_y;
+                        if y_dirty[dst_y] {
+                            continue;
+                        }
+                        let src_off = y_src[dst_y] * width;
+                        let src_row = &prev_pixels[src_off..src_off + width];
+                        for span in spans {
+                            dst_row[span.dst_start..span.dst_start + span.len].copy_from_slice(
+                                &src_row[span.src_start..span.src_start + span.len],
+                            );
+                        }
+                    }
+                });
+            }
+        });
+        return;
+    }
+
+    for dst_y in 0..height {
+        if y_plan.needs_pixels[dst_y] {
+            continue;
+        }
+        let src_off = y_plan.source_index[dst_y] * width;
+        let dst_off = dst_y * width;
+        let src_row = &prev_pixels[src_off..src_off + width];
+        let dst_row = &mut curr_pixels[dst_off..dst_off + width];
+        for span in spans {
+            dst_row[span.dst_start..span.dst_start + span.len]
+                .copy_from_slice(&src_row[span.src_start..span.src_start + span.len]);
+        }
+    }
+}
+
+pub(super) fn apply_row_symmetry(width: usize, pixels: &mut [TrueColor], y_plan: &mut AxisPlan) {
+    for dst_y in 0..y_plan.len() {
+        let src = y_plan.mirror_source[dst_y];
+        if src != NONE_SLOT {
+            let src_y = src as usize;
+            if !y_plan.needs_pixels[src_y] {
+                let src_off = src_y * width;
+                let dst_off = dst_y * width;
+                pixels.copy_within(src_off..src_off + width, dst_off);
+                y_plan.needs_pixels[dst_y] = false;
+            }
+        }
+    }
+}
+
+pub(super) fn apply_column_symmetry(
+    width: usize,
+    height: usize,
+    pixels: &mut [TrueColor],
+    x_plan: &mut AxisPlan,
+) {
+    for dst_x in 0..x_plan.len() {
+        let src = x_plan.mirror_source[dst_x];
+        if src != NONE_SLOT {
+            let src_x = src as usize;
+            if !x_plan.needs_pixels[src_x] {
+                for y in 0..height {
+                    let row_off = y * width;
+                    pixels[row_off + dst_x] = pixels[row_off + src_x];
+                }
+                x_plan.needs_pixels[dst_x] = false;
+            }
+        }
+    }
+}
+
+pub(super) fn fill_uncalculated_gaps(
+    width: usize,
+    height: usize,
+    pixels: &mut [TrueColor],
+    x_plan: &mut AxisPlan,
+    y_plan: &mut AxisPlan,
+    gap_spans: &mut Vec<GapFillSpan>,
+) {
+    gap_spans.clear();
+
+    let mut x = 0;
+    while x < width {
+        if !x_plan.needs_pixels[x] {
+            x += 1;
+            continue;
+        }
+        let run_start = x;
+        while x < width && x_plan.needs_pixels[x] {
+            x += 1;
+        }
+        let run_end = x;
+
+        let left_clean = if run_start > 0 {
+            Some(run_start - 1)
+        } else {
+            None
+        };
+        let right_clean = if run_end < width { Some(run_end) } else { None };
+
+        match (left_clean, right_clean) {
+            (Some(lx), Some(rx)) => {
+                let mid_coord = 0.5 * (x_plan.coords[lx] + x_plan.coords[rx]);
+                let split = (run_start..run_end)
+                    .find(|&k| x_plan.coords[k] > mid_coord)
+                    .unwrap_or(run_end);
+                if split > run_start {
+                    gap_spans.push(GapFillSpan {
+                        src_x: lx,
+                        dst_start: run_start,
+                        dst_end: split,
+                    });
+                    let src_coord = x_plan.coords[lx];
+                    for k in run_start..split {
+                        x_plan.coords[k] = src_coord;
+                        x_plan.needs_pixels[k] = false;
+                    }
+                }
+                if split < run_end {
+                    gap_spans.push(GapFillSpan {
+                        src_x: rx,
+                        dst_start: split,
+                        dst_end: run_end,
+                    });
+                    let src_coord = x_plan.coords[rx];
+                    for k in split..run_end {
+                        x_plan.coords[k] = src_coord;
+                        x_plan.needs_pixels[k] = false;
+                    }
+                }
+            }
+            (Some(lx), None) => {
+                gap_spans.push(GapFillSpan {
+                    src_x: lx,
+                    dst_start: run_start,
+                    dst_end: run_end,
+                });
+                let src_coord = x_plan.coords[lx];
+                for k in run_start..run_end {
+                    x_plan.coords[k] = src_coord;
+                    x_plan.needs_pixels[k] = false;
+                }
+            }
+            (None, Some(rx)) => {
+                gap_spans.push(GapFillSpan {
+                    src_x: rx,
+                    dst_start: run_start,
+                    dst_end: run_end,
+                });
+                let src_coord = x_plan.coords[rx];
+                for k in run_start..run_end {
+                    x_plan.coords[k] = src_coord;
+                    x_plan.needs_pixels[k] = false;
+                }
+            }
+            (None, None) => return,
+        }
+    }
+
+    if !gap_spans.is_empty() {
+        for y in 0..height {
+            if y_plan.needs_pixels[y] {
+                continue;
+            }
+            let row = &mut pixels[y * width..(y + 1) * width];
+            for span in gap_spans.iter() {
+                let color = row[span.src_x];
+                row[span.dst_start..span.dst_end].fill(color);
+            }
+        }
+    }
+
+    let mut y = 0;
+    while y < height {
+        if !y_plan.needs_pixels[y] {
+            y += 1;
+            continue;
+        }
+        let run_start = y;
+        while y < height && y_plan.needs_pixels[y] {
+            y += 1;
+        }
+        let run_end = y;
+
+        let up_clean = if run_start > 0 {
+            Some(run_start - 1)
+        } else {
+            None
+        };
+        let down_clean = if run_end < height {
+            Some(run_end)
+        } else {
+            None
+        };
+
+        for dst_y in run_start..run_end {
+            let src_y = match (up_clean, down_clean) {
+                (Some(uy), Some(dy)) => {
+                    let dist_up = y_plan.coords[dst_y] - y_plan.coords[uy];
+                    let dist_down = y_plan.coords[dy] - y_plan.coords[dst_y];
+                    if dist_up <= dist_down {
+                        uy
+                    } else {
+                        dy
+                    }
+                }
+                (Some(uy), None) => uy,
+                (None, Some(dy)) => dy,
+                (None, None) => return,
+            };
+            let src_off = src_y * width;
+            let dst_off = dst_y * width;
+            pixels.copy_within(src_off..src_off + width, dst_off);
+            y_plan.coords[dst_y] = y_plan.coords[src_y];
+            y_plan.needs_pixels[dst_y] = false;
+        }
+    }
+}

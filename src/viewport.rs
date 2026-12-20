@@ -205,6 +205,7 @@ pub struct ZoomKinematics {
     max_step: f64,
     accel: f64,
     reference_frame_secs: f64,
+    speed_multiplier: f64,
 }
 
 impl ZoomKinematics {
@@ -214,6 +215,10 @@ impl ZoomKinematics {
     pub const ZOOM_ACCEL: f64 = 0.0006 * 3.0;
     /// Default XaoS reference frame time (`FRAMERATE = 20`).
     pub const REFERENCE_FRAME_SECS: f64 = 1.0 / 20.0;
+    /// Minimum allowed interactive zoom speed multiplier.
+    pub const MIN_SPEED_MULTIPLIER: f64 = 0.25;
+    /// Maximum allowed interactive zoom speed multiplier.
+    pub const MAX_SPEED_MULTIPLIER: f64 = 16.0;
 
     pub const fn new() -> Self {
         Self {
@@ -221,6 +226,7 @@ impl ZoomKinematics {
             max_step: Self::MAX_ZOOM_STEP,
             accel: Self::ZOOM_ACCEL,
             reference_frame_secs: Self::REFERENCE_FRAME_SECS,
+            speed_multiplier: 1.0,
         }
     }
 
@@ -232,6 +238,28 @@ impl ZoomKinematics {
         self.velocity != 0.0
     }
 
+    #[inline(always)]
+    pub fn speed_multiplier(&self) -> f64 {
+        self.speed_multiplier
+    }
+
+    pub fn set_speed_multiplier(&mut self, mult: f64) {
+        if mult.is_finite() {
+            self.speed_multiplier =
+                mult.clamp(Self::MIN_SPEED_MULTIPLIER, Self::MAX_SPEED_MULTIPLIER);
+        }
+    }
+
+    pub fn scale_speed(&mut self, factor: f64) {
+        if factor.is_finite() {
+            self.set_speed_multiplier(self.speed_multiplier * factor);
+        }
+    }
+
+    pub fn reset_speed(&mut self) {
+        self.speed_multiplier = 1.0;
+    }
+
     /// Advances zoom velocity for elapsed frame time `dt_secs`.
     /// Returns `Some(scale_factor)` when zooming is active, or `None` when stationary.
     pub fn step(&mut self, zoom_in: bool, zoom_out: bool, dt_secs: f64) -> Option<f64> {
@@ -239,7 +267,7 @@ impl ZoomKinematics {
         let frame_units = clamped_dt / self.reference_frame_secs;
 
         let scale = if self.velocity != 0.0 {
-            Some((1.0 - self.velocity).powf(frame_units))
+            Some((1.0 - self.velocity).powf(frame_units * self.speed_multiplier))
         } else {
             None
         };
@@ -273,5 +301,40 @@ impl ZoomKinematics {
 impl Default for ZoomKinematics {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_kinematics_speed_multiplier_scales_exponentially_and_clamps() {
+        let dt = ZoomKinematics::REFERENCE_FRAME_SECS;
+
+        let mut base = ZoomKinematics::new();
+        let mut fast = ZoomKinematics::new();
+        fast.set_speed_multiplier(2.0);
+
+        // Ramp up velocity identically for one step.
+        assert!(base.step(true, false, dt).is_none());
+        assert!(fast.step(true, false, dt).is_none());
+
+        let s_base = base.step(true, false, dt).unwrap();
+        let s_fast = fast.step(true, false, dt).unwrap();
+        assert!(
+            (s_fast - s_base * s_base).abs() < 1e-12,
+            "expected 2x speed ({s_fast}) to square base scale ({s_base})"
+        );
+
+        // Bounds clamping and non-finite guards.
+        fast.scale_speed(1000.0);
+        assert_eq!(fast.speed_multiplier(), ZoomKinematics::MAX_SPEED_MULTIPLIER);
+        fast.scale_speed(1e-6);
+        assert_eq!(fast.speed_multiplier(), ZoomKinematics::MIN_SPEED_MULTIPLIER);
+        fast.set_speed_multiplier(f64::NAN);
+        assert_eq!(fast.speed_multiplier(), ZoomKinematics::MIN_SPEED_MULTIPLIER);
+        fast.reset_speed();
+        assert_eq!(fast.speed_multiplier(), 1.0);
     }
 }

@@ -252,8 +252,12 @@ mod tests {
         let rect = Viewport::mandelbrot_default().complex_rect(width, height);
         let x_step = rect.width() / width as f64;
         let y_step = rect.height() / height as f64;
-        let x_offsets: Vec<f64> = (0..width).map(|x| -rect.half_width + x as f64 * x_step).collect();
-        let y_offsets: Vec<f64> = (0..height).map(|y| -rect.half_height + y as f64 * y_step).collect();
+        let x_offsets: Vec<f64> = (0..width)
+            .map(|x| -rect.half_width + x as f64 * x_step)
+            .collect();
+        let y_offsets: Vec<f64> = (0..height)
+            .map(|y| -rect.half_height + y as f64 * y_step)
+            .collect();
 
         let eval = PixelEvaluator::Standard {
             evaluator: MandelbrotEvaluator::new(config, 0.0, &palette),
@@ -273,7 +277,10 @@ mod tests {
             &mut btrace_buf,
         );
 
-        assert!(filled > 0, "expected boundary trace to fill interior/exterior pixels");
+        assert!(
+            filled > 0,
+            "expected boundary trace to fill interior/exterior pixels"
+        );
         assert!(mirrored > 0, "expected symmetry mirroring");
         assert!(
             evaluated < width * height / 2,

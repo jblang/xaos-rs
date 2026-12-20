@@ -1,0 +1,139 @@
+//! Zoom-out keyframe snapshot cache for reusing off-screen pixels on large outward jumps.
+
+use crate::bigfixed::BigFixed;
+use crate::palette::TrueColor;
+use crate::viewport::ComplexRect;
+
+/// Maximum number of zoom-in snapshots retained for instant zoom-out pixel reuse.
+const MAX_KEYFRAMES: usize = 8;
+
+/// Cached zoom-in snapshot used to reuse off-screen pixels when zooming back out.
+#[derive(Clone)]
+struct Keyframe {
+    origin_x: BigFixed,
+    origin_y: BigFixed,
+    half_width: f64,
+    half_height: f64,
+    x_offsets: Vec<f64>,
+    y_offsets: Vec<f64>,
+    pixels: Vec<TrueColor>,
+    max_iterations: u32,
+}
+
+fn max_mismatch_from(rect: &ComplexRect, kf: &Keyframe) -> f64 {
+    let scale_ratio = (rect.half_width / kf.half_width).max(kf.half_width / rect.half_width);
+    let dx = rect.origin_x.sub_to_f64(&kf.origin_x).abs() / kf.half_width.max(1e-260);
+    let dy = rect.origin_y.sub_to_f64(&kf.origin_y).abs() / kf.half_height.max(1e-260);
+    (scale_ratio - 1.0).max(dx).max(dy)
+}
+
+pub(super) struct KeyframeCache {
+    keyframes: Vec<Keyframe>,
+}
+
+impl KeyframeCache {
+    pub(super) fn new() -> Self {
+        Self {
+            keyframes: Vec::with_capacity(MAX_KEYFRAMES),
+        }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.keyframes.len()
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.keyframes.clear();
+    }
+
+    /// Checks if a cached zoom-in keyframe matches the current zoom-out viewport better than
+    /// the previous frame; if so, swaps it in as the DP source frame.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn try_restore(
+        &self,
+        rect: &ComplexRect,
+        max_iterations: u32,
+        prev_pixels: &mut [TrueColor],
+        prev_origin_x: &mut BigFixed,
+        prev_origin_y: &mut BigFixed,
+        prev_half_width: &mut f64,
+        prev_half_height: &mut f64,
+        prev_x_offsets: &mut [f64],
+        prev_y_offsets: &mut [f64],
+    ) -> bool {
+        // Only jump to a keyframe on a large outward step (> 12%); smooth frame-to-frame
+        // zoom-out already achieves ~97%+ reuse against the immediately preceding frame.
+        if self.keyframes.is_empty() || rect.half_width <= *prev_half_width * 1.12 {
+            return false;
+        }
+
+        let mut best_idx: Option<usize> = None;
+        let mut best_score = f64::INFINITY;
+
+        for (idx, kf) in self.keyframes.iter().enumerate() {
+            if kf.max_iterations != max_iterations {
+                continue;
+            }
+            let ratio = kf.half_width / rect.half_width;
+            if !(0.90..=1.10).contains(&ratio) {
+                continue;
+            }
+            let dx = kf.origin_x.sub_to_f64(&rect.origin_x).abs();
+            let dy = kf.origin_y.sub_to_f64(&rect.origin_y).abs();
+            if dx > 0.25 * rect.half_width || dy > 0.25 * rect.half_height {
+                continue;
+            }
+            let score = (ratio - 1.0).abs() + (dx / rect.half_width) + (dy / rect.half_height);
+            if score < best_score {
+                best_score = score;
+                best_idx = Some(idx);
+            }
+        }
+
+        let Some(idx) = best_idx else {
+            return false;
+        };
+
+        let kf = &self.keyframes[idx];
+        prev_pixels.copy_from_slice(&kf.pixels);
+        *prev_origin_x = kf.origin_x.clone();
+        *prev_origin_y = kf.origin_y.clone();
+        *prev_half_width = kf.half_width;
+        *prev_half_height = kf.half_height;
+        prev_x_offsets.copy_from_slice(&kf.x_offsets);
+        prev_y_offsets.copy_from_slice(&kf.y_offsets);
+        true
+    }
+
+    pub(super) fn maybe_record(
+        &mut self,
+        rect: &ComplexRect,
+        x_offsets: &[f64],
+        y_offsets: &[f64],
+        pixels: &[TrueColor],
+        max_iterations: u32,
+    ) {
+        let should_save = match self.keyframes.last() {
+            None => true,
+            Some(last) => {
+                rect.half_width <= last.half_width * 0.55 || max_mismatch_from(rect, last) > 0.6
+            }
+        };
+        if !should_save {
+            return;
+        }
+        if self.keyframes.len() >= MAX_KEYFRAMES {
+            self.keyframes.remove(0);
+        }
+        self.keyframes.push(Keyframe {
+            origin_x: rect.origin_x.clone(),
+            origin_y: rect.origin_y.clone(),
+            half_width: rect.half_width,
+            half_height: rect.half_height,
+            x_offsets: x_offsets.to_vec(),
+            y_offsets: y_offsets.to_vec(),
+            pixels: pixels.to_vec(),
+            max_iterations,
+        });
+    }
+}

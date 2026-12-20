@@ -373,9 +373,8 @@ fn cmp_mag(a: &BigFixed, b: &BigFixed, frac_limbs: usize) -> Ordering {
 fn add_mag_into(a: &BigFixed, b: &BigFixed, frac_limbs: usize, out: &mut [u64]) {
     let mut carry = 0u128;
     for k in 0..=frac_limbs {
-        let sum = limb_aligned(a, k, frac_limbs) as u128
-            + limb_aligned(b, k, frac_limbs) as u128
-            + carry;
+        let sum =
+            limb_aligned(a, k, frac_limbs) as u128 + limb_aligned(b, k, frac_limbs) as u128 + carry;
         out[k] = sum as u64;
         carry = sum >> 64;
     }
@@ -422,7 +421,10 @@ mod tests {
                 assert_eq!(back, 0.0);
             } else {
                 let rel_err = ((back - v) / v).abs();
-                assert!(rel_err < 1e-15, "v={v:e}, back={back:e}, rel_err={rel_err:e}");
+                assert!(
+                    rel_err < 1e-15,
+                    "v={v:e}, back={back:e}, rel_err={rel_err:e}"
+                );
             }
         }
     }
@@ -471,7 +473,14 @@ mod tests {
     #[test]
     fn symmetric_square_matches_mul_into() {
         for f in [3, 6, 12] {
-            for &val in &[0.0, 1.0, -1.75, 0.13182590420531197, -2.3456789012345, 1e-40] {
+            for &val in &[
+                0.0,
+                1.0,
+                -1.75,
+                0.13182590420531197,
+                -2.3456789012345,
+                1e-40,
+            ] {
                 let x = BigFixed::from_f64(val, f).add_f64(2.0_f64.powi(-100));
                 let mut via_sq = BigFixed::zero(f);
                 let mut via_mul = BigFixed::zero(f);

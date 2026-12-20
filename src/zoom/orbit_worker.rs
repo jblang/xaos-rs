@@ -1,0 +1,299 @@
+//! Pure-`std` background worker for computing or incrementally extending perturbation
+//! reference orbits without stalling the interactive zooming thread.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::thread::{self, JoinHandle};
+
+use crate::bigfixed::BigFixed;
+use crate::mandelbrot::{PerturbationEvaluator, ReferenceOrbit};
+use crate::palette::TrueColorPalette;
+use crate::viewport::ComplexRect;
+
+enum OrbitJob {
+    Compute {
+        job_id: u64,
+        c_re: BigFixed,
+        c_im: BigFixed,
+        max_iterations: u32,
+        bailout_sq: f64,
+        cancel: Arc<AtomicBool>,
+    },
+    Extend {
+        job_id: u64,
+        orbit: ReferenceOrbit,
+        new_max_iterations: u32,
+        bailout_sq: f64,
+        cancel: Arc<AtomicBool>,
+    },
+    Shutdown,
+}
+
+/// Pure-`std` background worker for computing or incrementally extending perturbation
+/// reference orbits without stalling the interactive zooming thread.
+pub(super) struct OrbitWorker {
+    job_tx: Option<mpsc::Sender<OrbitJob>>,
+    result_rx: Option<mpsc::Receiver<(u64, ReferenceOrbit)>>,
+    active_cancel: Option<Arc<AtomicBool>>,
+    latest_job_id: u64,
+    in_flight: bool,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl Default for OrbitWorker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OrbitWorker {
+    pub(super) fn new() -> Self {
+        Self {
+            job_tx: None,
+            result_rx: None,
+            active_cancel: None,
+            latest_job_id: 0,
+            in_flight: false,
+            handle: None,
+        }
+    }
+
+    fn ensure_started(&mut self) {
+        if self.job_tx.is_some() {
+            return;
+        }
+        let (job_tx, job_rx) = mpsc::channel::<OrbitJob>();
+        let (result_tx, result_rx) = mpsc::channel::<(u64, ReferenceOrbit)>();
+        let handle = thread::spawn(move || {
+            while let Ok(job) = job_rx.recv() {
+                match job {
+                    OrbitJob::Compute {
+                        job_id,
+                        c_re,
+                        c_im,
+                        max_iterations,
+                        bailout_sq,
+                        cancel,
+                    } => {
+                        if let Some(orbit) = ReferenceOrbit::compute_cancellable(
+                            &c_re,
+                            &c_im,
+                            max_iterations,
+                            bailout_sq,
+                            Some(&cancel),
+                        ) {
+                            if !cancel.load(Ordering::Relaxed) {
+                                let _ = result_tx.send((job_id, orbit));
+                            }
+                        }
+                    }
+                    OrbitJob::Extend {
+                        job_id,
+                        mut orbit,
+                        new_max_iterations,
+                        bailout_sq,
+                        cancel,
+                    } => {
+                        if orbit.extend_cancellable(new_max_iterations, bailout_sq, Some(&cancel))
+                            && !cancel.load(Ordering::Relaxed)
+                        {
+                            let _ = result_tx.send((job_id, orbit));
+                        }
+                    }
+                    OrbitJob::Shutdown => break,
+                }
+            }
+        });
+        self.job_tx = Some(job_tx);
+        self.result_rx = Some(result_rx);
+        self.handle = Some(handle);
+    }
+
+    pub(super) fn submit_compute(
+        &mut self,
+        c_re: BigFixed,
+        c_im: BigFixed,
+        max_iterations: u32,
+        bailout_sq: f64,
+    ) {
+        self.ensure_started();
+        self.cancel_in_flight();
+        self.latest_job_id += 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let job_id = self.latest_job_id;
+        if let Some(tx) = &self.job_tx {
+            let _ = tx.send(OrbitJob::Compute {
+                job_id,
+                c_re,
+                c_im,
+                max_iterations,
+                bailout_sq,
+                cancel: Arc::clone(&cancel),
+            });
+            self.active_cancel = Some(cancel);
+            self.in_flight = true;
+        }
+    }
+
+    pub(super) fn submit_extend(
+        &mut self,
+        orbit: ReferenceOrbit,
+        new_max_iterations: u32,
+        bailout_sq: f64,
+    ) {
+        self.ensure_started();
+        self.cancel_in_flight();
+        self.latest_job_id += 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let job_id = self.latest_job_id;
+        if let Some(tx) = &self.job_tx {
+            let _ = tx.send(OrbitJob::Extend {
+                job_id,
+                orbit,
+                new_max_iterations,
+                bailout_sq,
+                cancel: Arc::clone(&cancel),
+            });
+            self.active_cancel = Some(cancel);
+            self.in_flight = true;
+        }
+    }
+
+    pub(super) fn cancel_in_flight(&mut self) {
+        if let Some(flag) = self.active_cancel.take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+        self.latest_job_id += 1;
+        self.in_flight = false;
+    }
+
+    pub(super) fn try_recv(&mut self) -> Option<ReferenceOrbit> {
+        let rx = self.result_rx.as_ref()?;
+        let mut latest = None;
+        while let Ok((job_id, orbit)) = rx.try_recv() {
+            if job_id == self.latest_job_id {
+                latest = Some(orbit);
+                self.in_flight = false;
+                self.active_cancel = None;
+            }
+        }
+        latest
+    }
+
+    #[inline(always)]
+    pub(super) fn is_in_flight(&self) -> bool {
+        self.in_flight
+    }
+}
+
+impl Drop for OrbitWorker {
+    fn drop(&mut self) {
+        self.cancel_in_flight();
+        if let Some(tx) = self.job_tx.take() {
+            let _ = tx.send(OrbitJob::Shutdown);
+        }
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+/// Computes a reference orbit covering `rect`. If the center escapes, scans a full 9x9 grid
+/// to find the globally deepest point and refines with a local 5x5 pass.
+pub(super) fn compute_best_reference_orbit(
+    rect: &ComplexRect,
+    max_iter: u32,
+    bailout_sq: f64,
+    pert_scale: f64,
+    palette: &TrueColorPalette,
+) -> (ReferenceOrbit, f64, f64) {
+    let mut best_orbit =
+        ReferenceOrbit::compute(&rect.origin_x, &rect.origin_y, max_iter, bailout_sq);
+    let mut best_dx = 0.0_f64;
+    let mut best_dy = 0.0_f64;
+
+    if best_orbit.escaped {
+        let probe_and_update = |best_orbit: &mut ReferenceOrbit,
+                                best_dx: &mut f64,
+                                best_dy: &mut f64,
+                                cx_off: f64,
+                                cy_off: f64,
+                                rx: f64,
+                                ry: f64,
+                                grid_n: usize| {
+            let eval = PerturbationEvaluator {
+                orbit: best_orbit,
+                ref_offset_x: *best_dx,
+                ref_offset_y: *best_dy,
+                scale: pert_scale,
+                max_iterations: max_iter,
+                bailout_sq,
+                palette,
+                exhaustion: None,
+            };
+            let mut best_score: Option<(bool, u32, f64, f64, f64)> = None;
+            let denom = (grid_n - 1) as f64;
+            for iy in 0..grid_n {
+                let fy = -1.0 + 2.0 * (iy as f64 / denom);
+                let dy = cy_off + fy * ry;
+                for ix in 0..grid_n {
+                    let fx = -1.0 + 2.0 * (ix as f64 / denom);
+                    let dx = cx_off + fx * rx;
+                    let (it, exhausted) = eval.evaluate_iterations(dx, dy);
+                    let dist2 = dx * dx + dy * dy;
+                    let better = match best_score {
+                        None => true,
+                        Some((prev_ex, prev_it, prev_d2, _, _)) => {
+                            it > prev_it
+                                || (it == prev_it && exhausted && !prev_ex)
+                                || (it == prev_it && exhausted == prev_ex && dist2 < prev_d2)
+                        }
+                    };
+                    if better {
+                        best_score = Some((exhausted, it, dist2, dx, dy));
+                    }
+                }
+            }
+            if let Some((ex, it, _, gdx, gdy)) = best_score {
+                if ex || it as usize + 1 > best_orbit.len() {
+                    let cx = rect.origin_x.add_f64(gdx);
+                    let cy = rect.origin_y.add_f64(gdy);
+                    let cand = ReferenceOrbit::compute(&cx, &cy, max_iter, bailout_sq);
+                    if !cand.escaped || cand.len() > best_orbit.len() {
+                        *best_orbit = cand;
+                        *best_dx = gdx;
+                        *best_dy = gdy;
+                    }
+                }
+            }
+        };
+
+        probe_and_update(
+            &mut best_orbit,
+            &mut best_dx,
+            &mut best_dy,
+            0.0,
+            0.0,
+            0.85 * rect.half_width,
+            0.85 * rect.half_height,
+            9,
+        );
+
+        if best_orbit.escaped {
+            let cx_off = best_dx;
+            let cy_off = best_dy;
+            probe_and_update(
+                &mut best_orbit,
+                &mut best_dx,
+                &mut best_dy,
+                cx_off,
+                cy_off,
+                0.2 * rect.half_width,
+                0.2 * rect.half_height,
+                5,
+            );
+        }
+    }
+
+    (best_orbit, best_dx, best_dy)
+}
