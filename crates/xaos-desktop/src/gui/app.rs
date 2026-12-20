@@ -22,13 +22,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Frame, Margin, PointerButton, Pos2, Rect, RichText,
-    Sense, Stroke, TextureHandle, TextureOptions, Vec2, ViewportCommand,
+    Align2, Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke,
+    TextureHandle, TextureOptions, Vec2, ViewportCommand,
 };
 use xaos_core::nav::SessionController;
 use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
 
 use crate::commands::{CommandRegistry, KeyCode, Modifiers, Shortcut, UiEffect};
+use crate::gui::hud::{self, HudAction};
+use crate::gui::menus::{CommandPalette, MenuBarController};
 use crate::gui::platform;
 use crate::gui::registry::{
     CanvasOverlayContext, CanvasRect, DropOutcome, DropRegistry, DroppedFile, InspectorRegistry,
@@ -36,6 +38,7 @@ use crate::gui::registry::{
 };
 use crate::gui::render_thread::{RenderRequest, RenderWorker};
 use crate::gui::theme::{apply_studio_theme, StudioTheme};
+use crate::gui::tools::CanvasTools;
 
 const ZEN_HINT_DURATION: Duration = Duration::from_millis(2500);
 const TOAST_DURATION: Duration = Duration::from_secs(3);
@@ -104,7 +107,8 @@ pub fn translate_egui_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<
 }
 
 /// Primary `eframe` studio shell hosting the full-bleed canvas, render worker,
-/// focus-gated command dispatcher, drag-and-drop hooks, and collapsible Inspector.
+/// clickable HUD pill, direct-manipulation canvas tools, lean menu bar,
+/// Command Palette, drag-and-drop hooks, and collapsible Inspector.
 pub struct XaosApp {
     session: SessionController,
     commands: CommandRegistry,
@@ -112,6 +116,9 @@ pub struct XaosApp {
     overlay_registry: OverlayRegistry,
     drop_registry: DropRegistry,
     render_worker: RenderWorker,
+    menu_bar: MenuBarController,
+    command_palette: CommandPalette,
+    tools: CanvasTools,
     canvas_texture: Option<TextureHandle>,
     last_fb_size: (usize, usize),
     request_gen: u64,
@@ -124,20 +131,17 @@ pub struct XaosApp {
     theme: StudioTheme,
     show_about: bool,
     show_shortcuts: bool,
-    command_palette_open: bool,
-    palette_query: String,
-    focus_palette_input: bool,
     status_toast: Option<(String, Instant)>,
     last_tick: Instant,
-    dragging_pan: bool,
-    zoom_in_held: bool,
-    zoom_out_held: bool,
 }
 
 impl XaosApp {
     pub fn new(cc: &eframe::CreationContext<'_>, initial_target: Option<ZoomTarget>) -> Self {
         let theme = StudioTheme::Dark;
         apply_studio_theme(&cc.egui_ctx, theme);
+
+        let commands = CommandRegistry::with_defaults();
+        let menu_bar = MenuBarController::new(&commands, &cc.egui_ctx);
 
         let egui_ctx = cc.egui_ctx.clone();
         let render_worker = RenderWorker::spawn(
@@ -157,11 +161,14 @@ impl XaosApp {
 
         Self {
             session,
-            commands: CommandRegistry::with_defaults(),
+            commands,
             inspector_registry: InspectorRegistry::new(),
             overlay_registry: OverlayRegistry::new(),
             drop_registry: DropRegistry::new(),
             render_worker,
+            menu_bar,
+            command_palette: CommandPalette::new(),
+            tools: CanvasTools::new(),
             canvas_texture: None,
             last_fb_size: (0, 0),
             request_gen: 0,
@@ -174,14 +181,8 @@ impl XaosApp {
             theme,
             show_about: false,
             show_shortcuts: false,
-            command_palette_open: false,
-            palette_query: String::new(),
-            focus_palette_input: false,
             status_toast,
             last_tick: Instant::now(),
-            dragging_pan: false,
-            zoom_in_held: false,
-            zoom_out_held: false,
         }
     }
 
@@ -221,11 +222,7 @@ impl XaosApp {
                 self.zen_hint_until = None;
             }
             UiEffect::OpenCommandPalette => {
-                self.command_palette_open = !self.command_palette_open;
-                if self.command_palette_open {
-                    self.palette_query.clear();
-                    self.focus_palette_input = true;
-                }
+                self.command_palette.toggle();
             }
             UiEffect::OpenFileDialog => {
                 if let Some(path) = platform::open_file_dialog() {
@@ -304,6 +301,15 @@ impl XaosApp {
         }
     }
 
+    fn poll_native_menus(&mut self, ctx: &egui::Context) {
+        for id in self.menu_bar.poll_native_events() {
+            match self.commands.dispatch_by_id(&id, &mut self.session) {
+                Ok(effect) => self.apply_ui_effect(effect, ctx),
+                Err(e) => self.show_toast(format!("Menu command error: {e}")),
+            }
+        }
+    }
+
     fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         for raw in dropped {
@@ -326,7 +332,9 @@ impl XaosApp {
         let text_input_focused = ctx.wants_keyboard_input();
 
         // Consume Tab before egui uses it for widget focus traversal when no text input is focused.
-        if !text_input_focused && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)) {
+        if !text_input_focused
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab))
+        {
             let tab_sc = Shortcut::single(KeyCode::Tab);
             if let Some(spec) = self.commands.lookup_shortcut(tab_sc, false) {
                 let cmd = spec.command.clone();
@@ -353,12 +361,14 @@ impl XaosApp {
 
         for (key, modifiers) in key_events {
             if key == egui::Key::Escape {
-                if self.command_palette_open {
-                    self.command_palette_open = false;
+                if self.command_palette.is_open() {
+                    self.command_palette.close();
                 } else if self.show_about {
                     self.show_about = false;
                 } else if self.show_shortcuts {
                     self.show_shortcuts = false;
+                } else if self.tools.cancel_zoom_box() {
+                    self.show_toast("Zoom box cancelled");
                 } else if self.zen_mode {
                     self.zen_mode = false;
                     self.zen_hint_until = None;
@@ -369,7 +379,6 @@ impl XaosApp {
             }
 
             if key == egui::Key::Tab && !text_input_focused {
-                // Already handled above via consume_key.
                 continue;
             }
 
@@ -401,7 +410,11 @@ impl XaosApp {
                 ui.horizontal(|ui| {
                     ui.strong("Inspector");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("X").on_hover_text("Close Inspector").clicked() {
+                        if ui
+                            .small_button("X")
+                            .on_hover_text("Close Inspector")
+                            .clicked()
+                        {
                             self.inspector_open = false;
                         }
                         egui::ComboBox::from_id_salt("studio_theme_picker")
@@ -460,7 +473,9 @@ impl XaosApp {
         let mut fb_size = self.last_fb_size.max((1, 1));
         let mut moved = false;
         let mut interactive = false;
-        let modal_open = self.command_palette_open || self.show_about || self.show_shortcuts;
+        let mut hud_action = None;
+        let mut toast_msg = None;
+        let modal_open = self.command_palette.is_open() || self.show_about || self.show_shortcuts;
 
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(Color32::BLACK))
@@ -495,149 +510,47 @@ impl XaosApp {
                     &painter,
                 );
 
-                // Route pointer interactions when no modal is blocking the canvas.
-                let mut focus_px = None;
-                if !modal_open {
-                    let pointer_pos = ctx.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()));
-                    if let Some(pos) = pointer_pos {
-                        if rect.contains(pos) {
-                            focus_px = Some(overlay_ctx.logical_to_physical(pos.x, pos.y));
-                        }
-                    }
-
-                    // Middle-drag pan.
-                    let middle_down = ctx.input(|i| i.pointer.button_down(PointerButton::Middle));
-                    let middle_pressed =
-                        ctx.input(|i| i.pointer.button_pressed(PointerButton::Middle));
-                    if middle_pressed && response.hovered() {
-                        self.dragging_pan = true;
-                    }
-                    if !middle_down {
-                        self.dragging_pan = false;
-                    }
-                    if self.dragging_pan {
-                        let delta = ctx.input(|i| i.pointer.delta());
-                        if delta != Vec2::ZERO {
-                            self.session.pan_by_pixels(
-                                delta.x as f64 * ppp as f64,
-                                delta.y as f64 * ppp as f64,
-                                fb_w,
-                                fb_h,
-                            );
-                            moved = true;
-                            interactive = true;
-                        }
-                    }
-
-                    // Scroll-wheel zoom toward cursor.
-                    if response.hovered() {
-                        let scroll_y = ctx.input(|i| i.raw_scroll_delta.y);
-                        if scroll_y.abs() > 0.01 {
-                            let anchor = focus_px.unwrap_or((fb_w as f64 * 0.5, fb_h as f64 * 0.5));
-                            let scale = (0.9985_f64).powf(scroll_y as f64);
-                            self.session.zoom_scroll(anchor, fb_w, fb_h, scale);
-                            moved = true;
-                            interactive = true;
-                        }
-                    }
-
-                    // XaoS classic continuous hold-to-zoom (left = in, right = out).
-                    if ctx.input(|i| i.pointer.button_pressed(PointerButton::Primary))
-                        && response.hovered()
-                    {
-                        self.zoom_in_held = true;
-                    }
-                    if !ctx.input(|i| i.pointer.button_down(PointerButton::Primary)) {
-                        self.zoom_in_held = false;
-                    }
-                    if ctx.input(|i| i.pointer.button_pressed(PointerButton::Secondary))
-                        && response.hovered()
-                    {
-                        self.zoom_out_held = true;
-                    }
-                    if !ctx.input(|i| i.pointer.button_down(PointerButton::Secondary)) {
-                        self.zoom_out_held = false;
-                    }
-                } else {
-                    self.dragging_pan = false;
-                    self.zoom_in_held = false;
-                    self.zoom_out_held = false;
-                }
-
-                let tick = self.session.step_frame(
-                    self.zoom_in_held,
-                    self.zoom_out_held,
-                    focus_px,
-                    fb_w,
-                    fb_h,
+                let tool_res = self.tools.handle_input(
+                    ctx,
+                    rect,
+                    &response,
+                    &overlay_ctx,
+                    &mut self.session,
                     dt,
+                    modal_open,
                 );
-                if tick.moved {
-                    moved = true;
-                    interactive = true;
-                }
-                if tick.auto_zoom_finished {
-                    self.show_toast(format!(
+                moved = tool_res.moved;
+                interactive = tool_res.interactive;
+                if let Some(t) = tool_res.toast {
+                    toast_msg = Some(t);
+                } else if tool_res.auto_zoom_finished {
+                    toast_msg = Some(format!(
                         "Reached target ({:.2e}x)",
                         self.session.viewport().zoom_factor()
                     ));
                 }
 
-                self.overlay_registry.paint_all(&mut overlay_ctx, &self.session);
+                self.overlay_registry
+                    .paint_all(&mut overlay_ctx, &self.session);
+                self.tools.paint(&painter, rect, &self.session);
 
-                // Minimal bottom-left telemetry pill (clickable chip bar arrives in Phase 3).
+                // Floating clickable Telemetry HUD Pill.
                 if !self.zen_mode && self.hud_visible {
-                    self.paint_minimal_hud(&painter, rect);
+                    hud_action = hud::show_telemetry_hud(ctx, rect, &self.session);
                 }
 
                 // Auto-fading Zen Mode restore hint.
                 if self.zen_mode {
                     if let Some(until) = self.zen_hint_until {
-                        let now = Instant::now();
-                        if now < until {
-                            let rem = until.duration_since(now).as_secs_f32();
-                            let alpha = (rem / 0.6).clamp(0.0, 1.0);
-                            let bg = Color32::from_rgba_unmultiplied(18, 19, 24, (190.0 * alpha) as u8);
-                            let fg = Color32::from_rgba_unmultiplied(235, 238, 245, (235.0 * alpha) as u8);
-                            let text = "Zen Mode — press Tab or F to restore UI";
-                            let galley = painter.layout_no_wrap(
-                                text.to_string(),
-                                FontId::proportional(13.0),
-                                fg,
-                            );
-                            let pad = Vec2::new(14.0, 7.0);
-                            let pill_size = galley.size() + pad * 2.0;
-                            let pill_rect = Rect::from_center_size(
-                                Pos2::new(rect.center().x, rect.min.y + 34.0),
-                                pill_size,
-                            );
-                            painter.rect_filled(pill_rect, CornerRadius::same(16), bg);
-                            painter.galley(pill_rect.min + pad, galley, fg);
-                        } else {
+                        if !hud::paint_zen_hint(&painter, rect, until) {
                             self.zen_hint_until = None;
                         }
                     }
                 }
 
-                // Transient status toast.
+                // Transient status toast pill.
                 if let Some((ref msg, until)) = self.status_toast {
-                    let now = Instant::now();
-                    if now < until {
-                        let rem = until.duration_since(now).as_secs_f32();
-                        let alpha = (rem / 0.5).clamp(0.0, 1.0);
-                        let bg = Color32::from_rgba_unmultiplied(22, 24, 30, (215.0 * alpha) as u8);
-                        let fg = Color32::from_rgba_unmultiplied(240, 243, 250, (245.0 * alpha) as u8);
-                        let galley =
-                            painter.layout_no_wrap(msg.clone(), FontId::proportional(12.5), fg);
-                        let pad = Vec2::new(12.0, 6.0);
-                        let pill_size = galley.size() + pad * 2.0;
-                        let pill_rect = Rect::from_center_size(
-                            Pos2::new(rect.center().x, rect.max.y - 32.0),
-                            pill_size,
-                        );
-                        painter.rect_filled(pill_rect, CornerRadius::same(8), bg);
-                        painter.galley(pill_rect.min + pad, galley, fg);
-                    } else {
+                    if !hud::paint_status_toast(&painter, rect, msg, until) {
                         self.status_toast = None;
                     }
                 }
@@ -666,98 +579,33 @@ impl XaosApp {
                 }
             });
 
+        if let Some(msg) = toast_msg {
+            self.show_toast(msg);
+        }
+        if let Some(action) = hud_action {
+            match action {
+                HudAction::FocusTab(tab) => {
+                    self.active_tab = tab;
+                    self.inspector_open = true;
+                    self.zen_mode = false;
+                    self.zen_hint_until = None;
+                }
+                HudAction::CancelAutoZoom => {
+                    if self.session.cancel_auto_zoom() {
+                        self.show_toast("Auto-zoom cancelled");
+                    }
+                }
+            }
+        }
+
         (fb_size, moved, interactive)
     }
 
-    fn paint_minimal_hud(&self, painter: &egui::Painter, rect: Rect) {
-        let stats = self.session.last_stats();
-        let mode = if stats.used_perturbation { "PERT" } else { "f64" };
-        let auto = if self.session.auto_zoom().is_some() {
-            "  •  AUTO"
-        } else {
-            ""
-        };
-        let text = format!(
-            "{:.2e}×  •  {}  •  {:.1} ms  •  {} iter  •  {}{}",
-            self.session.viewport().zoom_factor(),
-            mode,
-            self.session.last_frame_ms(),
-            stats.max_iterations,
-            self.session.active_palette_name(),
-            auto,
-        );
-        let fg = Color32::from_rgba_unmultiplied(235, 238, 245, 235);
-        let bg = Color32::from_rgba_unmultiplied(16, 18, 24, 195);
-        let border = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 32));
-        let galley = painter.layout_no_wrap(text, FontId::monospace(11.5), fg);
-        let pad = Vec2::new(12.0, 6.0);
-        let size = galley.size() + pad * 2.0;
-        let pill_rect = Rect::from_min_size(
-            Pos2::new(rect.min.x + 14.0, rect.max.y - size.y - 14.0),
-            size,
-        );
-        painter.rect_filled(pill_rect, CornerRadius::same(14), bg);
-        painter.rect_stroke(pill_rect, CornerRadius::same(14), border, egui::StrokeKind::Inside);
-        painter.galley(pill_rect.min + pad, galley, fg);
-    }
-
     fn render_modals(&mut self, ctx: &egui::Context) {
-        if self.command_palette_open {
-            let mut open = self.command_palette_open;
-            let mut chosen_cmd = None;
-            egui::Window::new("Command Palette")
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(false)
-                .anchor(Align2::CENTER_TOP, Vec2::new(0.0, 80.0))
-                .default_width(420.0)
-                .min_width(420.0)
-                .max_width(420.0)
-                .show(ctx, |ui| {
-                    let resp = ui.add(
-                        egui::TextEdit::singleline(&mut self.palette_query)
-                            .desired_width(f32::INFINITY)
-                            .hint_text("Type a command..."),
-                    );
-                    if self.focus_palette_input {
-                        resp.request_focus();
-                        self.focus_palette_input = false;
-                    }
-                    ui.separator();
-                    let matches = self.commands.search(&self.palette_query);
-                    egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
-                        for spec in matches.into_iter().take(16) {
-                            let shortcut = spec
-                                .shortcut
-                                .map(|s| s.display_label())
-                                .unwrap_or_default();
-                            ui.horizontal(|ui| {
-                                if ui.selectable_label(false, &spec.default_label).clicked() {
-                                    chosen_cmd = Some(spec.command.clone());
-                                }
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if !shortcut.is_empty() {
-                                            ui.label(
-                                                RichText::new(shortcut)
-                                                    .monospace()
-                                                    .small()
-                                                    .color(ui.visuals().weak_text_color()),
-                                            );
-                                        }
-                                    },
-                                );
-                            });
-                        }
-                    });
-                });
-            self.command_palette_open = open;
-            if let Some(cmd) = chosen_cmd {
-                self.command_palette_open = false;
-                if let Ok(effect) = self.commands.dispatch(&cmd, &mut self.session) {
-                    self.apply_ui_effect(effect, ctx);
-                }
+        if let Some(cmd) = self.command_palette.show(ctx, &self.commands) {
+            match self.commands.dispatch(&cmd, &mut self.session) {
+                Ok(effect) => self.apply_ui_effect(effect, ctx),
+                Err(e) => self.show_toast(format!("Command error: {e}")),
             }
         }
 
@@ -773,6 +621,7 @@ impl XaosApp {
                     ui.label("Real-time interactive fractal zoomer in Rust");
                     ui.add_space(6.0);
                     ui.label("Controls: Left-hold zoom in, Right-hold zoom out, Middle-drag pan, Scroll zoom.");
+                    ui.label("Shift+Drag draws a rotatable Zoom Box (Enter/double-click to zoom); Alt+Drag rotates.");
                     ui.label("Press Cmd/Ctrl+K for the Command Palette or Tab/F for Zen Mode.");
                     ui.add_space(6.0);
                     ui.small("Licensed under GPL-2.0-or-later.");
@@ -843,15 +692,26 @@ impl eframe::App for XaosApp {
         self.last_tick = now;
 
         self.poll_render_worker(ctx);
+        self.poll_native_menus(ctx);
         self.handle_dropped_files(ctx);
         self.handle_keyboard_shortcuts(ctx);
+
+        if let Some(cmd) =
+            self.menu_bar
+                .show_fallback_menu_bar(ctx, &self.commands, self.zen_mode)
+        {
+            match self.commands.dispatch(&cmd, &mut self.session) {
+                Ok(effect) => self.apply_ui_effect(effect, ctx),
+                Err(e) => self.show_toast(format!("Menu command error: {e}")),
+            }
+        }
+
         self.render_inspector_sidebar(ctx);
         let (fb_size, moved, interactive) = self.render_canvas_panel(ctx, dt);
         self.render_modals(ctx);
         self.maybe_submit_render(fb_size, moved, interactive);
 
-        if self.zoom_in_held
-            || self.zoom_out_held
+        if self.tools.is_animating()
             || self.session.kinematics().is_moving()
             || self.session.auto_zoom().is_some()
             || self.session.state().palette.cycle_enabled

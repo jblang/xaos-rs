@@ -1,0 +1,612 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// xaos-rs — real-time interactive fractal zoomer
+// Copyright (C) 2026 J.B. Langston
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+//! Direct-manipulation canvas tools: XaoS classic continuous hold-to-zoom,
+//! middle-drag pan, scroll-wheel zoom toward cursor, `Alt+Drag` rotation hook,
+//! and a rotatable aspect-locked `Shift+Drag` Zoom Box.
+
+use std::f32::consts::FRAC_PI_2;
+
+use egui::{
+    Color32, CornerRadius, FontId, Key, PointerButton, Pos2, Rect, Stroke, StrokeKind, Vec2,
+};
+use xaos_core::nav::{SessionController, ZoomBoxCommit};
+use xaos_core::viewport::Viewport;
+
+use crate::gui::registry::CanvasOverlayContext;
+
+/// Current drag gesture on an active [`ZoomBoxState`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ZoomBoxDrag {
+    Idle,
+    Creating { anchor: Pos2 },
+    Moving { grab_offset: Vec2 },
+    Resizing,
+    Rotating,
+}
+
+/// Interactive aspect-locked, rotatable Zoom Box in logical canvas coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ZoomBoxState {
+    pub center: Pos2,
+    pub half_width: f32,
+    pub angle_rad: f32,
+    pub drag: ZoomBoxDrag,
+}
+
+impl ZoomBoxState {
+    pub const MIN_HALF_WIDTH: f32 = 12.0;
+    pub const ROTATE_HANDLE_OFFSET: f32 = 26.0;
+    pub const HANDLE_HIT_RADIUS: f32 = 10.0;
+
+    #[inline]
+    pub fn half_height(&self, aspect: f32) -> f32 {
+        self.half_width / aspect.max(1e-4)
+    }
+
+    fn rotate_local(&self, local: Vec2) -> Pos2 {
+        let (sin, cos) = self.angle_rad.sin_cos();
+        Pos2::new(
+            self.center.x + local.x * cos - local.y * sin,
+            self.center.y + local.x * sin + local.y * cos,
+        )
+    }
+
+    fn to_local(&self, point: Pos2) -> Vec2 {
+        let d = point - self.center;
+        let (sin, cos) = (-self.angle_rad).sin_cos();
+        Vec2::new(d.x * cos - d.y * sin, d.x * sin + d.y * cos)
+    }
+
+    /// Returns the four corners in clockwise order: TL, TR, BR, BL.
+    pub fn corners(&self, aspect: f32) -> [Pos2; 4] {
+        let hw = self.half_width;
+        let hh = self.half_height(aspect);
+        [
+            self.rotate_local(Vec2::new(-hw, -hh)),
+            self.rotate_local(Vec2::new(hw, -hh)),
+            self.rotate_local(Vec2::new(hw, hh)),
+            self.rotate_local(Vec2::new(-hw, hh)),
+        ]
+    }
+
+    /// Midpoint of the top edge (used as anchor for the rotation handle stem).
+    pub fn top_mid(&self, aspect: f32) -> Pos2 {
+        let hh = self.half_height(aspect);
+        self.rotate_local(Vec2::new(0.0, -hh))
+    }
+
+    /// Position of the circular rotation handle above the top edge.
+    pub fn rotation_handle_pos(&self, aspect: f32) -> Pos2 {
+        let hh = self.half_height(aspect);
+        self.rotate_local(Vec2::new(0.0, -(hh + Self::ROTATE_HANDLE_OFFSET)))
+    }
+
+    /// Hit-tests whether `point` lies inside the rotated box.
+    pub fn contains_point(&self, point: Pos2, aspect: f32) -> bool {
+        let local = self.to_local(point);
+        let hh = self.half_height(aspect);
+        local.x.abs() <= self.half_width && local.y.abs() <= hh
+    }
+
+    /// Returns the index (`0..4`) of the first corner handle within [`Self::HANDLE_HIT_RADIUS`].
+    pub fn hit_corner(&self, point: Pos2, aspect: f32) -> Option<usize> {
+        self.corners(aspect)
+            .iter()
+            .position(|&c| c.distance(point) <= Self::HANDLE_HIT_RADIUS)
+    }
+
+    /// Resizes the box from fixed `anchor` to `current`, locked to canvas `aspect`.
+    pub fn update_from_anchor(&mut self, anchor: Pos2, current: Pos2, aspect: f32) {
+        let aspect = aspect.max(1e-4);
+        let delta = current - anchor;
+        let hw = (delta.x.abs() * 0.5).max(delta.y.abs() * 0.5 * aspect);
+        let hh = hw / aspect;
+        let sx = if delta.x >= 0.0 { 1.0 } else { -1.0 };
+        let sy = if delta.y >= 0.0 { 1.0 } else { -1.0 };
+        self.half_width = hw;
+        self.center = Pos2::new(anchor.x + sx * hw, anchor.y + sy * hh);
+    }
+
+    /// Resizes around `center` using the un-rotated pointer distance, locked to `aspect`.
+    pub fn update_resize_from_center(&mut self, current: Pos2, aspect: f32) {
+        let aspect = aspect.max(1e-4);
+        let local = self.to_local(current);
+        self.half_width = local
+            .x
+            .abs()
+            .max(local.y.abs() * aspect)
+            .max(Self::MIN_HALF_WIDTH);
+    }
+
+    /// Converts this logical-coordinate box into a physical HiDPI [`ZoomBoxCommit`].
+    pub fn to_commit(
+        &self,
+        overlay_ctx: &CanvasOverlayContext<'_>,
+        viewport: &Viewport,
+        base_angle_rad: f64,
+    ) -> Option<ZoomBoxCommit> {
+        let cw = overlay_ctx.canvas_rect.width;
+        let ch = overlay_ctx.canvas_rect.height;
+        let (fb_w, fb_h) = overlay_ctx.framebuffer_size;
+        if self.half_width < Self::MIN_HALF_WIDTH || cw <= 0.0 || ch <= 0.0 || fb_w == 0 || fb_h == 0
+        {
+            return None;
+        }
+        let aspect = cw / ch;
+        let center_px = overlay_ctx.logical_to_physical(self.center.x, self.center.y);
+        let box_w_px = (2.0 * self.half_width as f64 / cw as f64) * fb_w as f64;
+        let box_h_px = (2.0 * self.half_height(aspect) as f64 / ch as f64) * fb_h as f64;
+        ZoomBoxCommit::from_pixels(
+            viewport,
+            fb_w,
+            fb_h,
+            center_px,
+            box_w_px,
+            box_h_px,
+            base_angle_rad + self.angle_rad as f64,
+        )
+    }
+}
+
+/// Summary returned from [`CanvasTools::handle_input`] for render scheduling and toasts.
+#[derive(Clone, Debug, Default)]
+pub struct ToolStepResult {
+    pub moved: bool,
+    pub interactive: bool,
+    pub auto_zoom_finished: bool,
+    pub toast: Option<String>,
+}
+
+/// Stateful controller for direct-manipulation fractal canvas interactions.
+#[derive(Default)]
+pub struct CanvasTools {
+    dragging_pan: bool,
+    zoom_in_held: bool,
+    zoom_out_held: bool,
+    rotating_last_angle: Option<f64>,
+    zoom_box: Option<ZoomBoxState>,
+}
+
+impl CanvasTools {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[inline]
+    pub fn has_active_zoom_box(&self) -> bool {
+        self.zoom_box.is_some()
+    }
+
+    pub fn cancel_zoom_box(&mut self) -> bool {
+        self.zoom_box.take().is_some()
+    }
+
+    #[inline]
+    pub fn is_animating(&self) -> bool {
+        self.zoom_in_held || self.zoom_out_held || self.rotating_last_angle.is_some()
+    }
+
+    /// Routes pointer, scroll, modifier, and zoom-box inputs for one frame.
+    #[allow(clippy::too_many_arguments)]
+    pub fn handle_input(
+        &mut self,
+        ctx: &egui::Context,
+        rect: Rect,
+        response: &egui::Response,
+        overlay_ctx: &CanvasOverlayContext<'_>,
+        session: &mut SessionController,
+        dt: f64,
+        modal_open: bool,
+    ) -> ToolStepResult {
+        let mut out = ToolStepResult::default();
+        let (fb_w, fb_h) = overlay_ctx.framebuffer_size;
+        let ppp = overlay_ctx.pixels_per_point.max(0.5);
+        let aspect = (rect.width() / rect.height().max(1.0)).max(1e-4);
+
+        if modal_open {
+            self.dragging_pan = false;
+            self.zoom_in_held = false;
+            self.zoom_out_held = false;
+            self.rotating_last_angle = None;
+            let tick = session.step_frame(false, false, None, fb_w, fb_h, dt);
+            out.moved = tick.moved;
+            out.interactive = tick.moved;
+            out.auto_zoom_finished = tick.auto_zoom_finished;
+            return out;
+        }
+
+        let (pointer_pos, modifiers, primary_pressed, primary_down, secondary_pressed, secondary_down, middle_pressed, middle_down, delta, scroll_y) =
+            ctx.input(|i| {
+                (
+                    i.pointer.hover_pos().or(i.pointer.interact_pos()),
+                    i.modifiers,
+                    i.pointer.button_pressed(PointerButton::Primary),
+                    i.pointer.button_down(PointerButton::Primary),
+                    i.pointer.button_pressed(PointerButton::Secondary),
+                    i.pointer.button_down(PointerButton::Secondary),
+                    i.pointer.button_pressed(PointerButton::Middle),
+                    i.pointer.button_down(PointerButton::Middle),
+                    i.pointer.delta(),
+                    i.raw_scroll_delta.y,
+                )
+            });
+
+        let focus_px = pointer_pos
+            .filter(|p| rect.contains(*p))
+            .map(|p| overlay_ctx.logical_to_physical(p.x, p.y));
+
+        // Commit zoom box with Enter when no text field has keyboard focus.
+        let mut commit_box = false;
+        if self.zoom_box.is_some()
+            && !ctx.wants_keyboard_input()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter))
+        {
+            commit_box = true;
+        }
+
+        // Double-click inside active zoom box commits it.
+        if !commit_box {
+            if let (Some(zb), Some(pos)) = (self.zoom_box, pointer_pos) {
+                if response.double_clicked() && zb.contains_point(pos, aspect) {
+                    commit_box = true;
+                }
+            }
+        }
+
+        if commit_box {
+            if let Some(zb) = self.zoom_box.take() {
+                if let Some(commit) = zb.to_commit(overlay_ctx, session.viewport(), session.state().angle_rad) {
+                    session.commit_zoom_box(commit);
+                    out.moved = true;
+                    out.toast = Some("Zoomed to selection".to_string());
+                }
+            }
+            self.zoom_in_held = false;
+            return out;
+        }
+
+        // Track whether a click on the canvas was consumed by zoom-box or rotation controls.
+        let mut primary_consumed = false;
+
+        // Shift+Drag starts a new rotatable aspect-locked Zoom Box.
+        if primary_pressed && modifiers.shift && response.hovered() {
+            if let Some(pos) = pointer_pos {
+                self.zoom_box = Some(ZoomBoxState {
+                    center: pos,
+                    half_width: 0.0,
+                    angle_rad: 0.0,
+                    drag: ZoomBoxDrag::Creating { anchor: pos },
+                });
+                self.zoom_in_held = false;
+                self.rotating_last_angle = None;
+                primary_consumed = true;
+            }
+        } else if primary_pressed && !modifiers.alt && response.hovered() {
+            if let (Some(zb), Some(pos)) = (self.zoom_box.as_mut(), pointer_pos) {
+                primary_consumed = true;
+                self.zoom_in_held = false;
+                if zb.rotation_handle_pos(aspect).distance(pos) <= ZoomBoxState::HANDLE_HIT_RADIUS {
+                    zb.drag = ZoomBoxDrag::Rotating;
+                } else if zb.hit_corner(pos, aspect).is_some() {
+                    zb.drag = ZoomBoxDrag::Resizing;
+                } else if zb.contains_point(pos, aspect) {
+                    zb.drag = ZoomBoxDrag::Moving {
+                        grab_offset: pos - zb.center,
+                    };
+                } else {
+                    // Clicking outside cancels the box without triggering an accidental zoom.
+                    self.zoom_box = None;
+                }
+            }
+        }
+
+        // Update active Zoom Box drag.
+        if let Some(zb) = self.zoom_box.as_mut() {
+            if zb.drag != ZoomBoxDrag::Idle {
+                primary_consumed = true;
+                if primary_down {
+                    if let Some(pos) = pointer_pos {
+                        match zb.drag {
+                            ZoomBoxDrag::Creating { anchor } => {
+                                zb.update_from_anchor(anchor, pos, aspect);
+                            }
+                            ZoomBoxDrag::Moving { grab_offset } => {
+                                zb.center = pos - grab_offset;
+                            }
+                            ZoomBoxDrag::Resizing => {
+                                zb.update_resize_from_center(pos, aspect);
+                            }
+                            ZoomBoxDrag::Rotating => {
+                                let d = pos - zb.center;
+                                zb.angle_rad = d.y.atan2(d.x) + FRAC_PI_2;
+                            }
+                            ZoomBoxDrag::Idle => {}
+                        }
+                    }
+                } else {
+                    zb.drag = ZoomBoxDrag::Idle;
+                    if zb.half_width < ZoomBoxState::MIN_HALF_WIDTH {
+                        self.zoom_box = None;
+                    }
+                }
+            }
+        }
+
+        // Alt+Drag rotation hook around canvas center.
+        if primary_pressed && modifiers.alt && response.hovered() && !primary_consumed {
+            if let Some(pos) = pointer_pos {
+                let d = pos - rect.center();
+                self.rotating_last_angle = Some((d.y as f64).atan2(d.x as f64));
+                self.zoom_in_held = false;
+                primary_consumed = true;
+            }
+        }
+        if let Some(last_angle) = self.rotating_last_angle {
+            if primary_down && modifiers.alt {
+                primary_consumed = true;
+                if let Some(pos) = pointer_pos {
+                    let d = pos - rect.center();
+                    let angle = (d.y as f64).atan2(d.x as f64);
+                    let delta_angle = angle - last_angle;
+                    if delta_angle.abs() > 1e-4 {
+                        session.rotate_by_radians(delta_angle);
+                        self.rotating_last_angle = Some(angle);
+                        out.moved = true;
+                        out.interactive = true;
+                    }
+                }
+            } else {
+                self.rotating_last_angle = None;
+            }
+        }
+
+        // Middle-drag pan.
+        if middle_pressed && response.hovered() {
+            self.dragging_pan = true;
+        }
+        if !middle_down {
+            self.dragging_pan = false;
+        }
+        if self.dragging_pan && delta != Vec2::ZERO {
+            session.pan_by_pixels(
+                delta.x as f64 * ppp as f64,
+                delta.y as f64 * ppp as f64,
+                fb_w,
+                fb_h,
+            );
+            out.moved = true;
+            out.interactive = true;
+        }
+
+        // Scroll-wheel zoom toward cursor.
+        if response.hovered() && scroll_y.abs() > 0.01 {
+            let anchor = focus_px.unwrap_or((fb_w as f64 * 0.5, fb_h as f64 * 0.5));
+            let scale = (0.9985_f64).powf(scroll_y as f64);
+            session.zoom_scroll(anchor, fb_w, fb_h, scale);
+            out.moved = true;
+            out.interactive = true;
+        }
+
+        // XaoS classic continuous hold-to-zoom (disabled while Zoom Box or Alt-rotate is active).
+        let can_classic_zoom = self.zoom_box.is_none()
+            && !primary_consumed
+            && !modifiers.shift
+            && !modifiers.alt
+            && self.rotating_last_angle.is_none();
+        if primary_pressed && can_classic_zoom && response.hovered() {
+            self.zoom_in_held = true;
+        }
+        if !primary_down || !can_classic_zoom {
+            self.zoom_in_held = false;
+        }
+        if secondary_pressed && can_classic_zoom && response.hovered() {
+            self.zoom_out_held = true;
+        }
+        if !secondary_down || !can_classic_zoom {
+            self.zoom_out_held = false;
+        }
+
+        let tick = session.step_frame(
+            self.zoom_in_held,
+            self.zoom_out_held,
+            focus_px,
+            fb_w,
+            fb_h,
+            dt,
+        );
+        if tick.moved {
+            out.moved = true;
+            out.interactive = true;
+        }
+        out.auto_zoom_finished = tick.auto_zoom_finished;
+        out
+    }
+
+    /// Paints active tool overlays (rotatable Zoom Box and rotation angle badge).
+    pub fn paint(&self, painter: &egui::Painter, rect: Rect, session: &SessionController) {
+        let aspect = (rect.width() / rect.height().max(1.0)).max(1e-4);
+
+        if let Some(zb) = &self.zoom_box {
+            if zb.half_width >= 2.0 {
+                let corners = zb.corners(aspect);
+                let halo = Stroke::new(3.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 155));
+                let frame = Stroke::new(1.5_f32, Color32::from_rgb(245, 248, 255));
+                let guide = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 80));
+
+                for i in 0..4 {
+                    let a = corners[i];
+                    let b = corners[(i + 1) % 4];
+                    painter.line_segment([a, b], halo);
+                    painter.line_segment([a, b], frame);
+                }
+
+                // Rule-of-thirds interior hairlines.
+                for t in [1.0_f32 / 3.0, 2.0_f32 / 3.0] {
+                    let top = corners[0].lerp(corners[1], t);
+                    let bot = corners[3].lerp(corners[2], t);
+                    let left = corners[0].lerp(corners[3], t);
+                    let right = corners[1].lerp(corners[2], t);
+                    painter.line_segment([top, bot], guide);
+                    painter.line_segment([left, right], guide);
+                }
+
+                // Center crosshair.
+                let ch = 6.0_f32;
+                painter.line_segment(
+                    [zb.center - Vec2::new(ch, 0.0), zb.center + Vec2::new(ch, 0.0)],
+                    guide,
+                );
+                painter.line_segment(
+                    [zb.center - Vec2::new(0.0, ch), zb.center + Vec2::new(0.0, ch)],
+                    guide,
+                );
+
+                // Corner resize handles.
+                for c in corners {
+                    painter.circle_filled(c, 4.5, Color32::from_rgb(24, 28, 36));
+                    painter.circle_stroke(c, 4.5, frame);
+                }
+
+                // Rotation handle stem + knob.
+                let top_mid = zb.top_mid(aspect);
+                let rot_pos = zb.rotation_handle_pos(aspect);
+                painter.line_segment([top_mid, rot_pos], halo);
+                painter.line_segment([top_mid, rot_pos], frame);
+                painter.circle_filled(rot_pos, 6.0, Color32::from_rgb(72, 145, 245));
+                painter.circle_stroke(rot_pos, 6.0, frame);
+
+                // Floating ratio / angle / hint badge.
+                let zoom_ratio = rect.width() / (2.0 * zb.half_width).max(1.0);
+                let deg = zb.angle_rad.to_degrees();
+                let label = format!(
+                    "{zoom_ratio:.2}×  ·  {deg:+.1}°  ·  Enter / Double-click to zoom  ·  Esc to cancel"
+                );
+                let galley = painter.layout_no_wrap(
+                    label,
+                    FontId::monospace(11.0),
+                    Color32::from_rgb(242, 245, 250),
+                );
+                let pad = Vec2::new(10.0, 5.0);
+                let size = galley.size() + pad * 2.0;
+                let badge_y = (corners
+                    .iter()
+                    .map(|p| p.y)
+                    .fold(f32::NEG_INFINITY, f32::max)
+                    + 18.0)
+                    .min(rect.max.y - size.y - 52.0);
+                let badge_rect = Rect::from_center_size(Pos2::new(zb.center.x, badge_y), size);
+                painter.rect_filled(
+                    badge_rect,
+                    CornerRadius::same(8),
+                    Color32::from_rgba_unmultiplied(16, 18, 24, 215),
+                );
+                painter.rect_stroke(
+                    badge_rect,
+                    CornerRadius::same(8),
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 36)),
+                    StrokeKind::Inside,
+                );
+                painter.galley(badge_rect.min + pad, galley, Color32::WHITE);
+            }
+        }
+
+        if self.rotating_last_angle.is_some() {
+            let deg = session.state().angle_rad.to_degrees();
+            let text = format!("Angle: {deg:+.1}°");
+            let galley = painter.layout_no_wrap(text, FontId::monospace(12.5), Color32::WHITE);
+            let pad = Vec2::new(12.0, 6.0);
+            let pill = Rect::from_center_size(rect.center(), galley.size() + pad * 2.0);
+            painter.rect_filled(
+                pill,
+                CornerRadius::same(10),
+                Color32::from_rgba_unmultiplied(16, 18, 24, 215),
+            );
+            painter.galley(pill.min + pad, galley, Color32::WHITE);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gui::registry::CanvasRect;
+
+    #[test]
+    fn zoom_box_geometry_handles_rotation_and_hit_testing() {
+        let mut zb = ZoomBoxState {
+            center: Pos2::new(400.0, 300.0),
+            half_width: 100.0,
+            angle_rad: 0.0,
+            drag: ZoomBoxDrag::Idle,
+        };
+        let aspect = 4.0 / 3.0;
+        assert!(zb.contains_point(Pos2::new(400.0, 300.0), aspect));
+        assert!(zb.contains_point(Pos2::new(490.0, 360.0), aspect));
+        assert!(!zb.contains_point(Pos2::new(520.0, 300.0), aspect));
+        assert_eq!(zb.hit_corner(Pos2::new(300.0, 225.0), aspect), Some(0));
+
+        // Rotate 90 degrees clockwise: old top handle (0, -101) becomes (+101, 0).
+        zb.angle_rad = FRAC_PI_2;
+        let rot = zb.rotation_handle_pos(aspect);
+        assert!((rot.x - (400.0 + 75.0 + ZoomBoxState::ROTATE_HANDLE_OFFSET)).abs() < 1e-3);
+        assert!((rot.y - 300.0).abs() < 1e-3);
+
+        // Point along rotated x-axis at distance 90 is outside half_height=75.
+        assert!(!zb.contains_point(Pos2::new(490.0, 300.0), aspect));
+        // Point along rotated y-axis at distance 90 is inside half_width=100.
+        assert!(zb.contains_point(Pos2::new(400.0, 390.0), aspect));
+    }
+
+    #[test]
+    fn zoom_box_hidpi_commit_aligns_identically_across_scale_factors() {
+        let vp = Viewport::mandelbrot_default();
+        let zb = ZoomBoxState {
+            center: Pos2::new(520.0, 240.0),
+            half_width: 160.0,
+            angle_rad: 0.35,
+            drag: ZoomBoxDrag::Idle,
+        };
+
+        let mut baseline = None;
+        for scale in [1.0_f32, 1.5, 2.0] {
+            let fb_w = (800.0 * scale) as usize;
+            let fb_h = (600.0 * scale) as usize;
+            let overlay_ctx = CanvasOverlayContext::headless(
+                CanvasRect::new(0.0, 0.0, 800.0, 600.0),
+                (fb_w, fb_h),
+                scale,
+                false,
+                "en-US",
+            );
+            let commit = zb
+                .to_commit(&overlay_ctx, &vp, 0.1)
+                .expect("expected valid commit");
+            if let Some(base) = baseline {
+                let b: ZoomBoxCommit = base;
+                assert!((commit.center_dx - b.center_dx).abs() < 1e-12);
+                assert!((commit.center_dy - b.center_dy).abs() < 1e-12);
+                assert!((commit.span_x - b.span_x).abs() < 1e-12);
+                assert!((commit.span_y - b.span_y).abs() < 1e-12);
+                assert!((commit.angle_rad - b.angle_rad).abs() < 1e-12);
+            } else {
+                baseline = Some(commit);
+            }
+        }
+    }
+}

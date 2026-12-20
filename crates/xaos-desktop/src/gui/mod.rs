@@ -16,18 +16,28 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Studio GUI shell, dedicated render thread, platform helpers, and extension registries.
+//! Studio GUI shell, HUD, canvas tools, menu bar, render thread, and extension registries.
 
 #[cfg(feature = "gui")]
 pub mod app;
+#[cfg(feature = "gui")]
+pub mod hud;
+#[cfg(feature = "gui")]
+pub mod menus;
 pub mod platform;
 pub mod registry;
 pub mod render_thread;
 #[cfg(feature = "gui")]
 pub mod theme;
+#[cfg(feature = "gui")]
+pub mod tools;
 
 #[cfg(feature = "gui")]
 pub use app::XaosApp;
+#[cfg(feature = "gui")]
+pub use hud::HudAction;
+#[cfg(feature = "gui")]
+pub use menus::{CommandPalette, MenuBarController};
 pub use registry::{
     CanvasOverlay, CanvasOverlayContext, CanvasRect, DropHandler, DropOutcome, DropRegistry,
     DroppedFile, InspectorRegistry, InspectorSection, InspectorTab, InspectorUiContext,
@@ -36,3 +46,5 @@ pub use registry::{
 pub use render_thread::{pack_truecolor_to_rgba, CompletedFrame, RenderRequest, RenderWorker};
 #[cfg(feature = "gui")]
 pub use theme::{apply_studio_theme, StudioTheme};
+#[cfg(feature = "gui")]
+pub use tools::{CanvasTools, ZoomBoxDrag, ZoomBoxState};
