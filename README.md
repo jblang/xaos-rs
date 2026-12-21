@@ -1,6 +1,13 @@
 # xaos-rs
 
-A Rust fractal explorer with smooth real-time zooming, 32 built-in formulas, deep zoom, visual effects, and interactive tutorials, based on [XaoS](https://github.com/xaos-project/XaoS).
+A Rust fractal explorer with smooth real-time zooming, 32 built-in formulas, deep zoom, visual effects, and interactive tutorials, based on [XaoS](https://github.com/xaos-project/XaoS) with some new features:
+
+- **Much deeper zooms:** Explore supported formulas down to spans around `1e-250` with arbitrary-precision coordinates, perturbation theory, and BLA acceleration.
+- **A modern exploration workspace:** An Inspector with eight tabs, a searchable Command Palette, a clickable HUD, and thumbnail galleries for formulas, examples, and bookmarks.
+- **Advanced color palettes:** Edit gradient stops, interpolate in Oklch, generate seeded palettes, and recolor cached fractal samples live.
+- **JavaScript automation:** Write `async`/`await` animations, use an interactive console, record sessions, and save JSON scenes with exact coordinates.
+
+![xaos-rs displaying a Newton fractal with the example gallery open](screenshot.png)
 
 ## Run
 
