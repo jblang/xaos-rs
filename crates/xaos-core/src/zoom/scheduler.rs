@@ -98,7 +98,7 @@ fn calculate_rows_batch(
     let y_coords = &y_plan.coords;
     let chunk_rows = if deadline.is_some() {
         if ctx.max_iterations >= 1500 {
-            (num_threads * 2).max(16)
+            num_threads.max(8)
         } else {
             (num_threads * 4).max(32)
         }
@@ -554,11 +554,18 @@ pub(super) fn calculate_interleaved(
 
     let max_dirty_run =
         max_consecutive_true(&y_plan.needs_pixels).max(max_consecutive_true(&x_plan.needs_pixels));
-    let stride = if ctx.guess_range == 0 || max_dirty_run <= 1 {
+    let mut stride = if ctx.guess_range == 0 || max_dirty_run <= 1 {
         1
     } else {
         (ctx.guess_range * 2).min(max_dirty_run + 1).clamp(1, 16)
     };
+    if deadline.is_some() && stride == 1 {
+        let dirty_rows = y_plan.needs_calc.iter().filter(|&&d| d).count();
+        let dirty_cols = x_plan.needs_calc.iter().filter(|&&d| d).count();
+        if dirty_rows >= 24 || dirty_cols >= 24 {
+            stride = 4;
+        }
+    }
     let mut visited = [false; 16];
     let mut order = [0usize; 16];
     order[0] = 0;

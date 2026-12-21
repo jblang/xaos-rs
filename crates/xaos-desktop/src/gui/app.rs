@@ -1197,6 +1197,7 @@ impl XaosApp {
                 } else {
                     dt
                 };
+                let render_in_flight = self.request_gen > self.last_completed_gen;
                 let tool_res = self.tools.handle_input(
                     ctx,
                     rect,
@@ -1206,6 +1207,7 @@ impl XaosApp {
                     tools_dt,
                     modal_open || pip_hovered || self.script_runtime.is_running(),
                     julia_click_enabled,
+                    render_in_flight,
                 );
                 moved = tool_res.moved;
                 interactive = tool_res.interactive;

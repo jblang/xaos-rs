@@ -190,6 +190,7 @@ pub struct ZoomEngine {
     adaptive_solid_guess: bool,
     ema_frame_ms: f64,
     needs_full_reset: bool,
+    needs_settled_reset: bool,
     has_valid_frame: bool,
     pending_iter_increase: bool,
     refine_next_row: usize,
@@ -262,6 +263,7 @@ impl ZoomEngine {
             adaptive_solid_guess: true,
             ema_frame_ms: 0.0,
             needs_full_reset: true,
+            needs_settled_reset: false,
             has_valid_frame: false,
             pending_iter_increase: false,
             refine_next_row: 0,
@@ -909,6 +911,7 @@ impl ZoomEngine {
     pub fn set_spec(&mut self, spec: FractalSpec) {
         if spec.requires_full_reset_from(&self.spec) {
             self.needs_full_reset = true;
+            self.needs_settled_reset = false;
             self.has_valid_frame = false;
             self.pending_iter_increase = false;
             self.refine_next_row = 0;
@@ -927,6 +930,7 @@ impl ZoomEngine {
             || self.spec.bailout_sq != config.bailout_radius_sq
         {
             self.needs_full_reset = true;
+            self.needs_settled_reset = false;
             self.has_valid_frame = false;
             self.pending_iter_increase = false;
             self.refine_next_row = 0;
@@ -947,6 +951,7 @@ impl ZoomEngine {
         if self.spec.max_iterations != clamped {
             self.spec.max_iterations = clamped;
             self.needs_full_reset = true;
+            self.needs_settled_reset = false;
             self.has_valid_frame = false;
             self.pending_iter_increase = false;
             self.refine_next_row = 0;
@@ -992,11 +997,13 @@ impl ZoomEngine {
             || self.pending_iter_increase
             || self.prev_ref_exhausted
             || self.prev_orbit_degraded
+            || self.needs_settled_reset
     }
 
     pub fn invalidate(&mut self) {
         self.pixel_generation = self.pixel_generation.wrapping_add(1);
         self.needs_full_reset = true;
+        self.needs_settled_reset = false;
         self.has_valid_frame = false;
         self.pending_iter_increase = false;
         self.refine_next_row = 0;
@@ -1039,6 +1046,7 @@ impl ZoomEngine {
         self.y_plan.resize(height);
         self.keyframes.clear();
         self.needs_full_reset = true;
+        self.needs_settled_reset = false;
         self.has_valid_frame = false;
         self.pending_iter_increase = false;
         self.refine_next_row = 0;
@@ -1068,8 +1076,13 @@ impl ZoomEngine {
         if let Some(new_orbit) = self.orbit_worker.try_recv() {
             self.cached_orbit = Some(new_orbit);
             if self.prev_ref_exhausted || self.prev_orbit_degraded {
-                self.needs_full_reset = true;
-                self.has_valid_frame = false;
+                if interactive {
+                    self.needs_settled_reset = true;
+                } else {
+                    self.needs_full_reset = true;
+                    self.has_valid_frame = false;
+                    self.needs_settled_reset = false;
+                }
                 self.prev_ref_exhausted = false;
                 self.prev_orbit_degraded = false;
             }
@@ -1158,8 +1171,13 @@ impl ZoomEngine {
         );
         self.cached_orbit = Some(best_orbit);
         if self.prev_ref_exhausted || self.prev_orbit_degraded {
-            self.needs_full_reset = true;
-            self.has_valid_frame = false;
+            if interactive {
+                self.needs_settled_reset = true;
+            } else {
+                self.needs_full_reset = true;
+                self.has_valid_frame = false;
+                self.needs_settled_reset = false;
+            }
         }
         self.prev_ref_exhausted = false;
         self.prev_orbit_degraded = false;
@@ -1552,6 +1570,11 @@ impl ZoomEngine {
         } else {
             (0.0, 0.0)
         };
+        if time_budget.is_none() && self.needs_settled_reset {
+            self.needs_full_reset = true;
+            self.has_valid_frame = false;
+            self.needs_settled_reset = false;
+        }
 
         let pert_scale = if rect.half_width < RESCALE_SPAN_THRESHOLD {
             rect.half_width.max(1e-260)
@@ -1725,12 +1748,14 @@ impl ZoomEngine {
                 return stats;
             }
             self.needs_full_reset = false;
+            self.needs_settled_reset = false;
             self.save_frame_state(&rect);
             self.resolve_pixels();
             if !stats.incomplete
                 && !self.pending_iter_increase
                 && !self.prev_ref_exhausted
                 && !self.prev_orbit_degraded
+                && !self.needs_settled_reset
             {
                 self.keyframes.maybe_record(
                     &rect,
@@ -1841,6 +1866,7 @@ impl ZoomEngine {
             && !self.pending_iter_increase
             && !self.prev_ref_exhausted
             && !self.prev_orbit_degraded
+            && !self.needs_settled_reset
             && stats.rows_calculated == 0
             && stats.cols_calculated == 0
             && mirrored_rows == 0
@@ -1996,11 +2022,12 @@ impl ZoomEngine {
 
         // === STEP 4c: PERTURBATION EXHAUSTION RECOVERY ===
         // On interactive frames, dispatch the deepest exhausted pixel to the background
-        // orbit worker so the UI never freezes. On settled frames (`time_budget.is_none()`),
+        // orbit worker even if the frame hit its time budget so heavy/Retina frames never
+        // stay starved on a shallow orbit. On settled frames (`time_budget.is_none()`),
         // retry synchronously (up to 3 attempts) so the settled image is 100% glitch-free.
-        if use_perturbation && !stats.incomplete {
-            if let Some((ex_dx, ex_dy)) = tracker.take() {
-                if time_budget.is_some() {
+        if use_perturbation {
+            if time_budget.is_some() {
+                if let Some((ex_dx, ex_dy)) = tracker.take() {
                     if !self.orbit_worker.is_in_flight() {
                         let new_cx = rect.origin_x.add_f64(ex_dx);
                         let new_cy = rect.origin_y.add_f64(ex_dy);
@@ -2016,54 +2043,60 @@ impl ZoomEngine {
                         );
                     }
                     self.prev_ref_exhausted = true;
-                } else if aux_active {
-                    let (ev, cxl) = self.render_full_aux_with_retry(
-                        &rect,
-                        true,
-                        false,
-                        0.0,
-                        pert_scale,
-                        ex_dx,
-                        ex_dy,
-                        true,
-                        cancel,
-                        &mut stats,
-                    );
-                    stats.pixels_evaluated += ev;
-                    stats.used_btrace = false;
-                    if cxl {
-                        self.needs_full_reset = true;
-                        self.has_valid_frame = false;
-                        stats.incomplete = true;
-                        return stats;
+                } else if !stats.incomplete {
+                    self.prev_ref_exhausted = false;
+                }
+            } else if !stats.incomplete {
+                if let Some((ex_dx, ex_dy)) = tracker.take() {
+                    if aux_active {
+                        let (ev, cxl) = self.render_full_aux_with_retry(
+                            &rect,
+                            true,
+                            false,
+                            0.0,
+                            pert_scale,
+                            ex_dx,
+                            ex_dy,
+                            true,
+                            cancel,
+                            &mut stats,
+                        );
+                        stats.pixels_evaluated += ev;
+                        stats.used_btrace = false;
+                        if cxl {
+                            self.needs_full_reset = true;
+                            self.has_valid_frame = false;
+                            stats.incomplete = true;
+                            return stats;
+                        }
+                    } else {
+                        let (ev, fill, mir, cxl) = self.render_btrace_with_retry(
+                            &rect,
+                            true,
+                            false,
+                            0.0,
+                            exact_center_y,
+                            pert_scale,
+                            ex_dx,
+                            ex_dy,
+                            true,
+                            cancel,
+                            &mut stats,
+                        );
+                        stats.pixels_evaluated += ev;
+                        stats.pixels_solid_guessed += fill;
+                        stats.rows_mirrored = mir;
+                        stats.used_btrace = true;
+                        if cxl {
+                            self.needs_full_reset = true;
+                            self.has_valid_frame = false;
+                            stats.incomplete = true;
+                            return stats;
+                        }
                     }
                 } else {
-                    let (ev, fill, mir, cxl) = self.render_btrace_with_retry(
-                        &rect,
-                        true,
-                        false,
-                        0.0,
-                        exact_center_y,
-                        pert_scale,
-                        ex_dx,
-                        ex_dy,
-                        true,
-                        cancel,
-                        &mut stats,
-                    );
-                    stats.pixels_evaluated += ev;
-                    stats.pixels_solid_guessed += fill;
-                    stats.rows_mirrored = mir;
-                    stats.used_btrace = true;
-                    if cxl {
-                        self.needs_full_reset = true;
-                        self.has_valid_frame = false;
-                        stats.incomplete = true;
-                        return stats;
-                    }
+                    self.prev_ref_exhausted = false;
                 }
-            } else {
-                self.prev_ref_exhausted = false;
             }
         }
 
@@ -2092,6 +2125,7 @@ impl ZoomEngine {
             && !self.pending_iter_increase
             && !self.prev_ref_exhausted
             && !self.prev_orbit_degraded
+            && !self.needs_settled_reset
         {
             self.keyframes.maybe_record(
                 &rect,

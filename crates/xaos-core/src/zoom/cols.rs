@@ -290,7 +290,7 @@ pub(super) fn calculate_columns_batch(
 
     let col_chunk = if deadline.is_some() {
         if ctx.max_iterations >= 1500 {
-            16
+            8
         } else {
             32
         }

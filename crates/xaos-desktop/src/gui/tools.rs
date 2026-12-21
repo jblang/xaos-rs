@@ -220,6 +220,7 @@ impl CanvasTools {
         dt: f64,
         input_blocked: bool,
         reserve_primary_click: bool,
+        render_in_flight: bool,
     ) -> ToolStepResult {
         let mut out = ToolStepResult::default();
         let (fb_w, fb_h) = overlay_ctx.framebuffer_size;
@@ -237,10 +238,14 @@ impl CanvasTools {
                 session.end_gesture();
             }
             self.scroll_gesture_timer = 0.0;
-            let tick = session.step_frame(false, false, None, fb_w, fb_h, dt);
-            out.moved = tick.moved;
-            out.interactive = tick.moved;
-            out.auto_zoom_finished = tick.auto_zoom_finished;
+            if !render_in_flight {
+                let tick = session.step_frame(false, false, None, fb_w, fb_h, dt);
+                out.moved = tick.moved;
+                out.interactive = tick.moved;
+                out.auto_zoom_finished = tick.auto_zoom_finished;
+            } else if session.auto_zoom().is_some() || session.autopilot_enabled() {
+                out.interactive = true;
+            }
             return out;
         }
 
@@ -535,19 +540,27 @@ impl CanvasTools {
             session.end_gesture();
         }
 
-        let tick = session.step_frame(
-            self.zoom_in_held,
-            self.zoom_out_held,
-            focus_px,
-            fb_w,
-            fb_h,
-            dt,
-        );
-        if tick.moved {
-            out.moved = true;
+        if !render_in_flight {
+            let tick = session.step_frame(
+                self.zoom_in_held,
+                self.zoom_out_held,
+                focus_px,
+                fb_w,
+                fb_h,
+                dt,
+            );
+            if tick.moved {
+                out.moved = true;
+                out.interactive = true;
+            }
+            out.auto_zoom_finished = tick.auto_zoom_finished;
+        } else if self.zoom_in_held
+            || self.zoom_out_held
+            || session.auto_zoom().is_some()
+            || session.autopilot_enabled()
+        {
             out.interactive = true;
         }
-        out.auto_zoom_finished = tick.auto_zoom_finished;
         out
     }
 
@@ -749,7 +762,7 @@ mod tests {
             let _ = ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let response = ui.interact(rect, egui::Id::new("julia_lock_canvas"), egui::Sense::click_and_drag());
-                    let result = tools.handle_input(ctx, rect, &response, &overlay_ctx, &mut session, 0.016, false, true);
+                    let result = tools.handle_input(ctx, rect, &response, &overlay_ctx, &mut session, 0.016, false, true, false);
                     assert!(!result.moved);
                     assert!(!tools.is_animating());
                 });
@@ -790,7 +803,7 @@ mod tests {
             });
         });
         let response = resp_opt.expect("response");
-        let res = tools.handle_input(&ctx, rect, &response, &overlay_ctx, &mut session, 0.016, true, false);
+        let res = tools.handle_input(&ctx, rect, &response, &overlay_ctx, &mut session, 0.016, true, false, false);
 
         assert!(!tools.has_active_zoom_box());
         assert!(!tools.is_animating());

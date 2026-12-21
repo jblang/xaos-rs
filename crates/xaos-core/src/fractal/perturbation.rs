@@ -129,6 +129,7 @@ fn max_mag2_4(re: [f64; 4], im: [f64; 4]) -> f64 {
     nan_max(nan_max(m0, m1), nan_max(m2, m3))
 }
 
+#[cfg(test)]
 #[inline(always)]
 fn max_4_nan_prop(v: [f64; 4]) -> f64 {
     nan_max(nan_max(v[0], v[1]), nan_max(v[2], v[3]))
@@ -549,8 +550,11 @@ impl<'a> PerturbationEvaluator<'a> {
                 u_re[2] * u_re[2] + u_im[2] * u_im[2],
                 u_re[3] * u_re[3] + u_im[3] * u_im[3],
             ];
-            let max_u2 = max_4_nan_prop(u_mag2);
-            if !(max_u2 < transition_u_sq) {
+            if !((u_mag2[0] < transition_u_sq)
+                & (u_mag2[1] < transition_u_sq)
+                & (u_mag2[2] < transition_u_sq)
+                & (u_mag2[3] < transition_u_sq))
+            {
                 for lane in 0..4 {
                     let bit = 1u8 << lane;
                     if (active & bit) != 0 && !(u_mag2[lane] < transition_u_sq) {
@@ -572,7 +576,15 @@ impl<'a> PerturbationEvaluator<'a> {
                 continue;
             }
 
-            if max_u2 < max_r_z_u_sq && ref_idx >= 1 && ref_idx < ref_max {
+            if ref_idx >= 1
+                && ref_idx < ref_max
+                && ((ref_idx - 1) & 1) == 0
+                && (u_mag2[0] < max_r_z_u_sq)
+                & (u_mag2[1] < max_r_z_u_sq)
+                & (u_mag2[2] < max_r_z_u_sq)
+                & (u_mag2[3] < max_r_z_u_sq)
+            {
+                let max_u2 = u_mag2[0].max(u_mag2[1]).max(u_mag2[2]).max(u_mag2[3]);
                 let max_skip = ((max_iter - iter) as usize).min(ref_max - ref_idx);
                 if let Some((node, skip)) = self
                     .orbit
@@ -597,111 +609,131 @@ impl<'a> PerturbationEvaluator<'a> {
 
             let mut zr = ref_re[ref_idx];
             let mut zi = ref_im[ref_idx];
-            let mut z_r = [0.0_f64; 4];
-            let mut z_i = [0.0_f64; 4];
-            let mut z_mag2 = [0.0_f64; 4];
-            let mut zu_r = [0.0_f64; 4];
-            let mut zu_i = [0.0_f64; 4];
-            let mut esc_mask = 0u8;
-            let mut rebase_mask = 0u8;
+            let r0 = zr + s * u_re[0];
+            let i0 = zi + s * u_im[0];
+            let m0 = r0 * r0 + i0 * i0;
+            let zu_r0 = r0 * inv_s;
+            let zu_i0 = i0 * inv_s;
+            let ok0 = (m0 < bailout) & !(zu_r0 * zu_r0 + zu_i0 * zu_i0 < u_mag2[0]);
 
-            for lane in 0..4 {
-                let s_ur = s * u_re[lane];
-                let s_ui = s * u_im[lane];
-                let r = zr + s_ur;
-                let i = zi + s_ui;
-                z_r[lane] = r;
-                z_i[lane] = i;
-                let m2 = r * r + i * i;
-                z_mag2[lane] = m2;
-                let zr_u = r * inv_s;
-                let zi_u = i * inv_s;
-                zu_r[lane] = zr_u;
-                zu_i[lane] = zi_u;
-                esc_mask |= u8::from(!(m2 < bailout)) << lane;
-                rebase_mask |= u8::from(zr_u * zr_u + zi_u * zi_u < u_mag2[lane]) << lane;
-            }
-            esc_mask &= active;
-            rebase_mask &= active & !esc_mask;
+            let r1 = zr + s * u_re[1];
+            let i1 = zi + s * u_im[1];
+            let m1 = r1 * r1 + i1 * i1;
+            let zu_r1 = r1 * inv_s;
+            let zu_i1 = i1 * inv_s;
+            let ok1 = (m1 < bailout) & !(zu_r1 * zu_r1 + zu_i1 * zu_i1 < u_mag2[1]);
 
-            if esc_mask != 0 {
+            let r2 = zr + s * u_re[2];
+            let i2 = zi + s * u_im[2];
+            let m2 = r2 * r2 + i2 * i2;
+            let zu_r2 = r2 * inv_s;
+            let zu_i2 = i2 * inv_s;
+            let ok2 = (m2 < bailout) & !(zu_r2 * zu_r2 + zu_i2 * zu_i2 < u_mag2[2]);
+
+            let r3 = zr + s * u_re[3];
+            let i3 = zi + s * u_im[3];
+            let m3 = r3 * r3 + i3 * i3;
+            let zu_r3 = r3 * inv_s;
+            let zu_i3 = i3 * inv_s;
+            let ok3 = (m3 < bailout) & !(zu_r3 * zu_r3 + zu_i3 * zu_i3 < u_mag2[3]);
+
+            if !(ok0 & ok1 & ok2 & ok3) || ref_idx == ref_max {
+                let z_r = [r0, r1, r2, r3];
+                let z_i = [i0, i1, i2, i3];
+                let z_mag2 = [m0, m1, m2, m3];
+                let zu_r = [zu_r0, zu_r1, zu_r2, zu_r3];
+                let zu_i = [zu_i0, zu_i1, zu_i2, zu_i3];
+                let mut esc_mask = 0u8;
+                let mut rebase_mask = 0u8;
+
                 for lane in 0..4 {
-                    let bit = 1u8 << lane;
-                    if (esc_mask & bit) != 0 {
-                        out_iter[lane] = iter;
-                        out_mag2[lane] = z_mag2[lane];
-                        out_ex[lane] =
-                            outlived_escaped_ref(ref_escaped, ref_max, iter, out_ex[lane]);
-                        active &= !bit;
-                        u_re[lane] = 0.0;
-                        u_im[lane] = 0.0;
-                        delta_re[lane] = 0.0;
-                        delta_im[lane] = 0.0;
-                    }
+                    esc_mask |= u8::from(!(z_mag2[lane] < bailout)) << lane;
+                    rebase_mask |=
+                        u8::from(zu_r[lane] * zu_r[lane] + zu_i[lane] * zu_i[lane] < u_mag2[lane])
+                            << lane;
                 }
-                if active.count_ones() <= 1 {
-                    break;
-                }
-            }
+                esc_mask &= active;
+                rebase_mask &= active & !esc_mask;
 
-            if ref_idx == ref_max || rebase_mask == active {
-                let mark_ex = ref_idx == ref_max && ref_escaped;
-                for lane in 0..4 {
-                    let bit = 1u8 << lane;
-                    if (active & bit) != 0 {
-                        if mark_ex {
-                            out_ex[lane] = true;
-                        }
-                        if !(z_mag2[lane] < unscale_sq) {
-                            stash_re[lane] = z_r[lane];
-                            stash_im[lane] = z_i[lane];
-                            stash_ref_idx[lane] = 0;
-                            stash_iter[lane] = iter;
-                            stashed_unscaled |= bit;
+                if esc_mask != 0 {
+                    for lane in 0..4 {
+                        let bit = 1u8 << lane;
+                        if (esc_mask & bit) != 0 {
+                            out_iter[lane] = iter;
+                            out_mag2[lane] = z_mag2[lane];
+                            out_ex[lane] =
+                                outlived_escaped_ref(ref_escaped, ref_max, iter, out_ex[lane]);
                             active &= !bit;
                             u_re[lane] = 0.0;
                             u_im[lane] = 0.0;
                             delta_re[lane] = 0.0;
                             delta_im[lane] = 0.0;
-                        } else {
-                            u_re[lane] = zu_r[lane];
-                            u_im[lane] = zu_i[lane];
                         }
                     }
+                    if active.count_ones() <= 1 {
+                        break;
+                    }
                 }
-                ref_idx = 0;
-                zr = 0.0;
-                zi = 0.0;
-                if active.count_ones() <= 1 {
-                    break;
-                }
-            } else if rebase_mask != 0 {
-                let remaining = active & !rebase_mask;
-                if remaining.count_ones() >= 2 {
+
+                if ref_idx == ref_max || rebase_mask == active {
+                    let mark_ex = ref_idx == ref_max && ref_escaped;
                     for lane in 0..4 {
                         let bit = 1u8 << lane;
-                        if (rebase_mask & bit) != 0 {
+                        if (active & bit) != 0 {
+                            if mark_ex {
+                                out_ex[lane] = true;
+                            }
                             if !(z_mag2[lane] < unscale_sq) {
                                 stash_re[lane] = z_r[lane];
                                 stash_im[lane] = z_i[lane];
                                 stash_ref_idx[lane] = 0;
                                 stash_iter[lane] = iter;
                                 stashed_unscaled |= bit;
+                                active &= !bit;
+                                u_re[lane] = 0.0;
+                                u_im[lane] = 0.0;
+                                delta_re[lane] = 0.0;
+                                delta_im[lane] = 0.0;
                             } else {
-                                stash_re[lane] = zu_r[lane];
-                                stash_im[lane] = zu_i[lane];
-                                stash_iter[lane] = iter;
-                                stashed_rescaled |= bit;
+                                u_re[lane] = zu_r[lane];
+                                u_im[lane] = zu_i[lane];
                             }
-                            active &= !bit;
-                            u_re[lane] = 0.0;
-                            u_im[lane] = 0.0;
-                            delta_re[lane] = 0.0;
-                            delta_im[lane] = 0.0;
                         }
                     }
-                } else {
-                    break;
+                    ref_idx = 0;
+                    zr = 0.0;
+                    zi = 0.0;
+                    if active.count_ones() <= 1 {
+                        break;
+                    }
+                } else if rebase_mask != 0 {
+                    let remaining = active & !rebase_mask;
+                    if remaining.count_ones() >= 2 {
+                        for lane in 0..4 {
+                            let bit = 1u8 << lane;
+                            if (rebase_mask & bit) != 0 {
+                                if !(z_mag2[lane] < unscale_sq) {
+                                    stash_re[lane] = z_r[lane];
+                                    stash_im[lane] = z_i[lane];
+                                    stash_ref_idx[lane] = 0;
+                                    stash_iter[lane] = iter;
+                                    stashed_unscaled |= bit;
+                                } else {
+                                    stash_re[lane] = zu_r[lane];
+                                    stash_im[lane] = zu_i[lane];
+                                    stash_iter[lane] = iter;
+                                    stashed_rescaled |= bit;
+                                }
+                                active &= !bit;
+                                u_re[lane] = 0.0;
+                                u_im[lane] = 0.0;
+                                delta_re[lane] = 0.0;
+                                delta_im[lane] = 0.0;
+                            }
+                        }
+                    } else {
+                        break;
+                    }
                 }
             }
 
@@ -723,7 +755,7 @@ impl<'a> PerturbationEvaluator<'a> {
             if iter < max_iter {
                 for lane in 0..4 {
                     if (active & (1u8 << lane)) != 0 {
-                        let (it, m2, ex) = self.trace_rescaled(
+                        let (it, m2, ex) = self.trace_rescaled_cold(
                             orig_dc_re[lane],
                             orig_dc_im[lane],
                             orig_delta_re[lane],
@@ -754,7 +786,7 @@ impl<'a> PerturbationEvaluator<'a> {
         if stashed_rescaled != 0 {
             for lane in 0..4 {
                 if (stashed_rescaled & (1u8 << lane)) != 0 {
-                    let (it, m2, ex) = self.trace_rescaled(
+                    let (it, m2, ex) = self.trace_rescaled_cold(
                         orig_dc_re[lane],
                         orig_dc_im[lane],
                         orig_delta_re[lane],
@@ -775,7 +807,7 @@ impl<'a> PerturbationEvaluator<'a> {
         if stashed_unscaled != 0 {
             for lane in 0..4 {
                 if (stashed_unscaled & (1u8 << lane)) != 0 {
-                    let (it, m2, ex) = self.trace_unscaled(
+                    let (it, m2, ex) = self.trace_unscaled_cold(
                         orig_dc_re[lane],
                         orig_dc_im[lane],
                         stash_re[lane],
@@ -853,9 +885,16 @@ impl<'a> PerturbationEvaluator<'a> {
                 dz_re[2] * dz_re[2] + dz_im[2] * dz_im[2],
                 dz_re[3] * dz_re[3] + dz_im[3] * dz_im[3],
             ];
-            let max_dz2 = max_4_nan_prop(dz_mag2);
 
-            if max_dz2 < bla_max_r_z_sq && ref_idx >= 1 && ref_idx < ref_max {
+            if ref_idx >= 1
+                && ref_idx < ref_max
+                && ((ref_idx - 1) & 1) == 0
+                && (dz_mag2[0] < bla_max_r_z_sq)
+                & (dz_mag2[1] < bla_max_r_z_sq)
+                & (dz_mag2[2] < bla_max_r_z_sq)
+                & (dz_mag2[3] < bla_max_r_z_sq)
+            {
+                let max_dz2 = dz_mag2[0].max(dz_mag2[1]).max(dz_mag2[2]).max(dz_mag2[3]);
                 let max_skip = ((max_iter - iter) as usize).min(ref_max - ref_idx);
                 if let Some((node, skip)) = self
                     .orbit
@@ -880,70 +919,46 @@ impl<'a> PerturbationEvaluator<'a> {
 
             let mut zr = ref_re[ref_idx];
             let mut zi = ref_im[ref_idx];
-            let mut z_r = [0.0_f64; 4];
-            let mut z_i = [0.0_f64; 4];
-            let mut z_mag2 = [0.0_f64; 4];
-            let mut esc_mask = 0u8;
-            let mut rebase_mask = 0u8;
+            let r0 = zr + dz_re[0];
+            let i0 = zi + dz_im[0];
+            let m0 = r0 * r0 + i0 * i0;
+            let r1 = zr + dz_re[1];
+            let i1 = zi + dz_im[1];
+            let m1 = r1 * r1 + i1 * i1;
+            let r2 = zr + dz_re[2];
+            let i2 = zi + dz_im[2];
+            let m2 = r2 * r2 + i2 * i2;
+            let r3 = zr + dz_re[3];
+            let i3 = zi + dz_im[3];
+            let m3 = r3 * r3 + i3 * i3;
 
-            for lane in 0..4 {
-                let r = zr + dz_re[lane];
-                let i = zi + dz_im[lane];
-                z_r[lane] = r;
-                z_i[lane] = i;
-                let m2 = r * r + i * i;
-                z_mag2[lane] = m2;
-                esc_mask |= u8::from(!(m2 < bailout)) << lane;
-                rebase_mask |= u8::from(m2 < dz_mag2[lane]) << lane;
-            }
-            esc_mask &= active;
-            rebase_mask &= active & !esc_mask;
+            let ok0 = (m0 < bailout) & !(m0 < dz_mag2[0]);
+            let ok1 = (m1 < bailout) & !(m1 < dz_mag2[1]);
+            let ok2 = (m2 < bailout) & !(m2 < dz_mag2[2]);
+            let ok3 = (m3 < bailout) & !(m3 < dz_mag2[3]);
 
-            if esc_mask != 0 {
+            if !(ok0 & ok1 & ok2 & ok3) || ref_idx == ref_max {
+                let z_r = [r0, r1, r2, r3];
+                let z_i = [i0, i1, i2, i3];
+                let z_mag2 = [m0, m1, m2, m3];
+                let mut esc_mask = 0u8;
+                let mut rebase_mask = 0u8;
+
                 for lane in 0..4 {
-                    let bit = 1u8 << lane;
-                    if (esc_mask & bit) != 0 {
-                        out_iter[lane] = iter;
-                        out_mag2[lane] = z_mag2[lane];
-                        out_ex[lane] =
-                            outlived_escaped_ref(ref_escaped, ref_max, iter, out_ex[lane]);
-                        active &= !bit;
-                        dz_re[lane] = 0.0;
-                        dz_im[lane] = 0.0;
-                        dc_re[lane] = 0.0;
-                        dc_im[lane] = 0.0;
-                    }
+                    esc_mask |= u8::from(!(z_mag2[lane] < bailout)) << lane;
+                    rebase_mask |= u8::from(z_mag2[lane] < dz_mag2[lane]) << lane;
                 }
-                if active == 0 || active.count_ones() == 1 {
-                    break;
-                }
-            }
+                esc_mask &= active;
+                rebase_mask &= active & !esc_mask;
 
-            let rebase_active = rebase_mask & active;
-            if ref_idx == ref_max || rebase_active == active {
-                let mark_ex = ref_idx == ref_max && ref_escaped;
-                for lane in 0..4 {
-                    if (active & (1u8 << lane)) != 0 {
-                        if mark_ex {
-                            out_ex[lane] = true;
-                        }
-                        dz_re[lane] = z_r[lane];
-                        dz_im[lane] = z_i[lane];
-                    }
-                }
-                ref_idx = 0;
-                zr = 0.0;
-                zi = 0.0;
-            } else if rebase_active != 0 {
-                let remaining = active & !rebase_active;
-                if remaining.count_ones() >= 2 {
+                if esc_mask != 0 {
                     for lane in 0..4 {
                         let bit = 1u8 << lane;
-                        if (rebase_active & bit) != 0 {
-                            stash_re[lane] = z_r[lane];
-                            stash_im[lane] = z_i[lane];
-                            stash_iter[lane] = iter;
-                            stashed_mask |= bit;
+                        if (esc_mask & bit) != 0 {
+                            out_iter[lane] = iter;
+                            out_mag2[lane] = z_mag2[lane];
+                            out_ex[lane] =
+                                outlived_escaped_ref(ref_escaped, ref_max, iter, out_ex[lane]);
                             active &= !bit;
                             dz_re[lane] = 0.0;
                             dz_im[lane] = 0.0;
@@ -951,8 +966,46 @@ impl<'a> PerturbationEvaluator<'a> {
                             dc_im[lane] = 0.0;
                         }
                     }
-                } else {
-                    break;
+                    if active == 0 || active.count_ones() == 1 {
+                        break;
+                    }
+                }
+
+                let rebase_active = rebase_mask & active;
+                if ref_idx == ref_max || rebase_active == active {
+                    let mark_ex = ref_idx == ref_max && ref_escaped;
+                    for lane in 0..4 {
+                        if (active & (1u8 << lane)) != 0 {
+                            if mark_ex {
+                                out_ex[lane] = true;
+                            }
+                            dz_re[lane] = z_r[lane];
+                            dz_im[lane] = z_i[lane];
+                        }
+                    }
+                    ref_idx = 0;
+                    zr = 0.0;
+                    zi = 0.0;
+                } else if rebase_active != 0 {
+                    let remaining = active & !rebase_active;
+                    if remaining.count_ones() >= 2 {
+                        for lane in 0..4 {
+                            let bit = 1u8 << lane;
+                            if (rebase_active & bit) != 0 {
+                                stash_re[lane] = z_r[lane];
+                                stash_im[lane] = z_i[lane];
+                                stash_iter[lane] = iter;
+                                stashed_mask |= bit;
+                                active &= !bit;
+                                dz_re[lane] = 0.0;
+                                dz_im[lane] = 0.0;
+                                dc_re[lane] = 0.0;
+                                dc_im[lane] = 0.0;
+                            }
+                        }
+                    } else {
+                        break;
+                    }
                 }
             }
 
@@ -974,7 +1027,7 @@ impl<'a> PerturbationEvaluator<'a> {
             if iter < max_iter {
                 for lane in 0..4 {
                     if (active & (1u8 << lane)) != 0 {
-                        let (it, m2, ex) = self.trace_unscaled(
+                        let (it, m2, ex) = self.trace_unscaled_cold(
                             orig_dc_re[lane],
                             orig_dc_im[lane],
                             dz_re[lane],
@@ -1003,7 +1056,7 @@ impl<'a> PerturbationEvaluator<'a> {
         if stashed_mask != 0 {
             for lane in 0..4 {
                 if (stashed_mask & (1u8 << lane)) != 0 {
-                    let (it, m2, ex) = self.trace_unscaled(
+                    let (it, m2, ex) = self.trace_unscaled_cold(
                         orig_dc_re[lane],
                         orig_dc_im[lane],
                         stash_re[lane],
@@ -1026,6 +1079,50 @@ impl<'a> PerturbationEvaluator<'a> {
                 (out_iter[lane], out_mag2[lane], out_ex[lane]),
             )
         })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[cold]
+    #[inline(never)]
+    fn trace_unscaled_cold(
+        &self,
+        dc_re: f64,
+        dc_im: f64,
+        dz_re: f64,
+        dz_im: f64,
+        ref_idx: usize,
+        iter: u32,
+        hit_exhausted: bool,
+    ) -> (u32, f64, bool) {
+        self.trace_unscaled(dc_re, dc_im, dz_re, dz_im, ref_idx, iter, hit_exhausted)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[cold]
+    #[inline(never)]
+    fn trace_rescaled_cold(
+        &self,
+        dc_re: f64,
+        dc_im: f64,
+        delta_re: f64,
+        delta_im: f64,
+        u_re: f64,
+        u_im: f64,
+        ref_idx: usize,
+        iter: u32,
+        hit_exhausted: bool,
+    ) -> (u32, f64, bool) {
+        self.trace_rescaled(
+            dc_re,
+            dc_im,
+            delta_re,
+            delta_im,
+            u_re,
+            u_im,
+            ref_idx,
+            iter,
+            hit_exhausted,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]

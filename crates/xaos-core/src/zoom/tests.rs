@@ -1614,3 +1614,144 @@ fn pass2_phase2_zoom_engine_invariants() {
     let st = e3.render_frame(r, None);
     assert!(!st.zero_copy, "settled pass after prev_ref_exhausted must not zero-copy");
 }
+
+#[test]
+fn interactive_orbit_update_defers_full_reset_until_settled() {
+    use crate::bigfixed::BigFixed;
+    use crate::fractal::{FractalMode, PerturbFormula, ReferenceOrbit};
+    use std::time::{Duration, Instant};
+
+    let cx = BigFixed::from_decimal_str("-1.156961128768182253413", 4).unwrap();
+    let cy = BigFixed::from_decimal_str("-0.302246083762273795121", 4).unwrap();
+    let span = 4.668987e-13_f64;
+    let r0 = ComplexRect {
+        origin_x: cx.clone(),
+        origin_y: cy.clone(),
+        half_width: span * 0.5,
+        half_height: span * 0.625 * 0.5,
+    };
+    let r1 = ComplexRect {
+        origin_x: cx.clone(),
+        origin_y: cy.clone(),
+        half_width: span * 0.90 * 0.5,
+        half_height: span * 0.625 * 0.90 * 0.5,
+    };
+
+    let cfg = MandelbrotConfig {
+        max_iterations: 3048,
+        bailout_radius_sq: 256.0,
+        use_periodicity: true,
+    };
+    let mut engine = ZoomEngine::new(160, 100, cfg, TrueColorPalette::xaos_default());
+    let _ = engine.render_frame(r0, None);
+    assert!(engine.has_valid_frame);
+
+    // Seed background orbit worker with a fresh orbit and mark the previous orbit degraded.
+    engine.prev_ref_exhausted = true;
+    engine.orbit_worker.submit_compute(
+        PerturbFormula::Mandel,
+        FractalMode::Parameter,
+        cx,
+        cy,
+        3048,
+        256.0,
+    );
+    let dl = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < dl {
+        // Wait briefly for background compute to finish without consuming it.
+        std::thread::sleep(Duration::from_millis(5));
+        // Poll via an interactive frame once likely ready.
+        let st = engine.render_frame(r1.clone(), Some(Duration::from_millis(50)));
+        if engine.needs_settled_reset {
+            assert!(
+                !st.used_btrace,
+                "interactive frame receiving new orbit must NOT trigger full-frame btrace reset"
+            );
+            assert!(
+                engine.has_pending_work(),
+                "deferred settled reset must report has_pending_work()"
+            );
+            break;
+        }
+    }
+    assert!(
+        engine.needs_settled_reset,
+        "expected interactive frame to defer orbit reset via needs_settled_reset"
+    );
+
+    // Settled frame executes the clean reset and clears has_pending_work().
+    let st_settled = engine.render_frame(r1, None);
+    assert!(st_settled.used_btrace, "settled frame must execute the deferred clean reset");
+    assert!(!engine.needs_settled_reset);
+    assert!(ReferenceOrbit::compute_for_formula(
+        PerturbFormula::Mandel,
+        &FractalMode::Parameter,
+        &BigFixed::from_f64(-0.75, 2),
+        &BigFixed::from_f64(0.1, 2),
+        64,
+        256.0,
+        None,
+    )
+    .is_some());
+}
+
+#[test]
+fn incomplete_budgeted_perturbation_frame_still_dispatches_orbit_recovery() {
+    use crate::bigfixed::BigFixed;
+    use crate::fractal::{FractalMode, PerturbFormula, ReferenceOrbit};
+    use std::time::Duration;
+
+    let cx = BigFixed::from_decimal_str("-1.156961128768182253413", 4).unwrap();
+    let cy = BigFixed::from_decimal_str("-0.302246083762273795121", 4).unwrap();
+    let span = 4.668987e-13_f64;
+    let r0 = ComplexRect {
+        origin_x: cx.clone(),
+        origin_y: cy.clone(),
+        half_width: span * 0.5,
+        half_height: span * 0.625 * 0.5,
+    };
+
+    let cfg = MandelbrotConfig {
+        max_iterations: 3048,
+        bailout_radius_sq: 256.0,
+        use_periodicity: true,
+    };
+    let mut engine = ZoomEngine::new(640, 400, cfg, TrueColorPalette::xaos_default());
+    // Seed initial valid frame first, then replace cached_orbit with a shallow escaped center
+    // orbit (len ~785, well below best_iter ~1375) so r0's synchronous retry doesn't upgrade it.
+    let _ = engine.render_frame(r0, None);
+    let shallow = ReferenceOrbit::compute_for_formula(
+        PerturbFormula::Mandel,
+        &FractalMode::Parameter,
+        &cx,
+        &cy,
+        3048,
+        256.0,
+        None,
+    )
+    .unwrap();
+    assert!(shallow.escaped);
+    engine.cached_orbit = Some(shallow);
+
+    // Run a tight-budget interactive frame so at least one batch executes (exhausting the
+    // shallow orbit) while still timing out as incomplete.
+    let mut saw_incomplete_dispatch = false;
+    for k in 0..8 {
+        let s = 0.85_f64.powi(k + 1);
+        let rk = ComplexRect {
+            origin_x: cx.clone(),
+            origin_y: cy.clone(),
+            half_width: span * s * 0.5,
+            half_height: span * 0.625 * s * 0.5,
+        };
+        let st = engine.render_frame(rk, Some(Duration::from_micros(500)));
+        if st.incomplete && engine.prev_ref_exhausted {
+            saw_incomplete_dispatch = true;
+            break;
+        }
+    }
+    assert!(
+        saw_incomplete_dispatch,
+        "incomplete budgeted perturbation frame must still record exhaustion and dispatch orbit recovery"
+    );
+}

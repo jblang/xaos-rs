@@ -34,6 +34,8 @@ use xaos_core::viewport::Viewport;
 use xaos_core::zoom::{FrameStats, ZoomEngine};
 
 const INTERACTIVE_FRAME_BUDGET: Duration = Duration::from_millis(20);
+const INTERACTIVE_SETTLE_DELAY: Duration = Duration::from_millis(45);
+const BLUR_FRAME_DELAY: Duration = Duration::from_millis(16);
 
 /// Snapshot of state sent from the UI thread to the background [`RenderWorker`].
 #[derive(Clone, Debug)]
@@ -262,7 +264,7 @@ fn worker_loop(
     let mut pipeline = FilterPipeline::new();
     let mut out_pixels: Vec<TrueColor> = vec![0; init_w * init_h];
     let mut ema_frame_ms = 0.0_f64;
-    let mut continue_req: Option<(RenderRequest, bool)> = None;
+    let mut continue_req: Option<(RenderRequest, Duration)> = None;
     let mut last_blur_tick = Instant::now();
 
     loop {
@@ -282,10 +284,10 @@ fn worker_loop(
                     cancel_flag.store(false, Ordering::Release);
                     break next;
                 }
-                if let Some((refine, pace_for_blur)) = continue_req.take() {
-                    if pace_for_blur {
+                if let Some((refine, delay)) = continue_req.take() {
+                    if !delay.is_zero() {
                         let (next_slot, _) = cvar
-                            .wait_timeout(slot, Duration::from_millis(16))
+                            .wait_timeout(slot, delay)
                             .unwrap_or_else(|e| e.into_inner());
                         slot = next_slot;
                         if shutdown.load(Ordering::Acquire) {
@@ -494,12 +496,30 @@ fn worker_loop(
         // Automatically run a settled refinement pass if this frame was interactive,
         // downsampled, timed out, or still has background orbit/interior/blur refinement pending.
         if needs_immediate_refine || blur_pending {
+            let was_interactive = req.interactive;
             let mut next = req;
             next.invalidate = false;
             next.iter_biased_down = false;
             next.iter_limit_changed = false;
-            next.interactive = false;
-            continue_req = Some((next, !needs_immediate_refine && blur_pending));
+            if was_interactive && stats.incomplete {
+                // Keep refining incomplete interactive frames in budgeted slices so the UI
+                // stays responsive instead of blocking on a full unbudgeted pass.
+                next.interactive = true;
+                continue_req = Some((next, Duration::ZERO));
+            } else if needs_immediate_refine {
+                next.interactive = false;
+                let delay = if was_interactive {
+                    // Give the UI thread one-to-two vsync ticks to submit the next zoom frame
+                    // before launching an unbudgeted settled refinement pass.
+                    INTERACTIVE_SETTLE_DELAY
+                } else {
+                    Duration::ZERO
+                };
+                continue_req = Some((next, delay));
+            } else {
+                next.interactive = false;
+                continue_req = Some((next, BLUR_FRAME_DELAY));
+            }
         }
     }
 }
@@ -833,5 +853,99 @@ mod tests {
         assert_eq!(frame.generation, 7);
         assert!(!frame.has_pending_work);
         assert!(!frame.stats.incomplete);
+    }
+
+    #[test]
+    fn render_worker_interactive_stream_defers_settled_pass_until_idle() {
+        let worker = RenderWorker::spawn(128, 96, Arc::new(|| {}));
+        let base_vp = Viewport::mandelbrot_default();
+        let mut req = RenderRequest {
+            generation: 1,
+            width: 128,
+            height: 96,
+            viewport: base_vp.clone(),
+            formula: FormulaId::Mandel,
+            mode: FractalMode::Parameter,
+            plane: PlaneTransform::Mu,
+            z0_offset: (0.0, 0.0),
+            calculation: CalculationSettings::default(),
+            palette_version: 1,
+            palette: TrueColorPalette::xaos_default(),
+            coloring: ColoringSpec::default(),
+            smooth_coloring: true,
+            palette_phase: 0.0,
+            filters: FilterConfig::default(),
+            invalidate: true,
+            iter_biased_down: false,
+            iter_limit_changed: false,
+            interactive: true,
+            autopilot_enabled: false,
+        };
+        worker.submit(req.clone());
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Some(f) = worker.take_latest_frame() {
+                let done = f.generation == 1;
+                worker.recycle_rgba(f.rgba);
+                if done {
+                    break;
+                }
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for gen 1");
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        // Submit interactive requests spaced 12 ms apart (< INTERACTIVE_SETTLE_DELAY):
+        // none of them should be forced to wait on a settled btrace pass.
+        for step in 2..=6u64 {
+            thread::sleep(Duration::from_millis(12));
+            let scale = 0.90_f64.powi((step - 1) as i32);
+            req.generation = step;
+            req.invalidate = false;
+            req.interactive = true;
+            req.viewport = Viewport {
+                center_x: base_vp.center_x.clone(),
+                center_y: base_vp.center_y.clone(),
+                span_x: base_vp.span_x * scale,
+                span_y: base_vp.span_y * scale,
+            };
+            worker.submit(req.clone());
+            let step_dl = Instant::now() + Duration::from_secs(2);
+            loop {
+                if let Some(f) = worker.take_latest_frame() {
+                    if f.generation == step {
+                        assert!(
+                            !f.stats.used_btrace,
+                            "interactive frame {step} should not stall on a settled btrace pass"
+                        );
+                        worker.recycle_rgba(f.rgba);
+                        break;
+                    }
+                    worker.recycle_rgba(f.rgba);
+                }
+                assert!(Instant::now() < step_dl, "timed out waiting for gen {step}");
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+
+        // Once interactive requests stop, the settled refinement pass runs automatically
+        // and clears `has_pending_work`.
+        let settle_dl = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Some(f) = worker.take_latest_frame() {
+                let settled = f.generation == 6 && !f.has_pending_work;
+                worker.recycle_rgba(f.rgba);
+                if settled {
+                    break;
+                }
+            }
+            assert!(
+                Instant::now() < settle_dl,
+                "timed out waiting for deferred settled pass to clear has_pending_work"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        drop(worker);
     }
 }
