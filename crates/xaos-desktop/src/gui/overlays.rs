@@ -227,11 +227,7 @@ impl CanvasOverlay for OverlaySceneOverlay {
                 continue;
             }
             let fg = to_color32(sub.color, sub.alpha);
-            let font_size = if sub.v_align == TextAlignV::Center && (sub.font_size - 18.0).abs() < 0.1 {
-                22.0
-            } else {
-                sub.font_size.max(12.0)
-            };
+            let font_size = sub.display_font_size();
             let font = FontId::proportional(font_size);
             let text_lines: Vec<&str> = sub.text.split('\n').collect();
             let galleys: Vec<_> = text_lines

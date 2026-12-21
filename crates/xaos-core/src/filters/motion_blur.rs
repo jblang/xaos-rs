@@ -27,6 +27,33 @@ use crate::zoom::WorkerPool;
 
 use super::{FilterId, ImageFilter, MotionBlurConfig};
 
+#[derive(Clone, Copy)]
+enum FrameTime {
+    Realtime(f64),
+    Offline(f64),
+}
+
+impl FrameTime {
+    fn elapsed(self, changed: bool) -> f64 {
+        let (Self::Realtime(dt) | Self::Offline(dt)) = self;
+        let dt = if dt.is_finite() { dt } else { 1.0 / 60.0 };
+        match self {
+            Self::Realtime(_) if changed => dt.clamp(0.004, 0.05),
+            Self::Realtime(_) => dt.clamp(0.001, 0.1),
+            Self::Offline(_) => dt.max(0.0),
+        }
+    }
+
+    fn alpha(self, elapsed: f64, tau: f64) -> f32 {
+        let minimum = if matches!(self, Self::Realtime(_)) {
+            0.01
+        } else {
+            0.0
+        };
+        (1.0 - (-elapsed / tau).exp()).clamp(minimum, 1.0) as f32
+    }
+}
+
 pub struct MotionBlurFilter {
     pub config: MotionBlurConfig,
     accum: Vec<[f32; 3]>,
@@ -75,6 +102,30 @@ impl MotionBlurFilter {
         dt_secs: f64,
         pool: &WorkerPool,
     ) -> bool {
+        self.step_toward_last_src_timed(width, height, dst, FrameTime::Realtime(dt_secs), pool)
+    }
+
+    /// Advances the cached source by the full virtual-clock frame duration.
+    /// Unlike interactive playback, offline frames must not clamp elapsed time.
+    pub fn step_toward_last_src_offline(
+        &mut self,
+        width: usize,
+        height: usize,
+        dst: &mut [TrueColor],
+        dt_secs: f64,
+        pool: &WorkerPool,
+    ) -> bool {
+        self.step_toward_last_src_timed(width, height, dst, FrameTime::Offline(dt_secs), pool)
+    }
+
+    fn step_toward_last_src_timed(
+        &mut self,
+        width: usize,
+        height: usize,
+        dst: &mut [TrueColor],
+        time: FrameTime,
+        pool: &WorkerPool,
+    ) -> bool {
         let Some(len) = width.checked_mul(height) else {
             return false;
         };
@@ -112,14 +163,9 @@ impl MotionBlurFilter {
             self.settled = true;
             return true;
         }
-        let safe_dt = if dt_secs.is_finite() {
-            dt_secs
-        } else {
-            1.0 / 60.0
-        };
         let tau_secs = (0.20 * (decay as f64 / 0.55)).clamp(0.04, 0.60);
         let settle_secs = 4.0 * tau_secs;
-        let step_dt = safe_dt.clamp(0.001, 0.1);
+        let step_dt = time.elapsed(false);
         self.settled_elapsed_secs += step_dt;
         if self.settled_elapsed_secs >= settle_secs {
             let src = &self.last_src;
@@ -137,19 +183,28 @@ impl MotionBlurFilter {
             self.settled = true;
             return true;
         }
-        let alpha = (1.0 - (-step_dt / tau_secs).exp()).clamp(0.01, 1.0) as f32;
+        let alpha = time.alpha(step_dt, tau_secs);
         let keep = 1.0 - alpha;
         let src = &self.last_src;
-        pool.par_zip_chunks_mut(&mut self.accum[..len], &mut dst[..len], width, |y, acc_row, dst_row| {
-            let src_row = &src[y * width..][..width];
-            for ((acc, out), &c) in acc_row.iter_mut().zip(dst_row.iter_mut()).zip(src_row.iter()) {
-                let nr = acc[0] * keep + srgb_to_linear(((c >> 16) & 0xFF) as u8) * alpha;
-                let ng = acc[1] * keep + srgb_to_linear(((c >> 8) & 0xFF) as u8) * alpha;
-                let nb = acc[2] * keep + srgb_to_linear((c & 0xFF) as u8) * alpha;
-                *acc = [nr, ng, nb];
-                *out = pack_rgb(linear_to_srgb(nr), linear_to_srgb(ng), linear_to_srgb(nb));
-            }
-        });
+        pool.par_zip_chunks_mut(
+            &mut self.accum[..len],
+            &mut dst[..len],
+            width,
+            |y, acc_row, dst_row| {
+                let src_row = &src[y * width..][..width];
+                for ((acc, out), &c) in acc_row
+                    .iter_mut()
+                    .zip(dst_row.iter_mut())
+                    .zip(src_row.iter())
+                {
+                    let nr = acc[0] * keep + srgb_to_linear(((c >> 16) & 0xFF) as u8) * alpha;
+                    let ng = acc[1] * keep + srgb_to_linear(((c >> 8) & 0xFF) as u8) * alpha;
+                    let nb = acc[2] * keep + srgb_to_linear((c & 0xFF) as u8) * alpha;
+                    *acc = [nr, ng, nb];
+                    *out = pack_rgb(linear_to_srgb(nr), linear_to_srgb(ng), linear_to_srgb(nb));
+                }
+            },
+        );
         true
     }
 
@@ -162,6 +217,32 @@ impl MotionBlurFilter {
         src: &[TrueColor],
         dst: &mut [TrueColor],
         dt_secs: f64,
+        pool: &WorkerPool,
+    ) {
+        self.apply_image_timed(width, height, src, dst, FrameTime::Realtime(dt_secs), pool);
+    }
+
+    /// Applies EMA using the exact virtual frame duration, including slow movie
+    /// frame rates and submillisecond frames, without interactive time/alpha floors.
+    pub fn apply_image_offline_dt(
+        &mut self,
+        width: usize,
+        height: usize,
+        src: &[TrueColor],
+        dst: &mut [TrueColor],
+        dt_secs: f64,
+        pool: &WorkerPool,
+    ) {
+        self.apply_image_timed(width, height, src, dst, FrameTime::Offline(dt_secs), pool);
+    }
+
+    fn apply_image_timed(
+        &mut self,
+        width: usize,
+        height: usize,
+        src: &[TrueColor],
+        dst: &mut [TrueColor],
+        time: FrameTime,
         pool: &WorkerPool,
     ) {
         let Some(len) = width.checked_mul(height) else {
@@ -229,18 +310,9 @@ impl MotionBlurFilter {
             return;
         }
 
-        let safe_dt = if dt_secs.is_finite() {
-            dt_secs
-        } else {
-            1.0 / 60.0
-        };
         let tau_secs = (0.20 * (decay as f64 / 0.55)).clamp(0.04, 0.60);
         let settle_secs = 4.0 * tau_secs;
-        let step_dt = if changed {
-            safe_dt.clamp(0.004, 0.05)
-        } else {
-            safe_dt.clamp(0.001, 0.1)
-        };
+        let step_dt = time.elapsed(changed);
         self.settled_elapsed_secs += step_dt;
 
         if self.settled_elapsed_secs >= settle_secs {
@@ -259,19 +331,28 @@ impl MotionBlurFilter {
             return;
         }
 
-        let alpha = (1.0 - (-step_dt / tau_secs).exp()).clamp(0.01, 1.0) as f32;
+        let alpha = time.alpha(step_dt, tau_secs);
         let keep = 1.0 - alpha;
         // Single fused pass over `accum` and `dst` cuts memory bandwidth and sync barriers in half.
-        pool.par_zip_chunks_mut(&mut self.accum[..len], &mut dst[..len], width, |y, acc_row, dst_row| {
-            let src_row = &src[y * width..][..width];
-            for ((acc, out), &c) in acc_row.iter_mut().zip(dst_row.iter_mut()).zip(src_row.iter()) {
-                let nr = acc[0] * keep + srgb_to_linear(((c >> 16) & 0xFF) as u8) * alpha;
-                let ng = acc[1] * keep + srgb_to_linear(((c >> 8) & 0xFF) as u8) * alpha;
-                let nb = acc[2] * keep + srgb_to_linear((c & 0xFF) as u8) * alpha;
-                *acc = [nr, ng, nb];
-                *out = pack_rgb(linear_to_srgb(nr), linear_to_srgb(ng), linear_to_srgb(nb));
-            }
-        });
+        pool.par_zip_chunks_mut(
+            &mut self.accum[..len],
+            &mut dst[..len],
+            width,
+            |y, acc_row, dst_row| {
+                let src_row = &src[y * width..][..width];
+                for ((acc, out), &c) in acc_row
+                    .iter_mut()
+                    .zip(dst_row.iter_mut())
+                    .zip(src_row.iter())
+                {
+                    let nr = acc[0] * keep + srgb_to_linear(((c >> 16) & 0xFF) as u8) * alpha;
+                    let ng = acc[1] * keep + srgb_to_linear(((c >> 8) & 0xFF) as u8) * alpha;
+                    let nb = acc[2] * keep + srgb_to_linear((c & 0xFF) as u8) * alpha;
+                    *acc = [nr, ng, nb];
+                    *out = pack_rgb(linear_to_srgb(nr), linear_to_srgb(ng), linear_to_srgb(nb));
+                }
+            },
+        );
     }
 }
 
@@ -296,5 +377,44 @@ impl ImageFilter for MotionBlurFilter {
         pool: &WorkerPool,
     ) {
         self.apply_image_dt(width, height, src, dst, 1.0 / 30.0, pool);
+    }
+}
+
+#[cfg(test)]
+mod offline_tests {
+    use super::*;
+
+    #[test]
+    fn offline_blur_consumes_full_time_independently_of_frame_rate() {
+        let pool = WorkerPool::new(1);
+        let mut single_step = MotionBlurFilter::default();
+        let mut reference = [0];
+        single_step.apply_image_offline_dt(1, 1, &[0], &mut reference, 0.0, &pool);
+        single_step.apply_image_offline_dt(1, 1, &[0xffffff], &mut reference, 0.5, &pool);
+        assert!(!single_step.is_settled());
+
+        // The same half-second split into 1000fps frames must have the same fade.
+        let mut many_steps = MotionBlurFilter::default();
+        let mut output = [0];
+        many_steps.apply_image_offline_dt(1, 1, &[0], &mut output, 0.0, &pool);
+        many_steps.apply_image_offline_dt(1, 1, &[0xffffff], &mut output, 0.001, &pool);
+        for _ in 1..500 {
+            assert!(many_steps.step_toward_last_src_offline(1, 1, &mut output, 0.001, &pool));
+        }
+        assert!(!many_steps.is_settled());
+        for shift in [0, 8, 16] {
+            let expected = ((reference[0] >> shift) & 255) as i32;
+            let actual = ((output[0] >> shift) & 255) as i32;
+            assert!((actual - expected).abs() <= 1);
+        }
+
+        assert!(single_step.step_toward_last_src_offline(1, 1, &mut reference, 0.5, &pool));
+        assert!(single_step.is_settled());
+        assert_eq!(reference, [0xffffff]);
+
+        // At 1fps, even the first changed source frame has a full second to settle.
+        many_steps.apply_image_offline_dt(1, 1, &[0], &mut output, 1.0, &pool);
+        assert!(many_steps.is_settled());
+        assert_eq!(output, [0]);
     }
 }

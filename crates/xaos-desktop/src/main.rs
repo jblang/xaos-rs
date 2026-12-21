@@ -51,6 +51,10 @@ enum CliAction {
 fn print_usage() {
     eprintln!(
         "Usage: xaos-rs [OPTIONS]
+  render-image --scene <SCENE> -o <IMAGE> [--width W --height H --aa 2]
+                                    Render a full-quality image without a display
+  render-anim --script <JS> -o <DIR> [--fps 60 --resume --video FILE.mp4]
+                                    Render a deterministic animation without a display
   --zoom-to <X> <Y> [TARGET_SPAN]   Start at default view and zoom into (X, Y)
   --goto <X> <Y> [SPAN]             Jump directly to (X, Y) at SPAN (default 2.5)
   --x <X> --y <Y> [--span <SPAN>] [--zoom]
@@ -77,6 +81,8 @@ Controls:
 }
 
 fn parse_cli_args() -> Result<CliAction, String> {
+    #[cfg(feature = "cli")]
+    xaos_desktop::export::cli::handle_if_requested();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
         return Ok(CliAction::RunGui {

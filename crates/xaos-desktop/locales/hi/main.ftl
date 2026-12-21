@@ -466,3 +466,16 @@ scripts-console-tooltip = JS कंसोल टॉगल करें (Cmd/Ctrl
 scripts-playing = चल रहा है: { $name }
 scripts-examples-heading = उदाहरण दृश्य ({ $count })
 scripts-filter-hint = शीर्षक या लेखक के अनुसार उदाहरण फ़िल्टर करें...
+
+# Offline rendering and export (English fallback)
+cmd-file-export-image = Export Image…
+cmd-file-export-animation = Export Animation…
+cmd-file-save-png = Save PNG…
+export-heading = Offline Rendering
+export-resolution = Resolution
+export-16-bit = 16-bit PNG channels
+export-exact = Exact mode (no periodicity shortcuts)
+export-crop = Show export crop
+export-video = Encode MP4 with ffmpeg
+export-resume = Resume PNG sequence
+export-cancel = Cancel export

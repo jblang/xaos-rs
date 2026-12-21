@@ -176,6 +176,15 @@ pub struct TextItem {
 }
 
 impl TextItem {
+    /// Font size in logical canvas points, including the larger tutorial title slot.
+    pub fn display_font_size(&self) -> f32 {
+        if self.v_align == TextAlignV::Center && (self.font_size - 18.0).abs() < 0.1 {
+            22.0
+        } else {
+            self.font_size.max(12.0)
+        }
+    }
+
     pub fn subtitle(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),

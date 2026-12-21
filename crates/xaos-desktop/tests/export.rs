@@ -1,0 +1,630 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#![cfg(feature = "export")]
+use std::{
+    fs,
+    sync::atomic::{AtomicBool, Ordering},
+};
+use xaos_core::{
+    bigfixed::BigFixed,
+    filters::EdgeMode,
+    nav::SessionState,
+    overlay::OverlayScene,
+    scene::{SceneFile, SceneMeta},
+    viewport::Viewport,
+};
+use xaos_desktop::export::{
+    export_image, png_io, tiled::TiledRenderer, ImageExportOptions, ProgressUpdate,
+};
+
+fn scene() -> SceneFile {
+    let mut state = SessionState::default();
+    state.calculation.manual_max_iterations = Some(32);
+    SceneFile::from_session_state(state, SceneMeta::default())
+}
+fn options() -> ImageExportOptions {
+    ImageExportOptions {
+        width: 96,
+        height: 64,
+        tile_size: 24,
+        ..Default::default()
+    }
+}
+fn ignore(_: ProgressUpdate) {}
+
+#[test]
+fn png_deep_scene_unicode_metadata_roundtrip_and_srgb_16bit() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("deep.png");
+    let mut scene = scene();
+    scene.state.viewport = Viewport::at_high_precision(
+        BigFixed::from_decimal_str("-0.74364388703715870475219150611477", 24).unwrap(),
+        BigFixed::from_decimal_str("0.13182590420531197493124567890123", 24).unwrap(),
+        1e-180,
+    );
+    scene.meta.title = Some("深い zoom 🌀".into());
+    let options = ImageExportOptions {
+        width: 4,
+        height: 4,
+        sixteen_bit: true,
+        ..options()
+    };
+    export_image(
+        &path,
+        &scene,
+        &options,
+        None,
+        &AtomicBool::new(false),
+        &ignore,
+    )
+    .unwrap();
+    let restored = png_io::read_scene_from_png(&path).unwrap();
+    assert_eq!(scene.to_json(), restored.to_json());
+    assert!(scene
+        .state
+        .viewport
+        .center_x
+        .exact_eq(&restored.state.viewport.center_x));
+    let reader = png::Decoder::new(std::io::BufReader::new(fs::File::open(path).unwrap()))
+        .read_info()
+        .unwrap();
+    assert_eq!(reader.info().bit_depth, png::BitDepth::Sixteen);
+    assert!(reader.info().srgb.is_some());
+}
+
+#[test]
+fn local_filters_are_seamless_across_a_four_by_four_tile_grid() {
+    let cancel = AtomicBool::new(false);
+    let mut scene = scene();
+    scene.state.filters.edge.enabled = true;
+    scene.state.filters.edge.mode = EdgeMode::Sobel;
+    scene.state.filters.emboss.enabled = true;
+    let options = ImageExportOptions {
+        width: 1024,
+        height: 1024,
+        tile_size: 256,
+        ..options()
+    };
+    let tiled = TiledRenderer::new(&scene, &options, &cancel)
+        .unwrap()
+        .render_frame(&cancel)
+        .unwrap();
+    let whole = TiledRenderer::new(
+        &scene,
+        &ImageExportOptions {
+            tile_size: 1024,
+            ..options
+        },
+        &cancel,
+    )
+    .unwrap()
+    .render_frame(&cancel)
+    .unwrap();
+    assert_eq!(tiled, whole);
+}
+
+#[test]
+fn global_filters_random_patterns_rotation_and_ssaa_are_tile_independent() {
+    let cancel = AtomicBool::new(false);
+    for mode in 0..5 {
+        let mut scene = scene();
+        scene.state.angle_rad = 0.3;
+        scene.state.filters.rotate.enabled = true;
+        scene.state.filters.rotate.angle_rad = 0.3;
+        match mode {
+            0 => scene.state.filters.starfield.enabled = true,
+            1 => scene.state.filters.stereogram.enabled = true,
+            2 => scene.state.filters.threed.enabled = true,
+            3 => {
+                scene.state.filters.threed.enabled = true;
+                scene.state.filters.emboss.enabled = true;
+            }
+            _ => {
+                scene.state.filters.edge.enabled = true;
+                scene.state.filters.edge.mode = EdgeMode::Xaos2;
+            }
+        }
+        let options = ImageExportOptions { aa: 2, ..options() };
+        let tiled = TiledRenderer::new(&scene, &options, &cancel)
+            .unwrap()
+            .render_frame(&cancel)
+            .unwrap();
+        let whole = TiledRenderer::new(
+            &scene,
+            &ImageExportOptions {
+                tile_size: 128,
+                ..options
+            },
+            &cancel,
+        )
+        .unwrap()
+        .render_frame(&cancel)
+        .unwrap();
+        assert_eq!(tiled, whole, "filter mode {mode}");
+    }
+}
+
+#[test]
+fn cancellation_preserves_existing_output_and_removes_partial_png() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("existing.png");
+    fs::write(&path, b"existing file").unwrap();
+    let cancel = AtomicBool::new(false);
+    let progress = |_: ProgressUpdate| cancel.store(true, Ordering::Release);
+    assert!(
+        export_image(&path, &scene(), &options(), None, &cancel, &progress)
+            .unwrap_err()
+            .contains("cancelled")
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"existing file");
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn unicode_overlay_bands_equal_full_compositing() {
+    use xaos_core::overlay::{LineItem, OverlayColor, OverlayPoint};
+    use xaos_desktop::export::overlay::CpuOverlay;
+    let mut overlay = OverlayScene::new();
+    overlay.set_subtitle("Fractal 🌀 日本語");
+    overlay.add_line(LineItem {
+        id: 1,
+        start: OverlayPoint::Screen { x: 0.1, y: 0.1 },
+        end: OverlayPoint::Screen { x: 0.9, y: 0.9 },
+        color: OverlayColor::rgb(255, 100, 20),
+        width_px: 3.0,
+        alpha: 0.7,
+    });
+    let (width, height) = (320, 180);
+    let rect = scene().state.viewport.complex_rect(width, height);
+    let mut whole = vec![0x123456; width * height];
+    let mut bands = whole.clone();
+    let mut compositor = CpuOverlay::new();
+    compositor.paint_band(&overlay, &rect, 0.0, width, height, 0, &mut whole);
+    for y in (0..height).step_by(30) {
+        compositor.paint_band(
+            &overlay,
+            &rect,
+            0.0,
+            width,
+            height,
+            y,
+            &mut bands[y * width..(y + 30).min(height) * width],
+        );
+    }
+    if let Some(index) = whole.iter().zip(&bands).position(|(a, b)| a != b) {
+        panic!(
+            "overlay differs at ({}, {}): whole={:06x}, bands={:06x}",
+            index % width,
+            index / width,
+            whole[index],
+            bands[index]
+        );
+    }
+    assert!(whole.iter().any(|&p| p != 0x123456));
+}
+
+#[test]
+fn exported_subtitles_scale_with_resolution_and_have_a_fading_dark_panel() {
+    use xaos_core::overlay::{TextAlignV, TextItem};
+    use xaos_desktop::export::overlay::CpuOverlay;
+
+    let mut overlay = OverlayScene::new();
+    let mut subtitle = TextItem::subtitle("Readable captions");
+    subtitle.v_align = TextAlignV::Center;
+    overlay.set_subtitle_slot(subtitle.clone());
+    let mut compositor = CpuOverlay::new();
+    let mut glyph_heights = Vec::new();
+    for (width, height) in [(1280, 720), (1920, 1080)] {
+        let rect = scene().state.viewport.complex_rect(width, height);
+        let mut pixels = vec![0xa0a0a0; width * height];
+        compositor.paint_band(&overlay, &rect, 0.0, width, height, 0, &mut pixels);
+        let text_rows: Vec<_> = pixels
+            .chunks_exact(width)
+            .enumerate()
+            .filter_map(|(y, row)| row.iter().any(|c| (c >> 16) & 255 > 200).then_some(y))
+            .collect();
+        glyph_heights.push(text_rows.last().unwrap() - text_rows.first().unwrap() + 1);
+        let text_top = text_rows[0];
+        // Padding above the glyphs darkens the fractal without covering the canvas.
+        let padding_pixel = pixels[(text_top - 4) * width + width / 2];
+        assert!((padding_pixel >> 16) & 255 < 70);
+        assert_eq!(pixels[0], 0xa0a0a0);
+    }
+    assert!(glyph_heights[1] as f32 > glyph_heights[0] as f32 * 1.35);
+    assert!((glyph_heights[1] as f32) < glyph_heights[0] as f32 * 1.7);
+
+    let (width, height) = (1280, 720);
+    let rect = scene().state.viewport.complex_rect(width, height);
+    let panel_pixel = |overlay: &OverlayScene, compositor: &mut CpuOverlay| {
+        let mut pixels = vec![0xa0a0a0; width * height];
+        compositor.paint_band(overlay, &rect, 0.0, width, height, 0, &mut pixels);
+        pixels[(height / 2 - 20) * width + width / 2]
+    };
+    let opaque = panel_pixel(&overlay, &mut compositor);
+    subtitle.alpha = 0.5;
+    overlay.set_subtitle_slot(subtitle.clone());
+    let fading = panel_pixel(&overlay, &mut compositor);
+    assert!((opaque & 255) < (fading & 255));
+    assert!((fading & 255) < 160);
+    subtitle.alpha = 0.0;
+    overlay.set_subtitle_slot(subtitle.clone());
+    assert_eq!(panel_pixel(&overlay, &mut compositor), 0xa0a0a0);
+    subtitle.alpha = 1.0;
+    subtitle.text.clear();
+    overlay.set_subtitle_slot(subtitle);
+    assert_eq!(panel_pixel(&overlay, &mut compositor), 0xa0a0a0);
+}
+
+#[test]
+fn hiding_notifications_preserves_exported_subtitles() {
+    use xaos_desktop::export::overlay::CpuOverlay;
+    let mut overlay = OverlayScene::new();
+    overlay.set_subtitle("Visible tutorial caption");
+    let (width, height) = (320, 180);
+    let rect = scene().state.viewport.complex_rect(width, height);
+    let mut visible = vec![0x808080; width * height];
+    let mut hidden_notifications = visible.clone();
+    let mut compositor = CpuOverlay::new();
+    compositor.paint_band(&overlay, &rect, 0.0, width, height, 0, &mut visible);
+    overlay.hide_messages = true;
+    compositor.paint_band(
+        &overlay,
+        &rect,
+        0.0,
+        width,
+        height,
+        0,
+        &mut hidden_notifications,
+    );
+    assert!(visible.iter().any(|&pixel| pixel != 0x808080));
+    assert!(
+        visible == hidden_notifications,
+        "hiding notifications must not hide tutorial captions"
+    );
+}
+
+#[cfg(feature = "scripting")]
+#[test]
+fn animation_is_deterministic_deduplicates_and_resumes_after_cancellation() {
+    use xaos_desktop::export::anim::{export_animation, AnimExportOptions};
+    let temp = tempfile::tempdir().unwrap();
+    let first = temp.path().join("first");
+    let resumed = temp.path().join("resumed");
+    let options = AnimExportOptions {
+        image: ImageExportOptions {
+            width: 24,
+            height: 16,
+            tile_size: 12,
+            ..options()
+        },
+        fps: 10.0,
+        ..Default::default()
+    };
+    let script =
+        "await sleep(0.5); await xaos.setView({x: String(-0.6 + Math.random()*0.01), y: String(Date.now()/10000), span: 2}); await sleep(0.5);";
+    let cancel = AtomicBool::new(false);
+    let report = export_animation(&first, &scene(), script, &options, &cancel, &ignore).unwrap();
+    assert!(report.deduplicated_frames > 0);
+    assert!(report.evaluated_frames < report.frames);
+    let progress = |p: ProgressUpdate| {
+        if p.completed == 3 {
+            cancel.store(true, Ordering::Release);
+        }
+    };
+    assert!(
+        export_animation(&resumed, &scene(), script, &options, &cancel, &progress)
+            .unwrap_err()
+            .contains("cancelled")
+    );
+    cancel.store(false, Ordering::Release);
+    let report2 = export_animation(
+        &resumed,
+        &scene(),
+        script,
+        &AnimExportOptions {
+            resume: true,
+            ..options.clone()
+        },
+        &cancel,
+        &ignore,
+    )
+    .unwrap();
+    assert_eq!(report2.resumed_frames, 3);
+    assert_eq!(report.frames, report2.frames);
+    for i in 0..report.frames {
+        let name = format!("frame{i:04}.png");
+        assert_eq!(
+            fs::read(first.join(&name)).unwrap(),
+            fs::read(resumed.join(&name)).unwrap()
+        );
+    }
+    // A damaged committed frame is regenerated from the first invalid checksum.
+    fs::write(resumed.join("frame0001.png"), b"corrupt").unwrap();
+    let repaired = export_animation(
+        &resumed,
+        &scene(),
+        script,
+        &AnimExportOptions {
+            resume: true,
+            ..options.clone()
+        },
+        &cancel,
+        &ignore,
+    )
+    .unwrap();
+    assert_eq!(repaired.resumed_frames, 1);
+    assert_eq!(
+        fs::read(first.join("frame0001.png")).unwrap(),
+        fs::read(resumed.join("frame0001.png")).unwrap()
+    );
+    assert!(export_animation(
+        &resumed,
+        &scene(),
+        "await sleep(2)",
+        &AnimExportOptions {
+            resume: true,
+            ..options
+        },
+        &cancel,
+        &ignore
+    )
+    .unwrap_err()
+    .contains("differ"));
+}
+
+#[cfg(feature = "scripting")]
+#[test]
+fn resume_rebuilds_pixels_after_blur_is_disabled_and_the_view_changes() {
+    use xaos_desktop::export::anim::{export_animation, AnimExportOptions};
+    let temp = tempfile::tempdir().unwrap();
+    let first = temp.path().join("first");
+    let resumed = temp.path().join("resumed");
+    let options = AnimExportOptions {
+        image: ImageExportOptions {
+            width: 64,
+            height: 48,
+            tile_size: 32,
+            ..options()
+        },
+        fps: 10.0,
+        ..Default::default()
+    };
+    let source = "await xaos.setFilter('blur',true); await sleep(0.2); await xaos.setFilter('blur',false); await xaos.setView({x:'0.3',y:'0.6',span:0.12}); await sleep(1);";
+    let cancel = AtomicBool::new(false);
+    let baseline = export_animation(&first, &scene(), source, &options, &cancel, &ignore).unwrap();
+    let progress = |p: ProgressUpdate| {
+        if p.completed == 6 {
+            cancel.store(true, Ordering::Release);
+        }
+    };
+    assert!(
+        export_animation(&resumed, &scene(), source, &options, &cancel, &progress)
+            .unwrap_err()
+            .contains("cancelled")
+    );
+    cancel.store(false, Ordering::Release);
+    let completed = export_animation(
+        &resumed,
+        &scene(),
+        source,
+        &AnimExportOptions {
+            resume: true,
+            ..options
+        },
+        &cancel,
+        &ignore,
+    )
+    .unwrap();
+    assert_eq!(completed.resumed_frames, 6);
+    assert_eq!(baseline.frames, completed.frames);
+    for index in 0..baseline.frames {
+        let name = format!("frame{index:04}.png");
+        assert_eq!(
+            fs::read(first.join(&name)).unwrap(),
+            fs::read(resumed.join(&name)).unwrap(),
+            "resumed frame {index}"
+        );
+    }
+}
+
+#[cfg(feature = "scripting")]
+#[test]
+fn low_fps_movies_use_full_virtual_time_for_motion_blur() {
+    use xaos_desktop::export::anim::{export_animation, AnimExportOptions};
+    let temp = tempfile::tempdir().unwrap();
+    let source = "await xaos.setFilter('blur',true); await sleep(0.1); await xaos.setView({x:'0.3',y:'0.6',span:0.12}); await xaos.waitComplete();";
+    let cancel = AtomicBool::new(false);
+    for fps in [1.0, 5.0, 30.0] {
+        let directory = temp.path().join(format!("{fps}fps"));
+        let options = AnimExportOptions {
+            image: ImageExportOptions {
+                width: 32,
+                height: 24,
+                tile_size: 16,
+                ..options()
+            },
+            fps,
+            ..Default::default()
+        };
+        let report =
+            export_animation(&directory, &scene(), source, &options, &cancel, &ignore).unwrap();
+        // Include sampling quantization plus the initial/final frames. Blur should
+        // consume about 0.8s of virtual time even when frame intervals are longer.
+        assert!(
+            report.frames as f64 / fps <= 1.0 + 2.0 / fps,
+            "blur stretched the movie at {fps}fps to {} frames",
+            report.frames
+        );
+        assert!(report.evaluated_frames <= 2);
+    }
+}
+
+#[cfg(feature = "scripting")]
+#[test]
+fn mset_iteration_steps_wait_for_motion_blur_at_movie_frame_rates() {
+    use xaos_desktop::export::anim::{export_animation, AnimExportOptions};
+    let temp = tempfile::tempdir().unwrap();
+    // Exercise the real opening, ending after its first six iteration steps.
+    let opening = include_str!("../assets/tutorials/mset.js")
+        .split_once("overlay.display();\nawait xaos.setMaxIterations(8);")
+        .expect("mset iteration sequence")
+        .0;
+    let cancel = AtomicBool::new(false);
+    for fps in [30.0, 60.0] {
+        let directory = temp.path().join(format!("{fps}fps"));
+        let options = AnimExportOptions {
+            image: ImageExportOptions {
+                width: 64,
+                height: 48,
+                tile_size: 32,
+                ..options()
+            },
+            fps,
+            ..Default::default()
+        };
+        let report =
+            export_animation(&directory, &scene(), opening, &options, &cancel, &ignore).unwrap();
+        let mut counts = [0; 7];
+        for index in 0..report.frames {
+            let frame =
+                png_io::read_scene_from_png(&directory.join(format!("frame{index:04}.png")))
+                    .unwrap();
+            let iterations = frame.state.calculation.manual_max_iterations.unwrap() as usize;
+            assert!((1..=6).contains(&iterations));
+            counts[iterations] += 1;
+        }
+        for (iterations, frames) in counts.iter().enumerate().skip(2) {
+            let seconds = *frames as f64 / fps;
+            assert!((0.75..=1.0).contains(&seconds),
+                "{iterations} iterations lasted {seconds:.3}s at {fps}fps; waitComplete must include blur convergence");
+        }
+        assert!(
+            report.evaluated_frames <= 8,
+            "held frames must reuse fractal samples"
+        );
+    }
+}
+
+#[cfg(feature = "scripting")]
+#[test]
+fn temporal_resume_matches_uninterrupted_render_and_dedup_waits_for_convergence() {
+    use xaos_desktop::export::anim::{export_animation, AnimExportOptions};
+    let temp = tempfile::tempdir().unwrap();
+    let mut scene = scene();
+    scene.state.filters.motion_blur.enabled = true;
+    let options = AnimExportOptions {
+        image: ImageExportOptions {
+            width: 16,
+            height: 12,
+            tile_size: 8,
+            ..options()
+        },
+        fps: 10.0,
+        ..Default::default()
+    };
+    let script =
+        "await sleep(0.2); await xaos.setView({x: '-1', y: '0.2', span: 0.3}); await xaos.waitComplete(); await sleep(1.5);";
+    let cancel = AtomicBool::new(false);
+    let first = temp.path().join("first");
+    let second = temp.path().join("second");
+    let report = export_animation(&first, &scene, script, &options, &cancel, &ignore).unwrap();
+    assert!(report.deduplicated_frames > 0);
+    let progress = |p: ProgressUpdate| {
+        if p.completed == 6 {
+            cancel.store(true, Ordering::Release);
+        }
+    };
+    assert!(export_animation(&second, &scene, script, &options, &cancel, &progress).is_err());
+    cancel.store(false, Ordering::Release);
+    export_animation(
+        &second,
+        &scene,
+        script,
+        &AnimExportOptions {
+            resume: true,
+            ..options
+        },
+        &cancel,
+        &ignore,
+    )
+    .unwrap();
+    for i in 0..report.frames {
+        let name = format!("frame{i:04}.png");
+        assert_eq!(
+            fs::read(first.join(&name)).unwrap(),
+            fs::read(second.join(&name)).unwrap(),
+            "frame {i}"
+        );
+    }
+}
+
+#[test]
+fn invalid_export_options_and_missing_metadata_fail_without_publishing_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("out.png");
+    let cancel = AtomicBool::new(false);
+    for options in [
+        ImageExportOptions {
+            width: 0,
+            ..options()
+        },
+        ImageExportOptions { aa: 3, ..options() },
+        ImageExportOptions {
+            tile_size: 0,
+            ..options()
+        },
+    ] {
+        assert!(export_image(&path, &scene(), &options, None, &cancel, &ignore).is_err());
+        assert!(!path.exists());
+    }
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&[0, 0, 0])
+            .unwrap();
+    }
+    assert!(png_io::read_scene(std::io::Cursor::new(bytes))
+        .unwrap_err()
+        .contains("no xaos-json"));
+    assert!(png_io::read_scene(std::io::Cursor::new(b"not a PNG")).is_err());
+}
+
+#[cfg(feature = "extra-formats")]
+#[test]
+fn optional_webp_is_a_valid_lossless_image() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("image.webp");
+    export_image(
+        &path,
+        &scene(),
+        &options(),
+        None,
+        &AtomicBool::new(false),
+        &ignore,
+    )
+    .unwrap();
+    let image = image::open(path).unwrap();
+    assert_eq!((image.width(), image.height()), (96, 64));
+}
+
+#[cfg(feature = "hdr")]
+#[test]
+fn optional_exr_has_linear_float_rgb_channels() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("image.exr");
+    export_image(
+        &path,
+        &scene(),
+        &options(),
+        None,
+        &AtomicBool::new(false),
+        &ignore,
+    )
+    .unwrap();
+    let metadata = exr::meta::MetaData::read_from_file(&path, false).unwrap();
+    assert_eq!(metadata.headers[0].layer_size, exr::math::Vec2(96, 64));
+    assert_eq!(metadata.headers[0].channels.list.len(), 3);
+}

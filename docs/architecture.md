@@ -134,6 +134,7 @@ Four architectural invariants govern the codebase:
 | [overlay/cpu_render.rs](../crates/xaos-core/src/overlay/cpu_render.rs) | Pure-`std` Liang-Barsky clipper and Xiaolin Wu anti-aliased line rasterizer for headless/export overlays. |
 | [scene/mod.rs](../crates/xaos-core/src/scene/mod.rs) | Versioned `.xaos.json` `SceneFile` schema with decimal-string `BigFixed` coordinates. |
 | [scene/json.rs](../crates/xaos-core/src/scene/json.rs) | Zero-dependency recursive-descent JSON parser and serializer (`MAX_JSON_DEPTH = 128`). |
+| [export/](../crates/xaos-desktop/src/export/) | Full-quality halo tiles, filter-aware strips, streaming PNG with lossless scene metadata, CPU overlays, virtual-clock animation with atomic checkpoints, optional WebP/EXR, CLI, and external ffmpeg pipe. |
 | [scripting/mod.rs](../crates/xaos-core/src/scripting/mod.rs) | Core scripting module exports. |
 | [scripting/clock.rs](../crates/xaos-core/src/scripting/clock.rs) | Deterministic `VirtualClock`, `MorphTrack` arena, `WaitHandle`, and zoom-compensated interpolation. |
 | [scripting/host.rs](../crates/xaos-core/src/scripting/host.rs) | `ScriptHost` trait, `ViewSnapshot`, `SessionScriptHost`, and dry-run `NoopScriptHost`. |
@@ -178,7 +179,7 @@ Four architectural invariants govern the codebase:
 | [gui/inspector/bookmarks_section.rs](../crates/xaos-desktop/src/gui/inspector/bookmarks_section.rs) | Saved-location thumbnail gallery, bookmark persistence, and position URL sharing. |
 | [gui/inspector/scene_gallery.rs](../crates/xaos-desktop/src/gui/inspector/scene_gallery.rs) | Shared borderless cards and background thumbnail cache for Examples and Bookmarks. |
 | [gui/inspector/examples_section.rs](../crates/xaos-desktop/src/gui/inspector/examples_section.rs) | Searchable scene gallery with cached thumbnails rendered on demand by a background `RenderWorker`. |
-| [gui/inspector/export_section.rs](../crates/xaos-desktop/src/gui/inspector/export_section.rs) | JavaScript session recorder, script loading and playback, and JS Console controls. |
+| [gui/inspector/export_section.rs](../crates/xaos-desktop/src/gui/inspector/export_section.rs) | JavaScript session recorder, script controls, and background offline image/animation export settings. |
 
 #### Scripting & Localization
 
@@ -419,6 +420,11 @@ All optional dependencies live in `xaos-desktop`; `xaos-core` remains pure `std`
 | `clipboard` | Yes | `arboard` clipboard integration. |
 | `i18n` | Yes | `fluent-bundle`, `unic-langid`, and `sys-locale`. |
 | `scripting` | Yes | Embedded `boa_engine` JavaScript runtime. |
+| `export` | Yes | Tiled/streaming PNG, embedded scenes, resumable animation, and ffmpeg piping. |
+| `overlay-cpu` | Via `export` | tiny-skia vectors and cosmic-text Unicode composition. |
+| `cli` | Yes | clap `render-image` and `render-anim` subcommands; includes `export`. |
+| `hdr` | No | Linear-float EXR converted from engine display colors. |
+| `extra-formats` | No | Lossless WebP image output. |
 
 Headless builds omit the desktop GUI stack:
 
@@ -470,6 +476,6 @@ An optional local `XaoS/` checkout is ignored by Git and is never required to bu
 
 ## 8. Roadmap & Acknowledgments
 
-The [implementation plans](plans/README.md) cover both completed work and planned capabilities, including offline image/video export, user-defined and Ultra Fractal formula compilation (`setUserFormula`), web/WASM and mobile frontends, and an optional community hub. Plan documents are design records rather than a live completion checklist.
+The [implementation plans](plans/README.md) cover both completed work and planned capabilities, including the implemented offline image/video export, planned user-defined and Ultra Fractal formula compilation (`setUserFormula`), web/WASM and mobile frontends, and an optional community hub. Plan documents are design records rather than a live completion checklist.
 
 `xaos-rs` builds on Jan Hubička's and Thomas Marsh's XaoS dynamic-programming zooming algorithm, boundary tracing, zoom kinematics, fractal formulas, palettes, examples, tutorials, and translations. The original project is maintained at [xaos-project/XaoS](https://github.com/xaos-project/XaoS).

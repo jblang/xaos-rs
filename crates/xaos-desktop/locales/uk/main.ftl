@@ -466,3 +466,16 @@ scripts-console-tooltip = Перемкнути консоль JS (Cmd/Ctrl+Shift
 scripts-playing = Відтворення: { $name }
 scripts-examples-heading = Приклади сцен ({ $count })
 scripts-filter-hint = Фільтрувати приклади за назвою або автором...
+
+# Offline rendering and export (English fallback)
+cmd-file-export-image = Export Image…
+cmd-file-export-animation = Export Animation…
+cmd-file-save-png = Save PNG…
+export-heading = Offline Rendering
+export-resolution = Resolution
+export-16-bit = 16-bit PNG channels
+export-exact = Exact mode (no periodicity shortcuts)
+export-crop = Show export crop
+export-video = Encode MP4 with ffmpeg
+export-resume = Resume PNG sequence
+export-cancel = Cancel export

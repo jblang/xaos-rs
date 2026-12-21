@@ -79,7 +79,7 @@ pub const DEFAULT_SOLID_GUESS_RANGE: usize = 3;
 /// Switch automatically from standard `f64` to perturbation theory below this pixel step.
 /// `1e-13` keeps 4-wide `f64` SIMD active 100x deeper while retaining ~225 ULPs/pixel of
 /// safety margin at `|c| <= 2`.
-const PERTURBATION_PIXEL_STEP_THRESHOLD: f64 = 1e-13;
+pub const PERTURBATION_PIXEL_STEP_THRESHOLD: f64 = 1e-13;
 
 /// Switch perturbation theory from unscaled `dz` to rescaled `u = dz / scale` below this span.
 const RESCALE_SPAN_THRESHOLD: f64 = 1e-130;

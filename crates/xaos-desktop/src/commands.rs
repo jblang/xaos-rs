@@ -1428,6 +1428,33 @@ impl CommandRegistry {
                 }
             }
         }
+        #[cfg(feature = "export")]
+        for (id, label, key) in [
+            (
+                "file.export-image",
+                "Export Image…",
+                "cmd-file-export-image",
+            ),
+            (
+                "file.export-animation",
+                "Export Animation…",
+                "cmd-file-export-animation",
+            ),
+            ("file.save-png", "Save PNG…", "cmd-file-save-png"),
+        ] {
+            reg.register(spec(
+                id,
+                Command::Custom(id.into()),
+                key,
+                label,
+                None,
+                vec![],
+                CommandCategory::File,
+                Some(MenuBarGroup::File),
+                Some(InspectorTab::Export),
+            ))
+            .expect("export commands must register cleanly");
+        }
         reg
     }
 

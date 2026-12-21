@@ -26,6 +26,8 @@ pub mod color_editor;
 pub mod effects_stack;
 pub mod examples_section;
 pub mod export_section;
+#[cfg(feature = "export")]
+pub mod export_crop;
 pub mod formula_section;
 pub mod history_section;
 mod scene_gallery;

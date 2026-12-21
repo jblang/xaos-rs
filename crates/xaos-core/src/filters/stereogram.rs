@@ -60,6 +60,21 @@ impl SampleFilter for StereogramFilter {
         scratch: &mut Vec<TrueColor>,
         pool: &WorkerPool,
     ) {
+        self.apply_samples_at(src, pixels, scratch, pool, 0, 0);
+    }
+}
+
+impl StereogramFilter {
+    /// Applies the filter using absolute image coordinates for reproducible tiled exports.
+    pub fn apply_samples_at(
+        &self,
+        src: &SampleBufferView<'_>,
+        pixels: &mut [TrueColor],
+        scratch: &mut Vec<TrueColor>,
+        pool: &WorkerPool,
+        _origin_x: usize,
+        origin_y: usize,
+    ) {
         let w = src.width;
         let h = src.height;
         if w > u32::MAX as usize {
@@ -141,8 +156,9 @@ impl SampleFilter for StereogramFilter {
                         }
                     }
 
-                    let mut rng =
-                        SplitMix64::new(seed_base ^ (y as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                    let mut rng = SplitMix64::new(
+                        seed_base ^ ((y + origin_y) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                    );
                     // `same[x] >= x` always holds, so resolving right-to-left in place is exact and zero-alloc.
                     for x in (0..w).rev() {
                         let s = same[x] as usize;

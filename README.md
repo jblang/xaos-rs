@@ -40,7 +40,7 @@ Hold the left mouse button to zoom toward the cursor, or scroll to zoom in small
 | Space | Stop auto-zoom. |
 | `Cmd/Ctrl+Q` | Quit. |
 
-Open **Tutorials** from the menus for a guided introduction. The `Examples` Inspector tab contains bundled scenes; `Export` provides scripts and session recording. Image/video export is planned.
+Open **Tutorials** from the menus for a guided introduction. The `Examples` Inspector tab contains bundled scenes; `Export` provides scripts, session recording, full-quality PNG export, and offline animation/video rendering. Exported PNGs embed their exact scene and can be dropped back into the app.
 
 ## Try an Example
 

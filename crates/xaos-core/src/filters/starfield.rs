@@ -69,6 +69,21 @@ impl SampleFilter for StarfieldFilter {
         _scratch: &mut Vec<TrueColor>,
         pool: &WorkerPool,
     ) {
+        self.apply_samples_at(src, pixels, _scratch, pool, 0, 0);
+    }
+}
+
+impl StarfieldFilter {
+    /// Applies the filter using absolute image coordinates for reproducible tiled exports.
+    pub fn apply_samples_at(
+        &self,
+        src: &SampleBufferView<'_>,
+        pixels: &mut [TrueColor],
+        _scratch: &mut Vec<TrueColor>,
+        pool: &WorkerPool,
+        origin_x: usize,
+        origin_y: usize,
+    ) {
         let w = src.width;
         let h = src.height;
         let len = match w.checked_mul(h) {
@@ -88,7 +103,9 @@ impl SampleFilter for StarfieldFilter {
             let row_off = y * w;
             for (x, px) in row.iter_mut().enumerate() {
                 let s = samples[row_off + x];
-                let hash = splitmix64(((x as u64) | ((y as u64) << 32)) ^ seed_mix);
+                let hash = splitmix64(
+                    (((x + origin_x) as u64) | (((y + origin_y) as u64) << 32)) ^ seed_mix,
+                );
                 let c_idx = ((hash >> 7) & 15) as usize;
                 let rand24 = (hash >> 24) & 0x00ff_ffff;
                 if s.is_interior() {

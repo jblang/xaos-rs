@@ -37,7 +37,11 @@ impl DropHandler for SceneDropHandler {
     }
 
     fn supported_extensions(&self) -> &'static [&'static str] {
-        &["xaos.json", "json"]
+        if cfg!(feature = "export") {
+            &["xaos.json", "json", "png"]
+        } else {
+            &["xaos.json", "json"]
+        }
     }
 
     fn handle_drop(
@@ -45,6 +49,21 @@ impl DropHandler for SceneDropHandler {
         file: &DroppedFile,
         session: &mut SessionController,
     ) -> Result<DropOutcome, String> {
+        #[cfg(feature = "export")]
+        if file.name.to_ascii_lowercase().ends_with(".png") {
+            let scene = if let Some(bytes) = &file.bytes {
+                crate::export::png_io::read_scene(std::io::Cursor::new(bytes))?
+            } else if let Some(path) = &file.path {
+                crate::export::png_io::read_scene_from_png(path)?
+            } else {
+                return Ok(DropOutcome::Ignored);
+            };
+            session.restore_state_with_history(format!("PNG: {}", file.name), scene.state);
+            return Ok(DropOutcome::Handled(Some(format!(
+                "Restored scene from {}",
+                file.name
+            ))));
+        }
         let text = if let Some(ref bytes) = file.bytes {
             String::from_utf8(bytes.clone())
                 .map_err(|_| format!("'{}' is not valid UTF-8", file.name))?
@@ -56,9 +75,15 @@ impl DropHandler for SceneDropHandler {
         };
 
         let scene = SceneFile::from_json(&text)?;
-        let title = scene.meta.title.clone().unwrap_or_else(|| file.name.clone());
+        let title = scene
+            .meta
+            .title
+            .clone()
+            .unwrap_or_else(|| file.name.clone());
         session.restore_state_with_history(format!("Scene: {title}"), scene.state);
-        Ok(DropOutcome::Handled(Some(format!("Loaded scene '{title}'"))))
+        Ok(DropOutcome::Handled(Some(format!(
+            "Loaded scene '{title}'"
+        ))))
     }
 }
 

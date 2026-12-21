@@ -28,12 +28,19 @@ use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
 /// Action emitted by the Examples and Export sections and handled on the main app loop.
 #[derive(Clone, Debug)]
 pub enum ScriptUiAction {
-    LoadExample { title: String, json: String },
+    LoadExample {
+        title: String,
+        json: String,
+    },
     StartRecording,
     StopAndSaveRecording,
     PlayRecorded,
     ToggleConsole,
     OpenScriptDialog,
+    #[cfg(feature = "export")]
+    ExportImage,
+    #[cfg(feature = "export")]
+    ExportAnimation,
 }
 
 /// Shared state synchronizing the Examples and Export sections with `XaosApp`.
@@ -44,6 +51,38 @@ pub struct ScriptUiState {
     pub has_recorded_script: bool,
     pub active_script: Option<String>,
     pub pending_actions: Vec<ScriptUiAction>,
+    #[cfg(feature = "export")]
+    pub export: OfflineExportUi,
+}
+
+#[cfg(feature = "export")]
+#[derive(Clone, Debug)]
+pub struct OfflineExportUi {
+    pub image: crate::export::ImageExportOptions,
+    pub fps: f64,
+    pub video: bool,
+    pub resume: bool,
+    pub crop_preview: bool,
+    pub running: bool,
+    pub progress: f32,
+    pub message: String,
+    pub cancel: Arc<std::sync::atomic::AtomicBool>,
+}
+#[cfg(feature = "export")]
+impl Default for OfflineExportUi {
+    fn default() -> Self {
+        Self {
+            image: Default::default(),
+            fps: 60.0,
+            video: false,
+            resume: false,
+            crop_preview: false,
+            running: false,
+            progress: 0.0,
+            message: String::new(),
+            cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
 }
 
 /// Inspector section for recording and saving `.js` sessions and running scripts.
@@ -156,6 +195,81 @@ impl InspectorSection for ExportInspectorSection {
                 ))
                 .small(),
             );
+        }
+
+        #[cfg(feature = "export")]
+        {
+            let mut g = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            let export = &mut g.export;
+            ui.separator();
+            ui.heading(loc.text_or("export-heading", "Offline Rendering"));
+            ui.add_enabled_ui(!export.running, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(loc.text_or("export-resolution", "Resolution"));
+                    ui.add(egui::DragValue::new(&mut export.image.width).range(1..=65536));
+                    ui.label("×");
+                    ui.add(egui::DragValue::new(&mut export.image.height).range(1..=65536));
+                });
+                egui::ComboBox::from_id_salt("export-aa")
+                    .selected_text(format!("{}×{} SSAA", export.image.aa, export.image.aa))
+                    .show_ui(ui, |ui| {
+                        for aa in [1, 2, 4] {
+                            ui.selectable_value(&mut export.image.aa, aa, format!("{aa}×{aa}"));
+                        }
+                    });
+                ui.checkbox(
+                    &mut export.image.sixteen_bit,
+                    loc.text_or("export-16-bit", "16-bit PNG channels"),
+                );
+                ui.checkbox(
+                    &mut export.image.slowmode,
+                    loc.text_or("export-exact", "Exact mode (no periodicity shortcuts)"),
+                );
+                ui.checkbox(
+                    &mut export.crop_preview,
+                    loc.text_or("export-crop", "Show export crop"),
+                );
+                ui.horizontal(|ui| {
+                    ui.label("FPS");
+                    ui.add(egui::DragValue::new(&mut export.fps).range(1.0..=240.0));
+                });
+                ui.checkbox(
+                    &mut export.video,
+                    loc.text_or("export-video", "Encode MP4 with ffmpeg"),
+                );
+                ui.add_enabled_ui(!export.video, |ui| {
+                    ui.checkbox(
+                        &mut export.resume,
+                        loc.text_or("export-resume", "Resume PNG sequence"),
+                    );
+                });
+                if ui
+                    .button(loc.text_or("cmd-file-export-image", "Export Image…"))
+                    .clicked()
+                {
+                    actions.push(ScriptUiAction::ExportImage);
+                }
+                if ui
+                    .button(loc.text_or("cmd-file-export-animation", "Export Animation…"))
+                    .clicked()
+                {
+                    actions.push(ScriptUiAction::ExportAnimation);
+                }
+            });
+            if export.running {
+                ui.add(egui::ProgressBar::new(export.progress).animate(true));
+                if ui
+                    .button(loc.text_or("export-cancel", "Cancel export"))
+                    .clicked()
+                {
+                    export
+                        .cancel
+                        .store(true, std::sync::atomic::Ordering::Release);
+                }
+            }
+            if !export.message.is_empty() {
+                ui.label(&export.message);
+            }
         }
 
         if !actions.is_empty() {

@@ -105,7 +105,8 @@ unsafe impl<T: Send> Sync for ChunkDesc<T> {}
 unsafe impl<T: Send> Send for ChunkDesc<T> {}
 
 impl WorkerPool {
-    pub(crate) fn new(num_threads: usize) -> Self {
+    /// Creates a reusable pool with at least one thread (the calling thread).
+    pub fn new(num_threads: usize) -> Self {
         let num_threads = num_threads.max(1);
         let state = Arc::new(PoolState {
             next_idx: AtomicUsize::new(0),

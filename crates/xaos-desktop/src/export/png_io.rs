@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! Streaming sRGB PNG output with lossless scene metadata and bounded imports.
+use super::{
+    check_cancel, overlay::CpuOverlay, tiled::TiledRenderer, ExportProgress, ImageExportOptions,
+    ProgressUpdate,
+};
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Seek, Write};
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+use xaos_core::overlay::OverlayScene;
+use xaos_core::scene::SceneFile;
+
+const MAX_METADATA: usize = 4 * 1024 * 1024;
+
+pub fn rgba_bytes(pixels: &[u32]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(pixels.len() * 4);
+    for &c in pixels {
+        bytes.extend_from_slice(&[(c >> 16) as u8, (c >> 8) as u8, c as u8, 255]);
+    }
+    bytes
+}
+
+fn ascii_json(scene: &SceneFile) -> String {
+    // zTXt is Latin-1. JSON Unicode escapes keep all metadata interoperable.
+    let mut out = String::new();
+    for c in scene.to_json().chars() {
+        if c.is_ascii() {
+            out.push(c);
+        } else {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
+        }
+    }
+    out
+}
+
+pub fn encoder<W: Write>(
+    writer: W,
+    scene: &SceneFile,
+    options: &ImageExportOptions,
+) -> Result<png::Writer<W>, String> {
+    options.validate()?;
+    let mut encoder = png::Encoder::new(writer, options.width as u32, options.height as u32);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(if options.sixteen_bit {
+        png::BitDepth::Sixteen
+    } else {
+        png::BitDepth::Eight
+    });
+    encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+    let json = ascii_json(scene);
+    if json.len() > MAX_METADATA {
+        return Err("scene metadata exceeds 4 MiB".into());
+    }
+    encoder
+        .add_ztxt_chunk("xaos-json".into(), json)
+        .map_err(|e| e.to_string())?;
+    encoder.write_header().map_err(|e| e.to_string())
+}
+
+fn band_bytes(pixels: &[u32], sixteen_bit: bool) -> Vec<u8> {
+    let rgba = rgba_bytes(pixels);
+    if sixteen_bit {
+        rgba.into_iter().flat_map(|c| [c, c]).collect()
+    } else {
+        rgba
+    }
+}
+
+pub fn export_png(
+    path: &Path,
+    scene: &SceneFile,
+    options: &ImageExportOptions,
+    overlay: Option<&OverlayScene>,
+    cancel: &AtomicBool,
+    progress: &dyn ExportProgress,
+) -> Result<(), String> {
+    let mut renderer = TiledRenderer::new(scene, options, cancel)?;
+    let rect = renderer.rect.clone();
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    {
+        let mut writer = encoder(BufWriter::new(temp.as_file_mut()), scene, options)?;
+        {
+            let mut stream = writer.stream_writer().map_err(|e| e.to_string())?;
+            let mut compositor = CpuOverlay::new();
+            renderer.render_bands(cancel, |y, band| {
+                check_cancel(cancel)?;
+                let mut composited;
+                let pixels = if let Some(overlay) = overlay {
+                    composited = band.to_vec();
+                    compositor.paint_band(
+                        overlay,
+                        &rect,
+                        scene.state.angle_rad,
+                        options.width,
+                        options.height,
+                        y,
+                        &mut composited,
+                    );
+                    &composited
+                } else {
+                    band
+                };
+                stream
+                    .write_all(&band_bytes(pixels, options.sixteen_bit))
+                    .map_err(|e| e.to_string())?;
+                progress.update(ProgressUpdate {
+                    completed: (y + band.len() / options.width) as u64,
+                    total: Some(options.height as u64),
+                    message: "Rendering image".into(),
+                });
+                Ok(())
+            })?;
+            stream.finish().map_err(|e| e.to_string())?;
+        }
+        writer.finish().map_err(|e| e.to_string())?;
+    }
+    check_cancel(cancel)?;
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    temp.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn write_frame(
+    path: &Path,
+    scene: &SceneFile,
+    options: &ImageExportOptions,
+    pixels: &[u32],
+) -> Result<(), String> {
+    if pixels.len() != options.width * options.height {
+        return Err("invalid frame buffer size".into());
+    }
+    let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))
+        .map_err(|e| e.to_string())?;
+    {
+        let mut writer = encoder(BufWriter::new(temp.as_file_mut()), scene, options)?;
+        writer
+            .write_image_data(&band_bytes(pixels, options.sixteen_bit))
+            .map_err(|e| e.to_string())?;
+        writer.finish().map_err(|e| e.to_string())?;
+    }
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    temp.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn read_scene_from_png(path: &Path) -> Result<SceneFile, String> {
+    read_scene(BufReader::new(File::open(path).map_err(|e| e.to_string())?))
+}
+
+pub fn read_scene<R: std::io::BufRead + Seek>(input: R) -> Result<SceneFile, String> {
+    // read_info stops at IDAT; no allocation for a potentially huge image is needed.
+    let decoder = png::Decoder::new_with_limits(
+        input,
+        png::Limits {
+            bytes: MAX_METADATA * 2,
+        },
+    );
+    let reader = decoder
+        .read_info()
+        .map_err(|e| format!("invalid PNG: {e}"))?;
+    let info = reader.info();
+    for chunk in &info.compressed_latin1_text {
+        if chunk.keyword == "xaos-json" {
+            let mut chunk = chunk.clone();
+            chunk
+                .decompress_text_with_limit(MAX_METADATA)
+                .map_err(|e| e.to_string())?;
+            return SceneFile::from_json(&chunk.get_text().map_err(|e| e.to_string())?);
+        }
+    }
+    for chunk in &info.uncompressed_latin1_text {
+        if chunk.keyword == "xaos-json" {
+            if chunk.text.len() > MAX_METADATA {
+                return Err("scene metadata exceeds 4 MiB".into());
+            }
+            return SceneFile::from_json(&chunk.text);
+        }
+    }
+    Err("PNG contains no xaos-json scene metadata".into())
+}

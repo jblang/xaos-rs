@@ -13,7 +13,7 @@ See the [README](../README.md) for the first launch and basic controls. Run the 
 | Effects | Enable rotation, antialiasing, dynamic resolution, edge detection, embossing, pseudo-3D, stereograms, motion blur, and starfield effects. |
 | Examples | Browse rendered thumbnails, filter by title or author, and load bundled example scenes. |
 | Bookmarks | Save the current position and browse saved locations as thumbnail cards. Click to load; right-click to copy the position URL or remove a bookmark. |
-| Export | Record and save JavaScript sessions, play recordings, load scripts, and open the JS Console. Offline image/video export is planned. |
+| Export | Record JavaScript sessions, run scripts, export full-quality PNGs, and render animation sequences or MP4 video. |
 
 The desktop interface provides eight Inspector tabs, native menus, a searchable Command Palette, fullscreen and Zen modes, and persistent preferences. Translations include 29 locales with English fallback.
 
@@ -107,4 +107,79 @@ await xaos.waitComplete();
 
 Use strings for coordinates that need more precision than JavaScript numbers provide. Scripts can also change formulas and palettes, animate Julia seeds and rotation, and draw text and line overlays. See [types/xaos.d.ts](../types/xaos.d.ts) for API declarations and [the bundled tutorials](../crates/xaos-desktop/assets/tutorials) for examples. The declared `setUserFormula` API currently rejects calls; the formula compiler is planned.
 
-Tutorials are available from the menus, with playback controls for pausing, restarting, seeking, and speed. Use `Examples` to browse bundled scenes and `Export` for scripts and session recording. Offline image/video rendering and export remain planned.
+Tutorials are available from the menus, with playback controls for pausing, restarting, seeking, and speed. Use `Examples` to browse bundled scenes and `Export` for scripts, session recording, and offline image/video rendering.
+
+
+## Offline rendering and export
+
+The `Export` Inspector tab controls resolution, 1×/2×/4× SSAA, PNG channel depth,
+exact mode, animation FPS, resume, and optional MP4 encoding. Enable **Show export
+crop** to preview the area captured at the selected aspect ratio. The File menu
+also offers **Export Image…**, **Export Animation…**, and **Save PNG…**. Export
+runs on a background worker with progress and cancellation; Save PNG uses the
+canvas pixel dimensions. Animation export asks for a JavaScript script and an
+output folder (or MP4 file).
+
+Headless commands run before any display is initialized:
+
+```sh
+cargo run --release -- render-image --scene scene.xaos.json -o poster.png --width 7680 --height 4320 --aa 2
+cargo run --release -- render-anim --script tour.js -o frames --width 1920 --height 1080 --fps 60
+cargo run --release -- render-anim --script tour.js -o frames --width 1920 --height 1080 --fps 60 --resume
+cargo run --release -- render-anim --script tour.js --video tour.mp4 --fps 30
+```
+
+For a build without desktop dependencies, use `--no-default-features --features
+cli,scripting` before `--`. `render-image` also accepts an exported PNG as its
+`--scene` input. Each PNG includes compressed `xaos-json` metadata containing
+lossless coordinates, formula, palette, and filters, plus an sRGB profile chunk.
+Open or drop the PNG into the studio to restore the scene. Hiding notification
+messages preserves tutorial subtitles in exports, as it does in the UI. Metadata imports are
+limited to 4 MiB and do not decode the image into RAM.
+
+Still PNGs use halo-padded tiles and stream scanline bands. Stereograms use
+full-width rows with absolute random seeds; Pseudo-3D uses full-height column
+strips and a temporary disk spool. Rotation is evaluated analytically, dynamic
+resolution is bypassed, and a deep-zoom reference orbit/BLA is shared across all
+tiles. Precision selection uses output pixel spacing, including supersamples, so
+large posters enter perturbation mode before adjacent coordinates lose precision.
+Spatial filters operate on center samples with supersampled colors.
+`--slowmode` (alias `--exact`) disables periodicity shortcuts; every output pixel
+is evaluated regardless of this setting. `--tile-size` changes working geometry.
+The CLI preserves the scene's framing; the GUI crops within the visible canvas.
+
+Animation starts at virtual time zero and advances exactly `1 / fps` between
+frames. Offline `Math.random()` uses a fixed seed, and `Date` uses virtual time
+from the Unix epoch, keeping random choices and timestamps repeatable on resume. By default it includes the final script state and stops when the script
+finishes. `--duration SECONDS` instead requests `ceil(seconds * fps)` frames;
+`--max-frames` defaults to 216000 and bounds infinite scripts. Subtitles (including
+Unicode), vector lines, grids, and screen blanking are composited on the CPU.
+Subtitles scale with output resolution and use the UI’s padded, dark rounded
+panels, including larger centered tutorial titles.
+Consecutive identical states copy the preceding PNG without fractal evaluation;
+motion blur consumes the full virtual frame duration at every FPS and advances
+until convergence before copies begin. `xaos.waitComplete()`
+also waits for motion blur to settle, so iteration-by-iteration tutorials keep the
+same transition pacing as interactive playback.
+
+A sequence writes `frame0000.png`, … and atomically updates `xaos-render.json`
+after each frame. Resume checks scene, script, settings, and frame checksums,
+then repairs from the first missing or damaged frame. Virtual time is replayed
+from zero; temporal frames are recomputed during replay to reconstruct the exact
+blur accumulator. Cached pixels track their rendered scene independently of
+replayed frames, including when a script disables blur and changes view.
+This can take longer than a finite warm-up but matches an
+uninterrupted render. Cancellation keeps completed frames and removes partial
+files. Choose a new directory or `--resume` when a render already exists.
+
+`--video FILE.mp4` requires `ffmpeg` on PATH and pipes RGBA directly to H.264,
+without intermediate PNGs. Width and height must be even. Video does not support
+resume. Output is published only after ffmpeg exits successfully.
+
+`--sixteen-bit` writes 16-bit PNG channels by promoting the engine's 8-bit sRGB
+colors; it does not add color precision. Optional `--features extra-formats`
+enables lossless `.webp`, and `--features hdr` enables linear-float `.exr`, selected
+by the `render-image` output extension. These optional formats use a full frame
+buffer and currently convert the engine's display colors, rather than retaining
+unclipped HDR lighting or a smooth-potential channel. PNG is the bounded-memory,
+scene-reproducible export format. Core remains free of external dependencies.

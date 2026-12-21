@@ -20,6 +20,8 @@
 
 pub mod bundled_assets;
 pub mod commands;
+#[cfg(feature = "export")]
+pub mod export;
 pub mod gui;
 pub mod i18n;
 pub mod scripting;

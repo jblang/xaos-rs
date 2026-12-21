@@ -209,8 +209,7 @@ impl ScriptHost for NoopScriptHost {
 
 /// Fast event-driven dry-run computing the exact virtual-clock duration of a finite script.
 /// Returns `None` for open-ended/infinite scripts, errors, or scripts exceeding the event/time cap.
-fn estimate_script_duration(source: &str, localizer: &Localizer) -> Option<f64> {
-    let mut ctx = build_sandboxed_context().ok()?;
+fn estimate_script_duration(source: &str, localizer: &Localizer, offline: bool) -> Option<f64> {
     let cancel_flag = Arc::new(AtomicBool::new(false));
     let bridge = Rc::new(RefCell::new(BridgeState::new(
         cancel_flag,
@@ -224,6 +223,7 @@ fn estimate_script_duration(source: &str, localizer: &Localizer) -> Option<f64> 
         b.i18n_lookup = Some(Rc::new(move |key: &str| owned.text_or(key, key)));
     }
 
+    let mut ctx = build_sandboxed_context_with_clock(offline.then(|| Rc::clone(&bridge))).ok()?;
     let wrapped = format!("(async () => {{\n{source}\n}})();");
     let _guard = BridgeGuard::enter(&bridge);
     ctx.eval(Source::from_bytes(wrapped.as_bytes())).ok()?;
@@ -845,8 +845,30 @@ fn make_line_handle(line_id: u32, ctx: &mut Context) -> JsResult<JsValue> {
     Ok(obj.into())
 }
 
+/// Offline Date/Date.now use the same virtual time as sleep and morph tracks.
+struct ScriptVirtualClock(Rc<RefCell<BridgeState>>);
+impl boa_engine::context::Clock for ScriptVirtualClock {
+    fn now(&self) -> boa_engine::context::time::JsInstant {
+        let seconds = self.0.borrow().clock.now().max(0.0);
+        let duration = std::time::Duration::from_secs_f64(seconds);
+        boa_engine::context::time::JsInstant::new(duration.as_secs(), duration.subsec_nanos())
+    }
+}
+
 fn build_sandboxed_context() -> JsResult<Context> {
-    let mut ctx = Context::default();
+    build_sandboxed_context_with_clock(None)
+}
+
+fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) -> JsResult<Context> {
+    let mut ctx = if let Some(bridge) = bridge {
+        let mut ctx = Context::builder().clock(Rc::new(ScriptVirtualClock(bridge))).build()?;
+        // Fixed, non-cryptographic PRNG for reproducible animation replay.
+        ctx.eval(Source::from_bytes(br#"Math.random = (() => {
+            let seed = 0x58414f53;
+            return () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+        })();"#))?;
+        ctx
+    } else { Context::default() };
     ctx.runtime_limits_mut()
         .set_loop_iteration_limit(LOOP_ITERATION_LIMIT);
     ctx.runtime_limits_mut()
@@ -1997,6 +2019,7 @@ pub struct BoaScriptRuntime {
     active_script: Option<(String, String)>,
     initial_state: Option<SessionState>,
     total_duration_secs: Option<f64>,
+    offline: bool,
     running: bool,
     last_error: Option<String>,
 }
@@ -2031,9 +2054,15 @@ impl BoaScriptRuntime {
             active_script: None,
             initial_state: None,
             total_duration_secs: None,
+            offline: false,
             running: false,
             last_error: None,
         }
+    }
+
+    /// Uses seeded randomness and virtual Date time for repeatable offline renders.
+    pub fn for_offline() -> Self {
+        Self { offline: true, ..Self::new() }
     }
 
     #[inline]
@@ -2146,7 +2175,8 @@ impl BoaScriptRuntime {
         self.last_error = None;
         overlay.display();
 
-        let mut ctx = build_sandboxed_context().map_err(|e| e.to_string())?;
+        let mut ctx = build_sandboxed_context_with_clock(self.offline.then(|| Rc::clone(&self.bridge)))
+            .map_err(|e| e.to_string())?;
         {
             let mut b = self.bridge.borrow_mut();
             b.clock.reset();
@@ -2209,7 +2239,7 @@ impl BoaScriptRuntime {
         };
         if recompute_duration {
             self.total_duration_secs = if has_work {
-                estimate_script_duration(&src_s, localizer)
+                estimate_script_duration(&src_s, localizer, self.offline)
             } else {
                 Some(0.0)
             };
@@ -2564,7 +2594,7 @@ mod tests {
         rt.load_script("sub_line", script, &mut session, &mut overlay, &loc)
             .expect("loads");
         assert_eq!(overlay.subtitles.len(), 1);
-        assert_eq!(overlay.subtitles[0].text, "Inspector");
+        assert_eq!(overlay.subtitles[0].text, loc.text("ui-inspector"));
         assert_eq!(overlay.lines.len(), 1);
 
         rt.tick(0.5, &mut session, &mut overlay, &loc, true);

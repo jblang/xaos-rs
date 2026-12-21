@@ -74,8 +74,9 @@ pub fn paste_from_clipboard() -> Result<String, String> {
 pub fn open_file_dialog() -> Option<PathBuf> {
     rfd::FileDialog::new()
         .set_title("Open Fractal File")
-        .add_filter("XaoS Files", &["json", "js", "toml", "pal"])
+        .add_filter("XaoS Files", &["json", "js", "toml", "pal", "png"])
         .add_filter("JSON Scenes", &["json"])
+        .add_filter("Exported PNG Scenes", &["png"])
         .add_filter("Palettes", &["toml", "pal"])
         .pick_file()
 }

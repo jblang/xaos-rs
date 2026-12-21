@@ -38,6 +38,9 @@ mod stub {
         pub fn new() -> Self {
             Self
         }
+        pub fn for_offline() -> Self {
+            Self
+        }
         pub fn is_running(&self) -> bool {
             false
         }

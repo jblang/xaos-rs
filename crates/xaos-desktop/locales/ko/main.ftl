@@ -466,3 +466,16 @@ scripts-console-tooltip = JS 콘솔 전환 (Cmd/Ctrl+Shift+J)
 scripts-playing = 재생 중: { $name }
 scripts-examples-heading = 예제 장면 ({ $count })
 scripts-filter-hint = 제목 또는 작성자로 예제 필터링...
+
+# Offline rendering and export (English fallback)
+cmd-file-export-image = Export Image…
+cmd-file-export-animation = Export Animation…
+cmd-file-save-png = Save PNG…
+export-heading = Offline Rendering
+export-resolution = Resolution
+export-16-bit = 16-bit PNG channels
+export-exact = Exact mode (no periodicity shortcuts)
+export-crop = Show export crop
+export-video = Encode MP4 with ffmpeg
+export-resume = Resume PNG sequence
+export-cancel = Cancel export

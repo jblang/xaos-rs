@@ -300,6 +300,10 @@ impl XaosApp {
             ))))
             .expect("julia explorer overlay must register cleanly");
 
+        #[cfg(feature = "export")]
+        overlay_registry.register_overlay(Box::new(inspector::export_crop::ExportCropOverlay(Arc::clone(&script_ui_state))))
+            .expect("export crop overlay must register cleanly");
+
         let mut drop_registry = DropRegistry::new();
         drop_registry
             .register_handler(Box::new(crate::gui::SceneDropHandler))
@@ -607,8 +611,153 @@ impl XaosApp {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
             UiEffect::CustomAction { id } => {
+                #[cfg(feature = "export")]
+                if matches!(id.as_str(), "file.export-image" | "file.export-animation" | "file.save-png") {
+                    self.active_tab = InspectorTab::Export;
+                    self.inspector_open = true;
+                    self.start_offline_export(ctx, id == "file.export-animation", id == "file.save-png");
+                    return;
+                }
                 self.show_toast(format!("Executed '{id}'"));
             }
+        }
+    }
+
+    #[cfg(feature = "export")]
+    fn start_offline_export(&mut self, ctx: &egui::Context, animation: bool, quick: bool) {
+        use crate::export::{
+            anim::{export_animation, AnimExportOptions},
+            export_image, ProgressUpdate,
+        };
+        let settings = self
+            .script_ui_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .export
+            .clone();
+        if settings.running {
+            self.show_toast("An export is already running");
+            return;
+        }
+        let mut image = settings.image.clone();
+        if quick {
+            image.width = self.last_fb_size.0.max(1);
+            image.height = self.last_fb_size.1.max(1);
+            image.aa = 1;
+        }
+        if let Err(error) = image.validate() {
+            self.show_toast(error);
+            return;
+        }
+        let script = if animation {
+            let Some(path) = rfd::FileDialog::new()
+                .set_title("Choose animation script")
+                .add_filter("JavaScript", &["js"])
+                .pick_file()
+            else {
+                return;
+            };
+            match std::fs::read_to_string(&path) {
+                Ok(source) => Some(source),
+                Err(error) => {
+                    self.show_toast(format!("Cannot read script: {error}"));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        let output = if animation && !settings.video {
+            rfd::FileDialog::new()
+                .set_title("Choose frame output directory")
+                .pick_folder()
+        } else {
+            rfd::FileDialog::new()
+                .set_title("Export fractal")
+                .set_file_name(if animation {
+                    "xaos-animation.mp4"
+                } else {
+                    "xaos-image.png"
+                })
+                .add_filter(
+                    if animation { "MP4" } else { "PNG" },
+                    if animation { &["mp4"] } else { &["png"] },
+                )
+                .save_file()
+        };
+        let Some(output) = output else {
+            return;
+        };
+        let mut state = self.session.state().clone();
+        // Crop inside the visible complex rectangle using the same aspect ratio
+        // as ExportCropOverlay, including when the window has a different shape.
+        let rect = state
+            .viewport
+            .complex_rect(self.last_fb_size.0.max(1), self.last_fb_size.1.max(1));
+        let aspect = image.width as f64 / image.height as f64;
+        state.viewport.span_x = rect.width().min(rect.height() * aspect);
+        state.viewport.span_y = rect.height().min(rect.width() / aspect);
+        let scene = SceneFile::from_session_state(state, SceneMeta::default());
+        let overlay = self.overlay_scene.clone();
+        let locale = self.localizer.active_locale().to_string();
+        let shared = Arc::clone(&self.script_ui_state);
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        {
+            let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
+            g.export.running = true;
+            g.export.progress = 0.0;
+            g.export.message = "Starting export…".into();
+            g.export.cancel = Arc::clone(&cancel);
+        }
+        let repaint = ctx.clone();
+        let worker_shared = Arc::clone(&shared);
+        let spawned = std::thread::Builder::new()
+            .name("xaos-export".into())
+            .spawn(move || {
+                let progress = |p: ProgressUpdate| {
+                    let mut g = worker_shared.lock().unwrap_or_else(|e| e.into_inner());
+                    g.export.progress = p
+                        .total
+                        .map_or(0.0, |total| p.completed as f32 / total.max(1) as f32);
+                    g.export.message = format!("{}: {}", p.message, p.completed);
+                    repaint.request_repaint();
+                };
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    if let Some(source) = script {
+                        let options = AnimExportOptions {
+                            image,
+                            fps: settings.fps,
+                            resume: settings.resume && !settings.video,
+                            video: if settings.video {
+                                Some(output.clone())
+                            } else {
+                                None
+                            },
+                            locale,
+                            ..Default::default()
+                        };
+                        export_animation(&output, &scene, &source, &options, &cancel, &progress)
+                            .map(|_| ())
+                    } else {
+                        export_image(&output, &scene, &image, Some(&overlay), &cancel, &progress)
+                    }
+                }))
+                .unwrap_or_else(|_| Err("Export worker failed".into()));
+                let mut g = worker_shared.lock().unwrap_or_else(|e| e.into_inner());
+                g.export.running = false;
+                g.export.message = match result {
+                    Ok(()) => {
+                        g.export.progress = 1.0;
+                        format!("Saved {}", output.display())
+                    }
+                    Err(error) => error,
+                };
+                repaint.request_repaint();
+            });
+        if let Err(error) = spawned {
+            let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
+            g.export.running = false;
+            g.export.message = format!("Cannot start export: {error}");
         }
     }
 
@@ -630,7 +779,7 @@ impl XaosApp {
         }
     }
 
-    fn process_script_ui_actions(&mut self) {
+    fn process_script_ui_actions(&mut self, _ctx: &egui::Context) {
         let actions: Vec<ScriptUiAction> = {
             let mut g = self
                 .script_ui_state
@@ -672,6 +821,10 @@ impl XaosApp {
                 ScriptUiAction::ToggleConsole => {
                     self.js_console.toggle();
                 }
+                #[cfg(feature = "export")]
+                ScriptUiAction::ExportImage => self.start_offline_export(_ctx, false, false),
+                #[cfg(feature = "export")]
+                ScriptUiAction::ExportAnimation => self.start_offline_export(_ctx, true, false),
                 ScriptUiAction::OpenScriptDialog => {
                     if let Some(path) = platform::open_file_dialog() {
                         let dropped = DroppedFile::from_path(path);
@@ -1683,6 +1836,12 @@ impl XaosApp {
 }
 
 impl eframe::App for XaosApp {
+    fn on_exit(&mut self) {
+        #[cfg(feature = "export")]
+        self.script_ui_state.lock().unwrap_or_else(|e|e.into_inner()).export.cancel
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = Instant::now();
         let dt = now.duration_since(self.last_tick).as_secs_f64().min(0.1);
@@ -1770,7 +1929,7 @@ impl eframe::App for XaosApp {
                 }
             }
         }
-        self.process_script_ui_actions();
+        self.process_script_ui_actions(ctx);
         let render_complete = self.last_completed_gen >= self.request_gen
             && !self.session.dirty_flags().any()
             && !self.session.last_stats().incomplete

@@ -1,6 +1,6 @@
 # Plan 07: Offline Rendering & Export
 
-- **Status:** Planned
+- **Status:** Implemented (see implementation notes below)
 - **XaoS References:** `src/ui-hlp/render.cpp`, `src/ui/image_qt.cpp`, `src/ui-hlp/menu.cpp` (`Save as PNG`, `Render`, `Render Image`)
 - **Dependencies:** [01](01-desktop-gui-and-i18n.md) (UI expansion), [04](04-image-filter-pipeline.md), [05](05-navigation-autopilot-and-history.md), [06](06-js-scripting-json-scenes-and-tutorials.md)
 - **Target Modules:** `src/export/`, `src/gui/inspector/export_section.rs`
@@ -73,3 +73,51 @@ XaoS supports saving the current frame as PNG and offline rendering of `.xaf` an
 - **Tiled seam check**: Render a 1024×1024 image with Emboss and Sobel enabled both untiled and as 4×4 tiles with halo padding; assert byte-for-byte equality.
 - **Animation determinism**: Render a short `.js` clip twice with virtual clock stepping and assert identical frame hashes; verify static-frame deduplication skips fractal evaluation during `sleep(...)`.
 - **Resume test**: Interrupt an animation render midway and resume from manifest; confirm missing frames complete with zero corruption.
+
+
+## Implementation notes
+
+Implemented in `crates/xaos-desktop/src/export/` with optional `export`, `cli`,
+`overlay-cpu`, `hdr`, and `extra-formats` features. Default desktop builds include
+export and CLI; a display-free build uses `--no-default-features --features
+cli,scripting`. The zero-dependency core exposes its worker pool and adds absolute
+coordinate entry points for deterministic starfield/stereogram tiles.
+
+All four phases are wired through CLI commands and the Export Inspector, native
+File menu/command registry, live crop overlay, and PNG scene drop/open handler.
+Regression coverage includes deep-coordinate/Unicode metadata, 16-bit/sRGB PNG,
+1024×1024 Sobel+Emboss seams, strip/global random filter seams, rotation and SSAA,
+Unicode overlay bands, deterministic deduplication, cancellation, corruption
+repair, exact temporal resume, optional formats, and video pipe lifecycle/errors.
+
+Deliberate implementation choices and current limits:
+
+- Offline JavaScript uses seeded randomness and virtual `Date` time.
+  `waitComplete()` includes motion-blur convergence, matching UI render completion
+  so tutorials such as `mset.js` retain their iteration-step pacing. Offline blur
+  uses the full virtual frame duration without interactive timestep clamps.
+- Temporal resume replays from frame zero to reconstruct the exact accumulator,
+  instead of approximating it with an N-frame warm-up. Non-temporal frames before
+  the resume index only advance script/session time.
+- Static frames use atomic file copies. Full-size frame comparison is avoided by
+  scene/overlay state signatures; the existing motion-blur accumulator retains its
+  own source cache. Animated rendering uses full frame buffers.
+- Resume validates the state represented by cached pixels independently of skipped
+  replay frames, including scripts that toggle temporal effects.
+- Precision selection uses output sample spacing, including SSAA, and shares the
+  core renderer’s perturbation threshold.
+- Notification visibility does not hide tutorial subtitles in exported images.
+- 3D strips transpose through a temporary disk spool; local-filter bands stream
+  directly to PNG. All offline rotation uses exact analytic coordinates.
+- CPU overlays use tiny-skia and cosmic-text, with system font fallback. Identical
+  text output across machines requires identical installed fonts.
+- 16-bit PNG promotes the engine's 8-bit colors; EXR currently stores linear RGB
+  converted from display colors. Unclipped HDR lighting and a smooth-potential EXR
+  channel remain follow-up work. WebP/EXR use full frame buffers and do not embed
+  PNG scene metadata.
+- `--slowmode` disables periodicity; spatial effects use center-sample potentials
+  and supersampled colors. The offline path evaluates every pixel without solid
+  guesses or interactive budgets.
+- Video is H.264/MP4 via external ffmpeg; resume is available for PNG sequences.
+
+See `docs/usage.md` for commands, framing, output safety, and feature details.
