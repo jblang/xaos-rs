@@ -21,7 +21,7 @@
 - **Undo / Redo (`u`):** 256-level history stack covering view, formula, coloring, palette, filters, and parameters.
 - **Non-Destructive Overlays:**
   - Cartesian coordinate grid (`g`).
-  - Status (`/`) and Ministatus (`l`) HUD overlays.
+  - Status (`/`) overlay and telemetry HUD (`l`).
   - Transient notification/message queue with auto-expiration and `Hide Messages` (`v`).
   - Vector line & subtitle overlay layer (shared with [06](06-js-scripting-json-scenes-and-tutorials.md) tutorials).
 - **Position URL Sharing & Persistent Config:** `Copy position URL` / open position URL, plus saving/loading user preferences (`config.toml`).
@@ -70,7 +70,7 @@
 - `src/overlay/cpu_render.rs` (`#[cfg(feature = "overlay-cpu")]`) — Renders `OverlayScene` onto `[u32]` buffers using `tiny-skia` + `cosmic-text`.
 
 ### UI Integration (Expanding Plan 01)
-- Registers `Edit → Undo/Redo`, `Copy position URL`, `Autopilot`, `Cartesian Grid`, `Status/Ministatus`, `Hide Messages`, and `Preferences` in Plan [01](01-desktop-gui-and-i18n.md)'s lean OS menu bar and `CommandRegistry`.
+- Registers `Edit → Undo/Redo`, `Copy position URL`, `Autopilot`, `Cartesian Grid`, `Status`, `Telemetry HUD`, `Hide Messages`, and `Preferences` in Plan [01](01-desktop-gui-and-i18n.md)'s lean OS menu bar and `CommandRegistry`.
 - Extends Plan 01's **`View` Inspector tab** with the **Visual Undo/Redo History Filmstrip**, thumbnail **Location Bookmarks / Favorites shelf**, Autopilot, and rotation dial; renders `OverlayScene` (Cartesian grid, expiring toast messages, status layer) via `CanvasOverlay` in `egui`/`wgpu`; and adds `src/gui/prefs_dialog.rs`.
 
 ## 5. Implementation Phases
@@ -78,7 +78,7 @@
 1. Extend Plan 01's `SessionState` + `SessionController` with drag-rotate, fixed-step zoom, and cooperative mid-frame cancellation (`Arc<AtomicBool>` in `calculate_interleaved`, `btrace`, and `refine_interior_pixels`).
 2. Add `HistoryStack` (256-entry `Arc`-backed Undo/Redo with gesture coalescing).
 3. Implement sample-space entropy `Autopilot` tuned across Mandelbrot, Multibrots, Julia, and deep perturbation zooms.
-4. Build declarative `OverlayScene` (Cartesian grid, status/ministatus, expiring toast messages, vector line & subtitle primitives) + optional `overlay-cpu` rasterizer.
+4. Build declarative `OverlayScene` (Cartesian grid, status, expiring toast messages, vector line & subtitle primitives) + optional `overlay-cpu` rasterizer.
 5. Add `UserConfig` (`serde` + `toml` + `directories`), position URL encoder/decoder (`url` + `arboard`), and register Undo/Redo filmstrip, bookmarks shelf, `OverlayScene`, Autopilot, and Preferences UI in Plan 01's shell.
 
 ## 6. Testing & Verification

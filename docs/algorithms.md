@@ -1,199 +1,179 @@
 # Algorithms in xaos-rs
 
-`xaos-rs` combines XaoS's classic real-time dynamic-programming (DP) pixel-reuse engine with modern deep-zoom perturbation theory, Bilinear Approximation (BLA), pure-Rust arbitrary-precision fixed-point arithmetic, and a zero-dependency `std` work-stealing thread pool.
+This document explains the mathematical and algorithmic principles behind `xaos-rs`: its precision regimes, dynamic-programming pixel reuse, boundary tracing, fractal evaluation across 32 formulas and 7 conformal planes, arbitrary-precision arithmetic, deep-zoom perturbation theory and Bilinear Approximation (BLA), continuous and perceptual coloring, image/sample filtering, sample-space autopilot, vector overlay geometry, and zoom-compensated animation morphing.
 
-This document describes every algorithm implemented across the codebase, along with its exact formulas, thresholds, data structures, complexity, and source references.
+For exact equations and external references for every built-in formula and plane, see [formulas.md](formulas.md). For crate boundaries, the complete module map, struct memory layouts, threading and mailbox protocols, `WorkerPool` design, and SIMD/cache/LUT implementation optimizations, see [architecture.md](architecture.md).
 
 ## Table of Contents
 
 1. [End-to-End Frame Rendering Pipeline](#1-end-to-end-frame-rendering-pipeline)
-2. [Per-Axis Dynamic Programming Pixel Reuse (XaoS Algorithm)](#2-per-axis-dynamic-programming-pixel-reuse-xaos-algorithm)
-3. [Coalesced Copying, Interleaved Scheduling, Solid Guessing & Gap Filling](#3-coalesced-copying-interleaved-scheduling-solid-guessing--gap-filling)
-4. [Queue-Based Parallel Boundary Tracing](#4-queue-based-parallel-boundary-tracing)
-5. [Standard `f64` Mandelbrot Evaluation](#5-standard-f64-mandelbrot-evaluation)
-6. [Arbitrary-Precision Fixed-Point Arithmetic (`BigFixed`)](#6-arbitrary-precision-fixed-point-arithmetic-bigfixed)
+2. [Per-Axis Dynamic Programming Pixel Reuse & Generalized Symmetry](#2-per-axis-dynamic-programming-pixel-reuse--generalized-symmetry)
+3. [Interleaved Binary-Subdivision Scheduling, Solid Guessing & Gap Filling](#3-interleaved-binary-subdivision-scheduling-solid-guessing--gap-filling)
+4. [Queue-Based Boundary Tracing](#4-queue-based-boundary-tracing)
+5. [Escape-Time & Convergent Evaluation, 32-Formula Library, Conformal Planes & Analytic DE](#5-escape-time--convergent-evaluation-32-formula-library-conformal-planes--analytic-de)
+6. [Arbitrary-Precision Fixed-Point Arithmetic](#6-arbitrary-precision-fixed-point-arithmetic)
 7. [Deep-Zoom Perturbation Theory, Rescaling, Zhuoran Rebasing & BLA](#7-deep-zoom-perturbation-theory-rescaling-zhuoran-rebasing--bla)
-8. [Continuous Smooth Coloring & Fast Palette Lookup](#8-continuous-smooth-coloring--fast-palette-lookup)
-9. [Keyframe Cache, Zoom Kinematics & Adaptive Iterations](#9-keyframe-cache-zoom-kinematics--adaptive-iterations)
-10. [Persistent Pure-`std` Work-Stealing Thread Pool](#10-persistent-pure-std-work-stealing-thread-pool)
-11. [Summary of Key Thresholds & Constants](#11-summary-of-key-thresholds--constants)
+8. [Continuous Smooth Coloring, Perceptual Color Spaces & Procedural Palettes](#8-continuous-smooth-coloring-perceptual-color-spaces--procedural-palettes)
+9. [Keyframe Similarity Matching, Zoom Kinematics & Adaptive Iterations](#9-keyframe-similarity-matching-zoom-kinematics--adaptive-iterations)
+10. [Two-Stage Sample & Image Filtering Principles](#10-two-stage-sample--image-filtering-principles)
+11. [Entropy-Guided Autopilot, Arbitrary-Precision Grid Projection & Vector Line Rasterization](#11-entropy-guided-autopilot-arbitrary-precision-grid-projection--vector-line-rasterization)
+12. [Virtual-Clock Animation & Zoom-Compensated View Morphing](#12-virtual-clock-animation--zoom-compensated-view-morphing)
+13. [Summary of Algorithmic Thresholds & Mathematical Constants](#13-summary-of-algorithmic-thresholds--mathematical-constants)
 
 ---
 
 ## 1. End-to-End Frame Rendering Pipeline
 
-**Source:** `src/zoom/mod.rs` (`ZoomEngine::render_frame`)
-
-Each frame operates on a double-buffered grid of continuous `FractalSample` values (`curr_samples` / `prev_samples`) rather than packed RGB pixels. RGB conversion happens once at the end of the frame so coloring operations never trigger recomputation.
+Rather than rendering straight into RGB pixels, each frame computes a grid of continuous escape samples (integer iteration count plus normalized fractional escape, and optional orbit-end state or distance estimate). Palette resolution occurs once after spatial reuse and sampling finish, decoupling iteration cost from color manipulation.
 
 ```mermaid
 flowchart TD
-    Start["render_frame(rect, time_budget)"] --> Mode{"pixel_step < 1e-13?"}
-    Mode -->|"No"| Std["Standard f64 SIMD (periodicity on)"]
+    Start["Begin frame (viewport, time budget)"] --> Mode{"Perturbation eligible and (forced or pixel_step < 1e-13)?"}
+    Mode -->|"No"| Std["Standard f64 evaluation (adaptive periodicity)"]
     Mode -->|"Yes"| Rescale{"half_width < 1e-130?"}
-    Rescale -->|"No"| Pert["Unscaled perturbation"]
-    Rescale -->|"Yes"| PertS["Rescaled perturbation (u = dz / scale)"]
+    Rescale -->|"No"| Pert["Unscaled perturbation + BLA"]
+    Rescale -->|"Yes"| PertS["Rescaled perturbation (u = dz / s) + BLA"]
 
-    Std --> Reset{"needs_full_reset?"}
+    Std --> Reset{"Full-frame reset required?"}
     Pert --> Reset
     PertS --> Reset
 
-    Reset -->|"Yes"| Btrace["Fast Path A: render_btrace_with_retry (up to 3 attempts)"]
-    Btrace --> SaveA["Save state, resolve_pixels, maybe_record keyframe"]
+    Reset -->|"Yes"| AuxR{"Auxiliary orbit state or DE needed?"}
+    AuxR -->|"Yes"| FullAux["Full-frame evaluation with aux / DE"]
+    AuxR -->|"No"| BtOk{"Simply-connected boundary tracing eligible?"}
+    BtOk -->|"Yes"| Btrace["Boundary tracing (+ real-axis symmetry)"]
+    BtOk -->|"No"| Direct["Direct full-frame evaluation"]
+    FullAux --> Fin["Resolve palette, record keyframe, update EMA"]
+    Btrace --> Fin
+    Direct --> Fin
 
-    Reset -->|"No"| Prep["Swap buffers, KeyframeCache::try_restore, rebase offsets"]
-    Prep --> DP["Step 1: plan_axis_approximation (X and Y with y = 0 symmetry)"]
-    DP --> Id{"Zero-copy identity?"}
-    Id -->|"Yes"| FastB["Fast Path B: swap back, resolve_pixels if pixels_dirty"]
-    Id -->|"No"| Copy["Step 2: build_horizontal_copy_spans and copy_reused_samples"]
-    Copy --> Inter["Step 3: calculate_interleaved (deadline-checked)"]
-    Inter --> Mir["Step 4: apply_row_symmetry and apply_column_symmetry"]
-    Mir --> Ref["Step 4b: refine_interior_pixels (time-sliced on iter increase)"]
-    Ref --> Ex["Step 4c: Exhaustion recovery (async OrbitWorker or sync btrace retry)"]
-    Ex --> Inc{"incomplete?"}
-    Inc -->|"Yes"| Gap["Step 5: fill_uncalculated_gaps"]
-    Inc -->|"No"| Fin["Save state, resolve_pixels, maybe_record keyframe, update EMA"]
+    Reset -->|"No"| Prep["Check keyframe restore, rebase offsets"]
+    Prep --> DP["1D DP axis planning (X and Y with symmetry)"]
+    DP --> Id{"Identity transform (nothing dirty)?"}
+    Id -->|"Yes"| FastB["Re-resolve colors only if palette changed"]
+    Id -->|"No"| Copy["Copy reused samples (rescale DE if needed)"]
+    Copy --> Inter["Interleaved binary-subdivision + solid guessing"]
+    Inter --> Mir["Apply X/Y symmetry mirrors"]
+    Mir --> Ref["Time-sliced interior refinement (if max_iter grew)"]
+    Ref --> Ex["Handle reference-orbit exhaustion"]
+    Ex --> Inc{"Deadline reached before completion?"}
+    Inc -->|"Yes"| Gap["Nearest-neighbor gap fill"]
+    Inc -->|"No"| Fin
     Gap --> Fin
 ```
 
-### Evaluator Mode Selection
+### Precision Regime & Periodicity Selection
 
-`pixel_step = rect.width() / width.max(1) as f64`:
+Given `pixel_step = width_complex / width_pixels`:
 
-- **Standard `f64` mode** (`pixel_step >= 1e-13`): Uses 4-wide lockstep `f64` evaluation with adaptive periodicity checking (`periodicity_tolerance = pixel_step`). Keeping the threshold at `1e-13` (`PERTURBATION_PIXEL_STEP_THRESHOLD`) retains roughly 225 ULPs/pixel of safety margin for $|c| \le 2$.
-- **Unscaled perturbation mode** (`pixel_step < 1e-13` and `half_width >= 1e-130`): Uses `f64` deltas $\delta z$ and $\delta c$ around a high-precision `ReferenceOrbit`. Periodicity checking is disabled.
-- **Rescaled perturbation mode** (`half_width < 1e-130`, `RESCALE_SPAN_THRESHOLD`): Scales deltas by $s = \max(\text{half\_width}, 10^{-260})$ so $u = \delta z / s$ avoids `f64` underflow down to span `1e-250`.
+- **Perturbation eligibility:** Supported for 8 polynomial/folded formulas (`Mandel`, `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `Mbar`, `BurningShip`) in both Parameter and Julia modes on the untransformed `mu` plane with zero initial-value offset ($z_0 = 0$ in Parameter mode).
+- **Standard `f64` regime** (`pixel_step >= 1e-13`, unless forced or unsupported): Keeps roughly 225 ULPs/pixel of mantissa margin for $|c| \le 2$.
+- **Unscaled perturbation regime** (`pixel_step < 1e-13` and `half_width >= 1e-130`): Evaluates `f64` deltas $\delta z, \delta c$ around a high-precision reference orbit; periodicity checking is disabled.
+- **Rescaled perturbation regime** (`half_width < 1e-130`, down to span `1e-250`): Tracks scaled deltas $u = \delta z / s$ with $s = \max(\text{half\_width}, 10^{-260})$ to avoid `f64` underflow.
+- **Adaptive periodicity gating:** Enabled only for non-Julia, non-perturbation, periodicity-capable formulas whose active coloring mode does not depend on exact final orbit state. On the `mu` plane, the cycle tolerance is `pixel_step`. On transformed planes, a $5 \times 5$ finite-difference grid probe measures the minimum mapped step $\min(\|P(x + \Delta x, y) - P(x, y)\|, \|P(x, y + \Delta y) - P(x, y)\|)$ across the viewport (accounting for rotation).
 
-When zooming out, `y_mode == InterpolationMode::ZoomOut` enables border-first seeding in Step 3. Frame time is tracked with an exponential moving average:
+Frame duration feeds an exponential moving average used to tune adaptive solid guessing and dynamic resolution:
 
 $$\text{ema}_{\text{new}} = 0.75 \cdot \text{ema}_{\text{old}} + 0.25 \cdot t_{\text{frame}}$$
 
-### Fast Paths
+### Execution Paths
 
-- **Full-reset boundary tracing (`needs_full_reset`)**: Initial, resize, reset, and down-biased iteration-change frames bypass DP and run parallel boundary tracing (`render_btrace_with_retry`) instead of wiping the screen and risking timeout gaps.
-- **Zero-copy identity**: When `has_valid_frame` is true, no keyframe restore, iteration increase, or prior reference exhaustion is pending, `rows_calculated == cols_calculated == mirrored_rows == mirrored_cols == 0`, and every `source_index[i] == i`, the engine swaps the sample buffers back without copying or evaluating any pixels.
+- **Full-frame reset:** Used on initial render, resize, formula/mode/plane change, rotation change, auxiliary-channel activation, or large iteration drops. Chooses full-frame auxiliary/DE evaluation, boundary tracing (for simply-connected parameter-plane formulas), or direct evaluation.
+- **Stationary identity:** When no keyframe restore, iteration increase, or prior exhaustion is pending and every axis slot maps identically to itself with zero dirty rows/columns, no sampling or copying runs; colors only re-resolve if palette/filter state changed.
+- **Incremental DP zoom:** Reuses valid lines from the prior frame, computes missing lines with binary-subdivision interleaving, mirrors symmetric partners, refines newly deepened interiors, and gap-fills if an interactive time budget expires.
 
 ---
 
-## 2. Per-Axis Dynamic Programming Pixel Reuse (XaoS Algorithm)
+## 2. Per-Axis Dynamic Programming Pixel Reuse & Generalized Symmetry
 
-**Source:** `src/zoom/dp.rs` (`plan_axis_approximation`, `interpolate_fresh_coords`, `pair_symmetric_slots`)
-
-Because Mandelbrot axis-aligned zoom/pan transforms are separable across $x$ and $y$, reusing pixels between frames decomposes into two independent 1D monotonic assignment problems of length $W$ and $H$.
+Because axis-aligned zoom and pan transforms are separable across $x$ and $y$, optimal pixel reuse between consecutive frames decomposes into two independent 1D monotonic assignment problems of lengths $W$ and $H$.
 
 ### Problem Formulation & Cost Function
 
-Given sorted previous-frame coordinates `old_coords[0..size]` (already shifted relative to the new frame's origin) and new uniform target range `[new_begin, new_end]`:
+Given sorted previous-frame coordinates `old_coords[0..size]` (shifted relative to the new frame's origin and rotated into screen axes when exact rotation is active) and uniform target positions across `[new_begin, new_end]`:
 
 1. Quantize old positions into 1/64-pixel fixed point (`FIXED_POINT_SCALE = 64`):
    $$p_k = \text{round\_clamp}\!\left((\text{old\_coords}[k] - \text{new\_begin}) \cdot \frac{\text{size} \cdot 64}{\text{new\_end} - \text{new\_begin}}\right)$$
-   A reverse pass enforces monotonicity ($p_k \le p_{k+1}$) with a sentinel $p_{\text{size}} = \text{i32::MAX}$.
+   A reverse pass enforces monotonicity ($p_k \le p_{k+1}$) with a sentinel $p_{\text{size}} = +\infty$.
 2. Target positions are $q_i = 64 i$ for $i = 0, \dots, \text{size} - 1$.
-3. The reuse window is `MAX_REUSE_OFFSET = 2` pixels (`MAX_REUSE_FIXED = 128`):
+3. Within the reuse window `MAX_REUSE_OFFSET = 2` pixels (`MAX_REUSE_FIXED = 128`):
    - **Reuse** old line $k$ at new slot $i$: squared positional error cost $(p_k - q_i)^2$.
    - **Calculate fresh** at new slot $i$: constant penalty `FRESH_CALC_COST` $= 128^2 = 16\,384$.
 
-Thus, reusing an old line is preferred whenever its distance to the ideal pixel position is strictly less than 2 pixels; otherwise, computing a fresh line is cheaper.
+Thus, reusing a previous line is strictly cheaper whenever its distance to the ideal pixel coordinate is less than 2 pixels; beyond that threshold, computing a fresh line is optimal.
 
 ### Sliding-Window $O(N)$ DP & 3-Phase Forward Pass
 
-Because both $p_k$ and $q_i$ are monotonic, each new slot $i$ only inspects old indices $k$ satisfying:
+Because both $p_k$ and $q_i$ are monotonic, each new slot $i$ only considers old indices $k$ satisfying:
 
 $$\max(q_i - 128, -64) < p_k < q_i + 128$$
 
-Two arrays `best_prev` and `best_curr` track the prefix-minimum DP node across old indices. For each `new_idx`, the algorithm first computes **Option 1 (fresh calculation)** using `best_prev[old_idx.min(prev_end) - 1]` (or the previous fresh node), and then executes **Option 2 (reuse scan)** in three phases when the previous slot's window `[prev_start, prev_end)` is non-empty:
+Two prefix-minimum arrays track the cheapest valid assignment up to each old index for the previous and current rows. For each new slot, the algorithm evaluates **Option 1 (fresh calculation)** and then scans **Option 2 (reuse)** in three phases whenever the previous slot's window `[prev_start, prev_end)` is non-empty:
 
-- **Phase 1 (first overlap slot, `old_idx == prev_start`)**: Transitions only from the previous fresh node `fresh_node_idx(size, new_idx - 1)` because no prior reuse slot precedes `prev_start`.
-- **Phase 2 (full overlap scan, `old_idx < prev_end`)**: Scans every slot in the overlapping interval without skipping prefix-minimum drops. Whenever `best_prev[old_idx - 1]` changes, it also tests a **retroactive fresh** transition (`retro_cost = cached_prev_cost + FRESH_CALC_COST`) recorded on `reuse_node_idx(old_idx - 1, new_idx)` with `RETROACTIVE_FRESH_BIT` set.
-- **Phase 3 (beyond `prev_end`, `fixed_old[old_idx] < upper_bound`)**: The base predecessor cost is constant (`best_prev[old_idx - 1]` or previous fresh node). After testing a retroactive fresh jump, it evaluates squared distance costs with an early exit once `fixed_old[old_idx] > target_fixed` fails to improve `best_cost`, then propagates `best_node` to fill the rest of `best_curr` up to `upper_bound`.
+- **Phase 1 (first overlap slot):** Transitions only from the previous fresh node because no prior reuse slot precedes `prev_start`.
+- **Phase 2 (full overlap scan):** Inspects every slot in the overlapping window. Whenever the previous-row prefix minimum drops, it also evaluates a **retroactive fresh** transition (`cached_prev_cost + FRESH_CALC_COST`) so backtracking can mark that slot fresh when cheaper than forcing a shifted reuse.
+- **Phase 3 (beyond `prev_end`):** With a constant predecessor cost, tests a retroactive fresh jump and evaluates squared distance costs with an early exit once `p_k > q_i` stops improving the best cost, then propagates the minimum across the remainder of the window.
 
-Because each slot's window spans only a few entries during normal zoom/pan motion, total time complexity is $O(N)$ per axis.
+During normal zoom/pan motion each window holds only a handful of entries, giving $O(N)$ time per axis.
 
 ```mermaid
 flowchart LR
-    Q["Quantize old_coords (1/64 px)"] --> W["Sliding window (±2 px)"]
+    Q["Quantize old coords (1/64 px)"] --> W["Sliding window (±2 px)"]
     W --> C{"Fresh 128^2 vs Reuse (p_k - q_i)^2"}
-    C --> P123["Phases 1-3 + retroactive_fresh"]
-    P123 --> BT["Backtrack AxisPlan"]
-    BT --> Post["interpolate_fresh_coords + pair_symmetric_slots"]
+    C --> P123["Phases 1-3 + retroactive fresh"]
+    P123 --> BT["Backtrack reuse / fresh plan"]
+    BT --> Post["Interpolate fresh coords + pair symmetric slots"]
 ```
 
-### Cache-Dense Data Structures
+For the compact 8-byte DP node layout, ring-buffered pool indexing, and Structure-of-Arrays axis plan, see [architecture.md §3](architecture.md#dp-node-pool-axisplan--copyspan).
 
-- **8-byte `DpNode`** (half the size of C XaoS's 16-byte `dyn_data`):
-  ```rust
-  #[repr(C)]
-  struct DpNode {
-      cost: u32,
-      prev: DpBacklink, // u32 with MSB (0x8000_0000) = RETROACTIVE_FRESH_BIT
-  }
-  ```
-- **Ring-buffered node pool**: With `MAX_REUSE_OFFSET = 2`, a single old index can appear in at most `RING_WIDTH = 4` consecutive new windows. Reuse nodes are indexed by `(old_idx << 2) | (new_idx & 3)`; fresh nodes occupy `(size << 2) + new_idx`. Total allocation is `size * 5` nodes.
-- **Structure-of-Arrays `AxisPlan`**: Stores `coords`, `source_index`, `needs_calc`, `needs_pixels`, `mirror_source`, and `mirror_target` in separate contiguous vectors so hot loops scan flags without pulling coordinates or indices into cache lines.
+### Backward Reconstruction, Fresh Interpolation & Generalized Symmetry
 
-### Backward Reconstruction, Fresh-Coordinate Interpolation & Symmetry Pairing
+Backtracking from the final minimum node classifies every slot as reused or fresh and classifies axis motion as `ZoomOut`, `ZoomIn`, or `PanOrMixed`. Two post-passes then run:
 
-Walking back from `best_node` classifies each slot as reused (`needs_calc = false, needs_pixels = false`) or fresh (when `curr_node >= fresh_threshold` or `backlink.is_retroactive_fresh()`), and detects the axis motion mode:
-
-- `ZoomOut`: `fixed_old[0] > 0 && fixed_old[size - 1] < size * 64`
-- `ZoomIn`: `new_begin > old_coords[0] && new_end < old_coords[size - 1]`
-- `PanOrMixed`: otherwise
-
-After reconstruction, two post-passes run:
-
-1. **Fresh coordinate interpolation (`interpolate_fresh_coords`)**: For every contiguous run `[run_start, run_end)` of fresh slots bounded by `start_coord` and `end_coord`, distributes coordinates evenly with step `(end_coord - start_coord) / (run_end - run_start + 1)`.
-2. **Real-axis symmetry slot pairing (`pair_symmetric_slots`)**: Because the Mandelbrot set satisfies $f(\bar{c}) = \overline{f(c)}$, whenever $y = 0$ falls inside the viewport (`|origin_y| <= 2 * half_height`), the Y pass searches mirror partners across `two_axis - coords[cand_idx]` within `MAX_REUSE_OFFSET * step` of `2 * sym_idx - i`. If one slot of a pair is clean and the other needs calculation, and placing the mirrored coordinate preserves strict monotonicity (gap $> \text{step} \cdot 10^{-3}$), the dirty slot is marked `needs_calc = false`, `needs_pixels = true`, `mirror_source = clean_partner`, and copies its exact row later via `copy_within`.
+1. **Fresh coordinate interpolation:** Each contiguous run `[run_start, run_end)` of fresh slots bounded by `start_coord` and `end_coord` receives evenly spaced coordinates with step `(end_coord - start_coord) / (run_end - run_start + 1)`.
+2. **Generalized symmetry pairing:** Every formula/plane combination declares exact reflection axes (`x_axis`, `y_axis`) and point symmetry (`origin_point`), taking `z0_offset` and Julia seed parity into account:
+   - Even-degree Multibrots (`Mandel`, `Mandel4`, `Mandel6`) have origin point symmetry in Julia mode on reflection-preserving planes, and real-axis reflection when the seed is real.
+   - Odd-degree Multibrots (`Mandel3`, `Mandel5`, `Mandel9`) have origin point symmetry **only** when the seed is exactly zero, real-axis symmetry for real seeds, and imaginary-axis symmetry for purely imaginary seeds on reflection-preserving planes.
+   - Whenever a symmetry axis lies inside the viewport, dirty slots search across $2 \cdot \text{axis} - c$ using a monotonic upper bound. If a clean partner exists and mirroring preserves strict coordinate monotonicity (gap $> \text{step} \cdot 10^{-3}$), the dirty slot copies its partner instead of iterating.
+   - Axis mirroring is disabled when auxiliary final-$z$ channels (which are signed) or non-zero exact rotation are active. Julia preview thumbnails also exploit `origin_point` symmetry to compute half the grid.
 
 ### Further Reading
 
-- [XaoS — Wikipedia](https://en.wikipedia.org/wiki/XaoS) — Overview of Jan Hubička's row/column reuse algorithm and why it eliminates pixel twinkling.
-- [XaoS Source Repository](https://github.com/xaos-project/XaoS) — Original C/C++ implementation (`src/engine/zoom.cpp`) and documentation.
-- [XaoS Project Website](https://xaos-project.github.io/) — Project overview and interactive fractal zoomer background.
+- [XaoS — Wikipedia](https://en.wikipedia.org/wiki/XaoS) — Overview of Jan Hubička's row/column reuse algorithm.
+- [XaoS Source Repository](https://github.com/xaos-project/XaoS) — Original C/C++ implementation (`src/engine/zoom.cpp`).
+- [XaoS Project Website](https://xaos-project.github.io/) — Interactive fractal zoomer background.
 
 ---
 
-## 3. Coalesced Copying, Interleaved Scheduling, Solid Guessing & Gap Filling
+## 3. Interleaved Binary-Subdivision Scheduling, Solid Guessing & Gap Filling
 
-**Sources:** `src/zoom/transfer.rs`, `src/zoom/scheduler.rs`, `src/zoom/rows.rs`, `src/zoom/cols.rs`, `src/zoom/refine.rs`
-
-### Coalesced Horizontal Copy Spans
-
-**Source:** `src/zoom/transfer.rs` (`build_horizontal_copy_spans`, `copy_reused_samples`)
-
-Copying reused pixels column-by-column wastes memory bandwidth. Instead, `build_horizontal_copy_spans` merges adjacent clean X runs into maximal `CopySpan { src_start, dst_start, len }` segments. It also **bridges over dirty column gaps** when:
-
-$$\text{next\_src} = \text{cur\_src} + \text{cur\_len} + \text{gap}$$
-
-because those intermediate dirty columns will be overwritten during Step 3 anyway. Each clean row then executes a minimal sequence of `copy_from_slice` calls. When `width * height >= 1_500_000 && height >= 256`, copying parallelizes across disjoint row bands via `WorkerPool::par_chunks_mut`.
+After DP identifies reusable rows and columns, contiguous clean spans can be copied in bulk — even bridging across narrow dirty gaps, because the subsequent calculation pass overwrites those dirty slots unconditionally. During zooming, any reused distance-estimate values scale linearly by `prev_half_width / curr_half_width`.
 
 ### Binary-Subdivision Interleaved Scheduling
 
-**Source:** `src/zoom/scheduler.rs` (`calculate_interleaved`)
-
-1. **Zoom-out border-first seeding**: When `zoom_out_border_first && guess_range > 0`, rows `0` and `height - 1` and columns `0` and `width - 1` are evaluated first so newly exposed perimeter bands have clean neighbors on both sides for solid guessing.
-2. **Adaptive binary-subdivision stride**:
+1. **Zoom-out border seeding:** During outward zooms with solid guessing enabled, the outer frame borders (rows `0` and `H - 1`, columns `0` and `W - 1`) are evaluated first so newly exposed perimeter regions have clean neighbors on both sides.
+2. **Adaptive stride:**
    $$\text{stride} = \begin{cases} 1 & \text{if } \text{guess\_range} = 0 \text{ or } \text{max\_dirty\_run} \le 1 \\ \operatorname{clamp}(2 \cdot \text{guess\_range},\ 1,\ \min(\text{max\_dirty\_run} + 1,\ 16)) & \text{otherwise} \end{cases}$$
-   Pass offsets are generated by repeated midpoint bisection (`0`, `stride/2`, `stride/4`, `3*stride/4`, …) so coarse scaffolding lands across the entire frame first.
-3. **Interleaved sweeps & deadlines**: Each pass evaluates pending dirty rows (`y = offset + k * stride`) and then pending dirty columns (`x = offset + k * stride`), rebuilding `clean_xs` / `clean_ys` after each sweep. Frame deadlines are checked between passes and chunks, guarded by `clean_xs.len() >= 2 && clean_ys.len() >= 2` so interrupted frames always have usable neighbors for gap filling.
+   Pass offsets follow repeated midpoint bisection (`0`, `stride/2`, `stride/4`, `3*stride/4`, …) so coarse scaffolding fills the entire frame early.
+3. **Interleaved sweeps:** Each pass evaluates pending dirty rows and then pending dirty columns, marking them clean after each sweep so later passes enjoy progressively tighter neighbor bounds. If an entire frame pans cleanly off-screen (no clean columns remain) while auxiliary channels are active, rows evaluate in full row-major order to avoid leaving stale pixels.
 
-### 7-Neighbor Solid Guessing, Adaptive Range & Periodicity Gating
+### 7-Neighbor Solid Guessing & Neighbor-Gated Periodicity
 
-**Sources:** `src/zoom/rows.rs`, `src/zoom/cols.rs`, `src/zoom/mod.rs` (`choose_guess_range`)
+Before iterating a pixel with symmetric clean neighbors within `guess_range`, the engine compares 7 integer iteration counts:
 
-For each evaluated pixel in a row (with symmetric clean neighbors `up_row` and `down_row` found within `guess_range` by `find_symmetric_neighbors`), the engine checks 7 integer iteration counts:
+- 6 surrounding clean neighbors (axis-adjacent plus diagonal offsets in the perpendicular clean lines)
+- 1 immediately preceding computed pixel along the current sweep
 
-- 6 surrounding clean neighbors: `up[x]`, `down[x]`, `up[lx]`, `up[rx]`, `down[lx]`, `down[rx]`
-- 1 immediately preceding computed pixel: `out[prev_slot]`
+If all 7 counts match:
+- **Interior:** copied directly.
+- **Exterior:** retains the shared `iter` and linearly averages the two adjacent orthogonal `smooth_frac` values: $0.5 \cdot (s_1 + s_2)$.
 
-If all 7 `iter` values match:
-- **Interior**: copied directly.
-- **Exterior**: keeps the shared `iter` and linearly averages `smooth_frac = 0.5 * (p_u.smooth_frac + p_d.smooth_frac)`.
+**Periodicity gating:** When periodicity checking is eligible, it runs for a pixel *only* if at least one of those 7 neighbors is interior. Exterior pixels surrounded purely by exterior neighbors skip cycle detection entirely.
 
-Column evaluation mirrors this identically using `left_x`/`right_x`, `up`/`down`, and `col_out[prev_ci]` (restricted to rows whose upper neighbor lies inside the stripe's private buffer so parallel stripes never race), averaging `0.5 * (p_l.smooth_frac + p_r.smooth_frac)`.
+**Auxiliary channels:** When exact final orbit state `(z, c)` or analytic DE is active, `guess_range` is forced to `0` so every newly computed pixel carries exact channel data.
 
-**Periodicity gating**: When `use_periodicity` is active, periodicity checking is enabled for a pixel *only* if at least one of those 7 neighbors is interior. Exterior regions skip periodicity checks entirely and enter the faster 4-wide non-periodic SIMD batch path.
-
-**Adaptive solid-guess range** (`choose_guess_range`): When `adaptive_solid_guess` is enabled, `!use_perturbation`, and `max_iterations <= 1200`:
+**Adaptive solid-guess range:** When enabled for non-perturbation frames with `max_iterations <= 1200`:
 
 | EMA frame time | Effective `guess_range` |
 | --- | --- |
@@ -201,259 +181,257 @@ Column evaluation mirrors this identically using `left_x`/`right_x`, `up`/`down`
 | `< 12.0 ms` | `1` |
 | `>= 12.0 ms` | `DEFAULT_SOLID_GUESS_RANGE` (`3`) |
 
-Perturbation frames and high-iteration frames (`> 1200`) always use `solid_guess_range` (default `3`).
-
-The per-pixel decision flow inside `rows.rs` and `cols.rs` routes pixels to solid guessing, periodic evaluation, or the fast 4-wide non-periodic SIMD batch:
+Perturbation frames and high-iteration frames (`> 1200`) always use the configured `solid_guess_range` (default `3`).
 
 ```mermaid
 flowchart TD
     Pix["Evaluate next pixel"] --> Sym{"Symmetric clean neighbors within guess_range?"}
-    Sym -->|"No"| Def["Push to default 4-lane batch (peri if use_periodicity, else batch)"]
-    Sym -->|"Yes"| Match{"All 7 iter values match? (6 neighbors + flushed prev_slot)"}
+    Sym -->|"No"| Def["Iterate with default periodicity setting"]
+    Sym -->|"Yes"| Match{"All 7 neighbor iter values match?"}
     Match -->|"Yes"| Int{"Is sample interior?"}
     Int -->|"Yes"| CopyInt["Copy interior sample directly"]
     Int -->|"No"| AvgExt["Keep iter, average smooth_frac"]
-    Match -->|"No"| AnyInt{"Any of 7 neighbors interior and use_periodicity?"}
-    AnyInt -->|"Yes"| Peri["Push to 4-lane peri batch"]
-    AnyInt -->|"No"| Simd["Push to 4-lane non-periodic batch (SIMD)"]
+    Match -->|"No"| AnyInt{"Any of 7 neighbors interior and periodicity enabled?"}
+    AnyInt -->|"Yes"| Peri["Iterate with periodicity detection"]
+    AnyInt -->|"No"| NoPeri["Iterate without periodicity detection"]
 ```
 
-### 4-Wide SIMD Batching, Row Tiling & Striped Column Sweeping
+### Time-Sliced Interior Refinement & Clamping
 
-- **Dual 4-lane stack batchers (`RowBatch`, `ColBatch`)**: Maintain separate `batch` (non-periodic) and `peri` (periodic) 4-element buffers. Whenever a solid-guess or periodicity check needs `out[prev_slot]`, `flush_if_last` flushes only if that slot is still pending at the tail of either batch. Partial non-periodic flushes of 2–3 lanes pad unused lanes with lane 0 to stay on the 4-wide path.
-- **Horizontal row tiling** (`scheduler.rs`): When `pending_rows` in a chunk is small relative to `num_threads` and `clean_xs.len() >= 256`, each row is split into 2–4 horizontal tiles (`compute_row_samples_tile`) so all cores stay saturated.
-- **Vertical column striping** (`cols.rs`): Writing columns directly into a row-major framebuffer thrashes cache lines and prevents parallel column sweeps. Instead, `calculate_columns_batch` partitions `clean_ys` into `(num_threads * 4).min(n_clean / 16).max(num_threads)` horizontal bands. Each worker computes all columns in the chunk for its band into a private **column-major** buffer (`col_idx * band_len + local_ci`) and the main thread scatters results back after the parallel barrier.
+When adaptive `max_iterations` **increases** during zooming, cached pixels remain valid rather than resetting the frame. Once any required reference orbit is ready, only interior pixels are re-evaluated in progressive horizontal slices under a per-frame refinement cap (resuming at the next row on subsequent frames). When `max_iterations` **decreases**, cached exterior samples exceeding the new limit clamp back to interior.
 
-### Time-Sliced Interior Refinement
+### Coordinate-Aware Nearest-Neighbor Gap Filling
 
-**Source:** `src/zoom/refine.rs` (`refine_interior_pixels`)
+If an interactive deadline interrupts rendering before every dirty line finishes:
 
-When adaptive `max_iterations` grows via `update_max_iterations_smooth`, cached pixels are kept instead of resetting the frame. Once any required perturbation orbit is ready, `refine_interior_pixels` re-evaluates *only* `is_interior()` samples in 32-row horizontal slices (parallelized across rows when `chunk_len >= 8`), stopping when reaching `min(frame_deadline, frame_start + 10 ms)` and resuming from `refine_next_row` on subsequent frames.
+1. Each dirty column run `[run_start, run_end)` between clean neighbors `lx` and `rx` splits at the coordinate midpoint $0.5 \cdot (c_{lx} + c_{rx})$; the left half copies from `lx` and the right half from `rx` (edge runs copy from their single neighbor).
+2. Each dirty row run copies from whichever adjacent clean row (`uy` or `dy`) is closer in coordinate space.
+3. The filled line's recorded coordinate is updated to the **copied source coordinate**, keeping the next frame's DP error model exact. If no clean source exists anywhere on an axis, a full reset is requested.
 
-### Nearest-Neighbor Gap Filling
-
-**Source:** `src/zoom/transfer.rs` (`fill_uncalculated_gaps`)
-
-If a frame hits its interactive deadline before finishing all dirty rows and columns:
-
-1. **Columns**: Each contiguous dirty X run `[run_start, run_end)` between clean columns `lx` and `rx` is split at the coordinate midpoint `0.5 * (coords[lx] + coords[rx])`; the left half fills from `lx`, the right half from `rx` (edge runs fill from their single clean neighbor).
-2. **Rows**: Each dirty Y run fills from whichever clean neighbor (`uy` or `dy`) is closer in coordinate space.
-3. Crucially, `x_plan.coords[k]` and `y_plan.coords[k]` are overwritten with the **source** coordinate that was actually copied, keeping the next frame's DP accurate.
+For the dual stack batch queues, horizontal row tiling, coalesced span copying, and column-major stripe buffers used to execute this schedule efficiently, see [architecture.md §5](architecture.md#cache-locality--memory-bandwidth-optimizations).
 
 ### Further Reading
 
 - [XaoS Source Repository](https://github.com/xaos-project/XaoS) — Original solid-guessing, interleaved calculation, and gap-fill implementation (`zoom.cpp` / `zoomd.h`).
-- [Plotting algorithms for the Mandelbrot set — Wikipedia](https://en.wikipedia.org/wiki/Plotting_algorithms_for_the_Mandelbrot_set) — Spatial coherence and region-skipping optimizations.
+- [Plotting algorithms for the Mandelbrot set — Wikipedia](https://en.wikipedia.org/wiki/Plotting_algorithms_for_the_Mandelbrot_set) — Spatial coherence and region-skipping techniques.
 
 ---
 
-## 4. Queue-Based Parallel Boundary Tracing
+## 4. Queue-Based Boundary Tracing
 
-**Source:** `src/btrace.rs` (`render_boundary_trace_parallel`, `trace_stripe`)
+On full-reset frames and settled perturbation retries, boundary tracing exploits the topological property that the escape-iteration level sets of simply-connected regions share constant integer dwell inside any closed contour.
 
-Used on full-screen initial/reset frames and settled perturbation exhaustion retries, boundary tracing exploits the fact that large regions of the Mandelbrot set share identical escape iteration counts.
+- **Eligibility:** Restricted to simply-connected parameter-plane formulas. Julia sets (which can contain disconnected Cantor dust) and non-simply-connected sets are excluded so small interior islands cannot be skipped inside uniform exterior borders.
 
 ```mermaid
 flowchart TD
-    Half{"origin_y == 0.0?"} -->|"Yes"| Top["trace_height = height / 2 + 1"]
-    Half -->|"No"| Full["trace_height = height"]
-    Top --> Split["Split into horizontal stripes on WorkerPool"]
+    Half{"Exact real-axis symmetry?"} -->|"Yes"| Top["Trace top half (H / 2 + 1 rows)"]
+    Half -->|"No"| Full["Trace full height"]
+    Top --> Split["Partition into horizontal stripes"]
     Full --> Split
-    Split --> Seed["Seed 4 borders (4-wide SIMD)"]
-    Seed --> Pop["Pop (x, y) from FIFO queue"]
-    Pop --> Diff{"Any calculated 4-neighbor iter differs?"}
-    Diff -->|"Yes"| Enq["Evaluate unknown 8-neighbors (4-wide SIMD) and enqueue"]
+    Split --> Seed["Seed 4 borders + interior y = 0 axis row"]
+    Seed --> Pop["Pop (x, y) from frontier queue"]
+    Diff{"Any calculated 4-neighbor iter differs?"}
+    Pop --> Diff
+    Diff -->|"Yes"| Enq["Evaluate unknown 8-neighbors and enqueue"]
     Enq --> Pop
     Diff -->|"No"| Pop
-    Pop -->|"Queue empty"| Fill["Scanline fill uncalculated runs"]
+    Pop -->|"Queue empty"| Fill["Scanline fill uncalculated spans"]
     Fill -->|"Interior"| F1["Constant interior fill"]
-    Fill -->|"iter <= 16 (wide/unmatched)"| F2["Evaluate directly (4-wide SIMD)"]
+    Fill -->|"iter <= 16 (wide/unmatched)"| F2["Evaluate directly (avoid streaking)"]
     Fill -->|"Matching exterior"| F3["Linearly interpolate smooth_frac"]
-    F1 --> Mirror["Mirror bottom half if origin_y == 0.0"]
+    F1 --> Mirror["Mirror bottom half if symmetric"]
     F2 --> Mirror
     F3 --> Mirror
 ```
 
-1. **Exact real-axis symmetry**: When `origin_y == 0.0`, only the top `trace_height = height / 2 + 1` rows are traced; the bottom half is mirrored via `copy_within`.
-2. **Horizontal stripe parallelism**: Splits `trace_height` into `(num_threads * 2).min(trace_height / 32).max(2)` stripes via `WorkerPool::par_chunks_mut` (when `num_threads > 1 && trace_height >= 64`).
-3. **Per-stripe frontier tracing** (`trace_stripe`):
-   - Allocates a 3-state grid (`STATE_UNKNOWN`, `STATE_QUEUED`, `STATE_CALCULATED`) and a FIFO `VecDeque<(usize, usize)>`.
-   - **Border seeding**: Evaluates top and bottom borders in 4-wide horizontal SIMD batches, and left and right borders in 4-wide vertical SIMD batches (when `!use_periodicity && stripe_height >= 6`), enqueuing every border pixel.
-   - **Edge following**: Pops `(x, y)` from the queue. If any calculated 4-neighbor has a different integer `iter`, marks all `STATE_UNKNOWN` 8-neighbors as `STATE_QUEUED` and evaluates them in 4-wide SIMD batches (with 2–3 lane padding when `!use_periodicity`), pushing them onto the queue.
-4. **Scanline fill & shallow-band guard**: Walks each row left-to-right to fill uncalculated runs `[run_start, run_end)` bounded by `left` and optional `right`:
-   - `left.is_interior()` → constant fill with interior sample.
-   - **Shallow exterior guard**: If `left.iter <= 16` and (`run_len >= 8` or right endpoint is missing or differs in `iter`), evaluates the span directly using 4-wide SIMD to avoid horizontal smooth-gradient streaking across wide curved outer bands.
-   - Matching exterior endpoints (`right.iter == left.iter`) → linearly interpolates `smooth_frac` across the span.
-   - Unmatched fallback → constant fill from `left`.
+1. **Exact real-axis symmetry:** When centered exactly on the real axis, only the top half (`H / 2 + 1` rows) is traced; the bottom half is mirrored.
+2. **Stripe seeding & real-axis split:** Each horizontal stripe seeds its 4 borders — and also seeds the interior `y = 0` row whenever the stripe straddles the real axis (matching XaoS's `ydiv` split to avoid jumping over enclosed minibrots on the axis).
+3. **Edge following:** Each pixel maintains a 3-state marker (`unknown`, `queued`, `calculated`). Popping `(x, y)` checks whether any calculated 4-neighbor has a different integer `iter`; if so, all `unknown` 8-neighbors are evaluated, marked `queued`, and pushed to the frontier.
+4. **Scanline fill & shallow-band guard:** Uncalculated horizontal runs `[run_start, run_end)` bounded by `left` and optional `right` fill according to three rules:
+   - Interior `left` → constant interior fill.
+   - **Shallow exterior guard:** When `left.iter <= 16` and (`run_len >= 8` or right endpoint is missing/mismatched), evaluate the span directly to prevent linear streaking across wide, curved outer escape bands.
+   - Matching exterior endpoints (`right.iter == left.iter`) → linearly interpolate `smooth_frac` across the span (otherwise constant fill from `left`).
 
 ### Further Reading
 
 - [Plotting algorithms for the Mandelbrot set — Wikipedia](https://en.wikipedia.org/wiki/Plotting_algorithms_for_the_Mandelbrot_set) — Edge checking, boundary tracing, and Mariani–Silver subdivision.
 - [Mu-Ency: The Encyclopedia of the Mandelbrot Set (Robert Munafo)](https://mrob.com/pub/muency/) — Boundary scanning, dwell bands, and Mandelbrot topology.
-- [XaoS Source Repository](https://github.com/xaos-project/XaoS) — Original `src/engine/btrace.cpp` boundary-tracing implementation.
+- [XaoS Source Repository](https://github.com/xaos-project/XaoS) — Original `src/engine/btrace.cpp` implementation.
 
 ---
 
-## 5. Standard `f64` Mandelbrot Evaluation
+## 5. Escape-Time & Convergent Evaluation, 32-Formula Library, Conformal Planes & Analytic DE
 
-**Source:** `src/mandelbrot/standard.rs`
+### Analytical Cardioid & Period-2 Bulb Rejection
 
-### Analytical Main Cardioid & Period-2 Bulb Rejection
+For standard Mandelbrot evaluation with bailout radius squared $R_{\text{bail}}^2 \ge 4$:
 
-`is_in_main_cardioid_or_period2_bulb(c_re, c_im)` rejects points guaranteed to remain bounded without iterating:
+- **Main cardioid:** With $x_m = c_r - 0.25$ and $q = x_m^2 + c_i^2$, points satisfying $q (q + x_m) \le 0.25\, c_i^2$ remain bounded forever.
+- **Period-2 bulb:** Points satisfying $(c_r + 1)^2 + c_i^2 \le 0.0625$ belong to the period-2 bulb.
 
-- **Main cardioid**: With $x_m = c_r - 0.25$ and $q = x_m^2 + c_i^2$, inside iff
-  $$q (q + x_m) \le 0.25\, c_i^2$$
-- **Period-2 bulb**: Inside iff
-  $$(c_r + 1)^2 + c_i^2 \le 0.0625$$
+Both checks immediately classify interior points in $O(1)$ without iterating. Bailout tests use NaN-safe negated comparisons (`!(r2 < bailout)`).
 
-### 8× Unrolled Escape Loop with Rollback
+### Exponential-Window Cycle Detection (XaoS `mand_peri`)
 
-`finish_scalar_unrolled` computes an exact prologue of `8 + (remaining & 7)` steps, then executes 8-iteration blocks of:
+To detect attracting interior cycles in $O(1)$ space, the iterator compares $(z_r, z_i)$ against a saved reference iterate $(z_{r,\text{ref}}, z_{i,\text{ref}})$ within tolerance `tol` after an 8-iteration prologue (`step_count >= 8`). The checkpoint interval mask starts at `7` (save every 8 iterations) and doubles every 10 updates:
 
-$$z_i \leftarrow 2 z_r z_i + c_i, \quad z_r \leftarrow z_r^2 - z_i^2 + c_r$$
+$$\text{mask} \leftarrow 2(\text{mask} + 1) - 1$$
 
-saving `(z_re, z_im)` before each block. Checking bailout only once every 8 iterations reduces branch overhead; on escape, the loop rolls back to `(saved_re, saved_im)` and runs `run_exact_escape` to recover the exact escape count and $|z|^2$ for smooth coloring.
+so short cycles are caught early and long cycles incur minimal overhead.
 
-### 4-Wide Lockstep SIMD Batching
+### 32-Formula Mathematical Families
 
-`evaluate_4_samples` handles 4 pixels simultaneously in fixed `[f64; 4]` arrays across 8-step blocks as long as all 4 lanes stay inside bailout (allowing LLVM to emit NEON/AVX2 vector instructions). When any lane escapes, it rolls back 8 iterations to `(saved_re, saved_im)` and finishes each lane individually with `finish_scalar_unrolled`. If any lane falls inside the cardioid/period-2 bulb or `check_periodicity` is set, it falls back to per-lane scalar evaluation.
+See [formulas.md](formulas.md) for full equations, initialization rules, and external references for every formula.
 
-### Adaptive Periodicity Detection (XaoS `mand_peri`)
+| Family | Formulas | Mathematical Characteristics |
+| --- | --- | --- |
+| **Multibrots & folded** | `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `Mbar`, `BurningShip` | Closed-form degree-$p$ real/imaginary expansions (zero transcendental calls), conjugate (`Mbar`), and `|z|`-folded (`BurningShip`) variants with periodicity tracking. |
+| **Classic, multi-state, rational & dual** | `Mlambda`, `Trice`, `Manowar`, `Spider`, `Phoenix`, `Octo`, `Beryl`, `Catseye`, `Magnet`, `Magnet2` | 2-state recurrence histories ($z_{n-1}$ / $p_n$), denominator pole guard `POLE_EPS = 1e-30` (`Catseye` pole maps to interior), and dual escape-to-$\infty$ (`MAGNET_INF_BAILOUT = 10_000`) / convergence-to-$z=1$ (`conv_thresh = 0.04 / bailout_sq`). |
+| **Piecewise Barnsley** | `Barnsley`, `Barnsley2`, `Barnsley3`, `Symbarn` | Sign-branched complex multiplications matching XaoS `formulas.cpp` (`Barnsley3` default `bailout_sq = 4.0`). |
+| **Root convergence** | `Newton`, `Newton4` | Convergent root finders terminating when $\|z_{n+1} - z_n\|^2 \le 10^{-6}$ (`CONVERGENCE_EPS_SQ`) or iteration exhaustion, with `POLE_EPS` denominator guard. |
+| **Geometric / IFS traps** | `Sier`, `Goldsier`, `Carpet`, `Carpet4`, `Koch`, `Hornflake`, `Circle7`, `Clock` | Region-folding affine maps with bailout boundary traps and golden-ratio / hexagonal constants. |
 
-`evaluate_with_periodicity` detects attracting cycles in $O(1)$ memory by comparing `(z_re, z_im)` against a saved reference point `(ref_re, ref_im)` inside the 8-step unrolled loop:
+### 7 Conformal Plane Transforms
 
-$$|z_r - \text{ref}_r| < \text{tol} \quad \text{and} \quad |z_i - \text{ref}_i| < \text{tol}$$
+Before iterating, each viewport coordinate $\mu = x + iy$ maps into the formula parameter plane:
 
-where `tol = pixel_step`. Whenever `(iter & save_mask) == 0`, the reference point updates to the current iterate. `save_mask` starts at `7` (save every 8 iterations) and widens by doubling every 10 updates (`save_mask = ((save_mask + 1) << 1) - 1`, `widen_countdown = 10`), catching short cycles immediately and arbitrarily long cycles without storing orbit history.
+| Plane ID | Mapping | Notes |
+| --- | --- | --- |
+| `mu` | $\mu$ | Identity (required for perturbation). |
+| `inv-mu` | $1 / \mu$ | Pole at $\mu = 0$. |
+| `inv-mu-plus-quarter` | $1 / \mu + 0.25$ | Pole at $\mu = 0$. |
+| `lambda` | $\frac{\mu}{2} - \frac{\mu^2}{4}$ | Logistic parameter plane. |
+| `inv-lambda` | $\frac{1/\mu}{2} - \frac{(1/\mu)^2}{4}$ | Pole at $\mu = 0$. |
+| `inv-lambda-minus-one` | $\frac{1/\mu + 1}{2} - \frac{(1/\mu + 1)^2}{4}$ | Pole at $\mu = 0$. |
+| `inv-mu-minus-feigenbaum` | $1 / \mu - 1.40115$ | Pole at $\mu = 0$. |
+
+Complex reciprocals use **Smith's overflow-safe algorithm** (normalizing by $\max(|x|, |y|)$) to prevent intermediate overflow when $|x| > 10^{154}$. Finite inputs landing on a pole ($|x| + |y| < 10^{-6}$ or non-finite output) return exterior iteration `0` for divergent formulas and interior for convergent formulas (`Newton`, `Newton4`).
+
+### Analytic Distance Estimation (DE)
+
+For conformal polynomial formulas (`Mandel`, `Mandel3..6`, `Mandel9`), stepping the complex derivative alongside the orbit:
+
+$$dz_{n+1} = p\, z_n^{p-1}\, dz_n + \text{add\_c}$$
+
+(with `add_c = pixel_step` in Parameter mode and `add_c = 0` in Julia mode) produces the pixel-normalized distance estimate at escape:
+
+$$d = \frac{0.5\,|z|\,\ln|z|^2}{|dz| \cdot \Delta_{\text{px}}}$$
+
+- On non-`mu` planes, $\Delta_{\text{px}}$ is multiplied by the central finite-difference plane Jacobian $\|P(c + \varepsilon) - P(c - \varepsilon)\| / (2\varepsilon)$.
+- In deep perturbation, derivatives step directly against the reconstructed iterate $(Z_n + \delta z_n)$, guarding overflow when $\max(|dr|, |di|) > 10^{150}$.
+- Under zoom reuse, previously computed distances scale linearly by `prev_half_width / curr_half_width`.
+
+For how formula dispatch, 4-wide lockstep batching, 8× rollback, and separate aux/DE kernels are structured in code, see [architecture.md §5](architecture.md#5-implementation--performance-optimizations).
 
 ### Further Reading
 
-- [Plotting algorithms for the Mandelbrot set — Wikipedia](https://en.wikipedia.org/wiki/Plotting_algorithms_for_the_Mandelbrot_set) — Main cardioid / period-2 bulb analytical checks and periodicity detection.
-- [Cycle detection — Wikipedia](https://en.wikipedia.org/wiki/Cycle_detection) — Floyd's and Brent's $O(1)$-space exponential-window cycle detection related to XaoS's `mand_peri`.
+- [Plotting algorithms for the Mandelbrot set — Wikipedia](https://en.wikipedia.org/wiki/Plotting_algorithms_for_the_Mandelbrot_set) — Cardioid/bulb tests, periodicity detection, and distance estimation.
+- [Cycle detection — Wikipedia](https://en.wikipedia.org/wiki/Cycle_detection) — $O(1)$-space exponential-window cycle detection.
+- [Inigo Quilez, *Distance to Fractals*](https://iquilezles.org/articles/distancefractals/) — Derivation of Hubbard–Douady potential and analytic DE.
 
 ---
 
-## 6. Arbitrary-Precision Fixed-Point Arithmetic (`BigFixed`)
+## 6. Arbitrary-Precision Fixed-Point Arithmetic
 
-**Source:** `src/bigfixed.rs`
+Deep zooms down to span `1e-250` exceed IEEE-754 `f64` (~15.9 decimal digits). `xaos-rs` uses a pure-Rust sign-magnitude fixed-point representation bounded by $|x| < 2^{63}$.
 
-`BigFixed` is a pure-Rust sign-magnitude fixed-point type tailored to Mandelbrot coordinates and orbits bounded by $|x| < 2^{63}$.
+### Representation & Guard-Bit Sizing
 
-### Representation & Automatic Precision Sizing
+A number with $f$ fractional 64-bit limbs and one integer magnitude limb represents:
 
-- `neg: bool`
-- `limbs: Vec<u64>` in little-endian order: `limbs[0..f]` hold `f` fractional 64-bit limbs, and `limbs[f]` holds the integer magnitude limb.
-- Value: $(-1)^{\text{neg}} \sum_{k=0}^{f} \text{limbs}[k] \cdot 2^{64(k - f)}$.
-- `f` is clamped to `2..=MAX_FRAC_LIMBS` (`MAX_FRAC_LIMBS = 20`, up to **1,280 fractional bits** / ~385 decimal digits).
-- `required_frac_limbs(span)` reserves at least **128 guard bits** beyond $-\log_2(\text{span})$:
-  $$f = \operatorname{clamp}\!\left(\left\lceil \frac{\max(0, -\log_2(\text{span})) + 128}{64} \right\rceil,\ 3,\ 20\right)$$
-- `required_frac_limbs_for_decimal(s)` estimates bits via $\text{needed\_dec} \cdot \log_2(10) + 128$ ($\log_2(10) \approx 3.321928095$).
-- `decimal_digits_for_span(span)` recommends $\operatorname{clamp}(\lceil \max(0, -\log_{10}(\text{span})) \rceil + 8, 16, 385)$ digits for coordinate dumping.
+$$x = (-1)^{\text{neg}} \sum_{k=0}^{f} \text{limbs}[k] \cdot 2^{64(k - f)}$$
 
-### IEEE-754 `f64` Interoperability
+with $f \in [2, 20]$ (up to **1,280 fractional bits**, ~385 decimal digits). Automatic precision sizing reserves at least **128 guard bits** beyond the viewport depth:
 
-- `from_f64`: Unpacks sign, 11-bit biased exponent, and 52-bit significand (handling both normal and subnormal values down to `~1e-290`) and shifts bits directly into `limbs`.
-- `to_f64`: Extracts the top two nonzero limbs and combines them using `2.0_f64.powi(...)`, preserving full 53-bit precision even for tiny magnitudes like `1e-250`.
-- `sub_to_f64`: Performs full-precision `BigFixed` subtraction *before* converting to `f64`, eliminating catastrophic cancellation when shifting frame origins or computing perturbation offsets $\delta c$.
+$$f = \operatorname{clamp}\!\left(\left\lceil \frac{\max(0, -\log_2(\text{span})) + 128}{64} \right\rceil,\ 3,\ 20\right)$$
 
-### Zero-Allocation Arithmetic & Symmetric Squaring
+Decimal input precision is estimated as $\max(0, \text{frac\_digits} - \text{exp}) \cdot \log_2(10) + 128$, and coordinate serialization formats $\operatorname{clamp}(\lceil \max(0, -\log_{10}(\text{span})) \rceil + 8, 16, 385)$ digits.
 
-`add_into`, `sub_into`, `mul_into`, and `square_into` perform no heap allocations, using stack scratch arrays `[0u64; (MAX_FRAC_LIMBS + 1) * 2 + 2]` (44 `u64` words) for products.
+### Cancellation-Free IEEE-754 Interoperability
 
-`square_into` exploits commutativity ($a_i a_j = a_j a_i$):
+- **Import (`f64` → fixed-point):** Unpacks sign, 11-bit biased exponent, and 52-bit significand (including subnormals down to $\approx 10^{-290}$), saturating on values exceeding $2^{64}$.
+- **Export (fixed-point → `f64`):** Extracts the top 64 significant bits using leading-zero normalization and split `powi` scaling when `exp < -1022`, preserving all 53 mantissa bits even at $f \ge 17$.
+- **Relative subtraction (`sub_to_f64`):** Aligns and subtracts two high-precision coordinates *before* converting the small residual to `f64`, eliminating catastrophic cancellation when computing frame offsets or perturbation deltas $\delta c$.
+
+### Symmetric Squaring & Saturation
+
+Products saturate the integer limb on overflow rather than wrapping silently, and sign normalization eliminates `-0`. Exploiting commutativity ($a_i a_j = a_j a_i$), squaring:
+
 1. Accumulates only the upper triangle of cross products ($i < j$).
-2. Doubles the accumulated sum with a single 1-bit left shift.
-3. Adds the diagonal terms $a_i^2$.
+2. Doubles the cross sum via a single 1-bit left shift.
+3. Adds diagonal terms $a_i^2$.
 
-This reduces `u64 × u64` products from $n^2$ to $n(n + 1) / 2$ (nearly 2× fewer multiplications at deep zooms).
+This reduces `u64 × u64` multiplications from $n^2$ to $n(n + 1)/2$ (nearly 2× fewer multiplications at deep zooms).
 
-### Base-$10^9$ Decimal Conversion
+### Base-$10^9$ Radix Conversion
 
-- `to_decimal_string(decimal_places)`: Repeatedly multiplies the fractional limbs by `BASE = 1_000_000_000` in `u128` to emit 9 decimal digits per pass, applies round-half-up at `decimal_places`, and trims trailing zeros.
-- `from_decimal_str(s, frac_limbs)`: Parses signed decimal and scientific notation (`e`/`E`), packs fractional digits into big-endian base-$10^9$ chunks, repeatedly shifts left by 64 bits dividing by $10^9$ to extract binary fractional limbs from MSB to LSB, and applies half-up rounding from the residual chunk.
+- **To decimal:** Repeatedly multiplies the fractional limbs by $10^9$ in 128-bit arithmetic, extracting 9 decimal digits per step, rounding half-up, and trimming trailing zeros.
+- **From decimal:** Parses signed decimal/scientific notation into big-endian base-$10^9$ chunks, repeatedly shifts left by 64 bits dividing by $10^9$ to extract binary limbs MSB-to-LSB, and rounds half-up from the residual chunk.
 
 ### Further Reading
 
-- [GMP Manual: Multiplication Algorithms](https://gmplib.org/manual/Multiplication-Algorithms) — Multi-limb multiplication and squaring algorithm hierarchy.
-- [GMP Manual: Basecase Multiplication](https://gmplib.org/manual/Basecase-Multiplication) — Schoolbook $O(N^2)$ limb arithmetic and symmetric squaring optimization.
+- [GMP Manual: Multiplication Algorithms](https://gmplib.org/manual/Multiplication-Algorithms) — Multi-limb multiplication and squaring hierarchy.
+- [GMP Manual: Basecase Multiplication](https://gmplib.org/manual/Basecase-Multiplication) — Schoolbook $O(N^2)$ arithmetic and symmetric squaring.
 
 ---
 
 ## 7. Deep-Zoom Perturbation Theory, Rescaling, Zhuoran Rebasing & BLA
 
-**Sources:** `src/mandelbrot/orbit.rs`, `src/mandelbrot/perturbation.rs`, `src/mandelbrot/bla.rs`, `src/zoom/orbit_worker.rs`
+Perturbation theory evaluates a single high-precision **reference orbit** $Z_n$ and tracks every other pixel using fast `f64` deltas $\delta z_n = z_n - Z_n$.
 
-Standard `f64` runs out of mantissa bits around pixel step `1e-13`. Perturbation theory computes a single high-precision **reference orbit** $Z_n$ at $C$ once per frame (or reuses it across many frames) and tracks every other pixel $c = C + \delta c$ using fast `f64` relative deltas $\delta z_n = z_n - Z_n$.
+### High-Precision Reference Step (3-Squaring Identity)
 
-### Reference Orbit & 3-Squaring Complex Step
+For degree-2 reference iteration, replacing $2 z_r z_i$ with the 3-squaring complex identity reduces expensive multi-limb multiplications:
 
-`ReferenceOrbit` stores $Z_0 = 0$, $Z_1 = C$, and $Z_{n+1} = Z_n^2 + C$ rounded to `f64` vectors (`z_re`, `z_im`), plus the exact `BigFixed` state `(last_zr, last_zi)` so increasing `max_iterations` extends the existing orbit in place (`extend` / `extend_cancellable`) instead of restarting from $n = 0$.
+$$\operatorname{Re}(z^2 + c) = z_r^2 - z_i^2 + c_r, \qquad \operatorname{Im}(z^2 + c) = (z_r + z_i)^2 - z_r^2 - z_i^2 + c_i$$
 
-Each orbit step (`BigFixedComplexScratch::step`) uses the **3-squaring complex square identity** with zero heap allocations:
+Landing-point bailout at `iter == target_max_iter` avoids spuriously flagging an orbit as escaped right on the iteration boundary.
 
-$$\begin{aligned}
-\operatorname{Re}(z^2 + c) &= z_r^2 - z_i^2 + c_r \\
-\operatorname{Im}(z^2 + c) &= (z_r + z_i)^2 - z_r^2 - z_i^2 + c_i
-\end{aligned}$$
+### Perturbation Delta Recurrences
 
-replacing 4 multiplications (or 2 squares + 1 full multiply) with 3 symmetric `BigFixed::square_into` calls. Cancellable builds check an `AtomicBool` every 256 iterations (`(iter & 255) == 0`).
-
-### Perturbation Recurrence & 4-Wide SIMD
-
-Subtracting $Z_{n+1} = Z_n^2 + C$ from $z_{n+1} = (Z_n + \delta z_n)^2 + (C + \delta c)$ yields:
+Subtracting $Z_{n+1} = Z_n^2 + C$ from $z_{n+1} = (Z_n + \delta z_n)^2 + (C + \delta c)$ yields (for `Mandel`):
 
 $$\delta z_{n+1} = (2 Z_n + \delta z_n)\,\delta z_n + \delta c, \qquad z_n = Z_n + \delta z_n$$
 
-`PerturbationEvaluator::evaluate_4_samples` runs 4 lanes in lockstep using `active: u8` and `stashed_mask: u8` bitmasks. Lanes that escape are masked out; when `active.count_ones() <= 1`, the remaining lane(s) finish in the scalar `trace_unscaled` loop.
+Higher-degree Multibrots (`Mandel3..6`, `Mandel9`) expand $(Z_n + \delta z_n)^p - Z_n^p$ via factored binomials; `Mbar` conjugates $\delta z_n$; and `BurningShip` avoids catastrophic cancellation near fold axes using:
 
-### Zhuoran Rebasing
+$$\operatorname{diffabs}(a, b) = |a + b| - |a|$$
 
-When $|Z_n + \delta z_n| < |\delta z_n|$, the delta dominates the true iterate and precision collapses (traditionally causing perturbation "glitches"). Zhuoran rebasing eliminates secondary reference orbits by resetting the reference index back to $Z_0 = 0$ whenever:
+### Zhuoran Rebasing & Julia-Mode Cancellation Avoidance
 
-$$|Z_n + \delta z_n|^2 < |\delta z_n|^2 \quad \text{or} \quad \text{ref\_idx} = \text{ref\_max}$$
+When the delta outweighs the true iterate, relative error explodes (producing classic perturbation "glitches"). Zhuoran rebasing avoids secondary reference orbits by resetting back to `ref_idx = 0`:
 
-setting:
+- **Parameter mode ($Z_0 = 0$):** Rebase when $|Z_n + \delta z_n|^2 < |\delta z_n|^2$ or `ref_idx == ref_max`, setting $\delta z \leftarrow Z_n + \delta z_n$.
+- **Julia mode ($Z_0$ generally $O(1)$):** Subtracting $Z_0$ in `f64` from $(Z_n + \delta z_n)$ would swallow tiny $\delta z$ values whenever $|\delta z| < 10^{-16} |Z_0|$. Instead, $(Z_n - Z_0)$ is precomputed in arbitrary precision and stored alongside the orbit so rebasing evaluates:
+  $$d_0 = (Z_n - Z_0) + \delta z_n$$
+  triggering when $|d_0|^2 < |\delta z_n|^2$ or `ref_idx == ref_max`. When `ref_idx == ref_max` in Julia mode, iteration continues directly in `f64` ($z_{n+1} = f(z_n) + C$) regardless of whether the reference escaped, preventing premature interior classification.
 
-$$\delta z \leftarrow Z_n + \delta z_n, \qquad \text{ref\_idx} \leftarrow 0$$
+### Bidirectional Rescaling Below Span `1e-130`
 
-In the 4-wide SIMD loop:
-- If **all** active lanes rebase (or `ref_idx == ref_max`), all active lanes rebase in place simultaneously and stay in lockstep.
-- If **only a subset** of active lanes rebase and at least 2 active lanes remain, the rebasing lanes are **stashed** (`stash_re`, `stash_im`, `stash_iter`, `stashed_mask`) to finish in scalar `trace_unscaled` after the un-rebased lanes complete.
-- Otherwise (fewer than 2 lanes would remain), the loop breaks and finishes active lanes in scalar.
+Below `half_width < 1e-130`, $\delta z^2$ underflows `f64` subnormals ($\approx 10^{-324}$). Introducing $s = \max(\text{half\_width}, 10^{-260})$, $u_n = \delta z_n / s$, and $\Delta = \delta c / s$ yields (for `Mandel`):
 
-### Automatic Rescaling Below Span `1e-130`
-
-Below `half_width < 1e-130` (`RESCALE_SPAN_THRESHOLD`), $\delta z^2$ underflows `f64` subnormals ($\approx 10^{-324}$). Rescaling introduces $s = \max(\text{half\_width}, 10^{-260})$, $u_n = \delta z_n / s$, and $\Delta = \delta c / s$:
-
-$$u_{n+1} = 2 (Z_{n,r} u_{n,r} - Z_{n,i} u_{n,i}) + s (u_{n,r}^2 - u_{n,i}^2) + \Delta_r$$
+$$u_{n+1,r} = 2 (Z_{n,r} u_{n,r} - Z_{n,i} u_{n,i}) + s (u_{n,r}^2 - u_{n,i}^2) + \Delta_r$$
 $$u_{n+1,i} = 2 (Z_{n,r} u_{n,i} + Z_{n,i} u_{n,r} + s u_{n,r} u_{n,i}) + \Delta_i$$
 
-Keeping $u_n$ and $\Delta$ normalized near $O(1)$ extends deep zooming to span `1e-250`. Once an iterate grows past $|u_n \cdot s| \ge 10^{-110}$ (`UNSCALE_MAG_THRESHOLD`), or becomes non-finite, the evaluator transitions seamlessly into the faster unscaled `trace_unscaled` loop.
+- Higher-degree steps factor powers of $s$ outside $u^2$ so tiny products do not vanish when $Z_n = 0$.
+- Zhuoran rebase checks execute in $u$-space ($|Z_n / s + u_n|^2 < |u_n|^2$, or $|(Z_n - Z_0) / s + u_n|^2 < |u_n|^2$ in Julia mode), preventing $|\delta z|^2$ underflow below `2.2e-162`.
+- **Hysteresis:** Once $|u_n \cdot s| \ge 10^{-110}$ (`UNSCALE_MAG_THRESHOLD`) or becomes non-finite, evaluation promotes to the faster unscaled loop. If a rare unscaled rebase drops $|\delta z| < 10^{-130}$ (`RESCALE_HANDBACK_THRESHOLD`, 20 orders of magnitude hysteresis) when $s \neq 1$, evaluation hands back to rescaled space.
 
-### Bilinear Approximation (BLA) Binary Tree
+### Conformal & Non-Conformal Bilinear Approximation (BLA)
 
-**Source:** `src/mandelbrot/bla.rs` (`BlaTable::build`, `find_unscaled`, `find_rescaled`)
+Over any segment of $2^L$ iterations where $|\delta z_n|$ remains small relative to $|Z_n|$, a binary tree of linear maps skips $2^L$ steps at once (using 1-based alignment $m = \text{ref\_idx} - 1$ to skip $Z_0 = 0$):
 
-When $|\delta z_n|$ is tiny relative to $|Z_n|$, the nonlinear $\delta z_n^2$ term is negligible, allowing a contiguous segment of $2^L$ perturbation iterations to be approximated by a single complex linear map:
-
-$$\delta z_{n + 2^L} \approx A\,\delta z_n + B\,\delta c$$
-
-(and identically $u_{n + 2^L} \approx A\,u_n + B\,\Delta$ in rescaled mode).
-
-- **1-based shifted alignment**: Levels are indexed with $m = \text{ref\_idx} - 1$, skipping $Z_0 = 0$ (whose validity radius is always 0). Thus `ref_idx = 1` ($m = 0$), where every pixel starts and where every Zhuoran rebase lands, is aligned to *every* power-of-2 skip level.
-- **Level-0 leaves** (`BLA_EPS = 1e-7`):
-  $$A = 2 Z_n, \quad B = 1, \quad r_z = \max\!\left(0, \min(2 \varepsilon |Z_n|, \sqrt{R_{\text{bail}}^2} - |Z_n|)\right), \quad r_c = \infty$$
-  with `r_z_sq = r_z^2` stored for `r_z >= 1e-150` (otherwise `0.0`).
-- **Bottom-up merging** ($O(N)$ total build time): Combining consecutive maps $X$ then $Y$:
+- **Conformal BLA (`Mandel`, `Mandel3..6`, `Mandel9`):**
+  $$\delta z_{n + 2^L} \approx A\,\delta z_n + B\,\delta c, \qquad A, B \in \mathbb{C}$$
+  Leaves use linearization tolerance `BLA_EPS = 1e-7`, $A = f'(Z_n)$, $B = 1$ (Parameter) or $0$ (Julia), $r_z = \max(0, \min(r_{\text{lin}}, \sqrt{R_{\text{bail}}^2} - |Z_n|))$, and $r_c = \infty$. Bottom-up merges ($O(N)$ total) compose:
   $$A = A_Y A_X, \qquad B = A_Y B_X + B_Y$$
-  $$r_z = \min\!\left(r_{z,X},\ \frac{0.49\, r_{z,Y}}{|A_X|}\right), \qquad r_c = \min\!\left(r_{c,X},\ r_{c,Y},\ \frac{0.49\, r_{z,Y}}{|B_X|}\right)$$
-  using `BLA_MERGE_SAFETY = 0.49`. Nodes with non-finite values, invalid radii, or coefficients exceeding `BLA_MAX_COEFF = 1e140` are marked `BlaNode::INVALID`. Building stops as soon as an entire level has no valid nodes.
-- **Fast query**:
-  - Unscaled evaluation short-circuits in a single compare: `dz_mag2 < bla.max_r_z_sq`.
-  - `max_aligned_level` bounds the search level via `m.trailing_zeros()` and `max_skip.leading_zeros()`, then descends from largest to smallest power of 2 checking `dz_mag2 < node.r_z_sq && dc_mag < node.r_c` (or `u_mag2 < (node.r_z * inv_s)^2 && dc_mag < node.r_c` when rescaled).
-
-The per-pixel perturbation loop unifies BLA skipping, bailout checks, Zhuoran rebasing, and the rescaled-to-unscaled handoff:
+  $$r_z = \min\!\left(r_{z,X},\ \frac{\text{safety} \cdot r_{z,Y}}{|A_X|}\right), \qquad r_c = \min\!\left(r_{c,X},\ r_{c,Y},\ \frac{\text{safety} \cdot r_{z,Y}}{|B_X|}\right)$$
+  with `safety = 0.49` (Parameter) and **`0.98` (Julia**, where $B = 0$ doubles usable radius per merge). Merged coefficients are capped by `BLA_MAX_COEFF = 1e140`.
+- **Non-conformal real BLA (`Mbar`, `BurningShip`):**
+  $$\begin{pmatrix} \delta x' \\ \delta y' \end{pmatrix} \approx A \begin{pmatrix} \delta x \\ \delta y \end{pmatrix} + B \begin{pmatrix} \delta c_x \\ \delta c_y \end{pmatrix}, \qquad A, B \in \mathbb{R}^{2\times 2}$$
+  Bounds operator growth via scaled Frobenius norms $\|A\|_F$ and $\|B\|_F$ (avoiding underflow for small entries). `BurningShip` leaves additionally clamp $r_z \le \min(|Z_r|, |Z_i|)$ so a skip never crosses a fold axis where $|x|$ or $|y|$ changes sign.
+- **Query:** Selects the highest aligned level from trailing zeros of $m$ and leading zeros of remaining steps, descending from largest to smallest power of 2 while checking validity radii (using $s \cdot \max|\Delta|$ as the conservative bound in rescaled mode).
 
 ```mermaid
 flowchart TD
@@ -463,138 +441,109 @@ flowchart TD
     Unsc --> BlaU{"Valid BLA skip?"}
     BlaU -->|"Yes"| JumpU["Apply A*dz + B*dc, advance 2^L steps"]
     JumpU --> Unsc
-    BlaU -->|"No"| EscU{"|Z + dz|^2 >= bailout?"}
+    BlaU -->|"No"| EscU{"!(|Z + dz|^2 < bailout)?"}
     EscU -->|"Yes"| Done["Return escape sample"]
-    EscU -->|"No"| RebU{"|Z + dz|^2 < |dz|^2 or ref_idx == ref_max?"}
-    RebU -->|"Yes"| DoRebU["Zhuoran rebase: dz = Z + dz, ref_idx = 0"]
-    RebU -->|"No"| StepU["Single step: dz = (2Z + dz)*dz + dc"]
-    DoRebU --> StepU
+    EscU -->|"No"| RebU{"Rebase condition or ref_idx == ref_max?"}
+    RebU -->|"Yes"| DoRebU["Zhuoran rebase (z_minus_z0 in Julia), ref_idx = 0"]
+    DoRebU --> Back{"scale != 1.0 and |dz| < 1e-130?"}
+    Back -->|"Yes"| Resc
+    Back -->|"No"| StepU["Single unscaled step"]
+    RebU -->|"No"| StepU
     StepU --> Unsc
 
     Resc --> BlaR{"Valid rescaled BLA skip?"}
     BlaR -->|"Yes"| JumpR["Apply A*u + B*delta, advance 2^L steps"]
     JumpR --> HandOff{"|u * s| >= 1e-110 or non-finite?"}
-    BlaR -->|"No"| EscR{"|Z + s*u|^2 >= bailout?"}
+    BlaR -->|"No"| EscR{"!(|Z + s*u|^2 < bailout)?"}
     EscR -->|"Yes"| Done
-    EscR -->|"No"| RebR{"|Z + s*u|^2 < |s*u|^2 or ref_idx == ref_max?"}
-    RebR -->|"Yes"| DoRebR["Zhuoran rebase: reset ref_idx = 0"]
-    RebR -->|"No"| StepR["Single rescaled step"]
+    EscR -->|"No"| RebR{"u-space rebase or ref_idx == ref_max?"}
+    RebR -->|"Yes"| DoRebR["Zhuoran rebase, ref_idx = 0"]
     DoRebR --> HandOff
+    RebR -->|"No"| StepR["Single factored rescaled step"]
     StepR --> HandOff
     HandOff -->|"Yes"| Unsc
     HandOff -->|"No"| Resc
 ```
 
-### Reference Selection, Exhaustion Tracking & Async `OrbitWorker`
+### Reference Orbit Selection & Exhaustion Criterion
 
-**Sources:** `src/mandelbrot/perturbation.rs` (`ExhaustionTracker`), `src/zoom/orbit_worker.rs` (`OrbitWorker`, `compute_best_reference_orbit`)
+To locate a deep, long-lived reference orbit:
 
-- **Initial/replacement reference search (`compute_best_reference_orbit`)**:
-  1. Computes the viewport center orbit.
-  2. If the center escapes, probes a $9 \times 9$ grid spanning `±0.85` half-extents using perturbation theory to find the deepest point (preferring highest iteration, then exhausted status, then smallest distance to center) and recomputes the reference there if it outlives the current orbit.
-  3. If still escaped, runs a local $5 \times 5$ refinement pass spanning `±0.2` half-extents around the best candidate.
-- **Exhaustion tracking (`ExhaustionTracker`)**: When an orbit escapes, any pixel that hits `ref_idx == ref_max` or satisfies `iter >= ref_max + max(ref_max / 4, 32)` is flagged as exhausting the reference. A lock-free atomic fast path (`best_iter`, `hit`) skips mutex acquisition unless a pixel matches or exceeds the deepest recorded exhaustion point (breaking ties closer to center).
-- **Background worker (`OrbitWorker`)**: Runs a dedicated `std::thread` processing `Compute`, `ComputeBest`, and `Extend` jobs. Every new job increments `latest_job_id` and sets the previous job's `Arc<AtomicBool>` cancel flag, so stale orbits are aborted promptly and discarded on receive. During interactive zooming, the engine keeps rendering with the existing orbit while the worker computes or extends the next one; on settled frames, exhaustion triggers up to 3 synchronous boundary-trace retries centered on the deepest exhausted pixel.
+1. Evaluate the viewport center orbit; if it does not escape, keep it.
+2. Otherwise, probe a $9 \times 9$ grid spanning `±0.85` half-extents (rotated by the viewport angle) via perturbation, then refine with a local $5 \times 5$ grid spanning `±0.2` half-extents around the deepest candidate.
 
-```mermaid
-sequenceDiagram
-    participant UI as ZoomEngine (UI thread)
-    participant Eval as PerturbationEvaluator
-    participant Worker as OrbitWorker (background thread)
+A pixel marks the current reference orbit **exhausted** when it hits `ref_idx == ref_max` or satisfies `iter >= ref_max + max(ref_max / 4, 32)` on an escaped orbit, recording the deepest candidate offset to seed the next orbit.
 
-    UI->>Worker: try_recv() for completed orbit
-    alt New orbit ready (matching latest_job_id)
-        Worker-->>UI: ReferenceOrbit
-        UI->>UI: Replace cached_orbit, clear prev_ref_exhausted
-    end
-    UI->>Eval: Render frame using cached_orbit
-    Eval-->>UI: Pixel results + optional deepest exhausted (dx, dy)
-    alt Interactive frame needs new/extended orbit
-        UI->>Worker: Cancel prior flag; submit Compute / ComputeBest / Extend
-        Note over UI,Worker: UI keeps rendering without stalling
-    else Settled frame exhausted reference
-        UI->>UI: Synchronous render_btrace_with_retry (up to 3 attempts)
-    end
-```
+For `ReferenceOrbit` storage, `BlaNode`/`RealBlaNode` byte layouts, `ExhaustionTracker` atomics, 4-wide perturbation stashing, and background `OrbitWorker` scheduling, see [architecture.md §3–§4](architecture.md#precision-orbits--bla-binary-trees).
 
 ### Further Reading
 
-- [K. I. Martin (2013), *SuperFractalThing Maths* (Internet Archive PDF)](https://web.archive.org/web/20130701075021/http://superfractalthing.co.nf/sft_maths.pdf) — Foundational whitepaper introducing perturbation theory for Mandelbrot deep zooms.
-- [Claude Heiland-Allen, *Perturbation techniques applied to the Mandelbrot set* (PDF)](https://mathr.co.uk/mandelbrot/perturbation.pdf) — Mathematical treatment of reference orbits, perturbation deltas, and glitches.
-- [Claude Heiland-Allen (2021), *Deep zoom theory and practice*](https://mathr.co.uk/blog/2021-05-14_deep_zoom_theory_and_practice.html) — Floating-point underflow, rescaling, and practical deep-zoom perturbation.
-- [Claude Heiland-Allen (2022), *Deep zoom theory and practice (again)*](https://mathr.co.uk/blog/2022-02-21_deep_zoom_theory_and_practice_again.html) — Zhuoran rebasing and Bilinear Approximation (BLA) step-merging.
+- [K. I. Martin (2013), *SuperFractalThing Maths* (Internet Archive PDF)](https://web.archive.org/web/20130701075021/http://superfractalthing.co.nf/sft_maths.pdf) — Foundational perturbation theory paper.
+- [Claude Heiland-Allen, *Perturbation techniques applied to the Mandelbrot set* (PDF)](https://mathr.co.uk/mandelbrot/perturbation.pdf) — Reference orbits, deltas, and glitches.
+- [Claude Heiland-Allen (2021), *Deep zoom theory and practice*](https://mathr.co.uk/blog/2021-05-14_deep_zoom_theory_and_practice.html) — Floating-point underflow and rescaling.
+- [Claude Heiland-Allen (2022), *Deep zoom theory and practice (again)*](https://mathr.co.uk/blog/2022-02-21_deep_zoom_theory_and_practice_again.html) — Zhuoran rebasing and BLA merging.
 
 ---
 
-## 8. Continuous Smooth Coloring & Fast Palette Lookup
+## 8. Continuous Smooth Coloring, Perceptual Color Spaces & Procedural Palettes
 
-**Source:** `src/palette.rs`, `src/zoom/mod.rs` (`resolve_pixels`)
+### Normalized Continuous Potential (3 Estimators)
 
-### Normalized Continuous Potential
+Storing the integer escape count separately from the fractional escape $\in [0, 0.999999]$ prevents floating-point precision loss at high iteration counts:
 
-Each pixel stores a compact 8-byte `#[repr(C)] FractalSample { iter: u32, smooth_frac: f32 }` (with `INTERIOR = u32::MAX`). For exterior points escaping with $|z|^2 > 1$:
+1. **Degree-2 potential** (`Mandel`, `Mbar`, `BurningShip`):
+   $$\text{smooth\_frac} = \operatorname{clamp}\!\left(1 + \log_2\!\max\!\left(1, \tfrac{1}{2}\log_2 R_{\text{bail}}^2\right) - \log_2\!\max\!\left(1, \tfrac{1}{2}\log_2 |z|^2\right),\ 0,\ 0.999999\right)$$
+2. **Degree-$p$ potential** (`Mandel3..6`, `Mandel9`): Multiplies the difference by $1 / \log_2 p$.
+3. **XaoS ratio smoothing** (non-polynomial, `Mlambda`, `Trice`, `Newton`, `Magnet`, and geometric formulas):
+   $$\text{smooth\_frac} = \operatorname{clamp}\!\left(\frac{\ln(R_{\text{bail}}^2 / \text{prev\_mag})}{\ln(|z|^2 / \text{prev\_mag})},\ 0,\ 0.999999\right)$$
 
-$$\text{log\_bailout} = \log_2\!\left(\max\!\left(1,\ \tfrac{1}{2}\log_2\!\left(\max(4, R_{\text{bail}}^2)\right)\right)\right)$$
-$$\text{log\_z} = \log_2\!\left(\max\!\left(1,\ \tfrac{1}{2}\log_2 |z|^2\right)\right)$$
-$$\text{smooth\_frac} = \operatorname{clamp}\!\left(1 + \text{log\_bailout} - \text{log\_z},\ 0,\ 0.999999\right)$$
+### Coloring Transfer Families
 
-Because `iter` and `smooth_frac` are stored separately (avoiding `f32` precision loss at high iteration counts like `50_000`), toggling smooth coloring, switching presets (`XaoS`, `Ocean Fire`, `Electric Ice`), and live palette cycling (`PALETTE_CYCLE_SPEED = 18.0`) only re-run `resolve_pixels` (parallelized across chunks when `total >= 100_000`).
+When required by the active coloring mode, the engine retains final orbit coordinates $(z_r, z_i, c_r, c_i)$ and optional analytic DE alongside the escape sample:
 
-### Lemire Fastmod & Fixed-Point RGB Interpolation
+- **13 exterior modes:** `Iter`, `IterPlusReal`, `IterPlusImag`, `IterPlusRealDivImag`, `IterPlusAll`, `BinaryDecomposition`, `Biomorphs`, `Potential`, `ColorDecomposition`, `Smooth`, `SmoothLog`, `TrueColor`, `DistanceEst` (plus optional multiplicative `de_shading`).
+- **11 interior modes:** `Zero`, `ZMag`, `Decomposition`, `RealDivImag`, `AbsDiff`, `CosMag`, `MagCosRealSq`, `SinRealSqMinusImagSq`, `AtanProduct`, `Squares`, `TrueColor`.
+- **14 direct `TrueColor` mappings:** Trigonometric and polynomial RGB functions over $(z_r, z_i, c_r, c_i)$ matching XaoS `docalc.cpp` with finite clamping.
 
-To map `iter` modulo `cycle_len` ($L$) without hardware integer division, `TrueColorPalette` precomputes Lemire's multiplier:
+### Division-Free Modular Palette Wrapping (Lemire Fastmod)
 
-$$m = \left\lfloor \frac{2^{64} - 1}{L} \right\rfloor + 1$$
-
-and computes:
+Wrapping iteration counts modulo cycle length $L$ avoids integer division using Lemire's precomputed multiplier $m = \lfloor (2^{64} - 1) / L \rfloor + 1$:
 
 $$\text{iter} \bmod L = \left\lfloor \frac{((m \cdot \text{iter}) \bmod 2^{64}) \cdot L}{2^{64}} \right\rfloor$$
 
-in `u128` arithmetic (`fast_mod_cycle`). Smooth colors then add `frac + wrapped_phase`, wrap by subtracting `cycle_len`, and linearly blend adjacent entries `c0` and `c1` using 8-bit fixed-point weights (`w = (t * 256.0) as u32`, `inv = 256 - w`, shifting right by 8 per RGB channel).
+### Perceptual Interpolation & Procedural Palettes
+
+- **Oklab / Oklch gradients:** Gradient stops convert between sRGB, linear RGB, Oklab, and cylindrical Oklch, interpolating hue along the shortest angular arc for perceptually uniform lightness and saturation transitions. `.pal` import preserves line 0 as `interior_rgb` on 31-stop XaoS files.
+- **Legacy XaoS generators (`Xaos0`, `Xaos1`, `Xaos2`):** Replicate `XaoS/src/util/palette.cpp`'s exact LCG PRNG (`state = (state * 1_103_515_245 + 12_345) & 0x00ff_ffff`), segment counts, parity rules, and HSV generation (clamping channels to `0..=255` rather than wrapping) over 65k-entry LUTs.
+- **Modern `OklchHarmonic`:** Uses a deterministic `SplitMix64` PRNG across complementary, split-complementary, triadic, or analogous hue templates with alternating dark-valley / bright-peak lightness bands for guaranteed contrast.
+
+For palette LUT layout, `SampleAux` allocation, `OnceLock` sRGB decoding, Lemire/fixed-point blend code, and $O(N + S)$ gradient stop construction, see [architecture.md §3 & §5](architecture.md#coloring--filter-pipeline-fast-paths).
 
 ### Further Reading
 
-- [Linas Vepstas, *Renormalizing the Mandelbrot Escape*](https://linas.org/art-gallery/escape/smooth.html) — Mathematical derivation of the continuous potential / normalized iteration count.
-- [Inigo Quilez, *Smooth iteration count for the Mandelbrot set*](https://iquilezles.org/articles/msetsmooth/) — Concise derivation and real-time smooth coloring notes.
-- [Daniel Lemire, Owen Kaser, Nathan Kurz (2019), *Faster Remainder by Direct Computation* (arXiv:1902.01961)](https://arxiv.org/abs/1902.01961) — Paper introducing division-free direct remainder computation.
-- [lemire/fastmod on GitHub](https://github.com/lemire/fastmod) — Reference C/C++ implementation of Lemire fastmod.
+- [Linas Vepstas, *Renormalizing the Mandelbrot Escape*](https://linas.org/art-gallery/escape/smooth.html) — Continuous potential / normalized iteration count.
+- [Inigo Quilez, *Smooth iteration count for the Mandelbrot set*](https://iquilezles.org/articles/msetsmooth/) — Practical smooth coloring notes.
+- [Björn Ottosson, *A perceptual color space for image processing (Oklab)*](https://bottosson.github.io/posts/oklab/) — Definition of Oklab and Oklch.
+- [Daniel Lemire, Owen Kaser, Nathan Kurz (2019), *Faster Remainder by Direct Computation* (arXiv:1902.01961)](https://arxiv.org/abs/1902.01961) — Division-free remainder computation.
 
 ---
 
-## 9. Keyframe Cache, Zoom Kinematics & Adaptive Iterations
+## 9. Keyframe Similarity Matching, Zoom Kinematics & Adaptive Iterations
 
-**Sources:** `src/zoom/keyframe.rs`, `src/viewport.rs`, `src/main.rs`
+### Keyframe Snapshot Criteria
 
-### Zoom-Out Keyframe Snapshot Cache
+A small rolling ring of prior frames accelerates rapid outward zooms:
 
-`KeyframeCache` maintains a FIFO ring of up to `MAX_KEYFRAMES = 8` full `FractalSample` frames:
+- **Recording:** Stores a snapshot whenever the cache is empty, `rect.half_width <= 0.55 * last.half_width`, or normalized scale/origin mismatch exceeds `0.6`.
+- **Restoration:** Triggered on large outward jumps (`rect.half_width > 1.12 * prev_half_width`), selecting the lowest-mismatch snapshot with matching `max_iterations`, exact rotation angle, compatible auxiliary/DE layout, scale ratio in `[0.90, 1.10]`, and origin offset $\le 0.25$ half-extents.
 
-- **Recording (`maybe_record`)**: Saves a snapshot whenever the cache is empty, `rect.half_width <= 0.55 * last.half_width`, or normalized scale/origin mismatch exceeds `0.6`.
-- **Restoration (`try_restore`)**: Triggered only on large outward jumps (`rect.half_width > 1.12 * prev_half_width`), since smooth frame-to-frame zoom-out already reuses ~95%+ of pixels. Selects the lowest-score keyframe matching:
-  - exact `max_iterations`
-  - scale ratio `kf.half_width / rect.half_width` in `[0.90, 1.10]`
-  - origin offset $\le 0.25$ half-extents in both X and Y
-  - score $= |\text{ratio} - 1| + |dx|/\text{half\_width} + |dy|/\text{half\_height}$
+For ring capacity and memory-eviction bounds, see [architecture.md §7](architecture.md#operational-capacity-constants).
 
-### Smooth Zoom Kinematics
+### Smooth Zoom Kinematics & Auto-Zoom Recentering
 
-`ZoomKinematics` reproduces XaoS's exponential acceleration/deceleration curve:
-
-- `MAX_ZOOM_STEP = 0.024` (`0.008 * 3`)
-- `ZOOM_ACCEL = 0.0018` (`0.0006 * 3`)
-- `REFERENCE_FRAME_SECS = 0.05` (`1 / 20`)
-- Active step: `scale = (1.0 - velocity).powf(frame_units * speed_multiplier)` where `speed_multiplier` is clamped to `0.25x..=16.0x`.
-- Holding zoom-in/out ramps velocity at `2 * accel * frame_units`; releasing decelerates at `accel * frame_units`.
-
-### Precision-Preserving Zoom & Auto-Zoom Recentering
-
-`Viewport::zoom_toward_offset` operates purely on relative offsets `(focus_dx, focus_dy)` rather than absolute `f64` cursor coordinates, shifts `center_x`/`center_y` by `focus * (1 - eff_scale)` in `BigFixed`, and grows limb precision automatically as `span` shrinks.
-
-Auto-zoom (`zoom_toward_target`) computes the exact offset `(dx, dy)` via `sub_to_f64` and glides the target smoothly toward screen center using:
+Interactive zooming replicates XaoS's exponential acceleration/deceleration curve (`MAX_ZOOM_STEP = 0.024`, `ZOOM_ACCEL = 0.0018`, `REFERENCE_FRAME_SECS = 0.05`, speed multiplier `0.25x..=16.0x`). Zooming operates strictly on relative offsets from the current center so limb precision expands cleanly with depth. Auto-zoom glides the target point smoothly toward screen center with:
 
 $$\text{recenter\_blend} = \operatorname{clamp}\!\left(1 - \text{eff\_scale}^{2.5},\ 0,\ 1\right)$$
-
-so pixel reuse remains high throughout deep zooms.
 
 ### Adaptive Iteration Scaling
 
@@ -602,68 +551,107 @@ With `depth_bits = max(1, zoom_factor).log2()`:
 
 $$\text{target} = \operatorname{clamp}\!\left(\text{base\_min} + 40 \cdot \text{depth\_bits} + 0.2 \cdot \text{depth\_bits}^2,\ \text{base\_min},\ \text{max\_cap}\right)$$
 
-In `src/main.rs`, `BASE_MIN_ITER = 1000`, `MAX_ITER_CAP = 50_000`, and manual iteration bias multiplies the target by `0.25x..=8.0x`. Automatic updates are quantized (triggering when `> +25%` or `< -33%` from the current limit) and applied via `update_max_iterations_smooth` so zooming stays seamless.
-
-### Further Reading
-
-- [XaoS Source Repository](https://github.com/xaos-project/XaoS) — Original zoom kinematics (`ui_helper.cpp`) and aspect-ratio viewport framing (`fractal.cpp`).
+Defaults are `DEFAULT_BASE_MIN_ITER = 1_000`, `DEFAULT_MAX_ITER_CAP = 50_000`, and manual bias multiplier `0.25x..=8.0x`. Passive updates fire with asymmetric hysteresis when `target > current + current / 4` (`+25%`) or `target < current - current / 3` (`-33%`).
 
 ---
 
-## 10. Persistent Pure-`std` Work-Stealing Thread Pool
+## 10. Two-Stage Sample & Image Filtering Principles
 
-**Source:** `src/zoom/worker_pool.rs` (`WorkerPool`)
+Effects separate into two stages connected by a bidirectional coordinate mapping (`screen ↔ overscan ↔ downsampled ↔ complex`):
 
-`WorkerPool` spawns `available_parallelism().clamp(1, 16) - 1` persistent OS threads (the calling thread participates as the final worker) and reuses them across every row, column, copy, boundary-trace, interior-refinement, and palette-resolve pass.
+1. **Sample-space stage:** Operates on continuous escape values *before* RGB quantization (`continuous_height` assigns `max_iterations` to interior pixels so the set rises cleanly above exterior contours).
+2. **Image-space stage:** Operates on packed RGB buffers after palette resolution and optional supersampling.
 
-- **Scoped zero-allocation dispatch**: `par_for` erases the lifetime of the stack-allocated closure `&dyn Fn(usize) + Sync` into `ActiveJob::task_fn`, serialized by `submit_lock`. An RAII `WaitGuard` blocks on exit (64-iteration `spin_loop` followed by `done_cv` wait) and clears `task_fn` before `par_for` returns or unwinds, guaranteeing soundness.
-- **Dynamic work stealing**: Workers and the caller pull indices from a single shared `AtomicUsize::fetch_add(1, Ordering::AcqRel)`. Because Mandelbrot pixels vary wildly in iteration cost and modern CPUs mix P-cores and E-cores, dynamic stealing eliminates stragglers without static partition tuning.
-- **Epoch wakeup & panic propagation**: Jobs are dispatched by incrementing `job.epoch` and calling `work_cv.notify_all()`; the last worker to decrement `remaining` to `0` locks `job` before calling `done_cv.notify_all()` to prevent missed wakeups. Any panic inside a worker or the caller is captured with `catch_unwind` and re-raised via `resume_unwind` after all workers finish.
+| Filter | Stage | Principle |
+| --- | --- | --- |
+| **Edge detection** | Sample | `Xaos1` marks pixels differing from any 4-neighbor; `Xaos2` treats interior as height `0` against exterior background; `Sobel` computes weighted Scharr gradient magnitude over log-potential height. |
+| **Emboss** | Sample | Projects directional finite-difference gradients of log-potential height onto the lighting vector $(\cos\theta, \sin\theta)$. |
+| **Starfield** | Sample | Maps a deterministic per-pixel hash against wrapped exterior iteration `(iter % 255) + 1` (preventing deep-zoom star saturation) over a black sky. |
+| **3D heightfield** | Sample | Front-to-back column occlusion projection anchored at bottom row `y = H - 1`, shaded via Blinn-Phong diffuse and specular reflection from finite-difference surface normals. |
+| **Stereogram (SIRDS)** | Sample | Single-image random-dot stereogram enforcing eye-separation constraints via union-find (`left < right => same[left] = right`), forcing divisor `1` and exact analytic rotation so horizontal scanlines remain fusible. |
+| **Dynamic resolution** | Mapping + Image | EMA frame-time hysteresis selects interactive downsampling divisor (`1`, `2`, `4`) paired with bilinear upscaling. |
+| **Antialiasing** | Sample + Resolve | `Adaptive` detects local luminance-contrast edges and fires 5-tap quincunx subpixels; `Ssaa2x2` / `Ssaa4x4` sample full grids. All subpixel taps average in **linear RGB** to avoid dark fringe artifacts. |
+| **Rotation** | Mapping / Image | `ExactAnalytic` rotates coordinates directly during iteration with zero resampling blur; `FastBilinear` / Catmull-Rom `FastBicubic` evaluate an even-aligned overscanned square $\lceil \sqrt{w^2 + h^2} \rceil + 2$ and resample back. |
+| **Motion blur** | Image | Exponential temporal accumulation performed in **linear RGB**, resetting on hard invalidation, resize, or formula/mode/plane changes. |
 
-```mermaid
-sequenceDiagram
-    participant Caller as Caller Thread (par_for)
-    participant State as Shared PoolState
-    participant Workers as Persistent Worker Threads
-
-    Caller->>State: Lock submit_lock, set task_fn/total, epoch += 1, remaining = N-1
-    Caller->>Workers: work_cv.notify_all()
-    par Dynamic work stealing
-        Caller->>State: next_idx.fetch_add(1) until >= total
-    and
-        Workers->>State: next_idx.fetch_add(1) until >= total
-    end
-    Workers->>State: remaining.fetch_sub(1)
-    Note over Workers,State: Last worker locks job and calls done_cv.notify_all()
-    Caller->>State: WaitGuard (64-iter spin + condvar wait)
-    State-->>Caller: Clear task_fn, propagate captured panic if any
-```
-
-### Further Reading
-
-- [Mara Bos, *Rust Atomics and Locks*](https://marabos.nl/atomics/) — Practical guide to Rust atomics, memory ordering (`Acquire`/`Release`/`AcqRel`), mutexes, and condition variables.
-- [Robert D. Blumofe & Charles E. Leiserson (1999), *Scheduling Multithreaded Computations by Work Stealing* (JACM, DOI: 10.1145/324133.324234)](https://dl.acm.org/doi/10.1145/324133.324234) — Foundational analysis of dynamic work-stealing schedulers.
+For cache tiling, fused linear-RGB passes, skipped-filter logic, and slice validation details, see [architecture.md §5](architecture.md#coloring--filter-pipeline-fast-paths).
 
 ---
 
-## 11. Summary of Key Thresholds & Constants
+## 11. Entropy-Guided Autopilot, Arbitrary-Precision Grid Projection & Vector Line Rasterization
 
-| Constant | Value | File | Purpose |
-| --- | --- | --- | --- |
-| `FIXED_POINT_SCALE` | `64` | `src/zoom/dp.rs` | 1/64-pixel quantization for axis DP |
-| `MAX_REUSE_OFFSET` | `2` px | `src/zoom/dp.rs` | Max offset before fresh calc (`FRESH_CALC_COST = 128²`) |
-| `RETROACTIVE_FRESH_BIT` | `0x8000_0000` | `src/zoom/dp.rs` | Packed flag in 8-byte `DpNode` backlink |
-| `DEFAULT_SOLID_GUESS_RANGE` | `3` | `src/zoom/mod.rs` | Neighbor search radius for solid guessing |
-| `PERTURBATION_PIXEL_STEP_THRESHOLD` | `1e-13` | `src/zoom/mod.rs` | Switch from `f64` SIMD to perturbation theory |
-| `RESCALE_SPAN_THRESHOLD` | `1e-130` | `src/zoom/mod.rs` | Switch to rescaled perturbation (`u = dz / scale`) |
-| `UNSCALE_MAG_THRESHOLD` | `1e-110` | `src/mandelbrot/perturbation.rs` | Handoff from rescaled back to unscaled perturbation |
-| `BLA_EPS` | `1e-7` | `src/mandelbrot/bla.rs` | Linearization tolerance for BLA leaf radii |
-| `BLA_MERGE_SAFETY` | `0.49` | `src/mandelbrot/bla.rs` | Conservative radius shrink factor on BLA merge |
-| `BLA_MAX_COEFF` | `1e140` | `src/mandelbrot/bla.rs` | Upper bound on merged BLA coefficients |
-| `MAX_FRAC_LIMBS` | `20` (1,280 bits) | `src/bigfixed.rs` | Maximum fixed-point fractional precision |
-| `MAX_KEYFRAMES` | `8` | `src/zoom/keyframe.rs` | Zoom-out keyframe snapshot ring capacity |
-| `FRAME_TIME_BUDGET` | `24 ms` | `src/main.rs` | Interactive frame deadline during zooming |
-| `BASE_MIN_ITER` / `MAX_ITER_CAP` | `1_000` / `50_000` | `src/main.rs` | Adaptive iteration bounds |
-| `MIN_SPAN` / `MAX_SPAN` | `1e-250` / `1e4` | `src/viewport.rs` | Supported complex viewport span bounds |
-| `MAX_ZOOM_STEP` / `ZOOM_ACCEL` | `0.024` / `0.0018` | `src/viewport.rs` | XaoS zoom velocity and acceleration constants |
-| `PALETTE_CYCLE_SPEED` | `18.0` | `src/main.rs` | Live color-cycling entries per second |
+### Sample-Space Autopilot
+
+Autopilot evaluates cached escape samples directly (independent of palette or image filters) across a $12 \times 12$ tile grid. Each tile combines:
+
+- **Shannon entropy** over a 65-bin histogram (`iter & 63` for exterior, bin `64` for interior):
+  $$H = -\sum_{i=0}^{64} p_i \ln p_i$$
+- **Boundary density:** fraction of adjacent horizontal/vertical pixel pairs with differing `iter` (weighting interior↔exterior transitions $2\times$).
+- **Smooth-fraction variance:** variance of `smooth_frac` across exterior pixels.
+
+Tiles with `interior_frac > 0.92` or zero boundary edges are rejected. The highest-scoring tile drives smooth zoom-in (`HuntingZoomIn`); if the entire view turns barren, the state machine backs out (`BackingOut`, capped at `max_span.max(viewport.span_x)`).
+
+### Arbitrary-Precision Cartesian Grid Projection
+
+To remain jitter-free down to `span = 1e-250` where `f64` tick math collapses, the coordinate grid selects human-readable spacings ($1, 2, 5 \times 10^k$), floors the first visible tick strictly in arbitrary-precision decimal arithmetic, and projects each tick into pixel coordinates using cancellation-free high-precision subtraction relative to the viewport origin.
+
+### Headless Vector Line Rasterization
+
+Non-GPU / export overlay rendering pairs two classic algorithms:
+1. **Liang-Barsky parametric clipping** clips segments against `[0, width - 1] × [0, height - 1]` prior to integer conversion, avoiding overflow on extreme off-screen endpoints.
+2. **Xiaolin Wu anti-aliased line drawing** blends fractional-coverage pixel pairs along the major axis onto packed RGB buffers.
+
+---
+
+## 12. Virtual-Clock Animation & Zoom-Compensated View Morphing
+
+Interactive tutorials and recorded animations advance on a deterministic virtual timeline rather than wall-clock timers, making playback frame-rate-independent and seeking reproducible.
+
+### Log-Space Span & Zoom-Compensated Center Integral
+
+When morphing from `(start_x, start_y, s_0)` to `(end_x, end_y, s_1)` over eased progress $e(t) \in [0, 1]$:
+
+- **Span progression** interpolates exponentially in log-space so visual zoom rate feels constant:
+  $$s(t) = s_0 \left(\frac{s_1}{s_0}\right)^{e(t)}$$
+- **Zoom-compensated center trajectory** matches XaoS's analytical integral (`ui_helper.cpp`):
+  - **Zooming in ($s_1 < s_0$):** anchored relative to the high-precision destination `end` to eliminate cancellation:
+    $$c(t) = \text{end} + (\text{start} - \text{end}) \cdot \frac{s(t) - s_1}{s_0 - s_1}$$
+  - **Zooming out ($s_1 > s_0$):** anchored relative to `start`:
+    $$c(t) = \text{start} + (\text{end} - \text{start}) \cdot \frac{s_0 - s(t)}{s_0 - s_1}$$
+  - **Equal spans:** linear interpolation $\text{start} + (\text{end} - \text{start}) \cdot e(t)$.
+
+This keeps deep-zoom targets smoothly centered instead of flying out of view at shallow magnification and snapping back at the end.
+
+### Event-Driven Virtual-Time Stepping & Seeking
+
+All animation primitives (sleeps, view/Julia/angle/line morphs, and render-completion barriers) schedule tracks on the virtual clock. Total duration estimation advances directly from event to event via `next_event_dt()` with a no-op host (skipping pixel rendering), and scrubbing to any timestamp replays deterministically from `t = 0` so the final complex view, overlays, and subtitles match real-time playback.
+
+For the `ScriptHost` trait, `BoaScriptRuntime` sandbox limits, Promise bridge, and dry-run caps, see [architecture.md §6–§7](architecture.md#6-scripting-runtime--studio-ui-architecture).
+
+---
+
+## 13. Summary of Algorithmic Thresholds & Mathematical Constants
+
+For operational capacity limits (frame budget, thread count, keyframe bytes, JSON depth, toast/grid/dry-run caps), see [architecture.md §7](architecture.md#operational-capacity-constants).
+
+| Constant | Value | Purpose |
+| --- | --- | --- |
+| `FIXED_POINT_SCALE` | `64` | 1/64-pixel quantization for axis DP. |
+| `MAX_REUSE_OFFSET` | `2` px | Maximum line shift before fresh calculation (`FRESH_CALC_COST = 128²`). |
+| `DEFAULT_SOLID_GUESS_RANGE` | `3` | Symmetric clean-neighbor search radius for solid guessing. |
+| `PERTURBATION_PIXEL_STEP_THRESHOLD` | `1e-13` | Switch from standard `f64` evaluation to perturbation theory. |
+| `RESCALE_SPAN_THRESHOLD` | `1e-130` | Switch to rescaled perturbation ($u = \delta z / s$). |
+| `UNSCALE_MAG_THRESHOLD` | `1e-110` | Promote from rescaled back to unscaled perturbation. |
+| `RESCALE_HANDBACK_THRESHOLD` | `1e-130` | Hysteresis handback to rescaled space after near-zero rebase. |
+| `BLA_EPS` | `1e-7` | Linearization tolerance for BLA leaf validity radii. |
+| `BLA_MERGE_SAFETY` | `0.49` / `0.98` | Radius shrink factor on BLA merge (Parameter / Julia). |
+| `BLA_MAX_COEFF` | `1e140` | Upper bound on merged BLA coefficients. |
+| `POLE_EPS` | `1e-30` | Denominator pole guard (`Catseye`, `Newton`, `Magnet`). |
+| `CONVERGENCE_EPS_SQ` | `1e-6` | Squared root-convergence threshold for `Newton`/`Newton4`. |
+| `MAGNET_INF_BAILOUT` | `10_000.0` | Escape-to-$\infty$ threshold for `Magnet`/`Magnet2`. |
+| `MAX_FRAC_LIMBS` | `20` (1,280 bits) | Maximum `BigFixed` fractional precision (~385 decimal digits). |
+| `DEFAULT_BASE_MIN_ITER` / `DEFAULT_MAX_ITER_CAP` | `1_000` / `50_000` | Adaptive iteration bounds. |
+| `MIN_SPAN` / `MAX_SPAN` | `1e-250` / `1e4` | Supported complex viewport span range. |
+| `MAX_ZOOM_STEP` / `ZOOM_ACCEL` | `0.024` / `0.0018` | XaoS exponential zoom velocity and acceleration constants. |
+| `REFERENCE_FRAME_SECS` | `0.05` s | Reference tick interval for zoom kinematics. |
+| `DEFAULT_PALETTE_CYCLE_SPEED` | `18.0` | Live color-cycling entries per second. |

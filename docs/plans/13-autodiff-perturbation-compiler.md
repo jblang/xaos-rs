@@ -1,0 +1,113 @@
+# Plan 13: Symbolic & Autodiff Perturbation, BLA & WGSL Compiler for User Formulas
+
+- **Status:** Planned
+- **XaoS References:** None (major capability beyond upstream XaoS and Gnofract 4D)
+- **Dependencies:** [02](02-formula-engine-and-fractal-library.md) (`ReferenceOrbit`, `BlaTable`, `RealBlaTable`, `OrbitWorker`), [08](08-user-formula-compiler.md) (`FormulaIr`), [12](12-gpu-compute-backend.md) (WGSL `df64` / `FloatExp32` compute backend)
+- **Target Modules:** `crates/xaos-core/src/formula_compiler/{bigfixed_vm,delta_ir,autodiff_bla,wgsl_codegen}.rs`
+- **Cargo Features:** Pure `std` in `xaos-core` (zero external deps); optional `jit` (Cranelift) and `gpu-compute` (`wgpu` runtime shader compilation)
+
+---
+
+## 1. Scope & Motivation
+
+Getting `1e-250` deep zoom currently requires hand-deriving three separate pieces of mathematics for every formula:
+
+1. The high-precision `BigFixed` reference-orbit step $f(Z_n, C)$
+2. The cancellation-free perturbation delta recurrence $\delta z_{n+1} = f(Z_n + \delta z_n, C + \delta c) - f(Z_n, C)$
+3. The derivative / Jacobian bounds for Bilinear Approximation (BLA) and Analytic Distance Estimation (DE)
+
+Because `xaos-core` **already** has `BigFixed` scratch ops, `OrbitWorker`, and **non-conformal $2 \times 2$ real-matrix BLA** (`RealBlaTable`, built for `Mbar` and `BurningShip`), extending [Plan 08](08-user-formula-compiler.md)'s `FormulaIr` with **symbolic finite-difference rewriting + forward-mode automatic differentiation** lets users type an arbitrary inline or Ultra Fractal `.ufm` formula and immediately zoom to `1e-250` with BLA skipping, DE shading, and GPU acceleration.
+
+---
+
+## 2. Mathematical & Compiler Pipeline
+
+```mermaid
+flowchart LR
+    Src["Inline Expr / .ufm Source"] --> IR["Typed FormulaIr (Plan 08)"]
+    IR --> Check{"Perturbability Analyzer"}
+    Check -->|"Safe (analytic / fold / rational)"| BF["BigFixed Reference VM (OrbitWorker)"]
+    Check -->|"Safe"| Diff["Symbolic Delta Rewrite -> DeltaIr"]
+    Check -->|"Discontinuous (floor / trunc / etc.)"| Fall["Fallback: f64 / df64 / per-pixel BigFixed"]
+
+    Diff --> AD["Forward-Mode 2D Dual Autodiff"]
+    BF -->|"ReferenceOrbit (Z_n)"| AD
+    AD -->|"Cauchy-Riemann?"| Bla["BlaTable (C) or RealBlaTable (R 2x2)"]
+    Diff --> SIMD["4-wide f64 SIMD VM (default)"]
+    Diff -.->|"optional jit"| JIT["Cranelift Native JIT"]
+    Diff -.->|"optional gpu-compute"| WGSL["Runtime WGSL (f32 / FloatExp32)"]
+```
+
+### A. `BigFixed` Reference-Orbit VM (`bigfixed_vm.rs`)
+
+Executes `FormulaIr` over a pre-allocated slab of reusable `BigFixed` scratch registers on `OrbitWorker` (zero heap allocations per iteration, extending `BigFixedComplexScratch` to arbitrary IR register counts). Produces the exact same `ReferenceOrbit` structure consumed by built-in formulas, supporting incremental `extend_cancellable` when `max_iterations` grows.
+
+### B. Symbolic Finite-Difference Cancellation (`delta_ir.rs`)
+
+Naively computing $f(Z + \delta z, C + \delta c) - f(Z, C)$ in `f64` suffers catastrophic cancellation when $\lvert \delta z \rvert \ll \lvert Z \rvert$. Instead, `delta_ir.rs` transforms every SSA node $v$ in `FormulaIr` over $(\operatorname{Re}, \operatorname{Im})$ into a pair $(V, \delta v)$ and algebraically cancels all pure-$V$ reference terms before emitting code:
+
+| Primitive | Rewritten Delta Rule | Guard / Radius Constraint |
+| --- | --- | --- |
+| Addition / Subtraction | $\delta(u \pm v) = \delta u \pm \delta v$ | Exact |
+| Multiplication | $\delta(u v) = U\,\delta v + V\,\delta u + \delta u\,\delta v$ | Exact |
+| Integer power $z^p$ | Factored binomial expansion $(Z + \delta z)^p - Z^p$ | Exact |
+| Complex conjugation | $\delta(\bar{z}) = \overline{\delta z}$ | Non-conformal → `RealBlaTable` |
+| Fold / absolute value | $\operatorname{diffabs}(A, b) = \lvert A + b \rvert - \lvert A \rvert$ | Record fold-axis bound $r_z \le \lvert A \rvert$ |
+| Rational quotient $N / D$ | $\delta(N/D) = \dfrac{D\,\delta N - N\,\delta D}{D(D + \delta D)}$ | Record pole bound $r_z \le \alpha \lvert D \rvert$ |
+| Analytic (`exp`, `sin`, `cos`) | Addition theorems: $\delta e^z = e^Z \operatorname{expm1}(\delta z)$; $\delta \sin z = \sin Z(\cos \delta z - 1) + \cos Z \sin \delta z$ | Exact using `expm1` / `cos - 1` identities |
+
+Every synthesized `DeltaIr` node also supports automatic **rescaled lowering** ($u = \delta z / s$ on CPU `f64` below `1e-130`, and `FloatExp32` on GPU below `1e-17`).
+
+### C. Forward-Mode Autodiff for BLA & Analytic DE (`autodiff_bla.rs`)
+
+Along each reference-orbit point $Z_n$, evaluates a 5-component real dual tuple `(val, ∂/∂x, ∂/∂y, ∂/∂c_x, ∂/∂c_y)` across `FormulaIr`:
+
+- Directly populates `xaos-core`'s existing **`RealBlaTable`** with exact $2 \times 2$ real Jacobians $(A_n, B_n) \in \mathbb{R}^{2\times 2}$ and validity radii bounded by the minimum of linearization curvature, fold-axis distances ($\lvert Z_r \rvert, \lvert Z_i \rvert$), and denominator pole distances ($\lvert D_n \rvert$).
+- **Automatic conformal promotion:** If the formula is statically known holomorphic (no `abs`, `conj`, `real`, `imag`, or non-holomorphic branches), automatically promotes to the smaller, faster complex **`BlaTable`** ($\mathbb{C}$) and doubles Julia merge safety (`0.98`).
+- **Universal Analytic DE:** Steps the running $2 \times 2$ Jacobian matrix along pixel orbits (using singular-value / Frobenius norm bounds) to enable smooth Distance Estimation shading on custom formulas.
+
+### D. Multi-Target Lowering (`wgsl_codegen.rs`)
+
+Lowers the single `DeltaIr` into all three execution backends:
+1. **Pure-`std` 4-wide `[f64; 4]` SIMD VM** (desktop + WASM default)
+2. **Cranelift Native JIT** (`jit` feature, desktop)
+3. **Runtime WGSL shaders** (`gpu-compute` feature, Plan [12](12-gpu-compute-backend.md)) compiled on demand via `wgpu::Device::create_shader_module` for both `f32` and `FloatExp32` perturbation+BLA
+
+---
+
+## 3. Non-Perturbable Fallback Classification
+
+A static analyzer over `FormulaIr` classifies formulas into three tiers and displays a status badge in Plan 08's Formula Editor:
+
+| Tier | Examples | Execution Strategy |
+| --- | --- | --- |
+| **Conformal Perturbable** | `z^2 + c`, `z^5 + c`, `z^3 + z^2 + c`, `sin(z) + c`, Magnet | `BigFixed` orbit + `DeltaIr` + conformal `BlaTable` ($\mathbb{C}$) + Analytic DE |
+| **Real Perturbable** | `conj(z)^2 + c`, Burning Ship, Buffalo, Celtic, Celtic/Barnsley variants | `BigFixed` orbit + `DeltaIr` (`diffabs`) + `RealBlaTable` ($\mathbb{R}^{2\times 2}$) |
+| **Non-Perturbable** | `floor`, `trunc`, `round`, modulo folds, unbounded data-dependent branches | `f64` / `df64` up to `~1e-13`, with optional slow per-pixel `BigFixed` mode |
+
+---
+
+## 4. Proposed Modules
+
+- `crates/xaos-core/src/formula_compiler/bigfixed_vm.rs` — Zero-alloc `BigFixed` register-bank VM for `OrbitWorker`.
+- `crates/xaos-core/src/formula_compiler/delta_ir.rs` — Symbolic finite-difference cancellation pass and rescaled `DeltaIr` builder.
+- `crates/xaos-core/src/formula_compiler/autodiff_bla.rs` — Forward-mode 2D dual evaluator populating `BlaTable`/`RealBlaTable` and analytic DE bounds.
+- `crates/xaos-core/src/formula_compiler/wgsl_codegen.rs` — Pure-`std` text emitter translating `DeltaIr` → WGSL (`f32` and `FloatExp32`).
+- Integration: `PixelEvaluator::CompiledPerturbed` inside `fractal/` and status badge + toggle in `formula_editor.rs` (Plan 08).
+
+---
+
+## 5. Phased Implementation Roadmap
+
+1. **Phase 1 — `BigFixed` Reference VM & Perturbability Classifier:** Execute `FormulaIr` on `OrbitWorker` with zero per-iteration allocations; classify user formulas as Conformal, Real, or Non-Perturbable.
+2. **Phase 2 — Symbolic `DeltaIr` & 4-Wide SIMD Delta VM:** Implement algebraic cancellation rules (`+`, `*`, `^p`, `conj`, `diffabs`, `/`, `sin`/`cos`/`exp`), Zhuoran rebasing, and automatic rescaling below `1e-130`.
+3. **Phase 3 — Forward-Mode Autodiff BLA & Analytic DE:** Wire 2D dual evaluation into `BlaTable`/`RealBlaTable` and generalized DE shading.
+4. **Phase 4 — Cranelift JIT & Runtime WGSL Lowering:** Emit native machine code (`jit`) and dynamic WGSL shaders (`gpu-compute`, Plan [12](12-gpu-compute-backend.md)).
+
+---
+
+## 6. Testing & Verification
+
+- **Ground-truth parity at `1e-180`:** Compile user-typed strings for `z^2 + c`, `z^5 + c`, `conj(z)^2 + c`, `(|re(z)| + i*|im(z)|)^2 + c`, and Magnet 1; assert synthesized `DeltaIr` + autodiff BLA matches direct per-pixel `BigFixed` evaluation across test grids.
+- **Built-in parity:** Verify compiled `z^2 + #pixel` matches hand-written `PerturbationEvaluator` throughput within 1.5–2× (VM) / ~1.1× (Cranelift JIT / WGSL).
+- **Fallback safety:** Confirm discontinuous formulas (`floor(z) + c`) are classified Non-Perturbable with zero crashes or bogus BLA skips.
