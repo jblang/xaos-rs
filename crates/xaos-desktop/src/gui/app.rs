@@ -1197,7 +1197,11 @@ impl XaosApp {
                 } else {
                     dt
                 };
-                let render_in_flight = self.request_gen > self.last_completed_gen;
+                // Allow 1 active render + at most 1 pre-stepped queued frame so worker threads
+                // start frame N+1 immediately while the UI uploads/presents frame N.
+                const MAX_IN_FLIGHT_ZOOM_GENS: u64 = 2;
+                let render_in_flight =
+                    self.request_gen.saturating_sub(self.last_completed_gen) >= MAX_IN_FLIGHT_ZOOM_GENS;
                 let tool_res = self.tools.handle_input(
                     ctx,
                     rect,

@@ -159,6 +159,9 @@ pub struct ZoomEngine {
     curr_aux: SampleAux,
     prev_aux: SampleAux,
     curr_pixels: Vec<TrueColor>,
+    prev_pixels: Vec<TrueColor>,
+    dirty_rows: Vec<bool>,
+    dirty_cols: Vec<bool>,
     prev_origin_x: BigFixed,
     prev_origin_y: BigFixed,
     prev_half_width: f64,
@@ -232,6 +235,9 @@ impl ZoomEngine {
             curr_aux: SampleAux::new(),
             prev_aux: SampleAux::new(),
             curr_pixels: vec![0; pixel_count],
+            prev_pixels: vec![0; pixel_count],
+            dirty_rows: vec![false; height],
+            dirty_cols: vec![false; width],
             prev_origin_x: BigFixed::zero(2),
             prev_origin_y: BigFixed::zero(2),
             prev_half_width: 1.0,
@@ -890,6 +896,163 @@ impl ZoomEngine {
         self.pixels_dirty = false;
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_dirty_lines_inner(
+        width: usize,
+        height: usize,
+        samples: &[FractalSample],
+        aux: &SampleAux,
+        palette: &TrueColorPalette,
+        coloring: ColoringSpec,
+        palette_phase: f32,
+        max_iterations: u32,
+        dirty_rows: &[bool],
+        dirty_cols: &[bool],
+        x_needs: &[bool],
+        y_needs: &[bool],
+        curr_pixels: &mut [TrueColor],
+        worker_pool: &WorkerPool,
+    ) {
+        let aux_active = aux.is_active();
+        let wrapped_phase = palette_phase.rem_euclid(palette.cycle_len() as f32);
+        let fast = coloring.is_fast_path();
+        let smooth = coloring.out_mode == OutColorMode::Smooth;
+        let discrete_zero_phase = fast && !smooth && wrapped_phase == 0.0;
+
+        let color_one = |idx: usize| -> TrueColor {
+            if discrete_zero_phase {
+                let s = samples[idx];
+                if s.is_interior() {
+                    palette.interior()
+                } else {
+                    palette.exterior(s.iter)
+                }
+            } else if fast {
+                palette.color_of_prewrapped(samples[idx], smooth, wrapped_phase)
+            } else {
+                let a = aux_active.then(|| aux.get(idx));
+                color_sample(palette, samples[idx], a, &coloring, max_iterations, wrapped_phase)
+            }
+        };
+
+        let dirty_col_indices: Vec<usize> = (0..width)
+            .filter(|&x| dirty_cols[x] && !x_needs[x])
+            .collect();
+
+        if worker_pool.num_threads() > 1 && width * height >= 200_000 {
+            let num_bands = (worker_pool.num_threads() * 2).min(height).max(1);
+            let rows_per_band = height.div_ceil(num_bands);
+            let band_len = rows_per_band * width;
+            worker_pool.par_chunks_mut(curr_pixels, band_len, |band_idx, dst_band| {
+                let y_start = band_idx * rows_per_band;
+                for (local_y, dst_row) in dst_band.chunks_exact_mut(width).enumerate() {
+                    let y = y_start + local_y;
+                    if y_needs[y] {
+                        continue;
+                    }
+                    let row_off = y * width;
+                    if dirty_rows[y] {
+                        for (x, out) in dst_row.iter_mut().enumerate() {
+                            if !x_needs[x] {
+                                *out = color_one(row_off + x);
+                            }
+                        }
+                    } else {
+                        for &x in &dirty_col_indices {
+                            dst_row[x] = color_one(row_off + x);
+                        }
+                    }
+                }
+            });
+        } else {
+            for y in 0..height {
+                if y_needs[y] {
+                    continue;
+                }
+                let row_off = y * width;
+                let dst_row = &mut curr_pixels[row_off..row_off + width];
+                if dirty_rows[y] {
+                    for (x, out) in dst_row.iter_mut().enumerate() {
+                        if !x_needs[x] {
+                            *out = color_one(row_off + x);
+                        }
+                    }
+                } else {
+                    for &x in &dirty_col_indices {
+                        dst_row[x] = color_one(row_off + x);
+                    }
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_row_range_inner(
+        width: usize,
+        height: usize,
+        start_row: usize,
+        end_row: usize,
+        samples: &[FractalSample],
+        aux: &SampleAux,
+        palette: &TrueColorPalette,
+        coloring: ColoringSpec,
+        palette_phase: f32,
+        max_iterations: u32,
+        curr_pixels: &mut [TrueColor],
+        worker_pool: &WorkerPool,
+    ) {
+        let end_row = end_row.min(height);
+        if start_row >= end_row {
+            return;
+        }
+        let aux_active = aux.is_active();
+        let wrapped_phase = palette_phase.rem_euclid(palette.cycle_len() as f32);
+        let fast = coloring.is_fast_path();
+        let smooth = coloring.out_mode == OutColorMode::Smooth;
+        let discrete_zero_phase = fast && !smooth && wrapped_phase == 0.0;
+        let slice = &mut curr_pixels[start_row * width..end_row * width];
+        let base_off = start_row * width;
+
+        let color_slice = |dst: &mut [TrueColor], off: usize| {
+            if discrete_zero_phase {
+                for (i, out) in dst.iter_mut().enumerate() {
+                    let s = samples[off + i];
+                    *out = if s.is_interior() {
+                        palette.interior()
+                    } else {
+                        palette.exterior(s.iter)
+                    };
+                }
+            } else if fast {
+                for (i, out) in dst.iter_mut().enumerate() {
+                    *out = palette.color_of_prewrapped(samples[off + i], smooth, wrapped_phase);
+                }
+            } else {
+                for (i, out) in dst.iter_mut().enumerate() {
+                    let idx = off + i;
+                    let a = aux_active.then(|| aux.get(idx));
+                    *out = color_sample(
+                        palette,
+                        samples[idx],
+                        a,
+                        &coloring,
+                        max_iterations,
+                        wrapped_phase,
+                    );
+                }
+            }
+        };
+
+        if worker_pool.num_threads() > 1 && slice.len() >= 100_000 {
+            let chunk = (slice.len() / worker_pool.num_threads()).max(16_384);
+            worker_pool.par_chunks_mut(slice, chunk, |chunk_idx, dst| {
+                color_slice(dst, base_off + chunk_idx * chunk);
+            });
+        } else {
+            color_slice(slice, base_off);
+        }
+    }
+
     fn choose_guess_range(&self, use_perturbation: bool) -> usize {
         if !self.adaptive_solid_guess || use_perturbation || self.spec.max_iterations > 1200 {
             return self.solid_guess_range;
@@ -1038,6 +1201,9 @@ impl ZoomEngine {
             self.prev_aux.deallocate();
         }
         self.curr_pixels.resize(pixel_count, 0);
+        self.prev_pixels.resize(pixel_count, 0);
+        self.dirty_rows.resize(height, false);
+        self.dirty_cols.resize(width, false);
         self.prev_x_offsets.resize(width, 0.0);
         self.prev_y_offsets.resize(height, 0.0);
         self.shifted_x_offsets.resize(width, 0.0);
@@ -1887,6 +2053,26 @@ impl ZoomEngine {
 
         // === STEP 2: COALESCED HORIZONTAL BLOCK COPY ===
         build_horizontal_copy_spans(&self.x_plan, &mut self.copy_spans);
+        // For single-LUT discrete coloring at zero phase, sequential parallel resolve_pixels()
+        // is faster than span-copying prev_pixels -> curr_pixels across 4K rows. Smooth,
+        // phase-cycled, and non-fast-path coloring save 3-5 ms/frame via incremental reuse.
+        let wrapped_phase = self.palette_phase.rem_euclid(self.palette.cycle_len() as f32);
+        let discrete_zero_phase = self.coloring.is_fast_path()
+            && self.coloring.out_mode != OutColorMode::Smooth
+            && wrapped_phase == 0.0;
+        let mut incremental_pixels = self.has_valid_frame
+            && !self.pixels_dirty
+            && !stats.used_keyframe_cache
+            && !self.copy_spans.is_empty()
+            && !discrete_zero_phase
+            && !(aux_active && self.coloring.needs_dist_est())
+            && !self.y_plan.needs_calc.iter().all(|&d| d)
+            && !self.x_plan.needs_calc.iter().all(|&d| d);
+        if incremental_pixels {
+            core::mem::swap(&mut self.curr_pixels, &mut self.prev_pixels);
+            self.dirty_rows.copy_from_slice(&self.y_plan.needs_calc);
+            self.dirty_cols.copy_from_slice(&self.x_plan.needs_calc);
+        }
         let de_scale = if aux_active && self.curr_aux.has_dist_est() && self.prev_aux.has_dist_est()
         {
             (self.prev_half_width / rect.half_width.max(1e-300)) as f32
@@ -1899,6 +2085,8 @@ impl ZoomEngine {
             &mut self.curr_samples,
             &self.prev_aux,
             &mut self.curr_aux,
+            incremental_pixels.then_some(self.prev_pixels.as_slice()),
+            incremental_pixels.then_some(self.curr_pixels.as_mut_slice()),
             de_scale,
             &self.y_plan,
             &self.copy_spans,
@@ -1970,9 +2158,34 @@ impl ZoomEngine {
             return stats;
         }
 
+        if incremental_pixels {
+            Self::resolve_dirty_lines_inner(
+                width,
+                height,
+                &self.curr_samples,
+                &self.curr_aux,
+                &self.palette,
+                self.coloring,
+                self.palette_phase,
+                self.spec.max_iterations,
+                &self.dirty_rows,
+                &self.dirty_cols,
+                &self.x_plan.needs_pixels,
+                &self.y_plan.needs_pixels,
+                &mut self.curr_pixels,
+                &self.worker_pool,
+            );
+        }
+
         // === STEP 4: SYMMETRY MIRRORING ===
         if mirrored_rows > 0 {
-            apply_row_symmetry(width, &mut self.curr_samples, &mut self.curr_aux, &mut self.y_plan);
+            apply_row_symmetry(
+                width,
+                &mut self.curr_samples,
+                &mut self.curr_aux,
+                incremental_pixels.then_some(self.curr_pixels.as_mut_slice()),
+                &mut self.y_plan,
+            );
         }
         if mirrored_cols > 0 {
             apply_column_symmetry(
@@ -1980,6 +2193,7 @@ impl ZoomEngine {
                 height,
                 &mut self.curr_samples,
                 &mut self.curr_aux,
+                incremental_pixels.then_some(self.curr_pixels.as_mut_slice()),
                 &mut self.x_plan,
             );
         }
@@ -2003,9 +2217,10 @@ impl ZoomEngine {
                 None
             };
             if time_budget.is_none() || row_deadline.is_some() {
+                let refine_start = self.refine_next_row;
                 self.refine_next_row = refine_interior_pixels(
                     ctx,
-                    self.refine_next_row,
+                    refine_start,
                     &self.x_plan.coords,
                     &self.y_plan.coords,
                     row_deadline,
@@ -2013,6 +2228,23 @@ impl ZoomEngine {
                     &mut self.curr_aux,
                     &mut stats,
                 );
+                let refine_end = self.refine_next_row.min(height);
+                if incremental_pixels && refine_end > refine_start {
+                    Self::resolve_row_range_inner(
+                        width,
+                        height,
+                        refine_start,
+                        refine_end,
+                        &self.curr_samples,
+                        &self.curr_aux,
+                        &self.palette,
+                        self.coloring,
+                        self.palette_phase,
+                        self.spec.max_iterations,
+                        &mut self.curr_pixels,
+                        &self.worker_pool,
+                    );
+                }
                 if self.refine_next_row >= height {
                     self.pending_iter_increase = false;
                     self.refine_next_row = 0;
@@ -2048,6 +2280,7 @@ impl ZoomEngine {
                 }
             } else if !stats.incomplete {
                 if let Some((ex_dx, ex_dy)) = tracker.take() {
+                    incremental_pixels = false;
                     if aux_active {
                         let (ev, cxl) = self.render_full_aux_with_retry(
                             &rect,
@@ -2107,6 +2340,7 @@ impl ZoomEngine {
                 height,
                 &mut self.curr_samples,
                 &mut self.curr_aux,
+                incremental_pixels.then_some(self.curr_pixels.as_mut_slice()),
                 &mut self.x_plan,
                 &mut self.y_plan,
                 &mut self.gap_spans,
@@ -2119,7 +2353,12 @@ impl ZoomEngine {
 
         // Save coordinates for next frame and resolve samples to packed RGB.
         self.save_frame_state(&rect);
-        self.resolve_pixels();
+        if incremental_pixels {
+            self.pixel_generation = self.pixel_generation.wrapping_add(1);
+            self.pixels_dirty = false;
+        } else {
+            self.resolve_pixels();
+        }
 
         if !stats.incomplete
             && !self.pending_iter_increase

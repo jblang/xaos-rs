@@ -120,17 +120,21 @@ fn conformal_deriv_and_scale(formula: PerturbFormula, zr: f64, zi: f64) -> (f64,
     }
 }
 
+/// Maximum binary-tree levels stored inline in [`BlaTable`] / [`RealBlaTable`]
+/// (supports up to `2^24 = 16.7M` reference-orbit steps with zero heap indirection).
+pub const MAX_BLA_LEVELS: usize = 24;
+
 /// Single Bilinear Approximation (BLA) node representing a linearized multi-step jump
 /// `dz_{n + skip} ≈ A * dz_n + B * dc` over a contiguous segment of a reference orbit.
+///
+/// Packed to 48 bytes (`6 × f64`); unscaled probes compute `r_z * r_z` inline.
 #[derive(Clone, Copy, Debug)]
 pub struct BlaNode {
     pub a_re: f64,
     pub a_im: f64,
     pub b_re: f64,
     pub b_im: f64,
-    /// `r_z * r_z` for fast unscaled checks (`0.0` if invalid or `r_z < 1e-150`).
-    pub r_z_sq: f64,
-    /// Linear `|dz|` validity radius (`0.0` if invalid; used in rescaled mode).
+    /// Linear `|dz|` validity radius (`0.0` if invalid; squared inline for unscaled probes).
     pub r_z: f64,
     /// Linear `|dc|` validity radius (`0.0` if invalid).
     pub r_c: f64,
@@ -142,7 +146,6 @@ impl BlaNode {
         a_im: 0.0,
         b_re: 0.0,
         b_im: 0.0,
-        r_z_sq: 0.0,
         r_z: 0.0,
         r_c: 0.0,
     };
@@ -153,18 +156,30 @@ impl BlaNode {
 /// For Parameter mode (`base_idx = 1`), alignment is shifted by 1 (`m = ref_idx - 1`) so
 /// level-0 leaves skip `Z_0 = 0`, aligning `ref_idx = 1` (and post-rebase landing) to every
 /// power-of-2 skip level. For Julia mode (`base_idx = 0`), `Z_0` is the reference pixel itself.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct BlaTable {
     nodes: Vec<BlaNode>,
-    /// `level_offsets[lvl - 1]` is the starting index in `nodes` for `skip_len = 1 << lvl`.
-    level_offsets: Vec<usize>,
-    /// `level_lens[lvl - 1]` is the number of nodes at `skip_len = 1 << lvl`.
-    level_lens: Vec<usize>,
+    /// `levels[lvl - 1]` stores `(offset, len)` in `nodes` for `skip_len = 1 << lvl`.
+    levels: [(u32, u32); MAX_BLA_LEVELS],
+    num_levels: u8,
     base_idx: usize,
     /// Maximum `r_z_sq` across all valid merged nodes for a single-compare fast-reject.
     pub max_r_z_sq: f64,
     /// Maximum linear `r_z` across all valid merged nodes for rescaled fast-reject.
     pub max_r_z: f64,
+}
+
+impl Default for BlaTable {
+    fn default() -> Self {
+        Self {
+            nodes: Vec::new(),
+            levels: [(0, 0); MAX_BLA_LEVELS],
+            num_levels: 0,
+            base_idx: 0,
+            max_r_z_sq: 0.0,
+            max_r_z: 0.0,
+        }
+    }
 }
 
 impl BlaTable {
@@ -173,20 +188,19 @@ impl BlaTable {
     const BLA_MERGE_SAFETY: f64 = 0.49;
 
     /// Builds a standard Mandelbrot parameter-space BLA table in `O(N)` time.
-    pub fn build(z_re: &[f64], z_im: &[f64], bailout_sq: f64) -> Self {
-        Self::build_conformal(z_re, z_im, bailout_sq, PerturbFormula::Mandel, false)
+    pub fn build(z_re_im: &[[f64; 2]], bailout_sq: f64) -> Self {
+        Self::build_conformal(z_re_im, bailout_sq, PerturbFormula::Mandel, false)
     }
 
     /// Builds a conformal BLA table for `formula` in either Parameter or Julia mode.
     pub fn build_conformal(
-        z_re: &[f64],
-        z_im: &[f64],
+        z_re_im: &[[f64; 2]],
         bailout_sq: f64,
         formula: PerturbFormula,
         is_julia: bool,
     ) -> Self {
         let base_idx = usize::from(!is_julia);
-        let ref_max = z_re.len().saturating_sub(1);
+        let ref_max = z_re_im.len().saturating_sub(1);
         let num_leaves = ref_max.saturating_sub(base_idx);
         if num_leaves < 2 {
             return Self::default();
@@ -198,8 +212,7 @@ impl BlaTable {
         let mut prev = Vec::with_capacity(num_leaves);
         for m in 0..num_leaves {
             let n = m + base_idx;
-            let zr = z_re[n];
-            let zi = z_im[n];
+            let [zr, zi] = z_re_im[n];
             let z_mag = (zr * zr + zi * zi).sqrt();
             let (a_re, a_im, r_scale) = conformal_deriv_and_scale(formula, zr, zi);
             let r_z = if z_mag < bailout_r && a_re.is_finite() && a_im.is_finite() {
@@ -209,21 +222,19 @@ impl BlaTable {
             } else {
                 0.0
             };
-            let r_z_sq = if r_z >= 1e-150 { r_z * r_z } else { 0.0 };
             prev.push(BlaNode {
                 a_re,
                 a_im,
                 b_re: b_re_init,
                 b_im: 0.0,
-                r_z_sq,
                 r_z,
                 r_c: f64::INFINITY,
             });
         }
 
         let mut nodes = Vec::with_capacity(num_leaves);
-        let mut level_offsets = Vec::new();
-        let mut level_lens = Vec::new();
+        let mut levels = [(0u32, 0u32); MAX_BLA_LEVELS];
+        let mut num_levels = 0usize;
         let mut max_r_z_sq = 0.0_f64;
         let mut max_r_z = 0.0_f64;
         let mut next = Vec::with_capacity(num_leaves / 2);
@@ -233,9 +244,12 @@ impl BlaTable {
         } else {
             Self::BLA_MERGE_SAFETY
         };
-        while prev.len() >= 2 {
+        while prev.len() >= 2 && num_levels < MAX_BLA_LEVELS {
             let next_len = prev.len() / 2;
             let offset = nodes.len();
+            if offset.saturating_add(next_len) > u32::MAX as usize {
+                break;
+            }
             next.clear();
             let mut any_valid = false;
 
@@ -296,7 +310,6 @@ impl BlaTable {
                     a_im,
                     b_re,
                     b_im,
-                    r_z_sq,
                     r_z,
                     r_c,
                 });
@@ -307,15 +320,15 @@ impl BlaTable {
             }
 
             nodes.extend_from_slice(&next);
-            level_offsets.push(offset);
-            level_lens.push(next_len);
+            levels[num_levels] = (offset as u32, next_len as u32);
+            num_levels += 1;
             core::mem::swap(&mut prev, &mut next);
         }
 
         Self {
             nodes,
-            level_offsets,
-            level_lens,
+            levels,
+            num_levels: num_levels as u8,
             base_idx,
             max_r_z_sq,
             max_r_z,
@@ -324,16 +337,16 @@ impl BlaTable {
 
     #[inline(always)]
     pub fn num_levels(&self) -> usize {
-        self.level_lens.len()
+        self.num_levels as usize
     }
 
     #[inline(always)]
     fn max_aligned_level(&self, ref_idx: usize, max_skip: usize) -> Option<(usize, usize)> {
-        if ref_idx < self.base_idx || max_skip < 2 || self.level_lens.is_empty() {
+        let num_levels = self.num_levels as usize;
+        if ref_idx < self.base_idx || max_skip < 2 || num_levels == 0 {
             return None;
         }
         let m = ref_idx - self.base_idx;
-        let num_levels = self.level_lens.len();
         let align_lvl = if m == 0 {
             num_levels
         } else {
@@ -358,9 +371,11 @@ impl BlaTable {
         let (m, mut lvl) = self.max_aligned_level(ref_idx, max_skip)?;
         while lvl >= 1 {
             let idx = m >> lvl;
-            if idx < self.level_lens[lvl - 1] {
-                let node = &self.nodes[self.level_offsets[lvl - 1] + idx];
-                if dz_mag2 < node.r_z_sq && dc_mag < node.r_c {
+            let (offset, len) = self.levels[lvl - 1];
+            if idx < len as usize {
+                let node = &self.nodes[offset as usize + idx];
+                let rz_sq = node.r_z * node.r_z;
+                if dz_mag2 < rz_sq && dc_mag < node.r_c {
                     return Some((node, 1usize << lvl));
                 }
             }
@@ -383,8 +398,9 @@ impl BlaTable {
         let (m, mut lvl) = self.max_aligned_level(ref_idx, max_skip)?;
         while lvl >= 1 {
             let idx = m >> lvl;
-            if idx < self.level_lens[lvl - 1] {
-                let node = &self.nodes[self.level_offsets[lvl - 1] + idx];
+            let (offset, len) = self.levels[lvl - 1];
+            if idx < len as usize {
+                let node = &self.nodes[offset as usize + idx];
                 if node.r_z > 0.0 && dc_mag < node.r_c {
                     let rz_u = node.r_z * inv_s;
                     if u_mag2 < rz_u * rz_u {
@@ -433,14 +449,27 @@ impl RealBlaNode {
 
 /// Flat binary tree of 2×2 real Jacobian BLA maps for non-conformal formulas
 /// (`Mbar` and fold-guarded `BurningShip`).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct RealBlaTable {
     nodes: Vec<RealBlaNode>,
-    level_offsets: Vec<usize>,
-    level_lens: Vec<usize>,
+    levels: [(u32, u32); MAX_BLA_LEVELS],
+    num_levels: u8,
     base_idx: usize,
     pub max_r_z_sq: f64,
     pub max_r_z: f64,
+}
+
+impl Default for RealBlaTable {
+    fn default() -> Self {
+        Self {
+            nodes: Vec::new(),
+            levels: [(0, 0); MAX_BLA_LEVELS],
+            num_levels: 0,
+            base_idx: 0,
+            max_r_z_sq: 0.0,
+            max_r_z: 0.0,
+        }
+    }
 }
 
 impl RealBlaTable {
@@ -449,14 +478,13 @@ impl RealBlaTable {
     const BLA_MERGE_SAFETY: f64 = 0.49;
 
     pub fn build(
-        z_re: &[f64],
-        z_im: &[f64],
+        z_re_im: &[[f64; 2]],
         bailout_sq: f64,
         formula: PerturbFormula,
         is_julia: bool,
     ) -> Self {
         let base_idx = usize::from(!is_julia);
-        let ref_max = z_re.len().saturating_sub(1);
+        let ref_max = z_re_im.len().saturating_sub(1);
         let num_leaves = ref_max.saturating_sub(base_idx);
         if num_leaves < 2 {
             return Self::default();
@@ -468,8 +496,7 @@ impl RealBlaTable {
         let mut prev = Vec::with_capacity(num_leaves);
         for m in 0..num_leaves {
             let n = m + base_idx;
-            let zr = z_re[n];
-            let zi = z_im[n];
+            let [zr, zi] = z_re_im[n];
             let z_mag = (zr * zr + zi * zi).sqrt();
 
             let (a00, a01, a10, a11, r_z) = match formula {
@@ -520,15 +547,18 @@ impl RealBlaTable {
         }
 
         let mut nodes = Vec::with_capacity(num_leaves);
-        let mut level_offsets = Vec::new();
-        let mut level_lens = Vec::new();
+        let mut levels = [(0u32, 0u32); MAX_BLA_LEVELS];
+        let mut num_levels = 0usize;
         let mut max_r_z_sq = 0.0_f64;
         let mut max_r_z = 0.0_f64;
         let mut next = Vec::with_capacity(num_leaves / 2);
 
-        while prev.len() >= 2 {
+        while prev.len() >= 2 && num_levels < MAX_BLA_LEVELS {
             let next_len = prev.len() / 2;
             let offset = nodes.len();
+            if offset.saturating_add(next_len) > u32::MAX as usize {
+                break;
+            }
             next.clear();
             let mut any_valid = false;
 
@@ -632,15 +662,15 @@ impl RealBlaTable {
             }
 
             nodes.extend_from_slice(&next);
-            level_offsets.push(offset);
-            level_lens.push(next_len);
+            levels[num_levels] = (offset as u32, next_len as u32);
+            num_levels += 1;
             core::mem::swap(&mut prev, &mut next);
         }
 
         Self {
             nodes,
-            level_offsets,
-            level_lens,
+            levels,
+            num_levels: num_levels as u8,
             base_idx,
             max_r_z_sq,
             max_r_z,
@@ -649,16 +679,16 @@ impl RealBlaTable {
 
     #[inline(always)]
     pub fn num_levels(&self) -> usize {
-        self.level_lens.len()
+        self.num_levels as usize
     }
 
     #[inline(always)]
     fn max_aligned_level(&self, ref_idx: usize, max_skip: usize) -> Option<(usize, usize)> {
-        if ref_idx < self.base_idx || max_skip < 2 || self.level_lens.is_empty() {
+        let num_levels = self.num_levels as usize;
+        if ref_idx < self.base_idx || max_skip < 2 || num_levels == 0 {
             return None;
         }
         let m = ref_idx - self.base_idx;
-        let num_levels = self.level_lens.len();
         let align_lvl = if m == 0 {
             num_levels
         } else {
@@ -682,8 +712,9 @@ impl RealBlaTable {
         let (m, mut lvl) = self.max_aligned_level(ref_idx, max_skip)?;
         while lvl >= 1 {
             let idx = m >> lvl;
-            if idx < self.level_lens[lvl - 1] {
-                let node = &self.nodes[self.level_offsets[lvl - 1] + idx];
+            let (offset, len) = self.levels[lvl - 1];
+            if idx < len as usize {
+                let node = &self.nodes[offset as usize + idx];
                 if dz_mag2 < node.r_z_sq && dc_mag < node.r_c {
                     return Some((node, 1usize << lvl));
                 }
@@ -705,8 +736,9 @@ impl RealBlaTable {
         let (m, mut lvl) = self.max_aligned_level(ref_idx, max_skip)?;
         while lvl >= 1 {
             let idx = m >> lvl;
-            if idx < self.level_lens[lvl - 1] {
-                let node = &self.nodes[self.level_offsets[lvl - 1] + idx];
+            let (offset, len) = self.levels[lvl - 1];
+            if idx < len as usize {
+                let node = &self.nodes[offset as usize + idx];
                 if node.r_z > 0.0 && dc_mag < node.r_c {
                     let rz_u = node.r_z * inv_s;
                     if u_mag2 < rz_u * rz_u {

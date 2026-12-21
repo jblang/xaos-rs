@@ -204,8 +204,7 @@ fn reference_orbit_extend_matches_fresh_compute() {
     ext.extend(500, 4.0);
 
     assert_eq!(ext.escaped, full.escaped);
-    assert_eq!(ext.z_re, full.z_re);
-    assert_eq!(ext.z_im, full.z_im);
+    assert_eq!(ext.z_re_im, full.z_re_im);
     assert_eq!(ext.bla.num_levels(), full.bla.num_levels());
 }
 
@@ -1555,7 +1554,7 @@ fn phase1_julia_rebase_and_unexhausted_continuation_and_nan_lane() {
     cancel.store(false, core::sync::atomic::Ordering::Relaxed);
     assert!(partial.extend_cancellable(800, 4.0, Some(&cancel)));
     let fresh = ReferenceOrbit::compute(&c_re, &c_im, 800, 4.0);
-    assert_eq!(partial.z_re.len(), fresh.z_re.len());
+    assert_eq!(partial.z_re_im.len(), fresh.z_re_im.len());
     assert_eq!(partial.max_iterations, fresh.max_iterations);
     assert_eq!(partial.escaped, fresh.escaped);
 
@@ -1712,9 +1711,9 @@ fn pass2_phase1_orbit_extend_landing_and_mandel9_overflow() {
     extended.extend(10, 4.0);
     let fresh = ReferenceOrbit::compute(&cx, &cy, 10, 4.0);
     assert_eq!(extended.escaped, fresh.escaped);
-    assert_eq!(extended.z_re.len(), fresh.z_re.len());
-    for (i, (&a, &b)) in extended.z_re.iter().zip(fresh.z_re.iter()).enumerate() {
-        assert_eq!(a, b, "z_re mismatch at index {i}");
+    assert_eq!(extended.z_re_im.len(), fresh.z_re_im.len());
+    for (i, (&a, &b)) in extended.z_re_im.iter().zip(fresh.z_re_im.iter()).enumerate() {
+        assert_eq!(a, b, "z_re_im mismatch at index {i}");
     }
 
     // 2. Mandel9 at c = (0.98, 0.0), bailout_sq = 1e5 must escape (no add_mag_into wrap cycle).

@@ -243,6 +243,8 @@ fn copy_spans_match_naive_pixel_copy() {
         &mut fast,
         &empty_aux,
         &mut dst_empty_aux,
+        None,
+        None,
         1.0,
         &y_plan,
         &spans,
@@ -1754,4 +1756,81 @@ fn incomplete_budgeted_perturbation_frame_still_dispatches_orbit_recovery() {
         saw_incomplete_dispatch,
         "incomplete budgeted perturbation frame must still record exhaustion and dispatch orbit recovery"
     );
+}
+
+#[test]
+fn incremental_pixel_resolve_matches_full_resolve_bit_for_bit() {
+    use crate::palette::{ColoringSpec, InColorMode, OutColorMode};
+    use std::time::Duration;
+
+    fn assert_matches_full(engine: &mut ZoomEngine, label: &str) {
+        let inc_pixels = engine.pixels().to_vec();
+        engine.resolve_pixels();
+        assert_eq!(
+            inc_pixels,
+            engine.pixels(),
+            "{label}: incremental TrueColor buffer differs from full resolve_pixels()"
+        );
+    }
+
+    let cfg = MandelbrotConfig {
+        max_iterations: 400,
+        bailout_radius_sq: 256.0,
+        use_periodicity: true,
+    };
+    let mut engine = ZoomEngine::new(160, 120, cfg, TrueColorPalette::ocean_fire());
+    // Symmetric Mandelbrot view exercises both row symmetry and DP reuse.
+    let mut rect = ComplexRect::from_f64_bounds(-2.0, 0.5, -0.9375, 0.9375);
+    let _ = engine.render_frame(rect.clone(), None);
+    assert_matches_full(&mut engine, "initial reset");
+
+    // Continuous zoom-in steps (discrete coloring fast path).
+    for step in 0..5 {
+        rect.half_width *= 0.92;
+        rect.half_height *= 0.92;
+        let _ = engine.render_frame(rect.clone(), None);
+        assert_matches_full(&mut engine, &format!("zoom-in step {step}"));
+    }
+
+    // Zoom-out + pan.
+    rect.half_width *= 1.09;
+    rect.half_height *= 1.09;
+    rect.origin_x = rect.origin_x.add_f64(0.03);
+    rect.origin_y = rect.origin_y.add_f64(0.02);
+    let _ = engine.render_frame(rect.clone(), None);
+    assert_matches_full(&mut engine, "zoom-out + pan");
+
+    // Smooth coloring + phase cycling + smooth max_iterations increase.
+    engine.set_coloring(ColoringSpec {
+        out_mode: OutColorMode::Smooth,
+        in_mode: InColorMode::Zero,
+        ..ColoringSpec::default()
+    });
+    engine.set_palette_phase_deferred(13.5);
+    let _ = engine.render_frame(rect.clone(), None);
+    assert_matches_full(&mut engine, "smooth + phase switch");
+
+    rect.half_width *= 0.94;
+    rect.half_height *= 0.94;
+    engine.update_max_iterations_smooth(650);
+    let _ = engine.render_frame(rect.clone(), None);
+    assert_matches_full(&mut engine, "smooth iter refine");
+
+    // Interrupted gap-fill frame.
+    rect.half_width *= 0.85;
+    rect.half_height *= 0.85;
+    let _ = engine.render_frame(rect.clone(), Some(Duration::from_nanos(1)));
+    assert_matches_full(&mut engine, "interrupted gap-fill");
+
+    // Active aux coloring (Potential).
+    engine.set_coloring(ColoringSpec {
+        out_mode: OutColorMode::Potential,
+        in_mode: InColorMode::Zero,
+        ..ColoringSpec::default()
+    });
+    let _ = engine.render_frame(rect.clone(), None);
+    rect.half_width *= 0.95;
+    rect.half_height *= 0.95;
+    let _ = engine.render_frame(rect, None);
+    assert_matches_full(&mut engine, "aux coloring DP zoom");
 }

@@ -108,6 +108,8 @@ pub(super) fn copy_reused_samples(
     curr_samples: &mut [FractalSample],
     prev_aux: &SampleAux,
     curr_aux: &mut SampleAux,
+    prev_pixels: Option<&[u32]>,
+    curr_pixels: Option<&mut [u32]>,
     de_scale: f32,
     y_plan: &AxisPlan,
     spans: &[CopySpan],
@@ -149,6 +151,9 @@ pub(super) fn copy_reused_samples(
                 }
             },
         );
+        if let (Some(prev_px), Some(curr_px)) = (prev_pixels, curr_pixels) {
+            copy_reused_pixels_only(width, height, prev_px, curr_px, y_plan, spans, pool);
+        }
         return;
     }
 
@@ -160,6 +165,39 @@ pub(super) fn copy_reused_samples(
         let band_len = rows_per_band * width;
         let y_dirty = &y_plan.needs_pixels;
         let y_src = &y_plan.source_index;
+
+        if let (Some(prev_px), Some(curr_px)) = (prev_pixels, curr_pixels) {
+            pool.par_zip_chunks_mut(
+                curr_samples,
+                curr_px,
+                band_len,
+                |band_idx, dst_band, dst_px_band| {
+                    let y_start = band_idx * rows_per_band;
+                    for (local_y, (dst_row, dst_px_row)) in dst_band
+                        .chunks_exact_mut(width)
+                        .zip(dst_px_band.chunks_exact_mut(width))
+                        .enumerate()
+                    {
+                        let dst_y = y_start + local_y;
+                        if y_dirty[dst_y] {
+                            continue;
+                        }
+                        let src_off = y_src[dst_y] * width;
+                        let src_row = &prev_samples[src_off..src_off + width];
+                        let src_px_row = &prev_px[src_off..src_off + width];
+                        for span in spans {
+                            let s0 = span.src_start;
+                            let s1 = s0 + span.len;
+                            let d0 = span.dst_start;
+                            let d1 = d0 + span.len;
+                            dst_row[d0..d1].copy_from_slice(&src_row[s0..s1]);
+                            dst_px_row[d0..d1].copy_from_slice(&src_px_row[s0..s1]);
+                        }
+                    }
+                },
+            );
+            return;
+        }
 
         pool.par_chunks_mut(curr_samples, band_len, |band_idx, dst_band| {
             let y_start = band_idx * rows_per_band;
@@ -179,6 +217,29 @@ pub(super) fn copy_reused_samples(
         return;
     }
 
+    if let (Some(prev_px), Some(curr_px)) = (prev_pixels, curr_pixels) {
+        for dst_y in 0..height {
+            if y_plan.needs_pixels[dst_y] {
+                continue;
+            }
+            let src_off = y_plan.source_index[dst_y] * width;
+            let dst_off = dst_y * width;
+            let src_row = &prev_samples[src_off..src_off + width];
+            let dst_row = &mut curr_samples[dst_off..dst_off + width];
+            let src_px_row = &prev_px[src_off..src_off + width];
+            let dst_px_row = &mut curr_px[dst_off..dst_off + width];
+            for span in spans {
+                let s0 = span.src_start;
+                let s1 = s0 + span.len;
+                let d0 = span.dst_start;
+                let d1 = d0 + span.len;
+                dst_row[d0..d1].copy_from_slice(&src_row[s0..s1]);
+                dst_px_row[d0..d1].copy_from_slice(&src_px_row[s0..s1]);
+            }
+        }
+        return;
+    }
+
     for dst_y in 0..height {
         if y_plan.needs_pixels[dst_y] {
             continue;
@@ -194,15 +255,66 @@ pub(super) fn copy_reused_samples(
     }
 }
 
+fn copy_reused_pixels_only(
+    width: usize,
+    height: usize,
+    prev_px: &[u32],
+    curr_px: &mut [u32],
+    y_plan: &AxisPlan,
+    spans: &[CopySpan],
+    pool: &WorkerPool,
+) {
+    let total_pixels = width * height;
+    if pool.num_threads() > 1 && total_pixels >= 1_000_000 && height >= 256 {
+        let band_mult = if height >= 1024 { 4 } else { 2 };
+        let num_bands = (pool.num_threads() * band_mult).min(height / 32).max(1);
+        let rows_per_band = height.div_ceil(num_bands);
+        let band_len = rows_per_band * width;
+        let y_dirty = &y_plan.needs_pixels;
+        let y_src = &y_plan.source_index;
+        pool.par_chunks_mut(curr_px, band_len, |band_idx, dst_band| {
+            let y_start = band_idx * rows_per_band;
+            for (local_y, dst_row) in dst_band.chunks_exact_mut(width).enumerate() {
+                let dst_y = y_start + local_y;
+                if y_dirty[dst_y] {
+                    continue;
+                }
+                let src_off = y_src[dst_y] * width;
+                let src_row = &prev_px[src_off..src_off + width];
+                for span in spans {
+                    dst_row[span.dst_start..span.dst_start + span.len]
+                        .copy_from_slice(&src_row[span.src_start..span.src_start + span.len]);
+                }
+            }
+        });
+    } else {
+        for dst_y in 0..height {
+            if y_plan.needs_pixels[dst_y] {
+                continue;
+            }
+            let src_off = y_plan.source_index[dst_y] * width;
+            let dst_off = dst_y * width;
+            let src_row = &prev_px[src_off..src_off + width];
+            let dst_row = &mut curr_px[dst_off..dst_off + width];
+            for span in spans {
+                dst_row[span.dst_start..span.dst_start + span.len]
+                    .copy_from_slice(&src_row[span.src_start..span.src_start + span.len]);
+            }
+        }
+    }
+}
+
 pub(super) fn apply_row_symmetry(
     width: usize,
     samples: &mut [FractalSample],
     aux: &mut SampleAux,
+    pixels: Option<&mut [u32]>,
     y_plan: &mut AxisPlan,
 ) {
     debug_assert!(!aux.is_active(), "row symmetry called with active aux buffers");
     let aux_active = aux.is_active();
     let has_de = aux.has_dist_est();
+    let mut pixels = pixels;
     for dst_y in 0..y_plan.len() {
         let src = y_plan.mirror_source[dst_y];
         if src != NONE_SLOT {
@@ -211,6 +323,9 @@ pub(super) fn apply_row_symmetry(
                 let src_off = src_y * width;
                 let dst_off = dst_y * width;
                 samples.copy_within(src_off..src_off + width, dst_off);
+                if let Some(px) = pixels.as_deref_mut() {
+                    px.copy_within(src_off..src_off + width, dst_off);
+                }
                 if aux_active {
                     aux.z_re.copy_within(src_off..src_off + width, dst_off);
                     aux.z_im.copy_within(src_off..src_off + width, dst_off);
@@ -231,11 +346,13 @@ pub(super) fn apply_column_symmetry(
     height: usize,
     samples: &mut [FractalSample],
     aux: &mut SampleAux,
+    pixels: Option<&mut [u32]>,
     x_plan: &mut AxisPlan,
 ) {
     debug_assert!(!aux.is_active(), "column symmetry called with active aux buffers");
     let aux_active = aux.is_active();
     let has_de = aux.has_dist_est();
+    let mut pixels = pixels;
     for dst_x in 0..x_plan.len() {
         let src = x_plan.mirror_source[dst_x];
         if src != NONE_SLOT {
@@ -244,6 +361,9 @@ pub(super) fn apply_column_symmetry(
                 for y in 0..height {
                     let row_off = y * width;
                     samples[row_off + dst_x] = samples[row_off + src_x];
+                    if let Some(px) = pixels.as_deref_mut() {
+                        px[row_off + dst_x] = px[row_off + src_x];
+                    }
                     if aux_active {
                         aux.z_re[row_off + dst_x] = aux.z_re[row_off + src_x];
                         aux.z_im[row_off + dst_x] = aux.z_im[row_off + src_x];
@@ -260,11 +380,13 @@ pub(super) fn apply_column_symmetry(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn fill_uncalculated_gaps(
     width: usize,
     height: usize,
     samples: &mut [FractalSample],
     aux: &mut SampleAux,
+    pixels: Option<&mut [u32]>,
     x_plan: &mut AxisPlan,
     y_plan: &mut AxisPlan,
     gap_spans: &mut Vec<GapFillSpan>,
@@ -349,6 +471,7 @@ pub(super) fn fill_uncalculated_gaps(
         }
     }
 
+    let mut pixels = pixels;
     if !gap_spans.is_empty() {
         let aux_active = aux.is_active();
         for (y, &needs_y) in y_plan.needs_pixels.iter().enumerate().take(height) {
@@ -357,9 +480,15 @@ pub(super) fn fill_uncalculated_gaps(
             }
             let row_off = y * width;
             let row = &mut samples[row_off..row_off + width];
+            let px_row = pixels.as_deref_mut().map(|p| &mut p[row_off..row_off + width]);
+            let mut px_row = px_row;
             for span in gap_spans.iter() {
                 let sample = row[span.src_x];
                 row[span.dst_start..span.dst_end].fill(sample);
+                if let Some(pr) = px_row.as_deref_mut() {
+                    let color = pr[span.src_x];
+                    pr[span.dst_start..span.dst_end].fill(color);
+                }
                 if aux_active {
                     let a = aux.get(row_off + span.src_x);
                     aux.z_re[row_off + span.dst_start..row_off + span.dst_end].fill(a.z_re);
@@ -416,6 +545,9 @@ pub(super) fn fill_uncalculated_gaps(
             let src_off = src_y * width;
             let dst_off = dst_y * width;
             samples.copy_within(src_off..src_off + width, dst_off);
+            if let Some(px) = pixels.as_deref_mut() {
+                px.copy_within(src_off..src_off + width, dst_off);
+            }
             if aux.is_active() {
                 aux.copy_within_row(src_off, dst_off, width);
             }

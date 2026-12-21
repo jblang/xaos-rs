@@ -916,6 +916,19 @@ impl FilterPipeline {
         }
     }
 
+    /// Resets temporal state and returns `true` when no filters or image-stage transforms
+    /// are active, letting callers pack directly from `engine.pixels()` with zero copy.
+    #[inline]
+    pub fn passthrough_if_identity(&mut self, mapping: CoordMapping) -> bool {
+        if !self.config.has_any_active() && mapping.is_identity_image_stage() {
+            self.motion_blur.reset();
+            self.pre_blur_cache = None;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Returns `true` when temporal filters (motion blur) have finished converging.
     #[inline]
     pub fn is_temporal_settled(&self) -> bool {

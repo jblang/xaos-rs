@@ -478,6 +478,14 @@ impl<'a> PerturbationEvaluator<'a> {
 
     #[inline(never)]
     fn evaluate_4_samples_rescaled(&self, dx: [f64; 4], dy: [f64; 4]) -> [FractalSample; 4] {
+        let z_re_im = &self.orbit.z_re_im;
+        let ref_max = z_re_im.len().saturating_sub(1);
+        let z_slice = &z_re_im[..=ref_max];
+        let max_iter = self.max_iterations;
+        let bailout = self.bailout_sq;
+        let use_bla = self.use_bla();
+        let s = self.scale;
+        let inv_s = 1.0 / s;
         let dc_re = [
             dx[0] - self.ref_offset_x,
             dx[1] - self.ref_offset_x,
@@ -490,32 +498,20 @@ impl<'a> PerturbationEvaluator<'a> {
             dy[2] - self.ref_offset_y,
             dy[3] - self.ref_offset_y,
         ];
-        let ref_re = &self.orbit.z_re;
-        let ref_im = &self.orbit.z_im;
-        let ref_max = ref_re.len().saturating_sub(1);
-        let max_iter = self.max_iterations;
-        let bailout = self.bailout_sq;
-        let use_bla = self.use_bla();
-        let s = self.scale;
-        let inv_s = 1.0 / s;
-        let orig_dc_re = dc_re;
-        let orig_dc_im = dc_im;
-        let orig_delta_re = [
+        let delta_re = [
             dc_re[0] * inv_s,
             dc_re[1] * inv_s,
             dc_re[2] * inv_s,
             dc_re[3] * inv_s,
         ];
-        let orig_delta_im = [
+        let delta_im = [
             dc_im[0] * inv_s,
             dc_im[1] * inv_s,
             dc_im[2] * inv_s,
             dc_im[3] * inv_s,
         ];
-        let mut delta_re = orig_delta_re;
-        let mut delta_im = orig_delta_im;
-        let mut u_re = orig_delta_re;
-        let mut u_im = orig_delta_im;
+        let mut u_re = delta_re;
+        let mut u_im = delta_im;
         let dc_mag_max = s * max_mag2_4(delta_re, delta_im).sqrt();
         let transition_u_sq = (Self::UNSCALE_MAG_THRESHOLD * inv_s).powi(2);
         let unscale_sq = Self::UNSCALE_MAG_THRESHOLD * Self::UNSCALE_MAG_THRESHOLD;
@@ -530,50 +526,22 @@ impl<'a> PerturbationEvaluator<'a> {
             0.0
         };
         let ref_escaped = self.orbit.escaped;
-        let mut active: u8 = 0b1111;
-        let mut stashed_rescaled: u8 = 0;
-        let mut stashed_unscaled: u8 = 0;
-        let mut stash_re = [0.0_f64; 4];
-        let mut stash_im = [0.0_f64; 4];
-        let mut stash_ref_idx = [0usize; 4];
-        let mut stash_iter = [0u32; 4];
-        let mut out_iter = [max_iter; 4];
-        let mut out_mag2 = [0.0_f64; 4];
-        let mut out_ex = [false; 4];
+        let mut hit_exhausted = false;
         let mut ref_idx = 1usize;
         let mut iter = 0u32;
 
-        while iter < max_iter && active != 0 {
-            let u_mag2 = [
-                u_re[0] * u_re[0] + u_im[0] * u_im[0],
-                u_re[1] * u_re[1] + u_im[1] * u_im[1],
-                u_re[2] * u_re[2] + u_im[2] * u_im[2],
-                u_re[3] * u_re[3] + u_im[3] * u_im[3],
-            ];
+        // Pure 4-lane lockstep loop (minimal live FP state, zero bitmasks/stash arrays).
+        while iter < max_iter {
+            let mut u_mag2 = [0.0_f64; 4];
+            for lane in 0..4 {
+                u_mag2[lane] = u_re[lane] * u_re[lane] + u_im[lane] * u_im[lane];
+            }
             if !((u_mag2[0] < transition_u_sq)
                 & (u_mag2[1] < transition_u_sq)
                 & (u_mag2[2] < transition_u_sq)
                 & (u_mag2[3] < transition_u_sq))
             {
-                for lane in 0..4 {
-                    let bit = 1u8 << lane;
-                    if (active & bit) != 0 && !(u_mag2[lane] < transition_u_sq) {
-                        stash_re[lane] = s * u_re[lane];
-                        stash_im[lane] = s * u_im[lane];
-                        stash_ref_idx[lane] = ref_idx;
-                        stash_iter[lane] = iter;
-                        stashed_unscaled |= bit;
-                        active &= !bit;
-                        u_re[lane] = 0.0;
-                        u_im[lane] = 0.0;
-                        delta_re[lane] = 0.0;
-                        delta_im[lane] = 0.0;
-                    }
-                }
-                if active.count_ones() <= 1 {
-                    break;
-                }
-                continue;
+                break;
             }
 
             if ref_idx >= 1
@@ -591,15 +559,17 @@ impl<'a> PerturbationEvaluator<'a> {
                     .bla
                     .find_rescaled(ref_idx, max_skip, max_u2, inv_s, dc_mag_max)
                 {
+                    let ar = node.a_re;
+                    let ai = node.a_im;
+                    let br = node.b_re;
+                    let bi = node.b_im;
                     for lane in 0..4 {
                         let ur = u_re[lane];
                         let ui = u_im[lane];
-                        u_re[lane] = node.a_re * ur - node.a_im * ui + node.b_re * delta_re[lane]
-                            - node.b_im * delta_im[lane];
-                        u_im[lane] = node.a_re * ui
-                            + node.a_im * ur
-                            + node.b_re * delta_im[lane]
-                            + node.b_im * delta_re[lane];
+                        u_re[lane] =
+                            ar * ur - ai * ui + br * delta_re[lane] - bi * delta_im[lane];
+                        u_im[lane] =
+                            ar * ui + ai * ur + br * delta_im[lane] + bi * delta_re[lane];
                     }
                     ref_idx += skip;
                     iter += skip as u32;
@@ -607,134 +577,52 @@ impl<'a> PerturbationEvaluator<'a> {
                 }
             }
 
-            let mut zr = ref_re[ref_idx];
-            let mut zi = ref_im[ref_idx];
-            let r0 = zr + s * u_re[0];
-            let i0 = zi + s * u_im[0];
-            let m0 = r0 * r0 + i0 * i0;
-            let zu_r0 = r0 * inv_s;
-            let zu_i0 = i0 * inv_s;
-            let ok0 = (m0 < bailout) & !(zu_r0 * zu_r0 + zu_i0 * zu_i0 < u_mag2[0]);
+            let [mut zr, mut zi] = z_slice[ref_idx];
+            let mut z_mag2 = [0.0_f64; 4];
+            let mut zu_r = [0.0_f64; 4];
+            let mut zu_i = [0.0_f64; 4];
+            let mut zu_mag2 = [0.0_f64; 4];
+            for lane in 0..4 {
+                let r = zr + s * u_re[lane];
+                let i = zi + s * u_im[lane];
+                z_mag2[lane] = r * r + i * i;
+                let ur_z = r * inv_s;
+                let ui_z = i * inv_s;
+                zu_r[lane] = ur_z;
+                zu_i[lane] = ui_z;
+                zu_mag2[lane] = ur_z * ur_z + ui_z * ui_z;
+            }
 
-            let r1 = zr + s * u_re[1];
-            let i1 = zi + s * u_im[1];
-            let m1 = r1 * r1 + i1 * i1;
-            let zu_r1 = r1 * inv_s;
-            let zu_i1 = i1 * inv_s;
-            let ok1 = (m1 < bailout) & !(zu_r1 * zu_r1 + zu_i1 * zu_i1 < u_mag2[1]);
+            if !(z_mag2[0] < bailout)
+                | !(z_mag2[1] < bailout)
+                | !(z_mag2[2] < bailout)
+                | !(z_mag2[3] < bailout)
+            {
+                break;
+            }
 
-            let r2 = zr + s * u_re[2];
-            let i2 = zi + s * u_im[2];
-            let m2 = r2 * r2 + i2 * i2;
-            let zu_r2 = r2 * inv_s;
-            let zu_i2 = i2 * inv_s;
-            let ok2 = (m2 < bailout) & !(zu_r2 * zu_r2 + zu_i2 * zu_i2 < u_mag2[2]);
-
-            let r3 = zr + s * u_re[3];
-            let i3 = zi + s * u_im[3];
-            let m3 = r3 * r3 + i3 * i3;
-            let zu_r3 = r3 * inv_s;
-            let zu_i3 = i3 * inv_s;
-            let ok3 = (m3 < bailout) & !(zu_r3 * zu_r3 + zu_i3 * zu_i3 < u_mag2[3]);
-
-            if !(ok0 & ok1 & ok2 & ok3) || ref_idx == ref_max {
-                let z_r = [r0, r1, r2, r3];
-                let z_i = [i0, i1, i2, i3];
-                let z_mag2 = [m0, m1, m2, m3];
-                let zu_r = [zu_r0, zu_r1, zu_r2, zu_r3];
-                let zu_i = [zu_i0, zu_i1, zu_i2, zu_i3];
-                let mut esc_mask = 0u8;
-                let mut rebase_mask = 0u8;
-
-                for lane in 0..4 {
-                    esc_mask |= u8::from(!(z_mag2[lane] < bailout)) << lane;
-                    rebase_mask |=
-                        u8::from(zu_r[lane] * zu_r[lane] + zu_i[lane] * zu_i[lane] < u_mag2[lane])
-                            << lane;
+            let r0 = zu_mag2[0] < u_mag2[0];
+            let r1 = zu_mag2[1] < u_mag2[1];
+            let r2 = zu_mag2[2] < u_mag2[2];
+            let r3 = zu_mag2[3] < u_mag2[3];
+            if ref_idx == ref_max || (r0 & r1 & r2 & r3) {
+                if ref_idx == ref_max && ref_escaped {
+                    hit_exhausted = true;
                 }
-                esc_mask &= active;
-                rebase_mask &= active & !esc_mask;
-
-                if esc_mask != 0 {
-                    for lane in 0..4 {
-                        let bit = 1u8 << lane;
-                        if (esc_mask & bit) != 0 {
-                            out_iter[lane] = iter;
-                            out_mag2[lane] = z_mag2[lane];
-                            out_ex[lane] =
-                                outlived_escaped_ref(ref_escaped, ref_max, iter, out_ex[lane]);
-                            active &= !bit;
-                            u_re[lane] = 0.0;
-                            u_im[lane] = 0.0;
-                            delta_re[lane] = 0.0;
-                            delta_im[lane] = 0.0;
-                        }
-                    }
-                    if active.count_ones() <= 1 {
-                        break;
-                    }
+                if !(z_mag2[0] < unscale_sq)
+                    | !(z_mag2[1] < unscale_sq)
+                    | !(z_mag2[2] < unscale_sq)
+                    | !(z_mag2[3] < unscale_sq)
+                {
+                    break;
                 }
-
-                if ref_idx == ref_max || rebase_mask == active {
-                    let mark_ex = ref_idx == ref_max && ref_escaped;
-                    for lane in 0..4 {
-                        let bit = 1u8 << lane;
-                        if (active & bit) != 0 {
-                            if mark_ex {
-                                out_ex[lane] = true;
-                            }
-                            if !(z_mag2[lane] < unscale_sq) {
-                                stash_re[lane] = z_r[lane];
-                                stash_im[lane] = z_i[lane];
-                                stash_ref_idx[lane] = 0;
-                                stash_iter[lane] = iter;
-                                stashed_unscaled |= bit;
-                                active &= !bit;
-                                u_re[lane] = 0.0;
-                                u_im[lane] = 0.0;
-                                delta_re[lane] = 0.0;
-                                delta_im[lane] = 0.0;
-                            } else {
-                                u_re[lane] = zu_r[lane];
-                                u_im[lane] = zu_i[lane];
-                            }
-                        }
-                    }
-                    ref_idx = 0;
-                    zr = 0.0;
-                    zi = 0.0;
-                    if active.count_ones() <= 1 {
-                        break;
-                    }
-                } else if rebase_mask != 0 {
-                    let remaining = active & !rebase_mask;
-                    if remaining.count_ones() >= 2 {
-                        for lane in 0..4 {
-                            let bit = 1u8 << lane;
-                            if (rebase_mask & bit) != 0 {
-                                if !(z_mag2[lane] < unscale_sq) {
-                                    stash_re[lane] = z_r[lane];
-                                    stash_im[lane] = z_i[lane];
-                                    stash_ref_idx[lane] = 0;
-                                    stash_iter[lane] = iter;
-                                    stashed_unscaled |= bit;
-                                } else {
-                                    stash_re[lane] = zu_r[lane];
-                                    stash_im[lane] = zu_i[lane];
-                                    stash_iter[lane] = iter;
-                                    stashed_rescaled |= bit;
-                                }
-                                active &= !bit;
-                                u_re[lane] = 0.0;
-                                u_im[lane] = 0.0;
-                                delta_re[lane] = 0.0;
-                                delta_im[lane] = 0.0;
-                            }
-                        }
-                    } else {
-                        break;
-                    }
-                }
+                u_re = zu_r;
+                u_im = zu_i;
+                ref_idx = 0;
+                zr = 0.0;
+                zi = 0.0;
+            } else if r0 | r1 | r2 | r3 {
+                break;
             }
 
             let two_zr = 2.0 * zr;
@@ -751,89 +639,248 @@ impl<'a> PerturbationEvaluator<'a> {
             iter += 1;
         }
 
-        if active != 0 {
-            if iter < max_iter {
-                for lane in 0..4 {
-                    if (active & (1u8 << lane)) != 0 {
-                        let (it, m2, ex) = self.trace_rescaled_cold(
-                            orig_dc_re[lane],
-                            orig_dc_im[lane],
-                            orig_delta_re[lane],
-                            orig_delta_im[lane],
-                            u_re[lane],
-                            u_im[lane],
-                            ref_idx,
-                            iter,
-                            out_ex[lane],
-                        );
-                        out_iter[lane] = it;
-                        out_mag2[lane] = m2;
-                        out_ex[lane] = ex;
-                    }
-                }
+        if iter >= max_iter {
+            let ex = outlived_escaped_ref(ref_escaped, ref_max, max_iter, hit_exhausted);
+            return core::array::from_fn(|lane| {
+                self.finish_sample(dx[lane], dy[lane], (max_iter, 0.0, ex))
+            });
+        }
+
+        let p0 = self.finish_2_lanes_rescaled(
+            [dx[0], dx[1]],
+            [dy[0], dy[1]],
+            [dc_re[0], dc_re[1]],
+            [dc_im[0], dc_im[1]],
+            [delta_re[0], delta_re[1]],
+            [delta_im[0], delta_im[1]],
+            [u_re[0], u_re[1]],
+            [u_im[0], u_im[1]],
+            ref_idx,
+            iter,
+            hit_exhausted,
+        );
+        let p1 = self.finish_2_lanes_rescaled(
+            [dx[2], dx[3]],
+            [dy[2], dy[3]],
+            [dc_re[2], dc_re[3]],
+            [dc_im[2], dc_im[3]],
+            [delta_re[2], delta_re[3]],
+            [delta_im[2], delta_im[3]],
+            [u_re[2], u_re[3]],
+            [u_im[2], u_im[3]],
+            ref_idx,
+            iter,
+            hit_exhausted,
+        );
+        [p0[0], p0[1], p1[0], p1[1]]
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn finish_2_lanes_rescaled(
+        &self,
+        dx: [f64; 2],
+        dy: [f64; 2],
+        dc_re: [f64; 2],
+        dc_im: [f64; 2],
+        delta_re: [f64; 2],
+        delta_im: [f64; 2],
+        mut u_re: [f64; 2],
+        mut u_im: [f64; 2],
+        mut ref_idx: usize,
+        mut iter: u32,
+        mut hit_exhausted: bool,
+    ) -> [FractalSample; 2] {
+        let z_re_im = &self.orbit.z_re_im;
+        let ref_max = z_re_im.len().saturating_sub(1);
+        let z_slice = &z_re_im[..=ref_max];
+        let max_iter = self.max_iterations;
+        let bailout = self.bailout_sq;
+        let use_bla = self.use_bla();
+        let s = self.scale;
+        let inv_s = 1.0 / s;
+        let dc_mag_max = s
+            * (delta_re[0] * delta_re[0] + delta_im[0] * delta_im[0])
+                .max(delta_re[1] * delta_re[1] + delta_im[1] * delta_im[1])
+                .sqrt();
+        let transition_u_sq = (Self::UNSCALE_MAG_THRESHOLD * inv_s).powi(2);
+        let unscale_sq = Self::UNSCALE_MAG_THRESHOLD * Self::UNSCALE_MAG_THRESHOLD;
+        let max_r_z_u_sq = if use_bla {
+            let rz_u = self.orbit.bla.max_r_z * inv_s;
+            if rz_u.is_finite() {
+                rz_u * rz_u
             } else {
-                for lane in 0..4 {
-                    if (active & (1u8 << lane)) != 0 {
-                        out_iter[lane] = max_iter;
-                        out_mag2[lane] = 0.0;
-                        out_ex[lane] =
-                            outlived_escaped_ref(ref_escaped, ref_max, max_iter, out_ex[lane]);
+                f64::INFINITY
+            }
+        } else {
+            0.0
+        };
+        let ref_escaped = self.orbit.escaped;
+
+        while iter < max_iter {
+            let u0 = u_re[0] * u_re[0] + u_im[0] * u_im[0];
+            let u1 = u_re[1] * u_re[1] + u_im[1] * u_im[1];
+            let ok_u0 = u0 < transition_u_sq;
+            let ok_u1 = u1 < transition_u_sq;
+            if !ok_u0 && !ok_u1 {
+                return self.finish_2_lanes_unscaled(
+                    dx,
+                    dy,
+                    dc_re,
+                    dc_im,
+                    [s * u_re[0], s * u_re[1]],
+                    [s * u_im[0], s * u_im[1]],
+                    ref_idx,
+                    iter,
+                    hit_exhausted,
+                );
+            }
+            if !ok_u0 || !ok_u1 {
+                break;
+            }
+
+            if ref_idx >= 1
+                && ref_idx < ref_max
+                && ((ref_idx - 1) & 1) == 0
+                && (u0 < max_r_z_u_sq)
+                & (u1 < max_r_z_u_sq)
+            {
+                let max_u2 = u0.max(u1);
+                let max_skip = ((max_iter - iter) as usize).min(ref_max - ref_idx);
+                if let Some((node, skip)) = self
+                    .orbit
+                    .bla
+                    .find_rescaled(ref_idx, max_skip, max_u2, inv_s, dc_mag_max)
+                {
+                    let ar = node.a_re;
+                    let ai = node.a_im;
+                    let br = node.b_re;
+                    let bi = node.b_im;
+                    for lane in 0..2 {
+                        let ur = u_re[lane];
+                        let ui = u_im[lane];
+                        u_re[lane] =
+                            ar * ur - ai * ui + br * delta_re[lane] - bi * delta_im[lane];
+                        u_im[lane] =
+                            ar * ui + ai * ur + br * delta_im[lane] + bi * delta_re[lane];
                     }
+                    ref_idx += skip;
+                    iter += skip as u32;
+                    continue;
                 }
             }
-        }
 
-        if stashed_rescaled != 0 {
-            for lane in 0..4 {
-                if (stashed_rescaled & (1u8 << lane)) != 0 {
-                    let (it, m2, ex) = self.trace_rescaled_cold(
-                        orig_dc_re[lane],
-                        orig_dc_im[lane],
-                        orig_delta_re[lane],
-                        orig_delta_im[lane],
-                        stash_re[lane],
-                        stash_im[lane],
+            let [mut zr, mut zi] = z_slice[ref_idx];
+            let r0 = zr + s * u_re[0];
+            let i0 = zi + s * u_im[0];
+            let m0 = r0 * r0 + i0 * i0;
+            let r1 = zr + s * u_re[1];
+            let i1 = zi + s * u_im[1];
+            let m1 = r1 * r1 + i1 * i1;
+            if !(m0 < bailout) | !(m1 < bailout) {
+                break;
+            }
+
+            let zu_r0 = r0 * inv_s;
+            let zu_i0 = i0 * inv_s;
+            let zu_r1 = r1 * inv_s;
+            let zu_i1 = i1 * inv_s;
+            let rb0 = zu_r0 * zu_r0 + zu_i0 * zu_i0 < u0;
+            let rb1 = zu_r1 * zu_r1 + zu_i1 * zu_i1 < u1;
+            if ref_idx == ref_max || (rb0 & rb1) {
+                if ref_idx == ref_max && ref_escaped {
+                    hit_exhausted = true;
+                }
+                let hi0 = !(m0 < unscale_sq);
+                let hi1 = !(m1 < unscale_sq);
+                if hi0 && hi1 {
+                    return self.finish_2_lanes_unscaled(
+                        dx,
+                        dy,
+                        dc_re,
+                        dc_im,
+                        [r0, r1],
+                        [i0, i1],
                         0,
-                        stash_iter[lane],
-                        out_ex[lane],
+                        iter,
+                        hit_exhausted,
                     );
-                    out_iter[lane] = it;
-                    out_mag2[lane] = m2;
-                    out_ex[lane] = ex;
                 }
+                if hi0 || hi1 {
+                    break;
+                }
+                u_re = [zu_r0, zu_r1];
+                u_im = [zu_i0, zu_i1];
+                ref_idx = 0;
+                zr = 0.0;
+                zi = 0.0;
+            } else if rb0 | rb1 {
+                break;
             }
+
+            let two_zr = 2.0 * zr;
+            let two_zi = 2.0 * zi;
+            for lane in 0..2 {
+                let ur = u_re[lane];
+                let ui = u_im[lane];
+                let s_ur = s * ur;
+                let s_ui = s * ui;
+                u_re[lane] = (two_zr + s_ur) * ur - (two_zi + s_ui) * ui + delta_re[lane];
+                u_im[lane] = (two_zr + s_ur) * ui + (two_zi + s_ui) * ur + delta_im[lane];
+            }
+            ref_idx += 1;
+            iter += 1;
         }
 
-        if stashed_unscaled != 0 {
-            for lane in 0..4 {
-                if (stashed_unscaled & (1u8 << lane)) != 0 {
-                    let (it, m2, ex) = self.trace_unscaled_cold(
-                        orig_dc_re[lane],
-                        orig_dc_im[lane],
-                        stash_re[lane],
-                        stash_im[lane],
-                        stash_ref_idx[lane],
-                        stash_iter[lane],
-                        out_ex[lane],
-                    );
-                    out_iter[lane] = it;
-                    out_mag2[lane] = m2;
-                    out_ex[lane] = ex;
-                }
-            }
+        if iter >= max_iter {
+            let ex = outlived_escaped_ref(ref_escaped, ref_max, max_iter, hit_exhausted);
+            return [
+                self.finish_sample(dx[0], dy[0], (max_iter, 0.0, ex)),
+                self.finish_sample(dx[1], dy[1], (max_iter, 0.0, ex)),
+            ];
         }
 
-        core::array::from_fn(|lane| {
-            self.finish_sample(
-                dx[lane],
-                dy[lane],
-                (out_iter[lane], out_mag2[lane], out_ex[lane]),
-            )
-        })
+        let s0 = self.trace_rescaled_cold(
+            dc_re[0],
+            dc_im[0],
+            delta_re[0],
+            delta_im[0],
+            u_re[0],
+            u_im[0],
+            ref_idx,
+            iter,
+            hit_exhausted,
+        );
+        let s1 = self.trace_rescaled_cold(
+            dc_re[1],
+            dc_im[1],
+            delta_re[1],
+            delta_im[1],
+            u_re[1],
+            u_im[1],
+            ref_idx,
+            iter,
+            hit_exhausted,
+        );
+        [
+            self.finish_sample(dx[0], dy[0], s0),
+            self.finish_sample(dx[1], dy[1], s1),
+        ]
     }
 
     #[inline(never)]
     fn evaluate_4_samples_unscaled(&self, dx: [f64; 4], dy: [f64; 4]) -> [FractalSample; 4] {
+        let z_re_im = &self.orbit.z_re_im;
+        let ref_max = z_re_im.len().saturating_sub(1);
+        let z_slice = &z_re_im[..=ref_max];
+        let max_iter = self.max_iterations;
+        let bailout = self.bailout_sq;
+        let bla_max_r_z_sq = if self.use_bla() {
+            self.orbit.bla.max_r_z_sq
+        } else {
+            0.0
+        };
+        let ref_escaped = self.orbit.escaped;
         let dc_re = [
             dx[0] - self.ref_offset_x,
             dx[1] - self.ref_offset_x,
@@ -846,45 +893,20 @@ impl<'a> PerturbationEvaluator<'a> {
             dy[2] - self.ref_offset_y,
             dy[3] - self.ref_offset_y,
         ];
-
-        let ref_re = &self.orbit.z_re;
-        let ref_im = &self.orbit.z_im;
-        let ref_max = ref_re.len().saturating_sub(1);
-        let max_iter = self.max_iterations;
-        let bailout = self.bailout_sq;
-        let use_bla = self.use_bla();
-
-        let orig_dc_re = dc_re;
-        let orig_dc_im = dc_im;
-        let mut dc_re = dc_re;
-        let mut dc_im = dc_im;
+        let dc_mag_max = max_mag2_4(dc_re, dc_im).sqrt();
         let mut dz_re = dc_re;
         let mut dz_im = dc_im;
-        let dc_mag_max = max_mag2_4(dc_re, dc_im).sqrt();
-        let bla_max_r_z_sq = if use_bla {
-            self.orbit.bla.max_r_z_sq
-        } else {
-            0.0
-        };
-        let ref_escaped = self.orbit.escaped;
-        let mut active: u8 = 0b1111;
-        let mut stashed_mask: u8 = 0;
-        let mut stash_re = [0.0_f64; 4];
-        let mut stash_im = [0.0_f64; 4];
-        let mut stash_iter = [0u32; 4];
-        let mut out_iter = [max_iter; 4];
-        let mut out_mag2 = [0.0_f64; 4];
-        let mut out_ex = [false; 4];
+        let mut hit_exhausted = false;
         let mut ref_idx = 1usize;
         let mut iter = 0u32;
 
-        while iter < max_iter && active != 0 {
-            let dz_mag2 = [
-                dz_re[0] * dz_re[0] + dz_im[0] * dz_im[0],
-                dz_re[1] * dz_re[1] + dz_im[1] * dz_im[1],
-                dz_re[2] * dz_re[2] + dz_im[2] * dz_im[2],
-                dz_re[3] * dz_re[3] + dz_im[3] * dz_im[3],
-            ];
+        // Pure 4-lane lockstep loop: only `dz_re`, `dz_im`, `dc_re`, `dc_im` live in FP
+        // registers (8 × 128-bit NEON / 4 × 256-bit AVX2), eliminating all per-step spills.
+        while iter < max_iter {
+            let mut dz_mag2 = [0.0_f64; 4];
+            for lane in 0..4 {
+                dz_mag2[lane] = dz_re[lane] * dz_re[lane] + dz_im[lane] * dz_im[lane];
+            }
 
             if ref_idx >= 1
                 && ref_idx < ref_max
@@ -901,15 +923,15 @@ impl<'a> PerturbationEvaluator<'a> {
                     .bla
                     .find_unscaled(ref_idx, max_skip, max_dz2, dc_mag_max)
                 {
+                    let ar = node.a_re;
+                    let ai = node.a_im;
+                    let br = node.b_re;
+                    let bi = node.b_im;
                     for lane in 0..4 {
                         let dr = dz_re[lane];
                         let di = dz_im[lane];
-                        dz_re[lane] = node.a_re * dr - node.a_im * di + node.b_re * dc_re[lane]
-                            - node.b_im * dc_im[lane];
-                        dz_im[lane] = node.a_re * di
-                            + node.a_im * dr
-                            + node.b_re * dc_im[lane]
-                            + node.b_im * dc_re[lane];
+                        dz_re[lane] = ar * dr - ai * di + br * dc_re[lane] - bi * dc_im[lane];
+                        dz_im[lane] = ar * di + ai * dr + br * dc_im[lane] + bi * dc_re[lane];
                     }
                     ref_idx += skip;
                     iter += skip as u32;
@@ -917,105 +939,54 @@ impl<'a> PerturbationEvaluator<'a> {
                 }
             }
 
-            let mut zr = ref_re[ref_idx];
-            let mut zi = ref_im[ref_idx];
-            let r0 = zr + dz_re[0];
-            let i0 = zi + dz_im[0];
-            let m0 = r0 * r0 + i0 * i0;
-            let r1 = zr + dz_re[1];
-            let i1 = zi + dz_im[1];
-            let m1 = r1 * r1 + i1 * i1;
-            let r2 = zr + dz_re[2];
-            let i2 = zi + dz_im[2];
-            let m2 = r2 * r2 + i2 * i2;
-            let r3 = zr + dz_re[3];
-            let i3 = zi + dz_im[3];
-            let m3 = r3 * r3 + i3 * i3;
-
-            let ok0 = (m0 < bailout) & !(m0 < dz_mag2[0]);
-            let ok1 = (m1 < bailout) & !(m1 < dz_mag2[1]);
-            let ok2 = (m2 < bailout) & !(m2 < dz_mag2[2]);
-            let ok3 = (m3 < bailout) & !(m3 < dz_mag2[3]);
-
-            if !(ok0 & ok1 & ok2 & ok3) || ref_idx == ref_max {
-                let z_r = [r0, r1, r2, r3];
-                let z_i = [i0, i1, i2, i3];
-                let z_mag2 = [m0, m1, m2, m3];
-                let mut esc_mask = 0u8;
-                let mut rebase_mask = 0u8;
-
-                for lane in 0..4 {
-                    esc_mask |= u8::from(!(z_mag2[lane] < bailout)) << lane;
-                    rebase_mask |= u8::from(z_mag2[lane] < dz_mag2[lane]) << lane;
-                }
-                esc_mask &= active;
-                rebase_mask &= active & !esc_mask;
-
-                if esc_mask != 0 {
-                    for lane in 0..4 {
-                        let bit = 1u8 << lane;
-                        if (esc_mask & bit) != 0 {
-                            out_iter[lane] = iter;
-                            out_mag2[lane] = z_mag2[lane];
-                            out_ex[lane] =
-                                outlived_escaped_ref(ref_escaped, ref_max, iter, out_ex[lane]);
-                            active &= !bit;
-                            dz_re[lane] = 0.0;
-                            dz_im[lane] = 0.0;
-                            dc_re[lane] = 0.0;
-                            dc_im[lane] = 0.0;
-                        }
-                    }
-                    if active == 0 || active.count_ones() == 1 {
-                        break;
-                    }
-                }
-
-                let rebase_active = rebase_mask & active;
-                if ref_idx == ref_max || rebase_active == active {
-                    let mark_ex = ref_idx == ref_max && ref_escaped;
-                    for lane in 0..4 {
-                        if (active & (1u8 << lane)) != 0 {
-                            if mark_ex {
-                                out_ex[lane] = true;
-                            }
-                            dz_re[lane] = z_r[lane];
-                            dz_im[lane] = z_i[lane];
-                        }
-                    }
-                    ref_idx = 0;
-                    zr = 0.0;
-                    zi = 0.0;
-                } else if rebase_active != 0 {
-                    let remaining = active & !rebase_active;
-                    if remaining.count_ones() >= 2 {
-                        for lane in 0..4 {
-                            let bit = 1u8 << lane;
-                            if (rebase_active & bit) != 0 {
-                                stash_re[lane] = z_r[lane];
-                                stash_im[lane] = z_i[lane];
-                                stash_iter[lane] = iter;
-                                stashed_mask |= bit;
-                                active &= !bit;
-                                dz_re[lane] = 0.0;
-                                dz_im[lane] = 0.0;
-                                dc_re[lane] = 0.0;
-                                dc_im[lane] = 0.0;
-                            }
-                        }
-                    } else {
-                        break;
-                    }
-                }
+            let [zr, zi] = z_slice[ref_idx];
+            let mut z_r = [0.0_f64; 4];
+            let mut z_i = [0.0_f64; 4];
+            let mut z_mag2 = [0.0_f64; 4];
+            for lane in 0..4 {
+                let r = zr + dz_re[lane];
+                let i = zi + dz_im[lane];
+                z_r[lane] = r;
+                z_i[lane] = i;
+                z_mag2[lane] = r * r + i * i;
             }
 
-            let two_zr = 2.0 * zr;
-            let two_zi = 2.0 * zi;
+            if !(z_mag2[0] < bailout)
+                | !(z_mag2[1] < bailout)
+                | !(z_mag2[2] < bailout)
+                | !(z_mag2[3] < bailout)
+            {
+                break;
+            }
+
+            let r0 = z_mag2[0] < dz_mag2[0];
+            let r1 = z_mag2[1] < dz_mag2[1];
+            let r2 = z_mag2[2] < dz_mag2[2];
+            let r3 = z_mag2[3] < dz_mag2[3];
+            if ref_idx == ref_max || (r0 & r1 & r2 & r3) {
+                if ref_idx == ref_max && ref_escaped {
+                    hit_exhausted = true;
+                }
+                dz_re = z_r;
+                dz_im = z_i;
+                for lane in 0..4 {
+                    let dr = dz_re[lane];
+                    let di = dz_im[lane];
+                    dz_re[lane] = dr * dr - di * di + dc_re[lane];
+                    dz_im[lane] = (dr + dr) * di + dc_im[lane];
+                }
+                ref_idx = 1;
+                iter += 1;
+                continue;
+            } else if r0 | r1 | r2 | r3 {
+                break;
+            }
+
             for lane in 0..4 {
                 let dr = dz_re[lane];
                 let di = dz_im[lane];
-                let tr = two_zr + dr;
-                let ti = two_zi + di;
+                let tr = zr + z_r[lane];
+                let ti = zi + z_i[lane];
                 dz_re[lane] = tr * dr - ti * di + dc_re[lane];
                 dz_im[lane] = tr * di + ti * dr + dc_im[lane];
             }
@@ -1023,62 +994,182 @@ impl<'a> PerturbationEvaluator<'a> {
             iter += 1;
         }
 
-        if active != 0 {
-            if iter < max_iter {
-                for lane in 0..4 {
-                    if (active & (1u8 << lane)) != 0 {
-                        let (it, m2, ex) = self.trace_unscaled_cold(
-                            orig_dc_re[lane],
-                            orig_dc_im[lane],
-                            dz_re[lane],
-                            dz_im[lane],
-                            ref_idx,
-                            iter,
-                            out_ex[lane],
-                        );
-                        out_iter[lane] = it;
-                        out_mag2[lane] = m2;
-                        out_ex[lane] = ex;
-                    }
-                }
-            } else {
-                for lane in 0..4 {
-                    if (active & (1u8 << lane)) != 0 {
-                        out_iter[lane] = max_iter;
-                        out_mag2[lane] = 0.0;
-                        out_ex[lane] =
-                            outlived_escaped_ref(ref_escaped, ref_max, max_iter, out_ex[lane]);
-                    }
-                }
-            }
+        if iter >= max_iter {
+            let ex = outlived_escaped_ref(ref_escaped, ref_max, max_iter, hit_exhausted);
+            return core::array::from_fn(|lane| {
+                self.finish_sample(dx[lane], dy[lane], (max_iter, 0.0, ex))
+            });
         }
 
-        if stashed_mask != 0 {
-            for lane in 0..4 {
-                if (stashed_mask & (1u8 << lane)) != 0 {
-                    let (it, m2, ex) = self.trace_unscaled_cold(
-                        orig_dc_re[lane],
-                        orig_dc_im[lane],
-                        stash_re[lane],
-                        stash_im[lane],
-                        0,
-                        stash_iter[lane],
-                        out_ex[lane],
-                    );
-                    out_iter[lane] = it;
-                    out_mag2[lane] = m2;
-                    out_ex[lane] = ex;
+        let p0 = self.finish_2_lanes_unscaled(
+            [dx[0], dx[1]],
+            [dy[0], dy[1]],
+            [dc_re[0], dc_re[1]],
+            [dc_im[0], dc_im[1]],
+            [dz_re[0], dz_re[1]],
+            [dz_im[0], dz_im[1]],
+            ref_idx,
+            iter,
+            hit_exhausted,
+        );
+        let p1 = self.finish_2_lanes_unscaled(
+            [dx[2], dx[3]],
+            [dy[2], dy[3]],
+            [dc_re[2], dc_re[3]],
+            [dc_im[2], dc_im[3]],
+            [dz_re[2], dz_re[3]],
+            [dz_im[2], dz_im[3]],
+            ref_idx,
+            iter,
+            hit_exhausted,
+        );
+        [p0[0], p0[1], p1[0], p1[1]]
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn finish_2_lanes_unscaled(
+        &self,
+        dx: [f64; 2],
+        dy: [f64; 2],
+        dc_re: [f64; 2],
+        dc_im: [f64; 2],
+        mut dz_re: [f64; 2],
+        mut dz_im: [f64; 2],
+        mut ref_idx: usize,
+        mut iter: u32,
+        mut hit_exhausted: bool,
+    ) -> [FractalSample; 2] {
+        let z_re_im = &self.orbit.z_re_im;
+        let ref_max = z_re_im.len().saturating_sub(1);
+        let z_slice = &z_re_im[..=ref_max];
+        let max_iter = self.max_iterations;
+        let bailout = self.bailout_sq;
+        let bla_max_r_z_sq = if self.use_bla() {
+            self.orbit.bla.max_r_z_sq
+        } else {
+            0.0
+        };
+        let ref_escaped = self.orbit.escaped;
+        let dc_mag_max = (dc_re[0] * dc_re[0] + dc_im[0] * dc_im[0])
+            .max(dc_re[1] * dc_re[1] + dc_im[1] * dc_im[1])
+            .sqrt();
+
+        while iter < max_iter {
+            let d0 = dz_re[0] * dz_re[0] + dz_im[0] * dz_im[0];
+            let d1 = dz_re[1] * dz_re[1] + dz_im[1] * dz_im[1];
+
+            if ref_idx >= 1
+                && ref_idx < ref_max
+                && ((ref_idx - 1) & 1) == 0
+                && (d0 < bla_max_r_z_sq)
+                & (d1 < bla_max_r_z_sq)
+            {
+                let max_dz2 = d0.max(d1);
+                let max_skip = ((max_iter - iter) as usize).min(ref_max - ref_idx);
+                if let Some((node, skip)) = self
+                    .orbit
+                    .bla
+                    .find_unscaled(ref_idx, max_skip, max_dz2, dc_mag_max)
+                {
+                    let ar = node.a_re;
+                    let ai = node.a_im;
+                    let br = node.b_re;
+                    let bi = node.b_im;
+                    for lane in 0..2 {
+                        let dr = dz_re[lane];
+                        let di = dz_im[lane];
+                        dz_re[lane] = ar * dr - ai * di + br * dc_re[lane] - bi * dc_im[lane];
+                        dz_im[lane] = ar * di + ai * dr + br * dc_im[lane] + bi * dc_re[lane];
+                    }
+                    ref_idx += skip;
+                    iter += skip as u32;
+                    continue;
                 }
             }
+
+            let [zr, zi] = z_slice[ref_idx];
+            let r0 = zr + dz_re[0];
+            let i0 = zi + dz_im[0];
+            let m0 = r0 * r0 + i0 * i0;
+            let r1 = zr + dz_re[1];
+            let i1 = zi + dz_im[1];
+            let m1 = r1 * r1 + i1 * i1;
+
+            if !(m0 < bailout) | !(m1 < bailout) {
+                break;
+            }
+            let rb0 = m0 < d0;
+            let rb1 = m1 < d1;
+            if ref_idx == ref_max || (rb0 & rb1) {
+                if ref_idx == ref_max && ref_escaped {
+                    hit_exhausted = true;
+                }
+                dz_re = [r0, r1];
+                dz_im = [i0, i1];
+                for lane in 0..2 {
+                    let dr = dz_re[lane];
+                    let di = dz_im[lane];
+                    dz_re[lane] = dr * dr - di * di + dc_re[lane];
+                    dz_im[lane] = (dr + dr) * di + dc_im[lane];
+                }
+                ref_idx = 1;
+                iter += 1;
+                continue;
+            } else if rb0 | rb1 {
+                break;
+            }
+
+            let tr0 = zr + r0;
+            let ti0 = zi + i0;
+            let tr1 = zr + r1;
+            let ti1 = zi + i1;
+            let dr0 = dz_re[0];
+            let di0 = dz_im[0];
+            let dr1 = dz_re[1];
+            let di1 = dz_im[1];
+            dz_re = [
+                tr0 * dr0 - ti0 * di0 + dc_re[0],
+                tr1 * dr1 - ti1 * di1 + dc_re[1],
+            ];
+            dz_im = [
+                tr0 * di0 + ti0 * dr0 + dc_im[0],
+                tr1 * di1 + ti1 * dr1 + dc_im[1],
+            ];
+            ref_idx += 1;
+            iter += 1;
         }
 
-        core::array::from_fn(|lane| {
-            self.finish_sample(
-                dx[lane],
-                dy[lane],
-                (out_iter[lane], out_mag2[lane], out_ex[lane]),
-            )
-        })
+        if iter >= max_iter {
+            let ex = outlived_escaped_ref(ref_escaped, ref_max, max_iter, hit_exhausted);
+            return [
+                self.finish_sample(dx[0], dy[0], (max_iter, 0.0, ex)),
+                self.finish_sample(dx[1], dy[1], (max_iter, 0.0, ex)),
+            ];
+        }
+
+        let s0 = self.trace_unscaled_cold(
+            dc_re[0],
+            dc_im[0],
+            dz_re[0],
+            dz_im[0],
+            ref_idx,
+            iter,
+            hit_exhausted,
+        );
+        let s1 = self.trace_unscaled_cold(
+            dc_re[1],
+            dc_im[1],
+            dz_re[1],
+            dz_im[1],
+            ref_idx,
+            iter,
+            hit_exhausted,
+        );
+        [
+            self.finish_sample(dx[0], dy[0], s0),
+            self.finish_sample(dx[1], dy[1], s1),
+        ]
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1137,9 +1228,9 @@ impl<'a> PerturbationEvaluator<'a> {
         mut iter: u32,
         mut hit_exhausted: bool,
     ) -> (u32, f64, bool) {
-        let ref_re = &self.orbit.z_re;
-        let ref_im = &self.orbit.z_im;
-        let ref_max = ref_re.len().saturating_sub(1);
+        let z_re_im = &self.orbit.z_re_im;
+        let ref_max = z_re_im.len().saturating_sub(1);
+        let z_slice = &z_re_im[..=ref_max];
         let max_iter = self.max_iterations;
         let bailout = self.bailout_sq;
         let ref_escaped = self.orbit.escaped;
@@ -1174,8 +1265,7 @@ impl<'a> PerturbationEvaluator<'a> {
                 }
             }
 
-            let mut zr = ref_re[ref_idx];
-            let mut zi = ref_im[ref_idx];
+            let [mut zr, mut zi] = z_slice[ref_idx];
             let z_r = zr + dz_re;
             let z_i = zi + dz_im;
             let z_mag2 = z_r * z_r + z_i * z_i;
@@ -1250,9 +1340,9 @@ impl<'a> PerturbationEvaluator<'a> {
         let s = self.scale;
         let inv_s = 1.0 / s;
 
-        let ref_re = &self.orbit.z_re;
-        let ref_im = &self.orbit.z_im;
-        let ref_max = ref_re.len().saturating_sub(1);
+        let z_re_im = &self.orbit.z_re_im;
+        let ref_max = z_re_im.len().saturating_sub(1);
+        let z_slice = &z_re_im[..=ref_max];
         let max_iter = self.max_iterations;
         let bailout = self.bailout_sq;
         let ref_escaped = self.orbit.escaped;
@@ -1309,8 +1399,7 @@ impl<'a> PerturbationEvaluator<'a> {
                 }
             }
 
-            let mut zr = ref_re[ref_idx];
-            let mut zi = ref_im[ref_idx];
+            let [mut zr, mut zi] = z_slice[ref_idx];
             let dz_r = s * u_re;
             let dz_i = s * u_im;
             let z_r = zr + dz_r;
@@ -1426,9 +1515,9 @@ impl<'a> PerturbationEvaluator<'a> {
             dy[3] - self.ref_offset_y,
         ];
         let formula = self.orbit.formula;
-        let ref_re = &self.orbit.z_re;
-        let ref_im = &self.orbit.z_im;
-        let ref_max = ref_re.len().saturating_sub(1);
+        let z_re_im = &self.orbit.z_re_im;
+        let ref_max = z_re_im.len().saturating_sub(1);
+        let z_slice = &z_re_im[..=ref_max];
         let max_iter = self.max_iterations;
         let bailout = self.bailout_sq;
         let ref_escaped = self.orbit.escaped;
@@ -1776,7 +1865,7 @@ impl<'a> PerturbationEvaluator<'a> {
                                 ui[lane] = ni;
                                 let m2 = nr * nr + ni * ni;
                                 if !(m2 < transition_u_sq) {
-                                    let res = self.trace_general_unscaled(
+                                    let res = self.trace_general_unscaled_cold(
                                         dc_re[lane],
                                         dc_im[lane],
                                         s * nr,
@@ -1794,17 +1883,12 @@ impl<'a> PerturbationEvaluator<'a> {
                     }
                 }
 
-                let zr = ref_re[ref_idx];
-                let zi = ref_im[ref_idx];
-                let zz0r = if IS_JULIA {
-                    self.orbit.z_minus_z0_re[ref_idx] * inv_s
+                let [zr, zi] = z_slice[ref_idx];
+                let [zz0r, zz0i] = if IS_JULIA {
+                    let p = self.orbit.z_minus_z0[ref_idx];
+                    [p[0] * inv_s, p[1] * inv_s]
                 } else {
-                    0.0
-                };
-                let zz0i = if IS_JULIA {
-                    self.orbit.z_minus_z0_im[ref_idx] * inv_s
-                } else {
-                    0.0
+                    [0.0, 0.0]
                 };
                 let mut rebase_mask: u8 = 0;
                 let mut reb_ur = ur;
@@ -1874,7 +1958,7 @@ impl<'a> PerturbationEvaluator<'a> {
                                     (rr * s) * (rr * s) + (ri * s) * (ri * s)
                                 };
                                 if !(z_m2 < unscale_sq) || !((rr * rr + ri * ri) < transition_u_sq) {
-                                    let res = self.trace_general_unscaled(
+                                    let res = self.trace_general_unscaled_cold(
                                         dc_re[lane],
                                         dc_im[lane],
                                         rr * s,
@@ -1896,14 +1980,14 @@ impl<'a> PerturbationEvaluator<'a> {
                         }
                         ref_idx = 0;
                         if IS_JULIA {
-                            (ref_re[0], ref_im[0])
+                            (z_slice[0][0], z_slice[0][1])
                         } else {
                             (0.0, 0.0)
                         }
                     } else {
                         for lane in 0..4 {
                             if (rebase_mask & (1 << lane)) != 0 {
-                                let res = self.trace_general_rescaled(
+                                let res = self.trace_general_rescaled_cold(
                                     dc_re[lane],
                                     dc_im[lane],
                                     dcr_u[lane],
@@ -1947,7 +2031,7 @@ impl<'a> PerturbationEvaluator<'a> {
                     ui[lane] = ni;
                     let m2 = nr * nr + ni * ni;
                     if !(m2 < transition_u_sq) {
-                        let res = self.trace_general_unscaled(
+                        let res = self.trace_general_unscaled_cold(
                             dc_re[lane],
                             dc_im[lane],
                             s * nr,
@@ -1964,7 +2048,7 @@ impl<'a> PerturbationEvaluator<'a> {
 
             for lane in 0..4 {
                 if (active & (1 << lane)) != 0 {
-                    let res = self.trace_general_rescaled(
+                    let res = self.trace_general_rescaled_cold(
                         dc_re[lane],
                         dc_im[lane],
                         dcr_u[lane],
@@ -2047,8 +2131,7 @@ impl<'a> PerturbationEvaluator<'a> {
                 }
             }
 
-            let zr = ref_re[ref_idx];
-            let zi = ref_im[ref_idx];
+            let [zr, zi] = z_slice[ref_idx];
             let mut rebase_mask: u8 = 0;
             let mut reb_r = dz_re;
             let mut reb_i = dz_im;
@@ -2076,8 +2159,9 @@ impl<'a> PerturbationEvaluator<'a> {
                         reb_i[lane] = z_i;
                     }
                 } else {
-                    let d0r = self.orbit.z_minus_z0_re[ref_idx] + dz_re[lane];
-                    let d0i = self.orbit.z_minus_z0_im[ref_idx] + dz_im[lane];
+                    let [d0r_b, d0i_b] = self.orbit.z_minus_z0[ref_idx];
+                    let d0r = d0r_b + dz_re[lane];
+                    let d0i = d0i_b + dz_im[lane];
                     if d0r * d0r + d0i * d0i < dz_mag2 {
                         rebase_mask |= 1 << lane;
                         reb_r[lane] = d0r;
@@ -2094,14 +2178,14 @@ impl<'a> PerturbationEvaluator<'a> {
                     dz_im = reb_i;
                     ref_idx = 0;
                     if IS_JULIA {
-                        (ref_re[0], ref_im[0])
+                        (z_slice[0][0], z_slice[0][1])
                     } else {
                         (0.0, 0.0)
                     }
                 } else {
                     for lane in 0..4 {
                         if (rebase_mask & (1 << lane)) != 0 {
-                            let res = self.trace_general_unscaled(
+                            let res = self.trace_general_unscaled_cold(
                                 dc_re[lane],
                                 dc_im[lane],
                                 dz_re[lane],
@@ -2145,7 +2229,7 @@ impl<'a> PerturbationEvaluator<'a> {
 
         for lane in 0..4 {
             if (active & (1 << lane)) != 0 {
-                let res = self.trace_general_unscaled(
+                let res = self.trace_general_unscaled_cold(
                     dc_re[lane],
                     dc_im[lane],
                     dz_re[lane],
@@ -2161,6 +2245,50 @@ impl<'a> PerturbationEvaluator<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[cold]
+    #[inline(never)]
+    fn trace_general_unscaled_cold(
+        &self,
+        dc_re: f64,
+        dc_im: f64,
+        dz_re: f64,
+        dz_im: f64,
+        ref_idx: usize,
+        iter: u32,
+        hit_exhausted: bool,
+    ) -> (u32, f64, bool) {
+        self.trace_general_unscaled(dc_re, dc_im, dz_re, dz_im, ref_idx, iter, hit_exhausted)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[cold]
+    #[inline(never)]
+    fn trace_general_rescaled_cold(
+        &self,
+        dc_re: f64,
+        dc_im: f64,
+        dcr_u: f64,
+        dci_u: f64,
+        ur: f64,
+        ui: f64,
+        ref_idx: usize,
+        iter: u32,
+        hit_exhausted: bool,
+    ) -> (u32, f64, bool) {
+        self.trace_general_rescaled(
+            dc_re,
+            dc_im,
+            dcr_u,
+            dci_u,
+            ur,
+            ui,
+            ref_idx,
+            iter,
+            hit_exhausted,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn trace_general_unscaled(
         &self,
         dc_re: f64,
@@ -2173,9 +2301,9 @@ impl<'a> PerturbationEvaluator<'a> {
     ) -> (u32, f64, bool) {
         let formula = self.orbit.formula;
         let is_julia = self.orbit.is_julia;
-        let ref_re = &self.orbit.z_re;
-        let ref_im = &self.orbit.z_im;
-        let ref_max = ref_re.len().saturating_sub(1);
+        let z_re_im = &self.orbit.z_re_im;
+        let ref_max = z_re_im.len().saturating_sub(1);
+        let z_slice = &z_re_im[..=ref_max];
         let max_iter = self.max_iterations;
         let bailout = self.bailout_sq;
         let ref_escaped = self.orbit.escaped;
@@ -2229,8 +2357,7 @@ impl<'a> PerturbationEvaluator<'a> {
                 }
             }
 
-            let mut zr = ref_re[ref_idx];
-            let mut zi = ref_im[ref_idx];
+            let [mut zr, mut zi] = z_slice[ref_idx];
             let z_r = zr + dz_re;
             let z_i = zi + dz_im;
             let z_mag2 = z_r * z_r + z_i * z_i;
@@ -2261,8 +2388,9 @@ impl<'a> PerturbationEvaluator<'a> {
                     }
                     return (max_iter, 0.0, ref_escaped);
                 }
-                let d0r = self.orbit.z_minus_z0_re[ref_idx] + dz_re;
-                let d0i = self.orbit.z_minus_z0_im[ref_idx] + dz_im;
+                let [d0r_b, d0i_b] = self.orbit.z_minus_z0[ref_idx];
+                let d0r = d0r_b + dz_re;
+                let d0i = d0i_b + dz_im;
                 if d0r * d0r + d0i * d0i < dz_mag2 {
                     dz_re = d0r;
                     dz_im = d0i;
@@ -2283,8 +2411,8 @@ impl<'a> PerturbationEvaluator<'a> {
                         );
                     }
                     ref_idx = 0;
-                    zr = ref_re[0];
-                    zi = ref_im[0];
+                    zr = z_slice[0][0];
+                    zi = z_slice[0][1];
                 }
             } else if z_mag2 < dz_mag2 || ref_idx == ref_max {
                 if ref_idx == ref_max && ref_escaped {
@@ -2344,9 +2472,9 @@ impl<'a> PerturbationEvaluator<'a> {
         let inv_s = 1.0 / s;
         let formula = self.orbit.formula;
         let is_julia = self.orbit.is_julia;
-        let ref_re = &self.orbit.z_re;
-        let ref_im = &self.orbit.z_im;
-        let ref_max = ref_re.len().saturating_sub(1);
+        let z_re_im = &self.orbit.z_re_im;
+        let ref_max = z_re_im.len().saturating_sub(1);
+        let z_slice = &z_re_im[..=ref_max];
         let max_iter = self.max_iterations;
         let bailout = self.bailout_sq;
         let ref_escaped = self.orbit.escaped;
@@ -2423,8 +2551,7 @@ impl<'a> PerturbationEvaluator<'a> {
                 }
             }
 
-            let mut zr = ref_re[ref_idx];
-            let mut zi = ref_im[ref_idx];
+            let [mut zr, mut zi] = z_slice[ref_idx];
             let dz_r = s * ur;
             let dz_i = s * ui;
             let z_r = zr + dz_r;
@@ -2457,8 +2584,9 @@ impl<'a> PerturbationEvaluator<'a> {
                     }
                     return (max_iter, 0.0, ref_escaped);
                 }
-                let d0u_r = self.orbit.z_minus_z0_re[ref_idx] * inv_s + ur;
-                let d0u_i = self.orbit.z_minus_z0_im[ref_idx] * inv_s + ui;
+                let [d0u_rb, d0u_ib] = self.orbit.z_minus_z0[ref_idx];
+                let d0u_r = d0u_rb * inv_s + ur;
+                let d0u_i = d0u_ib * inv_s + ui;
                 let d0u_mag2 = d0u_r * d0u_r + d0u_i * d0u_i;
                 if d0u_mag2 < u_mag2 {
                     if d0u_mag2 >= transition_u_sq || !d0u_mag2.is_finite() {
@@ -2475,8 +2603,8 @@ impl<'a> PerturbationEvaluator<'a> {
                     ur = d0u_r;
                     ui = d0u_i;
                     ref_idx = 0;
-                    zr = ref_re[0];
-                    zi = ref_im[0];
+                    zr = z_slice[0][0];
+                    zi = z_slice[0][1];
                 }
             } else {
                 let zu_r = z_r * inv_s;
@@ -2546,9 +2674,9 @@ impl<'a> PerturbationEvaluator<'a> {
     ) -> (u32, f64, f64, bool) {
         let formula = self.orbit.formula;
         let is_julia = self.orbit.is_julia;
-        let ref_re = &self.orbit.z_re;
-        let ref_im = &self.orbit.z_im;
-        let ref_max = ref_re.len().saturating_sub(1);
+        let z_re_im = &self.orbit.z_re_im;
+        let ref_max = z_re_im.len().saturating_sub(1);
+        let z_slice = &z_re_im[..=ref_max];
         let max_iter = self.max_iterations;
         let bailout = self.bailout_sq;
         let ref_escaped = self.orbit.escaped;
@@ -2604,8 +2732,7 @@ impl<'a> PerturbationEvaluator<'a> {
                 }
             }
 
-            let mut zr = ref_re[ref_idx];
-            let mut zi = ref_im[ref_idx];
+            let [mut zr, mut zi] = z_slice[ref_idx];
             let z_r = zr + dz_re;
             let z_i = zi + dz_im;
             let z_mag2 = z_r * z_r + z_i * z_i;
@@ -2635,8 +2762,9 @@ impl<'a> PerturbationEvaluator<'a> {
                     }
                     return (max_iter, fr, fi, ref_escaped);
                 }
-                let d0r = self.orbit.z_minus_z0_re[ref_idx] + dz_re;
-                let d0i = self.orbit.z_minus_z0_im[ref_idx] + dz_im;
+                let [d0r_b, d0i_b] = self.orbit.z_minus_z0[ref_idx];
+                let d0r = d0r_b + dz_re;
+                let d0i = d0i_b + dz_im;
                 if d0r * d0r + d0i * d0i < dz_mag2 {
                     dz_re = d0r;
                     dz_im = d0i;
@@ -2657,8 +2785,8 @@ impl<'a> PerturbationEvaluator<'a> {
                         );
                     }
                     ref_idx = 0;
-                    zr = ref_re[0];
-                    zi = ref_im[0];
+                    zr = z_slice[0][0];
+                    zi = z_slice[0][1];
                 }
             } else if z_mag2 < dz_mag2 || ref_idx == ref_max {
                 if ref_idx == ref_max && ref_escaped {
@@ -2695,8 +2823,8 @@ impl<'a> PerturbationEvaluator<'a> {
         }
 
         let final_idx = ref_idx.min(ref_max);
-        let z_r = ref_re[final_idx] + dz_re;
-        let z_i = ref_im[final_idx] + dz_im;
+        let z_r = z_slice[final_idx][0] + dz_re;
+        let z_i = z_slice[final_idx][1] + dz_im;
         (
             max_iter,
             z_r,
@@ -2722,9 +2850,9 @@ impl<'a> PerturbationEvaluator<'a> {
         let inv_s = 1.0 / s;
         let formula = self.orbit.formula;
         let is_julia = self.orbit.is_julia;
-        let ref_re = &self.orbit.z_re;
-        let ref_im = &self.orbit.z_im;
-        let ref_max = ref_re.len().saturating_sub(1);
+        let z_re_im = &self.orbit.z_re_im;
+        let ref_max = z_re_im.len().saturating_sub(1);
+        let z_slice = &z_re_im[..=ref_max];
         let max_iter = self.max_iterations;
         let bailout = self.bailout_sq;
         let ref_escaped = self.orbit.escaped;
@@ -2801,8 +2929,7 @@ impl<'a> PerturbationEvaluator<'a> {
                 }
             }
 
-            let mut zr = ref_re[ref_idx];
-            let mut zi = ref_im[ref_idx];
+            let [mut zr, mut zi] = z_slice[ref_idx];
             let dz_r = s * ur;
             let dz_i = s * ui;
             let z_r = zr + dz_r;
@@ -2835,8 +2962,9 @@ impl<'a> PerturbationEvaluator<'a> {
                     }
                     return (max_iter, fr, fi, ref_escaped);
                 }
-                let d0u_r = self.orbit.z_minus_z0_re[ref_idx] * inv_s + ur;
-                let d0u_i = self.orbit.z_minus_z0_im[ref_idx] * inv_s + ui;
+                let [d0u_rb, d0u_ib] = self.orbit.z_minus_z0[ref_idx];
+                let d0u_r = d0u_rb * inv_s + ur;
+                let d0u_i = d0u_ib * inv_s + ui;
                 let d0u_mag2 = d0u_r * d0u_r + d0u_i * d0u_i;
                 if d0u_mag2 < u_mag2 {
                     if d0u_mag2 >= transition_u_sq || !d0u_mag2.is_finite() {
@@ -2853,8 +2981,8 @@ impl<'a> PerturbationEvaluator<'a> {
                     ur = d0u_r;
                     ui = d0u_i;
                     ref_idx = 0;
-                    zr = ref_re[0];
-                    zi = ref_im[0];
+                    zr = z_slice[0][0];
+                    zi = z_slice[0][1];
                 }
             } else {
                 let zu_r = z_r * inv_s;
@@ -2905,8 +3033,8 @@ impl<'a> PerturbationEvaluator<'a> {
         }
 
         let final_idx = ref_idx.min(ref_max);
-        let z_r = ref_re[final_idx] + s * ur;
-        let z_i = ref_im[final_idx] + s * ui;
+        let z_r = z_slice[final_idx][0] + s * ur;
+        let z_i = z_slice[final_idx][1] + s * ui;
         (
             max_iter,
             z_r,
@@ -2933,9 +3061,9 @@ impl<'a> PerturbationEvaluator<'a> {
     ) -> (u32, f64, f64, bool, f64, f64, bool, i32) {
         let formula = self.orbit.formula;
         let is_julia = self.orbit.is_julia;
-        let ref_re = &self.orbit.z_re;
-        let ref_im = &self.orbit.z_im;
-        let ref_max = ref_re.len().saturating_sub(1);
+        let z_re_im = &self.orbit.z_re_im;
+        let ref_max = z_re_im.len().saturating_sub(1);
+        let z_slice = &z_re_im[..=ref_max];
         let max_iter = self.max_iterations;
         let bailout = self.bailout_sq;
         let ref_escaped = self.orbit.escaped;
@@ -2990,8 +3118,7 @@ impl<'a> PerturbationEvaluator<'a> {
                 }
             }
 
-            let mut zr = ref_re[ref_idx];
-            let mut zi = ref_im[ref_idx];
+            let [mut zr, mut zi] = z_slice[ref_idx];
             let z_r = zr + dz_re;
             let z_i = zi + dz_im;
             let z_mag2 = z_r * z_r + z_i * z_i;
@@ -3031,8 +3158,9 @@ impl<'a> PerturbationEvaluator<'a> {
                     }
                     return (max_iter, fr, fi, ref_escaped, dr, di, de_overflow, de_exp2);
                 }
-                let d0r = self.orbit.z_minus_z0_re[ref_idx] + dz_re;
-                let d0i = self.orbit.z_minus_z0_im[ref_idx] + dz_im;
+                let [d0r_b, d0i_b] = self.orbit.z_minus_z0[ref_idx];
+                let d0r = d0r_b + dz_re;
+                let d0i = d0i_b + dz_im;
                 if d0r * d0r + d0i * d0i < dz_mag2 {
                     dz_re = d0r;
                     dz_im = d0i;
@@ -3058,8 +3186,8 @@ impl<'a> PerturbationEvaluator<'a> {
                         );
                     }
                     ref_idx = 0;
-                    zr = ref_re[0];
-                    zi = ref_im[0];
+                    zr = z_slice[0][0];
+                    zi = z_slice[0][1];
                 }
             } else if z_mag2 < dz_mag2 || ref_idx == ref_max {
                 if ref_idx == ref_max && ref_escaped {
@@ -3115,8 +3243,8 @@ impl<'a> PerturbationEvaluator<'a> {
         }
 
         let final_idx = ref_idx.min(ref_max);
-        let z_r = ref_re[final_idx] + dz_re;
-        let z_i = ref_im[final_idx] + dz_im;
+        let z_r = z_slice[final_idx][0] + dz_re;
+        let z_i = z_slice[final_idx][1] + dz_im;
         (
             max_iter,
             z_r,
@@ -3151,9 +3279,9 @@ impl<'a> PerturbationEvaluator<'a> {
         let inv_s = 1.0 / s;
         let formula = self.orbit.formula;
         let is_julia = self.orbit.is_julia;
-        let ref_re = &self.orbit.z_re;
-        let ref_im = &self.orbit.z_im;
-        let ref_max = ref_re.len().saturating_sub(1);
+        let z_re_im = &self.orbit.z_re_im;
+        let ref_max = z_re_im.len().saturating_sub(1);
+        let z_slice = &z_re_im[..=ref_max];
         let max_iter = self.max_iterations;
         let bailout = self.bailout_sq;
         let ref_escaped = self.orbit.escaped;
@@ -3238,8 +3366,7 @@ impl<'a> PerturbationEvaluator<'a> {
                 }
             }
 
-            let mut zr = ref_re[ref_idx];
-            let mut zi = ref_im[ref_idx];
+            let [mut zr, mut zi] = z_slice[ref_idx];
             let dz_r = s * ur;
             let dz_i = s * ui;
             let z_r = zr + dz_r;
@@ -3282,8 +3409,9 @@ impl<'a> PerturbationEvaluator<'a> {
                     }
                     return (max_iter, fr, fi, ref_escaped, dr, di, de_overflow, de_exp2);
                 }
-                let d0u_r = self.orbit.z_minus_z0_re[ref_idx] * inv_s + ur;
-                let d0u_i = self.orbit.z_minus_z0_im[ref_idx] * inv_s + ui;
+                let [d0u_rb, d0u_ib] = self.orbit.z_minus_z0[ref_idx];
+                let d0u_r = d0u_rb * inv_s + ur;
+                let d0u_i = d0u_ib * inv_s + ui;
                 let d0u_mag2 = d0u_r * d0u_r + d0u_i * d0u_i;
                 if d0u_mag2 < u_mag2 {
                     if d0u_mag2 >= transition_u_sq || !d0u_mag2.is_finite() {
@@ -3305,8 +3433,8 @@ impl<'a> PerturbationEvaluator<'a> {
                     ur = d0u_r;
                     ui = d0u_i;
                     ref_idx = 0;
-                    zr = ref_re[0];
-                    zi = ref_im[0];
+                    zr = z_slice[0][0];
+                    zi = z_slice[0][1];
                 }
             } else {
                 let zu_r = z_r * inv_s;
@@ -3381,8 +3509,8 @@ impl<'a> PerturbationEvaluator<'a> {
         }
 
         let final_idx = ref_idx.min(ref_max);
-        let z_r = ref_re[final_idx] + s * ur;
-        let z_i = ref_im[final_idx] + s * ui;
+        let z_r = z_slice[final_idx][0] + s * ur;
+        let z_i = z_slice[final_idx][1] + s * ui;
         (
             max_iter,
             z_r,

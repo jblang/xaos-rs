@@ -387,21 +387,26 @@ fn worker_loop(
         let stats = engine.render_frame_cancellable(rect.clone(), budget, Some(&cancel_flag));
         let mut was_cancelled = cancel_flag.load(Ordering::Acquire);
         let mut autopilot_score = None;
+        let mut used_identity_passthrough = false;
         if !was_cancelled {
-            out_pixels.resize(w * h, 0);
             let now_blur = Instant::now();
             let blur_dt = now_blur.duration_since(last_blur_tick).as_secs_f64();
             last_blur_tick = now_blur;
-            let _aa_stats = pipeline.apply_full_frame_dt_cancellable(
-                &engine,
-                &rect,
-                req.interactive,
-                mapping,
-                blur_dt,
-                &mut out_pixels,
-                Some(&cancel_flag),
-            );
-            was_cancelled = cancel_flag.load(Ordering::Acquire);
+            if pipeline.passthrough_if_identity(mapping) {
+                used_identity_passthrough = true;
+            } else {
+                out_pixels.resize(w * h, 0);
+                let _aa_stats = pipeline.apply_full_frame_dt_cancellable(
+                    &engine,
+                    &rect,
+                    req.interactive,
+                    mapping,
+                    blur_dt,
+                    &mut out_pixels,
+                    Some(&cancel_flag),
+                );
+                was_cancelled = cancel_flag.load(Ordering::Acquire);
+            }
         }
         if was_cancelled {
             let no_newer_pending = {
@@ -463,7 +468,12 @@ fn worker_loop(
             .unwrap_or_else(|e| e.into_inner())
             .take()
             .unwrap_or_default();
-        pack_truecolor_to_rgba_parallel(&out_pixels, &mut rgba, engine.worker_pool());
+        let pack_src = if used_identity_passthrough {
+            engine.pixels()
+        } else {
+            &out_pixels
+        };
+        pack_truecolor_to_rgba_parallel(pack_src, &mut rgba, engine.worker_pool());
 
         let engine_pending = engine.has_pending_work();
         let blur_pending = !pipeline.is_temporal_settled();
@@ -676,6 +686,91 @@ mod tests {
             saw_pending,
             "disabling edge filter with motion blur enabled must report has_pending_work while fading"
         );
+        drop(worker);
+    }
+
+    #[test]
+    fn render_worker_pipelined_2_deep_stream_advances_and_settles_cleanly() {
+        let worker = RenderWorker::spawn(128, 96, Arc::new(|| {}));
+        let base_vp = Viewport::mandelbrot_default();
+        let mut req = RenderRequest {
+            generation: 1,
+            width: 128,
+            height: 96,
+            viewport: base_vp.clone(),
+            formula: FormulaId::Mandel,
+            mode: FractalMode::Parameter,
+            plane: PlaneTransform::Mu,
+            z0_offset: (0.0, 0.0),
+            calculation: CalculationSettings::default(),
+            palette_version: 1,
+            palette: TrueColorPalette::xaos_default(),
+            coloring: ColoringSpec::default(),
+            smooth_coloring: true,
+            palette_phase: 0.0,
+            filters: FilterConfig::default(),
+            invalidate: true,
+            iter_biased_down: false,
+            iter_limit_changed: false,
+            interactive: true,
+            autopilot_enabled: false,
+        };
+        worker.submit(req.clone());
+        let init_dl = Instant::now() + Duration::from_secs(3);
+        let mut last_gen = loop {
+            if let Some(f) = worker.take_latest_frame() {
+                let g = f.generation;
+                worker.recycle_rgba(f.rgba);
+                break g;
+            }
+            assert!(Instant::now() < init_dl, "timed out waiting for gen 1");
+            thread::sleep(Duration::from_millis(2));
+        };
+
+        let mut next_gen = 2u64;
+        let mut distinct = 0usize;
+        let mut prev_rgba = Vec::new();
+        while next_gen <= 10 || last_gen < 10 {
+            if next_gen <= 10 && next_gen.saturating_sub(last_gen) <= 2 {
+                let scale = 0.90_f64.powi((next_gen - 1) as i32);
+                req.generation = next_gen;
+                req.invalidate = false;
+                req.interactive = true;
+                req.viewport = Viewport {
+                    center_x: base_vp.center_x.clone(),
+                    center_y: base_vp.center_y.clone(),
+                    span_x: base_vp.span_x * scale,
+                    span_y: base_vp.span_y * scale,
+                };
+                worker.submit(req.clone());
+                next_gen += 1;
+            }
+            if let Some(f) = worker.take_latest_frame() {
+                last_gen = last_gen.max(f.generation);
+                if f.rgba != prev_rgba {
+                    distinct += 1;
+                    prev_rgba = f.rgba.clone();
+                }
+                worker.recycle_rgba(f.rgba);
+            } else {
+                thread::sleep(Duration::from_millis(2));
+            }
+            assert!(Instant::now() < init_dl, "2-deep pipeline stalled at last_gen={last_gen}");
+        }
+        assert!(distinct >= 3, "expected distinct pipelined frames, got {distinct}");
+
+        let settle_dl = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Some(f) = worker.take_latest_frame() {
+                let done = f.generation == 10 && !f.has_pending_work;
+                worker.recycle_rgba(f.rgba);
+                if done {
+                    break;
+                }
+            }
+            assert!(Instant::now() < settle_dl, "timed out waiting for pipelined settle");
+            thread::sleep(Duration::from_millis(5));
+        }
         drop(worker);
     }
 

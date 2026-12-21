@@ -348,12 +348,10 @@ pub struct ReferenceOrbit {
     /// Fixed iteration constant (`C == c_re/c_im` in Parameter mode, Julia seed in Julia mode).
     pub seed_re: BigFixed,
     pub seed_im: BigFixed,
-    pub z_re: Vec<f64>,
-    pub z_im: Vec<f64>,
+    pub z_re_im: Vec<[f64; 2]>,
     /// Precomputed `(Z_n - Z_0).to_f64()` for Julia mode to eliminate catastrophic
     /// cancellation during Zhuoran rebasing. Empty in Parameter mode.
-    pub z_minus_z0_re: Vec<f64>,
-    pub z_minus_z0_im: Vec<f64>,
+    pub z_minus_z0: Vec<[f64; 2]>,
     last_zr: BigFixed,
     last_zi: BigFixed,
     landing_escaped: bool,
@@ -421,22 +419,15 @@ impl ReferenceOrbit {
         };
 
         let cap = max_iterations as usize + 2;
-        let mut z_re = Vec::with_capacity(cap);
-        let mut z_im = Vec::with_capacity(cap);
-        let z_minus_z0_re = if is_julia {
-            Vec::with_capacity(cap)
-        } else {
-            Vec::new()
-        };
-        let z_minus_z0_im = if is_julia {
+        let mut z_re_im = Vec::with_capacity(cap);
+        let z_minus_z0 = if is_julia {
             Vec::with_capacity(cap)
         } else {
             Vec::new()
         };
         if !is_julia {
             // Parameter mode: Z_0 = 0, Z_1 = C.
-            z_re.push(0.0);
-            z_im.push(0.0);
+            z_re_im.push([0.0, 0.0]);
         }
 
         let bailout = bailout_sq.max(4.0);
@@ -451,10 +442,8 @@ impl ReferenceOrbit {
             c_im: ry,
             seed_re,
             seed_im,
-            z_re,
-            z_im,
-            z_minus_z0_re,
-            z_minus_z0_im,
+            z_re_im,
+            z_minus_z0,
             max_iterations: 0,
             bailout_sq: bailout,
             escaped: false,
@@ -478,10 +467,8 @@ impl ReferenceOrbit {
             c_im: self.c_im.clone(),
             seed_re: self.seed_re.clone(),
             seed_im: self.seed_im.clone(),
-            z_re: self.z_re.clone(),
-            z_im: self.z_im.clone(),
-            z_minus_z0_re: self.z_minus_z0_re.clone(),
-            z_minus_z0_im: self.z_minus_z0_im.clone(),
+            z_re_im: self.z_re_im.clone(),
+            z_minus_z0: self.z_minus_z0.clone(),
             last_zr: self.last_zr.clone(),
             last_zi: self.last_zi.clone(),
             landing_escaped: self.landing_escaped,
@@ -516,8 +503,7 @@ impl ReferenceOrbit {
     fn rebuild_bla(&mut self, bailout: f64) {
         if self.formula.is_conformal() {
             self.bla = BlaTable::build_conformal(
-                &self.z_re,
-                &self.z_im,
+                &self.z_re_im,
                 bailout,
                 self.formula,
                 self.is_julia,
@@ -525,8 +511,7 @@ impl ReferenceOrbit {
             self.real_bla = RealBlaTable::default();
         } else {
             self.real_bla = RealBlaTable::build(
-                &self.z_re,
-                &self.z_im,
+                &self.z_re_im,
                 bailout,
                 self.formula,
                 self.is_julia,
@@ -556,11 +541,9 @@ impl ReferenceOrbit {
         }
 
         let extra = (target_max_iter - start_iter) as usize + 1;
-        self.z_re.reserve(extra);
-        self.z_im.reserve(extra);
+        self.z_re_im.reserve(extra);
         if self.is_julia {
-            self.z_minus_z0_re.reserve(extra);
-            self.z_minus_z0_im.reserve(extra);
+            self.z_minus_z0.reserve(extra);
         }
 
         let mut scratch = BigFixedComplexScratch::new(frac);
@@ -577,8 +560,7 @@ impl ReferenceOrbit {
         let mut diff_tmp = BigFixed::zero(frac);
 
         if !is_fresh && self.landing_escaped {
-            let zr_last = self.z_re.last().copied().unwrap_or(0.0);
-            let zi_last = self.z_im.last().copied().unwrap_or(0.0);
+            let [zr_last, zi_last] = self.z_re_im.last().copied().unwrap_or([0.0, 0.0]);
             if !(zr_last * zr_last + zi_last * zi_last < bailout) {
                 self.escaped = true;
                 self.landing_escaped = false;
@@ -632,22 +614,18 @@ impl ReferenceOrbit {
             } else {
                 (self.last_zr.to_f64(), self.last_zi.to_f64())
             };
-            self.z_re.push(zr_f);
-            self.z_im.push(zi_f);
+            self.z_re_im.push([zr_f, zi_f]);
             if self.is_julia {
                 if iter == 0 {
-                    self.z_minus_z0_re.push(0.0);
-                    self.z_minus_z0_im.push(0.0);
+                    self.z_minus_z0.push([0.0, 0.0]);
                 } else if self.overflow_f64.is_some() {
-                    self.z_minus_z0_re.push(zr_f - c_re_f);
-                    self.z_minus_z0_im.push(zi_f - c_im_f);
+                    self.z_minus_z0.push([zr_f - c_re_f, zi_f - c_im_f]);
                 } else {
                     self.last_zr.sub_into(&self.c_re, &mut diff_tmp);
                     let dr = diff_tmp.to_f64();
                     self.last_zi.sub_into(&self.c_im, &mut diff_tmp);
                     let di = diff_tmp.to_f64();
-                    self.z_minus_z0_re.push(dr);
-                    self.z_minus_z0_im.push(di);
+                    self.z_minus_z0.push([dr, di]);
                 }
             }
 
@@ -692,11 +670,11 @@ impl ReferenceOrbit {
 
     #[inline(always)]
     pub fn len(&self) -> usize {
-        self.z_re.len()
+        self.z_re_im.len()
     }
 
     #[inline(always)]
     pub fn is_empty(&self) -> bool {
-        self.z_re.is_empty()
+        self.z_re_im.is_empty()
     }
 }
