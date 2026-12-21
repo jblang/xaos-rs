@@ -84,6 +84,7 @@ fn step_newton4(
 }
 
 #[inline(always)]
+#[allow(clippy::too_many_arguments)]
 fn finish_scalar<F>(
     max_iter: u32,
     mut zr: f64,
@@ -104,7 +105,7 @@ where
         }
         rem -= 1;
     }
-    if n > CONVERGENCE_EPS_SQ || !n.is_finite() {
+    if rem == 0 || n > CONVERGENCE_EPS_SQ || !n.is_finite() {
         FractalSample::interior()
     } else {
         FractalSample::exterior_smooth_ratio(max_iter - rem, prev_n, n, CONVERGENCE_EPS_SQ)

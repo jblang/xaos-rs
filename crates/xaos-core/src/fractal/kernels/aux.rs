@@ -78,6 +78,7 @@ fn finalize_de_px(z2: f64, dzr: f64, dzi: f64, pixel_step: f64, overflow: bool) 
 
 /// Evaluates complex polynomial `p * z^(p - 1)` for analytic derivative updates.
 #[inline(always)]
+#[allow(clippy::too_many_arguments)]
 fn mul_deriv_multibrot(
     formula: FormulaId,
     zr: f64,
@@ -455,7 +456,7 @@ where
         }
         rem -= 1;
     }
-    let sample = if n > NEWTON_CONV_EPS_SQ || !n.is_finite() {
+    let sample = if rem == 0 || n > NEWTON_CONV_EPS_SQ || !n.is_finite() {
         FractalSample::interior()
     } else {
         FractalSample::exterior_smooth_ratio(
@@ -730,7 +731,7 @@ pub fn eval_scalar_with_aux(
                 *zi = 2.0 * *zr * *zi + pi * *zr;
                 *zr = *rp - *ip - 1.0 + pr * *zr;
             } else {
-                *zi = 2.0 * *zr * *zi;
+                *zi *= 2.0 * *zr;
                 *zr = *rp - *ip - 1.0;
             }
             *rp = *zr * *zr;
@@ -750,7 +751,7 @@ pub fn eval_scalar_with_aux(
             *rp = *zr * *zr;
             *ip = *zi * *zi;
         }),
-        FormulaId::Mlambda => eval_simple_aux(p, x, y, true, use_peri, true, |zr, zi, rp, ip, pr, pi| {
+        FormulaId::Mlambda => eval_simple_aux(p, x, y, true, use_peri, false, |zr, zi, rp, ip, pr, pi| {
             let a = *ip - *rp + *zr;
             let b = *zi - 2.0 * *zr * *zi;
             *zr = a * pr - b * pi;
@@ -997,6 +998,7 @@ pub fn eval_scalar_with_aux(
                 })
             } else {
                 eval_geo_aux(p.max_iterations, zr, zi, pr, pi, btest, |zr, zi, pr, pi| {
+                    #[allow(clippy::approx_constant)] // XaoS 7-digit literal for exact parity
                     const PHI: f64 = 1.618_033_9;
                     const INV_PHI: f64 = 0.618_033_9;
                     *zr *= PHI;
@@ -1240,6 +1242,7 @@ pub fn eval_scalar_with_aux(
 }
 
 #[inline(always)]
+#[allow(clippy::too_many_arguments)]
 fn finish_multibrot_aux_scalar<F>(
     p: &KernelParams,
     mut zr: f64,
@@ -1298,19 +1301,19 @@ where
     F: Fn(&mut f64, &mut f64, &mut f64, &mut f64, f64, f64) + Copy,
 {
     let (mut zr, mut zi, pr, pi) = p.init_zp_4(x, y);
-    if allow_cardioid && use_peri {
-        if is_in_main_cardioid_or_period2_bulb(pr[0], pi[0])
+    if allow_cardioid
+        && use_peri
+        && (is_in_main_cardioid_or_period2_bulb(pr[0], pi[0])
             || is_in_main_cardioid_or_period2_bulb(pr[1], pi[1])
             || is_in_main_cardioid_or_period2_bulb(pr[2], pi[2])
-            || is_in_main_cardioid_or_period2_bulb(pr[3], pi[3])
-        {
-            return [
-                eval_multibrot_aux(p, x[0], y[0], inv_log2_degree, use_peri, true, step),
-                eval_multibrot_aux(p, x[1], y[1], inv_log2_degree, use_peri, true, step),
-                eval_multibrot_aux(p, x[2], y[2], inv_log2_degree, use_peri, true, step),
-                eval_multibrot_aux(p, x[3], y[3], inv_log2_degree, use_peri, true, step),
-            ];
-        }
+            || is_in_main_cardioid_or_period2_bulb(pr[3], pi[3]))
+    {
+        return [
+            eval_multibrot_aux(p, x[0], y[0], inv_log2_degree, use_peri, true, step),
+            eval_multibrot_aux(p, x[1], y[1], inv_log2_degree, use_peri, true, step),
+            eval_multibrot_aux(p, x[2], y[2], inv_log2_degree, use_peri, true, step),
+            eval_multibrot_aux(p, x[3], y[3], inv_log2_degree, use_peri, true, step),
+        ];
     }
 
     let mut rp = [
@@ -1354,11 +1357,18 @@ where
                 );
             }
             rem -= 1;
+            step_count += 1;
+            if step_count < 8 {
+                if step_count == 7 {
+                    ref_re = zr;
+                    ref_im = zi;
+                }
+                continue;
+            }
             let p0 = (ref_re[0] - zr[0]).abs() < tol && (ref_im[0] - zi[0]).abs() < tol;
             let p1 = (ref_re[1] - zr[1]).abs() < tol && (ref_im[1] - zi[1]).abs() < tol;
             let p2 = (ref_re[2] - zr[2]).abs() < tol && (ref_im[2] - zi[2]).abs() < tol;
             let p3 = (ref_re[3] - zr[3]).abs() < tol && (ref_im[3] - zi[3]).abs() < tol;
-            step_count += 1;
             if (step_count & save_mask) == 0 {
                 ref_re = zr;
                 ref_im = zi;
@@ -1381,17 +1391,21 @@ where
                     FractalSample::interior(),
                     pack_aux(zr[lane], zi[lane], pr[lane], pi[lane]),
                 );
-            } else if rp[lane] + ip[lane] >= bailout {
-                out[lane] = (
-                    FractalSample::exterior_smooth_degree(
-                        p.max_iterations - rem,
-                        rp[lane] + ip[lane],
-                        p.log_bailout,
-                        inv_log2_degree,
-                    ),
-                    pack_aux(zr[lane], zi[lane], pr[lane], pi[lane]),
-                );
             } else {
+                // NaN-safe bailout check: !(r2 < bailout) catches NaN lanes as escaped.
+                #[allow(clippy::neg_cmp_op_on_partial_ord)]
+                let escaped = !(rp[lane] + ip[lane] < bailout);
+                if escaped {
+                    out[lane] = (
+                        FractalSample::exterior_smooth_degree(
+                            p.max_iterations - rem,
+                            rp[lane] + ip[lane],
+                            p.log_bailout,
+                            inv_log2_degree,
+                        ),
+                        pack_aux(zr[lane], zi[lane], pr[lane], pi[lane]),
+                    );
+                } else {
                 let tracker = PeriodTracker::from_state(
                     ref_re[lane],
                     ref_im[lane],
@@ -1413,6 +1427,7 @@ where
                     Some(tracker),
                     step,
                 );
+                }
             }
         }
         return out;

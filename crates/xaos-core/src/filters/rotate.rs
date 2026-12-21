@@ -154,17 +154,15 @@ fn sample_bicubic(src: &[TrueColor], src_w: usize, src_h: usize, fx: f64, fy: f6
     let mut acc_g = 0.0_f32;
     let mut acc_b = 0.0_f32;
 
-    for j in 0..4 {
+    for (j, &w_y) in wy.iter().enumerate() {
         let sy = (iy + j as isize - 1).clamp(0, max_y) as usize;
         let row_off = sy * src_w;
-        let w_y = wy[j];
         let mut rr = 0.0_f32;
         let mut rg = 0.0_f32;
         let mut rb = 0.0_f32;
-        for i in 0..4 {
+        for (i, &w_x) in wx.iter().enumerate() {
             let sx = (ix + i as isize - 1).clamp(0, max_x) as usize;
             let c = src[row_off + sx];
-            let w_x = wx[i];
             rr += ((c >> 16) & 0xFF) as f32 * w_x;
             rg += ((c >> 8) & 0xFF) as f32 * w_x;
             rb += (c & 0xFF) as f32 * w_x;
@@ -193,12 +191,17 @@ pub fn rotate_image_bilinear(
     angle_rad: f64,
     pool: &WorkerPool,
 ) {
-    if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
-        return;
-    }
-    let wrapped = angle_rad.rem_euclid(TAU);
+    let (src_len, dst_len) = match (src_w.checked_mul(src_h), dst_w.checked_mul(dst_h)) {
+        (Some(sl), Some(dl)) if sl > 0 && dl > 0 && src.len() >= sl && dst.len() >= dl => (sl, dl),
+        _ => return,
+    };
+    let wrapped = if angle_rad.is_finite() {
+        angle_rad.rem_euclid(TAU)
+    } else {
+        0.0
+    };
     if (wrapped < 1e-9 || (TAU - wrapped) < 1e-9) && src_w == dst_w && src_h == dst_h {
-        dst.copy_from_slice(src);
+        dst[..dst_len].copy_from_slice(&src[..src_len]);
         return;
     }
 
@@ -208,13 +211,13 @@ pub fn rotate_image_bilinear(
     let scx = src_w as f64 * 0.5;
     let scy = src_h as f64 * 0.5;
 
-    pool.par_chunks_mut(dst, dst_w, |y, row| {
+    pool.par_chunks_mut(&mut dst[..dst_len], dst_w, |y, row| {
         let dy = y as f64 + 0.5 - dcy;
         let dx0 = 0.5 - dcx;
         let mut rx = scx + dx0 * cos_a + dy * sin_a - 0.5;
         let mut ry = scy - dx0 * sin_a + dy * cos_a - 0.5;
         for out in row.iter_mut() {
-            *out = sample_bilinear(src, src_w, src_h, rx, ry);
+            *out = sample_bilinear(&src[..src_len], src_w, src_h, rx, ry);
             rx += cos_a;
             ry -= sin_a;
         }
@@ -233,12 +236,17 @@ pub fn rotate_image_bicubic(
     angle_rad: f64,
     pool: &WorkerPool,
 ) {
-    if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
-        return;
-    }
-    let wrapped = angle_rad.rem_euclid(TAU);
+    let (src_len, dst_len) = match (src_w.checked_mul(src_h), dst_w.checked_mul(dst_h)) {
+        (Some(sl), Some(dl)) if sl > 0 && dl > 0 && src.len() >= sl && dst.len() >= dl => (sl, dl),
+        _ => return,
+    };
+    let wrapped = if angle_rad.is_finite() {
+        angle_rad.rem_euclid(TAU)
+    } else {
+        0.0
+    };
     if (wrapped < 1e-9 || (TAU - wrapped) < 1e-9) && src_w == dst_w && src_h == dst_h {
-        dst.copy_from_slice(src);
+        dst[..dst_len].copy_from_slice(&src[..src_len]);
         return;
     }
 
@@ -248,13 +256,13 @@ pub fn rotate_image_bicubic(
     let scx = src_w as f64 * 0.5;
     let scy = src_h as f64 * 0.5;
 
-    pool.par_chunks_mut(dst, dst_w, |y, row| {
+    pool.par_chunks_mut(&mut dst[..dst_len], dst_w, |y, row| {
         let dy = y as f64 + 0.5 - dcy;
         let dx0 = 0.5 - dcx;
         let mut rx = scx + dx0 * cos_a + dy * sin_a - 0.5;
         let mut ry = scy - dx0 * sin_a + dy * cos_a - 0.5;
         for out in row.iter_mut() {
-            *out = sample_bicubic(src, src_w, src_h, rx, ry);
+            *out = sample_bicubic(&src[..src_len], src_w, src_h, rx, ry);
             rx += cos_a;
             ry -= sin_a;
         }

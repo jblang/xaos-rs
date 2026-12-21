@@ -72,12 +72,14 @@ fn make_starter_bookmark(name: &str, x_s: &str, y_s: &str, span: f64) -> Bookmar
     let frac = BigFixed::required_frac_limbs_for_decimal(x_s)
         .max(BigFixed::required_frac_limbs_for_decimal(y_s))
         .max(BigFixed::required_frac_limbs(span));
-    let mut state = SessionState::default();
-    state.viewport = Viewport {
-        center_x: BigFixed::from_decimal_str(x_s, frac).unwrap_or_else(|_| BigFixed::zero(frac)),
-        center_y: BigFixed::from_decimal_str(y_s, frac).unwrap_or_else(|_| BigFixed::zero(frac)),
-        span_x: span,
-        span_y: span,
+    let state = SessionState {
+        viewport: Viewport {
+            center_x: BigFixed::from_decimal_str(x_s, frac).unwrap_or_else(|_| BigFixed::zero(frac)),
+            center_y: BigFixed::from_decimal_str(y_s, frac).unwrap_or_else(|_| BigFixed::zero(frac)),
+            span_x: span,
+            span_y: span,
+        },
+        ..SessionState::default()
     };
     let zoom = state.viewport.zoom_factor();
     let zoom_label = if zoom < 1000.0 {
@@ -120,14 +122,20 @@ impl UserConfig {
         out.push_str("[navigation]\n");
         out.push_str(&format!("left_drag_pan = {}\n", self.left_drag_pan));
         out.push_str(&format!("fixed_step_zoom = {}\n", self.fixed_step_zoom));
-        out.push_str(&format!(
-            "fixed_step_factor = {:.6}\n",
-            self.fixed_step_factor.clamp(0.5, 0.995)
-        ));
-        out.push_str(&format!(
-            "autopilot_speed = {:.6}\n",
-            self.autopilot_speed.clamp(0.75, 0.995)
-        ));
+        let safe_step = if self.fixed_step_factor.is_finite() {
+            self.fixed_step_factor
+        } else {
+            0.9
+        }
+        .clamp(0.5, 0.995);
+        let safe_ap = if self.autopilot_speed.is_finite() {
+            self.autopilot_speed
+        } else {
+            0.975
+        }
+        .clamp(0.75, 0.995);
+        out.push_str(&format!("fixed_step_factor = {:.6}\n", safe_step));
+        out.push_str(&format!("autopilot_speed = {:.6}\n", safe_ap));
 
         out.push_str("\n[ui]\n");
         out.push_str(&format!("theme = \"{}\"\n", escape_toml(&self.theme)));
@@ -136,18 +144,22 @@ impl UserConfig {
         out.push_str(&format!("show_grid = {}\n", self.show_grid));
         out.push_str(&format!("hide_messages = {}\n", self.hide_messages));
 
-        for bm in &self.bookmarks {
-            out.push_str("\n[[bookmarks]]\n");
-            out.push_str(&format!("name = \"{}\"\n", escape_toml(&bm.name)));
-            out.push_str(&format!("url = \"{}\"\n", escape_toml(&bm.url)));
-            out.push_str(&format!(
-                "formula_label = \"{}\"\n",
-                escape_toml(&bm.formula_label)
-            ));
-            out.push_str(&format!(
-                "zoom_label = \"{}\"\n",
-                escape_toml(&bm.zoom_label)
-            ));
+        if self.bookmarks.is_empty() {
+            out.push_str("\nbookmarks = []\n");
+        } else {
+            for bm in &self.bookmarks {
+                out.push_str("\n[[bookmarks]]\n");
+                out.push_str(&format!("name = \"{}\"\n", escape_toml(&bm.name)));
+                out.push_str(&format!("url = \"{}\"\n", escape_toml(&bm.url)));
+                out.push_str(&format!(
+                    "formula_label = \"{}\"\n",
+                    escape_toml(&bm.formula_label)
+                ));
+                out.push_str(&format!(
+                    "zoom_label = \"{}\"\n",
+                    escape_toml(&bm.zoom_label)
+                ));
+            }
         }
         out
     }
@@ -218,6 +230,10 @@ impl UserConfig {
                     "show_hud" => cfg.show_hud = parse_bool(val, lineno)?,
                     "show_grid" => cfg.show_grid = parse_bool(val, lineno)?,
                     "hide_messages" => cfg.hide_messages = parse_bool(val, lineno)?,
+                    "bookmarks" if val.replace(' ', "") == "[]" => {
+                        cfg.bookmarks.clear();
+                        saw_bookmarks = true;
+                    }
                     _ => {}
                 },
                 "bookmarks" => {
@@ -251,8 +267,11 @@ impl UserConfig {
 
     pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("failed to create config dir '{}': {e}", parent.display()))?;
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|e| {
+                    format!("failed to create config dir '{}': {e}", parent.display())
+                })?;
+            }
         }
         fs::write(path, self.to_toml())
             .map_err(|e| format!("failed to write config '{}': {e}", path.display()))
@@ -397,16 +416,18 @@ mod tests {
 
     #[test]
     fn user_config_round_trips_toml_with_escaped_bookmarks() {
-        let mut cfg = UserConfig::default();
-        cfg.left_drag_pan = true;
-        cfg.fixed_step_zoom = true;
-        cfg.fixed_step_factor = 0.92;
-        cfg.autopilot_speed = 0.94;
-        cfg.theme = "light".to_string();
-        cfg.locale = "ja".to_string();
-        cfg.show_hud = false;
-        cfg.show_grid = true;
-        cfg.hide_messages = true;
+        let mut cfg = UserConfig {
+            left_drag_pan: true,
+            fixed_step_zoom: true,
+            fixed_step_factor: 0.92,
+            autopilot_speed: 0.94,
+            theme: "light".to_string(),
+            locale: "ja".to_string(),
+            show_hud: false,
+            show_grid: true,
+            hide_messages: true,
+            ..UserConfig::default()
+        };
         cfg.bookmarks.push(Bookmark {
             name: "Quote \"Test\" \\ Spot".to_string(),
             url: "https://xaos.app/?x=-0.75&y=0.0&span=2.0".to_string(),
@@ -434,5 +455,14 @@ mod tests {
         fs::write(&tmp, "not valid toml line without equals").unwrap();
         assert!(UserConfig::load_from_path(&tmp).is_err());
         let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn phase4_empty_bookmarks_round_trip_stays_empty() {
+        let mut cfg = UserConfig::default();
+        cfg.bookmarks.clear();
+        let toml = cfg.to_toml();
+        let decoded = UserConfig::from_toml(&toml).expect("parses empty bookmarks");
+        assert!(decoded.bookmarks.is_empty(), "empty bookmarks must not resurrect defaults");
     }
 }

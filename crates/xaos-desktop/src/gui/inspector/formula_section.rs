@@ -82,6 +82,9 @@ impl FormulaInspectorSection {
     }
 
     fn warm_thumbnails(&mut self, ctx: &egui::Context) {
+        if self.thumbnails.len() >= FormulaId::ALL.len() {
+            return;
+        }
         let mut built = 0usize;
         let mut missing_more = false;
         let palette = TrueColorPalette::xaos_default();
@@ -323,7 +326,7 @@ impl InspectorSection for FormulaInspectorSection {
             let external_changed = self
                 .last_synced_seed
                 .as_ref()
-                .map_or(true, |(r, i)| *r != cur_re || *i != cur_im);
+                .is_none_or(|(r, i)| *r != cur_re || *i != cur_im);
             if external_changed && !self.seed_focused_prev_frame {
                 self.sync_seed_drafts(&seed_re, &seed_im);
             }

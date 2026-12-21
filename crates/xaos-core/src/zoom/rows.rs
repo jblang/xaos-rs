@@ -97,8 +97,8 @@ impl RowBatch {
             }
         } else if n >= 2 && !check_peri {
             let pad_dx = self.dx[0];
-            for lane in n..4 {
-                self.dx[lane] = pad_dx;
+            for slot in &mut self.dx[n..4] {
+                *slot = pad_dx;
             }
             let batch = evaluator.evaluate_4_samples(self.dx, [y; 4], false);
             for lane in 0..n {
@@ -205,9 +205,8 @@ fn compute_row_samples_inner<const TILE_LOCAL: bool>(
             }
         }
     } else {
-        for ci in ci_start..ci_end {
-            let x = clean_xs[ci];
-            let slot = if TILE_LOCAL { ci - ci_start } else { x };
+        for (local_i, &x) in clean_xs[ci_start..ci_end].iter().enumerate() {
+            let slot = if TILE_LOCAL { local_i } else { x };
             evaluated += batch.push(slot, x_coords[x], out, y_coord, use_periodicity, evaluator);
         }
     }

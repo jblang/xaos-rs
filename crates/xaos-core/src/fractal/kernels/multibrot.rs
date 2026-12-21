@@ -100,6 +100,7 @@ fn step_burning_ship(zr: &mut f64, zi: &mut f64, rp: &mut f64, ip: &mut f64, pr:
 }
 
 #[inline(always)]
+#[allow(clippy::too_many_arguments)]
 fn finish_scalar<F>(
     p: &KernelParams,
     mut zr: f64,
@@ -145,6 +146,7 @@ where
 }
 
 #[inline(always)]
+#[allow(clippy::too_many_arguments)]
 fn finish_scalar_with_tracker<F>(
     p: &KernelParams,
     mut zr: f64,
@@ -265,11 +267,18 @@ where
                 );
             }
             rem -= 1;
+            step_count += 1;
+            if step_count < 8 {
+                if step_count == 7 {
+                    ref_re = zr;
+                    ref_im = zi;
+                }
+                continue;
+            }
             let p0 = (ref_re[0] - zr[0]).abs() < tol && (ref_im[0] - zi[0]).abs() < tol;
             let p1 = (ref_re[1] - zr[1]).abs() < tol && (ref_im[1] - zi[1]).abs() < tol;
             let p2 = (ref_re[2] - zr[2]).abs() < tol && (ref_im[2] - zi[2]).abs() < tol;
             let p3 = (ref_re[3] - zr[3]).abs() < tol && (ref_im[3] - zi[3]).abs() < tol;
-            step_count += 1;
             if (step_count & save_mask) == 0 {
                 ref_re = zr;
                 ref_im = zi;
@@ -289,14 +298,18 @@ where
         for lane in 0..4 {
             if periodic[lane] || rem == 0 {
                 out[lane] = FractalSample::interior();
-            } else if rp[lane] + ip[lane] >= bailout {
-                out[lane] = FractalSample::exterior_smooth_degree(
-                    p.max_iterations - rem,
-                    rp[lane] + ip[lane],
-                    p.log_bailout,
-                    inv_log2_degree,
-                );
             } else {
+                // NaN-safe bailout check: !(r2 < bailout) catches NaN lanes as escaped.
+                #[allow(clippy::neg_cmp_op_on_partial_ord)]
+                let escaped = !(rp[lane] + ip[lane] < bailout);
+                if escaped {
+                    out[lane] = FractalSample::exterior_smooth_degree(
+                        p.max_iterations - rem,
+                        rp[lane] + ip[lane],
+                        p.log_bailout,
+                        inv_log2_degree,
+                    );
+                } else {
                 let tracker = PeriodTracker::from_state(
                     ref_re[lane],
                     ref_im[lane],
@@ -318,6 +331,7 @@ where
                     tracker,
                     step,
                 );
+                }
             }
         }
         return out;

@@ -693,8 +693,8 @@ pub fn palette_continuous(palette: &TrueColorPalette, pos: f32, wrapped_phase: f
     let w = (t * 256.0) as u32;
     let inv = 256 - w;
 
-    let c0 = palette.exterior(i0 as u32);
-    let c1 = palette.exterior(i1 as u32);
+    let c0 = palette.exterior_raw(i0);
+    let c1 = palette.exterior_raw(i1);
     let r = ((((c0 >> 16) & 0xff) * inv + ((c1 >> 16) & 0xff) * w) >> 8) as u8;
     let g = ((((c0 >> 8) & 0xff) * inv + ((c1 >> 8) & 0xff) * w) >> 8) as u8;
     let b = (((c0 & 0xff) * inv + (c1 & 0xff) * w) >> 8) as u8;
@@ -704,10 +704,11 @@ pub fn palette_continuous(palette: &TrueColorPalette, pos: f32, wrapped_phase: f
 #[inline(always)]
 fn palette_discrete(palette: &TrueColorPalette, idx: i64, wrapped_phase: f32) -> TrueColor {
     let cycle = palette.cycle_len() as i64;
+    let wrapped_idx = idx.rem_euclid(cycle) as u32;
     if wrapped_phase == 0.0 {
-        palette.exterior(idx.rem_euclid(cycle) as u32)
+        palette.exterior(wrapped_idx)
     } else {
-        palette_continuous(palette, idx as f32, wrapped_phase)
+        palette_continuous(palette, wrapped_idx as f32, wrapped_phase)
     }
 }
 
@@ -925,7 +926,7 @@ pub fn color_sample(
             let max_it = max_iterations.max(1) as f64;
             let raw = (iter as f64 + sample.smooth_frac as f64).max(0.0);
             let cycle = palette.cycle_len() as f64;
-            let pos = if palette.cycle_len() > 512 {
+            let pos = if palette.cycle_len() >= 32_768 {
                 // Match XaoS 4.x TRUECOLOR `SMOOTHOUTPUT`: `log(iter_fp) * (size - 1) / log(maxiter * 256) + 1`,
                 // then `>> 8` (dividing by 256 so 65533-entry palettes span ~256 entries smoothly).
                 let raw_fp = (raw * 256.0).max(1.0);
@@ -939,11 +940,11 @@ pub fn color_sample(
         }
         OutColorMode::IterPlusReal => {
             let a = aux.unwrap_or_default();
-            palette_continuous(palette, iter as f32 + a.z_re, wrapped_phase)
+            palette_continuous(palette, palette.fast_mod_cycle(iter) as f32 + a.z_re, wrapped_phase)
         }
         OutColorMode::IterPlusImag => {
             let a = aux.unwrap_or_default();
-            palette_continuous(palette, iter as f32 + a.z_im, wrapped_phase)
+            palette_continuous(palette, palette.fast_mod_cycle(iter) as f32 + a.z_im, wrapped_phase)
         }
         OutColorMode::IterPlusRealDivImag => {
             let a = aux.unwrap_or_default();

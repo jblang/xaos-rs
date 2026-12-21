@@ -240,8 +240,10 @@ pub fn show_preferences_dialog(
                     .clicked()
                 {
                     let keep_bookmarks = config.bookmarks.clone();
-                    let mut defaults = UserConfig::default();
-                    defaults.bookmarks = keep_bookmarks;
+                    let defaults = UserConfig {
+                        bookmarks: keep_bookmarks,
+                        ..UserConfig::default()
+                    };
                     *config = defaults;
                     session.set_left_drag_pan(config.left_drag_pan);
                     session.set_fixed_step_zoom(config.fixed_step_zoom);
@@ -252,6 +254,8 @@ pub fn show_preferences_dialog(
                     overlay_scene.hide_messages = config.hide_messages;
                     *theme = StudioTheme::Dark;
                     apply_studio_theme(ctx, *theme);
+                    localizer.set_locale(&config.locale);
+                    out.locale_changed = Some(config.locale.clone());
                     out.reset = true;
                     out.theme_changed = Some(StudioTheme::Dark);
                     out.toast = Some(localizer.text_or(

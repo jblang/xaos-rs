@@ -656,7 +656,7 @@ fn smooth_max_iterations_increase_preserves_reuse_and_refines_interior() {
 
 #[test]
 fn deep_zoom_past_3e12x_matches_bigfixed_ground_truth() {
-    use crate::mandelbrot::evaluate_bigfixed;
+    use crate::fractal::evaluate_bigfixed;
 
     let width = 84;
     let height = 63;
@@ -715,7 +715,7 @@ fn deep_zoom_past_3e12x_matches_bigfixed_ground_truth() {
 
 #[test]
 fn continuous_zoom_to_1e35x_matches_bigfixed_ground_truth() {
-    use crate::mandelbrot::evaluate_bigfixed;
+    use crate::fractal::evaluate_bigfixed;
 
     let width = 84;
     let height = 63;
@@ -831,11 +831,11 @@ fn parallel_column_pass_ignores_stale_band_boundary_rows() {
 
     let mut x_plan = AxisPlan::with_len(width);
     let mut y_plan = AxisPlan::with_len(height);
-    for x in 0..width {
-        x_plan.coords[x] = -1.2 + x as f64 * 0.15;
+    for (x, coord) in x_plan.coords.iter_mut().enumerate().take(width) {
+        *coord = -1.2 + x as f64 * 0.15;
     }
-    for y in 0..height {
-        y_plan.coords[y] = -1.0 + y as f64 * (2.0 / height as f64);
+    for (y, coord) in y_plan.coords.iter_mut().enumerate().take(height) {
+        *coord = -1.0 + y as f64 * (2.0 / height as f64);
     }
 
     // Dirty columns surrounded by clean uniform neighbors (forcing solid-guess checks)
@@ -1499,4 +1499,71 @@ fn julia_mode_disables_periodicity_on_inv_lambda() {
     let _ = e_np.render_frame(rect, None);
 
     assert_eq!(e_p.pixels(), e_np.pixels());
+}
+
+#[test]
+fn phase2_aux_pan_empty_clean_xs_and_coloring_and_iter_decrease() {
+    use crate::palette::{ColoringSpec, InColorMode, OutColorMode};
+
+    let pal = TrueColorPalette::xaos_default();
+    let mut engine = ZoomEngine::new(64, 48, MandelbrotConfig::default(), pal.clone());
+    engine.set_coloring(ColoringSpec {
+        out_mode: OutColorMode::IterPlusImag,
+        in_mode: InColorMode::Zero,
+        ..ColoringSpec::default()
+    });
+    let r0 = ComplexRect::from_f64_bounds(-2.0, 1.0, -1.125, 1.125);
+    let _ = engine.render_frame(r0, None);
+
+    // Huge diagonal pan leaves zero reusable columns (`clean_xs.is_empty()`).
+    let r_pan = ComplexRect::from_f64_bounds(8.5, 11.5, 8.875, 11.125);
+    let st_pan = engine.render_frame(r_pan.clone(), None);
+    assert!(!st_pan.incomplete);
+    // Every pixel at (10, 10) must be low-iteration exterior, not stale Mandelbrot interior.
+    assert!(engine.samples().iter().all(|s| !s.is_interior() && s.iter < 10));
+
+    // Toggle DE off and non-Zero interior coloring on simultaneously => must trigger full reset.
+    engine.set_coloring(ColoringSpec {
+        out_mode: OutColorMode::Smooth,
+        in_mode: InColorMode::Zero,
+        de_shading: true,
+        ..ColoringSpec::default()
+    });
+    let r_in = ComplexRect::from_f64_bounds(-0.2, 0.2, -0.15, 0.15);
+    let _ = engine.render_frame(r_in.clone(), None);
+    engine.set_coloring(ColoringSpec {
+        out_mode: OutColorMode::Smooth,
+        in_mode: InColorMode::ZMag,
+        de_shading: false,
+        ..ColoringSpec::default()
+    });
+    assert!(engine.needs_full_reset);
+    let _ = engine.render_frame(r_in, None);
+    assert!(!engine.needs_full_reset);
+
+    // Decreasing max_iterations clamps higher-iteration samples to interior.
+    let mut e2 = ZoomEngine::new(32, 24, MandelbrotConfig { max_iterations: 200, ..Default::default() }, pal);
+    let _ = e2.render_frame(ComplexRect::from_f64_bounds(-1.0, -0.5, -0.0875, 0.2875), None);
+    e2.update_max_iterations_smooth(20);
+    assert!(e2.samples().iter().all(|s| s.is_interior() || s.iter <= 20));
+}
+
+#[test]
+fn phase2_pair_symmetric_slots_mirrors_across_gaps() {
+    let mut plan = AxisPlan::with_len(64);
+    for i in 0..64 {
+        plan.coords[i] = (i as f64 - 31.5) * 0.1;
+        plan.source_index[i] = i;
+        plan.mirror_source[i] = NONE_SLOT;
+        plan.mirror_target[i] = NONE_SLOT;
+        plan.needs_calc[i] = i < 32;
+        plan.needs_pixels[i] = i < 32;
+    }
+    // Introduce a small gap on the right side so the old lower-bound bug would stall.
+    plan.needs_calc[40] = true;
+    plan.needs_pixels[40] = true;
+    plan.needs_calc[41] = true;
+    plan.needs_pixels[41] = true;
+    let mirrored = super::dp::pair_symmetric_slots(&mut plan, 31, 0.0, 0.1);
+    assert!(mirrored >= 25, "expected most symmetric rows mirrored across gap, got {mirrored}");
 }

@@ -37,6 +37,7 @@ impl JsonValue {
         let mut p = Parser {
             bytes: input.as_bytes(),
             pos: 0,
+            depth: 0,
         };
         p.skip_ws();
         let value = p.parse_value()?;
@@ -65,7 +66,7 @@ impl JsonValue {
     pub fn get(&self, key: &str) -> Option<&JsonValue> {
         self.as_object()?
             .iter()
-            .find(|(k, _)| k == key)
+            .rfind(|(k, _)| k == key)
             .map(|(_, v)| v)
     }
 
@@ -85,7 +86,8 @@ impl JsonValue {
 
     pub fn as_u64(&self) -> Option<u64> {
         let n = self.as_f64()?;
-        if n < 0.0 || n.fract() != 0.0 || n > u64::MAX as f64 {
+        // `u64::MAX as f64` rounds up to `2^64`, so reject `>= 2^64`.
+        if n < 0.0 || n.fract() != 0.0 || n >= 18_446_744_073_709_551_616.0 {
             return None;
         }
         Some(n as u64)
@@ -203,9 +205,12 @@ fn write_json_string(out: &mut String, s: &str) {
     out.push('"');
 }
 
+const MAX_JSON_DEPTH: usize = 128;
+
 struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -385,11 +390,16 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_array(&mut self) -> Result<JsonValue, String> {
+        if self.depth >= MAX_JSON_DEPTH {
+            return Err("JSON nesting depth limit exceeded".to_string());
+        }
+        self.depth += 1;
         self.pos += 1; // '['
         let mut items = Vec::new();
         self.skip_ws();
         if self.peek() == Some(b']') {
             self.pos += 1;
+            self.depth -= 1;
             return Ok(JsonValue::Array(items));
         }
         loop {
@@ -397,18 +407,26 @@ impl<'a> Parser<'a> {
             self.skip_ws();
             match self.bump() {
                 Some(b',') => continue,
-                Some(b']') => return Ok(JsonValue::Array(items)),
+                Some(b']') => {
+                    self.depth -= 1;
+                    return Ok(JsonValue::Array(items));
+                }
                 _ => return Err(format!("expected ',' or ']' at byte {}", self.pos)),
             }
         }
     }
 
     fn parse_object(&mut self) -> Result<JsonValue, String> {
+        if self.depth >= MAX_JSON_DEPTH {
+            return Err("JSON nesting depth limit exceeded".to_string());
+        }
+        self.depth += 1;
         self.pos += 1; // '{'
         let mut entries = Vec::new();
         self.skip_ws();
         if self.peek() == Some(b'}') {
             self.pos += 1;
+            self.depth -= 1;
             return Ok(JsonValue::Object(entries));
         }
         loop {
@@ -423,7 +441,10 @@ impl<'a> Parser<'a> {
             self.skip_ws();
             match self.bump() {
                 Some(b',') => continue,
-                Some(b'}') => return Ok(JsonValue::Object(entries)),
+                Some(b'}') => {
+                    self.depth -= 1;
+                    return Ok(JsonValue::Object(entries));
+                }
                 _ => return Err(format!("expected ',' or '}}' at byte {}", self.pos)),
             }
         }
@@ -457,5 +478,13 @@ mod tests {
 
         assert!(JsonValue::parse("{\"a\": 1} trailing").is_err());
         assert!(JsonValue::parse("{bad}").is_err());
+    }
+
+    #[test]
+    fn json_rejects_excessive_nesting_depth() {
+        let deep_arr = format!("{}{}", "[".repeat(1000), "]".repeat(1000));
+        assert!(JsonValue::parse(&deep_arr).is_err());
+        let deep_obj = format!("{}{}", "{\"a\":".repeat(1000), "1}".repeat(1000));
+        assert!(JsonValue::parse(&deep_obj).is_err());
     }
 }

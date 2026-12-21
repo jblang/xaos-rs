@@ -243,16 +243,20 @@ impl Default for SessionState {
 impl SessionState {
     /// Structural snapshot equality used by `HistoryStack` for deduplication.
     pub fn same_snapshot(&self, other: &Self) -> bool {
+        fn rel_close(a: f64, b: f64) -> bool {
+            if a == b {
+                return true;
+            }
+            (a - b).abs() <= 1e-12 * a.abs().max(b.abs())
+        }
         self.formula == other.formula
             && self.mode.same_as(&other.mode)
             && self.plane == other.plane
             && self.z0_offset == other.z0_offset
             && self.viewport.center_x.exact_eq(&other.viewport.center_x)
             && self.viewport.center_y.exact_eq(&other.viewport.center_y)
-            && (self.viewport.span_x - other.viewport.span_x).abs()
-                <= f64::EPSILON * self.viewport.span_x.max(1.0)
-            && (self.viewport.span_y - other.viewport.span_y).abs()
-                <= f64::EPSILON * self.viewport.span_y.max(1.0)
+            && rel_close(self.viewport.span_x, other.viewport.span_x)
+            && rel_close(self.viewport.span_y, other.viewport.span_y)
             && (self.angle_rad - other.angle_rad).abs() <= 1e-12
             && self.calculation == other.calculation
             && self.palette == other.palette
@@ -479,8 +483,7 @@ impl SessionController {
 
     #[inline]
     pub fn needs_render(&self, engine_has_pending_work: bool) -> bool {
-        self.dirty.needs_redraw
-            || self.dirty.invalidate_engine
+        self.dirty.any()
             || self.last_stats.incomplete
             || engine_has_pending_work
     }
@@ -500,7 +503,7 @@ impl SessionController {
             self.autopilot.set_enabled(false);
         }
 
-        let step_dt = dt_secs.max(0.0).min(1.0 / 60.0);
+        let step_dt = dt_secs.clamp(0.0, 1.0 / 60.0);
         let mut auto_zoom_finished = false;
         let mut moved = if !self.last_stats.incomplete {
             if let Some(target) = self.auto_zoom.clone() {
@@ -578,13 +581,17 @@ impl SessionController {
         if auto_zoom_finished {
             self.auto_zoom = None;
         }
+        let clamped_dt = if dt_secs.is_finite() {
+            dt_secs.clamp(0.0, 0.1)
+        } else {
+            0.0
+        };
         if self.state.filters.rotate.enabled
             && self.state.filters.rotate.continuous_speed_rad.abs() > 1e-6
-            && dt_secs.is_finite()
-            && dt_secs > 0.0
+            && clamped_dt > 0.0
         {
             let next_angle = normalize_angle(
-                self.state.angle_rad + dt_secs * self.state.filters.rotate.continuous_speed_rad,
+                self.state.angle_rad + clamped_dt * self.state.filters.rotate.continuous_speed_rad,
             );
             self.state.angle_rad = next_angle;
             self.state.filters.rotate.angle_rad = next_angle;
@@ -598,10 +605,10 @@ impl SessionController {
         }
 
         let mut palette_cycled = false;
-        if self.state.palette.cycle_enabled && dt_secs.is_finite() && dt_secs > 0.0 {
+        if self.state.palette.cycle_enabled && clamped_dt > 0.0 {
             let cycle_len = self.active_palette().cycle_len() as f32;
             let next_phase = (self.state.palette.phase
-                + dt_secs as f32 * self.state.palette.cycle_speed)
+                + clamped_dt as f32 * self.state.palette.cycle_speed)
                 .rem_euclid(cycle_len);
             if next_phase != self.state.palette.phase {
                 self.state.palette.phase = next_phase;
@@ -614,7 +621,7 @@ impl SessionController {
             moved,
             auto_zoom_finished,
             palette_cycled,
-            needs_render: moved || self.dirty.needs_redraw || self.last_stats.incomplete,
+            needs_render: moved || self.dirty.any() || self.last_stats.incomplete,
         }
     }
 
@@ -922,12 +929,12 @@ impl SessionController {
             let dy = target.y.sub_to_f64(&self.state.viewport.center_y).abs();
             let target_wider = target
                 .target_span
-                .map_or(false, |sp| sp > self.state.viewport.span_x);
+                .is_some_and(|sp| sp > self.state.viewport.span_x);
             if dx > self.state.viewport.span_x
                 || dy > self.state.viewport.span_y
                 || target_wider
             {
-                self.state.viewport = Viewport::mandelbrot_default();
+                self.state.viewport = Viewport::for_formula(self.state.formula);
                 self.dirty.invalidate_engine = true;
                 self.dirty.needs_redraw = true;
             }
@@ -999,6 +1006,13 @@ impl SessionController {
         self.dirty.needs_redraw = true;
     }
 
+    fn reset_rotation(&mut self) {
+        self.state.angle_rad = 0.0;
+        self.state.filters.rotate.angle_rad = 0.0;
+        self.state.filters.rotate.enabled = false;
+        self.state.filters.rotate.continuous_speed_rad = 0.0;
+    }
+
     /// Updates continuous scripted rotation (XaoS `autorotate` / `rotationspeed`).
     pub fn set_auto_rotate(&mut self, enabled: bool, speed_deg_per_sec: Option<f64>) {
         let mut cfg = self.state.filters;
@@ -1013,14 +1027,8 @@ impl SessionController {
                 cfg.rotate.continuous_speed_rad = 10.0_f64.to_radians();
             }
         } else {
-            if let Some(deg) = speed_deg_per_sec {
-                if deg.is_finite() {
-                    cfg.rotate.continuous_speed_rad = deg.to_radians();
-                }
-            } else {
-                cfg.rotate.continuous_speed_rad = 0.0;
-                cfg.rotate.enabled = self.state.angle_rad.abs() > 1e-9;
-            }
+            cfg.rotate.continuous_speed_rad = 0.0;
+            cfg.rotate.enabled = self.state.angle_rad.abs() > 1e-9;
         }
         self.set_filters(cfg);
     }
@@ -1038,8 +1046,10 @@ impl SessionController {
     /// Full XaoS `(initstate)` reset while preserving user navigation preferences.
     pub fn reset_full_state(&mut self) {
         let nav = self.state.navigation;
-        let mut next = SessionState::default();
-        next.navigation = nav;
+        let mut next = SessionState {
+            navigation: nav,
+            ..SessionState::default()
+        };
         next.calculation.manual_max_iterations = Some(170);
         next.calculation.bailout_radius_sq = 4.0;
         next.palette.coloring.out_mode = OutColorMode::Iter;
@@ -1054,7 +1064,7 @@ impl SessionController {
     /// Resets view, zoom speed, iteration bias, and palette cycling to defaults.
     pub fn reset_view(&mut self) {
         self.state.viewport = Viewport::for_formula(self.state.formula);
-        self.state.angle_rad = 0.0;
+        self.reset_rotation();
         self.kinematics.stop();
         self.kinematics.reset_speed();
         self.auto_zoom = None;
@@ -1079,7 +1089,7 @@ impl SessionController {
         self.state.mode = meta.default_mode();
         self.state.z0_offset = (0.0, 0.0);
         self.state.viewport = Viewport::for_formula(formula);
-        self.state.angle_rad = 0.0;
+        self.reset_rotation();
         if update_bailout {
             self.state.calculation.bailout_radius_sq = meta.default_bailout_sq;
         }
@@ -1357,6 +1367,7 @@ impl SessionController {
     pub fn set_use_periodicity(&mut self, enabled: bool) {
         if self.state.calculation.use_periodicity != enabled {
             self.state.calculation.use_periodicity = enabled;
+            self.dirty.invalidate_engine = true;
             self.dirty.calc_settings_changed = true;
             self.dirty.needs_redraw = true;
         }
@@ -1383,6 +1394,7 @@ impl SessionController {
     pub fn set_force_perturbation(&mut self, force: bool) {
         if self.state.calculation.force_perturbation != force {
             self.state.calculation.force_perturbation = force;
+            self.dirty.invalidate_engine = true;
             self.dirty.calc_settings_changed = true;
             self.dirty.needs_redraw = true;
         }
@@ -1693,10 +1705,10 @@ impl SessionController {
                 engine.config().max_iterations.max(1)
             };
 
-            if self.dirty.invalidate_engine || self.dirty.iter_biased_down {
-                engine.set_max_iterations(target_iter);
-            } else if self.state.calculation.manual_max_iterations.is_some()
-                && target_iter != current_iter
+            if self.dirty.invalidate_engine
+                || self.dirty.iter_biased_down
+                || (self.state.calculation.manual_max_iterations.is_some()
+                    && target_iter != current_iter)
             {
                 engine.set_max_iterations(target_iter);
             } else if target_iter > current_iter.saturating_add(current_iter / 4)
@@ -2105,5 +2117,17 @@ mod tests {
             (cy - 1.0).abs() < 1e-6,
             "at 90° rotation, dragging +100 px right should shift center_y by +1.0 (rotateback), got {cy}"
         );
+    }
+
+    #[test]
+    fn phase4_same_snapshot_distinguishes_deep_centered_zooms() {
+        let mut a = SessionState::default();
+        a.viewport.span_x = 1e-20;
+        a.viewport.span_y = 1e-20;
+        let mut b = a.clone();
+        b.viewport.span_x = 1e-40;
+        b.viewport.span_y = 1e-40;
+        assert!(!a.same_snapshot(&b));
+        assert!(a.same_snapshot(&a));
     }
 }

@@ -771,21 +771,23 @@ mod tests {
         let span = 2e-250;
         let frac = BigFixed::required_frac_limbs(span);
 
-        let mut st = SessionState::default();
-        st.viewport = Viewport {
-            center_x: BigFixed::from_decimal_str(x_s, frac).unwrap(),
-            center_y: BigFixed::from_decimal_str(y_s, frac).unwrap(),
-            span_x: span,
-            span_y: span * 0.75,
+        let mut st = SessionState {
+            viewport: Viewport {
+                center_x: BigFixed::from_decimal_str(x_s, frac).unwrap(),
+                center_y: BigFixed::from_decimal_str(y_s, frac).unwrap(),
+                span_x: span,
+                span_y: span * 0.75,
+            },
+            formula: FormulaId::Mandel3,
+            plane: PlaneTransform::InvMu,
+            mode: FractalMode::Julia {
+                seed_re: BigFixed::from_decimal_str("-0.75123456789", 4).unwrap(),
+                seed_im: BigFixed::from_decimal_str("0.1123456789", 4).unwrap(),
+            },
+            z0_offset: (0.1, -0.2),
+            angle_rad: 42.5_f64.to_radians(),
+            ..SessionState::default()
         };
-        st.formula = FormulaId::Mandel3;
-        st.plane = PlaneTransform::InvMu;
-        st.mode = FractalMode::Julia {
-            seed_re: BigFixed::from_decimal_str("-0.75123456789", 4).unwrap(),
-            seed_im: BigFixed::from_decimal_str("0.1123456789", 4).unwrap(),
-        };
-        st.z0_offset = (0.1, -0.2);
-        st.angle_rad = 42.5_f64.to_radians();
         st.calculation.manual_max_iterations = Some(4096);
         st.calculation.bailout_radius_sq = 512.0;
         st.palette.procedural_seed = Some((99, PaletteAlgorithm::OklchHarmonic));
@@ -842,16 +844,18 @@ mod tests {
             let frac_digits = ((-exp).max(0) as usize + 12).min(270);
             let frac = BigFixed::required_frac_limbs(span);
 
-            let mut st = SessionState::default();
-            st.viewport = Viewport {
-                center_x: BigFixed::from_decimal_str(&random_decimal_coord(&mut rng, frac_digits), frac).unwrap(),
-                center_y: BigFixed::from_decimal_str(&random_decimal_coord(&mut rng, frac_digits), frac).unwrap(),
-                span_x: span,
-                span_y: span,
+            let st = SessionState {
+                viewport: Viewport {
+                    center_x: BigFixed::from_decimal_str(&random_decimal_coord(&mut rng, frac_digits), frac).unwrap(),
+                    center_y: BigFixed::from_decimal_str(&random_decimal_coord(&mut rng, frac_digits), frac).unwrap(),
+                    span_x: span,
+                    span_y: span,
+                },
+                formula: FormulaId::ALL[(rng.next_u64() as usize) % FormulaId::ALL.len()],
+                plane: PlaneTransform::ALL[(rng.next_u64() as usize) % PlaneTransform::ALL.len()],
+                angle_rad: ((rng.next_f64() * 360.0) - 180.0).to_radians(),
+                ..SessionState::default()
             };
-            st.formula = FormulaId::ALL[(rng.next_u64() as usize) % FormulaId::ALL.len()];
-            st.plane = PlaneTransform::ALL[(rng.next_u64() as usize) % PlaneTransform::ALL.len()];
-            st.angle_rad = ((rng.next_f64() * 360.0) - 180.0).to_radians();
 
             let json = SceneFile::from_session_state(st.clone(), SceneMeta::default()).to_json();
             let dec = SceneFile::from_json(&json)

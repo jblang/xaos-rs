@@ -95,7 +95,15 @@ impl HistoryStack {
     }
 
     /// Appends a discrete history entry unless identical to the current snapshot.
+    /// Ends any open gesture first so subsequent `update_gesture` calls cannot overwrite it.
     pub fn push(&mut self, label: impl Into<String>, state: SessionState) {
+        if self.gesture_label.is_some() {
+            self.end_gesture();
+        }
+        self.push_raw(label, state);
+    }
+
+    fn push_raw(&mut self, label: impl Into<String>, state: SessionState) {
         if state.same_snapshot(&self.entries[self.cursor].state) {
             return;
         }
@@ -120,13 +128,13 @@ impl HistoryStack {
     /// Updates the active gesture snapshot in place so 100 intermediate steps become 1 undo entry.
     pub fn update_gesture(&mut self, state: SessionState) {
         let Some(ref label) = self.gesture_label else {
-            self.push("Edit", state);
+            self.push_raw("Edit", state);
             return;
         };
         if !self.gesture_pushed {
             if !state.same_snapshot(&self.entries[self.cursor].state) {
                 let lbl = label.clone();
-                self.push(lbl, state);
+                self.push_raw(lbl, state);
                 self.gesture_pushed = true;
             }
         } else {

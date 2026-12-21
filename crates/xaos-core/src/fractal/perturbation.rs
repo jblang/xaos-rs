@@ -12,6 +12,11 @@
 // but WITHOUT ANY WARRANTY; without even the implied warranty of
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 // GNU General Public License for more details.
+
+// NaN-safe bailout/rebase checks throughout this module intentionally use
+// `!(a < b)` so NaN lanes are treated as escaped/diverged rather than silently
+// continuing.
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
 //
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
@@ -99,8 +104,19 @@ fn max_mag2_4(re: [f64; 4], im: [f64; 4]) -> f64 {
     let mut best = 0.0_f64;
     for lane in 0..4 {
         let m2 = re[lane] * re[lane] + im[lane] * im[lane];
-        if m2 > best {
+        if !(m2 <= best) {
             best = m2;
+        }
+    }
+    best
+}
+
+#[inline(always)]
+fn max_4_nan_prop(v: [f64; 4]) -> f64 {
+    let mut best = v[0];
+    for &x in &v[1..] {
+        if !(x <= best) {
+            best = x;
         }
     }
     best
@@ -108,6 +124,9 @@ fn max_mag2_4(re: [f64; 4], im: [f64; 4]) -> f64 {
 
 /// Perturbation-theory Mandelbrot evaluator with Zhuoran rebasing and automatic rescaling
 /// for zooms down to `~1e-250` (far past `f64`'s `~1e-13` precision wall).
+///
+/// Requires `scale == 1.0 || scale >= 1e-260` so `transition_u_sq = (1e-110 / scale)^2`
+/// never overflows `f64`.
 #[derive(Clone, Copy)]
 pub struct PerturbationEvaluator<'a> {
     pub orbit: &'a ReferenceOrbit,
@@ -126,6 +145,8 @@ impl<'a> PerturbationEvaluator<'a> {
     /// Transition threshold where rescaled `|u * scale| >= 1e-110` can safely hand off to
     /// the fast unscaled loop without risking `dz^2` underflow.
     const UNSCALE_MAG_THRESHOLD: f64 = 1e-110;
+    /// Hysteresis threshold for handing back from unscaled to rescaled after a rebase.
+    const RESCALE_HANDBACK_THRESHOLD: f64 = 1e-130;
 
     #[inline]
     pub fn new(
@@ -137,13 +158,17 @@ impl<'a> PerturbationEvaluator<'a> {
         bailout_sq: f64,
         exhaustion: Option<&'a ExhaustionTracker>,
     ) -> Self {
+        assert!(
+            scale == 1.0 || (scale.is_finite() && scale >= 1e-260),
+            "PerturbationEvaluator scale {scale:e} out of safe range (expected 1.0 or >= 1e-260)"
+        );
         let bailout_sq = bailout_sq.max(4.0);
         Self {
             orbit,
             ref_offset_x,
             ref_offset_y,
             scale,
-            max_iterations: max_iterations.max(1),
+            max_iterations,
             bailout_sq,
             log_bailout: FractalSample::log_bailout(bailout_sq),
             exhaustion,
@@ -399,7 +424,7 @@ impl<'a> PerturbationEvaluator<'a> {
 
         let ref_re = &self.orbit.z_re;
         let ref_im = &self.orbit.z_im;
-        let ref_max = ref_re.len() - 1;
+        let ref_max = ref_re.len().saturating_sub(1);
         let max_iter = self.max_iterations;
         let bailout = self.bailout_sq;
         let use_bla = self.use_bla();
@@ -426,6 +451,22 @@ impl<'a> PerturbationEvaluator<'a> {
 
             let mut ref_idx = 1usize;
             let mut iter = 0u32;
+
+            let init_max_u2 = max_mag2_4(u_re, u_im);
+            if !(init_max_u2 < transition_u_sq) {
+                return core::array::from_fn(|lane| {
+                    let res = self.trace_unscaled(
+                        dc_re[lane],
+                        dc_im[lane],
+                        dc_re[lane],
+                        dc_im[lane],
+                        ref_idx,
+                        iter,
+                        false,
+                    );
+                    self.finish_sample(dx[lane], dy[lane], res)
+                });
+            }
 
             while iter < max_iter && ref_idx < ref_max {
                 if use_bla && ref_idx >= 1 {
@@ -476,8 +517,10 @@ impl<'a> PerturbationEvaluator<'a> {
                     let z_r = zr + dz_r;
                     let z_i = zi + dz_i;
                     let z_mag2 = z_r * z_r + z_i * z_i;
-                    let dz_mag2 = dz_r * dz_r + dz_i * dz_i;
-                    if !(z_mag2 < bailout) || z_mag2 < dz_mag2 {
+                    let zu_r = z_r * inv_s;
+                    let zu_i = z_i * inv_s;
+                    let u_mag2 = ur * ur + ui * ui;
+                    if !(z_mag2 < bailout) || zu_r * zu_r + zu_i * zu_i < u_mag2 {
                         any_diverge = true;
                     }
                     let nr = 2.0 * (zr * ur - zi * ui) + s * (ur * ur - ui * ui) + delta_re[lane];
@@ -546,7 +589,7 @@ impl<'a> PerturbationEvaluator<'a> {
                 dz_re[2] * dz_re[2] + dz_im[2] * dz_im[2],
                 dz_re[3] * dz_re[3] + dz_im[3] * dz_im[3],
             ];
-            let max_dz2 = dz_mag2[0].max(dz_mag2[1]).max(dz_mag2[2]).max(dz_mag2[3]);
+            let max_dz2 = max_4_nan_prop(dz_mag2);
 
             if max_dz2 < bla_max_r_z_sq && ref_idx >= 1 && ref_idx < ref_max {
                 let max_skip = ((max_iter - iter) as usize).min(ref_max - ref_idx);
@@ -740,7 +783,7 @@ impl<'a> PerturbationEvaluator<'a> {
     ) -> (u32, f64, bool) {
         let ref_re = &self.orbit.z_re;
         let ref_im = &self.orbit.z_im;
-        let ref_max = ref_re.len() - 1;
+        let ref_max = ref_re.len().saturating_sub(1);
         let max_iter = self.max_iterations;
         let bailout = self.bailout_sq;
         let ref_escaped = self.orbit.escaped;
@@ -750,7 +793,7 @@ impl<'a> PerturbationEvaluator<'a> {
         } else {
             0.0
         };
-        let dc_mag = (dc_re * dc_re + dc_im * dc_im).sqrt();
+        let dc_mag = dc_re.hypot(dc_im);
 
         while iter < max_iter {
             let dz_mag2 = dz_re * dz_re + dz_im * dz_im;
@@ -796,6 +839,21 @@ impl<'a> PerturbationEvaluator<'a> {
                 // Zhuoran rebase: restart delta from Z_0 = 0 so `|dz|` stays tiny.
                 dz_re = z_r;
                 dz_im = z_i;
+                if self.scale != 1.0
+                    && dz_re.abs().max(dz_im.abs()) < Self::RESCALE_HANDBACK_THRESHOLD
+                {
+                    let inv_s = 1.0 / self.scale;
+                    return self.trace_rescaled(
+                        dc_re,
+                        dc_im,
+                        dc_re * inv_s,
+                        dc_im * inv_s,
+                        dz_re * inv_s,
+                        dz_im * inv_s,
+                        0,
+                        iter,
+                    );
+                }
                 ref_idx = 0;
                 zr = 0.0;
                 zi = 0.0;
@@ -836,12 +894,12 @@ impl<'a> PerturbationEvaluator<'a> {
 
         let ref_re = &self.orbit.z_re;
         let ref_im = &self.orbit.z_im;
-        let ref_max = ref_re.len() - 1;
+        let ref_max = ref_re.len().saturating_sub(1);
         let max_iter = self.max_iterations;
         let bailout = self.bailout_sq;
         let ref_escaped = self.orbit.escaped;
         let use_bla = self.use_bla();
-        let dc_mag = s * (delta_re * delta_re + delta_im * delta_im).sqrt();
+        let dc_mag = s * delta_re.hypot(delta_im);
         let transition_u_sq = (Self::UNSCALE_MAG_THRESHOLD * inv_s).powi(2);
 
         let mut hit_exhausted = false;
@@ -902,8 +960,10 @@ impl<'a> PerturbationEvaluator<'a> {
                 );
             }
 
-            let dz_mag2 = dz_r * dz_r + dz_i * dz_i;
-            if z_mag2 < dz_mag2 || ref_idx == ref_max {
+            let u_mag2 = u_re * u_re + u_im * u_im;
+            let zu_r = z_r * inv_s;
+            let zu_i = z_i * inv_s;
+            if zu_r * zu_r + zu_i * zu_i < u_mag2 || ref_idx == ref_max {
                 if ref_idx == ref_max && ref_escaped {
                     hit_exhausted = true;
                 }
@@ -912,8 +972,8 @@ impl<'a> PerturbationEvaluator<'a> {
                 {
                     return self.trace_unscaled(dc_re, dc_im, z_r, z_i, 0, iter, hit_exhausted);
                 }
-                u_re = z_r * inv_s;
-                u_im = z_i * inv_s;
+                u_re = zu_r;
+                u_im = zu_i;
                 ref_idx = 0;
                 zr = 0.0;
                 zi = 0.0;
@@ -978,7 +1038,11 @@ impl<'a> PerturbationEvaluator<'a> {
         } else {
             (d_re, d_im)
         };
-        let dc_mag_max = max_mag2_4(dc_re, dc_im).sqrt();
+        let dc_mag_max = if self.scale == 1.0 {
+            max_mag2_4(dc_re, dc_im).sqrt()
+        } else {
+            0.0
+        };
         let conformal = formula.is_conformal();
         let use_c_bla = conformal && self.use_bla();
         let use_r_bla = !conformal && self.use_real_bla();
@@ -1005,6 +1069,7 @@ impl<'a> PerturbationEvaluator<'a> {
                 dc_im[2] * inv_s,
                 dc_im[3] * inv_s,
             ];
+            let dc_mag_max = s * max_mag2_4(dcr_u, dci_u).sqrt();
             let mut ur = [
                 d_re[0] * inv_s,
                 d_re[1] * inv_s,
@@ -1020,6 +1085,22 @@ impl<'a> PerturbationEvaluator<'a> {
             let transition_u_sq = (Self::UNSCALE_MAG_THRESHOLD * inv_s).powi(2);
             let mut ref_idx = start_ref_idx;
             let mut iter = 0u32;
+
+            let init_max_u2 = max_mag2_4(ur, ui);
+            if !(init_max_u2 < transition_u_sq) {
+                return core::array::from_fn(|lane| {
+                    let res = self.trace_general_unscaled(
+                        dc_re[lane],
+                        dc_im[lane],
+                        d_re[lane],
+                        d_im[lane],
+                        ref_idx,
+                        iter,
+                        false,
+                    );
+                    self.finish_sample(dx[lane], dy[lane], res)
+                });
+            }
 
             while iter < max_iter && ref_idx < ref_max {
                 if (use_c_bla || use_r_bla) && ref_idx >= start_ref_idx {
@@ -1087,6 +1168,16 @@ impl<'a> PerturbationEvaluator<'a> {
 
                 let zr = ref_re[ref_idx];
                 let zi = ref_im[ref_idx];
+                let zz0r = if is_julia {
+                    self.orbit.z_minus_z0_re[ref_idx] * inv_s
+                } else {
+                    0.0
+                };
+                let zz0i = if is_julia {
+                    self.orbit.z_minus_z0_im[ref_idx] * inv_s
+                } else {
+                    0.0
+                };
                 let mut any_diverge = false;
                 let mut nur = [0.0_f64; 4];
                 let mut nui = [0.0_f64; 4];
@@ -1096,15 +1187,19 @@ impl<'a> PerturbationEvaluator<'a> {
                     let z_r = zr + dz_r;
                     let z_i = zi + dz_i;
                     let z_mag2 = z_r * z_r + z_i * z_i;
-                    let dz_mag2 = dz_r * dz_r + dz_i * dz_i;
+                    let u_mag2 = ur[lane] * ur[lane] + ui[lane] * ui[lane];
                     if !(z_mag2 < bailout) {
                         any_diverge = true;
-                    } else if !is_julia && z_mag2 < dz_mag2 {
-                        any_diverge = true;
-                    } else if is_julia {
-                        let d0r = z_r - ref_re[0];
-                        let d0i = z_i - ref_im[0];
-                        if d0r * d0r + d0i * d0i < dz_mag2 {
+                    } else if !is_julia {
+                        let zu_r = z_r * inv_s;
+                        let zu_i = z_i * inv_s;
+                        if zu_r * zu_r + zu_i * zu_i < u_mag2 {
+                            any_diverge = true;
+                        }
+                    } else {
+                        let d0u_r = zz0r + ur[lane];
+                        let d0u_i = zz0i + ui[lane];
+                        if d0u_r * d0u_r + d0u_i * d0u_i < u_mag2 {
                             any_diverge = true;
                         }
                     }
@@ -1211,13 +1306,11 @@ impl<'a> PerturbationEvaluator<'a> {
                 let z_i = zi + dz_im[lane];
                 let z_mag2 = z_r * z_r + z_i * z_i;
                 let dz_mag2 = dz_re[lane] * dz_re[lane] + dz_im[lane] * dz_im[lane];
-                if !(z_mag2 < bailout) {
-                    any_diverge = true;
-                } else if !is_julia && z_mag2 < dz_mag2 {
+                if !(z_mag2 < bailout) || (!is_julia && z_mag2 < dz_mag2) {
                     any_diverge = true;
                 } else if is_julia {
-                    let d0r = z_r - ref_re[0];
-                    let d0i = z_i - ref_im[0];
+                    let d0r = self.orbit.z_minus_z0_re[ref_idx] + dz_re[lane];
+                    let d0i = self.orbit.z_minus_z0_im[ref_idx] + dz_im[lane];
                     if d0r * d0r + d0i * d0i < dz_mag2 {
                         any_diverge = true;
                     }
@@ -1287,7 +1380,7 @@ impl<'a> PerturbationEvaluator<'a> {
         } else {
             0.0
         };
-        let dc_mag = (dc_re * dc_re + dc_im * dc_im).sqrt();
+        let dc_mag = dc_re.hypot(dc_im);
 
         while iter < max_iter {
             let dz_mag2 = dz_re * dz_re + dz_im * dz_im;
@@ -1342,30 +1435,42 @@ impl<'a> PerturbationEvaluator<'a> {
 
             if is_julia {
                 if ref_idx == ref_max {
-                    if ref_escaped {
-                        // Finish remaining steps directly in f64 from current exact z with fixed seed.
-                        let cr = self.orbit.seed_re.to_f64();
-                        let ci = self.orbit.seed_im.to_f64();
-                        let (mut fr, mut fi) = (z_r, z_i);
-                        while iter < max_iter {
-                            let fm2 = fr * fr + fi * fi;
-                            if !(fm2 < bailout) {
-                                return (iter, fm2, true);
-                            }
-                            let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
-                            fr = nr;
-                            fi = ni;
-                            iter += 1;
+                    // Finish remaining steps directly in f64 from current exact z with fixed seed.
+                    let cr = self.orbit.seed_re.to_f64();
+                    let ci = self.orbit.seed_im.to_f64();
+                    let (mut fr, mut fi) = (z_r, z_i);
+                    while iter < max_iter {
+                        let fm2 = fr * fr + fi * fi;
+                        if !(fm2 < bailout) {
+                            return (iter, fm2, ref_escaped);
                         }
-                        return (max_iter, 0.0, true);
+                        let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
+                        fr = nr;
+                        fi = ni;
+                        iter += 1;
                     }
-                    return (max_iter, 0.0, false);
+                    return (max_iter, 0.0, ref_escaped);
                 }
-                let d0r = z_r - ref_re[0];
-                let d0i = z_i - ref_im[0];
+                let d0r = self.orbit.z_minus_z0_re[ref_idx] + dz_re;
+                let d0i = self.orbit.z_minus_z0_im[ref_idx] + dz_im;
                 if d0r * d0r + d0i * d0i < dz_mag2 {
                     dz_re = d0r;
                     dz_im = d0i;
+                    if self.scale != 1.0
+                        && dz_re.abs().max(dz_im.abs()) < Self::RESCALE_HANDBACK_THRESHOLD
+                    {
+                        let inv_s = 1.0 / self.scale;
+                        return self.trace_general_rescaled(
+                            dc_re,
+                            dc_im,
+                            dc_re * inv_s,
+                            dc_im * inv_s,
+                            dz_re * inv_s,
+                            dz_im * inv_s,
+                            0,
+                            iter,
+                        );
+                    }
                     ref_idx = 0;
                     zr = ref_re[0];
                     zi = ref_im[0];
@@ -1376,6 +1481,21 @@ impl<'a> PerturbationEvaluator<'a> {
                 }
                 dz_re = z_r;
                 dz_im = z_i;
+                if self.scale != 1.0
+                    && dz_re.abs().max(dz_im.abs()) < Self::RESCALE_HANDBACK_THRESHOLD
+                {
+                    let inv_s = 1.0 / self.scale;
+                    return self.trace_general_rescaled(
+                        dc_re,
+                        dc_im,
+                        dc_re * inv_s,
+                        dc_im * inv_s,
+                        dz_re * inv_s,
+                        dz_im * inv_s,
+                        0,
+                        iter,
+                    );
+                }
                 ref_idx = 0;
                 zr = 0.0;
                 zi = 0.0;
@@ -1421,7 +1541,7 @@ impl<'a> PerturbationEvaluator<'a> {
         let conformal = formula.is_conformal();
         let use_c_bla = conformal && self.use_bla();
         let use_r_bla = !conformal && self.use_real_bla();
-        let dc_mag = s * (dcr_u * dcr_u + dci_u * dci_u).sqrt();
+        let dc_mag = s * dcr_u.hypot(dci_u);
         let transition_u_sq = (Self::UNSCALE_MAG_THRESHOLD * inv_s).powi(2);
 
         let mut hit_exhausted = false;
@@ -1507,72 +1627,71 @@ impl<'a> PerturbationEvaluator<'a> {
                 );
             }
 
-            let dz_mag2 = dz_r * dz_r + dz_i * dz_i;
+            let u_mag2 = ur * ur + ui * ui;
             if is_julia {
                 if ref_idx == ref_max {
-                    if ref_escaped {
-                        let cr = self.orbit.seed_re.to_f64();
-                        let ci = self.orbit.seed_im.to_f64();
-                        let (mut fr, mut fi) = (z_r, z_i);
-                        while iter < max_iter {
-                            let fm2 = fr * fr + fi * fi;
-                            if !(fm2 < bailout) {
-                                return (iter, fm2, true);
-                            }
-                            let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
-                            fr = nr;
-                            fi = ni;
-                            iter += 1;
+                    let cr = self.orbit.seed_re.to_f64();
+                    let ci = self.orbit.seed_im.to_f64();
+                    let (mut fr, mut fi) = (z_r, z_i);
+                    while iter < max_iter {
+                        let fm2 = fr * fr + fi * fi;
+                        if !(fm2 < bailout) {
+                            return (iter, fm2, ref_escaped);
                         }
-                        return (max_iter, 0.0, true);
+                        let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
+                        fr = nr;
+                        fi = ni;
+                        iter += 1;
                     }
-                    return (max_iter, 0.0, false);
+                    return (max_iter, 0.0, ref_escaped);
                 }
-                let d0r = z_r - ref_re[0];
-                let d0i = z_i - ref_im[0];
-                let d0_mag2 = d0r * d0r + d0i * d0i;
-                if d0_mag2 < dz_mag2 {
-                    if d0_mag2 >= Self::UNSCALE_MAG_THRESHOLD * Self::UNSCALE_MAG_THRESHOLD
-                        || !d0_mag2.is_finite()
-                    {
+                let d0u_r = self.orbit.z_minus_z0_re[ref_idx] * inv_s + ur;
+                let d0u_i = self.orbit.z_minus_z0_im[ref_idx] * inv_s + ui;
+                let d0u_mag2 = d0u_r * d0u_r + d0u_i * d0u_i;
+                if d0u_mag2 < u_mag2 {
+                    if d0u_mag2 >= transition_u_sq || !d0u_mag2.is_finite() {
                         return self.trace_general_unscaled(
                             dc_re,
                             dc_im,
-                            d0r,
-                            d0i,
+                            d0u_r * s,
+                            d0u_i * s,
                             0,
                             iter,
                             hit_exhausted,
                         );
                     }
-                    ur = d0r * inv_s;
-                    ui = d0i * inv_s;
+                    ur = d0u_r;
+                    ui = d0u_i;
                     ref_idx = 0;
                     zr = ref_re[0];
                     zi = ref_im[0];
                 }
-            } else if z_mag2 < dz_mag2 || ref_idx == ref_max {
-                if ref_idx == ref_max && ref_escaped {
-                    hit_exhausted = true;
+            } else {
+                let zu_r = z_r * inv_s;
+                let zu_i = z_i * inv_s;
+                if zu_r * zu_r + zu_i * zu_i < u_mag2 || ref_idx == ref_max {
+                    if ref_idx == ref_max && ref_escaped {
+                        hit_exhausted = true;
+                    }
+                    if z_mag2 >= Self::UNSCALE_MAG_THRESHOLD * Self::UNSCALE_MAG_THRESHOLD
+                        || !z_mag2.is_finite()
+                    {
+                        return self.trace_general_unscaled(
+                            dc_re,
+                            dc_im,
+                            z_r,
+                            z_i,
+                            0,
+                            iter,
+                            hit_exhausted,
+                        );
+                    }
+                    ur = zu_r;
+                    ui = zu_i;
+                    ref_idx = 0;
+                    zr = 0.0;
+                    zi = 0.0;
                 }
-                if z_mag2 >= Self::UNSCALE_MAG_THRESHOLD * Self::UNSCALE_MAG_THRESHOLD
-                    || !z_mag2.is_finite()
-                {
-                    return self.trace_general_unscaled(
-                        dc_re,
-                        dc_im,
-                        z_r,
-                        z_i,
-                        0,
-                        iter,
-                        hit_exhausted,
-                    );
-                }
-                ur = z_r * inv_s;
-                ui = z_i * inv_s;
-                ref_idx = 0;
-                zr = 0.0;
-                zi = 0.0;
             }
 
             let (nur, nui) = step_delta_rescaled(formula, zr, zi, ur, ui, dcr_u, dci_u, s);
@@ -1632,7 +1751,7 @@ impl<'a> PerturbationEvaluator<'a> {
         } else {
             0.0
         };
-        let dc_mag = (dc_re * dc_re + dc_im * dc_im).sqrt();
+        let dc_mag = dc_re.hypot(dc_im);
 
         while iter < max_iter {
             let dz_mag2 = dz_re * dz_re + dz_im * dz_im;
@@ -1690,28 +1809,40 @@ impl<'a> PerturbationEvaluator<'a> {
 
             if is_julia {
                 if ref_idx == ref_max {
-                    if ref_escaped {
-                        let cr = self.orbit.seed_re.to_f64();
-                        let ci = self.orbit.seed_im.to_f64();
-                        let (mut fr, mut fi) = (z_r, z_i);
-                        while iter < max_iter {
-                            if !(fr * fr + fi * fi < bailout) {
-                                return (iter, fr, fi, true);
-                            }
-                            let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
-                            fr = nr;
-                            fi = ni;
-                            iter += 1;
+                    let cr = self.orbit.seed_re.to_f64();
+                    let ci = self.orbit.seed_im.to_f64();
+                    let (mut fr, mut fi) = (z_r, z_i);
+                    while iter < max_iter {
+                        if !(fr * fr + fi * fi < bailout) {
+                            return (iter, fr, fi, ref_escaped);
                         }
-                        return (max_iter, fr, fi, true);
+                        let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
+                        fr = nr;
+                        fi = ni;
+                        iter += 1;
                     }
-                    return (max_iter, z_r, z_i, false);
+                    return (max_iter, fr, fi, ref_escaped);
                 }
-                let d0r = z_r - ref_re[0];
-                let d0i = z_i - ref_im[0];
+                let d0r = self.orbit.z_minus_z0_re[ref_idx] + dz_re;
+                let d0i = self.orbit.z_minus_z0_im[ref_idx] + dz_im;
                 if d0r * d0r + d0i * d0i < dz_mag2 {
                     dz_re = d0r;
                     dz_im = d0i;
+                    if self.scale != 1.0
+                        && dz_re.abs().max(dz_im.abs()) < Self::RESCALE_HANDBACK_THRESHOLD
+                    {
+                        let inv_s = 1.0 / self.scale;
+                        return self.trace_with_aux_rescaled(
+                            dc_re,
+                            dc_im,
+                            dc_re * inv_s,
+                            dc_im * inv_s,
+                            dz_re * inv_s,
+                            dz_im * inv_s,
+                            0,
+                            iter,
+                        );
+                    }
                     ref_idx = 0;
                     zr = ref_re[0];
                     zi = ref_im[0];
@@ -1722,6 +1853,21 @@ impl<'a> PerturbationEvaluator<'a> {
                 }
                 dz_re = z_r;
                 dz_im = z_i;
+                if self.scale != 1.0
+                    && dz_re.abs().max(dz_im.abs()) < Self::RESCALE_HANDBACK_THRESHOLD
+                {
+                    let inv_s = 1.0 / self.scale;
+                    return self.trace_with_aux_rescaled(
+                        dc_re,
+                        dc_im,
+                        dc_re * inv_s,
+                        dc_im * inv_s,
+                        dz_re * inv_s,
+                        dz_im * inv_s,
+                        0,
+                        iter,
+                    );
+                }
                 ref_idx = 0;
                 zr = 0.0;
                 zi = 0.0;
@@ -1771,7 +1917,7 @@ impl<'a> PerturbationEvaluator<'a> {
         let conformal = formula.is_conformal();
         let use_c_bla = conformal && self.use_bla();
         let use_r_bla = !conformal && self.use_real_bla();
-        let dc_mag = s * (dcr_u * dcr_u + dci_u * dci_u).sqrt();
+        let dc_mag = s * dcr_u.hypot(dci_u);
         let transition_u_sq = (Self::UNSCALE_MAG_THRESHOLD * inv_s).powi(2);
 
         let mut hit_exhausted = false;
@@ -1858,71 +2004,70 @@ impl<'a> PerturbationEvaluator<'a> {
                 );
             }
 
-            let dz_mag2 = dz_r * dz_r + dz_i * dz_i;
+            let u_mag2 = ur * ur + ui * ui;
             if is_julia {
                 if ref_idx == ref_max {
-                    if ref_escaped {
-                        let cr = self.orbit.seed_re.to_f64();
-                        let ci = self.orbit.seed_im.to_f64();
-                        let (mut fr, mut fi) = (z_r, z_i);
-                        while iter < max_iter {
-                            if !(fr * fr + fi * fi < bailout) {
-                                return (iter, fr, fi, true);
-                            }
-                            let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
-                            fr = nr;
-                            fi = ni;
-                            iter += 1;
+                    let cr = self.orbit.seed_re.to_f64();
+                    let ci = self.orbit.seed_im.to_f64();
+                    let (mut fr, mut fi) = (z_r, z_i);
+                    while iter < max_iter {
+                        if !(fr * fr + fi * fi < bailout) {
+                            return (iter, fr, fi, ref_escaped);
                         }
-                        return (max_iter, fr, fi, true);
+                        let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
+                        fr = nr;
+                        fi = ni;
+                        iter += 1;
                     }
-                    return (max_iter, z_r, z_i, false);
+                    return (max_iter, fr, fi, ref_escaped);
                 }
-                let d0r = z_r - ref_re[0];
-                let d0i = z_i - ref_im[0];
-                let d0_mag2 = d0r * d0r + d0i * d0i;
-                if d0_mag2 < dz_mag2 {
-                    if d0_mag2 >= Self::UNSCALE_MAG_THRESHOLD * Self::UNSCALE_MAG_THRESHOLD
-                        || !d0_mag2.is_finite()
-                    {
+                let d0u_r = self.orbit.z_minus_z0_re[ref_idx] * inv_s + ur;
+                let d0u_i = self.orbit.z_minus_z0_im[ref_idx] * inv_s + ui;
+                let d0u_mag2 = d0u_r * d0u_r + d0u_i * d0u_i;
+                if d0u_mag2 < u_mag2 {
+                    if d0u_mag2 >= transition_u_sq || !d0u_mag2.is_finite() {
                         return self.trace_with_aux_unscaled(
                             dc_re,
                             dc_im,
-                            d0r,
-                            d0i,
+                            d0u_r * s,
+                            d0u_i * s,
                             0,
                             iter,
                             hit_exhausted,
                         );
                     }
-                    ur = d0r * inv_s;
-                    ui = d0i * inv_s;
+                    ur = d0u_r;
+                    ui = d0u_i;
                     ref_idx = 0;
                     zr = ref_re[0];
                     zi = ref_im[0];
                 }
-            } else if z_mag2 < dz_mag2 || ref_idx == ref_max {
-                if ref_idx == ref_max && ref_escaped {
-                    hit_exhausted = true;
+            } else {
+                let zu_r = z_r * inv_s;
+                let zu_i = z_i * inv_s;
+                if zu_r * zu_r + zu_i * zu_i < u_mag2 || ref_idx == ref_max {
+                    if ref_idx == ref_max && ref_escaped {
+                        hit_exhausted = true;
+                    }
+                    if z_mag2 >= Self::UNSCALE_MAG_THRESHOLD * Self::UNSCALE_MAG_THRESHOLD
+                        || !z_mag2.is_finite()
+                    {
+                        return self.trace_with_aux_unscaled(
+                            dc_re,
+                            dc_im,
+                            z_r,
+                            z_i,
+                            0,
+                            iter,
+                            hit_exhausted,
+                        );
+                    }
+                    ur = zu_r;
+                    ui = zu_i;
+                    ref_idx = 0;
+                    zr = 0.0;
+                    zi = 0.0;
                 }
-                if z_mag2 >= Self::UNSCALE_MAG_THRESHOLD * Self::UNSCALE_MAG_THRESHOLD
-                    || !z_mag2.is_finite()
-                {
-                    return self.trace_with_aux_unscaled(
-                        dc_re,
-                        dc_im,
-                        z_r,
-                        z_i,
-                        0,
-                        iter,
-                        hit_exhausted,
-                    );
-                }
-                ur = z_r * inv_s;
-                ui = z_i * inv_s;
-                ref_idx = 0;
-                zr = 0.0;
-                zi = 0.0;
             }
 
             let (nur, nui) = step_delta_rescaled(formula, zr, zi, ur, ui, dcr_u, dci_u, s);
@@ -1986,7 +2131,7 @@ impl<'a> PerturbationEvaluator<'a> {
         } else {
             0.0
         };
-        let dc_mag = (dc_re * dc_re + dc_im * dc_im).sqrt();
+        let dc_mag = dc_re.hypot(dc_im);
 
         while iter < max_iter {
             let dz_mag2 = dz_re * dz_re + dz_im * dz_im;
@@ -2056,41 +2201,56 @@ impl<'a> PerturbationEvaluator<'a> {
 
             if is_julia {
                 if ref_idx == ref_max {
-                    if ref_escaped {
-                        let cr = self.orbit.seed_re.to_f64();
-                        let ci = self.orbit.seed_im.to_f64();
-                        let (mut fr, mut fi) = (z_r, z_i);
-                        while iter < max_iter {
-                            if !(fr * fr + fi * fi < bailout) {
-                                return (iter, fr, fi, true, dr, di, de_overflow);
-                            }
-                            let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
-                            fr = nr;
-                            fi = ni;
-                            iter += 1;
-                            if iter < max_iter && !de_overflow && fr * fr + fi * fi < bailout {
-                                let (ndr, ndi) = step_conformal_deriv(formula, fr, fi, dr, di, 0.0);
-                                if ndr.is_finite()
-                                    && ndi.is_finite()
-                                    && ndr.abs() < 1e150
-                                    && ndi.abs() < 1e150
-                                {
-                                    dr = ndr;
-                                    di = ndi;
-                                } else {
-                                    de_overflow = true;
-                                }
+                    let cr = self.orbit.seed_re.to_f64();
+                    let ci = self.orbit.seed_im.to_f64();
+                    let (mut fr, mut fi) = (z_r, z_i);
+                    while iter < max_iter {
+                        if !(fr * fr + fi * fi < bailout) {
+                            return (iter, fr, fi, ref_escaped, dr, di, de_overflow);
+                        }
+                        let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
+                        fr = nr;
+                        fi = ni;
+                        iter += 1;
+                        if iter < max_iter && !de_overflow && fr * fr + fi * fi < bailout {
+                            let (ndr, ndi) = step_conformal_deriv(formula, fr, fi, dr, di, 0.0);
+                            if ndr.is_finite()
+                                && ndi.is_finite()
+                                && ndr.abs() < 1e150
+                                && ndi.abs() < 1e150
+                            {
+                                dr = ndr;
+                                di = ndi;
+                            } else {
+                                de_overflow = true;
                             }
                         }
-                        return (max_iter, fr, fi, true, dr, di, de_overflow);
                     }
-                    return (max_iter, z_r, z_i, false, dr, di, de_overflow);
+                    return (max_iter, fr, fi, ref_escaped, dr, di, de_overflow);
                 }
-                let d0r = z_r - ref_re[0];
-                let d0i = z_i - ref_im[0];
+                let d0r = self.orbit.z_minus_z0_re[ref_idx] + dz_re;
+                let d0i = self.orbit.z_minus_z0_im[ref_idx] + dz_im;
                 if d0r * d0r + d0i * d0i < dz_mag2 {
                     dz_re = d0r;
                     dz_im = d0i;
+                    if self.scale != 1.0
+                        && dz_re.abs().max(dz_im.abs()) < Self::RESCALE_HANDBACK_THRESHOLD
+                    {
+                        let inv_s = 1.0 / self.scale;
+                        return self.trace_with_de_rescaled(
+                            dc_re,
+                            dc_im,
+                            dc_re * inv_s,
+                            dc_im * inv_s,
+                            dz_re * inv_s,
+                            dz_im * inv_s,
+                            0,
+                            iter,
+                            dr,
+                            di,
+                            add_c,
+                        );
+                    }
                     ref_idx = 0;
                     zr = ref_re[0];
                     zi = ref_im[0];
@@ -2101,6 +2261,24 @@ impl<'a> PerturbationEvaluator<'a> {
                 }
                 dz_re = z_r;
                 dz_im = z_i;
+                if self.scale != 1.0
+                    && dz_re.abs().max(dz_im.abs()) < Self::RESCALE_HANDBACK_THRESHOLD
+                {
+                    let inv_s = 1.0 / self.scale;
+                    return self.trace_with_de_rescaled(
+                        dc_re,
+                        dc_im,
+                        dc_re * inv_s,
+                        dc_im * inv_s,
+                        dz_re * inv_s,
+                        dz_im * inv_s,
+                        0,
+                        iter,
+                        dr,
+                        di,
+                        add_c,
+                    );
+                }
                 ref_idx = 0;
                 zr = 0.0;
                 zi = 0.0;
@@ -2154,7 +2332,7 @@ impl<'a> PerturbationEvaluator<'a> {
         let ref_escaped = self.orbit.escaped;
         let start_ref_idx = usize::from(!is_julia);
         let use_c_bla = self.use_bla();
-        let dc_mag = s * (dcr_u * dcr_u + dci_u * dci_u).sqrt();
+        let dc_mag = s * dcr_u.hypot(dci_u);
         let transition_u_sq = (Self::UNSCALE_MAG_THRESHOLD * inv_s).powi(2);
 
         let mut hit_exhausted = false;
@@ -2259,51 +2437,46 @@ impl<'a> PerturbationEvaluator<'a> {
                 }
             }
 
-            let dz_mag2 = dz_r * dz_r + dz_i * dz_i;
+            let u_mag2 = ur * ur + ui * ui;
             if is_julia {
                 if ref_idx == ref_max {
-                    if ref_escaped {
-                        let cr = self.orbit.seed_re.to_f64();
-                        let ci = self.orbit.seed_im.to_f64();
-                        let (mut fr, mut fi) = (z_r, z_i);
-                        while iter < max_iter {
-                            if !(fr * fr + fi * fi < bailout) {
-                                return (iter, fr, fi, true, dr, di, de_overflow);
-                            }
-                            let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
-                            fr = nr;
-                            fi = ni;
-                            iter += 1;
-                            if iter < max_iter && !de_overflow && fr * fr + fi * fi < bailout {
-                                let (ndr, ndi) = step_conformal_deriv(formula, fr, fi, dr, di, 0.0);
-                                if ndr.is_finite()
-                                    && ndi.is_finite()
-                                    && ndr.abs() < 1e150
-                                    && ndi.abs() < 1e150
-                                {
-                                    dr = ndr;
-                                    di = ndi;
-                                } else {
-                                    de_overflow = true;
-                                }
+                    let cr = self.orbit.seed_re.to_f64();
+                    let ci = self.orbit.seed_im.to_f64();
+                    let (mut fr, mut fi) = (z_r, z_i);
+                    while iter < max_iter {
+                        if !(fr * fr + fi * fi < bailout) {
+                            return (iter, fr, fi, ref_escaped, dr, di, de_overflow);
+                        }
+                        let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
+                        fr = nr;
+                        fi = ni;
+                        iter += 1;
+                        if iter < max_iter && !de_overflow && fr * fr + fi * fi < bailout {
+                            let (ndr, ndi) = step_conformal_deriv(formula, fr, fi, dr, di, 0.0);
+                            if ndr.is_finite()
+                                && ndi.is_finite()
+                                && ndr.abs() < 1e150
+                                && ndi.abs() < 1e150
+                            {
+                                dr = ndr;
+                                di = ndi;
+                            } else {
+                                de_overflow = true;
                             }
                         }
-                        return (max_iter, fr, fi, true, dr, di, de_overflow);
                     }
-                    return (max_iter, z_r, z_i, false, dr, di, de_overflow);
+                    return (max_iter, fr, fi, ref_escaped, dr, di, de_overflow);
                 }
-                let d0r = z_r - ref_re[0];
-                let d0i = z_i - ref_im[0];
-                let d0_mag2 = d0r * d0r + d0i * d0i;
-                if d0_mag2 < dz_mag2 {
-                    if d0_mag2 >= Self::UNSCALE_MAG_THRESHOLD * Self::UNSCALE_MAG_THRESHOLD
-                        || !d0_mag2.is_finite()
-                    {
+                let d0u_r = self.orbit.z_minus_z0_re[ref_idx] * inv_s + ur;
+                let d0u_i = self.orbit.z_minus_z0_im[ref_idx] * inv_s + ui;
+                let d0u_mag2 = d0u_r * d0u_r + d0u_i * d0u_i;
+                if d0u_mag2 < u_mag2 {
+                    if d0u_mag2 >= transition_u_sq || !d0u_mag2.is_finite() {
                         return self.trace_with_de_unscaled(
                             dc_re,
                             dc_im,
-                            d0r,
-                            d0i,
+                            d0u_r * s,
+                            d0u_i * s,
                             0,
                             iter,
                             hit_exhausted,
@@ -2313,38 +2486,42 @@ impl<'a> PerturbationEvaluator<'a> {
                             de_overflow,
                         );
                     }
-                    ur = d0r * inv_s;
-                    ui = d0i * inv_s;
+                    ur = d0u_r;
+                    ui = d0u_i;
                     ref_idx = 0;
                     zr = ref_re[0];
                     zi = ref_im[0];
                 }
-            } else if z_mag2 < dz_mag2 || ref_idx == ref_max {
-                if ref_idx == ref_max && ref_escaped {
-                    hit_exhausted = true;
+            } else {
+                let zu_r = z_r * inv_s;
+                let zu_i = z_i * inv_s;
+                if zu_r * zu_r + zu_i * zu_i < u_mag2 || ref_idx == ref_max {
+                    if ref_idx == ref_max && ref_escaped {
+                        hit_exhausted = true;
+                    }
+                    if z_mag2 >= Self::UNSCALE_MAG_THRESHOLD * Self::UNSCALE_MAG_THRESHOLD
+                        || !z_mag2.is_finite()
+                    {
+                        return self.trace_with_de_unscaled(
+                            dc_re,
+                            dc_im,
+                            z_r,
+                            z_i,
+                            0,
+                            iter,
+                            hit_exhausted,
+                            dr,
+                            di,
+                            add_c,
+                            de_overflow,
+                        );
+                    }
+                    ur = zu_r;
+                    ui = zu_i;
+                    ref_idx = 0;
+                    zr = 0.0;
+                    zi = 0.0;
                 }
-                if z_mag2 >= Self::UNSCALE_MAG_THRESHOLD * Self::UNSCALE_MAG_THRESHOLD
-                    || !z_mag2.is_finite()
-                {
-                    return self.trace_with_de_unscaled(
-                        dc_re,
-                        dc_im,
-                        z_r,
-                        z_i,
-                        0,
-                        iter,
-                        hit_exhausted,
-                        dr,
-                        di,
-                        add_c,
-                        de_overflow,
-                    );
-                }
-                ur = z_r * inv_s;
-                ui = z_i * inv_s;
-                ref_idx = 0;
-                zr = 0.0;
-                zi = 0.0;
             }
 
             let (nur, nui) = step_delta_rescaled(formula, zr, zi, ur, ui, dcr_u, dci_u, s);
@@ -2569,8 +2746,8 @@ fn step_delta_rescaled(
             let dr = s * ur;
             let di = s * ui;
             let (pr, pi) = cmul(3.0 * zr, 3.0 * zi, zr + dr, zi + di);
-            let (d2r, d2i) = cmul(dr, di, dr, di);
-            let (rr, ri) = cmul(ur, ui, pr + d2r, pi + d2i);
+            let (u2r, u2i) = cmul(ur, ui, ur, ui);
+            let (rr, ri) = cmul(ur, ui, pr + s * (s * u2r), pi + s * (s * u2i));
             (rr + dcr_u, ri + dci_u)
         }
         PerturbFormula::Mandel4 => {
@@ -2596,8 +2773,8 @@ fn step_delta_rescaled(
             let dr = s * ur;
             let di = s * ui;
             let (pr, pi) = cmul(3.0 * zr, 3.0 * zi, zr + dr, zi + di);
-            let (d2r, d2i) = cmul(dr, di, dr, di);
-            let (w3u_r, w3u_i) = cmul(ur, ui, pr + d2r, pi + d2i);
+            let (u2r, u2i) = cmul(ur, ui, ur, ui);
+            let (w3u_r, w3u_i) = cmul(ur, ui, pr + s * (s * u2r), pi + s * (s * u2i));
             let (z2r, z2i) = cmul(zr, zi, zr, zi);
             let (z3r, z3i) = cmul(zr, zi, z2r, z2i);
             let (rr, ri) = cmul(w3u_r, w3u_i, 2.0 * z3r + s * w3u_r, 2.0 * z3i + s * w3u_i);
@@ -2607,13 +2784,18 @@ fn step_delta_rescaled(
             let dr = s * ur;
             let di = s * ui;
             let (pr, pi) = cmul(3.0 * zr, 3.0 * zi, zr + dr, zi + di);
-            let (d2r, d2i) = cmul(dr, di, dr, di);
-            let (w3u_r, w3u_i) = cmul(ur, ui, pr + d2r, pi + d2i);
+            let (u2r, u2i) = cmul(ur, ui, ur, ui);
+            let (w3u_r, w3u_i) = cmul(ur, ui, pr + s * (s * u2r), pi + s * (s * u2i));
             let (z2r, z2i) = cmul(zr, zi, zr, zi);
             let (wr, wi) = cmul(zr, zi, z2r, z2i);
             let (t1r, t1i) = cmul(3.0 * wr, 3.0 * wi, wr + s * w3u_r, wi + s * w3u_i);
-            let (w3s_r, w3s_i) = cmul(s * w3u_r, s * w3u_i, s * w3u_r, s * w3u_i);
-            let (rr, ri) = cmul(w3u_r, w3u_i, t1r + w3s_r, t1i + w3s_i);
+            let (w3u_sq_r, w3u_sq_i) = cmul(w3u_r, w3u_i, w3u_r, w3u_i);
+            let (rr, ri) = cmul(
+                w3u_r,
+                w3u_i,
+                t1r + s * (s * w3u_sq_r),
+                t1i + s * (s * w3u_sq_i),
+            );
             (rr + dcr_u, ri + dci_u)
         }
     }

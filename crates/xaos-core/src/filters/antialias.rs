@@ -61,12 +61,17 @@ pub fn detect_contrast_edges(
     out_mask: &mut Vec<u8>,
     pool: &WorkerPool,
 ) -> usize {
-    let len = width * height;
+    let len = match width.checked_mul(height) {
+        Some(l) if l > 0 && samples.len() >= l && pixels.len() >= l => l,
+        _ => return 0,
+    };
     out_mask.resize(len, 0);
-    if len == 0 {
-        return 0;
-    }
-    let thresh = threshold.clamp(0.01, 1.0);
+    let raw_thresh = if threshold.is_finite() {
+        threshold
+    } else {
+        0.08
+    };
+    let thresh = raw_thresh.clamp(0.01, 1.0);
 
     pool.par_chunks_mut(&mut out_mask[..len], width, |y, row| {
         let row_off = y * width;

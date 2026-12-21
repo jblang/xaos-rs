@@ -71,14 +71,20 @@ impl SampleFilter for StarfieldFilter {
     ) {
         let w = src.width;
         let h = src.height;
-        if w == 0 || h == 0 || pixels.len() < w * h {
-            return;
-        }
+        let len = match w.checked_mul(h) {
+            Some(l) if l > 0 && src.samples.len() >= l && pixels.len() >= l => l,
+            _ => return,
+        };
         let samples = src.samples;
         let seed_mix = (self.0.seed as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93);
-        let density_scale = (self.0.density / 0.02).clamp(0.025, 12.5) as f64;
+        let raw_density = if self.0.density.is_finite() {
+            self.0.density
+        } else {
+            0.02
+        };
+        let density_scale = (raw_density / 0.02).clamp(0.025, 12.5) as f64;
 
-        pool.par_chunks_mut(&mut pixels[..w * h], w, |y, row| {
+        pool.par_chunks_mut(&mut pixels[..len], w, |y, row| {
             let row_off = y * w;
             for (x, px) in row.iter_mut().enumerate() {
                 let s = samples[row_off + x];
@@ -88,7 +94,8 @@ impl SampleFilter for StarfieldFilter {
                 if s.is_interior() {
                     *px = STAR_PALETTE[c_idx];
                 } else {
-                    let iter_u = s.iter.min(255) as u64;
+                    // Match XaoS `SMALLITER` wrapping so deep-zoom exteriors never saturate to solid static.
+                    let iter_u = ((s.iter % 255) + 1) as u64;
                     let prob_num = ((iter_u * iter_u * iter_u) as f64 * density_scale) as u64;
                     *px = if prob_num > rand24 {
                         STAR_PALETTE[c_idx]

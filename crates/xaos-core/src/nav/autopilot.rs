@@ -209,7 +209,7 @@ pub fn score_sample_grid(
                 smooth_variance,
                 score,
             };
-            if best.map_or(true, |b| candidate.score > b.score) {
+            if best.is_none_or(|b| candidate.score > b.score) {
                 best = Some(candidate);
             }
         }
@@ -298,7 +298,7 @@ impl Autopilot {
 
     pub fn set_zoom_speed(&mut self, speed: f64) {
         if speed.is_finite() {
-            self.config.zoom_speed = speed.clamp(0.85, 0.995);
+            self.config.zoom_speed = speed.clamp(0.75, 0.995);
         }
     }
 
@@ -414,7 +414,8 @@ impl Autopilot {
             }
             AutopilotPhase::BackingOut => {
                 let factor = (1.0 / speed).powf(steps);
-                let next_span = (viewport.span_x * factor).min(self.config.max_span);
+                let max_allowed = self.config.max_span.max(viewport.span_x);
+                let next_span = (viewport.span_x * factor).min(max_allowed);
                 let ratio = if viewport.span_x > 0.0 {
                     next_span / viewport.span_x
                 } else {

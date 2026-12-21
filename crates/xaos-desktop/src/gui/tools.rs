@@ -67,7 +67,7 @@ impl ZoomBoxState {
         )
     }
 
-    fn to_local(&self, point: Pos2) -> Vec2 {
+    fn to_local(self, point: Pos2) -> Vec2 {
         let d = point - self.center;
         let (sin, cos) = (-self.angle_rad).sin_cos();
         Vec2::new(d.x * cos - d.y * sin, d.x * sin + d.y * cos)
@@ -202,7 +202,10 @@ impl CanvasTools {
 
     #[inline]
     pub fn is_animating(&self) -> bool {
-        self.zoom_in_held || self.zoom_out_held || self.rotating_last_angle.is_some()
+        self.zoom_in_held
+            || self.zoom_out_held
+            || self.rotating_last_angle.is_some()
+            || self.scroll_gesture_timer > 0.0
     }
 
     /// Routes pointer, scroll, modifier, and zoom-box inputs for one frame.
@@ -292,12 +295,17 @@ impl CanvasTools {
         if commit_box {
             if let Some(zb) = self.zoom_box.take() {
                 if let Some(commit) = zb.to_commit(overlay_ctx, session.viewport(), session.state().angle_rad) {
+                    session.begin_gesture("Zoom Box");
                     session.commit_zoom_box(commit);
+                    session.end_gesture();
                     out.moved = true;
                     out.toast = Some("Zoomed to selection".to_string());
                 }
             }
             self.zoom_in_held = false;
+            self.zoom_out_held = false;
+            self.dragging_pan = false;
+            self.rotating_last_angle = None;
             return out;
         }
 
@@ -390,7 +398,12 @@ impl CanvasTools {
                 if let Some(pos) = pointer_pos {
                     let d = pos - rect.center();
                     let angle = (d.y as f64).atan2(d.x as f64);
-                    let delta_angle = angle - last_angle;
+                    let mut delta_angle = angle - last_angle;
+                    if delta_angle > core::f64::consts::PI {
+                        delta_angle -= core::f64::consts::TAU;
+                    } else if delta_angle <= -core::f64::consts::PI {
+                        delta_angle += core::f64::consts::TAU;
+                    }
                     if delta_angle.abs() > 1e-4 {
                         session.rotate_by_radians(delta_angle);
                         self.rotating_last_angle = Some(angle);

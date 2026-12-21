@@ -67,7 +67,17 @@ fn calculate_rows_batch(
     let use_parallel = num_threads > 1 && (pending_rows.len() >= 12 || ctx.max_iterations >= 1500);
 
     if !use_parallel {
-        for &ry in pending_rows {
+        for (i, &ry) in pending_rows.iter().enumerate() {
+            if ctx.is_cancelled() {
+                return true;
+            }
+            if i > 0 {
+                if let Some(dl) = deadline {
+                    if clean_xs.len() >= 2 && clean_ys_len >= 2 && Instant::now() >= dl {
+                        return true;
+                    }
+                }
+            }
             calculate_row(ctx, ry, samples, x_plan, y_plan, clean_xs, stats);
         }
         return false;
@@ -111,7 +121,7 @@ fn calculate_rows_batch(
         } else {
             1
         };
-        let tile_size = (clean_xs.len() + tiles_per_row - 1) / tiles_per_row;
+        let tile_size = clean_xs.len().div_ceil(tiles_per_row);
         let mut tasks = Vec::with_capacity(chunk.len() * tiles_per_row);
         for &ry in chunk {
             let (uy, dy) =
@@ -197,7 +207,16 @@ fn calculate_interleaved_aux(
     };
 
     // Pass 1: Dirty rows across clean columns (row-major, zero-mutex).
-    if !clean_xs.is_empty() {
+    if clean_xs.is_empty() {
+        // Large horizontal/diagonal pan invalidated all columns: mark rows clean so Pass 2
+        // evaluates every pixel in row-major order instead of skipping the entire frame.
+        for ry in 0..height {
+            y_plan.needs_calc[ry] = false;
+            y_plan.needs_pixels[ry] = false;
+        }
+        rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
+    } else {
+        let mut clean_y_count = clean_ys.len();
         let mut cur_y = 0usize;
         while cur_y < height {
             if ctx.is_cancelled() {
@@ -206,7 +225,7 @@ fn calculate_interleaved_aux(
             }
             if cur_y > 0 {
                 if let Some(dl) = deadline {
-                    if clean_xs.len() >= 2 && clean_ys.len() >= 2 && Instant::now() >= dl {
+                    if clean_xs.len() >= 2 && clean_y_count >= 2 && Instant::now() >= dl {
                         rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
                         return true;
                     }
@@ -287,6 +306,9 @@ fn calculate_interleaved_aux(
             stats.pixels_evaluated += total.load(Ordering::Relaxed);
             for ry in cur_y..end_y {
                 if y_plan.needs_calc[ry] {
+                    if y_plan.needs_pixels[ry] {
+                        clean_y_count += 1;
+                    }
                     y_plan.needs_calc[ry] = false;
                     y_plan.needs_pixels[ry] = false;
                 }
@@ -299,92 +321,108 @@ fn calculate_interleaved_aux(
     // Pass 2: Dirty columns across all clean rows (row-major sweep for cache locality).
     let pending_cols: Vec<usize> = (0..width).filter(|&x| x_plan.needs_calc[x]).collect();
     if !pending_cols.is_empty() && !clean_ys.is_empty() {
-        let mut cur_y = 0usize;
-        while cur_y < height {
+        let col_chunk_len = if deadline.is_some() {
+            (ctx.pool.num_threads() * 16).max(32)
+        } else {
+            pending_cols.len()
+        };
+        let mut col_start = 0usize;
+        while col_start < pending_cols.len() {
             if ctx.is_cancelled() {
+                rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
                 return true;
             }
-            if cur_y > 0 {
+            if col_start > 0 {
                 if let Some(dl) = deadline {
                     if clean_xs.len() >= 2 && clean_ys.len() >= 2 && Instant::now() >= dl {
+                        rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
                         return true;
                     }
                 }
             }
-            let end_y = (cur_y + chunk_rows).min(height);
-            let y_dirty = &y_plan.needs_pixels;
-            let x_coords = &x_plan.coords;
-            let y_coords = &y_plan.coords;
-            let pcols = &pending_cols[..];
-            let total = AtomicUsize::new(0);
-            ctx.pool.par_samples_and_aux_mut(
-                samples,
-                aux,
-                cur_y,
-                end_y - cur_y,
-                width,
-                |local_y, row, aux_row_opt| {
-                    let ry = cur_y + local_y;
-                    if y_dirty[ry] {
-                        return;
-                    }
-                    let dy = y_coords[ry];
-                    if let Some(mut aux_row) = aux_row_opt {
-                        if ctx.need_dist_est {
-                            for &x in pcols {
-                                let (s, a) = ctx.evaluator.evaluate_sample_with_de(
-                                    x_coords[x],
-                                    dy,
-                                    ctx.use_periodicity,
-                                    ctx.pixel_step,
-                                );
-                                row[x] = s;
-                                aux_row.set(x, a);
-                            }
-                        } else {
-                            let mut i = 0usize;
-                            while i + 4 <= pcols.len() {
-                                let x0 = pcols[i];
-                                let x1 = pcols[i + 1];
-                                let x2 = pcols[i + 2];
-                                let x3 = pcols[i + 3];
-                                let out4 = ctx.evaluator.evaluate_4_samples_with_aux(
-                                    [x_coords[x0], x_coords[x1], x_coords[x2], x_coords[x3]],
-                                    [dy, dy, dy, dy],
-                                    ctx.use_periodicity,
-                                );
-                                row[x0] = out4[0].0;
-                                aux_row.set(x0, out4[0].1);
-                                row[x1] = out4[1].0;
-                                aux_row.set(x1, out4[1].1);
-                                row[x2] = out4[2].0;
-                                aux_row.set(x2, out4[2].1);
-                                row[x3] = out4[3].0;
-                                aux_row.set(x3, out4[3].1);
-                                i += 4;
-                            }
-                            while i < pcols.len() {
-                                let x = pcols[i];
-                                let (s, a) = ctx.evaluator.evaluate_sample_with_aux(
-                                    x_coords[x],
-                                    dy,
-                                    ctx.use_periodicity,
-                                );
-                                row[x] = s;
-                                aux_row.set(x, a);
-                                i += 1;
-                            }
+            let col_end = (col_start + col_chunk_len).min(pending_cols.len());
+            let pcols = &pending_cols[col_start..col_end];
+            let mut cur_y = 0usize;
+            while cur_y < height {
+                if ctx.is_cancelled() {
+                    rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
+                    return true;
+                }
+                let end_y = (cur_y + chunk_rows).min(height);
+                let y_dirty = &y_plan.needs_pixels;
+                let x_coords = &x_plan.coords;
+                let y_coords = &y_plan.coords;
+                let total = AtomicUsize::new(0);
+                ctx.pool.par_samples_and_aux_mut(
+                    samples,
+                    aux,
+                    cur_y,
+                    end_y - cur_y,
+                    width,
+                    |local_y, row, aux_row_opt| {
+                        let ry = cur_y + local_y;
+                        if y_dirty[ry] {
+                            return;
                         }
-                        total.fetch_add(pcols.len(), Ordering::Relaxed);
-                    }
-                },
-            );
-            stats.pixels_evaluated += total.load(Ordering::Relaxed);
-            cur_y = end_y;
-        }
-        for &x in &pending_cols {
-            x_plan.needs_calc[x] = false;
-            x_plan.needs_pixels[x] = false;
+                        let dy = y_coords[ry];
+                        if let Some(mut aux_row) = aux_row_opt {
+                            if ctx.need_dist_est {
+                                for &x in pcols {
+                                    let (s, a) = ctx.evaluator.evaluate_sample_with_de(
+                                        x_coords[x],
+                                        dy,
+                                        ctx.use_periodicity,
+                                        ctx.pixel_step,
+                                    );
+                                    row[x] = s;
+                                    aux_row.set(x, a);
+                                }
+                            } else {
+                                let mut i = 0usize;
+                                while i + 4 <= pcols.len() {
+                                    let x0 = pcols[i];
+                                    let x1 = pcols[i + 1];
+                                    let x2 = pcols[i + 2];
+                                    let x3 = pcols[i + 3];
+                                    let out4 = ctx.evaluator.evaluate_4_samples_with_aux(
+                                        [x_coords[x0], x_coords[x1], x_coords[x2], x_coords[x3]],
+                                        [dy, dy, dy, dy],
+                                        ctx.use_periodicity,
+                                    );
+                                    row[x0] = out4[0].0;
+                                    aux_row.set(x0, out4[0].1);
+                                    row[x1] = out4[1].0;
+                                    aux_row.set(x1, out4[1].1);
+                                    row[x2] = out4[2].0;
+                                    aux_row.set(x2, out4[2].1);
+                                    row[x3] = out4[3].0;
+                                    aux_row.set(x3, out4[3].1);
+                                    i += 4;
+                                }
+                                while i < pcols.len() {
+                                    let x = pcols[i];
+                                    let (s, a) = ctx.evaluator.evaluate_sample_with_aux(
+                                        x_coords[x],
+                                        dy,
+                                        ctx.use_periodicity,
+                                    );
+                                    row[x] = s;
+                                    aux_row.set(x, a);
+                                    i += 1;
+                                }
+                            }
+                            total.fetch_add(pcols.len(), Ordering::Relaxed);
+                        }
+                    },
+                );
+                stats.pixels_evaluated += total.load(Ordering::Relaxed);
+                cur_y = end_y;
+            }
+            for &x in pcols {
+                x_plan.needs_calc[x] = false;
+                x_plan.needs_pixels[x] = false;
+            }
+            col_start = col_end;
         }
         rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
     }

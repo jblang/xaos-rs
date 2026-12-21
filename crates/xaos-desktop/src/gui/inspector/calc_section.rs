@@ -150,7 +150,7 @@ impl InspectorSection for CalcInspectorSection {
             }
         });
         if ui
-            .add(Slider::new(&mut bailout, 4.0..=4096.0).logarithmic(true))
+            .add(Slider::new(&mut bailout, 0.0..=4096.0).logarithmic(true))
             .changed()
         {
             session.set_bailout_radius_sq(bailout);

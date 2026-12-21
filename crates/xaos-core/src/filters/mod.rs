@@ -420,12 +420,13 @@ pub struct SampleBufferView<'a> {
 
 impl<'a> SampleBufferView<'a> {
     /// Returns a continuous scalar height/potential at linear pixel index `idx`
-    /// (`0.0` for interior points, `iter + smooth_frac` for exterior points).
+    /// (`max_iterations` for interior points matching XaoS `3d.cpp`/`stereogram.cpp`,
+    /// and `iter + smooth_frac` for exterior points).
     #[inline(always)]
     pub fn continuous_height(&self, idx: usize) -> f32 {
         let s = self.samples[idx];
         if s.is_interior() {
-            0.0
+            self.max_iterations as f32
         } else {
             s.iter as f32 + s.smooth_frac
         }
@@ -499,13 +500,19 @@ impl CoordMapping {
     ) -> Self {
         let sw = screen_w.max(1);
         let sh = screen_h.max(1);
-        let div = dyn_res_divisor.clamp(1, 4);
-        let overscan_rot = if config.uses_overscan_rotation() {
+        // SIRDS requires strictly horizontal, unblurred scanlines.
+        let force_sirds = config.stereogram.enabled;
+        let div = if force_sirds {
+            1
+        } else {
+            dyn_res_divisor.clamp(1, 4)
+        };
+        let overscan_rot = if !force_sirds && config.uses_overscan_rotation() {
             config.effective_rotation_rad()
         } else {
             0.0
         };
-        let exact_rot = if config.uses_exact_rotation() {
+        let exact_rot = if (force_sirds && config.rotate.enabled) || config.uses_exact_rotation() {
             config.effective_rotation_rad()
         } else {
             0.0
@@ -603,6 +610,9 @@ impl CoordMapping {
             let (sin_a, cos_a) = self.exact_rotation_rad.sin_cos();
             (dx * cos_a - dy * sin_a, dx * sin_a + dy * cos_a)
         };
+        if half_width == 0.0 || half_height == 0.0 || !half_width.is_finite() || !half_height.is_finite() {
+            return (self.screen_width as f64 * 0.5, self.screen_height as f64 * 0.5);
+        }
         let nx = vx / half_width;
         let ny = vy / half_height;
         let rx = (nx + 1.0) * 0.5 * self.render_width as f64;
@@ -713,11 +723,19 @@ impl FilterPipeline {
         pixels: &mut [TrueColor],
         pool: &WorkerPool,
     ) {
-        if self.config.edge.enabled {
-            EdgeFilter(self.config.edge).apply_samples(view, pixels, &mut self.scratch, pool);
-        }
-        if self.config.emboss.enabled {
-            EmbossFilter(self.config.emboss).apply_samples(view, pixels, &mut self.scratch, pool);
+        let overwrites_pixels = self.config.stereogram.enabled || self.config.starfield.enabled;
+        if !overwrites_pixels {
+            if self.config.edge.enabled {
+                EdgeFilter(self.config.edge).apply_samples(view, pixels, &mut self.scratch, pool);
+            }
+            if self.config.emboss.enabled {
+                EmbossFilter(self.config.emboss).apply_samples(
+                    view,
+                    pixels,
+                    &mut self.scratch,
+                    pool,
+                );
+            }
         }
         if self.config.starfield.enabled {
             StarfieldFilter(self.config.starfield).apply_samples(
@@ -772,27 +790,31 @@ impl FilterPipeline {
         dt_secs: f64,
         out_pixels: &mut [TrueColor],
     ) -> AntialiasStats {
-        let out_len = mapping.screen_width * mapping.screen_height;
-        if out_pixels.len() != out_len {
-            return AntialiasStats::default();
-        }
+        let out_len = match mapping.screen_width.checked_mul(mapping.screen_height) {
+            Some(l) if l == out_pixels.len() => l,
+            _ => return AntialiasStats::default(),
+        };
+        let rw = engine.width();
+        let rh = engine.height();
+        let r_len = match rw.checked_mul(rh) {
+            Some(l) if rw == mapping.render_width && rh == mapping.render_height && engine.pixels().len() >= l => l,
+            _ => return AntialiasStats::default(),
+        };
 
         if !self.config.has_any_active() && mapping.is_identity_image_stage() {
             self.motion_blur.reset();
-            out_pixels.copy_from_slice(engine.pixels());
+            out_pixels[..out_len].copy_from_slice(&engine.pixels()[..out_len]);
             return AntialiasStats::default();
         }
 
         let pool = engine.worker_pool();
-        let rw = engine.width();
-        let rh = engine.height();
-        let r_len = rw * rh;
         self.render_buf.resize(r_len, 0);
 
-        let aa_stats = if self.config.antialias.enabled && !interactive {
+        let overwrites_pixels = self.config.stereogram.enabled || self.config.starfield.enabled;
+        let aa_stats = if self.config.antialias.enabled && !interactive && !overwrites_pixels {
             engine.supersample_pixels(rect, &self.config.antialias, &mut self.render_buf)
         } else {
-            self.render_buf.copy_from_slice(engine.pixels());
+            self.render_buf[..r_len].copy_from_slice(&engine.pixels()[..r_len]);
             AntialiasStats::default()
         };
 
@@ -838,8 +860,16 @@ impl FilterPipeline {
         out_pixels: &mut [TrueColor],
         pool: &WorkerPool,
     ) {
-        let expected_out = mapping.screen_width * mapping.screen_height;
-        debug_assert_eq!(out_pixels.len(), expected_out);
+        let expected_out = match mapping.screen_width.checked_mul(mapping.screen_height) {
+            Some(l) if l == out_pixels.len() => l,
+            _ => return,
+        };
+        let expected_render = match mapping.render_width.checked_mul(mapping.render_height) {
+            Some(l) if render_pixels.len() >= l => l,
+            _ => return,
+        };
+        let render_pixels = &render_pixels[..expected_render];
+        let out_pixels = &mut out_pixels[..expected_out];
 
         if mapping.overscan_rotation_rad != 0.0 {
             let need_upscale = mapping.render_width != mapping.base_render_width
@@ -914,7 +944,7 @@ impl FilterPipeline {
                 out_pixels,
                 pool,
             );
-        } else {
+        } else if render_pixels.len() == out_pixels.len() {
             out_pixels.copy_from_slice(render_pixels);
         }
     }
@@ -1515,11 +1545,95 @@ mod tests {
         // Interior pixel must NOT be treated as an edge (key 0 < 6) and must get interior_color.
         assert_eq!(pixels[2 * w + 2], bg);
         // Its 4 cardinal exterior neighbors (key 6 > 0) must keep their exterior color.
-        assert_eq!(pixels[1 * w + 2], ext_color);
+        assert_eq!(pixels[w + 2], ext_color);
         assert_eq!(pixels[3 * w + 2], ext_color);
         assert_eq!(pixels[2 * w + 1], ext_color);
         assert_eq!(pixels[2 * w + 3], ext_color);
         // Flat exterior pixel away from the boundary gets interior_color background.
-        assert_eq!(pixels[1 * w + 1], bg);
+        assert_eq!(pixels[w + 1], bg);
+    }
+
+    #[test]
+    fn phase3_threed_interior_height_and_no_bottom_smear() {
+        let w = 16;
+        let h = 40;
+        let mut samples = vec![FractalSample::exterior_discrete(0); w * h];
+        // Put an interior pixel in the center.
+        samples[(h / 2) * w + w / 2] = FractalSample::interior();
+        let view = SampleBufferView {
+            width: w,
+            height: h,
+            samples: &samples,
+            aux: None,
+            max_iterations: 100,
+            interior_color: 0,
+        };
+        assert!(
+            view.continuous_height((h / 2) * w + w / 2) > view.continuous_height(0),
+            "interior must have higher elevation than exterior"
+        );
+        // Bottom row must render non-black pixels when elevation_deg = 35 and bottom row is colored.
+        let mut pixels = vec![0x0080_4020u32; w * h];
+        let mut scratch = Vec::new();
+        let pool = WorkerPool::new(1);
+        ThreeDFilter(ThreeDConfig {
+            enabled: true,
+            elevation_deg: 35.0,
+            height_scale: 0.35,
+            light_azimuth_deg: 35.0,
+            shininess: 24.0,
+        })
+        .apply_samples(&view, &mut pixels, &mut scratch, &pool);
+        // Top row should be empty sky (0) while bottom row stays anchored (non-zero).
+        assert_eq!(pixels[0], 0);
+        assert_ne!(pixels[(h - 1) * w], 0);
+    }
+
+    #[test]
+    fn phase3_edge_xaos1_symmetric_and_starfield_wrap() {
+        let w = 5;
+        let h = 5;
+        let mut samples = vec![FractalSample::exterior_discrete(5); w * h];
+        samples[2 * w + 2] = FractalSample::exterior_discrete(10);
+        let view = SampleBufferView {
+            width: w,
+            height: h,
+            samples: &samples,
+            aux: None,
+            max_iterations: 100,
+            interior_color: 0,
+        };
+        let mut pixels = vec![0x00FF_FFFFu32; w * h];
+        let mut scratch = Vec::new();
+        let pool = WorkerPool::new(1);
+        EdgeFilter(EdgeConfig {
+            enabled: true,
+            mode: EdgeMode::Xaos1,
+            strength: 1.0,
+        })
+        .apply_samples(&view, &mut pixels, &mut scratch, &pool);
+        // Vertical neighbors (2,1) and (2,3) MUST now be detected as edges symmetrically.
+        assert_eq!(pixels[w + 2], 0x00FF_FFFF);
+        assert_eq!(pixels[3 * w + 2], 0x00FF_FFFF);
+
+        // Starfield wraps high exterior iterations instead of saturating to ~99% static.
+        let deep_samples = vec![FractalSample::exterior_discrete(255 * 100); 64 * 64];
+        let deep_view = SampleBufferView {
+            width: 64,
+            height: 64,
+            samples: &deep_samples,
+            aux: None,
+            max_iterations: 50_000,
+            interior_color: 0,
+        };
+        let mut sf_pixels = vec![0u32; 64 * 64];
+        StarfieldFilter(StarfieldConfig {
+            enabled: true,
+            density: 0.02,
+            seed: 1,
+        })
+        .apply_samples(&deep_view, &mut sf_pixels, &mut scratch, &pool);
+        let lit = sf_pixels.iter().filter(|&&c| c != 0).count();
+        assert!(lit < 100, "deep exterior wrapped iter=1 should be sparse sky, got {lit} lit");
     }
 }

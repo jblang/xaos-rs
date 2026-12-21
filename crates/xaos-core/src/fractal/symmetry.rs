@@ -93,16 +93,11 @@ impl SymmetrySpec {
                 }
                 _ => Self::NONE,
             },
-            FractalMode::Julia { seed_im, .. } => {
-                let seed_is_real = seed_im.to_f64() == 0.0
-                    && seed_im.exact_eq(&crate::bigfixed::BigFixed::zero(2));
+            FractalMode::Julia { seed_re, seed_im } => {
+                let seed_is_real = seed_im.is_zero();
+                let seed_is_imag = seed_re.is_zero();
                 match spec.formula {
-                    FormulaId::Mandel
-                    | FormulaId::Mandel3
-                    | FormulaId::Mandel4
-                    | FormulaId::Mandel5
-                    | FormulaId::Mandel6
-                    | FormulaId::Mandel9 => {
+                    FormulaId::Mandel | FormulaId::Mandel4 | FormulaId::Mandel6 => {
                         let x_axis = (seed_is_real
                             && zero_z0_im
                             && spec.plane.preserves_real_axis_symmetry())
@@ -112,6 +107,26 @@ impl SymmetrySpec {
                         Self {
                             x_axis,
                             y_axis: None,
+                            origin_point,
+                        }
+                    }
+                    FormulaId::Mandel3 | FormulaId::Mandel5 | FormulaId::Mandel9 => {
+                        let x_axis = (seed_is_real
+                            && zero_z0_im
+                            && spec.plane.preserves_real_axis_symmetry())
+                        .then_some(0.0);
+                        let y_axis = (seed_is_imag
+                            && zero_z0
+                            && spec.plane.preserves_imag_axis_symmetry())
+                        .then_some(0.0);
+                        let origin_point = (seed_is_real
+                            && seed_is_imag
+                            && zero_z0
+                            && spec.plane.preserves_origin_symmetry())
+                        .then_some((0.0, 0.0));
+                        Self {
+                            x_axis,
+                            y_axis,
                             origin_point,
                         }
                     }
@@ -176,7 +191,12 @@ impl SymmetrySpec {
     /// so boundary tracing can mirror the bottom half from the top half.
     #[inline]
     pub fn btrace_exact_y_symmetry(&self, rect: &ComplexRect) -> bool {
-        self.x_axis
-            .map_or(false, |sym_y| rect.origin_y.to_f64() == sym_y)
+        self.x_axis.is_some_and(|sym_y| {
+            if sym_y == 0.0 {
+                rect.origin_y.is_zero()
+            } else {
+                rect.origin_y.to_f64() == sym_y
+            }
+        })
     }
 }

@@ -74,13 +74,15 @@ mod tests {
 
     #[test]
     fn scene_drop_handler_loads_xaos_json_and_rejects_future_schema() {
-        let mut st = SessionState::default();
-        st.formula = FormulaId::Mandel3;
-        st.viewport = Viewport::at_high_precision(
-            BigFixed::from_decimal_str("-0.74364388703715870475219150611477", 8).unwrap(),
-            BigFixed::from_decimal_str("0.13182590420531197493124567890123", 8).unwrap(),
-            1e-30,
-        );
+        let st = SessionState {
+            formula: FormulaId::Mandel3,
+            viewport: Viewport::at_high_precision(
+                BigFixed::from_decimal_str("-0.74364388703715870475219150611477", 8).unwrap(),
+                BigFixed::from_decimal_str("0.13182590420531197493124567890123", 8).unwrap(),
+                1e-30,
+            ),
+            ..SessionState::default()
+        };
         let json = SceneFile::from_session_state(
             st.clone(),
             SceneMeta {

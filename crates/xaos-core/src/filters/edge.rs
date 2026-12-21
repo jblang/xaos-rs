@@ -58,16 +58,22 @@ impl SampleFilter for EdgeFilter {
     ) {
         let w = src.width;
         let h = src.height;
-        if w == 0 || h == 0 || pixels.len() < w * h {
-            return;
-        }
-        scratch.resize(w * h, 0);
+        let len = match w.checked_mul(h) {
+            Some(l) if l > 0 && src.samples.len() >= l && pixels.len() >= l => l,
+            _ => return,
+        };
+        scratch.resize(len, 0);
         let samples = src.samples;
         let mode = self.0.mode;
-        let strength = self.0.strength.clamp(0.0, 4.0);
+        let raw_strength = if self.0.strength.is_finite() {
+            self.0.strength
+        } else {
+            1.0
+        };
+        let strength = raw_strength.clamp(0.0, 4.0);
         let bg = src.interior_color;
 
-        pool.par_chunks_mut(&mut scratch[..w * h], w, |y, row_out| {
+        pool.par_chunks_mut(&mut scratch[..len], w, |y, row_out| {
             let row_off = y * w;
             let up_off = y.saturating_sub(1) * w;
             let dn_off = (y + 1).min(h - 1) * w;
@@ -82,8 +88,8 @@ impl SampleFilter for EdgeFilter {
                         let cur = samples[row_off + x].iter;
                         let is_edge = samples[row_off + x + 1].iter != cur
                             || samples[row_off + x - 1].iter != cur
-                            || samples[up_off + x + 1].iter != cur
-                            || samples[dn_off + x + 1].iter != cur;
+                            || samples[up_off + x].iter != cur
+                            || samples[dn_off + x].iter != cur;
                         row_out[x] = if is_edge { pixels[row_off + x] } else { bg };
                     }
                 }

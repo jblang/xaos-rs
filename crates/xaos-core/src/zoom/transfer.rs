@@ -101,6 +101,7 @@ pub(super) fn build_horizontal_copy_spans(x_plan: &AxisPlan, spans: &mut Vec<Cop
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn copy_reused_samples(
     width: usize,
     prev_samples: &[FractalSample],
@@ -154,7 +155,7 @@ pub(super) fn copy_reused_samples(
     let total_pixels = width * height;
     if pool.num_threads() > 1 && total_pixels >= 1_500_000 && height >= 256 {
         let threads = pool.num_threads().min(height / 32).max(1);
-        let rows_per_band = (height + threads - 1) / threads;
+        let rows_per_band = height.div_ceil(threads);
         let band_len = rows_per_band * width;
         let y_dirty = &y_plan.needs_pixels;
         let y_src = &y_plan.source_index;
@@ -240,7 +241,7 @@ pub(super) fn fill_uncalculated_gaps(
     x_plan: &mut AxisPlan,
     y_plan: &mut AxisPlan,
     gap_spans: &mut Vec<GapFillSpan>,
-) {
+) -> bool {
     gap_spans.clear();
 
     let mut x = 0;
@@ -317,14 +318,14 @@ pub(super) fn fill_uncalculated_gaps(
                     x_plan.needs_pixels[k] = false;
                 }
             }
-            (None, None) => return,
+            (None, None) => return false,
         }
     }
 
     if !gap_spans.is_empty() {
         let aux_active = aux.is_active();
-        for y in 0..height {
-            if y_plan.needs_pixels[y] {
+        for (y, &needs_y) in y_plan.needs_pixels.iter().enumerate().take(height) {
+            if needs_y {
                 continue;
             }
             let row_off = y * width;
@@ -383,7 +384,7 @@ pub(super) fn fill_uncalculated_gaps(
                 }
                 (Some(uy), None) => uy,
                 (None, Some(dy)) => dy,
-                (None, None) => return,
+                (None, None) => return false,
             };
             let src_off = src_y * width;
             let dst_off = dst_y * width;
@@ -395,4 +396,5 @@ pub(super) fn fill_uncalculated_gaps(
             y_plan.needs_pixels[dst_y] = false;
         }
     }
+    true
 }

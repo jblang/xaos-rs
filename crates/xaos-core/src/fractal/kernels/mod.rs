@@ -163,12 +163,20 @@ impl PeriodTracker {
     }
 
     /// Returns `true` when `(z_re, z_im)` matches the saved reference point within `tol`.
+    /// Defers periodicity detection until after XaoS's 8-iteration prologue (`docalc.h:318-334`).
     #[inline(always)]
     pub fn check_and_update(&mut self, z_re: f64, z_im: f64) -> bool {
+        self.step_count += 1;
+        if self.step_count < 8 {
+            if self.step_count == 7 {
+                self.ref_re = z_re;
+                self.ref_im = z_im;
+            }
+            return false;
+        }
         if (self.ref_re - z_re).abs() < self.tol && (self.ref_im - z_im).abs() < self.tol {
             return true;
         }
-        self.step_count += 1;
         if (self.step_count & self.save_mask) == 0 {
             self.ref_re = z_re;
             self.ref_im = z_im;
@@ -206,12 +214,22 @@ impl FormulaEvaluator {
         }
     }
 
+    #[inline(always)]
+    pub fn is_convergent(&self) -> bool {
+        match self {
+            Self::MandelFast(_) => false,
+            Self::Kernel(p) => p.formula.meta().is_convergent,
+        }
+    }
+
     #[inline]
     pub fn evaluate_sample(&self, x: f64, y: f64, check_periodicity: bool) -> FractalSample {
         match self {
             Self::MandelFast(ev) => ev.evaluate_sample(x, y, check_periodicity),
             Self::Kernel(p) => {
-                let use_peri = check_periodicity && p.periodicity_tolerance > 0.0;
+                let use_peri = check_periodicity
+                    && p.periodicity_tolerance > 0.0
+                    && p.formula.meta().has_periodicity;
                 match p.formula {
                     // Multibrot + Burning Ship
                     FormulaId::Mandel
@@ -349,7 +367,9 @@ impl FormulaEvaluator {
         match self {
             Self::MandelFast(ev) => ev.evaluate_4_samples(x, y, check_periodicity),
             Self::Kernel(p) => {
-                let use_peri = check_periodicity && p.periodicity_tolerance > 0.0;
+                let use_peri = check_periodicity
+                    && p.periodicity_tolerance > 0.0
+                    && p.formula.meta().has_periodicity;
                 match p.formula {
                     // Multibrot + Burning Ship
                     FormulaId::Mandel

@@ -340,7 +340,7 @@ fn nice_grid_step(span: f64, target_divisions: usize) -> (f64, i64, i32) {
 }
 
 /// Subtracts a small remainder `rem` from a big-endian ASCII digit vector (`0..=9`).
-fn sub_small_from_digits(digits: &mut Vec<u8>, mut rem: i64) {
+fn sub_small_from_digits(digits: &mut [u8], mut rem: i64) {
     let mut i = digits.len();
     while i > 0 && rem > 0 {
         i -= 1;
@@ -543,7 +543,7 @@ impl GridOverlay {
         let base_offset = base_bf.sub_to_f64(origin);
         let k_start = ((-half - base_offset) / step).floor() as i64;
         let k_end = ((half - base_offset) / step).ceil() as i64;
-        let count = (k_end - k_start + 1).max(0) as usize;
+        let count = k_end.saturating_sub(k_start).saturating_add(1).max(0) as usize;
         if count > MAX_GRID_LINES_PER_AXIS * 2 {
             return;
         }
@@ -563,7 +563,11 @@ impl GridOverlay {
             let is_axis = (base_is_zero && k == 0)
                 || (exp >= -12 && (origin.to_f64() + dx).abs() <= step * 1e-6);
             let label = if self.show_labels {
-                format_grid_label(origin, dx, k, mant, exp, base_is_zero)
+                if is_axis {
+                    "0".to_string()
+                } else {
+                    format_grid_label(origin, dx, k, mant, exp, base_is_zero)
+                }
             } else {
                 String::new()
             };
@@ -702,8 +706,10 @@ mod tests {
             half_width: span * 0.5,
             half_height: span * 0.5 * 0.75,
         };
-        let mut grid = GridOverlay::default();
-        grid.enabled = true;
+        let grid = GridOverlay {
+            enabled: true,
+            ..GridOverlay::default()
+        };
         let lines1 = grid.project(&rect1, 800.0, 600.0);
         let vx1: Vec<f64> = lines1
             .iter()

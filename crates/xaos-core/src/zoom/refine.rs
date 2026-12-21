@@ -30,6 +30,7 @@ use super::{FrameStats, RenderPassCtx};
 /// early if `deadline` is reached so interactive frames stay smooth.
 ///
 /// Returns the next row index to refine (`>= height` when complete).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn refine_interior_pixels(
     ctx: RenderPassCtx<'_>,
     start_row: usize,

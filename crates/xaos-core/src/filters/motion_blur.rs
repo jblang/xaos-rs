@@ -116,7 +116,12 @@ impl MotionBlurFilter {
             return;
         }
 
-        let decay = self.config.decay.clamp(0.0, 0.95);
+        let raw_decay = if self.config.decay.is_finite() {
+            self.config.decay
+        } else {
+            0.0
+        };
+        let decay = raw_decay.clamp(0.0, 0.95);
         if decay <= 1e-4 {
             pool.par_chunks_mut(&mut self.accum[..len], width, |y, row| {
                 let src_row = &src[y * width..][..width];
@@ -133,12 +138,17 @@ impl MotionBlurFilter {
             return;
         }
 
+        let safe_dt = if dt_secs.is_finite() {
+            dt_secs
+        } else {
+            1.0 / 60.0
+        };
         let tau_secs = (0.20 * (decay as f64 / 0.55)).clamp(0.04, 0.60);
         let settle_secs = 4.0 * tau_secs;
         let step_dt = if changed {
-            dt_secs.clamp(0.004, 1.0 / 60.0)
+            safe_dt.clamp(0.004, 0.05)
         } else {
-            dt_secs.clamp(0.001, 0.1)
+            safe_dt.clamp(0.001, 0.1)
         };
         self.settled_elapsed_secs += step_dt;
 
@@ -160,24 +170,15 @@ impl MotionBlurFilter {
 
         let alpha = (1.0 - (-step_dt / tau_secs).exp()).clamp(0.01, 1.0) as f32;
         let keep = 1.0 - alpha;
-        pool.par_chunks_mut(&mut self.accum[..len], width, |y, row| {
+        // Single fused pass over `accum` and `dst` cuts memory bandwidth and sync barriers in half.
+        pool.par_zip_chunks_mut(&mut self.accum[..len], &mut dst[..len], width, |y, acc_row, dst_row| {
             let src_row = &src[y * width..][..width];
-            for (acc, &c) in row.iter_mut().zip(src_row.iter()) {
-                acc[0] = acc[0] * keep + srgb_to_linear(((c >> 16) & 0xFF) as u8) * alpha;
-                acc[1] = acc[1] * keep + srgb_to_linear(((c >> 8) & 0xFF) as u8) * alpha;
-                acc[2] = acc[2] * keep + srgb_to_linear((c & 0xFF) as u8) * alpha;
-            }
-        });
-
-        let accum_ro: &[[f32; 3]] = &self.accum[..len];
-        pool.par_chunks_mut(&mut dst[..len], width, |y, row| {
-            let acc_row = &accum_ro[y * width..][..width];
-            for (out, acc) in row.iter_mut().zip(acc_row.iter()) {
-                *out = pack_rgb(
-                    linear_to_srgb(acc[0]),
-                    linear_to_srgb(acc[1]),
-                    linear_to_srgb(acc[2]),
-                );
+            for ((acc, out), &c) in acc_row.iter_mut().zip(dst_row.iter_mut()).zip(src_row.iter()) {
+                let nr = acc[0] * keep + srgb_to_linear(((c >> 16) & 0xFF) as u8) * alpha;
+                let ng = acc[1] * keep + srgb_to_linear(((c >> 8) & 0xFF) as u8) * alpha;
+                let nb = acc[2] * keep + srgb_to_linear((c & 0xFF) as u8) * alpha;
+                *acc = [nr, ng, nb];
+                *out = pack_rgb(linear_to_srgb(nr), linear_to_srgb(ng), linear_to_srgb(nb));
             }
         });
     }

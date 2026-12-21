@@ -12,6 +12,9 @@
 // but WITHOUT ANY WARRANTY; without even the implied warranty of
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 // GNU General Public License for more details.
+
+// Internal register-state fractal kernel helpers pass scalar lanes directly.
+#![allow(clippy::too_many_arguments)]
 //
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
@@ -998,7 +1001,7 @@ pub fn eval_scalar(p: &KernelParams, x: f64, y: f64, use_peri: bool) -> FractalS
             let (pr, pi, zr, zi) = p.init_zp(x, y);
             let rp = zr * zr;
             let ip = zi * zi;
-            finish_simple(p, zr, zi, rp, ip, rp + ip, pr, pi, p.max_iterations, use_peri, true, step_mlambda)
+            finish_simple(p, zr, zi, rp, ip, rp + ip, pr, pi, p.max_iterations, use_peri, false, step_mlambda)
         }
         FormulaId::Trice => {
             let (zr, zi, pr, pi) = p.init_zp(x, y);
@@ -1061,7 +1064,7 @@ pub fn eval_scalar(p: &KernelParams, x: f64, y: f64, use_peri: bool) -> FractalS
 pub fn eval_4(p: &KernelParams, x: [f64; 4], y: [f64; 4], use_peri: bool) -> [FractalSample; 4] {
     match p.formula {
         FormulaId::Mbar => run_simple_4(p, x, y, false, use_peri, true, step_mbar),
-        FormulaId::Mlambda => run_simple_4(p, x, y, true, use_peri, true, step_mlambda),
+        FormulaId::Mlambda => run_simple_4(p, x, y, true, use_peri, false, step_mlambda),
         FormulaId::Trice => run_simple_4(p, x, y, false, use_peri, false, step_trice),
         FormulaId::Catseye => eval_catseye_4(p, x, y, use_peri),
         FormulaId::Manowar => run_pair_4(p, x, y, 0, false, step_manowar),

@@ -53,59 +53,82 @@ fn parse_rgb_triple(s: &str) -> Result<[u8; 3], String> {
     if trimmed.starts_with('#') {
         return parse_hex_color(trimmed);
     }
-    let parts: Vec<&str> = trimmed
+    let mut it = trimmed
         .split(|c: char| c.is_ascii_whitespace() || c == ',')
-        .filter(|p| !p.is_empty())
-        .collect();
-    if parts.len() != 3 {
+        .filter(|p| !p.is_empty());
+    let (Some(p0), Some(p1), Some(p2), None) = (it.next(), it.next(), it.next(), it.next()) else {
         return Err(format!("expected 3 RGB components, got '{trimmed}'"));
-    }
-    let r: u8 = parts[0]
+    };
+    let r: u8 = p0
         .parse()
-        .map_err(|_| format!("invalid red channel '{}'", parts[0]))?;
-    let g: u8 = parts[1]
+        .map_err(|_| format!("invalid red channel '{p0}'"))?;
+    let g: u8 = p1
         .parse()
-        .map_err(|_| format!("invalid green channel '{}'", parts[1]))?;
-    let b: u8 = parts[2]
+        .map_err(|_| format!("invalid green channel '{p1}'"))?;
+    let b: u8 = p2
         .parse()
-        .map_err(|_| format!("invalid blue channel '{}'", parts[2]))?;
+        .map_err(|_| format!("invalid blue channel '{p2}'"))?;
     Ok([r, g, b])
 }
 
 /// Parses a XaoS 31-stop RGB palette (`R G B` or `#RRGGBB` per line).
+/// Preserves line 0 as `interior_rgb` when 31 stops are provided (matching `export_xaos_31_stops`).
 pub fn parse_xaos_palette(text: &str) -> Result<PaletteSpec, String> {
     let mut stops = Vec::new();
     for (line_no, raw) in text.lines().enumerate() {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() || trimmed.starts_with("//") {
+        let no_slashes = raw.split("//").next().unwrap_or("");
+        let trimmed = no_slashes.trim();
+        if trimmed.is_empty() {
             continue;
         }
-        // Treat `#RRGGBB` (7 chars, all hex) as a color, other `#` lines as comments.
-        if trimmed.starts_with('#') {
-            let is_hex_color = trimmed.len() == 7
-                && trimmed[1..].bytes().all(|b| b.is_ascii_hexdigit());
-            if !is_hex_color {
-                continue;
+        // Treat `#RRGGBB` (7 chars, all hex) as a color, otherwise strip inline `#` comments.
+        let cleaned = if let Some(hash_pos) = trimmed.find('#') {
+            let after = &trimmed[hash_pos..];
+            let is_hex_color = hash_pos == 0
+                && after.len() >= 7
+                && after[1..7].bytes().all(|b| b.is_ascii_hexdigit())
+                && after[7..].trim_start().chars().next().is_none_or(|c| c == '#');
+            if is_hex_color {
+                &after[..7]
+            } else {
+                trimmed[..hash_pos].trim()
             }
+        } else {
+            trimmed
+        };
+        if cleaned.is_empty() {
+            continue;
         }
-        let rgb = parse_rgb_triple(trimmed)
+        let rgb = parse_rgb_triple(cleaned)
             .map_err(|e| format!("line {}: {e}", line_no + 1))?;
         stops.push(rgb);
     }
     if stops.len() < 2 {
         return Err("palette must contain at least 2 color stops".to_string());
     }
-    Ok(PaletteSpec::from_even_stops(
+    let (interior_rgb, ext_stops) = if stops.len() == 31 {
+        (stops[0], &stops[1..])
+    } else {
+        ([0, 0, 0], &stops[..])
+    };
+    let mut spec = PaletteSpec::from_even_stops(
         "Imported XaoS",
-        &stops,
+        ext_stops,
         DEFAULT_SEGMENT_SIZE,
         InterpolationSpace::Srgb,
-    ))
+    );
+    spec.interior_rgb = interior_rgb;
+    Ok(spec)
 }
 
 /// Exports `spec` in a clean, human-readable TOML format.
 pub fn export_palette_toml(spec: &PaletteSpec) -> String {
-    let escaped_name = spec.name.replace('\\', "\\\\").replace('"', "\\\"");
+    let escaped_name = spec
+        .name
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r");
     let mut out = String::new();
     out.push_str(&format!("name = \"{escaped_name}\"\n"));
     out.push_str(&format!("interpolation = \"{}\"\n", spec.interpolation.id()));
@@ -290,7 +313,19 @@ pub fn parse_palette_toml(text: &str) -> Result<PaletteSpec, String> {
 
 /// Automatically detects TOML vs. XaoS 31-stop RGB palette text and parses it.
 pub fn parse_palette_auto(text: &str) -> Result<PaletteSpec, String> {
-    if text.contains("stops =") || text.contains("interpolation =") {
+    let looks_toml = text.lines().any(|line| {
+        let t = line.trim();
+        if t.starts_with('#') || t.is_empty() {
+            return false;
+        }
+        t.split_once('=').is_some_and(|(k, _)| {
+            matches!(
+                k.trim(),
+                "stops" | "interpolation" | "lut_size" | "interior" | "name"
+            )
+        })
+    });
+    if looks_toml {
         parse_palette_toml(text)
     } else {
         parse_xaos_palette(text)

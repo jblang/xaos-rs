@@ -109,7 +109,12 @@ impl SessionRecorder {
 
         let dt = self.pending_dt;
         self.pending_dt = 0.0;
-        let used_dt_for_morph = view_changed || angle_changed || mode_changed;
+        let entering_julia = mode_changed && !prev.mode.is_julia() && current.mode.is_julia();
+        let leaving_julia = mode_changed && prev.mode.is_julia() && !current.mode.is_julia();
+        let mut morph_cmds: Vec<String> = Vec::new();
+        let used_dt_for_morph =
+            (view_changed || angle_changed || (mode_changed && !entering_julia && !leaving_julia))
+                && dt >= 0.05;
         if !used_dt_for_morph && dt >= 0.05 {
             let _ = writeln!(self.script, "await sleep({dt:.3});");
             self.event_count += 1;
@@ -137,13 +142,12 @@ impl SessionRecorder {
                     self.script.push_str("await xaos.setParameterMode();\n");
                 }
                 FractalMode::Julia { seed_re, seed_im } => {
-                    let re_s = seed_re.to_decimal_string(24);
-                    let im_s = seed_im.to_decimal_string(24);
-                    if dt >= 0.05 {
-                        let _ = writeln!(
-                            self.script,
-                            "await xaos.morphJulia({{ re: \"{re_s}\", im: \"{im_s}\" }}, {{ duration: {dt:.3} }});"
-                        );
+                    let re_s = seed_re.to_decimal_string(24.max(seed_re.frac_limbs() * 19));
+                    let im_s = seed_im.to_decimal_string(24.max(seed_im.frac_limbs() * 19));
+                    if dt >= 0.05 && !entering_julia {
+                        morph_cmds.push(format!(
+                            "xaos.morphJulia({{ re: \"{re_s}\", im: \"{im_s}\" }}, {{ duration: {dt:.3} }})"
+                        ));
                     } else {
                         let _ = writeln!(
                             self.script,
@@ -159,13 +163,12 @@ impl SessionRecorder {
             let digits = BigFixed::decimal_digits_for_span(min_span);
             let x_s = current.viewport.center_x.to_decimal_string(digits);
             let y_s = current.viewport.center_y.to_decimal_string(digits);
-            if dt >= 0.05 {
-                let _ = writeln!(
-                    self.script,
-                    "await xaos.morphView({{ x: \"{x_s}\", y: \"{y_s}\", span: {:.12e} }}, {{ duration: {dt:.3}, easing: ease.smoothInOut }});",
+            if dt >= 0.05 && current.viewport.span_x.is_finite() {
+                morph_cmds.push(format!(
+                    "xaos.morphView({{ x: \"{x_s}\", y: \"{y_s}\", span: {:.12e} }}, {{ duration: {dt:.3}, easing: ease.smoothInOut }})",
                     current.viewport.span_x
-                );
-            } else {
+                ));
+            } else if current.viewport.span_x.is_finite() {
                 let _ = writeln!(
                     self.script,
                     "await xaos.setView({{ x: \"{x_s}\", y: \"{y_s}\", span: {:.12e} }});",
@@ -174,17 +177,19 @@ impl SessionRecorder {
             }
             self.event_count += 1;
         }
-        if angle_changed {
+        if angle_changed && current.angle_rad.is_finite() {
             let deg = current.angle_rad.to_degrees();
             if dt >= 0.05 {
-                let _ = writeln!(
-                    self.script,
-                    "await xaos.morphAngle({deg:.4}, {{ duration: {dt:.3} }});"
-                );
+                morph_cmds.push(format!("xaos.morphAngle({deg:.4}, {{ duration: {dt:.3} }})"));
             } else {
                 let _ = writeln!(self.script, "await xaos.setAngle({deg:.4});");
             }
             self.event_count += 1;
+        }
+        if morph_cmds.len() == 1 {
+            let _ = writeln!(self.script, "await {};", morph_cmds[0]);
+        } else if morph_cmds.len() > 1 {
+            let _ = writeln!(self.script, "await Promise.all([{}]);", morph_cmds.join(", "));
         }
         if coloring_changed {
             let _ = writeln!(

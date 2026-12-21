@@ -49,7 +49,7 @@ pub fn trace_orbit(spec: &FractalSpec, x: f64, y: f64, max_steps: usize) -> Orbi
     let params = KernelParams::from_spec(spec, 0.0);
     let (mut zr, mut zi, mut pr, mut pi) = params.init_zp(px, py);
     let limit = max_steps.min(spec.max_iterations as usize).min(2048);
-    let bailout = spec.bailout_sq.max(4.0);
+    let bailout = spec.bailout_sq.max(0.0);
 
     // Formula-specific INIT matching XaoS and `kernels/`.
     let (mut aux_r, mut aux_i) = (0.0_f64, 0.0_f64);
@@ -246,7 +246,6 @@ pub fn trace_orbit(spec: &FractalSpec, x: f64, y: f64, max_steps: usize) -> Orbi
                 let pmag2 = pr * pr + pi * pi;
                 let zmag2 = rp + ip;
                 if pmag2 <= POLE_EPS || zmag2 <= POLE_EPS || !pmag2.is_finite() {
-                    escaped = true;
                     break;
                 }
                 let inv_p = 1.0 / pmag2;
@@ -328,7 +327,7 @@ pub fn trace_orbit(spec: &FractalSpec, x: f64, y: f64, max_steps: usize) -> Orbi
                     zi = 2.0 * zr * zi + pi * zr;
                     zr = rp - ip - 1.0 + pr * zr;
                 } else {
-                    zi = 2.0 * zr * zi;
+                    zi *= 2.0 * zr;
                     zr = rp - ip - 1.0;
                 }
             }
@@ -469,6 +468,7 @@ pub fn trace_orbit(spec: &FractalSpec, x: f64, y: f64, max_steps: usize) -> Orbi
                 }
             }
             FormulaId::Goldsier => {
+                #[allow(clippy::approx_constant)] // XaoS 7-digit literal for exact parity
                 const PHI: f64 = 1.618_033_9;
                 const INV_PHI: f64 = 0.618_033_9;
                 if (pi * zr + (1.0 - pr) * zi) >= pi {

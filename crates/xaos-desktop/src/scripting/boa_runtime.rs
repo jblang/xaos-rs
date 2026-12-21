@@ -160,7 +160,11 @@ impl ScriptHost for NoopScriptHost {
 fn estimate_script_duration(source: &str, localizer: &Localizer) -> Option<f64> {
     let mut ctx = build_sandboxed_context().ok()?;
     let cancel_flag = Arc::new(AtomicBool::new(false));
-    let bridge = Rc::new(RefCell::new(BridgeState::new(cancel_flag)));
+    let bridge = Rc::new(RefCell::new(BridgeState::new(
+        cancel_flag,
+        Rc::new(RefCell::new(Vec::new())),
+        false,
+    )));
     {
         let mut b = bridge.borrow_mut();
         let owned = Localizer::for_locale(localizer.active_locale());
@@ -175,7 +179,11 @@ fn estimate_script_duration(source: &str, localizer: &Localizer) -> Option<f64> 
     bridge.borrow_mut().queued_ops.clear();
 
     let mut noop_host = NoopScriptHost::default();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
     for _ in 0..MAX_DRY_RUN_EVENTS {
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
         let (has_work, next_dt, now) = {
             let b = bridge.borrow();
             (
@@ -284,6 +292,8 @@ enum HostOp {
     },
 }
 
+type I18nLookupFn = Rc<dyn Fn(&str) -> String>;
+
 struct BridgeState {
     clock: VirtualClock,
     pending_resolvers: HashMap<WaitHandle, ResolvingFunctions>,
@@ -297,13 +307,14 @@ struct BridgeState {
     letters_per_sec: f64,
     last_text_chars: usize,
     cancel_flag: Arc<AtomicBool>,
-    logs: Vec<String>,
+    logs: Rc<RefCell<Vec<String>>>,
     cached_locale: String,
-    i18n_lookup: Option<Rc<dyn Fn(&str) -> String>>,
+    i18n_lookup: Option<I18nLookupFn>,
+    is_repl: bool,
 }
 
 impl BridgeState {
-    fn new(cancel_flag: Arc<AtomicBool>) -> Self {
+    fn new(cancel_flag: Arc<AtomicBool>, logs: Rc<RefCell<Vec<String>>>, is_repl: bool) -> Self {
         Self {
             clock: VirtualClock::new(),
             pending_resolvers: HashMap::new(),
@@ -317,9 +328,10 @@ impl BridgeState {
             letters_per_sec: 15.0,
             last_text_chars: 0,
             cancel_flag,
-            logs: Vec::new(),
+            logs,
             cached_locale: String::new(),
             i18n_lookup: None,
+            is_repl,
         }
     }
 
@@ -351,11 +363,12 @@ impl BridgeState {
     }
 
     fn push_log(&mut self, msg: impl Into<String>) {
-        if self.logs.len() >= MAX_LOG_ENTRIES {
-            let overflow = self.logs.len() + 1 - MAX_LOG_ENTRIES;
-            self.logs.drain(0..overflow);
+        let mut logs = self.logs.borrow_mut();
+        if logs.len() >= MAX_LOG_ENTRIES {
+            let overflow = logs.len() + 1 - MAX_LOG_ENTRIES;
+            logs.drain(0..overflow);
         }
-        self.logs.push(msg.into());
+        logs.push(msg.into());
     }
 
     fn drain_ops(&mut self, host: &mut SessionScriptHost<'_>) {
@@ -616,6 +629,31 @@ fn resolved_void(ctx: &mut Context) -> JsResult<JsValue> {
     Ok(p.into())
 }
 
+fn rejected_promise(msg: &str, ctx: &mut Context) -> JsResult<JsValue> {
+    let (p, res) = JsPromise::new_pending(ctx);
+    let err = JsNativeError::error()
+        .with_message(msg.to_owned())
+        .to_opaque(ctx);
+    let _ = res.reject.call(&JsValue::undefined(), &[err.into()], ctx);
+    Ok(p.into())
+}
+
+fn is_repl_bridge() -> JsResult<bool> {
+    with_bridge(|b| Ok(b.is_repl))
+}
+
+fn extract_rejection_reason(promise: &JsPromise, ctx: &mut Context) -> Option<String> {
+    if let PromiseState::Rejected(reason) = promise.state() {
+        let msg = reason
+            .to_string(ctx)
+            .map(|s| s.to_std_string_escaped())
+            .unwrap_or_else(|_| "rejected promise".to_string());
+        Some(msg)
+    } else {
+        None
+    }
+}
+
 fn make_line_handle(line_id: u32, ctx: &mut Context) -> JsResult<JsValue> {
     let morph_fn = NativeFunction::from_copy_closure_with_captures(
         |_this, args, id, ctx| {
@@ -635,20 +673,38 @@ fn make_line_handle(line_id: u32, ctx: &mut Context) -> JsResult<JsValue> {
             } else {
                 EasingKind::SmoothInOut
             };
-            let (end_p0, end_p1) = parse_overlay_points(&target, ctx)?;
+            let has_coords = !target.get(js_string!("x1"), ctx)?.is_undefined()
+                || !target.get(js_string!("y1"), ctx)?.is_undefined()
+                || !target.get(js_string!("x2"), ctx)?.is_undefined()
+                || !target.get(js_string!("y2"), ctx)?.is_undefined();
+            let end_pts_opt = if has_coords {
+                Some(parse_overlay_points(&target, ctx)?)
+            } else {
+                None
+            };
             let end_alpha_val = target.get(js_string!("alpha"), ctx)?;
             let end_alpha_opt = if end_alpha_val.is_undefined() {
                 None
             } else {
-                Some(end_alpha_val.to_number(ctx)? as f32)
+                let a = end_alpha_val.to_number(ctx)? as f32;
+                Some(if a.is_finite() { a.clamp(0.0, 1.0) } else { 1.0 })
             };
 
+            if is_repl_bridge()? {
+                return rejected_promise(
+                    "Async clock animations are not supported in the REPL",
+                    ctx,
+                );
+            }
+
             let (promise, resolvers) = JsPromise::new_pending(ctx);
-            with_bridge(|b| {
+            let found = with_bridge(|b| {
                 let Some(cur) = b.cached_lines.get(id).cloned() else {
-                    let _ = resolvers.resolve.call(&JsValue::undefined(), &[], ctx);
-                    return Ok(());
+                    return Ok(false);
                 };
+                let (end_p0, end_p1) = end_pts_opt
+                    .clone()
+                    .unwrap_or_else(|| (cur.start.clone(), cur.end.clone()));
                 let end_alpha = end_alpha_opt.unwrap_or(cur.alpha);
                 let h = b.clock.schedule_line_morph(
                     *id,
@@ -666,9 +722,12 @@ fn make_line_handle(line_id: u32, ctx: &mut Context) -> JsResult<JsValue> {
                     cached.end = end_p1;
                     cached.alpha = end_alpha;
                 }
-                b.pending_resolvers.insert(h, resolvers);
-                Ok(())
+                b.pending_resolvers.insert(h, resolvers.clone());
+                Ok(true)
             })?;
+            if !found {
+                let _ = resolvers.resolve.call(&JsValue::undefined(), &[], ctx);
+            }
             Ok(promise.into())
         },
         line_id,
@@ -725,6 +784,9 @@ fn build_sandboxed_context() -> JsResult<Context> {
 
     // sleep(seconds)
     let sleep_fn = NativeFunction::from_copy_closure(|_this, args, ctx| {
+        if is_repl_bridge()? {
+            return rejected_promise("sleep() is not supported in the REPL", ctx);
+        }
         let secs = args
             .get_or_undefined(0)
             .to_number(ctx)
@@ -904,6 +966,9 @@ fn build_sandboxed_context() -> JsResult<Context> {
         let end_x = parse_bigfixed_arg(&obj.get(js_string!("x"), ctx)?, frac, ctx)?;
         let end_y = parse_bigfixed_arg(&obj.get(js_string!("y"), ctx)?, frac, ctx)?;
 
+        if is_repl_bridge()? {
+            return rejected_promise("morphView() is not supported in the REPL", ctx);
+        }
         let (promise, resolvers) = JsPromise::new_pending(ctx);
         with_bridge(|b| {
             let start = b.cached_viewport.clone();
@@ -1041,6 +1106,9 @@ fn build_sandboxed_context() -> JsResult<Context> {
         };
         let end_re = parse_bigfixed_arg(&obj.get(js_string!("re"), ctx)?, 4, ctx)?;
         let end_im = parse_bigfixed_arg(&obj.get(js_string!("im"), ctx)?, 4, ctx)?;
+        if is_repl_bridge()? {
+            return rejected_promise("morphJulia() is not supported in the REPL", ctx);
+        }
         let (promise, resolvers) = JsPromise::new_pending(ctx);
         with_bridge(|b| {
             let (sr, si) = b
@@ -1083,6 +1151,9 @@ fn build_sandboxed_context() -> JsResult<Context> {
             EasingKind::SmoothInOut
         };
         let end_rad = deg.to_radians();
+        if is_repl_bridge()? {
+            return rejected_promise("morphAngle() is not supported in the REPL", ctx);
+        }
         let (promise, resolvers) = JsPromise::new_pending(ctx);
         with_bridge(|b| {
             let start = b.cached_angle_rad;
@@ -1114,7 +1185,13 @@ fn build_sandboxed_context() -> JsResult<Context> {
         let manual = if val.is_null() || val.is_undefined() {
             None
         } else {
-            Some(val.to_number(ctx)?.clamp(1.0, 50_000.0) as u32)
+            let n = val.to_number(ctx)?;
+            if !n.is_finite() {
+                return Err(JsNativeError::range()
+                    .with_message("setMaxIterations requires a finite number")
+                    .into());
+            }
+            Some(n.clamp(1.0, 1_000_000.0) as u32)
         };
         with_bridge(|b| {
             b.queued_ops.push(HostOp::SetMaxIterations(manual));
@@ -1124,7 +1201,13 @@ fn build_sandboxed_context() -> JsResult<Context> {
     });
 
     let set_bailout = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let b_sq = args.get_or_undefined(0).to_number(ctx)?.max(4.0);
+        let raw = args.get_or_undefined(0).to_number(ctx)?;
+        if !raw.is_finite() {
+            return Err(JsNativeError::range()
+                .with_message("setBailout requires a finite number")
+                .into());
+        }
+        let b_sq = raw.max(0.0);
         with_bridge(|b| {
             b.queued_ops.push(HostOp::SetBailout(b_sq));
             Ok(())
@@ -1343,6 +1426,9 @@ fn build_sandboxed_context() -> JsResult<Context> {
     });
 
     let wait_complete = NativeFunction::from_copy_closure(|_this, _args, ctx| {
+        if is_repl_bridge()? {
+            return rejected_promise("waitComplete() is not supported in the REPL", ctx);
+        }
         let (promise, resolvers) = JsPromise::new_pending(ctx);
         with_bridge(|b| {
             let h = b.clock.schedule_wait_complete();
@@ -1350,6 +1436,10 @@ fn build_sandboxed_context() -> JsResult<Context> {
             Ok(())
         })?;
         Ok(promise.into())
+    });
+
+    let set_user_formula = NativeFunction::from_copy_closure(|_this, _args, ctx| {
+        rejected_promise("User formulas are not yet implemented", ctx)
     });
 
     let reset = NativeFunction::from_copy_closure(|_this, _args, ctx| {
@@ -1374,6 +1464,7 @@ fn build_sandboxed_context() -> JsResult<Context> {
         .function(get_view, js_string!("getView"), 0)
         .function(morph_view, js_string!("morphView"), 2)
         .function(set_formula, js_string!("setFormula"), 1)
+        .function(set_user_formula, js_string!("setUserFormula"), 1)
         .function(set_plane, js_string!("setPlane"), 1)
         .function(set_julia_mode, js_string!("setJuliaMode"), 1)
         .function(set_fast_julia, js_string!("setFastJulia"), 1)
@@ -1499,7 +1590,7 @@ fn build_sandboxed_context() -> JsResult<Context> {
     }
 
     let set_subtitle = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let text = resolve_localized_text(&args.get_or_undefined(0), ctx)?;
+        let text = resolve_localized_text(args.get_or_undefined(0), ctx)?;
         let char_count = text.chars().count();
         let mut item = TextItem::subtitle(text);
         if let Some(opts) = args.get_or_undefined(1).as_object() {
@@ -1591,6 +1682,9 @@ fn build_sandboxed_context() -> JsResult<Context> {
     });
 
     let text_sleep = NativeFunction::from_copy_closure(|_this, _args, ctx| {
+        if is_repl_bridge()? {
+            return rejected_promise("textSleep() is not supported in the REPL", ctx);
+        }
         let (promise, resolvers) = JsPromise::new_pending(ctx);
         with_bridge(|b| {
             let dur = b.text_sleep_duration();
@@ -1610,7 +1704,7 @@ fn build_sandboxed_context() -> JsResult<Context> {
     });
 
     let notify = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let msg = resolve_localized_text(&args.get_or_undefined(0), ctx)?;
+        let msg = resolve_localized_text(args.get_or_undefined(0), ctx)?;
         let dur_v = args.get_or_undefined(1);
         let duration_secs = if dur_v.is_number() {
             dur_v.to_number(ctx)? as f32
@@ -1647,6 +1741,9 @@ pub struct BoaScriptRuntime {
     script_ctx: Option<Context>,
     repl_ctx: Context,
     bridge: Rc<RefCell<BridgeState>>,
+    repl_bridge: Rc<RefCell<BridgeState>>,
+    logs: Rc<RefCell<Vec<String>>>,
+    top_promise: Option<JsPromise>,
     cancel_flag: Arc<AtomicBool>,
     active_script: Option<(String, String)>,
     total_duration_secs: Option<f64>,
@@ -1663,11 +1760,23 @@ impl Default for BoaScriptRuntime {
 impl BoaScriptRuntime {
     pub fn new() -> Self {
         let cancel_flag = Arc::new(AtomicBool::new(false));
+        let logs = Rc::new(RefCell::new(Vec::new()));
         let repl_ctx = build_sandboxed_context().expect("sandboxed Boa REPL context must build");
         Self {
             script_ctx: None,
             repl_ctx,
-            bridge: Rc::new(RefCell::new(BridgeState::new(Arc::clone(&cancel_flag)))),
+            bridge: Rc::new(RefCell::new(BridgeState::new(
+                Arc::clone(&cancel_flag),
+                Rc::clone(&logs),
+                false,
+            ))),
+            repl_bridge: Rc::new(RefCell::new(BridgeState::new(
+                Arc::clone(&cancel_flag),
+                Rc::clone(&logs),
+                true,
+            ))),
+            logs,
+            top_promise: None,
             cancel_flag,
             active_script: None,
             total_duration_secs: None,
@@ -1715,11 +1824,11 @@ impl BoaScriptRuntime {
     }
 
     pub fn logs(&self) -> Vec<String> {
-        self.bridge.borrow().logs.clone()
+        self.logs.borrow().clone()
     }
 
     pub fn clear_logs(&mut self) {
-        self.bridge.borrow_mut().logs.clear();
+        self.logs.borrow_mut().clear();
     }
 
     pub fn pause(&mut self) {
@@ -1749,6 +1858,7 @@ impl BoaScriptRuntime {
         b.last_text_chars = 0;
         b.letters_per_sec = 15.0;
         b.clock.reset();
+        self.top_promise = None;
         self.script_ctx = None;
         self.running = false;
         self.active_script = None;
@@ -1800,18 +1910,39 @@ impl BoaScriptRuntime {
         let wrapped = format!("(async () => {{\n{src_s}\n}})();");
         let _guard = BridgeGuard::enter(&self.bridge);
         let eval_res = ctx.eval(Source::from_bytes(wrapped.as_bytes()));
-        if let Err(err) = eval_res {
-            let msg = format!("Script error: {err}");
-            self.bridge.borrow_mut().push_log(msg.clone());
-            self.last_error = Some(msg.clone());
-            self.running = false;
-            self.total_duration_secs = None;
-            return Err(msg);
-        }
+        let top_promise = match eval_res {
+            Ok(val) => val
+                .as_object()
+                .and_then(|obj| JsPromise::from_object(obj.clone()).ok()),
+            Err(err) => {
+                drop(_guard);
+                let msg = format!("Script error: {err}");
+                self.bridge.borrow_mut().push_log(msg.clone());
+                self.last_error = Some(msg.clone());
+                self.top_promise = None;
+                self.running = false;
+                self.total_duration_secs = None;
+                return Err(msg);
+            }
+        };
         if let Err(err) = ctx.run_jobs() {
             let msg = format!("Script job error: {err}");
             self.bridge.borrow_mut().push_log(msg.clone());
-            self.last_error = Some(msg.clone());
+            self.last_error = Some(msg);
+        }
+        if let Some(ref p) = top_promise {
+            if let Some(reason) = extract_rejection_reason(p, &mut ctx) {
+                drop(_guard);
+                let msg = format!("Script error: {reason}");
+                self.bridge.borrow_mut().push_log(msg.clone());
+                self.last_error = Some(msg.clone());
+                overlay.push_toast(msg.clone(), 5.0);
+                self.top_promise = None;
+                self.script_ctx = None;
+                self.running = false;
+                self.total_duration_secs = None;
+                return Err(msg);
+            }
         }
         drop(_guard);
 
@@ -1832,6 +1963,7 @@ impl BoaScriptRuntime {
             };
         }
         self.active_script = Some((title_s, src_s));
+        self.top_promise = if has_work { top_promise } else { None };
         self.script_ctx = if has_work { Some(ctx) } else { None };
         self.running = has_work;
         Ok(())
@@ -1934,10 +2066,28 @@ impl BoaScriptRuntime {
                 self.bridge.borrow_mut().push_log(msg.clone());
                 self.last_error = Some(msg);
             }
+            let rejected = self
+                .top_promise
+                .as_ref()
+                .and_then(|p| extract_rejection_reason(p, ctx));
             drop(_guard);
 
             let mut host = SessionScriptHost::new(session, overlay);
             self.bridge.borrow_mut().drain_ops(&mut host);
+
+            if let Some(reason) = rejected {
+                let msg = format!("Script error: {reason}");
+                self.bridge.borrow_mut().push_log(msg.clone());
+                self.last_error = Some(msg.clone());
+                overlay.push_toast(msg, 5.0);
+                let mut b = self.bridge.borrow_mut();
+                b.pending_resolvers.clear();
+                b.clock.reset();
+                self.top_promise = None;
+                self.script_ctx = None;
+                self.running = false;
+                return false;
+            }
         }
 
         let has_work = {
@@ -1946,6 +2096,7 @@ impl BoaScriptRuntime {
         };
         if !has_work {
             self.running = false;
+            self.top_promise = None;
             self.script_ctx = None;
         }
         has_work
@@ -1961,7 +2112,7 @@ impl BoaScriptRuntime {
     ) -> Result<String, String> {
         self.cancel_flag.store(false, Ordering::Release);
         {
-            let mut b = self.bridge.borrow_mut();
+            let mut b = self.repl_bridge.borrow_mut();
             let host = SessionScriptHost::new(session, overlay);
             b.sync_from_host(&host, localizer);
             b.push_log(format!("> {code}"));
@@ -1989,7 +2140,7 @@ impl BoaScriptRuntime {
             trimmed.to_string()
         };
 
-        let _guard = BridgeGuard::enter(&self.bridge);
+        let _guard = BridgeGuard::enter(&self.repl_bridge);
         let res = self.repl_ctx.eval(Source::from_bytes(src_text.as_bytes()));
         let _ = self.repl_ctx.run_jobs();
         let out_str = match res {
@@ -2005,7 +2156,7 @@ impl BoaScriptRuntime {
                                     .unwrap_or_else(|_| "rejected promise".to_string());
                                 drop(_guard);
                                 let full = format!("Error: {msg}");
-                                self.bridge.borrow_mut().push_log(full.clone());
+                                self.repl_bridge.borrow_mut().push_log(full.clone());
                                 return Err(full);
                             }
                             PromiseState::Pending => raw_val,
@@ -2027,15 +2178,15 @@ impl BoaScriptRuntime {
             Err(err) => {
                 drop(_guard);
                 let msg = format!("Error: {err}");
-                self.bridge.borrow_mut().push_log(msg.clone());
+                self.repl_bridge.borrow_mut().push_log(msg.clone());
                 return Err(msg);
             }
         };
         drop(_guard);
 
         let mut host = SessionScriptHost::new(session, overlay);
-        self.bridge.borrow_mut().drain_ops(&mut host);
-        self.bridge.borrow_mut().push_log(format!("<- {out_str}"));
+        self.repl_bridge.borrow_mut().drain_ops(&mut host);
+        self.repl_bridge.borrow_mut().push_log(format!("<- {out_str}"));
         Ok(out_str)
     }
 }
@@ -2448,7 +2599,10 @@ mod tests {
                 rest = &after[end..];
             }
         }
-        assert!(total_dicts > 900, "expected >900 subtitle dicts, got {total_dicts}");
+        assert!(
+            total_dicts > 750,
+            "expected >750 subtitle dicts after pruning unlinked tutorials, got {total_dicts}"
+        );
 
         let mset = crate::bundled_assets::find_bundled_tutorial("mset").expect("mset");
         let en_text = "Undoubtedly the most famous fractal is..";
@@ -2491,5 +2645,77 @@ mod tests {
         )
         .expect("mset loads in zh-TW");
         assert_ne!(overlay_zh.subtitles[0].text, overlay_tw.subtitles[0].text);
+    }
+
+    #[test]
+    fn boa_repl_isolated_from_script_and_async_errors_reported() {
+        let mut rt = BoaScriptRuntime::new();
+        let mut session = SessionController::new();
+        let mut overlay = OverlayScene::new();
+        let loc = Localizer::for_locale("en-US");
+
+        // Async script throw on startup returns Err and populates last_error.
+        let err = rt.load_script(
+            "bad-start",
+            "throw new Error('startup boom');",
+            &mut session,
+            &mut overlay,
+            &loc,
+        );
+        assert!(err.is_err());
+        assert!(rt.last_error().is_some_and(|e| e.contains("startup boom")));
+
+        // Async script throw after await sets last_error and stops cleanly.
+        rt.load_script(
+            "bad-later",
+            "await sleep(0.2); throw new Error('later boom');",
+            &mut session,
+            &mut overlay,
+            &loc,
+        )
+        .expect("loads before deferred throw");
+        assert!(rt.is_running());
+
+        // REPL await sleep(0.1) while script is active must not corrupt/leak into script bridge.
+        let repl_res = rt.eval_repl("await sleep(0.1)", &mut session, &mut overlay, &loc);
+        assert!(repl_res.is_err());
+        assert!(rt.is_running());
+
+        // setUserFormula returns a rejected promise with clear message.
+        let uf_res = rt.eval_repl(
+            "await xaos.setUserFormula('z^2+c')",
+            &mut session,
+            &mut overlay,
+            &loc,
+        );
+        assert!(uf_res.is_err_and(|e| e.contains("not yet implemented")));
+
+        // Advance active script to the deferred throw.
+        let still = rt.tick(0.25, &mut session, &mut overlay, &loc, true);
+        assert!(!still);
+        assert!(rt.last_error().is_some_and(|e| e.contains("later boom")));
+
+        // Partial line.morphTo({ alpha: 0 }) preserves existing coordinates.
+        rt.load_script(
+            "line-partial",
+            "const l = overlay.addLine({ x1: 0.2, y1: 0.3, x2: 0.8, y2: 0.7 }); await l.morphTo({ alpha: 0 }, { duration: 0.2 });",
+            &mut session,
+            &mut overlay,
+            &loc,
+        )
+        .expect("loads partial morph");
+        rt.tick(0.2, &mut session, &mut overlay, &loc, true);
+        assert_eq!(overlay.lines.len(), 1);
+        assert!((overlay.lines[0].alpha).abs() < 1e-5);
+        match (&overlay.lines[0].start, &overlay.lines[0].end) {
+            (
+                OverlayPoint::Screen { x: x1, y: y1 },
+                OverlayPoint::Screen { x: x2, y: y2 },
+            ) => {
+                assert!((*x1 - 0.2).abs() < 1e-6 && (*y1 - 0.3).abs() < 1e-6);
+                assert!((*x2 - 0.8).abs() < 1e-6 && (*y2 - 0.7).abs() < 1e-6);
+            }
+            _ => panic!("expected screen coordinates preserved"),
+        }
     }
 }

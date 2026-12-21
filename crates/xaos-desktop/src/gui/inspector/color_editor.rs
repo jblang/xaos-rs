@@ -903,6 +903,6 @@ mod tests {
             .handle_drop(&DroppedFile::from_bytes("legacy.pal", pal_bytes), &mut session)
             .expect("pal drop must succeed");
         assert!(matches!(out2, DropOutcome::Handled(Some(_))));
-        assert_eq!(session.active_palette_spec().stops.len(), 31);
+        assert_eq!(session.active_palette_spec().stops.len(), 30);
     }
 }

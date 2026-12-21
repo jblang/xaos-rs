@@ -42,15 +42,16 @@ enum OrbitJob {
         job_id: u64,
         formula: PerturbFormula,
         mode: FractalMode,
-        rect: ComplexRect,
+        rect: Box<ComplexRect>,
         max_iterations: u32,
         bailout_sq: f64,
         pert_scale: f64,
+        rotation_rad: f64,
         cancel: Arc<AtomicBool>,
     },
     Extend {
         job_id: u64,
-        orbit: ReferenceOrbit,
+        orbit: Box<ReferenceOrbit>,
         new_max_iterations: u32,
         bailout_sq: f64,
         cancel: Arc<AtomicBool>,
@@ -106,6 +107,9 @@ impl OrbitWorker {
                         bailout_sq,
                         cancel,
                     } => {
+                        if cancel.load(Ordering::Relaxed) {
+                            continue;
+                        }
                         if let Some(orbit) = ReferenceOrbit::compute_for_formula(
                             formula,
                             &mode,
@@ -128,8 +132,12 @@ impl OrbitWorker {
                         max_iterations,
                         bailout_sq,
                         pert_scale,
+                        rotation_rad,
                         cancel,
                     } => {
+                        if cancel.load(Ordering::Relaxed) {
+                            continue;
+                        }
                         if let Some((orbit, _, _)) = compute_best_reference_orbit_cancellable(
                             formula,
                             &mode,
@@ -137,6 +145,7 @@ impl OrbitWorker {
                             max_iterations,
                             bailout_sq,
                             pert_scale,
+                            rotation_rad,
                             Some(&cancel),
                         ) {
                             if !cancel.load(Ordering::Relaxed) {
@@ -151,10 +160,13 @@ impl OrbitWorker {
                         bailout_sq,
                         cancel,
                     } => {
+                        if cancel.load(Ordering::Relaxed) {
+                            continue;
+                        }
                         if orbit.extend_cancellable(new_max_iterations, bailout_sq, Some(&cancel))
                             && !cancel.load(Ordering::Relaxed)
                         {
-                            let _ = result_tx.send((job_id, orbit));
+                            let _ = result_tx.send((job_id, *orbit));
                         }
                     }
                     OrbitJob::Shutdown => break,
@@ -181,21 +193,26 @@ impl OrbitWorker {
         let cancel = Arc::new(AtomicBool::new(false));
         let job_id = self.latest_job_id;
         if let Some(tx) = &self.job_tx {
-            let _ = tx.send(OrbitJob::Compute {
-                job_id,
-                formula,
-                mode,
-                c_re,
-                c_im,
-                max_iterations,
-                bailout_sq,
-                cancel: Arc::clone(&cancel),
-            });
-            self.active_cancel = Some(cancel);
-            self.in_flight = true;
+            if tx
+                .send(OrbitJob::Compute {
+                    job_id,
+                    formula,
+                    mode,
+                    c_re,
+                    c_im,
+                    max_iterations,
+                    bailout_sq,
+                    cancel: Arc::clone(&cancel),
+                })
+                .is_ok()
+            {
+                self.active_cancel = Some(cancel);
+                self.in_flight = true;
+            }
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn submit_compute_best(
         &mut self,
         formula: PerturbFormula,
@@ -204,6 +221,7 @@ impl OrbitWorker {
         max_iterations: u32,
         bailout_sq: f64,
         pert_scale: f64,
+        rotation_rad: f64,
     ) {
         self.ensure_started();
         self.cancel_in_flight();
@@ -211,18 +229,23 @@ impl OrbitWorker {
         let cancel = Arc::new(AtomicBool::new(false));
         let job_id = self.latest_job_id;
         if let Some(tx) = &self.job_tx {
-            let _ = tx.send(OrbitJob::ComputeBest {
-                job_id,
-                formula,
-                mode,
-                rect,
-                max_iterations,
-                bailout_sq,
-                pert_scale,
-                cancel: Arc::clone(&cancel),
-            });
-            self.active_cancel = Some(cancel);
-            self.in_flight = true;
+            if tx
+                .send(OrbitJob::ComputeBest {
+                    job_id,
+                    formula,
+                    mode,
+                    rect: Box::new(rect),
+                    max_iterations,
+                    bailout_sq,
+                    pert_scale,
+                    rotation_rad,
+                    cancel: Arc::clone(&cancel),
+                })
+                .is_ok()
+            {
+                self.active_cancel = Some(cancel);
+                self.in_flight = true;
+            }
         }
     }
 
@@ -238,15 +261,19 @@ impl OrbitWorker {
         let cancel = Arc::new(AtomicBool::new(false));
         let job_id = self.latest_job_id;
         if let Some(tx) = &self.job_tx {
-            let _ = tx.send(OrbitJob::Extend {
-                job_id,
-                orbit,
-                new_max_iterations,
-                bailout_sq,
-                cancel: Arc::clone(&cancel),
-            });
-            self.active_cancel = Some(cancel);
-            self.in_flight = true;
+            if tx
+                .send(OrbitJob::Extend {
+                    job_id,
+                    orbit: Box::new(orbit),
+                    new_max_iterations,
+                    bailout_sq,
+                    cancel: Arc::clone(&cancel),
+                })
+                .is_ok()
+            {
+                self.active_cancel = Some(cancel);
+                self.in_flight = true;
+            }
         }
     }
 
@@ -261,11 +288,23 @@ impl OrbitWorker {
     pub(super) fn try_recv(&mut self) -> Option<ReferenceOrbit> {
         let rx = self.result_rx.as_ref()?;
         let mut latest = None;
-        while let Ok((job_id, orbit)) = rx.try_recv() {
-            if job_id == self.latest_job_id {
-                latest = Some(orbit);
-                self.in_flight = false;
-                self.active_cancel = None;
+        loop {
+            match rx.try_recv() {
+                Ok((job_id, orbit)) => {
+                    if job_id == self.latest_job_id {
+                        latest = Some(orbit);
+                        self.in_flight = false;
+                        self.active_cancel = None;
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.in_flight = false;
+                    self.active_cancel = None;
+                    self.job_tx = None;
+                    self.result_rx = None;
+                    break;
+                }
             }
         }
         latest
@@ -298,14 +337,23 @@ pub(super) fn compute_best_reference_orbit(
     max_iter: u32,
     bailout_sq: f64,
     pert_scale: f64,
+    rotation_rad: f64,
 ) -> (ReferenceOrbit, f64, f64) {
     compute_best_reference_orbit_cancellable(
-        formula, mode, rect, max_iter, bailout_sq, pert_scale, None,
+        formula,
+        mode,
+        rect,
+        max_iter,
+        bailout_sq,
+        pert_scale,
+        rotation_rad,
+        None,
     )
     .unwrap()
 }
 
 /// Cancellable variant of [`compute_best_reference_orbit`] for background worker execution.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn compute_best_reference_orbit_cancellable(
     formula: PerturbFormula,
     mode: &FractalMode,
@@ -313,6 +361,7 @@ pub(super) fn compute_best_reference_orbit_cancellable(
     max_iter: u32,
     bailout_sq: f64,
     pert_scale: f64,
+    rotation_rad: f64,
     cancel: Option<&AtomicBool>,
 ) -> Option<(ReferenceOrbit, f64, f64)> {
     let mut best_orbit = ReferenceOrbit::compute_for_formula(
@@ -326,6 +375,7 @@ pub(super) fn compute_best_reference_orbit_cancellable(
     )?;
     let mut best_dx = 0.0_f64;
     let mut best_dy = 0.0_f64;
+    let (sin_r, cos_r) = rotation_rad.sin_cos();
 
     if best_orbit.escaped {
         let probe_and_update = |best_orbit: &mut ReferenceOrbit,
@@ -337,7 +387,7 @@ pub(super) fn compute_best_reference_orbit_cancellable(
                                 ry: f64,
                                 grid_n: usize|
          -> bool {
-            if cancel.map_or(false, |f| f.load(Ordering::Relaxed)) {
+            if cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
                 return false;
             }
             let eval = PerturbationEvaluator::new(
@@ -346,14 +396,16 @@ pub(super) fn compute_best_reference_orbit_cancellable(
             let mut best_score: Option<(bool, u32, f64, f64, f64)> = None;
             let denom = (grid_n - 1) as f64;
             for iy in 0..grid_n {
-                if cancel.map_or(false, |f| f.load(Ordering::Relaxed)) {
+                if cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
                     return false;
                 }
                 let fy = -1.0 + 2.0 * (iy as f64 / denom);
-                let dy = cy_off + fy * ry;
+                let udy = fy * ry;
                 for ix in 0..grid_n {
                     let fx = -1.0 + 2.0 * (ix as f64 / denom);
-                    let dx = cx_off + fx * rx;
+                    let udx = fx * rx;
+                    let dx = cx_off + (udx * cos_r - udy * sin_r);
+                    let dy = cy_off + (udx * sin_r + udy * cos_r);
                     let (it, exhausted) = eval.evaluate_iterations(dx, dy);
                     let dist2 = dx * dx + dy * dy;
                     let better = match best_score {

@@ -340,12 +340,14 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
     let center_x = BigFixed::from_decimal_str(&x_s, frac)?;
     let center_y = BigFixed::from_decimal_str(&y_s, frac)?;
 
-    let mut state = SessionState::default();
-    state.viewport = Viewport {
-        center_x,
-        center_y,
-        span_x,
-        span_y,
+    let mut state = SessionState {
+        viewport: Viewport {
+            center_x,
+            center_y,
+            span_x,
+            span_y,
+        },
+        ..SessionState::default()
     };
 
     if let Some(fs) = formula_str {
@@ -375,9 +377,12 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
     if let Some(deg) = angle_deg {
         if deg.is_finite() {
             let rad = deg.to_radians();
+            let wrapped = rad.rem_euclid(core::f64::consts::TAU);
             state.angle_rad = rad;
-            if rad.abs() > 1e-9 {
-                state.filters.rotate.angle_rad = rad;
+            state.filters.rotate.angle_rad = rad;
+            if wrapped > 1e-9 && (core::f64::consts::TAU - wrapped) > 1e-9 {
+                state.filters.rotate.enabled = true;
+                state.filters.rotate.mode = crate::filters::RotateMode::ExactAnalytic;
             }
         }
     }
@@ -398,7 +403,7 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
         }
     }
     if let Some(b) = bailout {
-        if b.is_finite() && b >= 4.0 {
+        if b.is_finite() && b >= 0.0 {
             state.calculation.bailout_radius_sq = b;
         }
     }
@@ -583,16 +588,18 @@ mod tests {
             let cx_s = random_decimal_coord(&mut rng, frac_digits);
             let cy_s = random_decimal_coord(&mut rng, frac_digits);
 
-            let mut orig = SessionState::default();
-            orig.viewport = Viewport {
-                center_x: BigFixed::from_decimal_str(&cx_s, frac).unwrap(),
-                center_y: BigFixed::from_decimal_str(&cy_s, frac).unwrap(),
-                span_x: span,
-                span_y: span,
+            let mut orig = SessionState {
+                viewport: Viewport {
+                    center_x: BigFixed::from_decimal_str(&cx_s, frac).unwrap(),
+                    center_y: BigFixed::from_decimal_str(&cy_s, frac).unwrap(),
+                    span_x: span,
+                    span_y: span,
+                },
+                formula: FormulaId::ALL[(rng.next_u64() as usize) % FormulaId::ALL.len()],
+                plane: PlaneTransform::ALL[(rng.next_u64() as usize) % PlaneTransform::ALL.len()],
+                angle_rad: ((rng.next_f64() * 360.0) - 180.0).to_radians(),
+                ..SessionState::default()
             };
-            orig.formula = FormulaId::ALL[(rng.next_u64() as usize) % FormulaId::ALL.len()];
-            orig.plane = PlaneTransform::ALL[(rng.next_u64() as usize) % PlaneTransform::ALL.len()];
-            orig.angle_rad = ((rng.next_f64() * 360.0) - 180.0).to_radians();
             orig.palette.coloring.out_mode =
                 OutColorMode::ALL[(rng.next_u64() as usize) % OutColorMode::ALL.len()];
             orig.palette.coloring.in_mode =

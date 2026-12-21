@@ -338,26 +338,32 @@ impl ZoomEngine {
         let use_perturbation = self.spec.supports_perturbation()
             && (self.force_perturbation || pixel_step < PERTURBATION_PIXEL_STEP_THRESHOLD);
         let (use_periodicity, periodicity_tolerance) =
-            self.effective_periodicity(&rect, width, height, use_perturbation);
+            self.effective_periodicity(rect, width, height, use_perturbation);
         let pert_scale = if rect.half_width < RESCALE_SPAN_THRESHOLD {
             rect.half_width.max(1e-260)
         } else {
             1.0
         };
-        let (ref_dx, ref_dy) = if use_perturbation {
-            if let Some(ref orbit) = self.cached_orbit {
-                (
-                    orbit.c_re.sub_to_f64(&rect.origin_x),
-                    orbit.c_im.sub_to_f64(&rect.origin_y),
-                )
-            } else {
-                (0.0, 0.0)
-            }
+        let pf = PerturbFormula::from_formula_id(self.spec.formula);
+        let is_julia = self.spec.mode.is_julia();
+        let orbit_compatible = use_perturbation
+            && pf.is_some()
+            && self.cached_orbit.as_ref().is_some_and(|o| {
+                o.formula == pf.unwrap()
+                    && o.is_julia == is_julia
+                    && o.max_iterations >= self.spec.max_iterations
+            });
+        let (ref_dx, ref_dy) = if orbit_compatible {
+            let orbit = self.cached_orbit.as_ref().unwrap();
+            (
+                orbit.c_re.sub_to_f64(&rect.origin_x),
+                orbit.c_im.sub_to_f64(&rect.origin_y),
+            )
         } else {
             (0.0, 0.0)
         };
         let evaluator = build_pixel_evaluator(
-            use_perturbation && self.cached_orbit.is_some(),
+            orbit_compatible,
             &self.spec,
             periodicity_tolerance,
             rect.origin_x.to_f64(),
@@ -378,6 +384,11 @@ impl ZoomEngine {
         let wrapped_phase = self.palette_phase.rem_euclid(palette.cycle_len() as f32);
         let x_step = rect.width() / width as f64;
         let y_step = rect.height() / height as f64;
+        let use_prev_offsets = self.has_valid_frame
+            && self.prev_x_offsets.len() == width
+            && self.prev_y_offsets.len() == height;
+        let prev_x = &self.prev_x_offsets;
+        let prev_y = &self.prev_y_offsets;
         let sub_n = match config.mode {
             AntialiasMode::Adaptive | AntialiasMode::Ssaa2x2 => 2usize,
             AntialiasMode::Ssaa4x4 => 4usize,
@@ -387,13 +398,21 @@ impl ZoomEngine {
         self.worker_pool
             .par_chunks_mut(&mut out_pixels[..len], width, |y, row| {
                 let row_off = y * width;
-                let base_dy = -rect.half_height + y as f64 * y_step;
+                let base_dy = if use_prev_offsets {
+                    prev_y[y]
+                } else {
+                    -rect.half_height + y as f64 * y_step
+                };
                 let mut taps = [0u32; 16];
                 for (x, out) in row.iter_mut().enumerate() {
                     if adaptive && mask_ro[row_off + x] == 0 {
                         continue;
                     }
-                    let base_dx = -rect.half_width + x as f64 * x_step;
+                    let base_dx = if use_prev_offsets {
+                        prev_x[x]
+                    } else {
+                        -rect.half_width + x as f64 * x_step
+                    };
                     let mut count = 0usize;
                     for sy in 0..sub_n {
                         let oy = ((sy as f64 + 0.5) / sub_n as f64 - 0.5) * y_step;
@@ -557,53 +576,49 @@ impl ZoomEngine {
         let old = self.coloring;
         self.coloring = coloring;
 
+        let n = self.width * self.height;
+        let mut need_reset = false;
+        let mut need_recolor = false;
+
         if !old.needs_aux() && coloring.needs_aux() {
-            let n = self.width * self.height;
-            let need_de = coloring.needs_dist_est();
-            self.curr_aux.ensure_len_with_de(n, need_de);
-            self.prev_aux.ensure_len_with_de(n, need_de);
+            self.curr_aux.ensure_len_with_de(n, coloring.needs_dist_est());
+            self.prev_aux.ensure_len_with_de(n, coloring.needs_dist_est());
             self.keyframes.clear();
-            self.needs_full_reset = true;
-            self.pending_iter_increase = false;
-            self.refine_next_row = 0;
+            need_reset = true;
         } else if old.needs_aux() && !coloring.needs_aux() {
             self.curr_aux.deallocate();
             self.prev_aux.deallocate();
             self.keyframes.clear();
-            if self.has_valid_frame {
-                self.resolve_pixels();
-            } else {
-                self.pixels_dirty = true;
-            }
+            need_recolor = true;
         } else if !old.needs_dist_est() && coloring.needs_dist_est() {
-            let n = self.width * self.height;
             self.curr_aux.ensure_len_with_de(n, true);
             self.prev_aux.ensure_len_with_de(n, true);
             self.keyframes.clear();
-            self.needs_full_reset = true;
-            self.pending_iter_increase = false;
-            self.refine_next_row = 0;
+            need_reset = true;
         } else if old.needs_dist_est() && !coloring.needs_dist_est() {
             self.curr_aux.deallocate_dist_est();
             self.prev_aux.deallocate_dist_est();
             self.keyframes.clear();
+            need_recolor = true;
+        }
+
+        if coloring.needs_aux() && !old.disables_periodicity() && coloring.disables_periodicity() {
+            // Switching from solid interior (`Zero`) to an interior coloring mode requires
+            // non-shortcut final orbit coordinates for interior pixels.
+            self.keyframes.clear();
+            need_reset = true;
+        }
+
+        if need_reset {
+            self.needs_full_reset = true;
+            self.pending_iter_increase = false;
+            self.refine_next_row = 0;
+        } else if need_recolor || self.has_valid_frame {
             if self.has_valid_frame {
                 self.resolve_pixels();
             } else {
                 self.pixels_dirty = true;
             }
-        } else if coloring.needs_aux()
-            && !old.disables_periodicity()
-            && coloring.disables_periodicity()
-        {
-            // Switching from solid interior (`Zero`) to an interior coloring mode requires
-            // non-shortcut final orbit coordinates for interior pixels.
-            self.keyframes.clear();
-            self.needs_full_reset = true;
-            self.pending_iter_increase = false;
-            self.refine_next_row = 0;
-        } else if self.has_valid_frame {
-            self.resolve_pixels();
         } else {
             self.pixels_dirty = true;
         }
@@ -700,7 +715,7 @@ impl ZoomEngine {
                             } else {
                                 palette_continuous(
                                     palette,
-                                    sample.iter as f32 + zim_slice[idx],
+                                    palette.fast_mod_cycle(sample.iter) as f32 + zim_slice[idx],
                                     wrapped_phase,
                                 )
                             };
@@ -729,7 +744,7 @@ impl ZoomEngine {
                             } else {
                                 palette_continuous(
                                     palette,
-                                    sample.iter as f32 + zre_slice[idx],
+                                    palette.fast_mod_cycle(sample.iter) as f32 + zre_slice[idx],
                                     wrapped_phase,
                                 )
                             };
@@ -850,6 +865,15 @@ impl ZoomEngine {
         if self.has_valid_frame && clamped > old {
             self.pending_iter_increase = true;
             self.refine_next_row = 0;
+        } else if self.has_valid_frame && clamped < old {
+            for s in &mut self.curr_samples {
+                if !s.is_interior() && s.iter > clamped {
+                    *s = FractalSample::interior();
+                }
+            }
+            self.pending_iter_increase = false;
+            self.refine_next_row = 0;
+            self.pixels_dirty = true;
         }
     }
 
@@ -928,7 +952,10 @@ impl ZoomEngine {
     fn ensure_reference_orbit(&mut self, rect: &ComplexRect, interactive: bool) -> (f64, f64) {
         if let Some(new_orbit) = self.orbit_worker.try_recv() {
             self.cached_orbit = Some(new_orbit);
-            self.prev_ref_exhausted = false;
+            if self.prev_ref_exhausted {
+                self.needs_full_reset = true;
+                self.prev_ref_exhausted = false;
+            }
         }
 
         let max_iter = self.spec.max_iterations;
@@ -970,20 +997,25 @@ impl ZoomEngine {
                             max_iter,
                             bailout_sq,
                             pert_scale,
+                            self.exact_rotation_rad,
                         );
                     }
                 }
                 return (dx, dy);
             }
 
-            // Non-interactive (settled) frame: extend unescaped orbit incrementally in place!
+            // Non-interactive (settled) frame: cancel stale async job before sync extension.
             if in_range && good_prec && !good_iter && !orbit.escaped {
-                orbit.extend(max_iter, bailout_sq);
+                self.orbit_worker.cancel_in_flight();
+                if let Some(orbit) = self.cached_orbit.as_mut() {
+                    orbit.extend(max_iter, bailout_sq);
+                }
                 return (dx, dy);
             }
         }
 
         // Compute synchronously (first entry into perturbation mode or settled frame).
+        self.orbit_worker.cancel_in_flight();
         let (best_orbit, best_dx, best_dy) = compute_best_reference_orbit(
             pf,
             &self.spec.mode,
@@ -991,6 +1023,7 @@ impl ZoomEngine {
             max_iter,
             bailout_sq,
             pert_scale,
+            self.exact_rotation_rad,
         );
         self.cached_orbit = Some(best_orbit);
         self.prev_ref_exhausted = false;
@@ -1037,21 +1070,24 @@ impl ZoomEngine {
                 let new_cy = rect.origin_y.add_f64(cur_dy);
                 let pf = PerturbFormula::from_formula_id(self.spec.formula)
                     .unwrap_or(PerturbFormula::Mandel);
-                let deeper = ReferenceOrbit::compute_for_formula(
+                self.orbit_worker.cancel_in_flight();
+                let Some(deeper) = ReferenceOrbit::compute_for_formula(
                     pf,
                     &self.spec.mode,
                     &new_cx,
                     &new_cy,
                     self.spec.max_iterations,
                     self.spec.bailout_sq,
-                    None,
-                )
-                .unwrap();
+                    cancel,
+                ) else {
+                    was_cancelled = true;
+                    break;
+                };
                 stats.ref_orbit_len = deeper.len();
                 self.cached_orbit = Some(deeper);
             }
 
-            let orbit_escaped = self.cached_orbit.as_ref().map_or(false, |o| o.escaped);
+            let orbit_escaped = self.cached_orbit.as_ref().is_some_and(|o| o.escaped);
             let tracker = ExhaustionTracker::new();
             let exhaustion_opt = (use_perturbation && orbit_escaped).then_some(&tracker);
             let evaluator = build_pixel_evaluator(
@@ -1135,21 +1171,24 @@ impl ZoomEngine {
                 let new_cy = rect.origin_y.add_f64(cur_dy);
                 let pf = PerturbFormula::from_formula_id(self.spec.formula)
                     .unwrap_or(PerturbFormula::Mandel);
-                let deeper = ReferenceOrbit::compute_for_formula(
+                self.orbit_worker.cancel_in_flight();
+                let Some(deeper) = ReferenceOrbit::compute_for_formula(
                     pf,
                     &self.spec.mode,
                     &new_cx,
                     &new_cy,
                     self.spec.max_iterations,
                     self.spec.bailout_sq,
-                    None,
-                )
-                .unwrap();
+                    cancel,
+                ) else {
+                    was_cancelled = true;
+                    break;
+                };
                 stats.ref_orbit_len = deeper.len();
                 self.cached_orbit = Some(deeper);
             }
 
-            let orbit_escaped = self.cached_orbit.as_ref().map_or(false, |o| o.escaped);
+            let orbit_escaped = self.cached_orbit.as_ref().is_some_and(|o| o.escaped);
             let tracker = ExhaustionTracker::new();
             let exhaustion_opt = (use_perturbation && orbit_escaped).then_some(&tracker);
             let evaluator = build_pixel_evaluator(
@@ -1426,7 +1465,7 @@ impl ZoomEngine {
                 self.y_plan.mirror_target[y] = NONE_SLOT;
             }
 
-            let mut reset_cancelled = false;
+            let reset_cancelled;
             if aux_active {
                 let (total_eval, cxl) = self.render_full_aux_with_retry(
                     &rect,
@@ -1489,8 +1528,13 @@ impl ZoomEngine {
                 let x_coords = &self.x_plan.coords;
                 let y_coords = &self.y_plan.coords;
                 let target_slice = &mut self.curr_samples[..calc_rows * width];
+                let cancelled_flag = AtomicBool::new(false);
                 self.worker_pool
                     .par_chunks_mut(target_slice, width, |row_idx, row_out| {
+                        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                            cancelled_flag.store(true, Ordering::Relaxed);
+                            return;
+                        }
                         let dy = y_coords[row_idx];
                         let mut x = 0usize;
                         while x + 4 <= width {
@@ -1514,6 +1558,7 @@ impl ZoomEngine {
                             x += 1;
                         }
                     });
+                reset_cancelled = cancelled_flag.load(Ordering::Relaxed);
 
                 let mut mirrored_rows = 0usize;
                 if sym_rows {
@@ -1689,7 +1734,7 @@ impl ZoomEngine {
         );
 
         // === STEP 3: EVALUATE NEW ROWS & COLUMNS (SIMD + MULTITHREADED) ===
-        let orbit_escaped = self.cached_orbit.as_ref().map_or(false, |o| o.escaped);
+        let orbit_escaped = self.cached_orbit.as_ref().is_some_and(|o| o.escaped);
         let tracker = ExhaustionTracker::new();
         let exhaustion_opt = if use_perturbation && orbit_escaped {
             Some(&tracker)
@@ -1756,7 +1801,7 @@ impl ZoomEngine {
 
         // === STEP 4b: TIME-SLICED INTERIOR REFINEMENT AFTER ITERATION INCREASE ===
         let orbit_ready = !use_perturbation
-            || self.cached_orbit.as_ref().map_or(false, |o| {
+            || self.cached_orbit.as_ref().is_some_and(|o| {
                 o.max_iterations >= self.spec.max_iterations || o.escaped
             });
         if self.pending_iter_increase && !stats.incomplete && orbit_ready {
@@ -1828,7 +1873,9 @@ impl ZoomEngine {
                     stats.pixels_evaluated += ev;
                     stats.used_btrace = false;
                     if cxl {
+                        self.needs_full_reset = true;
                         stats.incomplete = true;
+                        return stats;
                     }
                 } else {
                     let (ev, fill, mir, cxl) = self.render_btrace_with_retry(
@@ -1849,7 +1896,9 @@ impl ZoomEngine {
                     stats.rows_mirrored = mir;
                     stats.used_btrace = true;
                     if cxl {
+                        self.needs_full_reset = true;
                         stats.incomplete = true;
+                        return stats;
                     }
                 }
             } else {
@@ -1858,8 +1907,8 @@ impl ZoomEngine {
         }
 
         // === STEP 5: GAP FILL ON INTERRUPTED FRAMES ===
-        if stats.incomplete {
-            fill_uncalculated_gaps(
+        if stats.incomplete
+            && !fill_uncalculated_gaps(
                 width,
                 height,
                 &mut self.curr_samples,
@@ -1867,7 +1916,10 @@ impl ZoomEngine {
                 &mut self.x_plan,
                 &mut self.y_plan,
                 &mut self.gap_spans,
-            );
+            )
+        {
+            self.needs_full_reset = true;
+            return stats;
         }
 
         // Save coordinates for next frame and resolve samples to packed RGB.

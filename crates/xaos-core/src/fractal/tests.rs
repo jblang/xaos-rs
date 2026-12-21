@@ -239,7 +239,7 @@ fn bla_matches_bigfixed_ground_truth_across_depths() {
             let px_y = cy.add_f64(dy);
             let dx4 = [
                 -2.0 * (span / 4.0),
-                -1.0 * (span / 4.0),
+                -(span / 4.0),
                 0.0,
                 1.0 * (span / 4.0),
             ];
@@ -1113,7 +1113,7 @@ fn orbit_trace_produces_valid_orbits_for_all_32_formulas_and_planes() {
 
     let catseye = FractalSpec::for_formula(FormulaId::Catseye);
     let cat_pole = trace_orbit(&catseye, 0.0, 0.0, 32);
-    assert!(cat_pole.escaped);
+    assert!(!cat_pole.escaped);
 
     for id in FormulaId::ALL {
         let mut spec = FractalSpec::for_formula(id);
@@ -1466,4 +1466,238 @@ fn magnet_postcalc_matches_xaos_for_escape_and_aux() {
 
     assert!(!FormulaId::Beryl.meta().has_periodicity);
     assert!(!FormulaId::Mlambda.meta().has_periodicity);
+}
+
+#[test]
+fn phase1_julia_rebase_and_unexhausted_continuation_and_nan_lane() {
+    use core::sync::atomic::AtomicBool;
+
+    // 1.1: Deep Julia zoom on periodic Z_0 != 0 (seed c = -1, Z_0 = 0 vs Z_0 = 1/phi) — use seed = -0.75 + 0.0i,
+    // periodic cycle near Z_0 = 0.0 or nonzero Z_0 = -0.5 where Z_2 = Z_0.
+    // Specifically for c = -0.75, Z_0 = -0.5 is a fixed point: (-0.5)^2 - 0.75 = -0.5!
+    for &span in &[1e-40_f64, 1e-200_f64] {
+        let frac = BigFixed::required_frac_limbs(span);
+        let z0_re = BigFixed::from_f64(-0.5, frac);
+        let z0_im = BigFixed::zero(frac);
+        let seed_re = BigFixed::from_f64(-0.75, frac);
+        let seed_im = BigFixed::zero(frac);
+        let mode = FractalMode::Julia {
+            seed_re: seed_re.clone(),
+            seed_im: seed_im.clone(),
+        };
+        let orbit = ReferenceOrbit::compute_for_formula(
+            PerturbFormula::Mandel,
+            &mode,
+            &z0_re,
+            &z0_im,
+            250,
+            4.0,
+            None,
+        )
+        .unwrap();
+        let scale = if span < 1e-130 { span } else { 1.0 };
+        let eval = PerturbationEvaluator::new(&orbit, 0.0, 0.0, scale, 250, 4.0, None);
+        let palette = TrueColorPalette::xaos_default();
+        let spec = FractalSpec {
+            formula: FormulaId::Mandel,
+            mode,
+            plane: PlaneTransform::Mu,
+            z0_offset: (0.0, 0.0),
+            bailout_sq: 4.0,
+            max_iterations: 250,
+            use_periodicity: false,
+        };
+        let offset = span * 0.37;
+        let p_sample = eval.evaluate_sample(offset, offset * 0.5);
+        let bf_color = evaluate_bigfixed_for_spec(
+            &spec,
+            &z0_re.add_f64(offset),
+            &z0_im.add_f64(offset * 0.5),
+            &palette,
+        );
+        assert_eq!(palette.color_of(p_sample, false, 0.0), bf_color, "span={span:e}");
+    }
+
+    // 1.3: Interactive Julia render with shorter unescaped orbit still evaluates full max_iterations.
+    let frac = 4;
+    let z0_re = BigFixed::from_f64(1.4, frac);
+    let z0_im = BigFixed::from_f64(0.0, frac);
+    let seed_re = BigFixed::from_f64(-0.5, frac);
+    let seed_im = BigFixed::from_f64(0.0, frac);
+    let mode = FractalMode::Julia { seed_re, seed_im };
+    let short_orbit = ReferenceOrbit::compute_for_formula(
+        PerturbFormula::Mandel,
+        &mode,
+        &z0_re,
+        &z0_im,
+        2,
+        4.0,
+        None,
+    )
+    .unwrap();
+    let eval = PerturbationEvaluator::new(&short_orbit, 0.0, 0.0, 1.0, 120, 4.0, None);
+    let s = eval.evaluate_sample(0.6, 0.0);
+    assert!(!s.is_interior(), "expected escaping Julia pixel beyond short unescaped orbit");
+
+    // 1.4: NaN lane in evaluate_4_samples does not corrupt BLA eligibility.
+    let c_re = BigFixed::from_f64(-0.75, 4);
+    let c_im = BigFixed::from_f64(0.0, 4);
+    let orbit = ReferenceOrbit::compute(&c_re, &c_im, 100, 4.0);
+    let eval = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 1.0, 100, 4.0, None);
+    let out = eval.evaluate_4_samples([f64::NAN, 0.0, 1e-6, -1e-6], [0.0, 0.0, 0.0, 0.0]);
+    assert!(out[0].is_interior() || out[0].iter <= 100);
+    assert!(out[1].is_interior());
+
+    // 1.5: Cancelled extend_cancellable followed by second extend matches fresh compute.
+    let cancel = AtomicBool::new(true);
+    let mut partial = ReferenceOrbit::compute(&c_re, &c_im, 200, 4.0);
+    let _ = partial.extend_cancellable(800, 4.0, Some(&cancel));
+    cancel.store(false, core::sync::atomic::Ordering::Relaxed);
+    assert!(partial.extend_cancellable(800, 4.0, Some(&cancel)));
+    let fresh = ReferenceOrbit::compute(&c_re, &c_im, 800, 4.0);
+    assert_eq!(partial.z_re.len(), fresh.z_re.len());
+    assert_eq!(partial.max_iterations, fresh.max_iterations);
+    assert_eq!(partial.escaped, fresh.escaped);
+
+    // 1.5: Mandel9 with large bailout_sq = 1e5 completes without integer-limb wraparound.
+    let m9_re = BigFixed::from_f64(0.9, 4);
+    let m9_im = BigFixed::from_f64(0.9, 4);
+    let m9 = ReferenceOrbit::compute_for_formula(
+        PerturbFormula::Mandel9,
+        &FractalMode::Parameter,
+        &m9_re,
+        &m9_im,
+        50,
+        1e5,
+        None,
+    )
+    .unwrap();
+    assert!(m9.escaped);
+}
+
+#[test]
+fn phase1_deep_zoom_1e200_general_formulas_match_bigfixed() {
+    let palette = TrueColorPalette::xaos_default();
+    let cases = [
+        (FormulaId::Mandel, PerturbFormula::Mandel, -0.7436438870371587, 0.131825904205312),
+        (FormulaId::Mandel3, PerturbFormula::Mandel3, 0.25, 0.2),
+        (FormulaId::Mbar, PerturbFormula::Mbar, -0.5, 0.2),
+        (FormulaId::BurningShip, PerturbFormula::BurningShip, -1.75, -0.02),
+    ];
+    let span = 1e-200_f64;
+    let frac = BigFixed::required_frac_limbs(span);
+    for (fid, pf, cx_f, cy_f) in cases {
+        let cx = BigFixed::from_f64(cx_f, frac);
+        let cy = BigFixed::from_f64(cy_f, frac);
+        let orbit_bla = ReferenceOrbit::compute_for_formula(
+            pf,
+            &FractalMode::Parameter,
+            &cx,
+            &cy,
+            300,
+            4.0,
+            None,
+        )
+        .unwrap();
+        let orbit_nobla = orbit_bla.clone_without_bla();
+        let eval_bla = PerturbationEvaluator::new(&orbit_bla, 0.0, 0.0, span, 300, 4.0, None);
+        let eval_nobla = PerturbationEvaluator::new(&orbit_nobla, 0.0, 0.0, span, 300, 4.0, None);
+        let spec = FractalSpec {
+            formula: fid,
+            mode: FractalMode::Parameter,
+            plane: PlaneTransform::Mu,
+            z0_offset: (0.0, 0.0),
+            bailout_sq: 4.0,
+            max_iterations: 300,
+            use_periodicity: false,
+        };
+        let dx = [-span, -0.5 * span, 0.0, 0.5 * span];
+        let dy = [0.25 * span; 4];
+        let b4 = eval_bla.evaluate_4_samples(dx, dy);
+        let n4 = eval_nobla.evaluate_4_samples(dx, dy);
+        for lane in 0..4 {
+            assert_eq!(b4[lane].iter, n4[lane].iter, "{fid:?} lane {lane} BLA mismatch");
+            let bf_col = evaluate_bigfixed_for_spec(
+                &spec,
+                &cx.add_f64(dx[lane]),
+                &cy.add_f64(dy[lane]),
+                &palette,
+            );
+            assert_eq!(palette.color_of(b4[lane], false, 0.0), bf_col, "{fid:?} lane {lane} vs BigFixed");
+        }
+    }
+}
+
+#[test]
+fn phase2_formula_symmetry_btrace_and_pole_parity() {
+    // Disconnected Julia sets must not enable btrace.
+    let mut j_spec = FractalSpec::for_formula(FormulaId::Mandel);
+    j_spec.mode = FractalMode::Julia {
+        seed_re: BigFixed::from_f64(-0.75, 4),
+        seed_im: BigFixed::from_f64(0.1, 4),
+    };
+    assert!(!j_spec.supports_btrace());
+    assert!(!FractalSpec::for_formula(FormulaId::BurningShip).supports_btrace());
+    assert!(FractalSpec::for_formula(FormulaId::Mandel).supports_btrace());
+
+    // Barnsley3 default bailout matches XaoS (4.0).
+    assert_eq!(FormulaId::Barnsley3.meta().default_bailout_sq, 4.0);
+
+    // Odd-degree Multibrot Julia with c != 0 must NOT claim origin_point symmetry.
+    for fid in [FormulaId::Mandel3, FormulaId::Mandel5, FormulaId::Mandel9] {
+        let mut s = FractalSpec::for_formula(fid);
+        s.max_iterations = 64;
+        s.mode = FractalMode::Julia {
+            seed_re: BigFixed::from_f64(0.5, 4),
+            seed_im: BigFixed::from_f64(0.0, 4),
+        };
+        assert_eq!(s.symmetry().origin_point, None, "{fid:?} must not have origin_point symmetry");
+        assert_eq!(s.symmetry().x_axis, Some(0.0));
+        // Julia preview matches brute-force evaluation.
+        let mut prev = JuliaPreviewRenderer::new();
+        let pal = TrueColorPalette::xaos_default();
+        let img = prev.render_julia(&s, 0.5, 0.0, 32, 32, 64, &pal, false, 0.0).to_vec();
+        let rect = crate::viewport::ComplexRect::from_f64_bounds(-1.6, 1.6, -1.6, 1.6);
+        let ev = FormulaEvaluator::from_spec(&s, 0.0);
+        for y in 0..32 {
+            for x in 0..32 {
+                let cx = -rect.half_width + x as f64 * rect.width() / 32.0;
+                let cy = -rect.half_height + y as f64 * rect.height() / 32.0;
+                let exp = pal.color_of(ev.evaluate_sample(cx, cy, false), false, 0.0);
+                assert_eq!(img[y * 32 + x], exp, "{fid:?} Julia preview mismatch at ({x},{y})");
+            }
+        }
+    }
+
+    // Catseye near (2, 0) matches non-periodic evaluation (8-iter prologue fix).
+    let cat_spec = FractalSpec::for_formula(FormulaId::Catseye);
+    let cat_peri = FormulaEvaluator::from_spec(&cat_spec, 1e-10);
+    let cat_noperi = FormulaEvaluator::from_spec(&cat_spec, 0.0);
+    assert_eq!(
+        cat_peri.evaluate_sample(2.01, 0.01, true).is_interior(),
+        cat_noperi.evaluate_sample(2.01, 0.01, false).is_interior()
+    );
+
+    // Mlambda smooth_degree is None (uses exterior_smooth_ratio).
+    assert_eq!(FormulaId::Mlambda.meta().smooth_degree, None);
+
+    // Newton last-iter check: non-converged point at rem == 0 returns interior.
+    let mut n_spec = FractalSpec::for_formula(FormulaId::Newton);
+    n_spec.max_iterations = 1;
+    let n_ev = FormulaEvaluator::from_spec(&n_spec, 0.0);
+    assert!(n_ev.evaluate_sample(5.0, 5.0, false).is_interior());
+
+    // 1/mu pole returns exterior_discrete(0) for divergent formulas.
+    let inv_eval = PixelEvaluator::Standard {
+        evaluator: FormulaEvaluator::from_spec(&FractalSpec::for_formula(FormulaId::Mandel), 0.0),
+        origin_x: 0.0,
+        origin_y: 0.0,
+        plane: PlaneTransform::InvMu,
+    };
+    let pole = inv_eval.evaluate_sample(0.0, 0.0, false);
+    assert!(!pole.is_interior());
+    assert_eq!(pole.iter, 0);
+    let pole4 = inv_eval.evaluate_4_samples([0.0, 1.0, 2.0, 3.0], [0.0; 4], false);
+    assert!(!pole4[0].is_interior());
+    assert_eq!(pole4[0].iter, 0);
 }

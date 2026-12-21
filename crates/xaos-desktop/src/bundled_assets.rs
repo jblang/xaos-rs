@@ -12,30 +12,6 @@ pub struct BundledAsset {
 
 pub static BUNDLED_TUTORIALS: &[BundledAsset] = &[
     BundledAsset {
-        id: "3dtutor",
-        title: "3Dtutor",
-        category: "tutorial",
-        content: include_str!("../assets/tutorials/3dtutor.js"),
-    },
-    BundledAsset {
-        id: "bclosing",
-        title: "Bclosing",
-        category: "tutorial",
-        content: include_str!("../assets/tutorials/bclosing.js"),
-    },
-    BundledAsset {
-        id: "bintro",
-        title: "Bintro",
-        category: "tutorial",
-        content: include_str!("../assets/tutorials/bintro.js"),
-    },
-    BundledAsset {
-        id: "bolyai",
-        title: "Bolyai",
-        category: "tutorial",
-        content: include_str!("../assets/tutorials/bolyai.js"),
-    },
-    BundledAsset {
         id: "anim",
         title: "Anim",
         category: "tutorial",
@@ -108,12 +84,6 @@ pub static BUNDLED_TUTORIALS: &[BundledAsset] = &[
         content: include_str!("../assets/tutorials/intro.js"),
     },
     BundledAsset {
-        id: "iter",
-        title: "Iter",
-        category: "tutorial",
-        content: include_str!("../assets/tutorials/iter.js"),
-    },
-    BundledAsset {
         id: "julia",
         title: "Julia",
         category: "tutorial",
@@ -130,12 +100,6 @@ pub static BUNDLED_TUTORIALS: &[BundledAsset] = &[
         title: "Mset",
         category: "tutorial",
         content: include_str!("../assets/tutorials/mset.js"),
-    },
-    BundledAsset {
-        id: "msetren",
-        title: "Msetren",
-        category: "tutorial",
-        content: include_str!("../assets/tutorials/msetren.js"),
     },
     BundledAsset {
         id: "new30",
@@ -208,12 +172,6 @@ pub static BUNDLED_TUTORIALS: &[BundledAsset] = &[
         title: "Power",
         category: "tutorial",
         content: include_str!("../assets/tutorials/power.js"),
-    },
-    BundledAsset {
-        id: "render",
-        title: "Render",
-        category: "tutorial",
-        content: include_str!("../assets/tutorials/render.js"),
     },
     BundledAsset {
         id: "trice",
@@ -1330,6 +1288,7 @@ mod tests {
         assert_eq!(s0.state.calculation.manual_max_iterations, Some(170));
     }
 
+    #[cfg(feature = "scripting")]
     #[test]
     fn all_tutorial_menu_entries_load_and_step_without_errors() {
         use xaos_core::nav::SessionController;
@@ -1355,6 +1314,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "scripting")]
     #[test]
     fn intro_and_mset_fidelity() {
         use xaos_core::nav::SessionController;

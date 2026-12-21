@@ -225,6 +225,11 @@ impl BlaTable {
         let mut max_r_z_sq = 0.0_f64;
         let mut next = Vec::with_capacity(num_leaves / 2);
 
+        let merge_safety = if is_julia {
+            0.98
+        } else {
+            Self::BLA_MERGE_SAFETY
+        };
         while prev.len() >= 2 {
             let next_len = prev.len() / 2;
             let offset = nodes.len();
@@ -256,17 +261,17 @@ impl BlaTable {
                     continue;
                 }
 
-                let ax_mag = (x.a_re * x.a_re + x.a_im * x.a_im).sqrt();
-                let bx_mag = (x.b_re * x.b_re + x.b_im * x.b_im).sqrt();
+                let ax_mag = x.a_re.hypot(x.a_im);
+                let bx_mag = x.b_re.hypot(x.b_im);
 
                 let r_z = if ax_mag > 0.0 {
-                    x.r_z.min((Self::BLA_MERGE_SAFETY * y.r_z) / ax_mag)
+                    x.r_z.min((merge_safety * y.r_z) / ax_mag)
                 } else {
                     0.0
                 };
                 let mut r_c = x.r_c.min(y.r_c);
                 if bx_mag > 0.0 {
-                    r_c = r_c.min((Self::BLA_MERGE_SAFETY * y.r_z) / bx_mag);
+                    r_c = r_c.min((merge_safety * y.r_z) / bx_mag);
                 }
 
                 if !(r_z.is_finite() && r_z > 0.0 && r_c > 0.0) {
@@ -547,20 +552,41 @@ impl RealBlaTable {
                     continue;
                 }
 
-                // Frobenius norm upper-bounds the 2x2 spectral norm.
-                let ax_norm =
-                    (x.a00 * x.a00 + x.a01 * x.a01 + x.a10 * x.a10 + x.a11 * x.a11).sqrt();
-                let bx_norm =
-                    (x.b00 * x.b00 + x.b01 * x.b01 + x.b10 * x.b10 + x.b11 * x.b11).sqrt();
+                // Scaled Frobenius norm upper-bounds the 2x2 spectral norm without underflow.
+                let ax_scale = x.a00.abs().max(x.a01.abs()).max(x.a10.abs()).max(x.a11.abs());
+                let ax_norm = if ax_scale > 0.0 {
+                    let s00 = x.a00 / ax_scale;
+                    let s01 = x.a01 / ax_scale;
+                    let s10 = x.a10 / ax_scale;
+                    let s11 = x.a11 / ax_scale;
+                    ax_scale * (s00 * s00 + s01 * s01 + s10 * s10 + s11 * s11).sqrt()
+                } else {
+                    0.0
+                };
+                let bx_scale = x.b00.abs().max(x.b01.abs()).max(x.b10.abs()).max(x.b11.abs());
+                let bx_norm = if bx_scale > 0.0 {
+                    let s00 = x.b00 / bx_scale;
+                    let s01 = x.b01 / bx_scale;
+                    let s10 = x.b10 / bx_scale;
+                    let s11 = x.b11 / bx_scale;
+                    bx_scale * (s00 * s00 + s01 * s01 + s10 * s10 + s11 * s11).sqrt()
+                } else {
+                    0.0
+                };
+                let merge_safety = if is_julia {
+                    0.98
+                } else {
+                    Self::BLA_MERGE_SAFETY
+                };
 
                 let r_z = if ax_norm > 0.0 {
-                    x.r_z.min((Self::BLA_MERGE_SAFETY * y.r_z) / ax_norm)
+                    x.r_z.min((merge_safety * y.r_z) / ax_norm)
                 } else {
                     0.0
                 };
                 let mut r_c = x.r_c.min(y.r_c);
                 if bx_norm > 0.0 {
-                    r_c = r_c.min((Self::BLA_MERGE_SAFETY * y.r_z) / bx_norm);
+                    r_c = r_c.min((merge_safety * y.r_z) / bx_norm);
                 }
 
                 if !(r_z.is_finite() && r_z > 0.0 && r_c > 0.0) {

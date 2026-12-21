@@ -1468,14 +1468,18 @@ impl CommandRegistry {
         self.specs.iter().find(|s| &s.command == cmd)
     }
 
-    /// Resolves a shortcut to its registered command, suppressing single-key shortcuts
-    /// whenever `text_input_focused` is true.
+    /// Resolves a shortcut to its registered command, suppressing unmodified and
+    /// Shift-only printable shortcuts whenever `text_input_focused` is true.
     pub fn lookup_shortcut(
         &self,
         shortcut: Shortcut,
         text_input_focused: bool,
     ) -> Option<&CommandSpec> {
-        if text_input_focused && shortcut.is_single_key() {
+        if text_input_focused
+            && !shortcut.modifiers.primary
+            && !shortcut.modifiers.alt
+            && shortcut.key != KeyCode::F11
+        {
             return None;
         }
         self.shortcut_to_index
@@ -1967,10 +1971,8 @@ mod tests {
             reg.lookup_shortcut(cmd_k, true).map(|s| s.id.as_str()),
             Some("window.command-palette")
         );
-        assert_eq!(
-            reg.lookup_shortcut(shift_p, true).map(|s| s.id.as_str()),
-            Some("color.prev-palette")
-        );
+        assert!(reg.lookup_shortcut(shift_p, false).is_some());
+        assert!(reg.lookup_shortcut(shift_p, true).is_none());
     }
 
     #[test]

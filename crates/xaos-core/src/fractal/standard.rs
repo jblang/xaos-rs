@@ -12,6 +12,10 @@
 // but WITHOUT ANY WARRANTY; without even the implied warranty of
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 // GNU General Public License for more details.
+
+// NaN-safe bailout checks throughout this module intentionally use `!(a < b)`
+// so NaN lanes are treated as escaped rather than stalling until max_iter.
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
 //
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
@@ -83,7 +87,7 @@ impl MandelbrotEvaluator {
     /// Evaluates a single complex point `c = c_re + i * c_im` and returns its escape sample.
     #[inline]
     pub fn evaluate_sample(&self, c_re: f64, c_im: f64, check_periodicity: bool) -> FractalSample {
-        if is_in_main_cardioid_or_period2_bulb(c_re, c_im) {
+        if self.bailout_sq >= 4.0 && is_in_main_cardioid_or_period2_bulb(c_re, c_im) {
             return FractalSample::interior();
         }
         if check_periodicity {
@@ -104,12 +108,16 @@ impl MandelbrotEvaluator {
         let interior = FractalSample::interior();
         let mut inside_mask = [false; 4];
         let mut all_inside = true;
-        for lane in 0..4 {
-            let inside = is_in_main_cardioid_or_period2_bulb(c_re[lane], c_im[lane]);
-            inside_mask[lane] = inside;
-            if !inside {
-                all_inside = false;
+        if self.bailout_sq >= 4.0 {
+            for lane in 0..4 {
+                let inside = is_in_main_cardioid_or_period2_bulb(c_re[lane], c_im[lane]);
+                inside_mask[lane] = inside;
+                if !inside {
+                    all_inside = false;
+                }
             }
+        } else {
+            all_inside = false;
         }
         if all_inside {
             return [interior; 4];

@@ -12,6 +12,9 @@
 // but WITHOUT ANY WARRANTY; without even the implied warranty of
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 // GNU General Public License for more details.
+
+// NaN-safe bailout checks intentionally use `!(a < b)` so NaN orbits terminate.
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
 //
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
@@ -29,7 +32,7 @@ use super::{FractalMode, FractalSpec};
 
 /// Reusable zero-allocation scratch buffers for `BigFixed` complex arithmetic across
 /// all perturbable formulas (`Mandel`, `Mandel3..9`, `Mbar`, `BurningShip`).
-struct BigFixedComplexScratch {
+struct ComplexOps {
     zr2: BigFixed,
     zi2: BigFixed,
     sum: BigFixed,
@@ -42,7 +45,7 @@ struct BigFixedComplexScratch {
     p2: BigFixed,
 }
 
-impl BigFixedComplexScratch {
+impl ComplexOps {
     fn new(frac: usize) -> Self {
         Self {
             zr2: BigFixed::zero(frac),
@@ -58,7 +61,6 @@ impl BigFixedComplexScratch {
         }
     }
 
-    /// 3-squaring complex square `(ar + i*ai)^2` into `(out_r, out_i)` (no aliasing with inputs).
     #[inline(always)]
     fn csqr_into(
         &mut self,
@@ -77,7 +79,6 @@ impl BigFixedComplexScratch {
         self.zr2.sub_into(&self.zi2, out_r);
     }
 
-    /// Complex multiply `(ar + i*ai) * (br + i*bi)` into `(out_r, out_i)` (no aliasing with inputs).
     #[inline(always)]
     fn cmul_into(
         &mut self,
@@ -96,24 +97,53 @@ impl BigFixedComplexScratch {
         ai.mul_into(br, &mut self.p2);
         self.p1.add_into(&self.p2, out_i);
     }
+}
+
+struct BigFixedComplexScratch {
+    ops: ComplexOps,
+    w1r: BigFixed,
+    w1i: BigFixed,
+    w2r: BigFixed,
+    w2i: BigFixed,
+    w3r: BigFixed,
+    w3i: BigFixed,
+    w4r: BigFixed,
+    w4i: BigFixed,
+}
+
+impl BigFixedComplexScratch {
+    fn new(frac: usize) -> Self {
+        Self {
+            ops: ComplexOps::new(frac),
+            w1r: BigFixed::zero(frac),
+            w1i: BigFixed::zero(frac),
+            w2r: BigFixed::zero(frac),
+            w2i: BigFixed::zero(frac),
+            w3r: BigFixed::zero(frac),
+            w3i: BigFixed::zero(frac),
+            w4r: BigFixed::zero(frac),
+            w4i: BigFixed::zero(frac),
+        }
+    }
 
     /// 3-squaring complex square identity with zero heap allocations:
     ///   `Re(z^2 + c) = zr^2 - zi^2 + cr`
     ///   `Im(z^2 + c) = (zr + zi)^2 - zr^2 - zi^2 + ci`
     #[inline(always)]
     fn step_mandel(&mut self, zr: &mut BigFixed, zi: &mut BigFixed, cr: &BigFixed, ci: &BigFixed) {
-        zr.square_into(&mut self.zr2);
-        zi.square_into(&mut self.zi2);
-        zr.add_into(zi, &mut self.sum);
-        self.sum.square_into(&mut self.sum2);
+        let o = &mut self.ops;
+        zr.square_into(&mut o.zr2);
+        zi.square_into(&mut o.zi2);
+        zr.add_into(zi, &mut o.sum);
+        o.sum.square_into(&mut o.sum2);
 
-        self.sum2.sub_into(&self.zr2, &mut self.tmp_im);
-        self.tmp_im.sub_into(&self.zi2, &mut self.sum);
-        self.sum.add_into(ci, &mut self.tmp_im);
-        core::mem::swap(zi, &mut self.tmp_im);
+        o.sum2.sub_into(&o.zr2, &mut o.tmp_im);
+        o.tmp_im.sub_into(&o.zi2, &mut o.sum);
+        o.sum.add_into(ci, &mut o.tmp_im);
+        core::mem::swap(zi, &mut o.tmp_im);
 
-        self.zr2.sub_into(&self.zi2, &mut self.tmp_re);
-        self.tmp_re.add_into(cr, zr);
+        o.zr2.sub_into(&o.zi2, &mut o.tmp_re);
+        o.tmp_re.add_into(cr, zr);
     }
 
     #[inline(always)]
@@ -128,102 +158,86 @@ impl BigFixedComplexScratch {
         match formula {
             PerturbFormula::Mandel => self.step_mandel(zr, zi, cr, ci),
             PerturbFormula::Mbar => {
-                zr.square_into(&mut self.zr2);
-                zi.square_into(&mut self.zi2);
-                zr.add_into(zi, &mut self.sum);
-                self.sum.square_into(&mut self.sum2);
+                let o = &mut self.ops;
+                zr.square_into(&mut o.zr2);
+                zi.square_into(&mut o.zi2);
+                zr.add_into(zi, &mut o.sum);
+                o.sum.square_into(&mut o.sum2);
 
-                self.sum2.sub_into(&self.zr2, &mut self.tmp_im);
-                self.tmp_im.sub_into(&self.zi2, &mut self.sum);
-                self.sum.neg_in_place();
-                self.sum.add_into(ci, &mut self.tmp_im);
-                core::mem::swap(zi, &mut self.tmp_im);
+                o.sum2.sub_into(&o.zr2, &mut o.tmp_im);
+                o.tmp_im.sub_into(&o.zi2, &mut o.sum);
+                o.sum.neg_in_place();
+                o.sum.add_into(ci, &mut o.tmp_im);
+                core::mem::swap(zi, &mut o.tmp_im);
 
-                self.zr2.sub_into(&self.zi2, &mut self.tmp_re);
-                self.tmp_re.add_into(cr, zr);
+                o.zr2.sub_into(&o.zi2, &mut o.tmp_re);
+                o.tmp_re.add_into(cr, zr);
             }
             PerturbFormula::BurningShip => {
-                zr.abs_into(&mut self.abs_r);
-                zi.abs_into(&mut self.abs_i);
-                self.abs_r.square_into(&mut self.zr2);
-                self.abs_i.square_into(&mut self.zi2);
-                self.abs_r.add_into(&self.abs_i, &mut self.sum);
-                self.sum.square_into(&mut self.sum2);
+                let o = &mut self.ops;
+                zr.abs_into(&mut o.abs_r);
+                zi.abs_into(&mut o.abs_i);
+                o.abs_r.square_into(&mut o.zr2);
+                o.abs_i.square_into(&mut o.zi2);
+                o.abs_r.add_into(&o.abs_i, &mut o.sum);
+                o.sum.square_into(&mut o.sum2);
 
-                self.sum2.sub_into(&self.zr2, &mut self.tmp_im);
-                self.tmp_im.sub_into(&self.zi2, &mut self.sum);
-                self.sum.add_into(ci, &mut self.tmp_im);
-                core::mem::swap(zi, &mut self.tmp_im);
+                o.sum2.sub_into(&o.zr2, &mut o.tmp_im);
+                o.tmp_im.sub_into(&o.zi2, &mut o.sum);
+                o.sum.add_into(ci, &mut o.tmp_im);
+                core::mem::swap(zi, &mut o.tmp_im);
 
-                self.zr2.sub_into(&self.zi2, &mut self.tmp_re);
-                self.tmp_re.add_into(cr, zr);
+                o.zr2.sub_into(&o.zi2, &mut o.tmp_re);
+                o.tmp_re.add_into(cr, zr);
             }
             PerturbFormula::Mandel3 => {
-                let f = zr.frac_limbs();
-                let mut z2r = BigFixed::zero(f);
-                let mut z2i = BigFixed::zero(f);
-                let mut out_r = BigFixed::zero(f);
-                let mut out_i = BigFixed::zero(f);
-                self.csqr_into(zr, zi, &mut z2r, &mut z2i);
-                self.cmul_into(zr, zi, &z2r, &z2i, &mut out_r, &mut out_i);
-                out_r.add_into(cr, zr);
-                out_i.add_into(ci, zi);
+                self.ops.csqr_into(zr, zi, &mut self.w1r, &mut self.w1i);
+                self.ops
+                    .cmul_into(zr, zi, &self.w1r, &self.w1i, &mut self.w2r, &mut self.w2i);
+                self.w2r.add_into(cr, zr);
+                self.w2i.add_into(ci, zi);
             }
             PerturbFormula::Mandel4 => {
-                let f = zr.frac_limbs();
-                let mut tr = BigFixed::zero(f);
-                let mut ti = BigFixed::zero(f);
-                let mut w2r = BigFixed::zero(f);
-                let mut w2i = BigFixed::zero(f);
-                self.csqr_into(zr, zi, &mut tr, &mut ti);
-                self.csqr_into(&tr, &ti, &mut w2r, &mut w2i);
-                w2r.add_into(cr, zr);
-                w2i.add_into(ci, zi);
+                self.ops.csqr_into(zr, zi, &mut self.w1r, &mut self.w1i);
+                self.ops
+                    .csqr_into(&self.w1r, &self.w1i, &mut self.w2r, &mut self.w2i);
+                self.w2r.add_into(cr, zr);
+                self.w2i.add_into(ci, zi);
             }
             PerturbFormula::Mandel5 => {
-                let f = zr.frac_limbs();
-                let mut z2r = BigFixed::zero(f);
-                let mut z2i = BigFixed::zero(f);
-                let mut z4r = BigFixed::zero(f);
-                let mut z4i = BigFixed::zero(f);
-                let mut out_r = BigFixed::zero(f);
-                let mut out_i = BigFixed::zero(f);
-                self.csqr_into(zr, zi, &mut z2r, &mut z2i);
-                self.csqr_into(&z2r, &z2i, &mut z4r, &mut z4i);
-                self.cmul_into(zr, zi, &z4r, &z4i, &mut out_r, &mut out_i);
-                out_r.add_into(cr, zr);
-                out_i.add_into(ci, zi);
+                self.ops.csqr_into(zr, zi, &mut self.w1r, &mut self.w1i);
+                self.ops
+                    .csqr_into(&self.w1r, &self.w1i, &mut self.w2r, &mut self.w2i);
+                self.ops
+                    .cmul_into(zr, zi, &self.w2r, &self.w2i, &mut self.w3r, &mut self.w3i);
+                self.w3r.add_into(cr, zr);
+                self.w3i.add_into(ci, zi);
             }
             PerturbFormula::Mandel6 => {
-                let f = zr.frac_limbs();
-                let mut z2r = BigFixed::zero(f);
-                let mut z2i = BigFixed::zero(f);
-                let mut z3r = BigFixed::zero(f);
-                let mut z3i = BigFixed::zero(f);
-                let mut z6r = BigFixed::zero(f);
-                let mut z6i = BigFixed::zero(f);
-                self.csqr_into(zr, zi, &mut z2r, &mut z2i);
-                self.cmul_into(zr, zi, &z2r, &z2i, &mut z3r, &mut z3i);
-                self.csqr_into(&z3r, &z3i, &mut z6r, &mut z6i);
-                z6r.add_into(cr, zr);
-                z6i.add_into(ci, zi);
+                self.ops.csqr_into(zr, zi, &mut self.w1r, &mut self.w1i);
+                self.ops
+                    .cmul_into(zr, zi, &self.w1r, &self.w1i, &mut self.w2r, &mut self.w2i);
+                self.ops
+                    .csqr_into(&self.w2r, &self.w2i, &mut self.w3r, &mut self.w3i);
+                self.w3r.add_into(cr, zr);
+                self.w3i.add_into(ci, zi);
             }
             PerturbFormula::Mandel9 => {
-                let f = zr.frac_limbs();
-                let mut z2r = BigFixed::zero(f);
-                let mut z2i = BigFixed::zero(f);
-                let mut z3r = BigFixed::zero(f);
-                let mut z3i = BigFixed::zero(f);
-                let mut z6r = BigFixed::zero(f);
-                let mut z6i = BigFixed::zero(f);
-                let mut out_r = BigFixed::zero(f);
-                let mut out_i = BigFixed::zero(f);
-                self.csqr_into(zr, zi, &mut z2r, &mut z2i);
-                self.cmul_into(zr, zi, &z2r, &z2i, &mut z3r, &mut z3i);
-                self.csqr_into(&z3r, &z3i, &mut z6r, &mut z6i);
-                self.cmul_into(&z3r, &z3i, &z6r, &z6i, &mut out_r, &mut out_i);
-                out_r.add_into(cr, zr);
-                out_i.add_into(ci, zi);
+                self.ops.csqr_into(zr, zi, &mut self.w1r, &mut self.w1i);
+                self.ops
+                    .cmul_into(zr, zi, &self.w1r, &self.w1i, &mut self.w2r, &mut self.w2i);
+                self.ops
+                    .csqr_into(&self.w2r, &self.w2i, &mut self.w3r, &mut self.w3i);
+                self.ops.cmul_into(
+                    &self.w2r,
+                    &self.w2i,
+                    &self.w3r,
+                    &self.w3i,
+                    &mut self.w4r,
+                    &mut self.w4i,
+                );
+                self.w4r.add_into(cr, zr);
+                self.w4i.add_into(ci, zi);
             }
         }
     }
@@ -312,6 +326,10 @@ pub struct ReferenceOrbit {
     pub seed_im: BigFixed,
     pub z_re: Vec<f64>,
     pub z_im: Vec<f64>,
+    /// Precomputed `(Z_n - Z_0).to_f64()` for Julia mode to eliminate catastrophic
+    /// cancellation during Zhuoran rebasing. Empty in Parameter mode.
+    pub z_minus_z0_re: Vec<f64>,
+    pub z_minus_z0_im: Vec<f64>,
     last_zr: BigFixed,
     last_zi: BigFixed,
     pub max_iterations: u32,
@@ -379,6 +397,16 @@ impl ReferenceOrbit {
         let cap = max_iterations as usize + 2;
         let mut z_re = Vec::with_capacity(cap);
         let mut z_im = Vec::with_capacity(cap);
+        let z_minus_z0_re = if is_julia {
+            Vec::with_capacity(cap)
+        } else {
+            Vec::new()
+        };
+        let z_minus_z0_im = if is_julia {
+            Vec::with_capacity(cap)
+        } else {
+            Vec::new()
+        };
         if !is_julia {
             // Parameter mode: Z_0 = 0, Z_1 = C.
             z_re.push(0.0);
@@ -397,6 +425,8 @@ impl ReferenceOrbit {
             seed_im,
             z_re,
             z_im,
+            z_minus_z0_re,
+            z_minus_z0_im,
             max_iterations: 0,
             bailout_sq: bailout,
             escaped: false,
@@ -422,6 +452,8 @@ impl ReferenceOrbit {
             seed_im: self.seed_im.clone(),
             z_re: self.z_re.clone(),
             z_im: self.z_im.clone(),
+            z_minus_z0_re: self.z_minus_z0_re.clone(),
+            z_minus_z0_im: self.z_minus_z0_im.clone(),
             last_zr: self.last_zr.clone(),
             last_zi: self.last_zi.clone(),
             max_iterations: self.max_iterations,
@@ -481,21 +513,42 @@ impl ReferenceOrbit {
         is_fresh: bool,
     ) -> bool {
         let frac = self.c_re.frac_limbs();
-        let start_iter = if is_fresh { 0 } else { self.max_iterations + 1 };
+        let start_iter = if is_fresh {
+            0
+        } else {
+            match self.max_iterations.checked_add(1) {
+                Some(v) => v,
+                None => return true,
+            }
+        };
         if start_iter > target_max_iter {
             return true;
         }
 
-        let extra = (target_max_iter - start_iter + 1) as usize;
+        let extra = (target_max_iter - start_iter) as usize + 1;
         self.z_re.reserve(extra);
         self.z_im.reserve(extra);
+        if self.is_julia {
+            self.z_minus_z0_re.reserve(extra);
+            self.z_minus_z0_im.reserve(extra);
+        }
 
         let mut scratch = BigFixedComplexScratch::new(frac);
-        let bailout = bailout_sq.max(4.0);
+        let bailout = if is_fresh {
+            bailout_sq.max(4.0)
+        } else {
+            self.bailout_sq.max(bailout_sq.max(4.0))
+        };
+        let mut diff_tmp = BigFixed::zero(frac);
 
         for iter in start_iter..=target_max_iter {
             if let Some(flag) = cancel {
                 if (iter & 255) == 0 && flag.load(Ordering::Relaxed) {
+                    if iter > start_iter {
+                        self.max_iterations = iter - 1;
+                        self.bailout_sq = bailout;
+                        self.rebuild_bla(bailout);
+                    }
                     return false;
                 }
             }
@@ -504,9 +557,24 @@ impl ReferenceOrbit {
             let zi_f = self.last_zi.to_f64();
             self.z_re.push(zr_f);
             self.z_im.push(zi_f);
+            if self.is_julia {
+                if iter == 0 {
+                    self.z_minus_z0_re.push(0.0);
+                    self.z_minus_z0_im.push(0.0);
+                } else {
+                    self.last_zr.sub_into(&self.c_re, &mut diff_tmp);
+                    let dr = diff_tmp.to_f64();
+                    self.last_zi.sub_into(&self.c_im, &mut diff_tmp);
+                    let di = diff_tmp.to_f64();
+                    self.z_minus_z0_re.push(dr);
+                    self.z_minus_z0_im.push(di);
+                }
+            }
 
             if !(zr_f * zr_f + zi_f * zi_f < bailout) {
-                self.escaped = true;
+                if iter < target_max_iter {
+                    self.escaped = true;
+                }
                 self.max_iterations = target_max_iter;
                 self.bailout_sq = bailout;
                 self.rebuild_bla(bailout);

@@ -163,6 +163,7 @@ pub struct XaosApp {
     js_console: JsConsoleDrawer,
     script_ui_state: Arc<Mutex<ScriptUiState>>,
     user_config: UserConfig,
+    bookmarks: Arc<Mutex<Vec<Bookmark>>>,
     last_hover_complex: Option<(BigFixed, BigFixed)>,
     last_fb_size: (usize, usize),
     request_gen: u64,
@@ -192,6 +193,8 @@ impl XaosApp {
         let user_config = UserConfig::load_default();
         let theme = if user_config.theme.eq_ignore_ascii_case("light") {
             StudioTheme::Light
+        } else if user_config.theme.eq_ignore_ascii_case("system") {
+            StudioTheme::System
         } else {
             StudioTheme::Dark
         };
@@ -233,12 +236,8 @@ impl XaosApp {
         }
 
         let bookmarks = Arc::new(Mutex::new(user_config.bookmarks.clone()));
-        let persist_base = user_config.clone();
         let persist_cb: inspector::BookmarkPersistFn = Arc::new(move |items: &[Bookmark]| {
             let mut cfg = UserConfig::load_default();
-            if cfg.bookmarks.is_empty() && !persist_base.bookmarks.is_empty() {
-                cfg = persist_base.clone();
-            }
             cfg.bookmarks = items.to_vec();
             let _ = cfg.save_default();
         });
@@ -333,6 +332,7 @@ impl XaosApp {
             js_console: JsConsoleDrawer::new(),
             script_ui_state,
             user_config,
+            bookmarks,
             last_hover_complex: None,
             last_fb_size: (0, 0),
             request_gen: 0,
@@ -435,7 +435,7 @@ impl XaosApp {
                     let is_json = path
                         .extension()
                         .and_then(|e| e.to_str())
-                        .map_or(false, |e| e.eq_ignore_ascii_case("json"));
+                        .is_some_and(|e| e.eq_ignore_ascii_case("json"));
                     let contents = if is_json {
                         SceneFile::from_session_state(
                             self.session.state().clone(),
@@ -1011,13 +1011,20 @@ impl XaosApp {
                 let pip_card_rect = pip_mode.then(|| julia_pip_card_rect(canvas_rect));
                 let pip_hovered = pip_card_rect
                     .zip(pointer_pos)
-                    .map_or(false, |(pr, p)| pr.contains(p));
+                    .is_some_and(|(pr, p)| pr.contains(p));
 
                 let mut hovered_f64 = None;
                 if let Some(pos) = pointer_pos {
                     if rect.contains(pos) && !pip_hovered {
                         let (px, py) = overlay_ctx.logical_to_physical(pos.x, pos.y);
-                        let (dx, dy) = self.session.viewport().pixel_offset(px, py, fb_w, fb_h);
+                        let (vx, vy) = self.session.viewport().pixel_offset(px, py, fb_w, fb_h);
+                        let angle = self.session.state().filters.effective_rotation_rad();
+                        let (dx, dy) = if angle == 0.0 {
+                            (vx, vy)
+                        } else {
+                            let (sin_a, cos_a) = angle.sin_cos();
+                            (vx * cos_a + vy * sin_a, -vx * sin_a + vy * cos_a)
+                        };
                         let bx = self.session.viewport().center_x.add_f64(dx);
                         let by = self.session.viewport().center_y.add_f64(dy);
                         hovered_f64 = Some((bx.to_f64(), by.to_f64()));
@@ -1413,6 +1420,9 @@ impl XaosApp {
             self.dispatch_command(&cmd, ctx, "Command error");
         }
 
+        if let Ok(bm) = self.bookmarks.lock() {
+            self.user_config.bookmarks = bm.clone();
+        }
         let prefs_out = prefs_dialog::show_preferences_dialog(
             ctx,
             &mut self.show_preferences,
@@ -1539,7 +1549,7 @@ impl XaosApp {
 impl eframe::App for XaosApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = Instant::now();
-        let dt = now.duration_since(self.last_tick).as_secs_f64();
+        let dt = now.duration_since(self.last_tick).as_secs_f64().min(0.1);
         self.last_tick = now;
         self.overlay_scene.tick(dt as f32);
 
@@ -1595,20 +1605,24 @@ impl eframe::App for XaosApp {
                 match act {
                     PlaybackAction::TogglePause => self.script_runtime.toggle_pause(),
                     PlaybackAction::Restart => {
-                        let _ = self.script_runtime.restart(
+                        if let Err(e) = self.script_runtime.restart(
                             &mut self.session,
                             &mut self.overlay_scene,
                             &self.localizer,
-                        );
+                        ) {
+                            self.show_toast(e);
+                        }
                     }
                     PlaybackAction::SetSpeed(spd) => self.script_runtime.set_speed(spd),
                     PlaybackAction::Seek(t) => {
-                        let _ = self.script_runtime.seek(
+                        if let Err(e) = self.script_runtime.seek(
                             t,
                             &mut self.session,
                             &mut self.overlay_scene,
                             &self.localizer,
-                        );
+                        ) {
+                            self.show_toast(e);
+                        }
                     }
                     PlaybackAction::Stop => {
                         self.script_runtime.cancel(&mut self.overlay_scene);

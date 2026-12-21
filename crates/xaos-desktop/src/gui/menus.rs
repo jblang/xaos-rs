@@ -160,7 +160,7 @@ fn build_native_menu(commands: &CommandRegistry, localizer: &Localizer) -> muda:
                             let item_key = format!("tutorial-item-{id}");
                             let item_title = localizer.text_or(&item_key, title);
                             let item = MenuItem::with_id(
-                                &format!("help.tutorial.{id}"),
+                                format!("help.tutorial.{id}"),
                                 item_title,
                                 true,
                                 None,
@@ -431,7 +431,7 @@ impl CommandPalette {
                     resp.request_focus();
                     self.focus_input = false;
                 }
-                if self.query.len() != prev_query_len {
+                if resp.changed() || self.query.len() != prev_query_len {
                     self.selected = 0;
                 }
 

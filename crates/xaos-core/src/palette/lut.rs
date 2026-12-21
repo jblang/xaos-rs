@@ -240,9 +240,13 @@ impl TrueColorPalette {
             }
         }
 
-        // Ensure interior color is strictly black regardless of rounding.
+        // Ensure interior color is strictly black regardless of rounding, and guarantee
+        // at least one exterior entry so indexing `colors[1]` never panics.
+        if colors.len() < 2 {
+            colors.push(0x0000_0000);
+        }
         colors[0] = 0x0000_0000;
-        let cycle_len = (colors.len().saturating_sub(1).max(1)) as u32;
+        let cycle_len = (colors.len() - 1) as u32;
         Self {
             colors,
             cycle_len,
@@ -297,6 +301,7 @@ impl TrueColorPalette {
         let mut colors = Vec::with_capacity(size + 1);
         colors.push(interior);
 
+        let mut seg = 0usize;
         for i in 0..size {
             let u = i as f32 / size as f32;
             let (s0, s1, span, rel) = if u < sorted[0].pos {
@@ -305,12 +310,8 @@ impl TrueColorPalette {
                 let wrap_span = (1.0 - last.pos) + first.pos;
                 (last, first, wrap_span, u + (1.0 - last.pos))
             } else {
-                let mut seg = n - 1;
-                for k in 0..(n - 1) {
-                    if u >= sorted[k].pos && u < sorted[k + 1].pos {
-                        seg = k;
-                        break;
-                    }
+                while seg + 1 < n && u >= sorted[seg + 1].pos {
+                    seg += 1;
                 }
                 if seg + 1 < n {
                     let s0 = sorted[seg];
@@ -453,7 +454,7 @@ impl TrueColorPalette {
 
     /// Division-free Lemire fastmod computing `iter as usize % self.cycle_len()`.
     #[inline(always)]
-    pub(super) fn fast_mod_cycle(&self, iter: u32) -> usize {
+    pub(crate) fn fast_mod_cycle(&self, iter: u32) -> usize {
         if self.cycle_len == 1 {
             return 0;
         }
@@ -468,6 +469,12 @@ impl TrueColorPalette {
     }
 
     /// Maps an exterior escape iteration count to a packed truecolor pixel.
+    /// Unchecked-wrap lookup for an already-wrapped exterior index `0..cycle_len`.
+    #[inline(always)]
+    pub(crate) fn exterior_raw(&self, wrapped_idx: usize) -> TrueColor {
+        self.colors[wrapped_idx + 1]
+    }
+
     #[inline(always)]
     pub fn exterior(&self, iterations: u32) -> TrueColor {
         self.colors[self.fast_mod_cycle(iterations) + 1]
@@ -543,5 +550,18 @@ impl TrueColorPalette {
 impl Default for TrueColorPalette {
     fn default() -> Self {
         Self::xaos_default()
+    }
+}
+
+#[cfg(test)]
+mod phase0_tests {
+    use super::*;
+
+    #[test]
+    fn single_black_stop_palette_does_not_panic() {
+        let pal = TrueColorPalette::from_stops_in_space(&[[0, 0, 0]], 1, InterpolationSpace::Srgb);
+        assert!(pal.len() >= 2);
+        let _ = pal.exterior(0);
+        let _ = pal.exterior(5);
     }
 }

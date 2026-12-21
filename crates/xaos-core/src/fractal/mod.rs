@@ -394,7 +394,7 @@ impl FormulaId {
                 display_name: "Barnsley 3",
                 category: FormulaCategory::Barnsley,
                 default_view: v(0.0, 0.0, 2.5, 3.5),
-                default_bailout_sq: 256.0,
+                default_bailout_sq: 4.0,
                 smooth_degree: None,
                 supports_perturbation: false,
                 supports_btrace: true,
@@ -557,7 +557,7 @@ impl FormulaId {
                 category: FormulaCategory::Classic,
                 default_view: v(0.0, 0.0, 2.5, 5.5),
                 default_bailout_sq: 256.0,
-                smooth_degree: Some(2.0),
+                smooth_degree: None,
                 supports_perturbation: false,
                 supports_btrace: true,
                 supports_julia: true,
@@ -962,10 +962,21 @@ impl FractalSpec {
             && self.z0_offset == (0.0, 0.0)
     }
 
-    /// Boundary tracing is enabled when the formula supports uniform-band fills on `Mu`.
+    /// Boundary tracing is enabled only for simply-connected parameter-plane formulas on `Mu`
+    /// so enclosed islands and disconnected Julia components are never erased.
     #[inline]
     pub fn supports_btrace(&self) -> bool {
-        self.meta().supports_btrace && self.plane == PlaneTransform::Mu
+        !self.mode.is_julia()
+            && self.plane == PlaneTransform::Mu
+            && matches!(
+                self.formula,
+                FormulaId::Mandel
+                    | FormulaId::Mandel3
+                    | FormulaId::Mandel4
+                    | FormulaId::Mandel5
+                    | FormulaId::Mandel6
+                    | FormulaId::Mandel9
+            )
     }
 
     /// Returns `true` when transitioning from `other` requires discarding cached frames/orbits.
@@ -1007,7 +1018,7 @@ pub enum PixelEvaluator<'a> {
 }
 
 impl<'a> PixelEvaluator<'a> {
-    /// Wraps this evaluator with exact analytic rotation by `angle_rad`.
+    /// Wraps this evaluator with exact analytic rotation by `angle_rad` (composing if already rotated).
     #[inline]
     pub fn rotated(self, angle_rad: f64) -> Self {
         let (sin_a, cos_a) = angle_rad.sin_cos();
@@ -1030,8 +1041,54 @@ impl<'a> PixelEvaluator<'a> {
                 cos_a,
                 sin_a,
             },
-            other => other,
+            PixelEvaluator::RotatedStandard {
+                evaluator,
+                origin_x,
+                origin_y,
+                plane,
+                cos_a: c0,
+                sin_a: s0,
+            } => PixelEvaluator::RotatedStandard {
+                evaluator,
+                origin_x,
+                origin_y,
+                plane,
+                cos_a: c0 * cos_a - s0 * sin_a,
+                sin_a: s0 * cos_a + c0 * sin_a,
+            },
+            PixelEvaluator::RotatedPerturbation {
+                inner,
+                cos_a: c0,
+                sin_a: s0,
+            } => PixelEvaluator::RotatedPerturbation {
+                inner,
+                cos_a: c0 * cos_a - s0 * sin_a,
+                sin_a: s0 * cos_a + c0 * sin_a,
+            },
         }
+    }
+
+    #[inline(always)]
+    fn pole_sample(evaluator: &FormulaEvaluator) -> FractalSample {
+        if evaluator.is_convergent() {
+            FractalSample::interior()
+        } else {
+            FractalSample::exterior_discrete(0)
+        }
+    }
+
+    #[inline(always)]
+    fn plane_jacobian_step(plane: PlaneTransform, cx: f64, cy: f64, base_step: f64) -> f64 {
+        let eps = (base_step * 0.25).max(1e-7);
+        if let (Some((p0x, p0y)), Some((p1x, p1y))) =
+            (plane.apply(cx - eps, cy), plane.apply(cx + eps, cy))
+        {
+            let jac = ((p1x - p0x).hypot(p1y - p0y)) / (2.0 * eps);
+            if jac.is_finite() && jac > 0.0 {
+                return base_step * jac;
+            }
+        }
+        base_step
     }
 
     #[inline(always)]
@@ -1055,7 +1112,7 @@ impl<'a> PixelEvaluator<'a> {
                 } else {
                     match plane.apply(cx, cy) {
                         Some((px, py)) => evaluator.evaluate_sample(px, py, check_periodicity),
-                        None => FractalSample::interior(),
+                        None => Self::pole_sample(evaluator),
                     }
                 }
             }
@@ -1076,7 +1133,7 @@ impl<'a> PixelEvaluator<'a> {
                 } else {
                     match plane.apply(cx, cy) {
                         Some((px, py)) => evaluator.evaluate_sample(px, py, check_periodicity),
-                        None => FractalSample::interior(),
+                        None => Self::pole_sample(evaluator),
                     }
                 }
             }
@@ -1110,7 +1167,7 @@ impl<'a> PixelEvaluator<'a> {
                         Some((px, py)) => {
                             evaluator.evaluate_sample_with_aux(px, py, check_periodicity)
                         }
-                        None => (FractalSample::interior(), AuxSample::default()),
+                        None => (Self::pole_sample(evaluator), AuxSample::default()),
                     }
                 }
             }
@@ -1133,7 +1190,7 @@ impl<'a> PixelEvaluator<'a> {
                         Some((px, py)) => {
                             evaluator.evaluate_sample_with_aux(px, py, check_periodicity)
                         }
-                        None => (FractalSample::interior(), AuxSample::default()),
+                        None => (Self::pole_sample(evaluator), AuxSample::default()),
                     }
                 }
             }
@@ -1177,7 +1234,7 @@ impl<'a> PixelEvaluator<'a> {
                     let mut out = evaluator.evaluate_4_samples_with_aux(px, py, check_periodicity);
                     for lane in 0..4 {
                         if !valid[lane] {
-                            out[lane] = (FractalSample::interior(), AuxSample::default());
+                            out[lane] = (Self::pole_sample(evaluator), AuxSample::default());
                         }
                     }
                     out
@@ -1205,7 +1262,7 @@ impl<'a> PixelEvaluator<'a> {
                     let mut out = evaluator.evaluate_4_samples_with_aux(px, py, check_periodicity);
                     for lane in 0..4 {
                         if !valid[lane] {
-                            out[lane] = (FractalSample::interior(), AuxSample::default());
+                            out[lane] = (Self::pole_sample(evaluator), AuxSample::default());
                         }
                     }
                     out
@@ -1250,9 +1307,10 @@ impl<'a> PixelEvaluator<'a> {
                 } else {
                     match plane.apply(cx, cy) {
                         Some((px, py)) => {
-                            evaluator.evaluate_sample_with_de(px, py, check_periodicity, pixel_step)
+                            let step = Self::plane_jacobian_step(*plane, cx, cy, pixel_step);
+                            evaluator.evaluate_sample_with_de(px, py, check_periodicity, step)
                         }
-                        None => (FractalSample::interior(), AuxSample::default()),
+                        None => (Self::pole_sample(evaluator), AuxSample::default()),
                     }
                 }
             }
@@ -1273,9 +1331,10 @@ impl<'a> PixelEvaluator<'a> {
                 } else {
                     match plane.apply(cx, cy) {
                         Some((px, py)) => {
-                            evaluator.evaluate_sample_with_de(px, py, check_periodicity, pixel_step)
+                            let step = Self::plane_jacobian_step(*plane, cx, cy, pixel_step);
+                            evaluator.evaluate_sample_with_de(px, py, check_periodicity, step)
                         }
-                        None => (FractalSample::interior(), AuxSample::default()),
+                        None => (Self::pole_sample(evaluator), AuxSample::default()),
                     }
                 }
             }
@@ -1319,7 +1378,7 @@ impl<'a> PixelEvaluator<'a> {
                     let mut out = evaluator.evaluate_4_samples(px, py, check_periodicity);
                     for lane in 0..4 {
                         if !valid[lane] {
-                            out[lane] = FractalSample::interior();
+                            out[lane] = Self::pole_sample(evaluator);
                         }
                     }
                     out
@@ -1348,7 +1407,7 @@ impl<'a> PixelEvaluator<'a> {
                     let mut out = evaluator.evaluate_4_samples(px, py, check_periodicity);
                     for lane in 0..4 {
                         if !valid[lane] {
-                            out[lane] = FractalSample::interior();
+                            out[lane] = Self::pole_sample(evaluator);
                         }
                     }
                     out

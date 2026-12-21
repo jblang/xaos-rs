@@ -25,6 +25,8 @@ use crate::viewport::ComplexRect;
 
 /// Maximum number of zoom-in snapshots retained for instant zoom-out pixel reuse.
 const MAX_KEYFRAMES: usize = 8;
+/// Soft byte budget across cached keyframes (caps 4K + aux memory usage).
+const MAX_KEYFRAME_BYTES: usize = 192 * 1024 * 1024;
 
 /// Cached zoom-in snapshot used to reuse off-screen samples when zooming back out.
 #[derive(Clone)]
@@ -171,12 +173,22 @@ impl KeyframeCache {
         if !should_save {
             return;
         }
-        if self.keyframes.len() >= MAX_KEYFRAMES {
-            self.keyframes.remove(0);
-        }
         let mut aux_clone = SampleAux::new();
         if aux.is_active() {
             aux_clone.copy_from(aux);
+        }
+        let kf_bytes = |kf: &Keyframe| {
+            kf.samples.capacity() * core::mem::size_of::<FractalSample>()
+                + kf.aux.allocated_bytes()
+        };
+        let new_bytes = core::mem::size_of_val(samples) + aux_clone.allocated_bytes();
+        let mut total_bytes: usize = self.keyframes.iter().map(kf_bytes).sum();
+        while !self.keyframes.is_empty()
+            && (self.keyframes.len() >= MAX_KEYFRAMES
+                || total_bytes.saturating_add(new_bytes) > MAX_KEYFRAME_BYTES)
+        {
+            let evicted = self.keyframes.remove(0);
+            total_bytes = total_bytes.saturating_sub(kf_bytes(&evicted));
         }
         self.keyframes.push(Keyframe {
             origin_x: rect.origin_x.clone(),

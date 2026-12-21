@@ -47,17 +47,35 @@ impl SampleFilter for ThreeDFilter {
     ) {
         let w = src.width;
         let h = src.height;
-        if w == 0 || h == 0 || pixels.len() < w * h {
-            return;
-        }
-        scratch.resize(w * h, 0);
+        let len = match w.checked_mul(h) {
+            Some(l) if l > 0 && src.samples.len() >= l && pixels.len() >= l => l,
+            _ => return,
+        };
+        scratch.resize(len, 0);
 
         let inv_log_max = 1.0 / (src.max_iterations.max(1) as f32 + 1.0).ln().max(1.0);
-        let elev = self.0.elevation_deg.clamp(10.0, 80.0).to_radians();
+        let elev = if self.0.elevation_deg.is_finite() {
+            self.0.elevation_deg
+        } else {
+            35.0
+        }
+        .clamp(10.0, 80.0)
+        .to_radians();
         let sin_e = elev.sin();
         let cos_e = elev.cos();
-        let height_scale = self.0.height_scale.clamp(0.0, 1.5) * h as f32 * cos_e;
-        let az = self.0.light_azimuth_deg.to_radians();
+        let height_scale = if self.0.height_scale.is_finite() {
+            self.0.height_scale
+        } else {
+            0.35
+        }
+        .clamp(0.0, 1.5)
+            * h as f32
+            * cos_e;
+        let az = if self.0.light_azimuth_deg.is_finite() {
+            self.0.light_azimuth_deg.to_radians()
+        } else {
+            35.0_f32.to_radians()
+        };
         let lx = az.cos() * 0.7;
         let ly = az.sin() * 0.7;
         let lz = 0.75_f32;
@@ -69,21 +87,30 @@ impl SampleFilter for ThreeDFilter {
         let hz = nlz + 1.0;
         let h_inv = 1.0 / (hx * hx + hy * hy + hz * hz).sqrt();
         let (nhx, nhy, nhz) = (hx * h_inv, hy * h_inv, hz * h_inv);
-        let shininess = self.0.shininess.clamp(2.0, 128.0);
-        let hf = h as f32;
-        let y_bias = (1.0 - sin_e) * hf * 0.5;
+        let shininess = if self.0.shininess.is_finite() {
+            self.0.shininess
+        } else {
+            24.0
+        }
+        .clamp(2.0, 128.0);
+        let h_max = (h - 1) as f32;
         let pixels_ro: &[TrueColor] = pixels;
 
         // Render each column independently into transposed `scratch[x * h .. (x + 1) * h]`.
-        pool.par_chunks_mut(&mut scratch[..w * h], h, |x, col_out| {
+        pool.par_chunks_mut(&mut scratch[..len], h, |x, col_out| {
             col_out.fill(0);
             let xi = x as isize;
             let mut prev_sy = h as isize - 1;
+            let mut first = true;
             for y in (0..h).rev() {
                 let yi = y as isize;
                 let hc = norm_height(src, xi, yi, inv_log_max);
-                let sy_f = y as f32 * sin_e + y_bias - hc * height_scale;
+                let sy_f = h_max - ((h_max - y as f32) * sin_e) - hc * height_scale;
                 let sy = sy_f.round() as isize;
+                if first {
+                    prev_sy = sy.min(h as isize - 1);
+                    first = false;
+                }
 
                 if sy <= prev_sy {
                     let dh_dx = 0.5
@@ -126,11 +153,23 @@ impl SampleFilter for ThreeDFilter {
             }
         });
 
-        // Transpose column-major `scratch` back to row-major `pixels`.
-        let scratch_ro: &[TrueColor] = &scratch[..w * h];
-        pool.par_chunks_mut(&mut pixels[..w * h], w, |y, row_out| {
-            for (x, out) in row_out.iter_mut().enumerate() {
-                *out = scratch_ro[x * h + y];
+        // 16x16 tiled transpose from column-major `scratch` back to row-major `pixels`.
+        let scratch_ro: &[TrueColor] = &scratch[..len];
+        const TILE: usize = 16;
+        pool.par_chunks_mut(&mut pixels[..len], w * TILE, |band_idx, band_out| {
+            let y0 = band_idx * TILE;
+            let band_h = band_out.len() / w;
+            let mut x0 = 0usize;
+            while x0 < w {
+                let x_end = (x0 + TILE).min(w);
+                for ty in 0..band_h {
+                    let y = y0 + ty;
+                    let dst_off = ty * w;
+                    for x in x0..x_end {
+                        band_out[dst_off + x] = scratch_ro[x * h + y];
+                    }
+                }
+                x0 = x_end;
             }
         });
     }

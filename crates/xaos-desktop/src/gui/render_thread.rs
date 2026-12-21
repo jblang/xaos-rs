@@ -76,7 +76,7 @@ pub struct CompletedFrame {
 pub fn pack_truecolor_to_rgba(pixels: &[TrueColor], out: &mut Vec<u8>) {
     let needed = pixels.len().saturating_mul(4);
     out.resize(needed, 255);
-    for (dst, &px) in out.chunks_exact_mut(4).zip(pixels.iter()) {
+    for (dst, &px) in out.as_chunks_mut::<4>().0.iter_mut().zip(pixels.iter()) {
         dst[0] = ((px >> 16) & 0xFF) as u8;
         dst[1] = ((px >> 8) & 0xFF) as u8;
         dst[2] = (px & 0xFF) as u8;
@@ -184,9 +184,12 @@ impl RenderWorker {
 impl Drop for RenderWorker {
     fn drop(&mut self) {
         self.cancel_flag.store(true, Ordering::Release);
-        self.shutdown.store(true, Ordering::Release);
-        let (_, cvar) = &*self.pending;
-        cvar.notify_all();
+        {
+            let (lock, cvar) = &*self.pending;
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            self.shutdown.store(true, Ordering::Release);
+            cvar.notify_all();
+        }
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
@@ -219,6 +222,8 @@ fn worker_loop(
     let mut last_max_iter: u32 = default_calc.effective_max_iterations(&default_vp);
     let mut last_screen_size = (init_w, init_h);
     let mut last_formula = FormulaId::Mandel;
+    let mut last_mode = FractalMode::Parameter;
+    let mut last_plane = PlaneTransform::Mu;
     let mut pipeline = FilterPipeline::new();
     let mut out_pixels: Vec<TrueColor> = vec![0; init_w * init_h];
     let mut ema_frame_ms = 0.0_f64;
@@ -265,10 +270,17 @@ fn worker_loop(
 
         let w = req.width.max(1);
         let h = req.height.max(1);
-        if (w, h) != last_screen_size || req.formula != last_formula {
+        if (w, h) != last_screen_size
+            || req.formula != last_formula
+            || !req.mode.same_as(&last_mode)
+            || req.plane != last_plane
+            || req.invalidate
+        {
             pipeline.reset_temporal();
             last_screen_size = (w, h);
             last_formula = req.formula;
+            last_mode = req.mode.clone();
+            last_plane = req.plane;
         }
         if req.invalidate {
             engine.invalidate();
@@ -301,9 +313,10 @@ fn worker_loop(
         // Sync iteration limit smoothly unless invalidated, biased downward, or explicitly manual.
         let target_iter = req.calculation.effective_max_iterations(&req.viewport);
         let current_iter = last_max_iter.max(1);
-        if req.invalidate || req.iter_biased_down {
-            engine.set_max_iterations(target_iter);
-        } else if req.calculation.manual_max_iterations.is_some() && target_iter != current_iter {
+        if req.invalidate
+            || req.iter_biased_down
+            || (req.calculation.manual_max_iterations.is_some() && target_iter != current_iter)
+        {
             engine.set_max_iterations(target_iter);
         } else if target_iter > current_iter.saturating_add(current_iter / 4)
             || target_iter < current_iter.saturating_sub(current_iter / 3)
@@ -377,7 +390,9 @@ fn worker_loop(
 
         let engine_pending = engine.has_pending_work();
         let blur_pending = !pipeline.is_temporal_settled();
-        let has_pending_work = engine_pending || blur_pending;
+        let needs_immediate_refine =
+            req.interactive || stats.incomplete || engine_pending || mapping.dyn_res_divisor > 1;
+        let has_pending_work = needs_immediate_refine || blur_pending;
         let frame = CompletedFrame {
             generation: req.generation,
             width: w,
@@ -402,8 +417,6 @@ fn worker_loop(
 
         // Automatically run a settled refinement pass if this frame was interactive,
         // downsampled, timed out, or still has background orbit/interior/blur refinement pending.
-        let needs_immediate_refine =
-            req.interactive || stats.incomplete || engine_pending || mapping.dyn_res_divisor > 1;
         if needs_immediate_refine || blur_pending {
             let mut next = req;
             next.invalidate = false;
@@ -643,5 +656,34 @@ mod tests {
             "expected smooth zoom stream to emit multiple distinct frames, got {distinct_frames}"
         );
         drop(worker);
+    }
+
+    #[test]
+    fn render_worker_rapid_create_submit_drop_no_deadlock() {
+        for _ in 0..100 {
+            let worker = RenderWorker::spawn(64, 48, Arc::new(|| {}));
+            worker.submit(RenderRequest {
+                generation: 1,
+                width: 64,
+                height: 48,
+                viewport: Viewport::mandelbrot_default(),
+                formula: FormulaId::Mandel,
+                mode: FractalMode::Parameter,
+                plane: PlaneTransform::Mu,
+                z0_offset: (0.0, 0.0),
+                calculation: CalculationSettings::default(),
+                palette_version: 1,
+                palette: TrueColorPalette::xaos_default(),
+                coloring: ColoringSpec::default(),
+                smooth_coloring: true,
+                palette_phase: 0.0,
+                filters: FilterConfig::default(),
+                invalidate: true,
+                iter_biased_down: false,
+                interactive: true,
+                autopilot_enabled: false,
+            });
+            drop(worker);
+        }
     }
 }

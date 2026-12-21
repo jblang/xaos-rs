@@ -106,6 +106,7 @@ impl SplitMix64 {
 }
 
 /// Exact `hsv_to_rgb` from `XaoS/src/util/palette.cpp` lines 608–655.
+/// Intentional divergence: clamps RGB channels to `0..=255` instead of 8-bit wrapping.
 fn xaos_hsv_to_rgb(h: i32, s: i32, v: i32) -> [u8; 3] {
     if s == 0 {
         let vc = v.clamp(0, 255) as u8;
@@ -140,7 +141,7 @@ fn generate_xaos_palette(
 ) -> (PaletteSpec, TrueColorPalette) {
     let mut rng = XaosLcg::new(seed);
     let seed2 = rng.next();
-    let whitemode = (rng.next() % 2) != 0;
+    let whitemode = !rng.next().is_multiple_of(2);
 
     let mut rrandom = |bound: i32| -> i32 {
         ((rng.next() as f64 / MYLONG_MAX) * (bound as f64)) as i32
@@ -204,7 +205,7 @@ fn generate_xaos_palette(
             }
             // Matches XaoS `randomize_segments`: `for (i = 0; i < nsegments; i += 2)` ends with
             // `i == nsegments` when even (so `colors[i - 1]` is `colors[nsegments - 1]`).
-            if nsegments > 0 && nsegments % 2 == 0 {
+            if nsegments > 0 && nsegments.is_multiple_of(2) {
                 colors[nsegments - 1] = colors[0];
             }
         }

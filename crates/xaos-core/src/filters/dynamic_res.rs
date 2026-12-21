@@ -98,8 +98,8 @@ impl DynamicResController {
 pub fn render_dimensions(screen_w: usize, screen_h: usize, divisor: usize) -> (usize, usize) {
     let d = divisor.max(1);
     (
-        ((screen_w.max(1) + d - 1) / d).max(1),
-        ((screen_h.max(1) + d - 1) / d).max(1),
+        screen_w.max(1).div_ceil(d).max(1),
+        screen_h.max(1).div_ceil(d).max(1),
     )
 }
 
@@ -113,11 +113,12 @@ pub fn upscale_bilinear(
     dst: &mut [TrueColor],
     pool: &WorkerPool,
 ) {
-    if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
-        return;
-    }
+    let (src_len, dst_len) = match (src_w.checked_mul(src_h), dst_w.checked_mul(dst_h)) {
+        (Some(sl), Some(dl)) if sl > 0 && dl > 0 && src.len() >= sl && dst.len() >= dl => (sl, dl),
+        _ => return,
+    };
     if src_w == dst_w && src_h == dst_h {
-        dst.copy_from_slice(src);
+        dst[..dst_len].copy_from_slice(&src[..src_len]);
         return;
     }
 
@@ -126,7 +127,18 @@ pub fn upscale_bilinear(
     let max_x = (src_w - 1) as f64;
     let max_y = (src_h - 1) as f64;
 
-    pool.par_chunks_mut(dst, dst_w, |y, row| {
+    // Precompute X column sampling parameters once instead of `dst_h` times per column.
+    let x_table: Vec<(usize, usize, u32, u32)> = (0..dst_w)
+        .map(|x| {
+            let sx = ((x as f64 + 0.5) * scale_x - 0.5).clamp(0.0, max_x);
+            let x0 = sx as usize;
+            let x1 = (x0 + 1).min(src_w - 1);
+            let tx = ((sx - x0 as f64) * 256.0) as u32;
+            (x0, x1, tx, 256 - tx)
+        })
+        .collect();
+
+    pool.par_chunks_mut(&mut dst[..dst_len], dst_w, |y, row| {
         let sy = ((y as f64 + 0.5) * scale_y - 0.5).clamp(0.0, max_y);
         let y0 = sy as usize;
         let y1 = (y0 + 1).min(src_h - 1);
@@ -135,12 +147,7 @@ pub fn upscale_bilinear(
         let row0 = &src[y0 * src_w..][..src_w];
         let row1 = &src[y1 * src_w..][..src_w];
 
-        for (x, out) in row.iter_mut().enumerate() {
-            let sx = ((x as f64 + 0.5) * scale_x - 0.5).clamp(0.0, max_x);
-            let x0 = sx as usize;
-            let x1 = (x0 + 1).min(src_w - 1);
-            let tx = ((sx - x0 as f64) * 256.0) as u32;
-            let ix = 256 - tx;
+        for (out, &(x0, x1, tx, ix)) in row.iter_mut().zip(x_table.iter()) {
 
             let c00 = row0[x0];
             let c10 = row0[x1];

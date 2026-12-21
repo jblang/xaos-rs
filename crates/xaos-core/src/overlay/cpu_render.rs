@@ -58,7 +58,61 @@ fn frac(x: f64) -> f64 {
     x - x.floor()
 }
 
-/// Draws an anti-aliased line using Xiaolin Wu's algorithm.
+/// Liang-Barsky line clipping against `[0, w - 1] × [0, h - 1]` so off-screen endpoints
+/// are clipped cleanly before converting to `i32`.
+fn clip_line_to_viewport(
+    mut x0: f64,
+    mut y0: f64,
+    mut x1: f64,
+    mut y1: f64,
+    width: usize,
+    height: usize,
+) -> Option<(f64, f64, f64, f64)> {
+    if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite()) {
+        return None;
+    }
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let max_x = (width as f64 - 1.0).max(0.0);
+    let max_y = (height as f64 - 1.0).max(0.0);
+    let mut t0 = 0.0_f64;
+    let mut t1 = 1.0_f64;
+    let checks = [(-dx, x0), (dx, max_x - x0), (-dy, y0), (dy, max_y - y0)];
+    for (p, q) in checks {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 {
+                if t > t1 {
+                    return None;
+                }
+                if t > t0 {
+                    t0 = t;
+                }
+            } else {
+                if t < t0 {
+                    return None;
+                }
+                if t < t1 {
+                    t1 = t;
+                }
+            }
+        }
+    }
+    let ox0 = x0;
+    let oy0 = y0;
+    x0 = ox0 + t0 * dx;
+    y0 = oy0 + t0 * dy;
+    x1 = ox0 + t1 * dx;
+    y1 = oy0 + t1 * dy;
+    Some((x0, y0, x1, y1))
+}
+
+/// Draws an anti-aliased line using Xiaolin Wu's algorithm with Liang-Barsky viewport clipping.
+#[allow(clippy::too_many_arguments)]
 fn draw_line_aa(
     pixels: &mut [TrueColor],
     width: usize,
@@ -69,6 +123,16 @@ fn draw_line_aa(
     mut y1: f64,
     color: OverlayColor,
 ) {
+    if color.a == 0 || width == 0 || height == 0 {
+        return;
+    }
+    let Some((cx0, cy0, cx1, cy1)) = clip_line_to_viewport(x0, y0, x1, y1, width, height) else {
+        return;
+    };
+    x0 = cx0;
+    y0 = cy0;
+    x1 = cx1;
+    y1 = cy1;
     let steep = (y1 - y0).abs() > (x1 - x0).abs();
     if steep {
         core::mem::swap(&mut x0, &mut y0);
@@ -84,10 +148,6 @@ fn draw_line_aa(
 
     let x_start = x0.round() as i32;
     let x_end = x1.round() as i32;
-    let max_span = (width.max(height) as i32).saturating_mul(2);
-    if (x_end - x_start).abs() > max_span {
-        return;
-    }
 
     let mut intery = y0 + gradient * (x_start as f64 - x0);
     for x in x_start..=x_end {

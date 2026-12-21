@@ -228,4 +228,19 @@ mod tests {
             "scripted setFormula must preserve explicit sub-4 bailout"
         );
     }
+
+    #[test]
+    fn phase4_recorder_emits_sleep_and_set_julia_seed_on_param_to_julia() {
+        let mut s = SessionState::default();
+        let mut rec = SessionRecorder::new();
+        rec.start(&s);
+        s.mode = crate::fractal::FractalMode::Julia {
+            seed_re: BigFixed::from_f64(-0.75, 4),
+            seed_im: BigFixed::from_f64(0.1, 4),
+        };
+        rec.record_snapshot(0.5, &s);
+        let js = rec.stop();
+        assert!(js.contains("await sleep(0.500);"), "js={js}");
+        assert!(js.contains("await xaos.setJuliaSeed("), "js={js}");
+    }
 }

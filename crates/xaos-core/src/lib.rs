@@ -20,7 +20,6 @@ pub mod bigfixed;
 pub mod btrace;
 pub mod filters;
 pub mod fractal;
-pub mod mandelbrot;
 pub mod nav;
 pub mod overlay;
 pub mod palette;

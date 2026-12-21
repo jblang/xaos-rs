@@ -29,10 +29,11 @@ use xaos_desktop::scripting::ScriptRuntime;
 #[cfg(feature = "gui")]
 use xaos_desktop::gui::XaosApp;
 
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 enum CliAction {
     RunGui {
         target: Option<ZoomTarget>,
-        url_state: Option<SessionState>,
+        url_state: Option<Box<SessionState>>,
         script: Option<(String, String)>,
     },
     Eval(String),
@@ -90,6 +91,8 @@ fn parse_cli_args() -> Result<CliAction, String> {
     let mut saw_target = false;
 
     let mut i = 0;
+    let mut url_state: Option<Box<SessionState>> = None;
+    let mut script: Option<(String, String)> = None;
     while i < args.len() {
         match args[i].as_str() {
             "-h" | "--help" => {
@@ -104,12 +107,8 @@ fn parse_cli_args() -> Result<CliAction, String> {
                 let url = args
                     .get(i)
                     .ok_or_else(|| "--url requires a position URL".to_string())?;
-                let state = decode_position_url(url)?;
-                return Ok(CliAction::RunGui {
-                    target: None,
-                    url_state: Some(state),
-                    script: None,
-                });
+                url_state = Some(Box::new(decode_position_url(url)?));
+                i += 1;
             }
             "--scene" => {
                 i += 1;
@@ -117,11 +116,8 @@ fn parse_cli_args() -> Result<CliAction, String> {
                     .get(i)
                     .ok_or_else(|| "--scene requires a file path".to_string())?;
                 let scene = load_scene(Path::new(path))?;
-                return Ok(CliAction::RunGui {
-                    target: None,
-                    url_state: Some(scene.state),
-                    script: None,
-                });
+                url_state = Some(Box::new(scene.state));
+                i += 1;
             }
             "--script" => {
                 i += 1;
@@ -130,36 +126,23 @@ fn parse_cli_args() -> Result<CliAction, String> {
                     .ok_or_else(|| "--script requires a .js file path".to_string())?;
                 let src = std::fs::read_to_string(path_s)
                     .map_err(|e| format!("failed to read script '{path_s}': {e}"))?;
-                return Ok(CliAction::RunGui {
-                    target: None,
-                    url_state: None,
-                    script: Some((path_s.clone(), src)),
-                });
+                script = Some((path_s.clone(), src));
+                i += 1;
             }
             other if other.to_ascii_lowercase().ends_with(".js") && !other.starts_with("--") => {
                 let src = std::fs::read_to_string(other)
                     .map_err(|e| format!("failed to read script '{other}': {e}"))?;
-                return Ok(CliAction::RunGui {
-                    target: None,
-                    url_state: None,
-                    script: Some((other.to_string(), src)),
-                });
+                script = Some((other.to_string(), src));
+                i += 1;
             }
             other if other.to_ascii_lowercase().ends_with(".xaos.json") && !other.starts_with("--") => {
                 let scene = load_scene(Path::new(other))?;
-                return Ok(CliAction::RunGui {
-                    target: None,
-                    url_state: Some(scene.state),
-                    script: None,
-                });
+                url_state = Some(Box::new(scene.state));
+                i += 1;
             }
             other if looks_like_position_url(other) && !other.starts_with("--") => {
-                let state = decode_position_url(other)?;
-                return Ok(CliAction::RunGui {
-                    target: None,
-                    url_state: Some(state),
-                    script: None,
-                });
+                url_state = Some(Box::new(decode_position_url(other)?));
+                i += 1;
             }
             "--zoom-to" | "--goto" => {
                 let is_zoom = args[i] == "--zoom-to";
@@ -218,8 +201,8 @@ fn parse_cli_args() -> Result<CliAction, String> {
     if !saw_target {
         return Ok(CliAction::RunGui {
             target: None,
-            url_state: None,
-            script: None,
+            url_state,
+            script,
         });
     }
 
@@ -236,8 +219,8 @@ fn parse_cli_args() -> Result<CliAction, String> {
     }
     parse_zoom_target(&spec).map(|t| CliAction::RunGui {
         target: Some(t),
-        url_state: None,
-        script: None,
+        url_state,
+        script,
     })
 }
 
@@ -277,7 +260,7 @@ fn main() -> eframe::Result<()> {
             target,
             url_state,
             script,
-        }) => (target, url_state, script),
+        }) => (target, url_state.map(|s| *s), script),
         Err(err) => {
             eprintln!("error: {err}");
             print_usage();

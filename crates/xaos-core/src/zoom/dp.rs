@@ -503,14 +503,14 @@ fn interpolate_fresh_coords(plan: &mut AxisPlan, new_begin: f64, new_end: f64) {
         let gap_intervals = (run_end - run_start + 1) as f64;
         let delta = (end_coord - start_coord) / gap_intervals;
 
-        for k in run_start..run_end {
+        for coord in &mut plan.coords[run_start..run_end] {
             start_coord += delta;
-            plan.coords[k] = start_coord;
+            *coord = start_coord;
         }
     }
 }
 
-fn pair_symmetric_slots(plan: &mut AxisPlan, sym_idx: usize, axis: f64, step: f64) -> usize {
+pub(super) fn pair_symmetric_slots(plan: &mut AxisPlan, sym_idx: usize, axis: f64, step: f64) -> usize {
     let size = plan.len();
     if size < 2 {
         return 0;
@@ -519,7 +519,7 @@ fn pair_symmetric_slots(plan: &mut AxisPlan, sym_idx: usize, axis: f64, step: f6
     let two_axis = axis * 2.0;
     let range = MAX_REUSE_OFFSET as isize;
     let start_i = (2 * sym_idx as isize - size as isize).max(0) as usize;
-    let mut min_partner_bound: isize = 0;
+    let mut max_partner_bound: isize = size as isize;
     let mut mirrored_count = 0usize;
 
     for i in start_i..=sym_idx {
@@ -528,18 +528,13 @@ fn pair_symmetric_slots(plan: &mut AxisPlan, sym_idx: usize, axis: f64, step: f6
         }
 
         let coord_i = plan.coords[i];
-        let base_target = ((2 * sym_idx) as isize - i as isize).min(size as isize - range - 1);
-        if base_target < 0 {
+        let base_target = (2 * sym_idx as isize - i as isize).min(size as isize - 1);
+        if base_target <= sym_idx as isize {
             continue;
         }
 
         let mut best_dist = (MAX_REUSE_OFFSET as f64) * step;
-        let mut best_offset = range;
-        let j_start = if base_target - min_partner_bound > range {
-            -range
-        } else {
-            min_partner_bound - base_target
-        };
+        let mut best_offset = range + 1;
 
         let left_limit = if i > 0 {
             Some(plan.coords[i - 1])
@@ -553,9 +548,12 @@ fn pair_symmetric_slots(plan: &mut AxisPlan, sym_idx: usize, axis: f64, step: f6
         };
 
         let min_gap = step * 1e-3;
-        for j in j_start..range {
+        for j in -range..=range {
             let cand = base_target + j;
-            if cand < 0 || cand >= (size as isize - 1) {
+            if cand <= sym_idx as isize {
+                continue;
+            }
+            if cand >= max_partner_bound || cand >= size as isize {
                 break;
             }
             let cand_idx = cand as usize;
@@ -567,8 +565,8 @@ fn pair_symmetric_slots(plan: &mut AxisPlan, sym_idx: usize, axis: f64, step: f6
             let mirrored_coord = two_axis - plan.coords[cand_idx];
             let dist = (mirrored_coord - coord_i).abs();
             if dist < best_dist {
-                let above_left = left_limit.map_or(true, |l| mirrored_coord > l + min_gap);
-                let below_right = right_limit.map_or(true, |r| mirrored_coord < r - min_gap);
+                let above_left = left_limit.is_none_or(|l| mirrored_coord > l + min_gap);
+                let below_right = right_limit.is_none_or(|r| mirrored_coord < r - min_gap);
                 if above_left && below_right {
                     best_dist = dist;
                     best_offset = j;
@@ -579,8 +577,9 @@ fn pair_symmetric_slots(plan: &mut AxisPlan, sym_idx: usize, axis: f64, step: f6
         }
 
         let partner_isize = base_target + best_offset;
-        if best_offset == range
+        if best_offset > range
             || partner_isize <= sym_idx as isize
+            || partner_isize >= max_partner_bound
             || partner_isize >= size as isize
         {
             continue;
@@ -608,7 +607,7 @@ fn pair_symmetric_slots(plan: &mut AxisPlan, sym_idx: usize, axis: f64, step: f6
             plan.needs_calc[partner] = false;
             plan.coords[partner] = mirrored_partner_coord;
             plan.mirror_target[i] = partner as u32;
-            min_partner_bound = partner_isize - 1;
+            max_partner_bound = partner_isize;
             mirrored_count += 1;
         } else {
             let mirrored_i_coord = two_axis - plan.coords[partner];
@@ -618,7 +617,7 @@ fn pair_symmetric_slots(plan: &mut AxisPlan, sym_idx: usize, axis: f64, step: f6
             plan.needs_calc[i] = false;
             plan.coords[i] = mirrored_i_coord;
             plan.mirror_target[partner] = i as u32;
-            min_partner_bound = partner_isize - 1;
+            max_partner_bound = partner_isize;
             mirrored_count += 1;
         }
     }

@@ -92,7 +92,7 @@ pub struct ZoomTarget {
 /// - `jump <x> <y> [span]` or `goto <x> <y> [span]` (instant jump)
 /// - labeled/comma-separated copy-pastes like `x = -0.75, y = 0, span = 1e-40`
 pub fn parse_zoom_target(input: &str) -> Result<ZoomTarget, String> {
-    let normalized = input.replace(',', " ").replace('=', " ");
+    let normalized = input.replace([',', '='], " ");
     let raw_tokens: Vec<&str> = normalized.split_whitespace().collect();
     if raw_tokens.is_empty() {
         return Err("empty target".to_string());

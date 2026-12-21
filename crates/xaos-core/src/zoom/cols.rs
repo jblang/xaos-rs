@@ -110,8 +110,8 @@ impl ColBatch {
             }
         } else if n >= 2 && !check_peri {
             let pad_dy = self.dy[0];
-            for lane in n..4 {
-                self.dy[lane] = pad_dy;
+            for slot in &mut self.dy[n..4] {
+                *slot = pad_dy;
             }
             let batch = evaluator.evaluate_4_samples([dx; 4], self.dy, false);
             for lane in 0..n {
@@ -336,7 +336,7 @@ pub(super) fn calculate_columns_batch(
 
         if use_parallel {
             let target_stripes = (num_threads * 4).min(n_clean / 16).max(num_threads);
-            let band_size = (n_clean + target_stripes - 1) / target_stripes;
+            let band_size = n_clean.div_ceil(target_stripes);
             let bands: Vec<(usize, usize)> = (0..target_stripes)
                 .filter_map(|t| {
                     let start = t * band_size;

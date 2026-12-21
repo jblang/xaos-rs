@@ -325,7 +325,37 @@ mod tests {
         let pal = TrueColorPalette::xaos_default();
         let xaos_txt = export_xaos_31_stops(&pal);
         let parsed = parse_xaos_palette(&xaos_txt).expect("xaos 31-stop export must parse");
-        assert_eq!(parsed.stops.len(), 31);
+        assert_eq!(parsed.stops.len(), 30);
+        assert_eq!(parsed.interior_rgb, [0, 0, 0]);
+
+        // Non-black interior RGB on line 0 is preserved.
+        let mut custom_lines = vec!["12 34 56".to_string()];
+        for i in 0..30 {
+            custom_lines.push(format!("{} {} {}", i * 8, 255 - i * 8, (i * 5) % 256));
+        }
+        let custom_parsed =
+            parse_xaos_palette(&custom_lines.join("\n")).expect("31-stop with interior must parse");
+        assert_eq!(custom_parsed.interior_rgb, [12, 34, 56]);
+        assert_eq!(custom_parsed.stops.len(), 30);
+
+        // SmoothLog has no 256x dynamic-range cliff between lut_size 512 and 1024.
+        let spec512 = PaletteSpec::from_even_stops("s512", &[[255, 0, 0], [0, 0, 255]], 256, InterpolationSpace::Srgb);
+        let spec1024 = PaletteSpec::from_even_stops("s1024", &[[255, 0, 0], [0, 0, 255]], 512, InterpolationSpace::Srgb);
+        let p512 = spec512.build();
+        let p1024 = spec1024.build();
+        let sample = FractalSample {
+            iter: 50,
+            smooth_frac: 0.25,
+        };
+        let coloring = ColoringSpec {
+            out_mode: OutColorMode::SmoothLog,
+            ..ColoringSpec::default()
+        };
+        let c512 = color_sample(&p512, sample, None, &coloring, 100, 0.0);
+        let c1024 = color_sample(&p1024, sample, None, &coloring, 100, 0.0);
+        let dr = (((c512 >> 16) & 0xFF) as i32 - ((c1024 >> 16) & 0xFF) as i32).abs();
+        let db = ((c512 & 0xFF) as i32 - (c1024 & 0xFF) as i32).abs();
+        assert!(dr <= 4 && db <= 4, "SmoothLog cliff between 512 and 1024: {c512:#x} vs {c1024:#x}");
 
         let with_comments = "# header comment\n// second comment\n#112233\n255 0 128\n";
         let hex_parsed = parse_xaos_palette(with_comments).expect("hex + comments must parse");

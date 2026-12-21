@@ -59,15 +59,22 @@ impl InterpolationSpace {
     }
 }
 
-/// Converts an 8-bit sRGB channel `[0, 255]` to linear-light `[0.0, 1.0]`.
+/// Converts an 8-bit sRGB channel `[0, 255]` to linear-light `[0.0, 1.0]` using a cached
+/// 256-entry lookup table (exact replacement for per-pixel `powf(2.4)`).
 #[inline(always)]
 pub fn srgb_to_linear(c: u8) -> f32 {
-    let s = c as f32 / 255.0;
-    if s <= 0.040_45 {
-        s / 12.92
-    } else {
-        ((s + 0.055) / 1.055).powf(2.4)
-    }
+    static LUT: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    let tbl = LUT.get_or_init(|| {
+        core::array::from_fn(|i| {
+            let s = i as f32 / 255.0;
+            if s <= 0.040_45 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        })
+    });
+    tbl[c as usize]
 }
 
 /// Converts a linear-light channel `[0.0, 1.0]` to rounded 8-bit sRGB `[0, 255]`.

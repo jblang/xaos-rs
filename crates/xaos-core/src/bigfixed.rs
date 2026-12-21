@@ -43,6 +43,12 @@ impl BigFixed {
         self.limbs.len() - 1
     }
 
+    /// Zero-allocation exact zero test across all limbs.
+    #[inline(always)]
+    pub fn is_zero(&self) -> bool {
+        self.limbs.iter().all(|&w| w == 0)
+    }
+
     /// Exact numerical equality across possibly different fractional precisions
     /// (treating `+0` and `-0` as equal).
     pub fn exact_eq(&self, other: &Self) -> bool {
@@ -86,7 +92,7 @@ impl BigFixed {
             return 3;
         }
         let depth_bits = (-span.log2()).max(0.0) as usize;
-        ((depth_bits + 128 + 63) / 64).clamp(3, MAX_FRAC_LIMBS)
+        ((depth_bits + 128).div_ceil(64)).clamp(3, MAX_FRAC_LIMBS)
     }
 
     /// Recommended number of fractional decimal digits to preserve full precision for `span`.
@@ -110,10 +116,10 @@ impl BigFixed {
             .split_once('.')
             .map(|(_, f)| f.trim_end_matches('0').len())
             .unwrap_or(0) as i64;
-        let needed_dec = (frac_digits - exp).max(0) as usize;
-        // log2(10) ≈ 3.32193; add 128 guard bits.
-        let bits = (needed_dec as f64 * 3.321_928_095).ceil() as usize + 128;
-        ((bits + 63) / 64).clamp(3, MAX_FRAC_LIMBS)
+        let needed_dec = frac_digits.saturating_sub(exp).max(0) as usize;
+        // add 128 guard bits
+        let bits = (needed_dec as f64 * core::f64::consts::LOG2_10).ceil() as usize + 128;
+        bits.div_ceil(64).clamp(3, MAX_FRAC_LIMBS)
     }
 
     /// Formats this value as an exact-rounded decimal string with up to `decimal_places`
@@ -150,7 +156,7 @@ impl BigFixed {
             digits.extend_from_slice(&buf);
         }
 
-        let round_up = digits.get(decimal_places).map_or(false, |&d| d >= b'5');
+        let round_up = digits.get(decimal_places).is_some_and(|&d| d >= b'5');
         digits.truncate(decimal_places);
 
         if round_up {
@@ -281,7 +287,7 @@ impl BigFixed {
             frac_leading_zeros = 0;
             frac_sig = &sig[take..];
         } else {
-            let z = (-point_pos) as usize;
+            let z = point_pos.unsigned_abs() as usize;
             frac_leading_zeros = z;
             frac_sig = sig;
         }
@@ -295,7 +301,7 @@ impl BigFixed {
                 .len()
                 .min(max_frac_digits.saturating_sub(frac_leading_zeros));
             let total_digits = frac_leading_zeros + take_sig;
-            let padded_len = ((total_digits + 8) / 9) * 9;
+            let padded_len = total_digits.div_ceil(9) * 9;
             let mut dec_buf = vec![0u8; padded_len];
             for (i, &b) in frac_sig[..take_sig].iter().enumerate() {
                 dec_buf[frac_leading_zeros + i] = b - b'0';
@@ -303,7 +309,7 @@ impl BigFixed {
 
             const BASE: u128 = 1_000_000_000;
             let mut chunks = Vec::with_capacity(padded_len / 9);
-            for block in dec_buf.chunks_exact(9) {
+            for block in dec_buf.as_chunks::<9>().0 {
                 let mut val = 0u32;
                 for &d in block {
                     val = val * 10 + d as u32;
@@ -372,9 +378,9 @@ impl BigFixed {
 
         // Bit position of mant's LSB relative to limb[0]'s LSB.
         let lsb_bit_pos = exp2 + (f as i32) * 64;
-        if lsb_bit_pos >= ((f + 1) as i32) * 64 {
-            // Saturate integer limb if magnitude exceeds representable range.
-            result.limbs[f] = u64::MAX;
+        if biased_exp >= 1023 + 64 || lsb_bit_pos >= ((f + 1) as i32) * 64 {
+            // Saturate all limbs if magnitude exceeds the 64-bit integer limb range.
+            result.limbs.fill(u64::MAX);
             return result;
         }
 
@@ -382,7 +388,7 @@ impl BigFixed {
             let limb_idx = (lsb_bit_pos / 64) as usize;
             let bit_shift = (lsb_bit_pos % 64) as u32;
             result.limbs[limb_idx] |= mant << bit_shift;
-            if bit_shift > 0 && limb_idx + 1 <= f {
+            if bit_shift > 0 && limb_idx < f {
                 result.limbs[limb_idx + 1] |= mant >> (64 - bit_shift);
             }
         } else {
@@ -398,23 +404,10 @@ impl BigFixed {
     }
 
     /// Converts to the nearest `f64`, preserving full 53-bit precision even for tiny values
-    /// such as `1e-250`.
+    /// such as `1e-250` and subnormals at high limb counts (`f >= 17`).
+    #[inline]
     pub fn to_f64(&self) -> f64 {
-        let f = self.frac_limbs() as i32;
-        let top = match self.limbs.iter().rposition(|&w| w != 0) {
-            Some(idx) => idx,
-            None => return 0.0,
-        };
-
-        let mut val = (self.limbs[top] as f64) * 2.0_f64.powi(64 * (top as i32 - f));
-        if top > 0 {
-            val += (self.limbs[top - 1] as f64) * 2.0_f64.powi(64 * (top as i32 - 1 - f));
-        }
-        if self.neg {
-            -val
-        } else {
-            val
-        }
+        limbs_to_f64(self.neg, &self.limbs)
     }
 
     /// Returns a copy resized to `new_frac_limbs` fractional limbs (zero-padding or truncating
@@ -542,10 +535,30 @@ impl BigFixed {
         self.add(&d)
     }
 
-    /// Computes `(self - rhs)` directly as an `f64` without losing precision to cancellation.
+    /// Computes `(self - rhs)` directly as an `f64` on the stack (zero heap allocation)
+    /// without losing precision to cancellation.
     pub fn sub_to_f64(&self, rhs: &Self) -> f64 {
-        let diff = self.sub(rhs);
-        diff.to_f64()
+        let f = self.frac_limbs().max(rhs.frac_limbs());
+        debug_assert!(f <= MAX_FRAC_LIMBS);
+        let mut buf = [0u64; MAX_FRAC_LIMBS + 1];
+        let out = &mut buf[..f + 1];
+        let neg = if self.neg != rhs.neg {
+            add_mag_into(self, rhs, f, out);
+            self.neg
+        } else {
+            match cmp_mag(self, rhs, f) {
+                Ordering::Greater => {
+                    sub_mag_into(self, rhs, f, out);
+                    self.neg
+                }
+                Ordering::Less => {
+                    sub_mag_into(rhs, self, f, out);
+                    !rhs.neg
+                }
+                Ordering::Equal => return 0.0,
+            }
+        };
+        limbs_to_f64(neg, out)
     }
 
     /// Computes `self * rhs` into `out` using a stack scratch array (zero heap allocation).
@@ -578,7 +591,12 @@ impl BigFixed {
         }
 
         // Fixed-point result starts at word offset `f` (since we multiplied two Q(64*f) values).
-        out.limbs.copy_from_slice(&prod[f..f + n]);
+        let overflow = prod[f + n..].iter().any(|&w| w != 0);
+        if overflow {
+            out.limbs.fill(u64::MAX);
+        } else {
+            out.limbs.copy_from_slice(&prod[f..f + n]);
+        }
         out.neg = self.neg != rhs.neg;
         out.normalize_sign();
     }
@@ -645,7 +663,12 @@ impl BigFixed {
             }
         }
 
-        out.limbs.copy_from_slice(&prod[f..f + n]);
+        let overflow = prod[f + n..].iter().any(|&w| w != 0);
+        if overflow {
+            out.limbs.fill(u64::MAX);
+        } else {
+            out.limbs.copy_from_slice(&prod[f..f + n]);
+        }
         out.neg = false;
     }
 
@@ -657,6 +680,7 @@ impl BigFixed {
             *limb = (*limb << 1) | carry;
             carry = next_carry;
         }
+        self.normalize_sign();
     }
 
     #[inline(always)]
@@ -664,6 +688,41 @@ impl BigFixed {
         if self.limbs.iter().all(|&w| w == 0) {
             self.neg = false;
         }
+    }
+}
+
+fn limbs_to_f64(neg: bool, limbs: &[u64]) -> f64 {
+    let f = (limbs.len() - 1) as i32;
+    let top = match limbs.iter().rposition(|&w| w != 0) {
+        Some(idx) => idx,
+        None => return 0.0,
+    };
+
+    let hi = limbs[top];
+    let lz = hi.leading_zeros();
+    let lo = if top > 0 { limbs[top - 1] } else { 0 };
+    let top64 = if lz == 0 {
+        hi
+    } else {
+        (hi << lz) | (lo >> (64 - lz))
+    };
+    let exp = 64 * (top as i32 - f) - lz as i32;
+    let mut val = top64 as f64;
+    if exp < -1022 {
+        val *= 2.0_f64.powi(-1022);
+        let rem = exp + 1022;
+        val = if rem < -1022 {
+            0.0
+        } else {
+            val * 2.0_f64.powi(rem)
+        };
+    } else {
+        val *= 2.0_f64.powi(exp);
+    }
+    if neg {
+        -val
+    } else {
+        val
     }
 }
 
@@ -692,25 +751,25 @@ fn cmp_mag(a: &BigFixed, b: &BigFixed, frac_limbs: usize) -> Ordering {
 
 fn add_mag_into(a: &BigFixed, b: &BigFixed, frac_limbs: usize, out: &mut [u64]) {
     let mut carry = 0u128;
-    for k in 0..=frac_limbs {
+    for (k, slot) in out.iter_mut().enumerate().take(frac_limbs + 1) {
         let sum =
             limb_aligned(a, k, frac_limbs) as u128 + limb_aligned(b, k, frac_limbs) as u128 + carry;
-        out[k] = sum as u64;
+        *slot = sum as u64;
         carry = sum >> 64;
     }
 }
 
 fn sub_mag_into(a: &BigFixed, b: &BigFixed, frac_limbs: usize, out: &mut [u64]) {
     let mut borrow = 0i128;
-    for k in 0..=frac_limbs {
+    for (k, slot) in out.iter_mut().enumerate().take(frac_limbs + 1) {
         let diff = limb_aligned(a, k, frac_limbs) as i128
             - limb_aligned(b, k, frac_limbs) as i128
             - borrow;
         if diff < 0 {
-            out[k] = (diff + (1i128 << 64)) as u64;
+            *slot = (diff + (1i128 << 64)) as u64;
             borrow = 1;
         } else {
-            out[k] = diff as u64;
+            *slot = diff as u64;
             borrow = 0;
         }
     }
@@ -729,7 +788,7 @@ mod tests {
             -0.75,
             0.13182590420533,
             -1.7499576837060935,
-            3.141592653589793,
+            core::f64::consts::PI,
             1e-50,
             -1e-50,
             1e-200,
@@ -864,5 +923,52 @@ mod tests {
                 "expected error for '{bad}'"
             );
         }
+    }
+
+    #[test]
+    fn phase1_bigfixed_edge_cases() {
+        // from_f64 overflow saturation in [2^64, 2^116)
+        for exp in [64, 80, 100, 115, 200] {
+            let v = 2.0_f64.powi(exp);
+            let bf = BigFixed::from_f64(v, 4);
+            assert!(
+                bf.limbs.iter().all(|&w| w == u64::MAX),
+                "expected full saturation for 2^{exp}"
+            );
+        }
+        // NaN / Inf map to 0
+        assert_eq!(BigFixed::from_f64(f64::NAN, 4).to_f64(), 0.0);
+        assert_eq!(BigFixed::from_f64(f64::INFINITY, 4).to_f64(), 0.0);
+
+        // to_f64 precision at f = 17..=20 including subnormals around 2^-1024
+        for f in 17..=20 {
+            for &v in &[1e-100, 1e-250, 2.0_f64.powi(-1024), f64::MIN_POSITIVE, 1e-315] {
+                let bf = BigFixed::from_f64(v, f);
+                let rt = bf.to_f64();
+                let rel_err = if v > 0.0 { ((rt - v) / v).abs() } else { 0.0 };
+                assert!(
+                    rel_err < 1e-6,
+                    "f={f}, v={v:e}, rt={rt:e}, rel_err={rel_err:e}"
+                );
+            }
+        }
+
+        // Extreme negative exponent in from_decimal_str does not panic/wrap.
+        let tiny = BigFixed::from_decimal_str("0.1e-9223372036854775808", 4);
+        assert!(tiny.is_ok());
+
+        // shl1_in_place normalizes -0 to +0.
+        let mut neg_top = BigFixed::zero(2);
+        neg_top.limbs[2] = 1u64 << 63;
+        neg_top.neg = true;
+        neg_top.shl1_in_place();
+        assert!(!neg_top.neg);
+        assert!(neg_top.limbs.iter().all(|&w| w == 0));
+
+        // mul_into / square_into saturate instead of wrapping mod 2^64.
+        let big = BigFixed::from_f64(2.0_f64.powi(40), 2);
+        let mut sq = BigFixed::zero(2);
+        big.square_into(&mut sq);
+        assert!(sq.limbs.iter().all(|&w| w == u64::MAX));
     }
 }

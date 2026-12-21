@@ -283,7 +283,7 @@ pub fn show_playback_bar(
                                 .show_value(false)
                                 .trailing_fill(true),
                         )
-                        .changed()
+                        .drag_stopped()
                     {
                         action = Some(PlaybackAction::Seek(scrub));
                     }

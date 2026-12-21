@@ -133,20 +133,25 @@ impl WorkerPool {
         self.num_threads
     }
 
-    fn ensure_started(&self) {
+    fn ensure_started(&self) -> usize {
         let worker_count = self.num_threads.saturating_sub(1);
         if worker_count == 0 {
-            return;
+            return 0;
         }
-        let mut handles = self.handles.lock().unwrap();
-        if !handles.is_empty() {
-            return;
-        }
-        handles.reserve(worker_count);
-        for _ in 0..worker_count {
+        let mut handles = self.handles.lock().unwrap_or_else(|e| e.into_inner());
+        let missing = worker_count.saturating_sub(handles.len());
+        handles.reserve(missing);
+        for idx in 0..missing {
             let state = Arc::clone(&self.state);
-            handles.push(thread::spawn(move || worker_loop(state)));
+            match thread::Builder::new()
+                .name(format!("xaos-worker-{}", handles.len() + idx))
+                .spawn(move || worker_loop(state))
+            {
+                Ok(handle) => handles.push(handle),
+                Err(_) => break,
+            }
         }
+        handles.len()
     }
 
     /// Executes `f(0..count)` across the pool and calling thread with dynamic work stealing.
@@ -154,6 +159,11 @@ impl WorkerPool {
         if count == 0 {
             return;
         }
+        assert!(
+            count <= usize::MAX - self.num_threads,
+            "par_for count {count} risks next_idx wraparound with {} threads",
+            self.num_threads
+        );
         if count == 1 || self.num_threads <= 1 {
             for idx in 0..count {
                 f(idx);
@@ -162,8 +172,13 @@ impl WorkerPool {
         }
 
         let _submit = self.submit_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.ensure_started();
-        let worker_count = self.num_threads - 1;
+        let active_workers = self.ensure_started();
+        if active_workers == 0 {
+            for idx in 0..count {
+                f(idx);
+            }
+            return;
+        }
         let task_ref: &(dyn Fn(usize) + Sync) = &f;
         // Safety: Erase the local stack lifetime only for the duration of this call; `WaitGuard`
         // guarantees every worker completes before `par_for` returns or unwinds.
@@ -172,17 +187,16 @@ impl WorkerPool {
         };
 
         self.state.next_idx.store(0, Ordering::Release);
+        let guard = WaitGuard { state: &self.state };
         {
-            let mut job = self.state.job.lock().unwrap();
+            let mut job = self.state.job.lock().unwrap_or_else(|e| e.into_inner());
             job.task_fn = erased_ptr;
             job.total = count;
             job.epoch = job.epoch.wrapping_add(1);
             job.panic = None;
-            self.state.remaining.store(worker_count, Ordering::Release);
+            self.state.remaining.store(active_workers, Ordering::Release);
         }
         self.state.work_cv.notify_all();
-
-        let guard = WaitGuard { state: &self.state };
 
         let caller_res = catch_unwind(AssertUnwindSafe(|| loop {
             let idx = self.state.next_idx.fetch_add(1, Ordering::AcqRel);
@@ -221,21 +235,71 @@ impl WorkerPool {
             return;
         }
 
-        let chunks: Vec<ChunkDesc<T>> = slice
-            .chunks_mut(chunk_len)
-            .map(|chunk| ChunkDesc {
-                ptr: chunk.as_mut_ptr(),
-                len: chunk.len(),
-            })
-            .collect();
+        let total_len = slice.len();
+        let num_chunks = total_len.div_ceil(chunk_len);
+        let desc = ChunkDesc {
+            ptr: slice.as_mut_ptr(),
+            len: total_len,
+        };
 
-        self.par_for(chunks.len(), |idx| {
-            let desc = &chunks[idx];
-            // Safety: `chunks` holds disjoint slices derived from `slice`, each index `idx` is
-            // handed out at most once by `next_idx.fetch_add(1, ...)`, and `par_for` waits for
-            // completion before returning.
-            let chunk = unsafe { core::slice::from_raw_parts_mut(desc.ptr, desc.len) };
+        self.par_for(num_chunks, |idx| {
+            let d = &desc;
+            let off = idx * chunk_len;
+            let len = (d.len - off).min(chunk_len);
+            // Safety: Each `idx` in `0..num_chunks` is claimed at most once by
+            // `next_idx.fetch_add(1, ...)`, so `[off, off + len)` ranges are strictly disjoint.
+            // `slice` remains uniquely borrowed for the entire duration of `par_for`.
+            let chunk = unsafe { core::slice::from_raw_parts_mut(d.ptr.add(off), len) };
             f(idx, chunk);
+        });
+    }
+
+    /// Splits two equal-length slices into aligned disjoint mutable chunks in parallel.
+    pub(crate) fn par_zip_chunks_mut<
+        A: Send,
+        B: Send,
+        F: Fn(usize, &mut [A], &mut [B]) + Sync,
+    >(
+        &self,
+        a: &mut [A],
+        b: &mut [B],
+        chunk_len: usize,
+        f: F,
+    ) {
+        assert_eq!(a.len(), b.len(), "par_zip_chunks_mut length mismatch");
+        if a.is_empty() {
+            return;
+        }
+        let chunk_len = chunk_len.max(1);
+        if self.num_threads <= 1 || a.len() <= chunk_len {
+            for (idx, (ca, cb)) in a.chunks_mut(chunk_len).zip(b.chunks_mut(chunk_len)).enumerate()
+            {
+                f(idx, ca, cb);
+            }
+            return;
+        }
+        let total_len = a.len();
+        let num_chunks = total_len.div_ceil(chunk_len);
+        let da = ChunkDesc {
+            ptr: a.as_mut_ptr(),
+            len: total_len,
+        };
+        let db = ChunkDesc {
+            ptr: b.as_mut_ptr(),
+            len: total_len,
+        };
+        self.par_for(num_chunks, |idx| {
+            let dap = &da;
+            let dbp = &db;
+            let off = idx * chunk_len;
+            let len = (dap.len - off).min(chunk_len);
+            // Safety: Each `idx` is claimed at most once, ranges `[off, off + len)` are disjoint,
+            // and both `a` and `b` are uniquely borrowed for the duration of `par_for`.
+            unsafe {
+                let ca = core::slice::from_raw_parts_mut(dap.ptr.add(off), len);
+                let cb = core::slice::from_raw_parts_mut(dbp.ptr.add(off), len);
+                f(idx, ca, cb);
+            }
         });
     }
 
@@ -258,8 +322,20 @@ impl WorkerPool {
         if row_count == 0 || width == 0 {
             return;
         }
-        let start_elem = row_offset * width;
-        let end_elem = start_elem + row_count * width;
+        let start_elem = row_offset
+            .checked_mul(width)
+            .expect("par_samples_and_aux_mut start_elem overflow");
+        let span = row_count
+            .checked_mul(width)
+            .expect("par_samples_and_aux_mut span overflow");
+        let end_elem = start_elem
+            .checked_add(span)
+            .expect("par_samples_and_aux_mut end_elem overflow");
+        assert!(
+            end_elem <= samples.len(),
+            "par_samples_and_aux_mut samples out of bounds: {end_elem} > {}",
+            samples.len()
+        );
         if !aux.is_active() {
             self.par_chunks_mut(&mut samples[start_elem..end_elem], width, |local_y, row| {
                 f(local_y, row, None);
@@ -268,6 +344,20 @@ impl WorkerPool {
         }
 
         let has_de = aux.has_dist_est();
+        assert!(
+            end_elem <= aux.z_re.len()
+                && end_elem <= aux.z_im.len()
+                && end_elem <= aux.c_re.len()
+                && end_elem <= aux.c_im.len(),
+            "par_samples_and_aux_mut aux planes out of bounds for end_elem={end_elem}"
+        );
+        if has_de {
+            assert!(
+                end_elem <= aux.dist_est.len(),
+                "par_samples_and_aux_mut aux.dist_est out of bounds: {end_elem} > {}",
+                aux.dist_est.len()
+            );
+        }
         if self.num_threads <= 1 || row_count == 1 {
             for local_y in 0..row_count {
                 let s = start_elem + local_y * width;
@@ -371,7 +461,7 @@ fn worker_loop(state: Arc<PoolState>) {
         };
 
         let res = catch_unwind(AssertUnwindSafe(|| {
-            // Safety: `task_ptr` remains valid until `in_flight` drops to 0.
+            // Safety: `task_ptr` remains valid until `remaining` drops to 0.
             let task = unsafe { &*task_ptr };
             loop {
                 let idx = state.next_idx.fetch_add(1, Ordering::AcqRel);
@@ -393,5 +483,49 @@ fn worker_loop(state: Arc<PoolState>) {
             let _job = state.job.lock().unwrap_or_else(|e| e.into_inner());
             state.done_cv.notify_all();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_pool_propagates_panics_and_remains_reusable() {
+        let pool = WorkerPool::new(4);
+
+        // Worker/caller panic propagation.
+        let res = catch_unwind(AssertUnwindSafe(|| {
+            pool.par_for(16, |idx| {
+                if idx == 0 {
+                    panic!("caller boom");
+                }
+                if idx == 9 {
+                    panic!("worker boom");
+                }
+            });
+        }));
+        assert!(res.is_err());
+
+        // Pool stays usable after panic.
+        let mut out = vec![0usize; 32];
+        pool.par_chunks_mut(&mut out, 4, |ci, chunk| {
+            for (i, v) in chunk.iter_mut().enumerate() {
+                *v = ci * 4 + i + 1;
+            }
+        });
+        assert_eq!(out[0], 1);
+        assert_eq!(out[31], 32);
+    }
+
+    #[test]
+    #[should_panic(expected = "out of bounds")]
+    fn par_samples_and_aux_mut_rejects_short_aux_buffers() {
+        let pool = WorkerPool::new(4);
+        let mut samples = vec![FractalSample::interior(); 16];
+        let mut aux = SampleAux::default();
+        aux.ensure_len(16);
+        aux.z_re.truncate(8);
+        pool.par_samples_and_aux_mut(&mut samples, &mut aux, 0, 4, 4, |_y, _s, _a| {});
     }
 }

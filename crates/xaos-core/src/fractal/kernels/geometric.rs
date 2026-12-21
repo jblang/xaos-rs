@@ -63,6 +63,7 @@ fn step_sier(zr: &mut f64, zi: &mut f64, pr: f64, pi: f64) {
 
 #[inline(always)]
 fn step_goldsier(zr: &mut f64, zi: &mut f64, pr: f64, pi: f64) {
+    #[allow(clippy::approx_constant)] // XaoS 7-digit literal for exact parity
     const PHI: f64 = 1.618_033_9;
     const INV_PHI: f64 = 0.618_033_9;
     *zr *= PHI;
@@ -306,6 +307,7 @@ fn step_clock(zr: &mut f64, zi: &mut f64, _pr: f64, _pi: f64) {
 // ---------------------------------------------------------------------------
 
 #[inline(always)]
+#[allow(clippy::too_many_arguments)]
 fn finish_geo<B, S>(
     max_iter: u32,
     mut zr: f64,

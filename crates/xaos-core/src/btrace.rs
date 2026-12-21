@@ -35,6 +35,7 @@ const STATE_CALCULATED: u8 = 2;
 
 /// Traces and fills a single horizontal stripe (`width x stripe_height`).
 /// Returns `(pixels_evaluated, pixels_filled)`.
+#[allow(clippy::too_many_arguments)]
 fn trace_stripe(
     width: usize,
     stripe_height: usize,
@@ -85,8 +86,24 @@ fn trace_stripe(
         queue.push_back((x, y));
     };
 
-    // Seed top and bottom borders of the stripe using 4-wide SIMD batches.
-    for &border_y in &[0usize, stripe_height - 1] {
+    // Seed top and bottom borders of the stripe (and the real axis y == 0 when inside it,
+    // matching XaoS's `ydiv` split to prevent enclosed islands from being erased).
+    let mut seed_rows: Vec<usize> = vec![0usize, stripe_height - 1];
+    if stripe_y_offsets[0] < 0.0 && stripe_y_offsets[stripe_height - 1] > 0.0 {
+        let mut best_y = 0usize;
+        let mut best_abs = stripe_y_offsets[0].abs();
+        for (y, &dy) in stripe_y_offsets.iter().enumerate() {
+            let a = dy.abs();
+            if a < best_abs {
+                best_abs = a;
+                best_y = y;
+            }
+        }
+        if best_y > 0 && best_y + 1 < stripe_height {
+            seed_rows.push(best_y);
+        }
+    }
+    for border_y in seed_rows {
         let dy = stripe_y_offsets[border_y];
         let row_off = border_y * width;
         let mut x = 0;
@@ -98,9 +115,9 @@ fn trace_stripe(
                 x_offsets[x + 3],
             ];
             let batch = evaluator.evaluate_4_samples(dx4, [dy; 4], use_periodicity);
-            for lane in 0..4 {
+            for (lane, &sample) in batch.iter().enumerate() {
                 let idx = row_off + x + lane;
-                samples[idx] = batch[lane];
+                samples[idx] = sample;
                 state[idx] = STATE_CALCULATED;
                 queue.push_back((x + lane, border_y));
             }
@@ -127,10 +144,10 @@ fn trace_stripe(
                     stripe_y_offsets[y + 3],
                 ];
                 let batch = evaluator.evaluate_4_samples([dx; 4], dy4, false);
-                for lane in 0..4 {
+                for (lane, &sample) in batch.iter().enumerate() {
                     let cy = y + lane;
                     let idx = cy * width + border_x;
-                    samples[idx] = batch[lane];
+                    samples[idx] = sample;
                     state[idx] = STATE_CALCULATED;
                     queue.push_back((border_x, cy));
                 }
@@ -266,7 +283,7 @@ fn trace_stripe(
     // Fill enclosed monochromatic iteration bands left-to-right, linearly interpolating
     // `smooth_frac` between matching exterior endpoints so smooth gradients stay seamless.
     let mut filled = 0usize;
-    for y in 0..stripe_height {
+    for (y, &dy) in stripe_y_offsets.iter().enumerate() {
         let row_off = y * width;
         let mut x = 1usize;
         while x < width {
@@ -286,11 +303,10 @@ fn trace_stripe(
                 samples[row_off + run_start..row_off + run_end].fill(left);
                 filled += run_end - run_start;
             } else if left.iter <= 16
-                && (run_end - run_start >= 8 || right.map_or(true, |r| r.iter != left.iter))
+                && (run_end - run_start >= 8 || right.is_none_or(|r| r.iter != left.iter))
             {
                 // Evaluate wide or unmatched shallow exterior spans directly (4-wide SIMD)
                 // to avoid horizontal smooth-gradient streaking across curved outer bands.
-                let dy = stripe_y_offsets[y];
                 let mut k = run_start;
                 while k + 4 <= run_end {
                     let dx4 = [
@@ -310,7 +326,7 @@ fn trace_stripe(
                     evaluated += 1;
                     k += 1;
                 }
-            } else if right.map_or(false, |r| r.iter == left.iter) {
+            } else if right.is_some_and(|r| r.iter == left.iter) {
                 let r_frac = right.unwrap().smooth_frac;
                 let l_frac = left.smooth_frac;
                 let inv_span = 1.0 / (run_end - run_start + 1) as f32;
@@ -363,7 +379,7 @@ fn render_boundary_trace_inner(
     let (mut evaluated, mut filled, cancelled) =
         if let Some(pool) = pool.filter(|p| p.num_threads() > 1 && trace_height >= 64) {
             let num_stripes = (pool.num_threads() * 2).min(trace_height / 32).max(2);
-            let rows_per_stripe = (trace_height + num_stripes - 1) / num_stripes;
+            let rows_per_stripe = trace_height.div_ceil(num_stripes);
             let eval_total = AtomicUsize::new(0);
             let fill_total = AtomicUsize::new(0);
             let hit_cancel = AtomicBool::new(false);
@@ -506,7 +522,7 @@ pub(crate) fn render_boundary_trace_parallel(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mandelbrot::{MandelbrotConfig, MandelbrotEvaluator};
+    use crate::fractal::{MandelbrotConfig, MandelbrotEvaluator};
     use crate::viewport::Viewport;
 
     #[test]

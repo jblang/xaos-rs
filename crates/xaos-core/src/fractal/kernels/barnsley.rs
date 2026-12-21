@@ -54,7 +54,7 @@ fn step_barnsley3(zr: &mut f64, zi: &mut f64, rp: &mut f64, ip: &mut f64, pr: f6
         *zi = 2.0 * *zr * *zi + pi * *zr;
         *zr = *rp - *ip - 1.0 + pr * *zr;
     } else {
-        *zi = 2.0 * *zr * *zi;
+        *zi *= 2.0 * *zr;
         *zr = *rp - *ip - 1.0;
     }
     *rp = *zr * *zr;
@@ -72,6 +72,7 @@ fn step_symbarn(zr: &mut f64, zi: &mut f64, rp: &mut f64, ip: &mut f64, pr: f64,
 }
 
 #[inline(always)]
+#[allow(clippy::too_many_arguments)]
 fn finish_scalar<F>(
     max_iter: u32,
     bailout: f64,

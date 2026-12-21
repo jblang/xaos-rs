@@ -24,7 +24,7 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use xaos_core::bigfixed::BigFixed;
-use xaos_core::mandelbrot::{MandelbrotConfig, MandelbrotEvaluator};
+use xaos_core::fractal::{MandelbrotConfig, MandelbrotEvaluator};
 use xaos_core::palette::TrueColorPalette;
 use xaos_core::viewport::Viewport;
 use xaos_core::zoom::ZoomEngine;
@@ -120,7 +120,7 @@ pub fn run_speedtest(cfg: SpeedtestConfig) -> SpeedtestReport {
 
     // 3. Benchmark 4-wide f64 SIMD evaluator throughput (single-thread).
     let simd_eval = MandelbrotEvaluator::new(config, 0.0);
-    let simd_batches = ((pixels_count / 4).max(1024)).min(32_768);
+    let simd_batches = (pixels_count / 4).clamp(1024, 32_768);
     let mut total_iters: u64 = 0;
     let t_simd = Instant::now();
     for b in 0..simd_batches {

@@ -41,8 +41,8 @@ struct PreviewKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ColorKey {
     palette_len: usize,
-    first_ext: TrueColor,
-    mid_ext: TrueColor,
+    interior: TrueColor,
+    fingerprint: u64,
     smooth: bool,
     phase_bits: u32,
 }
@@ -50,10 +50,19 @@ struct ColorKey {
 impl ColorKey {
     fn from_palette(palette: &TrueColorPalette, smooth: bool, phase: f32) -> Self {
         let len = palette.cycle_len();
+        // FNV-1a stride sample across the LUT so any color edit invalidates the cache.
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let step = (len / 32).max(1);
+        let mut i = 0usize;
+        while i < len {
+            h ^= palette.exterior(i as u32) as u64;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+            i += step;
+        }
         Self {
             palette_len: len,
-            first_ext: palette.exterior(0),
-            mid_ext: palette.exterior((len / 2) as u32),
+            interior: palette.interior(),
+            fingerprint: h,
             smooth,
             phase_bits: phase.to_bits(),
         }
@@ -158,7 +167,7 @@ impl JuliaPreviewRenderer {
             return &self.pixels;
         }
 
-        let bailout_sq = base_spec.bailout_sq.max(4.0);
+        let bailout_sq = base_spec.bailout_sq.max(0.0);
         let max_iter = max_iterations.clamp(32, 256);
         let sample_key = PreviewKey {
             formula: base_spec.formula,

@@ -62,21 +62,36 @@ impl SampleFilter for StereogramFilter {
     ) {
         let w = src.width;
         let h = src.height;
-        if w == 0 || h == 0 || pixels.len() < w * h {
-            return;
-        }
-        let eye_sep = self.0.eye_separation_px.clamp(24.0, (w as f32 * 0.5).max(24.0));
-        let depth_scale = self.0.depth_scale.clamp(0.05, 0.9);
+        let len = match w.checked_mul(h) {
+            Some(l) if l > 0 && src.samples.len() >= l && pixels.len() >= l => l,
+            _ => return,
+        };
+        let raw_eye = if self.0.eye_separation_px.is_finite() {
+            self.0.eye_separation_px
+        } else {
+            140.0
+        };
+        let eye_sep = raw_eye.clamp(24.0, (w as f32 * 0.5).max(24.0));
+        let raw_depth = if self.0.depth_scale.is_finite() {
+            self.0.depth_scale
+        } else {
+            0.35
+        };
+        let depth_scale = raw_depth.clamp(0.05, 0.9);
         let inv_log_max = 1.0 / (src.max_iterations.max(1) as f32 + 1.0).ln().max(1.0);
         let seed_base = (self.0.seed as u64).wrapping_mul(0xA24B_AED4_963E_E407);
 
-        pool.par_chunks_mut(&mut pixels[..w * h], w, |y, row| {
+        pool.par_chunks_mut(&mut pixels[..len], w, |y, row| {
             let row_off = y * w;
             let mut same: Vec<usize> = (0..w).collect();
 
             for x in 0..w {
-                let z = ((src.continuous_height(row_off + x) + 1.0).ln() * inv_log_max)
-                    .clamp(0.0, 1.0);
+                let raw_h = src.continuous_height(row_off + x);
+                let z = if raw_h.is_finite() && raw_h >= 0.0 {
+                    ((raw_h + 1.0).ln() * inv_log_max).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
                 let sep = (eye_sep * (1.0 - 0.5 * depth_scale * z))
                     .round()
                     .clamp(12.0, eye_sep) as usize;
@@ -103,20 +118,49 @@ impl SampleFilter for StereogramFilter {
             }
 
             let mut rng = SplitMix64::new(seed_base ^ (y as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-            let mut colors = vec![0u32; w];
+            // `same[x] >= x` always holds, so resolving right-to-left in place is exact and zero-alloc.
             for x in (0..w).rev() {
-                if same[x] == x {
+                let s = same[x];
+                if s == x {
                     let v = rng.next_u64();
                     let lum = (v & 0xFF) as u8;
                     let r = lum;
                     let g = lum.saturating_add(((v >> 8) & 0x1F) as u8);
                     let b = lum.saturating_add(((v >> 16) & 0x2F) as u8);
-                    colors[x] = pack_rgb(r, g, b);
+                    row[x] = pack_rgb(r, g, b);
                 } else {
-                    colors[x] = colors[same[x]];
+                    row[x] = row[s];
                 }
             }
-            row.copy_from_slice(&colors);
         });
+    }
+}
+
+#[cfg(test)]
+mod phase0_tests {
+    use super::*;
+    use crate::palette::FractalSample;
+
+    #[test]
+    fn stereogram_handles_nan_config_without_panic() {
+        let pool = WorkerPool::new(2);
+        let samples = vec![FractalSample::exterior_discrete(5); 64 * 16];
+        let mut pixels = vec![0u32; 64 * 16];
+        let mut scratch = Vec::new();
+        let view = SampleBufferView {
+            width: 64,
+            height: 16,
+            samples: &samples,
+            aux: None,
+            max_iterations: 100,
+            interior_color: 0,
+        };
+        let filter = StereogramFilter(StereogramConfig {
+            enabled: true,
+            eye_separation_px: f32::NAN,
+            depth_scale: f32::NAN,
+            seed: 42,
+        });
+        filter.apply_samples(&view, &mut pixels, &mut scratch, &pool);
     }
 }

@@ -167,13 +167,33 @@ impl PlaneTransform {
 
 #[inline(always)]
 fn complex_recip(x: f64, y: f64) -> Option<(f64, f64)> {
-    let mag2 = x * x + y * y;
-    if !(mag2.is_finite() && mag2 >= SINGULARITY_EPS_SQ) {
+    // Smith's formula avoids intermediate overflow when |x| or |y| > 1e154.
+    let ax = x.abs();
+    let ay = y.abs();
+    if !(ax.is_finite() && ay.is_finite()) {
         return None;
     }
-    let inv = 1.0 / mag2;
-    let rx = x * inv;
-    let ry = -y * inv;
+    let (rx, ry) = if ax >= ay {
+        if ax < 1e-12 {
+            return None;
+        }
+        let r = y / x;
+        let denom = x + y * r;
+        if !(denom.is_finite() && denom != 0.0) {
+            return None;
+        }
+        (1.0 / denom, -r / denom)
+    } else {
+        if ay < 1e-12 {
+            return None;
+        }
+        let r = x / y;
+        let denom = y + x * r;
+        if !(denom.is_finite() && denom != 0.0) {
+            return None;
+        }
+        (r / denom, -1.0 / denom)
+    };
     (rx.is_finite() && ry.is_finite()).then_some((rx, ry))
 }
 

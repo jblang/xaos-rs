@@ -46,21 +46,31 @@ impl SampleFilter for EmbossFilter {
     ) {
         let w = src.width;
         let h = src.height;
-        if w == 0 || h == 0 || pixels.len() < w * h {
-            return;
-        }
-        scratch.resize(w * h, 0);
+        let len = match w.checked_mul(h) {
+            Some(l) if l > 0 && src.samples.len() >= l && pixels.len() >= l => l,
+            _ => return,
+        };
+        scratch.resize(len, 0);
 
-        let rad = self.0.angle_deg.to_radians();
+        let rad = if self.0.angle_deg.is_finite() {
+            self.0.angle_deg.to_radians()
+        } else {
+            45.0_f32.to_radians()
+        };
         let lx = rad.cos();
         let ly = rad.sin();
         let lz = 0.7_f32;
         let l_inv = 1.0 / (lx * lx + ly * ly + lz * lz).sqrt();
         let (nlx, nly, nlz) = (lx * l_inv, ly * l_inv, lz * l_inv);
-        let s = self.0.strength.clamp(0.0, 2.0);
+        let s = if self.0.strength.is_finite() {
+            self.0.strength
+        } else {
+            1.0
+        }
+        .clamp(0.0, 2.0);
         let gain = 6.0_f32;
 
-        pool.par_chunks_mut(&mut scratch[..w * h], w, |y, row_out| {
+        pool.par_chunks_mut(&mut scratch[..len], w, |y, row_out| {
             let yi = y as isize;
             let row_off = y * w;
             for x in 0..w {

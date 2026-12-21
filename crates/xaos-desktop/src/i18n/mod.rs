@@ -65,6 +65,7 @@ pub const SUPPORTED_LOCALES: &[LocaleInfo] = &[
     LocaleInfo { code: "zh-TW", native_name: "繁體中文", is_rtl: false },
 ];
 
+#[cfg(feature = "i18n")]
 fn ftl_source_for(code: &str) -> &'static str {
     match code {
         "ar" => include_str!("../../locales/ar/main.ftl"),
@@ -268,6 +269,8 @@ impl Localizer {
                 }
             }
         }
+        #[cfg(not(feature = "i18n"))]
+        let _ = key;
         fallback.to_string()
     }
 
@@ -290,6 +293,8 @@ impl Localizer {
                 }
             }
         }
+        #[cfg(not(feature = "i18n"))]
+        let _ = key;
         let mut out = fallback.to_string();
         for &(k, v) in args {
             out = out.replace(&format!("{{ ${k} }}"), v);
