@@ -75,15 +75,49 @@ pub struct CompletedFrame {
 }
 
 /// Converts packed `0x00RRGGBB` truecolor pixels into unmultiplied RGBA8 bytes.
+#[inline]
+fn pack_truecolor_slice(pixels: &[TrueColor], out: &mut [u8]) {
+    debug_assert_eq!(out.len(), pixels.len() * 4);
+    let (src_chunks, src_rem) = pixels.as_chunks::<8>();
+    let (dst_chunks, dst_rem) = out.as_chunks_mut::<32>();
+    for (src, dst) in src_chunks.iter().zip(dst_chunks.iter_mut()) {
+        for (i, &px) in src.iter().enumerate() {
+            let bytes = ((px << 8) | 0xFF).to_be_bytes();
+            let off = i * 4;
+            dst[off..off + 4].copy_from_slice(&bytes);
+        }
+    }
+    for (&px, dst) in src_rem.iter().zip(dst_rem.as_chunks_mut::<4>().0.iter_mut()) {
+        *dst = ((px << 8) | 0xFF).to_be_bytes();
+    }
+}
+
+/// Converts packed `0x00RRGGBB` truecolor pixels into unmultiplied RGBA8 bytes.
 pub fn pack_truecolor_to_rgba(pixels: &[TrueColor], out: &mut Vec<u8>) {
     let needed = pixels.len().saturating_mul(4);
     out.resize(needed, 255);
-    for (dst, &px) in out.as_chunks_mut::<4>().0.iter_mut().zip(pixels.iter()) {
-        dst[0] = ((px >> 16) & 0xFF) as u8;
-        dst[1] = ((px >> 8) & 0xFF) as u8;
-        dst[2] = (px & 0xFF) as u8;
-        dst[3] = 255;
+    pack_truecolor_slice(pixels, &mut out[..needed]);
+}
+
+/// Parallel variant of [`pack_truecolor_to_rgba`] used for HiDPI/4K+ framebuffers.
+pub fn pack_truecolor_to_rgba_parallel(
+    pixels: &[TrueColor],
+    out: &mut Vec<u8>,
+    pool: &xaos_core::zoom::WorkerPool,
+) {
+    if pool.num_threads() <= 1 || pixels.len() < 1_000_000 {
+        pack_truecolor_to_rgba(pixels, out);
+        return;
     }
+    let needed = pixels.len().saturating_mul(4);
+    out.resize(needed, 255);
+    let num_chunks = (pool.num_threads() * 2).max(1);
+    let chunk_pixels = pixels.len().div_ceil(num_chunks).next_multiple_of(8);
+    pool.par_chunks_mut(&mut out[..needed], chunk_pixels * 4, |chunk_idx, dst| {
+        let start = chunk_idx * chunk_pixels;
+        let count = dst.len() / 4;
+        pack_truecolor_slice(&pixels[start..start + count], dst);
+    });
 }
 
 /// Background worker owning a [`ZoomEngine`] and producing double-buffered RGBA frames.
@@ -326,12 +360,12 @@ fn worker_loop(
             engine.update_max_iterations_smooth(target_iter);
         }
 
-        // Sync palette, coloring mode, and phase.
-        engine.set_coloring(req.coloring);
+        // Sync palette, coloring mode, and phase (deferred until `render_frame_cancellable`).
+        engine.set_coloring_deferred(req.coloring);
         if req.palette_version != active_palette_ver {
             active_palette_ver = req.palette_version;
             engine.set_palette_phase_deferred(req.palette_phase);
-            engine.set_palette(req.palette.clone());
+            engine.set_palette_deferred(req.palette.clone());
         } else {
             engine.set_palette_phase_deferred(req.palette_phase);
         }
@@ -427,7 +461,7 @@ fn worker_loop(
             .unwrap_or_else(|e| e.into_inner())
             .take()
             .unwrap_or_default();
-        pack_truecolor_to_rgba(&out_pixels, &mut rgba);
+        pack_truecolor_to_rgba_parallel(&out_pixels, &mut rgba, engine.worker_pool());
 
         let engine_pending = engine.has_pending_work();
         let blur_pending = !pipeline.is_temporal_settled();
@@ -732,6 +766,29 @@ mod tests {
             });
             drop(worker);
         }
+    }
+
+    #[test]
+    fn pack_truecolor_parallel_matches_scalar_and_handles_tail() {
+        let len = 1_000_005;
+        let pixels: Vec<TrueColor> = (0..len)
+            .map(|i| (((i * 37) & 0xFF) << 16 | ((i * 91) & 0xFF) << 8 | ((i * 13) & 0xFF)) as u32)
+            .collect();
+        let mut seq = Vec::new();
+        let mut par = Vec::new();
+        pack_truecolor_to_rgba(&pixels, &mut seq);
+        let engine = ZoomEngine::new(
+            16,
+            16,
+            CalculationSettings::default().to_mandelbrot_config(&Viewport::mandelbrot_default()),
+            TrueColorPalette::xaos_default(),
+        );
+        pack_truecolor_to_rgba_parallel(&pixels, &mut par, engine.worker_pool());
+        assert_eq!(seq, par);
+        assert_eq!(&seq[..4], &[0, 0, 0, 255]);
+        let mut tail_seq = Vec::new();
+        pack_truecolor_to_rgba(&pixels[..11], &mut tail_seq);
+        assert_eq!(tail_seq, seq[..44]);
     }
 
     #[test]

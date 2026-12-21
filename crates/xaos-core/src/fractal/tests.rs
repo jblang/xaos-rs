@@ -1936,3 +1936,146 @@ fn pass2_phase5_evaluate_4_samples_general_const_matches_scalar() {
         }
     }
 }
+
+#[test]
+fn rescaled_4wide_matches_scalar_mixed_packets_and_nan_lanes() {
+    let span = 1e-180;
+    let frac = BigFixed::required_frac_limbs(span);
+    let cx = BigFixed::from_decimal_str(
+        "-0.74364388703715870475219150611477412345678901234567890123456789",
+        frac,
+    )
+    .unwrap();
+    let cy = BigFixed::from_decimal_str(
+        "0.13182590420531197049313205638513912345678901234567890123456789",
+        frac,
+    )
+    .unwrap();
+
+    // Test Mandel with an early-escaping reference orbit to stress mixed escaping,
+    // rebasing, unscaled promotion, and interior lanes.
+    let esc_x = cx.add_f64(1e-100);
+    let esc_y = cy.add_f64(1e-100);
+    let orbit = ReferenceOrbit::compute(&esc_x, &esc_y, 800, 256.0);
+    let eval = PerturbationEvaluator::new(&orbit, 0.0, 0.0, span, 800, 256.0, None);
+    let packets: [([f64; 4], [f64; 4]); 3] = [
+        (
+            [-1e-180, 0.0, 1e-100, 1e-180],
+            [0.0, 1e-180, 0.0, -1e-180],
+        ),
+        (
+            [-1e-105, -2e-180, 2e-180, 1e-105],
+            [1e-105, 0.0, 0.0, -1e-105],
+        ),
+        (
+            [-0.5 * span, 0.0, 0.5 * span, 1.5 * span],
+            [0.25 * span, -0.25 * span, 0.0, 0.5 * span],
+        ),
+    ];
+    for (dx, dy) in packets {
+        let got = eval.evaluate_4_samples(dx, dy);
+        for lane in 0..4 {
+            let exp = eval.evaluate_sample(dx[lane], dy[lane]);
+            assert_eq!(got[lane].iter, exp.iter, "mixed rescaled iter mismatch lane={lane}");
+            if !exp.is_interior() {
+                assert!((got[lane].smooth_frac - exp.smooth_frac).abs() < 1e-5);
+            }
+        }
+    }
+
+    // NaN propagation in each lane at scale = 1e-180.
+    let deep_orbit = ReferenceOrbit::compute(&cx, &cy, 300, 256.0);
+    let deep_eval = PerturbationEvaluator::new(&deep_orbit, 0.0, 0.0, span, 300, 256.0, None);
+    for nan_lane in 0..4 {
+        let mut dx = [0.0, 1e-181, -1e-181, 2e-181];
+        let dy = [0.0, 0.0, 1e-181, -1e-181];
+        dx[nan_lane] = f64::NAN;
+        let got = deep_eval.evaluate_4_samples(dx, dy);
+        assert_eq!(got[nan_lane].iter, 0, "NaN in rescaled lane {nan_lane} must escape at iter 0");
+        for lane in 0..4 {
+            if lane != nan_lane {
+                let exp = deep_eval.evaluate_sample(dx[lane], dy[lane]);
+                assert_eq!(got[lane].iter, exp.iter, "non-NaN lane {lane} corrupted by NaN in {nan_lane}");
+            }
+        }
+    }
+
+    // Deep 1e-180 Mandel3, Mandel9, BurningShip, and Julia packets.
+    let formulas = [
+        (PerturbFormula::Mandel3, false),
+        (PerturbFormula::Mandel9, false),
+        (PerturbFormula::BurningShip, false),
+        (PerturbFormula::Mandel, true),
+        (PerturbFormula::Mandel3, true),
+    ];
+    for (pf, is_julia) in formulas {
+        let (rx_f, ry_f, mode) = if is_julia {
+            (
+                0.01,
+                -0.02,
+                FractalMode::Julia {
+                    seed_re: BigFixed::from_f64(-0.7, frac),
+                    seed_im: BigFixed::from_f64(0.27015, frac),
+                },
+            )
+        } else if pf == PerturbFormula::BurningShip {
+            (-1.7620394059546953, -0.02804646179722768, FractalMode::Parameter)
+        } else {
+            (-0.5, 0.1, FractalMode::Parameter)
+        };
+        let rx = BigFixed::from_f64(rx_f, frac);
+        let ry = BigFixed::from_f64(ry_f, frac);
+        let orb = ReferenceOrbit::compute_for_formula(pf, &mode, &rx, &ry, 300, 256.0, None).unwrap();
+        let ev = PerturbationEvaluator::new(&orb, 0.0, 0.0, span, 300, 256.0, None);
+        let dx = [-1e-180, 0.0, 1e-100, 2e-180];
+        let dy = [0.5e-180, -0.5e-180, 0.0, 1e-180];
+        let got = ev.evaluate_4_samples(dx, dy);
+        for lane in 0..4 {
+            let exp = ev.evaluate_sample(dx[lane], dy[lane]);
+            assert_eq!(got[lane].iter, exp.iter, "{pf:?} julia={is_julia} lane={lane} mismatch");
+        }
+    }
+}
+
+#[test]
+fn mandel_4wide_periodicity_matches_scalar_and_nan_safe() {
+    let eval = MandelbrotEvaluator::new(
+        MandelbrotConfig {
+            max_iterations: 500,
+            bailout_radius_sq: 256.0,
+            use_periodicity: true,
+        },
+        1e-4,
+    );
+
+    // Mixed exterior, boundary, period-2/3/5 bulbs, and interior.
+    let packets: [([f64; 4], [f64; 4]); 4] = [
+        ([-1.25, -0.125, -0.75, 0.35], [0.0, 0.744, 0.05, 0.35]),
+        ([-0.7436, -0.7435, -0.7437, -0.7438], [0.1318, 0.1318, 0.1318, 0.1318]),
+        ([-1.755, -0.5, -0.15, 0.5], [0.0, 0.56, 1.03, 0.0]),
+        ([-0.1568, -0.1568, -0.1568, -0.1568], [1.0322, 1.0323, 1.0324, 1.0325]),
+    ];
+    for (cx, cy) in packets {
+        let got = eval.evaluate_4_samples(cx, cy, true);
+        for lane in 0..4 {
+            let exp = eval.evaluate_sample(cx[lane], cy[lane], true);
+            assert_eq!(got[lane].iter, exp.iter, "peri 4wide mismatch at ({}, {})", cx[lane], cy[lane]);
+            assert_eq!(got[lane].is_interior(), exp.is_interior());
+        }
+    }
+
+    // NaN lane escapes at iter 0 without corrupting sibling lanes.
+    for nan_lane in 0..4 {
+        let mut cx = [-0.7436, -1.25, 0.5, -0.12];
+        let cy = [0.1318, 0.01, 0.0, 0.74];
+        cx[nan_lane] = f64::NAN;
+        let got = eval.evaluate_4_samples(cx, cy, true);
+        assert_eq!(got[nan_lane].iter, 0, "NaN lane {nan_lane} must escape at iter 0");
+        for lane in 0..4 {
+            if lane != nan_lane {
+                let exp = eval.evaluate_sample(cx[lane], cy[lane], true);
+                assert_eq!(got[lane].iter, exp.iter);
+            }
+        }
+    }
+}

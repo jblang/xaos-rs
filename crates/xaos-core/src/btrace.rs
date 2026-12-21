@@ -24,6 +24,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use crate::fractal::PixelEvaluator;
 use crate::palette::FractalSample;
@@ -33,8 +34,15 @@ const STATE_UNKNOWN: u8 = 0;
 const STATE_QUEUED: u8 = 1;
 const STATE_CALCULATED: u8 = 2;
 
+/// Reusable scratch slabs for [`render_boundary_trace_parallel`] avoiding per-reset allocations.
+#[derive(Default)]
+pub(crate) struct BtraceScratch {
+    state: Vec<u8>,
+    queues: Vec<Mutex<VecDeque<(usize, usize)>>>,
+}
+
 /// Traces and fills a single horizontal stripe (`width x stripe_height`).
-/// Returns `(pixels_evaluated, pixels_filled)`.
+/// Returns `(pixels_evaluated, pixels_filled, cancelled)`.
 #[allow(clippy::too_many_arguments)]
 fn trace_stripe(
     width: usize,
@@ -44,6 +52,8 @@ fn trace_stripe(
     evaluator: &PixelEvaluator<'_>,
     use_periodicity: bool,
     samples: &mut [FractalSample],
+    state: &mut [u8],
+    queue: &mut VecDeque<(usize, usize)>,
     cancel: Option<&AtomicBool>,
 ) -> (usize, usize, bool) {
     if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
@@ -65,8 +75,13 @@ fn trace_stripe(
     }
 
     let cell_count = width * stripe_height;
-    let mut state = vec![STATE_UNKNOWN; cell_count];
-    let mut queue = VecDeque::with_capacity((width + stripe_height) * 4);
+    let state = &mut state[..cell_count];
+    state.fill(STATE_UNKNOWN);
+    queue.clear();
+    let min_q = (width + stripe_height) * 4;
+    if queue.capacity() < min_q {
+        queue.reserve(min_q - queue.capacity());
+    }
     let mut evaluated = 0usize;
 
     let eval_and_enqueue = |x: usize,
@@ -88,7 +103,8 @@ fn trace_stripe(
 
     // Seed top and bottom borders of the stripe (and the real axis y == 0 when inside it,
     // matching XaoS's `ydiv` split to prevent enclosed islands from being erased).
-    let mut seed_rows: Vec<usize> = vec![0usize, stripe_height - 1];
+    let mut seed_rows = [0usize, stripe_height - 1, 0usize];
+    let mut seed_count = 2usize;
     if stripe_y_offsets[0] < 0.0 && stripe_y_offsets[stripe_height - 1] > 0.0 {
         let mut best_y = 0usize;
         let mut best_abs = stripe_y_offsets[0].abs();
@@ -100,10 +116,11 @@ fn trace_stripe(
             }
         }
         if best_y > 0 && best_y + 1 < stripe_height {
-            seed_rows.push(best_y);
+            seed_rows[2] = best_y;
+            seed_count = 3;
         }
     }
-    for border_y in seed_rows {
+    for &border_y in &seed_rows[..seed_count] {
         let dy = stripe_y_offsets[border_y];
         let row_off = border_y * width;
         let mut x = 0;
@@ -125,7 +142,7 @@ fn trace_stripe(
             x += 4;
         }
         while x < width {
-            eval_and_enqueue(x, border_y, &mut state, samples, &mut queue, &mut evaluated);
+            eval_and_enqueue(x, border_y, state, samples, queue, &mut evaluated);
             x += 1;
         }
     }
@@ -155,27 +172,20 @@ fn trace_stripe(
                 y += 4;
             }
             while y < inner_end {
-                eval_and_enqueue(border_x, y, &mut state, samples, &mut queue, &mut evaluated);
+                eval_and_enqueue(border_x, y, state, samples, queue, &mut evaluated);
                 y += 1;
             }
         }
     } else {
         for y in 1..(stripe_height - 1) {
-            eval_and_enqueue(0, y, &mut state, samples, &mut queue, &mut evaluated);
-            eval_and_enqueue(
-                width - 1,
-                y,
-                &mut state,
-                samples,
-                &mut queue,
-                &mut evaluated,
-            );
+            eval_and_enqueue(0, y, state, samples, queue, &mut evaluated);
+            eval_and_enqueue(width - 1, y, state, samples, queue, &mut evaluated);
         }
     }
 
     // Trace boundaries: whenever a calculated sample differs in iteration count from any
     // calculated 4-neighbor, evaluate its uncalculated 8-neighbors to wrap the edge.
-    let mut deferred_eval = Vec::with_capacity(8);
+    let mut deferred_eval = [(0usize, 0usize); 9];
     let mut pops = 0u32;
     while let Some((x, y)) = queue.pop_front() {
         pops = pops.wrapping_add(1);
@@ -201,7 +211,7 @@ fn trace_stripe(
             continue;
         }
 
-        deferred_eval.clear();
+        let mut deferred_len = 0usize;
         let x_lo = x.saturating_sub(1);
         let x_hi = (x + 1).min(width - 1);
         let y_lo = y.saturating_sub(1);
@@ -213,13 +223,14 @@ fn trace_stripe(
                 let nidx = row_off + nx;
                 if state[nidx] == STATE_UNKNOWN {
                     state[nidx] = STATE_QUEUED;
-                    deferred_eval.push((nx, ny));
+                    deferred_eval[deferred_len] = (nx, ny);
+                    deferred_len += 1;
                 }
             }
         }
 
         let mut i = 0;
-        while i + 4 <= deferred_eval.len() {
+        while i + 4 <= deferred_len {
             let p0 = deferred_eval[i];
             let p1 = deferred_eval[i + 1];
             let p2 = deferred_eval[i + 2];
@@ -248,7 +259,7 @@ fn trace_stripe(
             evaluated += 4;
             i += 4;
         }
-        let rem = deferred_eval.len() - i;
+        let rem = deferred_len - i;
         if rem >= 2 && !use_periodicity {
             let p0 = deferred_eval[i];
             let mut dx4 = [x_offsets[p0.0]; 4];
@@ -259,7 +270,7 @@ fn trace_stripe(
                 dy4[lane] = stripe_y_offsets[p.1];
             }
             let batch = evaluator.evaluate_4_samples(dx4, dy4, false);
-            for (lane, &(nx, ny)) in deferred_eval[i..deferred_eval.len()].iter().enumerate() {
+            for (lane, &(nx, ny)) in deferred_eval[i..deferred_len].iter().enumerate() {
                 let nidx = ny * width + nx;
                 samples[nidx] = batch[lane];
                 state[nidx] = STATE_CALCULATED;
@@ -267,7 +278,7 @@ fn trace_stripe(
             }
             evaluated += rem;
         } else {
-            while i < deferred_eval.len() {
+            while i < deferred_len {
                 let (nx, ny) = deferred_eval[i];
                 let nidx = ny * width + nx;
                 samples[nidx] =
@@ -358,6 +369,7 @@ fn render_boundary_trace_inner(
     evaluator: &PixelEvaluator<'_>,
     use_periodicity: bool,
     samples: &mut [FractalSample],
+    scratch: &mut BtraceScratch,
     pool: Option<&WorkerPool>,
     cancel: Option<&AtomicBool>,
 ) -> (usize, usize, usize, bool) {
@@ -375,21 +387,31 @@ fn render_boundary_trace_inner(
         height
     };
     let trace_height = trace_height.min(height);
+    let trace_len = trace_height * width;
+    if scratch.state.len() < trace_len {
+        scratch.state.resize(trace_len, STATE_UNKNOWN);
+    }
 
     let (mut evaluated, mut filled, cancelled) =
         if let Some(pool) = pool.filter(|p| p.num_threads() > 1 && trace_height >= 64) {
             let num_stripes = (pool.num_threads() * 2).min(trace_height / 32).max(2);
+            while scratch.queues.len() < num_stripes {
+                scratch.queues.push(Mutex::new(VecDeque::new()));
+            }
             let rows_per_stripe = trace_height.div_ceil(num_stripes);
             let eval_total = AtomicUsize::new(0);
             let fill_total = AtomicUsize::new(0);
             let hit_cancel = AtomicBool::new(false);
+            let queues = &scratch.queues[..num_stripes];
 
-            pool.par_chunks_mut(
-                &mut samples[..trace_height * width],
+            pool.par_zip_chunks_mut(
+                &mut samples[..trace_len],
+                &mut scratch.state[..trace_len],
                 rows_per_stripe * width,
-                |stripe_idx, stripe_samples| {
+                |stripe_idx, stripe_samples, stripe_state| {
                     let y0 = stripe_idx * rows_per_stripe;
                     let sh = stripe_samples.len() / width;
+                    let mut queue = queues[stripe_idx].lock().unwrap_or_else(|e| e.into_inner());
                     let (ev, fi, cxl) = trace_stripe(
                         width,
                         sh,
@@ -398,6 +420,8 @@ fn render_boundary_trace_inner(
                         evaluator,
                         use_periodicity,
                         stripe_samples,
+                        stripe_state,
+                        &mut queue,
                         cancel,
                     );
                     if ev > 0 {
@@ -418,6 +442,10 @@ fn render_boundary_trace_inner(
                 hit_cancel.load(Ordering::Relaxed),
             )
         } else {
+            if scratch.queues.is_empty() {
+                scratch.queues.push(Mutex::new(VecDeque::new()));
+            }
+            let mut queue = scratch.queues[0].lock().unwrap_or_else(|e| e.into_inner());
             trace_stripe(
                 width,
                 trace_height,
@@ -425,7 +453,9 @@ fn render_boundary_trace_inner(
                 &y_offsets[..trace_height],
                 evaluator,
                 use_periodicity,
-                &mut samples[..trace_height * width],
+                &mut samples[..trace_len],
+                &mut scratch.state[..trace_len],
+                &mut queue,
                 cancel,
             )
         };
@@ -473,6 +503,7 @@ pub fn render_boundary_trace(
     use_periodicity: bool,
     samples: &mut [FractalSample],
 ) -> (usize, usize, usize) {
+    let mut scratch = BtraceScratch::default();
     let (ev, fi, mi, _) = render_boundary_trace_inner(
         width,
         height,
@@ -482,6 +513,7 @@ pub fn render_boundary_trace(
         evaluator,
         use_periodicity,
         samples,
+        &mut scratch,
         None,
         None,
     );
@@ -489,7 +521,7 @@ pub fn render_boundary_trace(
 }
 
 /// Parallel striped variant of [`render_boundary_trace`] backed by `pool` with cooperative
-/// cancellation.
+/// cancellation and reusable scratch slabs.
 ///
 /// Returns `(pixels_evaluated, pixels_filled, rows_mirrored, cancelled)`.
 #[allow(clippy::too_many_arguments)]
@@ -502,6 +534,7 @@ pub(crate) fn render_boundary_trace_parallel(
     evaluator: &PixelEvaluator<'_>,
     use_periodicity: bool,
     samples: &mut [FractalSample],
+    scratch: &mut BtraceScratch,
     pool: &WorkerPool,
     cancel: Option<&AtomicBool>,
 ) -> (usize, usize, usize, bool) {
@@ -514,6 +547,7 @@ pub(crate) fn render_boundary_trace_parallel(
         evaluator,
         use_periodicity,
         samples,
+        scratch,
         Some(pool),
         cancel,
     )
@@ -629,6 +663,7 @@ mod tests {
         };
 
         let pool = WorkerPool::new(4);
+        let mut scratch = BtraceScratch::default();
         let mut btrace_buf = vec![FractalSample::default(); width * height];
         let (evaluated, filled, mirrored, cancelled) = render_boundary_trace_parallel(
             width,
@@ -639,6 +674,7 @@ mod tests {
             &eval,
             false,
             &mut btrace_buf,
+            &mut scratch,
             &pool,
             None,
         );

@@ -22,7 +22,7 @@
 use crate::palette::{pack_rgb, FractalSample, TrueColor};
 use crate::zoom::WorkerPool;
 
-use super::{EdgeConfig, EdgeMode, FilterId, SampleBufferView, SampleFilter};
+use super::{compute_log_height_plane, EdgeConfig, EdgeMode, FilterId, SampleBufferView, SampleFilter};
 
 pub struct EdgeFilter(pub EdgeConfig);
 
@@ -37,21 +37,11 @@ fn edge_key(s: FractalSample) -> u32 {
     }
 }
 
-#[inline(always)]
-fn sample_log_height(src: &SampleBufferView<'_>, x: isize, y: isize) -> f32 {
-    let cx = x.clamp(0, src.width as isize - 1) as usize;
-    let cy = y.clamp(0, src.height as isize - 1) as usize;
-    (src.continuous_height(cy * src.width + cx) + 1.0).ln()
-}
-
-impl SampleFilter for EdgeFilter {
-    fn id(&self) -> FilterId {
-        FilterId::Edge
-    }
-
-    fn apply_samples(
+impl EdgeFilter {
+    pub(crate) fn apply_samples_with_heights(
         &self,
         src: &SampleBufferView<'_>,
+        log_heights: Option<&[f32]>,
         pixels: &mut [TrueColor],
         scratch: &mut Vec<TrueColor>,
         pool: &WorkerPool,
@@ -72,6 +62,20 @@ impl SampleFilter for EdgeFilter {
         };
         let strength = raw_strength.clamp(0.0, 4.0);
         let bg = src.interior_color;
+
+        let local_lh;
+        let lh: &[f32] = if mode == EdgeMode::Sobel {
+            if let Some(buf) = log_heights.filter(|b| b.len() >= len) {
+                &buf[..len]
+            } else {
+                let mut tmp = Vec::new();
+                compute_log_height_plane(src, &mut tmp, pool);
+                local_lh = tmp;
+                &local_lh[..len]
+            }
+        } else {
+            &[]
+        };
 
         pool.par_chunks_mut(&mut scratch[..len], w, |y, row_out| {
             let row_off = y * w;
@@ -108,34 +112,55 @@ impl SampleFilter for EdgeFilter {
                     }
                 }
                 EdgeMode::Sobel => {
-                    let yi = y as isize;
-                    for x in 0..w {
-                        let xi = x as isize;
-                        let h00 = sample_log_height(src, xi - 1, yi - 1);
-                        let h10 = sample_log_height(src, xi, yi - 1);
-                        let h20 = sample_log_height(src, xi + 1, yi - 1);
-                        let h01 = sample_log_height(src, xi - 1, yi);
-                        let h21 = sample_log_height(src, xi + 1, yi);
-                        let h02 = sample_log_height(src, xi - 1, yi + 1);
-                        let h12 = sample_log_height(src, xi, yi + 1);
-                        let h22 = sample_log_height(src, xi + 1, yi + 1);
+                    let up_row = &lh[up_off..up_off + w];
+                    let cur_row = &lh[row_off..row_off + w];
+                    let dn_row = &lh[dn_off..dn_off + w];
+                    let px_row = &pixels[row_off..row_off + w];
+                    let scale = strength * 0.45;
+                    for (x, out) in row_out.iter_mut().enumerate() {
+                        let lx = x.saturating_sub(1);
+                        let rx = (x + 1).min(w - 1);
+                        let h00 = up_row[lx];
+                        let h10 = up_row[x];
+                        let h20 = up_row[rx];
+                        let h01 = cur_row[lx];
+                        let h21 = cur_row[rx];
+                        let h02 = dn_row[lx];
+                        let h12 = dn_row[x];
+                        let h22 = dn_row[rx];
 
                         // Scharr 3x3 gradient for superior rotational isotropy.
                         let gx = (3.0 * h20 + 10.0 * h21 + 3.0 * h22)
                             - (3.0 * h00 + 10.0 * h01 + 3.0 * h02);
                         let gy = (3.0 * h02 + 10.0 * h12 + 3.0 * h22)
                             - (3.0 * h00 + 10.0 * h10 + 3.0 * h20);
-                        let gain = (gx.hypot(gy) * strength * 0.45).clamp(0.0, 1.0);
-                        let c = pixels[row_off + x];
+                        let gain = (gx.hypot(gy) * scale).clamp(0.0, 1.0);
+                        let c = px_row[x];
                         let r = (((c >> 16) & 0xFF) as f32 * gain).round().clamp(0.0, 255.0) as u8;
                         let g = (((c >> 8) & 0xFF) as f32 * gain).round().clamp(0.0, 255.0) as u8;
                         let b = ((c & 0xFF) as f32 * gain).round().clamp(0.0, 255.0) as u8;
-                        row_out[x] = pack_rgb(r, g, b);
+                        *out = pack_rgb(r, g, b);
                     }
                 }
             }
         });
 
         pixels[..w * h].copy_from_slice(&scratch[..w * h]);
+    }
+}
+
+impl SampleFilter for EdgeFilter {
+    fn id(&self) -> FilterId {
+        FilterId::Edge
+    }
+
+    fn apply_samples(
+        &self,
+        src: &SampleBufferView<'_>,
+        pixels: &mut [TrueColor],
+        scratch: &mut Vec<TrueColor>,
+        pool: &WorkerPool,
+    ) {
+        self.apply_samples_with_heights(src, None, pixels, scratch, pool);
     }
 }

@@ -854,6 +854,8 @@ fn parallel_column_pass_ignores_stale_band_boundary_rows() {
     let clean_ys: Vec<usize> = (0..height).collect();
     let mut stats = FrameStats::default();
     let clean_xs_len = x_plan.needs_pixels.iter().filter(|&&d| !d).count();
+    let mut sample_slab = Vec::new();
+    let mut col_specs = Vec::new();
     let timed_out = calculate_columns_batch(
         ctx,
         &dirty_cols,
@@ -863,6 +865,8 @@ fn parallel_column_pass_ignores_stale_band_boundary_rows() {
         &clean_ys,
         clean_xs_len,
         None,
+        &mut sample_slab,
+        &mut col_specs,
         &mut stats,
     );
     assert!(!timed_out);

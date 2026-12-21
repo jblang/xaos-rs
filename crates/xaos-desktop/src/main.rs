@@ -22,7 +22,10 @@ use xaos_core::nav::{decode_position_url, looks_like_position_url, SessionContro
 use xaos_core::overlay::OverlayScene;
 use xaos_core::scene::load_scene;
 use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
-use xaos_desktop::gui::speedtest::{print_speedtest_report, run_speedtest, SpeedtestConfig};
+use xaos_desktop::gui::speedtest::{
+    print_full_speedtest_report, print_speedtest_report, run_speedtest, run_speedtest_full,
+    SpeedtestConfig,
+};
 use xaos_desktop::i18n::Localizer;
 use xaos_desktop::scripting::ScriptRuntime;
 
@@ -40,7 +43,9 @@ enum CliAction {
         script: Option<(String, String)>,
     },
     Eval(String),
-    Speedtest,
+    Speedtest {
+        full: bool,
+    },
 }
 
 fn print_usage() {
@@ -55,6 +60,7 @@ fn print_usage() {
   --script <FILE.js>                Run a JavaScript animation/tutorial on launch
   eval \"<JS_CODE>\"                  Evaluate JavaScript headlessly and print result
   --speedtest                       Run headless framebuffer/SIMD/perturbation/DP benchmark
+  --speedtest-full                  Run extended 4K, rescaled, aux/DE, filter, and BigFixed benchmarks
   -h, --help                        Show this help message
 
 Controls:
@@ -103,7 +109,10 @@ fn parse_cli_args() -> Result<CliAction, String> {
                 std::process::exit(0);
             }
             "--speedtest" => {
-                return Ok(CliAction::Speedtest);
+                return Ok(CliAction::Speedtest { full: false });
+            }
+            "--speedtest-full" => {
+                return Ok(CliAction::Speedtest { full: true });
             }
             "--url" => {
                 i += 1;
@@ -247,9 +256,14 @@ fn run_headless_eval(code: &str) -> Result<(), String> {
 #[cfg(feature = "gui")]
 fn main() -> eframe::Result<()> {
     let (initial_target, initial_state, initial_script) = match parse_cli_args() {
-        Ok(CliAction::Speedtest) => {
-            let report = run_speedtest(SpeedtestConfig::default());
-            print_speedtest_report(&report);
+        Ok(CliAction::Speedtest { full }) => {
+            if full {
+                let report = run_speedtest_full(SpeedtestConfig::default());
+                print_full_speedtest_report(&report);
+            } else {
+                let report = run_speedtest(SpeedtestConfig::default());
+                print_speedtest_report(&report);
+            }
             return Ok(());
         }
         Ok(CliAction::Eval(code)) => {
@@ -301,9 +315,14 @@ fn main() -> eframe::Result<()> {
 #[cfg(not(feature = "gui"))]
 fn main() {
     match parse_cli_args() {
-        Ok(CliAction::Speedtest) => {
-            let report = run_speedtest(SpeedtestConfig::default());
-            print_speedtest_report(&report);
+        Ok(CliAction::Speedtest { full }) => {
+            if full {
+                let report = run_speedtest_full(SpeedtestConfig::default());
+                print_full_speedtest_report(&report);
+            } else {
+                let report = run_speedtest(SpeedtestConfig::default());
+                print_speedtest_report(&report);
+            }
         }
         Ok(CliAction::Eval(code)) => {
             if let Err(err) = run_headless_eval(&code) {

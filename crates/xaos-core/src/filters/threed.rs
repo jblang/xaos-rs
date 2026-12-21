@@ -22,25 +22,15 @@
 use crate::palette::{pack_rgb, TrueColor};
 use crate::zoom::WorkerPool;
 
-use super::{FilterId, SampleBufferView, SampleFilter, ThreeDConfig};
+use super::{compute_log_height_plane, FilterId, SampleBufferView, SampleFilter, ThreeDConfig};
 
 pub struct ThreeDFilter(pub ThreeDConfig);
 
-#[inline(always)]
-fn norm_height(src: &SampleBufferView<'_>, x: isize, y: isize, inv_log_max: f32) -> f32 {
-    let cx = x.clamp(0, src.width as isize - 1) as usize;
-    let cy = y.clamp(0, src.height as isize - 1) as usize;
-    ((src.continuous_height(cy * src.width + cx) + 1.0).ln() * inv_log_max).clamp(0.0, 1.0)
-}
-
-impl SampleFilter for ThreeDFilter {
-    fn id(&self) -> FilterId {
-        FilterId::ThreeD
-    }
-
-    fn apply_samples(
+impl ThreeDFilter {
+    pub(crate) fn apply_samples_with_heights(
         &self,
         src: &SampleBufferView<'_>,
+        log_heights: Option<&[f32]>,
         pixels: &mut [TrueColor],
         scratch: &mut Vec<TrueColor>,
         pool: &WorkerPool,
@@ -52,6 +42,16 @@ impl SampleFilter for ThreeDFilter {
             _ => return,
         };
         scratch.resize(len, 0);
+
+        let local_lh;
+        let lh: &[f32] = if let Some(buf) = log_heights.filter(|b| b.len() >= len) {
+            &buf[..len]
+        } else {
+            let mut tmp = Vec::new();
+            compute_log_height_plane(src, &mut tmp, pool);
+            local_lh = tmp;
+            &local_lh[..len]
+        };
 
         let inv_log_max = 1.0 / (src.max_iterations.max(1) as f32 + 1.0).ln().max(1.0);
         let elev = if self.0.elevation_deg.is_finite() {
@@ -99,21 +99,24 @@ impl SampleFilter for ThreeDFilter {
         // Render each column independently into transposed `scratch[x * h .. (x + 1) * h]`.
         pool.par_chunks_mut(&mut scratch[..len], h, |x, col_out| {
             col_out.fill(0);
-            let xi = x as isize;
+            let xl = x.saturating_sub(1);
+            let xr = (x + 1).min(w - 1);
             let mut prev_sy = h as isize - 1;
             for y in (0..h).rev() {
-                let yi = y as isize;
-                let hc = norm_height(src, xi, yi, inv_log_max);
+                let row_off = y * w;
+                let hc = (lh[row_off + x] * inv_log_max).clamp(0.0, 1.0);
                 let sy_f = h_max - ((h_max - y as f32) * sin_e) - hc * height_scale;
                 let sy = sy_f.round() as isize;
 
                 if sy <= prev_sy {
+                    let yu = y.saturating_sub(1);
+                    let yd = (y + 1).min(h - 1);
                     let dh_dx = 0.5
-                        * (norm_height(src, xi + 1, yi, inv_log_max)
-                            - norm_height(src, xi - 1, yi, inv_log_max));
+                        * ((lh[row_off + xr] * inv_log_max).clamp(0.0, 1.0)
+                            - (lh[row_off + xl] * inv_log_max).clamp(0.0, 1.0));
                     let dh_dy = 0.5
-                        * (norm_height(src, xi, yi + 1, inv_log_max)
-                            - norm_height(src, xi, yi - 1, inv_log_max));
+                        * ((lh[yd * w + x] * inv_log_max).clamp(0.0, 1.0)
+                            - (lh[yu * w + x] * inv_log_max).clamp(0.0, 1.0));
                     let nx = -dh_dx * 16.0;
                     let ny = -dh_dy * 16.0;
                     let nz = 1.0_f32;
@@ -123,7 +126,7 @@ impl SampleFilter for ThreeDFilter {
                     let diff = 0.22 + 0.85 * ndotl;
                     let spec = 0.35 * ndoth.powf(shininess);
 
-                    let base = pixels_ro[y * w + x];
+                    let base = pixels_ro[row_off + x];
                     let r = (((base >> 16) & 0xFF) as f32 * diff + 255.0 * spec)
                         .round()
                         .clamp(0.0, 255.0) as u8;
@@ -167,5 +170,21 @@ impl SampleFilter for ThreeDFilter {
                 x0 = x_end;
             }
         });
+    }
+}
+
+impl SampleFilter for ThreeDFilter {
+    fn id(&self) -> FilterId {
+        FilterId::ThreeD
+    }
+
+    fn apply_samples(
+        &self,
+        src: &SampleBufferView<'_>,
+        pixels: &mut [TrueColor],
+        scratch: &mut Vec<TrueColor>,
+        pool: &WorkerPool,
+    ) {
+        self.apply_samples_with_heights(src, None, pixels, scratch, pool);
     }
 }

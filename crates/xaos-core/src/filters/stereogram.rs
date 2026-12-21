@@ -57,11 +57,14 @@ impl SampleFilter for StereogramFilter {
         &self,
         src: &SampleBufferView<'_>,
         pixels: &mut [TrueColor],
-        _scratch: &mut Vec<TrueColor>,
+        scratch: &mut Vec<TrueColor>,
         pool: &WorkerPool,
     ) {
         let w = src.width;
         let h = src.height;
+        if w > u32::MAX as usize {
+            return;
+        }
         let len = match w.checked_mul(h) {
             Some(l) if l > 0 && src.samples.len() >= l && pixels.len() >= l => l,
             _ => return,
@@ -81,58 +84,82 @@ impl SampleFilter for StereogramFilter {
         let inv_log_max = 1.0 / (src.max_iterations.max(1) as f32 + 1.0).ln().max(1.0);
         let seed_base = (self.0.seed as u64).wrapping_mul(0xA24B_AED4_963E_E407);
 
-        pool.par_chunks_mut(&mut pixels[..len], w, |y, row| {
-            let row_off = y * w;
-            let mut same: Vec<usize> = (0..w).collect();
+        let num_bands = (pool.num_threads() * 2).min(h).max(1);
+        let rows_per_band = h.div_ceil(num_bands);
+        let actual_bands = h.div_ceil(rows_per_band);
+        let scratch_len = match actual_bands.checked_mul(w) {
+            Some(l) => l,
+            None => return,
+        };
+        if scratch.len() < scratch_len {
+            scratch.resize(scratch_len, 0);
+        }
 
-            for x in 0..w {
-                let raw_h = src.continuous_height(row_off + x);
-                let z = if raw_h.is_finite() && raw_h >= 0.0 {
-                    ((raw_h + 1.0).ln() * inv_log_max).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let sep = (eye_sep * (1.0 - 0.5 * depth_scale * z))
-                    .round()
-                    .clamp(12.0, eye_sep) as usize;
-                let half = sep / 2;
-                if x < half {
-                    continue;
-                }
-                let mut left = x - half;
-                let mut right = left + sep;
-                if right >= w {
-                    continue;
-                }
-                while same[left] != left {
-                    left = same[left];
-                }
-                while same[right] != right {
-                    right = same[right];
-                }
-                if left < right {
-                    same[left] = right;
-                } else if right < left {
-                    same[right] = left;
-                }
-            }
+        pool.par_chunks_with_scratch_mut(
+            &mut pixels[..len],
+            rows_per_band * w,
+            &mut scratch[..scratch_len],
+            w,
+            |band_idx, band_pixels, same| {
+                let y0 = band_idx * rows_per_band;
+                for (local_y, row) in band_pixels.chunks_exact_mut(w).enumerate() {
+                    let y = y0 + local_y;
+                    let row_off = y * w;
+                    for (i, slot) in same.iter_mut().enumerate() {
+                        *slot = i as u32;
+                    }
 
-            let mut rng = SplitMix64::new(seed_base ^ (y as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-            // `same[x] >= x` always holds, so resolving right-to-left in place is exact and zero-alloc.
-            for x in (0..w).rev() {
-                let s = same[x];
-                if s == x {
-                    let v = rng.next_u64();
-                    let lum = (v & 0xFF) as u8;
-                    let r = lum;
-                    let g = lum.saturating_add(((v >> 8) & 0x1F) as u8);
-                    let b = lum.saturating_add(((v >> 16) & 0x2F) as u8);
-                    row[x] = pack_rgb(r, g, b);
-                } else {
-                    row[x] = row[s];
+                    for x in 0..w {
+                        let raw_h = src.continuous_height(row_off + x);
+                        let z = if raw_h.is_finite() && raw_h >= 0.0 {
+                            ((raw_h + 1.0).ln() * inv_log_max).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        let sep = (eye_sep * (1.0 - 0.5 * depth_scale * z))
+                            .round()
+                            .clamp(12.0, eye_sep) as usize;
+                        let half = sep / 2;
+                        if x < half {
+                            continue;
+                        }
+                        let mut left = x - half;
+                        let mut right = left + sep;
+                        if right >= w {
+                            continue;
+                        }
+                        while same[left] as usize != left {
+                            left = same[left] as usize;
+                        }
+                        while same[right] as usize != right {
+                            right = same[right] as usize;
+                        }
+                        if left < right {
+                            same[left] = right as u32;
+                        } else if right < left {
+                            same[right] = left as u32;
+                        }
+                    }
+
+                    let mut rng =
+                        SplitMix64::new(seed_base ^ (y as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                    // `same[x] >= x` always holds, so resolving right-to-left in place is exact and zero-alloc.
+                    for x in (0..w).rev() {
+                        let s = same[x] as usize;
+                        if s == x {
+                            let v = rng.next_u64();
+                            let lum = (v & 0xFF) as u8;
+                            let r = lum;
+                            let g = lum.saturating_add(((v >> 8) & 0x1F) as u8);
+                            let b = lum.saturating_add(((v >> 16) & 0x2F) as u8);
+                            row[x] = pack_rgb(r, g, b);
+                        } else {
+                            row[x] = row[s];
+                        }
+                    }
                 }
-            }
-        });
+            },
+        );
     }
 }
 

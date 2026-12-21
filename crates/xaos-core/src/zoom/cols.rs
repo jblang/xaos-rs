@@ -20,7 +20,7 @@
 //! iteration-based solid guessing, smooth-fraction averaging, fine-grained P/E-core work
 //! stealing, and chunked frame deadlines.
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use crate::fractal::PixelEvaluator;
@@ -31,7 +31,7 @@ use super::rows::find_symmetric_neighbors;
 use super::{FrameStats, RenderPassCtx};
 
 #[derive(Clone, Copy)]
-struct ColSpec {
+pub(super) struct ColSpec {
     col_x: usize,
     left_x: Option<usize>,
     right_x: Option<usize>,
@@ -140,11 +140,11 @@ fn calculate_columns_stripe(
     clean_ys: &[usize],
     use_periodicity: bool,
     evaluator: &PixelEvaluator<'_>,
-) -> (Vec<FractalSample>, usize, usize) {
+    out: &mut [FractalSample],
+) -> (usize, usize) {
     let band_len = band_end - band_start;
-    let num_cols = col_specs.len();
     // Column-major layout: column `col_idx` owns `out[col_idx * band_len .. (col_idx + 1) * band_len]`.
-    let mut out = vec![FractalSample::default(); num_cols * band_len];
+    debug_assert_eq!(out.len(), col_specs.len() * band_len);
     let mut evaluated = 0usize;
     let mut guessed = 0usize;
     let n_clean = clean_ys.len();
@@ -238,7 +238,7 @@ fn calculate_columns_stripe(
         evaluated += peri.flush(col_out, dx, true, evaluator);
     }
 
-    (out, evaluated, guessed)
+    (evaluated, guessed)
 }
 
 /// Evaluates all columns in `col_indices` with vertically coherent 4-wide SIMD batching.
@@ -254,6 +254,8 @@ pub(super) fn calculate_columns_batch(
     clean_ys: &[usize],
     clean_xs_len: usize,
     deadline: Option<Instant>,
+    sample_slab: &mut Vec<FractalSample>,
+    specs: &mut Vec<ColSpec>,
     stats: &mut FrameStats,
 ) -> bool {
     if col_indices.is_empty() {
@@ -269,18 +271,16 @@ pub(super) fn calculate_columns_batch(
     }
 
     let width = ctx.width;
-    let specs: Vec<ColSpec> = col_indices
-        .iter()
-        .map(|&col_x| {
-            let (left_x, right_x) =
-                find_symmetric_neighbors(col_x, width, &x_plan.needs_pixels, ctx.guess_range);
-            ColSpec {
-                col_x,
-                left_x,
-                right_x,
-            }
-        })
-        .collect();
+    specs.clear();
+    specs.extend(col_indices.iter().map(|&col_x| {
+        let (left_x, right_x) =
+            find_symmetric_neighbors(col_x, width, &x_plan.needs_pixels, ctx.guess_range);
+        ColSpec {
+            col_x,
+            left_x,
+            right_x,
+        }
+    }));
 
     let n_clean = clean_ys.len();
     let num_threads = ctx.pool.num_threads();
@@ -302,13 +302,8 @@ pub(super) fn calculate_columns_batch(
                    end: usize,
                    chunk_specs: &[ColSpec],
                    buf: &[FractalSample],
-                   ev: usize,
-                   gu: usize,
-                   samples: &mut [FractalSample],
-                   stats: &mut FrameStats| {
+                   samples: &mut [FractalSample]| {
         let band_len = end - start;
-        stats.pixels_evaluated += ev;
-        stats.pixels_solid_guessed += gu;
         for (col_idx, spec) in chunk_specs.iter().enumerate() {
             let src_col = &buf[col_idx * band_len..(col_idx + 1) * band_len];
             let col_x = spec.col_x;
@@ -333,41 +328,57 @@ pub(super) fn calculate_columns_batch(
         }
         let chunk_end = (chunk_start + col_chunk).min(specs.len());
         let chunk_specs = &specs[chunk_start..chunk_end];
+        let num_cols = chunk_specs.len();
+        let slab_len = num_cols * n_clean;
+        if sample_slab.len() < slab_len {
+            sample_slab.resize(slab_len, FractalSample::default());
+        }
 
         if use_parallel {
             let target_stripes = (num_threads * 4).min(n_clean / 16).max(num_threads);
             let band_size = n_clean.div_ceil(target_stripes);
-            let bands: Vec<(usize, usize)> = (0..target_stripes)
-                .filter_map(|t| {
-                    let start = t * band_size;
-                    (start < n_clean).then(|| (start, (start + band_size).min(n_clean)))
-                })
-                .collect();
-            let results = Mutex::new(Vec::with_capacity(bands.len()));
+            let num_bands = n_clean.div_ceil(band_size);
+            let chunk_len = num_cols * band_size;
+            let eval_total = AtomicUsize::new(0);
+            let guess_total = AtomicUsize::new(0);
             let samples_ro: &[FractalSample] = samples;
 
-            ctx.pool.par_for(bands.len(), |idx| {
-                let (start, end) = bands[idx];
-                let (buf, ev, gu) = calculate_columns_stripe(
-                    start,
-                    end,
-                    width,
-                    samples_ro,
-                    chunk_specs,
-                    &x_plan.coords,
-                    &y_plan.coords,
-                    clean_ys,
-                    ctx.use_periodicity,
-                    ctx.evaluator,
-                );
-                results.lock().unwrap().push((start, end, buf, ev, gu));
-            });
+            ctx.pool
+                .par_chunks_mut(&mut sample_slab[..slab_len], chunk_len, |band_idx, band_buf| {
+                    let start = band_idx * band_size;
+                    let end = (start + band_size).min(n_clean);
+                    let (ev, gu) = calculate_columns_stripe(
+                        start,
+                        end,
+                        width,
+                        samples_ro,
+                        chunk_specs,
+                        &x_plan.coords,
+                        &y_plan.coords,
+                        clean_ys,
+                        ctx.use_periodicity,
+                        ctx.evaluator,
+                        band_buf,
+                    );
+                    if ev > 0 {
+                        eval_total.fetch_add(ev, Ordering::Relaxed);
+                    }
+                    if gu > 0 {
+                        guess_total.fetch_add(gu, Ordering::Relaxed);
+                    }
+                });
 
-            for (start, end, buf, ev, gu) in results.into_inner().unwrap() {
-                scatter(start, end, chunk_specs, &buf, ev, gu, samples, stats);
+            stats.pixels_evaluated += eval_total.load(Ordering::Relaxed);
+            stats.pixels_solid_guessed += guess_total.load(Ordering::Relaxed);
+            for band_idx in 0..num_bands {
+                let start = band_idx * band_size;
+                let end = (start + band_size).min(n_clean);
+                let off = band_idx * chunk_len;
+                let len = num_cols * (end - start);
+                scatter(start, end, chunk_specs, &sample_slab[off..off + len], samples);
             }
         } else {
-            let (buf, ev, gu) = calculate_columns_stripe(
+            let (ev, gu) = calculate_columns_stripe(
                 0,
                 n_clean,
                 width,
@@ -378,8 +389,11 @@ pub(super) fn calculate_columns_batch(
                 clean_ys,
                 ctx.use_periodicity,
                 ctx.evaluator,
+                &mut sample_slab[..slab_len],
             );
-            scatter(0, n_clean, chunk_specs, &buf, ev, gu, samples, stats);
+            stats.pixels_evaluated += ev;
+            stats.pixels_solid_guessed += gu;
+            scatter(0, n_clean, chunk_specs, &sample_slab[..slab_len], samples);
         }
 
         for spec in chunk_specs {

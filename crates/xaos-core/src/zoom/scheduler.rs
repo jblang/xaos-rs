@@ -23,17 +23,26 @@
 //! between passes and between row/column sweeps.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
 use std::time::Instant;
 
 use crate::palette::{FractalSample, SampleAux};
 
-use super::cols::calculate_columns_batch;
+use super::cols::{calculate_columns_batch, ColSpec};
 use super::dp::AxisPlan;
 use super::rows::{
-    calculate_row, compute_row_samples_tile, find_symmetric_neighbors, rebuild_clean_indices,
+    calculate_row, compute_row_samples_tile_into, find_symmetric_neighbors, rebuild_clean_indices,
 };
 use super::{FrameStats, RenderPassCtx};
+
+/// Reusable scratch buffers for [`calculate_interleaved`] eliminating per-pass heap allocations.
+#[derive(Default)]
+pub(super) struct SchedulerScratch {
+    pub sample_slab: Vec<FractalSample>,
+    pub pending_rows: Vec<usize>,
+    pub pending_cols: Vec<usize>,
+    pub row_neighbors: Vec<(usize, Option<usize>, Option<usize>)>,
+    pub col_specs: Vec<ColSpec>,
+}
 
 fn max_consecutive_true(flags: &[bool]) -> usize {
     let mut best = 0usize;
@@ -61,6 +70,7 @@ fn calculate_rows_batch(
     clean_xs: &[usize],
     clean_ys_len: usize,
     deadline: Option<Instant>,
+    scratch: &mut SchedulerScratch,
     stats: &mut FrameStats,
 ) -> bool {
     let num_threads = ctx.pool.num_threads();
@@ -122,52 +132,70 @@ fn calculate_rows_batch(
             1
         };
         let tile_size = clean_xs.len().div_ceil(tiles_per_row);
-        let mut tasks = Vec::with_capacity(chunk.len() * tiles_per_row);
+        scratch.row_neighbors.clear();
         for &ry in chunk {
             let (uy, dy) =
                 find_symmetric_neighbors(ry, ctx.height, &y_plan.needs_pixels, ctx.guess_range);
-            if split_tiles {
-                let mut ci_start = 0;
-                while ci_start < clean_xs.len() {
-                    let ci_end = (ci_start + tile_size).min(clean_xs.len());
-                    tasks.push((ry, uy, dy, ci_start, ci_end));
-                    ci_start = ci_end;
-                }
-            } else {
-                tasks.push((ry, uy, dy, 0, clean_xs.len()));
-            }
+            scratch.row_neighbors.push((ry, uy, dy));
         }
 
-        let results = Mutex::new(Vec::with_capacity(tasks.len()));
+        let slab_len = chunk.len() * tiles_per_row * tile_size;
+        if scratch.sample_slab.len() < slab_len {
+            scratch.sample_slab.resize(slab_len, FractalSample::default());
+        }
+        let row_neighbors_ro = &scratch.row_neighbors[..chunk.len()];
+        let eval_total = AtomicUsize::new(0);
+        let guess_total = AtomicUsize::new(0);
         let samples_ro: &[FractalSample] = samples;
-        ctx.pool.par_for(tasks.len(), |idx| {
-            let (ry, uy, dy, ci_start, ci_end) = tasks[idx];
-            let up_row = uy.map(|u| &samples_ro[u * width..(u + 1) * width]);
-            let down_row = dy.map(|d| &samples_ro[d * width..(d + 1) * width]);
-            let (tile_buf, ev, gu) = compute_row_samples_tile(
-                y_coords[ry],
-                x_coords,
-                clean_xs,
-                ci_start,
-                ci_end,
-                up_row,
-                down_row,
-                ctx.use_periodicity,
-                ctx.evaluator,
-            );
-            results
-                .lock()
-                .unwrap()
-                .push((ry, ci_start, ci_end, tile_buf, ev, gu));
-        });
 
-        for (ry, ci_start, ci_end, tile_buf, ev, gu) in results.into_inner().unwrap() {
+        ctx.pool
+            .par_chunks_mut(&mut scratch.sample_slab[..slab_len], tile_size, |task_idx, tile_buf| {
+                let row_i = task_idx / tiles_per_row;
+                let tile_i = task_idx % tiles_per_row;
+                let ci_start = tile_i * tile_size;
+                if ci_start >= clean_xs.len() {
+                    return;
+                }
+                let ci_end = (ci_start + tile_size).min(clean_xs.len());
+                let (ry, uy, dy) = row_neighbors_ro[row_i];
+                let up_row = uy.map(|u| &samples_ro[u * width..(u + 1) * width]);
+                let down_row = dy.map(|d| &samples_ro[d * width..(d + 1) * width]);
+                let (ev, gu) = compute_row_samples_tile_into(
+                    y_coords[ry],
+                    x_coords,
+                    clean_xs,
+                    ci_start,
+                    ci_end,
+                    up_row,
+                    down_row,
+                    &mut tile_buf[..ci_end - ci_start],
+                    ctx.use_periodicity,
+                    ctx.evaluator,
+                );
+                if ev > 0 {
+                    eval_total.fetch_add(ev, Ordering::Relaxed);
+                }
+                if gu > 0 {
+                    guess_total.fetch_add(gu, Ordering::Relaxed);
+                }
+            });
+
+        stats.pixels_evaluated += eval_total.load(Ordering::Relaxed);
+        stats.pixels_solid_guessed += guess_total.load(Ordering::Relaxed);
+        for (row_i, &(ry, _, _)) in row_neighbors_ro.iter().enumerate() {
             let dst = &mut samples[ry * width..][..width];
-            for (local_i, &x) in clean_xs[ci_start..ci_end].iter().enumerate() {
-                dst[x] = tile_buf[local_i];
+            for tile_i in 0..tiles_per_row {
+                let ci_start = tile_i * tile_size;
+                if ci_start >= clean_xs.len() {
+                    break;
+                }
+                let ci_end = (ci_start + tile_size).min(clean_xs.len());
+                let off = (row_i * tiles_per_row + tile_i) * tile_size;
+                let tile_buf = &scratch.sample_slab[off..off + (ci_end - ci_start)];
+                for (local_i, &x) in clean_xs[ci_start..ci_end].iter().enumerate() {
+                    dst[x] = tile_buf[local_i];
+                }
             }
-            stats.pixels_evaluated += ev;
-            stats.pixels_solid_guessed += gu;
         }
         for &ry in chunk {
             if y_plan.needs_pixels[ry] {
@@ -192,6 +220,7 @@ fn calculate_interleaved_aux(
     y_plan: &mut AxisPlan,
     clean_xs: &mut Vec<usize>,
     clean_ys: &mut Vec<usize>,
+    pending_cols: &mut Vec<usize>,
     deadline: Option<Instant>,
     stats: &mut FrameStats,
 ) -> bool {
@@ -319,7 +348,8 @@ fn calculate_interleaved_aux(
     }
 
     // Pass 2: Dirty columns across all clean rows (row-major sweep for cache locality).
-    let pending_cols: Vec<usize> = (0..width).filter(|&x| x_plan.needs_calc[x]).collect();
+    pending_cols.clear();
+    pending_cols.extend((0..width).filter(|&x| x_plan.needs_calc[x]));
     if !pending_cols.is_empty() && !clean_ys.is_empty() {
         let col_chunk_len = if deadline.is_some() {
             (ctx.pool.num_threads() * 16).max(32)
@@ -449,11 +479,21 @@ pub(super) fn calculate_interleaved(
     clean_ys: &mut Vec<usize>,
     zoom_out_border_first: bool,
     deadline: Option<Instant>,
+    scratch: &mut SchedulerScratch,
     stats: &mut FrameStats,
 ) -> bool {
     if aux.is_active() {
         return calculate_interleaved_aux(
-            ctx, samples, aux, x_plan, y_plan, clean_xs, clean_ys, deadline, stats,
+            ctx,
+            samples,
+            aux,
+            x_plan,
+            y_plan,
+            clean_xs,
+            clean_ys,
+            &mut scratch.pending_cols,
+            deadline,
+            stats,
         );
     }
     let width = ctx.width;
@@ -504,6 +544,8 @@ pub(super) fn calculate_interleaved(
                 clean_ys,
                 clean_xs.len(),
                 None,
+                &mut scratch.sample_slab,
+                &mut scratch.col_specs,
                 stats,
             );
             rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
@@ -538,9 +580,6 @@ pub(super) fn calculate_interleaved(
         }
     }
 
-    let mut pending_rows = Vec::with_capacity(height / stride + 1);
-    let mut pending_cols = Vec::with_capacity(width / stride + 1);
-
     for (pass_idx, &offset) in order[..stride].iter().enumerate() {
         if ctx.is_cancelled() {
             return true;
@@ -553,26 +592,32 @@ pub(super) fn calculate_interleaved(
             }
         }
 
-        pending_rows.clear();
+        scratch.pending_rows.clear();
         let mut y = offset;
         while y < height {
             if y_plan.needs_calc[y] {
-                pending_rows.push(y);
+                scratch.pending_rows.push(y);
             }
             y += stride;
         }
-        if !pending_rows.is_empty() {
-            let timed_out = calculate_rows_batch(
-                ctx,
-                &pending_rows,
-                samples,
-                x_plan,
-                y_plan,
-                clean_xs,
-                clean_ys.len(),
-                deadline,
-                stats,
-            );
+        if !scratch.pending_rows.is_empty() {
+            let timed_out = {
+                let pending_rows = core::mem::take(&mut scratch.pending_rows);
+                let res = calculate_rows_batch(
+                    ctx,
+                    &pending_rows,
+                    samples,
+                    x_plan,
+                    y_plan,
+                    clean_xs,
+                    clean_ys.len(),
+                    deadline,
+                    scratch,
+                    stats,
+                );
+                scratch.pending_rows = pending_rows;
+                res
+            };
             rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
             if timed_out {
                 return true;
@@ -585,24 +630,26 @@ pub(super) fn calculate_interleaved(
             }
         }
 
-        pending_cols.clear();
+        scratch.pending_cols.clear();
         let mut x = offset;
         while x < width {
             if x_plan.needs_calc[x] {
-                pending_cols.push(x);
+                scratch.pending_cols.push(x);
             }
             x += stride;
         }
-        if !pending_cols.is_empty() {
+        if !scratch.pending_cols.is_empty() {
             let timed_out = calculate_columns_batch(
                 ctx,
-                &pending_cols,
+                &scratch.pending_cols,
                 samples,
                 x_plan,
                 y_plan,
                 clean_ys,
                 clean_xs.len(),
                 deadline,
+                &mut scratch.sample_slab,
+                &mut scratch.col_specs,
                 stats,
             );
             rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);

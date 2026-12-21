@@ -724,6 +724,30 @@ struct PreBlurCache {
     aa_stats: AntialiasStats,
 }
 
+/// Precomputes `(continuous_height + 1.0).ln()` once per pixel into `out` in parallel
+/// so relief/edge filters share a single transcendental pass per frame.
+pub(crate) fn compute_log_height_plane(
+    src: &SampleBufferView<'_>,
+    out: &mut Vec<f32>,
+    pool: &WorkerPool,
+) {
+    let w = src.width;
+    let h = src.height;
+    let len = match w.checked_mul(h) {
+        Some(l) if l > 0 && src.samples.len() >= l => l,
+        _ => return,
+    };
+    if out.len() < len {
+        out.resize(len, 0.0);
+    }
+    pool.par_chunks_mut(&mut out[..len], w, |y, row_out| {
+        let row_off = y * w;
+        for (x, slot) in row_out.iter_mut().enumerate() {
+            *slot = (src.continuous_height(row_off + x) + 1.0).ln();
+        }
+    });
+}
+
 /// Stateful host orchestrating sample-space and image-space filters, dynamic resolution,
 /// and exact bidirectional pointer coordinate transforms.
 pub struct FilterPipeline {
@@ -733,6 +757,8 @@ pub struct FilterPipeline {
     render_buf: Vec<TrueColor>,
     scratch: Vec<TrueColor>,
     blur_scratch: Vec<TrueColor>,
+    aa_mask: Vec<u8>,
+    log_height_buf: Vec<f32>,
     last_mapping: CoordMapping,
     pre_blur_cache: Option<PreBlurCache>,
 }
@@ -752,6 +778,8 @@ impl FilterPipeline {
             render_buf: Vec::new(),
             scratch: Vec::new(),
             blur_scratch: Vec::new(),
+            aa_mask: Vec::new(),
+            log_height_buf: Vec::new(),
             last_mapping: CoordMapping::identity(1, 1),
             pre_blur_cache: None,
         }
@@ -827,18 +855,40 @@ impl FilterPipeline {
         pool: &WorkerPool,
     ) {
         let overwrites_pixels = self.config.uses_stereogram() || self.config.starfield.enabled;
-        if !overwrites_pixels {
-            if self.config.edge.enabled {
-                EdgeFilter(self.config.edge).apply_samples(view, pixels, &mut self.scratch, pool);
+        let need_edge = !overwrites_pixels && self.config.edge.enabled;
+        let need_emboss = !overwrites_pixels && self.config.emboss.enabled;
+        let need_threed = self.config.threed.enabled;
+        let need_log_heights = (need_edge && self.config.edge.mode == EdgeMode::Sobel)
+            || need_emboss
+            || need_threed;
+        let log_heights = if need_log_heights {
+            if let Some(len) = view.width.checked_mul(view.height) {
+                compute_log_height_plane(view, &mut self.log_height_buf, pool);
+                (self.log_height_buf.len() >= len).then_some(&self.log_height_buf[..len])
+            } else {
+                None
             }
-            if self.config.emboss.enabled {
-                EmbossFilter(self.config.emboss).apply_samples(
-                    view,
-                    pixels,
-                    &mut self.scratch,
-                    pool,
-                );
-            }
+        } else {
+            None
+        };
+
+        if need_edge {
+            EdgeFilter(self.config.edge).apply_samples_with_heights(
+                view,
+                log_heights,
+                pixels,
+                &mut self.scratch,
+                pool,
+            );
+        }
+        if need_emboss {
+            EmbossFilter(self.config.emboss).apply_samples_with_heights(
+                view,
+                log_heights,
+                pixels,
+                &mut self.scratch,
+                pool,
+            );
         }
         if self.config.starfield.enabled {
             StarfieldFilter(self.config.starfield).apply_samples(
@@ -848,8 +898,14 @@ impl FilterPipeline {
                 pool,
             );
         }
-        if self.config.threed.enabled {
-            ThreeDFilter(self.config.threed).apply_samples(view, pixels, &mut self.scratch, pool);
+        if need_threed {
+            ThreeDFilter(self.config.threed).apply_samples_with_heights(
+                view,
+                log_heights,
+                pixels,
+                &mut self.scratch,
+                pool,
+            );
         } else if self.config.stereogram.enabled {
             StereogramFilter(self.config.stereogram).apply_samples(
                 view,
@@ -971,7 +1027,13 @@ impl FilterPipeline {
 
         let overwrites_pixels = self.config.uses_stereogram() || self.config.starfield.enabled;
         let aa_stats = if self.config.antialias.enabled && !interactive && !overwrites_pixels {
-            engine.supersample_pixels_cancellable(rect, &self.config.antialias, &mut self.render_buf, cancel)
+            engine.supersample_pixels_with_mask(
+                rect,
+                &self.config.antialias,
+                &mut self.render_buf,
+                &mut self.aa_mask,
+                cancel,
+            )
         } else {
             self.render_buf[..r_len].copy_from_slice(&engine.pixels()[..r_len]);
             AntialiasStats::default()

@@ -554,10 +554,13 @@ impl VirtualClock {
             host.set_view_smooth(next_cx, next_cy, next_sx, next_sy);
         }
 
-        let mut completed = Vec::new();
-        let mut remaining = Vec::with_capacity(self.tracks.len());
+        if self.tracks.is_empty() {
+            return Vec::new();
+        }
 
-        for mut active in self.tracks.drain(..) {
+        let mut completed = Vec::new();
+
+        self.tracks.retain_mut(|active| {
             active.elapsed += scaled_dt;
             let done = match &active.track {
                 MorphTrack::Sleep => active.elapsed + 1e-12 >= active.duration,
@@ -674,12 +677,12 @@ impl VirtualClock {
 
             if done {
                 completed.push(active.handle);
+                false
             } else {
-                remaining.push(active);
+                true
             }
-        }
+        });
 
-        self.tracks = remaining;
         completed
     }
 }

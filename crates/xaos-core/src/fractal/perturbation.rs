@@ -468,6 +468,340 @@ impl<'a> PerturbationEvaluator<'a> {
         if !self.is_mandel_param() {
             return self.evaluate_4_samples_general(dx, dy);
         }
+        if self.scale != 1.0 {
+            self.evaluate_4_samples_rescaled(dx, dy)
+        } else {
+            self.evaluate_4_samples_unscaled(dx, dy)
+        }
+    }
+
+    #[inline(never)]
+    fn evaluate_4_samples_rescaled(&self, dx: [f64; 4], dy: [f64; 4]) -> [FractalSample; 4] {
+        let dc_re = [
+            dx[0] - self.ref_offset_x,
+            dx[1] - self.ref_offset_x,
+            dx[2] - self.ref_offset_x,
+            dx[3] - self.ref_offset_x,
+        ];
+        let dc_im = [
+            dy[0] - self.ref_offset_y,
+            dy[1] - self.ref_offset_y,
+            dy[2] - self.ref_offset_y,
+            dy[3] - self.ref_offset_y,
+        ];
+        let ref_re = &self.orbit.z_re;
+        let ref_im = &self.orbit.z_im;
+        let ref_max = ref_re.len().saturating_sub(1);
+        let max_iter = self.max_iterations;
+        let bailout = self.bailout_sq;
+        let use_bla = self.use_bla();
+        let s = self.scale;
+        let inv_s = 1.0 / s;
+        let orig_dc_re = dc_re;
+        let orig_dc_im = dc_im;
+        let orig_delta_re = [
+            dc_re[0] * inv_s,
+            dc_re[1] * inv_s,
+            dc_re[2] * inv_s,
+            dc_re[3] * inv_s,
+        ];
+        let orig_delta_im = [
+            dc_im[0] * inv_s,
+            dc_im[1] * inv_s,
+            dc_im[2] * inv_s,
+            dc_im[3] * inv_s,
+        ];
+        let mut delta_re = orig_delta_re;
+        let mut delta_im = orig_delta_im;
+        let mut u_re = orig_delta_re;
+        let mut u_im = orig_delta_im;
+        let dc_mag_max = s * max_mag2_4(delta_re, delta_im).sqrt();
+        let transition_u_sq = (Self::UNSCALE_MAG_THRESHOLD * inv_s).powi(2);
+        let unscale_sq = Self::UNSCALE_MAG_THRESHOLD * Self::UNSCALE_MAG_THRESHOLD;
+        let max_r_z_u_sq = if use_bla {
+            let rz_u = self.orbit.bla.max_r_z * inv_s;
+            if rz_u.is_finite() {
+                rz_u * rz_u
+            } else {
+                f64::INFINITY
+            }
+        } else {
+            0.0
+        };
+        let ref_escaped = self.orbit.escaped;
+        let mut active: u8 = 0b1111;
+        let mut stashed_rescaled: u8 = 0;
+        let mut stashed_unscaled: u8 = 0;
+        let mut stash_re = [0.0_f64; 4];
+        let mut stash_im = [0.0_f64; 4];
+        let mut stash_ref_idx = [0usize; 4];
+        let mut stash_iter = [0u32; 4];
+        let mut out_iter = [max_iter; 4];
+        let mut out_mag2 = [0.0_f64; 4];
+        let mut out_ex = [false; 4];
+        let mut ref_idx = 1usize;
+        let mut iter = 0u32;
+
+        while iter < max_iter && active != 0 {
+            let u_mag2 = [
+                u_re[0] * u_re[0] + u_im[0] * u_im[0],
+                u_re[1] * u_re[1] + u_im[1] * u_im[1],
+                u_re[2] * u_re[2] + u_im[2] * u_im[2],
+                u_re[3] * u_re[3] + u_im[3] * u_im[3],
+            ];
+            let max_u2 = max_4_nan_prop(u_mag2);
+            if !(max_u2 < transition_u_sq) {
+                for lane in 0..4 {
+                    let bit = 1u8 << lane;
+                    if (active & bit) != 0 && !(u_mag2[lane] < transition_u_sq) {
+                        stash_re[lane] = s * u_re[lane];
+                        stash_im[lane] = s * u_im[lane];
+                        stash_ref_idx[lane] = ref_idx;
+                        stash_iter[lane] = iter;
+                        stashed_unscaled |= bit;
+                        active &= !bit;
+                        u_re[lane] = 0.0;
+                        u_im[lane] = 0.0;
+                        delta_re[lane] = 0.0;
+                        delta_im[lane] = 0.0;
+                    }
+                }
+                if active.count_ones() <= 1 {
+                    break;
+                }
+                continue;
+            }
+
+            if max_u2 < max_r_z_u_sq && ref_idx >= 1 && ref_idx < ref_max {
+                let max_skip = ((max_iter - iter) as usize).min(ref_max - ref_idx);
+                if let Some((node, skip)) = self
+                    .orbit
+                    .bla
+                    .find_rescaled(ref_idx, max_skip, max_u2, inv_s, dc_mag_max)
+                {
+                    for lane in 0..4 {
+                        let ur = u_re[lane];
+                        let ui = u_im[lane];
+                        u_re[lane] = node.a_re * ur - node.a_im * ui + node.b_re * delta_re[lane]
+                            - node.b_im * delta_im[lane];
+                        u_im[lane] = node.a_re * ui
+                            + node.a_im * ur
+                            + node.b_re * delta_im[lane]
+                            + node.b_im * delta_re[lane];
+                    }
+                    ref_idx += skip;
+                    iter += skip as u32;
+                    continue;
+                }
+            }
+
+            let mut zr = ref_re[ref_idx];
+            let mut zi = ref_im[ref_idx];
+            let mut z_r = [0.0_f64; 4];
+            let mut z_i = [0.0_f64; 4];
+            let mut z_mag2 = [0.0_f64; 4];
+            let mut zu_r = [0.0_f64; 4];
+            let mut zu_i = [0.0_f64; 4];
+            let mut esc_mask = 0u8;
+            let mut rebase_mask = 0u8;
+
+            for lane in 0..4 {
+                let s_ur = s * u_re[lane];
+                let s_ui = s * u_im[lane];
+                let r = zr + s_ur;
+                let i = zi + s_ui;
+                z_r[lane] = r;
+                z_i[lane] = i;
+                let m2 = r * r + i * i;
+                z_mag2[lane] = m2;
+                let zr_u = r * inv_s;
+                let zi_u = i * inv_s;
+                zu_r[lane] = zr_u;
+                zu_i[lane] = zi_u;
+                esc_mask |= u8::from(!(m2 < bailout)) << lane;
+                rebase_mask |= u8::from(zr_u * zr_u + zi_u * zi_u < u_mag2[lane]) << lane;
+            }
+            esc_mask &= active;
+            rebase_mask &= active & !esc_mask;
+
+            if esc_mask != 0 {
+                for lane in 0..4 {
+                    let bit = 1u8 << lane;
+                    if (esc_mask & bit) != 0 {
+                        out_iter[lane] = iter;
+                        out_mag2[lane] = z_mag2[lane];
+                        out_ex[lane] =
+                            outlived_escaped_ref(ref_escaped, ref_max, iter, out_ex[lane]);
+                        active &= !bit;
+                        u_re[lane] = 0.0;
+                        u_im[lane] = 0.0;
+                        delta_re[lane] = 0.0;
+                        delta_im[lane] = 0.0;
+                    }
+                }
+                if active.count_ones() <= 1 {
+                    break;
+                }
+            }
+
+            if ref_idx == ref_max || rebase_mask == active {
+                let mark_ex = ref_idx == ref_max && ref_escaped;
+                for lane in 0..4 {
+                    let bit = 1u8 << lane;
+                    if (active & bit) != 0 {
+                        if mark_ex {
+                            out_ex[lane] = true;
+                        }
+                        if !(z_mag2[lane] < unscale_sq) {
+                            stash_re[lane] = z_r[lane];
+                            stash_im[lane] = z_i[lane];
+                            stash_ref_idx[lane] = 0;
+                            stash_iter[lane] = iter;
+                            stashed_unscaled |= bit;
+                            active &= !bit;
+                            u_re[lane] = 0.0;
+                            u_im[lane] = 0.0;
+                            delta_re[lane] = 0.0;
+                            delta_im[lane] = 0.0;
+                        } else {
+                            u_re[lane] = zu_r[lane];
+                            u_im[lane] = zu_i[lane];
+                        }
+                    }
+                }
+                ref_idx = 0;
+                zr = 0.0;
+                zi = 0.0;
+                if active.count_ones() <= 1 {
+                    break;
+                }
+            } else if rebase_mask != 0 {
+                let remaining = active & !rebase_mask;
+                if remaining.count_ones() >= 2 {
+                    for lane in 0..4 {
+                        let bit = 1u8 << lane;
+                        if (rebase_mask & bit) != 0 {
+                            if !(z_mag2[lane] < unscale_sq) {
+                                stash_re[lane] = z_r[lane];
+                                stash_im[lane] = z_i[lane];
+                                stash_ref_idx[lane] = 0;
+                                stash_iter[lane] = iter;
+                                stashed_unscaled |= bit;
+                            } else {
+                                stash_re[lane] = zu_r[lane];
+                                stash_im[lane] = zu_i[lane];
+                                stash_iter[lane] = iter;
+                                stashed_rescaled |= bit;
+                            }
+                            active &= !bit;
+                            u_re[lane] = 0.0;
+                            u_im[lane] = 0.0;
+                            delta_re[lane] = 0.0;
+                            delta_im[lane] = 0.0;
+                        }
+                    }
+                } else {
+                    break;
+                }
+            }
+
+            let two_zr = 2.0 * zr;
+            let two_zi = 2.0 * zi;
+            for lane in 0..4 {
+                let ur = u_re[lane];
+                let ui = u_im[lane];
+                let s_ur = s * ur;
+                let s_ui = s * ui;
+                u_re[lane] = (two_zr + s_ur) * ur - (two_zi + s_ui) * ui + delta_re[lane];
+                u_im[lane] = (two_zr + s_ur) * ui + (two_zi + s_ui) * ur + delta_im[lane];
+            }
+            ref_idx += 1;
+            iter += 1;
+        }
+
+        if active != 0 {
+            if iter < max_iter {
+                for lane in 0..4 {
+                    if (active & (1u8 << lane)) != 0 {
+                        let (it, m2, ex) = self.trace_rescaled(
+                            orig_dc_re[lane],
+                            orig_dc_im[lane],
+                            orig_delta_re[lane],
+                            orig_delta_im[lane],
+                            u_re[lane],
+                            u_im[lane],
+                            ref_idx,
+                            iter,
+                            out_ex[lane],
+                        );
+                        out_iter[lane] = it;
+                        out_mag2[lane] = m2;
+                        out_ex[lane] = ex;
+                    }
+                }
+            } else {
+                for lane in 0..4 {
+                    if (active & (1u8 << lane)) != 0 {
+                        out_iter[lane] = max_iter;
+                        out_mag2[lane] = 0.0;
+                        out_ex[lane] =
+                            outlived_escaped_ref(ref_escaped, ref_max, max_iter, out_ex[lane]);
+                    }
+                }
+            }
+        }
+
+        if stashed_rescaled != 0 {
+            for lane in 0..4 {
+                if (stashed_rescaled & (1u8 << lane)) != 0 {
+                    let (it, m2, ex) = self.trace_rescaled(
+                        orig_dc_re[lane],
+                        orig_dc_im[lane],
+                        orig_delta_re[lane],
+                        orig_delta_im[lane],
+                        stash_re[lane],
+                        stash_im[lane],
+                        0,
+                        stash_iter[lane],
+                        out_ex[lane],
+                    );
+                    out_iter[lane] = it;
+                    out_mag2[lane] = m2;
+                    out_ex[lane] = ex;
+                }
+            }
+        }
+
+        if stashed_unscaled != 0 {
+            for lane in 0..4 {
+                if (stashed_unscaled & (1u8 << lane)) != 0 {
+                    let (it, m2, ex) = self.trace_unscaled(
+                        orig_dc_re[lane],
+                        orig_dc_im[lane],
+                        stash_re[lane],
+                        stash_im[lane],
+                        stash_ref_idx[lane],
+                        stash_iter[lane],
+                        out_ex[lane],
+                    );
+                    out_iter[lane] = it;
+                    out_mag2[lane] = m2;
+                    out_ex[lane] = ex;
+                }
+            }
+        }
+
+        core::array::from_fn(|lane| {
+            self.finish_sample(
+                dx[lane],
+                dy[lane],
+                (out_iter[lane], out_mag2[lane], out_ex[lane]),
+            )
+        })
+    }
+
+    #[inline(never)]
+    fn evaluate_4_samples_unscaled(&self, dx: [f64; 4], dy: [f64; 4]) -> [FractalSample; 4] {
         let dc_re = [
             dx[0] - self.ref_offset_x,
             dx[1] - self.ref_offset_x,
@@ -487,136 +821,6 @@ impl<'a> PerturbationEvaluator<'a> {
         let max_iter = self.max_iterations;
         let bailout = self.bailout_sq;
         let use_bla = self.use_bla();
-
-        if self.scale != 1.0 {
-            let s = self.scale;
-            let inv_s = 1.0 / s;
-            let delta_re = [
-                dc_re[0] * inv_s,
-                dc_re[1] * inv_s,
-                dc_re[2] * inv_s,
-                dc_re[3] * inv_s,
-            ];
-            let delta_im = [
-                dc_im[0] * inv_s,
-                dc_im[1] * inv_s,
-                dc_im[2] * inv_s,
-                dc_im[3] * inv_s,
-            ];
-            let mut u_re = delta_re;
-            let mut u_im = delta_im;
-            let dc_mag_max = s * max_mag2_4(delta_re, delta_im).sqrt();
-            let transition_u_sq = (Self::UNSCALE_MAG_THRESHOLD * inv_s).powi(2);
-
-            let mut ref_idx = 1usize;
-            let mut iter = 0u32;
-
-            let init_max_u2 = max_mag2_4(u_re, u_im);
-            if !(init_max_u2 < transition_u_sq) {
-                return core::array::from_fn(|lane| {
-                    let res = self.trace_unscaled(
-                        dc_re[lane],
-                        dc_im[lane],
-                        dc_re[lane],
-                        dc_im[lane],
-                        ref_idx,
-                        iter,
-                        false,
-                    );
-                    self.finish_sample(dx[lane], dy[lane], res)
-                });
-            }
-
-            while iter < max_iter && ref_idx < ref_max {
-                if use_bla && ref_idx >= 1 {
-                    let max_u2 = max_mag2_4(u_re, u_im);
-                    let max_skip = ((max_iter - iter) as usize).min(ref_max - ref_idx);
-                    if let Some((node, skip)) = self
-                        .orbit
-                        .bla
-                        .find_rescaled(ref_idx, max_skip, max_u2, inv_s, dc_mag_max)
-                    {
-                        let mut any_transition = false;
-                        for lane in 0..4 {
-                            let ur = u_re[lane];
-                            let ui = u_im[lane];
-                            let nr = node.a_re * ur - node.a_im * ui + node.b_re * delta_re[lane]
-                                - node.b_im * delta_im[lane];
-                            let ni = node.a_re * ui
-                                + node.a_im * ur
-                                + node.b_re * delta_im[lane]
-                                + node.b_im * delta_re[lane];
-                            u_re[lane] = nr;
-                            u_im[lane] = ni;
-                            let nm2 = nr * nr + ni * ni;
-                            if nm2 >= transition_u_sq || !nm2.is_finite() {
-                                any_transition = true;
-                            }
-                        }
-                        ref_idx += skip;
-                        iter += skip as u32;
-                        if any_transition {
-                            break;
-                        }
-                        continue;
-                    }
-                }
-
-                let zr = ref_re[ref_idx];
-                let zi = ref_im[ref_idx];
-                let mut any_diverge = false;
-                let mut next_u_re = [0.0; 4];
-                let mut next_u_im = [0.0; 4];
-
-                for lane in 0..4 {
-                    let ur = u_re[lane];
-                    let ui = u_im[lane];
-                    let dz_r = s * ur;
-                    let dz_i = s * ui;
-                    let z_r = zr + dz_r;
-                    let z_i = zi + dz_i;
-                    let z_mag2 = z_r * z_r + z_i * z_i;
-                    let zu_r = z_r * inv_s;
-                    let zu_i = z_i * inv_s;
-                    let u_mag2 = ur * ur + ui * ui;
-                    if !(z_mag2 < bailout) || zu_r * zu_r + zu_i * zu_i < u_mag2 {
-                        any_diverge = true;
-                    }
-                    let nr = 2.0 * (zr * ur - zi * ui) + s * (ur * ur - ui * ui) + delta_re[lane];
-                    let ni = 2.0 * (zr * ui + zi * ur + s * ur * ui) + delta_im[lane];
-                    next_u_re[lane] = nr;
-                    next_u_im[lane] = ni;
-                    let nm2 = nr * nr + ni * ni;
-                    if nm2 >= transition_u_sq || !nm2.is_finite() {
-                        any_diverge = true;
-                    }
-                }
-
-                if any_diverge {
-                    break;
-                }
-
-                u_re = next_u_re;
-                u_im = next_u_im;
-                ref_idx += 1;
-                iter += 1;
-            }
-
-            return core::array::from_fn(|lane| {
-                let res = self.trace_rescaled(
-                    dc_re[lane],
-                    dc_im[lane],
-                    delta_re[lane],
-                    delta_im[lane],
-                    u_re[lane],
-                    u_im[lane],
-                    ref_idx,
-                    iter,
-                    false,
-                );
-                self.finish_sample(dx[lane], dy[lane], res)
-            });
-        }
 
         let orig_dc_re = dc_re;
         let orig_dc_im = dc_im;
@@ -687,18 +891,13 @@ impl<'a> PerturbationEvaluator<'a> {
                 let i = zi + dz_im[lane];
                 z_r[lane] = r;
                 z_i[lane] = i;
-                z_mag2[lane] = r * r + i * i;
+                let m2 = r * r + i * i;
+                z_mag2[lane] = m2;
+                esc_mask |= u8::from(!(m2 < bailout)) << lane;
+                rebase_mask |= u8::from(m2 < dz_mag2[lane]) << lane;
             }
-            for lane in 0..4 {
-                let bit = 1u8 << lane;
-                if (active & bit) != 0 {
-                    if !(z_mag2[lane] < bailout) {
-                        esc_mask |= bit;
-                    } else if z_mag2[lane] < dz_mag2[lane] {
-                        rebase_mask |= bit;
-                    }
-                }
-            }
+            esc_mask &= active;
+            rebase_mask &= active & !esc_mask;
 
             if esc_mask != 0 {
                 for lane in 0..4 {
@@ -1373,12 +1572,21 @@ impl<'a> PerturbationEvaluator<'a> {
                 d_im[3] * inv_s,
             ];
             let transition_u_sq = (Self::UNSCALE_MAG_THRESHOLD * inv_s).powi(2);
+            let max_r_z_u_sq = if use_c_bla {
+                let rz_u = self.orbit.bla.max_r_z * inv_s;
+                if rz_u.is_finite() { rz_u * rz_u } else { f64::INFINITY }
+            } else if use_r_bla {
+                let rz_u = self.orbit.real_bla.max_r_z * inv_s;
+                if rz_u.is_finite() { rz_u * rz_u } else { f64::INFINITY }
+            } else {
+                0.0
+            };
             let mut ref_idx = start_ref_idx;
             let mut iter = 0u32;
 
-            let init_max_u2 = max_mag2_4(ur, ui);
-            if !(init_max_u2 < transition_u_sq) {
-                return core::array::from_fn(|lane| {
+            for lane in 0..4 {
+                let m2 = ur[lane] * ur[lane] + ui[lane] * ui[lane];
+                if !(m2 < transition_u_sq) {
                     let res = self.trace_general_unscaled(
                         dc_re[lane],
                         dc_im[lane],
@@ -1388,12 +1596,16 @@ impl<'a> PerturbationEvaluator<'a> {
                         iter,
                         false,
                     );
-                    self.finish_sample(dx[lane], dy[lane], res)
-                });
+                    out[lane] = self.finish_sample(dx[lane], dy[lane], res);
+                    active &= !(1 << lane);
+                }
+            }
+            if active == 0 {
+                return out;
             }
 
-            while active != 0 && iter < max_iter && ref_idx < ref_max {
-                if (use_c_bla || use_r_bla) && ref_idx >= start_ref_idx {
+            while active != 0 && iter < max_iter && ref_idx <= ref_max {
+                if (use_c_bla || use_r_bla) && ref_idx >= start_ref_idx && ref_idx < ref_max {
                     let mut max_u2 = 0.0_f64;
                     for lane in 0..4 {
                         if (active & (1 << lane)) != 0 {
@@ -1401,69 +1613,87 @@ impl<'a> PerturbationEvaluator<'a> {
                         }
                     }
                     let max_skip = ((max_iter - iter) as usize).min(ref_max - ref_idx);
-                    if use_c_bla {
-                        if let Some((node, skip)) =
-                            self.orbit
-                                .bla
-                                .find_rescaled(ref_idx, max_skip, max_u2, inv_s, dc_mag_max)
-                        {
-                            let mut any_trans = false;
+                    if max_u2 < max_r_z_u_sq {
+                        if use_c_bla {
+                            if let Some((node, skip)) = self.orbit.bla.find_rescaled(
+                                ref_idx,
+                                max_skip,
+                                max_u2,
+                                inv_s,
+                                dc_mag_max,
+                            ) {
+                                ref_idx += skip;
+                                iter += skip as u32;
+                                for lane in 0..4 {
+                                    if (active & (1 << lane)) == 0 {
+                                        continue;
+                                    }
+                                    let nr = node.a_re * ur[lane] - node.a_im * ui[lane]
+                                        + node.b_re * dcr_u[lane]
+                                        - node.b_im * dci_u[lane];
+                                    let ni = node.a_re * ui[lane]
+                                        + node.a_im * ur[lane]
+                                        + node.b_re * dci_u[lane]
+                                        + node.b_im * dcr_u[lane];
+                                    ur[lane] = nr;
+                                    ui[lane] = ni;
+                                    let m2 = nr * nr + ni * ni;
+                                    if !(m2 < transition_u_sq) {
+                                        let res = self.trace_general_unscaled(
+                                            dc_re[lane],
+                                            dc_im[lane],
+                                            s * nr,
+                                            s * ni,
+                                            ref_idx,
+                                            iter,
+                                            false,
+                                        );
+                                        out[lane] = self.finish_sample(dx[lane], dy[lane], res);
+                                        active &= !(1 << lane);
+                                    }
+                                }
+                                continue;
+                            }
+                        } else if let Some((node, skip)) = self.orbit.real_bla.find_rescaled(
+                            ref_idx,
+                            max_skip,
+                            max_u2,
+                            inv_s,
+                            dc_mag_max,
+                        ) {
+                            ref_idx += skip;
+                            iter += skip as u32;
                             for lane in 0..4 {
                                 if (active & (1 << lane)) == 0 {
                                     continue;
                                 }
-                                let nr = node.a_re * ur[lane] - node.a_im * ui[lane]
-                                    + node.b_re * dcr_u[lane]
-                                    - node.b_im * dci_u[lane];
-                                let ni = node.a_re * ui[lane]
-                                    + node.a_im * ur[lane]
-                                    + node.b_re * dci_u[lane]
-                                    + node.b_im * dcr_u[lane];
+                                let nr = node.a00 * ur[lane]
+                                    + node.a01 * ui[lane]
+                                    + node.b00 * dcr_u[lane]
+                                    + node.b01 * dci_u[lane];
+                                let ni = node.a10 * ur[lane]
+                                    + node.a11 * ui[lane]
+                                    + node.b10 * dcr_u[lane]
+                                    + node.b11 * dci_u[lane];
                                 ur[lane] = nr;
                                 ui[lane] = ni;
                                 let m2 = nr * nr + ni * ni;
-                                if m2 >= transition_u_sq || !m2.is_finite() {
-                                    any_trans = true;
+                                if !(m2 < transition_u_sq) {
+                                    let res = self.trace_general_unscaled(
+                                        dc_re[lane],
+                                        dc_im[lane],
+                                        s * nr,
+                                        s * ni,
+                                        ref_idx,
+                                        iter,
+                                        false,
+                                    );
+                                    out[lane] = self.finish_sample(dx[lane], dy[lane], res);
+                                    active &= !(1 << lane);
                                 }
-                            }
-                            ref_idx += skip;
-                            iter += skip as u32;
-                            if any_trans {
-                                break;
                             }
                             continue;
                         }
-                    } else if let Some((node, skip)) =
-                        self.orbit
-                            .real_bla
-                            .find_rescaled(ref_idx, max_skip, max_u2, inv_s, dc_mag_max)
-                    {
-                        let mut any_trans = false;
-                        for lane in 0..4 {
-                            if (active & (1 << lane)) == 0 {
-                                continue;
-                            }
-                            let nr = node.a00 * ur[lane]
-                                + node.a01 * ui[lane]
-                                + node.b00 * dcr_u[lane]
-                                + node.b01 * dci_u[lane];
-                            let ni = node.a10 * ur[lane]
-                                + node.a11 * ui[lane]
-                                + node.b10 * dcr_u[lane]
-                                + node.b11 * dci_u[lane];
-                            ur[lane] = nr;
-                            ui[lane] = ni;
-                            let m2 = nr * nr + ni * ni;
-                            if m2 >= transition_u_sq || !m2.is_finite() {
-                                any_trans = true;
-                            }
-                        }
-                        ref_idx += skip;
-                        iter += skip as u32;
-                        if any_trans {
-                            break;
-                        }
-                        continue;
                     }
                 }
 
@@ -1522,22 +1752,51 @@ impl<'a> PerturbationEvaluator<'a> {
                 if active == 0 {
                     return out;
                 }
-                let (step_zr, step_zi) = if rebase_mask != 0 {
-                    if rebase_mask == active {
-                        let mut any_big = false;
+                let (step_zr, step_zi) = if ref_idx == ref_max || rebase_mask != 0 {
+                    if ref_idx == ref_max || rebase_mask == active {
+                        let unscale_sq = Self::UNSCALE_MAG_THRESHOLD * Self::UNSCALE_MAG_THRESHOLD;
+                        let mark_ex = ref_idx == ref_max && ref_escaped;
+                        if mark_ex {
+                            break;
+                        }
                         for lane in 0..4 {
                             if (active & (1 << lane)) != 0 {
-                                let m2 = reb_ur[lane] * reb_ur[lane] + reb_ui[lane] * reb_ui[lane];
-                                if m2 >= transition_u_sq || !m2.is_finite() {
-                                    any_big = true;
+                                let (rr, ri) = if !IS_JULIA {
+                                    (
+                                        (zr + s * ur[lane]) * inv_s,
+                                        (zi + s * ui[lane]) * inv_s,
+                                    )
+                                } else {
+                                    (zz0r + ur[lane], zz0i + ui[lane])
+                                };
+                                let z_m2 = if !IS_JULIA {
+                                    let z_r = zr + s * ur[lane];
+                                    let z_i = zi + s * ui[lane];
+                                    z_r * z_r + z_i * z_i
+                                } else {
+                                    (rr * s) * (rr * s) + (ri * s) * (ri * s)
+                                };
+                                if !(z_m2 < unscale_sq) || !((rr * rr + ri * ri) < transition_u_sq) {
+                                    let res = self.trace_general_unscaled(
+                                        dc_re[lane],
+                                        dc_im[lane],
+                                        rr * s,
+                                        ri * s,
+                                        0,
+                                        iter,
+                                        false,
+                                    );
+                                    out[lane] = self.finish_sample(dx[lane], dy[lane], res);
+                                    active &= !(1 << lane);
+                                } else {
+                                    ur[lane] = rr;
+                                    ui[lane] = ri;
                                 }
                             }
                         }
-                        if any_big {
-                            break;
+                        if active == 0 {
+                            return out;
                         }
-                        ur = reb_ur;
-                        ui = reb_ui;
                         ref_idx = 0;
                         if IS_JULIA {
                             (ref_re[0], ref_im[0])
@@ -1571,7 +1830,8 @@ impl<'a> PerturbationEvaluator<'a> {
                     (zr, zi)
                 };
                 let rp = hoist_ref_powers::<FORMULA>(step_zr, step_zi, inv_s);
-                let mut any_trans = false;
+                ref_idx += 1;
+                iter += 1;
                 for lane in 0..4 {
                     if (active & (1 << lane)) == 0 {
                         continue;
@@ -1589,14 +1849,19 @@ impl<'a> PerturbationEvaluator<'a> {
                     ur[lane] = nr;
                     ui[lane] = ni;
                     let m2 = nr * nr + ni * ni;
-                    if m2 >= transition_u_sq || !m2.is_finite() {
-                        any_trans = true;
+                    if !(m2 < transition_u_sq) {
+                        let res = self.trace_general_unscaled(
+                            dc_re[lane],
+                            dc_im[lane],
+                            s * nr,
+                            s * ni,
+                            ref_idx,
+                            iter,
+                            false,
+                        );
+                        out[lane] = self.finish_sample(dx[lane], dy[lane], res);
+                        active &= !(1 << lane);
                     }
-                }
-                ref_idx += 1;
-                iter += 1;
-                if any_trans {
-                    break;
                 }
             }
 

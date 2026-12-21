@@ -21,25 +21,15 @@
 use crate::palette::{pack_rgb, TrueColor};
 use crate::zoom::WorkerPool;
 
-use super::{EmbossConfig, FilterId, SampleBufferView, SampleFilter};
+use super::{compute_log_height_plane, EmbossConfig, FilterId, SampleBufferView, SampleFilter};
 
 pub struct EmbossFilter(pub EmbossConfig);
 
-#[inline(always)]
-fn height_at(src: &SampleBufferView<'_>, x: isize, y: isize) -> f32 {
-    let cx = x.clamp(0, src.width as isize - 1) as usize;
-    let cy = y.clamp(0, src.height as isize - 1) as usize;
-    (src.continuous_height(cy * src.width + cx) + 1.0).ln()
-}
-
-impl SampleFilter for EmbossFilter {
-    fn id(&self) -> FilterId {
-        FilterId::Emboss
-    }
-
-    fn apply_samples(
+impl EmbossFilter {
+    pub(crate) fn apply_samples_with_heights(
         &self,
         src: &SampleBufferView<'_>,
+        log_heights: Option<&[f32]>,
         pixels: &mut [TrueColor],
         scratch: &mut Vec<TrueColor>,
         pool: &WorkerPool,
@@ -51,6 +41,16 @@ impl SampleFilter for EmbossFilter {
             _ => return,
         };
         scratch.resize(len, 0);
+
+        let local_lh;
+        let lh: &[f32] = if let Some(buf) = log_heights.filter(|b| b.len() >= len) {
+            &buf[..len]
+        } else {
+            let mut tmp = Vec::new();
+            compute_log_height_plane(src, &mut tmp, pool);
+            local_lh = tmp;
+            &local_lh[..len]
+        };
 
         let rad = if self.0.angle_deg.is_finite() {
             self.0.angle_deg.to_radians()
@@ -71,12 +71,16 @@ impl SampleFilter for EmbossFilter {
         let gain = 6.0_f32;
 
         pool.par_chunks_mut(&mut scratch[..len], w, |y, row_out| {
-            let yi = y as isize;
             let row_off = y * w;
-            for x in 0..w {
-                let xi = x as isize;
-                let dh_dx = 0.5 * (height_at(src, xi + 1, yi) - height_at(src, xi - 1, yi));
-                let dh_dy = 0.5 * (height_at(src, xi, yi + 1) - height_at(src, xi, yi - 1));
+            let up_row = &lh[y.saturating_sub(1) * w..][..w];
+            let cur_row = &lh[row_off..][..w];
+            let dn_row = &lh[(y + 1).min(h - 1) * w..][..w];
+            let px_row = &pixels[row_off..][..w];
+            for (x, out) in row_out.iter_mut().enumerate() {
+                let l = x.saturating_sub(1);
+                let r_idx = (x + 1).min(w - 1);
+                let dh_dx = 0.5 * (cur_row[r_idx] - cur_row[l]);
+                let dh_dy = 0.5 * (dn_row[x] - up_row[x]);
                 let nx = -dh_dx * gain;
                 let ny = -dh_dy * gain;
                 let nz = 1.0_f32;
@@ -84,14 +88,30 @@ impl SampleFilter for EmbossFilter {
                 let dot = ((nx * nlx + ny * nly + nz * nlz) * n_inv).max(0.0);
                 let shade = (1.0 - s) + s * (0.25 + 1.15 * dot);
 
-                let c = pixels[row_off + x];
+                let c = px_row[x];
                 let r = (((c >> 16) & 0xFF) as f32 * shade).round().clamp(0.0, 255.0) as u8;
                 let g = (((c >> 8) & 0xFF) as f32 * shade).round().clamp(0.0, 255.0) as u8;
                 let b = ((c & 0xFF) as f32 * shade).round().clamp(0.0, 255.0) as u8;
-                row_out[x] = pack_rgb(r, g, b);
+                *out = pack_rgb(r, g, b);
             }
         });
 
         pixels[..w * h].copy_from_slice(&scratch[..w * h]);
+    }
+}
+
+impl SampleFilter for EmbossFilter {
+    fn id(&self) -> FilterId {
+        FilterId::Emboss
+    }
+
+    fn apply_samples(
+        &self,
+        src: &SampleBufferView<'_>,
+        pixels: &mut [TrueColor],
+        scratch: &mut Vec<TrueColor>,
+        pool: &WorkerPool,
+    ) {
+        self.apply_samples_with_heights(src, None, pixels, scratch, pool);
     }
 }

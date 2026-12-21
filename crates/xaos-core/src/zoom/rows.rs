@@ -248,7 +248,7 @@ pub(super) fn compute_row_samples(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn compute_row_samples_tile(
+pub(super) fn compute_row_samples_tile_into(
     y_coord: f64,
     x_coords: &[f64],
     clean_xs: &[usize],
@@ -256,11 +256,11 @@ pub(super) fn compute_row_samples_tile(
     ci_end: usize,
     up_row: Option<&[FractalSample]>,
     down_row: Option<&[FractalSample]>,
+    out: &mut [FractalSample],
     use_periodicity: bool,
     evaluator: &PixelEvaluator<'_>,
-) -> (Vec<FractalSample>, usize, usize) {
-    let mut out = vec![FractalSample::default(); ci_end - ci_start];
-    let (ev, gu) = compute_row_samples_inner::<true>(
+) -> (usize, usize) {
+    compute_row_samples_inner::<true>(
         y_coord,
         x_coords,
         clean_xs,
@@ -268,11 +268,10 @@ pub(super) fn compute_row_samples_tile(
         ci_end,
         up_row,
         down_row,
-        &mut out,
+        out,
         use_periodicity,
         evaluator,
-    );
-    (out, ev, gu)
+    )
 }
 
 #[inline(always)]

@@ -123,16 +123,6 @@ impl MandelbrotEvaluator {
             return [interior; 4];
         }
 
-        if check_periodicity {
-            let mut out = [interior; 4];
-            for lane in 0..4 {
-                if !inside_mask[lane] {
-                    out[lane] = self.evaluate_with_periodicity(c_re[lane], c_im[lane]);
-                }
-            }
-            return out;
-        }
-
         let max_iter = self.max_iterations;
         let bailout = self.bailout_sq;
         let mut out = [interior; 4];
@@ -140,7 +130,11 @@ impl MandelbrotEvaluator {
         if inside_mask.iter().any(|&b| b) || max_iter < 16 {
             for lane in 0..4 {
                 if !inside_mask[lane] {
-                    out[lane] = self.evaluate_unrolled(c_re[lane], c_im[lane]);
+                    out[lane] = if check_periodicity {
+                        self.evaluate_with_periodicity(c_re[lane], c_im[lane])
+                    } else {
+                        self.evaluate_unrolled(c_re[lane], c_im[lane])
+                    };
                 }
             }
             return out;
@@ -160,6 +154,142 @@ impl MandelbrotEvaluator {
             c_im[2] * c_im[2],
             c_im[3] * c_im[3],
         ];
+
+        if check_periodicity {
+            let tol = self.periodicity_tolerance;
+            let mut iter_done = 0u32;
+            let mut saved_re = z_re;
+            let mut saved_im = z_im;
+
+            // Initial 8-step prologue before seeding periodicity reference.
+            if iter_done + 8 <= max_iter
+                && (re_sq[0] + im_sq[0] < bailout)
+                && (re_sq[1] + im_sq[1] < bailout)
+                && (re_sq[2] + im_sq[2] < bailout)
+                && (re_sq[3] + im_sq[3] < bailout)
+            {
+                saved_re = z_re;
+                saved_im = z_im;
+                for _ in 0..8 {
+                    for lane in 0..4 {
+                        z_im[lane] = (z_im[lane] * z_re[lane]) * 2.0 + c_im[lane];
+                        z_re[lane] = re_sq[lane] - im_sq[lane] + c_re[lane];
+                        im_sq[lane] = z_im[lane] * z_im[lane];
+                        re_sq[lane] = z_re[lane] * z_re[lane];
+                    }
+                }
+                iter_done += 8;
+            }
+
+            let any_esc_init = !(re_sq[0] + im_sq[0] < bailout)
+                || !(re_sq[1] + im_sq[1] < bailout)
+                || !(re_sq[2] + im_sq[2] < bailout)
+                || !(re_sq[3] + im_sq[3] < bailout);
+            if any_esc_init {
+                if iter_done >= 8 {
+                    iter_done -= 8;
+                    z_re = saved_re;
+                    z_im = saved_im;
+                }
+                for lane in 0..4 {
+                    out[lane] = self.finish_scalar_with_periodicity(
+                        c_re[lane],
+                        c_im[lane],
+                        z_re[lane],
+                        z_im[lane],
+                        max_iter - iter_done,
+                        z_re[lane],
+                        z_im[lane],
+                        7,
+                        10,
+                        false,
+                    );
+                }
+                return out;
+            }
+
+            let mut ref_re = z_re;
+            let mut ref_im = z_im;
+            let mut save_mask: u32 = 7;
+            let mut widen_countdown: u32 = 10;
+            let mut peri_hit = [false; 4];
+
+            while iter_done + 8 <= max_iter {
+                let all_active = (re_sq[0] + im_sq[0] < bailout)
+                    && (re_sq[1] + im_sq[1] < bailout)
+                    && (re_sq[2] + im_sq[2] < bailout)
+                    && (re_sq[3] + im_sq[3] < bailout);
+                if !all_active {
+                    break;
+                }
+                saved_re = z_re;
+                saved_im = z_im;
+                peri_hit = [false; 4];
+
+                for _ in 0..8 {
+                    for lane in 0..4 {
+                        z_im[lane] = (z_im[lane] * z_re[lane]) * 2.0 + c_im[lane];
+                        z_re[lane] = re_sq[lane] - im_sq[lane] + c_re[lane];
+                        im_sq[lane] = z_im[lane] * z_im[lane];
+                        re_sq[lane] = z_re[lane] * z_re[lane];
+                        peri_hit[lane] |= (ref_re[lane] - z_re[lane]).abs() < tol
+                            && (ref_im[lane] - z_im[lane]).abs() < tol;
+                    }
+                }
+                iter_done += 8;
+
+                // Always check bailout BEFORE periodicity so no escaping lane is misclassified.
+                let any_escaped = !(re_sq[0] + im_sq[0] < bailout)
+                    || !(re_sq[1] + im_sq[1] < bailout)
+                    || !(re_sq[2] + im_sq[2] < bailout)
+                    || !(re_sq[3] + im_sq[3] < bailout);
+                if any_escaped {
+                    iter_done -= 8;
+                    z_re = saved_re;
+                    z_im = saved_im;
+                    peri_hit = [false; 4];
+                    break;
+                }
+
+                if peri_hit[0] && peri_hit[1] && peri_hit[2] && peri_hit[3] {
+                    return [interior; 4];
+                }
+                if peri_hit[0] || peri_hit[1] || peri_hit[2] || peri_hit[3] {
+                    break;
+                }
+
+                if ((max_iter - iter_done) & save_mask) == 0 {
+                    ref_re = z_re;
+                    ref_im = z_im;
+                    widen_countdown -= 1;
+                    if widen_countdown == 0 {
+                        save_mask = ((save_mask + 1) << 1) - 1;
+                        widen_countdown = 10;
+                    }
+                }
+            }
+
+            let rem_after = max_iter - iter_done;
+            for lane in 0..4 {
+                out[lane] = if peri_hit[lane] {
+                    interior
+                } else {
+                    self.finish_scalar_with_periodicity(
+                        c_re[lane],
+                        c_im[lane],
+                        z_re[lane],
+                        z_im[lane],
+                        rem_after,
+                        ref_re[lane],
+                        ref_im[lane],
+                        save_mask,
+                        widen_countdown,
+                        true,
+                    )
+                };
+            }
+            return out;
+        }
 
         let mut iter_done = 0u32;
         let mut saved_re = z_re;
@@ -288,96 +418,177 @@ impl MandelbrotEvaluator {
         self.finish_scalar_unrolled(c_re, c_im, c_re, c_im, self.max_iterations)
     }
 
-    /// Unrolled escape-time loop with XaoS's adaptive periodicity checking (`mand_peri`).
+    #[allow(clippy::too_many_arguments)]
     #[inline]
-    fn evaluate_with_periodicity(&self, c_re: f64, c_im: f64) -> FractalSample {
+    fn finish_scalar_with_periodicity(
+        &self,
+        c_re: f64,
+        c_im: f64,
+        mut z_re: f64,
+        mut z_im: f64,
+        remaining: u32,
+        mut ref_re: f64,
+        mut ref_im: f64,
+        mut save_mask: u32,
+        mut widen_countdown: u32,
+        ref_seeded: bool,
+    ) -> FractalSample {
         let max_iter = self.max_iterations;
         let bailout = self.bailout_sq;
         let tol = self.periodicity_tolerance;
-
-        let mut z_re = c_re;
-        let mut z_im = c_im;
         let mut re_sq = z_re * z_re;
         let mut im_sq = z_im * z_im;
 
-        let remaining = if max_iter <= 16 {
+        if remaining == 0 {
+            return FractalSample::interior();
+        }
+
+        let rem_final = if !ref_seeded {
+            if remaining <= 16 {
+                run_exact_escape(
+                    &mut z_re, &mut z_im, &mut re_sq, &mut im_sq, c_re, c_im, bailout, remaining,
+                )
+            } else {
+                let prologue = 8 + (remaining & 7);
+                let rem = run_exact_escape(
+                    &mut z_re, &mut z_im, &mut re_sq, &mut im_sq, c_re, c_im, bailout, prologue,
+                );
+                if !(re_sq + im_sq < bailout) {
+                    rem + (remaining - prologue)
+                } else {
+                    ref_re = z_re;
+                    ref_im = z_im;
+                    save_mask = 7;
+                    widen_countdown = 10;
+                    let mut iter = (remaining - prologue) & !7;
+                    let mut saved_re = z_re;
+                    let mut saved_im = z_im;
+                    while iter > 0 {
+                        saved_re = z_re;
+                        saved_im = z_im;
+                        for _ in 0..8 {
+                            mandel_step(&mut z_re, &mut z_im, &mut re_sq, &mut im_sq, c_re, c_im);
+                            if (ref_re - z_re).abs() < tol && (ref_im - z_im).abs() < tol {
+                                return FractalSample::interior();
+                            }
+                        }
+                        iter -= 8;
+                        if (iter & save_mask) == 0 {
+                            ref_re = z_re;
+                            ref_im = z_im;
+                            widen_countdown -= 1;
+                            if widen_countdown == 0 {
+                                save_mask = ((save_mask + 1) << 1) - 1;
+                                widen_countdown = 10;
+                            }
+                        }
+                        if !(re_sq + im_sq < bailout) {
+                            break;
+                        }
+                    }
+                    if !(re_sq + im_sq < bailout) {
+                        z_re = saved_re;
+                        z_im = saved_im;
+                        re_sq = z_re * z_re;
+                        im_sq = z_im * z_im;
+                        run_exact_escape(
+                            &mut z_re,
+                            &mut z_im,
+                            &mut re_sq,
+                            &mut im_sq,
+                            c_re,
+                            c_im,
+                            bailout,
+                            iter + 8,
+                        )
+                    } else {
+                        0
+                    }
+                }
+            }
+        } else if remaining < 8 {
             run_exact_escape(
-                &mut z_re, &mut z_im, &mut re_sq, &mut im_sq, c_re, c_im, bailout, max_iter,
+                &mut z_re, &mut z_im, &mut re_sq, &mut im_sq, c_re, c_im, bailout, remaining,
             )
         } else {
-            let prologue = 8 + (max_iter & 7);
-            let rem = run_exact_escape(
-                &mut z_re, &mut z_im, &mut re_sq, &mut im_sq, c_re, c_im, bailout, prologue,
-            );
-
-            if re_sq + im_sq < bailout {
-                let mut ref_re = z_re;
-                let mut ref_im = z_im;
-                let mut save_mask: u32 = 7;
-                let mut widen_countdown: u32 = 10;
-                let mut iter = (max_iter - 8) & !7;
-                let mut saved_re = z_re;
-                let mut saved_im = z_im;
-
-                while iter > 0 {
-                    saved_re = z_re;
-                    saved_im = z_im;
-
-                    for _ in 0..8 {
-                        mandel_step(&mut z_re, &mut z_im, &mut re_sq, &mut im_sq, c_re, c_im);
-                        if (ref_re - z_re).abs() < tol && (ref_im - z_im).abs() < tol {
-                            return FractalSample::interior();
-                        }
-                    }
-
-                    iter -= 8;
-                    if (iter & save_mask) == 0 {
-                        ref_re = z_re;
-                        ref_im = z_im;
-                        widen_countdown -= 1;
-                        if widen_countdown == 0 {
-                            save_mask = ((save_mask + 1) << 1) - 1;
-                            widen_countdown = 10;
-                        }
-                    }
-
-                    if !(re_sq + im_sq < bailout) {
-                        break;
+            let mut iter = remaining;
+            let mut saved_re = z_re;
+            let mut saved_im = z_im;
+            let mut escaped_chunk = false;
+            while iter >= 8 {
+                saved_re = z_re;
+                saved_im = z_im;
+                for _ in 0..8 {
+                    mandel_step(&mut z_re, &mut z_im, &mut re_sq, &mut im_sq, c_re, c_im);
+                    if (ref_re - z_re).abs() < tol && (ref_im - z_im).abs() < tol {
+                        return FractalSample::interior();
                     }
                 }
-
+                iter -= 8;
+                if (iter & save_mask) == 0 {
+                    ref_re = z_re;
+                    ref_im = z_im;
+                    widen_countdown -= 1;
+                    if widen_countdown == 0 {
+                        save_mask = ((save_mask + 1) << 1) - 1;
+                        widen_countdown = 10;
+                    }
+                }
                 if !(re_sq + im_sq < bailout) {
-                    z_re = saved_re;
-                    z_im = saved_im;
-                    re_sq = z_re * z_re;
-                    im_sq = z_im * z_im;
-                    run_exact_escape(
-                        &mut z_re,
-                        &mut z_im,
-                        &mut re_sq,
-                        &mut im_sq,
-                        c_re,
-                        c_im,
-                        bailout,
-                        iter + 8,
-                    )
-                } else {
-                    0
+                    escaped_chunk = true;
+                    break;
                 }
+            }
+            if escaped_chunk {
+                z_re = saved_re;
+                z_im = saved_im;
+                re_sq = z_re * z_re;
+                im_sq = z_im * z_im;
+                run_exact_escape(
+                    &mut z_re,
+                    &mut z_im,
+                    &mut re_sq,
+                    &mut im_sq,
+                    c_re,
+                    c_im,
+                    bailout,
+                    iter + 8,
+                )
+            } else if iter > 0 {
+                run_exact_escape(
+                    &mut z_re, &mut z_im, &mut re_sq, &mut im_sq, c_re, c_im, bailout, iter,
+                )
             } else {
-                rem + (max_iter - prologue)
+                0
             }
         };
 
-        if remaining == 0 {
+        if rem_final == 0 {
             FractalSample::interior()
         } else {
             FractalSample::exterior_smooth_with_log(
-                max_iter - remaining,
+                max_iter - rem_final,
                 re_sq + im_sq,
                 self.log_bailout,
             )
         }
+    }
+
+    /// Unrolled escape-time loop with XaoS's adaptive periodicity checking (`mand_peri`).
+    #[inline]
+    fn evaluate_with_periodicity(&self, c_re: f64, c_im: f64) -> FractalSample {
+        self.finish_scalar_with_periodicity(
+            c_re,
+            c_im,
+            c_re,
+            c_im,
+            self.max_iterations,
+            c_re,
+            c_im,
+            7,
+            10,
+            false,
+        )
     }
 }
 

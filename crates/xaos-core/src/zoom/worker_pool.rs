@@ -129,7 +129,7 @@ impl WorkerPool {
     }
 
     #[inline(always)]
-    pub(crate) fn num_threads(&self) -> usize {
+    pub fn num_threads(&self) -> usize {
         self.num_threads
     }
 
@@ -224,7 +224,7 @@ impl WorkerPool {
 
     /// Splits `slice` into disjoint mutable chunks of length `chunk_len` and invokes
     /// `f(chunk_idx, chunk)` in parallel across the pool.
-    pub(crate) fn par_chunks_mut<T: Send, F: Fn(usize, &mut [T]) + Sync>(
+    pub fn par_chunks_mut<T: Send, F: Fn(usize, &mut [T]) + Sync>(
         &self,
         slice: &mut [T],
         chunk_len: usize,
@@ -257,6 +257,67 @@ impl WorkerPool {
             // `slice` remains uniquely borrowed for the entire duration of `par_for`.
             let chunk = unsafe { core::slice::from_raw_parts_mut(d.ptr.add(off), len) };
             f(idx, chunk);
+        });
+    }
+
+    /// Splits `slice` into disjoint mutable chunks of length `chunk_len` paired with
+    /// disjoint mutable scratch buffers of length `scratch_chunk_len`.
+    pub(crate) fn par_chunks_with_scratch_mut<
+        T: Send,
+        S: Send,
+        F: Fn(usize, &mut [T], &mut [S]) + Sync,
+    >(
+        &self,
+        slice: &mut [T],
+        chunk_len: usize,
+        scratch: &mut [S],
+        scratch_chunk_len: usize,
+        f: F,
+    ) {
+        if slice.is_empty() {
+            return;
+        }
+        let chunk_len = chunk_len.max(1);
+        let num_chunks = slice.len().div_ceil(chunk_len);
+        let needed_scratch = num_chunks
+            .checked_mul(scratch_chunk_len)
+            .expect("par_chunks_with_scratch_mut scratch size overflow");
+        assert!(
+            scratch.len() >= needed_scratch,
+            "par_chunks_with_scratch_mut scratch buffer too small: {} < {needed_scratch}",
+            scratch.len()
+        );
+        if self.num_threads <= 1 || num_chunks <= 1 {
+            for (idx, chunk) in slice.chunks_mut(chunk_len).enumerate() {
+                let s_off = idx * scratch_chunk_len;
+                f(idx, chunk, &mut scratch[s_off..s_off + scratch_chunk_len]);
+            }
+            return;
+        }
+        let total_len = slice.len();
+        let data_desc = ChunkDesc {
+            ptr: slice.as_mut_ptr(),
+            len: total_len,
+        };
+        let scratch_desc = ChunkDesc {
+            ptr: scratch.as_mut_ptr(),
+            len: needed_scratch,
+        };
+        self.par_for(num_chunks, |idx| {
+            let dd = &data_desc;
+            let sd = &scratch_desc;
+            let off = idx * chunk_len;
+            let len = (dd.len - off).min(chunk_len);
+            let s_off = idx * scratch_chunk_len;
+            // Safety: Each `idx` in `0..num_chunks` is claimed at most once by
+            // `next_idx.fetch_add(1, ...)`, so both data and scratch ranges are strictly
+            // disjoint and both buffers remain uniquely borrowed for the duration of `par_for`.
+            unsafe {
+                let chunk = core::slice::from_raw_parts_mut(dd.ptr.add(off), len);
+                let s_chunk =
+                    core::slice::from_raw_parts_mut(sd.ptr.add(s_off), scratch_chunk_len);
+                f(idx, chunk, s_chunk);
+            }
         });
     }
 
@@ -533,6 +594,26 @@ mod tests {
         aux.ensure_len(16);
         aux.z_re.truncate(8);
         pool.par_samples_and_aux_mut(&mut samples, &mut aux, 0, 4, 4, |_y, _s, _a| {});
+    }
+
+    #[test]
+    fn par_chunks_with_scratch_mut_handles_tail_chunks() {
+        let pool = WorkerPool::new(4);
+        let mut data = vec![0usize; 19];
+        let chunk_len = 5;
+        let num_chunks = data.len().div_ceil(chunk_len);
+        let mut scratch = vec![0usize; num_chunks * 3];
+        pool.par_chunks_with_scratch_mut(&mut data, chunk_len, &mut scratch, 3, |ci, chunk, sc| {
+            sc[0] = ci + 1;
+            sc[1] = chunk.len();
+            sc[2] = sc[0] * 10 + sc[1];
+            for (i, v) in chunk.iter_mut().enumerate() {
+                *v = ci * chunk_len + i + sc[0] * 100;
+            }
+        });
+        assert_eq!(data[0], 100);
+        assert_eq!(data[18], 18 + 400);
+        assert_eq!(&scratch[..12], &[1, 5, 15, 2, 5, 25, 3, 5, 35, 4, 4, 44]);
     }
 
     #[test]

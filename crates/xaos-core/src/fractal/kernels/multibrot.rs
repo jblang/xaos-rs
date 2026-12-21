@@ -250,46 +250,78 @@ where
         let mut widen_countdown = 10u32;
         let mut periodic = [false; 4];
 
-        while rem > 0
+        // 4-step unrolled chunks eliminate per-iteration scalar bailout extraction and spills.
+        while rem >= 4
             && (rp[0] + ip[0] < bailout)
             && (rp[1] + ip[1] < bailout)
             && (rp[2] + ip[2] < bailout)
             && (rp[3] + ip[3] < bailout)
         {
-            for lane in 0..4 {
-                step(
-                    &mut zr[lane],
-                    &mut zi[lane],
-                    &mut rp[lane],
-                    &mut ip[lane],
-                    pr[lane],
-                    pi[lane],
-                );
-            }
-            rem -= 1;
-            step_count += 1;
-            if step_count < 8 {
-                if step_count == 7 {
+            let saved_zr = zr;
+            let saved_zi = zi;
+            let saved_rp = rp;
+            let saved_ip = ip;
+            let saved_ref_re = ref_re;
+            let saved_ref_im = ref_im;
+            let saved_step = step_count;
+            let saved_mask = save_mask;
+            let saved_widen = widen_countdown;
+            let mut peri_hit = [false; 4];
+
+            for _ in 0..4 {
+                for lane in 0..4 {
+                    step(
+                        &mut zr[lane],
+                        &mut zi[lane],
+                        &mut rp[lane],
+                        &mut ip[lane],
+                        pr[lane],
+                        pi[lane],
+                    );
+                }
+                step_count += 1;
+                if step_count >= 8 {
+                    for lane in 0..4 {
+                        peri_hit[lane] |= (ref_re[lane] - zr[lane]).abs() < tol
+                            && (ref_im[lane] - zi[lane]).abs() < tol;
+                    }
+                    if (step_count & save_mask) == 0 {
+                        ref_re = zr;
+                        ref_im = zi;
+                        widen_countdown -= 1;
+                        if widen_countdown == 0 {
+                            save_mask = ((save_mask + 1) << 1) - 1;
+                            widen_countdown = 10;
+                        }
+                    }
+                } else if step_count == 7 {
                     ref_re = zr;
                     ref_im = zi;
                 }
-                continue;
             }
-            let p0 = (ref_re[0] - zr[0]).abs() < tol && (ref_im[0] - zi[0]).abs() < tol;
-            let p1 = (ref_re[1] - zr[1]).abs() < tol && (ref_im[1] - zi[1]).abs() < tol;
-            let p2 = (ref_re[2] - zr[2]).abs() < tol && (ref_im[2] - zi[2]).abs() < tol;
-            let p3 = (ref_re[3] - zr[3]).abs() < tol && (ref_im[3] - zi[3]).abs() < tol;
-            if (step_count & save_mask) == 0 {
-                ref_re = zr;
-                ref_im = zi;
-                widen_countdown -= 1;
-                if widen_countdown == 0 {
-                    save_mask = ((save_mask + 1) << 1) - 1;
-                    widen_countdown = 10;
-                }
+            rem -= 4;
+
+            // Check bailout BEFORE periodicity so no escaping lane is misclassified.
+            #[allow(clippy::neg_cmp_op_on_partial_ord)]
+            let any_escaped = !(rp[0] + ip[0] < bailout)
+                || !(rp[1] + ip[1] < bailout)
+                || !(rp[2] + ip[2] < bailout)
+                || !(rp[3] + ip[3] < bailout);
+            if any_escaped {
+                zr = saved_zr;
+                zi = saved_zi;
+                rp = saved_rp;
+                ip = saved_ip;
+                ref_re = saved_ref_re;
+                ref_im = saved_ref_im;
+                step_count = saved_step;
+                save_mask = saved_mask;
+                widen_countdown = saved_widen;
+                rem += 4;
+                break;
             }
-            if p0 || p1 || p2 || p3 {
-                periodic = [p0, p1, p2, p3];
+            if peri_hit[0] || peri_hit[1] || peri_hit[2] || peri_hit[3] {
+                periodic = peri_hit;
                 break;
             }
         }
@@ -310,50 +342,70 @@ where
                         inv_log2_degree,
                     );
                 } else {
-                let tracker = PeriodTracker::from_state(
-                    ref_re[lane],
-                    ref_im[lane],
-                    tol,
-                    step_count,
-                    save_mask,
-                    widen_countdown,
-                );
-                out[lane] = finish_scalar_with_tracker(
-                    p,
-                    zr[lane],
-                    zi[lane],
-                    rp[lane],
-                    ip[lane],
-                    pr[lane],
-                    pi[lane],
-                    rem,
-                    inv_log2_degree,
-                    tracker,
-                    step,
-                );
+                    let tracker = PeriodTracker::from_state(
+                        ref_re[lane],
+                        ref_im[lane],
+                        tol,
+                        step_count,
+                        save_mask,
+                        widen_countdown,
+                    );
+                    out[lane] = finish_scalar_with_tracker(
+                        p,
+                        zr[lane],
+                        zi[lane],
+                        rp[lane],
+                        ip[lane],
+                        pr[lane],
+                        pi[lane],
+                        rem,
+                        inv_log2_degree,
+                        tracker,
+                        step,
+                    );
                 }
             }
         }
         return out;
     }
 
-    while rem > 0
+    // 4-step unrolled pre-chunk rollback for clean NEON/AVX2 lockstep throughput.
+    while rem >= 4
         && (rp[0] + ip[0] < bailout)
         && (rp[1] + ip[1] < bailout)
         && (rp[2] + ip[2] < bailout)
         && (rp[3] + ip[3] < bailout)
     {
-        for lane in 0..4 {
-            step(
-                &mut zr[lane],
-                &mut zi[lane],
-                &mut rp[lane],
-                &mut ip[lane],
-                pr[lane],
-                pi[lane],
-            );
+        let saved_zr = zr;
+        let saved_zi = zi;
+        let saved_rp = rp;
+        let saved_ip = ip;
+        for _ in 0..4 {
+            for lane in 0..4 {
+                step(
+                    &mut zr[lane],
+                    &mut zi[lane],
+                    &mut rp[lane],
+                    &mut ip[lane],
+                    pr[lane],
+                    pi[lane],
+                );
+            }
         }
-        rem -= 1;
+        rem -= 4;
+        #[allow(clippy::neg_cmp_op_on_partial_ord)]
+        let any_escaped = !(rp[0] + ip[0] < bailout)
+            || !(rp[1] + ip[1] < bailout)
+            || !(rp[2] + ip[2] < bailout)
+            || !(rp[3] + ip[3] < bailout);
+        if any_escaped {
+            zr = saved_zr;
+            zi = saved_zi;
+            rp = saved_rp;
+            ip = saved_ip;
+            rem += 4;
+            break;
+        }
     }
 
     [

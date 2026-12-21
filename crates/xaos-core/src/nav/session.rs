@@ -1820,12 +1820,20 @@ impl SessionController {
         }
 
         if self.dirty.smooth_changed {
-            engine.set_coloring(self.state.palette.coloring);
+            if will_render {
+                engine.set_coloring_deferred(self.state.palette.coloring);
+            } else {
+                engine.set_coloring(self.state.palette.coloring);
+            }
         }
 
         if self.dirty.palette_changed {
             engine.set_palette_phase_deferred(self.state.palette.phase);
-            engine.set_palette(self.active_palette().clone());
+            if will_render {
+                engine.set_palette_deferred(self.active_palette().clone());
+            } else {
+                engine.set_palette(self.active_palette().clone());
+            }
         } else if self.dirty.phase_changed {
             if will_render {
                 engine.set_palette_phase_deferred(self.state.palette.phase);

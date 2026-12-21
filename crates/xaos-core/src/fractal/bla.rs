@@ -163,6 +163,8 @@ pub struct BlaTable {
     base_idx: usize,
     /// Maximum `r_z_sq` across all valid merged nodes for a single-compare fast-reject.
     pub max_r_z_sq: f64,
+    /// Maximum linear `r_z` across all valid merged nodes for rescaled fast-reject.
+    pub max_r_z: f64,
 }
 
 impl BlaTable {
@@ -223,6 +225,7 @@ impl BlaTable {
         let mut level_offsets = Vec::new();
         let mut level_lens = Vec::new();
         let mut max_r_z_sq = 0.0_f64;
+        let mut max_r_z = 0.0_f64;
         let mut next = Vec::with_capacity(num_leaves / 2);
 
         let merge_safety = if is_julia {
@@ -284,6 +287,9 @@ impl BlaTable {
                 if r_z_sq > max_r_z_sq {
                     max_r_z_sq = r_z_sq;
                 }
+                if r_z > max_r_z {
+                    max_r_z = r_z;
+                }
                 any_valid = true;
                 next.push(BlaNode {
                     a_re,
@@ -312,6 +318,7 @@ impl BlaTable {
             level_lens,
             base_idx,
             max_r_z_sq,
+            max_r_z,
         }
     }
 
@@ -433,6 +440,7 @@ pub struct RealBlaTable {
     level_lens: Vec<usize>,
     base_idx: usize,
     pub max_r_z_sq: f64,
+    pub max_r_z: f64,
 }
 
 impl RealBlaTable {
@@ -515,6 +523,7 @@ impl RealBlaTable {
         let mut level_offsets = Vec::new();
         let mut level_lens = Vec::new();
         let mut max_r_z_sq = 0.0_f64;
+        let mut max_r_z = 0.0_f64;
         let mut next = Vec::with_capacity(num_leaves / 2);
 
         while prev.len() >= 2 {
@@ -599,6 +608,9 @@ impl RealBlaTable {
                 if r_z_sq > max_r_z_sq {
                     max_r_z_sq = r_z_sq;
                 }
+                if r_z > max_r_z {
+                    max_r_z = r_z;
+                }
                 any_valid = true;
                 next.push(RealBlaNode {
                     a00,
@@ -631,6 +643,7 @@ impl RealBlaTable {
             level_lens,
             base_idx,
             max_r_z_sq,
+            max_r_z,
         }
     }
 

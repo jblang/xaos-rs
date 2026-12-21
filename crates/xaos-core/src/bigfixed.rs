@@ -561,27 +561,68 @@ impl BigFixed {
         limbs_to_f64(neg, out)
     }
 
-    /// Computes `self * rhs` into `out` using a stack scratch array (zero heap allocation).
+    /// Computes `self * rhs` into `out` using stack scratch arrays (zero heap allocation).
+    /// Uses equal-precision direct slice access, zero-limb trimming, and a 2-guard-limb
+    /// truncated schoolbook cutoff for `f >= 4` (max error <= 1 ULP at `2^(-64*f)`).
     pub fn mul_into(&self, rhs: &Self, out: &mut Self) {
         let f = out.frac_limbs();
         let n = f + 1;
         debug_assert!(f <= MAX_FRAC_LIMBS);
-        let mut prod = [0u64; (MAX_FRAC_LIMBS + 1) * 2 + 2];
+        let mut a_buf = [0u64; MAX_FRAC_LIMBS + 1];
+        let mut b_buf = [0u64; MAX_FRAC_LIMBS + 1];
+        let a_slice: &[u64] = if self.limbs.len() == n {
+            &self.limbs
+        } else {
+            for (k, slot) in a_buf.iter_mut().enumerate().take(n) {
+                *slot = limb_aligned(self, k, f);
+            }
+            &a_buf[..n]
+        };
+        let b_slice: &[u64] = if rhs.limbs.len() == n {
+            &rhs.limbs
+        } else {
+            for (k, slot) in b_buf.iter_mut().enumerate().take(n) {
+                *slot = limb_aligned(rhs, k, f);
+            }
+            &b_buf[..n]
+        };
 
-        for i in 0..n {
-            let a = limb_aligned(self, i, f) as u128;
-            if a == 0 {
+        let (Some(a_lo), Some(a_hi)) = (
+            a_slice.iter().position(|&w| w != 0),
+            a_slice.iter().rposition(|&w| w != 0),
+        ) else {
+            out.limbs.fill(0);
+            out.neg = false;
+            return;
+        };
+        let (Some(b_lo), Some(b_hi)) = (
+            b_slice.iter().position(|&w| w != 0),
+            b_slice.iter().rposition(|&w| w != 0),
+        ) else {
+            out.limbs.fill(0);
+            out.neg = false;
+            return;
+        };
+
+        let min_sum = if f >= 4 { f - 2 } else { 0 };
+        let mut prod = [0u64; (MAX_FRAC_LIMBS + 1) * 2 + 2];
+        for (i, &aw) in a_slice.iter().enumerate().take(a_hi + 1).skip(a_lo) {
+            let av = aw as u128;
+            if av == 0 {
+                continue;
+            }
+            let j_start = b_lo.max(min_sum.saturating_sub(i));
+            if j_start > b_hi {
                 continue;
             }
             let mut carry: u128 = 0;
-            for j in 0..n {
-                let b = limb_aligned(rhs, j, f) as u128;
+            for (j, &bw) in b_slice.iter().enumerate().take(b_hi + 1).skip(j_start) {
                 let idx = i + j;
-                let sum = prod[idx] as u128 + a * b + carry;
+                let sum = prod[idx] as u128 + av * (bw as u128) + carry;
                 prod[idx] = sum as u64;
                 carry = sum >> 64;
             }
-            let mut idx = i + n;
+            let mut idx = i + b_hi + 1;
             while carry != 0 {
                 let sum = prod[idx] as u128 + carry;
                 prod[idx] = sum as u64;
@@ -601,29 +642,53 @@ impl BigFixed {
         out.normalize_sign();
     }
 
-    /// Computes `self * self` into `out` using symmetric squaring (`O(n(n+1)/2)` limb
-    /// products instead of `n^2`) on a stack scratch array (zero heap allocation).
+    /// Computes `self * self` into `out` using equal-precision direct slice access,
+    /// zero-limb trimming, symmetric squaring, and a 2-guard-limb truncated cutoff
+    /// for `f >= 4` (zero heap allocation; bit-exact with `self.mul_into(self, out)`).
     pub fn square_into(&self, out: &mut Self) {
         let f = out.frac_limbs();
         let n = f + 1;
         debug_assert!(f <= MAX_FRAC_LIMBS);
+        let mut a_buf = [0u64; MAX_FRAC_LIMBS + 1];
+        let a_slice: &[u64] = if self.limbs.len() == n {
+            &self.limbs
+        } else {
+            for (k, slot) in a_buf.iter_mut().enumerate().take(n) {
+                *slot = limb_aligned(self, k, f);
+            }
+            &a_buf[..n]
+        };
+
+        let (Some(a_lo), Some(a_hi)) = (
+            a_slice.iter().position(|&w| w != 0),
+            a_slice.iter().rposition(|&w| w != 0),
+        ) else {
+            out.limbs.fill(0);
+            out.neg = false;
+            return;
+        };
+
+        let min_sum = if f >= 4 { f - 2 } else { 0 };
         let mut prod = [0u64; (MAX_FRAC_LIMBS + 1) * 2 + 2];
 
-        // Accumulate upper-triangle cross products (i < j) first, then double them.
-        for i in 0..n {
-            let a = limb_aligned(self, i, f) as u128;
-            if a == 0 {
+        // Accumulate upper-triangle cross products (i < j, i + j >= min_sum), then double them.
+        for i in a_lo..=a_hi {
+            let av = a_slice[i] as u128;
+            if av == 0 {
+                continue;
+            }
+            let j_start = (i + 1).max(min_sum.saturating_sub(i));
+            if j_start > a_hi {
                 continue;
             }
             let mut carry: u128 = 0;
-            for j in (i + 1)..n {
-                let b = limb_aligned(self, j, f) as u128;
+            for (j, &aj) in a_slice.iter().enumerate().take(a_hi + 1).skip(j_start) {
                 let idx = i + j;
-                let sum = prod[idx] as u128 + a * b + carry;
+                let sum = prod[idx] as u128 + av * (aj as u128) + carry;
                 prod[idx] = sum as u64;
                 carry = sum >> 64;
             }
-            let mut idx = i + n;
+            let mut idx = i + a_hi + 1;
             while carry != 0 {
                 let sum = prod[idx] as u128 + carry;
                 prod[idx] = sum as u64;
@@ -633,33 +698,34 @@ impl BigFixed {
         }
 
         // Double the accumulated cross products in place (left shift by 1 bit).
-        let total = 2 * n;
-        let mut shift_carry = 0u64;
-        for word in &mut prod[..total + 1] {
-            let next_carry = *word >> 63;
-            *word = (*word << 1) | shift_carry;
-            shift_carry = next_carry;
+        let dbl_end = (2 * a_hi + 1).min(2 * n);
+        if min_sum <= dbl_end {
+            let mut shift_carry = 0u64;
+            for word in &mut prod[min_sum..=dbl_end] {
+                let next_carry = *word >> 63;
+                *word = (*word << 1) | shift_carry;
+                shift_carry = next_carry;
+            }
         }
 
-        // Add the diagonal terms (a_i * a_i).
+        // Add diagonal terms (a_i * a_i) where 2 * i >= min_sum.
+        let diag_start = a_lo.max(min_sum.div_ceil(2));
         let mut carry: u128 = 0;
-        for i in 0..n {
-            let a = limb_aligned(self, i, f) as u128;
-            let sq = a * a;
+        for (i, &ai) in a_slice.iter().enumerate().take(a_hi + 1).skip(diag_start) {
+            let av = ai as u128;
+            let sq = av * av;
             let idx = 2 * i;
             let lo = prod[idx] as u128 + (sq as u64) as u128 + carry;
             prod[idx] = lo as u64;
             let hi = prod[idx + 1] as u128 + (sq >> 64) + (lo >> 64);
             prod[idx + 1] = hi as u64;
             carry = hi >> 64;
-            if carry != 0 && idx + 2 < prod.len() {
-                let mut k = idx + 2;
-                while carry != 0 {
-                    let s = prod[k] as u128 + carry;
-                    prod[k] = s as u64;
-                    carry = s >> 64;
-                    k += 1;
-                }
+            let mut k = idx + 2;
+            while carry != 0 && k < prod.len() {
+                let s = prod[k] as u128 + carry;
+                prod[k] = s as u64;
+                carry = s >> 64;
+                k += 1;
             }
         }
 
@@ -691,6 +757,12 @@ impl BigFixed {
     }
 }
 
+#[inline(always)]
+fn pow2_f64(exp: i32) -> f64 {
+    debug_assert!((-1022..=1023).contains(&exp));
+    f64::from_bits(((exp + 1023) as u64) << 52)
+}
+
 fn limbs_to_f64(neg: bool, limbs: &[u64]) -> f64 {
     let f = (limbs.len() - 1) as i32;
     let top = match limbs.iter().rposition(|&w| w != 0) {
@@ -709,13 +781,15 @@ fn limbs_to_f64(neg: bool, limbs: &[u64]) -> f64 {
     let exp = 64 * (top as i32 - f) - lz as i32;
     let mut val = top64 as f64;
     if exp < -1022 {
-        val *= 2.0_f64.powi(-1022);
+        val *= pow2_f64(-1022);
         let rem = exp + 1022;
         val = if rem < -1022 {
             0.0
         } else {
-            val * 2.0_f64.powi(rem)
+            val * pow2_f64(rem)
         };
+    } else if exp <= 1023 {
+        val *= pow2_f64(exp);
     } else {
         val *= 2.0_f64.powi(exp);
     }
@@ -739,6 +813,15 @@ fn limb_aligned(x: &BigFixed, k: usize, target_frac_limbs: usize) -> u64 {
 }
 
 fn cmp_mag(a: &BigFixed, b: &BigFixed, frac_limbs: usize) -> Ordering {
+    let n = frac_limbs + 1;
+    if a.limbs.len() == n && b.limbs.len() == n {
+        for k in (0..n).rev() {
+            if a.limbs[k] != b.limbs[k] {
+                return a.limbs[k].cmp(&b.limbs[k]);
+            }
+        }
+        return Ordering::Equal;
+    }
     for k in (0..=frac_limbs).rev() {
         let la = limb_aligned(a, k, frac_limbs);
         let lb = limb_aligned(b, k, frac_limbs);
@@ -750,30 +833,54 @@ fn cmp_mag(a: &BigFixed, b: &BigFixed, frac_limbs: usize) -> Ordering {
 }
 
 fn add_mag_into(a: &BigFixed, b: &BigFixed, frac_limbs: usize, out: &mut [u64]) {
+    let n = frac_limbs + 1;
     let mut carry = 0u128;
-    for (k, slot) in out.iter_mut().enumerate().take(frac_limbs + 1) {
-        let sum =
-            limb_aligned(a, k, frac_limbs) as u128 + limb_aligned(b, k, frac_limbs) as u128 + carry;
-        *slot = sum as u64;
-        carry = sum >> 64;
+    if a.limbs.len() == n && b.limbs.len() == n {
+        for (k, slot) in out.iter_mut().enumerate().take(n) {
+            let sum = a.limbs[k] as u128 + b.limbs[k] as u128 + carry;
+            *slot = sum as u64;
+            carry = sum >> 64;
+        }
+    } else {
+        for (k, slot) in out.iter_mut().enumerate().take(n) {
+            let sum = limb_aligned(a, k, frac_limbs) as u128
+                + limb_aligned(b, k, frac_limbs) as u128
+                + carry;
+            *slot = sum as u64;
+            carry = sum >> 64;
+        }
     }
     if carry != 0 {
-        out[..=frac_limbs].fill(u64::MAX);
+        out[..n].fill(u64::MAX);
     }
 }
 
 fn sub_mag_into(a: &BigFixed, b: &BigFixed, frac_limbs: usize, out: &mut [u64]) {
+    let n = frac_limbs + 1;
     let mut borrow = 0i128;
-    for (k, slot) in out.iter_mut().enumerate().take(frac_limbs + 1) {
-        let diff = limb_aligned(a, k, frac_limbs) as i128
-            - limb_aligned(b, k, frac_limbs) as i128
-            - borrow;
-        if diff < 0 {
-            *slot = (diff + (1i128 << 64)) as u64;
-            borrow = 1;
-        } else {
-            *slot = diff as u64;
-            borrow = 0;
+    if a.limbs.len() == n && b.limbs.len() == n {
+        for (k, slot) in out.iter_mut().enumerate().take(n) {
+            let diff = a.limbs[k] as i128 - b.limbs[k] as i128 - borrow;
+            if diff < 0 {
+                *slot = (diff + (1i128 << 64)) as u64;
+                borrow = 1;
+            } else {
+                *slot = diff as u64;
+                borrow = 0;
+            }
+        }
+    } else {
+        for (k, slot) in out.iter_mut().enumerate().take(n) {
+            let diff = limb_aligned(a, k, frac_limbs) as i128
+                - limb_aligned(b, k, frac_limbs) as i128
+                - borrow;
+            if diff < 0 {
+                *slot = (diff + (1i128 << 64)) as u64;
+                borrow = 1;
+            } else {
+                *slot = diff as u64;
+                borrow = 0;
+            }
         }
     }
 }
@@ -979,5 +1086,130 @@ mod tests {
             BigFixed::required_frac_limbs_for_decimal("1e-6000000000000000000"),
             MAX_FRAC_LIMBS
         );
+    }
+
+    #[test]
+    fn truncated_schoolbook_matches_reference_within_1ulp_and_sq_equals_mul() {
+        let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next_u64 = || -> u64 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            seed
+        };
+
+        let ref_mul = |a: &BigFixed, b: &BigFixed, f: usize| -> BigFixed {
+            let n = f + 1;
+            let mut prod = [0u64; (MAX_FRAC_LIMBS + 1) * 2 + 2];
+            for i in 0..n {
+                let av = limb_aligned(a, i, f) as u128;
+                let mut carry = 0u128;
+                for j in 0..n {
+                    let bv = limb_aligned(b, j, f) as u128;
+                    let sum = prod[i + j] as u128 + av * bv + carry;
+                    prod[i + j] = sum as u64;
+                    carry = sum >> 64;
+                }
+                let mut idx = i + n;
+                while carry != 0 {
+                    let sum = prod[idx] as u128 + carry;
+                    prod[idx] = sum as u64;
+                    carry = sum >> 64;
+                    idx += 1;
+                }
+            }
+            let mut out = BigFixed::zero(f);
+            if prod[f + n..].iter().any(|&w| w != 0) {
+                out.limbs.fill(u64::MAX);
+            } else {
+                out.limbs.copy_from_slice(&prod[f..f + n]);
+            }
+            out.neg = a.neg != b.neg;
+            out.normalize_sign();
+            out
+        };
+
+        let assert_within_1ulp = |got: &BigFixed, expected: &BigFixed, f: usize, label: &str| {
+            assert_eq!(got.neg, expected.neg, "{label} sign mismatch at f={f}");
+            if f < 4 {
+                assert_eq!(got.limbs, expected.limbs, "{label} exact mismatch at f={f}");
+                return;
+            }
+            let mut diff = [0u64; MAX_FRAC_LIMBS + 1];
+            let n = f + 1;
+            let ord = cmp_mag(expected, got, f);
+            assert_ne!(
+                ord,
+                Ordering::Less,
+                "{label} truncated product exceeded exact reference at f={f}"
+            );
+            sub_mag_into(expected, got, f, &mut diff[..n]);
+            assert!(
+                diff[0] <= 1 && diff[1..n].iter().all(|&w| w == 0),
+                "{label} error > 1 ULP at f={f}: diff={:?}",
+                &diff[..n]
+            );
+        };
+
+        for f in 2..=MAX_FRAC_LIMBS {
+            let mut a = BigFixed::zero(f);
+            let mut b = BigFixed::zero(f);
+            for w in &mut a.limbs[..f] {
+                *w = next_u64();
+            }
+            for w in &mut b.limbs[..f] {
+                *w = next_u64();
+            }
+            a.limbs[f] = next_u64() & 1;
+            b.limbs[f] = next_u64() & 1;
+            a.neg = (next_u64() & 1) != 0;
+            b.neg = (next_u64() & 1) != 0;
+
+            let mut got_mul = BigFixed::zero(f);
+            a.mul_into(&b, &mut got_mul);
+            let exp_mul = ref_mul(&a, &b, f);
+            assert_within_1ulp(&got_mul, &exp_mul, f, "mul");
+
+            let mut got_sq = BigFixed::zero(f);
+            let mut got_aa = BigFixed::zero(f);
+            a.square_into(&mut got_sq);
+            a.mul_into(&a, &mut got_aa);
+            assert_eq!(got_sq.neg, got_aa.neg, "sq vs aa sign mismatch at f={f}");
+            assert_eq!(got_sq.limbs, got_aa.limbs, "sq vs aa limb mismatch at f={f}");
+            let exp_sq = ref_mul(&a, &a, f);
+            assert_within_1ulp(&got_sq, &exp_sq, f, "sq");
+
+            // Sparse trailing/leading zeros test
+            let mut sp = BigFixed::zero(f);
+            sp.limbs[f / 2] = next_u64();
+            sp.limbs[f - 1] = next_u64();
+            sp.neg = true;
+            let mut got_sp_sq = BigFixed::zero(f);
+            let mut got_sp_aa = BigFixed::zero(f);
+            sp.square_into(&mut got_sp_sq);
+            sp.mul_into(&sp, &mut got_sp_aa);
+            assert_eq!(got_sp_sq.limbs, got_sp_aa.limbs, "sparse sq!=aa at f={f}");
+            let exp_sp_sq = ref_mul(&sp, &sp, f);
+            assert_within_1ulp(&got_sp_sq, &exp_sp_sq, f, "sparse sq");
+
+            // Mismatched precision test
+            let f_other = if f >= 10 { f - 4 } else { f + 4 };
+            let mut c = BigFixed::zero(f_other);
+            for w in &mut c.limbs[..f_other] {
+                *w = next_u64();
+            }
+            c.limbs[f_other] = 1;
+            let mut got_mm = BigFixed::zero(f);
+            a.mul_into(&c, &mut got_mm);
+            let exp_mm = ref_mul(&a, &c, f);
+            assert_within_1ulp(&got_mm, &exp_mm, f, "mismatch-prec mul");
+
+            // Overflow saturation test
+            let mut big = BigFixed::zero(f);
+            big.limbs[f] = u64::MAX;
+            let mut got_ov = BigFixed::zero(f);
+            big.square_into(&mut got_ov);
+            assert!(got_ov.limbs.iter().all(|&w| w == u64::MAX));
+        }
     }
 }

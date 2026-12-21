@@ -37,7 +37,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::bigfixed::BigFixed;
-use crate::btrace::render_boundary_trace_parallel;
+use crate::btrace::{render_boundary_trace_parallel, BtraceScratch};
 use crate::fractal::{
     ExhaustionTracker, FormulaEvaluator, FractalSpec, MandelbrotConfig, PerturbFormula,
     PerturbationEvaluator, PixelEvaluator, PlaneTransform, ReferenceOrbit,
@@ -67,7 +67,7 @@ use dp::{plan_axis_approximation, DpWorkspace, InterpolationMode, NONE_SLOT};
 use keyframe::KeyframeCache;
 use orbit_worker::{compute_best_reference_orbit, OrbitWorker};
 use refine::refine_interior_pixels;
-use scheduler::calculate_interleaved;
+use scheduler::{calculate_interleaved, SchedulerScratch};
 use transfer::{
     apply_column_symmetry, apply_row_symmetry, build_horizontal_copy_spans, copy_reused_samples,
     fill_uncalculated_gaps, CopySpan, GapFillSpan,
@@ -175,6 +175,8 @@ pub struct ZoomEngine {
     gap_spans: Vec<GapFillSpan>,
     clean_xs: Vec<usize>,
     clean_ys: Vec<usize>,
+    btrace_scratch: BtraceScratch,
+    scheduler_scratch: SchedulerScratch,
     keyframes: KeyframeCache,
     cached_orbit: Option<ReferenceOrbit>,
     orbit_worker: OrbitWorker,
@@ -245,6 +247,8 @@ impl ZoomEngine {
             gap_spans: Vec::with_capacity(width / 2 + 1),
             clean_xs: Vec::with_capacity(width),
             clean_ys: Vec::with_capacity(height),
+            btrace_scratch: BtraceScratch::default(),
+            scheduler_scratch: SchedulerScratch::default(),
             keyframes: KeyframeCache::new(),
             cached_orbit: None,
             orbit_worker: OrbitWorker::new(),
@@ -325,6 +329,20 @@ impl ZoomEngine {
         out_pixels: &mut [TrueColor],
         cancel: Option<&AtomicBool>,
     ) -> crate::filters::AntialiasStats {
+        let mut mask = Vec::new();
+        self.supersample_pixels_with_mask(rect, config, out_pixels, &mut mask, cancel)
+    }
+
+    /// Like [`Self::supersample_pixels_cancellable`], reusing `mask_buf` for the Adaptive AA
+    /// edge mask across frames.
+    pub fn supersample_pixels_with_mask(
+        &self,
+        rect: &ComplexRect,
+        config: &crate::filters::AntialiasConfig,
+        out_pixels: &mut [TrueColor],
+        mask_buf: &mut Vec<u8>,
+        cancel: Option<&AtomicBool>,
+    ) -> crate::filters::AntialiasStats {
         use crate::filters::antialias::{average_linear_rgb, detect_contrast_edges, AntialiasStats};
         use crate::filters::AntialiasMode;
 
@@ -339,7 +357,6 @@ impl ZoomEngine {
             };
         }
 
-        let mut mask = Vec::new();
         let adaptive = config.mode == AntialiasMode::Adaptive;
         let pixels_supersampled = if adaptive {
             detect_contrast_edges(
@@ -348,7 +365,7 @@ impl ZoomEngine {
                 &self.curr_samples,
                 &self.curr_pixels,
                 config.contrast_threshold,
-                &mut mask,
+                mask_buf,
                 &self.worker_pool,
             )
         } else {
@@ -443,7 +460,7 @@ impl ZoomEngine {
             AntialiasMode::Adaptive | AntialiasMode::Ssaa2x2 => 2usize,
             AntialiasMode::Ssaa4x4 => 4usize,
         };
-        let mask_ro: &[u8] = &mask;
+        let mask_ro: &[u8] = mask_buf;
 
         self.worker_pool
             .par_chunks_mut(&mut out_pixels[..len], width, |y, row| {
@@ -627,6 +644,15 @@ impl ZoomEngine {
     /// Enabling auxiliary coloring allocates [`SampleAux`] on demand and schedules a
     /// full frame pass; disabling it drops all auxiliary buffers immediately.
     pub fn set_coloring(&mut self, coloring: ColoringSpec) {
+        self.set_coloring_inner(coloring, false);
+    }
+
+    /// Like [`Self::set_coloring`], deferring pixel resolution until the next `render_frame` call.
+    pub fn set_coloring_deferred(&mut self, coloring: ColoringSpec) {
+        self.set_coloring_inner(coloring, true);
+    }
+
+    fn set_coloring_inner(&mut self, coloring: ColoringSpec, defer_resolve: bool) {
         if self.coloring == coloring {
             return;
         }
@@ -671,7 +697,8 @@ impl ZoomEngine {
             self.has_valid_frame = false;
             self.pending_iter_increase = false;
             self.refine_next_row = 0;
-        } else if (need_recolor || self.has_valid_frame)
+        } else if !defer_resolve
+            && (need_recolor || self.has_valid_frame)
             && self.has_valid_frame
             && !self.needs_full_reset
         {
@@ -715,6 +742,13 @@ impl ZoomEngine {
         } else {
             self.pixels_dirty = true;
         }
+    }
+
+    /// Replaces the active palette without recoloring immediately; the next
+    /// `render_frame` call (including the zero-copy fast path) applies it once.
+    pub fn set_palette_deferred(&mut self, palette: TrueColorPalette) {
+        self.palette = palette;
+        self.pixels_dirty = true;
     }
 
     fn resolve_pixels(&mut self) {
@@ -1215,6 +1249,7 @@ impl ZoomEngine {
                 &evaluator,
                 use_periodicity,
                 &mut self.curr_samples,
+                &mut self.btrace_scratch,
                 &self.worker_pool,
                 cancel,
             );
@@ -1899,6 +1934,7 @@ impl ZoomEngine {
             &mut self.clean_ys,
             zoom_out_border_first,
             deadline,
+            &mut self.scheduler_scratch,
             &mut stats,
         );
 
