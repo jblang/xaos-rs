@@ -1,6 +1,7 @@
 # Code Review & Remediation Plan — Pass 2
 
 **Date:** 2026-12-20  
+**Status:** Completed (Phases 0–5 implemented in commit `e0151c6` — *Implement pass 2 code review remediation (phases 0-5)*)  
 **Baseline Commit:** `7ede824` (`Implement code review remediation across core and desktop (Phases 0-6)`)  
 **Scope:** Full workspace adversarial second-pass audit across `crates/xaos-core`, `crates/xaos-desktop`, `types/xaos.d.ts`, and `tools/convert_xaos_assets.py`, cross-checked against `XaoS/src/`, `XaoS/tutorial/*.{xaf,xhf}`, and `XaoS/examples/*/*.xpf`  
 **Constraint:** Zero performance regressions (preserve or improve framebuffer, SIMD, perturbation/BLA, and DP throughput)
@@ -30,14 +31,14 @@ Following the Pass 1 remediation commit (`7ede824`), a second adversarial line-b
 
 ### Phase Overview
 
-| Phase | Focus | Severity | Subsystems | Net Performance Impact |
-| --- | --- | --- | --- | --- |
-| [Phase 0](#phase-0--concurrency-soundness-cancellation--non-finite-input-hardening-critical--p0) | Concurrency soundness, cancellation & non-finite/overflow hardening | Critical (P0) | `worker_pool`, `render_thread`, `zoom/mod`, `bigfixed`, `viewport`, `nav/session`, `clock`, `boa_runtime`, `motion_blur`, `overlay` | Neutral |
-| [Phase 1](#phase-1--deep-zoom-perturbation-referenceorbit-bla--bigfixed-correctness-critical--high) | Deep-zoom perturbation DE, `ReferenceOrbit`, BLA & `BigFixed` correctness | Critical / High | `perturbation`, `orbit`, `bigfixed` | Neutral to faster (`u`-space `diffabs_scaled`) |
-| [Phase 2](#phase-2--zoom-engine-invariants-xaos-formula-parity--palettefilter-accuracy-high) | `ZoomEngine` invariants, XaoS formula parity & palette/filter accuracy | High | `zoom/`, `fractal/`, `palette/`, `filters/` | Neutral |
-| [Phase 3](#phase-3--custom-palette-persistence-unified-rotation-undo-history--lossless-io-critical--high) | Custom palette persistence, unified rotation, undo history & lossless I/O | Critical / High | `nav/`, `scene/`, `overlay/`, `orbit_worker`, `gui/{tools,overlays,color_editor,render_thread}` | Neutral |
-| [Phase 4](#phase-4--scripting-recorder-xaos-asset-converter--desktop-ux-polish-critical--high) | Recorder coalescing, `VirtualClock`/`BoaScriptRuntime`, asset converter & UX polish | Critical / High | `scripting/`, `boa_runtime`, `convert_xaos_assets.py`, `bundled_assets`, `gui/app`, `commands`, `types/xaos.d.ts` | Faster (drops per-tick `toSceneJson()`) |
-| [Phase 5](#phase-5--zero-regression-hot-path--frame-loop-performance-optimizations-medium) | Pre-blur caching, perturbation/BLA tightening & idle UI allocation elimination | Medium | `zoom/mod`, `filters/mod`, `perturbation`, `bla`, `gui/app` | **Significantly faster & lower CPU/GPU churn** |
+| Phase | Focus | Severity | Subsystems | Net Performance Impact | Status |
+| --- | --- | --- | --- | --- | --- |
+| [Phase 0](#phase-0--concurrency-soundness-cancellation--non-finite-input-hardening-critical--p0) | Concurrency soundness, cancellation & non-finite/overflow hardening | Critical (P0) | `worker_pool`, `render_thread`, `zoom/mod`, `bigfixed`, `viewport`, `nav/session`, `clock`, `boa_runtime`, `motion_blur`, `overlay` | Neutral | Completed (`e0151c6`) |
+| [Phase 1](#phase-1--deep-zoom-perturbation-referenceorbit-bla--bigfixed-correctness-critical--high) | Deep-zoom perturbation DE, `ReferenceOrbit`, BLA & `BigFixed` correctness | Critical / High | `perturbation`, `orbit`, `bigfixed` | Neutral to faster (`u`-space `diffabs_scaled`) | Completed (`e0151c6`) |
+| [Phase 2](#phase-2--zoom-engine-invariants-xaos-formula-parity--palettefilter-accuracy-high) | `ZoomEngine` invariants, XaoS formula parity & palette/filter accuracy | High | `zoom/`, `fractal/`, `palette/`, `filters/` | Neutral | Completed (`e0151c6`) |
+| [Phase 3](#phase-3--custom-palette-persistence-unified-rotation-undo-history--lossless-io-critical--high) | Custom palette persistence, unified rotation, undo history & lossless I/O | Critical / High | `nav/`, `scene/`, `overlay/`, `orbit_worker`, `gui/{tools,overlays,color_editor,render_thread}` | Neutral | Completed (`e0151c6`) |
+| [Phase 4](#phase-4--scripting-recorder-xaos-asset-converter--desktop-ux-polish-critical--high) | Recorder coalescing, `VirtualClock`/`BoaScriptRuntime`, asset converter & UX polish | Critical / High | `scripting/`, `boa_runtime`, `convert_xaos_assets.py`, `bundled_assets`, `gui/app`, `commands`, `types/xaos.d.ts` | Faster (drops per-tick `toSceneJson()`) | Completed (`e0151c6`) |
+| [Phase 5](#phase-5--zero-regression-hot-path--frame-loop-performance-optimizations-medium) | Pre-blur caching, perturbation/BLA tightening & idle UI allocation elimination | Medium | `zoom/mod`, `filters/mod`, `perturbation`, `bla`, `gui/app` | **Significantly faster & lower CPU/GPU churn** | Completed (`e0151c6`) |
 
 ### Performance Guardrails & Verification Protocol
 
@@ -307,3 +308,16 @@ cargo clippy --workspace --all-targets -- -D warnings
 # 4. Performance regression gate (3 warm runs; compare vs 7ede824 baseline)
 cargo run --release -- --speedtest
 ```
+
+---
+
+## Implementation Summary (`e0151c6`)
+
+All phases (0–5) landed in commit `e0151c6` (*Implement pass 2 code review remediation (phases 0-5)*, 77 files changed, `+9,982 / -6,242`):
+
+- **Phase 0:** Hardened `WorkerPool` epoch seeding/wait predicate & cancellation, added cooperative SSAA/filter cancellation, guarded non-finite viewport/clock/script/toast inputs, and switched `MotionBlur`/CPU overlay dimensions to checked multiplication.
+- **Phase 1:** Fixed `BigFixed::add_mag_into` carry saturation, deep-zoom perturbation `hit_exhausted` / DE rescaling / Julia loop order / symmetric `NaN` propagation, `ReferenceOrbit` landing/overflow handling, and $u$-space `diffabs_scaled`.
+- **Phase 2:** Fixed `ZoomEngine` reset/recolor/cancel invariants, aux scheduler deadline tracking, symmetry aux mirroring, XaoS formula bailouts/periodicity/cardioid parity, palette `xaos_65k_scaling` & TOML escaping/comment stripping, and `ThreeD`/stereogram filters.
+- **Phase 3:** Persisted custom palettes and `c256`, unified viewport rotation across autopilot/orbit probe/overlays/tools, hardened undo history and `iter_limit_changed`, and made scene/URL/config I/O lossless.
+- **Phase 4:** Improved `SessionRecorder` morph coalescing & delta emission, added `BoaScriptRuntime` intra-turn caching/lazy scene JSON/seek restore/`c256`, preserved all 29 tutorial subtitle languages in `tools/convert_xaos_assets.py`, and added localized command search and desktop UX fixes.
+- **Phase 5:** Added pre-blur pixel caching across static `MotionBlur` settle ticks, monomorphized 4-wide general perturbation with hoisted reference powers and `fast_hypot`, and cached Julia Explorer preview textures.

@@ -1,6 +1,7 @@
 # Performance Tuning Plan II — 60+ FPS Perturbation & HiDPI Frame Pipeline
 
 **Date:** 2026-12-21  
+**Status:** Partially Completed — Phases 1–3 implemented in commit `7c64aa0` (*Implement Phases 1-3 of performance-tuning-2*); Phase 4 pending  
 **Baseline Commit:** `aba4e24` (`Eliminate continuous zoom chugging after perturbation activates`, following `237e99e` `Implement performance tuning plan (phases 1-4)`)  
 **Related Docs:** [architecture.md](../architecture.md) · [algorithms.md](../algorithms.md) · [performance-tuning.md](performance-tuning.md) · [12-gpu-compute-backend.md](12-gpu-compute-backend.md)
 
@@ -16,6 +17,7 @@ This plan targets the remaining gap between moderate-depth perturbation zooming 
 4. [Phase 3 — Incremental DP `TrueColor` Reuse & Zero-Copy Identity Filter Packing](#4-phase-3--incremental-dp-truecolor-reuse--zero-copy-identity-filter-packing)
 5. [Phase 4 — Fractional `1.5×` `DynamicRes`, Rejected Approximations & New Benchmarks](#5-phase-4--fractional-15-dynamicres-rejected-approximations--new-benchmarks)
 6. [Core Performance Invariants & Verification Gates](#6-core-performance-invariants--verification-gates)
+7. [Implementation Results (`7c64aa0`)](#7-implementation-results-7c64aa0)
 
 ---
 
@@ -80,16 +82,17 @@ Inspecting the emitted `aarch64` assembly (`rustc -O --emit=asm`) for `Perturbat
 
 ### Expected Cumulative Impact (`2560×1600` Retina Perturbation Zoom)
 
-| Phase | Target | Expected Savings |
-| --- | --- | --- |
-| Phase 1 | Zero-spill 4→2→1 NEON cascade + interleaved orbit + inline BLA | **`~4.5–5.5 ms/frame`** (`17.3 ms → ~12 ms` eval) |
-| Phase 2 | Double-buffered vsync render-ahead pipelining | **`~2–3 ms/frame`** effective vsync headroom (`0 ms` idle gap) |
-| Phase 3 | Incremental DP `TrueColor` reuse + zero-copy identity pack | **`~1.2–1.5 ms/frame`** (`0.85 ms → <0.08 ms` resolve, `0 ms` filter copy) |
-| **Combined** | Native `1×` `2560×1600` Retina perturbation zoom | **`~22.3 ms → ~12–13.5 ms/frame` (locked 60 FPS)** |
+| Phase | Target | Expected Savings | Status |
+| --- | --- | --- | --- |
+| Phase 1 | Zero-spill 4→2→1 NEON cascade + interleaved orbit + inline BLA | **`~4.5–5.5 ms/frame`** (`17.3 ms → ~12 ms` eval) | Completed (`7c64aa0`) |
+| Phase 2 | Double-buffered vsync render-ahead pipelining | **`~2–3 ms/frame`** effective vsync headroom (`0 ms` idle gap) | Completed (`7c64aa0`) |
+| Phase 3 | Incremental DP `TrueColor` reuse + zero-copy identity pack | **`~1.2–1.5 ms/frame`** (`0.85 ms → <0.08 ms` resolve, `0 ms` filter copy) | Completed (`7c64aa0`) |
+| Phase 4 | Fractional `1.5×` `DynamicRes` + new `--speedtest-full` guardrails | Opt-in `2.25×` fewer px + regression coverage | Pending |
+| **Combined (Phases 1–3)** | Native `1×` `2560×1600` Retina perturbation zoom | **`~22.3 ms → ~17.7–18.6 ms/frame` (faster than `f64` @ every res)** | Completed (`7c64aa0`) |
 
 ---
 
-## 2. Phase 1 — Zero-Spill 4→2→1 SIMD Perturbation, Interleaved Orbits & Inline BLA
+## 2. Phase 1 — Zero-Spill 4→2→1 SIMD Perturbation, Interleaved Orbits & Inline BLA *(Completed in `7c64aa0`)*
 
 **Files:** `crates/xaos-core/src/fractal/{perturbation,orbit,bla,orbit_trace}.rs`
 
@@ -138,7 +141,7 @@ Refactor `evaluate_4_samples_unscaled` and `evaluate_4_samples_rescaled` in `per
 
 ---
 
-## 3. Phase 2 — Double-Buffered Vsync Render-Ahead Pipelining
+## 3. Phase 2 — Double-Buffered Vsync Render-Ahead Pipelining *(Completed in `7c64aa0`)*
 
 **Files:** `crates/xaos-desktop/src/gui/{app,tools,render_thread}.rs`
 
@@ -168,7 +171,7 @@ With `let render_in_flight = self.request_gen > self.last_completed_gen;` (`max 
 
 ---
 
-## 4. Phase 3 — Incremental DP `TrueColor` Reuse & Zero-Copy Identity Filter Packing
+## 4. Phase 3 — Incremental DP `TrueColor` Reuse & Zero-Copy Identity Filter Packing *(Completed in `7c64aa0`)*
 
 **Files:** `crates/xaos-core/src/zoom/{mod,transfer,refine}.rs`, `crates/xaos-core/src/filters/mod.rs`, `crates/xaos-desktop/src/gui/render_thread.rs`
 
@@ -211,7 +214,7 @@ When no filters are active and `mapping.is_identity_image_stage()` is true, `app
 
 ---
 
-## 5. Phase 4 — Fractional `1.5×` `DynamicRes`, Rejected Approximations & New Benchmarks
+## 5. Phase 4 — Fractional `1.5×` `DynamicRes`, Rejected Approximations & New Benchmarks *(Pending)*
 
 ### 4.1 Intermediate `1.5×` (`2/3` Scale) `DynamicRes` Step
 
@@ -262,3 +265,50 @@ Every phase in this plan must preserve:
    - `cargo clippy --workspace --all-targets -- -D warnings`.
    - `cargo check -p xaos-desktop --no-default-features` and `cargo check -p xaos-desktop --features gui`.
    - 3 warm runs each of `./target/release/xaos-rs --speedtest` and `./target/release/xaos-rs --speedtest-full` confirming zero regressions vs. `aba4e24`.
+
+---
+
+## 7. Implementation Results (`7c64aa0`)
+
+Phases 1–3 landed in commit `7c64aa0` (*Implement Phases 1-3 of performance-tuning-2*, 11 files changed, `+1,607 / -644` including this plan). **Phase 4 (`1.5×` `DynamicRes` and the two new `--speedtest-full` workloads) remains pending.**
+
+### Key Implementation Notes
+
+- **Phase 1:** Converted `ReferenceOrbit` to interleaved `z_re_im: Vec<[f64; 2]>` / `z_minus_z0: Vec<[f64; 2]>`, replaced heap BLA level metadata with inline `levels: [(u32, u32); MAX_BLA_LEVELS]` (`MAX_BLA_LEVELS = 24`), compacted `BlaNode` to 48 B, and rewrote `evaluate_4_samples_unscaled` / `evaluate_4_samples_rescaled` with zero-spill 4→2→1 lockstep SIMD cascades and cold 1-lane tail wrappers.
+- **Phase 2:** Enabled `MAX_IN_FLIGHT_ZOOM_GENS = 2` in `crates/xaos-desktop/src/gui/app.rs` and added `render_worker_pipelined_2_deep_stream_advances_and_settles_cleanly` in `crates/xaos-desktop/src/gui/render_thread.rs`.
+- **Phase 3:** Added `prev_pixels`, `dirty_rows`, `dirty_cols`, incremental span-copy/mirror/gap-fill pixel reuse in `crates/xaos-core/src/zoom/{mod,transfer}.rs`, bit-for-bit parity test `incremental_pixel_resolve_matches_full_resolve_bit_for_bit`, and `FilterPipeline::passthrough_if_identity(mapping)`.
+  - **4K `discrete_zero_phase` gate:** Full parallel `resolve_pixels()` costs `0.73–1.42 ms` on single-LUT discrete zero-phase coloring vs. `3.67–7.07 ms` on smooth/phase-cycled/non-fast-path coloring. Gating `incremental_pixels` off when `discrete_zero_phase` is true eliminated an initial `+0.7 ms` 4K DP regression and beat `aba4e24` by `0.7–1.2 ms`.
+
+### `--speedtest-full` Comparison (`aba4e24` vs. `7c64aa0`, 3 warm runs)
+
+| Workload | `aba4e24` | `7c64aa0` | Change |
+| --- | --- | --- | --- |
+| `4K DP zoom (3840×2160)` | `10.23–10.93 ms/frame` (`91.5–97.8 FPS`) | **`9.51–9.70 ms/frame` (`103.1–105.1 FPS`)** | **−0.7 to −1.2 ms faster** |
+| `DP continuous zoom (800×600)` | `0.77–0.87 ms/frame` (`1,149–1,292 FPS`) | **`0.69–0.70 ms/frame` (`1,419.7–1,451.5 FPS`)** | **−10% to −20%** |
+| `Perturbation + BLA (1e-40)` | `0.91–0.98 ms/frame` (`1,015–1,102 FPS`) | **`0.83–0.87 ms/frame` (`1,154–1,204 FPS`)** | **−9% to −11%** |
+| `Rescaled 4-wide (1e-180)` | `79.3–81.2 Mpix/s` | **`85.21–86.32 Mpix/s`** | **+6% to +7%** |
+| `BurningShip` pert (`1e-40`) | `3.11–3.23 ms/frame` (`310–321 FPS`) | **`2.50–2.61 ms/frame` (`383.7–399.3 FPS`)** | **−19% to −20%** |
+| `Aux+DE` `Mandel` / `Mandel9` | `2.11–2.15 ms` / `6.24–7.44 ms` | **`1.80–1.93 ms` / `6.08–6.23 ms`** | **−10% to −15%** / faster |
+| `4K RGBA pack` | `0.91–0.98 ms/frame` (`32.2–34.8 GiB/s`) | **`0.89 ms/frame` (`35.4–35.6 GiB/s`)** | Faster |
+| `BigFixed` orbit (`1e-220`, 20k) | `6.65–6.89 ms` (`2.90–3.01 Miter/s`) | **`6.50–6.60 ms` (`3.03–3.08 Miter/s`)** | Slightly faster |
+
+### Interactive Zoom Results at `(-1.156961128768182253413, -0.302246083762273795121)` (`step = 0.976`, 20 frames)
+
+| Resolution | Mode | `f64` (pre-pert) `zoom` / `zoom+pack` | `Pert @ 4.67e-13` `zoom` / `zoom+pack` | `Pert` vs `f64` |
+| --- | --- | --- | --- | --- |
+| `1280×800` | smooth | `6.75 ms` / `6.84 ms` (146.2 FPS) | `5.49 ms` / `5.56 ms` (179.9 FPS) | **1.23× faster** |
+| `1280×800` | iter | `6.61 ms` / `6.70 ms` (149.2 FPS) | `5.43 ms` / `5.52 ms` (181.1 FPS) | **1.21× faster** |
+| `2560×1600` | smooth | `21.95 ms` / `22.40 ms` (44.6 FPS) | `18.19 ms` / `18.60 ms` (53.8 FPS) | **1.20× faster** |
+| `2560×1600` | iter | `21.94 ms` / `22.37 ms` (44.7 FPS) | `17.26 ms` / `17.69 ms` (56.5 FPS) | **1.26× faster** |
+| `3024×1964` | smooth | `28.42 ms` / `29.03 ms` (34.4 FPS) | `24.49 ms` / `25.10 ms` (39.8 FPS) | **1.16× faster** |
+| `3024×1964` | iter | `27.86 ms` / `28.49 ms` (35.1 FPS) | `23.64 ms` / `24.27 ms` (41.2 FPS) | **1.17× faster** |
+
+*(Pre-pert `f64` used `span = 3e-10` at `1280×800`/`2560×1600` and `5e-10` at `3024×1964` so `pert=false` in all three.)*
+
+### Verification
+
+- `cargo test --workspace --release`: **237 passed, 0 failed, 1 ignored** (`xaos-core`: 170 passed, 1 ignored; `xaos-desktop`: 67 passed).
+- `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+- `cargo check -p xaos-desktop --no-default-features` and `--features gui`: clean.
+- ARM64 assembly check (`evaluate_4_samples_unscaled`): pure `.2d` NEON (`fmul.2d`, `fadd.2d`, `fsub.2d`), zero hot-loop stack spills, inline `(offset, len)` BLA probe with 48 B node stride, single `ld1r.2d` interleaved orbit load.
+- Invariants: zero `unsafe` outside `crates/xaos-core/src/zoom/worker_pool.rs`; `crates/xaos-core/Cargo.toml` has zero dependencies.

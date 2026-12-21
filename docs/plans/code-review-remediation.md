@@ -1,6 +1,7 @@
 # Code Review & Remediation Plan
 
 **Date:** 2026-12-20  
+**Status:** Completed (Phases 0–6 implemented in commit `7ede824` — *Implement code review remediation across core and desktop (Phases 0-6)*; followed by [code-review-remediation-2.md](code-review-remediation-2.md))  
 **Scope:** Full workspace review (~53,024 LOC across `crates/xaos-core`, `crates/xaos-desktop`, and `types/xaos.d.ts`), cross-checked against the original `XaoS/` C++ sources  
 **Constraint:** Zero performance regressions (all changes must preserve or improve framebuffer, SIMD, perturbation/BLA, and DP throughput)
 
@@ -28,15 +29,15 @@ A full line-by-line review was conducted across six subsystems:
 
 ### Phase Overview
 
-| Phase | Focus | Severity | Subsystems | Net Performance Impact |
-| --- | --- | --- | --- | --- |
-| [Phase 0](#phase-0--soundness-deadlocks-panics--data-loss-critical--p0) | Soundness, deadlocks, panics & data loss | Critical (P0) | `worker_pool`, `render_thread`, `boa_runtime`, `scene/json`, `palette/lut`, `filters`, `prefs_dialog` | Neutral |
-| [Phase 1](#phase-1--deep-zoom-perturbation-reference-orbit-bla--bigfixed-correctness-critical--high) | Deep-zoom perturbation, orbit, BLA & `BigFixed` correctness | Critical / High | `perturbation`, `orbit`, `bla`, `bigfixed` | Neutral to faster (`hypot` outside loops, `u`-space compare) |
-| [Phase 2](#phase-2--zoom-engine-boundary-tracing--fractal-formula-parity-with-xaos-critical--high) | Zoom engine, boundary tracing & XaoS formula parity | Critical / High | `zoom/`, `btrace`, `fractal/symmetry`, `fractal/kernels/`, `orbit_trace`, `julia_preview` | Neutral to faster (fixed symmetry pairing) |
-| [Phase 3](#phase-3--palette-coloring-modes--image-filter-pipeline-parity-high--medium) | Palette, coloring modes & filter pipeline parity | High / Medium | `filters/`, `palette/` | Faster (skips wasted AA on Stereogram/Starfield) |
-| [Phase 4](#phase-4--navigation-overlays-sceneconfig-io-scripting--desktop-ux-correctness-high--medium) | Navigation, rotation, overlays, I/O, scripting & UI correctness | High / Medium | `nav/`, `overlay/`, `scene/`, `scripting/`, `xaos-desktop/` | Neutral to faster (debounced seek, clamped `dt`) |
-| [Phase 5](#phase-5--zero-regression-performance-improvements--allocation-elimination) | Hot-path & per-frame allocation elimination | Medium | Core engine, filters, palette, UI loop | **Significantly faster & lower GC/alloc pressure** |
-| [Phase 6](#phase-6--deduplication-dead-code-pruning--rust-idioms--clippy-hygiene) | Zero-cost deduplication, dead-code pruning & Clippy cleanliness | Low / Medium | Workspace-wide | Faster (`perturbation.rs` monomorphization removes per-iter `match`) |
+| Phase | Focus | Severity | Subsystems | Net Performance Impact | Status |
+| --- | --- | --- | --- | --- | --- |
+| [Phase 0](#phase-0--soundness-deadlocks-panics--data-loss-critical--p0) | Soundness, deadlocks, panics & data loss | Critical (P0) | `worker_pool`, `render_thread`, `boa_runtime`, `scene/json`, `palette/lut`, `filters`, `prefs_dialog` | Neutral | Completed (`7ede824`) |
+| [Phase 1](#phase-1--deep-zoom-perturbation-reference-orbit-bla--bigfixed-correctness-critical--high) | Deep-zoom perturbation, orbit, BLA & `BigFixed` correctness | Critical / High | `perturbation`, `orbit`, `bla`, `bigfixed` | Neutral to faster (`hypot` outside loops, `u`-space compare) | Completed (`7ede824`) |
+| [Phase 2](#phase-2--zoom-engine-boundary-tracing--fractal-formula-parity-with-xaos-critical--high) | Zoom engine, boundary tracing & XaoS formula parity | Critical / High | `zoom/`, `btrace`, `fractal/symmetry`, `fractal/kernels/`, `orbit_trace`, `julia_preview` | Neutral to faster (fixed symmetry pairing) | Completed (`7ede824`) |
+| [Phase 3](#phase-3--palette-coloring-modes--image-filter-pipeline-parity-high--medium) | Palette, coloring modes & filter pipeline parity | High / Medium | `filters/`, `palette/` | Faster (skips wasted AA on Stereogram/Starfield) | Completed (`7ede824`) |
+| [Phase 4](#phase-4--navigation-overlays-sceneconfig-io-scripting--desktop-ux-correctness-high--medium) | Navigation, rotation, overlays, I/O, scripting & UI correctness | High / Medium | `nav/`, `overlay/`, `scene/`, `scripting/`, `xaos-desktop/` | Neutral to faster (debounced seek, clamped `dt`) | Completed (`7ede824`) |
+| [Phase 5](#phase-5--zero-regression-performance-improvements--allocation-elimination) | Hot-path & per-frame allocation elimination | Medium | Core engine, filters, palette, UI loop | **Significantly faster & lower GC/alloc pressure** | Completed (`7ede824`) |
+| [Phase 6](#phase-6--deduplication-dead-code-pruning--rust-idioms--clippy-hygiene) | Zero-cost deduplication, dead-code pruning & Clippy cleanliness | Low / Medium | Workspace-wide | Faster (`perturbation.rs` monomorphization removes per-iter `match`) | Completed (`7ede824`) |
 
 ### Performance Guardrails & Verification Protocol
 
@@ -475,3 +476,19 @@ cargo clippy --workspace --all-targets -- -D warnings
 # 4. Performance regression gate (compare against pre-Phase-0 baseline)
 cargo run --release -- --speedtest
 ```
+
+---
+
+## Implementation Summary (`7ede824`)
+
+All phases (0–6) landed in commit `7ede824` (*Implement code review remediation across core and desktop (Phases 0-6)*, 84 files changed, `+3,694 / -15,963` including this plan and removing 7 unlinked bundled tutorials). Follow-up findings are tracked and implemented in [code-review-remediation-2.md](code-review-remediation-2.md).
+
+- **Phase 0:** Worker pool bounds/fallback/panic safety, render-thread shutdown condvar race fix, isolated Boa REPL bridge & async rejection tracking, JSON nesting limit, palette stop guard, filter `NaN`/dimension checks, and bookmark sync.
+- **Phase 1:** Julia `z_minus_z0` rebasing, $u$-space Zhuoran checks, rescaled perturbation guards, `NaN`-propagating lanes, BLA norm bounds, and `BigFixed` overflow/normalization fixes.
+- **Phase 2:** Zoom scheduler/aux/cancel fixes, DP `pair_symmetric_slots` mirror bounds, `btrace` real-axis seeding, `BigFixed::is_zero`, and XaoS formula/periodicity/pole parity fixes.
+- **Phase 3:** `ThreeD` interior height & bottom anchoring, symmetric `EdgeMode::Xaos1`, `Starfield` wrap, temporal blur reset, `SmoothLog` threshold, cycle-mod precision, and `.pal` line-0 `interior_rgb` preservation.
+- **Phase 4:** Navigation/snapshot/URL/bookmark fixes, Liang-Barsky overlay clipping, scripting recorder & focus-gating fixes, prefs locale reset, and `--no-default-features` `cfg` gating.
+- **Phase 5:** Zero-alloc orbit scratch & `worker_pool` chunk iterators, stack `sub_to_f64`, `MAX_KEYFRAME_BYTES`, `OnceLock` sRGB LUT, fused `MotionBlur`, tiled `ThreeD` transpose, in-place `Stereogram`, and $O(N + S)$ gradient LUT.
+- **Phase 6:** Removed `xaos_core::mandelbrot` facade and 7 unlinked bundled tutorials, cleared remaining Clippy warnings (`-D warnings`), and updated tutorial subtitle dict assertion (`>750`; `791` active).
+
+**Verified at `7ede824`:** 195 tests passing (139 `xaos-core` + 1 ignored, 56 `xaos-desktop`), `cargo clippy --workspace --all-targets -- -D warnings` clean, optional feature matrix clean (`--no-default-features` and `--features gui`), and zero `--speedtest` regressions (800×600 warm median: RGBA pack `0.05 ms`, RGBA memcpy `0.03 ms`, 4-wide SIMD `1,459.7 Miter/s`, Perturbation+BLA `1.03 ms`, DP continuous zoom `0.90 ms`).

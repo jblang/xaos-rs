@@ -1,8 +1,9 @@
 # Performance Tuning Plan & Optimization History
 
 **Date:** 2026-12-20  
+**Status:** Completed (Phases 1–4 implemented in commits `e0151c6` and `237e99e`; followed by `aba4e24` and [performance-tuning-2.md](performance-tuning-2.md))  
 **Baseline Commit:** `7ede824` (`Implement code review remediation across core and desktop (Phases 0-6)`)  
-**Related Docs:** [architecture.md](../architecture.md) · [algorithms.md](../algorithms.md) · [code-review-remediation-2.md](code-review-remediation-2.md) · [12-gpu-compute-backend.md](12-gpu-compute-backend.md) · [HANDOFF.md](HANDOFF.md)
+**Related Docs:** [architecture.md](../architecture.md) · [algorithms.md](../algorithms.md) · [code-review-remediation-2.md](code-review-remediation-2.md) · [performance-tuning-2.md](performance-tuning-2.md) · [12-gpu-compute-backend.md](12-gpu-compute-backend.md) · [HANDOFF.md](HANDOFF.md)
 
 This plan serves two purposes:
 1. **Background & Institutional Memory:** Captures the foundational architectural performance pivot in commit `9f63124` (and how it intentionally departed from 1996 C/C++ XaoS, with concrete tradeoffs), followed by every subsequent optimization through `7ede824`.
@@ -20,6 +21,7 @@ This plan serves two purposes:
 6. [Phase 3 — Deeper SIMD & Arbitrary-Precision Throughput](#6-phase-3--deeper-simd--arbitrary-precision-throughput)
 7. [Phase 4 — Expanded `--speedtest` Coverage & Regression Guardrails](#7-phase-4--expanded---speedtest-coverage--regression-guardrails)
 8. [Core Performance Invariants](#8-core-performance-invariants)
+9. [Implementation Summary (`237e99e` & Follow-up `aba4e24`)](#9-implementation-summary-237e99e--follow-up-aba4e24)
 
 ---
 
@@ -98,7 +100,7 @@ Always compare release builds using the **median of 3 warm back-to-back runs** (
 
 ---
 
-## 4. Phase 1 — Immediate Hot-Path & Frame-Loop Wins
+## 4. Phase 1 — Immediate Hot-Path & Frame-Loop Wins *(Completed in `e0151c6` / `237e99e`)*
 
 *(Already detailed in [code-review-remediation-2.md](code-review-remediation-2.md) Phase 4.2 & Phase 5 — execute together with or immediately after Pass 2 correctness fixes.)*
 
@@ -117,7 +119,7 @@ Always compare release builds using the **median of 3 warm back-to-back runs** (
 
 ---
 
-## 5. Phase 2 — Scratch-Buffer Reuse & HiDPI/4K Scaling
+## 5. Phase 2 — Scratch-Buffer Reuse & HiDPI/4K Scaling *(Completed in `237e99e`)*
 
 Several remaining per-frame or per-task allocations were left untouched in Pass 1 Phase 5 and matter most at HiDPI / 4K resolutions:
 
@@ -135,7 +137,7 @@ Several remaining per-frame or per-task allocations were left untouched in Pass 
 
 ---
 
-## 6. Phase 3 — Deeper SIMD & Arbitrary-Precision Throughput
+## 6. Phase 3 — Deeper SIMD & Arbitrary-Precision Throughput *(Completed in `237e99e`)*
 
 1. **4-wide lockstep rescaled perturbation (`fractal/perturbation.rs`):**
    - Below `half_width < 1e-130`, evaluate 4 pixels in lockstep in $u$-space (`u = dz / s`) with active/stashed bitmasks and vectorized BLA queries, promoting individual lanes as they cross `UNSCALE_MAG_THRESHOLD = 1e-110`.
@@ -150,7 +152,7 @@ Several remaining per-frame or per-task allocations were left untouched in Pass 
 
 ---
 
-## 7. Phase 4 — Expanded `--speedtest` Coverage & Regression Guardrails
+## 7. Phase 4 — Expanded `--speedtest` Coverage & Regression Guardrails *(Completed in `237e99e`)*
 
 Extend [`crates/xaos-desktop/src/gui/speedtest.rs`](../../crates/xaos-desktop/src/gui/speedtest.rs) with an optional `--speedtest-full` flag (leaving default `--speedtest` fast and directly comparable to `7ede824`):
 
@@ -175,3 +177,23 @@ Every change in Phases 1–4 must preserve:
 4. **Zero-cost default path** — keep `kernels/aux.rs` separate from default kernels and keep `SampleAux` unallocated when unused.
 5. **BLA fast reject** — keep `dz_mag2 < bla.max_r_z_sq` ahead of `BlaTable` memory loads.
 6. **Verification gates** — every phase passes `cargo test --workspace --release`, `cargo clippy --workspace --all-targets -- -D warnings`, `--no-default-features` + `--features gui` checks, and 3 warm `--speedtest` runs showing zero regressions vs. `7ede824`.
+
+---
+
+## 9. Implementation Summary (`237e99e` & Follow-up `aba4e24`)
+
+- **Phase 1 (`e0151c6` + `237e99e`):** Pre-blur `MotionBlur` caching, `fast_hypot` and early-handoff ordering, monomorphized 4-wide general perturbation, Julia Explorer preview caching, and lazy `toSceneJson()` landed in `e0151c6`. Early-return and `retain_mut` in `VirtualClock::tick` landed in `237e99e`.
+- **Phase 2 (`237e99e`):** Reused scratch buffers across `scheduler`/`cols`/`rows`, `btrace`, adaptive AA edge mask, and `stereogram`; deferred eager palette/coloring resolves before `render_frame`; shared a precomputed log-height plane across `Edge` (Sobel), `Emboss`, and `ThreeD`; tuned 4K sample copy bands; and vectorized/parallelized RGBA8 packing.
+- **Phase 3 (`237e99e`):** Added `max_r_z` rescaled BLA fast-reject, split and streamlined 4-wide lockstep rescaled/unscaled perturbation, added 4-wide SIMD periodicity in `MandelbrotEvaluator` and 4-step unrolled rollback in `multibrot::run_4`, and accelerated deep `BigFixed` arithmetic via direct equal-precision slices, zero-limb trimming, inline `pow2_f64`, and **2-guard-limb truncated schoolbook** multiplication (selected over Karatsuba).
+- **Phase 4 (`237e99e`):** Added `--speedtest-full` covering 4K DP/pack, rescaled `1e-180` perturbation, `BurningShip` perturbation, `Aux+DE` (`Mandel`/`Mandel9`), filter stack, and deep `BigFixed` orbit throughput (`1e-220`, 20k iters).
+- **Follow-up (`aba4e24`):** Eliminated continuous zoom chugging after perturbation activates via deferred settled passes, zoom pacing, `needs_settled_reset`, incomplete exhaustion recovery, tighter high-iteration deadline chunks, and fast perturbation pre-checks. Subsequent Retina/HiDPI 60 FPS work moved into [performance-tuning-2.md](performance-tuning-2.md).
+
+### Verified `--speedtest` Progression (`7ede824` → `aba4e24`, 800×600 warm runs)
+
+| Workload | `7ede824` Baseline | `aba4e24` |
+| --- | --- | --- |
+| RGBA pack (upload prep) | `0.05 ms/frame` (`18,863 FPS`) | `0.03–0.04 ms/frame` (`27,013–29,839 FPS`) |
+| RGBA memcpy | `0.03 ms/frame` (`32,794 FPS`) | `0.03–0.04 ms/frame` (`27,743–33,842 FPS`) |
+| `f64` 4-wide SIMD (1 thread) | `1,459.7 Miter/s` (`10.40 Mpix/s`) | `1,843.5–1,929.8 Miter/s` (`13.13–13.75 Mpix/s`) |
+| Perturbation + BLA (`1e-40`) | `1.00–1.03 ms/frame` (`975–1,001 FPS`) | `0.91–0.98 ms/frame` (`1,015–1,102 FPS`) |
+| DP continuous zoom (40 frames) | `0.84–0.90 ms/frame` (`1,116–1,190 FPS`) | `0.77–0.87 ms/frame` (`1,149–1,292 FPS`) |
