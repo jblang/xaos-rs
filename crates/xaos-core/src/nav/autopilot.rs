@@ -392,6 +392,19 @@ impl Autopilot {
         height: usize,
         dt_secs: f64,
     ) -> bool {
+        self.step_viewport_rotated(viewport, width, height, dt_secs, 0.0)
+    }
+
+    /// Like [`Self::step_viewport`], rotating the steered screen target offset by `angle_rad`
+    /// when exact analytic rotation is active.
+    pub fn step_viewport_rotated(
+        &mut self,
+        viewport: &mut Viewport,
+        width: usize,
+        height: usize,
+        dt_secs: f64,
+        angle_rad: f64,
+    ) -> bool {
         if !self.config.enabled || width == 0 || height == 0 || !dt_secs.is_finite() || dt_secs <= 0.0
         {
             return false;
@@ -408,7 +421,13 @@ impl Autopilot {
                 let factor = speed.powf(steps);
                 let mx = self.target_norm.0 * width as f64;
                 let my = self.target_norm.1 * height as f64;
-                let (dx, dy) = viewport.pixel_offset(mx, my, width, height);
+                let (vx, vy) = viewport.pixel_offset(mx, my, width, height);
+                let (dx, dy) = if angle_rad != 0.0 && angle_rad.is_finite() {
+                    let (sin_a, cos_a) = angle_rad.sin_cos();
+                    (vx * cos_a + vy * sin_a, -vx * sin_a + vy * cos_a)
+                } else {
+                    (vx, vy)
+                };
                 viewport.zoom_toward_offset(dx, dy, factor);
                 true
             }

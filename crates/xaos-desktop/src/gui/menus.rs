@@ -384,7 +384,7 @@ impl CommandPalette {
             return None;
         }
 
-        let mut matches = commands.search(&self.query);
+        let mut matches = commands.search_localized(&self.query, localizer);
         matches.truncate(20);
         let count = matches.len();
         if count == 0 {

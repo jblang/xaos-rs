@@ -1701,3 +1701,238 @@ fn phase2_formula_symmetry_btrace_and_pole_parity() {
     assert!(!pole4[0].is_interior());
     assert_eq!(pole4[0].iter, 0);
 }
+
+#[test]
+fn pass2_phase1_orbit_extend_landing_and_mandel9_overflow() {
+    // 1. ReferenceOrbit::extend after landing-step escape must not duplicate the landing point.
+    let cx = BigFixed::from_f64(0.5, 4);
+    let cy = BigFixed::zero(4);
+    let mut extended = ReferenceOrbit::compute(&cx, &cy, 4, 4.0);
+    assert!(!extended.escaped);
+    extended.extend(10, 4.0);
+    let fresh = ReferenceOrbit::compute(&cx, &cy, 10, 4.0);
+    assert_eq!(extended.escaped, fresh.escaped);
+    assert_eq!(extended.z_re.len(), fresh.z_re.len());
+    for (i, (&a, &b)) in extended.z_re.iter().zip(fresh.z_re.iter()).enumerate() {
+        assert_eq!(a, b, "z_re mismatch at index {i}");
+    }
+
+    // 2. Mandel9 at c = (0.98, 0.0), bailout_sq = 1e5 must escape (no add_mag_into wrap cycle).
+    let mx = BigFixed::from_f64(0.98, 4);
+    let my = BigFixed::zero(4);
+    let m9 = ReferenceOrbit::compute_for_formula(
+        PerturbFormula::Mandel9,
+        &FractalMode::Parameter,
+        &mx,
+        &my,
+        100,
+        1e5,
+        None,
+    )
+    .unwrap();
+    assert!(m9.escaped, "Mandel9 at c=(0.98,0) with bailout=1e5 must escape");
+
+    let mut spec = FractalSpec::for_formula(FormulaId::Mandel9);
+    spec.max_iterations = 100;
+    spec.bailout_sq = 1e5;
+    let pal = TrueColorPalette::xaos_default();
+    assert_ne!(
+        evaluate_bigfixed_for_spec(&spec, &mx, &my, &pal),
+        pal.interior()
+    );
+}
+
+#[test]
+fn pass2_phase1_deep_de_and_julia_mandel9_de_stay_valid() {
+    // 1. Deep-zoom DE across escaped reference ref_max & unscaled/rescaled boundary matches scalar.
+    let cx = BigFixed::from_decimal_str("-0.75", 10).unwrap();
+    let cy = BigFixed::from_decimal_str("0.1", 10).unwrap();
+    let orbit = ReferenceOrbit::compute(&cx, &cy, 80, 256.0);
+    let eval_scaled = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 1e-150, 80, 256.0, None);
+    let eval_unscaled = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 1.0, 80, 256.0, None);
+    let (s1, a1) = eval_scaled.evaluate_sample_with_de(1e-150, 2e-150, 1e-152);
+    let (s2, a2) = eval_unscaled.evaluate_sample_with_de(1e-150, 2e-150, 1e-152);
+    assert_eq!(s1.iter, s2.iter);
+    if !s1.is_interior() && a1.dist_est > 0.0 && a2.dist_est > 0.0 {
+        let ratio = (a1.dist_est as f64) / (a2.dist_est as f64);
+        assert!(
+            ratio > 0.5 && ratio < 2.0,
+            "rescaled vs unscaled DE diverged: scaled={}, unscaled={}",
+            a1.dist_est,
+            a2.dist_est
+        );
+    }
+
+    // 2. Deep Mandel9 Julia DE at span = 1e-220 stays finite and non-zero for an escaping pixel
+    //    starting near (but not exactly on) the critical point z = 0.
+    let seed_re = BigFixed::from_f64(0.5, 16);
+    let seed_im = BigFixed::from_f64(0.5, 16);
+    let z0_re = BigFixed::from_f64(0.15, 16);
+    let z0_im = BigFixed::from_f64(0.0, 16);
+    let mode = FractalMode::Julia { seed_re, seed_im };
+    let j_orbit = ReferenceOrbit::compute_for_formula(
+        PerturbFormula::Mandel9,
+        &mode,
+        &z0_re,
+        &z0_im,
+        200,
+        256.0,
+        None,
+    )
+    .unwrap();
+    let j_eval = PerturbationEvaluator::new(&j_orbit, 0.0, 0.0, 1e-220, 200, 256.0, None);
+    let (js, ja) = j_eval.evaluate_sample_with_de(1e-220, 0.0, 1e-222);
+    assert!(!js.is_interior(), "expected Mandel9 Julia pixel to escape");
+    assert!(
+        ja.dist_est.is_finite() && ja.dist_est > 0.0,
+        "expected non-zero Mandel9 Julia DE at 1e-220, got {}",
+        ja.dist_est
+    );
+}
+
+#[test]
+fn pass2_phase1_evaluate_4_samples_nan_lane_matches_scalar() {
+    let cx = BigFixed::from_f64(-0.75, 4);
+    let cy = BigFixed::from_f64(0.1, 4);
+    let orbit = ReferenceOrbit::compute(&cx, &cy, 64, 4.0);
+    let eval = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 1.0, 64, 4.0, None);
+    for nan_lane in 0..4 {
+        let mut dx = [0.01_f64; 4];
+        dx[nan_lane] = f64::NAN;
+        let out = eval.evaluate_4_samples(dx, [0.01; 4]);
+        let scalar = eval.evaluate_sample(f64::NAN, 0.01);
+        assert_eq!(out[nan_lane].iter, scalar.iter, "lane {nan_lane} iter mismatch");
+    }
+}
+
+#[test]
+fn pass2_phase2_formula_bailouts_cardioid_and_palette_accuracy() {
+    use crate::palette::{
+        color_sample, ColoringSpec, OutColorMode, PaletteAlgorithm,
+        InterpolationSpace,
+    };
+
+    // Trice and Mlambda default bailout_sq == 4.0 (XaoS parity).
+    assert_eq!(FormulaId::Trice.meta().default_bailout_sq, 4.0);
+    assert_eq!(FormulaId::Mlambda.meta().default_bailout_sq, 4.0);
+
+    // aux.rs cardioid shortcut respects bailout_sq < 4.0.
+    let mut spec = FractalSpec::for_formula(FormulaId::Mandel);
+    spec.max_iterations = 50;
+    spec.bailout_sq = 1.0;
+    let ev_aux = FormulaEvaluator::from_spec(&spec, 1e-6);
+    // c = (-0.5, 0.0) is in the main cardioid, but with bailout_sq = 1.0, z_1 = -0.5, z_2 = -0.25...
+    // c = (0.0, 0.99) is outside cardioid; c = (-1.1, 0.0) is in period-2 bulb with |c|^2 = 1.21 >= 1.0.
+    let (s_aux, _) = ev_aux.evaluate_sample_with_aux(-1.1, 0.0, true);
+    let s_std = ev_aux.evaluate_sample(-1.1, 0.0, true);
+    assert_eq!(s_aux.is_interior(), s_std.is_interior());
+    assert!(!s_aux.is_interior(), "bailout_sq=1.0 must not trigger period-2 bulb shortcut");
+
+    // Magnet convergence near z = 1 with coarse periodicity tolerance must not falsely flag interior.
+    let mut m_spec = FractalSpec::for_formula(FormulaId::Magnet);
+    m_spec.max_iterations = 64;
+    let m_peri = FormulaEvaluator::from_spec(&m_spec, 0.5);
+    let m_noperi = FormulaEvaluator::from_spec(&m_spec, 0.0);
+    let s_mp = m_peri.evaluate_sample(0.5, 0.5, true);
+    let s_mn = m_noperi.evaluate_sample(0.5, 0.5, false);
+    assert_eq!(s_mp.is_interior(), s_mn.is_interior());
+
+    // IterPlusRealDivImag precision at high iter & Mandel9 large |z|.
+    let pal = TrueColorPalette::ocean_fire();
+    let sample_hi = FractalSample::exterior_discrete(20_000_001);
+    let sample_mod = FractalSample::exterior_discrete(20_000_001 % (pal.cycle_len() as u32));
+    let coloring = ColoringSpec {
+        out_mode: OutColorMode::IterPlusRealDivImag,
+        ..ColoringSpec::default()
+    };
+    let aux = AuxSample {
+        z_re: 1.5,
+        z_im: 2.0,
+        c_re: 0.0,
+        c_im: 0.0,
+        dist_est: -1.0,
+    };
+    assert_eq!(
+        color_sample(&pal, sample_hi, Some(aux), &coloring, 30_000_000, 0.0),
+        color_sample(&pal, sample_mod, Some(aux), &coloring, 30_000_000, 0.0)
+    );
+
+    // SmoothLog uses explicit xaos_65k_scaling flag (not cycle_len >= 32_768).
+    let custom_32k = TrueColorPalette::from_stops_in_space(
+        &[[0, 0, 255], [255, 255, 0]],
+        16_384,
+        InterpolationSpace::Srgb,
+    );
+    assert!(!custom_32k.uses_xaos_65k_scaling());
+    let (_, proc_65k) =
+        crate::palette::generate_procedural_palette(42, PaletteAlgorithm::Xaos0, InterpolationSpace::Srgb);
+    assert!(proc_65k.uses_xaos_65k_scaling());
+    let (_, proc_c256) = crate::palette::generate_procedural_palette_with_c256(
+        42,
+        PaletteAlgorithm::Xaos0,
+        InterpolationSpace::Srgb,
+        true,
+    );
+    assert!(!proc_c256.uses_xaos_65k_scaling());
+    assert!(proc_c256.len() <= 255);
+}
+
+#[test]
+fn pass2_phase5_evaluate_4_samples_general_const_matches_scalar() {
+    let formulas = [
+        (PerturbFormula::Mandel3, 0.25, 0.2, 0.2, 0.1),
+        (PerturbFormula::Mandel4, 0.2, -0.15, 0.2, -0.1),
+        (PerturbFormula::Mandel5, 0.15, 0.2, 0.15, 0.1),
+        (PerturbFormula::Mandel6, -0.2, 0.25, 0.1, 0.15),
+        (PerturbFormula::Mandel9, 0.15, 0.15, 0.2, 0.05),
+        (PerturbFormula::Mbar, -0.5, 0.2, -0.4, 0.2),
+        (PerturbFormula::BurningShip, -1.75, -0.02, -0.5, 0.2),
+    ];
+
+    for (pf, cx_f, cy_f, seed_re_f, seed_im_f) in formulas {
+        for is_julia in [false, true] {
+            for &span in &[1e-10_f64, 1e-150_f64] {
+                let frac = BigFixed::required_frac_limbs(span);
+                let cx = BigFixed::from_f64(cx_f, frac);
+                let cy = BigFixed::from_f64(cy_f, frac);
+                let mode = if is_julia {
+                    FractalMode::Julia {
+                        seed_re: BigFixed::from_f64(seed_re_f, frac),
+                        seed_im: BigFixed::from_f64(seed_im_f, frac),
+                    }
+                } else {
+                    FractalMode::Parameter
+                };
+                let orbit = ReferenceOrbit::compute_for_formula(
+                    pf, &mode, &cx, &cy, 150, 256.0, None,
+                )
+                .unwrap();
+                let scale = if span < 1e-130 { span } else { 1.0 };
+                let eval = PerturbationEvaluator::new(&orbit, 0.0, 0.0, scale, 150, 256.0, None);
+                let dx = [-span, -0.3 * span, 0.0, 0.7 * span];
+                let dy = [0.2 * span, -0.4 * span, 0.0, 0.5 * span];
+                let out4 = eval.evaluate_4_samples(dx, dy);
+                for lane in 0..4 {
+                    let s1 = eval.evaluate_sample(dx[lane], dy[lane]);
+                    assert_eq!(
+                        out4[lane].iter, s1.iter,
+                        "{pf:?} julia={is_julia} span={span:e} lane={lane} iter mismatch"
+                    );
+                    assert_eq!(
+                        out4[lane].is_interior(),
+                        s1.is_interior(),
+                        "{pf:?} julia={is_julia} span={span:e} lane={lane} interior mismatch"
+                    );
+                    if !s1.is_interior() {
+                        assert!(
+                            (out4[lane].smooth_frac - s1.smooth_frac).abs() < 1e-5,
+                            "{pf:?} julia={is_julia} span={span:e} lane={lane} smooth_frac mismatch: {} vs {}",
+                            out4[lane].smooth_frac,
+                            s1.smooth_frac
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

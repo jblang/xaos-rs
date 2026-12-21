@@ -84,6 +84,18 @@ pub enum OverlayPoint {
 impl OverlayPoint {
     /// Projects this point to pixel coordinates `(px, py)` on a `width × height` canvas.
     pub fn project(&self, rect: &ComplexRect, width: f64, height: f64) -> Option<(f64, f64)> {
+        self.project_rotated(rect, width, height, 0.0)
+    }
+
+    /// Projects this point to pixel coordinates `(px, py)`, rotating `Complex` coordinates
+    /// by `angle_rad` to match viewport rotation.
+    pub fn project_rotated(
+        &self,
+        rect: &ComplexRect,
+        width: f64,
+        height: f64,
+        angle_rad: f64,
+    ) -> Option<(f64, f64)> {
         if !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()) {
             return None;
         }
@@ -107,7 +119,13 @@ impl OverlayPoint {
                 }
                 let dx = re.sub_to_f64(&rect.origin_x);
                 let dy = im.sub_to_f64(&rect.origin_y);
-                (dx / span_x + 0.5, dy / span_y + 0.5)
+                let (vx, vy) = if angle_rad != 0.0 && angle_rad.is_finite() {
+                    let (sin_a, cos_a) = angle_rad.sin_cos();
+                    (dx * cos_a - dy * sin_a, dx * sin_a + dy * cos_a)
+                } else {
+                    (dx, dy)
+                };
+                (vx / span_x + 0.5, vy / span_y + 0.5)
             }
         };
         if !(u.is_finite() && v.is_finite()) || u.abs() > 1e6 || v.abs() > 1e6 {
@@ -231,7 +249,11 @@ impl ToastQueue {
 
     /// Pushes a toast notification, dropping the oldest if at [`MAX_TOASTS`].
     pub fn push(&mut self, text: impl Into<String>, duration_secs: f32) {
-        let dur = duration_secs.max(0.1);
+        let dur = if duration_secs.is_finite() {
+            duration_secs.clamp(0.1, 60.0)
+        } else {
+            3.0
+        };
         if self.items.len() >= MAX_TOASTS {
             let overflow = self.items.len() + 1 - MAX_TOASTS;
             self.items.drain(0..overflow);
@@ -290,6 +312,8 @@ pub struct ProjectedGridLine {
     pub is_vertical: bool,
     pub is_axis: bool,
     pub pos_px: f64,
+    pub start_px: (f64, f64),
+    pub end_px: (f64, f64),
     pub label: String,
 }
 
@@ -320,7 +344,7 @@ impl Default for GridOverlay {
 /// Chooses a human-friendly 1/2/5 × 10^exp grid step for `span`.
 fn nice_grid_step(span: f64, target_divisions: usize) -> (f64, i64, i32) {
     let divs = target_divisions.max(2) as f64;
-    let raw = (span / divs).max(1e-300);
+    let raw = (span / divs).max(1e-306);
     let exp = raw.log10().floor() as i32;
     let scale = 10.0_f64.powi(exp);
     let normalized = raw / scale;
@@ -483,9 +507,59 @@ fn format_grid_label(origin: &BigFixed, dx: f64, k: i64, mant: i64, exp: i32, ba
     }
 }
 
+fn clip_segment_to_rect(
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    width: f64,
+    height: f64,
+) -> Option<((f64, f64), (f64, f64))> {
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let mut t0 = 0.0_f64;
+    let mut t1 = 1.0_f64;
+    for (p, q) in [(-dx, x0), (dx, width - x0), (-dy, y0), (dy, height - y0)] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 {
+                if t > t1 {
+                    return None;
+                }
+                if t > t0 {
+                    t0 = t;
+                }
+            } else {
+                if t < t0 {
+                    return None;
+                }
+                if t < t1 {
+                    t1 = t;
+                }
+            }
+        }
+    }
+    Some(((x0 + t0 * dx, y0 + t0 * dy), (x0 + t1 * dx, y0 + t1 * dy)))
+}
+
 impl GridOverlay {
     /// Projects visible Cartesian grid lines into pixel coordinates for `rect`.
     pub fn project(&self, rect: &ComplexRect, width: f64, height: f64) -> Vec<ProjectedGridLine> {
+        self.project_rotated(rect, width, height, 0.0)
+    }
+
+    /// Projects visible Cartesian grid lines rotated by `angle_rad` into clipped pixel segments.
+    pub fn project_rotated(
+        &self,
+        rect: &ComplexRect,
+        width: f64,
+        height: f64,
+        angle_rad: f64,
+    ) -> Vec<ProjectedGridLine> {
         if !self.enabled
             || !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite())
         {
@@ -502,12 +576,26 @@ impl GridOverlay {
             return Vec::new();
         }
 
+        let eff_angle = if angle_rad.is_finite() { angle_rad } else { 0.0 };
+        let half_bound = if eff_angle != 0.0 {
+            rect.half_width.hypot(rect.half_height)
+        } else {
+            0.0
+        };
+        let hx = if eff_angle != 0.0 { half_bound } else { rect.half_width };
+        let hy = if eff_angle != 0.0 { half_bound } else { rect.half_height };
+
         let mut lines = Vec::new();
         self.project_axis(
             true,
             &rect.origin_x,
+            hx,
+            hy,
             rect.half_width,
+            rect.half_height,
             width,
+            height,
+            eff_angle,
             step,
             mant,
             exp,
@@ -516,8 +604,13 @@ impl GridOverlay {
         self.project_axis(
             false,
             &rect.origin_y,
+            hy,
+            hx,
+            rect.half_width,
             rect.half_height,
+            width,
             height,
+            eff_angle,
             step,
             mant,
             exp,
@@ -532,40 +625,85 @@ impl GridOverlay {
         is_vertical: bool,
         origin: &BigFixed,
         half: f64,
-        dim_px: f64,
+        other_half: f64,
+        rect_hw: f64,
+        rect_hh: f64,
+        width: f64,
+        height: f64,
+        angle_rad: f64,
         step: f64,
         mant: i64,
         exp: i32,
         out: &mut Vec<ProjectedGridLine>,
     ) {
-        let (base_bf, base_is_zero) = floor_multiple_bigfixed(origin, mant, exp);
-        let base_offset = base_bf.sub_to_f64(origin);
-        let k_start = ((-half - base_offset) / step).floor() as i64;
-        let k_end = ((half - base_offset) / step).ceil() as i64;
+        let mut eff_step = step;
+        let mut eff_mant = mant;
+        let mut eff_exp = exp;
+        let (mut base_bf, mut base_is_zero) = floor_multiple_bigfixed(origin, eff_mant, eff_exp);
+        let mut base_offset = base_bf.sub_to_f64(origin);
+        let mut k_start = ((-half - base_offset) / eff_step).floor() as i64;
+        let mut k_end = ((half - base_offset) / eff_step).ceil() as i64;
         let count = k_end.saturating_sub(k_start).saturating_add(1).max(0) as usize;
-        if count > MAX_GRID_LINES_PER_AXIS * 2 {
-            return;
+        if count > MAX_GRID_LINES_PER_AXIS {
+            let (ns, nm, ne) = nice_grid_step(2.0 * half, self.target_divisions);
+            if ns > 0.0 && ns.is_finite() {
+                eff_step = ns;
+                eff_mant = nm;
+                eff_exp = ne;
+                let (b, z) = floor_multiple_bigfixed(origin, eff_mant, eff_exp);
+                base_bf = b;
+                base_is_zero = z;
+                base_offset = base_bf.sub_to_f64(origin);
+                k_start = ((-half - base_offset) / eff_step).floor() as i64;
+                k_end = ((half - base_offset) / eff_step).ceil() as i64;
+            }
+            let recount = k_end.saturating_sub(k_start).saturating_add(1).max(0) as usize;
+            if recount > MAX_GRID_LINES_PER_AXIS * 2 {
+                return;
+            }
         }
 
-        let span = 2.0 * half;
+        let span_x = 2.0 * rect_hw;
+        let span_y = 2.0 * rect_hh;
+        let (sin_a, cos_a) = angle_rad.sin_cos();
+        let to_screen = |dx: f64, dy: f64| -> (f64, f64) {
+            let (vx, vy) = if angle_rad != 0.0 {
+                (dx * cos_a - dy * sin_a, dx * sin_a + dy * cos_a)
+            } else {
+                (dx, dy)
+            };
+            ((vx / span_x + 0.5) * width, (vy / span_y + 0.5) * height)
+        };
+
         let mut emitted = 0usize;
         for k in k_start..=k_end {
             if emitted >= MAX_GRID_LINES_PER_AXIS {
                 break;
             }
-            let dx = base_offset + k as f64 * step;
-            let u = dx / span + 0.5;
-            if !(-0.001..=1.001).contains(&u) {
+            let offset = base_offset + k as f64 * eff_step;
+            let (raw_start, raw_end, pos_px) = if is_vertical {
+                let p0 = to_screen(offset, -other_half);
+                let p1 = to_screen(offset, other_half);
+                let pos = (offset / span_x + 0.5) * width;
+                (p0, p1, pos)
+            } else {
+                let p0 = to_screen(-other_half, offset);
+                let p1 = to_screen(other_half, offset);
+                let pos = (offset / span_y + 0.5) * height;
+                (p0, p1, pos)
+            };
+            let Some((start_px, end_px)) =
+                clip_segment_to_rect(raw_start.0, raw_start.1, raw_end.0, raw_end.1, width, height)
+            else {
                 continue;
-            }
-            let pos_px = u * dim_px;
+            };
             let is_axis = (base_is_zero && k == 0)
-                || (exp >= -12 && (origin.to_f64() + dx).abs() <= step * 1e-6);
+                || (eff_exp >= -12 && (origin.to_f64() + offset).abs() <= eff_step * 1e-6);
             let label = if self.show_labels {
                 if is_axis {
                     "0".to_string()
                 } else {
-                    format_grid_label(origin, dx, k, mant, exp, base_is_zero)
+                    format_grid_label(origin, offset, k, eff_mant, eff_exp, base_is_zero)
                 }
             } else {
                 String::new()
@@ -574,6 +712,8 @@ impl GridOverlay {
                 is_vertical,
                 is_axis,
                 pos_px,
+                start_px,
+                end_px,
                 label,
             });
             emitted += 1;
@@ -853,5 +993,40 @@ mod tests {
         assert!(!scene.screen_blanked);
         assert!(scene.subtitles.is_empty());
         assert!(scene.lines.is_empty());
+    }
+
+    #[test]
+    fn toast_queue_sanitizes_non_finite_duration() {
+        let mut q = ToastQueue::new();
+        q.push("inf", f32::INFINITY);
+        q.push("nan", f32::NAN);
+        assert_eq!(q.items.len(), 2);
+        for item in &q.items {
+            assert!(item.duration_secs.is_finite() && item.remaining_secs.is_finite());
+        }
+    }
+
+    #[test]
+    fn pass2_phase3_rotated_grid_and_complex_point_projection() {
+        let rect = ComplexRect::from_f64_bounds(-1.0, 1.0, -1.0, 1.0);
+        let pt = OverlayPoint::Complex {
+            re: BigFixed::from_f64(1.0, 4),
+            im: BigFixed::from_f64(0.0, 4),
+        };
+        let (x, y) = pt
+            .project_rotated(&rect, 200.0, 200.0, core::f64::consts::FRAC_PI_2)
+            .unwrap();
+        assert!((x - 100.0).abs() < 1e-6);
+        assert!((y - 200.0).abs() < 1e-6);
+
+        let grid = GridOverlay {
+            enabled: true,
+            ..Default::default()
+        };
+        let lines = grid.project_rotated(&rect, 200.0, 200.0, core::f64::consts::FRAC_PI_4);
+        assert!(!lines.is_empty());
+        for l in &lines {
+            assert!(l.start_px.0.is_finite() && l.end_px.1.is_finite());
+        }
     }
 }

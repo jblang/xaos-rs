@@ -191,7 +191,8 @@ pub fn eval_scalar_with_de(
     let allow_cardioid = p.formula == FormulaId::Mandel
         && !p.is_julia
         && p.z0_offset_re == 0.0
-        && p.z0_offset_im == 0.0;
+        && p.z0_offset_im == 0.0
+        && p.bailout_sq >= 4.0;
 
     let (mut zr, mut zi, pr, pi) = p.init_zp(x, y);
     if allow_cardioid && use_peri && is_in_main_cardioid_or_period2_bulb(pr, pi) {
@@ -516,7 +517,10 @@ where
             mag = rp + ip;
             dist1 = rp - 2.0 * zr + 1.0 + ip;
             rem -= 1;
-            if tracker.check_and_update(zr, zi) {
+            if mag < MAGNET_INF_BAILOUT
+                && dist1 > conv_thresh
+                && tracker.check_and_update(zr, zi)
+            {
                 if dist1 > conv_thresh {
                     zr *= z_scale;
                     zi *= z_scale;
@@ -608,7 +612,7 @@ pub fn eval_scalar_with_aux(
             y,
             1.0,
             use_peri,
-            !p.is_julia && p.z0_offset_re == 0.0 && p.z0_offset_im == 0.0,
+            !p.is_julia && p.z0_offset_re == 0.0 && p.z0_offset_im == 0.0 && p.bailout_sq >= 4.0,
             |zr, zi, rp, ip, pr, pi| {
                 *zi = (*zi * *zr) * 2.0 + pi;
                 *zr = *rp - *ip + pr;
@@ -1479,7 +1483,7 @@ pub fn eval_4_with_aux(
             y,
             1.0,
             use_peri,
-            !p.is_julia && p.z0_offset_re == 0.0 && p.z0_offset_im == 0.0,
+            !p.is_julia && p.z0_offset_re == 0.0 && p.z0_offset_im == 0.0 && p.bailout_sq >= 4.0,
             |zr, zi, rp, ip, pr, pi| {
                 *zi = (*zi * *zr) * 2.0 + pi;
                 *zr = *rp - *ip + pr;

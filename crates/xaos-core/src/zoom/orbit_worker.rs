@@ -404,8 +404,8 @@ pub(super) fn compute_best_reference_orbit_cancellable(
                 for ix in 0..grid_n {
                     let fx = -1.0 + 2.0 * (ix as f64 / denom);
                     let udx = fx * rx;
-                    let dx = cx_off + (udx * cos_r - udy * sin_r);
-                    let dy = cy_off + (udx * sin_r + udy * cos_r);
+                    let dx = cx_off + (udx * cos_r + udy * sin_r);
+                    let dy = cy_off + (-udx * sin_r + udy * cos_r);
                     let (it, exhausted) = eval.evaluate_iterations(dx, dy);
                     let dist2 = dx * dx + dy * dy;
                     let better = match best_score {

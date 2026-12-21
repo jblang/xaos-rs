@@ -140,12 +140,18 @@ impl WorkerPool {
         }
         let mut handles = self.handles.lock().unwrap_or_else(|e| e.into_inner());
         let missing = worker_count.saturating_sub(handles.len());
+        let initial_epoch = if missing > 0 {
+            self.state.job.lock().unwrap_or_else(|e| e.into_inner()).epoch
+        } else {
+            0
+        };
+        let base_idx = handles.len();
         handles.reserve(missing);
         for idx in 0..missing {
             let state = Arc::clone(&self.state);
             match thread::Builder::new()
-                .name(format!("xaos-worker-{}", handles.len() + idx))
-                .spawn(move || worker_loop(state))
+                .name(format!("xaos-worker-{}", base_idx + idx))
+                .spawn(move || worker_loop(state, initial_epoch))
             {
                 Ok(handle) => handles.push(handle),
                 Err(_) => break,
@@ -445,12 +451,12 @@ impl Drop for WorkerPool {
     }
 }
 
-fn worker_loop(state: Arc<PoolState>) {
-    let mut last_epoch = 0u64;
+fn worker_loop(state: Arc<PoolState>, initial_epoch: u64) {
+    let mut last_epoch = initial_epoch;
     loop {
         let (task_ptr, total) = {
             let mut job = state.job.lock().unwrap_or_else(|e| e.into_inner());
-            while !job.shutdown && job.epoch == last_epoch {
+            while !job.shutdown && (job.epoch == last_epoch || job.task_fn.is_null()) {
                 job = state.work_cv.wait(job).unwrap_or_else(|e| e.into_inner());
             }
             if job.shutdown {
@@ -527,5 +533,41 @@ mod tests {
         aux.ensure_len(16);
         aux.z_re.truncate(8);
         pool.par_samples_and_aux_mut(&mut samples, &mut aux, 0, 4, 4, |_y, _s, _a| {});
+    }
+
+    #[test]
+    fn worker_pool_late_spawn_seeds_epoch_and_ignores_null_task() {
+        let state = Arc::new(PoolState {
+            job: Mutex::new(ActiveJob {
+                task_fn: core::ptr::null::<fn(usize)>() as *const TaskFn,
+                total: 0,
+                epoch: 1,
+                panic: None,
+                shutdown: false,
+            }),
+            next_idx: AtomicUsize::new(0),
+            remaining: AtomicUsize::new(0),
+            work_cv: Condvar::new(),
+            done_cv: Condvar::new(),
+        });
+
+        // Spawn one worker seeded at current epoch (1) and one stale at epoch (0);
+        // neither may dereference null `task_fn` or underflow `remaining`.
+        let s1 = Arc::clone(&state);
+        let t1 = thread::spawn(move || worker_loop(s1, 1));
+        let s2 = Arc::clone(&state);
+        let t2 = thread::spawn(move || worker_loop(s2, 0));
+
+        thread::sleep(std::time::Duration::from_millis(10));
+        assert_eq!(state.remaining.load(Ordering::Acquire), 0);
+
+        {
+            let mut job = state.job.lock().unwrap();
+            job.shutdown = true;
+            state.work_cv.notify_all();
+        }
+        t1.join().unwrap();
+        t2.join().unwrap();
+        assert_eq!(state.remaining.load(Ordering::Acquire), 0);
     }
 }

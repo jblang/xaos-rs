@@ -116,9 +116,12 @@ pub fn encode_position_url_with_base(base: &str, state: &SessionState) -> String
     params.push(("formula", state.formula.meta().shortname.to_string()));
 
     if let FractalMode::Julia { seed_re, seed_im } = &state.mode {
+        let jdigits = digits
+            .max(seed_re.frac_limbs().max(seed_im.frac_limbs()) * 20)
+            .min(385);
         params.push(("mode", "julia".to_string()));
-        params.push(("jre", seed_re.to_decimal_string(digits.min(64))));
-        params.push(("jim", seed_im.to_decimal_string(digits.min(64))));
+        params.push(("jre", seed_re.to_decimal_string(jdigits)));
+        params.push(("jim", seed_im.to_decimal_string(jdigits)));
     }
 
     params.push(("x", state.viewport.center_x.to_decimal_string(digits)));
@@ -147,8 +150,29 @@ pub fn encode_position_url_with_base(base: &str, state: &SessionState) -> String
     if (state.calculation.bailout_radius_sq - DEFAULT_BAILOUT_RADIUS_SQ).abs() > 1e-9 {
         params.push(("bailout", format!("{:.8}", state.calculation.bailout_radius_sq)));
     }
+    if !state.calculation.use_periodicity {
+        params.push(("peri", "0".to_string()));
+    }
+    if state.calculation.force_perturbation {
+        params.push(("pert", "1".to_string()));
+    }
 
-    if let Some((seed, algo)) = state.palette.procedural_seed {
+    if let Some(ref custom) = state.palette.custom_spec {
+        let stops_enc = custom
+            .stops
+            .iter()
+            .map(|s| format!("{:.4}@{:02x}{:02x}{:02x}", s.pos, s.rgb[0], s.rgb[1], s.rgb[2]))
+            .collect::<Vec<_>>()
+            .join(",");
+        let int_hex = format!(
+            "{:02x}{:02x}{:02x}",
+            custom.interior_rgb[0], custom.interior_rgb[1], custom.interior_rgb[2]
+        );
+        params.push((
+            "palette",
+            format!("custom:{}:{int_hex}:{stops_enc}", custom.lut_size),
+        ));
+    } else if let Some((seed, algo)) = state.palette.procedural_seed {
         let algo_idx = PaletteAlgorithm::ALL
             .iter()
             .position(|&a| a == algo)
@@ -157,8 +181,69 @@ pub fn encode_position_url_with_base(base: &str, state: &SessionState) -> String
     } else {
         params.push(("palette", state.palette.preset_index.to_string()));
     }
-    if state.palette.interpolation != InterpolationSpace::Srgb {
-        params.push(("interp", state.palette.interpolation.id().to_string()));
+    if state.palette.xaos_c256 {
+        params.push(("c256", "1".to_string()));
+    }
+    if state.palette.cycle_enabled {
+        params.push(("cycle", "1".to_string()));
+    }
+    if (state.palette.cycle_speed - crate::nav::DEFAULT_PALETTE_CYCLE_SPEED).abs() > 1e-4 {
+        params.push(("cyclespd", format!("{:.4}", state.palette.cycle_speed)));
+    }
+    let mut active_filters = Vec::new();
+    if state.filters.edge.enabled {
+        let mode = match state.filters.edge.mode {
+            crate::filters::EdgeMode::Sobel => "edge",
+            crate::filters::EdgeMode::Xaos1 => "edge1",
+            crate::filters::EdgeMode::Xaos2 => "edge2",
+        };
+        active_filters.push(format!("{mode}:{:.3}", state.filters.edge.strength));
+    }
+    if state.filters.emboss.enabled {
+        active_filters.push(format!(
+            "emboss:{:.2}:{:.3}",
+            state.filters.emboss.angle_deg, state.filters.emboss.strength
+        ));
+    }
+    if state.filters.threed.enabled {
+        active_filters.push(format!(
+            "3d:{:.2}:{:.3}",
+            state.filters.threed.elevation_deg, state.filters.threed.height_scale
+        ));
+    } else if state.filters.stereogram.enabled {
+        active_filters.push(format!(
+            "sirds:{:.1}:{:.3}",
+            state.filters.stereogram.eye_separation_px, state.filters.stereogram.depth_scale
+        ));
+    }
+    if state.filters.starfield.enabled {
+        active_filters.push(format!("starfield:{:.4}", state.filters.starfield.density));
+    }
+    if state.filters.antialias.enabled {
+        let mode = match state.filters.antialias.mode {
+            crate::filters::AntialiasMode::Adaptive => "adaptive",
+            crate::filters::AntialiasMode::Ssaa2x2 => "ssaa2x2",
+            crate::filters::AntialiasMode::Ssaa4x4 => "ssaa4x4",
+        };
+        active_filters.push(format!("aa:{mode}"));
+    }
+    if state.filters.motion_blur.enabled {
+        active_filters.push(format!("blur:{:.3}", state.filters.motion_blur.decay));
+    }
+    if state.filters.dynamic_res.enabled {
+        active_filters.push(format!("dynres:{}", state.filters.dynamic_res.max_divisor));
+    }
+    if !active_filters.is_empty() {
+        params.push(("filters", active_filters.join(",")));
+    }
+    let effective_interp = state
+        .palette
+        .custom_spec
+        .as_ref()
+        .map(|c| c.interpolation)
+        .unwrap_or(state.palette.interpolation);
+    if effective_interp != InterpolationSpace::Srgb {
+        params.push(("interp", effective_interp.id().to_string()));
     }
     if state.palette.coloring.out_mode != OutColorMode::Iter {
         params.push(("out", state.palette.coloring.out_mode.shortname().to_string()));
@@ -231,6 +316,12 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
     let mut intc: Option<usize> = None;
     let mut de_flag = false;
     let mut phase: Option<f32> = None;
+    let mut peri_flag: Option<bool> = None;
+    let mut pert_flag: Option<bool> = None;
+    let mut c256_flag = false;
+    let mut cycle_flag = false;
+    let mut cycle_spd: Option<f32> = None;
+    let mut filters_str: Option<String> = None;
 
     for pair in query.split('&') {
         if pair.is_empty() {
@@ -303,6 +394,24 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
                     v.parse::<f32>()
                         .map_err(|_| format!("invalid phase '{v}'"))?,
                 );
+            }
+            "peri" => {
+                peri_flag = Some(!matches!(v.as_str(), "0" | "false" | "no" | "off"));
+            }
+            "pert" => {
+                pert_flag = Some(matches!(v.as_str(), "1" | "true" | "yes" | "on"));
+            }
+            "c256" => {
+                c256_flag = matches!(v.as_str(), "1" | "true" | "yes" | "on");
+            }
+            "cycle" => {
+                cycle_flag = matches!(v.as_str(), "1" | "true" | "yes" | "on");
+            }
+            "cyclespd" => {
+                cycle_spd = v.parse::<f32>().ok().filter(|f| f.is_finite());
+            }
+            "filters" => {
+                filters_str = Some(v);
             }
             _ => {
                 // Unknown keys are ignored for forward compatibility.
@@ -410,7 +519,50 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
 
     let preset_count = TrueColorPalette::presets().len().max(1);
     if let Some(pal) = palette_str {
-        if let Some(rest) = pal.strip_prefix("proc:") {
+        if let Some(rest) = pal.strip_prefix("custom:") {
+            let mut parts = rest.splitn(3, ':');
+            let lut_size = parts
+                .next()
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(256)
+                .clamp(1, 65_536);
+            let int_hex = parts.next().unwrap_or("000000");
+            let parse_hex = |h: &str| -> Option<[u8; 3]> {
+                if h.len() != 6 {
+                    return None;
+                }
+                Some([
+                    u8::from_str_radix(&h[0..2], 16).ok()?,
+                    u8::from_str_radix(&h[2..4], 16).ok()?,
+                    u8::from_str_radix(&h[4..6], 16).ok()?,
+                ])
+            };
+            let interior_rgb = parse_hex(int_hex).unwrap_or([0, 0, 0]);
+            let mut stops = Vec::new();
+            if let Some(stops_s) = parts.next() {
+                for tok in stops_s.split(',') {
+                    if let Some((pos_s, hex)) = tok.split_once('@') {
+                        if let (Ok(pos), Some(rgb)) = (pos_s.parse::<f32>(), parse_hex(hex)) {
+                            if pos.is_finite() {
+                                stops.push(crate::palette::GradientStop {
+                                    pos: pos.clamp(0.0, 1.0),
+                                    rgb,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            if !stops.is_empty() {
+                state.palette.custom_spec = Some(crate::palette::PaletteSpec {
+                    name: "Custom".to_string(),
+                    interior_rgb,
+                    stops,
+                    lut_size,
+                    interpolation: InterpolationSpace::Srgb,
+                });
+            }
+        } else if let Some(rest) = pal.strip_prefix("proc:") {
             let mut parts = rest.split(':');
             let seed = parts
                 .next()
@@ -434,6 +586,9 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
     if let Some(is) = interp_str {
         if let Some(space) = InterpolationSpace::from_id(&is) {
             state.palette.interpolation = space;
+            if let Some(custom) = state.palette.custom_spec.as_mut() {
+                custom.interpolation = space;
+            }
         }
     }
     if let Some(os) = out_str {
@@ -458,6 +613,104 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
         }
     }
     state.palette.coloring.de_shading = de_flag;
+    if let Some(p) = peri_flag {
+        state.calculation.use_periodicity = p;
+    }
+    if let Some(p) = pert_flag {
+        state.calculation.force_perturbation = p;
+    }
+    state.palette.xaos_c256 = c256_flag;
+    state.palette.cycle_enabled = cycle_flag;
+    if let Some(cs) = cycle_spd {
+        state.palette.cycle_speed = cs.clamp(-240.0, 240.0);
+    }
+    if let Some(fs) = filters_str {
+        for tok in fs.split(',') {
+            let mut parts = tok.split(':');
+            let Some(name) = parts.next() else {
+                continue;
+            };
+            match name {
+                "edge" => {
+                    state.filters.edge.enabled = true;
+                    state.filters.edge.mode = crate::filters::EdgeMode::Sobel;
+                    if let Some(s) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
+                        state.filters.edge.strength = s;
+                    }
+                }
+                "edge1" => {
+                    state.filters.edge.enabled = true;
+                    state.filters.edge.mode = crate::filters::EdgeMode::Xaos1;
+                    if let Some(s) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
+                        state.filters.edge.strength = s;
+                    }
+                }
+                "edge2" => {
+                    state.filters.edge.enabled = true;
+                    state.filters.edge.mode = crate::filters::EdgeMode::Xaos2;
+                    if let Some(s) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
+                        state.filters.edge.strength = s;
+                    }
+                }
+                "emboss" => {
+                    state.filters.emboss.enabled = true;
+                    if let Some(a) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
+                        state.filters.emboss.angle_deg = a;
+                    }
+                    if let Some(s) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
+                        state.filters.emboss.strength = s;
+                    }
+                }
+                "3d" => {
+                    state.filters.set_threed_enabled(true);
+                    if let Some(e) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
+                        state.filters.threed.elevation_deg = e;
+                    }
+                    if let Some(h) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
+                        state.filters.threed.height_scale = h;
+                    }
+                }
+                "sirds" => {
+                    state.filters.set_stereogram_enabled(true);
+                    if let Some(e) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
+                        state.filters.stereogram.eye_separation_px = e;
+                    }
+                    if let Some(d) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
+                        state.filters.stereogram.depth_scale = d;
+                    }
+                }
+                "starfield" => {
+                    state.filters.starfield.enabled = true;
+                    if let Some(d) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
+                        state.filters.starfield.density = d;
+                    }
+                }
+                "aa" => {
+                    state.filters.antialias.enabled = true;
+                    if let Some(m) = parts.next() {
+                        state.filters.antialias.mode = match m {
+                            "ssaa2x2" => crate::filters::AntialiasMode::Ssaa2x2,
+                            "ssaa4x4" => crate::filters::AntialiasMode::Ssaa4x4,
+                            _ => crate::filters::AntialiasMode::Adaptive,
+                        };
+                    }
+                }
+                "blur" => {
+                    state.filters.motion_blur.enabled = true;
+                    if let Some(d) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
+                        state.filters.motion_blur.decay = d;
+                    }
+                }
+                "dynres" => {
+                    state.filters.dynamic_res.enabled = true;
+                    if let Some(d) = parts.next().and_then(|v| v.parse::<usize>().ok()) {
+                        state.filters.dynamic_res.max_divisor = d.clamp(1, 4);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     if let Some(p) = phase {
         if p.is_finite() {
             state.palette.phase = p;
@@ -663,5 +916,52 @@ mod tests {
         assert!(decode_position_url("").is_err());
         assert!(decode_position_url("https://xaos.app/?x=0.5&span=2.0").is_err());
         assert!(decode_position_url("https://xaos.app/?x=0.5&y=0.0&span=-1.0").is_err());
+    }
+
+    #[test]
+    fn pass2_phase3_url_round_trips_custom_palette_filters_peri_cycle_and_deep_julia() {
+        use crate::palette::{GradientStop, PaletteSpec};
+
+        let mut st = SessionState::default();
+        let deep_re = "-0.7436438870371587047521915061147745241896123456789012345678901234567890123456789012345678901234567890123456789012345678901234";
+        let frac = BigFixed::required_frac_limbs_for_decimal(deep_re);
+        st.mode = FractalMode::Julia {
+            seed_re: BigFixed::from_decimal_str(deep_re, frac).unwrap(),
+            seed_im: BigFixed::from_f64(0.1, frac),
+        };
+        st.calculation.use_periodicity = false;
+        st.calculation.force_perturbation = true;
+        st.palette.xaos_c256 = true;
+        st.palette.cycle_enabled = true;
+        st.palette.cycle_speed = 42.5;
+        st.palette.custom_spec = Some(PaletteSpec {
+            name: "Custom".to_string(),
+            interior_rgb: [12, 34, 56],
+            stops: vec![
+                GradientStop { pos: 0.0, rgb: [255, 0, 128] },
+                GradientStop { pos: 1.0, rgb: [0, 255, 64] },
+            ],
+            lut_size: 200,
+            interpolation: InterpolationSpace::Oklch,
+        });
+        st.filters.edge.enabled = true;
+        st.filters.edge.mode = crate::filters::EdgeMode::Xaos2;
+        st.filters.emboss.enabled = true;
+        st.filters.antialias.enabled = true;
+        st.filters.antialias.mode = crate::filters::AntialiasMode::Ssaa2x2;
+
+        let url = encode_position_url(&st);
+        let dec = decode_position_url(&url).expect("decodes full URL");
+        assert!(!dec.calculation.use_periodicity);
+        assert!(dec.calculation.force_perturbation);
+        assert!(dec.palette.xaos_c256);
+        assert!(dec.palette.cycle_enabled);
+        assert!((dec.palette.cycle_speed - 42.5).abs() < 1e-3);
+        assert_eq!(dec.palette.custom_spec, st.palette.custom_spec);
+        assert!(dec.filters.edge.enabled);
+        assert_eq!(dec.filters.edge.mode, crate::filters::EdgeMode::Xaos2);
+        assert!(dec.filters.emboss.enabled);
+        assert!(dec.filters.antialias.enabled);
+        assert_eq!(dec.filters.antialias.mode, crate::filters::AntialiasMode::Ssaa2x2);
     }
 }

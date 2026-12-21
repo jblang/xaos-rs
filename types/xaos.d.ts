@@ -113,7 +113,27 @@ declare global {
     setZoomSpeed(multiplier: number): Promise<void>;
     setColoring(options: ColoringOptions): Promise<void>;
     setPalette(options: PaletteOptions): Promise<void>;
-    setFilter(id: string, enabled: boolean): Promise<void>;
+    /**
+     * Enables or disables a filter by shortname.
+     * Supported IDs: `"edge"`, `"edge2"`, `"emboss"`, `"3d"`, `"stereogram"`,
+     * `"starfield"`, `"antialias"`, `"blur"`, `"rotate"`, `"dynres"`, `"palette"`.
+     */
+    setFilter(
+      id:
+        | "edge"
+        | "edge2"
+        | "emboss"
+        | "3d"
+        | "stereogram"
+        | "starfield"
+        | "antialias"
+        | "blur"
+        | "rotate"
+        | "dynres"
+        | "palette"
+        | (string & {}),
+      enabled: boolean
+    ): Promise<void>;
     loadScene(json: string): Promise<void>;
     toSceneJson(): string;
     waitComplete(): Promise<void>;

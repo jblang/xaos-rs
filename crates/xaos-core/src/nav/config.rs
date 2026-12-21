@@ -211,6 +211,12 @@ impl UserConfig {
             let key = raw_k.trim();
             let val = raw_v.trim();
             match section.as_str() {
+                "" => {
+                    if key == "bookmarks" && val.replace(' ', "") == "[]" {
+                        cfg.bookmarks.clear();
+                        saw_bookmarks = true;
+                    }
+                }
                 "navigation" => match key {
                     "left_drag_pan" => cfg.left_drag_pan = parse_bool(val, lineno)?,
                     "fixed_step_zoom" => cfg.fixed_step_zoom = parse_bool(val, lineno)?,
@@ -340,6 +346,9 @@ fn escape_toml(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || (c as u32) == 0x7F => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
             other => out.push(other),
         }
     }
@@ -400,6 +409,29 @@ fn parse_string(val: &str, lineno: usize) -> Result<String, String> {
                 Some('n') => out.push('\n'),
                 Some('r') => out.push('\r'),
                 Some('t') => out.push('\t'),
+                Some('b') => out.push('\u{0008}'),
+                Some('f') => out.push('\u{000C}'),
+                Some('u') => {
+                    let mut hex = String::with_capacity(4);
+                    for _ in 0..4 {
+                        match chars.next() {
+                            Some(h) => hex.push(h),
+                            None => {
+                                return Err(format!(
+                                    "line {}: truncated \\u escape",
+                                    lineno + 1
+                                ));
+                            }
+                        }
+                    }
+                    let code = u32::from_str_radix(&hex, 16).map_err(|_| {
+                        format!("line {}: invalid \\u escape '\\u{hex}'", lineno + 1)
+                    })?;
+                    let ch = char::from_u32(code).ok_or_else(|| {
+                        format!("line {}: invalid unicode scalar U+{code:04X}", lineno + 1)
+                    })?;
+                    out.push(ch);
+                }
                 Some(other) => out.push(other),
                 None => return Err(format!("line {}: trailing backslash", lineno + 1)),
             }
@@ -464,5 +496,17 @@ mod tests {
         let toml = cfg.to_toml();
         let decoded = UserConfig::from_toml(&toml).expect("parses empty bookmarks");
         assert!(decoded.bookmarks.is_empty(), "empty bookmarks must not resurrect defaults");
+    }
+
+    #[test]
+    fn pass2_phase3_top_level_empty_bookmarks_and_control_char_escape() {
+        let dec = UserConfig::from_toml("bookmarks = []\n").expect("top-level empty bookmarks");
+        assert!(dec.bookmarks.is_empty());
+
+        let mut cfg = UserConfig::default();
+        cfg.bookmarks[0].name = "Ctrl\u{0007}End\u{007F}!".to_string();
+        let toml = cfg.to_toml();
+        let rt = UserConfig::from_toml(&toml).expect("control char round-trip");
+        assert_eq!(rt.bookmarks[0].name, "Ctrl\u{0007}End\u{007F}!");
     }
 }

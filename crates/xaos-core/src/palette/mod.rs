@@ -26,7 +26,9 @@ pub mod lut;
 pub mod oklab;
 pub mod transfer;
 
-pub use generate::{generate_procedural_palette, PaletteAlgorithm};
+pub use generate::{
+    generate_procedural_palette, generate_procedural_palette_with_c256, PaletteAlgorithm,
+};
 pub use io::{
     export_palette_toml, export_xaos_31_stops, parse_palette_auto, parse_palette_toml,
     parse_xaos_palette,

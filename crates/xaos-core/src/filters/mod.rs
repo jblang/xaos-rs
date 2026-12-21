@@ -342,6 +342,13 @@ impl FilterConfig {
         }
     }
 
+    /// Returns `true` when the stereogram filter is effectively active (mutually exclusive
+    /// with `threed`, which takes precedence if both booleans were set directly).
+    #[inline]
+    pub fn uses_stereogram(&self) -> bool {
+        self.stereogram.enabled && !self.threed.enabled
+    }
+
     pub fn set_enabled(&mut self, id: FilterId, enabled: bool) {
         match id {
             FilterId::Edge => self.edge.enabled = enabled,
@@ -472,6 +479,7 @@ pub struct CoordMapping {
     pub overscan_rotation_rad: f64,
     pub exact_rotation_rad: f64,
     pub dyn_res_divisor: usize,
+    pub threed_sin_elev: f64,
 }
 
 impl CoordMapping {
@@ -489,6 +497,7 @@ impl CoordMapping {
             overscan_rotation_rad: 0.0,
             exact_rotation_rad: 0.0,
             dyn_res_divisor: 1,
+            threed_sin_elev: 1.0,
         }
     }
 
@@ -501,7 +510,7 @@ impl CoordMapping {
         let sw = screen_w.max(1);
         let sh = screen_h.max(1);
         // SIRDS requires strictly horizontal, unblurred scanlines.
-        let force_sirds = config.stereogram.enabled;
+        let force_sirds = config.uses_stereogram();
         let div = if force_sirds {
             1
         } else {
@@ -525,6 +534,16 @@ impl CoordMapping {
             (sw, sh)
         };
         let (rw, rh) = dynamic_res::render_dimensions(base_w, base_h, div);
+        let threed_sin_elev = if config.threed.enabled {
+            let elev = if config.threed.elevation_deg.is_finite() {
+                config.threed.elevation_deg
+            } else {
+                35.0
+            };
+            elev.clamp(10.0, 80.0).to_radians().sin() as f64
+        } else {
+            1.0
+        };
 
         Self {
             screen_width: sw,
@@ -536,15 +555,35 @@ impl CoordMapping {
             overscan_rotation_rad: overscan_rot,
             exact_rotation_rad: exact_rot,
             dyn_res_divisor: div,
+            threed_sin_elev,
         }
+    }
+
+    /// Computes the overscan-scaled `ComplexRect` matching `base_render_width x base_render_height`.
+    #[inline]
+    pub fn render_complex_rect(&self, screen_rect: &ComplexRect) -> ComplexRect {
+        let mut rect = screen_rect.clone();
+        if self.base_render_width != self.screen_width
+            || self.base_render_height != self.screen_height
+        {
+            rect.half_width *= self.base_render_width as f64 / self.screen_width.max(1) as f64;
+            rect.half_height *= self.base_render_height as f64 / self.screen_height.max(1) as f64;
+        }
+        rect
     }
 
     /// Maps a screen pixel coordinate `(sx, sy)` into render-buffer pixel coordinates `(rx, ry)`.
     #[inline]
     pub fn screen_to_render(&self, sx: f64, sy: f64) -> (f64, f64) {
+        let sy_adj = if self.threed_sin_elev < 1.0 && self.threed_sin_elev > 0.0 {
+            let h_max = self.screen_height.saturating_sub(1) as f64;
+            h_max - (h_max - sy) / self.threed_sin_elev
+        } else {
+            sy
+        };
         let (bx, by) = rotate::screen_to_overscan(
             sx,
-            sy,
+            sy_adj,
             self.screen_width,
             self.screen_height,
             self.base_render_width,
@@ -561,7 +600,7 @@ impl CoordMapping {
     pub fn render_to_screen(&self, rx: f64, ry: f64) -> (f64, f64) {
         let inv_x = self.base_render_width as f64 / self.render_width as f64;
         let inv_y = self.base_render_height as f64 / self.render_height as f64;
-        rotate::overscan_to_screen(
+        let (sx, by) = rotate::overscan_to_screen(
             rx * inv_x,
             ry * inv_y,
             self.screen_width,
@@ -569,7 +608,30 @@ impl CoordMapping {
             self.base_render_width,
             self.base_render_height,
             self.overscan_rotation_rad,
-        )
+        );
+        let sy = if self.threed_sin_elev < 1.0 {
+            let h_max = self.screen_height.saturating_sub(1) as f64;
+            h_max - (h_max - by) * self.threed_sin_elev
+        } else {
+            by
+        };
+        (sx, sy)
+    }
+
+    /// Maps a screen pixel `(sx, sy)` to an unrotated complex offset relative to the center
+    /// given the **screen** `ComplexRect` half-extents (automatically scaling for overscan).
+    #[inline]
+    pub fn screen_to_complex_offset_from_screen_rect(
+        &self,
+        sx: f64,
+        sy: f64,
+        screen_half_width: f64,
+        screen_half_height: f64,
+    ) -> (f64, f64) {
+        let hw = screen_half_width * (self.base_render_width as f64 / self.screen_width.max(1) as f64);
+        let hh =
+            screen_half_height * (self.base_render_height as f64 / self.screen_height.max(1) as f64);
+        self.screen_to_complex_offset(sx, sy, hw, hh)
     }
 
     /// Maps a screen pixel `(sx, sy)` directly to an unrotated complex offset `(dx, dy)`
@@ -628,6 +690,40 @@ impl CoordMapping {
     }
 }
 
+#[derive(Clone, Debug)]
+struct PreBlurCacheKey {
+    pixel_generation: u64,
+    origin_x: crate::bigfixed::BigFixed,
+    origin_y: crate::bigfixed::BigFixed,
+    half_width_bits: u64,
+    half_height_bits: u64,
+    mapping: CoordMapping,
+    pre_blur_config: FilterConfig,
+    interactive: bool,
+    max_iterations: u32,
+    interior_color: TrueColor,
+}
+
+impl PreBlurCacheKey {
+    fn matches(&self, other: &Self) -> bool {
+        self.pixel_generation == other.pixel_generation
+            && self.half_width_bits == other.half_width_bits
+            && self.half_height_bits == other.half_height_bits
+            && self.mapping == other.mapping
+            && self.pre_blur_config == other.pre_blur_config
+            && self.interactive == other.interactive
+            && self.max_iterations == other.max_iterations
+            && self.interior_color == other.interior_color
+            && self.origin_x.exact_eq(&other.origin_x)
+            && self.origin_y.exact_eq(&other.origin_y)
+    }
+}
+
+struct PreBlurCache {
+    key: PreBlurCacheKey,
+    aa_stats: AntialiasStats,
+}
+
 /// Stateful host orchestrating sample-space and image-space filters, dynamic resolution,
 /// and exact bidirectional pointer coordinate transforms.
 pub struct FilterPipeline {
@@ -638,6 +734,7 @@ pub struct FilterPipeline {
     scratch: Vec<TrueColor>,
     blur_scratch: Vec<TrueColor>,
     last_mapping: CoordMapping,
+    pre_blur_cache: Option<PreBlurCache>,
 }
 
 impl Default for FilterPipeline {
@@ -656,6 +753,7 @@ impl FilterPipeline {
             scratch: Vec::new(),
             blur_scratch: Vec::new(),
             last_mapping: CoordMapping::identity(1, 1),
+            pre_blur_cache: None,
         }
     }
 
@@ -669,9 +767,13 @@ impl FilterPipeline {
         &mut self.config
     }
 
-    pub fn set_config(&mut self, config: FilterConfig) {
+    pub fn set_config(&mut self, mut config: FilterConfig) {
+        if config.threed.enabled {
+            config.stereogram.enabled = false;
+        }
         if !config.motion_blur.enabled {
             self.motion_blur.reset();
+            self.pre_blur_cache = None;
         }
         self.config = config;
     }
@@ -679,6 +781,7 @@ impl FilterPipeline {
     pub fn reset_temporal(&mut self) {
         self.dyn_res.reset();
         self.motion_blur.reset();
+        self.pre_blur_cache = None;
     }
 
     /// Computes the render-target [`CoordMapping`] for the upcoming frame, updating the
@@ -723,7 +826,7 @@ impl FilterPipeline {
         pixels: &mut [TrueColor],
         pool: &WorkerPool,
     ) {
-        let overwrites_pixels = self.config.stereogram.enabled || self.config.starfield.enabled;
+        let overwrites_pixels = self.config.uses_stereogram() || self.config.starfield.enabled;
         if !overwrites_pixels {
             if self.config.edge.enabled {
                 EdgeFilter(self.config.edge).apply_samples(view, pixels, &mut self.scratch, pool);
@@ -790,6 +893,30 @@ impl FilterPipeline {
         dt_secs: f64,
         out_pixels: &mut [TrueColor],
     ) -> AntialiasStats {
+        self.apply_full_frame_dt_cancellable(
+            engine,
+            rect,
+            interactive,
+            mapping,
+            dt_secs,
+            out_pixels,
+            None,
+        )
+    }
+
+    /// Like [`Self::apply_full_frame_dt`], cooperatively forwarding `cancel` into
+    /// supersampling and skipping post-processing if aborted.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_full_frame_dt_cancellable(
+        &mut self,
+        engine: &ZoomEngine,
+        rect: &ComplexRect,
+        interactive: bool,
+        mapping: CoordMapping,
+        dt_secs: f64,
+        out_pixels: &mut [TrueColor],
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> AntialiasStats {
         let out_len = match mapping.screen_width.checked_mul(mapping.screen_height) {
             Some(l) if l == out_pixels.len() => l,
             _ => return AntialiasStats::default(),
@@ -803,20 +930,56 @@ impl FilterPipeline {
 
         if !self.config.has_any_active() && mapping.is_identity_image_stage() {
             self.motion_blur.reset();
+            self.pre_blur_cache = None;
             out_pixels[..out_len].copy_from_slice(&engine.pixels()[..out_len]);
             return AntialiasStats::default();
         }
 
         let pool = engine.worker_pool();
+        let mut pre_blur_config = self.config;
+        pre_blur_config.motion_blur = MotionBlurConfig::default();
+        let cache_key = PreBlurCacheKey {
+            pixel_generation: engine.pixel_generation(),
+            origin_x: rect.origin_x.clone(),
+            origin_y: rect.origin_y.clone(),
+            half_width_bits: rect.half_width.to_bits(),
+            half_height_bits: rect.half_height.to_bits(),
+            mapping,
+            pre_blur_config,
+            interactive,
+            max_iterations: engine.spec().max_iterations,
+            interior_color: engine.palette().interior(),
+        };
+        if self.config.motion_blur.enabled && !self.motion_blur.is_settled() {
+            if let Some(ref cached) = self.pre_blur_cache {
+                if cached.key.matches(&cache_key) {
+                    self.motion_blur.config = self.config.motion_blur;
+                    if self.motion_blur.step_toward_last_src(
+                        mapping.screen_width,
+                        mapping.screen_height,
+                        out_pixels,
+                        dt_secs,
+                        pool,
+                    ) {
+                        return cached.aa_stats;
+                    }
+                }
+            }
+        }
+
         self.render_buf.resize(r_len, 0);
 
-        let overwrites_pixels = self.config.stereogram.enabled || self.config.starfield.enabled;
+        let overwrites_pixels = self.config.uses_stereogram() || self.config.starfield.enabled;
         let aa_stats = if self.config.antialias.enabled && !interactive && !overwrites_pixels {
-            engine.supersample_pixels(rect, &self.config.antialias, &mut self.render_buf)
+            engine.supersample_pixels_cancellable(rect, &self.config.antialias, &mut self.render_buf, cancel)
         } else {
             self.render_buf[..r_len].copy_from_slice(&engine.pixels()[..r_len]);
             AntialiasStats::default()
         };
+        if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+            self.pre_blur_cache = None;
+            return aa_stats;
+        }
 
         let view = SampleBufferView {
             width: rw,
@@ -844,8 +1007,13 @@ impl FilterPipeline {
                 dt_secs,
                 pool,
             );
+            self.pre_blur_cache = Some(PreBlurCache {
+                key: cache_key,
+                aa_stats,
+            });
         } else {
             self.motion_blur.reset();
+            self.pre_blur_cache = None;
         }
 
         aa_stats
@@ -1469,6 +1637,37 @@ mod tests {
     }
 
     #[test]
+    fn motion_blur_handles_overflowing_dimensions_and_ssaa_cancels() {
+        let pool = WorkerPool::new(2);
+        let mut blur = MotionBlurFilter::new(MotionBlurConfig::default());
+        let dummy_src = [0u32; 4];
+        let mut dummy_dst = [0u32; 4];
+        blur.apply_image_dt(usize::MAX, 2, &dummy_src, &mut dummy_dst, 0.016, &pool);
+
+        let mut engine = ZoomEngine::new(
+            64,
+            64,
+            MandelbrotConfig::default(),
+            TrueColorPalette::xaos_default(),
+        );
+        let rect = Viewport::mandelbrot_default().complex_rect(64, 64);
+        let _ = engine.render_frame(rect.clone(), None);
+        let cancel = std::sync::atomic::AtomicBool::new(true);
+        let mut out = vec![0u32; 64 * 64];
+        let stats = engine.supersample_pixels_cancellable(
+            &rect,
+            &AntialiasConfig {
+                enabled: true,
+                mode: AntialiasMode::Ssaa4x4,
+                contrast_threshold: 0.08,
+            },
+            &mut out,
+            Some(&cancel),
+        );
+        assert_eq!(stats.pixels_supersampled, 0);
+    }
+
+    #[test]
     fn starfield_matches_xaos_black_sky_and_palette() {
         use crate::filters::starfield::STAR_PALETTE;
         use crate::palette::FractalSample;
@@ -1635,5 +1834,114 @@ mod tests {
         .apply_samples(&deep_view, &mut sf_pixels, &mut scratch, &pool);
         let lit = sf_pixels.iter().filter(|&&c| c != 0).count();
         assert!(lit < 100, "deep exterior wrapped iter=1 should be sparse sky, got {lit} lit");
+    }
+
+    #[test]
+    fn pass2_phase2_threed_bottom_row_has_no_black_void() {
+        let w = 16;
+        let h = 16;
+        let mut samples = vec![FractalSample::exterior_discrete(1); w * h];
+        // Raise bottom row interior terrain above y = h - 1.
+        for x in 0..w {
+            samples[(h - 1) * w + x] = FractalSample::interior();
+        }
+        let view = SampleBufferView {
+            width: w,
+            height: h,
+            samples: &samples,
+            aux: None,
+            max_iterations: 100,
+            interior_color: 0,
+        };
+        let mut pixels = vec![0x00C0_8040u32; w * h];
+        let mut scratch = Vec::new();
+        let pool = WorkerPool::new(1);
+        ThreeDFilter(ThreeDConfig {
+            enabled: true,
+            elevation_deg: 35.0,
+            height_scale: 0.4,
+            light_azimuth_deg: 35.0,
+            shininess: 24.0,
+        })
+        .apply_samples(&view, &mut pixels, &mut scratch, &pool);
+        assert_ne!(
+            pixels[(h - 1) * w + w / 2],
+            0,
+            "bottom-row raised terrain must extrude down to h-1 without black void"
+        );
+    }
+
+    #[test]
+    fn pass2_phase5_motion_blur_reuses_pre_blur_cache_and_converges() {
+        let (w, h) = (32usize, 24usize);
+        let mut engine = ZoomEngine::new(
+            w,
+            h,
+            MandelbrotConfig {
+                max_iterations: 80,
+                bailout_radius_sq: 256.0,
+                use_periodicity: false,
+            },
+            TrueColorPalette::ocean_fire(),
+        );
+        let rect_a = Viewport::mandelbrot_default().complex_rect(w, h);
+        let _ = engine.render_frame(rect_a.clone(), None);
+        let gen_a = engine.pixel_generation();
+
+        let mut cfg = FilterConfig::default();
+        cfg.antialias.enabled = true;
+        cfg.antialias.mode = AntialiasMode::Ssaa2x2;
+        cfg.motion_blur.enabled = true;
+        cfg.motion_blur.decay = 0.55;
+        let mut pipe = FilterPipeline::new();
+        pipe.set_config(cfg);
+        let mapping = pipe.prepare_mapping(w, h, false, 0.0);
+        let mut out = vec![0u32; w * h];
+
+        // Seed motion blur with frame A.
+        let _ = pipe.apply_full_frame_dt(&engine, &rect_a, false, mapping, 1.0 / 60.0, &mut out);
+        assert!(pipe.is_temporal_settled());
+
+        // Move to frame B so motion blur is actively crossfading.
+        let mut vp_b = Viewport::mandelbrot_default();
+        vp_b.zoom_toward_offset(0.1, 0.0, 0.5);
+        let rect_b = vp_b.complex_rect(w, h);
+        let _ = engine.render_frame(rect_b.clone(), None);
+        let gen_b = engine.pixel_generation();
+        assert_ne!(gen_a, gen_b, "pixel_generation must advance on new frame");
+
+        // First frame B tick computes SSAA + pre-blur cache.
+        let stats_first =
+            pipe.apply_full_frame_dt(&engine, &rect_b, false, mapping, 1.0 / 60.0, &mut out);
+        assert!(!pipe.is_temporal_settled());
+        assert!(pipe.pre_blur_cache.is_some());
+
+        // Subsequent static ticks must reuse the cached pre-blur pixels and return identical stats.
+        let mut converged_out = out.clone();
+        for _ in 0..60 {
+            if pipe.is_temporal_settled() {
+                break;
+            }
+            let stats_cached = pipe.apply_full_frame_dt(
+                &engine,
+                &rect_b,
+                false,
+                mapping,
+                1.0 / 60.0,
+                &mut converged_out,
+            );
+            assert_eq!(stats_cached, stats_first);
+            assert_eq!(engine.pixel_generation(), gen_b);
+        }
+        assert!(pipe.is_temporal_settled(), "motion blur must settle via cached path");
+
+        // Reference non-blurred frame B must match the settled output pixel-for-pixel.
+        let mut ref_cfg = cfg;
+        ref_cfg.motion_blur.enabled = false;
+        let mut ref_pipe = FilterPipeline::new();
+        ref_pipe.set_config(ref_cfg);
+        let mut ref_out = vec![0u32; w * h];
+        let _ = ref_pipe.apply_full_frame_dt(&engine, &rect_b, false, mapping, 1.0 / 60.0, &mut ref_out);
+        assert_eq!(converged_out, ref_out);
     }
 }

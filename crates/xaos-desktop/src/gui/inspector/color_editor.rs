@@ -572,6 +572,7 @@ impl InspectorSection for ColorEditorSection {
         ui.add_space(4.0);
 
         let active_is_procedural = session.state().palette.procedural_seed.is_some();
+        let active_is_custom = session.state().palette.custom_spec.is_some();
         let active_idx = session.state().palette.preset_index;
         let mut chosen_idx = None;
         let presets: Vec<(&'static str, Vec<Color32>)> = session
@@ -581,7 +582,7 @@ impl InspectorSection for ColorEditorSection {
             .collect();
 
         for (idx, (name, swatch)) in presets.iter().enumerate() {
-            let selected = !active_is_procedural && idx == active_idx;
+            let selected = !active_is_procedural && !active_is_custom && idx == active_idx;
             let bar_height = 16.0_f32;
             let card_height = bar_height + 22.0;
             let width = ui.available_width().max(80.0);

@@ -326,6 +326,7 @@ fn calculate_interleaved_aux(
         } else {
             pending_cols.len()
         };
+        let mut clean_x_count = clean_xs.len();
         let mut col_start = 0usize;
         while col_start < pending_cols.len() {
             if ctx.is_cancelled() {
@@ -334,7 +335,7 @@ fn calculate_interleaved_aux(
             }
             if col_start > 0 {
                 if let Some(dl) = deadline {
-                    if clean_xs.len() >= 2 && clean_ys.len() >= 2 && Instant::now() >= dl {
+                    if clean_x_count >= 2 && clean_ys.len() >= 2 && Instant::now() >= dl {
                         rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
                         return true;
                     }
@@ -419,6 +420,9 @@ fn calculate_interleaved_aux(
                 cur_y = end_y;
             }
             for &x in pcols {
+                if x_plan.needs_pixels[x] {
+                    clean_x_count += 1;
+                }
                 x_plan.needs_calc[x] = false;
                 x_plan.needs_pixels[x] = false;
             }

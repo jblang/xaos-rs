@@ -33,10 +33,11 @@ use boa_engine::property::Attribute;
 use boa_engine::{js_string, Context, JsArgs, JsNativeError, JsResult, JsValue, NativeFunction, Source};
 use xaos_core::bigfixed::BigFixed;
 use xaos_core::filters::{EdgeMode, FilterId};
-use xaos_core::fractal::{FormulaId, PlaneTransform};
-use xaos_core::nav::SessionController;
+use xaos_core::fractal::{FormulaId, FractalMode, PlaneTransform};
+use xaos_core::nav::{SessionController, SessionState};
 use xaos_core::overlay::{LineItem, OverlayColor, OverlayPoint, OverlayScene, TextAlignH, TextAlignV, TextItem};
 use xaos_core::palette::{ColoringSpec, InColorMode, OutColorMode, PaletteAlgorithm, TrueColorMode};
+use xaos_core::scene::SceneFile;
 use xaos_core::scripting::{
     EasingKind, ScriptHost, SessionScriptHost, ViewSnapshot, VirtualClock, WaitHandle,
 };
@@ -54,6 +55,8 @@ const MAX_DRY_RUN_DURATION_SECS: f64 = 3600.0;
 struct NoopScriptHost {
     viewport: Viewport,
     angle_rad: f64,
+    formula: FormulaId,
+    is_julia: bool,
     julia_seed: Option<(BigFixed, BigFixed)>,
 }
 
@@ -62,6 +65,8 @@ impl Default for NoopScriptHost {
         Self {
             viewport: Viewport::mandelbrot_default(),
             angle_rad: 0.0,
+            formula: FormulaId::Mandel,
+            is_julia: false,
             julia_seed: None,
         }
     }
@@ -91,11 +96,36 @@ impl ScriptHost for NoopScriptHost {
             angle_deg: self.angle_rad.to_degrees(),
         }
     }
-    fn set_formula(&mut self, _id: FormulaId) {}
+    fn set_formula(&mut self, id: FormulaId) {
+        self.formula = id;
+        self.viewport = Viewport::for_formula(id);
+        self.angle_rad = 0.0;
+        self.is_julia = id.meta().default_is_julia;
+        self.julia_seed = match id.meta().default_mode() {
+            FractalMode::Julia { seed_re, seed_im } => Some((seed_re, seed_im)),
+            _ => None,
+        };
+    }
     fn set_plane(&mut self, _plane: PlaneTransform) {}
-    fn set_julia_mode(&mut self, _enabled: bool) {}
+    fn set_julia_mode(&mut self, enabled: bool) {
+        if enabled && !self.is_julia && self.julia_seed.is_none() {
+            let meta = self.formula.meta();
+            self.julia_seed = Some(if self.viewport.zoom_factor() > 1.5 {
+                (self.viewport.center_x.clone(), self.viewport.center_y.clone())
+            } else if meta.default_seed != (0.0, 0.0) {
+                (
+                    BigFixed::from_f64(meta.default_seed.0, 2),
+                    BigFixed::from_f64(meta.default_seed.1, 2),
+                )
+            } else {
+                (BigFixed::from_f64(-0.7, 2), BigFixed::from_f64(0.27015, 2))
+            });
+        }
+        self.is_julia = enabled;
+    }
     fn set_fast_julia(&mut self, _enabled: bool) {}
     fn set_julia_seed(&mut self, re: BigFixed, im: BigFixed) {
+        self.is_julia = true;
         self.julia_seed = Some((re, im));
     }
     fn set_scripted_julia_seed(&mut self, re: BigFixed, im: BigFixed) {
@@ -104,7 +134,14 @@ impl ScriptHost for NoopScriptHost {
     fn get_julia_seed(&self) -> Option<(BigFixed, BigFixed)> {
         self.julia_seed.clone()
     }
-    fn set_parameter_mode(&mut self) {}
+    fn set_parameter_mode(&mut self) {
+        if self.is_julia {
+            self.viewport = Viewport::for_formula(self.formula);
+            self.angle_rad = 0.0;
+        }
+        self.is_julia = false;
+        self.julia_seed = None;
+    }
     fn set_z0_offset(&mut self, _re: f64, _im: f64) {}
     fn set_angle_rad(&mut self, angle_rad: f64) {
         self.angle_rad = angle_rad;
@@ -122,16 +159,31 @@ impl ScriptHost for NoopScriptHost {
     fn set_palette_procedural(&mut self, _seed: u32, _algo: PaletteAlgorithm) {}
     fn set_palette_phase(&mut self, _phase: f32) {}
     fn set_palette_cycling(&mut self, _enabled: bool, _speed: Option<f32>) {}
+    fn set_palette_c256(&mut self, _enabled: bool) {}
     fn set_filter_enabled(&mut self, _id: FilterId, _enabled: bool) {}
     fn set_edge_filter(&mut self, _enabled: bool, _mode: Option<EdgeMode>) {}
-    fn load_scene_json(&mut self, _json: &str) -> Result<(), String> {
+    fn load_scene_json(&mut self, json: &str) -> Result<(), String> {
+        let scene = SceneFile::from_json(json)?;
+        self.formula = scene.state.formula;
+        self.viewport = scene.state.viewport;
+        self.angle_rad = scene.state.angle_rad;
+        self.is_julia = scene.state.mode.is_julia();
+        self.julia_seed = match scene.state.mode {
+            FractalMode::Julia { seed_re, seed_im } => Some((seed_re, seed_im)),
+            FractalMode::Parameter => None,
+        };
         Ok(())
     }
     fn to_scene_json(&self) -> String {
         String::new()
     }
-    fn reset_view(&mut self) {}
-    fn reset_full_state(&mut self) {}
+    fn reset_view(&mut self) {
+        self.viewport = Viewport::for_formula(self.formula);
+        self.angle_rad = 0.0;
+    }
+    fn reset_full_state(&mut self) {
+        *self = Self::default();
+    }
     fn add_line(&mut self, _item: LineItem) -> u32 {
         0
     }
@@ -268,6 +320,7 @@ enum HostOp {
         cycle_enabled: Option<bool>,
         cycle_speed: Option<f32>,
     },
+    SetPaletteC256(bool),
     SetFilter {
         id: FilterId,
         enabled: bool,
@@ -300,8 +353,10 @@ struct BridgeState {
     queued_ops: Vec<HostOp>,
     cached_viewport: Viewport,
     cached_angle_rad: f64,
+    cached_formula: FormulaId,
+    cached_is_julia: bool,
     cached_julia_seed: Option<(BigFixed, BigFixed)>,
-    cached_scene_json: String,
+    cached_session_state: SessionState,
     cached_lines: HashMap<u32, LineItem>,
     next_line_id: u32,
     letters_per_sec: f64,
@@ -321,8 +376,10 @@ impl BridgeState {
             queued_ops: Vec::new(),
             cached_viewport: Viewport::mandelbrot_default(),
             cached_angle_rad: 0.0,
+            cached_formula: FormulaId::Mandel,
+            cached_is_julia: false,
             cached_julia_seed: None,
-            cached_scene_json: String::new(),
+            cached_session_state: SessionState::default(),
             cached_lines: HashMap::new(),
             next_line_id: 1,
             letters_per_sec: 15.0,
@@ -343,8 +400,10 @@ impl BridgeState {
     fn sync_from_host(&mut self, host: &SessionScriptHost<'_>, localizer: &Localizer) {
         self.cached_viewport = host.get_viewport();
         self.cached_angle_rad = host.get_angle_rad();
+        self.cached_formula = host.session.state().formula;
+        self.cached_is_julia = host.session.state().mode.is_julia();
         self.cached_julia_seed = host.get_julia_seed();
-        self.cached_scene_json = host.to_scene_json();
+        self.cached_session_state = host.session.state().clone();
         self.cached_lines.clear();
         let mut max_id = 0u32;
         for line in &host.overlay.lines {
@@ -371,114 +430,137 @@ impl BridgeState {
         logs.push(msg.into());
     }
 
+    fn apply_op(
+        op: &HostOp,
+        host: &mut SessionScriptHost<'_>,
+        next_line_id: &mut u32,
+        logs: Option<&Rc<RefCell<Vec<String>>>>,
+    ) {
+        match op {
+            HostOp::SetView {
+                cx,
+                cy,
+                span_x,
+                span_y,
+            } => host.set_view(cx.clone(), cy.clone(), *span_x, *span_y),
+            HostOp::SetViewSmooth {
+                cx,
+                cy,
+                span_x,
+                span_y,
+            } => host.set_view_smooth(cx.clone(), cy.clone(), *span_x, *span_y),
+            HostOp::SetFormula(id) => host.set_formula(*id),
+            HostOp::SetPlane(p) => host.set_plane(*p),
+            HostOp::SetJuliaMode(en) => host.set_julia_mode(*en),
+            HostOp::SetFastJulia(en) => host.set_fast_julia(*en),
+            HostOp::SetParameterMode => host.set_parameter_mode(),
+            HostOp::SetJuliaSeed { re, im } => host.set_julia_seed(re.clone(), im.clone()),
+            HostOp::SetScriptedJuliaSeed { re, im } => {
+                host.set_scripted_julia_seed(re.clone(), im.clone())
+            }
+            HostOp::SetZ0Offset { re, im } => host.set_z0_offset(*re, *im),
+            HostOp::SetAngleRad(a) => host.set_angle_rad(*a),
+            HostOp::SetAutoRotate { enabled, speed_deg } => {
+                host.set_auto_rotate(*enabled, *speed_deg);
+            }
+            HostOp::SetMaxIterations(m) => host.set_max_iterations(*m),
+            HostOp::SetBailout(b) => host.set_bailout_sq(*b),
+            HostOp::SetPeriodicity(p) => host.set_periodicity(*p),
+            HostOp::SetSolidGuessRange(r) => host.set_solid_guess_range(*r),
+            HostOp::SetColoring {
+                out_mode,
+                in_mode,
+                out_tcolor,
+                in_tcolor,
+                de_shading,
+            } => {
+                let mut spec = host.session.state().palette.coloring;
+                if let Some(m) = out_mode {
+                    spec.out_mode = *m;
+                }
+                if let Some(m) = in_mode {
+                    spec.in_mode = *m;
+                }
+                if let Some(m) = out_tcolor {
+                    spec.out_tcolor = *m;
+                }
+                if let Some(m) = in_tcolor {
+                    spec.in_tcolor = *m;
+                }
+                if let Some(d) = de_shading {
+                    spec.de_shading = *d;
+                }
+                host.set_coloring(spec);
+            }
+            HostOp::SetPalette {
+                preset,
+                procedural,
+                phase,
+                cycle_enabled,
+                cycle_speed,
+            } => {
+                if let Some((seed, algo)) = procedural {
+                    host.set_palette_procedural(*seed, *algo);
+                } else if let Some(idx) = preset {
+                    host.set_palette_preset(*idx);
+                }
+                if let Some(p) = phase {
+                    host.set_palette_phase(*p);
+                }
+                if let Some(en) = cycle_enabled {
+                    host.set_palette_cycling(*en, *cycle_speed);
+                } else if let Some(spd) = cycle_speed {
+                    host.session.set_palette_cycle_speed(*spd);
+                }
+            }
+            HostOp::SetPaletteC256(en) => host.set_palette_c256(*en),
+            HostOp::SetFilter { id, enabled } => host.set_filter_enabled(*id, *enabled),
+            HostOp::SetEdgeFilter { enabled, mode } => host.set_edge_filter(*enabled, *mode),
+            HostOp::LoadScene(json) => {
+                if let Err(e) = host.load_scene_json(json) {
+                    if let Some(logs) = logs {
+                        let mut l = logs.borrow_mut();
+                        if l.len() >= MAX_LOG_ENTRIES {
+                            let overflow = l.len() + 1 - MAX_LOG_ENTRIES;
+                            l.drain(0..overflow);
+                        }
+                        l.push(format!("loadScene error: {e}"));
+                    }
+                }
+            }
+            HostOp::ResetFullState => host.reset_full_state(),
+            HostOp::AddLine(item) => {
+                let assigned = item.id;
+                host.overlay.add_line(item.clone());
+                if assigned >= *next_line_id {
+                    *next_line_id = assigned.saturating_add(1);
+                }
+            }
+            HostOp::RemoveLine(id) => {
+                host.remove_line(*id);
+            }
+            HostOp::ClearLines => host.clear_lines(),
+            HostOp::SetSubtitle(item) => host.set_subtitle_slot(item.clone()),
+            HostOp::ClearSubtitle => host.clear_subtitle(),
+            HostOp::ClearScreen => host.clear_screen(),
+            HostOp::Display => host.display(),
+            HostOp::SetGrid(en) => host.set_grid(*en),
+            HostOp::Notify { msg, duration_secs } => host.notify(msg.clone(), *duration_secs),
+        }
+    }
+
     fn drain_ops(&mut self, host: &mut SessionScriptHost<'_>) {
         let ops = std::mem::take(&mut self.queued_ops);
-        for op in ops {
-            match op {
-                HostOp::SetView {
-                    cx,
-                    cy,
-                    span_x,
-                    span_y,
-                } => host.set_view(cx, cy, span_x, span_y),
-                HostOp::SetViewSmooth {
-                    cx,
-                    cy,
-                    span_x,
-                    span_y,
-                } => host.set_view_smooth(cx, cy, span_x, span_y),
-                HostOp::SetFormula(id) => host.set_formula(id),
-                HostOp::SetPlane(p) => host.set_plane(p),
-                HostOp::SetJuliaMode(en) => host.set_julia_mode(en),
-                HostOp::SetFastJulia(en) => host.set_fast_julia(en),
-                HostOp::SetParameterMode => host.set_parameter_mode(),
-                HostOp::SetJuliaSeed { re, im } => host.set_julia_seed(re, im),
-                HostOp::SetScriptedJuliaSeed { re, im } => host.set_scripted_julia_seed(re, im),
-                HostOp::SetZ0Offset { re, im } => host.set_z0_offset(re, im),
-                HostOp::SetAngleRad(a) => host.set_angle_rad(a),
-                HostOp::SetAutoRotate { enabled, speed_deg } => {
-                    host.set_auto_rotate(enabled, speed_deg);
-                }
-                HostOp::SetMaxIterations(m) => host.set_max_iterations(m),
-                HostOp::SetBailout(b) => host.set_bailout_sq(b),
-                HostOp::SetPeriodicity(p) => host.set_periodicity(p),
-                HostOp::SetSolidGuessRange(r) => host.set_solid_guess_range(r),
-                HostOp::SetColoring {
-                    out_mode,
-                    in_mode,
-                    out_tcolor,
-                    in_tcolor,
-                    de_shading,
-                } => {
-                    let mut spec = host.session.state().palette.coloring;
-                    if let Some(m) = out_mode {
-                        spec.out_mode = m;
-                    }
-                    if let Some(m) = in_mode {
-                        spec.in_mode = m;
-                    }
-                    if let Some(m) = out_tcolor {
-                        spec.out_tcolor = m;
-                    }
-                    if let Some(m) = in_tcolor {
-                        spec.in_tcolor = m;
-                    }
-                    if let Some(d) = de_shading {
-                        spec.de_shading = d;
-                    }
-                    host.set_coloring(spec);
-                }
-                HostOp::SetPalette {
-                    preset,
-                    procedural,
-                    phase,
-                    cycle_enabled,
-                    cycle_speed,
-                } => {
-                    if let Some((seed, algo)) = procedural {
-                        host.set_palette_procedural(seed, algo);
-                    } else if let Some(idx) = preset {
-                        host.set_palette_preset(idx);
-                    }
-                    if let Some(p) = phase {
-                        host.set_palette_phase(p);
-                    }
-                    if let Some(en) = cycle_enabled {
-                        host.set_palette_cycling(en, cycle_speed);
-                    } else if let Some(spd) = cycle_speed {
-                        host.session.set_palette_cycle_speed(spd);
-                    }
-                }
-                HostOp::SetFilter { id, enabled } => host.set_filter_enabled(id, enabled),
-                HostOp::SetEdgeFilter { enabled, mode } => host.set_edge_filter(enabled, mode),
-                HostOp::LoadScene(json) => {
-                    if let Err(e) = host.load_scene_json(&json) {
-                        self.push_log(format!("loadScene error: {e}"));
-                    }
-                }
-                HostOp::ResetFullState => host.reset_full_state(),
-                HostOp::AddLine(item) => {
-                    let assigned = item.id;
-                    host.overlay.add_line(item);
-                    if assigned >= self.next_line_id {
-                        self.next_line_id = assigned.saturating_add(1);
-                    }
-                }
-                HostOp::RemoveLine(id) => {
-                    host.remove_line(id);
-                }
-                HostOp::ClearLines => host.clear_lines(),
-                HostOp::SetSubtitle(item) => host.set_subtitle_slot(item),
-                HostOp::ClearSubtitle => host.clear_subtitle(),
-                HostOp::ClearScreen => host.clear_screen(),
-                HostOp::Display => host.display(),
-                HostOp::SetGrid(en) => host.set_grid(en),
-                HostOp::Notify { msg, duration_secs } => host.notify(msg, duration_secs),
-            }
+        let logs = Rc::clone(&self.logs);
+        for op in &ops {
+            Self::apply_op(op, host, &mut self.next_line_id, Some(&logs));
         }
         self.cached_viewport = host.get_viewport();
         self.cached_angle_rad = host.get_angle_rad();
+        self.cached_formula = host.session.state().formula;
+        self.cached_is_julia = host.session.state().mode.is_julia();
         self.cached_julia_seed = host.get_julia_seed();
+        self.cached_session_state = host.session.state().clone();
     }
 }
 
@@ -663,7 +745,18 @@ fn make_line_handle(line_id: u32, ctx: &mut Context) -> JsResult<JsValue> {
                 .ok_or_else(|| JsNativeError::typ().with_message("morphTo requires an object"))?;
             let opts = args.get_or_undefined(1).as_object();
             let duration = if let Some(ref o) = opts {
-                o.get(js_string!("duration"), ctx)?.to_number(ctx).unwrap_or(1.0)
+                let dv = o.get(js_string!("duration"), ctx)?;
+                if dv.is_undefined() {
+                    1.0
+                } else {
+                    let d = dv.to_number(ctx)?;
+                    if !d.is_finite() || d < 0.0 {
+                        return Err(JsNativeError::range()
+                            .with_message("duration must be a non-negative finite number")
+                            .into());
+                    }
+                    d
+                }
             } else {
                 1.0
             };
@@ -787,11 +880,13 @@ fn build_sandboxed_context() -> JsResult<Context> {
         if is_repl_bridge()? {
             return rejected_promise("sleep() is not supported in the REPL", ctx);
         }
-        let secs = args
-            .get_or_undefined(0)
-            .to_number(ctx)
-            .unwrap_or(0.0)
-            .max(0.0);
+        let raw_secs = args.get_or_undefined(0).to_number(ctx)?;
+        if !raw_secs.is_finite() || raw_secs < 0.0 {
+            return Err(JsNativeError::range()
+                .with_message("sleep requires a non-negative finite number")
+                .into());
+        }
+        let secs = raw_secs.max(0.0);
         let (promise, resolvers) = JsPromise::new_pending(ctx);
         with_bridge(|b| {
             let h = b.clock.schedule_sleep(secs);
@@ -857,11 +952,22 @@ fn build_sandboxed_context() -> JsResult<Context> {
             .as_object()
             .ok_or_else(|| JsNativeError::typ().with_message("setView requires an object"))?;
         let span = obj.get(js_string!("span"), ctx)?.to_number(ctx)?;
+        if !span.is_finite() || span <= 0.0 {
+            return Err(JsNativeError::range()
+                .with_message("setView span must be a positive finite number")
+                .into());
+        }
         let span_y_val = obj.get(js_string!("spanY"), ctx)?;
         let span_y = if span_y_val.is_undefined() {
             span
         } else {
-            span_y_val.to_number(ctx)?
+            let sy = span_y_val.to_number(ctx)?;
+            if !sy.is_finite() || sy <= 0.0 {
+                return Err(JsNativeError::range()
+                    .with_message("setView spanY must be a positive finite number")
+                    .into());
+            }
+            sy
         };
         let frac = BigFixed::required_frac_limbs(span.min(span_y));
         let cx = parse_bigfixed_arg(&obj.get(js_string!("x"), ctx)?, frac, ctx)?;
@@ -890,11 +996,22 @@ fn build_sandboxed_context() -> JsResult<Context> {
             .as_object()
             .ok_or_else(|| JsNativeError::typ().with_message("animateView requires an object"))?;
         let span = obj.get(js_string!("span"), ctx)?.to_number(ctx)?;
+        if !span.is_finite() || span <= 0.0 {
+            return Err(JsNativeError::range()
+                .with_message("animateView span must be a positive finite number")
+                .into());
+        }
         let span_y_val = obj.get(js_string!("spanY"), ctx)?;
         let span_y = if span_y_val.is_undefined() {
             span
         } else {
-            span_y_val.to_number(ctx)?
+            let sy = span_y_val.to_number(ctx)?;
+            if !sy.is_finite() || sy <= 0.0 {
+                return Err(JsNativeError::range()
+                    .with_message("animateView spanY must be a positive finite number")
+                    .into());
+            }
+            sy
         };
         let frac = BigFixed::required_frac_limbs(span.min(span_y));
         let cx = parse_bigfixed_arg(&obj.get(js_string!("x"), ctx)?, frac, ctx)?;
@@ -945,7 +1062,18 @@ fn build_sandboxed_context() -> JsResult<Context> {
             .ok_or_else(|| JsNativeError::typ().with_message("morphView requires a target object"))?;
         let opts = args.get_or_undefined(1).as_object();
         let duration = if let Some(ref o) = opts {
-            o.get(js_string!("duration"), ctx)?.to_number(ctx).unwrap_or(2.0)
+            let dv = o.get(js_string!("duration"), ctx)?;
+            if dv.is_undefined() {
+                2.0
+            } else {
+                let d = dv.to_number(ctx)?;
+                if !d.is_finite() || d < 0.0 {
+                    return Err(JsNativeError::range()
+                        .with_message("morphView duration must be a non-negative finite number")
+                        .into());
+                }
+                d
+            }
         } else {
             2.0
         };
@@ -956,11 +1084,22 @@ fn build_sandboxed_context() -> JsResult<Context> {
             EasingKind::SmoothInOut
         };
         let span = obj.get(js_string!("span"), ctx)?.to_number(ctx)?;
+        if !span.is_finite() || span <= 0.0 {
+            return Err(JsNativeError::range()
+                .with_message("morphView span must be a positive finite number")
+                .into());
+        }
         let span_y_val = obj.get(js_string!("spanY"), ctx)?;
         let span_y = if span_y_val.is_undefined() {
             span
         } else {
-            span_y_val.to_number(ctx)?
+            let sy = span_y_val.to_number(ctx)?;
+            if !sy.is_finite() || sy <= 0.0 {
+                return Err(JsNativeError::range()
+                    .with_message("morphView spanY must be a positive finite number")
+                    .into());
+            }
+            sy
         };
         let frac = BigFixed::required_frac_limbs(span.min(span_y));
         let end_x = parse_bigfixed_arg(&obj.get(js_string!("x"), ctx)?, frac, ctx)?;
@@ -1001,6 +1140,14 @@ fn build_sandboxed_context() -> JsResult<Context> {
         let id = FormulaId::from_shortname(&name)
             .ok_or_else(|| JsNativeError::error().with_message(format!("unknown formula '{name}'")))?;
         with_bridge(|b| {
+            b.cached_formula = id;
+            b.cached_viewport = Viewport::for_formula(id);
+            b.cached_angle_rad = 0.0;
+            b.cached_is_julia = id.meta().default_is_julia;
+            b.cached_julia_seed = match id.meta().default_mode() {
+                FractalMode::Julia { seed_re, seed_im } => Some((seed_re, seed_im)),
+                FractalMode::Parameter => None,
+            };
             b.queued_ops.push(HostOp::SetFormula(id));
             Ok(())
         })?;
@@ -1023,6 +1170,12 @@ fn build_sandboxed_context() -> JsResult<Context> {
 
     let set_param_mode = NativeFunction::from_copy_closure(|_this, _args, ctx| {
         with_bridge(|b| {
+            if b.cached_is_julia {
+                b.cached_viewport = Viewport::for_formula(b.cached_formula);
+                b.cached_angle_rad = 0.0;
+            }
+            b.cached_is_julia = false;
+            b.cached_julia_seed = None;
             b.queued_ops.push(HostOp::SetParameterMode);
             Ok(())
         })?;
@@ -1032,6 +1185,24 @@ fn build_sandboxed_context() -> JsResult<Context> {
     let set_julia_mode = NativeFunction::from_copy_closure(|_this, args, ctx| {
         let enabled = args.get_or_undefined(0).to_boolean();
         with_bridge(|b| {
+            let was_julia = b.cached_is_julia;
+            b.cached_is_julia = enabled;
+            if enabled && !was_julia && b.cached_julia_seed.is_none() {
+                let meta = b.cached_formula.meta();
+                b.cached_julia_seed = Some(if b.cached_viewport.zoom_factor() > 1.5 {
+                    (
+                        b.cached_viewport.center_x.clone(),
+                        b.cached_viewport.center_y.clone(),
+                    )
+                } else if meta.default_seed != (0.0, 0.0) {
+                    (
+                        BigFixed::from_f64(meta.default_seed.0, 2),
+                        BigFixed::from_f64(meta.default_seed.1, 2),
+                    )
+                } else {
+                    (BigFixed::from_f64(-0.7, 2), BigFixed::from_f64(0.27015, 2))
+                });
+            }
             b.queued_ops.push(HostOp::SetJuliaMode(enabled));
             Ok(())
         })?;
@@ -1055,6 +1226,7 @@ fn build_sandboxed_context() -> JsResult<Context> {
         let re = parse_bigfixed_arg(&obj.get(js_string!("re"), ctx)?, 4, ctx)?;
         let im = parse_bigfixed_arg(&obj.get(js_string!("im"), ctx)?, 4, ctx)?;
         with_bridge(|b| {
+            b.cached_is_julia = true;
             b.cached_julia_seed = Some((re.clone(), im.clone()));
             b.queued_ops.push(HostOp::SetJuliaSeed { re, im });
             Ok(())
@@ -1078,8 +1250,13 @@ fn build_sandboxed_context() -> JsResult<Context> {
     });
 
     let set_z0_offset = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let re = args.get_or_undefined(0).to_number(ctx).unwrap_or(0.0);
-        let im = args.get_or_undefined(1).to_number(ctx).unwrap_or(0.0);
+        let re = args.get_or_undefined(0).to_number(ctx)?;
+        let im = args.get_or_undefined(1).to_number(ctx)?;
+        if !re.is_finite() || !im.is_finite() {
+            return Err(JsNativeError::range()
+                .with_message("setZ0Offset requires finite numbers")
+                .into());
+        }
         with_bridge(|b| {
             b.queued_ops.push(HostOp::SetZ0Offset { re, im });
             Ok(())
@@ -1094,7 +1271,18 @@ fn build_sandboxed_context() -> JsResult<Context> {
             .ok_or_else(|| JsNativeError::typ().with_message("morphJulia requires { re, im }"))?;
         let opts = args.get_or_undefined(1).as_object();
         let duration = if let Some(ref o) = opts {
-            o.get(js_string!("duration"), ctx)?.to_number(ctx).unwrap_or(2.0)
+            let dv = o.get(js_string!("duration"), ctx)?;
+            if dv.is_undefined() {
+                2.0
+            } else {
+                let d = dv.to_number(ctx)?;
+                if !d.is_finite() || d < 0.0 {
+                    return Err(JsNativeError::range()
+                        .with_message("morphJulia duration must be a non-negative finite number")
+                        .into());
+                }
+                d
+            }
         } else {
             2.0
         };
@@ -1127,6 +1315,11 @@ fn build_sandboxed_context() -> JsResult<Context> {
 
     let set_angle = NativeFunction::from_copy_closure(|_this, args, ctx| {
         let deg = args.get_or_undefined(0).to_number(ctx)?;
+        if !deg.is_finite() {
+            return Err(JsNativeError::range()
+                .with_message("setAngle requires a finite number")
+                .into());
+        }
         let rad = deg.to_radians();
         with_bridge(|b| {
             b.cached_angle_rad = rad;
@@ -1138,9 +1331,25 @@ fn build_sandboxed_context() -> JsResult<Context> {
 
     let morph_angle = NativeFunction::from_copy_closure(|_this, args, ctx| {
         let deg = args.get_or_undefined(0).to_number(ctx)?;
+        if !deg.is_finite() {
+            return Err(JsNativeError::range()
+                .with_message("morphAngle requires a finite angle")
+                .into());
+        }
         let opts = args.get_or_undefined(1).as_object();
         let duration = if let Some(ref o) = opts {
-            o.get(js_string!("duration"), ctx)?.to_number(ctx).unwrap_or(1.5)
+            let dv = o.get(js_string!("duration"), ctx)?;
+            if dv.is_undefined() {
+                1.5
+            } else {
+                let d = dv.to_number(ctx)?;
+                if !d.is_finite() || d < 0.0 {
+                    return Err(JsNativeError::range()
+                        .with_message("morphAngle duration must be a non-negative finite number")
+                        .into());
+                }
+                d
+            }
         } else {
             1.5
         };
@@ -1169,7 +1378,13 @@ fn build_sandboxed_context() -> JsResult<Context> {
         let enabled = args.get_or_undefined(0).to_boolean();
         let speed_v = args.get_or_undefined(1);
         let speed_deg = if speed_v.is_number() {
-            Some(speed_v.to_number(ctx)?)
+            let s = speed_v.to_number(ctx)?;
+            if !s.is_finite() {
+                return Err(JsNativeError::range()
+                    .with_message("setAutoRotate speed must be a finite number")
+                    .into());
+            }
+            Some(s)
         } else {
             None
         };
@@ -1255,7 +1470,12 @@ fn build_sandboxed_context() -> JsResult<Context> {
     });
 
     let set_zoom_speed = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let mult = args.get_or_undefined(0).to_number(ctx).unwrap_or(1.0);
+        let mult = args.get_or_undefined(0).to_number(ctx)?;
+        if !mult.is_finite() || mult < 0.0 {
+            return Err(JsNativeError::range()
+                .with_message("setZoomSpeed requires a non-negative finite number")
+                .into());
+        }
         with_bridge(|b| {
             b.clock.set_zoom_speed(mult);
             Ok(())
@@ -1383,7 +1603,12 @@ fn build_sandboxed_context() -> JsResult<Context> {
             .to_std_string_escaped()
             .to_ascii_lowercase();
         let enabled = args.get_or_undefined(1).to_boolean();
-        if name == "edge2" {
+        if name == "palette" {
+            with_bridge(|b| {
+                b.queued_ops.push(HostOp::SetPaletteC256(enabled));
+                Ok(())
+            })?;
+        } else if name == "edge2" {
             with_bridge(|b| {
                 b.queued_ops.push(HostOp::SetEdgeFilter {
                     enabled,
@@ -1414,6 +1639,16 @@ fn build_sandboxed_context() -> JsResult<Context> {
             .to_string(ctx)?
             .to_std_string_escaped();
         with_bridge(|b| {
+            if let Ok(scene) = xaos_core::scene::SceneFile::from_json(&json) {
+                b.cached_viewport = scene.state.viewport;
+                b.cached_angle_rad = scene.state.angle_rad;
+                b.cached_formula = scene.state.formula;
+                b.cached_is_julia = scene.state.mode.is_julia();
+                b.cached_julia_seed = match scene.state.mode {
+                    FractalMode::Julia { seed_re, seed_im } => Some((seed_re, seed_im)),
+                    FractalMode::Parameter => None,
+                };
+            }
             b.queued_ops.push(HostOp::LoadScene(json));
             Ok(())
         })?;
@@ -1421,7 +1656,16 @@ fn build_sandboxed_context() -> JsResult<Context> {
     });
 
     let to_scene_json = NativeFunction::from_copy_closure(|_this, _args, _ctx| {
-        let s = with_bridge(|b| Ok(b.cached_scene_json.clone()))?;
+        let s = with_bridge(|b| {
+            let mut tmp_session = SessionController::with_state(b.cached_session_state.clone());
+            let mut tmp_overlay = OverlayScene::new();
+            let mut tmp_next_id = b.next_line_id;
+            let mut host = SessionScriptHost::new(&mut tmp_session, &mut tmp_overlay);
+            for op in &b.queued_ops {
+                BridgeState::apply_op(op, &mut host, &mut tmp_next_id, None);
+            }
+            Ok(host.to_scene_json())
+        })?;
         Ok(js_string!(s).into())
     });
 
@@ -1707,7 +1951,12 @@ fn build_sandboxed_context() -> JsResult<Context> {
         let msg = resolve_localized_text(args.get_or_undefined(0), ctx)?;
         let dur_v = args.get_or_undefined(1);
         let duration_secs = if dur_v.is_number() {
-            dur_v.to_number(ctx)? as f32
+            let d = dur_v.to_number(ctx)? as f32;
+            if d.is_finite() {
+                d.clamp(0.1, 60.0)
+            } else {
+                3.0
+            }
         } else {
             3.0
         };
@@ -1746,6 +1995,7 @@ pub struct BoaScriptRuntime {
     top_promise: Option<JsPromise>,
     cancel_flag: Arc<AtomicBool>,
     active_script: Option<(String, String)>,
+    initial_state: Option<SessionState>,
     total_duration_secs: Option<f64>,
     running: bool,
     last_error: Option<String>,
@@ -1779,6 +2029,7 @@ impl BoaScriptRuntime {
             top_promise: None,
             cancel_flag,
             active_script: None,
+            initial_state: None,
             total_duration_secs: None,
             running: false,
             last_error: None,
@@ -1875,6 +2126,7 @@ impl BoaScriptRuntime {
         overlay: &mut OverlayScene,
         localizer: &Localizer,
     ) -> Result<(), String> {
+        self.initial_state = Some(session.snapshot());
         self.load_script_inner(title, source, session, overlay, localizer, true)
     }
 
@@ -1979,6 +2231,9 @@ impl BoaScriptRuntime {
         let Some((title, src)) = self.active_script.clone() else {
             return Ok(());
         };
+        if let Some(ref st) = self.initial_state {
+            session.restore_state(st.clone());
+        }
         self.load_script_inner(title, src, session, overlay, localizer, false)
     }
 
@@ -2017,6 +2272,9 @@ impl BoaScriptRuntime {
                 zero_dt_streak = 0;
                 next_dt.min(remaining)
             };
+            if step > 0.0 {
+                session.advance_continuous_effects(step);
+            }
             if !self.tick(step, session, overlay, localizer, true) {
                 break;
             }
@@ -2717,5 +2975,39 @@ mod tests {
             }
             _ => panic!("expected screen coordinates preserved"),
         }
+    }
+
+    #[test]
+    fn pass2_phase4_intraturn_cache_lazy_scene_json_seek_restore_and_c256() {
+        let mut session = SessionController::new();
+        session.set_palette_preset(2);
+        let mut overlay = OverlayScene::new();
+        let loc = Localizer::for_locale("en-US");
+        let mut rt = BoaScriptRuntime::new();
+
+        rt.load_script(
+            "intraturn-and-seek",
+            r#"
+            await xaos.setFormula("burningship");
+            const v = xaos.getView();
+            const j = xaos.toSceneJson();
+            if (!j.includes("burningship")) { throw new Error("lazy toSceneJson missed burningship: " + j); }
+            if (Math.abs(v.spanX - 3.5) > 1e-6 && v.spanX < 1.0) { throw new Error("bad burningship span: " + v.spanX); }
+            await xaos.setFilter("palette", true);
+            await xaos.setPalette({ cycleEnabled: true, cycleSpeed: 60 });
+            await sleep(2.0);
+            "#,
+            &mut session,
+            &mut overlay,
+            &loc,
+        )
+        .expect("loads script");
+        assert!(session.state().palette.xaos_c256);
+        assert!(session.state().palette.cycle_enabled);
+        let p0 = session.state().palette.phase;
+
+        rt.seek(1.5, &mut session, &mut overlay, &loc).expect("seeks cleanly");
+        assert!(session.state().palette.xaos_c256);
+        assert_ne!(session.state().palette.phase, p0, "seek must advance palette cycling");
     }
 }

@@ -79,7 +79,7 @@ impl CanvasOverlay for OverlaySceneOverlay {
         true
     }
 
-    fn paint(&mut self, ctx: &mut CanvasOverlayContext<'_>, _session: &SessionController) {
+    fn paint(&mut self, ctx: &mut CanvasOverlayContext<'_>, session: &SessionController) {
         let Some(painter) = ctx.painter else {
             return;
         };
@@ -95,6 +95,7 @@ impl CanvasOverlay for OverlaySceneOverlay {
         let cr = ctx.canvas_rect;
         let wf = cr.width as f64;
         let hf = cr.height as f64;
+        let angle_rad = session.state().filters.effective_rotation_rad();
 
         // 0. Screen blanking (exact XaoS `clearscreen` semantics).
         if scene.screen_blanked {
@@ -108,7 +109,7 @@ impl CanvasOverlay for OverlaySceneOverlay {
         // 1. Cartesian coordinate grid (BigFixed-anchored, rock-steady at 1e-250).
         if scene.grid.enabled && !scene.screen_blanked {
             if let Some(ref rect) = rect_opt {
-                let lines = scene.grid.project(rect, wf, hf);
+                let lines = scene.grid.project_rotated(rect, wf, hf, angle_rad);
                 let label_font = FontId::monospace(10.5);
                 let label_color = to_color32(scene.grid.label_color, 1.0);
                 for line in lines {
@@ -119,36 +120,22 @@ impl CanvasOverlay for OverlaySceneOverlay {
                     };
                     let width = if line.is_axis { 1.4_f32 } else { 1.0_f32 };
                     let stroke = Stroke::new(width, color);
-                    if line.is_vertical {
-                        let x = cr.x + line.pos_px as f32;
-                        painter.line_segment(
-                            [Pos2::new(x, cr.y), Pos2::new(x, cr.y + cr.height)],
-                            stroke,
+                    let p0 = Pos2::new(cr.x + line.start_px.0 as f32, cr.y + line.start_px.1 as f32);
+                    let p1 = Pos2::new(cr.x + line.end_px.0 as f32, cr.y + line.end_px.1 as f32);
+                    painter.line_segment([p0, p1], stroke);
+                    if scene.grid.show_labels && !line.label.is_empty() {
+                        let lp = if line.is_vertical {
+                            Pos2::new(p0.x + 3.0, p0.y.clamp(cr.y + 4.0, cr.y + cr.height - 14.0))
+                        } else {
+                            Pos2::new(p0.x.clamp(cr.x + 5.0, cr.x + cr.width - 40.0), p0.y + 2.0)
+                        };
+                        painter.text(
+                            lp,
+                            Align2::LEFT_TOP,
+                            &line.label,
+                            label_font.clone(),
+                            label_color,
                         );
-                        if scene.grid.show_labels && !line.label.is_empty() {
-                            painter.text(
-                                Pos2::new(x + 3.0, cr.y + 4.0),
-                                Align2::LEFT_TOP,
-                                &line.label,
-                                label_font.clone(),
-                                label_color,
-                            );
-                        }
-                    } else {
-                        let y = cr.y + line.pos_px as f32;
-                        painter.line_segment(
-                            [Pos2::new(cr.x, y), Pos2::new(cr.x + cr.width, y)],
-                            stroke,
-                        );
-                        if scene.grid.show_labels && !line.label.is_empty() {
-                            painter.text(
-                                Pos2::new(cr.x + 5.0, y + 2.0),
-                                Align2::LEFT_TOP,
-                                &line.label,
-                                label_font.clone(),
-                                label_color,
-                            );
-                        }
                     }
                 }
             }
@@ -161,8 +148,8 @@ impl CanvasOverlay for OverlaySceneOverlay {
                     continue;
                 }
                 let (Some((x0, y0)), Some((x1, y1))) = (
-                    item.start.project(rect, wf, hf),
-                    item.end.project(rect, wf, hf),
+                    item.start.project_rotated(rect, wf, hf, angle_rad),
+                    item.end.project_rotated(rect, wf, hf, angle_rad),
                 ) else {
                     continue;
                 };
@@ -387,9 +374,18 @@ impl CanvasOverlay for OrbitInspectorOverlay {
             return;
         }
 
+        let angle_rad = session.state().filters.effective_rotation_rad();
+        let (sin_a, cos_a) = angle_rad.sin_cos();
         let project = |zx: f64, zy: f64| -> Option<Pos2> {
-            let u = (zx - origin_x) / span_x + 0.5;
-            let v = (zy - origin_y) / span_y + 0.5;
+            let dx = zx - origin_x;
+            let dy = zy - origin_y;
+            let (vx, vy) = if angle_rad != 0.0 {
+                (dx * cos_a - dy * sin_a, dx * sin_a + dy * cos_a)
+            } else {
+                (dx, dy)
+            };
+            let u = vx / span_x + 0.5;
+            let v = vy / span_y + 0.5;
             if !(u.is_finite() && v.is_finite()) || u < -4.0 || u > 5.0 || v < -4.0 || v > 5.0 {
                 return None;
             }
@@ -554,8 +550,17 @@ impl CanvasOverlay for JuliaExplorerOverlay {
                 let span_x = 2.0 * complex_rect.half_width;
                 let span_y = 2.0 * complex_rect.half_height;
                 if span_x > 0.0 && span_y > 0.0 {
-                    let u = (seed.0 - complex_rect.origin_x.to_f64()) / span_x + 0.5;
-                    let v = (seed.1 - complex_rect.origin_y.to_f64()) / span_y + 0.5;
+                    let dx = seed.0 - complex_rect.origin_x.to_f64();
+                    let dy = seed.1 - complex_rect.origin_y.to_f64();
+                    let angle_rad = session.state().filters.effective_rotation_rad();
+                    let (vx, vy) = if angle_rad != 0.0 {
+                        let (sin_a, cos_a) = angle_rad.sin_cos();
+                        (dx * cos_a - dy * sin_a, dx * sin_a + dy * cos_a)
+                    } else {
+                        (dx, dy)
+                    };
+                    let u = vx / span_x + 0.5;
+                    let v = vy / span_y + 0.5;
                     if (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v) {
                         let p = Pos2::new(
                             ctx.canvas_rect.x + u as f32 * ctx.canvas_rect.width,

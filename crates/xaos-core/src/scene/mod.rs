@@ -99,11 +99,14 @@ impl SceneFile {
             ),
         ];
         if let FractalMode::Julia { seed_re, seed_im } = &s.mode {
+            let jdigits = digits
+                .max(seed_re.frac_limbs().max(seed_im.frac_limbs()) * 20)
+                .min(385);
             formula_entries.push((
                 "julia_seed".to_string(),
                 JsonValue::Array(vec![
-                    JsonValue::String(seed_re.to_decimal_string(digits.min(64))),
-                    JsonValue::String(seed_im.to_decimal_string(digits.min(64))),
+                    JsonValue::String(seed_re.to_decimal_string(jdigits)),
+                    JsonValue::String(seed_im.to_decimal_string(jdigits)),
                 ]),
             ));
         }
@@ -139,6 +142,19 @@ impl SceneFile {
         ));
 
         let mut calc_entries = Vec::new();
+        let default_calc = crate::nav::CalculationSettings::default();
+        if s.calculation.base_min_iterations != default_calc.base_min_iterations {
+            calc_entries.push((
+                "base_min_iterations".to_string(),
+                JsonValue::Number(s.calculation.base_min_iterations as f64),
+            ));
+        }
+        if s.calculation.max_iterations_cap != default_calc.max_iterations_cap {
+            calc_entries.push((
+                "max_iterations_cap".to_string(),
+                JsonValue::Number(s.calculation.max_iterations_cap as f64),
+            ));
+        }
         if let Some(manual) = s.calculation.manual_max_iterations {
             calc_entries.push((
                 "max_iterations".to_string(),
@@ -179,6 +195,48 @@ impl SceneFile {
             pal_entries.push((
                 "procedural_algo".to_string(),
                 JsonValue::String(algo.id().to_string()),
+            ));
+        }
+        if s.palette.xaos_c256 {
+            pal_entries.push(("c256".to_string(), JsonValue::Bool(true)));
+        }
+        if let Some(ref custom) = s.palette.custom_spec {
+            let stops_json = custom
+                .stops
+                .iter()
+                .map(|st| {
+                    JsonValue::Object(vec![
+                        ("pos".to_string(), JsonValue::Number(st.pos as f64)),
+                        (
+                            "rgb".to_string(),
+                            JsonValue::Array(vec![
+                                JsonValue::Number(st.rgb[0] as f64),
+                                JsonValue::Number(st.rgb[1] as f64),
+                                JsonValue::Number(st.rgb[2] as f64),
+                            ]),
+                        ),
+                    ])
+                })
+                .collect();
+            pal_entries.push((
+                "custom_spec".to_string(),
+                JsonValue::Object(vec![
+                    ("name".to_string(), JsonValue::String(custom.name.clone())),
+                    (
+                        "interior".to_string(),
+                        JsonValue::Array(vec![
+                            JsonValue::Number(custom.interior_rgb[0] as f64),
+                            JsonValue::Number(custom.interior_rgb[1] as f64),
+                            JsonValue::Number(custom.interior_rgb[2] as f64),
+                        ]),
+                    ),
+                    ("lut_size".to_string(), JsonValue::Number(custom.lut_size as f64)),
+                    (
+                        "interpolation".to_string(),
+                        JsonValue::String(custom.interpolation.id().to_string()),
+                    ),
+                    ("stops".to_string(), JsonValue::Array(stops_json)),
+                ]),
             ));
         }
         pal_entries.push((
@@ -344,8 +402,15 @@ impl SceneFile {
             }
         }
 
-        // Calculation.
+        // Calculation (parse min/cap before clamping manual max_iterations).
         if let Some(calc) = root.get("calculation") {
+            if let Some(bmin) = calc.get("base_min_iterations").and_then(|v| v.as_u64()) {
+                state.calculation.base_min_iterations = (bmin as u32).max(1);
+            }
+            if let Some(mcap) = calc.get("max_iterations_cap").and_then(|v| v.as_u64()) {
+                state.calculation.max_iterations_cap =
+                    (mcap as u32).max(state.calculation.base_min_iterations);
+            }
             if let Some(mi) = calc.get("max_iterations").and_then(|v| v.as_u64()) {
                 state.calculation.manual_max_iterations =
                     Some((mi as u32).clamp(1, state.calculation.max_iterations_cap));
@@ -415,6 +480,58 @@ impl SceneFile {
                         .unwrap_or(PaletteAlgorithm::OklchHarmonic);
                     state.palette.procedural_seed = Some((seed as u32, algo));
                 }
+                if let Some(c256) = pal.get("c256").and_then(|v| v.as_bool()) {
+                    state.palette.xaos_c256 = c256;
+                }
+                if let Some(cspec) = pal.get("custom_spec") {
+                    if let Some(stops_arr) = cspec.get("stops").and_then(|v| v.as_array()) {
+                        let mut stops = Vec::with_capacity(stops_arr.len());
+                        for st in stops_arr {
+                            let pos = st.get("pos").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+                            if let Some(rgb_arr) = st.get("rgb").and_then(|v| v.as_array()) {
+                                let r = rgb_arr.first().and_then(|v| v.as_u64()).unwrap_or(0).min(255) as u8;
+                                let g = rgb_arr.get(1).and_then(|v| v.as_u64()).unwrap_or(0).min(255) as u8;
+                                let b = rgb_arr.get(2).and_then(|v| v.as_u64()).unwrap_or(0).min(255) as u8;
+                                stops.push(crate::palette::GradientStop { pos, rgb: [r, g, b] });
+                            }
+                        }
+                        if !stops.is_empty() {
+                            let name = cspec
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("Custom")
+                                .to_string();
+                            let interior_rgb = cspec
+                                .get("interior")
+                                .and_then(|v| v.as_array())
+                                .map(|a| {
+                                    [
+                                        a.first().and_then(|v| v.as_u64()).unwrap_or(0).min(255) as u8,
+                                        a.get(1).and_then(|v| v.as_u64()).unwrap_or(0).min(255) as u8,
+                                        a.get(2).and_then(|v| v.as_u64()).unwrap_or(0).min(255) as u8,
+                                    ]
+                                })
+                                .unwrap_or([0, 0, 0]);
+                            let lut_size = cspec
+                                .get("lut_size")
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(256)
+                                .clamp(1, 65_536) as usize;
+                            let interpolation = cspec
+                                .get("interpolation")
+                                .and_then(|v| v.as_str())
+                                .and_then(InterpolationSpace::from_id)
+                                .unwrap_or(state.palette.interpolation);
+                            state.palette.custom_spec = Some(crate::palette::PaletteSpec {
+                                name,
+                                interior_rgb,
+                                stops,
+                                lut_size,
+                                interpolation,
+                            });
+                        }
+                    }
+                }
                 if let Some(interp_s) = pal.get("interpolation").and_then(|v| v.as_str()) {
                     if let Some(sp) = InterpolationSpace::from_id(interp_s) {
                         state.palette.interpolation = sp;
@@ -436,7 +553,16 @@ impl SceneFile {
         if let Some(filters) = root.get("filters").and_then(|v| v.as_array()) {
             state.filters = decode_filters(filters)?;
         }
-        if !state.filters.rotate.enabled && state.angle_rad.is_finite() {
+        if state.filters.rotate.enabled {
+            let norm = state.filters.rotate.angle_rad.rem_euclid(core::f64::consts::TAU);
+            let wrapped = if norm > core::f64::consts::PI {
+                norm - core::f64::consts::TAU
+            } else {
+                norm
+            };
+            state.filters.rotate.angle_rad = wrapped;
+            state.angle_rad = wrapped;
+        } else if state.angle_rad.is_finite() {
             let wrapped = state.angle_rad.rem_euclid(core::f64::consts::TAU);
             if wrapped > 1e-9 && (core::f64::consts::TAU - wrapped) > 1e-9 {
                 state.filters.rotate.enabled = true;
@@ -900,5 +1026,51 @@ mod tests {
         )
         .expect("scene should parse");
         assert!((scene.state.calculation.bailout_radius_sq - 0.4).abs() < 1e-12);
+    }
+
+    #[test]
+    fn pass2_phase3_scene_round_trips_custom_palette_c256_deep_julia_and_iter_cap() {
+        use crate::palette::{GradientStop, PaletteSpec};
+
+        let mut st = SessionState::default();
+        let deep_re_s = "-0.7436438870371587047521915061147745241896123456789012345678901234567890123456789012345678901234567890123456789012345678901234";
+        let deep_im_s = "0.131825904205311974931245678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567";
+        let frac = BigFixed::required_frac_limbs_for_decimal(deep_re_s);
+        st.mode = FractalMode::Julia {
+            seed_re: BigFixed::from_decimal_str(deep_re_s, frac).unwrap(),
+            seed_im: BigFixed::from_decimal_str(deep_im_s, frac).unwrap(),
+        };
+        st.palette.xaos_c256 = true;
+        st.palette.custom_spec = Some(PaletteSpec {
+            name: "DeepCustom".to_string(),
+            interior_rgb: [5, 10, 15],
+            stops: vec![
+                GradientStop { pos: 0.0, rgb: [1, 2, 3] },
+                GradientStop { pos: 1.0, rgb: [200, 210, 220] },
+            ],
+            lut_size: 384,
+            interpolation: InterpolationSpace::Oklch,
+        });
+        st.calculation.base_min_iterations = 300;
+        st.calculation.max_iterations_cap = 500_000;
+        st.calculation.manual_max_iterations = Some(250_000);
+
+        let json = SceneFile::from_session_state(st.clone(), SceneMeta::default()).to_json();
+        let loaded = SceneFile::from_json(&json).expect("round-trips scene");
+        assert!(loaded.state.palette.xaos_c256);
+        assert_eq!(loaded.state.palette.custom_spec, st.palette.custom_spec);
+        assert_eq!(loaded.state.calculation.base_min_iterations, 300);
+        assert_eq!(loaded.state.calculation.max_iterations_cap, 500_000);
+        assert_eq!(loaded.state.calculation.manual_max_iterations, Some(250_000));
+        if let (
+            FractalMode::Julia { seed_re: r0, seed_im: i0 },
+            FractalMode::Julia { seed_re: r1, seed_im: i1 },
+        ) = (&st.mode, &loaded.state.mode)
+        {
+            assert!(r0.sub_to_f64(r1).abs() < 1e-100);
+            assert!(i0.sub_to_f64(i1).abs() < 1e-100);
+        } else {
+            panic!("expected Julia mode");
+        }
     }
 }

@@ -285,6 +285,7 @@ def convert_example(xpf_path: Path):
     cycle_enabled = False
     cycle_speed = 30.0
     filters_map = {}
+    palette_c256 = False
 
     has_tcolor_file = any(
         sym_str(f[0]).lower() in ("outtcoloring", "intcoloring")
@@ -372,7 +373,9 @@ def convert_example(xpf_path: Path):
             cycle_speed = max(-240.0, min(240.0, parse_float(args[0], 30.0)))
         elif cmd == "filter" and len(args) >= 2:
             fname = sym_str(args[0]).lower()
-            if fname in FILTERS:
+            if fname == "palette":
+                palette_c256 = is_truthy(args[1])
+            elif fname in FILTERS:
                 fid, params = FILTERS[fname]
                 if is_truthy(args[1]):
                     filters_map[fid] = {"id": fid, **params}
@@ -453,6 +456,8 @@ def convert_example(xpf_path: Path):
     if proc_seed is not None and proc_algo is not None:
         scene["coloring"]["palette"]["procedural_seed"] = proc_seed
         scene["coloring"]["palette"]["procedural_algo"] = proc_algo
+    if palette_c256:
+        scene["coloring"]["palette"]["c256"] = True
 
     slug = f"{safe_id(author)}_{safe_id(stem)}"
     return slug, title, author, json.dumps(scene, indent=2) + "\n"
@@ -831,10 +836,15 @@ def convert_tutorial(xaf_path: Path, catalogs: dict[str, dict[str, str]]):
                     lines.append('await xaos.setFilter("edge", true);')
                 else:
                     lines.append('await xaos.setFilter("edge2", false);')
+            elif fname == "palette":
+                en = "true" if en_b else "false"
+                lines.append(f'await xaos.setFilter("palette", {en});')
             elif fname in FILTERS:
                 fid, _ = FILTERS[fname]
                 en = "true" if en_b else "false"
                 lines.append(f'await xaos.setFilter({js_str(fid)}, {en});')
+        elif cmd in ("usrform", "usrforminit"):
+            lines.append("// Note: XaoS usrform requires Plan-08 user formula engine (not yet implemented).")
         elif cmd == "zoomcenter" and len(args) >= 2:
             cx_s, cy_s = sym_str(args[0]), sym_str(args[1])
             lines.append(f'await xaos.setZoomCenter({js_str(cx_s)}, {js_str(cy_s)});')
@@ -947,9 +957,36 @@ def convert_tutorial(xaf_path: Path, catalogs: dict[str, dict[str, str]]):
     return slug, title, "\n".join(lines) + "\n"
 
 
+def load_existing_subtitle_translations() -> dict[str, dict[str, str]]:
+    """Preserves all 29-language subtitle dicts already embedded in OUT_TUTORIALS/*.js."""
+    preserved: dict[str, dict[str, str]] = {}
+    if not OUT_TUTORIALS.exists():
+        return preserved
+    pattern = re.compile(r"overlay\.setSubtitle\(\{(\s*.*?)\},\s*\{", re.DOTALL)
+    entry_re = re.compile(r'"([^"]+)"\s*:\s*("(?:\\.|[^"\\])*")')
+    for js_file in sorted(OUT_TUTORIALS.glob("*.js")):
+        text = js_file.read_text(encoding="utf-8")
+        for m in pattern.finditer(text):
+            d: dict[str, str] = {}
+            for em in entry_re.finditer(m.group(1)):
+                lang = em.group(1)
+                try:
+                    val = json.loads(em.group(2))
+                except json.JSONDecodeError:
+                    continue
+                d[lang] = val
+            en_val = d.get("en")
+            if en_val and len(d) >= len(preserved.get(en_val, {})):
+                preserved[en_val] = d
+    return preserved
+
+
 def main():
     OUT_EXAMPLES.mkdir(parents=True, exist_ok=True)
     OUT_TUTORIALS.mkdir(parents=True, exist_ok=True)
+
+    # Preserve existing 29-language subtitle translations before cleaning tutorials.
+    existing_subs = load_existing_subtitle_translations()
 
     # Clean previously generated files
     for p in OUT_EXAMPLES.glob("*.xaos.json"):
@@ -969,9 +1006,72 @@ def main():
         out_file.write_text(content, encoding="utf-8")
         examples.append((slug, title, author, out_file.name))
 
+    tutorial_groups = [
+        ("intro", "An introduction to fractals", [
+            ("fractal", "Whole story"),
+            None,
+            ("intro", "Introduction"),
+            ("mset", "Mandelbrot set"),
+            ("julia", "Julia set"),
+            ("power", "Higher power Mandelbrots"),
+            ("newton", "Newton's method"),
+            ("barnsley", "Barnsley's formula"),
+            ("phoenix", "Phoenix"),
+            ("octo", "Octo"),
+            ("magnet", "Magnet"),
+        ]),
+        ("features", "XaoS features overview", [
+            ("features", "All features"),
+            None,
+            ("outcolor", "Outcoloring modes"),
+            ("incolor", "Incoloring modes"),
+            ("truecol", "True-color coloring modes"),
+            ("filter", "Filters"),
+            ("plane", "Planes"),
+            ("anim", "Animations and position files"),
+            ("pert", "Perturbation"),
+            ("palette", "Random palettes"),
+            ("other", "Other noteworthy features"),
+        ]),
+        ("fmath", "Math behind fractals", [
+            ("fmath", "Whole story"),
+            None,
+            ("dimension", "The definition and fractal dimension"),
+            ("escape", "Escape time fractals"),
+        ]),
+        ("otherf", "Other fractal types in XaoS", [
+            ("otherfr", "Other fractal types in XaoS"),
+            None,
+            ("trice", "Triceratops and Catseye fractals"),
+            ("fourfr", "Mandelbar, Lambda, Manowar and Spider"),
+            ("classic", "Sierpinski Gasket, S.Carpet, Koch Snowflake"),
+        ]),
+        ("new", "What's new?", [
+            ("new30", "What's new in 3.0?"),
+            ("new40", "What's new in 4.0?"),
+        ]),
+    ]
+    allowed_tutorials = {
+        it[0]
+        for _, _, items in tutorial_groups
+        for it in items
+        if it is not None
+    }
+
     catalogs = load_catalogs()
+    for key, trans in catalogs.items():
+        en_text = trans.get("en")
+        if en_text and en_text in existing_subs:
+            merged = dict(trans)
+            for lang, val in existing_subs[en_text].items():
+                if lang not in merged:
+                    merged[lang] = val
+            catalogs[key] = merged
+
     tutorials = []
     for path in sorted(XAOS_TUTORIAL.glob("*.xaf")):
+        if safe_id(path.stem) not in allowed_tutorials:
+            continue
         slug, title, content = convert_tutorial(path, catalogs)
         out_file = OUT_TUTORIALS / f"{slug}.js"
         out_file.write_text(content, encoding="utf-8")
@@ -1026,51 +1126,6 @@ def main():
     rs.append("    pub items: &'static [TutorialMenuEntry],")
     rs.append("}")
     rs.append("")
-    tutorial_groups = [
-        ("intro", "An introduction to fractals", [
-            ("fractal", "Whole story"),
-            None,
-            ("intro", "Introduction"),
-            ("mset", "Mandelbrot set"),
-            ("julia", "Julia set"),
-            ("power", "Higher power Mandelbrots"),
-            ("newton", "Newton's method"),
-            ("barnsley", "Barnsley's formula"),
-            ("phoenix", "Phoenix"),
-            ("octo", "Octo"),
-            ("magnet", "Magnet"),
-        ]),
-        ("features", "XaoS features overview", [
-            ("features", "All features"),
-            None,
-            ("outcolor", "Outcoloring modes"),
-            ("incolor", "Incoloring modes"),
-            ("truecol", "True-color coloring modes"),
-            ("filter", "Filters"),
-            ("plane", "Planes"),
-            ("anim", "Animations and position files"),
-            ("pert", "Perturbation"),
-            ("palette", "Random palettes"),
-            ("other", "Other noteworthy features"),
-        ]),
-        ("fmath", "Math behind fractals", [
-            ("fmath", "Whole story"),
-            None,
-            ("dimension", "The definition and fractal dimension"),
-            ("escape", "Escape time fractals"),
-        ]),
-        ("otherf", "Other fractal types in XaoS", [
-            ("otherfr", "Other fractal types in XaoS"),
-            None,
-            ("trice", "Triceratops and Catseye fractals"),
-            ("fourfr", "Mandelbar, Lambda, Manowar and Spider"),
-            ("classic", "Sierpinski Gasket, S.Carpet, Koch Snowflake"),
-        ]),
-        ("new", "What's new?", [
-            ("new30", "What's new in 3.0?"),
-            ("new40", "What's new in 4.0?"),
-        ]),
-    ]
     rs.append("pub static TUTORIAL_MENU_GROUPS: &[TutorialMenuGroup] = &[")
     for gid, gtitle, items in tutorial_groups:
         rs.append("    TutorialMenuGroup {")
@@ -1151,6 +1206,7 @@ def main():
     rs.append("    }")
     rs.append("")
     rs.append("    #[test]")
+    rs.append('    #[cfg(feature = "scripting")]')
     rs.append("    fn all_tutorial_menu_entries_load_and_step_without_errors() {")
     rs.append("        use xaos_core::nav::SessionController;")
     rs.append("        use xaos_core::overlay::OverlayScene;")
@@ -1176,6 +1232,7 @@ def main():
     rs.append("    }")
     rs.append("")
     rs.append("    #[test]")
+    rs.append('    #[cfg(feature = "scripting")]')
     rs.append("    fn intro_and_mset_fidelity() {")
     rs.append("        use xaos_core::nav::SessionController;")
     rs.append("        use xaos_core::overlay::OverlayScene;")

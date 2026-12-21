@@ -66,6 +66,7 @@ pub trait ScriptHost {
     fn set_palette_procedural(&mut self, seed: u32, algo: PaletteAlgorithm);
     fn set_palette_phase(&mut self, phase: f32);
     fn set_palette_cycling(&mut self, enabled: bool, speed: Option<f32>);
+    fn set_palette_c256(&mut self, enabled: bool);
     fn set_filter_enabled(&mut self, id: FilterId, enabled: bool);
     fn set_edge_filter(&mut self, enabled: bool, mode: Option<EdgeMode>);
     fn load_scene_json(&mut self, json: &str) -> Result<(), String>;
@@ -278,6 +279,10 @@ impl ScriptHost for SessionScriptHost<'_> {
         if let Some(s) = speed {
             self.session.set_palette_cycle_speed(s);
         }
+    }
+
+    fn set_palette_c256(&mut self, enabled: bool) {
+        self.session.set_xaos_c256(enabled);
     }
 
     fn set_filter_enabled(&mut self, id: FilterId, enabled: bool) {

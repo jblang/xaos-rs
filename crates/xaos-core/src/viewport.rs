@@ -204,7 +204,11 @@ impl Viewport {
 
     /// Constructs a deep-zoom viewport centered at exact `BigFixed` coordinates.
     pub fn at_high_precision(center_x: BigFixed, center_y: BigFixed, span: f64) -> Self {
-        let span = span.clamp(Self::MIN_SPAN, Self::MAX_SPAN);
+        let span = if span.is_finite() && span > 0.0 {
+            span.clamp(Self::MIN_SPAN, Self::MAX_SPAN)
+        } else {
+            Self::DEFAULT_SPAN
+        };
         let frac = BigFixed::required_frac_limbs(span);
         Self {
             center_x: center_x.with_precision(frac),
@@ -232,17 +236,25 @@ impl Viewport {
     pub fn complex_rect(&self, width: usize, height: usize) -> ComplexRect {
         let w = width.max(1) as f64;
         let h = height.max(1) as f64;
-        let aspect = w / h;
-
-        let adjusted_x = self.span_x.abs();
-        let adjusted_y = (self.span_y * aspect).abs();
-        let size = adjusted_x.max(adjusted_y);
+        let sx = if self.span_x.is_finite() && self.span_x != 0.0 {
+            self.span_x.abs()
+        } else {
+            Self::DEFAULT_SPAN
+        };
+        let sy = if self.span_y.is_finite() && self.span_y != 0.0 {
+            self.span_y.abs()
+        } else {
+            Self::DEFAULT_SPAN
+        };
+        let x_per_px = sx / w;
+        let y_per_px = sy / h;
+        let per_px = x_per_px.max(y_per_px);
 
         ComplexRect {
             origin_x: self.center_x.clone(),
             origin_y: self.center_y.clone(),
-            half_width: size * 0.5,
-            half_height: size * (h / w) * 0.5,
+            half_width: per_px * w * 0.5,
+            half_height: per_px * h * 0.5,
         }
     }
 
@@ -268,12 +280,19 @@ impl Viewport {
     ///
     /// Automatically grows `center_x`/`center_y` limb precision as the span shrinks.
     pub fn zoom_toward_offset(&mut self, focus_dx: f64, focus_dy: f64, scale_factor: f64) {
-        let new_span_x = (self.span_x * scale_factor).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
-        let new_span_y = (self.span_y * scale_factor).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
+        if !(focus_dx.is_finite()
+            && focus_dy.is_finite()
+            && scale_factor.is_finite()
+            && scale_factor > 0.0)
+        {
+            return;
+        }
+        let clamped_x = (self.span_x * scale_factor).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
+        let clamped_y = (self.span_y * scale_factor).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
 
         let eff_scale = if self.span_x > 0.0 && self.span_y > 0.0 {
-            let sx = new_span_x / self.span_x;
-            let sy = new_span_y / self.span_y;
+            let sx = clamped_x / self.span_x;
+            let sy = clamped_y / self.span_y;
             if scale_factor < 1.0 {
                 sx.max(sy)
             } else {
@@ -283,12 +302,17 @@ impl Viewport {
             scale_factor
         };
 
+        let new_span_x = (self.span_x * eff_scale).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
+        let new_span_y = (self.span_y * eff_scale).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
+
         let shift_x = focus_dx * (1.0 - eff_scale);
         let shift_y = focus_dy * (1.0 - eff_scale);
 
         let target_frac = BigFixed::required_frac_limbs(new_span_x.min(new_span_y));
         if self.center_x.frac_limbs() < target_frac {
             self.center_x = self.center_x.with_precision(target_frac);
+        }
+        if self.center_y.frac_limbs() < target_frac {
             self.center_y = self.center_y.with_precision(target_frac);
         }
 
@@ -316,15 +340,18 @@ impl Viewport {
         target_y: &BigFixed,
         scale_factor: f64,
     ) {
+        if !(scale_factor.is_finite() && scale_factor > 0.0) {
+            return;
+        }
         let dx = target_x.sub_to_f64(&self.center_x);
         let dy = target_y.sub_to_f64(&self.center_y);
 
-        let new_span_x = (self.span_x * scale_factor).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
-        let new_span_y = (self.span_y * scale_factor).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
+        let clamped_x = (self.span_x * scale_factor).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
+        let clamped_y = (self.span_y * scale_factor).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
 
         let eff_scale = if self.span_x > 0.0 && self.span_y > 0.0 {
-            let sx = new_span_x / self.span_x;
-            let sy = new_span_y / self.span_y;
+            let sx = clamped_x / self.span_x;
+            let sy = clamped_y / self.span_y;
             if scale_factor < 1.0 {
                 sx.max(sy)
             } else {
@@ -334,18 +361,37 @@ impl Viewport {
             scale_factor
         };
 
-        let recenter_blend = (1.0 - eff_scale.powf(2.5)).clamp(0.0, 1.0);
-        let shift_x = dx * recenter_blend;
-        let shift_y = dy * recenter_blend;
+        let new_span_x = (self.span_x * eff_scale).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
+        let new_span_y = (self.span_y * eff_scale).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
 
+        let blend_scale = if scale_factor < 1.0 && eff_scale == 1.0 {
+            scale_factor
+        } else {
+            eff_scale
+        };
+        let recenter_blend = (1.0 - blend_scale.powf(2.5)).clamp(0.0, 1.0);
         let target_frac = BigFixed::required_frac_limbs(new_span_x.min(new_span_y));
         if self.center_x.frac_limbs() < target_frac {
             self.center_x = self.center_x.with_precision(target_frac);
+        }
+        if self.center_y.frac_limbs() < target_frac {
             self.center_y = self.center_y.with_precision(target_frac);
         }
 
-        self.center_x = self.center_x.add_f64(shift_x);
-        self.center_y = self.center_y.add_f64(shift_y);
+        let rem = 1.0 - recenter_blend;
+        if rem < 0.5 {
+            let px_frac = target_frac
+                .max(self.center_x.frac_limbs())
+                .max(target_x.frac_limbs());
+            let py_frac = target_frac
+                .max(self.center_y.frac_limbs())
+                .max(target_y.frac_limbs());
+            self.center_x = target_x.with_precision(px_frac).add_f64(-dx * rem);
+            self.center_y = target_y.with_precision(py_frac).add_f64(-dy * rem);
+        } else {
+            self.center_x = self.center_x.add_f64(dx * recenter_blend);
+            self.center_y = self.center_y.add_f64(dy * recenter_blend);
+        }
         self.span_x = new_span_x;
         self.span_y = new_span_y;
     }
@@ -359,6 +405,8 @@ impl Viewport {
         let target_frac = BigFixed::required_frac_limbs(self.span_x.min(self.span_y));
         if self.center_x.frac_limbs() < target_frac {
             self.center_x = self.center_x.with_precision(target_frac);
+        }
+        if self.center_y.frac_limbs() < target_frac {
             self.center_y = self.center_y.with_precision(target_frac);
         }
         self.center_x = self.center_x.add_f64(dx);
@@ -380,6 +428,8 @@ impl Viewport {
         let target_frac = BigFixed::required_frac_limbs(new_span_x.min(new_span_y));
         if self.center_x.frac_limbs() < target_frac {
             self.center_x = self.center_x.with_precision(target_frac);
+        }
+        if self.center_y.frac_limbs() < target_frac {
             self.center_y = self.center_y.with_precision(target_frac);
         }
         self.center_x = self.center_x.add_f64(center_dx);
@@ -599,5 +649,52 @@ mod tests {
             "did not converge: err=({err_x:e}, {err_y:e}), span={:e}",
             vp.span_x
         );
+    }
+
+    #[test]
+    fn viewport_hardens_non_finite_asymmetric_limbs_and_huge_zoom_step() {
+        // Non-finite span in at_high_precision falls back cleanly.
+        let vp_nan = Viewport::at_high_precision(BigFixed::zero(2), BigFixed::zero(2), f64::NAN);
+        assert_eq!(vp_nan.span_x, Viewport::DEFAULT_SPAN);
+        assert_eq!(vp_nan.span_y, Viewport::DEFAULT_SPAN);
+
+        // NaN/Inf/zero scale rejected in zoom_toward_offset and zoom_toward_target.
+        let mut vp = Viewport::mandelbrot_default();
+        let orig_x = vp.center_x.to_f64();
+        let orig_span = vp.span_x;
+        vp.zoom_toward_offset(f64::NAN, 0.0, 0.5);
+        vp.zoom_toward_offset(0.1, 0.1, f64::NAN);
+        vp.zoom_toward_offset(0.1, 0.1, -1.0);
+        vp.zoom_toward_target(&BigFixed::zero(2), &BigFixed::zero(2), f64::INFINITY);
+        assert_eq!(vp.center_x.to_f64(), orig_x);
+        assert_eq!(vp.span_x, orig_span);
+
+        // Asymmetric center_y limb upgrade when center_x already has more limbs.
+        let mut asym = Viewport {
+            center_x: BigFixed::from_f64(-0.5, 8),
+            center_y: BigFixed::from_f64(0.1, 2),
+            span_x: 1e-40,
+            span_y: 1e-40,
+        };
+        asym.pan_by_offset(1e-41, 1e-41);
+        assert!(asym.center_y.frac_limbs() >= BigFixed::required_frac_limbs(1e-40));
+
+        // complex_rect does not overflow to Inf near f64::MAX.
+        let huge = Viewport {
+            center_x: BigFixed::zero(2),
+            center_y: BigFixed::zero(2),
+            span_x: f64::MAX * 0.5,
+            span_y: f64::MAX * 0.5,
+        };
+        let rect = huge.complex_rect(1600, 900);
+        assert!(rect.half_width.is_finite() && rect.half_height.is_finite());
+
+        // Huge single zoom step anchors from destination instead of stalling ~5.5e-17 away.
+        let tx = BigFixed::from_decimal_str("-0.74364388703715870475219150611477", 8).unwrap();
+        let ty = BigFixed::from_decimal_str("0.13182590420531197493124567890123", 8).unwrap();
+        let mut vp_step = Viewport::mandelbrot_default();
+        vp_step.zoom_toward_target(&tx, &ty, 1e-30);
+        assert!(tx.sub_to_f64(&vp_step.center_x).abs() < 1e-25);
+        assert!(ty.sub_to_f64(&vp_step.center_y).abs() < 1e-25);
     }
 }

@@ -5,15 +5,15 @@ await xaos.reset();
 overlay.clearScreen();
 overlay.setSubtitle({
   "en": "What's new in version 4.0?",
+  "de": "Was gibt's Neues in Version 4.0?",
+  "hu": "Mi új a 4.0-s verzióban?",
   "ar": "ما الجديد في الإصدار 4.0؟",
   "bn": "সংস্করণ 4.0-এ নতুন কী আছে?",
   "cs": "Co je nového ve verzi 4.0?",
-  "de": "Was gibt's Neues in Version 4.0?",
   "es": "¿Qué hay de nuevo en la\nversión 4.0?",
   "fr": "Les nouveautés de la version 4.0",
   "he": "מה חדש בגרסה 4.0?",
   "hi": "संस्करण 4.0 में नया क्या है?",
-  "hu": "Mi új a 4.0-s verzióban?",
   "hy": "Ի՞նչ նորություն կա 4.0 տարբերակում",
   "id": "Apa yang baru di versi 4.0?",
   "is": "Hvað er nýtt í útgáfu 4.0?",
@@ -38,15 +38,15 @@ await sleep(5.000);
 overlay.clearScreen();
 overlay.setSubtitle({
   "en": "XaoS version 4.0 does not have so many\nnew features like the previous releases.\nIt focuses mainly on bug fixing and\nintroduction of the Qt driver\nthat provides a modern look\non all platforms.",
+  "de": "Die Version 4.0 hat weniger neue Features\nals die vorherige Versionen.\nIm Fokus sind Fehlerbehebungen und der neue grafische Qt-Treiber,\nder für alle Betriebssysteme eine moderne Oberfläche anbietet.",
+  "hu": "A XaoS 4.0-s verziójában nincs annyi újdonság,\nmint a korábbi változatokban.\nEz a verzió főként hibajavításokra és\naz új Qt grafikus meghajtóra koncentrál,\nmely minden rendszeren korszerű megjelenést biztosít.",
   "ar": "لا يحتوي الإصدار 4.0 من XaoS على\nميزات جديدة كثيرة كالإصدارات السابقة.\nإنه يركّز أساساً على إصلاح الأخطاء\nوتقديم برنامج تشغيل Qt الذي يوفّر\nمظهراً عصرياً على جميع المنصات.",
   "bn": "XaoS সংস্করণ 4.0-এ আগের মতো\nঅত নতুন বৈশিষ্ট্য নেই। এটি মূলত\nবাগ ঠিক করা এবং সব প্ল্যাটফর্মে\nআধুনিক রূপ দেওয়ার জন্য Qt ড্রাইভার\nচালু করার ওপর গুরুত্ব দিয়েছে।",
   "cs": "XaoS verze 4.0 nemá tolik novinek\njako předchozí vydání.\nZaměřuje se hlavně na opravy chyb\na zavedení ovladače Qt,\nkterý nabízí moderní vzhled\nna všech platformách.",
-  "de": "Die Version 4.0 hat weniger neue Features\nals die vorherige Versionen.\nIm Fokus sind Fehlerbehebungen und der neue grafische Qt-Treiber,\nder für alle Betriebssysteme eine moderne Oberfläche anbietet.",
   "es": "La versión 4.0 de XaoS no tiene tantas\nnovedades como las anteriores.\nSe centra sobre todo en corregir\nerrores e introducir el controlador Qt,\nque ofrece un aspecto moderno\nen todas las plataformas.",
   "fr": "La version 4.0 de XaoS n'apporte pas\nautant de nouveautés que les versions\nprécédentes. Elle se concentre sur la\ncorrection de bugs et le pilote Qt,\nqui offre une apparence moderne\nsur toutes les plateformes.",
   "he": "לגרסה 4.0 של XaoS אין כל כך הרבה\nתכונות חדשות כמו לגרסאות קודמות.\nהיא מתמקדת בעיקר בתיקון באגים\nובהוספת מנהל ההתקן של Qt\nהמעניק מראה מודרני בכל הפלטפורמות.",
   "hi": "XaoS संस्करण 4.0 में पिछली रिलीज़\nजितनी नई विशेषताएँ नहीं हैं।\nयह मुख्यतः बग सुधार और Qt ड्राइवर\nपर केंद्रित है जो सभी प्लेटफ़ॉर्म पर\nआधुनिक रूप प्रदान करता है।",
-  "hu": "A XaoS 4.0-s verziójában nincs annyi újdonság,\nmint a korábbi változatokban.\nEz a verzió főként hibajavításokra és\naz új Qt grafikus meghajtóra koncentrál,\nmely minden rendszeren korszerű megjelenést biztosít.",
   "hy": "XaoS 4.0 տարբերակը չունի այնքան\nշատ նոր հնարավորություններ։ Այն\nկենտրոնանում է սխալների ուղղման և\nբոլոր հարթակներում ժամանակակից տեսք\nապահովող Qt դրայվերի վրա։",
   "id": "XaoS versi 4.0 tidak memiliki banyak\nfitur baru seperti rilis sebelumnya.\nFokusnya terutama pada perbaikan bug\ndan pengenalan driver Qt agar tampil\nmodern di semua platform.",
   "is": "XaoS útgáfa 4.0 hefur ekki jafn marga\nnýja eiginleika og fyrri útgáfur.\nHún beinist aðallega að villuleiðréttingum\nog innleiðingu Qt-rekilsins sem gefur\nnútímalegt útlit á öllum kerfum.",
@@ -71,15 +71,15 @@ await overlay.textSleep();
 overlay.clearScreen();
 overlay.setSubtitle({
   "en": "Nevertheless, some new types of formulas\ncan be created by inserting\nthe current iteration number n\nin the user formula.",
+  "de": "Allerdings, einige neue Fraktaltypen können\nmithilfe der Iteration n angegeben werden.",
+  "hu": "Ezen kívül néhány új fajta fraktál\njeleníthető meg, mivel a felhasználói képleteknél\naz iterációk száma (n) is megadható.",
   "ar": "ومع ذلك، يمكن إنشاء أنواع جديدة من\nالصيغ بإدراج رقم التكرار الحالي n\nفي صيغة المستخدم.",
   "bn": "তবুও, ব্যবহারকারীর সূত্রে বর্তমান\nপুনরাবৃত্তি সংখ্যা n বসিয়ে কিছু\nনতুন ধরনের সূত্র তৈরি করা যায়।",
   "cs": "Přesto lze vytvářet nové typy\nformulí vložením aktuálního čísla\niterace n do uživatelské formule.",
-  "de": "Allerdings, einige neue Fraktaltypen können\nmithilfe der Iteration n angegeben werden.",
   "es": "Sin embargo, se pueden crear nuevos\ntipos de fórmulas insertando el número\nde iteración actual n en la fórmula\ndel usuario.",
   "fr": "Néanmoins, de nouveaux types de\nformules peuvent être créés en insérant\nle numéro d'itération courant n\ndans la formule utilisateur.",
   "he": "למרות זאת, ניתן ליצור סוגי\nנוסחאות חדשים על ידי שילוב\nמספר האיטרציה הנוכחי n\nבנוסחת המשתמש.",
   "hi": "फिर भी, उपयोगकर्ता सूत्र में वर्तमान\nपुनरावृत्ति संख्या n डालकर कुछ नए\nप्रकार के सूत्र बनाए जा सकते हैं।",
-  "hu": "Ezen kívül néhány új fajta fraktál\njeleníthető meg, mivel a felhasználói képleteknél\naz iterációk száma (n) is megadható.",
   "hy": "Այնուամենայնիվ, հնարավոր է ստեղծել\nնոր բանաձևեր՝ օգտատիրոջ բանաձևում\nներմուծելով ընթացիկ իտերացիայի n թիվը։",
   "id": "Namun beberapa jenis rumus baru dapat\ndibuat dengan menyisipkan nomor iterasi\nsaat ini n pada rumus pengguna.",
   "is": "Þó má búa til nýjar tegundir formúla\nmeð því að setja núverandi ítrunarnúmer\nn inn í notendaformúluna.",
@@ -104,15 +104,15 @@ await overlay.textSleep();
 overlay.clearScreen();
 overlay.setSubtitle({
   "en": "One example is the formula z=z±1/z.\nIt can be entered by typing z+(1/z)*(-1)^n.",
+  "de": "Ein Beispiel ist die Formel z=z±1/z.\nDies kann mit dem Input z+(1/z)*(-1)^n eingetippt werden.",
+  "hu": "Például a z=z±1/z formulát a\na z+(1/z)*(-1)^n képlet beírásával lehet előállítani.",
   "ar": "أحد الأمثلة هو الصيغة z=z±1/z.\nيمكن إدخالها بكتابة z+(1/z)*(-1)^n.",
   "bn": "একটি উদাহরণ হলো z=z±1/z সূত্র।\nএটি z+(1/z)*(-1)^n লিখে প্রবেশ করা যায়।",
   "cs": "Jedním příkladem je formule z=z±1/z.\nLze ji zadat zápisem z+(1/z)*(-1)^n.",
-  "de": "Ein Beispiel ist die Formel z=z±1/z.\nDies kann mit dem Input z+(1/z)*(-1)^n eingetippt werden.",
   "es": "Un ejemplo es la fórmula z=z±1/z.\nSe introduce escribiendo\nz+(1/z)*(-1)^n.",
   "fr": "Un exemple est la formule z=z±1/z.\nOn peut la saisir en tapant\nz+(1/z)*(-1)^n.",
   "he": "דוגמה אחת היא הנוסחה z=z±1/z.\nניתן להזין אותה כ- z+(1/z)*(-1)^n.",
   "hi": "एक उदाहरण सूत्र z=z±1/z है।\nइसे z+(1/z)*(-1)^n लिखकर\nदर्ज किया जा सकता है।",
-  "hu": "Például a z=z±1/z formulát a\na z+(1/z)*(-1)^n képlet beírásával lehet előállítani.",
   "hy": "Օրինակ է z=z±1/z բանաձևը։\nԱյն մուտքագրվում է որպես\nz+(1/z)*(-1)^n։",
   "id": "Salah satu contohnya adalah z=z±1/z.\nDapat ditulis sebagai z+(1/z)*(-1)^n.",
   "is": "Eitt dæmi er formúlan z=z±1/z.\nHana má slá inn sem z+(1/z)*(-1)^n.",
@@ -137,6 +137,8 @@ await sleep(5.000);
 await xaos.reset();
 await xaos.setPalette({ preset: 0, phase: 0.0000 });
 await xaos.setView({ x: "0", y: "0", span: 5.000000000000e+00 });
+// Note: XaoS usrform requires Plan-08 user formula engine (not yet implemented).
+// Note: XaoS usrform requires Plan-08 user formula engine (not yet implemented).
 await sleep(2.959);
 await xaos.setZoomCenter("-0.036363020650572499106", "0.15609214017496222341");
 await xaos.setContinuousZoom(1);

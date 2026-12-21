@@ -1288,8 +1288,8 @@ mod tests {
         assert_eq!(s0.state.calculation.manual_max_iterations, Some(170));
     }
 
-    #[cfg(feature = "scripting")]
     #[test]
+    #[cfg(feature = "scripting")]
     fn all_tutorial_menu_entries_load_and_step_without_errors() {
         use xaos_core::nav::SessionController;
         use xaos_core::overlay::OverlayScene;
@@ -1314,8 +1314,8 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "scripting")]
     #[test]
+    #[cfg(feature = "scripting")]
     fn intro_and_mset_fidelity() {
         use xaos_core::nav::SessionController;
         use xaos_core::overlay::OverlayScene;

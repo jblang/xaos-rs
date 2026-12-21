@@ -271,6 +271,17 @@ pub fn evaluate_bigfixed(
     palette.interior()
 }
 
+fn safe_bigfixed_limit_sq(formula: PerturbFormula) -> f64 {
+    match formula {
+        PerturbFormula::Mandel | PerturbFormula::Mbar | PerturbFormula::BurningShip => 1e18,
+        PerturbFormula::Mandel3 => 1e12,
+        PerturbFormula::Mandel4 => 1e9,
+        PerturbFormula::Mandel5 => 1e7,
+        PerturbFormula::Mandel6 => 1e6,
+        PerturbFormula::Mandel9 => 8192.0,
+    }
+}
+
 /// Evaluates a pixel purely in arbitrary precision (`BigFixed`) for any perturbable formula
 /// in either Parameter or Julia mode.
 pub fn evaluate_bigfixed_for_spec(
@@ -300,14 +311,27 @@ pub fn evaluate_bigfixed_for_spec(
     };
     let mut scratch = BigFixedComplexScratch::new(frac);
     let bailout = spec.bailout_sq.max(4.0);
+    let safe_limit_sq = safe_bigfixed_limit_sq(formula);
+    let mut overflow_f64: Option<(f64, f64)> = None;
+    let cr_f = cr.to_f64();
+    let ci_f = ci.to_f64();
 
     for iter in 0..spec.max_iterations {
-        let zr_f = zr.to_f64();
-        let zi_f = zi.to_f64();
-        if !(zr_f * zr_f + zi_f * zi_f < bailout) {
+        let (zr_f, zi_f) = if let Some(pair) = overflow_f64 {
+            pair
+        } else {
+            (zr.to_f64(), zi.to_f64())
+        };
+        let mag2 = zr_f * zr_f + zi_f * zi_f;
+        if !(mag2 < bailout) {
             return palette.exterior(iter);
         }
-        scratch.step_formula(formula, &mut zr, &mut zi, &cr, &ci);
+        if overflow_f64.is_some() || mag2 >= safe_limit_sq {
+            let next = super::perturbation::step_direct_f64(formula, zr_f, zi_f, cr_f, ci_f);
+            overflow_f64 = Some(next);
+        } else {
+            scratch.step_formula(formula, &mut zr, &mut zi, &cr, &ci);
+        }
     }
     palette.interior()
 }
@@ -332,6 +356,8 @@ pub struct ReferenceOrbit {
     pub z_minus_z0_im: Vec<f64>,
     last_zr: BigFixed,
     last_zi: BigFixed,
+    landing_escaped: bool,
+    overflow_f64: Option<(f64, f64)>,
     pub max_iterations: u32,
     pub bailout_sq: f64,
     pub escaped: bool,
@@ -419,6 +445,8 @@ impl ReferenceOrbit {
             is_julia,
             last_zr: rx.clone(),
             last_zi: ry.clone(),
+            landing_escaped: false,
+            overflow_f64: None,
             c_re: rx,
             c_im: ry,
             seed_re,
@@ -456,6 +484,8 @@ impl ReferenceOrbit {
             z_minus_z0_im: self.z_minus_z0_im.clone(),
             last_zr: self.last_zr.clone(),
             last_zi: self.last_zi.clone(),
+            landing_escaped: self.landing_escaped,
+            overflow_f64: self.overflow_f64,
             max_iterations: self.max_iterations,
             bailout_sq: self.bailout_sq,
             escaped: self.escaped,
@@ -539,7 +569,51 @@ impl ReferenceOrbit {
         } else {
             self.bailout_sq.max(bailout_sq.max(4.0))
         };
+        let safe_limit_sq = safe_bigfixed_limit_sq(self.formula);
+        let seed_re_f = self.seed_re.to_f64();
+        let seed_im_f = self.seed_im.to_f64();
+        let c_re_f = self.c_re.to_f64();
+        let c_im_f = self.c_im.to_f64();
         let mut diff_tmp = BigFixed::zero(frac);
+
+        if !is_fresh && self.landing_escaped {
+            let zr_last = self.z_re.last().copied().unwrap_or(0.0);
+            let zi_last = self.z_im.last().copied().unwrap_or(0.0);
+            if !(zr_last * zr_last + zi_last * zi_last < bailout) {
+                self.escaped = true;
+                self.landing_escaped = false;
+                self.max_iterations = target_max_iter;
+                if bailout != self.bailout_sq {
+                    self.bailout_sq = bailout;
+                    self.rebuild_bla(bailout);
+                }
+                return true;
+            }
+            self.landing_escaped = false;
+            let mag2_last = zr_last * zr_last + zi_last * zi_last;
+            if let Some((fr, fi)) = self.overflow_f64 {
+                let next =
+                    super::perturbation::step_direct_f64(self.formula, fr, fi, seed_re_f, seed_im_f);
+                self.overflow_f64 = Some(next);
+            } else if mag2_last >= safe_limit_sq {
+                let next = super::perturbation::step_direct_f64(
+                    self.formula,
+                    zr_last,
+                    zi_last,
+                    seed_re_f,
+                    seed_im_f,
+                );
+                self.overflow_f64 = Some(next);
+            } else {
+                scratch.step_formula(
+                    self.formula,
+                    &mut self.last_zr,
+                    &mut self.last_zi,
+                    &self.seed_re,
+                    &self.seed_im,
+                );
+            }
+        }
 
         for iter in start_iter..=target_max_iter {
             if let Some(flag) = cancel {
@@ -553,14 +627,20 @@ impl ReferenceOrbit {
                 }
             }
 
-            let zr_f = self.last_zr.to_f64();
-            let zi_f = self.last_zi.to_f64();
+            let (zr_f, zi_f) = if let Some(pair) = self.overflow_f64 {
+                pair
+            } else {
+                (self.last_zr.to_f64(), self.last_zi.to_f64())
+            };
             self.z_re.push(zr_f);
             self.z_im.push(zi_f);
             if self.is_julia {
                 if iter == 0 {
                     self.z_minus_z0_re.push(0.0);
                     self.z_minus_z0_im.push(0.0);
+                } else if self.overflow_f64.is_some() {
+                    self.z_minus_z0_re.push(zr_f - c_re_f);
+                    self.z_minus_z0_im.push(zi_f - c_im_f);
                 } else {
                     self.last_zr.sub_into(&self.c_re, &mut diff_tmp);
                     let dr = diff_tmp.to_f64();
@@ -571,9 +651,12 @@ impl ReferenceOrbit {
                 }
             }
 
-            if !(zr_f * zr_f + zi_f * zi_f < bailout) {
+            let mag2 = zr_f * zr_f + zi_f * zi_f;
+            if !(mag2 < bailout) {
                 if iter < target_max_iter {
                     self.escaped = true;
+                } else {
+                    self.landing_escaped = true;
                 }
                 self.max_iterations = target_max_iter;
                 self.bailout_sq = bailout;
@@ -581,13 +664,24 @@ impl ReferenceOrbit {
                 return true;
             }
 
-            scratch.step_formula(
-                self.formula,
-                &mut self.last_zr,
-                &mut self.last_zi,
-                &self.seed_re,
-                &self.seed_im,
-            );
+            if self.overflow_f64.is_some() || mag2 >= safe_limit_sq {
+                let next = super::perturbation::step_direct_f64(
+                    self.formula,
+                    zr_f,
+                    zi_f,
+                    seed_re_f,
+                    seed_im_f,
+                );
+                self.overflow_f64 = Some(next);
+            } else {
+                scratch.step_formula(
+                    self.formula,
+                    &mut self.last_zr,
+                    &mut self.last_zi,
+                    &self.seed_re,
+                    &self.seed_im,
+                );
+            }
         }
 
         self.max_iterations = target_max_iter;

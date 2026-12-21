@@ -1567,3 +1567,46 @@ fn phase2_pair_symmetric_slots_mirrors_across_gaps() {
     let mirrored = super::dp::pair_symmetric_slots(&mut plan, 31, 0.0, 0.1);
     assert!(mirrored >= 25, "expected most symmetric rows mirrored across gap, got {mirrored}");
 }
+
+#[test]
+fn pass2_phase2_zoom_engine_invariants() {
+    use crate::palette::{ColoringSpec, InColorMode};
+
+    let pal = TrueColorPalette::ocean_fire();
+    let mut e = ZoomEngine::new(
+        32,
+        24,
+        MandelbrotConfig {
+            max_iterations: 200,
+            ..Default::default()
+        },
+        pal.clone(),
+    );
+    let r = ComplexRect::from_f64_bounds(-1.0, -0.5, -0.0875, 0.2875);
+    let _ = e.render_frame(r.clone(), None);
+    assert!(e.has_valid_frame);
+
+    // Off-by-one decrease: iter == clamped becomes interior.
+    e.update_max_iterations_smooth(20);
+    assert!(e.samples().iter().all(|s| s.is_interior() || s.iter < 20));
+
+    // set_coloring requiring aux resets has_valid_frame.
+    let mut e2 = ZoomEngine::new(32, 24, MandelbrotConfig::default(), pal);
+    let _ = e2.render_frame(r.clone(), None);
+    assert!(e2.has_valid_frame);
+    e2.set_coloring(ColoringSpec {
+        in_mode: InColorMode::ZMag,
+        ..ColoringSpec::default()
+    });
+    assert!(e2.needs_full_reset);
+    assert!(!e2.has_valid_frame);
+
+    // Settled pass after prev_ref_exhausted with sync orbit replacement triggers full reset, not zero-copy.
+    let mut e3 = ZoomEngine::new(32, 24, MandelbrotConfig::default(), TrueColorPalette::xaos_default());
+    e3.set_force_perturbation(true);
+    let _ = e3.render_frame(r.clone(), None);
+    e3.cached_orbit = None;
+    e3.prev_ref_exhausted = true;
+    let st = e3.render_frame(r, None);
+    assert!(!st.zero_copy, "settled pass after prev_ref_exhausted must not zero-copy");
+}

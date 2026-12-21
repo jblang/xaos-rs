@@ -749,7 +749,10 @@ where
             mag = rp + ip;
             dist1 = rp - 2.0 * zr + 1.0 + ip;
             rem -= 1;
-            if tracker.check_and_update(zr, zi) {
+            if mag < MAGNET_INF_BAILOUT
+                && dist1 > conv_thresh
+                && tracker.check_and_update(zr, zi)
+            {
                 return FractalSample::interior();
             }
         }

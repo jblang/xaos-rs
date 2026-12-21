@@ -261,17 +261,18 @@ impl BlaTable {
                     continue;
                 }
 
-                let ax_mag = x.a_re.hypot(x.a_im);
-                let bx_mag = x.b_re.hypot(x.b_im);
-
+                let ax_mag = super::perturbation::fast_hypot(x.a_re, x.a_im);
                 let r_z = if ax_mag > 0.0 {
                     x.r_z.min((merge_safety * y.r_z) / ax_mag)
                 } else {
                     0.0
                 };
                 let mut r_c = x.r_c.min(y.r_c);
-                if bx_mag > 0.0 {
-                    r_c = r_c.min((merge_safety * y.r_z) / bx_mag);
+                if !is_julia {
+                    let bx_mag = super::perturbation::fast_hypot(x.b_re, x.b_im);
+                    if bx_mag > 0.0 {
+                        r_c = r_c.min((merge_safety * y.r_z) / bx_mag);
+                    }
                 }
 
                 if !(r_z.is_finite() && r_z > 0.0 && r_c > 0.0) {

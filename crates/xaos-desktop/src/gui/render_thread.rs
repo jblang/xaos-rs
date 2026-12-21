@@ -55,6 +55,7 @@ pub struct RenderRequest {
     pub filters: FilterConfig,
     pub invalidate: bool,
     pub iter_biased_down: bool,
+    pub iter_limit_changed: bool,
     pub interactive: bool,
     pub autopilot_enabled: bool,
 }
@@ -69,6 +70,7 @@ pub struct CompletedFrame {
     pub stats: FrameStats,
     pub frame_ms: f64,
     pub has_pending_work: bool,
+    pub interrupted: bool,
     pub autopilot_score: Option<(Option<AutopilotTileScore>, f64)>,
 }
 
@@ -161,6 +163,7 @@ impl RenderWorker {
         if let Some(prev) = slot.take() {
             req.invalidate |= prev.invalidate;
             req.iter_biased_down |= prev.iter_biased_down;
+            req.iter_limit_changed |= prev.iter_limit_changed;
         }
         *slot = Some(req);
         cvar.notify_one();
@@ -313,6 +316,7 @@ fn worker_loop(
         let current_iter = last_max_iter.max(1);
         if req.invalidate
             || req.iter_biased_down
+            || req.iter_limit_changed
             || (req.calculation.manual_max_iterations.is_some() && target_iter != current_iter)
         {
             engine.set_max_iterations(target_iter);
@@ -345,23 +349,62 @@ fn worker_loop(
 
         let t0 = Instant::now();
         let stats = engine.render_frame_cancellable(rect.clone(), budget, Some(&cancel_flag));
-        let was_cancelled = cancel_flag.load(Ordering::Acquire);
+        let mut was_cancelled = cancel_flag.load(Ordering::Acquire);
+        let mut autopilot_score = None;
+        if !was_cancelled {
+            out_pixels.resize(w * h, 0);
+            let now_blur = Instant::now();
+            let blur_dt = now_blur.duration_since(last_blur_tick).as_secs_f64();
+            last_blur_tick = now_blur;
+            let _aa_stats = pipeline.apply_full_frame_dt_cancellable(
+                &engine,
+                &rect,
+                req.interactive,
+                mapping,
+                blur_dt,
+                &mut out_pixels,
+                Some(&cancel_flag),
+            );
+            was_cancelled = cancel_flag.load(Ordering::Acquire);
+        }
         if was_cancelled {
+            let no_newer_pending = {
+                let (lock, _) = &*pending;
+                let slot = lock.lock().unwrap_or_else(|e| e.into_inner());
+                slot.is_none() && !shutdown.load(Ordering::Acquire)
+            };
+            if no_newer_pending {
+                let frame = CompletedFrame {
+                    generation: req.generation,
+                    width: w,
+                    height: h,
+                    rgba: Vec::new(),
+                    stats: FrameStats {
+                        width: w,
+                        height: h,
+                        max_iterations: stats.max_iterations,
+                        incomplete: false,
+                        ..Default::default()
+                    },
+                    frame_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                    has_pending_work: false,
+                    interrupted: true,
+                    autopilot_score: None,
+                };
+                let old_frame = {
+                    let mut slot = completed.lock().unwrap_or_else(|e| e.into_inner());
+                    slot.replace(frame)
+                };
+                if let Some(old) = old_frame {
+                    if !old.rgba.is_empty() {
+                        let mut rslot = recycle_buf.lock().unwrap_or_else(|e| e.into_inner());
+                        *rslot = Some(old.rgba);
+                    }
+                }
+                on_frame_ready();
+            }
             continue;
         }
-        let mut autopilot_score = None;
-        out_pixels.resize(w * h, 0);
-        let now_blur = Instant::now();
-        let blur_dt = now_blur.duration_since(last_blur_tick).as_secs_f64();
-        last_blur_tick = now_blur;
-        let _aa_stats = pipeline.apply_full_frame_dt(
-            &engine,
-            &rect,
-            req.interactive,
-            mapping,
-            blur_dt,
-            &mut out_pixels,
-        );
         if req.autopilot_enabled {
             autopilot_score = Some(score_sample_grid(
                 engine.width(),
@@ -399,6 +442,7 @@ fn worker_loop(
             stats,
             frame_ms,
             has_pending_work,
+            interrupted: false,
             autopilot_score,
         };
 
@@ -419,6 +463,7 @@ fn worker_loop(
             let mut next = req;
             next.invalidate = false;
             next.iter_biased_down = false;
+            next.iter_limit_changed = false;
             next.interactive = false;
             continue_req = Some((next, !needs_immediate_refine && blur_pending));
         }
@@ -471,6 +516,7 @@ mod tests {
             filters: FilterConfig::default(),
             invalidate: true,
             iter_biased_down: false,
+            iter_limit_changed: false,
             interactive: false,
             autopilot_enabled: false,
         };
@@ -530,6 +576,7 @@ mod tests {
             filters,
             invalidate: true,
             iter_biased_down: false,
+            iter_limit_changed: false,
             interactive: false,
             autopilot_enabled: false,
         };
@@ -600,6 +647,7 @@ mod tests {
             filters: FilterConfig::default(),
             invalidate: true,
             iter_biased_down: false,
+            iter_limit_changed: false,
             interactive: true,
             autopilot_enabled: false,
         };
@@ -678,10 +726,55 @@ mod tests {
                 filters: FilterConfig::default(),
                 invalidate: true,
                 iter_biased_down: false,
+                iter_limit_changed: false,
                 interactive: true,
                 autopilot_enabled: false,
             });
             drop(worker);
         }
+    }
+
+    #[test]
+    fn render_worker_interrupt_publishes_interrupted_frame_without_deadlock() {
+        let worker = RenderWorker::spawn(256, 256, Arc::new(|| {}));
+        let calc = CalculationSettings {
+            manual_max_iterations: Some(4000),
+            ..Default::default()
+        };
+        let req = RenderRequest {
+            generation: 7,
+            width: 256,
+            height: 256,
+            viewport: Viewport::mandelbrot_default(),
+            formula: FormulaId::Mandel,
+            mode: FractalMode::Parameter,
+            plane: PlaneTransform::Mu,
+            z0_offset: (0.0, 0.0),
+            calculation: calc,
+            palette_version: 1,
+            palette: TrueColorPalette::xaos_default(),
+            coloring: ColoringSpec::default(),
+            smooth_coloring: true,
+            palette_phase: 0.0,
+            filters: FilterConfig::default(),
+            invalidate: true,
+            iter_biased_down: false,
+            iter_limit_changed: false,
+            interactive: false,
+            autopilot_enabled: false,
+        };
+        worker.submit(req);
+        worker.interrupt();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let frame = loop {
+            if let Some(f) = worker.take_latest_frame() {
+                break f;
+            }
+            assert!(Instant::now() < deadline, "interrupt deadlocked completed generation");
+            thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(frame.generation, 7);
+        assert!(!frame.has_pending_work);
+        assert!(!frame.stats.incomplete);
     }
 }

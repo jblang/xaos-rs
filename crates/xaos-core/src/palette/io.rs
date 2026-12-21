@@ -151,12 +151,61 @@ pub fn export_palette_toml(spec: &PaletteSpec) -> String {
 fn strip_quotes(s: &str) -> Result<String, String> {
     let t = s.trim();
     if let Some(inner) = t.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
-        Ok(inner.replace("\\\"", "\"").replace("\\\\", "\\"))
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                match chars.next() {
+                    Some('\\') => out.push('\\'),
+                    Some('"') => out.push('"'),
+                    Some('n') => out.push('\n'),
+                    Some('r') => out.push('\r'),
+                    Some('t') => out.push('\t'),
+                    Some(other) => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                    None => out.push('\\'),
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        Ok(out)
     } else if let Some(inner) = t.strip_prefix('\'').and_then(|r| r.strip_suffix('\'')) {
         Ok(inner.to_string())
     } else {
         Err(format!("expected quoted string, got '{t}'"))
     }
+}
+
+fn strip_inline_toml_comment(line: &str) -> &str {
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+        } else {
+            match ch {
+                '"' => in_double = true,
+                '\'' => in_single = true,
+                '#' => return &line[..idx],
+                _ => {}
+            }
+        }
+    }
+    line
 }
 
 fn parse_bracket_rgb(s: &str) -> Result<[u8; 3], String> {
@@ -242,8 +291,8 @@ pub fn parse_palette_toml(text: &str) -> Result<PaletteSpec, String> {
     let mut in_stops = false;
 
     for (line_no, raw) in text.lines().enumerate() {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
+        let trimmed = strip_inline_toml_comment(raw).trim();
+        if trimmed.is_empty() {
             continue;
         }
         if in_stops {
@@ -329,5 +378,29 @@ pub fn parse_palette_auto(text: &str) -> Result<PaletteSpec, String> {
         parse_palette_toml(text)
     } else {
         parse_xaos_palette(text)
+    }
+}
+
+#[cfg(test)]
+mod pass2_tests {
+    use super::*;
+
+    #[test]
+    fn parse_palette_toml_decodes_escapes_and_inline_comments() {
+        let toml = r#"
+name = "Line1\nLine2\t\"Q\"\\" # trailing comment
+interpolation = "oklch" # another comment
+lut_size = 512 # size comment
+interior = [1, 2, 3] # interior comment
+stops = [
+  { pos = 0.0, rgb = [0, 0, 0] }, # stop 0
+  { pos = 1.0, rgb = [255, 128, 64] }, # stop 1
+]
+"#;
+        let spec = parse_palette_toml(toml).expect("TOML with escapes and comments should parse");
+        assert_eq!(spec.name, "Line1\nLine2\t\"Q\"\\");
+        assert_eq!(spec.lut_size, 512);
+        assert_eq!(spec.interior_rgb, [1, 2, 3]);
+        assert_eq!(spec.stops.len(), 2);
     }
 }

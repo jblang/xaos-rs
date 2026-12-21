@@ -138,6 +138,7 @@ fn generate_xaos_palette(
     seed: u32,
     algorithm: PaletteAlgorithm,
     interpolation: InterpolationSpace,
+    max_entries: usize,
 ) -> (PaletteSpec, TrueColorPalette) {
     let mut rng = XaosLcg::new(seed);
     let seed2 = rng.next();
@@ -155,10 +156,10 @@ fn generate_xaos_palette(
     if segmentsize < 8 {
         segmentsize = 8;
     }
-    if segmentsize > (XAOS_MAX_ENTRIES as i32) / 3 {
-        segmentsize = (XAOS_MAX_ENTRIES as i32) / 3;
+    if segmentsize > (max_entries as i32) / 3 {
+        segmentsize = (max_entries as i32) / 3;
     }
-    let setsegments = ((XAOS_MAX_ENTRIES as i32 + segmentsize - 5) / segmentsize).max(1) as usize;
+    let setsegments = ((max_entries as i32 + segmentsize - 5) / segmentsize).max(1) as usize;
     let nsegments = setsegments.min(XAOS_MAX_NSEGMENTS);
 
     let mut rng = XaosLcg::new(seed2);
@@ -256,11 +257,15 @@ fn generate_xaos_palette(
         }
     }
 
-    let mut pixels: Vec<TrueColor> = Vec::with_capacity(XAOS_MAX_ENTRIES);
+    let mut pixels: Vec<TrueColor> = Vec::with_capacity(max_entries);
+    if max_entries <= 256 {
+        // Reserve index 0 for interior in XaoS C256 mode.
+        pixels.push(0x0000_0000);
+    }
     let seg_usize = segmentsize as usize;
     for i in 0..setsegments {
         let seg_len = if i == setsegments - 1 {
-            XAOS_MAX_ENTRIES
+            max_entries
                 .saturating_sub(pixels.len())
                 .saturating_sub(2)
         } else {
@@ -280,7 +285,7 @@ fn generate_xaos_palette(
             let gs = (c1[1] as i32 as f32 - g) / denom;
             let bs = (c1[2] as i32 as f32 - b) / denom;
             for _ in 0..seg_len {
-                if pixels.len() >= XAOS_MAX_ENTRIES {
+                if pixels.len() >= max_entries {
                     break;
                 }
                 pixels.push(pack_rgb(
@@ -294,7 +299,7 @@ fn generate_xaos_palette(
             }
         } else {
             for y in 0..seg_len {
-                if pixels.len() >= XAOS_MAX_ENTRIES {
+                if pixels.len() >= max_entries {
                     break;
                 }
                 let t = y as f32 / seg_len as f32;
@@ -303,7 +308,7 @@ fn generate_xaos_palette(
             }
         }
     }
-    let lut = TrueColorPalette::from_raw_colors(pixels);
+    let lut = TrueColorPalette::from_raw_colors(pixels).with_xaos_65k_scaling(max_entries >= 32_768);
 
     let preview_count = nsegments.min(31);
     let stops = colors[..preview_count]
@@ -370,6 +375,16 @@ pub fn generate_procedural_palette(
     algorithm: PaletteAlgorithm,
     interpolation: InterpolationSpace,
 ) -> (PaletteSpec, TrueColorPalette) {
+    generate_procedural_palette_with_c256(seed, algorithm, interpolation, false)
+}
+
+/// Generates a procedural palette, optionally using XaoS's 255-entry `C256` palette emulator.
+pub fn generate_procedural_palette_with_c256(
+    seed: u32,
+    algorithm: PaletteAlgorithm,
+    interpolation: InterpolationSpace,
+    c256: bool,
+) -> (PaletteSpec, TrueColorPalette) {
     match algorithm {
         PaletteAlgorithm::OklchHarmonic => {
             let spec = generate_oklch_harmonic_spec(seed, interpolation);
@@ -377,7 +392,8 @@ pub fn generate_procedural_palette(
             (spec, lut)
         }
         PaletteAlgorithm::Xaos0 | PaletteAlgorithm::Xaos1 | PaletteAlgorithm::Xaos2 => {
-            generate_xaos_palette(seed, algorithm, interpolation)
+            let max_entries = if c256 { 255 } else { XAOS_MAX_ENTRIES };
+            generate_xaos_palette(seed, algorithm, interpolation, max_entries)
         }
     }
 }

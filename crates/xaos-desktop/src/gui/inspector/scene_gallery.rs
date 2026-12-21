@@ -131,6 +131,7 @@ impl SceneThumbnails {
             filters: state.filters,
             invalidate: true,
             iter_biased_down: false,
+            iter_limit_changed: false,
             interactive: false,
             autopilot_enabled: false,
         };

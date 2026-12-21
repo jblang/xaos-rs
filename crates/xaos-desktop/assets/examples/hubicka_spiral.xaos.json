@@ -44,7 +44,8 @@
       "interpolation": "srgb",
       "phase": 34.0,
       "cycle_enabled": true,
-      "cycle_speed": 45.0
+      "cycle_speed": 45.0,
+      "c256": true
     }
   },
   "filters": []

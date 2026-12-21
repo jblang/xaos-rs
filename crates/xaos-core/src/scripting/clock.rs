@@ -328,10 +328,15 @@ impl VirtualClock {
 
     pub fn schedule_sleep(&mut self, duration_secs: f64) -> WaitHandle {
         let handle = self.alloc_handle();
+        let dur = if duration_secs.is_finite() {
+            duration_secs.max(0.0)
+        } else {
+            0.0
+        };
         self.tracks.push(ActiveTrack {
             handle,
             elapsed: 0.0,
-            duration: duration_secs.max(0.0),
+            duration: dur,
             track: MorphTrack::Sleep,
         });
         handle
@@ -349,12 +354,25 @@ impl VirtualClock {
         easing: EasingKind,
     ) -> WaitHandle {
         let handle = self.alloc_handle();
-        let ex = end_span_x.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
-        let ey = end_span_y.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
+        let dur = if duration_secs.is_finite() {
+            duration_secs.max(0.0)
+        } else {
+            0.0
+        };
+        let ex = if end_span_x.is_finite() && end_span_x > 0.0 {
+            end_span_x.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN)
+        } else {
+            start.span_x.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN)
+        };
+        let ey = if end_span_y.is_finite() && end_span_y > 0.0 {
+            end_span_y.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN)
+        } else {
+            start.span_y.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN)
+        };
         self.tracks.push(ActiveTrack {
             handle,
             elapsed: 0.0,
-            duration: duration_secs.max(0.0),
+            duration: dur,
             track: MorphTrack::ViewMorph {
                 start_x: start.center_x.clone(),
                 start_y: start.center_y.clone(),
@@ -380,10 +398,15 @@ impl VirtualClock {
         easing: EasingKind,
     ) -> WaitHandle {
         let handle = self.alloc_handle();
+        let dur = if duration_secs.is_finite() {
+            duration_secs.max(0.0)
+        } else {
+            0.0
+        };
         self.tracks.push(ActiveTrack {
             handle,
             elapsed: 0.0,
-            duration: duration_secs.max(0.0),
+            duration: dur,
             track: MorphTrack::JuliaMorph {
                 start_re,
                 start_im,
@@ -403,13 +426,27 @@ impl VirtualClock {
         easing: EasingKind,
     ) -> WaitHandle {
         let handle = self.alloc_handle();
+        let dur = if duration_secs.is_finite() {
+            duration_secs.max(0.0)
+        } else {
+            0.0
+        };
+        let sr = if start_rad.is_finite() { start_rad } else { 0.0 };
+        let er = if end_rad.is_finite() { end_rad } else { sr };
+        let delta_rad = if sr.abs() <= core::f64::consts::PI + 1e-9
+            && er.abs() <= core::f64::consts::PI + 1e-9
+        {
+            shortest_angle_delta(sr, er)
+        } else {
+            er - sr
+        };
         self.tracks.push(ActiveTrack {
             handle,
             elapsed: 0.0,
-            duration: duration_secs.max(0.0),
+            duration: dur,
             track: MorphTrack::AngleMorph {
-                start_rad,
-                delta_rad: shortest_angle_delta(start_rad, end_rad),
+                start_rad: sr,
+                delta_rad,
                 easing,
             },
         });
@@ -430,10 +467,15 @@ impl VirtualClock {
         easing: EasingKind,
     ) -> WaitHandle {
         let handle = self.alloc_handle();
+        let dur = if duration_secs.is_finite() {
+            duration_secs.max(0.0)
+        } else {
+            0.0
+        };
         self.tracks.push(ActiveTrack {
             handle,
             elapsed: 0.0,
-            duration: duration_secs.max(0.0),
+            duration: dur,
             track: MorphTrack::LineMorph {
                 line_id,
                 start_p0,
@@ -489,11 +531,23 @@ impl VirtualClock {
             let next_sy = (vp.span_y * factor).clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
             let actual_factor = next_sx / vp.span_x.max(Viewport::MIN_SPAN);
             let (next_cx, next_cy) = if let Some((ref tx, ref ty)) = self.zoom_center {
-                let w = 1.0 - actual_factor;
-                (
-                    vp.center_x.add_f64(tx.sub_to_f64(&vp.center_x) * w),
-                    vp.center_y.add_f64(ty.sub_to_f64(&vp.center_y) * w),
-                )
+                if actual_factor < 1.0 {
+                    let frac = BigFixed::required_frac_limbs(next_sx.min(next_sy))
+                        .max(tx.frac_limbs())
+                        .max(ty.frac_limbs());
+                    (
+                        tx.with_precision(frac)
+                            .add_f64(vp.center_x.sub_to_f64(tx) * actual_factor),
+                        ty.with_precision(frac)
+                            .add_f64(vp.center_y.sub_to_f64(ty) * actual_factor),
+                    )
+                } else {
+                    let w = 1.0 - actual_factor;
+                    (
+                        vp.center_x.add_f64(tx.sub_to_f64(&vp.center_x) * w),
+                        vp.center_y.add_f64(ty.sub_to_f64(&vp.center_y) * w),
+                    )
+                }
             } else {
                 (vp.center_x.clone(), vp.center_y.clone())
             };
@@ -531,21 +585,18 @@ impl VirtualClock {
                         let e = easing.eval(u);
                         let sx = start_span_x * (end_span_x / start_span_x).powf(e);
                         let sy = start_span_y * (end_span_y / start_span_y).powf(e);
+                        let rx = (end_span_x / start_span_x).ln().abs();
+                        let ry = (end_span_y / start_span_y).ln().abs();
+                        let (s0_dom, s1_dom, s_cur_dom) = if ry > rx {
+                            (*start_span_y, *end_span_y, sy)
+                        } else {
+                            (*start_span_x, *end_span_x, sx)
+                        };
                         let cx = interp_zoom_compensated_coord(
-                            start_x,
-                            end_x,
-                            *start_span_x,
-                            *end_span_x,
-                            sx,
-                            e,
+                            start_x, end_x, s0_dom, s1_dom, s_cur_dom, e,
                         );
                         let cy = interp_zoom_compensated_coord(
-                            start_y,
-                            end_y,
-                            *start_span_y,
-                            *end_span_y,
-                            sy,
-                            e,
+                            start_y, end_y, s0_dom, s1_dom, s_cur_dom, e,
                         );
                         host.set_view_smooth(cx, cy, sx, sy);
                         false

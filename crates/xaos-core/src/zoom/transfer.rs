@@ -196,8 +196,12 @@ pub(super) fn copy_reused_samples(
 pub(super) fn apply_row_symmetry(
     width: usize,
     samples: &mut [FractalSample],
+    aux: &mut SampleAux,
     y_plan: &mut AxisPlan,
 ) {
+    debug_assert!(!aux.is_active(), "row symmetry called with active aux buffers");
+    let aux_active = aux.is_active();
+    let has_de = aux.has_dist_est();
     for dst_y in 0..y_plan.len() {
         let src = y_plan.mirror_source[dst_y];
         if src != NONE_SLOT {
@@ -206,6 +210,15 @@ pub(super) fn apply_row_symmetry(
                 let src_off = src_y * width;
                 let dst_off = dst_y * width;
                 samples.copy_within(src_off..src_off + width, dst_off);
+                if aux_active {
+                    aux.z_re.copy_within(src_off..src_off + width, dst_off);
+                    aux.z_im.copy_within(src_off..src_off + width, dst_off);
+                    aux.c_re.copy_within(src_off..src_off + width, dst_off);
+                    aux.c_im.copy_within(src_off..src_off + width, dst_off);
+                    if has_de {
+                        aux.dist_est.copy_within(src_off..src_off + width, dst_off);
+                    }
+                }
                 y_plan.needs_pixels[dst_y] = false;
             }
         }
@@ -216,8 +229,12 @@ pub(super) fn apply_column_symmetry(
     width: usize,
     height: usize,
     samples: &mut [FractalSample],
+    aux: &mut SampleAux,
     x_plan: &mut AxisPlan,
 ) {
+    debug_assert!(!aux.is_active(), "column symmetry called with active aux buffers");
+    let aux_active = aux.is_active();
+    let has_de = aux.has_dist_est();
     for dst_x in 0..x_plan.len() {
         let src = x_plan.mirror_source[dst_x];
         if src != NONE_SLOT {
@@ -226,6 +243,15 @@ pub(super) fn apply_column_symmetry(
                 for y in 0..height {
                     let row_off = y * width;
                     samples[row_off + dst_x] = samples[row_off + src_x];
+                    if aux_active {
+                        aux.z_re[row_off + dst_x] = aux.z_re[row_off + src_x];
+                        aux.z_im[row_off + dst_x] = aux.z_im[row_off + src_x];
+                        aux.c_re[row_off + dst_x] = aux.c_re[row_off + src_x];
+                        aux.c_im[row_off + dst_x] = aux.c_im[row_off + src_x];
+                        if has_de {
+                            aux.dist_est[row_off + dst_x] = aux.dist_est[row_off + src_x];
+                        }
+                    }
                 }
                 x_plan.needs_pixels[dst_x] = false;
             }

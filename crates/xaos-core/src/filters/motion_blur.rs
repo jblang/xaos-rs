@@ -64,6 +64,95 @@ impl MotionBlurFilter {
         !self.initialized || self.settled
     }
 
+    /// Advances temporal convergence directly toward the cached `last_src` buffer
+    /// without re-running upstream supersampling or sample/image filters.
+    /// Returns `true` if the cached frame was valid and stepped.
+    pub fn step_toward_last_src(
+        &mut self,
+        width: usize,
+        height: usize,
+        dst: &mut [TrueColor],
+        dt_secs: f64,
+        pool: &WorkerPool,
+    ) -> bool {
+        let Some(len) = width.checked_mul(height) else {
+            return false;
+        };
+        if !self.initialized
+            || self.width != width
+            || self.height != height
+            || self.last_src.len() < len
+            || dst.len() < len
+        {
+            return false;
+        }
+        if self.settled {
+            dst[..len].copy_from_slice(&self.last_src[..len]);
+            return true;
+        }
+        let raw_decay = if self.config.decay.is_finite() {
+            self.config.decay
+        } else {
+            0.0
+        };
+        let decay = raw_decay.clamp(0.0, 0.95);
+        if decay <= 1e-4 {
+            let src = &self.last_src;
+            pool.par_chunks_mut(&mut self.accum[..len], width, |y, row| {
+                let src_row = &src[y * width..][..width];
+                for (acc, &c) in row.iter_mut().zip(src_row.iter()) {
+                    *acc = [
+                        srgb_to_linear(((c >> 16) & 0xFF) as u8),
+                        srgb_to_linear(((c >> 8) & 0xFF) as u8),
+                        srgb_to_linear((c & 0xFF) as u8),
+                    ];
+                }
+            });
+            dst[..len].copy_from_slice(&self.last_src[..len]);
+            self.settled = true;
+            return true;
+        }
+        let safe_dt = if dt_secs.is_finite() {
+            dt_secs
+        } else {
+            1.0 / 60.0
+        };
+        let tau_secs = (0.20 * (decay as f64 / 0.55)).clamp(0.04, 0.60);
+        let settle_secs = 4.0 * tau_secs;
+        let step_dt = safe_dt.clamp(0.001, 0.1);
+        self.settled_elapsed_secs += step_dt;
+        if self.settled_elapsed_secs >= settle_secs {
+            let src = &self.last_src;
+            pool.par_chunks_mut(&mut self.accum[..len], width, |y, row| {
+                let src_row = &src[y * width..][..width];
+                for (acc, &c) in row.iter_mut().zip(src_row.iter()) {
+                    *acc = [
+                        srgb_to_linear(((c >> 16) & 0xFF) as u8),
+                        srgb_to_linear(((c >> 8) & 0xFF) as u8),
+                        srgb_to_linear((c & 0xFF) as u8),
+                    ];
+                }
+            });
+            dst[..len].copy_from_slice(&self.last_src[..len]);
+            self.settled = true;
+            return true;
+        }
+        let alpha = (1.0 - (-step_dt / tau_secs).exp()).clamp(0.01, 1.0) as f32;
+        let keep = 1.0 - alpha;
+        let src = &self.last_src;
+        pool.par_zip_chunks_mut(&mut self.accum[..len], &mut dst[..len], width, |y, acc_row, dst_row| {
+            let src_row = &src[y * width..][..width];
+            for ((acc, out), &c) in acc_row.iter_mut().zip(dst_row.iter_mut()).zip(src_row.iter()) {
+                let nr = acc[0] * keep + srgb_to_linear(((c >> 16) & 0xFF) as u8) * alpha;
+                let ng = acc[1] * keep + srgb_to_linear(((c >> 8) & 0xFF) as u8) * alpha;
+                let nb = acc[2] * keep + srgb_to_linear((c & 0xFF) as u8) * alpha;
+                *acc = [nr, ng, nb];
+                *out = pack_rgb(linear_to_srgb(nr), linear_to_srgb(ng), linear_to_srgb(nb));
+            }
+        });
+        true
+    }
+
     /// Applies time-based linear-RGB EMA convergence matching XaoS `blur.cpp`
     /// (`tau ≈ 0.20s`, full settle snap at `4 * tau ≈ 0.80s` for default `decay = 0.55`).
     pub fn apply_image_dt(
@@ -75,7 +164,9 @@ impl MotionBlurFilter {
         dt_secs: f64,
         pool: &WorkerPool,
     ) {
-        let len = width * height;
+        let Some(len) = width.checked_mul(height) else {
+            return;
+        };
         if len == 0 || src.len() < len || dst.len() < len {
             return;
         }

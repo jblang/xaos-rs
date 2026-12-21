@@ -116,7 +116,7 @@ impl BigFixed {
             .split_once('.')
             .map(|(_, f)| f.trim_end_matches('0').len())
             .unwrap_or(0) as i64;
-        let needed_dec = frac_digits.saturating_sub(exp).max(0) as usize;
+        let needed_dec = frac_digits.saturating_sub(exp).clamp(0, 1024) as usize;
         // add 128 guard bits
         let bits = (needed_dec as f64 * core::f64::consts::LOG2_10).ceil() as usize + 128;
         bits.div_ceil(64).clamp(3, MAX_FRAC_LIMBS)
@@ -757,6 +757,9 @@ fn add_mag_into(a: &BigFixed, b: &BigFixed, frac_limbs: usize, out: &mut [u64]) 
         *slot = sum as u64;
         carry = sum >> 64;
     }
+    if carry != 0 {
+        out[..=frac_limbs].fill(u64::MAX);
+    }
 }
 
 fn sub_mag_into(a: &BigFixed, b: &BigFixed, frac_limbs: usize, out: &mut [u64]) {
@@ -970,5 +973,11 @@ mod tests {
         let mut sq = BigFixed::zero(2);
         big.square_into(&mut sq);
         assert!(sq.limbs.iter().all(|&w| w == u64::MAX));
+
+        // Extreme exponent in required_frac_limbs_for_decimal clamps to MAX_FRAC_LIMBS without wrap.
+        assert_eq!(
+            BigFixed::required_frac_limbs_for_decimal("1e-6000000000000000000"),
+            MAX_FRAC_LIMBS
+        );
     }
 }

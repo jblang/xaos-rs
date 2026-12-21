@@ -101,16 +101,11 @@ impl SampleFilter for ThreeDFilter {
             col_out.fill(0);
             let xi = x as isize;
             let mut prev_sy = h as isize - 1;
-            let mut first = true;
             for y in (0..h).rev() {
                 let yi = y as isize;
                 let hc = norm_height(src, xi, yi, inv_log_max);
                 let sy_f = h_max - ((h_max - y as f32) * sin_e) - hc * height_scale;
                 let sy = sy_f.round() as isize;
-                if first {
-                    prev_sy = sy.min(h as isize - 1);
-                    first = false;
-                }
 
                 if sy <= prev_sy {
                     let dh_dx = 0.5

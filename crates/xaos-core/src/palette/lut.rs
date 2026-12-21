@@ -176,6 +176,8 @@ pub struct TrueColorPalette {
     cycle_len: u32,
     /// Lemire fastmod multiplier `ceil(2^64 / cycle_len)` for division-free `% cycle_len`.
     fastmod_m: u64,
+    /// `true` only on legacy XaoS 65k procedural palettes that use `>> 8` scaling in `SmoothLog`.
+    xaos_65k_scaling: bool,
 }
 
 impl TrueColorPalette {
@@ -202,15 +204,13 @@ impl TrueColorPalette {
                 colors,
                 cycle_len: 1,
                 fastmod_m: Self::compute_fastmod(1),
+                xaos_65k_scaling: false,
             };
         }
 
         let seg = segment_size.max(1);
-        let prepend_interior = stops[0] != [0, 0, 0];
-        let mut colors = Vec::with_capacity(stop_count * seg + usize::from(prepend_interior));
-        if prepend_interior {
-            colors.push(0x0000_0000);
-        }
+        let mut colors = Vec::with_capacity(stop_count * seg + 1);
+        colors.push(0x0000_0000);
 
         for i in 0..stop_count {
             let start = stops[i];
@@ -251,6 +251,7 @@ impl TrueColorPalette {
             colors,
             cycle_len,
             fastmod_m: Self::compute_fastmod(cycle_len),
+            xaos_65k_scaling: false,
         }
     }
 
@@ -268,6 +269,7 @@ impl TrueColorPalette {
                 colors,
                 cycle_len: 1,
                 fastmod_m: Self::compute_fastmod(1),
+                xaos_65k_scaling: false,
             };
         }
 
@@ -281,6 +283,7 @@ impl TrueColorPalette {
                 colors,
                 cycle_len: size as u32,
                 fastmod_m: Self::compute_fastmod(size as u32),
+                xaos_65k_scaling: false,
             };
         }
 
@@ -339,6 +342,7 @@ impl TrueColorPalette {
             colors,
             cycle_len,
             fastmod_m: Self::compute_fastmod(cycle_len),
+            xaos_65k_scaling: false,
         }
     }
 
@@ -362,7 +366,21 @@ impl TrueColorPalette {
             colors,
             cycle_len: self.cycle_len,
             fastmod_m: self.fastmod_m,
+            xaos_65k_scaling: self.xaos_65k_scaling,
         }
+    }
+
+    /// Returns whether this palette uses legacy XaoS 65k `>> 8` scaling in `SmoothLog`.
+    #[inline(always)]
+    pub fn uses_xaos_65k_scaling(&self) -> bool {
+        self.xaos_65k_scaling
+    }
+
+    /// Marks this palette as a legacy XaoS 65k procedural LUT (or clears the flag).
+    #[inline]
+    pub(crate) fn with_xaos_65k_scaling(mut self, enabled: bool) -> Self {
+        self.xaos_65k_scaling = enabled;
+        self
     }
 
     /// Returns the RGB triple of exterior entry `idx` (wrapping modulo `cycle_len`).
@@ -383,6 +401,7 @@ impl TrueColorPalette {
             colors,
             cycle_len,
             fastmod_m: Self::compute_fastmod(cycle_len),
+            xaos_65k_scaling: false,
         }
     }
 
@@ -563,5 +582,15 @@ mod phase0_tests {
         assert!(pal.len() >= 2);
         let _ = pal.exterior(0);
         let _ = pal.exterior(5);
+    }
+
+    #[test]
+    fn from_stops_preserves_black_first_stop_in_exterior_cycle() {
+        let pal =
+            TrueColorPalette::from_stops_in_space(&[[0, 0, 0], [255, 0, 0]], 1, InterpolationSpace::Srgb);
+        assert_eq!(pal.cycle_len(), 2);
+        assert_eq!(pal.interior(), 0x0000_0000);
+        assert_eq!(pal.exterior(0), 0x0000_0000);
+        assert_eq!(pal.exterior(1), 0x00FF_0000);
     }
 }

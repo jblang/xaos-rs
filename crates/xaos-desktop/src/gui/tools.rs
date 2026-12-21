@@ -159,7 +159,7 @@ impl ZoomBoxState {
             center_px,
             box_w_px,
             box_h_px,
-            base_angle_rad + self.angle_rad as f64,
+            base_angle_rad - self.angle_rad as f64,
         )
     }
 }
@@ -295,7 +295,11 @@ impl CanvasTools {
 
         if commit_box {
             if let Some(zb) = self.zoom_box.take() {
-                if let Some(commit) = zb.to_commit(overlay_ctx, session.viewport(), session.state().angle_rad) {
+                if let Some(commit) = zb.to_commit(
+                    overlay_ctx,
+                    session.viewport(),
+                    session.state().filters.effective_rotation_rad(),
+                ) {
                     session.begin_gesture("Zoom Box");
                     session.commit_zoom_box(commit);
                     session.end_gesture();

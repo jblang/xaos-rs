@@ -243,4 +243,72 @@ mod tests {
         assert!(js.contains("await sleep(0.500);"), "js={js}");
         assert!(js.contains("await xaos.setJuliaSeed("), "js={js}");
     }
+
+    #[test]
+    fn pass2_phase4_recorder_coalesces_60hz_motion_and_emits_idle_before_switch() {
+        let mut s = SessionState::default();
+        let mut rec = SessionRecorder::new();
+        rec.start(&s);
+        for _ in 0..300 {
+            s.viewport.zoom_toward_offset(0.0, 0.0, 0.99);
+            rec.record_snapshot(1.0 / 60.0, &s);
+        }
+        // Idle 1.0s before switching formula.
+        rec.record_snapshot(1.0, &s);
+        s.formula = FormulaId::BurningShip;
+        rec.record_snapshot(0.016, &s);
+        let js = rec.stop();
+        assert!(js.contains("xaos.morphView("), "expected coalesced morphView: {js}");
+        assert!(js.contains("duration: 5.000"), "expected ~5.0s morph: {js}");
+        assert!(js.contains("await sleep(1.000);"), "expected pre-switch sleep: {js}");
+        let sleep_pos = js.find("await sleep(1.000);").unwrap();
+        let switch_pos = js.find("await xaos.setFormula(\"burningship\");").unwrap();
+        assert!(sleep_pos < switch_pos);
+    }
+
+    #[test]
+    fn pass2_phase4_multi_turn_angle_morph_and_anisotropic_view_morph() {
+        let mut session = SessionController::new();
+        let mut overlay = OverlayScene::new();
+        let mut clock = VirtualClock::new();
+
+        // Multi-turn 0 -> 4*PI must move +4*PI (not 0).
+        let h_ang = clock.schedule_angle_morph(0.0, 4.0 * core::f64::consts::PI, 1.0, EasingKind::Linear);
+        {
+            let mut host = SessionScriptHost::new(&mut session, &mut overlay);
+            assert!(clock.tick(0.25, &mut host, false).is_empty());
+            assert!(
+                (host.get_angle_rad() - core::f64::consts::PI).abs() < 1e-6,
+                "quarter turn of 4*PI should be PI, got {}",
+                host.get_angle_rad()
+            );
+            assert_eq!(clock.tick(0.75, &mut host, false), vec![h_ang]);
+        }
+
+        // Anisotropic ViewMorph keeps (cx, cy) collinear on the same dominant-span blend weight.
+        let start = Viewport {
+            center_x: BigFixed::from_f64(0.0, 4),
+            center_y: BigFixed::from_f64(0.0, 4),
+            span_x: 10.0,
+            span_y: 2.0,
+        };
+        clock.schedule_view_morph(
+            &start,
+            BigFixed::from_f64(2.0, 4),
+            BigFixed::from_f64(2.0, 4),
+            0.1,
+            1.0,
+            1.0,
+            EasingKind::Linear,
+        );
+        let mut host = SessionScriptHost::new(&mut session, &mut overlay);
+        let _ = clock.tick(0.5, &mut host, false);
+        let vp = host.get_viewport();
+        assert!(
+            (vp.center_x.to_f64() - vp.center_y.to_f64()).abs() < 1e-9,
+            "anisotropic ViewMorph drifted off diagonal: ({}, {})",
+            vp.center_x.to_f64(),
+            vp.center_y.to_f64()
+        );
+    }
 }

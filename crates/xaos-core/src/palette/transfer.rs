@@ -926,7 +926,7 @@ pub fn color_sample(
             let max_it = max_iterations.max(1) as f64;
             let raw = (iter as f64 + sample.smooth_frac as f64).max(0.0);
             let cycle = palette.cycle_len() as f64;
-            let pos = if palette.cycle_len() >= 32_768 {
+            let pos = if palette.uses_xaos_65k_scaling() {
                 // Match XaoS 4.x TRUECOLOR `SMOOTHOUTPUT`: `log(iter_fp) * (size - 1) / log(maxiter * 256) + 1`,
                 // then `>> 8` (dividing by 256 so 65533-entry palettes span ~256 entries smoothly).
                 let raw_fp = (raw * 256.0).max(1.0);
@@ -940,23 +940,49 @@ pub fn color_sample(
         }
         OutColorMode::IterPlusReal => {
             let a = aux.unwrap_or_default();
-            palette_continuous(palette, palette.fast_mod_cycle(iter) as f32 + a.z_re, wrapped_phase)
+            let cycle = palette.cycle_len() as f64;
+            let term = a.z_re as f64;
+            let pos = if term.is_finite() {
+                (palette.fast_mod_cycle(iter) as f64 + term).rem_euclid(cycle) as f32
+            } else {
+                palette.fast_mod_cycle(iter) as f32
+            };
+            palette_continuous(palette, pos, wrapped_phase)
         }
         OutColorMode::IterPlusImag => {
             let a = aux.unwrap_or_default();
-            palette_continuous(palette, palette.fast_mod_cycle(iter) as f32 + a.z_im, wrapped_phase)
+            let cycle = palette.cycle_len() as f64;
+            let term = a.z_im as f64;
+            let pos = if term.is_finite() {
+                (palette.fast_mod_cycle(iter) as f64 + term).rem_euclid(cycle) as f32
+            } else {
+                palette.fast_mod_cycle(iter) as f32
+            };
+            palette_continuous(palette, pos, wrapped_phase)
         }
         OutColorMode::IterPlusRealDivImag => {
             let a = aux.unwrap_or_default();
-            let pos = iter as f64 + safe_div(a.z_re as f64, a.z_im as f64);
-            palette_continuous(palette, pos as f32, wrapped_phase)
+            let cycle = palette.cycle_len() as f64;
+            let term = safe_div(a.z_re as f64, a.z_im as f64);
+            let pos = if term.is_finite() {
+                (palette.fast_mod_cycle(iter) as f64 + term).rem_euclid(cycle) as f32
+            } else {
+                palette.fast_mod_cycle(iter) as f32
+            };
+            palette_continuous(palette, pos, wrapped_phase)
         }
         OutColorMode::IterPlusAll => {
             let a = aux.unwrap_or_default();
             let zre = a.z_re as f64;
             let zim = a.z_im as f64;
-            let pos = iter as f64 + zre + zim + safe_div(zre, zim);
-            palette_continuous(palette, pos as f32, wrapped_phase)
+            let cycle = palette.cycle_len() as f64;
+            let term = zre + zim + safe_div(zre, zim);
+            let pos = if term.is_finite() {
+                (palette.fast_mod_cycle(iter) as f64 + term).rem_euclid(cycle) as f32
+            } else {
+                palette.fast_mod_cycle(iter) as f32
+            };
+            palette_continuous(palette, pos, wrapped_phase)
         }
         OutColorMode::BinaryDecomposition => {
             let a = aux.unwrap_or_default();

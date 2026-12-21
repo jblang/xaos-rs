@@ -22,8 +22,8 @@ use crate::bigfixed::BigFixed;
 use crate::filters::{FilterConfig, FilterId, RotateMode};
 use crate::fractal::{FormulaId, FractalMode, FractalSpec, MandelbrotConfig, PlaneTransform};
 use crate::palette::{
-    generate_procedural_palette, ColoringSpec, FractalSample, InColorMode, InterpolationSpace,
-    OutColorMode, PaletteAlgorithm, PaletteSpec, TrueColorMode, TrueColorPalette,
+    ColoringSpec, FractalSample, InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm,
+    PaletteSpec, TrueColorMode, TrueColorPalette,
 };
 use crate::viewport::{Viewport, ZoomKinematics, ZoomTarget};
 use crate::zoom::{FrameStats, ZoomEngine, DEFAULT_SOLID_GUESS_RANGE};
@@ -145,11 +145,13 @@ impl CalculationSettings {
 }
 
 /// Palette and coloring settings stored in [`SessionState`].
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PaletteSettings {
     pub preset_index: usize,
     pub interpolation: InterpolationSpace,
     pub procedural_seed: Option<(u32, PaletteAlgorithm)>,
+    pub custom_spec: Option<PaletteSpec>,
+    pub xaos_c256: bool,
     pub smooth_coloring: bool,
     pub coloring: ColoringSpec,
     pub cycle_enabled: bool,
@@ -163,6 +165,8 @@ impl Default for PaletteSettings {
             preset_index: 0,
             interpolation: InterpolationSpace::Srgb,
             procedural_seed: None,
+            custom_spec: None,
+            xaos_c256: false,
             smooth_coloring: false,
             coloring: ColoringSpec::legacy_iter(),
             cycle_enabled: false,
@@ -288,6 +292,7 @@ pub struct SessionDirtyFlags {
     pub phase_changed: bool,
     pub calc_settings_changed: bool,
     pub iter_biased_down: bool,
+    pub iter_limit_changed: bool,
 }
 
 impl SessionDirtyFlags {
@@ -300,6 +305,7 @@ impl SessionDirtyFlags {
             || self.phase_changed
             || self.calc_settings_changed
             || self.iter_biased_down
+            || self.iter_limit_changed
     }
 
     #[inline]
@@ -352,6 +358,53 @@ impl Default for SessionController {
     }
 }
 
+fn rebuild_palette_from_settings(
+    palette: &PaletteSettings,
+    presets: &[(&'static str, TrueColorPalette)],
+) -> (PaletteSpec, TrueColorPalette) {
+    if let Some(ref custom) = palette.custom_spec {
+        let mut spec = custom.clone();
+        spec.interpolation = palette.interpolation;
+        let lut = spec.build();
+        (spec, lut)
+    } else if let Some((seed, algo)) = palette.procedural_seed {
+        crate::palette::generate_procedural_palette_with_c256(
+            seed,
+            algo,
+            palette.interpolation,
+            palette.xaos_c256,
+        )
+    } else {
+        let specs = TrueColorPalette::preset_specs(palette.interpolation);
+        let idx = palette.preset_index % presets.len().max(1);
+        let spec = specs[idx].clone();
+        let lut = if palette.interpolation == InterpolationSpace::Srgb {
+            presets[idx].1.clone()
+        } else {
+            spec.build()
+        };
+        (spec, lut)
+    }
+}
+
+fn sync_rotation_fields(state: &mut SessionState) {
+    if state.filters.rotate.enabled {
+        let norm = normalize_angle(state.filters.rotate.angle_rad);
+        state.filters.rotate.angle_rad = norm;
+        state.angle_rad = norm;
+    } else {
+        let norm = normalize_angle(state.angle_rad);
+        state.angle_rad = norm;
+        if norm.abs() > 1e-9 && (TAU - norm.abs()) > 1e-9 {
+            state.filters.rotate.enabled = true;
+            state.filters.rotate.angle_rad = norm;
+            state.filters.rotate.mode = RotateMode::ExactAnalytic;
+        } else {
+            state.filters.rotate.angle_rad = norm;
+        }
+    }
+}
+
 impl SessionController {
     pub fn new() -> Self {
         Self::with_state(SessionState::default())
@@ -361,21 +414,10 @@ impl SessionController {
         let presets = TrueColorPalette::presets();
         let preset_count = presets.len().max(1);
         state.palette.preset_index %= preset_count;
-        state.angle_rad = normalize_angle(state.angle_rad);
+        sync_rotation_fields(&mut state);
 
         let (active_palette_spec, active_palette_cache) =
-            if let Some((seed, algo)) = state.palette.procedural_seed {
-                generate_procedural_palette(seed, algo, state.palette.interpolation)
-            } else {
-                let specs = TrueColorPalette::preset_specs(state.palette.interpolation);
-                let spec = specs[state.palette.preset_index].clone();
-                let lut = if state.palette.interpolation == InterpolationSpace::Srgb {
-                    presets[state.palette.preset_index].1.clone()
-                } else {
-                    spec.build()
-                };
-                (spec, lut)
-            };
+            rebuild_palette_from_settings(&state.palette, &presets);
         let active_palette_name = active_palette_spec.name.clone();
         let cycle_len = active_palette_cache.cycle_len() as f32;
         state.palette.phase = state.palette.phase.rem_euclid(cycle_len);
@@ -395,6 +437,7 @@ impl SessionController {
                 phase_changed: true,
                 calc_settings_changed: true,
                 iter_biased_down: false,
+                iter_limit_changed: false,
             },
             presets,
             active_palette_cache,
@@ -569,8 +612,18 @@ impl SessionController {
                 self.state.viewport.zoom_toward_offset(dx, dy, scale_factor);
                 true
             } else if self.autopilot.is_enabled() {
-                self.autopilot
-                    .step_viewport(&mut self.state.viewport, width, height, step_dt)
+                let rot_angle = if self.state.filters.uses_exact_rotation() {
+                    self.state.filters.effective_rotation_rad()
+                } else {
+                    0.0
+                };
+                self.autopilot.step_viewport_rotated(
+                    &mut self.state.viewport,
+                    width,
+                    height,
+                    step_dt,
+                    rot_angle,
+                )
             } else {
                 false
             }
@@ -622,6 +675,34 @@ impl SessionController {
             auto_zoom_finished,
             palette_cycled,
             needs_render: moved || self.dirty.any() || self.last_stats.incomplete,
+        }
+    }
+
+    /// Advances continuous auto-rotation and palette cycling by `dt_secs` without the
+    /// interactive `0.1s` frame clamp (used by deterministic script `seek()`).
+    pub fn advance_continuous_effects(&mut self, dt_secs: f64) {
+        if !(dt_secs.is_finite() && dt_secs > 0.0) {
+            return;
+        }
+        if self.state.filters.rotate.enabled
+            && self.state.filters.rotate.continuous_speed_rad.abs() > 1e-6
+        {
+            let next_angle = normalize_angle(
+                self.state.angle_rad + dt_secs * self.state.filters.rotate.continuous_speed_rad,
+            );
+            self.state.angle_rad = next_angle;
+            self.state.filters.rotate.angle_rad = next_angle;
+            self.dirty.needs_redraw = true;
+        }
+        if self.state.palette.cycle_enabled {
+            let cycle_len = self.active_palette().cycle_len() as f32;
+            let next_phase = (self.state.palette.phase
+                + dt_secs as f32 * self.state.palette.cycle_speed)
+                .rem_euclid(cycle_len);
+            if next_phase != self.state.palette.phase {
+                self.state.palette.phase = next_phase;
+                self.dirty.phase_changed = true;
+            }
         }
     }
 
@@ -715,6 +796,9 @@ impl SessionController {
                 }
             }
             self.dirty.needs_redraw = true;
+            if self.history.is_gesture_open() {
+                self.history.update_gesture(self.state.clone());
+            }
         }
     }
 
@@ -727,6 +811,9 @@ impl SessionController {
         if self.state.filters != filters {
             self.state.filters = filters;
             self.dirty.needs_redraw = true;
+            if self.history.is_gesture_open() {
+                self.history.update_gesture(self.state.clone());
+            }
         }
     }
 
@@ -750,6 +837,9 @@ impl SessionController {
         if self.state.filters.rotate.mode != mode {
             self.state.filters.rotate.mode = mode;
             self.dirty.needs_redraw = true;
+            if self.history.is_gesture_open() {
+                self.history.update_gesture(self.state.clone());
+            }
         }
     }
 
@@ -760,6 +850,9 @@ impl SessionController {
                 self.state.filters.rotate.enabled = true;
             }
             self.dirty.needs_redraw = true;
+            if self.history.is_gesture_open() {
+                self.history.update_gesture(self.state.clone());
+            }
         }
     }
 
@@ -786,7 +879,7 @@ impl SessionController {
 
     #[inline]
     pub fn can_undo(&self) -> bool {
-        self.history.can_undo()
+        self.history.can_undo() || !self.state.same_snapshot(&self.history.current().state)
     }
 
     #[inline]
@@ -807,6 +900,9 @@ impl SessionController {
     }
 
     pub fn undo(&mut self) -> bool {
+        if !self.state.same_snapshot(&self.history.current().state) {
+            self.history.push("Edit", self.state.clone());
+        }
         if let Some(prev) = self.history.undo() {
             self.autopilot.set_enabled(false);
             self.restore_state((*prev).clone());
@@ -897,18 +993,20 @@ impl SessionController {
     pub fn commit_zoom_box(&mut self, zoom_box: ZoomBoxCommit) {
         self.kinematics.stop();
         self.auto_zoom = None;
+        let (rdx, rdy) = self.rotate_screen_offset(zoom_box.center_dx, zoom_box.center_dy);
         self.state.viewport.zoom_to_box(
-            zoom_box.center_dx,
-            zoom_box.center_dy,
+            rdx,
+            rdy,
             zoom_box.span_x,
             zoom_box.span_y,
         );
-        self.state.angle_rad = normalize_angle(zoom_box.angle_rad);
-        self.state.filters.rotate.angle_rad = self.state.angle_rad;
-        if self.state.angle_rad.abs() > 1e-9 && (TAU - self.state.angle_rad).abs() > 1e-9 {
-            self.state.filters.rotate.enabled = true;
-        }
+        self.set_angle_rad(zoom_box.angle_rad);
         self.dirty.needs_redraw = true;
+        if self.history.is_gesture_open() {
+            self.history.update_gesture(self.state.clone());
+        } else {
+            self.history.push("Zoom Box", self.state.clone());
+        }
     }
 
     /// Applies a jump or animated auto-zoom target and returns a status message.
@@ -920,6 +1018,7 @@ impl SessionController {
             self.auto_zoom = None;
             self.dirty.invalidate_engine = true;
             self.dirty.needs_redraw = true;
+            self.history.push("Jump to Target", self.state.clone());
             format!(
                 "Jumped to span {span:.3e} (zoom {:.3e}x)",
                 self.state.viewport.zoom_factor()
@@ -966,6 +1065,9 @@ impl SessionController {
         span_x: f64,
         span_y: f64,
     ) {
+        if !(span_x.is_finite() && span_x > 0.0 && span_y.is_finite() && span_y > 0.0) {
+            return;
+        }
         let clamped_x = span_x.abs().clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
         let clamped_y = span_y.abs().clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
         let frac = BigFixed::required_frac_limbs(clamped_x.min(clamped_y));
@@ -992,6 +1094,9 @@ impl SessionController {
         span_x: f64,
         span_y: f64,
     ) {
+        if !(span_x.is_finite() && span_x > 0.0 && span_y.is_finite() && span_y > 0.0) {
+            return;
+        }
         let clamped_x = span_x.abs().clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
         let clamped_y = span_y.abs().clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
         let frac = BigFixed::required_frac_limbs(clamped_x.min(clamped_y));
@@ -1064,6 +1169,7 @@ impl SessionController {
     /// Resets view, zoom speed, iteration bias, and palette cycling to defaults.
     pub fn reset_view(&mut self) {
         self.state.viewport = Viewport::for_formula(self.state.formula);
+        self.state.scripted_julia_seed = None;
         self.reset_rotation();
         self.kinematics.stop();
         self.kinematics.reset_speed();
@@ -1076,6 +1182,8 @@ impl SessionController {
         self.dirty.needs_redraw = true;
         self.dirty.phase_changed = true;
         self.dirty.calc_settings_changed = true;
+        self.dirty.iter_limit_changed = true;
+        self.history.push("Reset View", self.state.clone());
     }
 
     pub fn force_recalculate(&mut self) {
@@ -1088,6 +1196,7 @@ impl SessionController {
         self.state.formula = formula;
         self.state.mode = meta.default_mode();
         self.state.z0_offset = (0.0, 0.0);
+        self.state.scripted_julia_seed = None;
         self.state.viewport = Viewport::for_formula(formula);
         self.reset_rotation();
         if update_bailout {
@@ -1172,7 +1281,7 @@ impl SessionController {
             } else {
                 Viewport::for_formula(self.state.formula)
             };
-            self.state.angle_rad = 0.0;
+            self.reset_rotation();
         }
         self.kinematics.stop();
         self.auto_zoom = None;
@@ -1203,6 +1312,7 @@ impl SessionController {
     pub fn toggle_julia_mode(&mut self, cursor_complex: Option<(BigFixed, BigFixed)>) {
         if self.state.mode.is_julia() {
             self.set_mode(FractalMode::Parameter);
+            self.history.push("Parameter Mode", self.state.clone());
             return;
         }
         let meta = self.state.formula.meta();
@@ -1225,6 +1335,7 @@ impl SessionController {
             )
         };
         self.set_mode(FractalMode::Julia { seed_re, seed_im });
+        self.history.push("Julia Mode", self.state.clone());
     }
 
     /// Updates the Julia seed in place without resetting the viewport so live seed
@@ -1269,6 +1380,7 @@ impl SessionController {
     }
 
     pub fn toggle_julia_explorer(&mut self) {
+        self.state.scripted_julia_seed = None;
         self.state.julia_explorer_mode = match self.state.julia_explorer_mode {
             JuliaExplorerMode::Off => JuliaExplorerMode::Pip,
             JuliaExplorerMode::Pip | JuliaExplorerMode::SplitView => JuliaExplorerMode::Off,
@@ -1276,6 +1388,7 @@ impl SessionController {
     }
 
     pub fn toggle_julia_split_view(&mut self) {
+        self.state.scripted_julia_seed = None;
         self.state.julia_explorer_mode = match self.state.julia_explorer_mode {
             JuliaExplorerMode::Off | JuliaExplorerMode::Pip => JuliaExplorerMode::SplitView,
             JuliaExplorerMode::SplitView => JuliaExplorerMode::Off,
@@ -1307,12 +1420,13 @@ impl SessionController {
         if !factor.is_finite() || factor <= 0.0 {
             return;
         }
+        let prev = self.effective_max_iterations();
         self.state.calculation.manual_max_iterations = None;
         self.state.calculation.iter_multiplier = (self.state.calculation.iter_multiplier * factor)
             .clamp(MIN_ITER_MULTIPLIER, MAX_ITER_MULTIPLIER);
-        if factor < 1.0 {
-            self.dirty.iter_biased_down = true;
-        }
+        let next = self.effective_max_iterations();
+        self.dirty.iter_biased_down |= next < prev;
+        self.dirty.iter_limit_changed |= next != prev;
         self.dirty.needs_redraw = true;
         self.dirty.calc_settings_changed = true;
     }
@@ -1322,13 +1436,13 @@ impl SessionController {
         if !mult.is_finite() || mult <= 0.0 {
             return;
         }
-        let prev = self.state.calculation.iter_multiplier;
+        let prev = self.effective_max_iterations();
         let clamped = mult.clamp(MIN_ITER_MULTIPLIER, MAX_ITER_MULTIPLIER);
         self.state.calculation.manual_max_iterations = None;
         self.state.calculation.iter_multiplier = clamped;
-        if clamped < prev {
-            self.dirty.iter_biased_down = true;
-        }
+        let next = self.effective_max_iterations();
+        self.dirty.iter_biased_down |= next < prev;
+        self.dirty.iter_limit_changed |= next != prev;
         self.dirty.needs_redraw = true;
         self.dirty.calc_settings_changed = true;
     }
@@ -1343,9 +1457,8 @@ impl SessionController {
         self.state.calculation.manual_max_iterations =
             iters.map(|v| v.clamp(MIN_MANUAL_ITERATIONS, cap));
         let next = self.effective_max_iterations();
-        if next < prev {
-            self.dirty.iter_biased_down = true;
-        }
+        self.dirty.iter_biased_down |= next < prev;
+        self.dirty.iter_limit_changed |= next != prev;
         self.dirty.needs_redraw = true;
         self.dirty.calc_settings_changed = true;
     }
@@ -1370,6 +1483,9 @@ impl SessionController {
             self.dirty.invalidate_engine = true;
             self.dirty.calc_settings_changed = true;
             self.dirty.needs_redraw = true;
+            if self.history.is_gesture_open() {
+                self.history.update_gesture(self.state.clone());
+            }
         }
     }
 
@@ -1379,9 +1495,19 @@ impl SessionController {
 
     pub fn set_solid_guess_range(&mut self, range: usize) {
         let clamped = range.min(8);
+        let prev_range = self.state.calculation.solid_guess_range;
+        let prev_adaptive = self.state.calculation.adaptive_solid_guess;
+        let changed = prev_range != clamped || prev_adaptive;
+        let lowered = clamped < prev_range || (prev_adaptive && clamped == 0);
         self.state.calculation.solid_guess_range = clamped;
         self.state.calculation.adaptive_solid_guess = false;
         self.dirty.calc_settings_changed = true;
+        if changed {
+            self.dirty.needs_redraw = true;
+        }
+        if lowered {
+            self.dirty.invalidate_engine = true;
+        }
     }
 
     pub fn set_adaptive_solid_guess(&mut self, enabled: bool) {
@@ -1397,6 +1523,9 @@ impl SessionController {
             self.dirty.invalidate_engine = true;
             self.dirty.calc_settings_changed = true;
             self.dirty.needs_redraw = true;
+            if self.history.is_gesture_open() {
+                self.history.update_gesture(self.state.clone());
+            }
         }
     }
 
@@ -1419,6 +1548,7 @@ impl SessionController {
         let wrapped = idx % self.presets.len();
         self.state.palette.preset_index = wrapped;
         self.state.palette.procedural_seed = None;
+        self.state.palette.custom_spec = None;
         let specs = TrueColorPalette::preset_specs(self.state.palette.interpolation);
         let spec = specs[wrapped].clone();
         let lut = if self.state.palette.interpolation == InterpolationSpace::Srgb {
@@ -1442,21 +1572,10 @@ impl SessionController {
             return;
         }
         self.state.palette.interpolation = space;
-        let (spec, lut) = if let Some((seed, algo)) = self.state.palette.procedural_seed {
-            generate_procedural_palette(seed, algo, space)
-        } else {
-            let mut spec = self.active_palette_spec.clone();
-            spec.interpolation = space;
-            let lut = if space == InterpolationSpace::Srgb
-                && self.state.palette.preset_index < self.presets.len()
-                && spec.name == self.presets[self.state.palette.preset_index].0
-            {
-                self.presets[self.state.palette.preset_index].1.clone()
-            } else {
-                spec.build()
-            };
-            (spec, lut)
-        };
+        if let Some(custom) = self.state.palette.custom_spec.as_mut() {
+            custom.interpolation = space;
+        }
+        let (spec, lut) = rebuild_palette_from_settings(&self.state.palette, &self.presets);
         let cycle_len = lut.cycle_len() as f32;
         self.active_palette_name = spec.name.clone();
         self.active_palette_spec = spec;
@@ -1467,12 +1586,36 @@ impl SessionController {
         self.dirty.phase_changed = true;
     }
 
+    /// Toggles XaoS `C256` 255-entry procedural palette emulation (`(filter 'palette #t/#f)`).
+    pub fn set_xaos_c256(&mut self, enabled: bool) {
+        if self.state.palette.xaos_c256 == enabled {
+            return;
+        }
+        self.state.palette.xaos_c256 = enabled;
+        if self.state.palette.procedural_seed.is_some() {
+            let (spec, lut) = rebuild_palette_from_settings(&self.state.palette, &self.presets);
+            let cycle_len = lut.cycle_len() as f32;
+            self.active_palette_name = spec.name.clone();
+            self.active_palette_spec = spec;
+            self.active_palette_cache = lut;
+            self.palette_version = self.palette_version.wrapping_add(1);
+            self.state.palette.phase = self.state.palette.phase.rem_euclid(cycle_len);
+            self.dirty.palette_changed = true;
+            self.dirty.phase_changed = true;
+        }
+    }
+
     /// Generates and activates a deterministic procedural palette.
     pub fn generate_random_palette(&mut self, seed: u32, algorithm: PaletteAlgorithm) {
-        let (spec, lut) =
-            generate_procedural_palette(seed, algorithm, self.state.palette.interpolation);
+        let (spec, lut) = crate::palette::generate_procedural_palette_with_c256(
+            seed,
+            algorithm,
+            self.state.palette.interpolation,
+            self.state.palette.xaos_c256,
+        );
         let cycle_len = lut.cycle_len() as f32;
         self.state.palette.procedural_seed = Some((seed, algorithm));
+        self.state.palette.custom_spec = None;
         self.active_palette_name = spec.name.clone();
         self.active_palette_spec = spec;
         self.active_palette_cache = lut;
@@ -1488,6 +1631,7 @@ impl SessionController {
         let cycle_len = lut.cycle_len() as f32;
         self.state.palette.procedural_seed = None;
         self.state.palette.interpolation = spec.interpolation;
+        self.state.palette.custom_spec = Some(spec.clone());
         self.active_palette_name = spec.name.clone();
         self.active_palette_spec = spec;
         self.active_palette_cache = lut;
@@ -1531,6 +1675,9 @@ impl SessionController {
             self.state.palette.smooth_coloring = smooth;
             self.dirty.smooth_changed = true;
             self.dirty.needs_redraw = true;
+            if self.history.is_gesture_open() {
+                self.history.update_gesture(self.state.clone());
+            }
         }
     }
 
@@ -1609,19 +1756,8 @@ impl SessionController {
     /// Restores a previously captured [`SessionState`] snapshot and marks engine state dirty.
     pub fn restore_state(&mut self, mut state: SessionState) {
         state.palette.preset_index %= self.presets.len();
-        state.angle_rad = normalize_angle(state.angle_rad);
-        let (spec, lut) = if let Some((seed, algo)) = state.palette.procedural_seed {
-            generate_procedural_palette(seed, algo, state.palette.interpolation)
-        } else {
-            let specs = TrueColorPalette::preset_specs(state.palette.interpolation);
-            let spec = specs[state.palette.preset_index].clone();
-            let lut = if state.palette.interpolation == InterpolationSpace::Srgb {
-                self.presets[state.palette.preset_index].1.clone()
-            } else {
-                spec.build()
-            };
-            (spec, lut)
-        };
+        sync_rotation_fields(&mut state);
+        let (spec, lut) = rebuild_palette_from_settings(&state.palette, &self.presets);
         let cycle_len = lut.cycle_len() as f32;
         state.palette.phase = state.palette.phase.rem_euclid(cycle_len);
 
@@ -1640,6 +1776,7 @@ impl SessionController {
             phase_changed: true,
             calc_settings_changed: true,
             iter_biased_down: false,
+            iter_limit_changed: true,
         };
     }
 
@@ -1697,6 +1834,12 @@ impl SessionController {
             }
         }
 
+        engine.set_exact_rotation_rad(if self.state.filters.uses_exact_rotation() {
+            self.state.filters.effective_rotation_rad()
+        } else {
+            0.0
+        });
+
         if will_render || self.dirty.invalidate_engine || self.dirty.calc_settings_changed {
             let target_iter = self.effective_max_iterations();
             let current_iter = if self.last_stats.max_iterations > 0 {
@@ -1707,6 +1850,7 @@ impl SessionController {
 
             if self.dirty.invalidate_engine
                 || self.dirty.iter_biased_down
+                || self.dirty.iter_limit_changed
                 || (self.state.calculation.manual_max_iterations.is_some()
                     && target_iter != current_iter)
             {
@@ -2129,5 +2273,71 @@ mod tests {
         b.viewport.span_y = 1e-40;
         assert!(!a.same_snapshot(&b));
         assert!(a.same_snapshot(&a));
+    }
+
+    #[test]
+    fn pass2_phase3_custom_palette_rotation_iter_sync_and_undo() {
+        use crate::palette::GradientStop;
+
+        let mut s = SessionController::new();
+        // Custom palette survives Undo/Redo.
+        let custom = PaletteSpec {
+            name: "MyCustom".to_string(),
+            interior_rgb: [10, 20, 30],
+            stops: vec![
+                GradientStop { pos: 0.0, rgb: [255, 0, 0] },
+                GradientStop { pos: 1.0, rgb: [0, 0, 255] },
+            ],
+            lut_size: 128,
+            interpolation: InterpolationSpace::Oklch,
+        };
+        s.set_custom_palette(custom.clone());
+        s.record_history("Custom Palette");
+        s.set_palette_preset(1);
+        s.record_history("Preset 1");
+        assert!(s.undo());
+        assert_eq!(s.state().palette.custom_spec.as_ref().unwrap().name, "MyCustom");
+        assert_eq!(s.active_palette_name(), "MyCustom");
+
+        // scale_iter_multiplier(1.25) sets iter_limit_changed and syncs engine immediately.
+        let mut s2 = SessionController::new();
+        s2.set_manual_max_iterations(Some(1000));
+        let _ = s2.take_dirty_flags();
+        s2.set_manual_max_iterations(Some(1250));
+        assert!(s2.dirty_flags().iter_limit_changed);
+        let mut eng = ZoomEngine::new(32, 24, MandelbrotConfig { max_iterations: 1000, ..Default::default() }, TrueColorPalette::xaos_default());
+        s2.sync_to_engine(&mut eng, true);
+        assert_eq!(eng.spec().max_iterations, 1250);
+
+        // set_solid_guess_range(0) marks redraw & invalidate.
+        let _ = s2.take_dirty_flags();
+        s2.set_solid_guess_range(0);
+        assert!(s2.dirty_flags().needs_redraw && s2.dirty_flags().invalidate_engine);
+
+        // set_mode resets filters.rotate as well as angle_rad.
+        s2.set_angle_rad(0.75);
+        assert!(s2.state().filters.rotate.enabled);
+        s2.set_mode(FractalMode::Julia {
+            seed_re: BigFixed::from_f64(-0.7, 2),
+            seed_im: BigFixed::from_f64(0.27, 2),
+        });
+        assert!(!s2.state().filters.rotate.enabled);
+        assert_eq!(s2.state().angle_rad, 0.0);
+
+        // scripted_julia_seed clears on formula switch & reset_view.
+        s2.set_scripted_julia_seed(Some((-0.4, 0.6)));
+        s2.reset_view();
+        assert_eq!(s2.state().scripted_julia_seed, None);
+        s2.set_scripted_julia_seed(Some((-0.4, 0.6)));
+        s2.set_formula(FormulaId::BurningShip);
+        assert_eq!(s2.state().scripted_julia_seed, None);
+
+        // Undo after uncommitted rotation restores prior view.
+        let mut s3 = SessionController::new();
+        let orig_angle = s3.state().angle_rad;
+        s3.set_angle_rad(0.5);
+        assert!(s3.can_undo());
+        assert!(s3.undo());
+        assert!((s3.state().angle_rad - orig_angle).abs() < 1e-12);
     }
 }

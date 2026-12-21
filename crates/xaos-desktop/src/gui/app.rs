@@ -136,6 +136,22 @@ fn is_zoom_control_command(cmd: &Command) -> bool {
     )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct JuliaPreviewCacheKey {
+    formula: xaos_core::fractal::FormulaId,
+    plane: xaos_core::fractal::PlaneTransform,
+    z0_re_bits: u64,
+    z0_im_bits: u64,
+    seed_re_bits: u64,
+    seed_im_bits: u64,
+    bailout_bits: u64,
+    use_periodicity: bool,
+    preview_dim: usize,
+    palette_version: u64,
+    smooth_coloring: bool,
+    phase_bits: u32,
+}
+
 /// Primary `eframe` studio shell hosting the full-bleed canvas, render worker,
 /// clickable HUD pill, direct-manipulation canvas tools, lean menu bar,
 /// Command Palette, drag-and-drop hooks, and collapsible Inspector.
@@ -153,6 +169,7 @@ pub struct XaosApp {
     julia_renderer: JuliaPreviewRenderer,
     julia_texture: Option<TextureHandle>,
     julia_rgba_scratch: Vec<u8>,
+    julia_cache_key: Option<JuliaPreviewCacheKey>,
     orbit_overlay_state: Arc<Mutex<OrbitOverlayState>>,
     julia_overlay_state: Arc<Mutex<JuliaOverlayState>>,
     overlay_render_state: Arc<Mutex<OverlayRenderState>>,
@@ -323,6 +340,7 @@ impl XaosApp {
             julia_renderer: JuliaPreviewRenderer::new(),
             julia_texture: None,
             julia_rgba_scratch: Vec::new(),
+            julia_cache_key: None,
             orbit_overlay_state,
             julia_overlay_state,
             overlay_render_state,
@@ -413,6 +431,7 @@ impl XaosApp {
             UiEffect::StopScript => {
                 if self.script_runtime.is_running() {
                     self.script_runtime.cancel(&mut self.overlay_scene);
+                    self.session.set_scripted_julia_seed(None);
                     self.show_toast("Script stopped");
                 }
             }
@@ -508,8 +527,10 @@ impl XaosApp {
                 self.show_preferences = !self.show_preferences;
             }
             UiEffect::InterruptCalculation => {
-                self.render_worker.interrupt();
-                self.show_toast("Calculation interrupted");
+                if !self.script_runtime.is_running() {
+                    self.render_worker.interrupt();
+                    self.show_toast("Calculation interrupted");
+                }
             }
             UiEffect::ToggleAutopilot(enabled) => {
                 self.show_toast(if enabled {
@@ -622,6 +643,8 @@ impl XaosApp {
                 ScriptUiAction::LoadExample { title, json } => match SceneFile::from_json(&json) {
                     Ok(scene) => {
                         self.script_runtime.cancel(&mut self.overlay_scene);
+                        self.session.set_scripted_julia_seed(None);
+                        self.tools.cancel_zoom_box();
                         self.session
                             .restore_state_with_history(format!("Example: {title}"), scene.state);
                         self.show_toast(format!("Loaded '{title}'"));
@@ -700,9 +723,16 @@ impl XaosApp {
             }
             return;
         }
+        let is_scene_file = file.matches_extension("xaos.json") || file.matches_extension("json");
         match self.drop_registry.dispatch_drop(file, &mut self.session) {
-            Ok(DropOutcome::Handled(Some(msg))) => self.show_toast(msg),
-            Ok(DropOutcome::Handled(None)) => self.show_toast(format!("Opened {}", file.name)),
+            Ok(DropOutcome::Handled(msg_opt)) => {
+                if is_scene_file {
+                    self.script_runtime.cancel(&mut self.overlay_scene);
+                    self.session.set_scripted_julia_seed(None);
+                    self.tools.cancel_zoom_box();
+                }
+                self.show_toast(msg_opt.unwrap_or_else(|| format!("Opened {}", file.name)));
+            }
             Ok(DropOutcome::Ignored) => {
                 self.show_toast(format!("Unsupported file type: {}", file.name));
             }
@@ -714,22 +744,33 @@ impl XaosApp {
         if let Some(frame) = self.render_worker.take_latest_frame() {
             self.last_completed_gen = self.last_completed_gen.max(frame.generation);
             self.last_frame_has_pending_work = frame.has_pending_work;
+            if frame.interrupted {
+                let mut clean_stats = self.session.last_stats();
+                clean_stats.incomplete = false;
+                self.session.record_frame_stats(clean_stats, frame.frame_ms);
+                return;
+            }
             self.session.record_frame_stats(frame.stats, frame.frame_ms);
             if let Some((best, score)) = frame.autopilot_score {
                 self.session.observe_autopilot_score(best, score);
             }
-            let image =
-                egui::ColorImage::from_rgba_unmultiplied([frame.width, frame.height], &frame.rgba);
-            if let Some(tex) = self.canvas_texture.as_mut() {
-                tex.set(image, TextureOptions::LINEAR);
-            } else {
-                self.canvas_texture = Some(ctx.load_texture(
-                    "fractal_canvas",
-                    image,
-                    TextureOptions::LINEAR,
-                ));
+            let expected_len = frame.width.saturating_mul(frame.height).saturating_mul(4);
+            if expected_len > 0 && frame.rgba.len() == expected_len {
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [frame.width, frame.height],
+                    &frame.rgba,
+                );
+                if let Some(tex) = self.canvas_texture.as_mut() {
+                    tex.set(image, TextureOptions::LINEAR);
+                } else {
+                    self.canvas_texture = Some(ctx.load_texture(
+                        "fractal_canvas",
+                        image,
+                        TextureOptions::LINEAR,
+                    ));
+                }
+                self.render_worker.recycle_rgba(frame.rgba);
             }
-            self.render_worker.recycle_rgba(frame.rgba);
         }
     }
 
@@ -870,6 +911,12 @@ impl XaosApp {
                                         .changed()
                                     {
                                         apply_studio_theme(ctx, self.theme);
+                                        if let Ok(bm) = self.bookmarks.lock() {
+                                            self.user_config.bookmarks = bm.clone();
+                                        }
+                                        self.user_config.theme =
+                                            self.theme.label().to_ascii_lowercase();
+                                        let _ = self.user_config.save_default();
                                     }
                                 }
                             });
@@ -886,6 +933,11 @@ impl XaosApp {
                                     {
                                         self.localizer.set_locale(loc.code);
                                         self.menu_bar.rebuild(&self.commands, &self.localizer);
+                                        if let Ok(bm) = self.bookmarks.lock() {
+                                            self.user_config.bookmarks = bm.clone();
+                                        }
+                                        self.user_config.locale = loc.code.to_string();
+                                        let _ = self.user_config.save_default();
                                     }
                                 }
                             });
@@ -936,8 +988,9 @@ impl XaosApp {
         &mut self,
         ctx: &egui::Context,
         dt: f64,
-    ) -> ((usize, usize), bool, bool) {
+    ) -> ((usize, usize), Rect, bool, bool) {
         let mut fb_size = self.last_fb_size.max((1, 1));
+        let mut main_canvas_rect = ctx.screen_rect();
         let mut moved = false;
         let mut interactive = false;
         let mut hud_action = None;
@@ -969,6 +1022,7 @@ impl XaosApp {
                 };
 
                 let response = ui.interact(rect, Id::new("fractal_main_canvas"), Sense::click_and_drag());
+                main_canvas_rect = rect;
                 let ppp = ctx.pixels_per_point().max(0.5);
                 let fb_w = (rect.width() * ppp).round().max(1.0) as usize;
                 let fb_h = (rect.height() * ppp).round().max(1.0) as usize;
@@ -1078,34 +1132,54 @@ impl XaosApp {
                 if explorer_active {
                     let preview_dim = if split_rect_opt.is_some() { 256 } else { 224 };
                     let spec = self.session.state().fractal_spec();
-                    let pixels = self.julia_renderer.render_julia(
-                        &spec,
-                        julia_seed.0,
-                        julia_seed.1,
+                    let cache_key = JuliaPreviewCacheKey {
+                        formula: spec.formula,
+                        plane: spec.plane,
+                        z0_re_bits: spec.z0_offset.0.to_bits(),
+                        z0_im_bits: spec.z0_offset.1.to_bits(),
+                        seed_re_bits: julia_seed.0.to_bits(),
+                        seed_im_bits: julia_seed.1.to_bits(),
+                        bailout_bits: spec.bailout_sq.to_bits(),
+                        use_periodicity: spec.use_periodicity,
                         preview_dim,
-                        preview_dim,
-                        128,
-                        self.session.active_palette(),
-                        self.session.state().palette.smooth_coloring,
-                        self.session.state().palette.phase,
-                    );
-                    pack_truecolor_to_rgba(pixels, &mut self.julia_rgba_scratch);
-                    let image = egui::ColorImage::from_rgba_unmultiplied(
-                        [preview_dim, preview_dim],
-                        &self.julia_rgba_scratch,
-                    );
-                    let tex_id = if let Some(tex) = self.julia_texture.as_mut() {
-                        tex.set(image, TextureOptions::LINEAR);
-                        tex.id()
-                    } else {
-                        let tex = ctx.load_texture(
-                            "julia_explorer_tex",
-                            image,
-                            TextureOptions::LINEAR,
+                        palette_version: self.session.palette_version(),
+                        smooth_coloring: self.session.state().palette.smooth_coloring,
+                        phase_bits: self.session.state().palette.phase.to_bits(),
+                    };
+                    let tex_id = match self.julia_texture.as_ref() {
+                        Some(tex) if self.julia_cache_key == Some(cache_key) => tex.id(),
+                        _ => {
+                        let pixels = self.julia_renderer.render_julia(
+                            &spec,
+                            julia_seed.0,
+                            julia_seed.1,
+                            preview_dim,
+                            preview_dim,
+                            128,
+                            self.session.active_palette(),
+                            self.session.state().palette.smooth_coloring,
+                            self.session.state().palette.phase,
                         );
-                        let id = tex.id();
-                        self.julia_texture = Some(tex);
-                        id
+                        pack_truecolor_to_rgba(pixels, &mut self.julia_rgba_scratch);
+                        let image = egui::ColorImage::from_rgba_unmultiplied(
+                            [preview_dim, preview_dim],
+                            &self.julia_rgba_scratch,
+                        );
+                        self.julia_cache_key = Some(cache_key);
+                        if let Some(tex) = self.julia_texture.as_mut() {
+                            tex.set(image, TextureOptions::LINEAR);
+                            tex.id()
+                        } else {
+                            let tex = ctx.load_texture(
+                                "julia_explorer_tex",
+                                image,
+                                TextureOptions::LINEAR,
+                            );
+                            let id = tex.id();
+                            self.julia_texture = Some(tex);
+                            id
+                        }
+                        }
                     };
                     let mut jg = self
                         .julia_overlay_state
@@ -1114,13 +1188,22 @@ impl XaosApp {
                     jg.pip_texture_id = Some(tex_id);
                 }
 
+                let tools_dt = if self.script_runtime.is_running() {
+                    if self.script_runtime.is_paused() {
+                        0.0
+                    } else {
+                        dt * self.script_runtime.speed()
+                    }
+                } else {
+                    dt
+                };
                 let tool_res = self.tools.handle_input(
                     ctx,
                     rect,
                     &response,
                     &overlay_ctx,
                     &mut self.session,
-                    dt,
+                    tools_dt,
                     modal_open || pip_hovered || self.script_runtime.is_running(),
                     julia_click_enabled,
                 );
@@ -1144,38 +1227,40 @@ impl XaosApp {
                         .unwrap_or_else(|e| e.into_inner());
                     og.scene = self.overlay_scene.clone();
                     og.last_rect = Some(complex_rect.clone());
-                    let stats = self.session.last_stats();
-                    let (cx, cy) = self.session.viewport().format_center_coords();
-                    let ap_phase = match self.session.autopilot_phase() {
-                        AutopilotPhase::Idle => "Idle",
-                        AutopilotPhase::HuntingZoomIn => "Hunting",
-                        AutopilotPhase::BackingOut => "Backing Out",
-                    };
-                    og.telemetry = StatusTelemetry {
-                        formula: self.session.state().formula.meta().display_name.to_string(),
-                        mode: if self.session.state().mode.is_julia() {
-                            "Julia".to_string()
-                        } else {
-                            "Parameter".to_string()
-                        },
-                        plane: self.session.state().plane.display_name().to_string(),
-                        center_x: cx,
-                        center_y: cy,
-                        span: self.session.viewport().span_x.min(self.session.viewport().span_y),
-                        zoom_factor: self.session.viewport().zoom_factor(),
-                        max_iterations: stats.max_iterations,
-                        used_perturbation: stats.used_perturbation,
-                        ref_orbit_len: stats.ref_orbit_len,
-                        frame_ms: self.session.last_frame_ms(),
-                        reuse_percent: stats.reuse_percent(),
-                        autopilot_phase: ap_phase.to_string(),
-                        active_filters: xaos_core::filters::FilterId::ALL
-                            .iter()
-                            .filter(|&&id| self.session.state().filters.is_enabled(id))
-                            .count(),
-                        history_pos: self.session.history().cursor() + 1,
-                        history_len: self.session.history().len(),
-                    };
+                    if self.overlay_scene.status_mode == StatusMode::Full {
+                        let stats = self.session.last_stats();
+                        let (cx, cy) = self.session.viewport().format_center_coords();
+                        let ap_phase = match self.session.autopilot_phase() {
+                            AutopilotPhase::Idle => "Idle",
+                            AutopilotPhase::HuntingZoomIn => "Hunting",
+                            AutopilotPhase::BackingOut => "Backing Out",
+                        };
+                        og.telemetry = StatusTelemetry {
+                            formula: self.session.state().formula.meta().display_name.to_string(),
+                            mode: if self.session.state().mode.is_julia() {
+                                "Julia".to_string()
+                            } else {
+                                "Parameter".to_string()
+                            },
+                            plane: self.session.state().plane.display_name().to_string(),
+                            center_x: cx,
+                            center_y: cy,
+                            span: self.session.viewport().span_x.min(self.session.viewport().span_y),
+                            zoom_factor: self.session.viewport().zoom_factor(),
+                            max_iterations: stats.max_iterations,
+                            used_perturbation: stats.used_perturbation,
+                            ref_orbit_len: stats.ref_orbit_len,
+                            frame_ms: self.session.last_frame_ms(),
+                            reuse_percent: stats.reuse_percent(),
+                            autopilot_phase: ap_phase.to_string(),
+                            active_filters: xaos_core::filters::FilterId::ALL
+                                .iter()
+                                .filter(|&&id| self.session.state().filters.is_enabled(id))
+                                .count(),
+                            history_pos: self.session.history().cursor() + 1,
+                            history_len: self.session.history().len(),
+                        };
+                    }
                 }
 
                 self.overlay_registry
@@ -1453,7 +1538,7 @@ impl XaosApp {
             }
         }
 
-        (fb_size, moved, interactive)
+        (fb_size, main_canvas_rect, moved, interactive)
     }
 
     fn render_modals(&mut self, ctx: &egui::Context) {
@@ -1584,6 +1669,7 @@ impl XaosApp {
             filters: state.filters,
             invalidate: consumed.invalidate_engine,
             iter_biased_down: consumed.iter_biased_down,
+            iter_limit_changed: consumed.iter_limit_changed,
             interactive,
             autopilot_enabled: self.session.autopilot_enabled(),
         });
@@ -1628,17 +1714,16 @@ impl eframe::App for XaosApp {
                 );
             }
         }
-        let (fb_size, moved, interactive) = self.render_canvas_panel(ctx, dt);
+        let (fb_size, main_canvas_rect, moved, interactive) = self.render_canvas_panel(ctx, dt);
         if self.script_runtime.is_running() {
             let title = self
                 .script_runtime
                 .active_title()
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| self.localizer.text_or("playback-default-title", "Script"));
-            let canvas_rect = ctx.screen_rect();
             if let Some(act) = show_playback_bar(
                 ctx,
-                canvas_rect,
+                main_canvas_rect,
                 &title,
                 self.script_runtime.elapsed_secs(),
                 self.script_runtime.total_duration_secs(),
@@ -1670,6 +1755,7 @@ impl eframe::App for XaosApp {
                     }
                     PlaybackAction::Stop => {
                         self.script_runtime.cancel(&mut self.overlay_scene);
+                        self.session.set_scripted_julia_seed(None);
                         let msg = self
                             .localizer
                             .text_or("toast-script-stopped", "Script stopped");
@@ -1683,6 +1769,7 @@ impl eframe::App for XaosApp {
             && !self.session.dirty_flags().any()
             && !self.session.last_stats().incomplete
             && !self.last_frame_has_pending_work;
+        let was_running = self.script_runtime.is_running();
         let script_active = self.script_runtime.tick(
             dt,
             &mut self.session,
@@ -1690,6 +1777,9 @@ impl eframe::App for XaosApp {
             &self.localizer,
             render_complete,
         );
+        if was_running && !script_active {
+            self.session.set_scripted_julia_seed(None);
+        }
         if self.recorder.is_recording() {
             self.recorder.record_snapshot(dt, self.session.state());
         }

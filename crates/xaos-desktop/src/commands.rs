@@ -1513,6 +1513,48 @@ impl CommandRegistry {
             .collect()
     }
 
+    /// Fuzzy-searches registered commands across localized and English label, id, and category.
+    pub fn search_localized(
+        &self,
+        query: &str,
+        localizer: &crate::i18n::Localizer,
+    ) -> Vec<&CommandSpec> {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return self.specs.iter().collect();
+        }
+        let mut scored: Vec<(i32, usize, &CommandSpec)> = self
+            .specs
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, s)| {
+                let loc_label = localizer
+                    .text_or(&s.label_key, &s.default_label)
+                    .to_lowercase();
+                let loc_cat = localizer
+                    .text_or(s.category.label_key(), s.category.label())
+                    .to_lowercase();
+                let label_score = fuzzy_score(&q, &loc_label)
+                    .into_iter()
+                    .chain(fuzzy_score(&q, &s.default_label.to_lowercase()))
+                    .max();
+                let id_score = fuzzy_score(&q, &s.id.to_lowercase());
+                let cat_score = fuzzy_score(&q, &loc_cat)
+                    .into_iter()
+                    .chain(fuzzy_score(&q, &s.category.label().to_lowercase()))
+                    .max()
+                    .map(|v| v - 5);
+                let best = [label_score, id_score, cat_score]
+                    .into_iter()
+                    .flatten()
+                    .max()?;
+                Some((best, idx, s))
+            })
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        scored.into_iter().map(|(_, _, s)| s).collect()
+    }
+
     /// Fuzzy-searches registered commands across label, id, and category name.
     pub fn search(&self, query: &str) -> Vec<&CommandSpec> {
         let q = query.trim().to_ascii_lowercase();
@@ -1852,10 +1894,10 @@ fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
         return Some(1000);
     }
     if candidate.starts_with(query) {
-        return Some(500 - (candidate.len() - query.len()) as i32);
+        return Some(500 - candidate.len().saturating_sub(query.len()) as i32);
     }
     if let Some(pos) = candidate.find(query) {
-        return Some(300 - pos as i32 - (candidate.len() - query.len()) as i32 / 2);
+        return Some(300 - pos as i32 - candidate.len().saturating_sub(query.len()) as i32 / 2);
     }
     let mut score = 0i32;
     let mut last_match: Option<usize> = None;
@@ -1873,7 +1915,7 @@ fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
         }
     }
     if q_chars.peek().is_none() {
-        Some(score - (candidate.len() - query.len()) as i32 / 4)
+        Some(score - candidate.len().saturating_sub(query.len()) as i32 / 4)
     } else {
         None
     }
@@ -2195,5 +2237,18 @@ mod tests {
 
         reg.dispatch_by_id("filter.reset-all", &mut session).unwrap();
         assert!(!session.state().filters.has_any_active());
+    }
+
+    #[test]
+    fn pass2_phase4_search_localized_matches_translated_and_english_labels() {
+        let reg = CommandRegistry::with_defaults();
+        let ja = crate::i18n::Localizer::for_locale("ja");
+        let es = crate::i18n::Localizer::for_locale("es");
+        let spec = reg.specs().iter().find(|s| s.id == "view.reset").unwrap();
+        let ja_label = ja.text_or(&spec.label_key, &spec.default_label);
+        let hits_ja = reg.search_localized(&ja_label, &ja);
+        assert!(hits_ja.iter().any(|s| s.id == "view.reset"));
+        let hits_en = reg.search_localized("Reset View", &es);
+        assert!(hits_en.iter().any(|s| s.id == "view.reset"));
     }
 }
