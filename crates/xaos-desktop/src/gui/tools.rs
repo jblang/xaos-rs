@@ -219,6 +219,7 @@ impl CanvasTools {
         session: &mut SessionController,
         dt: f64,
         input_blocked: bool,
+        reserve_primary_click: bool,
     ) -> ToolStepResult {
         let mut out = ToolStepResult::default();
         let (fb_w, fb_h) = overlay_ctx.framebuffer_size;
@@ -423,6 +424,7 @@ impl CanvasTools {
         // Middle-drag pan (or primary-drag pan when left_drag_pan preference is enabled).
         let left_drag_pan = session.state().navigation.left_drag_pan;
         let can_primary_pan = left_drag_pan
+            && !reserve_primary_click
             && self.zoom_box.is_none()
             && !primary_consumed
             && !modifiers.shift
@@ -497,7 +499,7 @@ impl CanvasTools {
             && !modifiers.shift
             && !modifiers.alt
             && self.rotating_last_angle.is_none();
-        let can_primary_zoom = can_classic_zoom && !left_drag_pan;
+        let can_primary_zoom = can_classic_zoom && !left_drag_pan && !reserve_primary_click;
         if primary_pressed && can_primary_zoom && response.hovered() {
             self.zoom_in_held = true;
             if self.active_gesture != Some("Zoom") {
@@ -718,6 +720,41 @@ mod tests {
     }
 
     #[test]
+    fn reserved_julia_click_does_not_zoom_the_canvas() {
+        let ctx = egui::Context::default();
+        let mut tools = CanvasTools::new();
+        let mut session = SessionController::new();
+        let before = session.format_coordinates_compact();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let overlay_ctx = CanvasOverlayContext::headless(
+            CanvasRect::new(0.0, 0.0, 800.0, 600.0), (800, 600), 1.0, false, "en-US",
+        );
+        let pos = Pos2::new(400.0, 300.0);
+        for pressed in [true, false] {
+            let input = egui::RawInput {
+                screen_rect: Some(rect),
+                events: vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos, button: PointerButton::Primary, pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let response = ui.interact(rect, egui::Id::new("julia_lock_canvas"), egui::Sense::click_and_drag());
+                    let result = tools.handle_input(ctx, rect, &response, &overlay_ctx, &mut session, 0.016, false, true);
+                    assert!(!result.moved);
+                    assert!(!tools.is_animating());
+                });
+            });
+        }
+        assert_eq!(session.format_coordinates_compact(), before);
+    }
+
+    #[test]
     fn input_blocked_clears_zoom_box_and_held_zoom_state() {
         let mut tools = CanvasTools::new();
         tools.zoom_in_held = true;
@@ -749,7 +786,7 @@ mod tests {
             });
         });
         let response = resp_opt.expect("response");
-        let res = tools.handle_input(&ctx, rect, &response, &overlay_ctx, &mut session, 0.016, true);
+        let res = tools.handle_input(&ctx, rect, &response, &overlay_ctx, &mut session, 0.016, true, false);
 
         assert!(!tools.has_active_zoom_box());
         assert!(!tools.is_animating());

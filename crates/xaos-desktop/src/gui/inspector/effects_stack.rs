@@ -16,7 +16,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Modifier-style Effects Stack inspector section inside `Effects & Quality`,
+//! Modifier-style Effects Stack inspector section inside `Effects`,
 //! covering all 9 filters with visibility toggles, mutual exclusion for
 //! `Pseudo-3D` vs `SIRDS Stereogram`, inline parameter sliders, rotation,
 //! antialiasing, and dynamic interactive resolution controls.
@@ -29,7 +29,7 @@ use xaos_core::nav::SessionController;
 
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
 
-/// Blender/Photoshop-style modifier stack for the `Effects & Quality` tab.
+/// Blender/Photoshop-style modifier stack for the `Effects` tab.
 pub struct EffectsStackSection;
 
 impl Default for EffectsStackSection {
@@ -70,7 +70,7 @@ impl InspectorSection for EffectsStackSection {
     }
 
     fn tab(&self) -> InspectorTab {
-        InspectorTab::EffectsQuality
+        InspectorTab::Effects
     }
 
     fn title_key(&self) -> &'static str {

@@ -16,24 +16,29 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Built-in Inspector sidebar sections (`Fractal`, `View`, `Color`, `Effects & Quality`).
+//! Inspector sections for Fractal, Calculation, Position, Color, Effects, Examples, Bookmarks, and Export.
 //!
 //! Subsequent plans (02–08) plug additional sections directly into [`InspectorRegistry`].
 
+pub mod bookmarks_section;
 pub mod calc_section;
 pub mod color_editor;
 pub mod effects_stack;
+pub mod examples_section;
+pub mod export_section;
 pub mod formula_section;
-pub mod history_bookmarks;
-pub mod tutorials_section;
+pub mod history_section;
+mod scene_gallery;
 pub mod view_section;
 
+pub use bookmarks_section::{BookmarkPersistFn, BookmarksInspectorSection};
 pub use calc_section::CalcInspectorSection;
 pub use color_editor::{ColorEditorSection, PaletteDropHandler};
 pub use effects_stack::EffectsStackSection;
+pub use examples_section::ExamplesInspectorSection;
+pub use export_section::{ExportInspectorSection, ScriptUiAction, ScriptUiState};
 pub use formula_section::FormulaInspectorSection;
-pub use history_bookmarks::{BookmarkPersistFn, HistoryBookmarksSection};
-pub use tutorials_section::{ScriptUiAction, ScriptUiState, TutorialsInspectorSection};
+pub use history_section::HistoryInspectorSection;
 pub use view_section::ViewInspectorSection;
 
 use std::sync::{Arc, Mutex};
@@ -73,11 +78,13 @@ pub fn register_default_sections_with_state(
 ) -> Result<(), RegistryError> {
     registry.register_section(Box::new(FormulaInspectorSection::new()))?;
     registry.register_section(Box::new(ViewInspectorSection::new()))?;
-    registry.register_section(Box::new(HistoryBookmarksSection::new(bookmarks, persist_cb)))?;
+    registry.register_section(Box::new(HistoryInspectorSection))?;
+    registry.register_section(Box::new(BookmarksInspectorSection::new(bookmarks, persist_cb)))?;
     registry.register_section(Box::new(ColorEditorSection::new()))?;
     registry.register_section(Box::new(EffectsStackSection::new()))?;
     registry.register_section(Box::new(CalcInspectorSection::new()))?;
-    registry.register_section(Box::new(TutorialsInspectorSection::new(script_ui)))?;
+    registry.register_section(Box::new(ExamplesInspectorSection::new(Arc::clone(&script_ui))))?;
+    registry.register_section(Box::new(ExportInspectorSection::new(script_ui)))?;
     Ok(())
 }
 
@@ -91,22 +98,27 @@ mod tests {
         let mut reg = InspectorRegistry::new();
         register_default_sections(&mut reg).expect("default sections must register cleanly");
 
-        assert_eq!(reg.len(), 7);
+        assert_eq!(reg.len(), 9);
         assert!(reg.has_sections(InspectorTab::Fractal));
-        assert!(reg.has_sections(InspectorTab::View));
+        assert!(reg.has_sections(InspectorTab::Calculation));
+        assert!(reg.has_sections(InspectorTab::Position));
         assert!(reg.has_sections(InspectorTab::Color));
-        assert!(reg.has_sections(InspectorTab::EffectsQuality));
-        assert!(reg.has_sections(InspectorTab::AnimateExport));
+        assert!(reg.has_sections(InspectorTab::Effects));
+        assert!(reg.has_sections(InspectorTab::Examples));
+        assert!(reg.has_sections(InspectorTab::Bookmarks));
+        assert!(reg.has_sections(InspectorTab::Export));
         assert_eq!(
             reg.section_ids(),
             vec![
                 "fractal.formula",
+                "calc.quality",
                 "view.coordinates",
-                "view.history_bookmarks",
+                "position.history",
                 "color.editor",
                 "effects.stack",
-                "calc.quality",
-                "animate.tutorials",
+                "examples.gallery",
+                "bookmarks.gallery",
+                "export.recording",
             ]
         );
     }

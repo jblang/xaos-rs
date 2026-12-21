@@ -160,7 +160,7 @@ pub fn encode_position_url_with_base(base: &str, state: &SessionState) -> String
     if state.palette.interpolation != InterpolationSpace::Srgb {
         params.push(("interp", state.palette.interpolation.id().to_string()));
     }
-    if state.palette.coloring.out_mode != OutColorMode::Smooth {
+    if state.palette.coloring.out_mode != OutColorMode::Iter {
         params.push(("out", state.palette.coloring.out_mode.shortname().to_string()));
     }
     if state.palette.coloring.in_mode != InColorMode::Zero {
@@ -470,6 +470,29 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn position_urls_default_to_discrete_colors_and_preserve_explicit_smooth() {
+        let decoded = decode_position_url("https://xaos.app/?x=-0.75&y=0&span=2.5").unwrap();
+        assert_eq!(decoded.palette.coloring.out_mode, OutColorMode::Iter);
+        assert!(!decoded.palette.smooth_coloring);
+        let fresh = SessionState::default();
+        assert!(!fresh.palette.smooth_coloring);
+        let url = encode_position_url(&fresh);
+        assert!(!url.contains("out="));
+        let round_trip = decode_position_url(&url).unwrap();
+        assert_eq!(round_trip.palette.coloring, fresh.palette.coloring);
+        assert!(!round_trip.palette.smooth_coloring);
+
+        let mut smooth = fresh;
+        smooth.palette.coloring.out_mode = OutColorMode::Smooth;
+        smooth.palette.smooth_coloring = true;
+        let url = encode_position_url(&smooth);
+        assert!(url.contains("out=smooth"));
+        let round_trip = decode_position_url(&url).unwrap();
+        assert_eq!(round_trip.palette.coloring, smooth.palette.coloring);
+        assert!(round_trip.palette.smooth_coloring);
+    }
 
     struct SplitMix64(u64);
     impl SplitMix64 {

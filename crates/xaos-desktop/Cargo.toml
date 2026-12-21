@@ -9,9 +9,13 @@ description = "Desktop frontend and studio shell for xaos-rs"
 name = "xaos-rs"
 path = "src/main.rs"
 
+[[example]]
+name = "render_icon"
+required-features = ["gui"]
+
 [features]
 default = ["gui", "clipboard", "i18n", "scripting"]
-gui = ["dep:eframe", "dep:egui", "dep:muda", "dep:rfd"]
+gui = ["dep:eframe", "dep:egui", "dep:muda", "dep:rfd", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
 clipboard = ["dep:arboard"]
 i18n = ["dep:fluent-bundle", "dep:unic-langid", "dep:sys-locale"]
 scripting = ["dep:boa_engine"]
@@ -27,3 +31,8 @@ fluent-bundle = { version = "0.16", optional = true }
 unic-langid = { version = "0.9", optional = true }
 sys-locale = { version = "0.3", optional = true }
 boa_engine = { version = "0.21", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", optional = true }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage"], optional = true }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"], optional = true }

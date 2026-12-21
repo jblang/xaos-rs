@@ -51,7 +51,7 @@ pub struct OverlayRenderState {
 }
 
 /// Non-destructive GPU overlay rendering [`OverlayScene`]: `BigFixed`-anchored
-/// Cartesian grid, vector lines, subtitles, Status/Ministatus HUD, and toast queue.
+/// Cartesian grid, vector lines, subtitles, Status overlay, and toast queue.
 pub struct OverlaySceneOverlay {
     shared: Arc<Mutex<OverlayRenderState>>,
 }
@@ -175,40 +175,9 @@ impl CanvasOverlay for OverlaySceneOverlay {
             }
         }
 
-        // 3. Status (/) and Ministatus (l) HUD overlay.
+        // 3. Status (/) overlay.
         match scene.status_mode {
             StatusMode::None => {}
-            StatusMode::Mini => {
-                let text = format!(
-                    "{} · {} · {} iter · {:.1} ms",
-                    telemetry.formula,
-                    format_magnification(telemetry.zoom_factor),
-                    telemetry.max_iterations,
-                    telemetry.frame_ms
-                );
-                let galley = painter.layout_no_wrap(
-                    text,
-                    FontId::monospace(11.5),
-                    Color32::from_rgb(236, 240, 248),
-                );
-                let pad = Vec2::new(10.0, 5.0);
-                let pill = Rect::from_min_size(
-                    Pos2::new(cr.x + 14.0, cr.y + 14.0),
-                    galley.size() + pad * 2.0,
-                );
-                painter.rect_filled(
-                    pill,
-                    CornerRadius::same(8),
-                    Color32::from_rgba_unmultiplied(16, 18, 24, 210),
-                );
-                painter.rect_stroke(
-                    pill,
-                    CornerRadius::same(8),
-                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 36)),
-                    StrokeKind::Inside,
-                );
-                painter.galley(pill.min + pad, galley, Color32::WHITE);
-            }
             StatusMode::Full => {
                 let eng = if telemetry.used_perturbation {
                     format!("Perturbation+BLA ({} ref pts)", telemetry.ref_orbit_len)
@@ -354,7 +323,7 @@ impl CanvasOverlay for OverlaySceneOverlay {
 }
 
 pub const JULIA_PIP_SIZE: f32 = 224.0;
-pub const JULIA_PIP_HEADER_HEIGHT: f32 = 26.0;
+pub const JULIA_PIP_HEADER_HEIGHT: f32 = 52.0;
 pub const JULIA_PIP_MARGIN: f32 = 14.0;
 
 /// Shared state driving [`OrbitInspectorOverlay`].
@@ -504,24 +473,41 @@ impl CanvasOverlay for OrbitInspectorOverlay {
 pub struct JuliaOverlayState {
     pub seed: (f64, f64),
     pub locked: bool,
+    pub pip_top_left: bool,
     pub last_rect: Option<ComplexRect>,
     pub pip_texture_id: Option<TextureId>,
     pub pip_rect: Option<Rect>,
 }
 
-/// Computes the bottom-right floating PiP card bounds inside `canvas_rect`.
-pub fn julia_pip_card_rect(canvas_rect: CanvasRect) -> Rect {
+impl JuliaOverlayState {
+    /// Tracks the pointer until locked; a lock click captures the clicked coordinates.
+    pub fn update_hover_seed(&mut self, hovered: Option<(f64, f64)>, toggle_lock: bool) {
+        if toggle_lock {
+            self.locked = !self.locked;
+        }
+        if toggle_lock || !self.locked {
+            if let Some(seed) = hovered {
+                self.seed = seed;
+            }
+        }
+    }
+}
+
+/// Computes floating PiP bounds in either the bottom-right or opposite top-left corner.
+pub fn julia_pip_card_rect(canvas_rect: CanvasRect, top_left: bool) -> Rect {
     let max_w = (canvas_rect.width - JULIA_PIP_MARGIN * 2.0).max(120.0);
     let max_h = (canvas_rect.height - JULIA_PIP_MARGIN * 2.0 - JULIA_PIP_HEADER_HEIGHT).max(120.0);
     let img_size = JULIA_PIP_SIZE.min(max_w).min(max_h);
     let total_h = img_size + JULIA_PIP_HEADER_HEIGHT;
-    Rect::from_min_size(
+    let position = if top_left {
+        Pos2::new(canvas_rect.x + JULIA_PIP_MARGIN, canvas_rect.y + JULIA_PIP_MARGIN)
+    } else {
         Pos2::new(
             canvas_rect.x + canvas_rect.width - img_size - JULIA_PIP_MARGIN,
             canvas_rect.y + canvas_rect.height - total_h - JULIA_PIP_MARGIN,
-        ),
-        Vec2::new(img_size, total_h),
-    )
+        )
+    };
+    Rect::from_min_size(position, Vec2::new(img_size, total_h))
 }
 
 /// Interactive overlay painting the live Julia seed crosshair and floating PiP card.
@@ -557,9 +543,9 @@ impl CanvasOverlay for JuliaExplorerOverlay {
             return;
         };
 
-        let (seed, locked, rect_opt, tex_opt) = {
+        let (seed, locked, top_left, rect_opt, tex_opt) = {
             let guard = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-            (guard.seed, guard.locked, guard.last_rect.clone(), guard.pip_texture_id)
+            (guard.seed, guard.locked, guard.pip_top_left, guard.last_rect.clone(), guard.pip_texture_id)
         };
 
         // Paint crisp crosshair reticle at the sampled seed on the main canvas (Parameter mode).
@@ -597,7 +583,7 @@ impl CanvasOverlay for JuliaExplorerOverlay {
             return;
         }
 
-        let card_rect = julia_pip_card_rect(ctx.canvas_rect);
+        let card_rect = julia_pip_card_rect(ctx.canvas_rect, top_left);
         let img_rect = Rect::from_min_max(
             Pos2::new(card_rect.min.x, card_rect.min.y + JULIA_PIP_HEADER_HEIGHT),
             card_rect.max,
@@ -648,6 +634,24 @@ impl CanvasOverlay for JuliaExplorerOverlay {
 mod tests {
     use super::*;
     use crate::gui::registry::OverlayRegistry;
+
+    #[test]
+    fn julia_click_lock_freezes_coordinates_until_the_next_click() {
+        let mut state = JuliaOverlayState::default();
+        state.update_hover_seed(Some((-0.7, 0.27)), false);
+        assert_eq!(state.seed, (-0.7, 0.27));
+        state.update_hover_seed(Some((-0.75, 0.1)), true);
+        assert!(state.locked);
+        state.update_hover_seed(Some((0.3, 0.5)), false);
+        assert_eq!(state.seed, (-0.75, 0.1));
+        state.update_hover_seed(None, false);
+        assert_eq!(state.seed, (-0.75, 0.1));
+        state.update_hover_seed(Some((0.3, 0.5)), true);
+        assert!(!state.locked);
+        assert_eq!(state.seed, (0.3, 0.5));
+        state.update_hover_seed(Some((0.1, 0.2)), false);
+        assert_eq!(state.seed, (0.1, 0.2));
+    }
 
     #[test]
     fn overlays_register_cleanly_and_respect_session_flags() {

@@ -16,10 +16,25 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Native OS clipboard (`arboard`) and file dialog (`rfd`) integration.
+//! Native OS icon, clipboard (`arboard`), and file dialog (`rfd`) integration.
 
 #[cfg(feature = "gui")]
 use std::path::PathBuf;
+
+/// Applies the application icon to the macOS Dock, where window icons are ignored.
+#[cfg(all(feature = "gui", target_os = "macos"))]
+pub fn set_application_icon(png_bytes: &[u8]) {
+    use objc2::{AnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
+
+    let main_thread = MainThreadMarker::new().expect("application setup runs on the main thread");
+    let data = NSData::with_bytes(png_bytes);
+    let image = NSImage::initWithData(NSImage::alloc(), &data).expect("valid bundled icon");
+    let app = NSApplication::sharedApplication(main_thread);
+    // SAFETY: This is the main thread and the decoded icon is always Some.
+    unsafe { app.setApplicationIconImage(Some(&image)) };
+}
 
 /// Copies `text` to the OS clipboard when the `clipboard` feature is enabled.
 pub fn copy_to_clipboard(text: &str) -> Result<(), String> {

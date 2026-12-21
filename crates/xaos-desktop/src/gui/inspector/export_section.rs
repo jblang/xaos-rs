@@ -16,18 +16,16 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! `Animate & Export` inspector section hosting session recording (`.js`),
-//! JS Console toggle, and the converted example scenes gallery (`.xaos.json`).
+//! JavaScript session recording and script controls for the `Export` tab.
 
 use std::sync::{Arc, Mutex};
 
-use egui::{Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Sense, TextEdit};
+use egui::{Color32, RichText};
 use xaos_core::nav::SessionController;
 
-use crate::bundled_assets::BUNDLED_EXAMPLES;
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
 
-/// Action emitted by [`TutorialsInspectorSection`] and handled on the main app loop.
+/// Action emitted by the Examples and Export sections and handled on the main app loop.
 #[derive(Clone, Debug)]
 pub enum ScriptUiAction {
     LoadExample { title: String, json: String },
@@ -38,7 +36,7 @@ pub enum ScriptUiAction {
     OpenScriptDialog,
 }
 
-/// Shared state synchronizing [`TutorialsInspectorSection`] with `XaosApp`.
+/// Shared state synchronizing the Examples and Export sections with `XaosApp`.
 #[derive(Clone, Debug, Default)]
 pub struct ScriptUiState {
     pub is_recording: bool,
@@ -48,44 +46,32 @@ pub struct ScriptUiState {
     pub pending_actions: Vec<ScriptUiAction>,
 }
 
-/// Inspector section for `.js` Session Recording and Example Scenes.
-pub struct TutorialsInspectorSection {
+/// Inspector section for recording and saving `.js` sessions and running scripts.
+pub struct ExportInspectorSection {
     shared: Arc<Mutex<ScriptUiState>>,
-    ex_query: String,
 }
 
-impl TutorialsInspectorSection {
+impl ExportInspectorSection {
     pub fn new(shared: Arc<Mutex<ScriptUiState>>) -> Self {
-        Self {
-            shared,
-            ex_query: String::new(),
-        }
-    }
-
-    pub fn new_default() -> Self {
-        Self::new(Arc::new(Mutex::new(ScriptUiState::default())))
+        Self { shared }
     }
 }
 
-impl InspectorSection for TutorialsInspectorSection {
+impl InspectorSection for ExportInspectorSection {
     fn id(&self) -> &'static str {
-        "animate.tutorials"
+        "export.recording"
     }
 
     fn tab(&self) -> InspectorTab {
-        InspectorTab::AnimateExport
+        InspectorTab::Export
     }
 
     fn title_key(&self) -> &'static str {
-        "inspector-section-tutorials"
+        "scripts-recording-heading"
     }
 
     fn default_title(&self) -> &'static str {
-        "Scripts & Examples"
-    }
-
-    fn order(&self) -> i32 {
-        0
+        "JavaScript Recording & Console"
     }
 
     fn show(&mut self, ctx: &mut InspectorUiContext<'_>, _session: &mut SessionController) {
@@ -106,13 +92,11 @@ impl InspectorSection for TutorialsInspectorSection {
 
         let mut actions = Vec::new();
 
-        ui.heading(loc.text_or("inspector-section-tutorials", "Scripts & Examples"));
+        ui.heading(loc.text_or(
+            "scripts-recording-heading",
+            "JavaScript Recording & Console",
+        ));
         ui.add_space(4.0);
-        ui.label(
-            RichText::new(loc.text_or("scripts-recording-heading", "JavaScript Recording & Console"))
-                .strong(),
-        );
-        ui.add_space(3.0);
 
         ui.horizontal_wrapped(|ui| {
             if is_rec {
@@ -151,12 +135,10 @@ impl InspectorSection for TutorialsInspectorSection {
             }
             if ui
                 .button(loc.text_or("cmd-window-js-console", "JS Console"))
-                .on_hover_text(
-                    loc.text_or(
-                        "scripts-console-tooltip",
-                        "Toggle JS Console (Cmd/Ctrl+Shift+J)",
-                    ),
-                )
+                .on_hover_text(loc.text_or(
+                    "scripts-console-tooltip",
+                    "Toggle JS Console (Cmd/Ctrl+Shift+J)",
+                ))
                 .clicked()
             {
                 actions.push(ScriptUiAction::ToggleConsole);
@@ -175,69 +157,6 @@ impl InspectorSection for TutorialsInspectorSection {
                 .small(),
             );
         }
-
-        ui.add_space(8.0);
-        ui.separator();
-        let ex_count_s = BUNDLED_EXAMPLES.len().to_string();
-        ui.label(
-            RichText::new(loc.text_args(
-                "scripts-examples-heading",
-                "Example Scenes ({ $count })",
-                &[("count", &ex_count_s)],
-            ))
-            .strong(),
-        );
-        ui.add(
-            TextEdit::singleline(&mut self.ex_query)
-                .hint_text(loc.text_or(
-                    "scripts-filter-hint",
-                    "Filter examples by title or author...",
-                ))
-                .desired_width(f32::INFINITY),
-        );
-        ui.add_space(3.0);
-
-        let eq = self.ex_query.trim().to_ascii_lowercase();
-        ScrollArea::vertical()
-            .id_salt("examples_gallery_scroll")
-            .max_height(220.0)
-            .show(ui, |ui| {
-                for ex in BUNDLED_EXAMPLES {
-                    if !eq.is_empty()
-                        && !ex.title.to_ascii_lowercase().contains(&eq)
-                        && !ex.category.to_ascii_lowercase().contains(&eq)
-                        && !ex.id.contains(&eq)
-                    {
-                        continue;
-                    }
-                    let resp = Frame::NONE
-                        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 10))
-                        .corner_radius(CornerRadius::same(5))
-                        .inner_margin(Margin::symmetric(8, 4))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(ex.title).small());
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.colored_label(
-                                        ui.visuals().weak_text_color(),
-                                        RichText::new(ex.category).monospace().small(),
-                                    );
-                                });
-                            });
-                        })
-                        .response
-                        .interact(Sense::click());
-                    if resp.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if resp.clicked() {
-                        actions.push(ScriptUiAction::LoadExample {
-                            title: ex.title.to_string(),
-                            json: ex.content.to_string(),
-                        });
-                    }
-                }
-            });
 
         if !actions.is_empty() {
             let mut g = self.shared.lock().unwrap_or_else(|e| e.into_inner());

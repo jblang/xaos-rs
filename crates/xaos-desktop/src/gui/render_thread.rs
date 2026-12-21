@@ -216,8 +216,6 @@ fn worker_loop(
         default_calc.to_mandelbrot_config(&default_vp),
         presets[0].1.clone(),
     );
-    engine.set_smooth_coloring(true);
-
     let mut active_palette_ver: u64 = 0;
     let mut last_max_iter: u32 = default_calc.effective_max_iterations(&default_vp);
     let mut last_screen_size = (init_w, init_h);

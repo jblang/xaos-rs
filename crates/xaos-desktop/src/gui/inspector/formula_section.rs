@@ -23,8 +23,8 @@
 use std::collections::HashMap;
 
 use egui::{
-    Color32, CornerRadius, DragValue, RichText, Sense, Stroke, StrokeKind, TextEdit,
-    TextureHandle, TextureOptions, Vec2,
+    Color32, CornerRadius, DragValue, RichText, Sense, TextEdit, TextureHandle, TextureOptions,
+    Vec2,
 };
 use xaos_core::bigfixed::BigFixed;
 use xaos_core::fractal::{
@@ -36,9 +36,8 @@ use xaos_core::palette::TrueColorPalette;
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
 use crate::gui::render_thread::pack_truecolor_to_rgba;
 
-const THUMB_W: usize = 48;
-const THUMB_H: usize = 36;
-const THUMB_WARMUP_PER_FRAME: usize = 4;
+const THUMB_ASPECT_RATIO: f32 = 4.0 / 3.0;
+const THUMB_WARMUP_PER_FRAME: usize = 1;
 
 const JULIA_PRESETS: [(&str, f64, f64); 4] = [
     ("Dendrite", 0.0, 1.0),
@@ -81,8 +80,10 @@ impl FormulaInspectorSection {
         Self::default()
     }
 
-    fn warm_thumbnails(&mut self, ctx: &egui::Context) {
-        if self.thumbnails.len() >= FormulaId::ALL.len() {
+    fn warm_thumbnails(&mut self, ctx: &egui::Context, width: usize, height: usize) {
+        if self.thumbnails.len() == FormulaId::ALL.len()
+            && self.thumbnails.values().all(|tex| tex.size() == [width, height])
+        {
             return;
         }
         let mut built = 0usize;
@@ -90,17 +91,21 @@ impl FormulaInspectorSection {
         let palette = TrueColorPalette::xaos_default();
 
         for id in FormulaId::ALL {
-            if self.thumbnails.contains_key(&id) {
+            if self
+                .thumbnails
+                .get(&id)
+                .is_some_and(|tex| tex.size() == [width, height])
+            {
                 continue;
             }
             if built >= THUMB_WARMUP_PER_FRAME {
                 missing_more = true;
                 break;
             }
-            let pixels = render_formula_thumbnail(id, THUMB_W, THUMB_H, 64, &palette);
+            let pixels = render_formula_thumbnail(id, width, height, 64, &palette);
             pack_truecolor_to_rgba(&pixels, &mut self.rgba_scratch);
             let image = egui::ColorImage::from_rgba_unmultiplied(
-                [THUMB_W, THUMB_H],
+                [width, height],
                 &self.rgba_scratch,
             );
             let tex = ctx.load_texture(
@@ -152,8 +157,6 @@ impl InspectorSection for FormulaInspectorSection {
         let Some(ui) = ctx.ui.as_deref_mut() else {
             return;
         };
-
-        self.warm_thumbnails(ui.ctx());
 
         let active_formula = session.state().formula;
         let formula_meta = active_formula.meta();
@@ -220,7 +223,15 @@ impl InspectorSection for FormulaInspectorSection {
         egui::ScrollArea::vertical()
             .id_salt("formula_gallery_scroll")
             .max_height(260.0)
+            .auto_shrink([false, true])
             .show(ui, |ui| {
+                let card_w = ((ui.available_width() - 6.0) * 0.5).max(1.0);
+                let thumb_size = Vec2::new(card_w, card_w / THUMB_ASPECT_RATIO);
+                let render_w = (card_w * ui.ctx().pixels_per_point())
+                    .ceil()
+                    .clamp(48.0, 512.0) as usize;
+                let render_h = (render_w as f32 / THUMB_ASPECT_RATIO).round() as usize;
+                self.warm_thumbnails(ui.ctx(), render_w, render_h);
                 egui::Grid::new("formula_gallery_grid")
                     .num_columns(2)
                     .spacing(Vec2::new(6.0, 6.0))
@@ -228,61 +239,52 @@ impl InspectorSection for FormulaInspectorSection {
                         for (idx, id) in filtered.iter().copied().enumerate() {
                             let meta = id.meta();
                             let selected = id == active_formula;
-                            let card_w = ((ui.available_width() - 6.0) * 0.5).max(112.0);
-                            let card_size = Vec2::new(card_w, THUMB_H as f32 + 22.0);
+                            let card_size = Vec2::new(card_w, thumb_size.y + 22.0);
                             let (rect, resp) = ui.allocate_exact_size(card_size, Sense::click());
 
-                            let bg = if selected {
-                                Color32::from_rgba_unmultiplied(64, 128, 220, 72)
-                            } else if resp.hovered() {
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 22)
-                            } else {
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 10)
-                            };
-                            let border = if selected {
-                                Color32::from_rgb(100, 175, 255)
-                            } else {
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 28)
-                            };
-                            ui.painter().rect_filled(rect, CornerRadius::same(6), bg);
-                            ui.painter().rect_stroke(
-                                rect,
-                                CornerRadius::same(6),
-                                Stroke::new(if selected { 1.5_f32 } else { 1.0_f32 }, border),
-                                StrokeKind::Inside,
-                            );
+                            let painter = ui
+                                .painter()
+                                .with_clip_rect(ui.clip_rect().intersect(rect));
+                            if selected || resp.hovered() {
+                                let bg = if selected {
+                                    Color32::from_rgba_unmultiplied(64, 128, 220, 72)
+                                } else {
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 22)
+                                };
+                                painter.rect_filled(rect, CornerRadius::same(6), bg);
+                            }
 
-                            let thumb_rect = egui::Rect::from_center_size(
-                                egui::Pos2::new(rect.center().x, rect.min.y + 4.0 + THUMB_H as f32 * 0.5),
-                                Vec2::new(THUMB_W as f32, THUMB_H as f32),
-                            );
+                            let thumb_rect = egui::Rect::from_min_size(rect.min, thumb_size);
                             if let Some(tex) = self.thumbnails.get(&id) {
-                                ui.painter().image(
+                                painter.image(
                                     tex.id(),
                                     thumb_rect,
                                     egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)),
                                     Color32::WHITE,
                                 );
                             } else {
-                                ui.painter().rect_filled(
+                                painter.rect_filled(
                                     thumb_rect,
                                     CornerRadius::same(2),
                                     Color32::from_rgb(24, 28, 36),
                                 );
                             }
 
-                            ui.painter().text(
+                            painter.text(
                                 egui::Pos2::new(rect.center().x, rect.max.y - 9.0),
                                 egui::Align2::CENTER_CENTER,
                                 meta.display_name,
                                 egui::FontId::proportional(10.5),
                                 if selected {
-                                    Color32::WHITE
+                                    ui.visuals().selection.stroke.color
                                 } else {
                                     ui.visuals().text_color()
                                 },
                             );
 
+                            let resp = resp
+                                .on_hover_text(meta.display_name)
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
                             if resp.clicked() && !selected {
                                 session.set_formula(id);
                             }

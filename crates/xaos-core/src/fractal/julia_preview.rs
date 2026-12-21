@@ -69,7 +69,7 @@ impl ColorKey {
     }
 }
 
-/// Renders a compact truecolor thumbnail for `formula` using its default view and mode.
+/// Renders a thumbnail with the formula's default view/mode and discrete iteration colors.
 pub fn render_formula_thumbnail(
     formula: FormulaId,
     width: usize,
@@ -102,14 +102,14 @@ pub fn render_formula_thumbnail(
             let cx4 = [x0, x0 + step_x, x0 + 2.0 * step_x, x0 + 3.0 * step_x];
             let s4 = evaluator.evaluate_4_samples(cx4, [cy; 4], false);
             for lane in 0..4 {
-                row[x + lane] = palette.color_of_prewrapped(s4[lane], true, 0.0);
+                row[x + lane] = palette.color_of_prewrapped(s4[lane], false, 0.0);
             }
             x += 4;
         }
         while x < width {
             let cx = origin_x - rect.half_width + x as f64 * step_x;
             let s = evaluator.evaluate_sample(cx, cy, false);
-            row[x] = palette.color_of_prewrapped(s, true, 0.0);
+            row[x] = palette.color_of_prewrapped(s, false, 0.0);
             x += 1;
         }
     }

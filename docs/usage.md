@@ -67,7 +67,7 @@ Scene paths ending in `.xaos.json`, script paths ending in `.js`, and position U
 | `A` | Toggle autopilot. |
 | `Cmd/Ctrl+Z` or `U` | Undo. |
 | `Cmd/Ctrl+Shift+Z` or Shift+`U` | Redo. |
-| `S` | Toggle smooth coloring. |
+| `S` | Toggle smooth coloring (off by default). |
 | `C` / Shift+`C` | Toggle / reverse palette cycling. |
 | `P` / Shift+`P` | Next / previous palette preset. |
 | `G` | Toggle the Cartesian grid. |
@@ -87,6 +87,8 @@ Scene paths ending in `.xaos.json`, script paths ending in `.js`, and position U
 | `Cmd/Ctrl+Q` | Quit. |
 
 The floating HUD shows magnification, evaluator mode (`f64` or `PERT`), render timing, iteration count, formula, and palette information, with indicators for auto-zoom and autopilot. Click its chips to open the corresponding Inspector tab or stop automatic navigation. More commands are available through menus, the Command Palette, and the keyboard-shortcuts dialog (`Cmd/Ctrl+/`).
+
+With the live Julia Explorer open, click the main fractal canvas to lock its seed coordinates. Click again to resume following the cursor. The preview's Lock/Unlock button controls the same setting. Its Move button switches the floating preview between the bottom-right and top-left corners.
 
 ## Scenes and Scripting
 

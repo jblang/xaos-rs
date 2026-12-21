@@ -16,7 +16,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! `Effects & Quality` calculation section: iterations, bailout, periodicity,
+//! `Calculation` section: iterations, bailout, periodicity,
 //! solid guessing, perturbation toggle, and live engine telemetry.
 
 use egui::{Grid, RichText, Slider};
@@ -40,7 +40,7 @@ impl InspectorSection for CalcInspectorSection {
     }
 
     fn tab(&self) -> InspectorTab {
-        InspectorTab::EffectsQuality
+        InspectorTab::Calculation
     }
 
     fn title_key(&self) -> &'static str {

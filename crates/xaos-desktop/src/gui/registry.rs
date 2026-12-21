@@ -28,29 +28,38 @@ use crate::i18n::Localizer;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum InspectorTab {
     Fractal,
-    View,
+    Calculation,
+    Position,
     Color,
-    EffectsQuality,
-    AnimateExport,
+    Effects,
+    Examples,
+    Bookmarks,
+    Export,
 }
 
 impl InspectorTab {
-    pub const ALL: [InspectorTab; 5] = [
+    pub const ALL: [InspectorTab; 8] = [
         Self::Fractal,
-        Self::View,
+        Self::Calculation,
+        Self::Position,
         Self::Color,
-        Self::EffectsQuality,
-        Self::AnimateExport,
+        Self::Effects,
+        Self::Examples,
+        Self::Bookmarks,
+        Self::Export,
     ];
 
     #[inline]
     pub const fn id(self) -> &'static str {
         match self {
             Self::Fractal => "fractal",
-            Self::View => "view",
+            Self::Calculation => "calculation",
+            Self::Position => "position",
             Self::Color => "color",
-            Self::EffectsQuality => "effects-quality",
-            Self::AnimateExport => "animate-export",
+            Self::Effects => "effects",
+            Self::Examples => "examples",
+            Self::Bookmarks => "bookmarks",
+            Self::Export => "export",
         }
     }
 
@@ -58,10 +67,13 @@ impl InspectorTab {
     pub const fn title_key(self) -> &'static str {
         match self {
             Self::Fractal => "inspector-tab-fractal",
-            Self::View => "inspector-tab-view",
+            Self::Calculation => "inspector-tab-calculation",
+            Self::Position => "inspector-tab-position",
             Self::Color => "inspector-tab-color",
-            Self::EffectsQuality => "inspector-tab-effects-quality",
-            Self::AnimateExport => "inspector-tab-animate-export",
+            Self::Effects => "inspector-tab-effects",
+            Self::Examples => "inspector-tab-examples",
+            Self::Bookmarks => "inspector-tab-bookmarks",
+            Self::Export => "inspector-tab-export",
         }
     }
 
@@ -69,10 +81,13 @@ impl InspectorTab {
     pub const fn default_title(self) -> &'static str {
         match self {
             Self::Fractal => "Fractal",
-            Self::View => "View",
+            Self::Calculation => "Calculation",
+            Self::Position => "Position",
             Self::Color => "Color",
-            Self::EffectsQuality => "Effects & Quality",
-            Self::AnimateExport => "Animate & Export",
+            Self::Effects => "Effects",
+            Self::Examples => "Examples",
+            Self::Bookmarks => "Bookmarks",
+            Self::Export => "Export",
         }
     }
 }
@@ -146,7 +161,7 @@ impl<'a> InspectorUiContext<'a> {
     }
 }
 
-/// Pluggable section rendered inside one of the five [`InspectorTab`] panels.
+/// Pluggable section rendered inside one of the eight [`InspectorTab`] panels.
 pub trait InspectorSection: Send {
     fn id(&self) -> &'static str;
     fn tab(&self) -> InspectorTab;
@@ -645,14 +660,14 @@ mod tests {
 
         reg.register_section(Box::new(StubSection {
             id: "view.b",
-            tab: InspectorTab::View,
+            tab: InspectorTab::Position,
             order: 10,
             log: Arc::clone(&log),
         }))
         .unwrap();
         reg.register_section(Box::new(StubSection {
             id: "view.a",
-            tab: InspectorTab::View,
+            tab: InspectorTab::Position,
             order: -5,
             log: Arc::clone(&log),
         }))
@@ -668,7 +683,7 @@ mod tests {
         assert_eq!(
             reg.register_section(Box::new(StubSection {
                 id: "view.a",
-                tab: InspectorTab::View,
+                tab: InspectorTab::Position,
                 order: 0,
                 log: Arc::clone(&log),
             })),
@@ -684,7 +699,7 @@ mod tests {
             Err(RegistryError::EmptyId)
         );
 
-        assert!(reg.has_sections(InspectorTab::View));
+        assert!(reg.has_sections(InspectorTab::Position));
         assert!(reg.has_sections(InspectorTab::Color));
         assert!(!reg.has_sections(InspectorTab::Fractal));
         assert_eq!(reg.section_ids(), vec!["view.a", "view.b", "color.main"]);
@@ -692,7 +707,7 @@ mod tests {
         let mut session = SessionController::new();
         let loc = Localizer::for_locale("en-US");
         let mut ctx = InspectorUiContext::headless(InspectorTab::Fractal, &loc);
-        reg.show_tab(InspectorTab::View, &mut ctx, &mut session);
+        reg.show_tab(InspectorTab::Position, &mut ctx, &mut session);
         assert_eq!(*log.lock().unwrap(), vec!["view.a", "view.b"]);
     }
 

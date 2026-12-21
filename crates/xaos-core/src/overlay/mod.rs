@@ -170,16 +170,15 @@ impl TextItem {
     }
 }
 
-/// XaoS classic Status (`/`) and Ministatus (`l`) overlay display modes.
+/// XaoS classic Status (`/`) overlay display modes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum StatusMode {
     #[default]
     None,
-    Mini,
     Full,
 }
 
-/// Telemetry snapshot rendered by the Status (`/`) and Ministatus (`l`) overlay.
+/// Telemetry snapshot rendered by the Status (`/`) overlay.
 #[derive(Clone, Debug, Default)]
 pub struct StatusTelemetry {
     pub formula: String,
@@ -607,15 +606,7 @@ impl OverlayScene {
     pub fn toggle_status(&mut self) -> StatusMode {
         self.status_mode = match self.status_mode {
             StatusMode::Full => StatusMode::None,
-            StatusMode::None | StatusMode::Mini => StatusMode::Full,
-        };
-        self.status_mode
-    }
-
-    pub fn toggle_ministatus(&mut self) -> StatusMode {
-        self.status_mode = match self.status_mode {
-            StatusMode::Mini => StatusMode::None,
-            StatusMode::None | StatusMode::Full => StatusMode::Mini,
+            StatusMode::None => StatusMode::Full,
         };
         self.status_mode
     }

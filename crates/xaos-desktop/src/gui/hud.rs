@@ -216,38 +216,6 @@ pub fn show_telemetry_hud(
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
 
-                    let zoom_tip = localizer.text_or(
-                        "hud-tooltip-zoom",
-                        "Open View tab (magnification)",
-                    );
-                    if hud_chip(ui, &zoom_label, &zoom_tip, None) {
-                        action = Some(HudAction::FocusTab(InspectorTab::View));
-                    }
-                    chip_divider(ui);
-                    let engine_tip = localizer.text_or(
-                        "hud-tooltip-engine",
-                        "Open Effects & Quality tab (precision engine)",
-                    );
-                    if hud_chip(ui, &engine_label, &engine_tip, engine_accent) {
-                        action = Some(HudAction::FocusTab(InspectorTab::EffectsQuality));
-                    }
-                    chip_divider(ui);
-                    let perf_tip = localizer.text_or(
-                        "hud-tooltip-perf",
-                        "Open Effects & Quality tab (render timing)",
-                    );
-                    if hud_chip(ui, &perf_label, &perf_tip, None) {
-                        action = Some(HudAction::FocusTab(InspectorTab::EffectsQuality));
-                    }
-                    chip_divider(ui);
-                    let iter_tip = localizer.text_or(
-                        "hud-tooltip-iter",
-                        "Open Effects & Quality tab (max iterations)",
-                    );
-                    if hud_chip(ui, &iter_label, &iter_tip, None) {
-                        action = Some(HudAction::FocusTab(InspectorTab::EffectsQuality));
-                    }
-                    chip_divider(ui);
                     let formula = session.state().formula;
                     let mut formula_label = if formula == xaos_core::fractal::FormulaId::Mandel {
                         localizer.text_or("ui-formula-mandelbrot", "Mandelbrot")
@@ -278,6 +246,38 @@ pub fn show_telemetry_hud(
                     );
                     if palette_chip(ui, palette_name, &swatch, &pal_tip) {
                         action = Some(HudAction::FocusTab(InspectorTab::Color));
+                    }
+                    chip_divider(ui);
+                    let zoom_tip = localizer.text_or(
+                        "hud-tooltip-zoom",
+                        "Open Position tab (magnification)",
+                    );
+                    if hud_chip(ui, &zoom_label, &zoom_tip, None) {
+                        action = Some(HudAction::FocusTab(InspectorTab::Position));
+                    }
+                    chip_divider(ui);
+                    let iter_tip = localizer.text_or(
+                        "hud-tooltip-iter",
+                        "Open Calculation tab (max iterations)",
+                    );
+                    if hud_chip(ui, &iter_label, &iter_tip, None) {
+                        action = Some(HudAction::FocusTab(InspectorTab::Calculation));
+                    }
+                    chip_divider(ui);
+                    let perf_tip = localizer.text_or(
+                        "hud-tooltip-perf",
+                        "Open Calculation tab (render timing)",
+                    );
+                    if hud_chip(ui, &perf_label, &perf_tip, None) {
+                        action = Some(HudAction::FocusTab(InspectorTab::Calculation));
+                    }
+                    chip_divider(ui);
+                    let engine_tip = localizer.text_or(
+                        "hud-tooltip-engine",
+                        "Open Calculation tab (precision engine)",
+                    );
+                    if hud_chip(ui, &engine_label, &engine_tip, engine_accent) {
+                        action = Some(HudAction::FocusTab(InspectorTab::Calculation));
                     }
                     if session.autopilot_enabled() {
                         chip_divider(ui);

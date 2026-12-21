@@ -256,6 +256,7 @@ impl XaosApp {
         let julia_overlay_state = Arc::new(Mutex::new(JuliaOverlayState {
             seed: (-0.7, 0.27015),
             locked: false,
+            pip_top_left: false,
             last_rect: None,
             pip_texture_id: None,
             pip_rect: None,
@@ -342,7 +343,7 @@ impl XaosApp {
             zen_hint_until: None,
             fullscreen: false,
             inspector_open: false,
-            active_tab: InspectorTab::View,
+            active_tab: InspectorTab::Position,
             hud_visible,
             theme,
             localizer,
@@ -531,13 +532,6 @@ impl XaosApp {
                 self.show_toast(match mode {
                     StatusMode::Full => "Status overlay enabled",
                     _ => "Status overlay hidden",
-                });
-            }
-            UiEffect::ToggleMinistatus => {
-                let mode = self.overlay_scene.toggle_ministatus();
-                self.show_toast(match mode {
-                    StatusMode::Mini => "Ministatus overlay enabled",
-                    _ => "Ministatus overlay hidden",
                 });
             }
             UiEffect::ToggleHideMessages => {
@@ -1008,7 +1002,10 @@ impl XaosApp {
                 let pointer_pos = ctx.input(|i| i.pointer.hover_pos());
                 let pip_mode = !self.zen_mode
                     && self.session.state().julia_explorer_mode == JuliaExplorerMode::Pip;
-                let pip_card_rect = pip_mode.then(|| julia_pip_card_rect(canvas_rect));
+                let pip_card_rect = pip_mode.then(|| {
+                    let state = self.julia_overlay_state.lock().unwrap_or_else(|e| e.into_inner());
+                    julia_pip_card_rect(canvas_rect, state.pip_top_left)
+                });
                 let pip_hovered = pip_card_rect
                     .zip(pointer_pos)
                     .is_some_and(|(pr, p)| pr.contains(p));
@@ -1047,6 +1044,16 @@ impl XaosApp {
 
                 let explorer_active = !self.zen_mode
                     && self.session.state().julia_explorer_mode != JuliaExplorerMode::Off;
+                let julia_click_enabled = explorer_active
+                    && !self.session.state().mode.is_julia()
+                    && self.session.state().scripted_julia_seed.is_none()
+                    && !modal_open
+                    && !self.script_runtime.is_running();
+                let toggle_julia_lock = julia_click_enabled
+                    && !pip_hovered
+                    && !self.tools.has_active_zoom_box()
+                    && ctx.input(|i| i.modifiers.is_none())
+                    && response.clicked_by(egui::PointerButton::Primary);
                 let (julia_seed, julia_locked) = {
                     let mut jg = self
                         .julia_overlay_state
@@ -1057,10 +1064,13 @@ impl XaosApp {
                         jg.seed = (seed_re.to_f64(), seed_im.to_f64());
                     } else if let Some(s) = self.session.state().scripted_julia_seed {
                         jg.seed = s;
-                    } else if !jg.locked {
-                        if let Some(s) = hovered_f64 {
-                            jg.seed = s;
-                        }
+                    } else {
+                        let hovered = if julia_click_enabled && response.hovered() && !pip_hovered {
+                            hovered_f64
+                        } else {
+                            None
+                        };
+                        jg.update_hover_seed(hovered, toggle_julia_lock);
                     }
                     (jg.seed, jg.locked)
                 };
@@ -1112,6 +1122,7 @@ impl XaosApp {
                     &mut self.session,
                     dt,
                     modal_open || pip_hovered || self.script_runtime.is_running(),
+                    julia_click_enabled,
                 );
                 moved = tool_res.moved;
                 interactive = tool_res.interactive;
@@ -1181,77 +1192,110 @@ impl XaosApp {
                         .show(ctx, |ui| {
                             ui.set_width(hdr_w);
                             ui.set_height(JULIA_PIP_HEADER_HEIGHT);
-                            ui.horizontal(|ui| {
-                                ui.add_space(6.0);
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{:.2}{:+.2}i",
-                                        julia_seed.0, julia_seed.1
-                                    ))
-                                    .monospace()
-                                    .small()
-                                    .color(Color32::from_rgb(220, 226, 238)),
-                                );
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.spacing_mut().item_spacing.x = 2.0;
-                                    ui.add_space(4.0);
-                                    if ui
-                                        .small_button("×")
-                                        .on_hover_text(
-                                            self.localizer
-                                                .text_or("ui-julia-close", "Close Julia Explorer"),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.session.set_julia_explorer_mode(JuliaExplorerMode::Off);
-                                    }
-                                    if ui
-                                        .small_button(self.localizer.text_or("ui-julia-split", "Split"))
-                                        .on_hover_text(
-                                            self.localizer.text_or(
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{:.2}{:+.2}i",
+                                            julia_seed.0, julia_seed.1
+                                        ))
+                                        .monospace()
+                                        .small()
+                                        .color(Color32::from_rgb(220, 226, 238)),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.spacing_mut().item_spacing.x = 2.0;
+                                            ui.add_space(4.0);
+                                            if ui
+                                                .small_button("×")
+                                                .on_hover_text(self.localizer.text_or(
+                                                    "ui-julia-close",
+                                                    "Close Julia Explorer",
+                                                ))
+                                                .clicked()
+                                            {
+                                                self.session.set_julia_explorer_mode(
+                                                    JuliaExplorerMode::Off,
+                                                );
+                                            }
+                                            if ui
+                                                .small_button(
+                                                    self.localizer.text_or("ui-julia-move", "Move"),
+                                                )
+                                                .on_hover_text(self.localizer.text_or(
+                                                    "ui-julia-move-tooltip",
+                                                    "Move to the opposite corner",
+                                                ))
+                                                .clicked()
+                                            {
+                                                let mut state = self
+                                                    .julia_overlay_state
+                                                    .lock()
+                                                    .unwrap_or_else(|e| e.into_inner());
+                                                state.pip_top_left = !state.pip_top_left;
+                                                ctx.request_repaint();
+                                            }
+                                        },
+                                    );
+                                });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.x = 2.0;
+                                        ui.add_space(4.0);
+                                        if ui
+                                            .small_button(
+                                                self.localizer.text_or("ui-julia-split", "Split"),
+                                            )
+                                            .on_hover_text(self.localizer.text_or(
                                                 "ui-julia-split-tooltip",
                                                 "Switch to Split View",
-                                            ),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.session.set_julia_explorer_mode(JuliaExplorerMode::SplitView);
-                                    }
-                                    if ui
-                                        .small_button(self.localizer.text_or("ui-julia-adopt", "Adopt"))
-                                        .on_hover_text(
-                                            self.localizer.text_or(
+                                            ))
+                                            .clicked()
+                                        {
+                                            self.session.set_julia_explorer_mode(
+                                                JuliaExplorerMode::SplitView,
+                                            );
+                                        }
+                                        if ui
+                                            .small_button(
+                                                self.localizer.text_or("ui-julia-adopt", "Adopt"),
+                                            )
+                                            .on_hover_text(self.localizer.text_or(
                                                 "ui-julia-adopt-tooltip",
                                                 "Switch main canvas to this Julia seed",
-                                            ),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.session.set_mode(FractalMode::Julia {
-                                            seed_re: BigFixed::from_f64(julia_seed.0, 2),
-                                            seed_im: BigFixed::from_f64(julia_seed.1, 2),
-                                        });
-                                        let re_s = format!("{:.4}", julia_seed.0);
-                                        let im_s = format!("{:.4}", julia_seed.1);
-                                        toast_msg = Some(self.localizer.text_args(
-                                            "toast-julia-adopted",
-                                            "Adopted Julia seed ({ $re }, { $im })",
-                                            &[("re", &re_s), ("im", &im_s)],
-                                        ));
-                                    }
-                                    let lock_label = if julia_locked {
-                                        self.localizer.text_or("ui-julia-unlock", "Unlock")
-                                    } else {
-                                        self.localizer.text_or("ui-julia-lock", "Lock")
-                                    };
-                                    if ui.small_button(lock_label).clicked() {
-                                        let mut jg = self
-                                            .julia_overlay_state
-                                            .lock()
-                                            .unwrap_or_else(|e| e.into_inner());
-                                        jg.locked = !jg.locked;
-                                    }
-                                });
+                                            ))
+                                            .clicked()
+                                        {
+                                            self.session.set_mode(FractalMode::Julia {
+                                                seed_re: BigFixed::from_f64(julia_seed.0, 2),
+                                                seed_im: BigFixed::from_f64(julia_seed.1, 2),
+                                            });
+                                            let re_s = format!("{:.4}", julia_seed.0);
+                                            let im_s = format!("{:.4}", julia_seed.1);
+                                            toast_msg = Some(self.localizer.text_args(
+                                                "toast-julia-adopted",
+                                                "Adopted Julia seed ({ $re }, { $im })",
+                                                &[("re", &re_s), ("im", &im_s)],
+                                            ));
+                                        }
+                                        let lock_label = if julia_locked {
+                                            self.localizer.text_or("ui-julia-unlock", "Unlock")
+                                        } else {
+                                            self.localizer.text_or("ui-julia-lock", "Lock")
+                                        };
+                                        if ui.small_button(lock_label).clicked() {
+                                            let mut jg = self
+                                                .julia_overlay_state
+                                                .lock()
+                                                .unwrap_or_else(|e| e.into_inner());
+                                            jg.locked = !jg.locked;
+                                        }
+                                    },
+                                );
                             });
                         });
                 }

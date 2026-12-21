@@ -29,6 +29,9 @@ use xaos_desktop::scripting::ScriptRuntime;
 #[cfg(feature = "gui")]
 use xaos_desktop::gui::XaosApp;
 
+#[cfg(feature = "gui")]
+const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
+
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 enum CliAction {
     RunGui {
@@ -271,7 +274,8 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
-            .with_title("xaos-rs")
+            .with_title("XaoS")
+            .with_icon(eframe::icon_data::from_png_bytes(APP_ICON_PNG).expect("valid bundled icon"))
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([480.0, 320.0])
             .with_drag_and_drop(true),
@@ -282,6 +286,8 @@ fn main() -> eframe::Result<()> {
         "xaos-rs",
         options,
         Box::new(move |cc| {
+            #[cfg(target_os = "macos")]
+            xaos_desktop::gui::platform::set_application_icon(APP_ICON_PNG);
             Ok(Box::new(XaosApp::new(
                 cc,
                 initial_target,

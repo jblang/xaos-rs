@@ -100,15 +100,15 @@ impl InspectorSection for ViewInspectorSection {
     }
 
     fn tab(&self) -> InspectorTab {
-        InspectorTab::View
+        InspectorTab::Position
     }
 
     fn title_key(&self) -> &'static str {
-        "inspector-section-view"
+        "inspector-section-position"
     }
 
     fn default_title(&self) -> &'static str {
-        "View & Coordinates"
+        "Position & Coordinates"
     }
 
     fn order(&self) -> i32 {
@@ -131,7 +131,7 @@ impl InspectorSection for ViewInspectorSection {
             self.sync_from_session(&cx, &cy, span);
         }
 
-        ui.heading(loc.text_or("inspector-section-view", "View & Coordinates"));
+        ui.heading(loc.text_or("inspector-section-position", "Position & Coordinates"));
         ui.horizontal(|ui| {
             let zoom_s = format_magnification(session.viewport().zoom_factor());
             ui.label(

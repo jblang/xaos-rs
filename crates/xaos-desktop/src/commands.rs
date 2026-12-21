@@ -302,7 +302,6 @@ pub enum Command {
     DecreaseIterations,
     ToggleGrid,
     ToggleStatus,
-    ToggleMinistatus,
     ToggleHideMessages,
     ToggleSmoothColoring,
     TogglePaletteCycling,
@@ -374,7 +373,6 @@ impl Command {
             Self::DecreaseIterations,
             Self::ToggleGrid,
             Self::ToggleStatus,
-            Self::ToggleMinistatus,
             Self::ToggleHideMessages,
             Self::ToggleSmoothColoring,
             Self::TogglePaletteCycling,
@@ -475,7 +473,6 @@ pub enum UiEffect {
     ToggleAutopilot(bool),
     ToggleGrid,
     ToggleStatus,
-    ToggleMinistatus,
     ToggleHideMessages,
     DumpCoordinates(String),
     ShowAbout,
@@ -562,7 +559,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::File,
                 Some(MenuBarGroup::File),
-                Some(InspectorTab::AnimateExport),
+                Some(InspectorTab::Export),
             ),
             spec(
                 "file.quit",
@@ -585,7 +582,7 @@ impl CommandRegistry {
                 vec![Shortcut::single(KeyCode::char('U'))],
                 CommandCategory::Edit,
                 Some(MenuBarGroup::Edit),
-                Some(InspectorTab::View),
+                Some(InspectorTab::Position),
             ),
             spec(
                 "edit.redo",
@@ -596,7 +593,7 @@ impl CommandRegistry {
                 vec![Shortcut::shift(KeyCode::char('U'))],
                 CommandCategory::Edit,
                 Some(MenuBarGroup::Edit),
-                Some(InspectorTab::View),
+                Some(InspectorTab::Position),
             ),
             spec(
                 "edit.copy-coords",
@@ -607,7 +604,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::Edit,
                 Some(MenuBarGroup::Edit),
-                Some(InspectorTab::View),
+                Some(InspectorTab::Position),
             ),
             spec(
                 "edit.paste-coords",
@@ -618,7 +615,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::Edit,
                 Some(MenuBarGroup::Edit),
-                Some(InspectorTab::View),
+                Some(InspectorTab::Position),
             ),
             spec(
                 "edit.copy-position-url",
@@ -629,7 +626,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::Edit,
                 Some(MenuBarGroup::Edit),
-                Some(InspectorTab::View),
+                Some(InspectorTab::Position),
             ),
             spec(
                 "edit.preferences",
@@ -652,7 +649,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 Some(MenuBarGroup::View),
-                Some(InspectorTab::View),
+                Some(InspectorTab::Position),
             ),
             spec(
                 "view.recalculate",
@@ -663,7 +660,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::Calculation,
                 Some(MenuBarGroup::View),
-                Some(InspectorTab::EffectsQuality),
+                Some(InspectorTab::Calculation),
             ),
             spec(
                 "nav.toggle-autopilot",
@@ -674,7 +671,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::Navigation,
                 Some(MenuBarGroup::View),
-                Some(InspectorTab::View),
+                Some(InspectorTab::Position),
             ),
             spec(
                 "view.toggle-grid",
@@ -685,7 +682,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 Some(MenuBarGroup::View),
-                Some(InspectorTab::View),
+                Some(InspectorTab::Position),
             ),
             spec(
                 "view.toggle-status",
@@ -696,18 +693,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 Some(MenuBarGroup::View),
-                Some(InspectorTab::View),
-            ),
-            spec(
-                "view.toggle-ministatus",
-                Command::ToggleMinistatus,
-                "cmd-view-toggle-ministatus",
-                "Toggle Ministatus Overlay",
-                Some(Shortcut::single(KeyCode::char('L'))),
-                vec![],
-                CommandCategory::View,
-                Some(MenuBarGroup::View),
-                Some(InspectorTab::View),
+                Some(InspectorTab::Position),
             ),
             spec(
                 "view.toggle-hide-messages",
@@ -718,7 +704,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 Some(MenuBarGroup::View),
-                Some(InspectorTab::View),
+                Some(InspectorTab::Position),
             ),
             spec(
                 "calc.interrupt",
@@ -729,7 +715,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::Calculation,
                 None,
-                Some(InspectorTab::EffectsQuality),
+                Some(InspectorTab::Calculation),
             ),
             spec(
                 "view.toggle-zen",
@@ -758,7 +744,7 @@ impl CommandRegistry {
                 Command::ToggleHud,
                 "cmd-view-toggle-hud",
                 "Toggle Telemetry HUD",
-                Some(Shortcut::single(KeyCode::char('H'))),
+                Some(Shortcut::single(KeyCode::char('L'))),
                 vec![],
                 CommandCategory::View,
                 Some(MenuBarGroup::View),
@@ -785,7 +771,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::Window,
                 Some(MenuBarGroup::Window),
-                Some(InspectorTab::AnimateExport),
+                Some(InspectorTab::Export),
             ),
             spec(
                 "animate.toggle-pause",
@@ -796,7 +782,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 Some(MenuBarGroup::View),
-                Some(InspectorTab::AnimateExport),
+                Some(InspectorTab::Export),
             ),
             spec(
                 "animate.stop-script",
@@ -807,7 +793,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 Some(MenuBarGroup::View),
-                Some(InspectorTab::AnimateExport),
+                Some(InspectorTab::Export),
             ),
             spec(
                 "window.toggle-fullscreen",
@@ -832,48 +818,81 @@ impl CommandRegistry {
                 Some(InspectorTab::Fractal),
             ),
             spec(
-                "inspector.tab-view",
-                Command::FocusInspectorTab(InspectorTab::View),
-                "cmd-inspector-tab-view",
-                "Show View Tab",
+                "inspector.tab-calculation",
+                Command::FocusInspectorTab(InspectorTab::Calculation),
+                "cmd-inspector-tab-calculation",
+                "Show Calculation Tab",
                 Some(Shortcut::primary(KeyCode::Char('2'))),
                 vec![],
                 CommandCategory::Window,
                 Some(MenuBarGroup::Window),
-                Some(InspectorTab::View),
+                Some(InspectorTab::Calculation),
+            ),
+            spec(
+                "inspector.tab-position",
+                Command::FocusInspectorTab(InspectorTab::Position),
+                "cmd-inspector-tab-position",
+                "Show Position Tab",
+                Some(Shortcut::primary(KeyCode::Char('3'))),
+                vec![],
+                CommandCategory::Window,
+                Some(MenuBarGroup::Window),
+                Some(InspectorTab::Position),
             ),
             spec(
                 "inspector.tab-color",
                 Command::FocusInspectorTab(InspectorTab::Color),
                 "cmd-inspector-tab-color",
                 "Show Color Tab",
-                Some(Shortcut::primary(KeyCode::Char('3'))),
+                Some(Shortcut::primary(KeyCode::Char('4'))),
                 vec![],
                 CommandCategory::Window,
                 Some(MenuBarGroup::Window),
                 Some(InspectorTab::Color),
             ),
             spec(
-                "inspector.tab-effects-quality",
-                Command::FocusInspectorTab(InspectorTab::EffectsQuality),
-                "cmd-inspector-tab-effects-quality",
-                "Show Effects & Quality Tab",
-                Some(Shortcut::primary(KeyCode::Char('4'))),
-                vec![],
-                CommandCategory::Window,
-                Some(MenuBarGroup::Window),
-                Some(InspectorTab::EffectsQuality),
-            ),
-            spec(
-                "inspector.tab-animate-export",
-                Command::FocusInspectorTab(InspectorTab::AnimateExport),
-                "cmd-inspector-tab-animate-export",
-                "Show Animate & Export Tab",
+                "inspector.tab-effects",
+                Command::FocusInspectorTab(InspectorTab::Effects),
+                "cmd-inspector-tab-effects",
+                "Show Effects Tab",
                 Some(Shortcut::primary(KeyCode::Char('5'))),
                 vec![],
                 CommandCategory::Window,
                 Some(MenuBarGroup::Window),
-                Some(InspectorTab::AnimateExport),
+                Some(InspectorTab::Effects),
+            ),
+            spec(
+                "inspector.tab-examples",
+                Command::FocusInspectorTab(InspectorTab::Examples),
+                "cmd-inspector-tab-examples",
+                "Show Examples Tab",
+                Some(Shortcut::primary(KeyCode::Char('6'))),
+                vec![],
+                CommandCategory::Window,
+                Some(MenuBarGroup::Window),
+                Some(InspectorTab::Examples),
+            ),
+            spec(
+                "inspector.tab-bookmarks",
+                Command::FocusInspectorTab(InspectorTab::Bookmarks),
+                "cmd-inspector-tab-bookmarks",
+                "Show Bookmarks Tab",
+                Some(Shortcut::primary(KeyCode::Char('7'))),
+                vec![],
+                CommandCategory::Window,
+                Some(MenuBarGroup::Window),
+                Some(InspectorTab::Bookmarks),
+            ),
+            spec(
+                "inspector.tab-export",
+                Command::FocusInspectorTab(InspectorTab::Export),
+                "cmd-inspector-tab-export",
+                "Show Export Tab",
+                Some(Shortcut::primary(KeyCode::Char('8'))),
+                vec![],
+                CommandCategory::Window,
+                Some(MenuBarGroup::Window),
+                Some(InspectorTab::Export),
             ),
             // Help
             spec(
@@ -908,7 +927,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::Navigation,
                 None,
-                Some(InspectorTab::View),
+                Some(InspectorTab::Position),
             ),
             spec(
                 "nav.cancel-auto-zoom",
@@ -919,7 +938,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::Navigation,
                 None,
-                Some(InspectorTab::View),
+                Some(InspectorTab::Position),
             ),
             spec(
                 "nav.speed-up",
@@ -930,7 +949,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::Navigation,
                 None,
-                Some(InspectorTab::View),
+                Some(InspectorTab::Position),
             ),
             spec(
                 "nav.speed-down",
@@ -941,7 +960,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::Navigation,
                 None,
-                Some(InspectorTab::View),
+                Some(InspectorTab::Position),
             ),
             spec(
                 "calc.iter-up",
@@ -952,7 +971,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::Calculation,
                 None,
-                Some(InspectorTab::EffectsQuality),
+                Some(InspectorTab::Calculation),
             ),
             spec(
                 "calc.iter-down",
@@ -963,7 +982,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::Calculation,
                 None,
-                Some(InspectorTab::EffectsQuality),
+                Some(InspectorTab::Calculation),
             ),
             spec(
                 "color.toggle-smooth",
@@ -1194,7 +1213,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::Calculation,
                 None,
-                Some(InspectorTab::EffectsQuality),
+                Some(InspectorTab::Calculation),
             ),
             spec(
                 "calc.toggle-periodicity",
@@ -1205,7 +1224,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::Calculation,
                 None,
-                Some(InspectorTab::EffectsQuality),
+                Some(InspectorTab::Calculation),
             ),
             spec(
                 "filter.toggle-edge",
@@ -1216,7 +1235,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 None,
-                Some(InspectorTab::EffectsQuality),
+                Some(InspectorTab::Effects),
             ),
             spec(
                 "filter.toggle-emboss",
@@ -1227,7 +1246,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 None,
-                Some(InspectorTab::EffectsQuality),
+                Some(InspectorTab::Effects),
             ),
             spec(
                 "filter.toggle-3d",
@@ -1238,7 +1257,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 None,
-                Some(InspectorTab::EffectsQuality),
+                Some(InspectorTab::Effects),
             ),
             spec(
                 "filter.toggle-stereogram",
@@ -1249,7 +1268,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 None,
-                Some(InspectorTab::EffectsQuality),
+                Some(InspectorTab::Effects),
             ),
             spec(
                 "filter.toggle-starfield",
@@ -1260,7 +1279,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 None,
-                Some(InspectorTab::EffectsQuality),
+                Some(InspectorTab::Effects),
             ),
             spec(
                 "filter.toggle-antialias",
@@ -1271,7 +1290,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 None,
-                Some(InspectorTab::EffectsQuality),
+                Some(InspectorTab::Effects),
             ),
             spec(
                 "filter.toggle-blur",
@@ -1282,7 +1301,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 None,
-                Some(InspectorTab::EffectsQuality),
+                Some(InspectorTab::Effects),
             ),
             spec(
                 "filter.toggle-rotate",
@@ -1293,7 +1312,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 None,
-                Some(InspectorTab::EffectsQuality),
+                Some(InspectorTab::Effects),
             ),
             spec(
                 "filter.toggle-dynres",
@@ -1304,7 +1323,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 None,
-                Some(InspectorTab::EffectsQuality),
+                Some(InspectorTab::Effects),
             ),
             spec(
                 "filter.reset-all",
@@ -1315,7 +1334,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 None,
-                Some(InspectorTab::EffectsQuality),
+                Some(InspectorTab::Effects),
             ),
             spec(
                 "filter.cycle-edge",
@@ -1326,7 +1345,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 None,
-                Some(InspectorTab::EffectsQuality),
+                Some(InspectorTab::Effects),
             ),
             spec(
                 "filter.cycle-rotate",
@@ -1337,7 +1356,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 None,
-                Some(InspectorTab::EffectsQuality),
+                Some(InspectorTab::Effects),
             ),
             spec(
                 "filter.cycle-aa",
@@ -1348,7 +1367,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 None,
-                Some(InspectorTab::EffectsQuality),
+                Some(InspectorTab::Effects),
             ),
         ];
 
@@ -1562,7 +1581,6 @@ impl CommandRegistry {
             }
             Command::ToggleGrid => Ok(UiEffect::ToggleGrid),
             Command::ToggleStatus => Ok(UiEffect::ToggleStatus),
-            Command::ToggleMinistatus => Ok(UiEffect::ToggleMinistatus),
             Command::ToggleHideMessages => Ok(UiEffect::ToggleHideMessages),
             Command::SpeedUp => {
                 session.scale_zoom_speed(SPEED_STEP_FACTOR);
@@ -1864,6 +1882,7 @@ fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use xaos_core::palette::OutColorMode;
 
     #[test]
     fn default_command_registry_validates_with_no_duplicate_shortcuts_or_ids() {
@@ -1985,7 +2004,12 @@ mod tests {
         assert_eq!(reg.search("").len(), reg.specs().len());
 
         let mut session = SessionController::new();
+        assert!(!session.state().palette.smooth_coloring);
+        assert_eq!(session.state().palette.coloring.out_mode, OutColorMode::Iter);
+        reg.dispatch(&Command::ToggleSmoothColoring, &mut session)
+            .unwrap();
         assert!(session.state().palette.smooth_coloring);
+        assert_eq!(session.state().palette.coloring.out_mode, OutColorMode::Smooth);
         reg.dispatch(&Command::ToggleSmoothColoring, &mut session)
             .unwrap();
         assert!(!session.state().palette.smooth_coloring);
@@ -2043,6 +2067,7 @@ mod tests {
     fn set_formula_command_updates_session_mode_viewport_and_bailout() {
         let reg = CommandRegistry::with_defaults();
         let mut session = SessionController::new();
+        session.set_smooth_coloring(true);
 
         reg.dispatch(&Command::SetFormula(FormulaId::Newton), &mut session)
             .unwrap();
