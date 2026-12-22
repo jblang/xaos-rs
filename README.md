@@ -79,3 +79,5 @@ You can also open scenes and scripts through the file dialog (`Cmd/Ctrl+O`) or d
 ## License
 
 GNU General Public License, version 2 or (at your option) any later version (`GPL-2.0-or-later`). See [LICENSE](LICENSE).
+
+See [CREDITS](CREDITS.md) for the original XaoS authors and contributors.

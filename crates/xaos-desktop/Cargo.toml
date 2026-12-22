@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [[example]]
 name = "render_icon"
-required-features = ["gui"]
+required-features = ["gui", "export"]
 
 [features]
 default = ["gui", "clipboard", "i18n", "scripting", "export", "cli"]
