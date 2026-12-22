@@ -22,16 +22,20 @@
 use std::sync::mpsc;
 
 use egui::{Align, Align2, Color32, CornerRadius, Key, Layout, RichText, Vec2};
+#[cfg(not(target_arch = "wasm32"))]
 use muda::accelerator::{Accelerator, Code, Modifiers as MudaMods};
 
 use crate::bundled_assets::{TutorialMenuEntry, TUTORIAL_MENU_GROUPS};
-use crate::commands::{Command, CommandRegistry, KeyCode, MenuBarGroup, Shortcut};
+use crate::commands::{Command, CommandRegistry, MenuBarGroup};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::commands::{KeyCode, Shortcut};
 use crate::i18n::Localizer;
 
 /// Converts a [`Shortcut`] to a native `muda` accelerator.
 ///
 /// Unmodified single-key shortcuts (except `F11`) intentionally return `None` so the OS
 /// menu bar never intercepts plain letters, `Tab`, or `Space` while typing in text fields.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn shortcut_to_muda_accelerator(sc: Shortcut) -> Option<Accelerator> {
     if sc.is_single_key() && sc.key != KeyCode::F11 {
         return None;
@@ -144,7 +148,7 @@ fn build_native_menu(commands: &CommandRegistry, localizer: &Localizer) -> muda:
         let group_label = localizer.text_or(&group_key, group.label());
         let submenu = Submenu::new(group_label, true);
         let mut added = false;
-        if group == MenuBarGroup::Help {
+        if cfg!(feature = "scripting") && group == MenuBarGroup::Help {
             let tutorials_label = localizer.text_or("menu-tutorials", "Tutorials");
             let tutorials_menu = Submenu::new(tutorials_label, true);
             for tgroup in TUTORIAL_MENU_GROUPS {
@@ -274,7 +278,7 @@ impl MenuBarController {
                     let group_key = format!("menu-{}", group.label().to_ascii_lowercase());
                     let group_label = localizer.text_or(&group_key, group.label());
                     ui.menu_button(group_label, |ui| {
-                        if group == MenuBarGroup::Help {
+                        if cfg!(feature = "scripting") && group == MenuBarGroup::Help {
                             let tutorials_label = localizer.text_or("menu-tutorials", "Tutorials");
                             ui.menu_button(tutorials_label, |ui| {
                                 for tgroup in TUTORIAL_MENU_GROUPS {

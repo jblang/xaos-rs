@@ -27,10 +27,13 @@ use egui::{
 };
 use xaos_core::nav::{SessionController, DEFAULT_PALETTE_CYCLE_SPEED};
 use xaos_core::palette::{
-    export_palette_toml, export_xaos_31_stops, oklab_to_oklch, oklch_to_rgb, parse_palette_auto,
+    oklab_to_oklch, oklch_to_rgb, parse_palette_auto,
     rgb_to_oklab, unpack_rgb, GradientStop, InColorMode, InterpolationSpace, OutColorMode,
     PaletteAlgorithm, PaletteSpec, TrueColorMode,
 };
+
+#[cfg(not(target_arch = "wasm32"))]
+use xaos_core::palette::{export_palette_toml, export_xaos_31_stops};
 
 use crate::gui::hud::sample_palette_swatch;
 use crate::gui::registry::{
@@ -82,6 +85,7 @@ pub struct ColorEditorSection {
     dragging_stop: Option<usize>,
     seed_draft: u32,
     algo_draft: PaletteAlgorithm,
+    #[cfg(not(target_arch = "wasm32"))]
     io_status: Option<(String, bool)>,
 }
 
@@ -92,6 +96,7 @@ impl Default for ColorEditorSection {
             dragging_stop: None,
             seed_draft: 1,
             algo_draft: PaletteAlgorithm::OklchHarmonic,
+            #[cfg(not(target_arch = "wasm32"))]
             io_status: None,
         }
     }
@@ -419,6 +424,12 @@ impl ColorEditorSection {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn draw_file_io(&mut self, ui: &mut egui::Ui, _session: &mut SessionController, _loc: &Localizer) {
+        ui.weak("Drop a .pal or .toml palette onto the canvas to load it.");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn draw_file_io(
         &mut self,
         ui: &mut egui::Ui,

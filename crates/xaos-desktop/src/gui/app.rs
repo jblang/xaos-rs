@@ -16,10 +16,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Main `eframe`/`egui` studio application shell (`wgpu` backend).
+//! Shared `eframe`/`egui` studio shell for native `wgpu` and browser WebGL2.
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use xaos_core::time::{Duration, Instant};
 
 use egui::{
     Align2, Area, Color32, CornerRadius, FontId, Frame, Id, Margin, Order, Pos2, Rect, RichText,
@@ -56,7 +56,9 @@ use crate::gui::registry::{
 use crate::gui::render_thread::{pack_truecolor_to_rgba, RenderRequest, RenderWorker};
 use crate::gui::theme::{apply_studio_theme, StudioTheme};
 use crate::gui::tools::CanvasTools;
-use crate::i18n::{install_fallback_fonts, Localizer, SUPPORTED_LOCALES};
+use crate::i18n::{install_fallback_fonts, Localizer};
+#[cfg(feature = "i18n")]
+use crate::i18n::SUPPORTED_LOCALES;
 
 const ZEN_HINT_DURATION: Duration = Duration::from_millis(2500);
 const TOAST_DURATION_SECS: f32 = 3.0;
@@ -222,7 +224,10 @@ impl XaosApp {
             localizer.set_locale(&user_config.locale);
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
         let commands = CommandRegistry::with_defaults();
+        #[cfg(target_arch = "wasm32")]
+        let commands = CommandRegistry::with_browser_defaults();
         let menu_bar = MenuBarController::new(&commands, &localizer, &cc.egui_ctx);
 
         let egui_ctx = cc.egui_ctx.clone();
@@ -922,8 +927,8 @@ impl XaosApp {
                         TextureOptions::LINEAR,
                     ));
                 }
-                self.render_worker.recycle_rgba(frame.rgba);
             }
+            self.render_worker.recycle_rgba(frame.rgba);
         }
     }
 
@@ -1073,27 +1078,30 @@ impl XaosApp {
                                     }
                                 }
                             });
-                        let active_code = self.localizer.active_locale();
-                        let active_name = self.localizer.active_info().native_name;
-                        egui::ComboBox::from_id_salt("studio_locale_picker")
-                            .width(86.0)
-                            .selected_text(active_name)
-                            .show_ui(ui, |ui| {
-                                for loc in SUPPORTED_LOCALES {
-                                    if ui
-                                        .selectable_label(loc.code == active_code, loc.native_name)
-                                        .clicked()
-                                    {
-                                        self.localizer.set_locale(loc.code);
-                                        self.menu_bar.rebuild(&self.commands, &self.localizer);
-                                        if let Ok(bm) = self.bookmarks.lock() {
-                                            self.user_config.bookmarks = bm.clone();
+                        #[cfg(feature = "i18n")]
+                        {
+                            let active_code = self.localizer.active_locale();
+                            let active_name = self.localizer.active_info().native_name;
+                            egui::ComboBox::from_id_salt("studio_locale_picker")
+                                .width(86.0)
+                                .selected_text(active_name)
+                                .show_ui(ui, |ui| {
+                                    for loc in SUPPORTED_LOCALES {
+                                        if ui
+                                            .selectable_label(loc.code == active_code, loc.native_name)
+                                            .clicked()
+                                        {
+                                            self.localizer.set_locale(loc.code);
+                                            self.menu_bar.rebuild(&self.commands, &self.localizer);
+                                            if let Ok(bm) = self.bookmarks.lock() {
+                                                self.user_config.bookmarks = bm.clone();
+                                            }
+                                            self.user_config.locale = loc.code.to_string();
+                                            let _ = self.user_config.save_default();
                                         }
-                                        self.user_config.locale = loc.code.to_string();
-                                        let _ = self.user_config.save_default();
                                     }
-                                }
-                            });
+                                });
+                        }
                     });
                 });
 
@@ -1101,6 +1109,9 @@ impl XaosApp {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
                     for tab in InspectorTab::ALL {
+                        if !self.inspector_registry.has_sections(tab) {
+                            continue;
+                        }
                         let selected = self.active_tab == tab;
                         let label = self.localizer.text_or(tab.title_key(), tab.default_title());
                         if ui.selectable_label(selected, label).clicked() {
@@ -1177,6 +1188,9 @@ impl XaosApp {
                 let response = ui.interact(rect, Id::new("fractal_main_canvas"), Sense::click_and_drag());
                 main_canvas_rect = rect;
                 let ppp = ctx.pixels_per_point().max(0.5);
+                // Keep the fractal at CSS resolution on high-DPI browsers; UI stays sharp.
+                #[cfg(target_arch = "wasm32")]
+                let ppp = ppp.min(1.0);
                 let fb_w = (rect.width() * ppp).round().max(1.0) as usize;
                 let fb_h = (rect.height() * ppp).round().max(1.0) as usize;
                 fb_size = (fb_w, fb_h);
@@ -1836,6 +1850,7 @@ impl XaosApp {
 }
 
 impl eframe::App for XaosApp {
+    #[cfg(not(target_arch = "wasm32"))]
     fn on_exit(&mut self) {
         #[cfg(feature = "export")]
         self.script_ui_state.lock().unwrap_or_else(|e|e.into_inner()).export.cancel

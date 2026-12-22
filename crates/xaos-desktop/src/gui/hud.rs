@@ -19,7 +19,7 @@
 //! Floating translucent Telemetry HUD pill with clickable chips, Zen Mode
 //! restore hint, and transient status toast overlay.
 
-use std::time::Instant;
+use xaos_core::time::Instant;
 
 use egui::{
     Align, Area, Color32, CornerRadius, FontId, Frame, Id, Layout, Margin, Order, Pos2, Rect,

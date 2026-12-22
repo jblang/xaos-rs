@@ -95,7 +95,7 @@ flowchart LR
 - `src/filters/dynamic_res.rs` — Coarse-to-fine interactive scaler replacing `interlace.cpp`.
 
 Integration points:
-- `ZoomEngine` remains the pure sample producer; `FilterPipeline` wraps `render_frame` so desktop GUI ([01](01-desktop-gui-and-i18n.md)), headless export ([07](07-offline-rendering-and-export.md)), and WASM ([09](09-web-wasm-platform.md)) share identical filter behavior.
+- `ZoomEngine` remains the pure sample producer; `FilterPipeline` wraps `render_frame` so desktop GUI ([01](01-desktop-gui-and-i18n.md)), headless export ([07](07-offline-rendering-and-export.md)), and WASM ([08](08-web-wasm-platform.md)) share identical filter behavior.
 - Note: When `rotate` uses exact analytic mode, `PixelEvaluator` rotates `(dx, dy)` before plane transformation; when using fast interactive mode, `ZoomEngine` renders an overscanned square frame and `rotate.rs` resamples smoothly at 60 FPS.
 
 ### UI Integration (Expanding Plan 01)

@@ -21,7 +21,7 @@ Rather than re-implementing XaoS's ad-hoc S-expression runtime, `xaos-rs` uses *
 - **JSON position/scene files (`.xaos.json`)** for static snapshots and parameter presets.
 - **Embedded JavaScript (`.js`)** bound to the `xaos_rs` engine for animations, tutorials, session recording, automation, and the interactive console.
 
-XPL lacked variables, loops, functions, conditionals, and tooling support, relied on global `static` parser state in `play.cpp`, truncated deep coordinates in `save.cpp`, and only supported forward-only playback. Standard JSON + JavaScript eliminates an entire bespoke language while giving users full programmability, editor autocomplete (via `.d.ts`), and native browser execution on WASM ([09](09-web-wasm-platform.md)).
+XPL lacked variables, loops, functions, conditionals, and tooling support, relied on global `static` parser state in `play.cpp`, truncated deep coordinates in `save.cpp`, and only supported forward-only playback. Standard JSON + JavaScript eliminates an entire bespoke language while giving users full programmability, editor autocomplete (via `.d.ts`), and native browser execution on WASM ([08](08-web-wasm-platform.md)).
 
 ## 2. Modernized Design & Improvements
 
@@ -103,7 +103,7 @@ All async script operations (`sleep()`, `morphView()`, `morphJulia()`, `morphAng
   paired with **zoom-compensated `BigFixed` center interpolation** (weighting shift inversely by remaining scale) so the target stays visually steady throughout deep zooms.
 - **Localized Tutorial Subtitles:** Converted XaoS tutorials call Fluent keys (e.g., `overlay.setSubtitle(t("mset.intro"))`) resolved through Plan [01](01-desktop-gui-and-i18n.md)'s `i18n` bundle rather than hardcoding English strings.
 - **Deterministic offline rendering:** Headless animation export ([07](07-offline-rendering-and-export.md)) calls `runtime.tick(1.0 / fps)` frame by frame with zero drift or sleep jitter.
-- **Native WASM reuse ([09](09-web-wasm-platform.md)):** Abstracting bindings behind a `ScriptHost` trait lets desktop/CLI embed `boa_engine` while WASM executes the **exact same `.js` scripts directly in the browser's JS engine** via `wasm-bindgen` (adding 0 bytes of embedded JS engine to the WASM bundle!).
+- **Native WASM reuse ([08](08-web-wasm-platform.md)):** Abstracting bindings behind a `ScriptHost` trait lets desktop/CLI embed `boa_engine` while WASM executes the **exact same `.js` scripts directly in the browser's JS engine** via `wasm-bindgen` (adding 0 bytes of embedded JS engine to the WASM bundle!).
 
 ### Sandboxing & Safety
 
@@ -121,7 +121,7 @@ flowchart LR
     Json[".xaos.json scene file"] --> Serde["serde_json (lossless BigFixed strings)"]
     Js[".js script / tutorial"] --> Exec{"Platform JS Runtime"}
     Exec -->|"Desktop / CLI"| Boa["boa_engine + VirtualClock JobQueue"]
-    Exec -->|"WASM (Plan 09)"| Browser["Browser JS Engine (wasm-bindgen)"]
+    Exec -->|"WASM (Plan 08)"| Browser["Browser JS Engine (wasm-bindgen)"]
     Boa --> Host["ScriptHost trait (sandboxed)"]
     Browser --> Host
     Serde --> Ctrl["SessionController (Plan 05)"]

@@ -38,7 +38,7 @@ pub fn set_application_icon(png_bytes: &[u8]) {
 
 /// Copies `text` to the OS clipboard when the `clipboard` feature is enabled.
 pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
-    #[cfg(feature = "clipboard")]
+    #[cfg(all(feature = "clipboard", not(target_arch = "wasm32")))]
     {
         let mut clipboard =
             arboard::Clipboard::new().map_err(|e| format!("clipboard unavailable: {e}"))?;
@@ -46,7 +46,7 @@ pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
             .set_text(text.to_string())
             .map_err(|e| format!("failed to copy to clipboard: {e}"))
     }
-    #[cfg(not(feature = "clipboard"))]
+    #[cfg(not(all(feature = "clipboard", not(target_arch = "wasm32"))))]
     {
         let _ = text;
         Err("clipboard feature is disabled in this build".to_string())
@@ -55,7 +55,7 @@ pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
 
 /// Reads plain text from the OS clipboard when the `clipboard` feature is enabled.
 pub fn paste_from_clipboard() -> Result<String, String> {
-    #[cfg(feature = "clipboard")]
+    #[cfg(all(feature = "clipboard", not(target_arch = "wasm32")))]
     {
         let mut clipboard =
             arboard::Clipboard::new().map_err(|e| format!("clipboard unavailable: {e}"))?;
@@ -63,14 +63,14 @@ pub fn paste_from_clipboard() -> Result<String, String> {
             .get_text()
             .map_err(|e| format!("failed to read clipboard: {e}"))
     }
-    #[cfg(not(feature = "clipboard"))]
+    #[cfg(not(all(feature = "clipboard", not(target_arch = "wasm32"))))]
     {
         Err("clipboard feature is disabled in this build".to_string())
     }
 }
 
 /// Opens a native OS file picker dialog for fractal scenes, scripts, or palettes.
-#[cfg(feature = "gui")]
+#[cfg(all(feature = "gui", not(target_arch = "wasm32")))]
 pub fn open_file_dialog() -> Option<PathBuf> {
     rfd::FileDialog::new()
         .set_title("Open Fractal File")
@@ -82,7 +82,7 @@ pub fn open_file_dialog() -> Option<PathBuf> {
 }
 
 /// Opens a native OS save dialog for exporting recorded `.js` scripts.
-#[cfg(feature = "gui")]
+#[cfg(all(feature = "gui", not(target_arch = "wasm32")))]
 pub fn save_script_dialog() -> Option<PathBuf> {
     rfd::FileDialog::new()
         .set_title("Save Recorded Script")
@@ -92,7 +92,7 @@ pub fn save_script_dialog() -> Option<PathBuf> {
 }
 
 /// Opens a native OS save dialog for exporting `.xaos.json` scenes or coordinate dumps.
-#[cfg(feature = "gui")]
+#[cfg(all(feature = "gui", not(target_arch = "wasm32")))]
 pub fn save_snapshot_dialog() -> Option<PathBuf> {
     rfd::FileDialog::new()
         .set_title("Save Fractal Scene")
@@ -101,3 +101,11 @@ pub fn save_snapshot_dialog() -> Option<PathBuf> {
         .add_filter("Text Coordinates", &["txt"])
         .save_file()
 }
+
+// File import remains available through egui's browser drag-and-drop support.
+#[cfg(all(feature = "gui", target_arch = "wasm32"))]
+pub fn open_file_dialog() -> Option<PathBuf> { None }
+#[cfg(all(feature = "gui", target_arch = "wasm32"))]
+pub fn save_script_dialog() -> Option<PathBuf> { None }
+#[cfg(all(feature = "gui", target_arch = "wasm32"))]
+pub fn save_snapshot_dialog() -> Option<PathBuf> { None }

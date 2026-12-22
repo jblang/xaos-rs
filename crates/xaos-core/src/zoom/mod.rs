@@ -33,8 +33,8 @@
 //! - Arbitrary-precision perturbation theory with Zhuoran rebasing, rescaling, BLA skipping,
 //!   and a background reference-orbit worker
 
+use crate::time::{Duration, Instant};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
 
 use crate::bigfixed::BigFixed;
 use crate::btrace::{render_boundary_trace_parallel, BtraceScratch};
@@ -49,6 +49,7 @@ use crate::palette::{
 use crate::viewport::ComplexRect;
 
 mod cols;
+mod cooperative;
 mod dp;
 mod keyframe;
 mod orbit_worker;
@@ -56,7 +57,12 @@ mod refine;
 mod rows;
 mod scheduler;
 mod transfer;
+#[cfg_attr(target_arch = "wasm32", path = "serial_pool.rs")]
 mod worker_pool;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "serial_pool.rs"]
+mod serial_pool_tests;
 
 #[cfg(test)]
 mod tests;
@@ -193,6 +199,7 @@ pub struct ZoomEngine {
     adaptive_solid_guess: bool,
     ema_frame_ms: f64,
     needs_full_reset: bool,
+    cooperative_reset: Option<cooperative::ResetProgress>,
     needs_settled_reset: bool,
     has_valid_frame: bool,
     pending_iter_increase: bool,
@@ -269,6 +276,7 @@ impl ZoomEngine {
             adaptive_solid_guess: true,
             ema_frame_ms: 0.0,
             needs_full_reset: true,
+            cooperative_reset: None,
             needs_settled_reset: false,
             has_valid_frame: false,
             pending_iter_increase: false,
@@ -299,6 +307,13 @@ impl ZoomEngine {
     #[inline(always)]
     pub fn pixels(&self) -> &[TrueColor] {
         &self.curr_pixels
+    }
+
+    /// Whether the current sample buffers can be presented as a full image.
+    /// A cooperative reset leaves this false until all of its rows are ready.
+    #[inline]
+    pub fn has_valid_frame(&self) -> bool {
+        self.has_valid_frame
     }
 
     #[inline(always)]
@@ -569,6 +584,7 @@ impl ZoomEngine {
         if (self.exact_rotation_rad - clamped).abs() > 1e-9 {
             self.exact_rotation_rad = clamped;
             self.needs_full_reset = true;
+            self.cooperative_reset = None;
             self.has_valid_frame = false;
             self.pending_iter_increase = false;
             self.refine_next_row = 0;
@@ -702,6 +718,7 @@ impl ZoomEngine {
 
         if need_reset {
             self.needs_full_reset = true;
+            self.cooperative_reset = None;
             self.has_valid_frame = false;
             self.pending_iter_increase = false;
             self.refine_next_row = 0;
@@ -1068,12 +1085,16 @@ impl ZoomEngine {
 
     /// Forces perturbation theory even on shallow zooms (useful for testing/verification).
     pub fn set_force_perturbation(&mut self, force: bool) {
+        if self.force_perturbation != force && self.cooperative_reset.is_some() {
+            self.invalidate();
+        }
         self.force_perturbation = force;
     }
 
     pub fn set_spec(&mut self, spec: FractalSpec) {
         if spec.requires_full_reset_from(&self.spec) {
             self.needs_full_reset = true;
+            self.cooperative_reset = None;
             self.needs_settled_reset = false;
             self.has_valid_frame = false;
             self.pending_iter_increase = false;
@@ -1093,6 +1114,7 @@ impl ZoomEngine {
             || self.spec.bailout_sq != config.bailout_radius_sq
         {
             self.needs_full_reset = true;
+            self.cooperative_reset = None;
             self.needs_settled_reset = false;
             self.has_valid_frame = false;
             self.pending_iter_increase = false;
@@ -1114,6 +1136,7 @@ impl ZoomEngine {
         if self.spec.max_iterations != clamped {
             self.spec.max_iterations = clamped;
             self.needs_full_reset = true;
+            self.cooperative_reset = None;
             self.needs_settled_reset = false;
             self.has_valid_frame = false;
             self.pending_iter_increase = false;
@@ -1138,6 +1161,7 @@ impl ZoomEngine {
             return;
         }
         self.spec.max_iterations = clamped;
+        self.cooperative_reset = None;
         if self.has_valid_frame && !self.needs_full_reset && clamped > old {
             self.pending_iter_increase = true;
             self.refine_next_row = 0;
@@ -1156,7 +1180,8 @@ impl ZoomEngine {
     /// Returns true if background orbit calculation or time-sliced interior refinement is
     /// still in progress and the GUI should continue polling/redrawing.
     pub fn has_pending_work(&self) -> bool {
-        self.orbit_worker.is_in_flight()
+        self.cooperative_reset.is_some()
+            || self.orbit_worker.is_in_flight()
             || self.pending_iter_increase
             || self.prev_ref_exhausted
             || self.prev_orbit_degraded
@@ -1166,6 +1191,7 @@ impl ZoomEngine {
     pub fn invalidate(&mut self) {
         self.pixel_generation = self.pixel_generation.wrapping_add(1);
         self.needs_full_reset = true;
+        self.cooperative_reset = None;
         self.needs_settled_reset = false;
         self.has_valid_frame = false;
         self.pending_iter_increase = false;
@@ -1212,6 +1238,7 @@ impl ZoomEngine {
         self.y_plan.resize(height);
         self.keyframes.clear();
         self.needs_full_reset = true;
+        self.cooperative_reset = None;
         self.needs_settled_reset = false;
         self.has_valid_frame = false;
         self.pending_iter_increase = false;
@@ -1240,12 +1267,14 @@ impl ZoomEngine {
     /// so the UI thread never stalls.
     fn ensure_reference_orbit(&mut self, rect: &ComplexRect, interactive: bool) -> (f64, f64) {
         if let Some(new_orbit) = self.orbit_worker.try_recv() {
+            self.cooperative_reset = None;
             self.cached_orbit = Some(new_orbit);
             if self.prev_ref_exhausted || self.prev_orbit_degraded {
                 if interactive {
                     self.needs_settled_reset = true;
                 } else {
                     self.needs_full_reset = true;
+                    self.cooperative_reset = None;
                     self.has_valid_frame = false;
                     self.needs_settled_reset = false;
                 }
@@ -1316,6 +1345,7 @@ impl ZoomEngine {
                 }
                 if self.prev_ref_exhausted || self.prev_orbit_degraded {
                     self.needs_full_reset = true;
+                    self.cooperative_reset = None;
                     self.has_valid_frame = false;
                     self.prev_ref_exhausted = false;
                     self.prev_orbit_degraded = false;
@@ -1341,6 +1371,7 @@ impl ZoomEngine {
                 self.needs_settled_reset = true;
             } else {
                 self.needs_full_reset = true;
+                self.cooperative_reset = None;
                 self.has_valid_frame = false;
                 self.needs_settled_reset = false;
             }
@@ -1696,6 +1727,9 @@ impl ZoomEngine {
         time_budget: Option<Duration>,
         cancel: Option<&AtomicBool>,
     ) -> FrameStats {
+        // This entry point owns its entire pass; a prior cooperative reset cannot
+        // be resumed after it has replaced the sample buffers.
+        self.cooperative_reset = None;
         let frame_start = Instant::now();
         let width = self.width;
         let height = self.height;
@@ -1738,6 +1772,7 @@ impl ZoomEngine {
         };
         if time_budget.is_none() && self.needs_settled_reset {
             self.needs_full_reset = true;
+            self.cooperative_reset = None;
             self.has_valid_frame = false;
             self.needs_settled_reset = false;
         }
@@ -1909,6 +1944,7 @@ impl ZoomEngine {
 
             if reset_cancelled {
                 self.needs_full_reset = true;
+                self.cooperative_reset = None;
                 self.has_valid_frame = false;
                 stats.incomplete = true;
                 return stats;
@@ -2154,6 +2190,7 @@ impl ZoomEngine {
 
         if stats.incomplete && cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
             self.needs_full_reset = true;
+            self.cooperative_reset = None;
             self.has_valid_frame = false;
             return stats;
         }
@@ -2200,9 +2237,10 @@ impl ZoomEngine {
 
         // === STEP 4b: TIME-SLICED INTERIOR REFINEMENT AFTER ITERATION INCREASE ===
         let orbit_ready = !use_perturbation
-            || self.cached_orbit.as_ref().is_some_and(|o| {
-                o.max_iterations >= self.spec.max_iterations || o.escaped
-            });
+            || self
+                .cached_orbit
+                .as_ref()
+                .is_some_and(|o| o.max_iterations >= self.spec.max_iterations || o.escaped);
         if self.pending_iter_increase && !stats.incomplete && orbit_ready {
             let row_deadline = if let Some(b) = time_budget {
                 let frame_dl = frame_start + b;
@@ -2298,6 +2336,7 @@ impl ZoomEngine {
                         stats.used_btrace = false;
                         if cxl {
                             self.needs_full_reset = true;
+                            self.cooperative_reset = None;
                             self.has_valid_frame = false;
                             stats.incomplete = true;
                             return stats;
@@ -2322,6 +2361,7 @@ impl ZoomEngine {
                         stats.used_btrace = true;
                         if cxl {
                             self.needs_full_reset = true;
+                            self.cooperative_reset = None;
                             self.has_valid_frame = false;
                             stats.incomplete = true;
                             return stats;
@@ -2347,6 +2387,7 @@ impl ZoomEngine {
             )
         {
             self.needs_full_reset = true;
+            self.cooperative_reset = None;
             self.has_valid_frame = false;
             return stats;
         }

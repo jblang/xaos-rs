@@ -18,8 +18,8 @@
 
 //! Time-sliced in-place interior sample refinement after smooth `max_iterations` increases.
 
+use crate::time::Instant;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
 
 use crate::palette::{FractalSample, SampleAux};
 
@@ -49,7 +49,15 @@ pub(super) fn refine_interior_pixels(
 
     if aux.is_active() {
         let mut cur_y = start_row;
-        let slice_rows = if deadline.is_some() { 32 } else { height };
+        let slice_rows = if deadline.is_some() {
+            if ctx.pool.num_threads() == 1 {
+                1
+            } else {
+                32
+            }
+        } else {
+            height
+        };
         while cur_y < height {
             if ctx.is_cancelled() {
                 return cur_y;
@@ -117,7 +125,15 @@ pub(super) fn refine_interior_pixels(
     };
 
     let mut cur_y = start_row;
-    let slice_rows = if deadline.is_some() { 32 } else { height };
+    let slice_rows = if deadline.is_some() {
+        if ctx.pool.num_threads() == 1 {
+            1
+        } else {
+            32
+        }
+    } else {
+        height
+    };
 
     while cur_y < height {
         if ctx.is_cancelled() {

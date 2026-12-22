@@ -319,7 +319,7 @@ impl Localizer {
 
 /// Installs available system/local fallback fonts for CJK, Devanagari, Hebrew,
 /// Armenian, Cyrillic, and Vietnamese scripts into `egui`.
-#[cfg(feature = "gui")]
+#[cfg(all(feature = "gui", not(target_arch = "wasm32")))]
 pub fn install_fallback_fonts(ctx: &egui::Context) -> Vec<String> {
     use std::path::Path;
     use std::sync::Arc;
@@ -427,6 +427,9 @@ pub fn install_fallback_fonts(ctx: &egui::Context) -> Vec<String> {
     }
     loaded
 }
+
+#[cfg(all(feature = "gui", target_arch = "wasm32"))]
+pub fn install_fallback_fonts(_ctx: &egui::Context) -> Vec<String> { Vec::new() }
 
 #[cfg(all(test, feature = "i18n"))]
 mod tests {

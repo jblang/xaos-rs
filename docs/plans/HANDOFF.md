@@ -59,8 +59,8 @@ This document captures the current repository state, completed work, uncommitted
 ## 4. Remaining Feature Roadmap (`docs/plans/`)
 
 - [07-offline-rendering-and-export.md](07-offline-rendering-and-export.md) — High-res tiled PNG/EXR still export + headless `.js`/`ffmpeg` video export (plugs into the new `Export` tab).
-- [08-user-formula-compiler.md](08-user-formula-compiler.md) — Inline + Ultra Fractal formula compiler, 4-wide SIMD VM & optional Cranelift JIT (unlocks `xaos.setUserFormula` in [types/xaos.d.ts](../../types/xaos.d.ts)).
-- [09-web-wasm-platform.md](09-web-wasm-platform.md) — `wasm32` `+simd128` Web platform.
+- [08-web-wasm-platform.md](08-web-wasm-platform.md) — `wasm32` `+simd128` Web platform.
+- [09-user-formula-compiler.md](09-user-formula-compiler.md) — Inline + Ultra Fractal formula compiler, 4-wide SIMD VM & optional Cranelift JIT (unlocks `xaos.setUserFormula` in [types/xaos.d.ts](../../types/xaos.d.ts)).
 - [10-mobile-touch-platform.md](10-mobile-touch-platform.md) — Multi-touch gestures & responsive mobile layout.
 - [11-community-hub.md](11-community-hub.md) — Opt-in community gallery/rooms client.
 - [12-gpu-compute-backend.md](12-gpu-compute-backend.md) — Heterogeneous CPU/GPU `wgpu`/WGSL compute backend (`f32`, `df64`, `FloatExp32` perturbation+BLA to `1e-250`+) with adaptive `HybridScheduler` work splitting.

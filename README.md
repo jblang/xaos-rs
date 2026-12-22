@@ -19,6 +19,17 @@ cargo run --release
 
 The default build includes the desktop interface, clipboard support, translations, and JavaScript tutorials. Native GUI dependencies may require platform development libraries, including GTK 3 on Linux. Examples and tutorials are bundled; an upstream XaoS checkout is not needed to run the app.
 
+To run the initial single-threaded browser studio:
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install trunk --locked
+cd crates/xaos-web
+trunk serve --release
+```
+
+Open `http://127.0.0.1:8080`. The browser build shares the studio's navigation, formula controls, palettes, effects, and scene galleries. JavaScript scripting, exports, persistence, and parallel Web Workers are deferred. See [browser setup and limitations](crates/xaos-web/README.md).
+
 ## Start Exploring
 
 Hold the left mouse button to zoom toward the cursor, or scroll to zoom in smaller steps. Use the Inspector to choose a fractal, edit its palette, and add effects.

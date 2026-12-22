@@ -20,8 +20,8 @@
 //! iteration-based solid guessing, smooth-fraction averaging, fine-grained P/E-core work
 //! stealing, and chunked frame deadlines.
 
+use crate::time::Instant;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
 
 use crate::fractal::PixelEvaluator;
 use crate::palette::FractalSample;

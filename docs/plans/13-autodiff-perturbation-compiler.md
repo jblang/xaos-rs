@@ -2,7 +2,7 @@
 
 - **Status:** Planned
 - **XaoS References:** None (major capability beyond upstream XaoS and Gnofract 4D)
-- **Dependencies:** [02](02-formula-engine-and-fractal-library.md) (`ReferenceOrbit`, `BlaTable`, `RealBlaTable`, `OrbitWorker`), [08](08-user-formula-compiler.md) (`FormulaIr`), [12](12-gpu-compute-backend.md) (WGSL `df64` / `FloatExp32` compute backend)
+- **Dependencies:** [02](02-formula-engine-and-fractal-library.md) (`ReferenceOrbit`, `BlaTable`, `RealBlaTable`, `OrbitWorker`), [09](09-user-formula-compiler.md) (`FormulaIr`), [12](12-gpu-compute-backend.md) (WGSL `df64` / `FloatExp32` compute backend)
 - **Target Modules:** `crates/xaos-core/src/formula_compiler/{bigfixed_vm,delta_ir,autodiff_bla,wgsl_codegen}.rs`
 - **Cargo Features:** Pure `std` in `xaos-core` (zero external deps); optional `jit` (Cranelift) and `gpu-compute` (`wgpu` runtime shader compilation)
 
@@ -16,7 +16,7 @@ Getting `1e-250` deep zoom currently requires hand-deriving three separate piece
 2. The cancellation-free perturbation delta recurrence $\delta z_{n+1} = f(Z_n + \delta z_n, C + \delta c) - f(Z_n, C)$
 3. The derivative / Jacobian bounds for Bilinear Approximation (BLA) and Analytic Distance Estimation (DE)
 
-Because `xaos-core` **already** has `BigFixed` scratch ops, `OrbitWorker`, and **non-conformal $2 \times 2$ real-matrix BLA** (`RealBlaTable`, built for `Mbar` and `BurningShip`), extending [Plan 08](08-user-formula-compiler.md)'s `FormulaIr` with **symbolic finite-difference rewriting + forward-mode automatic differentiation** lets users type an arbitrary inline or Ultra Fractal `.ufm` formula and immediately zoom to `1e-250` with BLA skipping, DE shading, and GPU acceleration.
+Because `xaos-core` **already** has `BigFixed` scratch ops, `OrbitWorker`, and **non-conformal $2 \times 2$ real-matrix BLA** (`RealBlaTable`, built for `Mbar` and `BurningShip`), extending [Plan 09](09-user-formula-compiler.md)'s `FormulaIr` with **symbolic finite-difference rewriting + forward-mode automatic differentiation** lets users type an arbitrary inline or Ultra Fractal `.ufm` formula and immediately zoom to `1e-250` with BLA skipping, DE shading, and GPU acceleration.
 
 ---
 
@@ -24,7 +24,7 @@ Because `xaos-core` **already** has `BigFixed` scratch ops, `OrbitWorker`, and *
 
 ```mermaid
 flowchart LR
-    Src["Inline Expr / .ufm Source"] --> IR["Typed FormulaIr (Plan 08)"]
+    Src["Inline Expr / .ufm Source"] --> IR["Typed FormulaIr (Plan 09)"]
     IR --> Check{"Perturbability Analyzer"}
     Check -->|"Safe (analytic / fold / rational)"| BF["BigFixed Reference VM (OrbitWorker)"]
     Check -->|"Safe"| Diff["Symbolic Delta Rewrite -> DeltaIr"]
@@ -77,7 +77,7 @@ Lowers the single `DeltaIr` into all three execution backends:
 
 ## 3. Non-Perturbable Fallback Classification
 
-A static analyzer over `FormulaIr` classifies formulas into three tiers and displays a status badge in Plan 08's Formula Editor:
+A static analyzer over `FormulaIr` classifies formulas into three tiers and displays a status badge in Plan 09's Formula Editor:
 
 | Tier | Examples | Execution Strategy |
 | --- | --- | --- |
@@ -93,7 +93,7 @@ A static analyzer over `FormulaIr` classifies formulas into three tiers and disp
 - `crates/xaos-core/src/formula_compiler/delta_ir.rs` — Symbolic finite-difference cancellation pass and rescaled `DeltaIr` builder.
 - `crates/xaos-core/src/formula_compiler/autodiff_bla.rs` — Forward-mode 2D dual evaluator populating `BlaTable`/`RealBlaTable` and analytic DE bounds.
 - `crates/xaos-core/src/formula_compiler/wgsl_codegen.rs` — Pure-`std` text emitter translating `DeltaIr` → WGSL (`f32` and `FloatExp32`).
-- Integration: `PixelEvaluator::CompiledPerturbed` inside `fractal/` and status badge + toggle in `formula_editor.rs` (Plan 08).
+- Integration: `PixelEvaluator::CompiledPerturbed` inside `fractal/` and status badge + toggle in `formula_editor.rs` (Plan 09).
 
 ---
 

@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! Native render-thread scheduling.
+use super::*;
+use std::sync::{Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+
+const INTERACTIVE_FRAME_BUDGET: Duration = Duration::from_millis(20);
+const INTERACTIVE_SETTLE_DELAY: Duration = Duration::from_millis(45);
+const BLUR_FRAME_DELAY: Duration = Duration::from_millis(16);
+
+/// Background worker owning a [`ZoomEngine`] and producing double-buffered RGBA frames.
+pub struct RenderWorker {
+    pending: Arc<(Mutex<Option<RenderRequest>>, Condvar)>,
+    completed: Arc<Mutex<Option<CompletedFrame>>>,
+    recycle_buf: Arc<Mutex<Option<Vec<u8>>>>,
+    cancel_flag: Arc<AtomicBool>,
+    shutdown: Arc<AtomicBool>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl RenderWorker {
+    /// Spawns a dedicated render thread. `on_frame_ready` is invoked after each
+    /// completed frame (typically calling `egui::Context::request_repaint()`).
+    pub fn spawn(
+        initial_width: usize,
+        initial_height: usize,
+        on_frame_ready: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        let pending = Arc::new((Mutex::new(None::<RenderRequest>), Condvar::new()));
+        let completed = Arc::new(Mutex::new(None::<CompletedFrame>));
+        let recycle_buf = Arc::new(Mutex::new(None::<Vec<u8>>));
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let shutdown = Arc::new(AtomicBool::new(false));
+
+        let pending_t = Arc::clone(&pending);
+        let completed_t = Arc::clone(&completed);
+        let recycle_t = Arc::clone(&recycle_buf);
+        let cancel_t = Arc::clone(&cancel_flag);
+        let shutdown_t = Arc::clone(&shutdown);
+
+        let init_w = initial_width.max(1);
+        let init_h = initial_height.max(1);
+
+        let handle = thread::Builder::new()
+            .name("xaos-render".to_string())
+            .spawn(move || {
+                worker_loop(
+                    init_w,
+                    init_h,
+                    pending_t,
+                    completed_t,
+                    recycle_t,
+                    cancel_t,
+                    shutdown_t,
+                    on_frame_ready,
+                );
+            })
+            .expect("failed to spawn xaos-render thread");
+
+        Self {
+            pending,
+            completed,
+            recycle_buf,
+            cancel_flag,
+            shutdown,
+            handle: Some(handle),
+        }
+    }
+
+    /// Requests cooperative mid-frame cancellation of any in-flight render pass.
+    pub fn interrupt(&self) {
+        self.cancel_flag.store(true, Ordering::Release);
+    }
+
+    /// Submits a render request, cancelling an in-flight pass only on hard invalidation
+    /// (`req.invalidate == true`) so smooth zoom streams never starve themselves.
+    /// Coalesces with any unconsumed pending request while preserving `invalidate`
+    /// and `iter_biased_down`.
+    pub fn submit(&self, mut req: RenderRequest) {
+        if req.invalidate {
+            self.cancel_flag.store(true, Ordering::Release);
+        }
+        let (lock, cvar) = &*self.pending;
+        let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(prev) = slot.take() {
+            req.invalidate |= prev.invalidate;
+            req.iter_biased_down |= prev.iter_biased_down;
+            req.iter_limit_changed |= prev.iter_limit_changed;
+        }
+        *slot = Some(req);
+        cvar.notify_one();
+    }
+
+    /// Takes the most recently completed frame, if any.
+    pub fn take_latest_frame(&self) -> Option<CompletedFrame> {
+        self.completed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+    }
+
+    /// Returns a previously uploaded RGBA buffer to the worker for reuse.
+    pub fn recycle_rgba(&self, buf: Vec<u8>) {
+        let mut slot = self.recycle_buf.lock().unwrap_or_else(|e| e.into_inner());
+        *slot = Some(buf);
+    }
+}
+
+impl Drop for RenderWorker {
+    fn drop(&mut self) {
+        self.cancel_flag.store(true, Ordering::Release);
+        {
+            let (lock, cvar) = &*self.pending;
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            self.shutdown.store(true, Ordering::Release);
+            cvar.notify_all();
+        }
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn worker_loop(
+    init_w: usize,
+    init_h: usize,
+    pending: Arc<(Mutex<Option<RenderRequest>>, Condvar)>,
+    completed: Arc<Mutex<Option<CompletedFrame>>>,
+    recycle_buf: Arc<Mutex<Option<Vec<u8>>>>,
+    cancel_flag: Arc<AtomicBool>,
+    shutdown: Arc<AtomicBool>,
+    on_frame_ready: Arc<dyn Fn() + Send + Sync>,
+) {
+    let mut renderer = RenderState::new(init_w, init_h);
+    let mut continue_req: Option<(RenderRequest, Duration)> = None;
+
+    loop {
+        if shutdown.load(Ordering::Acquire) {
+            break;
+        }
+
+        let req = {
+            let (lock, cvar) = &*pending;
+            let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if shutdown.load(Ordering::Acquire) {
+                    return;
+                }
+                if let Some(next) = slot.take() {
+                    continue_req = None;
+                    cancel_flag.store(false, Ordering::Release);
+                    break next;
+                }
+                if let Some((refine, delay)) = continue_req.take() {
+                    if !delay.is_zero() {
+                        let (next_slot, _) = cvar
+                            .wait_timeout(slot, delay)
+                            .unwrap_or_else(|e| e.into_inner());
+                        slot = next_slot;
+                        if shutdown.load(Ordering::Acquire) {
+                            return;
+                        }
+                        if let Some(next) = slot.take() {
+                            cancel_flag.store(false, Ordering::Release);
+                            break next;
+                        }
+                    }
+                    cancel_flag.store(false, Ordering::Release);
+                    break refine;
+                }
+                slot = cvar.wait(slot).unwrap_or_else(|e| e.into_inner());
+            }
+        };
+
+        let rgba = recycle_buf
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .unwrap_or_default();
+        let budget = req.interactive.then_some(INTERACTIVE_FRAME_BUDGET);
+        let RenderedFrame {
+            mut frame,
+            needs_immediate_refine,
+        } = renderer.render(&req, budget, &cancel_flag, rgba, false);
+        let stats = frame.stats;
+        if frame.interrupted {
+            let (lock, _) = &*pending;
+            let slot = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_some() || shutdown.load(Ordering::Acquire) {
+                *recycle_buf.lock().unwrap_or_else(|e| e.into_inner()) = Some(frame.rgba);
+                continue;
+            }
+            // Keep the native cancellation contract: interrupted frames are not uploaded.
+            frame.rgba.clear();
+        }
+        let blur_pending = frame.has_pending_work && !needs_immediate_refine;
+        let frame_interrupted = frame.interrupted;
+        let old_frame = {
+            let mut slot = completed.lock().unwrap_or_else(|e| e.into_inner());
+            slot.replace(frame)
+        };
+        if let Some(old) = old_frame {
+            let mut rslot = recycle_buf.lock().unwrap_or_else(|e| e.into_inner());
+            *rslot = Some(old.rgba);
+        }
+
+        on_frame_ready();
+
+        // Automatically run a settled refinement pass if this frame was interactive,
+        // downsampled, timed out, or still has background orbit/interior/blur refinement pending.
+        if !frame_interrupted && (needs_immediate_refine || blur_pending) {
+            let was_interactive = req.interactive;
+            let mut next = req;
+            next.invalidate = false;
+            next.iter_biased_down = false;
+            next.iter_limit_changed = false;
+            if was_interactive && stats.incomplete {
+                // Keep refining incomplete interactive frames in budgeted slices so the UI
+                // stays responsive instead of blocking on a full unbudgeted pass.
+                next.interactive = true;
+                continue_req = Some((next, Duration::ZERO));
+            } else if needs_immediate_refine {
+                next.interactive = false;
+                let delay = if was_interactive {
+                    // Give the UI thread one-to-two vsync ticks to submit the next zoom frame
+                    // before launching an unbudgeted settled refinement pass.
+                    INTERACTIVE_SETTLE_DELAY
+                } else {
+                    Duration::ZERO
+                };
+                continue_req = Some((next, delay));
+            } else {
+                next.interactive = false;
+                continue_req = Some((next, BLUR_FRAME_DELAY));
+            }
+        }
+    }
+}

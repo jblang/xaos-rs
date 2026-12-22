@@ -3,7 +3,7 @@
 - **Status:** Planned (Adaptive Runtime Scheduler with Seamless CPU Fallback)
 - **XaoS References:** None (new modern capability beyond upstream XaoS)
 - **Dependencies:** [01](01-desktop-gui-and-i18n.md) (`eframe`/`egui_wgpu::RenderState`), [02](02-formula-engine-and-fractal-library.md) (32 formulas, 7 planes, perturbation/BLA), [03](03-coloring-modes-and-palette-system.md) (`FractalSample`, `SampleAux`, DE, palette LUTs), [04](04-image-filter-pipeline.md) (two-stage filter pipeline)
-- **Direct Synergies:** [07](07-offline-rendering-and-export.md) (8K/16K tiled still & video export), [08](08-user-formula-compiler.md) (future IR → WGSL backend), [09](09-web-wasm-platform.md) (browser WebGPU sharing exact WGSL shaders)
+- **Direct Synergies:** [07](07-offline-rendering-and-export.md) (8K/16K tiled still & video export), [09](09-user-formula-compiler.md) (future IR → WGSL backend), [08](08-web-wasm-platform.md) (browser WebGPU sharing exact WGSL shaders)
 - **Target Modules:** `crates/xaos-core` (pure-`std` pod views & parallel BLA builder), `crates/xaos-gpu/` (WGSL shaders, VRAM buffers, `HybridScheduler`), `crates/xaos-desktop/src/gui/` (`RenderBackend` + `egui_wgpu` integration)
 - **Cargo Features:** `gpu-compute` on `xaos-desktop` (`xaos-core` remains 100% pure `std`)
 
@@ -16,7 +16,7 @@ The ultimate goal is **seamless deep zooming down to `1e-250`+ where CPU and GPU
 ### Why Literal GPU `f64` Is the Wrong Target
 
 1. **No hardware `fp64` on Apple Silicon / Metal:** Apple Silicon GPUs have no `fp64` ALUs and Metal Shading Language lacks a `double` type (`wgpu::Features::SHADER_F64` is unsupported on Metal).
-2. **No `f64` in standard WGSL / WebGPU:** Sharing shaders with [Plan 09](09-web-wasm-platform.md) (browser WebGPU) requires staying within standard `f32`/`u32`/`i32` WGSL.
+2. **No `f64` in standard WGSL / WebGPU:** Sharing shaders with [Plan 08](08-web-wasm-platform.md) (browser WebGPU) requires staying within standard `f32`/`u32`/`i32` WGSL.
 3. **1:16 to 1:64 throttling on consumer discrete GPUs:** Consumer GeForce cards throttle `fp64` to **1/64th** of `fp32` throughput (Radeon to 1/16–1/32), so native `fp64` shaders rarely outpace a 16-core SIMD CPU enough to justify GPU plumbing.
 4. **Shallow `f32` underflow ceiling:** IEEE `f32` normal numbers end around $1.18 \times 10^{-38}$ (and GPUs frequently flush `f32` subnormals to zero), so unscaled `f32` $\delta z^2$ underflows near **`1e-18`** — far shallower than CPU `f64`'s `1e-130`.
 
@@ -43,7 +43,7 @@ Every GPU shader runs on **100% of `fp32` ALUs** across Metal, Vulkan, DX12, and
 | **CPU (`xaos-core`)** | Sequential `BigFixed` `ReferenceOrbit` stepping & `extend_cancellable` (`OrbitWorker`) | Wide 64×64→128-bit `MULX`/`UMULH` carry chains at 4+ GHz beat single-thread GPU multi-limb arithmetic by **5×–20×**. |
 | **CPU (`WorkerPool`)** | Parallel `BlaTable` / `RealBlaTable` construction & compact GPU packing | Level-0 leaf derivatives and bottom-up merges finish in `< 0.5 ms` for 100k-iter orbits with zero GPU launch overhead. |
 | **CPU (`xaos-core`)** | 1D separable DP planning (`plan_axis_approximation`, `< 0.05 ms`) & `SymmetrySpec` pairing | Tiny sequential dynamic programs emitting compact `dirty_rows`, `dirty_cols`, and mirror lists (~48 KB at 4K). |
-| **CPU (`WorkerPool`)** | Exact 53-bit `f64` gap `[1e-13, 3e-12)` for non-perturbation formulas & Plan 08 Cranelift JIT formulas | Preserves precision and runs dynamic codegen before WGSL compilation. |
+| **CPU (`WorkerPool`)** | Exact 53-bit `f64` gap `[1e-13, 3e-12)` for non-perturbation formulas & Plan 09 Cranelift JIT formulas | Preserves precision and runs dynamic codegen before WGSL compilation. |
 | **GPU (`wgpu`)** | VRAM double-buffered `curr_samples`/`prev_samples` DP gather & symmetry mirror | Keeps **94% DP pixel reuse** in VRAM with **zero per-frame pixel readback**. |
 | **GPU (`wgpu`)** | 2D pixel & subpixel evaluation (`f32`, `df64`, `f32`/`FloatExp32` Perturbation + BLA) | Massive parallelism for 4K/5K Retina (`8.3M–14.7M` px), `Ssaa4x4` (`132M` samples/frame), high iteration depths (`10k–100k`), and analytic rotation. |
 | **GPU (`wgpu`)** | Exhaustion atomic reduction & 4,096-point reference-candidate probe | Scans millions of pixels (or probes a dense 64×64 candidate grid in `< 0.1 ms` vs. CPU's 106-point grid) and returns a **64-byte** async packet guiding CPU `OrbitWorker`. |
@@ -63,7 +63,7 @@ On startup (or lazily on first GPU render), `HybridScheduler` measures:
 
 Routing uses **residency hysteresis**:
 - Small, lightly loaded CPU-resident frames stay on CPU (avoiding dispatch latency; 800×600 DP frames already run at `0.84 ms` on CPU).
-- High-resolution / `Ssaa2x2` / `Ssaa4x4` / high-iteration / GPU-resident sessions stay in VRAM until a hard precision or capability gate forces CPU (e.g., non-perturbation formulas in `[1e-13, 3e-12)` or unported Plan 08 JIT formulas).
+- High-resolution / `Ssaa2x2` / `Ssaa4x4` / high-iteration / GPU-resident sessions stay in VRAM until a hard precision or capability gate forces CPU (e.g., non-perturbation formulas in `[1e-13, 3e-12)` or unported Plan 09 JIT formulas).
 
 ### D. Cooperative Heterogeneous Tile Work-Stealing (Heavy Settled & Export Frames)
 
@@ -162,7 +162,7 @@ struct FloatExp {
 | **Phase 1 — Prototype** | **~1–2 days** (~600 LOC) | Shared `egui_wgpu` context, `df64.wgsl`, full-frame `f32` + `df64` `Mandel`/Multibrots → VRAM `FractalSample` → palette LUT resolve straight into `egui` texture + `--backend` & `--speedtest --gpu`. |
 | **Phase 2 — Deep-Zoom Co-Processing** | **~3–5 days** (~1,600 LOC) | Parallel CPU `BlaTable` build, GPU `f32` + `FloatExp32` Perturbation + BLA (`1e-250`+), VRAM DP reuse from CPU `AxisPlan`, async 64-byte exhaustion / 4,096-point candidate feedback to `OrbitWorker`, and GPU $12 \times 12$ Autopilot reduction. |
 | **Phase 3 — Adaptive `HybridScheduler`** | **~2–4 days** (~1,000 LOC) | Startup micro-calibration, residency hysteresis, automatic `[1e-13, 3e-12)` non-perturbation CPU `f64` handoff, and cooperative CPU+GPU atomic tile work-stealing (with `OrbitWorker` priority preemption). |
-| **Phase 4 — Full Parity & Integration** | **~1.5–2 weeks** (~3,000 LOC) | All 32 formulas, 7 planes, `SampleAux`/analytic DE (including `FloatExp32` deep-Julia DE), 13×11×14 coloring, all 9 GPU filters, [Plan 07](07-offline-rendering-and-export.md) 8K/16K hybrid tiled export, and [Plan 09](09-web-wasm-platform.md) WebGPU shader reuse. |
+| **Phase 4 — Full Parity & Integration** | **~1.5–2 weeks** (~3,000 LOC) | All 32 formulas, 7 planes, `SampleAux`/analytic DE (including `FloatExp32` deep-Julia DE), 13×11×14 coloring, all 9 GPU filters, [Plan 07](07-offline-rendering-and-export.md) 8K/16K hybrid tiled export, and [Plan 08](08-web-wasm-platform.md) WebGPU shader reuse. |
 
 ---
 

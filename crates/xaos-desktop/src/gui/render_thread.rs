@@ -16,15 +16,14 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Dedicated background render thread running [`ZoomEngine`] off the UI thread.
+//! Shared render state, frame types, and platform-selected render scheduling.
 //!
-//! Uses a latest-request mailbox with automatic settled refinement and recycled
-//! RGBA frame buffers so the `egui` studio shell stays responsive at 60–120 Hz.
+//! Native builds use a background thread; browser builds advance cooperative passes
+//! from the animation loop. Both reuse the same engine, filters, and RGBA packing.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use xaos_core::time::{Duration, Instant};
 
 use xaos_core::filters::{CoordMapping, FilterConfig, FilterPipeline};
 use xaos_core::fractal::{FormulaId, FractalMode, PlaneTransform};
@@ -33,11 +32,7 @@ use xaos_core::palette::{ColoringSpec, TrueColor, TrueColorPalette};
 use xaos_core::viewport::Viewport;
 use xaos_core::zoom::{FrameStats, ZoomEngine};
 
-const INTERACTIVE_FRAME_BUDGET: Duration = Duration::from_millis(20);
-const INTERACTIVE_SETTLE_DELAY: Duration = Duration::from_millis(45);
-const BLUR_FRAME_DELAY: Duration = Duration::from_millis(16);
-
-/// Snapshot of state sent from the UI thread to the background [`RenderWorker`].
+/// Immutable UI snapshot submitted to the platform-selected [`RenderWorker`].
 #[derive(Clone, Debug)]
 pub struct RenderRequest {
     pub generation: u64,
@@ -62,12 +57,14 @@ pub struct RenderRequest {
     pub autopilot_enabled: bool,
 }
 
-/// Completed RGBA8 frame produced by the background [`RenderWorker`].
+/// Completed RGBA8 frame produced by the platform-selected [`RenderWorker`].
 #[derive(Clone, Debug)]
 pub struct CompletedFrame {
     pub generation: u64,
     pub width: usize,
     pub height: usize,
+    /// Empty during a partial cooperative reset or an interrupted pass. Consumers
+    /// retain the last uploaded texture and return this buffer for reuse.
     pub rgba: Vec<u8>,
     pub stats: FrameStats,
     pub frame_ms: f64,
@@ -122,254 +119,151 @@ pub fn pack_truecolor_to_rgba_parallel(
     });
 }
 
-/// Background worker owning a [`ZoomEngine`] and producing double-buffered RGBA frames.
-pub struct RenderWorker {
-    pending: Arc<(Mutex<Option<RenderRequest>>, Condvar)>,
-    completed: Arc<Mutex<Option<CompletedFrame>>>,
-    recycle_buf: Arc<Mutex<Option<Vec<u8>>>>,
-    cancel_flag: Arc<AtomicBool>,
-    shutdown: Arc<AtomicBool>,
-    handle: Option<JoinHandle<()>>,
+/// Persistent render state shared by native threads and browser animation frames.
+pub(super) struct RenderState {
+    engine: ZoomEngine,
+    active_palette_ver: u64,
+    last_max_iter: u32,
+    last_screen_size: (usize, usize),
+    last_formula: FormulaId,
+    last_mode: FractalMode,
+    last_plane: PlaneTransform,
+    pipeline: FilterPipeline,
+    out_pixels: Vec<TrueColor>,
+    ema_frame_ms: f64,
+    last_blur_tick: Instant,
+    cooperative_mapping: Option<(u64, CoordMapping)>,
+    cooperative_compute_ms: f64,
 }
 
-impl RenderWorker {
-    /// Spawns a dedicated render thread. `on_frame_ready` is invoked after each
-    /// completed frame (typically calling `egui::Context::request_repaint()`).
-    pub fn spawn(
-        initial_width: usize,
-        initial_height: usize,
-        on_frame_ready: Arc<dyn Fn() + Send + Sync>,
-    ) -> Self {
-        let pending = Arc::new((Mutex::new(None::<RenderRequest>), Condvar::new()));
-        let completed = Arc::new(Mutex::new(None::<CompletedFrame>));
-        let recycle_buf = Arc::new(Mutex::new(None::<Vec<u8>>));
-        let cancel_flag = Arc::new(AtomicBool::new(false));
-        let shutdown = Arc::new(AtomicBool::new(false));
+pub(super) struct RenderedFrame {
+    frame: CompletedFrame,
+    needs_immediate_refine: bool,
+}
 
-        let pending_t = Arc::clone(&pending);
-        let completed_t = Arc::clone(&completed);
-        let recycle_t = Arc::clone(&recycle_buf);
-        let cancel_t = Arc::clone(&cancel_flag);
-        let shutdown_t = Arc::clone(&shutdown);
-
-        let init_w = initial_width.max(1);
-        let init_h = initial_height.max(1);
-
-        let handle = thread::Builder::new()
-            .name("xaos-render".to_string())
-            .spawn(move || {
-                worker_loop(
-                    init_w,
-                    init_h,
-                    pending_t,
-                    completed_t,
-                    recycle_t,
-                    cancel_t,
-                    shutdown_t,
-                    on_frame_ready,
-                );
-            })
-            .expect("failed to spawn xaos-render thread");
-
+impl RenderState {
+    fn new(width: usize, height: usize) -> Self {
+        let calc = CalculationSettings::default();
+        let vp = Viewport::mandelbrot_default();
         Self {
-            pending,
-            completed,
-            recycle_buf,
-            cancel_flag,
-            shutdown,
-            handle: Some(handle),
+            engine: ZoomEngine::new(
+                width,
+                height,
+                calc.to_mandelbrot_config(&vp),
+                TrueColorPalette::presets()[0].1.clone(),
+            ),
+            active_palette_ver: 0,
+            last_max_iter: calc.effective_max_iterations(&vp),
+            last_screen_size: (width, height),
+            last_formula: FormulaId::Mandel,
+            last_mode: FractalMode::Parameter,
+            last_plane: PlaneTransform::Mu,
+            pipeline: FilterPipeline::new(),
+            out_pixels: vec![0; width * height],
+            ema_frame_ms: 0.0,
+            last_blur_tick: Instant::now(),
+            cooperative_mapping: None,
+            cooperative_compute_ms: 0.0,
         }
     }
 
-    /// Requests cooperative mid-frame cancellation of any in-flight render pass.
-    pub fn interrupt(&self) {
-        self.cancel_flag.store(true, Ordering::Release);
-    }
-
-    /// Submits a render request, cancelling an in-flight pass only on hard invalidation
-    /// (`req.invalidate == true`) so smooth zoom streams never starve themselves.
-    /// Coalesces with any unconsumed pending request while preserving `invalidate`
-    /// and `iter_biased_down`.
-    pub fn submit(&self, mut req: RenderRequest) {
-        if req.invalidate {
-            self.cancel_flag.store(true, Ordering::Release);
-        }
-        let (lock, cvar) = &*self.pending;
-        let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(prev) = slot.take() {
-            req.invalidate |= prev.invalidate;
-            req.iter_biased_down |= prev.iter_biased_down;
-            req.iter_limit_changed |= prev.iter_limit_changed;
-        }
-        *slot = Some(req);
-        cvar.notify_one();
-    }
-
-    /// Takes the most recently completed frame, if any.
-    pub fn take_latest_frame(&self) -> Option<CompletedFrame> {
-        self.completed
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-    }
-
-    /// Returns a previously uploaded RGBA buffer to the worker for reuse.
-    pub fn recycle_rgba(&self, buf: Vec<u8>) {
-        let mut slot = self.recycle_buf.lock().unwrap_or_else(|e| e.into_inner());
-        *slot = Some(buf);
-    }
-}
-
-impl Drop for RenderWorker {
-    fn drop(&mut self) {
-        self.cancel_flag.store(true, Ordering::Release);
-        {
-            let (lock, cvar) = &*self.pending;
-            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-            self.shutdown.store(true, Ordering::Release);
-            cvar.notify_all();
-        }
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn worker_loop(
-    init_w: usize,
-    init_h: usize,
-    pending: Arc<(Mutex<Option<RenderRequest>>, Condvar)>,
-    completed: Arc<Mutex<Option<CompletedFrame>>>,
-    recycle_buf: Arc<Mutex<Option<Vec<u8>>>>,
-    cancel_flag: Arc<AtomicBool>,
-    shutdown: Arc<AtomicBool>,
-    on_frame_ready: Arc<dyn Fn() + Send + Sync>,
-) {
-    let presets = TrueColorPalette::presets();
-    let default_calc = CalculationSettings::default();
-    let default_vp = Viewport::mandelbrot_default();
-    let mut engine = ZoomEngine::new(
-        init_w,
-        init_h,
-        default_calc.to_mandelbrot_config(&default_vp),
-        presets[0].1.clone(),
-    );
-    let mut active_palette_ver: u64 = 0;
-    let mut last_max_iter: u32 = default_calc.effective_max_iterations(&default_vp);
-    let mut last_screen_size = (init_w, init_h);
-    let mut last_formula = FormulaId::Mandel;
-    let mut last_mode = FractalMode::Parameter;
-    let mut last_plane = PlaneTransform::Mu;
-    let mut pipeline = FilterPipeline::new();
-    let mut out_pixels: Vec<TrueColor> = vec![0; init_w * init_h];
-    let mut ema_frame_ms = 0.0_f64;
-    let mut continue_req: Option<(RenderRequest, Duration)> = None;
-    let mut last_blur_tick = Instant::now();
-
-    loop {
-        if shutdown.load(Ordering::Acquire) {
-            break;
-        }
-
-        let req = {
-            let (lock, cvar) = &*pending;
-            let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
-            loop {
-                if shutdown.load(Ordering::Acquire) {
-                    return;
-                }
-                if let Some(next) = slot.take() {
-                    continue_req = None;
-                    cancel_flag.store(false, Ordering::Release);
-                    break next;
-                }
-                if let Some((refine, delay)) = continue_req.take() {
-                    if !delay.is_zero() {
-                        let (next_slot, _) = cvar
-                            .wait_timeout(slot, delay)
-                            .unwrap_or_else(|e| e.into_inner());
-                        slot = next_slot;
-                        if shutdown.load(Ordering::Acquire) {
-                            return;
-                        }
-                        if let Some(next) = slot.take() {
-                            cancel_flag.store(false, Ordering::Release);
-                            break next;
-                        }
-                    }
-                    cancel_flag.store(false, Ordering::Release);
-                    break refine;
-                }
-                slot = cvar.wait(slot).unwrap_or_else(|e| e.into_inner());
-            }
-        };
-
+    fn render(
+        &mut self,
+        req: &RenderRequest,
+        budget: Option<Duration>,
+        cancel_flag: &AtomicBool,
+        mut rgba: Vec<u8>,
+        cooperative: bool,
+    ) -> RenderedFrame {
         let w = req.width.max(1);
         let h = req.height.max(1);
-        if (w, h) != last_screen_size
-            || req.formula != last_formula
-            || !req.mode.same_as(&last_mode)
-            || req.plane != last_plane
+        if (w, h) != self.last_screen_size
+            || req.formula != self.last_formula
+            || !req.mode.same_as(&self.last_mode)
+            || req.plane != self.last_plane
             || req.invalidate
         {
-            pipeline.reset_temporal();
-            last_screen_size = (w, h);
-            last_formula = req.formula;
-            last_mode = req.mode.clone();
-            last_plane = req.plane;
+            self.pipeline.reset_temporal();
+            self.cooperative_mapping = None;
+            self.last_screen_size = (w, h);
+            self.last_formula = req.formula;
+            self.last_mode = req.mode.clone();
+            self.last_plane = req.plane;
         }
         if req.invalidate {
-            engine.invalidate();
+            self.engine.invalidate();
         }
 
-        pipeline.set_config(req.filters);
-        let mapping: CoordMapping = pipeline.prepare_mapping(w, h, req.interactive, ema_frame_ms);
-        if mapping.render_width != engine.width() || mapping.render_height != engine.height() {
-            engine.resize(mapping.render_width, mapping.render_height);
+        self.pipeline.set_config(req.filters);
+        let resume_mapping = if cooperative && !self.engine.has_valid_frame() {
+            self.cooperative_mapping
+                .filter(|(generation, _)| *generation == req.generation)
+        } else {
+            None
+        };
+        let mapping = resume_mapping
+            .map(|(_, mapping)| mapping)
+            .unwrap_or_else(|| {
+                self.pipeline
+                    .prepare_mapping(w, h, req.interactive, self.ema_frame_ms)
+            });
+        if cooperative {
+            if resume_mapping.is_none() {
+                self.cooperative_compute_ms = 0.0;
+            }
+            self.cooperative_mapping = Some((req.generation, mapping));
         }
-        engine.set_exact_rotation_rad(mapping.exact_rotation_rad);
+        if mapping.render_width != self.engine.width()
+            || mapping.render_height != self.engine.height()
+        {
+            self.engine
+                .resize(mapping.render_width, mapping.render_height);
+        }
+        self.engine
+            .set_exact_rotation_rad(mapping.exact_rotation_rad);
 
         // Sync fractal spec / calculation config (excluding max_iterations handled below).
-        let mut spec = engine.spec().clone();
+        let mut spec = self.engine.spec().clone();
         spec.formula = req.formula;
         spec.mode = req.mode.clone();
         spec.plane = req.plane;
         spec.z0_offset = req.z0_offset;
         spec.bailout_sq = req.calculation.bailout_radius_sq.max(0.0);
         spec.use_periodicity = req.calculation.use_periodicity;
-        engine.set_spec(spec);
+        self.engine.set_spec(spec);
 
         if req.calculation.adaptive_solid_guess {
-            engine.set_adaptive_solid_guess(true);
+            self.engine.set_adaptive_solid_guess(true);
         } else {
-            engine.set_solid_guess_range(req.calculation.solid_guess_range);
+            self.engine
+                .set_solid_guess_range(req.calculation.solid_guess_range);
         }
-        engine.set_force_perturbation(req.calculation.force_perturbation);
+        self.engine
+            .set_force_perturbation(req.calculation.force_perturbation);
 
         // Sync iteration limit smoothly unless invalidated, biased downward, or explicitly manual.
         let target_iter = req.calculation.effective_max_iterations(&req.viewport);
-        let current_iter = last_max_iter.max(1);
+        let current_iter = self.last_max_iter.max(1);
         if req.invalidate
             || req.iter_biased_down
             || req.iter_limit_changed
             || (req.calculation.manual_max_iterations.is_some() && target_iter != current_iter)
         {
-            engine.set_max_iterations(target_iter);
+            self.engine.set_max_iterations(target_iter);
         } else if target_iter > current_iter.saturating_add(current_iter / 4)
             || target_iter < current_iter.saturating_sub(current_iter / 3)
         {
-            engine.update_max_iterations_smooth(target_iter);
+            self.engine.update_max_iterations_smooth(target_iter);
         }
 
         // Sync palette, coloring mode, and phase (deferred until `render_frame_cancellable`).
-        engine.set_coloring_deferred(req.coloring);
-        if req.palette_version != active_palette_ver {
-            active_palette_ver = req.palette_version;
-            engine.set_palette_phase_deferred(req.palette_phase);
-            engine.set_palette_deferred(req.palette.clone());
+        self.engine.set_coloring_deferred(req.coloring);
+        if req.palette_version != self.active_palette_ver {
+            self.active_palette_ver = req.palette_version;
+            self.engine.set_palette_phase_deferred(req.palette_phase);
+            self.engine.set_palette_deferred(req.palette.clone());
         } else {
-            engine.set_palette_phase_deferred(req.palette_phase);
+            self.engine.set_palette_phase_deferred(req.palette_phase);
         }
 
         let mut rect = req.viewport.complex_rect(w, h);
@@ -377,49 +271,73 @@ fn worker_loop(
             rect.half_width *= mapping.base_render_width as f64 / w as f64;
             rect.half_height *= mapping.base_render_height as f64 / h as f64;
         }
-        let budget = if req.interactive {
-            Some(INTERACTIVE_FRAME_BUDGET)
-        } else {
-            None
-        };
 
         let t0 = Instant::now();
-        let stats = engine.render_frame_cancellable(rect.clone(), budget, Some(&cancel_flag));
+        let stats = if cooperative {
+            self.engine.render_frame_cooperative(
+                rect.clone(),
+                budget.expect("cooperative passes are always budgeted"),
+                Some(cancel_flag),
+            )
+        } else {
+            self.engine
+                .render_frame_cancellable(rect.clone(), budget, Some(cancel_flag))
+        };
         let mut was_cancelled = cancel_flag.load(Ordering::Acquire);
+        if cooperative && !self.engine.has_valid_frame() && !was_cancelled {
+            // Keep the previously uploaded texture visible. Image filters must not
+            // inspect the partially reset sample buffers either.
+            self.last_max_iter = stats.max_iterations;
+            self.cooperative_compute_ms += t0.elapsed().as_secs_f64() * 1000.0;
+            rgba.clear();
+            return RenderedFrame {
+                needs_immediate_refine: true,
+                frame: CompletedFrame {
+                    generation: req.generation,
+                    width: w,
+                    height: h,
+                    rgba,
+                    stats: FrameStats {
+                        incomplete: true,
+                        ..stats
+                    },
+                    frame_ms: self.cooperative_compute_ms,
+                    has_pending_work: true,
+                    interrupted: false,
+                    autopilot_score: None,
+                },
+            };
+        }
         let mut autopilot_score = None;
         let mut used_identity_passthrough = false;
         if !was_cancelled {
             let now_blur = Instant::now();
-            let blur_dt = now_blur.duration_since(last_blur_tick).as_secs_f64();
-            last_blur_tick = now_blur;
-            if pipeline.passthrough_if_identity(mapping) {
+            let blur_dt = now_blur.duration_since(self.last_blur_tick).as_secs_f64();
+            self.last_blur_tick = now_blur;
+            if self.pipeline.passthrough_if_identity(mapping) {
                 used_identity_passthrough = true;
             } else {
-                out_pixels.resize(w * h, 0);
-                let _aa_stats = pipeline.apply_full_frame_dt_cancellable(
-                    &engine,
+                self.out_pixels.resize(w * h, 0);
+                let _aa_stats = self.pipeline.apply_full_frame_dt_cancellable(
+                    &self.engine,
                     &rect,
                     req.interactive,
                     mapping,
                     blur_dt,
-                    &mut out_pixels,
-                    Some(&cancel_flag),
+                    &mut self.out_pixels,
+                    Some(cancel_flag),
                 );
                 was_cancelled = cancel_flag.load(Ordering::Acquire);
             }
         }
         if was_cancelled {
-            let no_newer_pending = {
-                let (lock, _) = &*pending;
-                let slot = lock.lock().unwrap_or_else(|e| e.into_inner());
-                slot.is_none() && !shutdown.load(Ordering::Acquire)
-            };
-            if no_newer_pending {
-                let frame = CompletedFrame {
+            return RenderedFrame {
+                needs_immediate_refine: false,
+                frame: CompletedFrame {
                     generation: req.generation,
                     width: w,
                     height: h,
-                    rgba: Vec::new(),
+                    rgba,
                     stats: FrameStats {
                         width: w,
                         height: h,
@@ -431,52 +349,40 @@ fn worker_loop(
                     has_pending_work: false,
                     interrupted: true,
                     autopilot_score: None,
-                };
-                let old_frame = {
-                    let mut slot = completed.lock().unwrap_or_else(|e| e.into_inner());
-                    slot.replace(frame)
-                };
-                if let Some(old) = old_frame {
-                    if !old.rgba.is_empty() {
-                        let mut rslot = recycle_buf.lock().unwrap_or_else(|e| e.into_inner());
-                        *rslot = Some(old.rgba);
-                    }
-                }
-                on_frame_ready();
-            }
-            continue;
+                },
+            };
         }
         if req.autopilot_enabled {
             autopilot_score = Some(score_sample_grid(
-                engine.width(),
-                engine.height(),
-                engine.samples(),
+                self.engine.width(),
+                self.engine.height(),
+                self.engine.samples(),
                 12,
                 12,
             ));
         }
-        let frame_ms = t0.elapsed().as_secs_f64() * 1000.0;
-        ema_frame_ms = if ema_frame_ms == 0.0 {
+        let frame_ms = t0.elapsed().as_secs_f64() * 1000.0
+            + if cooperative {
+                std::mem::take(&mut self.cooperative_compute_ms)
+            } else {
+                0.0
+            };
+        self.ema_frame_ms = if self.ema_frame_ms == 0.0 {
             frame_ms
         } else {
-            ema_frame_ms * 0.75 + frame_ms * 0.25
+            self.ema_frame_ms * 0.75 + frame_ms * 0.25
         };
-        last_max_iter = stats.max_iterations;
+        self.last_max_iter = stats.max_iterations;
 
-        let mut rgba = recycle_buf
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-            .unwrap_or_default();
         let pack_src = if used_identity_passthrough {
-            engine.pixels()
+            self.engine.pixels()
         } else {
-            &out_pixels
+            &self.out_pixels
         };
-        pack_truecolor_to_rgba_parallel(pack_src, &mut rgba, engine.worker_pool());
+        pack_truecolor_to_rgba_parallel(pack_src, &mut rgba, self.engine.worker_pool());
 
-        let engine_pending = engine.has_pending_work();
-        let blur_pending = !pipeline.is_temporal_settled();
+        let engine_pending = self.engine.has_pending_work();
+        let blur_pending = !self.pipeline.is_temporal_settled();
         let needs_immediate_refine =
             req.interactive || stats.incomplete || engine_pending || mapping.dyn_res_divisor > 1;
         let has_pending_work = needs_immediate_refine || blur_pending;
@@ -492,52 +398,30 @@ fn worker_loop(
             autopilot_score,
         };
 
-        let old_frame = {
-            let mut slot = completed.lock().unwrap_or_else(|e| e.into_inner());
-            slot.replace(frame)
-        };
-        if let Some(old) = old_frame {
-            let mut rslot = recycle_buf.lock().unwrap_or_else(|e| e.into_inner());
-            *rslot = Some(old.rgba);
-        }
-
-        on_frame_ready();
-
-        // Automatically run a settled refinement pass if this frame was interactive,
-        // downsampled, timed out, or still has background orbit/interior/blur refinement pending.
-        if needs_immediate_refine || blur_pending {
-            let was_interactive = req.interactive;
-            let mut next = req;
-            next.invalidate = false;
-            next.iter_biased_down = false;
-            next.iter_limit_changed = false;
-            if was_interactive && stats.incomplete {
-                // Keep refining incomplete interactive frames in budgeted slices so the UI
-                // stays responsive instead of blocking on a full unbudgeted pass.
-                next.interactive = true;
-                continue_req = Some((next, Duration::ZERO));
-            } else if needs_immediate_refine {
-                next.interactive = false;
-                let delay = if was_interactive {
-                    // Give the UI thread one-to-two vsync ticks to submit the next zoom frame
-                    // before launching an unbudgeted settled refinement pass.
-                    INTERACTIVE_SETTLE_DELAY
-                } else {
-                    Duration::ZERO
-                };
-                continue_req = Some((next, delay));
-            } else {
-                next.interactive = false;
-                continue_req = Some((next, BLUR_FRAME_DELAY));
-            }
+        RenderedFrame {
+            frame,
+            needs_immediate_refine,
         }
     }
 }
 
-#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "render_native.rs"]
+mod backend;
+#[cfg(target_arch = "wasm32")]
+#[path = "render_browser.rs"]
+mod backend;
+pub use backend::RenderWorker;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "render_browser.rs"]
+mod browser_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+    use std::thread;
 
     #[test]
     fn pack_truecolor_to_rgba_preserves_rgb_and_opaque_alpha() {

@@ -27,11 +27,7 @@ cli = ["export", "dep:clap"]
 
 [dependencies]
 xaos-core = { path = "../xaos-core" }
-eframe = { version = "0.31", default-features = false, features = ["default_fonts", "wgpu", "x11", "wayland"], optional = true }
 egui = { version = "0.31", optional = true }
-muda = { version = "0.17", optional = true }
-rfd = { version = "0.15", optional = true }
-arboard = { version = "3.4", optional = true }
 fluent-bundle = { version = "0.16", optional = true }
 unic-langid = { version = "0.9", optional = true }
 sys-locale = { version = "0.3", optional = true }
@@ -45,6 +41,15 @@ cosmic-text = { version = "0.15", optional = true }
 clap = { version = "4", features = ["derive"], optional = true }
 exr = { version = "1", optional = true }
 image = { version = "0.25", default-features = false, features = ["webp"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "wgpu", "x11", "wayland"], optional = true }
+muda = { version = "0.17", optional = true }
+rfd = { version = "0.15", optional = true }
+arboard = { version = "3.4", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", optional = true }

@@ -106,7 +106,7 @@ A full line-by-line review was conducted across six subsystems:
   - Isolate `BridgeState` (`pending_resolvers`, `clock`, `cached_lines`) per context (`script_ctx` vs `repl_ctx`), sharing only the log buffer; reject or explicitly handle clock-based awaits in REPL when no clock is driving it.
   - Return a `bool` (`found`) from `with_bridge` in `make_line_handle` and invoke `resolvers.resolve.call(...)` after releasing `RefMut`.
   - Store the top-level `JsPromise` on `BoaScriptRuntime` and inspect `promise.state()` for `PromiseState::Rejected(reason)` after `ctx.run_jobs()` in both `load_script_inner` (return `Err`) and `tick` (record `last_error`, log, notify, stop).
-  - Either remove `xaos.setUserFormula` from `types/xaos.d.ts:100` until Plan 08 lands, or register a stub that returns a rejected Promise with a clear `"User formulas are not yet implemented"` error.
+  - Either remove `xaos.setUserFormula` from `types/xaos.d.ts:100` until Plan 09 lands, or register a stub that returns a rejected Promise with a clear `"User formulas are not yet implemented"` error.
 
 ### 0.4 Unbounded Recursion DoS in JSON Parser
 - **File:** `crates/xaos-core/src/scene/json.rs:380-427`

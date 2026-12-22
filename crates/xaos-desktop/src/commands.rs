@@ -1458,6 +1458,37 @@ impl CommandRegistry {
         reg
     }
 
+    /// Commands supported by the initial browser studio.
+    pub fn with_browser_defaults() -> Self {
+        let mut registry = Self::new();
+        for spec in Self::with_defaults().specs {
+            if matches!(
+                spec.command,
+                Command::OpenFile
+                    | Command::SaveSnapshot
+                    | Command::Quit
+                    | Command::CopyCoordinates
+                    | Command::PasteCoordinates
+                    | Command::CopyPositionUrl
+                    | Command::DumpCoordinates
+                    | Command::ToggleFullscreen
+                    | Command::ToggleJsConsole
+                    | Command::ToggleRecording
+                    | Command::ToggleScriptPause
+                    | Command::StopScript
+                    | Command::PlayTutorial(_)
+                    | Command::FocusInspectorTab(InspectorTab::Export)
+                    | Command::Custom(_)
+            ) {
+                continue;
+            }
+            registry
+                .register(spec)
+                .expect("browser commands must register cleanly");
+        }
+        registry
+    }
+
     pub fn register(&mut self, spec: CommandSpec) -> Result<(), CommandError> {
         if spec.id.trim().is_empty() {
             return Err(CommandError::HandlerError(
@@ -1620,12 +1651,12 @@ impl CommandRegistry {
             Command::Quit => Ok(UiEffect::Quit),
             Command::Undo => Ok(UiEffect::UndoResult(session.undo())),
             Command::Redo => Ok(UiEffect::RedoResult(session.redo())),
-            Command::CopyCoordinates => {
-                Ok(UiEffect::CopyCoordinates(session.format_coordinates_compact()))
-            }
-            Command::CopyPositionUrl => {
-                Ok(UiEffect::CopyPositionUrl(encode_position_url(session.state())))
-            }
+            Command::CopyCoordinates => Ok(UiEffect::CopyCoordinates(
+                session.format_coordinates_compact(),
+            )),
+            Command::CopyPositionUrl => Ok(UiEffect::CopyPositionUrl(encode_position_url(
+                session.state(),
+            ))),
             Command::PasteCoordinates => Ok(UiEffect::RequestPasteCoordinates),
             Command::OpenPreferences => Ok(UiEffect::OpenPreferences),
             Command::DumpCoordinates => {
@@ -2277,5 +2308,38 @@ mod tests {
         assert!(hits_ja.iter().any(|s| s.id == "view.reset"));
         let hits_en = reg.search_localized("Reset View", &es);
         assert!(hits_en.iter().any(|s| s.id == "view.reset"));
+    }
+}
+
+#[cfg(test)]
+mod browser_command_tests {
+    use super::*;
+
+    #[test]
+    fn browser_commands_keep_navigation_and_exclude_unavailable_platform_actions() {
+        let registry = CommandRegistry::with_browser_defaults();
+        assert!(registry.get_by_command(&Command::ResetView).is_some());
+        assert!(registry.get_by_command(&Command::ToggleInspector).is_some());
+        assert!(registry
+            .get_by_command(&Command::TogglePaletteCycling)
+            .is_some());
+        for command in [
+            Command::OpenFile,
+            Command::SaveSnapshot,
+            Command::Quit,
+            Command::ToggleJsConsole,
+            Command::ToggleRecording,
+            Command::ToggleFullscreen,
+        ] {
+            assert!(registry.get_by_command(&command).is_none());
+        }
+        for spec in registry.specs() {
+            if let Some(shortcut) = spec.shortcut {
+                assert_eq!(
+                    registry.lookup_shortcut(shortcut, false).unwrap().id,
+                    spec.id
+                );
+            }
+        }
     }
 }

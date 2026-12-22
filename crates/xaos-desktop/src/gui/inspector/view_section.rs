@@ -21,13 +21,15 @@
 
 use egui::{Color32, RichText, Slider, TextEdit};
 use xaos_core::bigfixed::BigFixed;
-use xaos_core::nav::{
-    decode_position_url, encode_position_url, looks_like_position_url, AutopilotPhase,
-    SessionController,
-};
-use xaos_core::viewport::{parse_zoom_target, Viewport, ZoomKinematics, ZoomTarget};
+use xaos_core::nav::{AutopilotPhase, SessionController};
+#[cfg(not(target_arch = "wasm32"))]
+use xaos_core::nav::{decode_position_url, encode_position_url, looks_like_position_url};
+use xaos_core::viewport::{Viewport, ZoomKinematics, ZoomTarget};
+#[cfg(not(target_arch = "wasm32"))]
+use xaos_core::viewport::parse_zoom_target;
 
 use crate::gui::hud::format_magnification;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::gui::platform;
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
 
@@ -249,75 +251,78 @@ impl InspectorSection for ViewInspectorSection {
             }
         });
 
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            if ui
-                .button(loc.text_or("view-copy-coords", "Copy Coords"))
-                .clicked()
-            {
-                let compact = session.format_coordinates_compact();
-                match platform::copy_to_clipboard(&compact) {
-                    Ok(()) => self.set_feedback(
-                        loc.text_or("view-feedback-copied", "Copied to clipboard"),
-                        false,
-                    ),
-                    Err(e) => self.set_feedback(e, true),
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .button(loc.text_or("view-copy-coords", "Copy Coords"))
+                    .clicked()
+                {
+                    let compact = session.format_coordinates_compact();
+                    match platform::copy_to_clipboard(&compact) {
+                        Ok(()) => self.set_feedback(
+                            loc.text_or("view-feedback-copied", "Copied to clipboard"),
+                            false,
+                        ),
+                        Err(e) => self.set_feedback(e, true),
+                    }
                 }
-            }
-            if ui
-                .button(loc.text_or("view-copy-url", "Copy URL"))
-                .clicked()
-            {
-                let url = encode_position_url(session.state());
-                match platform::copy_to_clipboard(&url) {
-                    Ok(()) => self.set_feedback(
-                        loc.text_or("view-feedback-url-copied", "Position URL copied"),
-                        false,
-                    ),
-                    Err(e) => self.set_feedback(e, true),
+                if ui
+                    .button(loc.text_or("view-copy-url", "Copy URL"))
+                    .clicked()
+                {
+                    let url = encode_position_url(session.state());
+                    match platform::copy_to_clipboard(&url) {
+                        Ok(()) => self.set_feedback(
+                            loc.text_or("view-feedback-url-copied", "Position URL copied"),
+                            false,
+                        ),
+                        Err(e) => self.set_feedback(e, true),
+                    }
                 }
-            }
-            if ui
-                .button(loc.text_or("view-paste-coords", "Paste Coords"))
-                .clicked()
-            {
-                match platform::paste_from_clipboard() {
-                    Ok(text) => {
-                        let trimmed = text.trim();
-                        if looks_like_position_url(trimmed) {
-                            match decode_position_url(trimmed) {
-                                Ok(state) => {
-                                    session.restore_state_with_history("Paste Position URL", state);
-                                    let (ncx, ncy) = session.viewport().format_center_coords();
-                                    let nsp = session.viewport().span_x.min(session.viewport().span_y);
-                                    self.sync_from_session(&ncx, &ncy, nsp);
-                                    self.set_feedback(
-                                        loc.text_or(
-                                            "view-feedback-url-loaded",
-                                            "Loaded position URL",
-                                        ),
-                                        false,
-                                    );
+                if ui
+                    .button(loc.text_or("view-paste-coords", "Paste Coords"))
+                    .clicked()
+                {
+                    match platform::paste_from_clipboard() {
+                        Ok(text) => {
+                            let trimmed = text.trim();
+                            if looks_like_position_url(trimmed) {
+                                match decode_position_url(trimmed) {
+                                    Ok(state) => {
+                                        session.restore_state_with_history("Paste Position URL", state);
+                                        let (ncx, ncy) = session.viewport().format_center_coords();
+                                        let nsp = session.viewport().span_x.min(session.viewport().span_y);
+                                        self.sync_from_session(&ncx, &ncy, nsp);
+                                        self.set_feedback(
+                                            loc.text_or(
+                                                "view-feedback-url-loaded",
+                                                "Loaded position URL",
+                                            ),
+                                            false,
+                                        );
+                                    }
+                                    Err(e) => self.set_feedback(format!("Invalid URL: {e}"), true),
                                 }
-                                Err(e) => self.set_feedback(format!("Invalid URL: {e}"), true),
-                            }
-                        } else {
-                            match parse_zoom_target(trimmed) {
-                                Ok(target) => {
-                                    let msg = session.apply_target(target);
-                                    let (ncx, ncy) = session.viewport().format_center_coords();
-                                    let nsp = session.viewport().span_x.min(session.viewport().span_y);
-                                    self.sync_from_session(&ncx, &ncy, nsp);
-                                    self.set_feedback(msg, false);
+                            } else {
+                                match parse_zoom_target(trimmed) {
+                                    Ok(target) => {
+                                        let msg = session.apply_target(target);
+                                        let (ncx, ncy) = session.viewport().format_center_coords();
+                                        let nsp = session.viewport().span_x.min(session.viewport().span_y);
+                                        self.sync_from_session(&ncx, &ncy, nsp);
+                                        self.set_feedback(msg, false);
+                                    }
+                                    Err(e) => self.set_feedback(format!("Invalid clipboard: {e}"), true),
                                 }
-                                Err(e) => self.set_feedback(format!("Invalid clipboard: {e}"), true),
                             }
                         }
+                        Err(e) => self.set_feedback(e, true),
                     }
-                    Err(e) => self.set_feedback(e, true),
                 }
-            }
-        });
+            });
+        }
 
         if let Some((ref msg, is_err)) = self.feedback {
             ui.add_space(4.0);

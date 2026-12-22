@@ -25,5 +25,6 @@ pub mod overlay;
 pub mod palette;
 pub mod scene;
 pub mod scripting;
+pub mod time;
 pub mod viewport;
 pub mod zoom;

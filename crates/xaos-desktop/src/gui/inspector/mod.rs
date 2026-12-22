@@ -86,6 +86,7 @@ pub fn register_default_sections_with_state(
     registry.register_section(Box::new(EffectsStackSection::new()))?;
     registry.register_section(Box::new(CalcInspectorSection::new()))?;
     registry.register_section(Box::new(ExamplesInspectorSection::new(Arc::clone(&script_ui))))?;
+    #[cfg(not(target_arch = "wasm32"))]
     registry.register_section(Box::new(ExportInspectorSection::new(script_ui)))?;
     Ok(())
 }

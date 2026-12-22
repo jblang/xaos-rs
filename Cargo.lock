@@ -1082,6 +1082,7 @@ dependencies = [
  "egui-wgpu",
  "egui-winit",
  "egui_glow",
+ "glow",
  "glutin",
  "glutin-winit",
  "image",
@@ -5214,6 +5215,9 @@ checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 [[package]]
 name = "xaos-core"
 version = "0.1.0"
+dependencies = [
+ "web-time",
+]
 
 [[package]]
 name = "xaos-desktop"
@@ -5241,6 +5245,18 @@ dependencies = [
  "tiny-skia",
  "unic-langid",
  "xaos-core",
+]
+
+[[package]]
+name = "xaos-web"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "xaos-core",
+ "xaos-desktop",
 ]
 
 [[package]]

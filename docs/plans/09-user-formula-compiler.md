@@ -1,4 +1,4 @@
-# Plan 08: User Formula & Ultra Fractal Compiler
+# Plan 09: User Formula & Ultra Fractal Compiler
 
 - **Status:** Planned
 - **References:** `XaoS/src/sffe/*`, `XaoS/src/formeval/*`; [Gnofract 4D (`fract4d_compiler`)](https://github.com/fract4d/gnofract4d) and [Gnofract 4D Formulas](https://github.com/fract4d/formulas)
@@ -13,7 +13,7 @@ This plan replaces XaoS's expression-only `sffe` evaluator with a unified compil
 ### Phased Feature Scope
 
 - **Phase A — Core: Inline Expressions + Ultra Fractal `.ufm` Formula Files**
-  - Inline `userformula` / `userinitial` expressions for quick live editing and XaoS parity (integrated with `.xaos.json` scenes and JS `xaos.setUserFormula(...)` in [06](06-js-scripting-json-scenes-and-tutorials.md)).
+  - Inline `userformula` / `userinitial` expressions for quick live editing and XaoS parity (integrated with `.xaos.json` scenes and JS `xaos.setUserFormula(...)` in [06](06-js-scripting-json-scenes-and-tutorials.md), including the browser runtime from [08](08-web-wasm-platform.md)).
   - Multi-entry **`.ufm`** files with `;` comments and sections: `global:`, `init:`, `loop:`, `bailout:`, `default:`, `switch:`, and `builtin:`.
   - Parameter & UI metadata inside `default:`: `title`, `center`, `magn`, `angle`, `maxiter`, `periodicity`, `heading`/`endheading`, and `param`/`endparam` (`caption`, `default`, `min`, `max`, `enum`, `hint`, `visible`, `enabled`).
   - Core UF language semantics:
@@ -117,6 +117,7 @@ Integration points:
 
 - **UF Semantic Tests:** Explicitly verify `|z|` equals $x^2 + y^2$ while `cabs(z)` equals $\sqrt{x^2 + y^2}$; test implicit type widening, `if`/`elseif`/`else`, `while`/`repeat`, `@param` defaults/enums, `global:` execution once per frame, and `switch:` Mandelbrot↔Julia transitions.
 - **Public Formula Corpus Tests:** Parse and compile standard `.ufm` (and in Phase 4, `.ucl`/`.uxf`) files from [fract4d/formulas](https://github.com/fract4d/formulas); assert `Standard.ufm:Mandelbrot` matches native `mandel` escape counts pixel-for-pixel.
+- **Browser parity:** Verify inline and `.ufm` formulas run through the WASM-safe VM in Plan [08](08-web-wasm-platform.md)'s browser app, with the same scene and scripting behavior as desktop.
 - **VM vs. JIT Equivalence:** Verify `vm.rs` and `jit.rs` produce identical escape counts and final `z` values across test grids for both inline and `.ufm` formulas.
 - **Safety & Error Tests:** Fuzz malformed `.ufm` inputs (`proptest`), verify clear span-located diagnostics, and confirm loop/memory caps abort infinite `while` loops cleanly.
 - **Performance Benchmarks (`criterion`):** Target VM within 3–6× and Cranelift JIT within 1.2–1.5× of hand-written Rust kernels on `z^2 + #pixel` and trig-heavy formulas.

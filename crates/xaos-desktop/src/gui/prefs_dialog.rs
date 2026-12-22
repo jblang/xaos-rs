@@ -24,7 +24,9 @@ use xaos_core::nav::{default_config_path, SessionController, UserConfig};
 use xaos_core::overlay::OverlayScene;
 
 use crate::gui::theme::{apply_studio_theme, StudioTheme};
-use crate::i18n::{Localizer, SUPPORTED_LOCALES};
+use crate::i18n::Localizer;
+#[cfg(feature = "i18n")]
+use crate::i18n::SUPPORTED_LOCALES;
 
 /// Outcome flags emitted by [`show_preferences_dialog`].
 #[derive(Clone, Debug, Default)]
@@ -173,25 +175,28 @@ pub fn show_preferences_dialog(
                         }
                     });
 
-                ui.add_space(10.0);
-                ui.label(localizer.text_or("prefs-locale", "Locale"));
-                let active_code = localizer.active_locale().to_string();
-                let active_name = localizer.active_info().native_name;
-                egui::ComboBox::from_id_salt("prefs_locale_picker")
-                    .width(120.0)
-                    .selected_text(active_name)
-                    .show_ui(ui, |ui| {
-                        for loc in SUPPORTED_LOCALES {
-                            if ui
-                                .selectable_label(loc.code == active_code, loc.native_name)
-                                .clicked()
-                            {
-                                localizer.set_locale(loc.code);
-                                config.locale = loc.code.to_string();
-                                out.locale_changed = Some(loc.code.to_string());
+                #[cfg(feature = "i18n")]
+                {
+                    ui.add_space(10.0);
+                    ui.label(localizer.text_or("prefs-locale", "Locale"));
+                    let active_code = localizer.active_locale().to_string();
+                    let active_name = localizer.active_info().native_name;
+                    egui::ComboBox::from_id_salt("prefs_locale_picker")
+                        .width(120.0)
+                        .selected_text(active_name)
+                        .show_ui(ui, |ui| {
+                            for loc in SUPPORTED_LOCALES {
+                                if ui
+                                    .selectable_label(loc.code == active_code, loc.native_name)
+                                    .clicked()
+                                {
+                                    localizer.set_locale(loc.code);
+                                    config.locale = loc.code.to_string();
+                                    out.locale_changed = Some(loc.code.to_string());
+                                }
                             }
-                        }
-                    });
+                        });
+                }
             });
 
             ui.add_space(8.0);
@@ -211,6 +216,7 @@ pub fn show_preferences_dialog(
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
+                #[cfg(not(target_arch = "wasm32"))]
                 if ui
                     .button(localizer.text_or("prefs-save", "Save Preferences"))
                     .clicked()

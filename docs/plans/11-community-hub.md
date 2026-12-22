@@ -2,7 +2,7 @@
 
 - **Status:** Planned
 - **XaoS References:** `src/ui-mobile/README.md`, `src/ui-mobile/*` (gallery/rooms client), `server/*`
-- **Dependencies:** [01](01-desktop-gui-and-i18n.md) (`InspectorRegistry`, `CommandRegistry`), [06](06-js-scripting-json-scenes-and-tutorials.md) (`.xaos.json` scenes), [07](07-offline-rendering-and-export.md) (PNG thumbnails); optional integration with [09](09-web-wasm-platform.md) and [10](10-mobile-touch-platform.md)
+- **Dependencies:** [01](01-desktop-gui-and-i18n.md) (`InspectorRegistry`, `CommandRegistry`), [06](06-js-scripting-json-scenes-and-tutorials.md) (`.xaos.json` scenes), [07](07-offline-rendering-and-export.md) (PNG thumbnails); optional integration with [08](08-web-wasm-platform.md) and [10](10-mobile-touch-platform.md)
 - **Target Modules:** `crates/xaos-community/`, `crates/xaos-desktop/src/gui/community_panel.rs`
 - **Cargo Features:** strictly opt-in `community` (`reqwest`, `serde`, `serde_json`)
 

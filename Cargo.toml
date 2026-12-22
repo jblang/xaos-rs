@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/xaos-core",
     "crates/xaos-desktop",
+    "crates/xaos-web",
 ]
 
 [workspace.package]

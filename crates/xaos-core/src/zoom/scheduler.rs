@@ -22,8 +22,8 @@
 //! legacy single-threaded scalar priority-queue cliff) while still checking frame deadlines
 //! between passes and between row/column sweeps.
 
+use crate::time::Instant;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
 
 use crate::palette::{FractalSample, SampleAux};
 

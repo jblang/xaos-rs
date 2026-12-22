@@ -2,17 +2,17 @@
 
 - **Status:** Planned
 - **XaoS References:** `src/ui-mobile/*` (touch interaction & compact mobile UI)
-- **Dependencies:** [01](01-desktop-gui-and-i18n.md) (`eframe`/`egui` frontend, `SessionController`), [05](05-navigation-autopilot-and-history.md) (navigation, preferences), [09](09-web-wasm-platform.md) (mobile browsers & `ParallelExecutor`)
+- **Dependencies:** [01](01-desktop-gui-and-i18n.md) (`eframe`/`egui` frontend, `SessionController`), [05](05-navigation-autopilot-and-history.md) (navigation, preferences), [08](08-web-wasm-platform.md) (mobile browsers & `ParallelExecutor`)
 - **Target Modules:** `crates/xaos-mobile/`, responsive layout breakpoints in `crates/xaos-desktop/src/gui/` (or shared `xaos-ui` crate)
 - **Cargo Features:** `mobile` (`android-activity`, touch gesture recognizer)
 
 ## 1. Scope & XaoS Legacy Baseline
 
-XaoS maintains a separate QML-based mobile frontend (`src/ui-mobile/qml/*.qml`) for Android touchscreens. This plan layers **multi-touch navigation and responsive compact layouts** directly on top of the shared `eframe`/`egui` studio from [01](01-desktop-gui-and-i18n.md) and the web runtime from [09](09-web-wasm-platform.md):
+XaoS maintains a separate QML-based mobile frontend (`src/ui-mobile/qml/*.qml`) for Android touchscreens. This plan layers **multi-touch navigation and responsive compact layouts** directly on top of the shared `eframe`/`egui` studio from [01](01-desktop-gui-and-i18n.md) and the web runtime from [08](08-web-wasm-platform.md):
 
 - **Multi-Touch Navigation:** Pinch-to-zoom centered between fingers, two-finger rotation, one-finger drag pan, double-tap zoom in, and optional press-and-hold continuous zoom (mirroring XaoS's signature hold-to-zoom).
 - **Responsive Compact Studio UI:** Adapts the desktop 5-tab Inspector sidebar into a collapsible **bottom-sheet drawer** on narrow viewports, with larger thumb-friendly sliders, touch-sized HUD chips, and safe-area inset handling (notches/gesture bars).
-- **Targets:** Works both in **mobile web browsers** (iOS Safari / Android Chrome via [09](09-web-wasm-platform.md)) and as **native mobile apps** (Android via `winit` + `android-activity` + `cargo-ndk`; future iOS/iPadOS target).
+- **Targets:** Works both in **mobile web browsers** (iOS Safari / Android Chrome via [08](08-web-wasm-platform.md)) and as **native mobile apps** (Android via `winit` + `android-activity` + `cargo-ndk`; future iOS/iPadOS target).
 - **Battery & Thermal Awareness:** Sensible mobile defaults for `Dynamic Resolution`, frame-budget throttling, and core count so phones stay responsive without overheating.
 
 ### Legacy Limitations in XaoS
@@ -52,7 +52,7 @@ flowchart TD
 
 ## 5. Implementation Phases
 
-1. Implement pure-`std` `TouchGestureRecognizer` (`touch.rs`) and wire it into Plan [09](09-web-wasm-platform.md) for immediate testing on mobile Safari and Android Chrome.
+1. Implement pure-`std` `TouchGestureRecognizer` (`touch.rs`) and wire it into Plan [08](08-web-wasm-platform.md) for immediate testing on mobile Safari and Android Chrome.
 2. Add responsive viewport breakpoints, collapsible bottom-sheet Inspector drawer, thumb-friendly control sizing, and safe-area inset support.
 3. Add battery/thermal-aware defaults (dynamic resolution enabled during gestures, capped worker count, suspend/resume pause).
 4. Create `crates/xaos-mobile` Android target using `android-activity` and `cargo-ndk`; validate APK build and real-device multi-touch UX.

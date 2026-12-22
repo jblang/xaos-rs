@@ -2,7 +2,7 @@
 
 - **Status:** Planned
 - **XaoS References:** Extends `xaos.app` WASM deployment and Plan [07](07-offline-rendering-and-export.md) PNG metadata embedding
-- **Dependencies:** [06](06-js-scripting-json-scenes-and-tutorials.md) (`.xaos.json` & `.js` tours), [07](07-offline-rendering-and-export.md) (`png` `zTXt` metadata), [09](09-web-wasm-platform.md) (`wasm32` `+simd128` web app), [12](12-gpu-compute-backend.md) (portable WGSL `f32`/`df64`/`FloatExp32` shaders)
+- **Dependencies:** [06](06-js-scripting-json-scenes-and-tutorials.md) (`.xaos.json` & `.js` tours), [07](07-offline-rendering-and-export.md) (`png` `zTXt` metadata), [08](08-web-wasm-platform.md) (`wasm32` `+simd128` web app), [12](12-gpu-compute-backend.md) (portable WGSL `f32`/`df64`/`FloatExp32` shaders)
 - **Target Modules:** `crates/xaos-core/src/scene/png_cartridge.rs`, `crates/xaos-desktop/src/gui/scene_drop.rs`, `crates/xaos-web/`
 - **Cargo Features:** Pure `std` chunk schema/validation in `xaos-core`; `export` (`png`) on desktop; `wasm` / `gpu-compute` on web
 
@@ -10,7 +10,7 @@
 
 ## 1. Scope & Motivation
 
-Sharing deep-zoom fractals today usually sends either a flat dead image (losing the ability to keep zooming) or a giant fragile URL. Pairing `xaos-rs`'s pure-`std` core with Plan [07](07-offline-rendering-and-export.md) PNG chunks, Plan [09](09-web-wasm-platform.md) WASM, and Plan [12](12-gpu-compute-backend.md) WebGPU turns **every shared PNG image into an executable deep-zoom cartridge** that opens identically in the desktop Studio or a `< 2 MB` static web playground with zero backend server.
+Sharing deep-zoom fractals today usually sends either a flat dead image (losing the ability to keep zooming) or a giant fragile URL. Pairing `xaos-rs`'s pure-`std` core with Plan [07](07-offline-rendering-and-export.md) PNG chunks, Plan [08](08-web-wasm-platform.md) WASM, and Plan [12](12-gpu-compute-backend.md) WebGPU turns **every shared PNG image into an executable deep-zoom cartridge** that opens identically in the desktop Studio or a `< 2 MB` static web playground with zero backend server.
 
 ---
 
@@ -22,7 +22,7 @@ Embed optional, versioned metadata chunks inside standard PNGs (completely invis
 | --- | --- | --- |
 | `xaos.scene` | `zTXt` (compressed) / `iTXt` | Lossless `.xaos.json` scene snapshot (full `BigFixed` decimal coordinates, formula, plane, palette, filters, `max_iterations`). |
 | `xaos.script` | `zTXt` (compressed) / `iTXt` | Optional `.js` animated tour or tutorial script. |
-| `xaos.formula` | `zTXt` (compressed) / `iTXt` | Optional inline or Ultra Fractal `.ufm` source (Plan [08](08-user-formula-compiler.md)). |
+| `xaos.formula` | `zTXt` (compressed) / `iTXt` | Optional inline or Ultra Fractal `.ufm` source (Plan [09](09-user-formula-compiler.md)). |
 
 ### Security & Sandboxing Rules
 
@@ -70,7 +70,7 @@ flowchart LR
 ## 5. Phased Implementation Roadmap
 
 1. **Phase 1 — Cartridge Schema & Desktop Drop Support:** Implement `png_cartridge.rs` validation/parsing, wire Plan 07 PNG export to write `xaos.scene` (plus optional `xaos.script` / `xaos.formula`), and add desktop `.png` drag-and-drop support in `scene_drop.rs`.
-2. **Phase 2 — Static `< 2 MB` WASM Playground:** Ship Plan 09's WASM `+simd128` playground with drag-and-drop cartridge loading, live split-pane JS editor, and `?embed=1` mode.
+2. **Phase 2 — Static `< 2 MB` WASM Playground:** Ship Plan 08's WASM `+simd128` playground with drag-and-drop cartridge loading, live split-pane JS editor, and `?embed=1` mode.
 3. **Phase 3 — WebGPU Compute Backend:** Plug Plan 12's WGSL shaders into `crates/xaos-web` with automatic 3-tier capability detection and fallback.
 4. **Phase 4 — Cartridge Export & Docs Integration:** Add downloadable cartridge PNG export in the browser, verify zero-server static hosting (GitHub Pages / Cloudflare Pages), and add interactive embeds to docs.
 

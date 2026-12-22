@@ -22,19 +22,20 @@ This document covers the `xaos-rs` workspace boundaries, full code layout, core 
 
 ## 1. Workspace Boundaries & Architectural Invariants
 
-The repository is a two-crate Rust workspace. All rendering and image processing run on the CPU; `eframe`/`egui` uses `wgpu` solely to upload and display the completed RGBA texture and Studio UI.
+The repository is a three-crate Rust workspace. All rendering and image processing run on the CPU; `eframe`/`egui` displays the completed RGBA texture and Studio UI through `wgpu` on desktop and WebGL2 in the initial browser frontend.
 
 | Crate | Owns | Dependencies |
 | --- | --- | --- |
-| `xaos-core` | Fractal evaluation (32 formulas, 7 planes), DP zoom reuse, boundary tracing, arbitrary-precision math, perturbation/BLA, palettes, sample/image filters, session/navigation/autopilot state, JSON scene I/O, declarative overlays, and runtime-independent scripting abstractions. | Rust `std` only (zero external crates). |
+| `xaos-core` | Fractal evaluation (32 formulas, 7 planes), DP zoom reuse, boundary tracing, arbitrary-precision math, perturbation/BLA, palettes, sample/image filters, session/navigation/autopilot state, JSON scene I/O, declarative overlays, and runtime-independent scripting abstractions. | Rust `std` only on native targets; target-specific `web-time` on WASM. |
 | `xaos-desktop` | The `xaos-rs` executable, CLI parser, headless `--speedtest` & `eval` modes, `eframe`/`egui` Studio shell, background render thread, command/inspector/overlay/drop registries, clipboard, Fluent i18n, bundled assets, and embedded Boa JS runtime. | `xaos-core` plus optional `eframe`/`egui`, `muda`, `rfd`, `arboard`, `fluent-bundle`/`unic-langid`/`sys-locale`, and `boa_engine`. |
+| `xaos-web` | Browser entry point, Trunk packaging, and the shared studio with cooperative single-threaded rendering. | `xaos-core`, `xaos-desktop` with only `gui`, `eframe`/WebGL2, and `wasm-bindgen`/`web-sys`. |
 
 Four architectural invariants govern the codebase:
 
 1. **Continuous sample caching over RGB framebuffers.** `ZoomEngine` caches double-buffered `FractalSample` values (plus opt-in Structure-of-Arrays `SampleAux` planes) rather than packed RGB pixels. Palette edits, color cycling, smooth-mode toggles, and image-stage filters resolve from cached samples without re-running fractal iterations.
-2. **Immutable snapshot message passing across threads.** `XaosApp` owns `SessionController` on the UI thread; the dedicated `RenderWorker` thread exclusively owns `ZoomEngine` and `FilterPipeline`. The UI submits immutable `RenderRequest` snapshots and receives `CompletedFrame` buffers without sharing mutable engine state.
-3. **Single-file `unsafe` confinement.** Every `unsafe` block in the entire workspace resides inside [`crates/xaos-core/src/zoom/worker_pool.rs`](../crates/xaos-core/src/zoom/worker_pool.rs), behind checked slice/index validation and scoped lifetime guards.
-4. **Non-blocking interactive loop.** Interactive zoom/pan frames operate under a `20 ms` deadline, heavy `BigFixed` reference-orbit builds run asynchronously on a dedicated `OrbitWorker` thread, and incomplete or downsampled frames automatically schedule settled continuation passes without further user input.
+2. **Immutable snapshot message passing across threads.** `XaosApp` owns `SessionController` on the UI thread; on desktop, the dedicated `RenderWorker` thread exclusively owns `ZoomEngine` and `FilterPipeline`. The UI submits immutable `RenderRequest` snapshots and receives `CompletedFrame` buffers without sharing mutable engine state. The browser uses the same snapshots and buffers with a single-threaded renderer advanced once per UI frame.
+3. **Confined `unsafe` boundaries.** The core's unsafe thread-pool operations reside in [`crates/xaos-core/src/zoom/worker_pool.rs`](../crates/xaos-core/src/zoom/worker_pool.rs), behind checked slice/index validation and scoped lifetime guards. The browser serial executor is safe Rust. Native GUI platform code has a separate, documented macOS icon FFI call.
+4. **Non-blocking interactive loop.** Interactive zoom/pan frames operate under a `20 ms` deadline, heavy `BigFixed` reference-orbit builds run asynchronously on a dedicated `OrbitWorker` thread, and incomplete or downsampled frames automatically schedule settled continuation passes without further user input. Browser evaluation uses a cooperative `12 ms` budget with resumable reset rows; reference-orbit setup, individual rows, filters, and uploads can exceed that budget.
 
 ---
 
@@ -88,10 +89,13 @@ Four architectural invariants govern the codebase:
 | [zoom/rows.rs](../crates/xaos-core/src/zoom/rows.rs) | Row evaluation, 7-neighbor solid guessing, neighbor-gated periodicity, `RowBatch` dual stack queue, and horizontal tiling. |
 | [zoom/cols.rs](../crates/xaos-core/src/zoom/cols.rs) | Striped vertical column evaluation into private column-major band buffers, `ColBatch` dual stack queue, and main-thread scatter. |
 | [zoom/transfer.rs](../crates/xaos-core/src/zoom/transfer.rs) | Dirty-gap-bridging `CopySpan` builder, parallel sample/aux copy (with DE rescaling), and nearest-neighbor gap fill. |
-| [zoom/refine.rs](../crates/xaos-core/src/zoom/refine.rs) | Time-sliced 32-row interior refinement on iteration increases and exterior clamping on decreases. |
+| [zoom/refine.rs](../crates/xaos-core/src/zoom/refine.rs) | Time-sliced interior refinement (1-row serial / 32-row parallel slices) on iteration increases and exterior clamping on decreases. |
 | [zoom/keyframe.rs](../crates/xaos-core/src/zoom/keyframe.rs) | Memory-bounded FIFO `KeyframeCache` for rapid zoom-out restoration. |
-| [zoom/orbit_worker.rs](../crates/xaos-core/src/zoom/orbit_worker.rs) | Dedicated `OrbitWorker` thread (`Compute`, `ComputeBest`, `Extend`) and coarse-to-fine reference orbit search. |
-| [zoom/worker_pool.rs](../crates/xaos-core/src/zoom/worker_pool.rs) | Pure-`std` persistent work-stealing `WorkerPool` and the workspace's sole `unsafe` soundness boundary. |
+| [zoom/orbit_worker.rs](../crates/xaos-core/src/zoom/orbit_worker.rs) | Native `OrbitWorker` thread and deferred same-thread browser jobs (`Compute`, `ComputeBest`, `Extend`), plus coarse-to-fine reference orbit search. |
+| [zoom/cooperative.rs](../crates/xaos-core/src/zoom/cooperative.rs) | Deadline-driven initial/reset passes that resume exact sample rows across browser frames. |
+| [zoom/serial_pool.rs](../crates/xaos-core/src/zoom/serial_pool.rs) | Safe serial implementation of the calculation-pool API on WASM. |
+| [time.rs](../crates/xaos-core/src/time.rs) | Native `std::time::Instant` and browser `web_time::Instant` behind the same interface. |
+| [zoom/worker_pool.rs](../crates/xaos-core/src/zoom/worker_pool.rs) | Pure-`std` persistent work-stealing `WorkerPool` and the core's scoped `unsafe` soundness boundary. |
 | [zoom/tests.rs](../crates/xaos-core/src/zoom/tests.rs) | DP reuse, symmetry, btrace, solid guessing, refinement, keyframe, and worker-pool tests. |
 
 #### `palette/` — Coloring, Perceptual Spaces & LUTs
@@ -157,7 +161,9 @@ Four architectural invariants govern the codebase:
 | --- | --- |
 | [gui/mod.rs](../crates/xaos-desktop/src/gui/mod.rs) | GUI module root and `eframe` runner startup. |
 | [gui/app.rs](../crates/xaos-desktop/src/gui/app.rs) | `XaosApp` owning `SessionController`, `RenderWorker`, texture uploads, input handling, and `maybe_submit_render`. |
-| [gui/render_thread.rs](../crates/xaos-desktop/src/gui/render_thread.rs) | `RenderWorker`, `RenderRequest`, `CompletedFrame`, coalescing mailbox, cooperative cancel, and RGBA buffer recycling. |
+| [gui/render_thread.rs](../crates/xaos-desktop/src/gui/render_thread.rs) | Shared `RenderState` pipeline, `RenderRequest`, `CompletedFrame`, RGBA packing, and target-selected `RenderWorker`. |
+| [gui/render_native.rs](../crates/xaos-desktop/src/gui/render_native.rs) | Native render thread, coalescing mailbox, cancellation, refinement pacing, and buffer recycling. |
+| [gui/render_browser.rs](../crates/xaos-desktop/src/gui/render_browser.rs) | Browser animation-frame scheduling with serial cooperative passes and automatic refinement. |
 | [gui/registry.rs](../crates/xaos-desktop/src/gui/registry.rs) | `InspectorRegistry` (8 `InspectorTab`s), `OverlayRegistry` (`CanvasOverlay`), and `DropRegistry` (`DropHandler`). |
 | [gui/tools.rs](../crates/xaos-desktop/src/gui/tools.rs) | Interactive canvas pointer tools (zoom, pan, box zoom, Julia seed pick, orbit pick). |
 | [gui/hud.rs](../crates/xaos-desktop/src/gui/hud.rs) | Non-destructive telemetry HUD, command palette (`Cmd/Ctrl+K`), and floating chrome. |
@@ -267,6 +273,8 @@ When the active `ColoringSpec` needs only `FractalSample`, `curr_aux` and `prev_
 ---
 
 ## 4. Concurrency, Threading & Rendering Lifecycle
+
+The graph below describes native rendering. The browser uses the same render-state and frame interfaces, but `render_browser.rs` advances one cooperative pass per animation frame on the UI thread. Its calculation executor is serial; reference-orbit work is deferred to a subsequent pass on that same thread. The browser keeps the last complete image visible during partial resets, coalesces new camera snapshots until the active frame finishes, and pins the reference orbit and resolution mapping throughout that pass. Dynamic-resolution timing includes the total computation of all reset slices.
 
 ```mermaid
 flowchart LR
@@ -400,7 +408,8 @@ For mathematical/algorithmic constants and precision thresholds, see [algorithms
 
 | Constant | Value | Location | Purpose |
 | --- | --- | --- | --- |
-| `INTERACTIVE_FRAME_BUDGET` | `20 ms` | `gui/render_thread.rs` | Interactive render deadline during active zooming/panning. |
+| Browser `FRAME_BUDGET` | `12 ms` (cooperative) | `gui/render_browser.rs` | Browser evaluation slice; rows, reference work, and filters can exceed it. |
+| `INTERACTIVE_FRAME_BUDGET` | `20 ms` | `gui/render_native.rs` | Interactive render deadline during active zooming/panning. |
 | `WorkerPool` max threads | `16` (`clamp(1, 16)`) | `zoom/worker_pool.rs` | Upper bound on persistent pool threads (workers + caller). |
 | `MAX_KEYFRAMES` / `MAX_KEYFRAME_BYTES` | `8` / `192 MiB` | `zoom/keyframe.rs` | Dual count and memory ceiling on zoom-out keyframe ring. |
 | `HistoryStack` max snapshots | `256` | `nav/history.rs` | Bounded `Arc`-backed undo/redo history depth. |
@@ -476,6 +485,6 @@ An optional local `XaoS/` checkout is ignored by Git and is never required to bu
 
 ## 8. Roadmap & Acknowledgments
 
-The [implementation plans](plans/README.md) cover both completed work and planned capabilities, including the implemented offline image/video export, planned user-defined and Ultra Fractal formula compilation (`setUserFormula`), web/WASM and mobile frontends, and an optional community hub. Plan documents are design records rather than a live completion checklist.
+The [implementation plans](plans/README.md) cover both completed work and planned capabilities, including the implemented offline image/video export, planned user-defined and Ultra Fractal formula compilation (`setUserFormula`), the initial single-threaded web/WASM frontend, planned parallel browser rendering and mobile frontends, and an optional community hub. Plan documents are design records rather than a live completion checklist.
 
 `xaos-rs` builds on Jan Hubička's and Thomas Marsh's XaoS dynamic-programming zooming algorithm, boundary tracing, zoom kinematics, fractal formulas, palettes, examples, tutorials, and translations. The original project is maintained at [xaos-project/XaoS](https://github.com/xaos-project/XaoS).

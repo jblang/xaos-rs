@@ -1618,10 +1618,11 @@ fn pass2_phase2_zoom_engine_invariants() {
 }
 
 #[test]
+#[cfg(not(target_arch = "wasm32"))]
 fn interactive_orbit_update_defers_full_reset_until_settled() {
     use crate::bigfixed::BigFixed;
     use crate::fractal::{FractalMode, PerturbFormula, ReferenceOrbit};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     let cx = BigFixed::from_decimal_str("-1.156961128768182253413", 4).unwrap();
     let cy = BigFixed::from_decimal_str("-0.302246083762273795121", 4).unwrap();
@@ -1648,34 +1649,29 @@ fn interactive_orbit_update_defers_full_reset_until_settled() {
     let _ = engine.render_frame(r0, None);
     assert!(engine.has_valid_frame);
 
-    // Seed background orbit worker with a fresh orbit and mark the previous orbit degraded.
-    engine.prev_ref_exhausted = true;
-    engine.orbit_worker.submit_compute(
+    // Deliver an already completed orbit so this assertion exercises adoption,
+    // independently of how quickly an OS worker happens to be scheduled.
+    let replacement = ReferenceOrbit::compute_for_formula(
         PerturbFormula::Mandel,
-        FractalMode::Parameter,
-        cx,
-        cy,
+        &FractalMode::Parameter,
+        &cx,
+        &cy,
         3048,
         256.0,
+        None,
+    )
+    .unwrap();
+    engine.prev_ref_exhausted = true;
+    engine.orbit_worker = OrbitWorker::with_ready_result(replacement);
+    let st = engine.render_frame(r1.clone(), Some(Duration::from_millis(50)));
+    assert!(
+        !st.used_btrace,
+        "interactive frame receiving new orbit must NOT trigger full-frame btrace reset"
     );
-    let dl = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < dl {
-        // Wait briefly for background compute to finish without consuming it.
-        std::thread::sleep(Duration::from_millis(5));
-        // Poll via an interactive frame once likely ready.
-        let st = engine.render_frame(r1.clone(), Some(Duration::from_millis(50)));
-        if engine.needs_settled_reset {
-            assert!(
-                !st.used_btrace,
-                "interactive frame receiving new orbit must NOT trigger full-frame btrace reset"
-            );
-            assert!(
-                engine.has_pending_work(),
-                "deferred settled reset must report has_pending_work()"
-            );
-            break;
-        }
-    }
+    assert!(
+        engine.has_pending_work(),
+        "deferred settled reset must report has_pending_work()"
+    );
     assert!(
         engine.needs_settled_reset,
         "expected interactive frame to defer orbit reset via needs_settled_reset"
@@ -1683,7 +1679,10 @@ fn interactive_orbit_update_defers_full_reset_until_settled() {
 
     // Settled frame executes the clean reset and clears has_pending_work().
     let st_settled = engine.render_frame(r1, None);
-    assert!(st_settled.used_btrace, "settled frame must execute the deferred clean reset");
+    assert!(
+        st_settled.used_btrace,
+        "settled frame must execute the deferred clean reset"
+    );
     assert!(!engine.needs_settled_reset);
     assert!(ReferenceOrbit::compute_for_formula(
         PerturbFormula::Mandel,
@@ -1833,4 +1832,262 @@ fn incremental_pixel_resolve_matches_full_resolve_bit_for_bit() {
     rect.half_height *= 0.95;
     let _ = engine.render_frame(rect, None);
     assert_matches_full(&mut engine, "aux coloring DP zoom");
+}
+
+#[test]
+fn cooperative_reset_yields_and_matches_complete_samples_and_auxiliary_coloring() {
+    for mode in [
+        OutColorMode::Smooth,
+        OutColorMode::IterPlusImag,
+        OutColorMode::DistanceEst,
+    ] {
+        let spec = FractalSpec {
+            max_iterations: 128,
+            ..Default::default()
+        };
+        let palette = TrueColorPalette::xaos_default();
+        let mut sliced = ZoomEngine::with_spec(65, 49, spec.clone(), palette.clone());
+        sliced.worker_pool = WorkerPool::new(1);
+        let mut complete = ZoomEngine::with_spec(65, 49, spec, palette);
+        let coloring = ColoringSpec {
+            out_mode: mode,
+            ..Default::default()
+        };
+        sliced.set_coloring(coloring);
+        complete.set_coloring(coloring);
+        sliced.set_exact_rotation_rad(0.13);
+        complete.set_exact_rotation_rad(0.13);
+        let rect = Viewport::mandelbrot_default().complex_rect(65, 49);
+        let first = sliced.render_frame_cooperative(rect.clone(), Duration::ZERO, None);
+        assert!(first.incomplete);
+        assert_eq!(first.rows_calculated, 1);
+        assert!(sliced.has_pending_work());
+        let mut passes = 1;
+        while sliced.has_pending_work() && passes < 100 {
+            sliced.render_frame_cooperative(rect.clone(), Duration::ZERO, None);
+            passes += 1;
+        }
+        assert!(
+            !sliced.has_pending_work(),
+            "reset failed to converge for {mode:?}"
+        );
+        assert_eq!(passes, 49);
+        // Compare against exact per-pixel evaluation. Native boundary tracing may
+        // interpolate smooth fractions inside a flat iteration band.
+        let (use_periodicity, tolerance) = complete.effective_periodicity(&rect, 65, 49, false);
+        let evaluator = build_pixel_evaluator(
+            false,
+            complete.spec(),
+            tolerance,
+            rect.origin_x.to_f64(),
+            rect.origin_y.to_f64(),
+            None,
+            0.0,
+            0.0,
+            1.0,
+            None,
+            0.13,
+        );
+        let x_step = rect.width() / 65.0;
+        let y_step = rect.height() / 49.0;
+        let mut expected_samples = Vec::new();
+        let mut expected_aux = Vec::new();
+        for y in 0..49 {
+            for x in 0..65 {
+                let dx = -rect.half_width + x as f64 * x_step;
+                let dy = -rect.half_height + y as f64 * y_step;
+                if coloring.needs_aux() {
+                    let (sample, aux) = if coloring.needs_dist_est() {
+                        evaluator.evaluate_sample_with_de(
+                            dx,
+                            dy,
+                            use_periodicity,
+                            rect.pixel_step(65),
+                        )
+                    } else {
+                        evaluator.evaluate_sample_with_aux(dx, dy, use_periodicity)
+                    };
+                    expected_samples.push(sample);
+                    expected_aux.push(aux);
+                } else {
+                    expected_samples.push(evaluator.evaluate_sample(dx, dy, use_periodicity));
+                }
+            }
+        }
+        complete.curr_samples.copy_from_slice(&expected_samples);
+        for (i, aux) in expected_aux.into_iter().enumerate() {
+            complete.curr_aux.set(i, aux);
+        }
+        complete.resolve_pixels();
+        for (actual, expected) in sliced.samples().iter().zip(complete.samples()) {
+            assert_eq!(actual.iter, expected.iter);
+            assert!(
+                (actual.smooth_frac - expected.smooth_frac).abs() < 1e-5,
+                "mode {mode:?}: actual {actual:?}, expected {expected:?}"
+            );
+        }
+        assert_eq!(sliced.pixels(), complete.pixels(), "coloring {mode:?}");
+    }
+}
+
+#[test]
+fn cooperative_reset_discards_partial_rows_after_view_or_formula_changes_and_cancel() {
+    let mut engine = ZoomEngine::new(
+        48,
+        40,
+        MandelbrotConfig::default(),
+        TrueColorPalette::xaos_default(),
+    );
+    engine.worker_pool = WorkerPool::new(1);
+    let mut rect = Viewport::mandelbrot_default().complex_rect(48, 40);
+    engine.render_frame_cooperative(rect.clone(), Duration::ZERO, None);
+    assert_eq!(engine.cooperative_reset.as_ref().unwrap().next_row, 1);
+    rect.origin_x = rect.origin_x.add_f64(0.3);
+    engine.render_frame_cooperative(rect.clone(), Duration::ZERO, None);
+    assert_eq!(engine.cooperative_reset.as_ref().unwrap().next_row, 1);
+    let mut spec = engine.spec().clone();
+    spec.formula = crate::fractal::FormulaId::Mandel3;
+    engine.set_spec(spec);
+    assert!(engine.cooperative_reset.is_none());
+    let cancel = AtomicBool::new(true);
+    let cancelled = engine.render_frame_cooperative(rect.clone(), Duration::ZERO, Some(&cancel));
+    assert!(cancelled.incomplete);
+    assert_eq!(cancelled.pixels_evaluated, 0);
+    cancel.store(false, Ordering::Relaxed);
+    for _ in 0..40 {
+        engine.render_frame_cooperative(rect.clone(), Duration::ZERO, Some(&cancel));
+    }
+    assert!(!engine.has_pending_work());
+    engine.resize(32, 24);
+    assert!(engine.cooperative_reset.is_none());
+    let frame = engine.render_frame_cooperative(rect, Duration::ZERO, None);
+    assert!(frame.incomplete);
+    assert_eq!((frame.width, frame.height), (32, 24));
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn cooperative_perturbation_pass_pins_reference_until_all_rows_finish() {
+    let mut engine = ZoomEngine::new(
+        48,
+        40,
+        MandelbrotConfig::default(),
+        TrueColorPalette::xaos_default(),
+    );
+    engine.worker_pool = WorkerPool::new(1);
+    engine.set_force_perturbation(true);
+    let rect = Viewport::mandelbrot_default().complex_rect(48, 40);
+    let first = engine.render_frame_cooperative(rect.clone(), Duration::ZERO, None);
+    assert!(first.used_perturbation && first.incomplete);
+    let replacement = engine.cached_orbit.as_ref().unwrap().clone_without_bla();
+    engine.orbit_worker = OrbitWorker::with_ready_result(replacement);
+    for expected_row in 2..=40 {
+        let frame = engine.render_frame_cooperative(rect.clone(), Duration::ZERO, None);
+        assert_eq!(frame.rows_calculated, 1);
+        assert!(
+            engine.orbit_worker.is_in_flight(),
+            "reference adopted before the active reset completed"
+        );
+        if expected_row < 40 {
+            assert_eq!(
+                engine.cooperative_reset.as_ref().unwrap().next_row,
+                expected_row
+            );
+            assert!(frame.incomplete);
+        } else {
+            assert!(!frame.incomplete);
+            assert!(engine.has_valid_frame());
+        }
+    }
+    engine.render_frame_cooperative(rect, Duration::ZERO, None);
+    assert!(!engine.orbit_worker.is_in_flight());
+}
+
+#[test]
+fn cooperative_resets_preserve_the_last_image_until_complete_in_both_precision_modes() {
+    for perturbation in [false, true] {
+        let mut engine = ZoomEngine::new(
+            48,
+            40,
+            MandelbrotConfig::default(),
+            TrueColorPalette::xaos_default(),
+        );
+        engine.worker_pool = WorkerPool::new(1);
+        engine.set_force_perturbation(perturbation);
+        let mut rect = Viewport::mandelbrot_default().complex_rect(48, 40);
+        for _ in 0..40 {
+            engine.render_frame_cooperative(rect.clone(), Duration::ZERO, None);
+        }
+        assert!(engine.has_valid_frame());
+        let visible = engine.pixels().to_vec();
+        engine.invalidate();
+        rect.origin_x = rect.origin_x.add_f64(0.15);
+        for _ in 0..39 {
+            let stats = engine.render_frame_cooperative(rect.clone(), Duration::ZERO, None);
+            assert!(stats.incomplete);
+            assert!(!engine.has_valid_frame());
+            assert_eq!(
+                engine.pixels(),
+                visible,
+                "a partial reset replaced the visible image, perturbation={perturbation}"
+            );
+        }
+        let final_frame = engine.render_frame_cooperative(rect, Duration::ZERO, None);
+        assert!(!final_frame.incomplete);
+        assert!(engine.has_valid_frame());
+        assert_ne!(engine.pixels(), visible);
+    }
+}
+
+#[test]
+fn cooperative_reset_restarts_when_force_perturbation_changes() {
+    let mut engine = ZoomEngine::new(
+        48,
+        40,
+        MandelbrotConfig::default(),
+        TrueColorPalette::xaos_default(),
+    );
+    engine.worker_pool = WorkerPool::new(1);
+    let rect = Viewport::mandelbrot_default().complex_rect(48, 40);
+    engine.render_frame_cooperative(rect.clone(), Duration::ZERO, None);
+    for force in [true, false] {
+        engine.set_force_perturbation(force);
+        assert!(
+            engine.cooperative_reset.is_none(),
+            "precision changes must discard partial samples"
+        );
+        let first = engine.render_frame_cooperative(rect.clone(), Duration::ZERO, None);
+        assert!(first.incomplete);
+        assert_eq!(first.used_perturbation, force);
+        assert_eq!(engine.cooperative_reset.as_ref().unwrap().next_row, 1);
+    }
+}
+
+#[test]
+fn unbudgeted_render_discards_a_partial_cooperative_reset() {
+    let mut engine = ZoomEngine::new(
+        48,
+        40,
+        MandelbrotConfig::default(),
+        TrueColorPalette::xaos_default(),
+    );
+    engine.worker_pool = WorkerPool::new(1);
+    let rect = Viewport::mandelbrot_default().complex_rect(48, 40);
+    assert!(
+        engine
+            .render_frame_cooperative(rect.clone(), Duration::ZERO, None)
+            .incomplete
+    );
+    assert!(!engine.render_frame(rect.clone(), None).incomplete);
+    assert!(
+        engine.cooperative_reset.is_none(),
+        "a completed native pass must retire cooperative progress"
+    );
+    assert!(engine.has_valid_frame());
+    assert!(!engine.has_pending_work());
+    assert!(
+        !engine
+            .render_frame_cooperative(rect, Duration::ZERO, None)
+            .incomplete
+    );
 }

@@ -71,19 +71,21 @@ impl SceneThumbnails {
         };
         if let Some((key, generation)) = &self.pending {
             if frame.generation == *generation {
-                let image = egui::ColorImage::from_rgba_unmultiplied(
-                    [frame.width, frame.height],
-                    &frame.rgba,
-                );
-                if let Some(Ok(texture)) = self.textures.get_mut(key) {
-                    texture.set(image, TextureOptions::LINEAR);
-                } else {
-                    let texture = ctx.load_texture(
-                        format!("scene_thumb_{}", frame.generation),
-                        image,
-                        TextureOptions::LINEAR,
+                if !frame.rgba.is_empty() {
+                    let image = egui::ColorImage::from_rgba_unmultiplied(
+                        [frame.width, frame.height],
+                        &frame.rgba,
                     );
-                    self.textures.insert(key.clone(), Ok(texture));
+                    if let Some(Ok(texture)) = self.textures.get_mut(key) {
+                        texture.set(image, TextureOptions::LINEAR);
+                    } else {
+                        let texture = ctx.load_texture(
+                            format!("scene_thumb_{}", frame.generation),
+                            image,
+                            TextureOptions::LINEAR,
+                        );
+                        self.textures.insert(key.clone(), Ok(texture));
+                    }
                 }
                 if !frame.has_pending_work {
                     self.pending = None;

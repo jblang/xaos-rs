@@ -63,7 +63,7 @@ $$
   - *Period-doubling cascade along the real axis (periods $2, 4, 8, 16\ldots$):* audibly splits into octaves/subharmonics matching the Feigenbaum bifurcation sequence before dissolving into chaotic texture past $c_\infty \approx -1.401155$.
   - *Period-3 island & hyperbolic bulbs:* crisp polyrhythmic chords whose pitch tracks orbit radius and stereo pan tracks $\operatorname{Re}(z_n)$.
   - *Exterior escaping points:* short damped harmonic pluck whose pitch and decay reflect escape iteration and final angle $\arg(z_n)$.
-- **Optional audio backend (`crates/xaos-desktop/src/audio.rs`):** Compiles only behind `--features audio` (`cpal` on desktop; WebAudio `AudioWorklet` on WASM in Plan 09), fed by a lock-free ring buffer from the UI thread.
+- **Optional audio backend (`crates/xaos-desktop/src/audio.rs`):** Compiles only behind `--features audio` (`cpal` on desktop; WebAudio `AudioWorklet` on WASM in Plan 08), fed by a lock-free ring buffer from the UI thread.
 
 ---
 

@@ -137,8 +137,8 @@ await sleep(5.000);
 await xaos.reset();
 await xaos.setPalette({ preset: 0, phase: 0.0000 });
 await xaos.setView({ x: "0", y: "0", span: 5.000000000000e+00 });
-// Note: XaoS usrform requires Plan-08 user formula engine (not yet implemented).
-// Note: XaoS usrform requires Plan-08 user formula engine (not yet implemented).
+// Note: XaoS usrform requires Plan-09 user formula engine (not yet implemented).
+// Note: XaoS usrform requires Plan-09 user formula engine (not yet implemented).
 await sleep(2.959);
 await xaos.setZoomCenter("-0.036363020650572499106", "0.15609214017496222341");
 await xaos.setContinuousZoom(1);
