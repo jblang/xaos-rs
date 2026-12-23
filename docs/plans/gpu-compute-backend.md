@@ -126,7 +126,7 @@ struct FloatExp {
 
 ### Compact `GpuBlaNode` and SIMT divergence adaptations
 
-- **`GpuBlaNode` (32 bytes conformal):** `a_re, a_im, b_re, b_im, r_z_sq, r_z, r_c, _pad` as `f32` (or `FloatExp` radius scale for extreme depths).
+- **`GpuBlaNode` (40 bytes conformal):** `a_re, a_im, b_re, b_im, c_re, c_im, r_z_sq, r_z, r_c, _pad` as `f32` (or `FloatExp` radius scale for extreme depths).
 - **`GpuRealBlaNode` (48 bytes non-conformal):** `a00..a11, b00..b11, r_z_sq, r_z, r_c, _pad` for `Mbar` and `BurningShip`.
 - **Why `btrace` and periodicity are omitted on GPU:** Frontier FIFO queues and diverging cycle-detection branches hurt SIMT warp occupancy more than evaluating 8×8 spatially coherent tiles in lockstep.
 - **Dirty-line dispatch:** Compact `dirty_rows` and `dirty_cols` index lists drive exact GPU workgroups so DP reuse translates straight into skipped GPU compute.

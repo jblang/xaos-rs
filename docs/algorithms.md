@@ -411,14 +411,14 @@ $$u_{n+1,i} = 2 (Z_{n,r} u_{n,i} + Z_{n,i} u_{n,r} + s u_{n,r} u_{n,i}) + \Delta
 
 ### Conformal and non-conformal bilinear approximation (BLA)
 
-Over any segment of $2^L$ iterations where $|\delta z_n|$ remains small relative to $|Z_n|$, a binary tree of linear maps skips $2^L$ steps at once (aligned at $m = \text{ref\_idx} - 1$ in Parameter mode, which skips $Z_0 = 0$, and at $m = \text{ref\_idx}$ in Julia mode):
+Over any segment of $2^L$ iterations where $|\delta z_n|$ remains small relative to $|Z_n|$, a binary tree of low-degree maps skips $2^L$ steps at once (aligned at $m = \text{ref\_idx} - 1$ in Parameter mode, which skips $Z_0 = 0$, and at $m = \text{ref\_idx}$ in Julia mode):
 
 - **Conformal BLA (`Mandel`, `Mandel3..6`, `Mandel9`):**
-  $$\delta z_{n + 2^L} \approx A\,\delta z_n + B\,\delta c, \qquad A, B \in \mathbb{C}$$
-  Leaves use linearization tolerance `BLA_EPS = 1e-7` with $r_{\text{lin}} = \varepsilon\, k_p\, |Z_n|$, where $k_p$ depends on the degree ($2$ for degree 2, falling to $9/502$ for degree 9), $A = f'(Z_n)$, $B = 1$ (Parameter) or $0$ (Julia), $r_z = \max(0, \min(r_{\text{lin}}, \sqrt{R_{\text{bail}}^2} - |Z_n|))$, and $r_c = \infty$. Bottom-up merges ($O(N)$ total) compose:
-  $$A = A_Y A_X, \qquad B = A_Y B_X + B_Y$$
-  $$r_z = \min\!\left(r_{z,X},\ \frac{\text{safety} \cdot r_{z,Y}}{|A_X|}\right), \qquad r_c = \min\!\left(r_{c,X},\ r_{c,Y},\ \frac{\text{safety} \cdot r_{z,Y}}{|B_X|}\right)$$
-  with `safety = 0.49` (Parameter) and **`0.98` (Julia**, where $B = 0$ doubles usable radius per merge). Merged coefficients are capped by `BLA_MAX_COEFF = 1e140`.
+  $$\delta z_{n + 2^L} \approx A\,\delta z_n + C\,\delta z_n^2 + B\,\delta c, \qquad A, B, C \in \mathbb{C}$$
+  The quadratic term isn't part of classic BLA. At the same tolerance `BLA_EPS = 1e-7` ($\varepsilon$), it raises the largest usable $|\delta z|$ from about `4e-7` to above `1e-5`, so far fewer steps are taken one at a time. Leaves use $A = f'(Z_n)$, $C = f''(Z_n) / 2$ and $B = 1$ (Parameter) or $0$ (Julia). Their radius is $r_z = \max(0, \min(|Z_n| \min(\tfrac{1}{2}, \sqrt{\varepsilon / K_p}), \sqrt{R_{\text{bail}}^2} - |Z_n|))$ with $r_c = \infty$. $K_p$ bounds the terms past $\delta z^2$. It is $0$ for degree 2, where the leaf is exact, and grows to $466/9$ for degree 9. Bottom-up merges ($O(N)$ total) compose:
+  $$A = A_Y A_X, \qquad B = A_Y B_X + B_Y, \qquad C = A_Y C_X + C_Y A_X^2$$
+  $$r_z = \min\!\left(r_{z,X},\ r_{\text{reach}},\ \sqrt{\frac{\varepsilon\,|A_Y|}{4\,|C_Y|\,|C_X|}}\right), \qquad r_c = \min\!\left(r_{c,X},\ r_{c,Y},\ \frac{0.019\, r_{z,Y}}{|B_X|},\ \frac{\varepsilon\,|A_Y|}{4\,|C_Y|\,|B_X|}\right)$$
+  where $r_{\text{reach}}$ solves $|A_X|\, r + |C_X|\, r^2 = 0.98\, r_{z,Y}$. The terms with $\varepsilon$ bound what a merge drops. The shares `0.98` and `0.019` keep the first half's result inside the second half's radius. Merged $A$ and $B$ are capped by `BLA_MAX_COEFF = 1e140`. $C$ grows like $A^2$ and only has to stay finite. Distance estimates carry the derivative through a skip as $A + 2C\,\delta z$.
 - **Non-conformal real BLA (`Mbar`, `BurningShip`):**
   $$\begin{pmatrix} \delta x' \\ \delta y' \end{pmatrix} \approx A \begin{pmatrix} \delta x \\ \delta y \end{pmatrix} + B \begin{pmatrix} \delta c_x \\ \delta c_y \end{pmatrix}, \qquad A, B \in \mathbb{R}^{2\times 2}$$
   Bounds operator growth via scaled Frobenius norms $\|A\|_F$ and $\|B\|_F$ (avoiding underflow for small entries). `BurningShip` leaves additionally clamp $r_z \le \min(|Z_r|, |Z_i|)$ so a skip never crosses a fold axis where $|x|$ or $|y|$ changes sign.
@@ -430,7 +430,7 @@ flowchart TD
     Entry -->|"No"| Resc["Rescaled state (u = dz / s, delta = dc / s)"]
 
     Unsc --> BlaU{"Valid BLA skip?"}
-    BlaU -->|"Yes"| JumpU["Apply A*dz + B*dc, advance 2^L steps"]
+    BlaU -->|"Yes"| JumpU["Apply A*dz + C*dz^2 + B*dc, advance 2^L steps"]
     JumpU --> Unsc
     BlaU -->|"No"| EscU{"!(|Z + dz|^2 < bailout)?"}
     EscU -->|"Yes"| Done["Return escape sample"]
@@ -443,7 +443,7 @@ flowchart TD
     StepU --> Unsc
 
     Resc --> BlaR{"Valid rescaled BLA skip?"}
-    BlaR -->|"Yes"| JumpR["Apply A*u + B*delta, advance 2^L steps"]
+    BlaR -->|"Yes"| JumpR["Apply A*u + C*s*u^2 + B*delta, advance 2^L steps"]
     JumpR --> HandOff{"|u * s| >= 1e-110 or non-finite?"}
     BlaR -->|"No"| EscR{"!(|Z + s*u|^2 < bailout)?"}
     EscR -->|"Yes"| Done
@@ -627,8 +627,9 @@ For operational capacity limits (frame budget, thread count, keyframe bytes, JSO
 | `RESCALE_SPAN_THRESHOLD` | `1e-130` | Switch to rescaled perturbation ($u = \delta z / s$). |
 | `UNSCALE_MAG_THRESHOLD` | `1e-110` | Promote from rescaled back to unscaled perturbation. |
 | `RESCALE_HANDBACK_THRESHOLD` | `1e-130` | Hysteresis handback to rescaled space after near-zero rebase. |
-| `BLA_EPS` | `1e-7` | Linearization tolerance for BLA leaf validity radii. |
-| `BLA_MERGE_SAFETY` | `0.49` / `0.98` | Radius shrink factor on BLA merge (Parameter / Julia). |
+| `BLA_EPS` | `1e-7` | Relative error allowed per BLA leaf or merge. |
+| `BLA_MERGE_SAFETY_Z` / `BLA_MERGE_SAFETY_C` | `0.98` / `0.019` | Shares of the second node's radius that $\delta z$ and $\delta c$ may use on a conformal BLA merge. |
+| `RealBlaTable::BLA_MERGE_SAFETY` | `0.49` | The same for `Mbar` and `BurningShip`, for each of $\delta z$ and $\delta c$. |
 | `BLA_MAX_COEFF` | `1e140` | Upper bound on merged BLA coefficients. |
 | `POLE_EPS` | `1e-30` | Denominator pole guard (`Catseye`, `Newton`, `Magnet`). |
 | `CONVERGENCE_EPS_SQ` | `1e-6` | Squared root-convergence threshold for `Newton`/`Newton4`. |

@@ -297,7 +297,7 @@ When the active `ColoringSpec` needs only `FractalSample`, `curr_aux` and `prev_
 - **`ComplexRect` & `Viewport`:** Anchor origin/center in `BigFixed` and store half-extents/spans in `f64` across `[1e-250, 1e4]`.
 - **`ReferenceOrbit`:** Holds interleaved `f64` orbit pairs (`z_re_im: Vec<[f64; 2]>`), precomputed Julia cancellation-free pairs (`z_minus_z0: Vec<[f64; 2]>`), and the live `BigFixed` state `(last_zr, last_zi)` so `extend_cancellable` appends iterations without restarting from $n = 0$. Background extension works on a copy and swaps it in when done. Each extension call allocates one `BigFixedComplexScratch`, which holds four complex registers (`w1..w4`) and the `ComplexOps` temporaries.
 - **`BlaTable` & `RealBlaTable`:** Flat `nodes: Vec<Node>` binary trees with inline level descriptors (`levels: [(u32, u32); MAX_BLA_LEVELS]`, `MAX_BLA_LEVELS = 24`, `num_levels: u8` — covering up to $2^{24}$ orbit steps with zero heap indirection per level) plus top-level `max_r_z_sq: f64` and `max_r_z: f64` fast-reject bounds:
-  - **`BlaNode` (48 bytes, 6 `f64`s):** `a_re`, `a_im`, `b_re`, `b_im`, `r_z`, `r_c` (conformal $\mathbb{C}$ map; unscaled probes compute `r_z * r_z` inline).
+  - **`BlaNode` (64 bytes, 8 `f64`s):** `a_re`, `a_im`, `b_re`, `b_im`, `c_re`, `c_im`, `r_z`, `r_c` (conformal $\mathbb{C}$ map; unscaled probes compute `r_z * r_z` inline).
   - **`RealBlaNode` (88 bytes, 11 `f64`s):** `a00..a11`, `b00..b11`, `r_z_sq`, `r_z`, `r_c` (non-conformal $\mathbb{R}^{2\times 2}$ map for `Mbar` and `BurningShip`).
 - **`ExhaustionTracker`:** Lock-free atomic fast path (`best_iter: AtomicU32`, `hit: AtomicBool`) guarding a mutex-protected deepest exhausted pixel offset `(dx, dy)` so non-exhausted pixels never contend on a lock.
 

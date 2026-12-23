@@ -2134,3 +2134,115 @@ fn mandelbrot_groups_detect_cycles_like_single_points() {
         }
     }
 }
+
+/// One perturbation step of `z^p + c`, summed term by term so tiny deltas keep their precision.
+fn step_delta(p: u32, z: [f64; 2], d: [f64; 2], dc: [f64; 2]) -> [f64; 2] {
+    let mul = |a: [f64; 2], b: [f64; 2]| [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+    // (Z + d)^p - Z^p by Horner's rule in d, with binomial coefficients.
+    let mut coeff = 1.0;
+    let mut z_pow = [1.0, 0.0];
+    let mut sum = [0.0, 0.0];
+    for k in (1..=p).rev() {
+        sum = mul(sum, d);
+        sum = [sum[0] + coeff * z_pow[0], sum[1] + coeff * z_pow[1]];
+        coeff *= f64::from(k) / f64::from(p - k + 1);
+        z_pow = mul(z_pow, z);
+    }
+    let r = mul(sum, d);
+    [r[0] + dc[0], r[1] + dc[1]]
+}
+
+#[test]
+fn bla_skips_match_single_steps_at_the_edge_of_their_radii() {
+    let frac = BigFixed::required_frac_limbs(1e-30);
+    // Bounded points near the edge of each set, so the reference orbits are long.
+    for (formula, p, c) in [
+        (PerturbFormula::Mandel, 2, (-0.745_158_091_292_372, -0.112_574_942_918_377)),
+        (PerturbFormula::Mandel3, 3, (0.35, 0.1)),
+        (PerturbFormula::Mandel4, 4, (0.4, 0.1)),
+        (PerturbFormula::Mandel5, 5, (0.5, 0.1)),
+        (PerturbFormula::Mandel6, 6, (0.5, 0.1)),
+        (PerturbFormula::Mandel9, 9, (0.6, 0.1)),
+    ] {
+        for is_julia in [false, true] {
+            let point = |v| BigFixed::from_f64(v, frac);
+            let mode = if is_julia {
+                FractalMode::Julia {
+                    seed_re: point(c.0),
+                    seed_im: point(c.1),
+                }
+            } else {
+                FractalMode::Parameter
+            };
+            let (x, y) = if is_julia { (0.1, 0.05) } else { c };
+            let (x, y) = (point(x), point(y));
+            let orbit = ReferenceOrbit::compute_for_formula(formula, &mode, &x, &y, 600, 256.0, None)
+                .unwrap();
+            let label = format!("{formula:?} julia={is_julia}");
+            // Quadratic skips reach much farther than the 4e-7 of linear ones.
+            assert!(orbit.bla.max_r_z > 1e-5, "{label}: {}", orbit.bla.max_r_z);
+
+            let first = usize::from(!is_julia);
+            let ref_max = orbit.z_re_im.len() - 1;
+            let mut checked = 0;
+            for start in first..ref_max {
+                for level in 1..10 {
+                    let len = 1usize << level;
+                    if start + len > ref_max {
+                        break;
+                    }
+                    let Some((node, skip)) = orbit.bla.find_unscaled(start, len, 0.0, 0.0) else {
+                        continue;
+                    };
+                    if skip != len {
+                        continue;
+                    }
+                    for (angle, dc_share) in [(0.3_f64, 0.0), (2.0, 0.99), (4.4, 0.5)] {
+                        let r = 0.99 * node.r_z;
+                        let dc_mag = if is_julia { 0.0 } else { dc_share * node.r_c };
+                        let mut d = [r * angle.cos(), r * angle.sin()];
+                        let dc = [dc_mag * angle.sin(), dc_mag * angle.cos()];
+                        let got = node.skip(d[0], d[1], dc[0], dc[1]);
+                        for z in &orbit.z_re_im[start..start + len] {
+                            d = step_delta(p, *z, d, dc);
+                        }
+                        let error = (got.0 - d[0]).hypot(got.1 - d[1]);
+                        let size = node.a_re.hypot(node.a_im) * r
+                            + node.b_re.hypot(node.b_im) * dc_mag;
+                        assert!(
+                            error <= 1e-7 * len as f64 * size,
+                            "{label}: {len} steps from {start}: {error:e} of {size:e}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+            assert!(checked > 100, "{label}: only {checked} skips");
+        }
+    }
+}
+
+#[test]
+fn bla_derivative_matches_a_finite_difference() {
+    let frac = BigFixed::required_frac_limbs(1e-30);
+    let c = (
+        BigFixed::from_f64(-0.745_158_091_292_372, frac),
+        BigFixed::from_f64(-0.112_574_942_918_377, frac),
+    );
+    let orbit = ReferenceOrbit::compute(&c.0, &c.1, 600, 256.0);
+    let mut checked = 0;
+    for start in 1..500 {
+        let Some((node, _)) = orbit.bla.find_unscaled(start, 64, 0.0, 0.0) else {
+            continue;
+        };
+        let (x, y) = (0.7 * node.r_z, -0.6 * node.r_z);
+        let h = 1e-3 * node.r_z;
+        let (hi, lo) = (node.skip(x + h, y, 0.0, 0.0), node.skip(x - h, y, 0.0, 0.0));
+        let expected = ((hi.0 - lo.0) / (2.0 * h), (hi.1 - lo.1) / (2.0 * h));
+        let got = node.derivative(x, y);
+        let error = (got.0 - expected.0).hypot(got.1 - expected.1);
+        assert!(error <= 1e-9 * got.0.hypot(got.1), "skip from {start}: {error:e}");
+        checked += 1;
+    }
+    assert!(checked > 100);
+}

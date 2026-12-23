@@ -296,3 +296,48 @@ Phases 1–3 landed in commit `7c64aa0` (*Implement Phases 1-3 of performance-tu
 - `cargo check -p xaos-desktop --no-default-features` and `--features gui`: clean.
 - ARM64 assembly check (`evaluate_4_samples_unscaled`): pure `.2d` NEON (`fmul.2d`, `fadd.2d`, `fsub.2d`), zero hot-loop stack spills, inline `(offset, len)` BLA probe with 48 B node stride, single `ld1r.2d` interleaved orbit load.
 - Invariants: zero `unsafe` outside `crates/xaos-core/src/zoom/worker_pool.rs`; `crates/xaos-core/Cargo.toml` has zero dependencies.
+
+## Quadratic skips (2026-12-23)
+
+**Status:** implemented on `user-formula-compiler`. `./dev check`, `lint`, `web-check`, `web-build`, `smoke` and `docs` pass. Not yet checked: x86-64 speed, and the picture by eye.
+
+**Problem:** a continuous zoom to `-0.7451580912923720817985245806515183082177268321`, `-0.1125749429183770344951578017081572097495400151` at a span of `5.160913e-38` slowed down in several stretches. Nearly all the time was in the point loops. Orbit and engine work were negligible. Points there took 310–500 single steps, because linear BLA skips need $\lvert \delta z \rvert$ below about `4e-7`.
+
+**Method:** M3, `1600×1000`, 5% zoom per frame, 8 threads, no frame budget, adaptive iteration limit starting at 1,000.
+
+### What was kept
+
+| Change | Result |
+| --- | --- |
+| Skips keep the $\delta z^2$ term, at the same `1e-7` tolerance | Single steps per point fell from 310–497 to 120–201 in the slow stretches. Points whose iteration count differs from no skipping fell from 102–119 to 42–81 of 2,000. |
+| Uneven merge safety, `0.98` for $\delta z$ and `0.019` for $\delta c$, instead of `0.49` for both | About 10–26% less time per point with linear skips. Nearly halved the number of skips. |
+
+Mean frame times by stretch. The new build here still had the four-point loop listed below, which made no measurable difference:
+
+| Span | Before | After |
+| --- | --- | --- |
+| `1e-14` to `2e-16` | 22.8 ms | 12.8 ms |
+| `1e-19` to `1e-20` | 11.8 ms | 8.2 ms |
+| `1e-26` to `4e-28` | 27.8 ms | 15.7 ms |
+| `3e-33` to `5e-34` | 19.5 ms | 11.9 ms |
+| `1e-36` to `6e-38` | 1.13 ms | 1.11 ms |
+| Whole zoom from `1e-13` (1,091 frames) | 17.1 ms, 614 frames over 16 ms | 10.3 ms, 17 frames over 16 ms |
+
+The final code, without that loop, over the whole zoom in three alternating runs: 10.9, 11.0 and 11.7 ms (45–89 frames over 16 ms), against 16.4, 17.8 and 18.1 ms (561–666 frames) before.
+
+### What was tried and dropped
+
+| Experiment | Result |
+| --- | --- |
+| Four-point loop where each point keeps its own place in the orbit | With linear skips, it and the uneven split together gained 3–11% in the slow stretches. With quadratic skips it was no faster than the existing 4→2→1 fallback. |
+| Two variants of when that loop hands points back to the group | No measurable difference |
+| Searching skips from shortest to longest | About 4–10% slower for single and independent points, 0–5% for groups |
+| Grouping the first point of each column band across columns | No gain |
+| Quadratic skips at tolerances of `1e-9` and `1e-11` | More single steps (154–260 and 197–339) but fewer differing points (20–34 and 6–16 of 2,000). Counted only, not timed. |
+
+The machine slowed down during the later comparisons, so small differences could be hidden by noise.
+
+### Remaining leads
+
+- The largest spikes are frames where the iteration limit rises by 25%. At `2.9e-33` the whole screen was inside color, so all 1.6 million points were computed again (360 ms before, 179 ms after, without a frame budget).
+- `RealBlaTable` (`Mbar`, `BurningShip`) still uses linear skips and a merge safety of `0.49`.
