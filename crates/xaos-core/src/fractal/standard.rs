@@ -112,6 +112,15 @@ impl MandelbrotEvaluator {
         self.evaluate(c_re, c_im, check_periodicity)
     }
 
+    pub fn evaluate_8_samples(
+        &self,
+        c_re: [f64; 8],
+        c_im: [f64; 8],
+        check_periodicity: bool,
+    ) -> [FractalSample; 8] {
+        self.evaluate(c_re, c_im, check_periodicity)
+    }
+
     #[inline(always)]
     fn evaluate<const L: usize>(
         &self,

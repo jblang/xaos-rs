@@ -60,6 +60,12 @@ struct ColBatch {
 }
 
 impl ColBatch {
+    /// Whether this point is the last one waiting, so its sample isn't known yet.
+    #[inline(always)]
+    fn is_last(&self, local_ci: usize) -> bool {
+        self.len > 0 && self.local_ci[self.len - 1] == local_ci
+    }
+
     #[inline(always)]
     fn new(evaluator: &PixelEvaluator<'_>) -> Self {
         Self {
@@ -79,7 +85,7 @@ impl ColBatch {
         check_peri: bool,
         evaluator: &PixelEvaluator<'_>,
     ) -> usize {
-        if self.len > 0 && self.local_ci[self.len - 1] == target_ci {
+        if self.is_last(target_ci) {
             self.flush(col_out, dx, check_peri, evaluator)
         } else {
             0
@@ -120,7 +126,7 @@ impl ColBatch {
             return 0;
         }
         if n > 4 {
-            // Only user formulas get here. A repeated point never changes their results.
+            // Only evaluators with eight lanes get here. A repeated point never changes their results.
             let pad = self.dy[0];
             self.dy[n..].fill(pad);
             let batch = evaluator.evaluate_8_samples([dx; 8], self.dy, check_peri);
@@ -228,21 +234,18 @@ fn calculate_columns_stripe(
                         }
                     }
 
+                    // Repeats matter only inside the set, so test for them next to inside points.
+                    // If the point above is still waiting, don't run its group early to find out.
                     let need_peri = use_periodicity
-                        && (is_user_formula
-                            || p_l.is_interior()
+                        && (p_l.is_interior()
                             || p_r.is_interior()
                             || up[lx].is_interior()
                             || up[rx].is_interior()
                             || down[lx].is_interior()
                             || down[rx].is_interior()
-                            || {
-                                evaluated +=
-                                    batch.flush_if_last(prev_ci, col_out, dx, false, evaluator);
-                                evaluated +=
-                                    peri.flush_if_last(prev_ci, col_out, dx, true, evaluator);
-                                col_out[prev_ci].is_interior()
-                            });
+                            || (!batch.is_last(prev_ci)
+                                && !peri.is_last(prev_ci)
+                                && col_out[prev_ci].is_interior()));
 
                     if need_peri {
                         evaluated += peri.push(local_ci, dy, col_out, dx, true, evaluator);

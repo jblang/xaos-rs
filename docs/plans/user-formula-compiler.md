@@ -492,6 +492,70 @@ Frame times for all three steps together, at 800×600 on all threads of an Apple
 
 Full redraws gain only while the view is centered on the axis. Zoom frames gain from symmetry only while the axis is near the view, which is the case for the first part of this test. Not measured on x86-64 or in the browser.
 
+**Zooming in as deep as `f64` allows (2026-12-23):** Mean frame times on an M3 at 1600×1000 with 8 threads, 5% zoom per frame, no frame budget and the adaptive iteration limit starting at 1,000. The target is `-0.74515809129`, `-0.11257494291`, the same as for [deep zooms](perturbation-and-hidpi-performance.md#quadratic-skips-2026-12-23). Both formulas evaluate the same points below a span of 1e-3.
+
+| Span | Built-in `mandel` | Typed `z^2+c` |
+| --- | --- | --- |
+| 1 to 4 | 1.9 ms | 3.8 ms |
+| 0.1 to 1 | 2.0 ms | 6.3 ms |
+| 0.01 to 0.1 | 4.4 ms | 11.3 ms, with one frame of 220 ms |
+| 1e-3 to 0.01 | 7.5 ms | 8.7 ms |
+| 1e-7 to 1e-6 | 9.9 ms | 8.8 ms |
+| 1.7e-10 to 1e-9 | 16.9 ms | 14.2 ms |
+
+Changes to the interpreter's loop, tried on this zoom and on three other formulas. None was kept:
+
+| Experiment | Result |
+| --- | --- |
+| Ignoring lanes that have escaped in the quick test after each step | No measurable gain |
+| Testing for repeated values every eighth step | 14% faster below 1e-9, but up to 27% slower for Burning Ship between 0.01 and 0.1 |
+| Eight steps per block, with both tests collected as masks and read at the end | At most 5% faster for `z^2+c`, up to 17% slower for `z^3+c`, and 12% slower for the five-term formula |
+
+**Points inside the set** explain the gap above a span of 1e-3. In grids of 16,000 points around the target, with a limit of 1,000, they take 78–98% of all steps of `z^2+c` between spans of 0.02 and 3. The built-in kernel skips most of them with its exact test for the main cardioid and the period-2 bulb. The 220 ms frame is one where the iteration limit rises, so every inside point runs again.
+
+- **Earlier repeat test:** Stop when the orbit returns to within $1/N^2$ of a saved value, where $N$ is the iteration limit, and the next return is closer still. No escaping point was misjudged in the grids. It would halve the inside steps at spans of 0.3 to 3, save a quarter at 0.1 and almost nothing below, where the points sit close to the cardioid's edge. Counted only, not built.
+
+**Built-in formulas ran one point at a time.** Between spans of 1.7e-10 and 1e-9, `mandel` took 16.5 ms per frame, but 6.6 ms with the repeat test switched off. To choose whether a point needs that test, `cols.rs` and `rows.rs` looked at whether the point before it was inside the set, which forced the waiting group to run at once. User formulas and perturbation don't make that choice, so they weren't affected.
+
+- **Eight lanes for `mandel`:** no gain while points ran alone. With the repeat test off, 5.2 ms instead of 6.6 ms.
+- **Not forcing the group to run:** when the point before is still waiting, its result counts as unknown and no longer asks for the repeat test. Average ms per frame for `mandel`, over three runs:
+
+| Span | Before | Groups kept, 4 lanes | Groups kept, 8 lanes |
+|---|---|---|---|
+| 0.11–3 | 1.5 | 1.6 | 1.5 |
+| 0.011–0.09 | 3.8 | 3.5 | 3.4 |
+| 1.1e-3–9e-3 | 7.3 | 4.4 | 3.8 |
+| 1.1e-6–9e-6 | 9.4 | 4.3 | 3.7 |
+| 1.7e-10–9e-10 | 16.6 | 6.9 | 5.5 |
+
+Views with many inside points weren't slower either (before and after, eight lanes for `mandel`): the period-3 minibrot's edge at span 5e-4–0.02 went from 7.1 to 4.2 ms, `mandel3` from 2.8 to 2.5, `magnet` from 2.7 to 2.4, and `phoenix` stayed at 11. The number of inside points per frame changed by at most three in 1.6 million, because fewer points get the built-in repeat test, which has a tolerance.
+- **Typed formulas test for repeats only next to inside points, too.** They used to test every point. Pictures are identical, because only exact repeats count. Average ms per frame, three runs:
+
+| View | Before | After |
+|---|---|---|
+| `z^2+c`, zoom at span 0.11–3 | 5.3 | 5.1 |
+| `z^2+c`, zoom at span 1.1e-3–9e-3 | 9.7 | 7.9 |
+| `z^2+c`, zoom at span 1.7e-10–9e-10 | 15.6 | 11.0 |
+| `z^2+c`, period-3 minibrot's edge | 9.2 | 8.0 |
+| `z^3+c`, whole set | 3.0 | 2.8 |
+| Burning Ship, typed | 8.8 | 8.0 |
+| `sin(z)+c` | 1.1 | 1.1 |
+
+The final code over the whole zoom, average ms per frame over three runs:
+
+| Span | `mandel` before | after | `z^2+c` before | after |
+|---|---|---|---|---|
+| 1–4 | 1.4 | 1.5 | 3.8 | 3.9 |
+| 0.1–1 | 1.6 | 1.7 | 6.5 | 6.6 |
+| 0.01–0.1 | 4.2 | 3.0 | 12.0 | 12.4 |
+| 1e-3–0.01 | 7.2 | 3.8 | 9.3 | 7.9 |
+| 1e-6–1e-5 | 9.3 | 3.6 | 9.1 | 7.0 |
+| 1.7e-10–1e-9 | 16.8 | 5.4 | 15.1 | 11.3 |
+
+Both changes are kept. `mandel` uses eight lanes only on ARM: x86-64 without AVX-512 has 16 vector registers instead of 32, and it hasn't been measured there.
+
+**Not planned:** running a built-in's own code when a typed formula is the same. It would bring the built-in's speed and deep zoom to formulas such as `z^2+c`, but the maintainer decided on 2026-12-23 that typed formulas are fast enough without it.
+
 ## Outside this plan
 
 Formula files such as `.ufm` and `.frm`, declared parameters and custom coloring belong to [formula file compatibility](formula-file-compatibility.md).

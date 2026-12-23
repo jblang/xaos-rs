@@ -45,6 +45,12 @@ pub(super) struct RowBatch {
 }
 
 impl RowBatch {
+    /// Whether this point is the last one waiting, so its sample isn't known yet.
+    #[inline(always)]
+    fn is_last(&self, slot: usize) -> bool {
+        self.len > 0 && self.slots[self.len - 1] == slot
+    }
+
     #[inline(always)]
     pub(super) fn new(evaluator: &PixelEvaluator<'_>) -> Self {
         Self {
@@ -64,7 +70,7 @@ impl RowBatch {
         check_peri: bool,
         evaluator: &PixelEvaluator<'_>,
     ) -> usize {
-        if self.len > 0 && self.slots[self.len - 1] == slot {
+        if self.is_last(slot) {
             self.flush(out, y, check_peri, evaluator)
         } else {
             0
@@ -104,7 +110,7 @@ impl RowBatch {
             return 0;
         }
         if n > 4 {
-            // Only user formulas get here. A repeated point never changes their results.
+            // Only evaluators with eight lanes get here. A repeated point never changes their results.
             let pad = self.dx[0];
             self.dx[n..].fill(pad);
             let batch = evaluator.evaluate_8_samples(self.dx, [y; 8], check_peri);
@@ -147,7 +153,6 @@ fn compute_row_samples_inner<const TILE_LOCAL: bool>(
     let mut guessed = 0usize;
     let mut batch = RowBatch::new(evaluator);
     let mut peri = RowBatch::new(evaluator);
-    let is_user_formula = evaluator.is_user_formula();
 
     if let (Some(up), Some(down)) = (up_row, down_row) {
         let n_clean = clean_xs.len();
@@ -187,26 +192,17 @@ fn compute_row_samples_inner<const TILE_LOCAL: bool>(
                     }
                 }
 
+                // Test for repeats only next to inside points, as in the columns.
                 let need_peri = use_periodicity
-                    && (is_user_formula
-                        || p_u.is_interior()
+                    && (p_u.is_interior()
                         || p_d.is_interior()
                         || up[lx].is_interior()
                         || up[rx].is_interior()
                         || down[lx].is_interior()
                         || down[rx].is_interior()
-                        || {
-                            evaluated +=
-                                batch.flush_if_last(prev_slot, out, y_coord, false, evaluator);
-                            evaluated += peri.flush_if_last(
-                                prev_slot,
-                                out,
-                                y_coord,
-                                use_periodicity,
-                                evaluator,
-                            );
-                            out[prev_slot].is_interior()
-                        });
+                        || (!batch.is_last(prev_slot)
+                            && !peri.is_last(prev_slot)
+                            && out[prev_slot].is_interior()));
 
                 if need_peri {
                     evaluated += peri.push(slot, dx, out, y_coord, true, evaluator);

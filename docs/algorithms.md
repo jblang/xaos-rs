@@ -164,7 +164,7 @@ If all 7 counts match:
 - **Interior:** copied directly.
 - **Exterior:** retains the shared `iter` and linearly averages the two adjacent orthogonal `smooth_frac` values: $0.5 \cdot (s_1 + s_2)$.
 
-**Periodicity gating:** When periodicity checking is eligible, it runs for a pixel *only* if at least one of those 7 neighbors is interior. Exterior pixels surrounded purely by exterior neighbors skip cycle detection entirely. User formulas always check, because their test never changes a sample and deciding would break up groups of points.
+**Periodicity gating:** When periodicity checking is eligible, it runs for a pixel *only* if at least one of those 7 neighbors is known to be interior. A neighbor still waiting in a group of points counts as unknown, because evaluating it early would break up the group. Exterior pixels surrounded purely by exterior neighbors skip cycle detection entirely.
 
 **Auxiliary channels:** When exact final orbit state `(z, c)` or analytic DE is active, `guess_range` is forced to `0` so every newly computed pixel carries exact channel data.
 

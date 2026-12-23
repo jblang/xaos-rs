@@ -44,6 +44,11 @@ impl<'a> PixelEvaluator<'a> {
                 evaluator: FormulaEvaluator::User(kernel),
                 ..
             } => kernel.lanes(),
+            Self::Standard {
+                evaluator: FormulaEvaluator::MandelFast(_),
+                plane: PlaneTransform::Mu,
+                ..
+            } if cfg!(target_arch = "aarch64") => 8,
             _ => 4,
         }
     }
@@ -106,6 +111,19 @@ impl<'a> PixelEvaluator<'a> {
         dy: [f64; 8],
         check_periodicity: bool,
     ) -> [FractalSample; 8] {
+        if let Self::Standard {
+            evaluator: FormulaEvaluator::MandelFast(kernel),
+            origin_x,
+            origin_y,
+            plane: PlaneTransform::Mu,
+        } = self
+        {
+            return kernel.evaluate_8_samples(
+                dx.map(|x| origin_x + x),
+                dy.map(|y| origin_y + y),
+                check_periodicity,
+            );
+        }
         let Some((kernel, x, y, valid)) = self.user_points(dx, dy) else {
             return in_fours(dx, dy, |x, y| {
                 self.evaluate_4_samples(x, y, check_periodicity)
