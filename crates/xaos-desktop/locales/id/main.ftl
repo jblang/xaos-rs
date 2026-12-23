@@ -287,6 +287,7 @@ prefs-save = Simpan Preferensi
 prefs-reset = Atur Ulang ke Bawaan
 prefs-saved-toast = Preferensi disimpan ke { $path }
 prefs-save-failed-toast = Gagal menyimpan: { $error }
+prefs-load-failed-toast = Menggunakan pengaturan bawaan. File konfigurasi akan dicadangkan sebelum diganti.
 prefs-reset-toast = Preferensi diatur ulang ke bawaan
 
 # --- Konsol JS & Bilah Pemutaran ---

@@ -287,6 +287,7 @@ prefs-save = 保存偏好设置
 prefs-reset = 恢复默认
 prefs-saved-toast = 偏好设置已保存到 { $path }
 prefs-save-failed-toast = 保存失败：{ $error }
+prefs-load-failed-toast = 正在使用默认设置。配置文件在被替换前会先备份。
 prefs-reset-toast = 偏好设置已恢复默认
 
 # --- JS 控制台与回放栏 ---

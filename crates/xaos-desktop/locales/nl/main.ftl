@@ -287,6 +287,7 @@ prefs-save = Voorkeuren opslaan
 prefs-reset = Standaardwaarden herstellen
 prefs-saved-toast = Voorkeuren opgeslagen in { $path }
 prefs-save-failed-toast = Opslaan mislukt: { $error }
+prefs-load-failed-toast = Standaardinstellingen worden gebruikt. Van het configuratiebestand wordt een back-up gemaakt voordat het wordt vervangen.
 prefs-reset-toast = Voorkeuren hersteld naar standaardwaarden
 
 # --- JS-console en afspeelbalk ---

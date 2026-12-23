@@ -287,6 +287,7 @@ prefs-save = Enregistrer les préférences
 prefs-reset = Réinitialiser par défaut
 prefs-saved-toast = Préférences enregistrées dans { $path }
 prefs-save-failed-toast = Échec de l'enregistrement : { $error }
+prefs-load-failed-toast = Paramètres par défaut utilisés. Le fichier de configuration sera sauvegardé avant d'être remplacé.
 prefs-reset-toast = Préférences réinitialisées par défaut
 
 # --- Console JS & barre de lecture ---

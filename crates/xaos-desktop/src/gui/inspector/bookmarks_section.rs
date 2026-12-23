@@ -29,9 +29,11 @@ use super::scene_gallery::{gallery_layout, thumbnail_card, SceneThumbnails};
 use crate::gui::hud::format_magnification;
 use crate::gui::platform;
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
+use crate::i18n::Localizer;
 
 /// Callback invoked whenever the bookmarks list changes so the host shell can persist `config.toml`.
-pub type BookmarkPersistFn = Arc<dyn Fn(&[Bookmark]) + Send + Sync>;
+/// An error means the change lasts only for this session and is shown to the user.
+pub type BookmarkPersistFn = Arc<dyn Fn(&[Bookmark]) -> Result<(), String> + Send + Sync>;
 
 /// Saved locations rendered as a persistent thumbnail gallery.
 pub struct BookmarksInspectorSection {
@@ -64,9 +66,18 @@ impl BookmarksInspectorSection {
         self.feedback = Some((msg.into(), is_error));
     }
 
-    fn notify_persist(&self, items: &[Bookmark]) {
-        if let Some(ref cb) = self.persist_cb {
-            cb(items);
+    /// Persists `items`, then shows `success` or the localized save error.
+    fn persist(&mut self, items: &[Bookmark], success: String, loc: &Localizer) {
+        match self.persist_cb.as_ref().map_or(Ok(()), |cb| cb(items)) {
+            Ok(()) => self.set_feedback(success, false),
+            Err(e) => self.set_feedback(
+                loc.text_args(
+                    "prefs-save-failed-toast",
+                    "Save failed: { $error }",
+                    &[("error", &e)],
+                ),
+                true,
+            ),
         }
     }
 }
@@ -123,12 +134,10 @@ impl InspectorSection for BookmarksInspectorSection {
                     guard.push(bm);
                     guard.clone()
                 };
-                self.notify_persist(&snapshot);
                 self.bookmark_name_draft.clear();
-                self.set_feedback(
-                    loc.text_args("bookmarks-saved", "Saved '{ $name }'", &[("name", &name)]),
-                    false,
-                );
+                let saved =
+                    loc.text_args("bookmarks-saved", "Saved '{ $name }'", &[("name", &name)]);
+                self.persist(&snapshot, saved, loc);
             }
         });
 
@@ -231,8 +240,8 @@ impl InspectorSection for BookmarksInspectorSection {
                 }
                 guard.clone()
             };
-            self.notify_persist(&snapshot);
-            self.set_feedback(loc.text_or("bookmarks-removed", "Removed bookmark"), false);
+            let removed = loc.text_or("bookmarks-removed", "Removed bookmark");
+            self.persist(&snapshot, removed, loc);
         }
 
         if let Some((ref msg, is_err)) = self.feedback {
@@ -251,8 +260,6 @@ impl InspectorSection for BookmarksInspectorSection {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
-
-    use crate::i18n::Localizer;
 
     fn show_bookmarks(
         ctx: &egui::Context,
@@ -278,6 +285,21 @@ mod tests {
                 });
             },
         );
+    }
+
+    #[test]
+    fn failed_bookmark_save_reports_an_error_instead_of_success() {
+        let localizer = Localizer::for_locale("en-US");
+        let shared = Arc::new(Mutex::new(Vec::new()));
+        let fail: BookmarkPersistFn = Arc::new(|_| Err("disk full".to_string()));
+        let mut gallery = BookmarksInspectorSection::new(Arc::clone(&shared), Some(fail));
+        gallery.persist(&[], "Saved".to_string(), &localizer);
+        let (message, is_error) = gallery.feedback.take().unwrap();
+        assert!(is_error && message.contains("disk full"), "{message}");
+
+        let mut gallery = BookmarksInspectorSection::new(shared, Some(Arc::new(|_| Ok(()))));
+        gallery.persist(&[], "Saved".to_string(), &localizer);
+        assert_eq!(gallery.feedback, Some(("Saved".to_string(), false)));
     }
 
     #[test]

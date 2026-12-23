@@ -287,6 +287,7 @@ prefs-save = Tercihleri Kaydet
 prefs-reset = Varsayılanlara Sıfırla
 prefs-saved-toast = Tercihler kaydedildi: { $path }
 prefs-save-failed-toast = Kaydetme başarısız: { $error }
+prefs-load-failed-toast = Varsayılan ayarlar kullanılıyor. Yapılandırma dosyası değiştirilmeden önce yedeklenecek.
 prefs-reset-toast = Tercihler varsayılanlara sıfırlandı
 
 # --- JS Konsolu ve Oynatma Çubuğu ---

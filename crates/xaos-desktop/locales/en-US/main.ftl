@@ -287,6 +287,7 @@ prefs-save = Save Preferences
 prefs-reset = Reset Defaults
 prefs-saved-toast = Saved preferences to { $path }
 prefs-save-failed-toast = Save failed: { $error }
+prefs-load-failed-toast = Using default settings. Your config file will be backed up before it is replaced.
 prefs-reset-toast = Preferences reset to defaults
 
 # --- JS Console & Playback Bar ---

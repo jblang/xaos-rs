@@ -133,7 +133,7 @@ Four architectural invariants govern the codebase:
 | [nav/autopilot.rs](../crates/xaos-core/src/nav/autopilot.rs) | Sample-space $12\times 12$ tile Shannon-entropy + boundary-density autopilot state machine. |
 | [nav/history.rs](../crates/xaos-core/src/nav/history.rs) | `Arc`-backed `HistoryStack` with gesture coalescing (up to 256 snapshots). |
 | [nav/position_url.rs](../crates/xaos-core/src/nav/position_url.rs) | Shareable URL encoding/decoding of fractal state and precision coordinates. |
-| [nav/config.rs](../crates/xaos-core/src/nav/config.rs) | `UserConfig` TOML-subset persistence and `Bookmark` storage. |
+| [nav/config.rs](../crates/xaos-core/src/nav/config.rs) | `UserConfig` TOML-subset persistence with atomic saves and invalid-file backups, plus `Bookmark` storage. |
 | [overlay/mod.rs](../crates/xaos-core/src/overlay/mod.rs) | Declarative `OverlayScene`, `OverlayPoint`, `GridOverlay` (`BigFixed` ticks), `ToastQueue`, `StatusTelemetry`, orbit/Julia/subtitle/vector primitives. |
 | [overlay/cpu_render.rs](../crates/xaos-core/src/overlay/cpu_render.rs) | Pure-`std` Liang-Barsky clipper and Xiaolin Wu anti-aliased line rasterizer for headless/export overlays. |
 | [scene/mod.rs](../crates/xaos-core/src/scene/mod.rs) | Versioned `.xaos.json` `SceneFile` schema with decimal-string `BigFixed` coordinates. |

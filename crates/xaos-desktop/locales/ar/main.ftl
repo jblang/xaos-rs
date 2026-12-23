@@ -287,6 +287,7 @@ prefs-save = حفظ التفضيلات
 prefs-reset = استعادة الافتراضيات
 prefs-saved-toast = حُفظت التفضيلات في { $path }
 prefs-save-failed-toast = فشل الحفظ: { $error }
+prefs-load-failed-toast = يتم استخدام الإعدادات الافتراضية. سيتم نسخ ملف الإعدادات احتياطيًا قبل استبداله.
 prefs-reset-toast = أُعيدت التفضيلات إلى الإعدادات الافتراضية
 
 # --- وحدة تحكم JS وشريط التشغيل ---

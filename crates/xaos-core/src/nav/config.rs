@@ -19,6 +19,7 @@
 //! Pure-`std` persistent TOML user configuration and curated starter bookmarks.
 
 use std::fs;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use crate::bigfixed::BigFixed;
@@ -74,8 +75,10 @@ fn make_starter_bookmark(name: &str, x_s: &str, y_s: &str, span: f64) -> Bookmar
         .max(BigFixed::required_frac_limbs(span));
     let state = SessionState {
         viewport: Viewport {
-            center_x: BigFixed::from_decimal_str(x_s, frac).unwrap_or_else(|_| BigFixed::zero(frac)),
-            center_y: BigFixed::from_decimal_str(y_s, frac).unwrap_or_else(|_| BigFixed::zero(frac)),
+            center_x: BigFixed::from_decimal_str(x_s, frac)
+                .unwrap_or_else(|_| BigFixed::zero(frac)),
+            center_y: BigFixed::from_decimal_str(y_s, frac)
+                .unwrap_or_else(|_| BigFixed::zero(frac)),
             span_x: span,
             span_y: span,
         },
@@ -99,8 +102,18 @@ impl UserConfig {
     /// Returns four curated starter bookmarks encoded as exact position URLs.
     pub fn default_bookmarks() -> Vec<Bookmark> {
         vec![
-            make_starter_bookmark("Seahorse Valley", "-0.7436438870371587", "0.1318259042053120", 1e-4),
-            make_starter_bookmark("Elephant Valley", "0.281717921930775", "0.5771052841488505", 1e-3),
+            make_starter_bookmark(
+                "Seahorse Valley",
+                "-0.7436438870371587",
+                "0.1318259042053120",
+                1e-4,
+            ),
+            make_starter_bookmark(
+                "Elephant Valley",
+                "0.281717921930775",
+                "0.5771052841488505",
+                1e-3,
+            ),
             make_starter_bookmark("Triple Spiral", "-0.088", "0.654", 5e-2),
             make_starter_bookmark(
                 "Period-3 Needle (1e-40)",
@@ -271,6 +284,24 @@ impl UserConfig {
         Self::from_toml(&text)
     }
 
+    /// Loads `path`, returning defaults plus the reason when an existing file is unusable.
+    /// A missing file is normal and carries no error.
+    pub fn load_or_default(path: &Path) -> (Self, Option<String>) {
+        match fs::read_to_string(path) {
+            Ok(text) => match Self::from_toml(&text) {
+                Ok(cfg) => (cfg, None),
+                Err(e) => (Self::default(), Some(e)),
+            },
+            Err(e) if e.kind() == ErrorKind::NotFound => (Self::default(), None),
+            Err(e) => (
+                Self::default(),
+                Some(format!("failed to read config '{}': {e}", path.display())),
+            ),
+        }
+    }
+
+    /// Atomically replaces `path`, first copying an existing file that does not parse to an
+    /// unused `<name>.invalid[-N]` sibling so falling back to defaults never destroys user data.
     pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
@@ -279,19 +310,40 @@ impl UserConfig {
                 })?;
             }
         }
-        fs::write(path, self.to_toml())
-            .map_err(|e| format!("failed to write config '{}': {e}", path.display()))
+        // Renaming over a symlink would replace the link, so write beside its target.
+        let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        match fs::read(&target) {
+            Ok(old) => {
+                let valid = std::str::from_utf8(&old).is_ok_and(|t| Self::from_toml(t).is_ok());
+                if !valid {
+                    back_up_invalid(&target, &old).map_err(|e| {
+                        format!("failed to back up config '{}': {e}", target.display())
+                    })?;
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(format!(
+                    "refusing to replace unreadable config '{}': {e}",
+                    target.display()
+                ));
+            }
+        }
+        write_atomically(&target, self.to_toml().as_bytes())
+            .map_err(|e| format!("failed to write config '{}': {e}", target.display()))
     }
 
     /// Loads config from [`default_config_path`], gracefully falling back to defaults.
     pub fn load_default() -> Self {
-        let Some(path) = default_config_path() else {
-            return Self::default();
-        };
-        if !path.exists() {
-            return Self::default();
+        Self::load_default_with_error().0
+    }
+
+    /// Like [`Self::load_default`], but also reports why an existing file was ignored.
+    pub fn load_default_with_error() -> (Self, Option<String>) {
+        match default_config_path() {
+            Some(path) => Self::load_or_default(&path),
+            None => (Self::default(), None),
         }
-        Self::load_from_path(&path).unwrap_or_default()
     }
 
     /// Saves config to [`default_config_path`].
@@ -301,6 +353,55 @@ impl UserConfig {
         self.save_to_path(&path)?;
         Ok(path)
     }
+}
+
+fn with_name_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(suffix);
+    path.with_file_name(name)
+}
+
+fn back_up_invalid(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let mut attempt = 0u32;
+    loop {
+        let backup = if attempt == 0 {
+            with_name_suffix(path, ".invalid")
+        } else {
+            with_name_suffix(path, &format!(".invalid-{attempt}"))
+        };
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&backup)
+        {
+            Ok(mut file) => {
+                file.write_all(contents)?;
+                return file.sync_all();
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => attempt += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let tmp = with_name_suffix(path, &format!(".{}.tmp", std::process::id()));
+    let result = (|| {
+        {
+            // Close the handle before renaming, as Windows requires.
+            let mut file = fs::File::create(&tmp)?;
+            if let Ok(meta) = fs::metadata(path) {
+                file.set_permissions(meta.permissions())?;
+            }
+            file.write_all(contents)?;
+            file.sync_all()?;
+        }
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// Resolves the platform-standard path for `xaos-rs/config.toml`.
@@ -417,10 +518,7 @@ fn parse_string(val: &str, lineno: usize) -> Result<String, String> {
                         match chars.next() {
                             Some(h) => hex.push(h),
                             None => {
-                                return Err(format!(
-                                    "line {}: truncated \\u escape",
-                                    lineno + 1
-                                ));
+                                return Err(format!("line {}: truncated \\u escape", lineno + 1));
                             }
                         }
                     }
@@ -474,10 +572,8 @@ mod tests {
 
     #[test]
     fn user_config_save_and_load_temp_file_and_handle_malformed() {
-        let tmp = std::env::temp_dir().join(format!(
-            "xaos_rs_config_test_{}.toml",
-            std::process::id()
-        ));
+        let tmp =
+            std::env::temp_dir().join(format!("xaos_rs_config_test_{}.toml", std::process::id()));
         let cfg = UserConfig::default();
         cfg.save_to_path(&tmp).expect("saves temp config");
         let loaded = UserConfig::load_from_path(&tmp).expect("loads temp config");
@@ -489,13 +585,132 @@ mod tests {
         let _ = fs::remove_file(&tmp);
     }
 
+    /// Fresh directory per test, removed on drop.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("xaos_rs_config_{name}_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn file_names(&self) -> Vec<String> {
+            let mut names: Vec<String> = fs::read_dir(&self.0)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn saving_over_an_invalid_config_keeps_every_original_as_a_backup() {
+        let dir = TempDir::new("invalid");
+        let path = dir.0.join("config.toml");
+        assert_eq!(
+            UserConfig::load_or_default(&path),
+            (UserConfig::default(), None)
+        );
+
+        let mut mine = UserConfig::default();
+        mine.bookmarks[0].name = "Irreplaceable".to_string();
+        let broken = mine.to_toml().replace("show_hud = true", "show_hud = yes");
+        fs::write(&path, &broken).unwrap();
+
+        let (loaded, error) = UserConfig::load_or_default(&path);
+        assert_eq!(loaded, UserConfig::default());
+        assert!(error.unwrap().contains("expected bool"));
+
+        loaded.save_to_path(&path).unwrap();
+        assert_eq!(UserConfig::load_from_path(&path).unwrap(), loaded);
+        assert_eq!(
+            fs::read_to_string(dir.0.join("config.toml.invalid")).unwrap(),
+            broken
+        );
+
+        // A second bad file, here not even UTF-8, must not overwrite the first backup.
+        fs::write(&path, b"\xff\xfe").unwrap();
+        assert!(UserConfig::load_or_default(&path).1.is_some());
+        loaded.save_to_path(&path).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.0.join("config.toml.invalid")).unwrap(),
+            broken
+        );
+        assert_eq!(
+            fs::read(dir.0.join("config.toml.invalid-1")).unwrap(),
+            b"\xff\xfe"
+        );
+
+        // Replacing a valid file leaves neither another backup nor a temporary file.
+        mine.save_to_path(&path).unwrap();
+        assert_eq!(UserConfig::load_from_path(&path).unwrap(), mine);
+        assert_eq!(
+            dir.file_names(),
+            [
+                "config.toml",
+                "config.toml.invalid",
+                "config.toml.invalid-1"
+            ]
+        );
+    }
+
+    #[test]
+    fn saving_refuses_to_replace_an_unreadable_config() {
+        let dir = TempDir::new("unreadable");
+        let path = dir.0.join("config.toml");
+        fs::create_dir(&path).unwrap();
+        assert!(UserConfig::load_or_default(&path).1.is_some());
+        assert!(UserConfig::default().save_to_path(&path).is_err());
+        assert_eq!(dir.file_names(), ["config.toml"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_preserves_symlinks_and_permissions() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = TempDir::new("symlink");
+        let real = dir.0.join("real.toml");
+        let link = dir.0.join("config.toml");
+        UserConfig::default().save_to_path(&real).unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&real, &link).unwrap();
+
+        let cfg = UserConfig {
+            theme: "light".to_string(),
+            ..UserConfig::default()
+        };
+        cfg.save_to_path(&link).unwrap();
+        assert!(fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(UserConfig::load_from_path(&real).unwrap(), cfg);
+        assert_eq!(
+            fs::metadata(&real).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
     #[test]
     fn phase4_empty_bookmarks_round_trip_stays_empty() {
         let mut cfg = UserConfig::default();
         cfg.bookmarks.clear();
         let toml = cfg.to_toml();
         let decoded = UserConfig::from_toml(&toml).expect("parses empty bookmarks");
-        assert!(decoded.bookmarks.is_empty(), "empty bookmarks must not resurrect defaults");
+        assert!(
+            decoded.bookmarks.is_empty(),
+            "empty bookmarks must not resurrect defaults"
+        );
     }
 
     #[test]

@@ -287,6 +287,7 @@ prefs-save = 환경설정 저장
 prefs-reset = 기본값 복원
 prefs-saved-toast = 환경설정을 { $path }에 저장했습니다
 prefs-save-failed-toast = 저장 실패: { $error }
+prefs-load-failed-toast = 기본 설정을 사용합니다. 설정 파일은 교체되기 전에 백업됩니다.
 prefs-reset-toast = 환경설정이 기본값으로 복원되었습니다
 
 # --- JS 콘솔 및 재생 표시줄 ---

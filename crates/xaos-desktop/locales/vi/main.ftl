@@ -287,6 +287,7 @@ prefs-save = Lưu tùy chọn
 prefs-reset = Khôi phục mặc định
 prefs-saved-toast = Đã lưu tùy chọn vào { $path }
 prefs-save-failed-toast = Lưu thất bại: { $error }
+prefs-load-failed-toast = Đang dùng cài đặt mặc định. Tệp cấu hình sẽ được sao lưu trước khi bị thay thế.
 prefs-reset-toast = Đã đặt lại tùy chọn về mặc định
 
 # --- Bảng điều khiển JS & Thanh phát ---

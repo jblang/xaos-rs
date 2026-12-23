@@ -62,6 +62,8 @@ use crate::i18n::SUPPORTED_LOCALES;
 
 const ZEN_HINT_DURATION: Duration = Duration::from_millis(2500);
 const TOAST_DURATION_SECS: f32 = 3.0;
+/// Long enough to read the parse error and backup notice shown at startup.
+const CONFIG_ERROR_TOAST_SECS: f32 = 12.0;
 
 /// Translates an `egui` key press and modifier state into a platform-agnostic [`Shortcut`].
 pub fn translate_egui_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<Shortcut> {
@@ -202,6 +204,15 @@ pub struct XaosApp {
     last_tick: Instant,
 }
 
+/// Saves preferences on desktop. Browser sessions are deliberately in-memory only.
+fn save_config(config: &UserConfig) -> Result<(), String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    config.save_default()?;
+    #[cfg(target_arch = "wasm32")]
+    let _ = config;
+    Ok(())
+}
+
 impl XaosApp {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
@@ -209,7 +220,7 @@ impl XaosApp {
         initial_state: Option<SessionState>,
         initial_script: Option<(String, String)>,
     ) -> Self {
-        let user_config = UserConfig::load_default();
+        let (user_config, config_error) = UserConfig::load_default_with_error();
         let theme = if user_config.theme.eq_ignore_ascii_case("light") {
             StudioTheme::Light
         } else if user_config.theme.eq_ignore_ascii_case("system") {
@@ -252,6 +263,15 @@ impl XaosApp {
         overlay_scene.grid.enabled = user_config.show_grid;
         overlay_scene.hide_messages = user_config.hide_messages;
 
+        if let Some(error) = config_error {
+            let notice = localizer.text_or(
+                "prefs-load-failed-toast",
+                "Using default settings. Your config file will be backed up before it is replaced.",
+            );
+            // Toasts do not wrap, so keep the parse error on its own line.
+            overlay_scene.push_toast(format!("{notice}\n{error}"), CONFIG_ERROR_TOAST_SECS);
+        }
+
         if let Some(target) = initial_target {
             let msg = session.apply_target(target);
             overlay_scene.push_toast(msg, TOAST_DURATION_SECS);
@@ -261,7 +281,7 @@ impl XaosApp {
         let persist_cb: inspector::BookmarkPersistFn = Arc::new(move |items: &[Bookmark]| {
             let mut cfg = UserConfig::load_default();
             cfg.bookmarks = items.to_vec();
-            let _ = cfg.save_default();
+            save_config(&cfg)
         });
 
         let script_ui_state = Arc::new(Mutex::new(ScriptUiState::default()));
@@ -1074,7 +1094,16 @@ impl XaosApp {
                                         }
                                         self.user_config.theme =
                                             self.theme.label().to_ascii_lowercase();
-                                        let _ = self.user_config.save_default();
+                                        if let Err(error) = save_config(&self.user_config) {
+                                            self.overlay_scene.push_toast(
+                                                self.localizer.text_args(
+                                                    "prefs-save-failed-toast",
+                                                    "Save failed: { $error }",
+                                                    &[("error", &error)],
+                                                ),
+                                                TOAST_DURATION_SECS,
+                                            );
+                                        }
                                     }
                                 }
                             });
@@ -1097,7 +1126,16 @@ impl XaosApp {
                                                 self.user_config.bookmarks = bm.clone();
                                             }
                                             self.user_config.locale = loc.code.to_string();
-                                            let _ = self.user_config.save_default();
+                                            if let Err(error) = save_config(&self.user_config) {
+                                                self.overlay_scene.push_toast(
+                                                    self.localizer.text_args(
+                                                        "prefs-save-failed-toast",
+                                                        "Save failed: { $error }",
+                                                        &[("error", &error)],
+                                                    ),
+                                                    TOAST_DURATION_SECS,
+                                                );
+                                            }
                                         }
                                     }
                                 });

@@ -287,6 +287,7 @@ prefs-save = Beállítások mentése
 prefs-reset = Alapértékek visszaállítása
 prefs-saved-toast = Beállítások elmentve ide: { $path }
 prefs-save-failed-toast = A mentés sikertelen: { $error }
+prefs-load-failed-toast = Az alapértelmezett beállítások vannak használatban. A konfigurációs fájlról a lecserélése előtt biztonsági mentés készül.
 prefs-reset-toast = Beállítások visszaállítva az alapértékekre
 
 # --- JS konzol és lejátszási sáv ---

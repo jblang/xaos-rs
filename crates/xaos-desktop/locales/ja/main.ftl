@@ -287,6 +287,7 @@ prefs-save = 環境設定を保存
 prefs-reset = デフォルトに戻す
 prefs-saved-toast = 環境設定を { $path } に保存しました
 prefs-save-failed-toast = 保存に失敗しました：{ $error }
+prefs-load-failed-toast = 既定の設定を使用しています。設定ファイルは置き換え前にバックアップされます。
 prefs-reset-toast = 環境設定をデフォルトに戻しました
 
 # --- JS コンソールと再生バー ---

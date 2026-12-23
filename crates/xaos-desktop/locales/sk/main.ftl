@@ -287,6 +287,7 @@ prefs-save = Uložiť predvoľby
 prefs-reset = Obnoviť predvolené
 prefs-saved-toast = Predvoľby uložené do { $path }
 prefs-save-failed-toast = Uloženie zlyhalo: { $error }
+prefs-load-failed-toast = Používajú sa predvolené nastavenia. Konfiguračný súbor sa pred nahradením zálohuje.
 prefs-reset-toast = Predvoľby obnovené na predvolené hodnoty
 
 # --- Konzola JS a lišta prehrávania ---

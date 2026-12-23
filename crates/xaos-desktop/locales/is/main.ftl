@@ -287,6 +287,7 @@ prefs-save = Vista kjörstillingar
 prefs-reset = Endurstilla sjálfgefið
 prefs-saved-toast = Kjörstillingar vistaðar í { $path }
 prefs-save-failed-toast = Vistun mistókst: { $error }
+prefs-load-failed-toast = Sjálfgefnar stillingar eru notaðar. Stillingaskráin verður afrituð áður en henni er skipt út.
 prefs-reset-toast = Kjörstillingar endurstilltar á sjálfgefið
 
 # --- JS-stjórnborð & spilunarstika ---

@@ -287,6 +287,7 @@ prefs-save = Zapisz preferencje
 prefs-reset = Przywróć domyślne
 prefs-saved-toast = Zapisano preferencje w { $path }
 prefs-save-failed-toast = Zapis nie powiódł się: { $error }
+prefs-load-failed-toast = Używane są ustawienia domyślne. Plik konfiguracji zostanie zarchiwizowany przed zastąpieniem.
 prefs-reset-toast = Przywrócono domyślne preferencje
 
 # --- Konsola JS i pasek odtwarzania ---

@@ -103,6 +103,8 @@ On desktop, open Preferences (`Cmd/Ctrl+,`) to see the path to `config.toml`. It
 
 To reset settings and keep bookmarks, choose **Reset Defaults** and then **Save Preferences**. To back up or transfer both, close the studio and copy `config.toml`. Keep a copy of any existing destination file before restoring a backup, then reopen the studio. The file may be absent until you save preferences or change bookmarks.
 
+If `config.toml` can't be parsed, for example after a hand edit, the studio reports the error and starts with defaults. The next save first copies the original to `config.toml.invalid` (or `config.toml.invalid-1`, and so on) in the same folder. Fix that copy and restore it to recover your bookmarks.
+
 In the [browser studio](../crates/xaos-web/README.md#rendering-and-current-limits), bookmarks and preferences last only for the current session. Reloading the page clears changes.
 
 ## Scenes and Scripting

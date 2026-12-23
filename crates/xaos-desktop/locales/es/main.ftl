@@ -287,6 +287,7 @@ prefs-save = Guardar preferencias
 prefs-reset = Restablecer valores predeterminados
 prefs-saved-toast = Preferencias guardadas en { $path }
 prefs-save-failed-toast = Error al guardar: { $error }
+prefs-load-failed-toast = Se usa la configuración predeterminada. Se hará una copia de seguridad del archivo de configuración antes de reemplazarlo.
 prefs-reset-toast = Preferencias restablecidas a los valores predeterminados
 
 # --- Consola JS y barra de reproducción ---

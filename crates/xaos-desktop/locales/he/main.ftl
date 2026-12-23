@@ -287,6 +287,7 @@ prefs-save = שמור העדפות
 prefs-reset = אפס לברירת מחדל
 prefs-saved-toast = ההעדפות נשמרו אל { $path }
 prefs-save-failed-toast = השמירה נכשלה: { $error }
+prefs-load-failed-toast = נעשה שימוש בהגדרות ברירת המחדל. קובץ התצורה יגובה לפני החלפתו.
 prefs-reset-toast = ההעדפות אופסו לברירת המחדל
 
 # --- מסוף JS וסרגל ניגון ---

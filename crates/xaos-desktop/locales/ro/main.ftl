@@ -287,6 +287,7 @@ prefs-save = Salvare preferințe
 prefs-reset = Resetare la valori implicite
 prefs-saved-toast = Preferințe salvate în { $path }
 prefs-save-failed-toast = Salvarea a eșuat: { $error }
+prefs-load-failed-toast = Se folosesc setările implicite. Fișierul de configurare va fi salvat ca rezervă înainte de înlocuire.
 prefs-reset-toast = Preferințe resetate la valorile implicite
 
 # --- Consolă JS și bară de redare ---

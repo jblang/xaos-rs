@@ -287,6 +287,7 @@ prefs-save = Spara inställningar
 prefs-reset = Återställ standardvärden
 prefs-saved-toast = Sparade inställningar till { $path }
 prefs-save-failed-toast = Kunde inte spara: { $error }
+prefs-load-failed-toast = Standardinställningar används. Konfigurationsfilen säkerhetskopieras innan den ersätts.
 prefs-reset-toast = Inställningar återställda till standardvärden
 
 # --- JS-konsol & uppspelningsrad ---
