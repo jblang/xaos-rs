@@ -131,6 +131,7 @@ Backtracking from the final minimum node classifies every slot as reused or fres
 2. **Generalized symmetry pairing:** Every formula/plane combination declares exact reflection axes (`x_axis`, `y_axis`) and point symmetry (`origin_point`), taking `z0_offset` and Julia seed parity into account:
    - Even-degree Multibrots (`Mandel`, `Mandel4`, `Mandel6`) have origin point symmetry in Julia mode on reflection-preserving planes, and real-axis reflection when the seed is real.
    - Odd-degree Multibrots (`Mandel3`, `Mandel5`, `Mandel9`) have origin point symmetry **only** when the seed is exactly zero, real-axis symmetry for real seeds, and imaginary-axis symmetry for purely imaginary seeds on reflection-preserving planes.
+   - [User formulas](formulas.md#user-formulas) have real-axis symmetry when `FormulaIr::mirrors` can prove it.
    - Whenever a symmetry axis lies inside the viewport, each dirty slot looks for a partner near $2 \cdot \text{axis} - c$, within 2 slots and 2 pixel steps. It copies a clean partner instead of iterating. If both are dirty, one is computed and the other mirrors it. Mirroring must preserve strict coordinate monotonicity (gap $> \text{step} \cdot 10^{-3}$).
    - Axis mirroring is disabled when auxiliary final-$z$ channels (which are signed) or non-zero exact rotation are active. Julia preview thumbnails also exploit `origin_point` symmetry to compute half the grid.
 
@@ -163,7 +164,7 @@ If all 7 counts match:
 - **Interior:** copied directly.
 - **Exterior:** retains the shared `iter` and linearly averages the two adjacent orthogonal `smooth_frac` values: $0.5 \cdot (s_1 + s_2)$.
 
-**Periodicity gating:** When periodicity checking is eligible, it runs for a pixel *only* if at least one of those 7 neighbors is interior. Exterior pixels surrounded purely by exterior neighbors skip cycle detection entirely.
+**Periodicity gating:** When periodicity checking is eligible, it runs for a pixel *only* if at least one of those 7 neighbors is interior. Exterior pixels surrounded purely by exterior neighbors skip cycle detection entirely. User formulas always check, because their test never changes a sample and deciding would break up groups of points.
 
 **Auxiliary channels:** When exact final orbit state `(z, c)` or analytic DE is active, `guess_range` is forced to `0` so every newly computed pixel carries exact channel data.
 

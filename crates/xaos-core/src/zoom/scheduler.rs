@@ -82,7 +82,13 @@ fn calculate_rows_batch(
     stats: &mut FrameStats,
 ) -> bool {
     let num_threads = ctx.pool.num_threads();
-    let use_parallel = num_threads > 1 && (pending_rows.len() >= 12 || ctx.max_iterations >= 1500);
+    let min_rows = if ctx.evaluator.is_user_formula() {
+        4
+    } else {
+        12
+    };
+    let use_parallel =
+        num_threads > 1 && (pending_rows.len() >= min_rows || ctx.max_iterations >= 1500);
 
     if !use_parallel {
         for (i, &ry) in pending_rows.iter().enumerate() {

@@ -1,6 +1,6 @@
 # User formula compiler
 
-- **Status:** Partially completed (phase 1 and steps 1–3 of phase 2 are written, see [results](#results). Steps 4, 5 and 7 of [phase 2](#phase-2-speed) are next)
+- **Status:** Partially completed (phase 1 and steps 1–5 and 7 of [phase 2](#phase-2-speed) are written, see [results](#results). Step 6 and the decision in step 8 wait for an x86-64 machine)
 - **XaoS references:** `XaoS/src/sffe/*`, the SFFE section of `XaoS/src/engine/formulas.cpp`, `uih_sffeset` in `XaoS/src/ui-hlp/ui_helper.cpp`, and the [User Formulas wiki page](https://github.com/xaos-project/XaoS/wiki/User-Formulas)
 - **Dependencies:** [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md)
 - **Follow-up:** [Autodiff perturbation compiler](autodiff-perturbation-compiler.md) holds the detailed design for phase 3. [Formula file compatibility](formula-file-compatibility.md) covers Ultra Fractal and Fractint files
@@ -156,7 +156,7 @@ The image mirrors when conjugating `z`, `c` and `p` conjugates the result. Call 
 | --- | --- |
 | `z`, `c`, `p`, `n` | Always |
 | Constant | Its imaginary part is zero |
-| `+`, `-`, `*`, `/`, negation, integer powers, fused operations | Every operand is |
+| `+`, `-`, `*`, `/`, negation, integer powers, fused operations except $a + ib$ | Every operand is |
 | `re`, `abs`, `rabs` | The operand is |
 | `exp`, `sin`, `cos`, `tan`, `cot`, `sinh`, `cosh`, `tanh`, `coth` | The operand is |
 | `im` | Never in the first version. Its sign flips, which needs a second class of values |
@@ -264,7 +264,7 @@ Add a `User` variant to `FormulaEvaluator`, borrowing either the interpreter pro
 | Orbit coloring modes | Yes, through the auxiliary versions |
 | Planes, rotation, `z0_offset`, Julia mode and Explorer, orbit inspector | Yes. `z0_offset` applies only with an empty initial value |
 | Solid guessing | Same rules as other untraced formulas |
-| Symmetry | None yet. [Step 7 of phase 2](#mirror-symmetry-step-7) derives it across the real axis for formulas that qualify |
+| Symmetry | Across the real axis, for [formulas that qualify](#mirror-symmetry-step-7) |
 | Boundary tracing | No. Tracing can fill over small islands |
 | Periodicity checks | Only for formulas that don't use `n`, `p` or `rand`, since those can revisit a `z` without repeating. They wait for `z` to repeat exactly, so they never change the image and also work in Julia mode |
 | Distance estimation and deep zoom | From phase 3, for formulas that qualify |
@@ -297,7 +297,7 @@ Improve the interpreter first. That also helps the browser, where native code ca
 9. **Bakeoff:** Build the Cranelift entry of the [comparison](#code-generator-bakeoff), and the dynasm-rs entry only if Cranelift falls short.
 10. **Native code:** Extend the winner to all of `FormulaIr`, including the auxiliary versions. Add background compilation, switching, caching and fallback.
 
-Steps 1–3 are done. Steps 4, 5 and 7 need only the Mac and don't depend on each other, though profiling first shows what the others can gain. Step 6 can't be measured on the Mac.
+Steps 1–5 and 7 are done. Step 6 can't be measured on the Mac.
 
 For step 8, `xaos-rs` has never run on the Intel or AMD machine. Run `./dev doctor` and `./dev check` there first, then each speed test:
 
@@ -428,6 +428,42 @@ Lanes run in lockstep, so a point that has escaped is still computed until its w
 - **Frame throughput:** Zooming `z^2+c` ran 269 million steps in 90 frames, about 130 for each evaluated point. At 1.5 ms a frame that is about 2,000 million steps per second on all threads. A full redraw ran 8.4 million steps, in 3.9 ms. One thread reached about 800 million per second in the eight-lane prototype, on orbits of up to 1,000 steps. The frame times are from the step 2 table, because the counters slowed the run. Where the rest of the time goes has not been profiled. That is step 4.
 - **Distance to the built-in kernels:** By the step 1 table, the built-in kernels run about 1,110, 620 and 1,060 million steps per second on `z^2+c`, `z^3+c` and Burning Ship. The eight-lane prototype reached about 800, 570 and 440.
 - **Not pursued:** Another way of dispatching operations, because that cost is already spread over eight points. Sixteen lanes, which were slower. Fused multiply-add, which changes results.
+
+**Phase 2, steps 4, 5 and 7 (2026-12-23):** All three gave measurable gains and stay.
+
+*Step 4, profile.* On one thread, zooming `z^2+c` already ran about 830 million steps per second, so the loop took nearly all of the time. The loss was in sharing work between threads: eight threads (four fast and four slow cores) were only 2.3 times faster than one, and two threads 1.3 times. Full redraws scaled 4.4 times. Two causes were specific to user formulas and are fixed for them only:
+
+- **Points evaluated alone:** Columns are split into bands for the threads, and the first point of a band can't be guessed. Inside the set the points below it can, so it was evaluated alone. The choice of whether to test for repeated values also forced single points. Together they took 28% of the interpreter's time with eight threads. These points are now grouped across columns, and leftover groups of an arithmetic formula are filled up.
+- **Work kept on one thread:** Passes with fewer than 12 rows or 8 columns weren't shared. For user formulas the limits are now 4 and 2. This matters most with symmetry, which halves the number of rows. Without this change symmetry made zooming slower.
+
+The built-in formulas keep their limits of 12 and 8. In a zoom of `mandel` with eight threads, the workers waited most of the time, so lower limits may help there too. That has not been tried.
+
+*Step 5, path of `z`.* The last operation writes straight into `z` unless the formula reads `p`, and `n` is written only when it is read.
+
+| Formula, one thread | Before | After | Compared with the built-in kernel |
+| --- | --- | --- | --- |
+| `z^2+c` | 481 | 599 | 1.8 times slower |
+| `z^3+c` | 295 | 333 | 2.0 times slower |
+| `(abs(re(z))+i*abs(im(z)))^2+c` | 226 | 249 | 4.4 times slower |
+| `(z^5)+((0.8+0.4i)*(z^4))+z+c` | 105 | 110 | |
+| `cosh(z^3+c)sinh(z^1.2)+c` | 16 | 16 | |
+| `sin(z)+c` | 84 | 86 | |
+
+The numbers are million steps per second with four lanes, from `formula_speed`.
+
+*Step 7, symmetry.* Formulas that qualify mirror across the real axis, with the same conditions as `mandel`. A test compares orbits of conjugate points for 400 formulas, and others compare mirrored frames with direct evaluation. The vectorized functions of the browser build also keep conjugates exactly. Boundary tracing is still off, and auxiliary coloring and rotation switch mirroring off, as for built-in formulas.
+
+Frame times for all three steps together, at 800×600 on all threads of an Apple M3, as medians of four alternating runs of `user_formula_frame_speed`:
+
+| Formula | Full redraw before | Full redraw after | Zoom frame before | Zoom frame after |
+| --- | --- | --- | --- | --- |
+| `z^2+c` | 3.9 ms | 2.0 ms | 1.5 ms | 1.1 ms |
+| `z^3+c` | 4.6 ms | 2.4 ms | 1.5 ms | 1.2 ms |
+| `(abs(re(z))+i*abs(im(z)))^2+c` | 7.2 ms | 7.0 ms | 2.0 ms | 1.7 ms |
+| `(z^5)+((0.8+0.4i)*(z^4))+z+c` | 2.5 ms | 2.6 ms | 0.9 ms | 0.8 ms |
+| `sin(z)+c` | 5.2 ms | 2.8 ms | 1.3 ms | 1.2 ms |
+
+Full redraws gain only while the view is centered on the axis. Zoom frames gain from symmetry only while the axis is near the view, which is the case for the first part of this test. Not measured on x86-64 or in the browser.
 
 ## Outside this plan
 

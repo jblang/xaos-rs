@@ -22,7 +22,7 @@
 //! that don't change during an orbit are computed once before the loop.
 
 use super::error::FormulaErrorKind;
-use super::ir::{FormulaIr, Function, Input, Op, ValueType};
+use super::ir::{FormulaIr, Function, Input, Op, ValueId, ValueType};
 use super::math::{self, random, Complex};
 
 type Reg = u8;
@@ -136,6 +136,8 @@ pub(super) struct Program {
     seed: u64,
     /// Only arithmetic, so eight points take little longer than four.
     arithmetic: bool,
+    reads_p: bool,
+    reads_n: bool,
 }
 
 impl Program {
@@ -168,6 +170,8 @@ impl Program {
             registers: FIRST_FREE,
             seed,
             arithmetic: false,
+            reads_p: ir.reads(Input::P),
+            reads_n: ir.reads(Input::N),
         };
         let mut regs: Vec<Reg> = vec![0; values.len()];
 
@@ -198,6 +202,7 @@ impl Program {
         }
 
         let mut free: Vec<Reg> = Vec::new();
+        let mut last_computed = None;
         for (i, v) in values.iter().enumerate() {
             if !varies[i] || matches!(v.op, Op::Input(_)) {
                 continue;
@@ -225,8 +230,16 @@ impl Program {
             let real = v.ty == ValueType::Real;
             program.body.push(Instruction { code, out, real });
             regs[i] = out;
+            last_computed = Some(i as ValueId);
         }
         program.result = regs[ir.result() as usize];
+        // The last operation can replace `z` directly, unless the old `z` becomes `p`.
+        if let Some(last) = program.body.last_mut() {
+            if last_computed == Some(ir.result()) && !program.reads_p {
+                last.out = REG_Z;
+                program.result = REG_Z;
+            }
+        }
         program.arithmetic = !program.body.iter().any(|i| {
             matches!(
                 i.code,
@@ -328,11 +341,18 @@ impl Program {
         let mut iteration = 0;
         while remaining > 0 && iteration < max_iterations {
             iteration += 1;
-            m.set_step(iteration);
+            m.step = iteration;
+            if self.reads_n {
+                m.set_step(iteration);
+            }
             m.run(&self.body);
             let z = m.regs[usize::from(self.result) & (R - 1)];
-            m.regs[usize::from(REG_P)] = m.regs[usize::from(REG_Z)];
-            m.regs[usize::from(REG_Z)] = z;
+            if self.reads_p {
+                m.regs[usize::from(REG_P)] = m.regs[usize::from(REG_Z)];
+            }
+            if self.result != REG_Z {
+                m.regs[usize::from(REG_Z)] = z;
+            }
 
             let previous = norm;
             let mut inside = true;

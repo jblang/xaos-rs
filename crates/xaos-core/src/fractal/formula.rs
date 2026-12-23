@@ -142,7 +142,6 @@ mod tests {
     use crate::bigfixed::BigFixed;
     use crate::fractal::{
         trace_orbit, FormulaEvaluator, FractalMode, FractalSpec, PixelEvaluator, PlaneTransform,
-        SymmetrySpec,
     };
     use crate::nav::{decode_position_url, encode_position_url, SessionController, SessionState};
     use crate::palette::{AuxSample, FractalSample, TrueColorPalette};
@@ -326,10 +325,63 @@ mod tests {
     }
 
     #[test]
+    fn a_user_formula_mirrors_like_the_same_built_in_formula() {
+        for mode in [FractalMode::Parameter, julia(-0.7, 0.0), julia(-0.7, 0.27)] {
+            for plane in PlaneTransform::ALL {
+                for z0_offset in [(0.0, 0.0), (0.1, 0.0), (0.1, -0.2)] {
+                    let of = |formula: Formula| {
+                        let mut spec = spec(formula, mode.clone());
+                        spec.plane = plane;
+                        spec.z0_offset = z0_offset;
+                        spec.symmetry().x_axis
+                    };
+                    assert_eq!(of(user("z^2+c", "")), of(FormulaId::Mandel.into()));
+                    assert_eq!(of(user(UserFormula::DEFAULT_FORMULA, "0")), None);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mirrored_frames_match_direct_evaluation() {
+        for (formula, initial) in [
+            ("z^2+c", ""),
+            ("sin(z)*c+z/n", "1"),
+            ("(z^3-1)/(3*z^2)+c", "0"),
+        ] {
+            for plane in [PlaneTransform::Mu, PlaneTransform::InvMu] {
+                let mut spec = spec(user(formula, initial), FractalMode::Parameter);
+                spec.plane = plane;
+                assert!(spec.symmetry().x_axis.is_some());
+                let palette = TrueColorPalette::xaos_default();
+                let mut engine = ZoomEngine::with_spec(64, 48, spec.clone(), palette);
+                engine.set_solid_guess_range(0);
+                let rect = spec.formula.default_viewport().complex_rect(64, 48);
+                let stats = engine.render_frame(rect.clone(), None);
+                assert!(stats.rows_mirrored > 0, "{formula}");
+                let evaluator = PixelEvaluator::Standard {
+                    evaluator: FormulaEvaluator::from_spec(&spec, 0.0),
+                    origin_x: 0.0,
+                    origin_y: 0.0,
+                    plane,
+                };
+                for (i, sample) in engine.samples().iter().enumerate() {
+                    let x = -rect.half_width + (i % 64) as f64 * (rect.width() / 64.0);
+                    // The lower rows are copies, so they stand for exactly opposite points.
+                    let y = |row| -rect.half_height + row as f64 * (rect.height() / 48.0);
+                    let row = i / 64;
+                    let y = if row > 24 { -y(48 - row) } else { y(row) };
+                    let direct = evaluator.evaluate_sample(x, y, false);
+                    assert!(same(*sample, direct), "{formula} {plane:?} at {x},{y}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_engine_renders_a_user_formula_and_reacts_to_edits() {
         let first = spec(user("z^2+c", "0"), FractalMode::Parameter);
         let second = spec(user("z^3+c", "0"), FractalMode::Parameter);
-        assert_eq!(first.symmetry(), SymmetrySpec::NONE);
         assert!(!first.supports_btrace() && !first.supports_perturbation());
         assert!(second.requires_full_reset_from(&first));
 

@@ -2091,3 +2091,47 @@ fn unbudgeted_render_discards_a_partial_cooperative_reset() {
             .incomplete
     );
 }
+
+#[test]
+fn user_formula_zooms_do_not_depend_on_the_thread_count() {
+    use crate::fractal::{Formula, PixelEvaluator, PlaneTransform};
+    let (width, height) = (240, 200);
+    for formula in ["z^2+c", "(abs(re(z))+i*abs(im(z)))^2+c", "sin(z)+c"] {
+        let mut spec = FractalSpec::for_formula(Formula::user(formula, "").unwrap());
+        spec.max_iterations = 100;
+        let mut engines = [1, 8].map(|threads| {
+            let palette = TrueColorPalette::xaos_default();
+            let mut engine = ZoomEngine::with_spec(width, height, spec.clone(), palette);
+            engine.worker_pool = WorkerPool::new(threads);
+            // Guesses depend on how columns are split between threads.
+            engine.set_solid_guess_range(0);
+            engine
+        });
+        let mut viewport = spec.formula.default_viewport();
+        for _ in 0..12 {
+            let rect = viewport.complex_rect(width, height);
+            for engine in &mut engines {
+                engine.render_frame(rect.clone(), None);
+            }
+            let [one, eight] = &engines;
+            assert!(one.samples() == eight.samples(), "{formula}");
+
+            let evaluator = PixelEvaluator::Standard {
+                evaluator: FormulaEvaluator::from_spec(&spec, 0.0),
+                origin_x: rect.origin_x.to_f64(),
+                origin_y: rect.origin_y.to_f64(),
+                plane: PlaneTransform::Mu,
+            };
+            // Reused positions are rounded, so points at the edge can differ.
+            let same = (0..width * height)
+                .filter(|i| {
+                    let (x, y) = (i % width, i / width);
+                    let (dx, dy) = (eight.x_plan.coords[x], eight.y_plan.coords[y]);
+                    evaluator.evaluate_sample(dx, dy, true).iter == eight.samples()[*i].iter
+                })
+                .count();
+            assert!(same * 1000 >= width * height * 995, "{formula}: {same}");
+            viewport.zoom_toward(0.3, 0.1, 0.97);
+        }
+    }
+}

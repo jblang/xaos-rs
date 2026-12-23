@@ -49,7 +49,7 @@ You can also [write your own formula](user-guide.md#write-your-own-formula). See
 
 The formula ID `user` stands for a formula written in the language of the original XaoS. It has two expressions: the **formula** computes the next $z$, and the **initial value** computes the first one. The defaults are `(abs(re(z))+i*abs(im(z)))^2+c` and `0`. An orbit escapes when $\lvert z \rvert^2$ reaches the bailout, 4 by default, or is no longer a number.
 
-User formulas work in every plane, in Julia mode and with every coloring mode except distance estimation. They have no deep zoom, symmetry or boundary tracing.
+User formulas work in every plane, in Julia mode and with every coloring mode except distance estimation. They have no deep zoom or boundary tracing. A formula mirrors across the real axis, which saves time, if all its constants are real and it uses only arithmetic, integer powers, `re`, `abs`, `rabs`, `exp`, and trigonometric and hyperbolic functions other than inverses. The initial value must meet the same conditions, and so must the plane, offset and Julia seed as for `mandel`.
 
 | Element | Meaning |
 | --- | --- |

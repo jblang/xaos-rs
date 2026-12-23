@@ -124,7 +124,7 @@ impl ColBatch {
             for lane in 0..n {
                 col_out[self.local_ci[lane]] = batch[lane];
             }
-        } else if n == 4 || (n >= 2 && !check_peri) {
+        } else if n == 4 || (n >= 2 && (!check_peri || self.lanes == 8)) {
             let four = std::array::from_fn(|lane| self.dy[if lane < n { lane } else { 0 }]);
             let batch = evaluator.evaluate_4_samples([dx; 4], four, check_peri);
             for lane in 0..n {
@@ -164,12 +164,28 @@ fn calculate_columns_stripe(
     let mut batch = ColBatch::new(evaluator);
     let mut peri = ColBatch::new(evaluator);
 
+    // The first point of each column can't be guessed. Where the points below it can, it
+    // would be evaluated alone, so group these points across the columns if that is allowed.
+    let is_user_formula = evaluator.is_user_formula();
+    let mut start = band_start;
+    if is_user_formula && band_len > 0 {
+        evaluator.evaluate_row(
+            col_specs.len(),
+            |i| x_coords[col_specs[i].col_x],
+            y_coords[clean_ys[band_start]],
+            use_periodicity,
+            |i, sample| out[i * band_len] = sample,
+        );
+        evaluated += col_specs.len();
+        start += 1;
+    }
+
     for (col_idx, spec) in col_specs.iter().enumerate() {
         let dx = x_coords[spec.col_x];
         let col_out = &mut out[col_idx * band_len..(col_idx + 1) * band_len];
 
         if let (Some(lx), Some(rx)) = (spec.left_x, spec.right_x) {
-            for ci in band_start..band_end {
+            for ci in start..band_end {
                 let local_ci = ci - band_start;
                 let y = clean_ys[ci];
                 let dy = y_coords[y];
@@ -210,7 +226,8 @@ fn calculate_columns_stripe(
                     }
 
                     let need_peri = use_periodicity
-                        && (p_l.is_interior()
+                        && (is_user_formula
+                            || p_l.is_interior()
                             || p_r.is_interior()
                             || up[lx].is_interior()
                             || up[rx].is_interior()
@@ -236,7 +253,7 @@ fn calculate_columns_stripe(
                 }
             }
         } else {
-            for ci in band_start..band_end {
+            for ci in start..band_end {
                 let local_ci = ci - band_start;
                 let dy = y_coords[clean_ys[ci]];
                 if use_periodicity {
@@ -297,9 +314,14 @@ pub(super) fn calculate_columns_batch(
 
     let n_clean = clean_ys.len();
     let num_threads = ctx.pool.num_threads();
+    let min_cols = if ctx.evaluator.is_user_formula() {
+        2
+    } else {
+        8
+    };
     let use_parallel = num_threads > 1
         && n_clean >= 128
-        && (specs.len() >= 8 || (!specs.is_empty() && ctx.max_iterations >= 1500));
+        && (specs.len() >= min_cols || (!specs.is_empty() && ctx.max_iterations >= 1500));
 
     let col_chunk = if deadline.is_some() {
         if ctx.max_iterations >= 1500 {

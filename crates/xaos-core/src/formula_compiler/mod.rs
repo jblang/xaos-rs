@@ -59,6 +59,7 @@ pub struct UserFormula {
     step: Program,
     /// `None` if the orbit begins at the default starting value.
     start: Option<Program>,
+    mirrors: bool,
 }
 
 impl PartialEq for UserFormula {
@@ -77,13 +78,15 @@ impl UserFormula {
     /// the default starting value, as does the expression `z`.
     pub fn compile(formula: &str, initial: &str) -> Result<Self, FormulaError> {
         let (ir, step) = compile_expression(formula)?;
+        let mut mirrors = ir.mirrors();
         let start = if initial.trim().is_empty() {
             None
         } else {
-            let (_, program) = compile_expression(initial).map_err(|e| FormulaError {
+            let (start_ir, program) = compile_expression(initial).map_err(|e| FormulaError {
                 field: FormulaField::Initial,
                 ..e
             })?;
+            mirrors &= start_ir.mirrors();
             Some(program)
         };
         Ok(Self {
@@ -92,6 +95,7 @@ impl UserFormula {
             ir,
             step,
             start,
+            mirrors,
         })
     }
 
@@ -111,6 +115,12 @@ impl UserFormula {
     /// True if returning to an earlier `z` means that the orbit repeats.
     pub fn supports_periodicity(&self) -> bool {
         !(self.ir.reads(Input::P) || self.ir.reads(Input::N) || self.ir.is_random())
+    }
+
+    /// True if conjugating the point, `c` and the default starting value conjugates the
+    /// whole orbit. The image then mirrors across the real axis.
+    pub fn mirrors(&self) -> bool {
+        self.mirrors
     }
 
     /// The fastest number of points to iterate together: four or eight.

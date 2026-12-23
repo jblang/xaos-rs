@@ -111,7 +111,7 @@ impl RowBatch {
             for lane in 0..n {
                 out[self.slots[lane]] = batch[lane];
             }
-        } else if n == 4 || (n >= 2 && !check_peri) {
+        } else if n == 4 || (n >= 2 && (!check_peri || self.lanes == 8)) {
             let four = std::array::from_fn(|lane| self.dx[if lane < n { lane } else { 0 }]);
             let batch = evaluator.evaluate_4_samples(four, [y; 4], check_peri);
             for lane in 0..n {
@@ -147,6 +147,7 @@ fn compute_row_samples_inner<const TILE_LOCAL: bool>(
     let mut guessed = 0usize;
     let mut batch = RowBatch::new(evaluator);
     let mut peri = RowBatch::new(evaluator);
+    let is_user_formula = evaluator.is_user_formula();
 
     if let (Some(up), Some(down)) = (up_row, down_row) {
         let n_clean = clean_xs.len();
@@ -187,7 +188,8 @@ fn compute_row_samples_inner<const TILE_LOCAL: bool>(
                 }
 
                 let need_peri = use_periodicity
-                    && (p_u.is_interior()
+                    && (is_user_formula
+                        || p_u.is_interior()
                         || p_d.is_interior()
                         || up[lx].is_interior()
                         || up[rx].is_interior()

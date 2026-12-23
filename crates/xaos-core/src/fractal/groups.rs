@@ -48,6 +48,23 @@ impl<'a> PixelEvaluator<'a> {
         }
     }
 
+    /// True for user formulas. Their samples never depend on `check_periodicity` or on the
+    /// points evaluated with them, so callers can group points freely. They also take
+    /// longer than built-in formulas, so smaller jobs are worth sharing between threads.
+    #[inline]
+    pub fn is_user_formula(&self) -> bool {
+        matches!(
+            self,
+            Self::Standard {
+                evaluator: FormulaEvaluator::User(_),
+                ..
+            } | Self::RotatedStandard {
+                evaluator: FormulaEvaluator::User(_),
+                ..
+            }
+        )
+    }
+
     #[inline]
     fn user_points(&self, dx: [f64; 8], dy: [f64; 8]) -> Option<UserPoints<'_, 'a>> {
         let (kernel, origin_x, origin_y, plane, rotation) = match self {
@@ -197,6 +214,24 @@ fn in_groups<T>(
             emit(i + lane, sample);
         }
         i += 8;
+    }
+    // One point costs almost as much as a group here, so fill up the last group instead of
+    // evaluating its points one at a time. A repeated point never changes the others.
+    let left = len - i;
+    if lanes == 8 && left >= 2 {
+        let at = |lane: usize| dx(if lane < left { i + lane } else { i });
+        if left > 4 {
+            let out = eight(std::array::from_fn(at));
+            for (lane, sample) in out.into_iter().enumerate().take(left) {
+                emit(i + lane, sample);
+            }
+        } else {
+            let out = four(std::array::from_fn(at));
+            for (lane, sample) in out.into_iter().enumerate().take(left) {
+                emit(i + lane, sample);
+            }
+        }
+        return;
     }
     while i + 4 <= len {
         let out = four(std::array::from_fn(|lane| dx(i + lane)));

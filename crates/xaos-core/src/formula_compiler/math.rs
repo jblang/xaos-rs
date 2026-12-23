@@ -632,6 +632,29 @@ mod tests {
     }
 
     #[test]
+    fn functions_without_branch_cuts_keep_conjugates_exactly() {
+        use Function::*;
+        let same = |a: f64, b: f64| a == b || (a.is_nan() && b.is_nan());
+        for function in [Exp, Sin, Cos, Tan, Cot, Sinh, Cosh, Tanh, Coth] {
+            for z in points() {
+                let mirrored = Lanes {
+                    re: z.re,
+                    im: z.im.map(|v| -v),
+                };
+                let (a, b) = (fast_call(function, z), fast_call(function, mirrored));
+                for lane in 0..4 {
+                    let (a, b) = (a.get(lane), b.get(lane));
+                    assert!(
+                        same(a.re, b.re) && same(a.im, -b.im),
+                        "{function:?} at {:?}: {a:?} {b:?}",
+                        z.get(lane)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn fast_powers_match_the_system_library() {
         for exponent in [[0.0, 0.0], [1.0, 0.0], [1.2, 0.0], [-2.5, 0.3], [40.0, 1.0]] {
             let b = Complex::new(exponent[0], exponent[1]);

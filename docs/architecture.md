@@ -59,7 +59,7 @@ Four architectural invariants govern the codebase:
 | [fractal/standard.rs](../crates/xaos-core/src/fractal/standard.rs) | Fast-path `MandelbrotEvaluator` with analytical cardioid/bulb checks, 8×-unrolled rollback, adaptive periodicity, and 4-wide lockstep batching. |
 | [fractal/plane.rs](../crates/xaos-core/src/fractal/plane.rs) | 7 conformal `PlaneTransform` mappings using Smith's overflow-safe complex reciprocal and pole classification. |
 | [fractal/groups.rs](../crates/xaos-core/src/fractal/groups.rs) | Row evaluation in groups of four points, or eight for user formulas made only of arithmetic. |
-| [fractal/symmetry.rs](../crates/xaos-core/src/fractal/symmetry.rs) | `SymmetrySpec::for_spec` declaring exact reflection axes and point symmetry across all 32 formulas, 7 planes, `z0_offset`, and Julia seeds. |
+| [fractal/symmetry.rs](../crates/xaos-core/src/fractal/symmetry.rs) | `SymmetrySpec::for_spec` declaring exact reflection axes and point symmetry across all 32 formulas, qualifying user formulas, 7 planes, `z0_offset`, and Julia seeds. |
 | [fractal/orbit.rs](../crates/xaos-core/src/fractal/orbit.rs) | `ReferenceOrbit`, live `BigFixed` endpoint for in-place extension, Julia `z_minus_z0` arrays, and the `BigFixedComplexScratch` and `ComplexOps` temporaries. |
 | [fractal/perturbation.rs](../crates/xaos-core/src/fractal/perturbation.rs) | `PerturbationEvaluator` for 8 formulas (Parameter & Julia), Zhuoran rebasing, bidirectional rescaling, multi-lane loops, auxiliary and analytic DE versions, and `ExhaustionTracker`. |
 | [fractal/bla.rs](../crates/xaos-core/src/fractal/bla.rs) | Conformal `BlaTable` ($\mathbb{C}$) and non-conformal `RealBlaTable` ($\mathbb{R}^{2\times 2}$) flat level-indexed binary trees and query logic. |

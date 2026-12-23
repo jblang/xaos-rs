@@ -519,6 +519,87 @@ fn intermediate_representation_is_typed_shared_and_folded() {
 }
 
 #[test]
+fn mirrored_formulas_give_conjugate_orbits() {
+    let functions = [
+        "exp", "sin", "cos", "tan", "cot", "sinh", "cosh", "tanh", "coth",
+    ];
+    let mut formulas: Vec<String> = functions
+        .iter()
+        .flat_map(|f| [format!("{f}(z)+c"), format!("{f}(z*c)/(z-1)")])
+        .collect();
+    for text in [
+        "z^2+c",
+        "z^-3+c",
+        "z^2+p/2+c",
+        "abs(z)*z+c",
+        "rabs(z)*z-re(c)/n",
+        "1/z+c",
+    ] {
+        formulas.push(text.to_string());
+    }
+    assert!(formulas.iter().all(|text| compile(text).mirrors()));
+    let mut rng = Rng(11);
+    while formulas.len() < 400 {
+        let text = random_formula(&mut rng, 3);
+        if UserFormula::compile(&text, "").is_ok_and(|f| f.mirrors()) {
+            formulas.push(text);
+        }
+    }
+    let parts = [
+        0.0,
+        0.3,
+        -0.7,
+        1.0,
+        -2.1,
+        40.0,
+        1e-200,
+        1e200,
+        f64::INFINITY,
+    ];
+    let same = |a: f64, b: f64| a == b || (a.is_nan() && b.is_nan());
+    for text in &formulas {
+        let f = compile(text);
+        for re in parts {
+            for im in parts {
+                for bailout in [4.0, f64::INFINITY] {
+                    let run = |im: f64| {
+                        let (z, c) = (one(re, im), one(0.4 - re, im * 0.5));
+                        f.iterate(z, c, 40, bailout, false)[0]
+                    };
+                    let (a, b) = (run(im), run(-im));
+                    assert_eq!(a.iterations, b.iterations, "{text} at {re},{im}");
+                    assert!(
+                        same(a.z.re, b.z.re)
+                            && same(a.z.im, -b.z.im)
+                            && same(a.norm_sqr, b.norm_sqr)
+                            && same(a.previous_norm_sqr, b.previous_norm_sqr),
+                        "{text} at {re},{im}: {a:?} {b:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn formulas_that_may_not_mirror_are_refused() {
+    for text in [
+        "z^2+c+i",
+        UserFormula::DEFAULT_FORMULA,
+        "im(z)^2+c",
+        "log(z)+c",
+        "z^1.5+c",
+        "sqrt(z)+c",
+        "asin(z)+c",
+        "z^2+c+rand(0.1)",
+    ] {
+        assert!(!compile(text).mirrors(), "{text}");
+    }
+    assert!(UserFormula::compile("z^2+c", "c/2").unwrap().mirrors());
+    assert!(!UserFormula::compile("z^2+c", "c+i").unwrap().mirrors());
+}
+
+#[test]
 fn reports_properties_that_other_stages_rely_on() {
     assert!(compile("z^2+c").ir().is_holomorphic());
     assert!(compile("sin(z)/c+re(i+2)").ir().is_holomorphic());

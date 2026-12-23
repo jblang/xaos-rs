@@ -228,6 +228,58 @@ impl FormulaIr {
         })
     }
 
+    /// True if conjugating `z`, `c` and `p` conjugates the result exactly, apart from the
+    /// signs of zeros. The image then mirrors across the real axis.
+    ///
+    /// Some formulas are refused although they mirror. The sign of an imaginary part
+    /// (`im`) isn't followed, and functions with branch cuts depend on the signs of zeros.
+    pub fn mirrors(&self) -> bool {
+        let mut mirrors: Vec<bool> = Vec::with_capacity(self.values.len());
+        for v in &self.values {
+            let own = match v.op {
+                Op::Input(_) => true,
+                Op::Constant(c) => c.im == 0.0,
+                Op::Add(..)
+                | Op::Sub(..)
+                | Op::Mul(..)
+                | Op::Div(..)
+                | Op::Neg(_)
+                | Op::Powi(..)
+                | Op::Re(_)
+                | Op::Abs(_)
+                | Op::AbsRe(_)
+                | Op::Square(_)
+                | Op::PowerReciprocal(_)
+                | Op::SquareAdd(..)
+                | Op::MulAdd(..) => true,
+                Op::Call(function, _) => match function {
+                    Function::Exp
+                    | Function::Sin
+                    | Function::Cos
+                    | Function::Tan
+                    | Function::Cot
+                    | Function::Sinh
+                    | Function::Cosh
+                    | Function::Tanh
+                    | Function::Coth => true,
+                    Function::Ln
+                    | Function::Log2
+                    | Function::Log10
+                    | Function::Sqrt
+                    | Function::Asin
+                    | Function::Acos
+                    | Function::Atan
+                    | Function::Acot => false,
+                },
+                Op::Im(_) | Op::Pow(..) | Op::NthRoot(..) | Op::Random(..) | Op::AddTimesI(..) => {
+                    false
+                }
+            };
+            mirrors.push(own && v.op.operands().all(|o| mirrors[o as usize]));
+        }
+        mirrors[self.result as usize]
+    }
+
     /// Replaces integer powers with squarings and multiplications.
     pub fn expand_powers(&self) -> Self {
         let mut b = Builder::default();
