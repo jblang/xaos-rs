@@ -1767,9 +1767,7 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             b.cached_julia_seed = None;
             b.cached_lines.clear();
             b.last_text_chars = 0;
-            b.clock.set_zoom_center(None);
-            b.clock.set_continuous_zoom(0);
-            b.clock.set_zoom_speed(1.0);
+            b.clock.reset_zoom();
             b.queued_ops.push(HostOp::ResetFullState);
             Ok(())
         })?;
@@ -2370,7 +2368,44 @@ impl BoaScriptRuntime {
 
     /// Advances the virtual clock, resolves completed Promises, runs Boa microtasks,
     /// and drains queued host operations. Returns `true` while the script remains active.
+    ///
+    /// A wait that ends within `dt_secs` hands the rest of the time to what follows it, so a
+    /// script takes equally long at any frame rate.
     pub fn tick(
+        &mut self,
+        dt_secs: f64,
+        session: &mut SessionController,
+        overlay: &mut OverlayScene,
+        localizer: &Localizer,
+        mut render_complete: bool,
+    ) -> bool {
+        /// Keeps a script that never waits from blocking the frame.
+        const MAX_EVENTS_PER_TICK: usize = 256;
+        let mut left = dt_secs;
+        for _ in 0..MAX_EVENTS_PER_TICK {
+            let next = {
+                let b = self.bridge.borrow();
+                if b.clock.is_paused() {
+                    None
+                } else {
+                    b.clock.next_event_dt().map(|dt| dt / b.clock.speed())
+                }
+            };
+            // An event at zero is a wait for rendering or an empty sleep.
+            let Some(step) = next.filter(|&dt| dt > 0.0 && dt < left) else {
+                break;
+            };
+            if !self.advance(step, session, overlay, localizer, render_complete) {
+                return false;
+            }
+            // Rendering hasn't caught up with what the script did since.
+            render_complete = false;
+            left -= step;
+        }
+        self.advance(left, session, overlay, localizer, render_complete)
+    }
+
+    fn advance(
         &mut self,
         dt_secs: f64,
         session: &mut SessionController,

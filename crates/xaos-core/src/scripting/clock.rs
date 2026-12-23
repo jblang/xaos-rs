@@ -192,6 +192,14 @@ fn interp_overlay_point(a: &OverlayPoint, b: &OverlayPoint, e: f64) -> OverlayPo
     }
 }
 
+/// Continuous zoom moves as in XaoS, because its tutorials record views at that pace. Each
+/// twentieth of a second multiplies the span by `1 - step`. The step grows to `ZOOM_MAX_STEP`
+/// while zooming and falls back to zero after a stop. These two rates are per second.
+const ZOOM_STEPS_PER_SEC: f64 = 20.0;
+const ZOOM_MAX_STEP: f64 = 0.024;
+const ZOOM_SPEEDUP: f64 = 0.0036 * ZOOM_STEPS_PER_SEC;
+const ZOOM_SLOWDOWN: f64 = 0.0018 * ZOOM_STEPS_PER_SEC;
+
 /// Deterministic virtual-clock Promise/morph scheduler.
 #[derive(Clone, Debug)]
 pub struct VirtualClock {
@@ -202,6 +210,8 @@ pub struct VirtualClock {
     tracks: Vec<ActiveTrack>,
     zoom_center: Option<(BigFixed, BigFixed)>,
     zoom_dir: i8,
+    /// Current step, positive while zooming in.
+    zoom_step: f64,
     zoom_speed: f64,
 }
 
@@ -221,6 +231,7 @@ impl VirtualClock {
             tracks: Vec::new(),
             zoom_center: None,
             zoom_dir: 0,
+            zoom_step: 0.0,
             zoom_speed: 1.0,
         }
     }
@@ -229,8 +240,43 @@ impl VirtualClock {
         self.zoom_center = center;
     }
 
+    /// Starts zooming in (`1`) or out (`-1`), or lets the zoom coast to a stop (`0`).
     pub fn set_continuous_zoom(&mut self, dir: i8) {
         self.zoom_dir = dir.clamp(-1, 1);
+    }
+
+    /// Ends continuous zoom at once and restores its default speed and center.
+    pub fn reset_zoom(&mut self) {
+        self.zoom_center = None;
+        self.zoom_dir = 0;
+        self.zoom_step = 0.0;
+        self.zoom_speed = 1.0;
+    }
+
+    #[inline]
+    fn is_zooming(&self) -> bool {
+        self.zoom_dir != 0 || self.zoom_step != 0.0
+    }
+
+    /// Advances the zoom step by `dt` seconds and returns the factor by which the span changes.
+    fn advance_zoom(&mut self, dt: f64) -> f64 {
+        let max = ZOOM_MAX_STEP * self.zoom_speed;
+        let start = self.zoom_step.clamp(-max, max);
+        let target = f64::from(self.zoom_dir) * max;
+        let ramp = if self.zoom_dir == 0 {
+            ZOOM_SLOWDOWN
+        } else {
+            ZOOM_SPEEDUP
+        } * self.zoom_speed;
+        let ramp_secs = ((target - start).abs() / ramp).min(dt);
+        let end = if ramp_secs < dt {
+            target
+        } else {
+            start + (target - start).signum() * ramp * ramp_secs
+        };
+        self.zoom_step = end;
+        let log_rate = |step: f64| ZOOM_STEPS_PER_SEC * (-step).ln_1p();
+        (log_rate(0.5 * (start + end)) * ramp_secs + log_rate(end) * (dt - ramp_secs)).exp()
     }
 
     pub fn set_zoom_speed(&mut self, mult: f64) {
@@ -276,9 +322,7 @@ impl VirtualClock {
         self.now_secs = 0.0;
         self.paused = false;
         self.tracks.clear();
-        self.zoom_center = None;
-        self.zoom_dir = 0;
-        self.zoom_speed = 1.0;
+        self.reset_zoom();
     }
 
     #[inline]
@@ -291,7 +335,7 @@ impl VirtualClock {
         if self.paused {
             return false;
         }
-        self.zoom_dir != 0
+        self.is_zooming()
             || self.tracks.iter().any(|t| {
                 matches!(
                     t.track,
@@ -516,7 +560,7 @@ impl VirtualClock {
             return Vec::new();
         }
         let scaled_dt = dt_secs * self.speed;
-        let blocked_on_wait_only = self.zoom_dir == 0
+        let blocked_on_wait_only = !self.is_zooming()
             && !self.tracks.is_empty()
             && self
                 .tracks
@@ -526,10 +570,9 @@ impl VirtualClock {
             self.now_secs += scaled_dt;
         }
 
-        if self.zoom_dir != 0 && scaled_dt > 0.0 {
+        if self.is_zooming() && scaled_dt > 0.0 {
             let vp = host.get_viewport();
-            let rate = 1.4 * self.zoom_speed;
-            let factor = (-(self.zoom_dir as f64) * rate * scaled_dt).exp();
+            let factor = self.advance_zoom(scaled_dt);
             let next_sx = (vp.span_x * factor).clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
             let next_sy = (vp.span_y * factor).clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
             let actual_factor = next_sx / vp.span_x.max(Viewport::MIN_SPAN);
@@ -714,5 +757,34 @@ mod tests {
         let done = clock.tick(0.25, &mut host, true);
         assert_eq!(done, vec![handle]);
         assert_eq!(clock.now(), 0.0, "WaitComplete tick itself should not add elapsed time");
+    }
+
+    #[test]
+    fn continuous_zoom_speeds_up_and_coasts_like_xaos_at_any_frame_rate() {
+        let shrink = |fps: f64, secs: f64, stop_at: f64| {
+            let mut clock = VirtualClock::new();
+            let mut session = SessionController::with_state(SessionState::default());
+            let mut overlay = OverlayScene::new();
+            let mut host = SessionScriptHost::new(&mut session, &mut overlay);
+            let start = host.get_viewport().span_x;
+            clock.set_continuous_zoom(1);
+            for frame in 0..(fps * secs).round() as usize {
+                if frame == (fps * stop_at).round() as usize {
+                    clock.set_continuous_zoom(0);
+                }
+                clock.tick(1.0 / fps, &mut host, false);
+            }
+            assert_eq!(clock.is_animating_view(), stop_at >= secs);
+            (start / host.get_viewport().span_x).ln()
+        };
+        let top_rate = -20.0 * (1.0_f64 - 0.024).ln();
+        for fps in [10.0, 60.0, 144.0] {
+            // Speeding up takes a third of a second and covers half the distance.
+            let zoomed = shrink(fps, 3.0, 3.0);
+            assert!((zoomed - top_rate * (3.0 - 1.0 / 6.0)).abs() < 2e-3, "{fps} fps: {zoomed}");
+            // Coasting takes two thirds of a second.
+            let coasted = shrink(fps, 5.0, 3.0) - zoomed;
+            assert!((coasted - top_rate / 3.0).abs() < 2e-3, "{fps} fps: {coasted}");
+        }
     }
 }

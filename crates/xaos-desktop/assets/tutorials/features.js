@@ -3957,7 +3957,7 @@ await overlay.textSleep();
 overlay.display();
 await xaos.setPalette({ preset: 0, phase: 0.0000 });
 await xaos.setFormula("mandel");
-await xaos.setZoomSpeed(0.0500);
+await xaos.setZoomSpeed(1.0000);
 await xaos.setMaxIterations(170);
 await xaos.setColoring({ out: "iter" });
 await xaos.setColoring({ in: "zero" });

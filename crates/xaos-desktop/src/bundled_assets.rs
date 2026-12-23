@@ -1400,6 +1400,37 @@ mod tests {
 
     #[test]
     #[cfg(feature = "scripting")]
+    fn new40_zoom_keeps_pace_with_its_recorded_views() {
+        use xaos_core::nav::SessionController;
+        use xaos_core::overlay::OverlayScene;
+        use crate::i18n::Localizer;
+        use crate::scripting::ScriptRuntime;
+        let loc = Localizer::for_locale("en-US");
+        let tutorial = find_bundled_tutorial("new40").expect("new40 exists");
+        for fps in [30.0, 60.0] {
+            let mut rt = ScriptRuntime::new();
+            let mut session = SessionController::new();
+            let mut overlay = OverlayScene::new();
+            rt.load_script(tutorial.title, tutorial.content, &mut session, &mut overlay, &loc).expect("new40 loads");
+            let mut span = session.state().viewport.span_x;
+            let mut zoomed = false;
+            while rt.tick(1.0 / fps, &mut session, &mut overlay, &loc, true) {
+                let next = session.state().viewport.span_x;
+                // The zoom starts from a span of 5. A recorded view that disagrees with it
+                // shows up as a jump, outward if the zoom is too fast.
+                if zoomed {
+                    let change = (next / span).ln();
+                    assert!((-0.04..0.005).contains(&change), "{fps} fps: jumped by {change} at span {span:e}");
+                }
+                zoomed |= next == 5.0;
+                span = next;
+            }
+            assert!(zoomed && span < 1.3e-10, "{fps} fps: ended at {span:e}");
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "scripting")]
     fn intro_and_mset_fidelity() {
         use xaos_core::nav::SessionController;
         use xaos_core::overlay::OverlayScene;

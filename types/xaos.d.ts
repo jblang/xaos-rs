@@ -124,7 +124,9 @@ declare global {
     setPeriodicity(enabled: boolean): Promise<void>;
     setSolidGuessRange(range: number): Promise<void>;
     setZoomCenter(x: string | number, y: string | number): Promise<void>;
+    /** Zooms in (`1`) or out (`-1`) after a short speed-up, or coasts to a stop (`0`). */
     setContinuousZoom(direction: -1 | 0 | 1): Promise<void>;
+    /** Multiplies the top speed of `setContinuousZoom`, about 1.6x magnification per second. */
     setZoomSpeed(multiplier: number): Promise<void>;
     /** Unknown mode names are ignored. */
     setColoring(options: ColoringOptions): Promise<void>;

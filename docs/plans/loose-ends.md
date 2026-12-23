@@ -19,7 +19,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [8](#8-some-shortcuts-dont-reach-the-studio) | Some shortcuts don't reach the studio | Probable bug | Read in studio and egui code, not reproduced |
 | [9](#9-settled-retries-trace-formulas-that-boundary-tracing-excludes) | Settled retries trace formulas that boundary tracing excludes | Possible bug | Read in code, no bad image seen |
 | [10](#10-browser-studio-details) | Browser studio details | Bugs | Read in code |
-| [11](#11-the-new40-tutorials-zoom-keeps-resetting) | The `new40` tutorial's zoom keeps resetting | Bug | Seen by the maintainer, cause unknown |
+| [11](#11-the-new40-tutorials-zoom-keeps-resetting) | The `new40` tutorial's zoom keeps resetting | Bug | Fixed, black keyframes in `new40` unexplained |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -123,14 +123,18 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 
 **Problem:** In "What's new in version 4.0?", the zoom looks broken and keeps getting reset instead of moving smoothly inward. The maintainer saw this while testing user formulas.
 
-**Known so far:** The tutorial's zoom commands were the same before it used a user formula, so the formula may not be the cause. [new40.js](../../crates/xaos-desktop/assets/tutorials/new40.js) turns on `setContinuousZoom(1)`, then mixes many `setZoomCenter` and `animateView` calls before turning it off. One guess is that each `animateView` jumps to a recorded view that the continuous zoom has already passed or not yet reached.
+**Cause (found 2026-12-23):** The user formula isn't involved.
 
-**Suggested fix:**
+- The recorded views shrink by a factor of $e^{0.486t}$, which is the original's top zoom speed (2.4% per 1/20 s). The script clock zooms at $e^{1.4t}$, about three times too fast, so each recorded view jumps back out.
+- The original speeds up over 0.33 s and coasts to a stop over 0.67 s. The recording shows both. The script clock does neither.
+- Each `sleep` ends on a frame boundary and loses the rest of the frame. The tutorial has hundreds of 20 ms sleeps, so the zoom runs ahead of the recording. The original carries the leftover time into the next sleep.
+- The converter reads the original's `speedup` step size (`0.0018`) as a multiplier and clamps it to `0.05`. `anim`, `new30` and `features` therefore zoom at a twentieth of normal speed.
 
-1. Play the tutorial with a built-in formula in place of `setUserFormula` to rule the formula in or out.
-2. Log the view around each `animateView` and compare it with the recorded one. Check the zoom speed and how the original XaoS plays the same commands.
-3. Fix the script runtime, or [convert_xaos_assets.py](../../tools/convert_xaos_assets.py) if the conversion is wrong. Don't edit the generated tutorial.
+**Fix (2026-12-23):** The script clock uses the original's speed, speed-up and coasting. A tick hands leftover time to the next command, so scripts take equally long at any frame rate. The converter derives the zoom speed from `maxstep`. In a simulated run at 30, 60 and 120 fps, no recorded view jumps outward. The largest correction is 2–4% inward, in the zoom's first second. `new40_zoom_keeps_pace_with_its_recorded_views` covers it.
 
-**Also check:** `anim`, `features`, `new30` and `other` use `setContinuousZoom` too. The last keyframes of `new40`, near a span of 1.2e-10, are black. Compare them with the original.
+**Still open:**
 
-**Done when:** The zoom moves inward without visible jumps, and a test covers the cause.
+- The maintainer confirmed on 2026-12-23 that the zoom in `new40` is smooth and that `anim` and `other` look right. `features` and `new30` use `setContinuousZoom` too, but many minutes in, and haven't been watched.
+- The last keyframes of `new40`, near a span of 1.2e-10, are black. Compare them with the original.
+
+**Done when:** The zooms look smooth in the app and the black keyframes are explained.
