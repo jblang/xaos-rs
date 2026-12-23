@@ -227,6 +227,7 @@ Put each fact in one place and link to it:
 | Document | Owns |
 | --- | --- |
 | [README](../README.md) | First launch and a short introduction |
+| [Changelog](../CHANGELOG.md) | Features on `main` by the day they arrived. Add an entry when a feature merges |
 | [User guide](user-guide.md) | Controls, CLI options, scenes, scripting and export for users |
 | [Formula reference](formulas.md) | Exact equations, start and stop rules, and the capability table |
 | [Algorithm guide](algorithms.md) | The mathematics behind each algorithm, without file paths or memory layouts |

@@ -95,6 +95,7 @@ You can also open scenes and scripts through the file dialog (`Cmd/Ctrl+O`) or d
 - [Architecture guide](docs/architecture.md): module map, rendering lifecycle, export design, limits and build features.
 - [Development guide](docs/development.md): engineering rules, [common tasks](docs/development.md#common-development-tasks), checks and benchmarks.
 - [Algorithm guide](docs/algorithms.md): mathematical details and engine optimizations.
+- [Changelog](CHANGELOG.md): features added so far, by date.
 - [Roadmap](docs/plans/README.md): implementation plans and future work.
 - [Agent instructions](AGENTS.md) and [agent workflow guide](docs/agent-workflows.md): how AI agents scope, verify and deliver changes.
 
