@@ -1,0 +1,2 @@
+# Assets are embedded and compared byte-for-byte, so keep LF on every platform.
+* text=auto eol=lf

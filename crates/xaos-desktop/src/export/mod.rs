@@ -155,7 +155,7 @@ pub fn export_image(
         check_cancel(cancel)?;
         file.as_file().sync_all().map_err(|e| e.to_string())?;
         file.persist(path).map_err(|e| e.to_string())?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(any(feature = "hdr", feature = "extra-formats")))]
     Err(format!(

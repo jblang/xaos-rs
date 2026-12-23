@@ -21,13 +21,15 @@ For first-time browser setup the maintainer can run `./dev web-setup`. It adds t
 
 | Changed area | Commands and evidence |
 | --- | --- |
-| Rust | `./dev test FILTER` for iteration, then `./dev check`. This checks docs, workspace targets, desktop without defaults, GUI alone, headless CLI with scripting, native core dependencies and workspace tests. Confirm the filter selected tests. |
-| Lints and formatting | `./dev lint` runs strict Clippy across workspace targets. Check touched files with `rustup run stable rustfmt --edition 2021 --config skip_children=true --check path/to/file.rs`. Avoid bulk formatting unrelated modules. |
+| Rust | `./dev test FILTER` for iteration, then `./dev check`. This checks docs, workspace targets, desktop without defaults, GUI alone, headless CLI with scripting, native core dependencies, workspace tests and the export tests with `hdr` and `extra-formats`. Confirm the filter selected tests. |
+| Lints and formatting | `./dev lint` runs strict Clippy across workspace targets and the optional export formats. Check touched files with `rustup run stable rustfmt --edition 2021 --config skip_children=true --check path/to/file.rs`. Avoid bulk formatting unrelated modules. |
 | Math, zoom, filters or scheduling | `./dev test --release`, `./dev bench`, and `./dev bench full` for extended workloads. Check exact reference parity and report performance differences. |
 | Browser or shared GUI | `./dev test slow_browser`, `./dev test cooperative`, `./dev web-check`, `./dev web-build` and the manual checks below. Web checks include strict Clippy for WASM and the native GUI library with only GUI enabled. |
 | Export | `./dev cargo test --locked -p xaos-desktop --test export` and `./dev smoke`. The latter runs the [release CLI](usage.md#offline-rendering-and-export) in a temporary folder, checks a PNG round-trip and restores a missing animation frame with `--resume`. For animation changes also check timing and overlays. |
 | Assets, scripting and translations | `./dev test bundled_assets`, `./dev test scripting`, `./dev test i18n`. Check [JS declarations](../types/xaos.d.ts), console, recorder and virtual clock when changing the script API. |
 | Docs or plans | `./dev docs` checks inline local file links, duplicate plan numbers, index entries, status and two-digit link labels. Inspect fragments, prose, diagrams and external links separately. |
+
+[CI](../.github/workflows/ci.yml) runs `check` and `lint` on Linux, macOS and Windows, and `smoke`, `web-check` and `web-build` on Linux, for pull requests and pushes to `main`. It calls the same `./dev` tasks, so change a check in `dev` rather than in the workflow. Actions are pinned by commit.
 
 Expect `./dev check` and `./dev lint` to pass. The ignored zoom timing benchmark is intentional. To run it explicitly use `./dev test --release benchmark_800x600 -- --ignored --nocapture`. Record failures with their file and trigger. Compare against the starting revision before labeling a failure pre-existing. Report the exit status of the full lint command even if a targeted check passes.
 
