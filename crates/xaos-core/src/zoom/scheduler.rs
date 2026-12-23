@@ -68,6 +68,9 @@ fn max_consecutive_true(flags: &[bool]) -> usize {
     best
 }
 
+/// Fewest rows worth sharing between threads.
+const MIN_PARALLEL_ROWS: usize = 4;
+
 #[allow(clippy::too_many_arguments)]
 fn calculate_rows_batch(
     ctx: RenderPassCtx<'_>,
@@ -82,13 +85,8 @@ fn calculate_rows_batch(
     stats: &mut FrameStats,
 ) -> bool {
     let num_threads = ctx.pool.num_threads();
-    let min_rows = if ctx.evaluator.is_user_formula() {
-        4
-    } else {
-        12
-    };
     let use_parallel =
-        num_threads > 1 && (pending_rows.len() >= min_rows || ctx.max_iterations >= 1500);
+        num_threads > 1 && (pending_rows.len() >= MIN_PARALLEL_ROWS || ctx.max_iterations >= 1500);
 
     if !use_parallel {
         for (i, &ry) in pending_rows.iter().enumerate() {

@@ -431,12 +431,25 @@ Lanes run in lockstep, so a point that has escaped is still computed until its w
 
 **Phase 2, steps 4, 5 and 7 (2026-12-23):** All three gave measurable gains and stay.
 
-*Step 4, profile.* On one thread, zooming `z^2+c` already ran about 830 million steps per second, so the loop took nearly all of the time. The loss was in sharing work between threads: eight threads (four fast and four slow cores) were only 2.3 times faster than one, and two threads 1.3 times. Full redraws scaled 4.4 times. Two causes were specific to user formulas and are fixed for them only:
+*Step 4, profile.* On one thread, zooming `z^2+c` already ran about 830 million steps per second, so the loop took nearly all of the time. The loss was in sharing work between threads: eight threads (four fast and four slow cores) were only 2.3 times faster than one, and two threads 1.3 times. Full redraws scaled 4.4 times. Two causes were found and fixed, the first only for user formulas:
 
 - **Points evaluated alone:** Columns are split into bands for the threads, and the first point of a band can't be guessed. Inside the set the points below it can, so it was evaluated alone. The choice of whether to test for repeated values also forced single points. Together they took 28% of the interpreter's time with eight threads. These points are now grouped across columns, and leftover groups of an arithmetic formula are filled up.
-- **Work kept on one thread:** Passes with fewer than 12 rows or 8 columns weren't shared. For user formulas the limits are now 4 and 2. This matters most with symmetry, which halves the number of rows. Without this change symmetry made zooming slower.
+- **Work kept on one thread:** Passes with fewer than 12 rows or 8 columns weren't shared. The limits are now 4 and 2. This matters most with symmetry, which halves the number of rows. Without this change symmetry made zooming slower.
 
-The built-in formulas keep their limits of 12 and 8. In a zoom of `mandel` with eight threads, the workers waited most of the time, so lower limits may help there too. That has not been tried.
+The lower limits also help built-in formulas, so they apply to all. Six pairs of limits from 12 and 8 down to 1 and 1 were compared on nine built-in views at two sizes. Nothing got slower in continuous rendering, and going below 4 and 2 gained no more. Copying reused pixels is now also shared from 400,000 pixels instead of a million, which saves another 0.04 ms or so per frame at 800×600.
+
+| Built-in view at 800×600, zooming | Limits 12 and 8 | Limits 4 and 2 |
+| --- | --- | --- |
+| `magnet` | 1.93 ms | 1.13 ms |
+| `phoenix` | 0.80 ms | 0.62 ms |
+| `mandel3` | 0.58 ms | 0.46 ms |
+| `newton` | 0.52 ms | 0.42 ms |
+| `mandel`, default view | 0.47 ms | 0.42 ms |
+| Burning Ship, and `mandel` at 1e-3, at 1e-25 and outside the set | 0.28–1.11 ms | Same |
+
+At 1920×1080 the passes are larger, so only `phoenix` (2.19 to 2.00 ms) and the default `mandel` view (1.60 to 1.51 ms) gained clearly. With a pause of 6 ms before each frame, as in the app, frames take 2–4 ms because the cores slow down in between. `magnet` still improved from 3.8 to 2.6 ms, and the other differences were mostly within the noise.
+
+A test found that the built-in `mandel` gives a few points a different result alone than in a group of four, so the image depends slightly on the number of threads. This was already so: 24 of 576,000 points differed between one and eight threads with the old limits, and 65 with the new ones. User formulas don't have this problem.
 
 *Step 5, path of `z`.* The last operation writes straight into `z` unless the formula reads `p`, and `n` is written only when it is read.
 

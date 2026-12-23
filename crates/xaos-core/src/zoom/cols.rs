@@ -40,6 +40,9 @@ use super::dp::AxisPlan;
 use super::rows::find_symmetric_neighbors;
 use super::{FrameStats, RenderPassCtx};
 
+/// Fewest columns worth sharing between threads.
+const MIN_PARALLEL_COLS: usize = 2;
+
 #[derive(Clone, Copy)]
 pub(super) struct ColSpec {
     col_x: usize,
@@ -314,14 +317,9 @@ pub(super) fn calculate_columns_batch(
 
     let n_clean = clean_ys.len();
     let num_threads = ctx.pool.num_threads();
-    let min_cols = if ctx.evaluator.is_user_formula() {
-        2
-    } else {
-        8
-    };
     let use_parallel = num_threads > 1
         && n_clean >= 128
-        && (specs.len() >= min_cols || (!specs.is_empty() && ctx.max_iterations >= 1500));
+        && (specs.len() >= MIN_PARALLEL_COLS || (!specs.is_empty() && ctx.max_iterations >= 1500));
 
     let col_chunk = if deadline.is_some() {
         if ctx.max_iterations >= 1500 {

@@ -49,8 +49,7 @@ impl<'a> PixelEvaluator<'a> {
     }
 
     /// True for user formulas. Their samples never depend on `check_periodicity` or on the
-    /// points evaluated with them, so callers can group points freely. They also take
-    /// longer than built-in formulas, so smaller jobs are worth sharing between threads.
+    /// points evaluated with them, so callers can group points freely.
     #[inline]
     pub fn is_user_formula(&self) -> bool {
         matches!(

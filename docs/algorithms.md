@@ -620,6 +620,7 @@ For operational capacity limits (frame budget, thread count, keyframe bytes, JSO
 | `FIXED_POINT_SCALE` | `64` | 1/64-pixel quantization for axis DP. |
 | `MAX_REUSE_OFFSET` | `2` px | Maximum line shift before fresh calculation (`FRESH_CALC_COST = 128²`). |
 | `DEFAULT_SOLID_GUESS_RANGE` | `3` | Symmetric clean-neighbor search radius for solid guessing. |
+| `MIN_PARALLEL_ROWS` / `MIN_PARALLEL_COLS` | `4` / `2` | Fewest new rows or columns in one pass that are shared between threads. Above 1,500 iterations, one is enough. |
 | `PERTURBATION_PIXEL_STEP_THRESHOLD` | `1e-13` | Switch from standard `f64` evaluation to perturbation theory. |
 | `RESCALE_SPAN_THRESHOLD` | `1e-130` | Switch to rescaled perturbation ($u = \delta z / s$). |
 | `UNSCALE_MAG_THRESHOLD` | `1e-110` | Promote from rescaled back to unscaled perturbation. |
