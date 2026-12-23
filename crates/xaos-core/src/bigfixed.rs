@@ -49,6 +49,27 @@ impl BigFixed {
         self.limbs.iter().all(|&w| w == 0)
     }
 
+    /// How many bits the part before the binary point needs.
+    #[inline(always)]
+    pub fn integer_bits(&self) -> u32 {
+        self.limbs.last().map_or(0, |w| 64 - w.leading_zeros())
+    }
+
+    /// Copies `other`, without allocating if the precision matches.
+    #[inline(always)]
+    pub fn copy_from(&mut self, other: &Self) {
+        other.abs_into(self);
+        self.neg = other.neg;
+        self.normalize_sign();
+    }
+
+    /// Sets the value to zero and keeps the precision.
+    #[inline(always)]
+    pub fn set_zero(&mut self) {
+        self.neg = false;
+        self.limbs.fill(0);
+    }
+
     /// Exact numerical equality across possibly different fractional precisions
     /// (treating `+0` and `-0` as equal).
     pub fn exact_eq(&self, other: &Self) -> bool {

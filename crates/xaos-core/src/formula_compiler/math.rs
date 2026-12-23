@@ -65,7 +65,7 @@ impl Complex {
     }
 
     #[inline(always)]
-    pub(super) fn add(self, b: Self) -> Self {
+    pub(crate) fn add(self, b: Self) -> Self {
         Self::new(self.re + b.re, self.im + b.im)
     }
 
@@ -80,7 +80,7 @@ impl Complex {
     }
 
     #[inline(always)]
-    pub(super) fn mul(self, b: Self) -> Self {
+    pub(crate) fn mul(self, b: Self) -> Self {
         Self::new(
             self.re * b.re - self.im * b.im,
             self.re * b.im + self.im * b.re,

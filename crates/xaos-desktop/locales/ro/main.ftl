@@ -313,6 +313,7 @@ formula-user-name = Formula utilizatorului
 formula-user-help = Variabile: z, c, p (z anterior) și n (iterația). Apăsați Enter pentru a aplica.
 formula-user-initial-help = Începutul fiecărei orbite. Dacă este gol, z începe de la c plus decalajul. Nu se folosește în modul Julia.
 formula-user-apply = Aplică
+formula-user-no-deep-zoom = Această formulă devine pixelată peste 1e13×. Doar formulele cu +, −, ×, puteri întregi pozitive și împărțire la constante permit un zoom mai profund.
 formula-error-complex = Formula este prea lungă sau prea complexă.
 formula-error-end = Formula este incompletă.
 formula-error-token = Neașteptat: { $token }

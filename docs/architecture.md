@@ -61,6 +61,7 @@ Four architectural invariants govern the codebase:
 | [fractal/groups.rs](../crates/xaos-core/src/fractal/groups.rs) | Row evaluation in groups of four points, or eight for user formulas made only of arithmetic. |
 | [fractal/symmetry.rs](../crates/xaos-core/src/fractal/symmetry.rs) | `SymmetrySpec::for_spec` declaring exact reflection axes and point symmetry across all 32 formulas, qualifying user formulas, 7 planes, `z0_offset`, and Julia seeds. |
 | [fractal/orbit.rs](../crates/xaos-core/src/fractal/orbit.rs) | `ReferenceOrbit`, live `BigFixed` endpoint for in-place extension, Julia `z_minus_z0` arrays, and the `BigFixedComplexScratch` and `ComplexOps` temporaries. |
+| [fractal/user_orbit.rs](../crates/xaos-core/src/fractal/user_orbit.rs) | `OrbitFormula`, and the reference orbit and pixel loop of polynomial user formulas. |
 | [fractal/perturbation.rs](../crates/xaos-core/src/fractal/perturbation.rs) | `PerturbationEvaluator` for 8 formulas (Parameter & Julia), Zhuoran rebasing, bidirectional rescaling, multi-lane loops, auxiliary and analytic DE versions, and `ExhaustionTracker`. |
 | [fractal/bla.rs](../crates/xaos-core/src/fractal/bla.rs) | Conformal `BlaTable` ($\mathbb{C}$) and non-conformal `RealBlaTable` ($\mathbb{R}^{2\times 2}$) flat level-indexed binary trees and query logic. |
 | [fractal/orbit_trace.rs](../crates/xaos-core/src/fractal/orbit_trace.rs) | Interactive single-point orbit tracer backing the live orbit overlay. |
@@ -69,7 +70,7 @@ Four architectural invariants govern the codebase:
 
 #### `formula_compiler/`: user formulas
 
-The [plan](plans/user-formula-compiler.md) covers native code and deep zoom, which do not exist yet.
+The [plan](plans/user-formula-compiler.md) covers native code and faster deep zoom, which do not exist yet.
 
 | Path | Responsibility |
 | --- | --- |
@@ -80,6 +81,7 @@ The [plan](plans/user-formula-compiler.md) covers native code and deep zoom, whi
 | [formula_compiler/math.rs](../crates/xaos-core/src/formula_compiler/math.rs) | The only definition of each complex operation, shared by folding and evaluation. The browser build switches to faster versions of most functions. |
 | [formula_compiler/real.rs](../crates/xaos-core/src/formula_compiler/real.rs) | Vectorized `exp`, `ln`, sine, cosine, hyperbolic functions and arctangent for the browser build. |
 | [formula_compiler/vm.rs](../crates/xaos-core/src/formula_compiler/vm.rs) | Register interpreter for one point, four or eight, without allocation during evaluation. |
+| [formula_compiler/taylor.rs](../crates/xaos-core/src/formula_compiler/taylor.rs) | `TaylorProgram`, which computes a polynomial formula and its expansion coefficients in `BigFixed` for deep zoom. |
 | [formula_compiler/error.rs](../crates/xaos-core/src/formula_compiler/error.rs) | Errors with a kind and a source range. |
 
 #### `fractal/kernels/`: formula kernel families

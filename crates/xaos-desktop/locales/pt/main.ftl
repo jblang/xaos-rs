@@ -313,6 +313,7 @@ formula-user-name = Fórmula do usuário
 formula-user-help = Variáveis: z, c, p (z anterior) e n (iteração). Pressione Enter para aplicar.
 formula-user-initial-help = Início de cada órbita. Se vazio, z começa em c mais o deslocamento. Não é usado no modo Julia.
 formula-user-apply = Aplicar
+formula-user-no-deep-zoom = Esta fórmula fica pixelizada acima de 1e13×. Só fórmulas com +, −, ×, potências inteiras positivas e divisão por constantes permitem um zoom mais profundo.
 formula-error-complex = A fórmula é longa ou complexa demais.
 formula-error-end = A fórmula está incompleta.
 formula-error-token = Inesperado: { $token }

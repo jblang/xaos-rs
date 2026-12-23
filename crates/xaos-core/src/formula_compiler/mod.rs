@@ -30,6 +30,7 @@ mod lower;
 mod math;
 mod parser;
 mod real;
+pub mod taylor;
 #[cfg(test)]
 mod tests;
 mod vm;
@@ -39,6 +40,7 @@ pub use math::Complex;
 pub use vm::{Lanes, OrbitEnd};
 
 use ir::{FormulaIr, Input};
+use taylor::{Differences, TaylorProgram};
 use vm::Program;
 
 /// Longest accepted expression, in bytes.
@@ -59,6 +61,9 @@ pub struct UserFormula {
     step: Program,
     /// `None` if the orbit begins at the default starting value.
     start: Option<Program>,
+    /// `None` if there is no `start`.
+    start_ir: Option<FormulaIr>,
+    deep_zoom: bool,
     mirrors: bool,
 }
 
@@ -79,22 +84,29 @@ impl UserFormula {
     pub fn compile(formula: &str, initial: &str) -> Result<Self, FormulaError> {
         let (ir, step) = compile_expression(formula)?;
         let mut mirrors = ir.mirrors();
-        let start = if initial.trim().is_empty() {
-            None
+        let (start_ir, start) = if initial.trim().is_empty() {
+            (None, None)
         } else {
             let (start_ir, program) = compile_expression(initial).map_err(|e| FormulaError {
                 field: FormulaField::Initial,
                 ..e
             })?;
             mirrors &= start_ir.mirrors();
-            Some(program)
+            (Some(start_ir), Some(program))
         };
+        let differences = Differences { z: true, c: true };
+        let deep_zoom = TaylorProgram::new(&ir, differences).is_some()
+            && start_ir
+                .as_ref()
+                .is_none_or(|ir| TaylorProgram::for_start(ir, differences).is_some());
         Ok(Self {
             formula: formula.to_string(),
             initial: initial.to_string(),
             ir,
             step,
             start,
+            start_ir,
+            deep_zoom,
             mirrors,
         })
     }
@@ -110,6 +122,17 @@ impl UserFormula {
     /// The iterated expression, for analysis and native code.
     pub fn ir(&self) -> &FormulaIr {
         &self.ir
+    }
+
+    /// The expression for the first value, unless the orbit begins at the default one.
+    pub fn start_ir(&self) -> Option<&FormulaIr> {
+        self.start_ir.as_ref()
+    }
+
+    /// True if perturbation can draw the formula beyond the depth of `f64`. It must be a
+    /// polynomial in `z` and `c`.
+    pub fn supports_deep_zoom(&self) -> bool {
+        self.deep_zoom
     }
 
     /// True if returning to an earlier `z` means that the orbit repeats.

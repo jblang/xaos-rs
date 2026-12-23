@@ -88,7 +88,7 @@ impl Default for ExhaustionTracker {
 }
 
 #[inline(always)]
-fn outlived_escaped_ref(ref_escaped: bool, ref_max: usize, iter: u32, hit_exhausted: bool) -> bool {
+pub(super) fn outlived_escaped_ref(ref_escaped: bool, ref_max: usize, iter: u32, hit_exhausted: bool) -> bool {
     if hit_exhausted {
         return true;
     }
@@ -197,7 +197,9 @@ impl<'a> PerturbationEvaluator<'a> {
             scale == 1.0 || (scale.is_finite() && scale >= 1e-260),
             "PerturbationEvaluator scale {scale:e} out of safe range (expected 1.0 or >= 1e-260)"
         );
-        let bailout_sq = bailout_sq.max(4.0);
+        // User formulas keep a bailout below 4, as they do in `f64`.
+        let least = if orbit.user.is_some() { 0.0 } else { 4.0 };
+        let bailout_sq = bailout_sq.max(least);
         Self {
             orbit,
             ref_offset_x,
@@ -251,6 +253,9 @@ impl<'a> PerturbationEvaluator<'a> {
 
     #[inline]
     pub fn evaluate_sample(&self, dx_from_origin: f64, dy_from_origin: f64) -> FractalSample {
+        if let Some(user) = &self.orbit.user {
+            return self.user_sample(user, dx_from_origin, dy_from_origin).0;
+        }
         let res = self.trace_iterations(dx_from_origin, dy_from_origin);
         self.finish_sample(dx_from_origin, dy_from_origin, res)
     }
@@ -263,6 +268,9 @@ impl<'a> PerturbationEvaluator<'a> {
         dx_from_origin: f64,
         dy_from_origin: f64,
     ) -> (FractalSample, AuxSample) {
+        if let Some(user) = &self.orbit.user {
+            return self.user_sample(user, dx_from_origin, dy_from_origin);
+        }
         let d_re = dx_from_origin - self.ref_offset_x;
         let d_im = dy_from_origin - self.ref_offset_y;
         let (dc_re, dc_im, ref_idx, c_re, c_im) = if self.orbit.is_julia {
@@ -322,7 +330,7 @@ impl<'a> PerturbationEvaluator<'a> {
         dy_from_origin: f64,
         pixel_step: f64,
     ) -> (FractalSample, AuxSample) {
-        if !self.orbit.formula.is_conformal() {
+        if self.orbit.user.is_some() || !self.orbit.formula.is_conformal() {
             return self.evaluate_sample_with_aux(dx_from_origin, dy_from_origin);
         }
         let d_re = dx_from_origin - self.ref_offset_x;
@@ -419,6 +427,9 @@ impl<'a> PerturbationEvaluator<'a> {
     /// Evaluates `(escape_iter_or_max, exhausted_escaped_ref)` for reference-orbit probing.
     #[inline]
     pub fn evaluate_iterations(&self, dx_from_origin: f64, dy_from_origin: f64) -> (u32, bool) {
+        if let Some(user) = &self.orbit.user {
+            return self.user_iterations(user, dx_from_origin, dy_from_origin);
+        }
         let (iter, _, exhausted) = self.trace_iterations(dx_from_origin, dy_from_origin);
         (iter, exhausted)
     }
@@ -466,6 +477,9 @@ impl<'a> PerturbationEvaluator<'a> {
     /// [`FractalSample`] values.
     #[inline]
     pub fn evaluate_4_samples(&self, dx: [f64; 4], dy: [f64; 4]) -> [FractalSample; 4] {
+        if let Some(user) = &self.orbit.user {
+            return std::array::from_fn(|lane| self.user_sample(user, dx[lane], dy[lane]).0);
+        }
         if !self.is_mandel_param() {
             return self.evaluate_4_samples_general(dx, dy);
         }

@@ -313,6 +313,7 @@ formula-user-name = 사용자 공식
 formula-user-help = 변수: z, c, p(이전 z), n(반복 횟수). Enter 키를 누르면 적용됩니다.
 formula-user-initial-help = 각 궤도의 시작값입니다. 비워 두면 z는 c에 오프셋을 더한 값에서 시작합니다. 줄리아 모드에서는 사용하지 않습니다.
 formula-user-apply = 적용
+formula-user-no-deep-zoom = 이 수식은 1e13×를 넘으면 블록처럼 보입니다. +, −, ×, 양의 정수 거듭제곱, 상수 나눗셈으로만 이루어진 수식만 더 깊이 확대할 수 있습니다.
 formula-error-complex = 공식이 너무 길거나 복잡합니다.
 formula-error-end = 공식이 완성되지 않았습니다.
 formula-error-token = 예상하지 못한 입력: { $token }

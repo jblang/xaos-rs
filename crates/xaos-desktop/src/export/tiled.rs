@@ -463,4 +463,54 @@ mod tests {
             .collect();
         assert!(differing.is_empty(), "{} {differing:?}", differing.len());
     }
+
+    #[test]
+    fn a_deep_user_formula_exports_what_the_engine_renders() {
+        let deep_scene = |formula: &str| {
+            let state = SessionState {
+                formula: Formula::user(formula, "1").unwrap(),
+                viewport: Viewport::at_high_precision(
+                    BigFixed::from_f64(0.0, 4),
+                    BigFixed::from_f64(1.0, 4),
+                    2f64.powi(-70),
+                ),
+                calculation: CalculationSettings {
+                    manual_max_iterations: Some(500),
+                    ..Default::default()
+                },
+                ..SessionState::default()
+            };
+            SceneFile::from_session_state(state, SceneMeta::default())
+        };
+        let options = ImageExportOptions {
+            width: 32,
+            height: 32,
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        assert!(TiledRenderer::new(&deep_scene("sin(z-1)^2+c+1"), &options, &cancel).is_err());
+
+        let scene = deep_scene("(z-1)^2+c+1");
+        let renderer = TiledRenderer::new(&scene, &options, &cancel).unwrap();
+        let exported = renderer.tile(0, 0, 32, 32, &cancel).unwrap();
+
+        let mut session = SessionController::with_state(scene.state.clone());
+        let spec = scene.state.fractal_spec();
+        let mut engine = ZoomEngine::with_spec(32, 32, spec, session.active_palette().clone());
+        session.sync_to_engine(&mut engine, true);
+        engine.set_solid_guess_range(1);
+        // An export samples pixel centers and the engine samples their corners.
+        let mut rect = scene.state.viewport.complex_rect(32, 32);
+        rect.origin_x = rect.origin_x.add_f64(rect.width() / 64.0);
+        rect.origin_y = rect.origin_y.add_f64(rect.height() / 64.0);
+        assert!(engine.render_frame(rect, None).used_perturbation);
+        assert!(exported.iter().any(|&p| p != exported[0]));
+        // The two use different reference orbits, so colors can round differently.
+        let close = |a: TrueColor, b: TrueColor| {
+            let (a, b) = (a.to_le_bytes(), b.to_le_bytes());
+            a.iter().zip(b).all(|(&a, b)| a.abs_diff(b) <= 1)
+        };
+        let same = (0..32 * 32).filter(|&i| close(exported[i], engine.pixels()[i])).count();
+        assert!(same >= 1014, "{same} of 1024");
+    }
 }

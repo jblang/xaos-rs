@@ -1,6 +1,6 @@
 # User formula compiler
 
-- **Status:** Partially completed (phase 1 and steps 1–5 and 7 of [phase 2](#phase-2-speed) are written, see [results](#results). Native code is deferred, step 6 waits for an x86-64 machine, and phase 3 is next)
+- **Status:** Partially completed (phase 1 and steps 1–5 and 7 of [phase 2](#phase-2-speed) are written, see [results](#results). Native code is deferred, step 6 waits for an x86-64 machine. Step 1 of [phase 3](#phase-3-perturbation) is written, step 2 is next)
 - **XaoS references:** `XaoS/src/sffe/*`, the SFFE section of `XaoS/src/engine/formulas.cpp`, `uih_sffeset` in `XaoS/src/ui-hlp/ui_helper.cpp`, and the [User Formulas wiki page](https://github.com/xaos-project/XaoS/wiki/User-Formulas)
 - **Dependencies:** [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md)
 - **Follow-up:** [Autodiff perturbation compiler](autodiff-perturbation-compiler.md) holds the detailed design for phase 3. [Formula file compatibility](formula-file-compatibility.md) covers Ultra Fractal and Fractint files
@@ -344,6 +344,8 @@ For step 6, `xaos-rs` has never run on the Intel or AMD machine. Run `./dev doct
 3. **Folds:** Test shifted fold axes in a prototype first, then add `re`, `im` and absolute values with two-by-two skip tables.
 4. **More functions:** Extend `BigFixed` to division and the functions in the last step of the table.
 
+Step 1 is done. It is [correct but slow](#results) until step 2 adds skips. It already reaches `1e-250` without rescaling, so step 2 needs that only if skips do.
+
 **Done when** a typed `z^2+c` and Burning Ship match the built-in versions at `1e-180`, and unsuitable formulas are refused rather than drawn wrongly. Native code for the difference formulas is [autodiff phase 4](autodiff-perturbation-compiler.md#phased-implementation-roadmap).
 
 ## Testing and verification
@@ -585,6 +587,31 @@ The final code over the whole zoom, average ms per frame over three runs:
 Both changes are kept. `mandel` uses eight lanes only on ARM: x86-64 without AVX-512 has 16 vector registers instead of 32, and it hasn't been measured there.
 
 **Not planned:** running a built-in's own code when a typed formula is the same. It would bring the built-in's speed and deep zoom to formulas such as `z^2+c`, but the maintainer decided on 2026-12-23 that typed formulas are fast enough without it.
+
+**Phase 3, step 1 (2026-12-23):** Typed polynomials have deep zoom. `TaylorProgram` in `formula_compiler/taylor.rs` computes the value and coefficients of each step in `BigFixed`, and `fractal/user_orbit.rs` holds the reference orbit and the pixel loop. Formulas outside the limits (degree 8 in $c$, 48 coefficients, constants below $2^{60}$) stay in `f64`. If the reference overflows, pixels continue in `f64`. The editor shows a note for formulas without deep zoom.
+
+Accuracy, compared with exact arithmetic without the pixels whose count changes when they move by $10^{-12}$ of a pixel:
+
+- No wrong pixels at the five hard locations of the [prototype](#perturbation), down to 3.4e-59.
+- No wrong pixels around `c = i` at 1e-40, 1e-128, 1e-131, 1e-180 and 1e-250, for four formulas and a Julia set.
+- Drawing in slices, as the browser does, gives the same pixels as drawing at once. Exports match the engine. The last `z` and `c` of each orbit, used for coloring, match `f64` frames.
+
+Speed at `-0.74515809…`, `-0.11257494…` without skips, on an M3 at 1600×1000 with 8 threads. Zoom is the average of 8 frames:
+
+| Span | `mandel` zoom / full frame, ms | Typed `z^2+c` zoom / full frame, ms |
+| --- | --- | --- |
+| 1e-11 | 9.9 / 183 | 69.5 / 1,123 |
+| 1e-15 | 18.8 / 272 | 359 / 4,550 |
+| 1e-20 | 9.2 / 153 | 256 / 5,010 |
+| 1e-25 | 12.1 / 212 | 438 / 6,191 |
+| 1e-30 | 11.4 / 171 | 605 / 10,349 |
+| 1e-37 | 1.1 / 3 | 37.9 / 18,925 |
+
+The typed formula was slower but more accurate there. See [accuracy of the built-in skips](perturbation-and-hidpi-performance.md#accuracy-of-the-skips).
+
+Cost follows the iterations per pixel, not the depth. One 1600×1000 image took 0.3 s for `z^2+c` around `c = i` at 1e-40, 1.8 s for `z^3+z^2+c` at 6e-24, and 5.0 s for the location above at 1e-15.
+
+**Checked by hand (2026-12-23):** The maintainer opened deep typed views on desktop. The location above at 1e-15 works but lags. Overall, zooming falls short of 60 and sometimes 30 frames per second, but is usable.
 
 ## Outside this plan
 

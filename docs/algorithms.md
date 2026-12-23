@@ -64,7 +64,7 @@ flowchart TD
 
 Given `pixel_step = width_complex / width_pixels`:
 
-- **Perturbation eligibility:** Supported for 8 polynomial/folded formulas (`Mandel`, `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `Mbar`, `BurningShip`) in both Parameter and Julia modes on the untransformed `mu` plane with zero initial-value offset ($z_0 = 0$ in Parameter mode).
+- **Perturbation eligibility:** Supported for 8 polynomial/folded formulas (`Mandel`, `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `Mbar`, `BurningShip`) and for polynomial user formulas, in both Parameter and Julia modes on the untransformed `mu` plane with zero initial-value offset ($z_0 = 0$ in Parameter mode).
 - **Standard `f64` regime** (`pixel_step >= 1e-13`, unless forced or unsupported): Keeps roughly 225 ULPs/pixel of mantissa margin for $|c| \le 2$.
 - **Unscaled perturbation regime** (`pixel_step < 1e-13` and `half_width >= 1e-130`): Evaluates `f64` deltas $\delta z, \delta c$ around a high-precision reference orbit; periodicity checking is disabled.
 - **Rescaled perturbation regime** (`half_width < 1e-130`, down to span `1e-250`): Tracks scaled deltas $u = \delta z / s$ with $s = \max(\text{half\_width}, 10^{-260})$ to avoid `f64` underflow.
@@ -388,6 +388,12 @@ $$\delta z_{n+1} = (2 Z_n + \delta z_n)\,\delta z_n + \delta c, \qquad z_n = Z_n
 Higher-degree Multibrots (`Mandel3..6`, `Mandel9`) expand $(Z_n + \delta z_n)^p - Z_n^p$ via factored binomials; `Mbar` conjugates $\delta z_n$; and `BurningShip` avoids catastrophic cancellation near fold axes using:
 
 $$\operatorname{diffabs}(a, b) = |a + b| - |a|$$
+
+Polynomial user formulas use coefficients computed for each reference step, up to the full degree of the formula:
+
+$$\delta z_{n+1} = \sum_{j+k>0} a_{jk}\,\delta z_n^j\,\delta c^k$$
+
+`TaylorProgram` computes every $a_{jk}$ in `BigFixed` and rounds it only at the end. Deriving a difference rule for each operation in `f64` instead gives wrong pixels near critical points away from zero, as in `c*z*(1-z)`. These formulas have no BLA skips yet, so they take every step. Below `half_width = 1e-130` they still use unscaled deltas.
 
 ### Zhuoran rebasing and Julia-mode cancellation avoidance
 

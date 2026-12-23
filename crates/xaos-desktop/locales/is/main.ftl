@@ -313,6 +313,7 @@ formula-user-name = Formúla notanda
 formula-user-help = Breytur: z, c, p (fyrra z) og n (ítrun). Ýttu á Enter til að virkja.
 formula-user-initial-help = Upphaf hverrar brautar. Ef reiturinn er tómur byrjar z í c að viðbættri hliðrun. Ekki notað í Julia-ham.
 formula-user-apply = Virkja
+formula-user-no-deep-zoom = Þessi formúla verður kubbótt yfir 1e13×. Aðeins formúlur úr +, −, ×, jákvæðum heiltöluveldum og deilingu með föstum leyfa dýpri aðdrátt.
 formula-error-complex = Formúlan er of löng eða of flókin.
 formula-error-end = Formúlan er ófullgerð.
 formula-error-token = Óvænt: { $token }

@@ -39,6 +39,7 @@ mod perturbation;
 pub mod plane;
 mod standard;
 pub mod symmetry;
+mod user_orbit;
 
 #[cfg(test)]
 mod tests;
@@ -48,6 +49,7 @@ pub use formula::Formula;
 pub use julia_preview::{render_formula_thumbnail, JuliaPreviewRenderer};
 pub use kernels::{FormulaEvaluator, KernelParams};
 pub use orbit::{evaluate_bigfixed, evaluate_bigfixed_for_spec, ReferenceOrbit};
+pub use user_orbit::OrbitFormula;
 pub use orbit_trace::{trace_orbit, OrbitTrace};
 pub use perturbation::{ExhaustionTracker, PerturbationEvaluator};
 pub use plane::PlaneTransform;
@@ -935,14 +937,19 @@ impl FractalSpec {
         SymmetrySpec::for_spec(self)
     }
 
-    /// The formula's perturbation kernel, if it has one.
+    /// How to compute the formula's reference orbit, if it has deep zoom.
     #[inline]
-    pub fn perturb_formula(&self) -> Option<PerturbFormula> {
-        self.formula.built_in().and_then(PerturbFormula::from_formula_id)
+    pub fn perturb_formula(&self) -> Option<OrbitFormula> {
+        match &self.formula {
+            Formula::BuiltIn(id) => PerturbFormula::from_formula_id(*id).map(OrbitFormula::BuiltIn),
+            Formula::User(f) => f
+                .supports_deep_zoom()
+                .then(|| OrbitFormula::User(f.clone())),
+        }
     }
 
     /// Deep-zoom perturbation theory is enabled for `Mandel`, `Mandel3..9`, `Mbar`,
-    /// and `BurningShip` in both Parameter and Julia modes on the `Mu` plane without `z0_offset`.
+    /// `BurningShip` and polynomial user formulas in both Parameter and Julia modes on the `Mu` plane without `z0_offset`.
     #[inline]
     pub fn supports_perturbation(&self) -> bool {
         self.perturb_formula().is_some()

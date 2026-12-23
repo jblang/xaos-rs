@@ -22,13 +22,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crate::bigfixed::BigFixed;
-use crate::fractal::{FractalMode, PerturbFormula, PerturbationEvaluator, ReferenceOrbit};
+use crate::fractal::{FractalMode, OrbitFormula, PerturbationEvaluator, ReferenceOrbit};
 use crate::viewport::ComplexRect;
 
 enum OrbitJob {
     Compute {
         job_id: u64,
-        formula: PerturbFormula,
+        formula: OrbitFormula,
         mode: FractalMode,
         c_re: BigFixed,
         c_im: BigFixed,
@@ -38,7 +38,7 @@ enum OrbitJob {
     },
     ComputeBest {
         job_id: u64,
-        formula: PerturbFormula,
+        formula: OrbitFormula,
         mode: FractalMode,
         rect: Box<ComplexRect>,
         max_iterations: u32,
@@ -198,7 +198,7 @@ mod native {
 
         pub(in crate::zoom) fn submit_compute(
             &mut self,
-            formula: PerturbFormula,
+            formula: OrbitFormula,
             mode: FractalMode,
             c_re: BigFixed,
             c_im: BigFixed,
@@ -233,7 +233,7 @@ mod native {
         #[allow(clippy::too_many_arguments)]
         pub(in crate::zoom) fn submit_compute_best(
             &mut self,
-            formula: PerturbFormula,
+            formula: OrbitFormula,
             mode: FractalMode,
             rect: ComplexRect,
             max_iterations: u32,
@@ -376,7 +376,7 @@ mod browser {
         }
         pub(in crate::zoom) fn submit_compute(
             &mut self,
-            formula: PerturbFormula,
+            formula: OrbitFormula,
             mode: FractalMode,
             c_re: BigFixed,
             c_im: BigFixed,
@@ -397,7 +397,7 @@ mod browser {
         #[allow(clippy::too_many_arguments)]
         pub(in crate::zoom) fn submit_compute_best(
             &mut self,
-            formula: PerturbFormula,
+            formula: OrbitFormula,
             mode: FractalMode,
             rect: ComplexRect,
             max_iterations: u32,
@@ -439,7 +439,7 @@ pub(super) use browser::OrbitWorker;
 /// Computes a reference orbit covering `rect`. If the center escapes, scans a full 9x9 grid
 /// to find the globally deepest point and refines with a local 5x5 pass.
 pub(super) fn compute_best_reference_orbit(
-    formula: PerturbFormula,
+    formula: OrbitFormula,
     mode: &FractalMode,
     rect: &ComplexRect,
     max_iter: u32,
@@ -463,7 +463,7 @@ pub(super) fn compute_best_reference_orbit(
 /// Cancellable variant of [`compute_best_reference_orbit`] for background worker execution.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn compute_best_reference_orbit_cancellable(
-    formula: PerturbFormula,
+    formula: OrbitFormula,
     mode: &FractalMode,
     rect: &ComplexRect,
     max_iter: u32,
@@ -473,7 +473,7 @@ pub(super) fn compute_best_reference_orbit_cancellable(
     cancel: Option<&AtomicBool>,
 ) -> Option<(ReferenceOrbit, f64, f64)> {
     let mut best_orbit = ReferenceOrbit::compute_for_formula(
-        formula,
+        formula.clone(),
         mode,
         &rect.origin_x,
         &rect.origin_y,
@@ -534,7 +534,7 @@ pub(super) fn compute_best_reference_orbit_cancellable(
                     let cx = rect.origin_x.add_f64(gdx);
                     let cy = rect.origin_y.add_f64(gdy);
                     let Some(cand) = ReferenceOrbit::compute_for_formula(
-                        formula, mode, &cx, &cy, max_iter, bailout_sq, cancel,
+                        formula.clone(), mode, &cx, &cy, max_iter, bailout_sq, cancel,
                     ) else {
                         return false;
                     };

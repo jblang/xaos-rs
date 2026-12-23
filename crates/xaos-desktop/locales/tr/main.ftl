@@ -313,6 +313,7 @@ formula-user-name = Kullanıcı formülü
 formula-user-help = Değişkenler: z, c, p (önceki z) ve n (yineleme). Uygulamak için Enter tuşuna basın.
 formula-user-initial-help = Her yörüngenin başlangıcı. Boşsa z, c artı ofsetten başlar. Julia modunda kullanılmaz.
 formula-user-apply = Uygula
+formula-user-no-deep-zoom = Bu formül 1e13× üzerinde bloklu görünür. Yalnızca +, −, ×, pozitif tam sayı kuvvetleri ve sabitlere bölmeden oluşan formüller daha derine yakınlaştırılabilir.
 formula-error-complex = Formül çok uzun veya çok karmaşık.
 formula-error-end = Formül eksik.
 formula-error-token = Beklenmeyen: { $token }

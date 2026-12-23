@@ -41,6 +41,8 @@ pub struct FormulaEditor {
     error: Option<FormulaError>,
 }
 
+const NO_DEEP_ZOOM: &str = "This formula turns blocky past 1e13×. Only formulas made of +, −, ×, positive whole powers and division by constants zoom deeper.";
+
 impl FormulaEditor {
     /// Shows the editor. Call it only while a user formula is active.
     pub fn show(&mut self, ui: &mut Ui, loc: &Localizer, session: &mut SessionController) {
@@ -101,6 +103,10 @@ impl FormulaEditor {
         }
         if let Some(error) = &self.error {
             ui.colored_label(ERROR_COLOR, error_text(loc, &error.kind));
+        }
+        let active = session.state().formula.as_user();
+        if active.is_some_and(|user| !user.supports_deep_zoom()) {
+            ui.weak(loc.text_or("formula-user-no-deep-zoom", NO_DEEP_ZOOM));
         }
     }
 

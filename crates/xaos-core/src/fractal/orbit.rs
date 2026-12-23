@@ -28,6 +28,7 @@ use crate::bigfixed::BigFixed;
 use crate::palette::{TrueColor, TrueColorPalette};
 
 use super::bla::{BlaTable, PerturbFormula, RealBlaTable};
+use super::user_orbit::{exact_iterations, OrbitFormula, UserOrbit};
 use super::{FractalMode, FractalSpec};
 
 /// Reusable zero-allocation scratch buffers for `BigFixed` complex arithmetic across
@@ -301,6 +302,24 @@ pub fn evaluate_bigfixed_for_spec(
             .max(seed_re.frac_limbs())
             .max(seed_im.frac_limbs()),
     };
+    let formula = match formula {
+        OrbitFormula::BuiltIn(formula) => formula,
+        OrbitFormula::User(user) => {
+            let point = (&x.with_precision(frac), &y.with_precision(frac));
+            let seed = match &spec.mode {
+                FractalMode::Parameter => None,
+                FractalMode::Julia { seed_re, seed_im } => {
+                    Some((seed_re.with_precision(frac), seed_im.with_precision(frac)))
+                }
+            };
+            let seed = seed.as_ref().map(|(re, im)| (re, im));
+            let (max, bailout) = (spec.max_iterations, spec.bailout_sq);
+            return match exact_iterations(&user, seed, point, max, bailout) {
+                Some(iter) if iter < max => palette.exterior(iter),
+                _ => palette.interior(),
+            };
+        }
+    };
     let mut zr = x.with_precision(frac);
     let mut zi = y.with_precision(frac);
     let (cr, ci) = match &spec.mode {
@@ -340,7 +359,10 @@ pub fn evaluate_bigfixed_for_spec(
 /// for perturbation-theory deep zooming across all perturbable formulas and Julia sets.
 #[derive(Clone, Debug)]
 pub struct ReferenceOrbit {
+    /// The built-in formula. Unused if `user` is set.
     pub formula: PerturbFormula,
+    /// Set for user formulas.
+    pub user: Option<Box<UserOrbit>>,
     pub is_julia: bool,
     /// Reference pixel coordinate (`C` in Parameter mode, `Z_0` in Julia mode).
     pub c_re: BigFixed,
@@ -350,7 +372,8 @@ pub struct ReferenceOrbit {
     pub seed_im: BigFixed,
     pub z_re_im: Vec<[f64; 2]>,
     /// Precomputed `(Z_n - Z_0).to_f64()` for Julia mode to eliminate catastrophic
-    /// cancellation during Zhuoran rebasing. Empty in Parameter mode.
+    /// cancellation during Zhuoran rebasing. Empty in Parameter mode of built-in formulas,
+    /// where `Z_0` is zero.
     pub z_minus_z0: Vec<[f64; 2]>,
     last_zr: BigFixed,
     last_zi: BigFixed,
@@ -390,7 +413,7 @@ impl ReferenceOrbit {
 
     /// Computes a reference orbit for any [`PerturbFormula`] in Parameter or Julia mode.
     pub fn compute_for_formula(
-        formula: PerturbFormula,
+        formula: impl Into<OrbitFormula>,
         mode: &FractalMode,
         ref_x: &BigFixed,
         ref_y: &BigFixed,
@@ -418,21 +441,30 @@ impl ReferenceOrbit {
             }
         };
 
+        let (formula, user) = match formula.into() {
+            OrbitFormula::BuiltIn(formula) => (formula, None),
+            OrbitFormula::User(user) => {
+                let user = UserOrbit::new(user, is_julia, (&rx, &ry))?;
+                (PerturbFormula::Mandel, Some(Box::new(user)))
+            }
+        };
+
         let cap = max_iterations as usize + 2;
         let mut z_re_im = Vec::with_capacity(cap);
-        let z_minus_z0 = if is_julia {
+        let z_minus_z0 = if is_julia || user.is_some() {
             Vec::with_capacity(cap)
         } else {
             Vec::new()
         };
-        if !is_julia {
+        if !is_julia && user.is_none() {
             // Parameter mode: Z_0 = 0, Z_1 = C.
             z_re_im.push([0.0, 0.0]);
         }
 
-        let bailout = bailout_sq.max(4.0);
+        let bailout = if user.is_some() { bailout_sq } else { bailout_sq.max(4.0) };
         let mut orbit = Self {
             formula,
+            user,
             is_julia,
             last_zr: rx.clone(),
             last_zi: ry.clone(),
@@ -462,6 +494,7 @@ impl ReferenceOrbit {
     pub fn clone_without_bla(&self) -> Self {
         Self {
             formula: self.formula,
+            user: self.user.clone(),
             is_julia: self.is_julia,
             c_re: self.c_re.clone(),
             c_im: self.c_im.clone(),
@@ -527,6 +560,9 @@ impl ReferenceOrbit {
         cancel: Option<&AtomicBool>,
         is_fresh: bool,
     ) -> bool {
+        if self.user.is_some() {
+            return UserOrbit::extend(self, target_max_iter, bailout_sq, cancel);
+        }
         let frac = self.c_re.frac_limbs();
         let start_iter = if is_fresh {
             0
@@ -666,6 +702,15 @@ impl ReferenceOrbit {
         self.bailout_sq = bailout;
         self.rebuild_bla(bailout);
         true
+    }
+
+    /// Whether this is an orbit of `formula`.
+    pub fn is_for(&self, formula: &OrbitFormula) -> bool {
+        match (formula, &self.user) {
+            (OrbitFormula::BuiltIn(formula), None) => self.formula == *formula,
+            (OrbitFormula::User(formula), Some(user)) => user.formula == *formula,
+            _ => false,
+        }
     }
 
     #[inline(always)]

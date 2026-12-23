@@ -313,6 +313,7 @@ formula-user-name = उपयोगकर्ता सूत्र
 formula-user-help = चर: z, c, p (पिछला z) और n (पुनरावृत्ति)। लागू करने के लिए Enter दबाएँ।
 formula-user-initial-help = हर कक्षा का आरंभ। खाली होने पर z, c और ऑफ़सेट के योग से शुरू होता है। जूलिया मोड में उपयोग नहीं होता।
 formula-user-apply = लागू करें
+formula-user-no-deep-zoom = 1e13× के बाद यह सूत्र खंडों में दिखता है। केवल +, −, ×, धनात्मक पूर्णांक घातों और अचरों से भाग वाले सूत्र ही अधिक गहराई तक ज़ूम होते हैं।
 formula-error-complex = सूत्र बहुत लंबा या बहुत जटिल है।
 formula-error-end = सूत्र अधूरा है।
 formula-error-token = अप्रत्याशित: { $token }

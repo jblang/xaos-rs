@@ -89,7 +89,7 @@ impl Formula {
                 },
                 default_bailout_sq: 4.0,
                 smooth_degree: None,
-                supports_perturbation: false,
+                supports_perturbation: f.supports_deep_zoom(),
                 supports_btrace: false,
                 supports_julia: true,
                 has_periodicity: f.supports_periodicity(),
@@ -382,7 +382,7 @@ mod tests {
     fn the_engine_renders_a_user_formula_and_reacts_to_edits() {
         let first = spec(user("z^2+c", "0"), FractalMode::Parameter);
         let second = spec(user("z^3+c", "0"), FractalMode::Parameter);
-        assert!(!first.supports_btrace() && !first.supports_perturbation());
+        assert!(!first.supports_btrace() && first.supports_perturbation());
         assert!(second.requires_full_reset_from(&first));
 
         let palette = TrueColorPalette::xaos_default();

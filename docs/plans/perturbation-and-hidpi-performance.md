@@ -337,6 +337,14 @@ The final code, without that loop, over the whole zoom in three alternating runs
 
 The machine slowed down during the later comparisons, so small differences could be hidden by noise.
 
+### Accuracy of the skips
+
+Measured on 2026-12-23 at the same location, against exact arithmetic. Pixels whose count changes when they move by `1e-9` of a pixel were left out.
+
+- **Compared with typed `z^2+c`, which has no skips:** `mandel` was wrong in 133–302 of 5,760 pixels at spans from `1e-11` to `1e-30`, the typed formula in 0–1. At `1e-37` the two agreed.
+- **The quadratic skips aren't the cause.** They reduced the number of wrong pixels, of 3,240: 303 to 194 at `1e-15`, 144 to 117 at `1e-20`, and 194 to 117 at `1e-25`.
+- **The error is too small to see.** About 96% of the wrong pixels also change when the pixel moves by `1e-5` of a pixel. The skip tolerance of `1e-7` acts like such a shift.
+
 ### Remaining leads
 
 - The largest spikes are frames where the iteration limit rises by 25%. At `2.9e-33` the whole screen was inside color, so all 1.6 million points were computed again (360 ms before, 179 ms after, without a frame budget).

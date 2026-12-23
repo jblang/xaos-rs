@@ -313,6 +313,7 @@ formula-user-name = ব্যবহারকারীর সূত্র
 formula-user-help = চলক: z, c, p (আগের z) এবং n (পুনরাবৃত্তি)। প্রয়োগ করতে Enter চাপুন।
 formula-user-initial-help = প্রতিটি কক্ষপথের শুরু। খালি থাকলে z শুরু হয় c ও অফসেটের যোগফল থেকে। জুলিয়া মোডে ব্যবহৃত হয় না।
 formula-user-apply = প্রয়োগ করুন
+formula-user-no-deep-zoom = 1e13×-এর পরে এই সূত্রটি ব্লকের মতো দেখায়। শুধু +, −, ×, ধনাত্মক পূর্ণসংখ্যার ঘাত ও ধ্রুবক দিয়ে ভাগের সূত্রই আরও গভীরে জুম করা যায়।
 formula-error-complex = সূত্রটি খুব দীর্ঘ বা খুব জটিল।
 formula-error-end = সূত্রটি অসম্পূর্ণ।
 formula-error-token = অপ্রত্যাশিত: { $token }

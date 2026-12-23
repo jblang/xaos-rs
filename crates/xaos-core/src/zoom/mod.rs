@@ -49,7 +49,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::bigfixed::BigFixed;
 use crate::btrace::{render_boundary_trace_parallel, BtraceScratch};
 use crate::fractal::{
-    ExhaustionTracker, FormulaEvaluator, FractalSpec, MandelbrotConfig, PerturbFormula,
+    ExhaustionTracker, FormulaEvaluator, FractalSpec, MandelbrotConfig,
     PerturbationEvaluator, PixelEvaluator, PlaneTransform, ReferenceOrbit,
 };
 use crate::palette::{
@@ -431,7 +431,7 @@ impl ZoomEngine {
                 let target_frac = rect.origin_x.frac_limbs().max(rect.origin_y.frac_limbs());
                 let in_range = dx.abs() <= 3.0 * rect.half_width && dy.abs() <= 3.0 * rect.half_height;
                 let good_prec = o.c_re.frac_limbs() >= target_frac;
-                o.formula == pf.unwrap()
+                o.is_for(pf.as_ref().unwrap())
                     && o.is_julia == is_julia
                     && in_range
                     && good_prec
@@ -1297,7 +1297,7 @@ impl ZoomEngine {
         let target_frac = rect.origin_x.frac_limbs().max(rect.origin_y.frac_limbs());
         let bailout_sq = self.spec.bailout_sq;
         let pf = self.spec.perturb_formula()
-            .unwrap_or(PerturbFormula::Mandel);
+            .unwrap_or_default();
         let is_julia = self.spec.mode.is_julia();
         let pert_scale = if rect.half_width < RESCALE_SPAN_THRESHOLD {
             rect.half_width.max(1e-260)
@@ -1308,7 +1308,7 @@ impl ZoomEngine {
         if let Some(ref mut orbit) = self.cached_orbit {
             let dx = orbit.c_re.sub_to_f64(&rect.origin_x);
             let dy = orbit.c_im.sub_to_f64(&rect.origin_y);
-            let same_kind = orbit.formula == pf && orbit.is_julia == is_julia;
+            let same_kind = orbit.is_for(&pf) && orbit.is_julia == is_julia;
             let in_range =
                 same_kind && dx.abs() <= 3.0 * rect.half_width && dy.abs() <= 3.0 * rect.half_height;
             let good_prec = orbit.c_re.frac_limbs() >= target_frac;
@@ -1430,7 +1430,7 @@ impl ZoomEngine {
                 let new_cx = rect.origin_x.add_f64(cur_dx);
                 let new_cy = rect.origin_y.add_f64(cur_dy);
                 let pf = self.spec.perturb_formula()
-                    .unwrap_or(PerturbFormula::Mandel);
+                    .unwrap_or_default();
                 self.orbit_worker.cancel_in_flight();
                 let Some(deeper) = ReferenceOrbit::compute_for_formula(
                     pf,
@@ -1532,7 +1532,7 @@ impl ZoomEngine {
                 let new_cx = rect.origin_x.add_f64(cur_dx);
                 let new_cy = rect.origin_y.add_f64(cur_dy);
                 let pf = self.spec.perturb_formula()
-                    .unwrap_or(PerturbFormula::Mandel);
+                    .unwrap_or_default();
                 self.orbit_worker.cancel_in_flight();
                 let Some(deeper) = ReferenceOrbit::compute_for_formula(
                     pf,
@@ -2286,7 +2286,7 @@ impl ZoomEngine {
                         let new_cx = rect.origin_x.add_f64(ex_dx);
                         let new_cy = rect.origin_y.add_f64(ex_dy);
                         let pf = self.spec.perturb_formula()
-                            .unwrap_or(PerturbFormula::Mandel);
+                            .unwrap_or_default();
                         self.orbit_worker.submit_compute(
                             pf,
                             self.spec.mode.clone(),
