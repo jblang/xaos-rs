@@ -19,6 +19,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [8](#8-some-shortcuts-dont-reach-the-studio) | Some shortcuts don't reach the studio | Probable bug | Read in studio and egui code, not reproduced |
 | [9](#9-settled-retries-trace-formulas-that-boundary-tracing-excludes) | Settled retries trace formulas that boundary tracing excludes | Possible bug | Read in code, no bad image seen |
 | [10](#10-browser-studio-details) | Browser studio details | Bugs | Read in code |
+| [12](#12-tutorial-translations-bury-the-scripts) | Tutorial translations bury the scripts | Cleanup | Counted |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -117,3 +118,11 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 - The bookmark context menu in [bookmarks_section.rs](../../crates/xaos-desktop/src/gui/inspector/bookmarks_section.rs) offers **Copy Position URL**, which always fails there. Hide it or support the browser clipboard.
 - [xaos-web](../../crates/xaos-web/src/lib.rs) enables dynamic resolution only in the starting state. Loading an example or bookmark turns it off and makes navigation slower. Consider treating it as a browser preference.
 - Check whether `Cmd/Ctrl+R` reloads the page, and whether `Cmd/Ctrl+1` to `8` switch browser tabs instead of Inspector tabs.
+
+## 12. Tutorial translations bury the scripts
+
+**Problem:** Each tutorial caption is a dictionary of 29 languages inside the script, so most of a tutorial is translations. `julia.js` has 897 lines, or 309 with English only. The same captions are also repeated: the tutorials have 791, but only 377 different texts.
+
+**Suggested fix:** Write captions in plain English and look up translations by that text in a separate file. Scripts could still bring their own dictionary. Text without a translation appears in English, and a test should keep checking that bundled tutorials cover every language.
+
+**When:** After the [tutorial refactoring](javascript-scene-format.md#tutorial-refactoring), which removes most of the repeated captions. The maintainer deferred this on 2026-12-23.

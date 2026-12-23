@@ -59,7 +59,7 @@ flowchart TD
 - `crates/xaos-core/src/zoom/executor.rs` — `ParallelExecutor` trait extracted from `WorkerPool` (`NativePool`, `WasmWorkerPool`, `SingleThreadedExecutor`).
 - `crates/xaos-web/src/lib.rs` — Entry point and canvas mount are implemented; remaining integrations include browser URL hash/query bidirectional sync ([navigation plan](complete/navigation-autopilot-and-history.md)), Blob PNG download trigger, and drag-and-drop `FileReader` bridge.
 - `crates/xaos-web/src/worker.rs` — Dedicated coordinator Web Worker owning `ZoomEngine` + `ParallelExecutor` and transferring finished RGBA frame buffers via `postMessage`.
-- `crates/xaos-web/src/script_bridge.rs` — Browser-native `ScriptHost` implementation calling the browser's built-in JS engine instead of `boa_engine`.
+- `crates/xaos-web/src/script_bridge.rs` — Browser-native `ScriptHost` implementation calling the browser's built-in JS engine instead of `boa_engine`. The [embeddable canvas plan](embeddable-canvas.md) now covers these bindings.
 
 ## Implementation phases
 
