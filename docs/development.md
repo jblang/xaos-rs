@@ -235,3 +235,5 @@ Keep the style consistent:
 - Name plans by subject, without numbers. Start each with a `- **Status:**` line whose first words are `Open`, `Planned`, `Partially completed` or `Completed`, with any detail in parentheses. Completed plans move to `plans/complete/`. Leave their designs and results as written, but keep their links working.
 
 `./dev docs` checks links to files and headings, plan titles, status, location and index rows, table math, `$$` blocks and Mermaid labels. It doesn't check external links. In math, write `\lvert` instead of `|` inside tables, put blank lines around `$$` blocks, and leave no spaces just inside `$...$`. Quote Mermaid labels that contain brackets.
+
+GitHub drops backslashes before punctuation in plain `$...$` and `$$...$$` math, which breaks commands such as `\,` and `\{`. Write display math in a `math` code block. Write inline math that contains such a command, `*`, or touches a word or hyphen as ``$`...`$``. Use `\mathrm{name}` instead of `\operatorname{name}`. For display math inside a list item, put ``$`\displaystyle ...`$`` in its own paragraph.

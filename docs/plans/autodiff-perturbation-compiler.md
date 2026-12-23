@@ -40,17 +40,17 @@ Executes `FormulaIr` over a pre-allocated slab of reusable `BigFixed` scratch re
 
 ### Symbolic finite-difference cancellation (`delta_ir.rs`)
 
-Naively computing $f(Z + \delta z, C + \delta c) - f(Z, C)$ in `f64` suffers catastrophic cancellation when $\lvert \delta z \rvert \ll \lvert Z \rvert$. Instead, `delta_ir.rs` transforms every SSA node $v$ in `FormulaIr` over $(\operatorname{Re}, \operatorname{Im})$ into a pair $(V, \delta v)$ and algebraically cancels all pure-$V$ reference terms before emitting code:
+Naively computing $f(Z + \delta z, C + \delta c) - f(Z, C)$ in `f64` suffers catastrophic cancellation when $\lvert \delta z \rvert \ll \lvert Z \rvert$. Instead, `delta_ir.rs` transforms every SSA node $v$ in `FormulaIr` over $`(\mathrm{Re}, \mathrm{Im})`$ into a pair $(V, \delta v)$ and algebraically cancels all pure-$`V`$ reference terms before emitting code:
 
 | Primitive | Rewritten Delta Rule | Guard / Radius Constraint |
 | --- | --- | --- |
 | Addition / Subtraction | $\delta(u \pm v) = \delta u \pm \delta v$ | Exact |
-| Multiplication | $\delta(u v) = U\,\delta v + V\,\delta u + \delta u\,\delta v$ | Exact |
+| Multiplication | $`\delta(u v) = U\,\delta v + V\,\delta u + \delta u\,\delta v`$ | Exact |
 | Integer power $z^p$ | Factored binomial expansion $(Z + \delta z)^p - Z^p$ | Exact |
 | Complex conjugation | $\delta(\bar{z}) = \overline{\delta z}$ | Non-conformal → `RealBlaTable` |
-| Fold / absolute value | $\operatorname{diffabs}(A, b) = \lvert A + b \rvert - \lvert A \rvert$ | Record fold-axis bound $r_z \le \lvert A \rvert$ |
-| Rational quotient $N / D$ | $\delta(N/D) = \dfrac{D\,\delta N - N\,\delta D}{D(D + \delta D)}$ | Record pole bound $r_z \le \alpha \lvert D \rvert$ |
-| Analytic (`exp`, `sin`, `cos`) | Addition theorems: $\delta e^z = e^Z \operatorname{expm1}(\delta z)$; $\delta \sin z = \sin Z(\cos \delta z - 1) + \cos Z \sin \delta z$ | Exact using `expm1` / `cos - 1` identities |
+| Fold / absolute value | $`\mathrm{diffabs}(A, b) = \lvert A + b \rvert - \lvert A \rvert`$ | Record fold-axis bound $r_z \le \lvert A \rvert$ |
+| Rational quotient $N / D$ | $`\delta(N/D) = \dfrac{D\,\delta N - N\,\delta D}{D(D + \delta D)}`$ | Record pole bound $r_z \le \alpha \lvert D \rvert$ |
+| Analytic (`exp`, `sin`, `cos`) | Addition theorems: $`\delta e^z = e^Z \mathrm{expm1}(\delta z)`$; $\delta \sin z = \sin Z(\cos \delta z - 1) + \cos Z \sin \delta z$ | Exact using `expm1` / `cos - 1` identities |
 
 Every synthesized `DeltaIr` node also supports automatic **rescaled lowering** ($u = \delta z / s$ on CPU `f64` below `1e-130`, and `FloatExp32` on GPU below `1e-17`).
 

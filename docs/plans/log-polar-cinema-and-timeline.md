@@ -20,23 +20,23 @@ Combining two features built directly on `xaos-rs`'s existing `VirtualClock`, `R
 
 ### Mathematical parameterization
 
-Anchor the coordinate system at the zoom destination $(c_x^*, c_y^*)$ in `BigFixed`. Map radial distance $r \in [R_{\min}, R_{\max}]$ and angle $\theta \in [0, 2\pi)$ onto a conformal cylindrical strip:
+Anchor the coordinate system at the zoom destination $`(c_x^*, c_y^*)`$ in `BigFixed`. Map radial distance $r \in [R_{\min}, R_{\max}]$ and angle $\theta \in [0, 2\pi)$ onto a conformal cylindrical strip:
 
-$$
+```math
 \rho = \ln\!\left(\frac{r}{R_{\min}}\right) \in \left[0,\; \ln\!\left(\frac{R_{\max}}{R_{\min}}\right)\right], \qquad \theta \in [0, 2\pi)
-$$
+```
 
-$$
+```math
 c(\rho, \theta) = c^* + R_{\min}\, e^{\rho}\, (\cos\theta,\; \sin\theta)
-$$
+```
 
-- **Nyquist angular resolution:** Choose $N_\theta \ge \pi \sqrt{W^2 + H^2}$ (e.g., $N_\theta = 16\,384$ samples around a ring for crisp 4K corners) and conformal radial step $\Delta\rho = 2\pi / N_\theta$ so every sample in the strip represents an isotropic square in complex space.
-- **Single shared `ReferenceOrbit` + `BlaTable`/`RealBlaTable`:** Built once at $(c_x^*, c_y^*)$ (extending incrementally on demand if deeper rings need higher `max_iterations`), evaluating every magnification ring **once** into a bounded sliding window of `FractalSample` (+ optional `SampleAux`/DE).
+- **Nyquist angular resolution:** Choose $N_\theta \ge \pi \sqrt{W^2 + H^2}$ (e.g., $`N_\theta = 16\,384`$ samples around a ring for crisp 4K corners) and conformal radial step $\Delta\rho = 2\pi / N_\theta$ so every sample in the strip represents an isotropic square in complex space.
+- **Single shared `ReferenceOrbit` + `BlaTable`/`RealBlaTable`:** Built once at $`(c_x^*, c_y^*)`$ (extending incrementally on demand if deeper rings need higher `max_iterations`), evaluating every magnification ring **once** into a bounded sliding window of `FractalSample` (+ optional `SampleAux`/DE).
 - **100×–500× fewer fractal evaluations:** A 100-decade zoom (`1e-100`, ~230 e-foldings) requires far fewer unique ring evaluations than 6,000 overlapping 4K60 frames.
 
 ### High-quality frame unwrapping and post-processing
 
-- **Anti-aliased unwrapping:** Each output pixel $(x, y)$ at frame time $t$ maps to $\bigl(\rho_t(x, y),\; \theta(x, y) + \phi(t)\bigr)$ and samples the strip via **Catmull-Rom / EWA filtering** in linear RGB.
+- **Anti-aliased unwrapping:** Each output pixel $(x, y)$ at frame time $t$ maps to $`\bigl(\rho_t(x, y),\; \theta(x, y) + \phi(t)\bigr)`$ and samples the strip via **Catmull-Rom / EWA filtering** in linear RGB.
 - **Exact $O(1)$ camera roll:** Rotating the video by any angle curve $\phi(t)$ is a pure modular shift along the $\theta$ axis — zero re-evaluation and zero blur.
 - **True continuous shutter-angle zoom blur:** Integrates analytically along $\rho$ (plus $\theta$ for rotational blur) over the shutter interval $[t - \tfrac{\Delta t}{2}, t + \tfrac{\Delta t}{2}]$ in linear RGB.
 - **Live palette & phase grading:** Because the sliding ring buffer caches continuous `FractalSample` values, changing palettes, Oklch phase shifts, or color-cycling speed requires zero fractal recomputation.
