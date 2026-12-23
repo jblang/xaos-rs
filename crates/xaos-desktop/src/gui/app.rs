@@ -38,6 +38,7 @@ use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
 
 use crate::bundled_assets::{find_bundled_tutorial, find_tutorial_menu_title};
 use crate::commands::{Command, CommandRegistry, KeyCode, Modifiers, Shortcut, UiEffect};
+use crate::files::{FractalFile, OPEN_EXTENSIONS};
 use crate::gui::hud::{self, HudAction};
 use crate::gui::inspector::{self, ScriptUiAction, ScriptUiState};
 use crate::gui::js_console::{show_playback_bar, JsConsoleDrawer, PlaybackAction};
@@ -331,9 +332,6 @@ impl XaosApp {
 
         let mut drop_registry = DropRegistry::new();
         drop_registry
-            .register_handler(Box::new(crate::gui::SceneDropHandler))
-            .expect("scene drop handler must register cleanly");
-        drop_registry
             .register_handler(Box::new(crate::gui::inspector::PaletteDropHandler))
             .expect("palette drop handler must register cleanly");
 
@@ -481,24 +479,18 @@ impl XaosApp {
             }
             UiEffect::SaveSnapshotDialog => {
                 if let Some(path) = platform::save_snapshot_dialog() {
-                    let is_json = path
+                    let is_text = path
                         .extension()
-                        .and_then(|e| e.to_str())
-                        .is_some_and(|e| e.eq_ignore_ascii_case("json"));
-                    let contents = if is_json {
+                        .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
+                    let contents = if is_text {
+                        self.session.format_coordinates_dump()
+                    } else {
+                        let title = path.file_stem().map(|s| s.to_string_lossy().into_owned());
                         SceneFile::from_session_state(
                             self.session.state().clone(),
-                            SceneMeta {
-                                title: path
-                                    .file_stem()
-                                    .and_then(|s| s.to_str())
-                                    .map(|s| s.trim_end_matches(".xaos").to_string()),
-                                ..Default::default()
-                            },
+                            SceneMeta { title, ..Default::default() },
                         )
                         .to_json()
-                    } else {
-                        self.session.format_coordinates_dump()
                     };
                     match std::fs::write(&path, contents) {
                         Ok(()) => self.show_toast(format!("Saved {}", path.display())),
@@ -677,12 +669,12 @@ impl XaosApp {
         let script = if animation {
             let Some(path) = rfd::FileDialog::new()
                 .set_title("Choose animation script")
-                .add_filter("JavaScript", &["js"])
+                .add_filter("Script", &["xaos", "js"])
                 .pick_file()
             else {
                 return;
             };
-            match std::fs::read_to_string(&path) {
+            match FractalFile::open_script(&path) {
                 Ok(source) => Some(source),
                 Err(error) => {
                     self.show_toast(format!("Cannot read script: {error}"));
@@ -800,7 +792,7 @@ impl XaosApp {
             }
         } else {
             self.recorder.start(self.session.state());
-            self.show_toast("Recording session to .js...");
+            self.show_toast("Recording session...");
         }
     }
 
@@ -814,13 +806,12 @@ impl XaosApp {
         };
         for action in actions {
             match action {
-                ScriptUiAction::LoadExample { title, json } => match SceneFile::from_json(&json) {
+                ScriptUiAction::LoadExample { title, json } => match SceneFile::from_json_over(
+                    &json,
+                    self.session.state(),
+                ) {
                     Ok(scene) => {
-                        self.script_runtime.cancel(&mut self.overlay_scene);
-                        self.session.set_scripted_julia_seed(None);
-                        self.tools.cancel_zoom_box();
-                        self.session
-                            .restore_state_with_history(format!("Example: {title}"), scene.state);
+                        self.show_position(format!("Example: {title}"), scene.state);
                         self.show_toast(format!("Loaded '{title}'"));
                     }
                     Err(e) => self.show_toast(format!("Example error: {e}")),
@@ -873,42 +864,12 @@ impl XaosApp {
     }
 
     fn dispatch_dropped_file(&mut self, file: &DroppedFile) {
-        if file.matches_extension("js") {
-            let text_res = if let Some(ref bytes) = file.bytes {
-                String::from_utf8(bytes.clone())
-                    .map_err(|_| format!("'{}' is not valid UTF-8", file.name))
-            } else if let Some(ref path) = file.path {
-                std::fs::read_to_string(path)
-                    .map_err(|e| format!("failed to read '{}': {e}", path.display()))
-            } else {
-                return;
-            };
-            match text_res {
-                Ok(src) => {
-                    self.stop_interactive_zoom_for_playback();
-                    match self.script_runtime.load_script(
-                        file.name.clone(),
-                        src,
-                        &mut self.session,
-                        &mut self.overlay_scene,
-                        &self.localizer,
-                    ) {
-                        Ok(()) => self.show_toast(format!("Running '{}'", file.name)),
-                        Err(e) => self.show_toast(format!("Script error: {e}")),
-                    }
-                }
-                Err(e) => self.show_toast(format!("Open script error: {e}")),
-            }
+        if OPEN_EXTENSIONS.iter().any(|ext| file.matches_extension(ext)) {
+            self.open_fractal_file(file);
             return;
         }
-        let is_scene_file = file.matches_extension("xaos.json") || file.matches_extension("json");
         match self.drop_registry.dispatch_drop(file, &mut self.session) {
             Ok(DropOutcome::Handled(msg_opt)) => {
-                if is_scene_file {
-                    self.script_runtime.cancel(&mut self.overlay_scene);
-                    self.session.set_scripted_julia_seed(None);
-                    self.tools.cancel_zoom_box();
-                }
                 self.show_toast(msg_opt.unwrap_or_else(|| format!("Opened {}", file.name)));
             }
             Ok(DropOutcome::Ignored) => {
@@ -916,6 +877,44 @@ impl XaosApp {
             }
             Err(e) => self.show_toast(format!("Drop error: {e}")),
         }
+    }
+
+    fn open_fractal_file(&mut self, file: &DroppedFile) {
+        let base = self.session.state();
+        let opened = match (&file.bytes, &file.path) {
+            (Some(bytes), _) => FractalFile::from_bytes(bytes.clone(), base),
+            (None, Some(path)) => FractalFile::open(path, base),
+            (None, None) => return,
+        };
+        match opened {
+            Ok(FractalFile::Position(scene)) => {
+                let title = scene.meta.title.unwrap_or_else(|| file.name.clone());
+                self.show_position(format!("Scene: {title}"), scene.state);
+                self.show_toast(format!("Loaded '{title}'"));
+            }
+            Ok(FractalFile::Script(source)) => {
+                self.stop_interactive_zoom_for_playback();
+                match self.script_runtime.load_script(
+                    file.name.clone(),
+                    source,
+                    &mut self.session,
+                    &mut self.overlay_scene,
+                    &self.localizer,
+                ) {
+                    Ok(()) => self.show_toast(format!("Running '{}'", file.name)),
+                    Err(e) => self.show_toast(format!("Script error: {e}")),
+                }
+            }
+            Err(e) => self.show_toast(format!("Can't open file: {e}")),
+        }
+    }
+
+    /// Ends whatever is moving and shows a saved position.
+    fn show_position(&mut self, label: String, mut state: SessionState) {
+        self.script_runtime.cancel(&mut self.overlay_scene);
+        state.scripted_julia_seed = None;
+        self.tools.cancel_zoom_box();
+        self.session.apply_scene(label, state);
     }
 
     fn poll_render_worker(&mut self, ctx: &egui::Context) {

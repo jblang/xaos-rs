@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Impulzus",
+    "author": "ZsKovacs",
+    "description": "Converted from XaoS examples/ZsKovacs/impulzus.xpf"
+  },
+  "formula": "barnsley",
+  "julia": {
+    "re": "1.0485101744186047187",
+    "im": "-0.041666666666666669341"
+  },
+  "plane": "inv-mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "-3.98",
+    "y": "-2.81",
+    "span": 20.4
+  },
+  "rotation": {
+    "angle": 0,
+    "speed": 0,
+    "quality": "bilinear"
+  },
+  "calculation": {
+    "maxIterations": 311,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter+real",
+    "inside": "zero",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "random": {
+      "algorithm": "xaos-1",
+      "seed": 532743710
+    },
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

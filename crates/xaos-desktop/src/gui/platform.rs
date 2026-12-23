@@ -74,30 +74,33 @@ pub fn paste_from_clipboard() -> Result<String, String> {
 pub fn open_file_dialog() -> Option<PathBuf> {
     rfd::FileDialog::new()
         .set_title("Open Fractal File")
-        .add_filter("XaoS Files", &["json", "js", "toml", "pal", "png"])
-        .add_filter("JSON Scenes", &["json"])
-        .add_filter("Exported PNG Scenes", &["png"])
+        .add_filter(
+            "XaoS Files",
+            &[crate::files::OPEN_EXTENSIONS, &["toml", "pal"]].concat(),
+        )
+        .add_filter("Positions and Scripts", &["xaos", "js", "json"])
+        .add_filter("Exported Images", &["png"])
         .add_filter("Palettes", &["toml", "pal"])
         .pick_file()
 }
 
-/// Opens a native OS save dialog for exporting recorded `.js` scripts.
+/// Opens a native OS save dialog for saving recorded scripts.
 #[cfg(all(feature = "gui", not(target_arch = "wasm32")))]
 pub fn save_script_dialog() -> Option<PathBuf> {
     rfd::FileDialog::new()
         .set_title("Save Recorded Script")
-        .set_file_name("xaos-recording.js")
-        .add_filter("JavaScript", &["js"])
+        .set_file_name("recording.xaos")
+        .add_filter("XaoS Script", &["xaos", "js"])
         .save_file()
 }
 
-/// Opens a native OS save dialog for exporting `.xaos.json` scenes or coordinate dumps.
+/// Opens a native OS save dialog for saving positions or coordinate dumps.
 #[cfg(all(feature = "gui", not(target_arch = "wasm32")))]
 pub fn save_snapshot_dialog() -> Option<PathBuf> {
     rfd::FileDialog::new()
         .set_title("Save Fractal Scene")
-        .set_file_name("xaos-scene.xaos.json")
-        .add_filter("XaoS JSON Scene", &["json"])
+        .set_file_name("position.xaos")
+        .add_filter("XaoS Position", &["xaos", "json"])
         .add_filter("Text Coordinates", &["txt"])
         .save_file()
 }

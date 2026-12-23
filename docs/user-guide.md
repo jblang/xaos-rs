@@ -38,15 +38,15 @@ cargo run --release -- eval 'JSON.stringify(xaos.getView())'
 | `--goto <X> <Y> [SPAN]` | Jump directly to `(X, Y)` at `SPAN` (default `2.5`). |
 | `--x <X> --y <Y> [--span <SPAN>] [--zoom]` | Named target coordinates; jump by default or add `--zoom` to animate. |
 | `--url <POSITION_URL>` | Restore a shareable position URL. |
-| `--scene <FILE.xaos.json>` | Open a versioned JSON scene. |
-| `--script <FILE.js>` | Run a JavaScript animation or tutorial on launch. |
+| `<FILE>` | Open a position, script or exported PNG. |
+| `--scene <FILE> --script <FILE>` | Open a position and run a script that starts from it. Each option also works alone. |
 | `eval '<JS_CODE>'` | Evaluate JavaScript headlessly and print its result. Requires `scripting`. |
 | `--speedtest` | Run headless framebuffer, four-lane evaluation, perturbation, and DP rendering benchmarks. |
 | `--speedtest-full` | Include extended workloads such as 4K, filters and arbitrary-precision arithmetic. Use it instead of `--speedtest`, not with it. |
 | `render-image`, `render-anim` | Render without a window. See [offline rendering](#offline-rendering-and-export). |
 | `-h`, `--help` | Show usage help. |
 
-Scene paths ending in `.xaos.json`, script paths ending in `.js`, and position URLs can also be passed directly without their corresponding option. Coordinates accept decimal strings so deep-zoom targets retain their precision.
+Position URLs can also be passed without `--url`. Coordinates accept decimal strings so deep-zoom targets retain their precision.
 
 ## Interactive controls
 
@@ -123,13 +123,21 @@ If `config.toml` can't be parsed, for example after a hand edit, the studio repo
 
 In the [browser studio](../crates/xaos-web/README.md#rendering-and-current-limits), bookmarks and preferences last only for the current session. Reloading the page clears changes.
 
-## Scenes and scripting
+## Positions and scripting
 
-**Save Snapshot** (`Cmd/Ctrl+S`) writes a `.xaos.json` scene containing the formula, viewport, calculation settings, coloring, palette and filters. Center coordinates are stored as decimal strings to preserve deep-zoom precision. Choosing the `.txt` file type writes a plain-text coordinate dump instead, which can't be opened as a scene. Open scenes through the file dialog, drag-and-drop, the examples gallery or the CLI.
+A `.xaos` file holds either a position or a script. The contents decide how it opens, not the name, so `.json` and `.js` files work too. Open them through the file dialog, by drag-and-drop or from the command line. The browser studio opens positions only.
 
-Use a scene when you need an exact copy. A position URL is shorter and omits fine-tuning such as solid guessing, filter seeds and 3D lighting. Neither one stores your navigation preferences.
+### Positions
 
-JavaScript scripts control the same session used by the UI. For example, save this as `tour.js` and launch it with `cargo run --release -- --script tour.js`:
+**Save Snapshot** (`Cmd/Ctrl+S`) writes the formula, view, calculation settings, coloring, palette and filters as JSON. Coordinates are text, which keeps all the digits of a deep zoom. Choosing the `.txt` file type writes a plain-text coordinate dump instead, which can't be opened again.
+
+The file can be edited. The [scene declarations](../types/scene.d.ts) list the settings and their allowed values. Settings you remove keep the value they had before the file was opened, and a mistake gives an error that names the setting. Positions saved as `.xaos.json` by earlier versions no longer open.
+
+Use a saved position when you need an exact copy. A position URL is shorter and omits fine-tuning such as solid guessing, filter seeds and 3D lighting. Neither one stores your navigation preferences.
+
+### Scripts
+
+JavaScript scripts control the same session used by the UI. For example, save this as `tour.xaos` and launch it with `cargo run --release -- tour.xaos`:
 
 ```javascript
 await xaos.reset();
@@ -142,8 +150,9 @@ await xaos.waitComplete();
 ```
 
 - `xaos.reset()` restores the settings that converted XaoS tutorials expect, not the studio defaults. It fixes the limit at 170 iterations, which turns deep zooms into flat color, so follow it with `setMaxIterations(null)`.
+- `xaos.setScene(settings)` takes the same settings as a saved position, so you can paste a whole file or only a few lines, such as `xaos.setScene({ filters: { edge: true } })`. `xaos.getScene()` returns the current ones.
 - Use strings for coordinates that need more precision than JavaScript numbers provide.
-- Unknown formula and plane names throw an error. Unknown filter and coloring names are ignored, so check their spelling.
+- Unknown formula and plane names throw an error. Elsewhere than in `setScene`, unknown filter and coloring names are ignored, so check their spelling.
 - `sleep`, the `morph` functions, `waitComplete` and `textSleep` need a running script. The JS Console and `eval` reject them.
 
 Scripts can also change formulas and palettes, animate Julia seeds and rotation, and draw text and line overlays. See the [type declarations](../types/xaos.d.ts) for API declarations and [the bundled tutorials](../crates/xaos-desktop/assets/tutorials) for examples. The declared `setUserFormula` API currently rejects calls because the [formula compiler](plans/user-formula-compiler.md) is planned.
@@ -165,17 +174,17 @@ Exports run in the background with progress and a cancel button. Animation expor
 These commands open no window:
 
 ```bash
-cargo run --release -- render-image --scene scene.xaos.json -o poster.png --width 7680 --height 4320 --aa 2
-cargo run --release -- render-anim --script tour.js -o frames --fps 60
-cargo run --release -- render-anim --script tour.js -o frames --fps 60 --resume
-cargo run --release -- render-anim --script tour.js --video tour.mp4 --fps 30
+cargo run --release -- render-image --scene position.xaos -o poster.png --width 7680 --height 4320 --aa 2
+cargo run --release -- render-anim --script tour.xaos -o frames --fps 60
+cargo run --release -- render-anim --script tour.xaos -o frames --fps 60 --resume
+cargo run --release -- render-anim --script tour.xaos --video tour.mp4 --fps 30
 ```
 
 Add `--no-default-features --features cli,scripting` before `--` to build without the desktop dependencies.
 
 | Option | Applies to | Description |
 | --- | --- | --- |
-| `--scene FILE` | Both | Scene to render, or the starting state for an animation. `render-image` requires it and also accepts an exported PNG. |
+| `--scene FILE` | Both | Position or exported PNG to render, or to start an animation from. `render-image` requires it. |
 | `--script FILE` | Animation | JavaScript to play. Required. |
 | `-o`, `--output PATH` | Both | Image file, or frame directory (default `frames`). |
 | `--width N`, `--height N` | Both | Output size, default 1920×1080, up to 65536 per side. |

@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Incolor2",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/incolor2.xpf"
+  },
+  "formula": "barnsley",
+  "julia": {
+    "re": "0",
+    "im": "1.2375000000000000798"
+  },
+  "plane": "inv-mu-minus-feigenbaum",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "1.451",
+    "y": "0.005415",
+    "span": 2.73
+  },
+  "rotation": {
+    "angle": -90.843,
+    "speed": 0,
+    "quality": "exact"
+  },
+  "calculation": {
+    "maxIterations": 3,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter",
+    "inside": "sinre2im2",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "random": {
+      "algorithm": "xaos-2",
+      "seed": 463989470
+    },
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

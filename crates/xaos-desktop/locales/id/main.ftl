@@ -62,7 +62,7 @@ cmd-category-help = Bantuan
 # --- Perintah ---
 cmd-file-open = Buka...
 cmd-file-save-snapshot = Simpan Cuplikan...
-cmd-file-toggle-recording = Mulai / Hentikan Perekaman (.js)
+cmd-file-toggle-recording = Mulai / Hentikan Perekaman (.xaos)
 cmd-file-quit = Keluar
 cmd-edit-undo = Urungkan
 cmd-edit-redo = Ulangi
@@ -460,9 +460,9 @@ calc-force-recalculate = Paksa Hitung Ulang
 # --- Inspektor: Skrip & Contoh ---
 scripts-recording-heading = Perekaman JavaScript & Konsol
 scripts-stop-save = ■ Hentikan & Simpan ({ $count })
-scripts-record = ● Rekam .js
+scripts-record = ● Rekam .xaos
 scripts-play-recorded = Putar Rekaman
-scripts-open-js = Buka .js...
+scripts-open-js = Buka .xaos...
 scripts-console-tooltip = Alihkan Konsol JS (Cmd/Ctrl+Shift+J)
 scripts-playing = Memutar: { $name }
 scripts-examples-heading = Contoh Adegan ({ $count })

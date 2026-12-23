@@ -20,8 +20,8 @@ use std::path::Path;
 
 use xaos_core::nav::{decode_position_url, looks_like_position_url, SessionController, SessionState};
 use xaos_core::overlay::OverlayScene;
-use xaos_core::scene::load_scene;
 use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
+use xaos_desktop::files::FractalFile;
 use xaos_desktop::gui::speedtest::{
     print_full_speedtest_report, print_speedtest_report, run_speedtest, run_speedtest_full,
     SpeedtestConfig,
@@ -53,15 +53,15 @@ fn print_usage() {
         "Usage: xaos-rs [OPTIONS]
   render-image --scene <SCENE> -o <IMAGE> [--width W --height H --aa 2]
                                     Render a full-quality image without a display
-  render-anim --script <JS> -o <DIR> [--fps 60 --resume --video FILE.mp4]
+  render-anim --script <SCRIPT> -o <DIR> [--fps 60 --resume --video FILE.mp4]
                                     Render a deterministic animation without a display
   --zoom-to <X> <Y> [TARGET_SPAN]   Start at default view and zoom into (X, Y)
   --goto <X> <Y> [SPAN]             Jump directly to (X, Y) at SPAN (default 2.5)
   --x <X> --y <Y> [--span <SPAN>] [--zoom]
                                     Named target coordinates (--zoom animates)
   --url <POSITION_URL>              Open a shareable xaos-rs position URL directly
-  --scene <FILE.xaos.json>          Open a versioned JSON scene file directly
-  --script <FILE.js>                Run a JavaScript animation/tutorial on launch
+  <FILE>                            Open a position, script or exported PNG
+  --scene <FILE> --script <FILE>    Open a position and run a script from there
   eval \"<JS_CODE>\"                  Evaluate JavaScript headlessly and print result
   --speedtest                       Run headless framebuffer/SIMD/perturbation/DP benchmark
   --speedtest-full                  Run extended 4K, rescaled, aux/DE, filter, and BigFixed benchmarks
@@ -78,6 +78,19 @@ Controls:
   P/Shift+P: Palette             +/-: Iterations        Up/Down: Zoom speed
   Space/Esc: Cancel auto-zoom"
     );
+}
+
+/// Opens a position, script or PNG. Its contents decide which of the two results it sets.
+fn open_file(
+    path: &str,
+    state: &mut Option<Box<SessionState>>,
+    script: &mut Option<(String, String)>,
+) -> Result<(), String> {
+    match FractalFile::open(Path::new(path), &SessionState::default())? {
+        FractalFile::Position(scene) => *state = Some(Box::new(scene.state)),
+        FractalFile::Script(source) => *script = Some((path.to_string(), source)),
+    }
+    Ok(())
 }
 
 fn parse_cli_args() -> Result<CliAction, String> {
@@ -128,38 +141,19 @@ fn parse_cli_args() -> Result<CliAction, String> {
                 url_state = Some(Box::new(decode_position_url(url)?));
                 i += 1;
             }
-            "--scene" => {
-                i += 1;
+            flag @ ("--scene" | "--script") => {
                 let path = args
-                    .get(i)
-                    .ok_or_else(|| "--scene requires a file path".to_string())?;
-                let scene = load_scene(Path::new(path))?;
-                url_state = Some(Box::new(scene.state));
-                i += 1;
-            }
-            "--script" => {
-                i += 1;
-                let path_s = args
-                    .get(i)
-                    .ok_or_else(|| "--script requires a .js file path".to_string())?;
-                let src = std::fs::read_to_string(path_s)
-                    .map_err(|e| format!("failed to read script '{path_s}': {e}"))?;
-                script = Some((path_s.clone(), src));
-                i += 1;
-            }
-            other if other.to_ascii_lowercase().ends_with(".js") && !other.starts_with("--") => {
-                let src = std::fs::read_to_string(other)
-                    .map_err(|e| format!("failed to read script '{other}': {e}"))?;
-                script = Some((other.to_string(), src));
-                i += 1;
-            }
-            other if other.to_ascii_lowercase().ends_with(".xaos.json") && !other.starts_with("--") => {
-                let scene = load_scene(Path::new(other))?;
-                url_state = Some(Box::new(scene.state));
-                i += 1;
+                    .get(i + 1)
+                    .ok_or_else(|| format!("{flag} requires a file"))?;
+                open_file(path, &mut url_state, &mut script)?;
+                i += 2;
             }
             other if looks_like_position_url(other) && !other.starts_with("--") => {
                 url_state = Some(Box::new(decode_position_url(other)?));
+                i += 1;
+            }
+            path if !path.starts_with('-') && Path::new(path).is_file() => {
+                open_file(path, &mut url_state, &mut script)?;
                 i += 1;
             }
             "--zoom-to" | "--goto" => {

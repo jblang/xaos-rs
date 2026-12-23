@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Sprial",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/sprial.xpf"
+  },
+  "formula": "mandel",
+  "julia": {
+    "re": "-0.080850290697674375517",
+    "im": "0.68229166666666671054"
+  },
+  "plane": "mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "0.239593",
+    "y": "-0.462394",
+    "span": 0.0574963
+  },
+  "rotation": {
+    "angle": 0,
+    "speed": 0,
+    "quality": "bilinear"
+  },
+  "calculation": {
+    "maxIterations": 170,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter+real",
+    "inside": "zmag",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "random": {
+      "algorithm": "xaos-0",
+      "seed": 1112927008
+    },
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

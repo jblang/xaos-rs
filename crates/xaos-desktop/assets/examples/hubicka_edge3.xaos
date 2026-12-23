@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Edge3",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/edge3.xpf"
+  },
+  "formula": "phoenix",
+  "julia": {
+    "re": "0.56667",
+    "im": "-0.5"
+  },
+  "plane": "mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "-0.051043",
+    "y": "0.83791",
+    "span": 0.13455
+  },
+  "rotation": {
+    "angle": 0,
+    "speed": 0,
+    "quality": "bilinear"
+  },
+  "calculation": {
+    "maxIterations": 170,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter+imag",
+    "inside": "zero",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "random": {
+      "algorithm": "xaos-0",
+      "seed": 1794703246
+    },
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": {
+      "mode": "xaos2",
+      "strength": 1
+    },
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Galaxy",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/galaxy.xpf"
+  },
+  "formula": "mandel",
+  "julia": null,
+  "plane": "mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "0.23616578",
+    "y": "-0.56339523",
+    "span": 0.00054982648
+  },
+  "rotation": {
+    "angle": 0,
+    "speed": 0,
+    "quality": "bilinear"
+  },
+  "calculation": {
+    "maxIterations": 139,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter",
+    "inside": "zero",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "preset": "xaos",
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": {
+      "density": 0.02,
+      "seed": 1
+    },
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

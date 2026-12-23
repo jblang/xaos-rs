@@ -62,7 +62,7 @@ cmd-category-help = Помоћ
 # --- Команде ---
 cmd-file-open = Отвори...
 cmd-file-save-snapshot = Сачувај снимак...
-cmd-file-toggle-recording = Покрени / заустави снимање (.js)
+cmd-file-toggle-recording = Покрени / заустави снимање (.xaos)
 cmd-file-quit = Изађи
 cmd-edit-undo = Поништи
 cmd-edit-redo = Понови
@@ -460,9 +460,9 @@ calc-force-recalculate = Принудно прерачунавање
 # --- Инспектор: Скрипте и примери ---
 scripts-recording-heading = JavaScript снимање и конзола
 scripts-stop-save = ■ Заустави и сачувај ({ $count })
-scripts-record = ● Сними .js
+scripts-record = ● Сними .xaos
 scripts-play-recorded = Пусти снимљено
-scripts-open-js = Отвори .js...
+scripts-open-js = Отвори .xaos...
 scripts-console-tooltip = Прикажи / сакриј JS конзолу (Cmd/Ctrl+Shift+J)
 scripts-playing = Репродукција: { $name }
 scripts-examples-heading = Примери сцена ({ $count })

@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Perb1",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/perb1.xpf"
+  },
+  "formula": "newton",
+  "julia": null,
+  "plane": "inv-mu-plus-quarter",
+  "z0Offset": {
+    "re": 0.29505813953488375,
+    "im": -0.0125
+  },
+  "view": {
+    "x": "-1.877",
+    "y": "0.04055",
+    "span": 6.545
+  },
+  "rotation": {
+    "angle": -89.82999999999996,
+    "speed": 0,
+    "quality": "exact"
+  },
+  "calculation": {
+    "maxIterations": 170,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter",
+    "inside": "zero",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "random": {
+      "algorithm": "xaos-2",
+      "seed": 1298613279
+    },
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

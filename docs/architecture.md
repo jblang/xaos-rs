@@ -135,7 +135,8 @@ Four architectural invariants govern the codebase:
 | [nav/config.rs](../crates/xaos-core/src/nav/config.rs) | `UserConfig` TOML-subset persistence with atomic saves and invalid-file backups, plus `Bookmark` storage. |
 | [overlay/mod.rs](../crates/xaos-core/src/overlay/mod.rs) | Declarative `OverlayScene`, `OverlayPoint`, `GridOverlay` (`BigFixed` ticks), `ToastQueue`, `StatusTelemetry`, and line and subtitle items. |
 | [overlay/cpu_render.rs](../crates/xaos-core/src/overlay/cpu_render.rs) | Pure-`std` Liang-Barsky clipper and Xiaolin Wu anti-aliased line rasterizer for headless/export overlays. |
-| [scene/mod.rs](../crates/xaos-core/src/scene/mod.rs) | Versioned `.xaos.json` `SceneFile` schema with decimal-string `BigFixed` coordinates. |
+| [scene/mod.rs](../crates/xaos-core/src/scene/mod.rs) | `SceneFile`: positions as JSON, and the check that tells them apart from scripts. |
+| [scene/dictionary.rs](../crates/xaos-core/src/scene/dictionary.rs) | Names, limits and merging of the scene settings, for files, PNGs and `xaos.setScene`. |
 | [scene/json.rs](../crates/xaos-core/src/scene/json.rs) | Zero-dependency recursive-descent JSON parser and serializer (`MAX_JSON_DEPTH = 128`). |
 | [scripting/mod.rs](../crates/xaos-core/src/scripting/mod.rs) | Core scripting module exports. |
 | [scripting/clock.rs](../crates/xaos-core/src/scripting/clock.rs) | Deterministic `VirtualClock`, `MorphTrack` arena, `WaitHandle`, and zoom-compensated interpolation. |
@@ -184,7 +185,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | [gui/menus.rs](../crates/xaos-desktop/src/gui/menus.rs) | Native macOS menus, the egui menu bar on other platforms, and the Command Palette, all built from the command registry. |
 | [gui/js_console.rs](../crates/xaos-desktop/src/gui/js_console.rs) | Interactive JavaScript REPL console backed by an isolated Boa context. |
 | [gui/prefs_dialog.rs](../crates/xaos-desktop/src/gui/prefs_dialog.rs) | Preferences dialog: navigation, autopilot speed, HUD, grid, messages, theme and locale. |
-| [gui/scene_drop.rs](../crates/xaos-desktop/src/gui/scene_drop.rs) | Restores JSON scenes and, with the `export` feature, scenes embedded in PNGs. |
+| [files.rs](../crates/xaos-desktop/src/files.rs) | Opens positions, scripts and exported PNGs by their contents. |
 | [gui/speedtest.rs](../crates/xaos-desktop/src/gui/speedtest.rs) | Built-in 5-workload `--speedtest` benchmark runner. |
 | [gui/theme.rs](../crates/xaos-desktop/src/gui/theme.rs) | Studio UI color tokens, spacing, and typography styling. |
 | [gui/platform.rs](../crates/xaos-desktop/src/gui/platform.rs) | File dialogs, clipboard and the macOS Dock icon. The browser versions report that these are unavailable. |
@@ -225,7 +226,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | [crates/xaos-desktop/assets/examples/](../crates/xaos-desktop/assets/examples) | 159 bundled `.xaos.json` example scenes converted from XaoS. |
 | [crates/xaos-desktop/assets/tutorials/](../crates/xaos-desktop/assets/tutorials) | 29 bundled `.js` interactive tutorials converted from XaoS `.xaf` files. |
 | [crates/xaos-desktop/locales/](../crates/xaos-desktop/locales) | 29 translation directories: `main.ftl` holds the interface text, and `tutorials.json` maps English tutorial captions to their translations. English has only `main.ftl`. |
-| [tools/convert_xaos_assets.py](../tools/convert_xaos_assets.py) | Offline importer converting upstream `XaoS/` `.xpf`/`.xaf` files to `.xaos.json` and `.js`. |
+| [tools/convert_xaos_assets.py](../tools/convert_xaos_assets.py) | Offline importer converting upstream `XaoS/` tutorials to `.js` and listing the bundled assets. |
 | [tools/import_xaos_i18n.py](../tools/import_xaos_i18n.py) | Offline importer converting upstream Qt `.ts` translations to Fluent `.ftl` bundles. |
 | [Type declarations](../types/xaos.d.ts) | TypeScript type declarations documenting the embedded `xaos.*` JavaScript API. |
 | [render_icon.rs](../crates/xaos-desktop/examples/render_icon.rs) | Renders the application icon for `./dev icon`. |
@@ -291,7 +292,7 @@ When the active `ColoringSpec` needs only `FractalSample`, `curr_aux` and `prev_
 ### Session state, persistence and declarative overlays
 
 - **`SessionController` & `SessionState`:** `SessionState` is the cloneable exploration state: formula, mode, plane, viewport, calculation, palette, filters and navigation settings. `SessionController` owns it together with `SessionDirtyFlags`, `Autopilot`, `ZoomKinematics`, and an `Arc`-backed `HistoryStack` (up to 256 snapshots with continuous-gesture coalescing). The [development guide](development.md#session-state-reaches-several-places) lists every place that must know about a new field.
-- **Persistence & URLs:** `UserConfig` and `Bookmark` persist via a zero-dependency TOML-subset serializer in `nav/config.rs`; `nav/position_url.rs` encodes/decodes shareable position URLs. `SceneFile` wraps full session snapshots in versioned `.xaos.json` files parsed and emitted by `scene/json.rs` (zero-dependency recursive-descent parser with `MAX_JSON_DEPTH = 128` and decimal-string `BigFixed` coordinates).
+- **Persistence & URLs:** `UserConfig` and `Bookmark` persist via a zero-dependency TOML-subset serializer in `nav/config.rs`; `nav/position_url.rs` encodes/decodes shareable position URLs. `SceneFile` holds every setting that affects the image, as JSON with decimal-string `BigFixed` coordinates. `scene/json.rs` is a zero-dependency recursive-descent parser with `MAX_JSON_DEPTH = 128`. Decoding checks the whole dictionary against a copy of the current state, then `SessionController::apply_scene` replaces the state in one undo step and recalculates only what changed.
 - **`OverlayScene`:** Backend-independent description of what to draw over the fractal: `GridOverlay` (capped at `MAX_GRID_LINES_PER_AXIS = 64`), `lines: Vec<LineItem>`, `subtitles: Vec<TextItem>` with one slot each for top, center and bottom, `ToastQueue` (capped at `MAX_TOASTS = 6`), and flags for the status display, hidden messages and a blanked screen. `OverlayPoint` positions items as `Screen`, `Scaled`, `Window` or `BigFixed`-anchored `Complex`. The studio paints it in `gui/overlays.rs` and export in `export/overlay.rs`. The orbit inspector and Julia Explorer are separate studio overlays, not part of this scene.
 
 ## Threads and rendering lifecycle
@@ -433,7 +434,7 @@ Kernels that return orbit state or distance estimates are separate functions, in
 - **Extension registries (`gui/registry.rs`):**
   - `InspectorRegistry`: Registers nine sections across eight desktop tabs. WASM omits Export.
   - `OverlayRegistry`: Pluggable `CanvasOverlay` painters over the fractal canvas.
-  - `DropRegistry`: Routes JSON and exported PNG scenes to `SceneDropHandler` and `.pal` / `.toml` files to `PaletteDropHandler`. `XaosApp::dispatch_dropped_file` handles JavaScript separately before consulting the registry.
+  - `DropRegistry`: Routes `.pal` / `.toml` files to `PaletteDropHandler`. `XaosApp::dispatch_dropped_file` first opens positions, scripts and exported PNGs with `FractalFile` in [files.rs](../crates/xaos-desktop/src/files.rs), which the command line uses too.
 - **Localization (`i18n/mod.rs`):** Loads Fluent (`main.ftl`) bundles for 29 locales, detects the system locale and falls back to `en-US`, then to the English text at the call site. Without the `i18n` feature, a stub returns that call-site text. Changing the locale at runtime rebuilds the native macOS menu. Some toast messages are [still English-only](plans/loose-ends.md#6-some-messages-are-english-only). See [how to add text or a locale](development.md#add-interface-text-or-a-locale).
 
 ## Offline rendering and export

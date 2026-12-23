@@ -4,12 +4,13 @@ use super::{
     anim::{export_animation, AnimExportOptions},
     export_image, ImageExportOptions, ProgressUpdate,
 };
+use crate::files::FractalFile;
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use xaos_core::{
     nav::SessionState,
-    scene::{load_scene, SceneFile, SceneMeta},
+    scene::{SceneFile, SceneMeta},
 };
 
 #[derive(Parser)]
@@ -100,14 +101,7 @@ pub fn run(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<(), Str
             output,
             image,
         } => {
-            let scene = if scene
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("png"))
-            {
-                super::png_io::read_scene_from_png(&scene)?
-            } else {
-                load_scene(&scene)?
-            };
+            let scene = FractalFile::open_position(&scene)?;
             export_image(&output, &scene, &image.into(), None, &cancel, &progress)?;
             eprintln!("\nSaved {}", output.display());
         }
@@ -124,13 +118,12 @@ pub fn run(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<(), Str
             locale,
         } => {
             let scene = match scene {
-                Some(path) => load_scene(&path)?,
+                Some(path) => FractalFile::open_position(&path)?,
                 None => {
                     SceneFile::from_session_state(SessionState::default(), SceneMeta::default())
                 }
             };
-            let source = std::fs::read_to_string(&script)
-                .map_err(|e| format!("cannot read {}: {e}", script.display()))?;
+            let source = FractalFile::open_script(&script)?;
             let options = AnimExportOptions {
                 image: image.into(),
                 fps,

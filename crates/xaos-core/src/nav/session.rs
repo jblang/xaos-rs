@@ -1789,6 +1789,68 @@ impl SessionController {
         self.history.push(label, self.state.clone());
     }
 
+    /// Switches to `state` as one undo step, recalculating only what the changes need. A new
+    /// palette, for example, keeps the calculated samples.
+    pub fn apply_scene(&mut self, label: impl Into<String>, mut state: SessionState) {
+        let old_limit = self.effective_max_iterations();
+        state.palette.preset_index %= self.presets.len();
+        sync_rotation_fields(&mut state);
+        let old = std::mem::replace(&mut self.state, state);
+        let new = &mut self.state;
+
+        let palette_changed = old.palette.preset_index != new.palette.preset_index
+            || old.palette.interpolation != new.palette.interpolation
+            || old.palette.procedural_seed != new.palette.procedural_seed
+            || old.palette.custom_spec != new.palette.custom_spec
+            || old.palette.xaos_c256 != new.palette.xaos_c256;
+        if palette_changed {
+            let (spec, lut) = rebuild_palette_from_settings(&new.palette, &self.presets);
+            self.active_palette_name = spec.name.clone();
+            self.active_palette_spec = spec;
+            self.active_palette_cache = lut;
+            self.palette_version = self.palette_version.wrapping_add(1);
+        }
+        let cycle_len = self.active_palette_cache.cycle_len() as f32;
+        new.palette.phase = new.palette.phase.rem_euclid(cycle_len);
+
+        let view_changed = !old.viewport.center_x.exact_eq(&new.viewport.center_x)
+            || !old.viewport.center_y.exact_eq(&new.viewport.center_y)
+            || old.viewport.span_x != new.viewport.span_x
+            || old.viewport.span_y != new.viewport.span_y;
+        let fractal_changed = old.formula != new.formula
+            || !old.mode.same_as(&new.mode)
+            || old.plane != new.plane
+            || old.z0_offset != new.z0_offset;
+        // A changed iteration limit doesn't need a full recalculation, as in
+        // `set_manual_max_iterations`. The other calculation settings do.
+        let limits_only = CalculationSettings {
+            base_min_iterations: old.calculation.base_min_iterations,
+            max_iterations_cap: old.calculation.max_iterations_cap,
+            iter_multiplier: old.calculation.iter_multiplier,
+            manual_max_iterations: old.calculation.manual_max_iterations,
+            ..new.calculation
+        } == old.calculation;
+        let calculation_changed = old.calculation != new.calculation;
+        let coloring_changed = old.palette.coloring != new.palette.coloring
+            || old.palette.smooth_coloring != new.palette.smooth_coloring;
+        let phase_changed = old.palette.phase != new.palette.phase;
+
+        if view_changed || fractal_changed {
+            self.kinematics.stop();
+            self.auto_zoom = None;
+        }
+        let new_limit = self.effective_max_iterations();
+        self.dirty.needs_redraw = true;
+        self.dirty.invalidate_engine |= view_changed || fractal_changed || !limits_only;
+        self.dirty.calc_settings_changed |= fractal_changed || calculation_changed;
+        self.dirty.palette_changed |= palette_changed;
+        self.dirty.phase_changed |= palette_changed || phase_changed;
+        self.dirty.smooth_changed |= coloring_changed;
+        self.dirty.iter_biased_down |= new_limit < old_limit;
+        self.dirty.iter_limit_changed |= new_limit != old_limit;
+        self.history.push(label, self.state.clone());
+    }
+
     pub fn record_frame_stats(&mut self, stats: FrameStats, frame_ms: f64) {
         self.last_stats = stats;
         self.last_frame_ms = frame_ms;

@@ -62,7 +62,7 @@ cmd-category-help = Aðstoð
 # --- Skipanir ---
 cmd-file-open = Opna...
 cmd-file-save-snapshot = Vista skjámynd...
-cmd-file-toggle-recording = Hefja / Stöðva upptöku (.js)
+cmd-file-toggle-recording = Hefja / Stöðva upptöku (.xaos)
 cmd-file-quit = Hætta
 cmd-edit-undo = Afturkalla
 cmd-edit-redo = Endurgera
@@ -460,9 +460,9 @@ calc-force-recalculate = Þvinga endurreikning
 # --- Skoðari: Skriftur & dæmi ---
 scripts-recording-heading = JavaScript-upptaka og stjórnborð
 scripts-stop-save = ■ Stöðva og vista ({ $count })
-scripts-record = ● Taka upp .js
+scripts-record = ● Taka upp .xaos
 scripts-play-recorded = Spila upptöku
-scripts-open-js = Opna .js...
+scripts-open-js = Opna .xaos...
 scripts-console-tooltip = Víxla JS-stjórnborði (Cmd/Ctrl+Shift+J)
 scripts-playing = Spilar: { $name }
 scripts-examples-heading = Dæmasenur ({ $count })

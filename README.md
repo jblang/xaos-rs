@@ -64,7 +64,7 @@ Hold the left mouse button to zoom toward the cursor, or scroll to zoom in small
 | `Cmd/Ctrl+Z` / `Cmd/Ctrl+Shift+Z` | Undo / redo. |
 | `Cmd/Ctrl+B` | Toggle the Inspector. |
 | `Cmd/Ctrl+K` | Search available commands. |
-| `Cmd/Ctrl+S` | Save the current view and settings as a `.xaos.json` scene. |
+| `Cmd/Ctrl+S` | Save the current view and settings as a `.xaos` file. |
 | Tab or `F` | Toggle Zen Mode. |
 | Space | Stop auto-zoom. |
 | `Cmd/Ctrl+Q` | Quit. |
@@ -77,16 +77,16 @@ On desktop, open **Help → Tutorials** for a guided introduction. The `Export` 
 
 ```bash
 # Open a bundled scene
-cargo run --release -- --scene crates/xaos-desktop/assets/examples/hubicka_minibrot.xaos.json
+cargo run --release -- crates/xaos-desktop/assets/examples/hubicka_minibrot.xaos
 
 # Play the introductory tutorial
-cargo run --release -- --script crates/xaos-desktop/assets/tutorials/intro.js
+cargo run --release -- crates/xaos-desktop/assets/tutorials/intro.js
 
 # Show command-line options
 cargo run --release -- --help
 ```
 
-You can also open scenes and scripts through the file dialog (`Cmd/Ctrl+O`) or drag them into the window.
+You can also open positions and scripts through the file dialog (`Cmd/Ctrl+O`) or drag them into the window.
 
 ## More documentation
 

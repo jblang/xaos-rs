@@ -1,6 +1,6 @@
 # JavaScript scene format
 
-- **Status:** Partially completed ([phase 1](#phase-1-draft) is drafted and waits for review)
+- **Status:** Partially completed ([phases 2 and 3](#phases-2-and-3-so-far) are in progress)
 - **Baseline commit:** `9c24e9c` on the `user-formula-compiler` branch, which the counts and code references describe
 - **XaoS references:** `src/ui-hlp/save.cpp`, `play.cpp`, `menu.cpp`, `uih_initstate` in `ui_helper.cpp`, `src/include/ui_helper.h`, `examples/`, `tutorial/`, `catalogs/`
 - **Dependencies:** [Scripting, scenes and tutorials](complete/js-scripting-json-scenes-and-tutorials.md), [offline rendering and export](complete/offline-rendering-and-export.md)
@@ -9,13 +9,13 @@
 
 ## Follow-up
 
-Work is on the `javascript-scene-format` branch. The API is a draft, and the application doesn't use it yet.
+Work is on the `javascript-scene-format` branch. The maintainer approved the plan on 2026-12-23 and chose to continue without waiting for `user-formula-compiler`.
 
-**On hold (decided 2026-12-23):** phase 2 waits until `user-formula-compiler` is merged into `main`, but not until the whole formula plan is finished. That branch adds typed formulas to scenes, recordings and scripts, which phase 2 rewrites. The review below doesn't have to wait.
+**Done and tried by the maintainer:** positions are saved and opened in the new format, every entry point uses the same loader, and scripts have `setScene` and `getScene`. See [what is built](#phases-2-and-3-so-far).
 
-**Start reading here:** [positions and animations](#positions-are-json-animations-are-javascript), [API cleanup](#api-cleanup), then the draft files in step 1. The [embeddable canvas](embeddable-canvas.md) plan can wait.
+**Next:** the remaining calls of the new API and recordings that use them, then import, then export.
 
-### Before phase 2: merge the formula branch
+### Merging the formula branch
 
 `./dev check`, `lint` and `web-check` passed on `d487396` on 2026-12-23. These manual checks remain:
 
@@ -30,21 +30,13 @@ cd ../xaos-rs-formulas
 3. **Typed formula:** enter `z^3-z+c`, undo and redo, save and reopen the scene, and open its copied link.
 4. **Browser:** run `./dev web` open <http://127.0.0.1:8080>, repeat step 2, then enter a typed formula, undo and redo. Saving files and copying links don't work there yet. To test loading, drop a scene saved on desktop onto the canvas.
 
-After merging, bring this branch up to date with `main`. Expect a conflict in the [roadmap](README.md), where both branches changed the priorities. Loose end 11 comes from the formula branch and 12 from this one, so keep both. Remove the extra checkout with `git worktree remove ../xaos-rs-formulas`.
+After merging, bring this branch up to date with `main`. The scene code conflicts: keep the new format and add typed formulas to `formula` in [dictionary.rs](../../crates/xaos-core/src/scene/dictionary.rs), which rejects them for now. Expect another conflict in the [roadmap](README.md), where both branches changed the priorities. Loose end 11 comes from the formula branch and 12 from this one, so keep both. Remove the extra checkout with `git worktree remove ../xaos-rs-formulas`.
 
 ### Next steps
 
-1. **Review the draft:** the maintainer reads the [declarations](../../types/draft/xaos.d.ts) and the [Julia tutorial](../../types/draft/julia.xaos). Open questions:
-   - Is it clear that `selectFormula` acts like choosing a formula in the application, while `setScene({ formula })` changes only the formula?
-   - Is `julia: null` a good way to ask for the ordinary fractal?
-   - Should filters accept `true`, `false` or an object with settings?
-   - Should unknown keys and invalid values throw an error and change nothing, or only give a warning?
-   - Are `showCaption`, which waits, and `setCaption`, which doesn't, easy to tell apart?
-   - Are `{ rampIn, rampOut }` times worth having beside the named easings?
-   - Do `addBox`, `moveSeed` and the loops make the tutorial easier to follow?
-2. **Fix the draft:** apply the review, and turn the `xaos` and `overlay` globals into named interfaces for the [embeddable canvas](embeddable-canvas.md).
-3. **Check what is untested:** compile the declarations with TypeScript, and compare ramps with the original XaoS.
-4. **Start phase 2** after the merge, together with [phase 1 of the embeddable canvas](embeddable-canvas.md#implementation-phases). Typed formulas need to work in the new API from the start.
+1. **Finish the API:** add the calls in the [draft declarations](../../types/draft/xaos.d.ts) beside the old ones, then write recordings with them.
+2. **Check what is untested:** compile the declarations with TypeScript, and compare ramps with the original XaoS.
+3. **Later:** the script bindings stay in the desktop crate for now. [Phase 1 of the embeddable canvas](embeddable-canvas.md#implementation-phases) moves them.
 
 ## Goal
 
@@ -238,7 +230,7 @@ Use the importer to convert the 173 examples and 29 tutorials once more to the n
 Each phase updates the documentation it affects.
 
 1. **Draft the API:** write the new declarations and convert one tutorial by hand. The maintainer reviews both before the rest is built. See the [draft](#phase-1-draft).
-2. **Scene format:** add the dictionary encoder and decoder, the merge and the detection of file contents to `scene/`. Add the new calls beside the old ones, including the dry-run host. A formula change must update the cached state used later in the same script. Do this together with [phase 1 of the embeddable canvas](embeddable-canvas.md#implementation-phases), which moves the script bindings out of the desktop crate, and declare `xaos` and `overlay` as named interfaces that a web page can use too.
+2. **Scene format:** add the dictionary encoder and decoder, the merge and the detection of file contents to `scene/`. Add the new calls beside the old ones, including the dry-run host. A formula change must update the cached state used later in the same script. Declare `xaos` and `overlay` as named interfaces that a web page can use too.
 3. **Recording, opening and saving:** write recordings in the new API, and use one loader for the file dialog, drag-and-drop, `--scene`, file arguments, both render commands and `./dev icon`. It reads positions, scripts and PNGs, which also closes [loose end 2](loose-ends.md#2-exported-pngs-do-not-open-from-every-command). Save Snapshot writes JSON and recordings write JavaScript, both as `.xaos`. Exported PNGs and the check for resuming a render use the new dictionary.
 4. **XaoS import:** add the importer and `convert`. Convert the bundled files and icon scene to `.xaos`, compare them with the current versions, then remove the old calls, the old JSON format and the Python converter.
 5. **Tutorial:** rework "Animations and position files" as described below.
@@ -255,6 +247,21 @@ Written on 2026-12-23 and waiting for review: the [declarations](../../types/dra
 - **Left out:** a scene that the original replaces before drawing it, and `(range 65536)`, which means the default adaptive guessing.
 
 **Translations** are no longer in the tutorials. They are looked up by the English text, see [loose end 12](loose-ends.md#12-tutorial-translations-bury-the-scripts).
+
+### Phases 2 and 3 so far
+
+| Part | Status |
+| --- | --- |
+| Encoder, decoder, merge and detection in `xaos-core` | Built. The format matches the draft, except that `interpolation` belongs only to `palette` and `maxIterations` can't exceed `automaticIterations.max` |
+| `setScene`, `getScene` | Built. The other new calls are missing |
+| One loader, Save Snapshot, PNG metadata, resume check | Built |
+| Bundled examples and icon scene | Converted from the old JSON once, ahead of the importer. Centers moved by at most 1.4e-31 of the view's width |
+| Old JSON format, `loadScene`, `toSceneJson` | Removed |
+| Recordings | Saved as `.xaos`, but still written with the old calls |
+
+- **Checks (2026-12-23):** `check`, `lint`, `web-check`, `web-build` and `smoke` pass. The maintainer confirmed on desktop that saving, reopening, undo, a pasted position with a morph, and dropping PNGs and tutorials work. In the browser, positions open and scripts are refused with a message.
+- **Dry run:** the pass that finds a script's length now uses a real session, so scripts that read the scene take the same path as during playback. All 29 tutorials keep their length.
+- **Fixed on the way:** after `await xaos.morphView(…)`, `getView` returned the view of the frame before the morph ended.
 
 ### Tutorial changes
 

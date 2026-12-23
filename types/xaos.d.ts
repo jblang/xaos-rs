@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // TypeScript declaration file for xaos-rs JavaScript scripts and tutorials.
 
+/// <reference path="./scene.d.ts" />
+
 declare global {
   interface ViewTarget {
     /** Exact arbitrary-precision real coordinate (string preserves full BigFixed precision). */
@@ -149,8 +151,13 @@ declare global {
         | (string & {}),
       enabled: boolean
     ): Promise<void>;
-    loadScene(json: string): Promise<void>;
-    toSceneJson(): string;
+    /**
+     * Applies all the given settings together, as one step to undo. Settings that are left out
+     * keep their value. A mistake throws an error and changes nothing.
+     */
+    setScene(scene: Scene): void;
+    /** Returns every setting, in a form that `setScene` accepts. */
+    getScene(): Required<Omit<Scene, "meta">>;
     waitComplete(): Promise<void>;
     /**
      * Restores the state that converted XaoS tutorials expect, not the studio defaults:

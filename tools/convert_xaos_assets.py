@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # One-way offline converter translating legacy XaoS .xpf examples and .xaf/.xhf
-# tutorials into versioned .xaos.json scenes and ES2023+ .js scripts bundled
+# tutorials for xaos-rs: ES2023+ .js scripts, and the list of .xaos positions, bundled
 # into xaos-desktop via include_str!().
 
 import glob
@@ -992,8 +992,6 @@ def main():
     existing_subs = load_existing_subtitle_translations()
 
     # Clean previously generated files
-    for p in OUT_EXAMPLES.glob("*.xaos.json"):
-        p.unlink()
     for p in OUT_TUTORIALS.glob("*.js"):
         p.unlink()
 
@@ -1004,9 +1002,12 @@ def main():
         if res is None:
             skipped += 1
             continue
-        slug, title, author, content = res
-        out_file = OUT_EXAMPLES / f"{slug}.xaos.json"
-        out_file.write_text(content, encoding="utf-8")
+        slug, title, author, _ = res
+        # The examples were converted to the current format once and are kept as they are. The
+        # importer in the application will replace this script.
+        out_file = OUT_EXAMPLES / f"{slug}.xaos"
+        if not out_file.is_file():
+            raise SystemExit(f"{out_file} is missing")
         examples.append((slug, title, author, out_file.name))
 
     tutorial_groups = [

@@ -122,7 +122,7 @@ Subtitles are JavaScript dictionaries passed to `overlay.setSubtitle`. The rende
 ### Extend the JavaScript API
 
 1. For a state change, trace `setPalette` from its Boa registration through `HostOp` in [boa_runtime.rs](../crates/xaos-desktop/src/scripting/boa_runtime.rs) to [the session host](../crates/xaos-core/src/scripting/host.rs). Check the dry-run host, console and [recorder](../crates/xaos-core/src/scripting/recorder.rs).
-2. Update [the declarations](../types/xaos.d.ts) and [scripting examples](user-guide.md#scenes-and-scripting). For asynchronous actions, check virtual time, seeking and offline replay. The console rejects calls that wait.
+2. Update [the declarations](../types/xaos.d.ts) and [scripting examples](user-guide.md#positions-and-scripting). For asynchronous actions, check virtual time, seeking and offline replay. The console rejects calls that wait.
 3. Run `./dev test scripting` and `./dev smoke`. Try the call with `./dev run eval` for synchronous expressions or `./dev run --script tour.js` for a saved script. Check that the GUI still builds without scripting.
 
 ### Change export output
@@ -193,8 +193,8 @@ Investigate slower or noisy rows together with image parity, allocations and CPU
 
 ## Generated files
 
-- **Icon:** `./dev icon "path/to/saved.xaos.json"` renders both sizes, then replaces the bundled scene and PNGs. `./dev icon` alone regenerates them from the bundled scene. Check the 1024×1024 square and the padded transparent version, then rebuild the desktop binary.
-- **Examples and tutorials:** `python3 tools/convert_xaos_assets.py` clears and rebuilds the example JSON, the tutorial scripts and `bundled_assets.rs`. Put lasting changes in the generator. It keeps the caption translations in `locales/*/tutorials.json`, most of which aren't in the original catalogs. Afterwards check that the unit tests in `bundled_assets.rs`, the pruned tutorial lists and the subtitle test thresholds survived.
+- **Icon:** `./dev icon "path/to/saved.xaos"` renders both sizes, then replaces the bundled scene and PNGs. `./dev icon` alone regenerates them from the bundled scene. Check the 1024×1024 square and the padded transparent version, then rebuild the desktop binary.
+- **Examples and tutorials:** `python3 tools/convert_xaos_assets.py` clears and rebuilds the tutorial scripts and `bundled_assets.rs`. Put lasting changes in the generator. It lists the example positions but no longer writes them, until the [importer](plans/javascript-scene-format.md#xaos-files) replaces it. It keeps the caption translations in `locales/*/tutorials.json`, most of which aren't in the original catalogs. Afterwards check that the unit tests in `bundled_assets.rs`, the pruned tutorial lists and the subtitle test thresholds survived.
 - **Locales:** Never run `python3 tools/import_xaos_i18n.py` against the live `locales/` folder. It cuts `en-US/main.ftl` down to an old subset and restores keys that the tests reject. Import into a disposable folder and merge by hand.
 - **Credits:** `./dev credits` keeps the local introduction and copies the upstream list from the Contributors heading onward. Review the change to [CREDITS.md](../CREDITS.md).
 

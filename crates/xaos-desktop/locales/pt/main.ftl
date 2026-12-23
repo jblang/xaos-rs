@@ -62,7 +62,7 @@ cmd-category-help = Ajuda
 # --- Comandos ---
 cmd-file-open = Abrir...
 cmd-file-save-snapshot = Salvar captura...
-cmd-file-toggle-recording = Iniciar / Parar gravação (.js)
+cmd-file-toggle-recording = Iniciar / Parar gravação (.xaos)
 cmd-file-quit = Sair
 cmd-edit-undo = Desfazer
 cmd-edit-redo = Refazer
@@ -460,9 +460,9 @@ calc-force-recalculate = Forçar recálculo
 # --- Inspetor: Scripts e exemplos ---
 scripts-recording-heading = Gravação JavaScript e console
 scripts-stop-save = ■ Parar e salvar ({ $count })
-scripts-record = ● Gravar .js
+scripts-record = ● Gravar .xaos
 scripts-play-recorded = Reproduzir gravação
-scripts-open-js = Abrir .js...
+scripts-open-js = Abrir .xaos...
 scripts-console-tooltip = Alternar Console JS (Cmd/Ctrl+Shift+J)
 scripts-playing = Reproduzindo: { $name }
 scripts-examples-heading = Cenas de exemplo ({ $count })

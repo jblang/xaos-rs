@@ -12,7 +12,7 @@
 XaoS runs in the browser (`xaos.app`) via Qt-for-WebAssembly + Emscripten. Splitting Web/WASM out ahead of [native mobile](mobile-touch-platform.md) and the optional [community hub](community-hub.md) gets a fast, zero-install basic web app shipping first. User-defined formulas are added afterward in the [formula compiler plan](user-formula-compiler.md):
 
 - **Zero-Install Browser Studio:** Reuses the [desktop studio plan](complete/desktop-gui-and-i18n.md)'s committed `eframe`/`egui` studio shell rendered via WebGPU / WebGL2.
-- **Browser Integration:** Bidirectional URL hash/query state sync ([navigation plan](complete/navigation-autopilot-and-history.md)), drag-and-drop `.xaos.json` / `.js` / embedded-PNG loading via `FileReader`, and Blob PNG download.
+- **Browser Integration:** Bidirectional URL hash/query state sync ([navigation plan](complete/navigation-autopilot-and-history.md)), drag-and-drop `.xaos` / `.js` / embedded-PNG loading via `FileReader`, and Blob PNG download.
 - **Native Browser JS Scripting:** Executes the exact same `.js` scripts and converted XaoS tutorials from the [scripting plan](complete/js-scripting-json-scenes-and-tutorials.md) directly in the browser's JavaScript engine via `wasm-bindgen` (zero embedded JS engine bytes in the WASM bundle).
 
 ### Legacy limitations in XaoS
@@ -67,7 +67,7 @@ flowchart TD
 | --- | --- | --- |
 | 1. Core portability | Complete for serial execution: portable timing, safe serial pool, deferred browser reference-orbit jobs, and WASM core build | Step 4 |
 | 2. Shared browser studio | Complete: Trunk entry point, shared Inspector/HUD/overlays, WebGL2 display, `+simd128`, serial navigation and refinement | Steps 3–4 |
-| 3. Browser integration | Partial: `.xaos.json` and `.pal`/`.toml` drag-and-drop and bundled scene galleries work | Steps 1–2 |
+| 3. Browser integration | Partial: `.xaos` position and `.pal`/`.toml` drag-and-drop and bundled scene galleries work | Steps 1–2 |
 | 4. Coordinator and parallel workers | Deferred | Step 4 |
 | 5. Static deployment | Complete locally: `trunk build --release` emits `target/web-dist` and runs on a plain HTTP server without isolation headers | Step 3 |
 

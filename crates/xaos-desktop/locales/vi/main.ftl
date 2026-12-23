@@ -62,7 +62,7 @@ cmd-category-help = Trợ giúp
 # --- Lệnh ---
 cmd-file-open = Mở...
 cmd-file-save-snapshot = Lưu ảnh chụp...
-cmd-file-toggle-recording = Bắt đầu / Dừng ghi (.js)
+cmd-file-toggle-recording = Bắt đầu / Dừng ghi (.xaos)
 cmd-file-quit = Thoát
 cmd-edit-undo = Hoàn tác
 cmd-edit-redo = Làm lại
@@ -460,9 +460,9 @@ calc-force-recalculate = Ép tính toán lại
 # --- Trình kiểm tra: Tập lệnh & Ví dụ ---
 scripts-recording-heading = Ghi JavaScript & Bảng điều khiển
 scripts-stop-save = ■ Dừng & Lưu ({ $count })
-scripts-record = ● Ghi .js
+scripts-record = ● Ghi .xaos
 scripts-play-recorded = Phát bản ghi
-scripts-open-js = Mở .js...
+scripts-open-js = Mở .xaos...
 scripts-console-tooltip = Bật / Tắt bảng điều khiển JS (Cmd/Ctrl+Shift+J)
 scripts-playing = Đang phát: { $name }
 scripts-examples-heading = Cảnh ví dụ ({ $count })

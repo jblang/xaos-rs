@@ -62,7 +62,7 @@ cmd-category-help = Help
 # --- Opdrachten ---
 cmd-file-open = Openen...
 cmd-file-save-snapshot = Momentopname opslaan...
-cmd-file-toggle-recording = Opname starten / stoppen (.js)
+cmd-file-toggle-recording = Opname starten / stoppen (.xaos)
 cmd-file-quit = Afsluiten
 cmd-edit-undo = Ongedaan maken
 cmd-edit-redo = Opnieuw uitvoeren
@@ -460,9 +460,9 @@ calc-force-recalculate = Opnieuw berekenen forceren
 # --- Inspector: Scripts & Voorbeelden ---
 scripts-recording-heading = JavaScript-opname & Console
 scripts-stop-save = ■ Stoppen & opslaan ({ $count })
-scripts-record = ● .js opnemen
+scripts-record = ● .xaos opnemen
 scripts-play-recorded = Opname afspelen
-scripts-open-js = .js openen...
+scripts-open-js = .xaos openen...
 scripts-console-tooltip = JS-console in-/uitschakelen (Cmd/Ctrl+Shift+J)
 scripts-playing = Afspelen: { $name }
 scripts-examples-heading = Voorbeeldscènes ({ $count })

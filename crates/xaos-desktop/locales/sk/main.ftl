@@ -62,7 +62,7 @@ cmd-category-help = Pomocník
 # --- Príkazy ---
 cmd-file-open = Otvoriť...
 cmd-file-save-snapshot = Uložiť snímku...
-cmd-file-toggle-recording = Spustiť / zastaviť nahrávanie (.js)
+cmd-file-toggle-recording = Spustiť / zastaviť nahrávanie (.xaos)
 cmd-file-quit = Ukončiť
 cmd-edit-undo = Späť
 cmd-edit-redo = Znova
@@ -460,9 +460,9 @@ calc-force-recalculate = Vynútiť prepočet
 # --- Inšpektor: Skripty a príklady ---
 scripts-recording-heading = Nahrávanie JavaScriptu a konzola
 scripts-stop-save = ■ Zastaviť a uložiť ({ $count })
-scripts-record = ● Nahrávať .js
+scripts-record = ● Nahrávať .xaos
 scripts-play-recorded = Prehrať nahrané
-scripts-open-js = Otvoriť .js...
+scripts-open-js = Otvoriť .xaos...
 scripts-console-tooltip = Prepnúť konzolu JS (Cmd/Ctrl+Shift+J)
 scripts-playing = Prehráva sa: { $name }
 scripts-examples-heading = Ukážkové scény ({ $count })

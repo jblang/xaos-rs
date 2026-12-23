@@ -62,7 +62,7 @@ cmd-category-help = 도움말
 # --- 명령 ---
 cmd-file-open = 열기...
 cmd-file-save-snapshot = 스냅샷 저장...
-cmd-file-toggle-recording = 녹화 시작 / 중지 (.js)
+cmd-file-toggle-recording = 녹화 시작 / 중지 (.xaos)
 cmd-file-quit = 종료
 cmd-edit-undo = 실행 취소
 cmd-edit-redo = 다시 실행
@@ -460,9 +460,9 @@ calc-force-recalculate = 강제 다시 계산
 # --- 검사기: 스크립트 및 예제 ---
 scripts-recording-heading = JavaScript 녹화 및 콘솔
 scripts-stop-save = ■ 중지 및 저장 ({ $count })
-scripts-record = ● .js 녹화
+scripts-record = ● .xaos 녹화
 scripts-play-recorded = 녹화본 재생
-scripts-open-js = .js 열기...
+scripts-open-js = .xaos 열기...
 scripts-console-tooltip = JS 콘솔 전환 (Cmd/Ctrl+Shift+J)
 scripts-playing = 재생 중: { $name }
 scripts-examples-heading = 예제 장면 ({ $count })

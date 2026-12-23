@@ -60,7 +60,7 @@ Before evaluation, `PlaneTransform` maps each viewport coordinate $\mu = x + iy$
 
 ## Formula summary
 
-IDs match the `shortname` strings accepted by `.xaos.json` scenes and `xaos.setFormula(...)`. Perturbation requires the `mu` plane and $\delta_{z_0} = 0$. Boundary tracing (`btrace`) requires the `mu` plane and Parameter mode. Periodicity detection runs only in Parameter mode without perturbation, so a "Yes" has no effect in a Julia default view.
+IDs match the `shortname` strings accepted by saved positions and `xaos.setFormula(...)`. Perturbation requires the `mu` plane and $\delta_{z_0} = 0$. Boundary tracing (`btrace`) requires the `mu` plane and Parameter mode. Periodicity detection runs only in Parameter mode without perturbation, so a "Yes" has no effect in a Julia default view.
 
 | ID | Display Name | Category | Default Mode (Seed) | Default $R^2$ | Perturb + BLA | Analytic DE | `btrace` | Periodicity | Smooth Mode |
 | --- | --- | --- | --- | --- | :---: | :---: | :---: | :---: | --- |

@@ -62,7 +62,7 @@ cmd-category-help = 說明
 # --- 指令 ---
 cmd-file-open = 開啟...
 cmd-file-save-snapshot = 儲存快照...
-cmd-file-toggle-recording = 開始 / 停止錄製 (.js)
+cmd-file-toggle-recording = 開始 / 停止錄製 (.xaos)
 cmd-file-quit = 結束
 cmd-edit-undo = 復原
 cmd-edit-redo = 重做
@@ -460,9 +460,9 @@ calc-force-recalculate = 強制重新計算
 # --- 檢查器：指令碼與範例 ---
 scripts-recording-heading = JavaScript 錄製與主控台
 scripts-stop-save = ■ 停止並儲存 ({ $count })
-scripts-record = ● 錄製 .js
+scripts-record = ● 錄製 .xaos
 scripts-play-recorded = 播放錄製
-scripts-open-js = 開啟 .js...
+scripts-open-js = 開啟 .xaos...
 scripts-console-tooltip = 切換 JS 主控台 (Cmd/Ctrl+Shift+J)
 scripts-playing = 正在播放：{ $name }
 scripts-examples-heading = 範例場景 ({ $count })

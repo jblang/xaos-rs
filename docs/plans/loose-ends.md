@@ -1,16 +1,16 @@
 # Loose ends
 
 - **Date:** 2026-12-22
-- **Status:** Open (12 is done)
+- **Status:** Open (2 and 12 are done)
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 2, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit.
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit.
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
 | [1](#1-render-thread-panics-leave-a-frozen-canvas) | Render-thread panics leave a frozen canvas | Probable bug | Read in code, not reproduced |
-| [2](#2-exported-pngs-do-not-open-from-every-command) | Exported PNGs do not open from every command | Bug | `--scene` reproduced, `render-anim` read in code |
+| [2](#2-exported-pngs-do-not-open-from-every-command) | Exported PNGs do not open from every command | Bug | Fixed 2026-12-23 |
 | [3](#3-startup-config-notice-has-not-been-seen-in-the-app) | Startup config notice has not been seen in the app | Manual check | Automated tests only |
 | [4](#4-ci-follow-ups) | CI follow-ups | Tooling | macOS jobs never ran |
 | [5](#5-formatting-has-drifted) | Formatting has drifted | Tooling | 71 of 110 Rust files differ |
@@ -53,6 +53,8 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 **Suggested fix:** Move the extension check from `render-image` into one shared loader and use it everywhere. PNG reading needs the `export` feature, so builds without it should give a clear error. Update the CLI help and [user guide](../user-guide.md#offline-rendering-and-export).
 
 **Done when:** A test loads the same scene from JSON and PNG through the shared loader, and `./dev smoke` still passes.
+
+**Fix (2026-12-23):** Every entry point uses [files.rs](../../crates/xaos-desktop/src/files.rs), which goes by the contents of the file. `./dev smoke` opens an exported PNG with both render commands.
 
 ## 3. Startup config notice has not been seen in the app
 

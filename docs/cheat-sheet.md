@@ -6,8 +6,8 @@ New checkout? Start with [first desktop launch](../README.md#first-desktop-launc
 | --- | --- |
 | Find out what’s installed | `./dev doctor` |
 | Launch the desktop app | `./dev run` |
-| Open a saved scene | `./dev run --scene "my scene.xaos.json"` |
-| Play a tutorial | `./dev run --script crates/xaos-desktop/assets/tutorials/intro.js` |
+| Open a position, script or exported PNG | `./dev run "my position.xaos"` |
+| Play a tutorial | `./dev run crates/xaos-desktop/assets/tutorials/intro.js` |
 | Set up the browser build once | `./dev web-setup` (downloads the Rust target, Cargo tools and crates) |
 | Build and serve the browser app | `./dev web` then open [localhost](http://127.0.0.1:8080). Ctrl+C stops it. |
 | Refresh a running static site | `./dev web-build` then reload the tab |
@@ -39,7 +39,7 @@ These examples use bundled files. Replace the input with your own file when read
 ./dev run eval 'JSON.stringify(xaos.getView())'
 ```
 
-[Export and MP4 options](user-guide.md#offline-rendering-and-export) · [Scripting](user-guide.md#scenes-and-scripting) · [JS API](../types/xaos.d.ts)
+[Export and MP4 options](user-guide.md#offline-rendering-and-export) · [Scripting](user-guide.md#positions-and-scripting) · [JS API](../types/xaos.d.ts)
 
 **Change the icon again.** Center the view in the app, save it as `new-icon.xaos.json`, then run `./dev icon new-icon.xaos.json`. This replaces the bundled scene and both PNGs. Repeat after each save. Use `./dev icon` alone to rerender the bundled version and `./dev run` to rebuild the app. [Preview icon](../crates/xaos-desktop/assets/icon.png)
 
@@ -57,6 +57,6 @@ These examples use bundled files. Replace the input with your own file when read
 
 For a code change, follow the [development examples](development.md#common-development-tasks) and [checks by area](development.md#choose-checks). Run `./dev check` and `./dev lint` for Rust changes. Both should exit successfully. The ignored timing benchmark in the test report is intentional.
 
-Run `./dev review`, inspect `git diff`, then stage the files you want with `git add -- path/to/file`. Avoid `git add .` so scratch `.xaos.json` scenes saved in the repo root are not committed by mistake. Check `git diff --cached` and `git diff --cached --check` before `git commit -m "Describe the change"`. Use `git log -n 10 --oneline` to inspect recent commits, `git restore --staged -- path/to/file` to unstage while keeping edits, and `git restore -- path/to/file` to discard uncommitted edits to a file.
+Run `./dev review`, inspect `git diff`, then stage the files you want with `git add -- path/to/file`. Avoid `git add .` so scratch `.xaos` files saved in the repo root are not committed by mistake. Check `git diff --cached` and `git diff --cached --check` before `git commit -m "Describe the change"`. Use `git log -n 10 --oneline` to inspect recent commits, `git restore --staged -- path/to/file` to unstage while keeping edits, and `git restore -- path/to/file` to discard uncommitted edits to a file.
 
 [Development guide](development.md) · [Architecture and build options](architecture.md) · [Algorithms](algorithms.md) · [Formulas](formulas.md) · [Roadmap](plans/README.md) · [Regenerate upstream assets, translations and credits](development.md#generated-files)

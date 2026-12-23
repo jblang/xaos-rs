@@ -27,8 +27,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use boa_engine::builtins::promise::{PromiseState, ResolvingFunctions};
-use boa_engine::object::builtins::JsPromise;
-use boa_engine::object::ObjectInitializer;
+use boa_engine::object::builtins::{JsArray, JsPromise};
+use boa_engine::object::{JsObject, ObjectInitializer};
 use boa_engine::property::Attribute;
 use boa_engine::{js_string, Context, JsArgs, JsNativeError, JsResult, JsValue, NativeFunction, Source};
 use xaos_core::bigfixed::BigFixed;
@@ -36,10 +36,10 @@ use xaos_core::filters::{EdgeMode, FilterId};
 use xaos_core::fractal::{FormulaId, FractalMode, PlaneTransform};
 use xaos_core::nav::{SessionController, SessionState};
 use xaos_core::overlay::{LineItem, OverlayColor, OverlayPoint, OverlayScene, TextAlignH, TextAlignV, TextItem};
-use xaos_core::palette::{ColoringSpec, InColorMode, OutColorMode, PaletteAlgorithm, TrueColorMode};
-use xaos_core::scene::SceneFile;
+use xaos_core::palette::{InColorMode, OutColorMode, PaletteAlgorithm, TrueColorMode};
+use xaos_core::scene::{JsonValue, SceneFile, SceneMeta};
 use xaos_core::scripting::{
-    EasingKind, ScriptHost, SessionScriptHost, ViewSnapshot, VirtualClock, WaitHandle,
+    EasingKind, ScriptHost, SessionScriptHost, VirtualClock, WaitHandle,
 };
 use xaos_core::viewport::Viewport;
 
@@ -49,163 +49,11 @@ const MAX_LOG_ENTRIES: usize = 500;
 const LOOP_ITERATION_LIMIT: u64 = 200_000;
 const RECURSION_LIMIT: usize = 128;
 const STACK_SIZE_LIMIT: usize = 4096;
+/// Limits for objects that scripts pass to `setScene`.
+const MAX_DATA_DEPTH: usize = 16;
+const MAX_DATA_ENTRIES: u64 = 4096;
 const MAX_DRY_RUN_EVENTS: usize = 20_000;
 const MAX_DRY_RUN_DURATION_SECS: f64 = 3600.0;
-
-struct NoopScriptHost {
-    viewport: Viewport,
-    angle_rad: f64,
-    formula: FormulaId,
-    is_julia: bool,
-    julia_seed: Option<(BigFixed, BigFixed)>,
-}
-
-impl Default for NoopScriptHost {
-    fn default() -> Self {
-        Self {
-            viewport: Viewport::mandelbrot_default(),
-            angle_rad: 0.0,
-            formula: FormulaId::Mandel,
-            is_julia: false,
-            julia_seed: None,
-        }
-    }
-}
-
-impl ScriptHost for NoopScriptHost {
-    fn set_view(&mut self, cx: BigFixed, cy: BigFixed, span_x: f64, span_y: f64) {
-        self.viewport = Viewport {
-            center_x: cx,
-            center_y: cy,
-            span_x,
-            span_y,
-        };
-    }
-    fn set_view_smooth(&mut self, cx: BigFixed, cy: BigFixed, span_x: f64, span_y: f64) {
-        self.set_view(cx, cy, span_x, span_y);
-    }
-    fn get_viewport(&self) -> Viewport {
-        self.viewport.clone()
-    }
-    fn get_view_snapshot(&self) -> ViewSnapshot {
-        ViewSnapshot {
-            x: "0".to_string(),
-            y: "0".to_string(),
-            span_x: self.viewport.span_x,
-            span_y: self.viewport.span_y,
-            angle_deg: self.angle_rad.to_degrees(),
-        }
-    }
-    fn set_formula(&mut self, id: FormulaId) {
-        self.formula = id;
-        self.viewport = Viewport::for_formula(id);
-        self.angle_rad = 0.0;
-        self.is_julia = id.meta().default_is_julia;
-        self.julia_seed = match id.meta().default_mode() {
-            FractalMode::Julia { seed_re, seed_im } => Some((seed_re, seed_im)),
-            _ => None,
-        };
-    }
-    fn set_plane(&mut self, _plane: PlaneTransform) {}
-    fn set_julia_mode(&mut self, enabled: bool) {
-        if enabled && !self.is_julia && self.julia_seed.is_none() {
-            let meta = self.formula.meta();
-            self.julia_seed = Some(if self.viewport.zoom_factor() > 1.5 {
-                (self.viewport.center_x.clone(), self.viewport.center_y.clone())
-            } else if meta.default_seed != (0.0, 0.0) {
-                (
-                    BigFixed::from_f64(meta.default_seed.0, 2),
-                    BigFixed::from_f64(meta.default_seed.1, 2),
-                )
-            } else {
-                (BigFixed::from_f64(-0.7, 2), BigFixed::from_f64(0.27015, 2))
-            });
-        }
-        self.is_julia = enabled;
-    }
-    fn set_fast_julia(&mut self, _enabled: bool) {}
-    fn set_julia_seed(&mut self, re: BigFixed, im: BigFixed) {
-        self.is_julia = true;
-        self.julia_seed = Some((re, im));
-    }
-    fn set_scripted_julia_seed(&mut self, re: BigFixed, im: BigFixed) {
-        self.julia_seed = Some((re, im));
-    }
-    fn get_julia_seed(&self) -> Option<(BigFixed, BigFixed)> {
-        self.julia_seed.clone()
-    }
-    fn set_parameter_mode(&mut self) {
-        if self.is_julia {
-            self.viewport = Viewport::for_formula(self.formula);
-            self.angle_rad = 0.0;
-        }
-        self.is_julia = false;
-        self.julia_seed = None;
-    }
-    fn set_z0_offset(&mut self, _re: f64, _im: f64) {}
-    fn set_angle_rad(&mut self, angle_rad: f64) {
-        self.angle_rad = angle_rad;
-    }
-    fn get_angle_rad(&self) -> f64 {
-        self.angle_rad
-    }
-    fn set_auto_rotate(&mut self, _enabled: bool, _speed_deg: Option<f64>) {}
-    fn set_max_iterations(&mut self, _manual: Option<u32>) {}
-    fn set_bailout_sq(&mut self, _bailout_sq: f64) {}
-    fn set_periodicity(&mut self, _enabled: bool) {}
-    fn set_solid_guess_range(&mut self, _range: usize) {}
-    fn set_coloring(&mut self, _spec: ColoringSpec) {}
-    fn set_palette_preset(&mut self, _idx: usize) {}
-    fn set_palette_procedural(&mut self, _seed: u32, _algo: PaletteAlgorithm) {}
-    fn set_palette_phase(&mut self, _phase: f32) {}
-    fn set_palette_cycling(&mut self, _enabled: bool, _speed: Option<f32>) {}
-    fn set_palette_c256(&mut self, _enabled: bool) {}
-    fn set_filter_enabled(&mut self, _id: FilterId, _enabled: bool) {}
-    fn set_edge_filter(&mut self, _enabled: bool, _mode: Option<EdgeMode>) {}
-    fn load_scene_json(&mut self, json: &str) -> Result<(), String> {
-        let scene = SceneFile::from_json(json)?;
-        self.formula = scene.state.formula;
-        self.viewport = scene.state.viewport;
-        self.angle_rad = scene.state.angle_rad;
-        self.is_julia = scene.state.mode.is_julia();
-        self.julia_seed = match scene.state.mode {
-            FractalMode::Julia { seed_re, seed_im } => Some((seed_re, seed_im)),
-            FractalMode::Parameter => None,
-        };
-        Ok(())
-    }
-    fn to_scene_json(&self) -> String {
-        String::new()
-    }
-    fn reset_view(&mut self) {
-        self.viewport = Viewport::for_formula(self.formula);
-        self.angle_rad = 0.0;
-    }
-    fn reset_full_state(&mut self) {
-        *self = Self::default();
-    }
-    fn add_line(&mut self, _item: LineItem) -> u32 {
-        0
-    }
-    fn update_line(&mut self, _id: u32, _start: OverlayPoint, _end: OverlayPoint, _alpha: f32) -> bool {
-        true
-    }
-    fn get_line(&self, _id: u32) -> Option<LineItem> {
-        None
-    }
-    fn remove_line(&mut self, _id: u32) -> bool {
-        true
-    }
-    fn clear_lines(&mut self) {}
-    fn set_subtitle(&mut self, _item: TextItem) {}
-    fn set_subtitle_slot(&mut self, _item: TextItem) {}
-    fn clear_subtitle(&mut self) {}
-    fn clear_screen(&mut self) {}
-    fn display(&mut self) {}
-    fn set_grid(&mut self, _enabled: bool) {}
-    fn notify(&mut self, _msg: String, _duration_secs: f32) {}
-    fn log_message(&mut self, _msg: String) {}
-}
 
 /// Fast event-driven dry-run computing the exact virtual-clock duration of a finite script.
 /// Returns `None` for open-ended/infinite scripts, errors, or scripts exceeding the event/time cap.
@@ -228,9 +76,13 @@ fn estimate_script_duration(source: &str, localizer: &Localizer, offline: bool) 
     let _guard = BridgeGuard::enter(&bridge);
     ctx.eval(Source::from_bytes(wrapped.as_bytes())).ok()?;
     ctx.run_jobs().ok()?;
-    bridge.borrow_mut().queued_ops.clear();
 
-    let mut noop_host = NoopScriptHost::default();
+    // The script runs on a session of its own, so that `getView` and `getScene` answer as they
+    // will during playback.
+    let mut session = SessionController::new();
+    let mut overlay = OverlayScene::new();
+    let mut host = SessionScriptHost::new(&mut session, &mut overlay);
+    bridge.borrow_mut().drain_ops(&mut host);
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
     for _ in 0..MAX_DRY_RUN_EVENTS {
         if std::time::Instant::now() >= deadline {
@@ -251,7 +103,12 @@ fn estimate_script_duration(source: &str, localizer: &Localizer, offline: bool) 
         if now + dt > MAX_DRY_RUN_DURATION_SECS {
             return None;
         }
-        let completed = bridge.borrow_mut().clock.tick(dt, &mut noop_host, true);
+        let completed = {
+            let mut b = bridge.borrow_mut();
+            let completed = b.clock.tick(dt, &mut host, true);
+            b.cache_session(&host);
+            completed
+        };
         if completed.is_empty() {
             return None;
         }
@@ -262,7 +119,7 @@ fn estimate_script_duration(source: &str, localizer: &Localizer, offline: bool) 
             }
         }
         ctx.run_jobs().ok()?;
-        bridge.borrow_mut().queued_ops.clear();
+        bridge.borrow_mut().drain_ops(&mut host);
     }
     None
 }
@@ -329,7 +186,10 @@ enum HostOp {
         enabled: bool,
         mode: Option<EdgeMode>,
     },
-    LoadScene(String),
+    SetScene {
+        label: String,
+        state: Box<SessionState>,
+    },
     ResetFullState,
     AddLine(LineItem),
     RemoveLine(u32),
@@ -356,7 +216,9 @@ struct BridgeState {
     cached_formula: FormulaId,
     cached_is_julia: bool,
     cached_julia_seed: Option<(BigFixed, BigFixed)>,
+    /// The session's settings, including the first `replayed_ops` entries of `queued_ops`.
     cached_session_state: SessionState,
+    replayed_ops: usize,
     cached_lines: HashMap<u32, LineItem>,
     next_line_id: u32,
     letters_per_sec: f64,
@@ -380,6 +242,7 @@ impl BridgeState {
             cached_is_julia: false,
             cached_julia_seed: None,
             cached_session_state: SessionState::default(),
+            replayed_ops: 0,
             cached_lines: HashMap::new(),
             next_line_id: 1,
             letters_per_sec: 15.0,
@@ -397,13 +260,59 @@ impl BridgeState {
         (0.5 + (self.last_text_chars as f64) / rate).clamp(0.5, 30.0)
     }
 
-    fn sync_from_host(&mut self, host: &SessionScriptHost<'_>, localizer: &Localizer) {
+    /// Copies the settings of a session that has no operations waiting.
+    fn cache_session(&mut self, host: &SessionScriptHost<'_>) {
         self.cached_viewport = host.get_viewport();
         self.cached_angle_rad = host.get_angle_rad();
         self.cached_formula = host.session.state().formula;
         self.cached_is_julia = host.session.state().mode.is_julia();
         self.cached_julia_seed = host.get_julia_seed();
         self.cached_session_state = host.session.state().clone();
+        self.replayed_ops = 0;
+    }
+
+    /// The settings as the script sees them, after everything it has asked for so far.
+    fn current_state(&mut self) -> &SessionState {
+        if self.replayed_ops < self.queued_ops.len() {
+            let mut session = SessionController::with_state(self.cached_session_state.clone());
+            let mut overlay = OverlayScene::new();
+            let mut next_line_id = self.next_line_id;
+            let mut host = SessionScriptHost::new(&mut session, &mut overlay);
+            for op in &self.queued_ops[self.replayed_ops..] {
+                Self::apply_op(op, &mut host, &mut next_line_id);
+            }
+            self.cached_session_state = session.state().clone();
+            self.replayed_ops = self.queued_ops.len();
+        }
+        &self.cached_session_state
+    }
+
+    fn set_scene(&mut self, scene: SceneFile) {
+        let state = scene.state;
+        self.cached_viewport = state.viewport.clone();
+        self.cached_angle_rad = state.angle_rad;
+        self.cached_formula = state.formula;
+        self.cached_is_julia = state.mode.is_julia();
+        self.cached_julia_seed = match &state.mode {
+            FractalMode::Julia { seed_re, seed_im } => Some((seed_re.clone(), seed_im.clone())),
+            FractalMode::Parameter => state
+                .scripted_julia_seed
+                .map(|(re, im)| (BigFixed::from_f64(re, 4), BigFixed::from_f64(im, 4))),
+        };
+        self.cached_session_state = state.clone();
+        // A scene holds every setting, so it replaces one from just before.
+        if matches!(self.queued_ops.last(), Some(HostOp::SetScene { .. })) {
+            self.queued_ops.pop();
+        }
+        self.queued_ops.push(HostOp::SetScene {
+            label: scene.meta.title.unwrap_or_else(|| "Set scene".to_string()),
+            state: Box::new(state),
+        });
+        self.replayed_ops = self.queued_ops.len();
+    }
+
+    fn sync_from_host(&mut self, host: &SessionScriptHost<'_>, localizer: &Localizer) {
+        self.cache_session(host);
         self.cached_lines.clear();
         let mut max_id = 0u32;
         for line in &host.overlay.lines {
@@ -434,7 +343,6 @@ impl BridgeState {
         op: &HostOp,
         host: &mut SessionScriptHost<'_>,
         next_line_id: &mut u32,
-        logs: Option<&Rc<RefCell<Vec<String>>>>,
     ) {
         match op {
             HostOp::SetView {
@@ -516,17 +424,8 @@ impl BridgeState {
             HostOp::SetPaletteC256(en) => host.set_palette_c256(*en),
             HostOp::SetFilter { id, enabled } => host.set_filter_enabled(*id, *enabled),
             HostOp::SetEdgeFilter { enabled, mode } => host.set_edge_filter(*enabled, *mode),
-            HostOp::LoadScene(json) => {
-                if let Err(e) = host.load_scene_json(json) {
-                    if let Some(logs) = logs {
-                        let mut l = logs.borrow_mut();
-                        if l.len() >= MAX_LOG_ENTRIES {
-                            let overflow = l.len() + 1 - MAX_LOG_ENTRIES;
-                            l.drain(0..overflow);
-                        }
-                        l.push(format!("loadScene error: {e}"));
-                    }
-                }
+            HostOp::SetScene { label, state } => {
+                host.session.apply_scene(label.clone(), (**state).clone());
             }
             HostOp::ResetFullState => host.reset_full_state(),
             HostOp::AddLine(item) => {
@@ -551,16 +450,10 @@ impl BridgeState {
 
     fn drain_ops(&mut self, host: &mut SessionScriptHost<'_>) {
         let ops = std::mem::take(&mut self.queued_ops);
-        let logs = Rc::clone(&self.logs);
         for op in &ops {
-            Self::apply_op(op, host, &mut self.next_line_id, Some(&logs));
+            Self::apply_op(op, host, &mut self.next_line_id);
         }
-        self.cached_viewport = host.get_viewport();
-        self.cached_angle_rad = host.get_angle_rad();
-        self.cached_formula = host.session.state().formula;
-        self.cached_is_julia = host.session.state().mode.is_julia();
-        self.cached_julia_seed = host.get_julia_seed();
-        self.cached_session_state = host.session.state().clone();
+        self.cache_session(host);
     }
 }
 
@@ -612,6 +505,81 @@ fn parse_bigfixed_arg(val: &JsValue, frac_limbs: usize, ctx: &mut Context) -> Js
     let needed = BigFixed::required_frac_limbs_for_decimal(&s).max(frac_limbs);
     BigFixed::from_decimal_str(&s, needed)
         .map_err(|e| JsNativeError::syntax().with_message(e).into())
+}
+
+/// Converts plain data from a script. Properties that are `undefined` count as left out.
+fn js_to_json(value: &JsValue, depth: usize, ctx: &mut Context) -> JsResult<Option<JsonValue>> {
+    let fail = |problem: &str| Err(JsNativeError::typ().with_message(problem.to_string()).into());
+    if depth > MAX_DATA_DEPTH {
+        return fail("The scene is nested too deeply");
+    }
+    if value.is_undefined() {
+        return Ok(None);
+    }
+    if value.is_null() {
+        return Ok(Some(JsonValue::Null));
+    }
+    if let Some(flag) = value.as_boolean() {
+        return Ok(Some(JsonValue::Bool(flag)));
+    }
+    if let Some(number) = value.as_number() {
+        return Ok(Some(JsonValue::Number(number)));
+    }
+    if let Some(text) = value.as_string() {
+        return Ok(Some(JsonValue::String(text.to_std_string_escaped())));
+    }
+    let Some(object) = value.as_object().filter(|object| !object.is_callable()) else {
+        return fail("A scene can only contain plain values, lists and objects");
+    };
+    if object.is_array() {
+        let length = object.get(js_string!("length"), ctx)?.to_length(ctx)?;
+        if length > MAX_DATA_ENTRIES {
+            return fail("A list in the scene is too long");
+        }
+        let mut items = Vec::new();
+        for index in 0..length {
+            let item = object.get(index, ctx)?;
+            items.push(js_to_json(&item, depth + 1, ctx)?.unwrap_or(JsonValue::Null));
+        }
+        return Ok(Some(JsonValue::Array(items)));
+    }
+    let keys = object.own_property_keys(ctx)?;
+    if keys.len() as u64 > MAX_DATA_ENTRIES {
+        return fail("The scene has too many settings");
+    }
+    let mut entries = Vec::new();
+    for key in keys {
+        let item = object.get(key.clone(), ctx)?;
+        if let Some(item) = js_to_json(&item, depth + 1, ctx)? {
+            entries.push((key.to_string(), item));
+        }
+    }
+    Ok(Some(JsonValue::Object(entries)))
+}
+
+fn json_to_js(value: &JsonValue, ctx: &mut Context) -> JsResult<JsValue> {
+    Ok(match value {
+        JsonValue::Null => JsValue::null(),
+        JsonValue::Bool(flag) => JsValue::from(*flag),
+        JsonValue::Number(number) => JsValue::from(*number),
+        JsonValue::String(text) => js_string!(text.as_str()).into(),
+        JsonValue::Array(items) => {
+            let array = JsArray::new(ctx);
+            for item in items {
+                let item = json_to_js(item, ctx)?;
+                array.push(item, ctx)?;
+            }
+            array.into()
+        }
+        JsonValue::Object(entries) => {
+            let object = JsObject::with_object_proto(ctx.intrinsics());
+            for (key, item) in entries {
+                let item = json_to_js(item, ctx)?;
+                object.create_data_property_or_throw(js_string!(key.as_str()), item, ctx)?;
+            }
+            object.into()
+        }
+    })
 }
 
 fn parse_easing(val: Option<&JsValue>, ctx: &mut Context) -> EasingKind {
@@ -1655,40 +1623,20 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
         resolved_void(ctx)
     });
 
-    let load_scene = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let json = args
-            .get_or_undefined(0)
-            .to_string(ctx)?
-            .to_std_string_escaped();
+    let set_scene = NativeFunction::from_copy_closure(|_this, args, ctx| {
+        let value = js_to_json(args.get_or_undefined(0), 0, ctx)?.unwrap_or(JsonValue::Null);
         with_bridge(|b| {
-            if let Ok(scene) = xaos_core::scene::SceneFile::from_json(&json) {
-                b.cached_viewport = scene.state.viewport;
-                b.cached_angle_rad = scene.state.angle_rad;
-                b.cached_formula = scene.state.formula;
-                b.cached_is_julia = scene.state.mode.is_julia();
-                b.cached_julia_seed = match scene.state.mode {
-                    FractalMode::Julia { seed_re, seed_im } => Some((seed_re, seed_im)),
-                    FractalMode::Parameter => None,
-                };
-            }
-            b.queued_ops.push(HostOp::LoadScene(json));
-            Ok(())
-        })?;
-        resolved_void(ctx)
+            let scene = SceneFile::from_value_over(&value, b.current_state())
+                .map_err(|problem| JsNativeError::typ().with_message(problem))?;
+            b.set_scene(scene);
+            Ok(JsValue::undefined())
+        })
     });
 
-    let to_scene_json = NativeFunction::from_copy_closure(|_this, _args, _ctx| {
-        let s = with_bridge(|b| {
-            let mut tmp_session = SessionController::with_state(b.cached_session_state.clone());
-            let mut tmp_overlay = OverlayScene::new();
-            let mut tmp_next_id = b.next_line_id;
-            let mut host = SessionScriptHost::new(&mut tmp_session, &mut tmp_overlay);
-            for op in &b.queued_ops {
-                BridgeState::apply_op(op, &mut host, &mut tmp_next_id, None);
-            }
-            Ok(host.to_scene_json())
-        })?;
-        Ok(js_string!(s).into())
+    let get_scene = NativeFunction::from_copy_closure(|_this, _args, ctx| {
+        let state = with_bridge(|b| Ok(b.current_state().clone()))?;
+        let scene = SceneFile::from_session_state(state, SceneMeta::default());
+        json_to_js(&scene.to_value(), ctx)
     });
 
     let wait_complete = NativeFunction::from_copy_closure(|_this, _args, ctx| {
@@ -1752,8 +1700,8 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
         .function(set_coloring, js_string!("setColoring"), 1)
         .function(set_palette, js_string!("setPalette"), 1)
         .function(set_filter, js_string!("setFilter"), 2)
-        .function(load_scene, js_string!("loadScene"), 1)
-        .function(to_scene_json, js_string!("toSceneJson"), 0)
+        .function(set_scene, js_string!("setScene"), 1)
+        .function(get_scene, js_string!("getScene"), 0)
         .function(wait_complete, js_string!("waitComplete"), 0)
         .function(reset, js_string!("reset"), 0)
         .build();
@@ -2135,6 +2083,7 @@ impl BoaScriptRuntime {
         let mut b = self.bridge.borrow_mut();
         b.pending_resolvers.clear();
         b.queued_ops.clear();
+        b.replayed_ops = 0;
         b.cached_lines.clear();
         b.last_text_chars = 0;
         b.letters_per_sec = 15.0;
@@ -2183,6 +2132,7 @@ impl BoaScriptRuntime {
             b.clock.reset();
             b.pending_resolvers.clear();
             b.queued_ops.clear();
+            b.replayed_ops = 0;
             b.cached_lines.clear();
             b.last_text_chars = 0;
             b.letters_per_sec = 15.0;
@@ -2338,8 +2288,10 @@ impl BoaScriptRuntime {
         let completed = {
             let mut b = self.bridge.borrow_mut();
             let mut host = SessionScriptHost::new(session, overlay);
+            // Continuing the script has to see where this step's morphs ended.
+            let completed = b.clock.tick(dt_secs, &mut host, render_complete);
             b.sync_from_host(&host, localizer);
-            b.clock.tick(dt_secs, &mut host, render_complete)
+            completed
         };
 
         if !completed.is_empty() {
@@ -3013,8 +2965,8 @@ mod tests {
             r#"
             await xaos.setFormula("burningship");
             const v = xaos.getView();
-            const j = xaos.toSceneJson();
-            if (!j.includes("burningship")) { throw new Error("lazy toSceneJson missed burningship: " + j); }
+            const f = xaos.getScene().formula;
+            if (f !== "burningship") { throw new Error("getScene missed the queued formula: " + f); }
             if (Math.abs(v.spanX - 3.5) > 1e-6 && v.spanX < 1.0) { throw new Error("bad burningship span: " + v.spanX); }
             await xaos.setFilter("palette", true);
             await xaos.setPalette({ cycleEnabled: true, cycleSpeed: 60 });
@@ -3032,5 +2984,106 @@ mod tests {
         rt.seek(1.5, &mut session, &mut overlay, &loc).expect("seeks cleanly");
         assert!(session.state().palette.xaos_c256);
         assert_ne!(session.state().palette.phase, p0, "seek must advance palette cycling");
+    }
+
+    fn run(script: &str, session: &mut SessionController) -> Result<(), String> {
+        let loc = Localizer::for_locale("en-US");
+        let mut overlay = OverlayScene::new();
+        let mut rt = BoaScriptRuntime::new();
+        rt.load_script("test", script, session, &mut overlay, &loc)?;
+        while rt.tick(0.05, session, &mut overlay, &loc, true) {}
+        rt.last_error().map_or(Ok(()), |problem| Err(problem.to_string()))
+    }
+
+    #[test]
+    fn set_scene_changes_everything_in_one_undo_step() {
+        let mut session = SessionController::new();
+        let before = session.snapshot();
+        run(
+            r##"
+            const scene = {
+                formula: "mandel3",
+                julia: { re: "0.25", im: -0.5 },
+                view: { x: "-0.75123456789012345678901234567890", y: 0, span: 1e-20 },
+                palette: { gradient: { stops: [
+                    { position: 0, color: "#000000" }, { position: 1, color: "#ff8000" } ] } },
+                filters: { edge: { strength: 1 }, emboss: undefined },
+            };
+            if (xaos.setScene(scene) !== undefined) throw new Error("setScene returned a value");
+            "##,
+            &mut session,
+        )
+        .unwrap();
+        let state = session.state();
+        assert_eq!(state.formula, FormulaId::Mandel3);
+        assert!(state.mode.is_julia() && state.filters.edge.enabled);
+        assert_eq!(state.palette.custom_spec.as_ref().unwrap().stops.len(), 2);
+        assert_eq!(state.viewport.span_x, 1e-20);
+        assert!(session.undo());
+        assert!(session.state().same_snapshot(&before));
+    }
+
+    #[test]
+    fn get_scene_sees_earlier_calls_and_finished_morphs() {
+        let mut session = SessionController::new();
+        run(
+            r#"
+            const check = (found, expected) => {
+                if (found !== expected) throw new Error(`${found} instead of ${expected}`);
+            };
+            await xaos.setFormula("burningship");
+            check(xaos.getScene().formula, "burningship");
+            xaos.setScene({ coloring: { outside: "smooth" } });
+            await xaos.setMaxIterations(300);
+            xaos.setScene({ rotation: { angle: 30 } });
+            const scene = xaos.getScene();
+            check(scene.formula, "burningship");
+            check(scene.coloring.outside, "smooth");
+            check(scene.calculation.maxIterations, 300);
+            check(Array.isArray(scene.filters), false);
+            await xaos.morphView({ x: "0.5", y: "0.25", span: 0.5 }, { duration: 1.03 });
+            check(xaos.getScene().view.span, 0.5);
+            check(Number(xaos.getScene().view.x), 0.5);
+
+            const saved = JSON.stringify(xaos.getScene());
+            await xaos.reset();
+            xaos.setScene(JSON.parse(saved));
+            check(JSON.stringify(xaos.getScene()), saved);
+            "#,
+            &mut session,
+        )
+        .unwrap();
+        assert_eq!(session.state().formula, FormulaId::BurningShip);
+        assert_eq!(session.state().calculation.manual_max_iterations, Some(300));
+    }
+
+    #[test]
+    fn set_scene_explains_mistakes_and_then_changes_nothing() {
+        for (scene, expected) in [
+            ("{ formula: 'mandel3', view: { spam: 1 } }", "view.spam"),
+            ("{ formula: 'mandel3', view: { span: NaN } }", "view.span"),
+            ("{ formula: 'mandel3', view: () => 1 }", "plain values"),
+            ("'{}'", "must be an object"),
+            ("undefined", "must be an object"),
+            ("(() => { const a = {}; a.view = a; return a; })()", "too deeply"),
+            ("{ palette: { gradient: { stops: new Array(4e9) } } }", "too long"),
+        ] {
+            let mut session = SessionController::new();
+            let before = session.snapshot();
+            let error = run(&format!("xaos.setScene({scene});"), &mut session).unwrap_err();
+            assert!(error.contains("TypeError") && error.contains(expected), "{error}");
+            assert!(session.state().same_snapshot(&before));
+        }
+    }
+
+    #[test]
+    fn a_saved_position_gives_the_same_state_in_a_script() {
+        let mut session = SessionController::new();
+        for example in crate::bundled_assets::BUNDLED_EXAMPLES.iter().step_by(20) {
+            let position = SceneFile::from_json(example.content).unwrap();
+            run(&format!("xaos.setScene({});", example.content), &mut session).unwrap();
+            let found = SceneFile::from_session_state(session.snapshot(), position.meta.clone());
+            assert_eq!(found.to_json(), position.to_json(), "{}", example.id);
+        }
     }
 }

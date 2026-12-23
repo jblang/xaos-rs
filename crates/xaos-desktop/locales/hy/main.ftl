@@ -62,7 +62,7 @@ cmd-category-help = Օգնություն
 # --- Հրամաններ ---
 cmd-file-open = Բացել...
 cmd-file-save-snapshot = Պահպանել պատկերը...
-cmd-file-toggle-recording = Սկսել / դադարեցնել գրանցումը (.js)
+cmd-file-toggle-recording = Սկսել / դադարեցնել գրանցումը (.xaos)
 cmd-file-quit = Ելք
 cmd-edit-undo = Հետարկել
 cmd-edit-redo = Վերադարձնել
@@ -460,9 +460,9 @@ calc-force-recalculate = Պարտադիր վերահաշվարկ
 # --- Տեսուչ. Սկրիպտներ և օրինակներ ---
 scripts-recording-heading = JavaScript գրանցում և կոնսոլ
 scripts-stop-save = ■ Կանգնեցնել և պահպանել ({ $count })
-scripts-record = ● Գրանցել .js
+scripts-record = ● Գրանցել .xaos
 scripts-play-recorded = Նվագարկել գրանցվածը
-scripts-open-js = Բացել .js...
+scripts-open-js = Բացել .xaos...
 scripts-console-tooltip = Ցուցադրել / թաքցնել JS կոնսոլը (Cmd/Ctrl+Shift+J)
 scripts-playing = Նվագարկվում է՝ { $name }
 scripts-examples-heading = Օրինակ տեսարաններ ({ $count })

@@ -62,7 +62,7 @@ cmd-category-help = Yardım
 # --- Komutlar ---
 cmd-file-open = Aç...
 cmd-file-save-snapshot = Anlık Görüntü Kaydet...
-cmd-file-toggle-recording = Kaydı Başlat / Durdur (.js)
+cmd-file-toggle-recording = Kaydı Başlat / Durdur (.xaos)
 cmd-file-quit = Çıkış
 cmd-edit-undo = Geri Al
 cmd-edit-redo = Yinele
@@ -460,9 +460,9 @@ calc-force-recalculate = Yeniden Hesaplamaya Zorla
 # --- Denetçi: Betikler ve Örnekler ---
 scripts-recording-heading = JavaScript Kaydı ve Konsol
 scripts-stop-save = ■ Durdur ve Kaydet ({ $count })
-scripts-record = ● .js Kaydet
+scripts-record = ● .xaos Kaydet
 scripts-play-recorded = Kaydı Oynat
-scripts-open-js = .js Aç...
+scripts-open-js = .xaos Aç...
 scripts-console-tooltip = JS Konsolunu Aç / Kapat (Cmd/Ctrl+Shift+J)
 scripts-playing = Oynatılıyor: { $name }
 scripts-examples-heading = Örnek Sahneler ({ $count })

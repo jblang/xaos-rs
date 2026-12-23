@@ -62,7 +62,7 @@ cmd-category-help = Segítség
 # --- Parancsok ---
 cmd-file-open = Megnyitás...
 cmd-file-save-snapshot = Pillanatkép mentése...
-cmd-file-toggle-recording = Felvétel indítása / leállítása (.js)
+cmd-file-toggle-recording = Felvétel indítása / leállítása (.xaos)
 cmd-file-quit = Kilépés
 cmd-edit-undo = Visszavonás
 cmd-edit-redo = Mégis
@@ -460,9 +460,9 @@ calc-force-recalculate = Újraszámolás kényszerítése
 # --- Felügyelő: Szkriptek és példák ---
 scripts-recording-heading = JavaScript felvétel és konzol
 scripts-stop-save = ■ Leállítás és mentés ({ $count })
-scripts-record = ● Felvétel (.js)
+scripts-record = ● Felvétel (.xaos)
 scripts-play-recorded = Felvétel lejátszása
-scripts-open-js = .js megnyitása...
+scripts-open-js = .xaos megnyitása...
 scripts-console-tooltip = JS konzol ki-/bekapcsolása (Cmd/Ctrl+Shift+J)
 scripts-playing = Lejátszás: { $name }
 scripts-examples-heading = Példajelenetek ({ $count })

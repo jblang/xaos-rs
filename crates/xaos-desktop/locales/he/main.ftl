@@ -62,7 +62,7 @@ cmd-category-help = עזרה
 # --- פקודות ---
 cmd-file-open = פתח...
 cmd-file-save-snapshot = שמור צילום מסך...
-cmd-file-toggle-recording = התחל / עצור הקלטה (.js)
+cmd-file-toggle-recording = התחל / עצור הקלטה (.xaos)
 cmd-file-quit = יציאה
 cmd-edit-undo = ביטול פעולה
 cmd-edit-redo = ביצוע מחדש
@@ -460,9 +460,9 @@ calc-force-recalculate = אילוץ חישוב מחדש
 # --- מפקח: סקריפטים ודוגמאות ---
 scripts-recording-heading = הקלטת JavaScript ומסוף
 scripts-stop-save = ■ עצור ושמור ({ $count })
-scripts-record = ● הקלט .js
+scripts-record = ● הקלט .xaos
 scripts-play-recorded = הפעל הקלטה
-scripts-open-js = פתח .js...
+scripts-open-js = פתח .xaos...
 scripts-console-tooltip = הצג / הסתר מסוף JS (Cmd/Ctrl+Shift+J)
 scripts-playing = מנגן: { $name }
 scripts-examples-heading = סצנות לדוגמה ({ $count })

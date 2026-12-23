@@ -152,7 +152,7 @@ impl InspectorSection for ExportInspectorSection {
                     actions.push(ScriptUiAction::StopAndSaveRecording);
                 }
             } else if ui
-                .button(loc.text_or("scripts-record", "● Record .js"))
+                .button(loc.text_or("scripts-record", "● Record .xaos"))
                 .clicked()
             {
                 actions.push(ScriptUiAction::StartRecording);
@@ -167,7 +167,7 @@ impl InspectorSection for ExportInspectorSection {
                 actions.push(ScriptUiAction::PlayRecorded);
             }
             if ui
-                .button(loc.text_or("scripts-open-js", "Open .js..."))
+                .button(loc.text_or("scripts-open-js", "Open .xaos..."))
                 .clicked()
             {
                 actions.push(ScriptUiAction::OpenScriptDialog);

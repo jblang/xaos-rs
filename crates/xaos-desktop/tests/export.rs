@@ -12,9 +12,14 @@ use xaos_core::{
     scene::{SceneFile, SceneMeta},
     viewport::Viewport,
 };
-use xaos_desktop::export::{
-    export_image, png_io, tiled::TiledRenderer, ImageExportOptions, ProgressUpdate,
+use xaos_desktop::{
+    export::{export_image, png_io, tiled::TiledRenderer, ImageExportOptions, ProgressUpdate},
+    files::FractalFile,
 };
+
+fn read_png(path: &std::path::Path) -> SceneFile {
+    FractalFile::open_position(path).unwrap()
+}
 
 fn scene() -> SceneFile {
     let mut state = SessionState::default();
@@ -57,7 +62,7 @@ fn png_deep_scene_unicode_metadata_roundtrip_and_srgb_16bit() {
         &ignore,
     )
     .unwrap();
-    let restored = png_io::read_scene_from_png(&path).unwrap();
+    let restored = read_png(&path);
     assert_eq!(scene.to_json(), restored.to_json());
     assert!(scene
         .state
@@ -485,9 +490,7 @@ fn mset_iteration_steps_wait_for_motion_blur_at_movie_frame_rates() {
             export_animation(&directory, &scene(), opening, &options, &cancel, &ignore).unwrap();
         let mut counts = [0; 7];
         for index in 0..report.frames {
-            let frame =
-                png_io::read_scene_from_png(&directory.join(format!("frame{index:04}.png")))
-                    .unwrap();
+            let frame = read_png(&directory.join(format!("frame{index:04}.png")));
             let iterations = frame.state.calculation.manual_max_iterations.unwrap() as usize;
             assert!((1..=6).contains(&iterations));
             counts[iterations] += 1;
@@ -586,10 +589,11 @@ fn invalid_export_options_and_missing_metadata_fail_without_publishing_files() {
             .write_image_data(&[0, 0, 0])
             .unwrap();
     }
-    assert!(png_io::read_scene(std::io::Cursor::new(bytes))
+    let base = SessionState::default();
+    assert!(png_io::read_scene(std::io::Cursor::new(bytes), &base)
         .unwrap_err()
-        .contains("no xaos-json"));
-    assert!(png_io::read_scene(std::io::Cursor::new(b"not a PNG")).is_err());
+        .contains("doesn't contain a XaoS scene"));
+    assert!(png_io::read_scene(std::io::Cursor::new(b"not a PNG"), &base).is_err());
 }
 
 #[cfg(feature = "extra-formats")]

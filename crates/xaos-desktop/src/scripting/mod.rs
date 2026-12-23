@@ -82,7 +82,7 @@ mod stub {
             _overlay: &mut OverlayScene,
             _localizer: &Localizer,
         ) -> Result<(), String> {
-            Err("scripting feature is disabled in this build".to_string())
+            Err("this version can open positions but not run scripts".to_string())
         }
         pub fn restart(
             &mut self,
@@ -90,7 +90,7 @@ mod stub {
             _overlay: &mut OverlayScene,
             _localizer: &Localizer,
         ) -> Result<(), String> {
-            Err("scripting feature is disabled in this build".to_string())
+            Err("this version can open positions but not run scripts".to_string())
         }
         pub fn seek(
             &mut self,
@@ -99,7 +99,7 @@ mod stub {
             _overlay: &mut OverlayScene,
             _localizer: &Localizer,
         ) -> Result<(), String> {
-            Err("scripting feature is disabled in this build".to_string())
+            Err("this version can open positions but not run scripts".to_string())
         }
         pub fn tick(
             &mut self,
@@ -118,7 +118,7 @@ mod stub {
             _overlay: &mut OverlayScene,
             _localizer: &Localizer,
         ) -> Result<String, String> {
-            Err("scripting feature is disabled in this build".to_string())
+            Err("this version can open positions but not run scripts".to_string())
         }
     }
 }

@@ -62,7 +62,7 @@ cmd-category-help = Hjälp
 # --- Kommandon ---
 cmd-file-open = Öppna...
 cmd-file-save-snapshot = Spara ögonblicksbild...
-cmd-file-toggle-recording = Starta / Stoppa inspelning (.js)
+cmd-file-toggle-recording = Starta / Stoppa inspelning (.xaos)
 cmd-file-quit = Avsluta
 cmd-edit-undo = Ångra
 cmd-edit-redo = Gör om
@@ -460,9 +460,9 @@ calc-force-recalculate = Tvinga omberäkning
 # --- Inspektör: Skript & Exempel ---
 scripts-recording-heading = JavaScript-inspelning & Konsol
 scripts-stop-save = ■ Stoppa & Spara ({ $count })
-scripts-record = ● Spela in .js
+scripts-record = ● Spela in .xaos
 scripts-play-recorded = Spela upp inspelning
-scripts-open-js = Öppna .js...
+scripts-open-js = Öppna .xaos...
 scripts-console-tooltip = Växla JS-konsol (Cmd/Ctrl+Shift+J)
 scripts-playing = Spelar upp: { $name }
 scripts-examples-heading = Exempelscener ({ $count })

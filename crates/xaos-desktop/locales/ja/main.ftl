@@ -62,7 +62,7 @@ cmd-category-help = ヘルプ
 # --- コマンド ---
 cmd-file-open = 開く...
 cmd-file-save-snapshot = スナップショットを保存...
-cmd-file-toggle-recording = 録画を開始 / 停止 (.js)
+cmd-file-toggle-recording = 録画を開始 / 停止 (.xaos)
 cmd-file-quit = 終了
 cmd-edit-undo = 元に戻す
 cmd-edit-redo = やり直し
@@ -460,9 +460,9 @@ calc-force-recalculate = 強制再計算
 # --- インスペクタ：スクリプトと例 ---
 scripts-recording-heading = JavaScript 録画とコンソール
 scripts-stop-save = ■ 停止して保存 ({ $count })
-scripts-record = ● .js を録画
+scripts-record = ● .xaos を録画
 scripts-play-recorded = 録画を再生
-scripts-open-js = .js を開く...
+scripts-open-js = .xaos を開く...
 scripts-console-tooltip = JS コンソールを切り替え (Cmd/Ctrl+Shift+J)
 scripts-playing = 再生中：{ $name }
 scripts-examples-heading = サンプルシーン ({ $count })

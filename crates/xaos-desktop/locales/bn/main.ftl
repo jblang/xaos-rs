@@ -62,7 +62,7 @@ cmd-category-help = সাহায্য
 # --- কমান্ড ---
 cmd-file-open = খুলুন...
 cmd-file-save-snapshot = স্ন্যাপশট সংরক্ষণ করুন...
-cmd-file-toggle-recording = রেকর্ডিং শুরু / বন্ধ করুন (.js)
+cmd-file-toggle-recording = রেকর্ডিং শুরু / বন্ধ করুন (.xaos)
 cmd-file-quit = প্রস্থান
 cmd-edit-undo = পূর্বাবস্থায় ফেরান
 cmd-edit-redo = পুনরায় করুন
@@ -460,9 +460,9 @@ calc-force-recalculate = পুনরায় গণনা করুন
 # --- ইন্সপেক্টর: স্ক্রিপ্ট ও উদাহরণ ---
 scripts-recording-heading = JavaScript রেকর্ডিং ও কনসোল
 scripts-stop-save = ■ বন্ধ ও সংরক্ষণ ({ $count })
-scripts-record = ● .js রেকর্ড করুন
+scripts-record = ● .xaos রেকর্ড করুন
 scripts-play-recorded = রেকর্ডকৃতটি চালান
-scripts-open-js = .js খুলুন...
+scripts-open-js = .xaos খুলুন...
 scripts-console-tooltip = JS কনসোল চালু/বন্ধ করুন (Cmd/Ctrl+Shift+J)
 scripts-playing = চলছে: { $name }
 scripts-examples-heading = উদাহরণ দৃশ্য ({ $count })

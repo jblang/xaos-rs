@@ -62,7 +62,7 @@ cmd-category-help = Ajutor
 # --- Comenzi ---
 cmd-file-open = Deschidere...
 cmd-file-save-snapshot = Salvare instantaneu...
-cmd-file-toggle-recording = Pornire / oprire înregistrare (.js)
+cmd-file-toggle-recording = Pornire / oprire înregistrare (.xaos)
 cmd-file-quit = Ieșire
 cmd-edit-undo = Anulare
 cmd-edit-redo = Refacere
@@ -460,9 +460,9 @@ calc-force-recalculate = Recalculare forțată
 # --- Inspector: Scripturi și exemple ---
 scripts-recording-heading = Înregistrare JavaScript și consolă
 scripts-stop-save = ■ Oprire și salvare ({ $count })
-scripts-record = ● Înregistrare .js
+scripts-record = ● Înregistrare .xaos
 scripts-play-recorded = Redare înregistrare
-scripts-open-js = Deschidere .js...
+scripts-open-js = Deschidere .xaos...
 scripts-console-tooltip = Comutare consolă JS (Cmd/Ctrl+Shift+J)
 scripts-playing = Se redă: { $name }
 scripts-examples-heading = Scene exemplu ({ $count })

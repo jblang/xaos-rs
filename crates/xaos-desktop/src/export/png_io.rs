@@ -4,10 +4,10 @@ use super::{
     check_cancel, overlay::CpuOverlay, tiled::TiledRenderer, ExportProgress, ImageExportOptions,
     ProgressUpdate,
 };
-use std::fs::File;
-use std::io::{BufReader, BufWriter, Seek, Write};
+use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
+use xaos_core::nav::SessionState;
 use xaos_core::overlay::OverlayScene;
 use xaos_core::scene::SceneFile;
 
@@ -150,11 +150,11 @@ pub fn write_frame(
     Ok(())
 }
 
-pub fn read_scene_from_png(path: &Path) -> Result<SceneFile, String> {
-    read_scene(BufReader::new(File::open(path).map_err(|e| e.to_string())?))
-}
-
-pub fn read_scene<R: std::io::BufRead + Seek>(input: R) -> Result<SceneFile, String> {
+/// Reads the scene stored in an exported PNG. See [`SceneFile::from_json_over`] for `base`.
+pub fn read_scene<R: std::io::BufRead + Seek>(
+    input: R,
+    base: &SessionState,
+) -> Result<SceneFile, String> {
     // read_info stops at IDAT; no allocation for a potentially huge image is needed.
     let decoder = png::Decoder::new_with_limits(
         input,
@@ -172,7 +172,10 @@ pub fn read_scene<R: std::io::BufRead + Seek>(input: R) -> Result<SceneFile, Str
             chunk
                 .decompress_text_with_limit(MAX_METADATA)
                 .map_err(|e| e.to_string())?;
-            return SceneFile::from_json(&chunk.get_text().map_err(|e| e.to_string())?);
+            return SceneFile::from_json_over(
+                &chunk.get_text().map_err(|e| e.to_string())?,
+                base,
+            );
         }
     }
     for chunk in &info.uncompressed_latin1_text {
@@ -180,8 +183,8 @@ pub fn read_scene<R: std::io::BufRead + Seek>(input: R) -> Result<SceneFile, Str
             if chunk.text.len() > MAX_METADATA {
                 return Err("scene metadata exceeds 4 MiB".into());
             }
-            return SceneFile::from_json(&chunk.text);
+            return SceneFile::from_json_over(&chunk.text, base);
         }
     }
-    Err("PNG contains no xaos-json scene metadata".into())
+    Err("This PNG doesn't contain a XaoS scene".into())
 }

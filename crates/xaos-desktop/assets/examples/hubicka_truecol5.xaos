@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Truecol5",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/truecol5.xpf"
+  },
+  "formula": "barnsley",
+  "julia": {
+    "re": "-0.95900233293846147919",
+    "im": "0.51868772447175426398"
+  },
+  "plane": "inv-lambda-minus-one",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "-0.0677",
+    "y": "-0.02876",
+    "span": 4.106
+  },
+  "rotation": {
+    "angle": 0,
+    "speed": 0,
+    "quality": "bilinear"
+  },
+  "calculation": {
+    "maxIterations": 14,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter",
+    "inside": "truecolor",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "squares",
+    "distanceShading": false
+  },
+  "palette": {
+    "preset": "xaos",
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

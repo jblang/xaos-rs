@@ -26,7 +26,6 @@ use crate::fractal::{FormulaId, FractalMode, PlaneTransform};
 use crate::nav::{JuliaExplorerMode, SessionController};
 use crate::overlay::{LineItem, OverlayPoint, OverlayScene, TextItem};
 use crate::palette::{ColoringSpec, PaletteAlgorithm};
-use crate::scene::{SceneFile, SceneMeta};
 use crate::viewport::Viewport;
 
 /// String-encoded snapshot of the current camera view for script inspection.
@@ -69,8 +68,6 @@ pub trait ScriptHost {
     fn set_palette_c256(&mut self, enabled: bool);
     fn set_filter_enabled(&mut self, id: FilterId, enabled: bool);
     fn set_edge_filter(&mut self, enabled: bool, mode: Option<EdgeMode>);
-    fn load_scene_json(&mut self, json: &str) -> Result<(), String>;
-    fn to_scene_json(&self) -> String;
     fn reset_view(&mut self);
     fn reset_full_state(&mut self);
 
@@ -293,22 +290,6 @@ impl ScriptHost for SessionScriptHost<'_> {
 
     fn set_edge_filter(&mut self, enabled: bool, mode: Option<EdgeMode>) {
         self.session.set_edge_filter(enabled, mode);
-    }
-
-    fn load_scene_json(&mut self, json: &str) -> Result<(), String> {
-        let scene = SceneFile::from_json(json)?;
-        self.session.restore_state_with_history(
-            scene
-                .meta
-                .title
-                .unwrap_or_else(|| "Load Scene".to_string()),
-            scene.state,
-        );
-        Ok(())
-    }
-
-    fn to_scene_json(&self) -> String {
-        SceneFile::from_session_state(self.session.state().clone(), SceneMeta::default()).to_json()
     }
 
     fn reset_view(&mut self) {

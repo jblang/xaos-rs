@@ -35,8 +35,6 @@ pub mod platform;
 pub mod prefs_dialog;
 pub mod registry;
 pub mod render_thread;
-#[cfg(feature = "gui")]
-pub mod scene_drop;
 pub mod speedtest;
 #[cfg(feature = "gui")]
 pub mod theme;
@@ -64,8 +62,6 @@ pub use registry::{
     OverlayRegistry, RegistryError,
 };
 pub use render_thread::{pack_truecolor_to_rgba, CompletedFrame, RenderRequest, RenderWorker};
-#[cfg(feature = "gui")]
-pub use scene_drop::SceneDropHandler;
 pub use speedtest::{print_speedtest_report, run_speedtest, SpeedtestConfig, SpeedtestReport};
 #[cfg(feature = "gui")]
 pub use theme::{apply_studio_theme, StudioTheme};

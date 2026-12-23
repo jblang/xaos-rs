@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Axe",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/axe.xpf"
+  },
+  "formula": "mandel",
+  "julia": null,
+  "plane": "inv-mu-plus-quarter",
+  "z0Offset": {
+    "re": 0.3037790697674419,
+    "im": -0.0125
+  },
+  "view": {
+    "x": "899.75780161187167061",
+    "y": "-489.31485105671990837",
+    "span": 2850.5421224606753
+  },
+  "rotation": {
+    "angle": 128.05999999999997,
+    "speed": 0,
+    "quality": "exact"
+  },
+  "calculation": {
+    "maxIterations": 170,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter",
+    "inside": "zero",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "random": {
+      "algorithm": "xaos-0",
+      "seed": 1193067944
+    },
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

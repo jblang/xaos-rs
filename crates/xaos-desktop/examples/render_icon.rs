@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 J.B. Langston
 
-//! Regenerate the icon from `assets/icon.xaos.json` with
+//! Regenerate the icon from `assets/icon.xaos` with
 //! `cargo run --release -p xaos-desktop --example render_icon`.
 //! Pass a saved scene after `--` to replace the bundled scene and both PNGs.
 //!
@@ -16,6 +16,7 @@ use std::sync::atomic::AtomicBool;
 use eframe::icon_data::IconDataExt;
 use xaos_core::scene::SceneFile;
 use xaos_desktop::export::{tiled::TiledRenderer, ImageExportOptions};
+use xaos_desktop::files::FractalFile;
 use xaos_desktop::gui::render_thread::pack_truecolor_to_rgba;
 
 const CANVAS_SIZE: usize = 1024;
@@ -64,14 +65,13 @@ fn encode_png(rgba: Vec<u8>) -> std::io::Result<Vec<u8>> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
-    let bundled = assets.join("icon.xaos.json");
+    let bundled = assets.join("icon.xaos");
     let mut args = std::env::args_os().skip(1);
     let input = args.next().map(PathBuf::from);
     if args.next().is_some() {
-        return Err("usage: render_icon [scene.xaos.json]".into());
+        return Err("usage: render_icon [POSITION.xaos]".into());
     }
-    let json = std::fs::read_to_string(input.as_ref().unwrap_or(&bundled))?;
-    let scene = SceneFile::from_json(&json)?;
+    let scene = FractalFile::open_position(input.as_ref().unwrap_or(&bundled))?;
     let source_png = encode_png(render_snapshot(&scene, CANVAS_SIZE)?)?;
 
     let snapshot = render_snapshot(&scene, BODY_SIZE)?;
@@ -94,8 +94,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::write(stage.join("icon-source.png"), source_png)?;
     std::fs::write(stage.join("icon.png"), encode_png(rgba)?)?;
     if input.is_some() {
-        std::fs::write(stage.join("icon.xaos.json"), json)?;
-        std::fs::rename(stage.join("icon.xaos.json"), bundled)?;
+        std::fs::write(stage.join("icon.xaos"), scene.to_json())?;
+        std::fs::rename(stage.join("icon.xaos"), bundled)?;
     }
     for name in ["icon-source.png", "icon.png"] {
         std::fs::rename(stage.join(name), assets.join(name))?;

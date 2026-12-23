@@ -62,7 +62,7 @@ cmd-category-help = Довідка
 # --- Команди ---
 cmd-file-open = Відкрити...
 cmd-file-save-snapshot = Зберегти знімок...
-cmd-file-toggle-recording = Почати / зупинити запис (.js)
+cmd-file-toggle-recording = Почати / зупинити запис (.xaos)
 cmd-file-quit = Вийти
 cmd-edit-undo = Скасувати
 cmd-edit-redo = Повторити
@@ -460,9 +460,9 @@ calc-force-recalculate = Примусово перерахувати
 # --- Інспектор: Сценарії та приклади ---
 scripts-recording-heading = Запис JavaScript і консоль
 scripts-stop-save = ■ Зупинити й зберегти ({ $count })
-scripts-record = ● Запис .js
+scripts-record = ● Запис .xaos
 scripts-play-recorded = Відтворити записаний
-scripts-open-js = Відкрити .js...
+scripts-open-js = Відкрити .xaos...
 scripts-console-tooltip = Перемкнути консоль JS (Cmd/Ctrl+Shift+J)
 scripts-playing = Відтворення: { $name }
 scripts-examples-heading = Приклади сцен ({ $count })

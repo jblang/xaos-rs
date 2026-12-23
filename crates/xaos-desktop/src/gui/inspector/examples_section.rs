@@ -29,7 +29,7 @@ use super::scene_gallery::{gallery_layout, thumbnail_card, SceneThumbnails};
 use crate::bundled_assets::BUNDLED_EXAMPLES;
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
 
-/// Inspector section for browsing and loading bundled `.xaos.json` scenes.
+/// Inspector section for browsing and loading bundled positions.
 pub struct ExamplesInspectorSection {
     shared: Arc<Mutex<ScriptUiState>>,
     ex_query: String,

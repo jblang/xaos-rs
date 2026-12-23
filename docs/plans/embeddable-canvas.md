@@ -102,7 +102,7 @@ Settings, bookmarks and translations stay with the page. It can save scenes wher
 3. **Interface support:** add events, catalogs, undo, files and the other calls listed above. **Done when** a small example with its own formula menu, palette picker, undo and PNG download needs no Rust changes.
 4. **Package and documentation:** a TypeScript package that works with common bundlers and from a plain `<script type="module">`, a reference page and examples. **Done when** a new project can install and use it by following the documentation.
 
-**Do phase 1 with [phase 2 of the scene format](javascript-scene-format.md#implementation-phases).** That phase rewrites nearly every script call, so putting the new ones in the right place then avoids moving them later. The other phases can wait.
+**Phase 1 waits until the [scene format](javascript-scene-format.md#implementation-phases) has replaced the old script calls.** It was planned together with that work, which now goes first in the desktop crate to keep each change smaller.
 
 ## To decide
 

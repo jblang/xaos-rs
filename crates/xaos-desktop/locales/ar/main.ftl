@@ -62,7 +62,7 @@ cmd-category-help = مساعدة
 # --- الأوامر ---
 cmd-file-open = فتح...
 cmd-file-save-snapshot = حفظ لقطة...
-cmd-file-toggle-recording = بدء / إيقاف التسجيل (.js)
+cmd-file-toggle-recording = بدء / إيقاف التسجيل (.xaos)
 cmd-file-quit = إنهاء
 cmd-edit-undo = تراجع
 cmd-edit-redo = إعادة
@@ -460,9 +460,9 @@ calc-force-recalculate = فرض إعادة الحساب
 # --- المفتش: البرامج النصية والأمثلة ---
 scripts-recording-heading = تسجيل JavaScript ووحدة التحكم
 scripts-stop-save = ■ إيقاف وحفظ ({ $count })
-scripts-record = ● تسجيل .js
+scripts-record = ● تسجيل .xaos
 scripts-play-recorded = تشغيل المسجّل
-scripts-open-js = فتح .js...
+scripts-open-js = فتح .xaos...
 scripts-console-tooltip = تبديل وحدة تحكم JS (Cmd/Ctrl+Shift+J)
 scripts-playing = قيد التشغيل: { $name }
 scripts-examples-heading = مشاهد الأمثلة ({ $count })
