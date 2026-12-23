@@ -102,4 +102,6 @@ You can also open scenes and scripts through the file dialog (`Cmd/Ctrl+O`) or d
 
 GNU General Public License, version 2 or (at your option) any later version (`GPL-2.0-or-later`). See [LICENSE](LICENSE).
 
-See [CREDITS](CREDITS.md) for the original XaoS authors and contributors.
+## Thanks
+
+xaos-rs wouldn't exist without XaoS. See [CREDITS](CREDITS.md) for the people who made it. xaos-rs is a separate project, so please report its bugs here, not to the XaoS developers.

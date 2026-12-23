@@ -3,6 +3,26 @@
 // xaos-rs — real-time interactive fractal zoomer
 // Copyright (C) 2026 J.B. Langston
 //
+// Partly ported from XaoS, with changes:
+//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/util/palette.cpp
+//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/util/random.cpp
+// The original random.cpp says:
+//   Copyright (c) 1983 Regents of the University of California.
+//   All rights reserved.
+//
+//   Redistribution and use in source and binary forms are permitted
+//   provided that the above copyright notice and this paragraph are
+//   duplicated in all such forms and that any documentation,
+//   advertising materials, and other materials related to such
+//   distribution and use acknowledge that the software was developed
+//   by the University of California, Berkeley.  The name of the
+//   University may not be used to endorse or promote products derived
+//   from this software without specific prior written permission.
+//   THIS SOFTWARE IS PROVIDED ``AS IS'' AND WITHOUT ANY EXPRESS OR
+//   IMPLIED WARRANTIES, INCLUDING, WITHOUT LIMITATION, THE IMPLIED
+//   WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE.
+// Thanks to everyone who worked on XaoS. See CREDITS.md.
+//
 // This program is free software; you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
 // the Free Software Foundation; either version 2 of the License, or

@@ -9,6 +9,7 @@ How to change `xaos-rs` safely: the rules the code depends on, worked examples f
 - [Choose checks](#choose-checks)
 - [Performance comparisons](#performance-comparisons)
 - [Generated files](#generated-files)
+- [Credit](#credit)
 - [Documentation](#documentation)
 
 ## Engineering rules
@@ -196,6 +197,15 @@ Investigate slower or noisy rows together with image parity, allocations and CPU
 - **Credits:** `./dev credits` keeps the local introduction and copies the upstream list from the Contributors heading onward. Review the change to [CREDITS.md](../CREDITS.md).
 
 The importers read an optional upstream checkout at `XaoS/`, which Git ignores and nothing else needs. Treat it as read-only, and record its revision with `git -C XaoS rev-parse HEAD`. They overwrite files, so start with clean destination paths, then review counts, deletions and hand-made differences before staging.
+
+## Credit
+
+When a file builds on XaoS, say so below the copyright line and link the original. When in doubt, give the credit. See [dp.rs](../crates/xaos-core/src/zoom/dp.rs) for an example.
+
+- **Ported code, formulas or data:** write "Ported from XaoS" or "Partly ported from XaoS". Copy the original's copyright lines if it has any, but skip the GPL text. Otherwise thank the contributors and point to [CREDITS.md](../CREDITS.md).
+- **Same idea, new code:** write "Inspired by XaoS".
+- **Links:** use a fixed commit so they keep working.
+- **Code XaoS took from elsewhere:** check its license. The Berkeley notice in [generate.rs](../crates/xaos-core/src/palette/generate.rs) has to stay in full.
 
 ## Documentation
 
