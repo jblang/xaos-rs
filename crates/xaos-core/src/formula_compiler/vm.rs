@@ -223,19 +223,20 @@ impl Program {
         Ok(reg)
     }
 
-    /// Evaluates the expression once. `start` is where the orbit began.
+    /// Evaluates the expression once. `start` is where the orbit began, and `step` counts
+    /// from 1, or is 0 for an initial value.
     pub fn evaluate<const L: usize>(
         &self,
         start: Lanes<L>,
         z: Lanes<L>,
         c: Lanes<L>,
         p: Lanes<L>,
-        n: f64,
+        step: u32,
     ) -> Lanes<L> {
         let mut m = Machine::<L, 256>::new(self, start, c);
         m.regs[usize::from(REG_Z)] = z;
         m.regs[usize::from(REG_P)] = p;
-        m.regs[usize::from(REG_N)] = Lanes::splat(Complex::real(n));
+        m.set_step(step);
         m.run(&self.setup);
         m.run(&self.body);
         m.regs[usize::from(self.result)]
@@ -298,7 +299,7 @@ impl Program {
         let mut iteration = 0;
         while remaining > 0 && iteration < max_iterations {
             iteration += 1;
-            m.regs[usize::from(REG_N)].re = [f64::from(iteration); L];
+            m.set_step(iteration);
             m.run(&self.body);
             let z = m.regs[usize::from(self.result) & (R - 1)];
             m.regs[usize::from(REG_P)] = m.regs[usize::from(REG_Z)];
@@ -361,6 +362,12 @@ impl Program {
     }
 }
 
+/// The value of `n` in each step, counted from 1. XaoS updates `n` after it computes a
+/// step and before it counts that step, so the first two steps both see 1.
+fn formula_n(step: u32) -> f64 {
+    f64::from(step.saturating_sub(1).max(1))
+}
+
 /// Where an orbit stopped.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct OrbitEnd {
@@ -405,6 +412,7 @@ struct Machine<const L: usize, const R: usize> {
     regs: [Lanes<L>; R],
     start: Lanes<L>,
     seed: u64,
+    step: u32,
 }
 
 impl<const L: usize, const R: usize> Machine<L, R> {
@@ -421,7 +429,14 @@ impl<const L: usize, const R: usize> Machine<L, R> {
             regs,
             start: z,
             seed: program.seed,
+            step: 0,
         }
+    }
+
+    #[inline(always)]
+    fn set_step(&mut self, step: u32) {
+        self.step = step;
+        self.regs[usize::from(REG_N)].re = [formula_n(step); L];
     }
 
     #[inline(always)]
@@ -454,14 +469,12 @@ impl<const L: usize, const R: usize> Machine<L, R> {
                     out
                 }
                 Code::Random(a, site) => {
-                    let (a, c, n) = (r(a), r(REG_C), r(REG_N));
+                    let (a, c) = (r(a), r(REG_C));
                     let seed = self.seed ^ u64::from(site);
-                    let mut out = Lanes::ZERO;
-                    for lane in 0..L {
-                        let v = random(seed, self.start.get(lane), c.get(lane), n.re[lane]);
-                        out.set(lane, Complex::real(a.re[lane] * v));
-                    }
-                    out
+                    let re = std::array::from_fn(|lane| {
+                        a.re[lane] * random(seed, self.start.get(lane), c.get(lane), self.step)
+                    });
+                    Lanes { re, im: [0.0; L] }
                 }
             };
             if i.real {

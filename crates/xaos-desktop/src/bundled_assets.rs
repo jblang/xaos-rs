@@ -867,10 +867,82 @@ pub static BUNDLED_EXAMPLES: &[BundledAsset] = &[
         content: include_str!("../assets/examples/langston_whisp.xaos.json"),
     },
     BundledAsset {
+        id: "malczak_alien",
+        title: "Alien",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_alien.xaos.json"),
+    },
+    BundledAsset {
+        id: "malczak_burnship",
+        title: "Burnship",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_burnship.xaos.json"),
+    },
+    BundledAsset {
+        id: "malczak_butterfly",
+        title: "Butterfly",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_butterfly.xaos.json"),
+    },
+    BundledAsset {
+        id: "malczak_circle",
+        title: "Circle",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_circle.xaos.json"),
+    },
+    BundledAsset {
+        id: "malczak_dark",
+        title: "Dark",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_dark.xaos.json"),
+    },
+    BundledAsset {
+        id: "malczak_eyes",
+        title: "Eyes",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_eyes.xaos.json"),
+    },
+    BundledAsset {
+        id: "malczak_heart",
+        title: "Heart",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_heart.xaos.json"),
+    },
+    BundledAsset {
+        id: "malczak_helloween",
+        title: "Helloween",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_helloween.xaos.json"),
+    },
+    BundledAsset {
+        id: "malczak_pentafrac",
+        title: "Pentafrac",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_pentafrac.xaos.json"),
+    },
+    BundledAsset {
+        id: "malczak_skullfrm",
+        title: "Skullfrm",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_skullfrm.xaos.json"),
+    },
+    BundledAsset {
+        id: "malczak_warriormask",
+        title: "Warriormask",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_warriormask.xaos.json"),
+    },
+    BundledAsset {
         id: "rezocrypt_cigarettes",
         title: "Cigarettes",
         category: "Rezocrypt",
         content: include_str!("../assets/examples/rezocrypt_cigarettes.xaos.json"),
+    },
+    BundledAsset {
+        id: "rezocrypt_diamond_eye",
+        title: "Diamond Eye",
+        category: "Rezocrypt",
+        content: include_str!("../assets/examples/rezocrypt_diamond_eye.xaos.json"),
     },
     BundledAsset {
         id: "rezocrypt_elevators",
@@ -1142,6 +1214,18 @@ pub static BUNDLED_EXAMPLES: &[BundledAsset] = &[
         category: "ZsKovacs",
         content: include_str!("../assets/examples/zskovacs_zsigapro.xaos.json"),
     },
+    BundledAsset {
+        id: "adammaj1_parjulia1",
+        title: "Parjulia1",
+        category: "adammaj1",
+        content: include_str!("../assets/examples/adammaj1_parjulia1.xaos.json"),
+    },
+    BundledAsset {
+        id: "adammaj1_parjulia2",
+        title: "Parjulia2",
+        category: "adammaj1",
+        content: include_str!("../assets/examples/adammaj1_parjulia2.xaos.json"),
+    },
 ];
 
 /// Entry inside a [`TutorialMenuGroup`] matching original XaoS `Help → Tutorials`.
@@ -1397,5 +1481,37 @@ mod tests {
             }
             FractalMode::Parameter => panic!("cigarettes (beryl) must default to Julia mode"),
         }
+    }
+
+    #[test]
+    fn bundled_user_formulas_compile_and_draw_something() {
+        use xaos_core::fractal::FormulaEvaluator;
+        let mut found = 0;
+        for example in BUNDLED_EXAMPLES {
+            let state = SceneFile::from_json(example.content).unwrap().state;
+            if state.formula.as_user().is_none() {
+                continue;
+            }
+            found += 1;
+            let mut spec = state.fractal_spec();
+            spec.max_iterations = spec.max_iterations.min(100);
+            let evaluator = FormulaEvaluator::from_spec(&spec, 0.0);
+            let rect = state.viewport.complex_rect(16, 16);
+            let (x, y) = (rect.origin_x.to_f64(), rect.origin_y.to_f64());
+            let mut counts: Vec<u32> = (0..256)
+                .filter_map(|i| {
+                    let x = x + rect.half_width * (f64::from(i % 16) / 8.0 - 1.0);
+                    let y = y + rect.half_height * (f64::from(i / 16) / 8.0 - 1.0);
+                    let (x, y) = spec.plane.apply(x, y)?;
+                    Some(evaluator.evaluate_sample(x, y, false).iter)
+                })
+                .collect();
+            counts.sort_unstable();
+            counts.dedup();
+            assert!(counts.len() >= 4, "{} is almost blank: {counts:?}", example.id);
+        }
+        assert_eq!(found, 14);
+        let new40 = find_bundled_tutorial("new40").expect("new40 exists");
+        assert!(new40.content.contains(r#"setUserFormula("z+(1/z)*(-1)^n", { initial: "z" })"#));
     }
 }

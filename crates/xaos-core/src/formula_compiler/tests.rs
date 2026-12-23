@@ -21,11 +21,11 @@ use super::parser::parse;
 use super::*;
 
 /// `z`, `c`, `p` and `n` for each column of the reference table.
-const POINTS: [([f64; 6], f64); 4] = [
-    ([0.3, 0.5, -0.7, 0.2, 0.1, -0.4], 1.0),
-    ([-1.2, 0.4, 0.25, -0.6, 0.8, 0.3], 2.0),
-    ([0.9, -1.1, -1.5, 0.05, -0.2, -0.9], 3.0),
-    ([-0.6, -0.8, 0.4, 0.7, 1.3, 0.6], 4.0),
+const POINTS: [([f64; 6], u32); 4] = [
+    ([0.3, 0.5, -0.7, 0.2, 0.1, -0.4], 1),
+    ([-1.2, 0.4, 0.25, -0.6, 0.8, 0.3], 2),
+    ([0.9, -1.1, -1.5, 0.05, -0.2, -0.9], 3),
+    ([-0.6, -0.8, 0.4, 0.7, 1.3, 0.6], 4),
 ];
 
 fn one(re: f64, im: f64) -> Lanes<1> {
@@ -39,7 +39,7 @@ fn compile(text: &str) -> UserFormula {
 fn value_at(f: &UserFormula, point: usize) -> Complex {
     let ([zr, zi, cr, ci, pr, pi], n) = POINTS[point];
     let z = one(zr, zi);
-    f.step(z, z, one(cr, ci), one(pr, pi), n).get(0)
+    f.step(z, z, one(cr, ci), one(pr, pi), n + 1).get(0)
 }
 
 fn error(text: &str) -> FormulaError {
@@ -130,8 +130,9 @@ fn real_values_stay_on_the_positive_side_of_branch_cuts() {
 
 #[test]
 fn functions_stay_finite_and_accurate_at_extremes() {
-    let at =
-        |text: &str, re, im| compile(text).step(one(re, im), one(re, im), one(0.0, 0.0), one(0.0, 0.0), 1.0);
+    let at = |text: &str, re, im| {
+        compile(text).step(one(re, im), one(re, im), one(0.0, 0.0), one(0.0, 0.0), 1)
+    };
     let tan = at("tan(z)", 1.0, 1000.0).get(0);
     assert_eq!((tan.re, tan.im), (0.0, 1.0));
     let coth = at("coth(z)", -1000.0, 1.0).get(0);
@@ -358,11 +359,19 @@ fn iterating_matches_single_steps() {
     assert_eq!(z.get(0), Complex::new(-0.2, 0.275));
     let mut p = one(0.0, 0.0);
     for n in 1..=20 {
-        let next = f.step(start, z, c, p, f64::from(n));
+        let next = f.step(start, z, c, p, n);
         (p, z) = (z, next);
         let end = f.iterate(f.start(c, c), c, n, 1e6, false)[0];
         assert_eq!((end.iterations, end.z), (n, z.get(0)));
     }
+}
+
+#[test]
+fn n_repeats_its_first_value_as_in_xaos() {
+    let f = compile("z+n");
+    let zero = one(0.0, 0.0);
+    let sums = [1, 2, 3, 4, 5].map(|limit| f.iterate(zero, zero, limit, 1e6, false)[0].z.re);
+    assert_eq!(sums, [1.0, 2.0, 4.0, 7.0, 11.0]);
 }
 
 #[test]
@@ -405,12 +414,12 @@ fn random_numbers_repeat_but_vary() {
     let f = compile("rand(1)");
     let (z, zero) = (one(0.1, 0.2), one(0.0, 0.0));
     let at = |f: &UserFormula, c, n| f.step(z, z, c, zero, n).get(0).re;
-    let first = at(&f, one(0.3, 0.4), 1.0);
+    let first = at(&f, one(0.3, 0.4), 1);
     assert!((0.0..1.0).contains(&first));
-    assert_eq!(first, at(&compile("RAND( 1 )"), one(0.3, 0.4), 1.0));
-    assert_ne!(first, at(&f, one(0.3, 0.4), 2.0));
-    assert_ne!(first, at(&f, one(0.3, 0.41), 1.0));
-    assert_ne!(at(&compile("rand(1)-rand(1)"), one(0.3, 0.4), 1.0), 0.0);
+    assert_eq!(first, at(&compile("RAND( 1 )"), one(0.3, 0.4), 1));
+    assert_ne!(first, at(&f, one(0.3, 0.4), 2));
+    assert_ne!(first, at(&f, one(0.3, 0.41), 1));
+    assert_ne!(at(&compile("rand(1)-rand(1)"), one(0.3, 0.4), 1), 0.0);
     let rnd = compile("rnd");
     assert_eq!(value_at(&rnd, 0), value_at(&rnd, 3));
 }

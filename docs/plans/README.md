@@ -14,7 +14,7 @@ The maintainer chose the first three and their order. Everything after them is r
 
 | Rank | Work | Payoff | Effort | Ratio | Why |
 | --- | --- | --- | --- | --- | --- |
-| 4 | [Bug fixes](loose-ends.md): loose ends 1, 2, 8 and 9 | 3 | 1 | 3.0 | Covers a possible frozen canvas, PNGs that some commands reject, dead shortcuts and a possible deep-zoom rendering error |
+| 4 | [Bug fixes](loose-ends.md): loose ends 1, 2, 8, 9 and 11 | 3 | 1 | 3.0 | Covers a possible frozen canvas, PNGs that some commands reject, dead shortcuts, a possible deep-zoom rendering error and a tutorial whose zoom keeps resetting |
 | 5 | [Minibrot finder](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 1 | 4 | 2 | 2.0 | One click centers the nearest minibrot, which is tedious by hand. Reuses the orbit worker |
 | 6 | [Sharper dynamic resolution](perturbation-and-hidpi-performance.md#phase-4-fractional-15-dynamicres-rejected-approximations-and-new-benchmarks-pending): performance phase 4 | 2 | 1 | 2.0 | Mostly helps the browser, where dynamic resolution starts enabled |
 | 7 | [Other loose ends](loose-ends.md): 3, 4, 5 and 6 | 2 | 1 | 2.0 | Formatting, CI, a manual check and untranslated messages |

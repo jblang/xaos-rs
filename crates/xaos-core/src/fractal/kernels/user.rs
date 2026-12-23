@@ -86,7 +86,7 @@ impl<'a> UserKernel<'a> {
         let mut z = start;
         let mut previous = Lanes::ZERO;
         let mut points = Vec::with_capacity(max_steps.min(256) + 1);
-        for n in 0..=max_steps {
+        for step in 0..=max_steps {
             let value = z.get(0);
             if !(value.re.is_finite() && value.im.is_finite()) {
                 return (c.get(0), points, true);
@@ -96,8 +96,8 @@ impl<'a> UserKernel<'a> {
             if !inside {
                 return (c.get(0), points, true);
             }
-            if n < max_steps {
-                let next = self.formula.step(start, z, c, previous, (n + 1) as f64);
+            if step < max_steps {
+                let next = self.formula.step(start, z, c, previous, step as u32 + 1);
                 previous = z;
                 z = next;
             }

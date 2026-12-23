@@ -115,21 +115,22 @@ impl UserFormula {
     /// The first value of each orbit, given the default starting value and `c`.
     pub fn start<const L: usize>(&self, default: Lanes<L>, c: Lanes<L>) -> Lanes<L> {
         match &self.start {
-            Some(program) => program.evaluate(default, default, c, Lanes::ZERO, 0.0),
+            Some(program) => program.evaluate(default, default, c, Lanes::ZERO, 0),
             None => default,
         }
     }
 
-    /// Computes one step of the orbit that began at `start`, where `n` counts from 1.
+    /// Computes one step of the orbit that began at `start`, where `step` counts from 1.
+    /// In the formula, `n` is 1, 1, 2, 3 and so on, as in XaoS.
     pub fn step<const L: usize>(
         &self,
         start: Lanes<L>,
         z: Lanes<L>,
         c: Lanes<L>,
         p: Lanes<L>,
-        n: f64,
+        step: u32,
     ) -> Lanes<L> {
-        self.step.evaluate(start, z, c, p, n)
+        self.step.evaluate(start, z, c, p, step)
     }
 
     /// Iterates from `z` until `|z|²` reaches `bailout_sq` or is no longer a number, or

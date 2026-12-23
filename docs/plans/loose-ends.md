@@ -5,7 +5,7 @@
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 2, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit.
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 2, 8, 9 and 11 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23.
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -19,6 +19,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [8](#8-some-shortcuts-dont-reach-the-studio) | Some shortcuts don't reach the studio | Probable bug | Read in studio and egui code, not reproduced |
 | [9](#9-settled-retries-trace-formulas-that-boundary-tracing-excludes) | Settled retries trace formulas that boundary tracing excludes | Possible bug | Read in code, no bad image seen |
 | [10](#10-browser-studio-details) | Browser studio details | Bugs | Read in code |
+| [11](#11-the-new40-tutorials-zoom-keeps-resetting) | The `new40` tutorial's zoom keeps resetting | Bug | Seen by the maintainer, cause unknown |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -117,3 +118,19 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 - The bookmark context menu in [bookmarks_section.rs](../../crates/xaos-desktop/src/gui/inspector/bookmarks_section.rs) offers **Copy Position URL**, which always fails there. Hide it or support the browser clipboard.
 - [xaos-web](../../crates/xaos-web/src/lib.rs) enables dynamic resolution only in the starting state. Loading an example or bookmark turns it off and makes navigation slower. Consider treating it as a browser preference.
 - Check whether `Cmd/Ctrl+R` reloads the page, and whether `Cmd/Ctrl+1` to `8` switch browser tabs instead of Inspector tabs.
+
+## 11. The `new40` tutorial's zoom keeps resetting
+
+**Problem:** In "What's new in version 4.0?", the zoom looks broken and keeps getting reset instead of moving smoothly inward. The maintainer saw this while testing user formulas.
+
+**Known so far:** The tutorial's zoom commands were the same before it used a user formula, so the formula may not be the cause. [new40.js](../../crates/xaos-desktop/assets/tutorials/new40.js) turns on `setContinuousZoom(1)`, then mixes many `setZoomCenter` and `animateView` calls before turning it off. One guess is that each `animateView` jumps to a recorded view that the continuous zoom has already passed or not yet reached.
+
+**Suggested fix:**
+
+1. Play the tutorial with a built-in formula in place of `setUserFormula` to rule the formula in or out.
+2. Log the view around each `animateView` and compare it with the recorded one. Check the zoom speed and how the original XaoS plays the same commands.
+3. Fix the script runtime, or [convert_xaos_assets.py](../../tools/convert_xaos_assets.py) if the conversion is wrong. Don't edit the generated tutorial.
+
+**Also check:** `anim`, `features`, `new30` and `other` use `setContinuousZoom` too. The last keyframes of `new40`, near a span of 1.2e-10, are black. Compare them with the original.
+
+**Done when:** The zoom moves inward without visible jumps, and a test covers the cause.

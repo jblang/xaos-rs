@@ -53,7 +53,7 @@ User formulas work in every plane, in Julia mode and with every coloring mode ex
 
 | Element | Meaning |
 | --- | --- |
-| `z`, `c`, `p`, `n` | Current value, plane point or Julia seed, previous `z` (first 0), and iteration number, starting at 1 |
+| `z`, `c`, `p`, `n` | Current value, plane point or Julia seed, previous `z` (first 0), and iteration number, which is 1, 1, 2, 3 and so on |
 | `i`, `e`, `pi`, `pi_2`, `pi2` | Constants. `pi_2` is half of pi and `pi2` is twice pi |
 | `rnd`, `rand(x)` | A constant that depends on the formula's text, and a random number for each point and step |
 | `{3,2}` or `[3;2]` | The complex number $3 + 2i$ |
@@ -72,9 +72,9 @@ If the initial value is empty, the orbit starts at `c` plus `z0_offset`. In Juli
 
 Most XaoS formulas give the same image. These differ on purpose:
 
-- **`n`** counts every iteration. In XaoS it stays fixed for up to eight iterations at a time.
+- **`n`** always starts at 1. In XaoS, a formula with an initial value starts with whatever the previous pixel left behind.
 - **`p` and the first escape test** follow the actual orbit when there is an initial value.
-- **`sqr`, `inv` and `rtni`** work as named. In XaoS they are broken, so its `heart` example looks different.
+- **`sqr`, `inv` and `rtni`** work as named. In XaoS they are broken, which also affects its `heart` example.
 - **Julia mode** ignores the initial value. In XaoS a constant one makes the whole image a single color.
 - **`rand` and `rnd`** give the same values every time, so exports match the screen.
 - **`atan2`, `ceil`, `floor`, `sign`, `trunc`, `rad` and `deg`** are errors. XaoS accepts them but never implemented them.

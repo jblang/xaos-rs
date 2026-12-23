@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Heart",
+    "author": "Malczak",
+    "description": "Converted from XaoS examples/Malczak/heart.xpf"
+  },
+  "formula": {
+    "id": "user",
+    "mode": "parameter",
+    "plane": "mu",
+    "z0_offset": [
+      0.0,
+      0.0
+    ],
+    "expression": "RTNI(Z;12;6)(1-Z)+C",
+    "initial": ""
+  },
+  "view": {
+    "x": "0.88195",
+    "y": "-0.012873",
+    "span": 0.36361,
+    "angle": -90.921
+  },
+  "calculation": {
+    "iter_multiplier": 1.0,
+    "bailout_sq": 4.0,
+    "periodicity": true,
+    "solid_guess_range": 3,
+    "adaptive_solid_guess": true,
+    "force_perturbation": false,
+    "max_iterations": 100
+  },
+  "coloring": {
+    "out": "biomorphs",
+    "in": "sinre2im2",
+    "out_tcolor": 0,
+    "in_tcolor": 0,
+    "de_shading": false,
+    "palette": {
+      "preset": 0,
+      "interpolation": "srgb",
+      "phase": 11.0,
+      "cycle_enabled": false,
+      "cycle_speed": 30.0,
+      "procedural_seed": 1400652044,
+      "procedural_algo": "xaos-0"
+    }
+  },
+  "filters": [
+    {
+      "id": "antialias",
+      "mode": "adaptive",
+      "contrast_threshold": 0.08
+    },
+    {
+      "id": "rotate",
+      "mode": "exact",
+      "angle_rad": -1.5868708092057644,
+      "continuous_speed_rad": 0.0
+    }
+  ]
+}

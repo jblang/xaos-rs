@@ -1,6 +1,6 @@
 # User formula compiler
 
-- **Status:** Partially completed (steps 1–3 of phase 1 are written, see [results](#results))
+- **Status:** Partially completed (phase 1 is written, see [results](#results))
 - **XaoS references:** `XaoS/src/sffe/*`, the SFFE section of `XaoS/src/engine/formulas.cpp`, `uih_sffeset` in `XaoS/src/ui-hlp/ui_helper.cpp`, and the [User Formulas wiki page](https://github.com/xaos-project/XaoS/wiki/User-Formulas)
 - **Dependencies:** [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md)
 - **Follow-up:** [Autodiff perturbation compiler](autodiff-perturbation-compiler.md) holds the detailed design for phase 3. [Formula file compatibility](formula-file-compatibility.md) covers Ultra Fractal and Fractint files
@@ -34,7 +34,7 @@ A user formula has two expressions: the **formula**, which computes the next `z`
 
 | Element | Behavior |
 | --- | --- |
-| Variables | `z` is the current value, `c` the plane point or Julia seed, `p` the previous `z` (first `0`), and `n` the iteration number, starting at 1 |
+| Variables | `z` is the current value, `c` the plane point or Julia seed, `p` the previous `z` (first `0`), and `n` the iteration number, which is 1, 1, 2, 3 and so on |
 | Constants | `i`, `e`, `pi`, `pi_2` (half of pi), `pi2` (twice pi), `rnd` |
 | Numbers | Decimals with an optional exponent, and constant pairs such as `{3,2}` or `[3;2]` |
 | Operators | `+ - * / ^`. Every operator groups from the left, so `2^3^2` is 64 |
@@ -60,11 +60,11 @@ Valid XaoS formulas keep their meaning, including how operators group, except wh
 
 | Upstream behavior | This implementation |
 | --- | --- |
-| `n` stays fixed for up to eight iterations at a time and depends on the iteration limit, because of loop unrolling | `n` counts 1, 2, 3 and so on, as documented. Formulas that use `n`, including the one in the tutorial, will look different |
+| `n` is 1, 1, 2, 3 and so on, but with an initial value the first step sees what the previous pixel left behind | The same sequence, always starting at 1. The tutorial's zoom targets depend on the repeated 1 |
 | `p` holds the wrong value on the second iteration when an initial value is set, and the first escape test ignores the initial value | Both use the actual orbit |
 | A constant initial value makes every Julia image a single color | Julia mode starts at the pixel and ignores the initial value |
 | `sqr(z)` computes `z^z`, and `inv` cannot be called because its name contains a typo | Both work as named |
-| `rtni` always returns -1 and overwrites `z`, so the `heart` example renders by accident | Returns the root. `heart` will look different |
+| `rtni` always returns -1 and overwrites `z`, so the `heart` example renders by accident | Returns the root, so `heart` differs in detail |
 | Malformed input such as `sin()`, `z+` and `(z,c)` crashes | Reported as errors |
 | `atan2`, `ceil` and `floor` return a constant, and `rad`, `deg`, `sign` and `trunc` have no implementation | Rejected as unsupported. None is documented on the wiki |
 | `-z` and `2^-z` are errors | Accepted. A minus before anything except a number applies after `^`, so `-z^2` is `-(z^2)` |
@@ -247,7 +247,7 @@ The four-lane escape test must treat `NaN` as escaped, because typed formulas pr
 - **Hostile input:** Random text must never panic. Oversized or deeply nested input must fail quickly.
 - **Speed:** Compare `z^2+c` with the built-in kernel. First guesses to test are within 6 times for the interpreter and within 1.5 times for native code.
 - **Deep zoom:** Compare against direct `BigFixed` evaluation, as the [autodiff plan](autodiff-perturbation-compiler.md#testing-and-verification) describes.
-- **By hand:** Type, break and fix a formula. Confirm that shortcuts don't fire in the text fields. Zoom, switch to Julia mode, undo, export, reload, and play the `new40` tutorial, whose zoom targets were chosen with upstream's `n`.
+- **By hand:** Type, break and fix a formula. Confirm that shortcuts don't fire in the text fields. Zoom, switch to Julia mode, undo, export, reload, and play the `new40` tutorial.
 
 ## Results
 
@@ -276,7 +276,12 @@ Burning Ship misses the first guess of 6 times. Native code should close most of
 - **Automated:** Tests cover lanes and auxiliary versions, cycle detection, the engine against direct evaluation, an exported scene file against the engine, round trips through scenes and links, undo, recording, scripting, and typing in the editor.
 - **By hand:** The maintainer tried the feature in the app and spot-checked several of the [suggested formulas](../user-guide.md#formulas-to-try), which look right. The translations have not been reviewed by native speakers.
 
-Step 4 is still open: the bundled examples and the `new40` tutorial don't use user formulas yet.
+**Phase 1, step 4 (2026-12-23):** The converter handles user formulas. All 173 upstream examples are now bundled, including the 14 that use custom formulas, and the `new40` tutorial now zooms into its own formula, which the converter used to skip.
+
+- **Automated:** A generated test checks that the 14 examples compile and are not blank. They also render without errors through `render-image`, and none looks blank or broken.
+- **`n`:** The tutorial's zoom was black when `n` counted 1, 2, 3. Upstream's source shows that the first two steps both see 1, and with that sequence the zoom follows detail down to a span of about 1e-9. The recording's last keyframes, near 1.2e-10, are still black. Whether they are in upstream is unknown. An earlier version of this plan wrongly blamed loop unrolling, which upstream doesn't use for user formulas.
+- **Not compared:** The examples and the tutorial have not been compared side by side with images from upstream XaoS.
+- **By hand:** The maintainer checked the converted examples, which look right. In the tutorial the zoom keeps resetting, which may not be related to user formulas. It is [loose end 11](loose-ends.md#11-the-new40-tutorials-zoom-keeps-resetting).
 
 ## Outside this plan
 

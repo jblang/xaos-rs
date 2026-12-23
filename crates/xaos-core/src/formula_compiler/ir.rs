@@ -39,7 +39,7 @@ pub enum Input {
     C,
     /// The previous orbit value.
     P,
-    /// The iteration number, starting at 1. Always real.
+    /// The iteration number: 1, 1, 2, 3 and so on. Always real.
     N,
 }
 

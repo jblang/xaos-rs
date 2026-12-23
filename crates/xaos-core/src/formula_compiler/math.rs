@@ -285,10 +285,10 @@ impl Complex {
 }
 
 /// Repeatable stand-in for a random number in `[0, 1)`, derived from the orbit's
-/// starting values, the iteration and the call site.
-pub(super) fn random(seed: u64, start: Complex, c: Complex, n: f64) -> f64 {
+/// starting values, the step and the call site.
+pub(super) fn random(seed: u64, start: Complex, c: Complex, step: u32) -> f64 {
     let mut h = seed;
-    for v in [start.re, start.im, c.re, c.im, n] {
+    for v in [start.re, start.im, c.re, c.im, f64::from(step)] {
         h = mix(h ^ v.to_bits());
     }
     (h >> 11) as f64 / (1u64 << 53) as f64

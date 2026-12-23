@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Diamond Eye",
+    "author": "Rezocrypt",
+    "description": "Converted from XaoS examples/Rezocrypt/diamond_eye.xpf"
+  },
+  "formula": {
+    "id": "user",
+    "mode": "parameter",
+    "plane": "mu",
+    "z0_offset": [
+      0.0,
+      0.0
+    ],
+    "expression": "(abs(re(z))+(3-2i)*abs(im(z)))^2+c",
+    "initial": "0"
+  },
+  "view": {
+    "x": "-0.1290878819691110419172341250341649",
+    "y": "-0.002136668070113808937707849522230042",
+    "span": 3.81628588915695,
+    "angle": 0.0
+  },
+  "calculation": {
+    "iter_multiplier": 1.0,
+    "bailout_sq": 4.0,
+    "periodicity": true,
+    "solid_guess_range": 3,
+    "adaptive_solid_guess": true,
+    "force_perturbation": false,
+    "max_iterations": 1000
+  },
+  "coloring": {
+    "out": "iter",
+    "in": "magcosre2",
+    "out_tcolor": 0,
+    "in_tcolor": 0,
+    "de_shading": false,
+    "palette": {
+      "preset": 0,
+      "interpolation": "srgb",
+      "phase": 0.0,
+      "cycle_enabled": false,
+      "cycle_speed": 30.0
+    }
+  },
+  "filters": []
+}

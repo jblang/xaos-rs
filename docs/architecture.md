@@ -239,7 +239,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 
 | Path | Contents |
 | --- | --- |
-| [crates/xaos-desktop/assets/examples/](../crates/xaos-desktop/assets/examples) | 159 bundled `.xaos.json` example scenes converted from XaoS. |
+| [crates/xaos-desktop/assets/examples/](../crates/xaos-desktop/assets/examples) | 173 bundled `.xaos.json` example scenes converted from XaoS. |
 | [crates/xaos-desktop/assets/tutorials/](../crates/xaos-desktop/assets/tutorials) | 29 bundled `.js` interactive tutorials converted from XaoS `.xaf` files. |
 | [crates/xaos-desktop/locales/](../crates/xaos-desktop/locales) | 29 Fluent translation directories (`main.ftl`). |
 | [tools/convert_xaos_assets.py](../tools/convert_xaos_assets.py) | Offline importer converting upstream `XaoS/` `.xpf`/`.xaf` files to `.xaos.json` and `.js`. |

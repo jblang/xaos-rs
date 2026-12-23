@@ -258,13 +258,32 @@ def nice_title(name: str) -> str:
     return re.sub(r"[_-]+", " ", name).strip().title()
 
 
+# USER_FORMULA in XaoS/src/include/config.h, and the initial value set by uih_initstate.
+DEFAULT_USER_FORMULA = ("(abs(re(z))+i*abs(im(z)))^2+c", "0")
+
+
+def upcoming_user_formula(forms, current: tuple[str, str]) -> tuple[str, str]:
+    """The user formula in effect once the commands before the next pause have run."""
+    expression, initial = current
+    for form, _ in forms:
+        cmd = sym_str(form[0]).lower()
+        if cmd == "usrform" and len(form) >= 2:
+            expression = sym_str(form[1])
+        elif cmd == "usrforminit" and len(form) >= 2:
+            initial = sym_str(form[1])
+        elif cmd in ("usleep", "wait", "textsleep", "initstate"):
+            break
+    return expression, initial
+
+
 def convert_example(xpf_path: Path):
     text = xpf_path.read_text(encoding="latin-1", errors="ignore")
     forms = parse_sexprs(text)
-    if any(isinstance(f[0], str) and f[0] == "usrform" for f in forms):
-        return None  # Custom formula expressions need the user formula compiler
 
     formula = "mandel"
+    # XaoS saves usrformInit whenever it is set, so a file without it had none.
+    user_formula = DEFAULT_USER_FORMULA[0]
+    user_initial = ""
     plane = "mu"
     mode = "parameter"
     julia_seed = ["0.0", "0.0"]
@@ -307,8 +326,15 @@ def convert_example(xpf_path: Path):
                 julia_seed = list(default_seed)
                 angle = 0.0
                 z0_offset = [0.0, 0.0]
+            elif fn == "user":
+                formula = "user"
+                mode = "parameter"
             else:
                 return None
+        elif cmd == "usrform" and args:
+            user_formula = sym_str(args[0])
+        elif cmd == "usrforminit" and args:
+            user_initial = sym_str(args[0])
         elif cmd == "plane" and args:
             idx = parse_int(args[0], 0)
             if 0 <= idx < len(PLANES):
@@ -447,6 +473,9 @@ def convert_example(xpf_path: Path):
         },
         "filters": list(filters_map.values()),
     }
+    if formula == "user":
+        scene["formula"]["expression"] = user_formula
+        scene["formula"]["initial"] = user_initial
     if mode == "julia":
         scene["formula"]["julia_seed"] = julia_seed
     if abs(span_y - span_x) > span_x * 1e-12:
@@ -604,6 +633,14 @@ def convert_tutorial(xaf_path: Path, catalogs: dict[str, dict[str, str]]):
     cur_color = "#ffe182"
     subtitle_color = None
     morph_easing = "ease.smoothInOut"
+    user_formula = DEFAULT_USER_FORMULA
+    user_active = False
+
+    def emit_user_formula():
+        expression, initial = user_formula
+        lines.append(
+            f"await xaos.setUserFormula({js_str(expression)}, {{ initial: {js_str(initial)} }});"
+        )
 
     line_vars = {}
     curr_key = 0
@@ -692,11 +729,18 @@ def convert_tutorial(xaf_path: Path, catalogs: dict[str, dict[str, str]]):
             cur_color = "#ffe182"
             subtitle_color = None
             morph_easing = "ease.smoothInOut"
+            user_formula = DEFAULT_USER_FORMULA
+            user_active = False
             lines.append("await xaos.reset();")
         elif cmd == "formula" and args:
             fn = sym_str(args[0]).lower()
             if fn in FORMULAS:
+                user_active = False
                 lines.append(f'await xaos.setFormula({js_str(FORMULAS[fn])});')
+            elif fn == "user":
+                user_active = True
+                user_formula = upcoming_user_formula(forms[f_idx + 1:], user_formula)
+                emit_user_formula()
         elif cmd == "plane" and args:
             idx = parse_int(args[0], 0)
             if 0 <= idx < len(PLANES):
@@ -844,7 +888,12 @@ def convert_tutorial(xaf_path: Path, catalogs: dict[str, dict[str, str]]):
                 en = "true" if en_b else "false"
                 lines.append(f'await xaos.setFilter({js_str(fid)}, {en});')
         elif cmd in ("usrform", "usrforminit"):
-            lines.append("// Note: XaoS usrform requires the user formula compiler (not yet implemented).")
+            # Setting a user formula also selects it, as in XaoS.
+            upcoming = upcoming_user_formula(forms[f_idx:], user_formula)
+            if not user_active or upcoming != user_formula:
+                user_active = True
+                user_formula = upcoming
+                emit_user_formula()
         elif cmd == "zoomcenter" and len(args) >= 2:
             cx_s, cy_s = sym_str(args[0]), sym_str(args[1])
             lines.append(f'await xaos.setZoomCenter({js_str(cx_s)}, {js_str(cy_s)});')
@@ -1320,11 +1369,43 @@ def main():
     rs.append('            FractalMode::Parameter => panic!("cigarettes (beryl) must default to Julia mode"),')
     rs.append("        }")
     rs.append("    }")
+    rs.append("")
+    rs.append("    #[test]")
+    rs.append("    fn bundled_user_formulas_compile_and_draw_something() {")
+    rs.append("        use xaos_core::fractal::FormulaEvaluator;")
+    rs.append("        let mut found = 0;")
+    rs.append("        for example in BUNDLED_EXAMPLES {")
+    rs.append("            let state = SceneFile::from_json(example.content).unwrap().state;")
+    rs.append("            if state.formula.as_user().is_none() {")
+    rs.append("                continue;")
+    rs.append("            }")
+    rs.append("            found += 1;")
+    rs.append("            let mut spec = state.fractal_spec();")
+    rs.append("            spec.max_iterations = spec.max_iterations.min(100);")
+    rs.append("            let evaluator = FormulaEvaluator::from_spec(&spec, 0.0);")
+    rs.append("            let rect = state.viewport.complex_rect(16, 16);")
+    rs.append("            let (x, y) = (rect.origin_x.to_f64(), rect.origin_y.to_f64());")
+    rs.append("            let mut counts: Vec<u32> = (0..256)")
+    rs.append("                .filter_map(|i| {")
+    rs.append("                    let x = x + rect.half_width * (f64::from(i % 16) / 8.0 - 1.0);")
+    rs.append("                    let y = y + rect.half_height * (f64::from(i / 16) / 8.0 - 1.0);")
+    rs.append("                    let (x, y) = spec.plane.apply(x, y)?;")
+    rs.append("                    Some(evaluator.evaluate_sample(x, y, false).iter)")
+    rs.append("                })")
+    rs.append("                .collect();")
+    rs.append("            counts.sort_unstable();")
+    rs.append("            counts.dedup();")
+    rs.append('            assert!(counts.len() >= 4, "{} is almost blank: {counts:?}", example.id);')
+    rs.append("        }")
+    rs.append("        assert_eq!(found, 14);")
+    rs.append('        let new40 = find_bundled_tutorial("new40").expect("new40 exists");')
+    rs.append('        assert!(new40.content.contains(r#"setUserFormula("z+(1/z)*(-1)^n", { initial: "z" })"#));')
+    rs.append("    }")
     rs.append("}")
     rs.append("")
 
     OUT_RS.write_text("\n".join(rs), encoding="utf-8")
-    print(f"Converted {len(examples)} examples ({skipped} skipped usrform/unsupported), {len(tutorials)} tutorials")
+    print(f"Converted {len(examples)} examples ({skipped} skipped as unsupported), {len(tutorials)} tutorials")
 
 
 if __name__ == "__main__":
