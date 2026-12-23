@@ -132,6 +132,8 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 
 **Fix (2026-12-23):** The script clock uses the original's speed, speed-up and coasting. A tick hands leftover time to the next command, so scripts take equally long at any frame rate. The converter derives the zoom speed from `maxstep`. In a simulated run at 30, 60 and 120 fps, no recorded view jumps outward. The largest correction is 2–4% inward, in the zoom's first second. `new40_zoom_keeps_pace_with_its_recorded_views` covers it.
 
+**Flashes of old pictures (fixed 2026-12-23):** Lifting a black screen didn't wait for the first frame of the new scene, so the picture from before showed briefly. The maintainer saw this in `new40` and `anim`. `CanvasReveal` in `gui/app.rs` now keeps the screen black until that frame is drawn. In the script of `anim`, every change to an unrelated picture follows a black card, except one deliberate jump near the end. The maintainer replayed both and the flashes are gone.
+
 **Still open:**
 
 - The maintainer confirmed on 2026-12-23 that the zoom in `new40` is smooth and that `anim` and `other` look right. `features` and `new30` use `setContinuousZoom` too, but many minutes in, and haven't been watched.

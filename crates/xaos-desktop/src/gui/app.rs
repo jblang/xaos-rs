@@ -189,6 +189,7 @@ pub struct XaosApp {
     last_fb_size: (usize, usize),
     request_gen: u64,
     last_completed_gen: u64,
+    canvas_reveal: CanvasReveal,
     last_frame_has_pending_work: bool,
     zen_mode: bool,
     zen_hint_until: Option<Instant>,
@@ -385,6 +386,7 @@ impl XaosApp {
             last_fb_size: (0, 0),
             request_gen: 0,
             last_completed_gen: 0,
+            canvas_reveal: CanvasReveal::default(),
             last_frame_has_pending_work: false,
             zen_mode: false,
             zen_hint_until: None,
@@ -947,6 +949,7 @@ impl XaosApp {
                         TextureOptions::LINEAR,
                     ));
                 }
+                self.canvas_reveal.frame_shown(frame.generation);
             }
             self.render_worker.recycle_rgba(frame.rgba);
         }
@@ -1437,6 +1440,7 @@ impl XaosApp {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
                     og.scene = self.overlay_scene.clone();
+                    og.scene.screen_blanked |= self.canvas_reveal.is_waiting();
                     og.last_rect = Some(complex_rect.clone());
                     if self.overlay_scene.status_mode == StatusMode::Full {
                         let stats = self.session.last_stats();
@@ -1887,6 +1891,36 @@ impl XaosApp {
     }
 }
 
+/// Keeps a blanked canvas black until the scene revealed behind it has been drawn. Otherwise
+/// the picture from before the blanking would show until the render thread catches up.
+#[derive(Default)]
+struct CanvasReveal {
+    was_blanked: bool,
+    shown_gen: u64,
+    wait_for: Option<u64>,
+}
+
+impl CanvasReveal {
+    fn frame_shown(&mut self, generation: u64) {
+        self.shown_gen = self.shown_gen.max(generation);
+        if self.wait_for.is_some_and(|wanted| self.shown_gen >= wanted) {
+            self.wait_for = None;
+        }
+    }
+
+    /// Call after submitting a render, with the latest requested generation.
+    fn update(&mut self, blanked: bool, requested_gen: u64) {
+        if self.was_blanked && !blanked && requested_gen > self.shown_gen {
+            self.wait_for = Some(requested_gen);
+        }
+        self.was_blanked = blanked;
+    }
+
+    fn is_waiting(&self) -> bool {
+        self.wait_for.is_some()
+    }
+}
+
 impl eframe::App for XaosApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn on_exit(&mut self) {
@@ -2004,6 +2038,8 @@ impl eframe::App for XaosApp {
         self.render_modals(ctx);
         let interactive_render = interactive || self.script_runtime.is_animating_view();
         self.maybe_submit_render(fb_size, moved, interactive_render);
+        self.canvas_reveal
+            .update(self.overlay_scene.screen_blanked, self.request_gen);
 
         let cont_rot = self.session.state().filters.rotate.enabled
             && self.session.state().filters.rotate.continuous_speed_rad.abs() > 1e-6;
@@ -2114,6 +2150,26 @@ mod tests {
             reg.lookup_shortcut(cmd_k, true).map(|s| s.id.as_str()),
             Some("window.command-palette")
         );
+    }
+
+    #[test]
+    fn blanked_canvas_stays_black_until_the_new_scene_is_drawn() {
+        let mut reveal = CanvasReveal::default();
+        reveal.frame_shown(3);
+        reveal.update(true, 3);
+        assert!(!reveal.is_waiting());
+        // The script lifts the blanking and changes the formula in one step.
+        reveal.update(false, 4);
+        assert!(reveal.is_waiting());
+        reveal.update(false, 5);
+        reveal.frame_shown(3);
+        assert!(reveal.is_waiting(), "an older frame must not reveal the canvas");
+        reveal.frame_shown(5);
+        assert!(!reveal.is_waiting());
+        // Nothing changed behind the blanking, so there is no frame to wait for.
+        reveal.update(true, 5);
+        reveal.update(false, 5);
+        assert!(!reveal.is_waiting());
     }
 
     #[test]
