@@ -294,8 +294,8 @@ impl TiledRenderer {
             for y in 0..height {
                 check_cancel(cancel)?;
                 spool.read_exact(&mut bytes).map_err(|e| e.to_string())?;
-                for (c, b) in row.iter_mut().zip(bytes.chunks_exact(4)) {
-                    *c = u32::from_le_bytes(b.try_into().unwrap());
+                for (c, &b) in row.iter_mut().zip(bytes.as_chunks::<4>().0) {
+                    *c = u32::from_le_bytes(b);
                 }
                 emit(y, &row)?;
             }
@@ -340,16 +340,26 @@ impl TiledRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use xaos_core::{bigfixed::BigFixed, nav::SessionState, scene::SceneMeta, viewport::Viewport};
+    use xaos_core::{
+        bigfixed::BigFixed,
+        nav::{CalculationSettings, SessionState},
+        scene::SceneMeta,
+        viewport::Viewport,
+    };
 
     fn precision_scene(span: f64) -> SceneFile {
-        let mut state = SessionState::default();
-        state.viewport = Viewport::at_high_precision(
-            BigFixed::from_decimal_str("-1.76329", 8).unwrap(),
-            BigFixed::from_decimal_str("0", 8).unwrap(),
-            span,
-        );
-        state.calculation.manual_max_iterations = Some(32);
+        let state = SessionState {
+            viewport: Viewport::at_high_precision(
+                BigFixed::from_decimal_str("-1.76329", 8).unwrap(),
+                BigFixed::from_decimal_str("0", 8).unwrap(),
+                span,
+            ),
+            calculation: CalculationSettings {
+                manual_max_iterations: Some(32),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         SceneFile::from_session_state(state, SceneMeta::default())
     }
 

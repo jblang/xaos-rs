@@ -274,22 +274,15 @@ pub fn export_animation(
             if temporal {
                 blur.config = scene.state.filters.motion_blur;
                 output.resize(pixels.len(), 0);
-                if changed {
-                    blur.apply_image_offline_dt(
+                if changed
+                    || !blur.step_toward_last_src_offline(
                         options.image.width,
                         options.image.height,
-                        &pixels,
                         &mut output,
                         dt,
                         &pool,
-                    );
-                } else if !blur.step_toward_last_src_offline(
-                    options.image.width,
-                    options.image.height,
-                    &mut output,
-                    dt,
-                    &pool,
-                ) {
+                    )
+                {
                     blur.apply_image_offline_dt(
                         options.image.width,
                         options.image.height,

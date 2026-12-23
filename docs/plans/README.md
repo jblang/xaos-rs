@@ -1,77 +1,82 @@
-# xaos-rs Feature Roadmap & Implementation Plans
+# xaos-rs roadmap
 
-This directory contains modernized implementation plans for bringing all remaining features of [XaoS](https://github.com/xaos-project/XaoS) (referenced from the local `XaoS/` checkout) into `xaos-rs`.
+Use this index to find the plan for a change. Each plan records the original design and its status. For shipped behavior, check the [usage guide](../usage.md), [browser limitations](../../crates/xaos-web/README.md) and [architecture](../architecture.md) against the source and tests. References to upstream paths assume an optional local [XaoS](https://github.com/xaos-project/XaoS) checkout.
 
-Rather than translating C/C++ code verbatim, each plan applies the same engineering standards already established in the `xaos-rs` zooming engine:
-
-- **Zero global mutable state** (replacing XaoS's `cfractalc`, `cformula`, `cpalette`, `cimage`, and static parser globals).
-- **Data-oriented, cache-dense layouts** (Structure-of-Arrays buffers, compact `FractalSample`, opt-in auxiliary buffers).
-- **4-wide SIMD batching & `WorkerPool` parallelism** across formulas, user-defined bytecode, filters, and export.
-- **Deep-zoom awareness** (`BigFixed` coordinates and perturbation/BLA up to span `1e-250` wherever mathematically applicable).
-- **UI built first and grown incrementally**: Plan [01](01-desktop-gui-and-i18n.md) establishes the workspace split and a modern canvas-first `eframe`/`egui` studio shell (full-bleed viewport, Zen Mode, clickable telemetry HUD pill, 5-tab collapsible Inspector sidebar, lean `muda` OS menu bar, and `Cmd/Ctrl+K` Command Palette) around the existing Mandelbrot engine. Plans [02](02-formula-engine-and-fractal-library.md)–[09](09-user-formula-compiler.md) each plug in their own Inspector sections, drawers, canvas tools/overlays, commands, and drag-and-drop handlers as features are built.
-- **Pure-`std` zero-dependency core** inside a Cargo workspace (`crates/xaos-core`, `crates/xaos-desktop`, and later `crates/xaos-web`) introduced at Plan [01](01-desktop-gui-and-i18n.md) so optional UI, export, JIT, scripting, i18n, WASM, and networking dependencies never bloat the core.
+Keep state local to sessions and renderers. Preserve exact deep-zoom coordinates, cached samples, optional auxiliary buffers and parity between scalar and four-lane evaluation. Keep native core dependencies limited to the standard library. See the [architectural invariants](../architecture.md#1-workspace-boundaries--architectural-invariants) before extending the engine.
 
 ## Plan Index
 
-| Plan | Title | Scope | Dependencies |
+The desktop milestones through export are implemented. The browser studio runs on one thread. [Remaining browser work](08-web-wasm-platform.md#remaining-plan-08-work) includes workers, scripting and persistence. The [export implementation notes](07-offline-rendering-and-export.md#implementation-notes) describe format and precision limits.
+
+| Plan | Status | Scope | Dependencies |
 | --- | --- | --- | --- |
-| [01](01-desktop-gui-and-i18n.md) | Desktop GUI & i18n | Cargo workspace split, `SessionState`/`SessionController`, dedicated render thread, canvas-first `eframe`/`egui` (`wgpu`) studio shell (Zen Mode, clickable HUD pill, 5-tab Inspector sidebar, rotatable Zoom Box, lean `muda` OS menu bar + `Cmd/Ctrl+K` palette, `rfd`/`arboard`), initial `View`/`Color`/`Effects & Quality` sections, HiDPI, `--speedtest`, Fluent i18n (expanded by 02–09) | Current `xaos-rs` core |
-| [02](02-formula-engine-and-fractal-library.md) | Formula Engine & Fractal Library | All 31 built-in formulas, Mandelbrot↔Julia + live Julia Explorer (PiP/Split View), Orbit Inspector, `z0_offset`, 7 complex planes, generalized symmetries & perturbation/BLA + `Fractal` tab gallery | [01](01-desktop-gui-and-i18n.md) |
-| [03](03-coloring-modes-and-palette-system.md) | Coloring Modes & Palette System | 12 outcoloring, 11 incoloring, 14 truecolor modes, opt-in `SampleAux`, distance estimation, Oklab/Oklch, seeded palettes, cycling + Ultra Fractal-style visual Gradient Editor in `Color` tab | [01](01-desktop-gui-and-i18n.md), [02](02-formula-engine-and-fractal-library.md) |
-| [04](04-image-filter-pipeline.md) | Image Filter Pipeline | Rotation, adaptive/SSAA antialiasing, dynamic resolution, Edge/Sobel, Emboss, Pseudo-3D, SIRDS Stereogram, Motion Blur, Starfield + modifier-style Effects Stack in `Effects & Quality` tab | [01](01-desktop-gui-and-i18n.md), [02](02-formula-engine-and-fractal-library.md), [03](03-coloring-modes-and-palette-system.md) |
-| [05](05-navigation-autopilot-and-history.md) | Navigation, Autopilot & History | Extends `SessionController` with drag-rotate, fixed-step zoom, mid-frame cancel, sample-space Autopilot, `Arc` Undo/Redo filmstrip, thumbnail bookmarks, `BigFixed` composited overlays, URL sharing, `config.toml` + `View` tab & Prefs UI | [01](01-desktop-gui-and-i18n.md), [02](02-formula-engine-and-fractal-library.md), [04](04-image-filter-pipeline.md) |
-| [06](06-js-scripting-json-scenes-and-tutorials.md) | JS Scripting, JSON Scenes & Tutorials | `.xaos.json` scenes (lossless `BigFixed`), embedded `boa_engine` JavaScript (+ browser-native WASM), virtual-clock Promise scheduler, `.js` recording, bundled converted XaoS examples/tutorials/translations, JS Console drawer & Tutorial playback bar | [01](01-desktop-gui-and-i18n.md)–[05](05-navigation-autopilot-and-history.md) |
-| [07](07-offline-rendering-and-export.md) | Offline Rendering & Export | High-res tiled PNG (embedded `.xaos.json` metadata), optional 16-bit/WebP/EXR, headless CLI `.js` animation renderer, `ffmpeg` pipe + Export section & live crop overlay | [01](01-desktop-gui-and-i18n.md), [04](04-image-filter-pipeline.md), [05](05-navigation-autopilot-and-history.md), [06](06-js-scripting-json-scenes-and-tutorials.md) |
-| [08](08-web-wasm-platform.md) | Web (WASM) Platform | `wasm32` `+simd128` build, `web-time`, coordinator Web Worker + `SharedArrayBuffer` fallback, URL sync, browser-native JS scripting, `trunk` static deploy | [01](01-desktop-gui-and-i18n.md), [05](05-navigation-autopilot-and-history.md), [06](06-js-scripting-json-scenes-and-tutorials.md), [07](07-offline-rendering-and-export.md) |
-| [09](09-user-formula-compiler.md) | User Formula & Ultra Fractal Compiler | Inline XaoS expressions + Ultra Fractal `.ufm` (expanding to `.ucl`/`.uxf`/`.ugr`/`.ulb`), fused `FormulaIr`, 4-wide SIMD VM & optional Cranelift JIT (Gnofract 4D ref) + live formula editor in `Fractal` tab | [01](01-desktop-gui-and-i18n.md), [02](02-formula-engine-and-fractal-library.md), [03](03-coloring-modes-and-palette-system.md), [06](06-js-scripting-json-scenes-and-tutorials.md) |
-| [10](10-mobile-touch-platform.md) | Mobile & Touch Platform | Pure-`std` multi-touch gesture recognizer, responsive `< 720 px` bottom-sheet Inspector UI, Android (`android-activity`) & mobile browser targets | [01](01-desktop-gui-and-i18n.md), [05](05-navigation-autopilot-and-history.md), [08](08-web-wasm-platform.md) |
-| [11](11-community-hub.md) | Optional Community Hub | Strictly opt-in `--features community` `reqwest` client for `XaoS/server` gallery, classroom rooms (6-char codes), and non-WASM LAN UDP discovery | [01](01-desktop-gui-and-i18n.md), [06](06-js-scripting-json-scenes-and-tutorials.md), [07](07-offline-rendering-and-export.md) |
-| [12](12-gpu-compute-backend.md) | Heterogeneous CPU/GPU Compute & Deep Zoom | Opt-in `wgpu`/WGSL 4-regime precision ladder (`f32`, `df64`, `f32`/`FloatExp32` perturbation+BLA to `1e-250`+), VRAM DP reuse, and adaptive CPU/GPU `HybridScheduler` with cooperative tile work-stealing | [01](01-desktop-gui-and-i18n.md)–[04](04-image-filter-pipeline.md) |
-| [13](13-autodiff-perturbation-compiler.md) | Autodiff Perturbation, BLA & WGSL Compiler | `BigFixed` reference VM, symbolic delta cancellation, forward-mode 2D dual autodiff emitting `BlaTable`/`RealBlaTable` + DE, and dynamic WGSL codegen for arbitrary user/`.ufm` formulas | [02](02-formula-engine-and-fractal-library.md), [09](09-user-formula-compiler.md), [12](12-gpu-compute-backend.md) |
-| [14](14-log-polar-cinema-and-timeline.md) | Log-Polar Cinema & Bidirectional Timeline | Exponential-map strip renderer (100×–500× fewer evals for 4K60 deep-zoom video) + visual `VirtualClock` dope-sheet round-tripping cleanly with `.js` tour scripts | [03](03-coloring-modes-and-palette-system.md), [04](04-image-filter-pipeline.md), [06](06-js-scripting-json-scenes-and-tutorials.md), [07](07-offline-rendering-and-export.md) |
-| [15](15-complex-dynamics-microscope-and-sonification.md) | Complex-Dynamics Microscope & Sonification | Box-period detector & `BigFixed` Newton–Raphson nucleus/Misiurewicz solver, rational external rays & equipotentials in `OverlayScene`, and pure-`std` orbit sonification (`cpal`/WebAudio) | [02](02-formula-engine-and-fractal-library.md), [05](05-navigation-autopilot-and-history.md) |
-| [16](16-webgpu-playground-and-executable-pngs.md) | WebGPU Playground & Executable PNGs | Self-contained `zTXt`/`iTXt` PNG cartridges (scene + tour + formula) with zip-bomb/sandbox guards, 3-tier WebGPU/COOP-COEP/WASM browser playground, and `?embed=1` widget | [06](06-js-scripting-json-scenes-and-tutorials.md), [07](07-offline-rendering-and-export.md), [08](08-web-wasm-platform.md), [12](12-gpu-compute-backend.md) |
+| [01](01-desktop-gui-and-i18n.md) | Completed | Desktop studio, commands, Inspector, localization and render thread | Current `xaos-rs` core |
+| [02](02-formula-engine-and-fractal-library.md) | Completed | 32 built-in formulas, 7 planes, Julia Explorer, orbits and deep zoom | [01](01-desktop-gui-and-i18n.md) |
+| [03](03-coloring-modes-and-palette-system.md) | Completed | Coloring modes, distance estimation, palettes and gradient editor | [01](01-desktop-gui-and-i18n.md), [02](02-formula-engine-and-fractal-library.md) |
+| [04](04-image-filter-pipeline.md) | Completed | Rotation, antialiasing, dynamic resolution and image filters | [01](01-desktop-gui-and-i18n.md), [02](02-formula-engine-and-fractal-library.md), [03](03-coloring-modes-and-palette-system.md) |
+| [05](05-navigation-autopilot-and-history.md) | Completed | Navigation, autopilot, history, bookmarks, overlays, position URLs and preferences | [01](01-desktop-gui-and-i18n.md), [02](02-formula-engine-and-fractal-library.md), [04](04-image-filter-pipeline.md) |
+| [06](06-js-scripting-json-scenes-and-tutorials.md) | Completed | JavaScript, recording, JSON scenes, bundled examples and tutorials | [01](01-desktop-gui-and-i18n.md)–[05](05-navigation-autopilot-and-history.md) |
+| [07](07-offline-rendering-and-export.md) | Implemented | Tiled still images, PNG metadata, resumable animation and video export | [01](01-desktop-gui-and-i18n.md), [04](04-image-filter-pipeline.md), [05](05-navigation-autopilot-and-history.md), [06](06-js-scripting-json-scenes-and-tutorials.md) |
+| [08](08-web-wasm-platform.md) | Single-threaded milestone complete | Shared browser studio, WebGL2 display and cooperative rendering | [01](01-desktop-gui-and-i18n.md), [05](05-navigation-autopilot-and-history.md), [06](06-js-scripting-json-scenes-and-tutorials.md), [07](07-offline-rendering-and-export.md) |
+| [09](09-user-formula-compiler.md) | Planned | User expressions and Ultra Fractal compiler | [01](01-desktop-gui-and-i18n.md), [02](02-formula-engine-and-fractal-library.md), [03](03-coloring-modes-and-palette-system.md), [06](06-js-scripting-json-scenes-and-tutorials.md) |
+| [10](10-mobile-touch-platform.md) | Planned | Mobile platforms, touch gestures and responsive controls | [01](01-desktop-gui-and-i18n.md), [05](05-navigation-autopilot-and-history.md), [08](08-web-wasm-platform.md) |
+| [11](11-community-hub.md) | Planned | Optional community gallery, classroom sharing and LAN discovery | [01](01-desktop-gui-and-i18n.md), [06](06-js-scripting-json-scenes-and-tutorials.md), [07](07-offline-rendering-and-export.md) |
+| [12](12-gpu-compute-backend.md) | Planned | CPU/GPU scheduling and deep-zoom compute | [01](01-desktop-gui-and-i18n.md)–[04](04-image-filter-pipeline.md) |
+| [13](13-autodiff-perturbation-compiler.md) | Planned | Autodiff, perturbation and shader generation for user formulas | [02](02-formula-engine-and-fractal-library.md), [09](09-user-formula-compiler.md), [12](12-gpu-compute-backend.md) |
+| [14](14-log-polar-cinema-and-timeline.md) | Planned | Log-polar cinema export and timeline editor | [03](03-coloring-modes-and-palette-system.md), [04](04-image-filter-pipeline.md), [06](06-js-scripting-json-scenes-and-tutorials.md), [07](07-offline-rendering-and-export.md) |
+| [15](15-complex-dynamics-microscope-and-sonification.md) | Planned | Complex dynamics tools, external rays and sonification | [02](02-formula-engine-and-fractal-library.md), [05](05-navigation-autopilot-and-history.md) |
+| [16](16-webgpu-playground-and-executable-pngs.md) | Planned | WebGPU playground, embeddable explorer and executable PNGs | [06](06-js-scripting-json-scenes-and-tutorials.md), [07](07-offline-rendering-and-export.md), [08](08-web-wasm-platform.md), [12](12-gpu-compute-backend.md) |
+
+The [first](code-review-remediation.md) and [second](code-review-remediation-2.md) review passes are complete. The [first performance pass](performance-tuning.md) is complete. [Performance pass 2](performance-tuning-2.md) records phases 1–3 as complete and phase 4 as pending. [HANDOFF.md](HANDOFF.md) describes an earlier revision.
 
 ## Dependency Graph
 
+Arrows show the main dependencies. The table lists all prerequisites, including shared earlier milestones.
+
 ```mermaid
 flowchart TD
-    Core["Current xaos-rs core (ZoomEngine, BigFixed, WorkerPool)"] --> P01["01 Desktop GUI & i18n (canvas-first studio shell)"]
-    Core --> P02["02 Formula Engine"]
-    P01 -.->|"Fractal tab + Julia Explorer"| P02
-    P02 --> P03["03 Coloring & Palettes"]
-    P01 -.->|"Color tab Gradient Editor"| P03
-    P02 --> P04["04 Image Filter Pipeline"]
-    P03 --> P04
-    P01 -.->|"Effects Stack"| P04
-    P02 --> P05["05 Navigation, Autopilot & History"]
-    P01 -.->|"View tab + Overlays"| P05
-    P04 --> P05
-    P03 --> P06["06 JS Scripting & JSON Scenes"]
-    P01 -.->|"Playback bar + JS Console"| P06
-    P05 --> P06
-    P01 -.->|"Export + Crop overlay"| P07["07 Offline Render & Export"]
-    P04 --> P07
-    P06 --> P07
-    P01 --> P08["08 Web (WASM) Platform"]
-    P05 --> P08
-    P06 --> P08
-    P07 --> P08
-    P02 --> P09["09 Formula & UF Compiler"]
-    P03 -.->|".ucl / .ugr"| P09
-    P01 -.->|"Fractal tab code editor"| P09
-    P06 -.->|"JS / JSON hooks"| P09
-    P08 --> P10["10 Mobile & Touch"]
-    P05 --> P10
-    P01 --> P10
-    P01 -.->|"community drawer"| P11["11 Optional Community Hub"]
-    P06 --> P11
-    P07 --> P11
+    Core["Core engine"] --> P01["01 Desktop studio"]
+    P01 --> P02["02 Formulas"]
+    P02 --> P03["03 Coloring"]
+    P03 --> P04["04 Filters"]
+    P04 --> P05["05 Navigation"]
+    P05 --> P06["06 Scripts and scenes"]
+    P06 --> P07["07 Export"]
+    P07 --> P08["08 Browser studio"]
+    P06 --> P09["09 Formula compiler"]
+    P08 --> P10["10 Mobile"]
+    P07 --> P11["11 Community"]
+    P04 --> P12["12 GPU compute"]
+    P09 --> P13["13 Autodiff"]
+    P12 --> P13
+    P07 --> P14["14 Cinema and timeline"]
+    P05 --> P15["15 Dynamics and sound"]
+    P08 --> P16["16 WebGPU and PNGs"]
+    P12 --> P16
 ```
+
+## XaoS Coverage Audit
+
+This maps upstream subsystems to the Rust implementation or the plan tracking remaining work. Individual plans describe differences from the original XaoS behavior.
+
+| Upstream paths | Rust coverage |
+| --- | --- |
+| `src/engine/zoom.cpp`, `btrace.cpp`, `src/util/thread.cpp`, `timers.cpp` | [Zoom engine](../../crates/xaos-core/src/zoom), [boundary tracing](../../crates/xaos-core/src/btrace.rs), portable clock and native/serial executors |
+| `src/ui/`, `src/ui-hlp/menu.cpp`, `src/util/xmenu.cpp`, `i18n/` | Desktop studio and localization in [Plan 01](01-desktop-gui-and-i18n.md) |
+| `src/engine/formulas.cpp`, `calculate.h`, `fractal.cpp`, `plane.cpp`, `julia.cpp`, `subwindow.cpp` | [Formula library](../formulas.md), planes and Julia Explorer |
+| `src/util/palette.cpp`, `src/engine/docalc.h` | [Coloring and palettes](03-coloring-modes-and-palette-system.md) |
+| `src/engine/filter.cpp` and individual effects, `interlace.cpp` | [Filter pipeline](04-image-filter-pipeline.md) and dynamic resolution |
+| Indexed display paths including `itersmall.cpp`, `palettef.cpp`, `c256.h`, `hicolor.h` and `true24.h` | Retired in favor of cached samples and truecolor output |
+| `src/ui-hlp/autopilot.cpp`, `ui_helper.cpp`, `wstack.cpp`, `messg.cpp` | [Session, navigation and overlays](05-navigation-autopilot-and-history.md) |
+| `src/ui-hlp/play.cpp`, `playtext.cpp`, `save.cpp`, `src/util/catalog.cpp`, `tutorial/`, `examples/`, `catalogs/` | [JSON scenes and JavaScript](../usage.md#scenes-and-scripting) with [offline asset conversion](../agent-workflows.md#generated-files) |
+| `src/ui-hlp/render.cpp`, `src/ui/image_qt.cpp` | [Offline rendering and export](../usage.md#offline-rendering-and-export) |
+| `Dockerfile.wasm`, `tools/compile-xaos-web`, `tools/postprocess-web` | [Single-threaded browser build](../../crates/xaos-web/README.md) using Trunk |
+| `src/sffe/`, `src/formeval/` | Planned [formula compiler](09-user-formula-compiler.md) |
+| `src/ui-mobile/`, `server/` | Planned [mobile UI](10-mobile-touch-platform.md) and [optional community hub](11-community-hub.md) |
 
 ## Recommended Rust Crate Stack & Cargo Feature Architecture
 
-To keep the core simulation engine fast to compile, easy to audit, and portable to WebAssembly, `xaos_rs` should remain **pure `std` with zero required dependencies** by default, layering optional crates via Cargo features (or splitting into workspace crates once Plans 07–10 land).
+**Historical design proposals.** This table preserves the original alternatives, including feature names and dependencies that were never adopted. Use the [current feature list](../architecture.md#cargo-features) and [desktop manifest](../../crates/xaos-desktop/Cargo.toml) for build commands.
 
 | Domain | Recommended Crate(s) | Cargo Feature | Rationale & Key Alternatives |
 | --- | --- | --- | --- |
@@ -89,28 +94,3 @@ To keep the core simulation engine fast to compile, easy to audit, and portable 
 | **Mobile & Touch** (10) | Pure-`std` `TouchGestureRecognizer`; `winit` / `android-activity` + `cargo-ndk` | `mobile` | Shared `eframe`/`egui` responsive layout (`< 720 px` bottom sheet) across mobile web and native Android/iOS. |
 | **Community Hub** (11) | `reqwest`, `serde_json`, `std::net::UdpSocket` (non-WASM LAN discovery) | `community` | Single `reqwest` API works across native and WASM (`fetch`); strictly opt-in so default builds remain offline-first. |
 | **Testing & Benchmarks** | `criterion`, `proptest` | `dev-dependencies` | Regression benchmarks for SIMD/BLA/filters and property tests for `BigFixed`, plane transforms, and JSON scene round-trips. |
-
-## XaoS Coverage Audit
-
-Every subsystem under `XaoS/` is accounted for below:
-
-| XaoS Source Path | Status | Notes / Target Plan |
-| --- | --- | --- |
-| `src/engine/zoom.cpp`, `zoomd.h`, `include/zoom.h` | **Ported & Modernized** | `src/zoom/` (SoA DP, 8-byte nodes, persistent `WorkerPool`, keyframes, perturbation/BLA) |
-| `src/engine/btrace.cpp`, `btraced.h`, `include/btrace.h` | **Ported & Modernized** | `src/btrace.rs` (striped parallel FIFO tracing + SIMD batches) |
-| `src/ui/*`, `src/ui-hlp/menu.cpp`, `src/util/xmenu.cpp`, `i18n/*` | **Planned (Step 1)** | Modern canvas-first studio shell & i18n built first and expanded by 02–09 → [01](01-desktop-gui-and-i18n.md) |
-| `src/engine/formulas.cpp` (Mandelbrot), `docalc.h` | **Partial (Mandelbrot)** | Remaining 30 formulas → [02](02-formula-engine-and-fractal-library.md); coloring modes → [03](03-coloring-modes-and-palette-system.md) |
-| `src/engine/calculate.h`, `fractal.cpp`, `plane.cpp` | **Planned** | [02](02-formula-engine-and-fractal-library.md) |
-| `src/engine/julia.cpp`, `julia.h`, `subwindow.cpp` | **Planned** | [02](02-formula-engine-and-fractal-library.md) |
-| `src/util/palette.cpp` | **Partial (3 presets + cycling)** | Seeded generators, shifts, editor, config I/O → [03](03-coloring-modes-and-palette-system.md) |
-| `src/engine/filter.cpp`, `anti.cpp`, `blur.cpp`, `edge.cpp`, `edge2.cpp`, `emboss.cpp`, `3d.cpp`, `stereogram.cpp`, `star.cpp`, `rotate.cpp` | **Planned** | [04](04-image-filter-pipeline.md) |
-| `src/engine/interlace.cpp` | **Superseded** | Progressive dynamic resolution in [04](04-image-filter-pipeline.md) |
-| `src/engine/itersmall.cpp`, `palettef.cpp`, `include/c256.h`, `hicolor.h`, `true24.h`, `bitmap_filter`, `fixedcolor_filter`, `truecolor_filter` | **Intentionally Retired** | Obsolete 8/16/24-bit indexed display adapters; superseded by native `FractalSample` + 32-bit truecolor |
-| `src/ui-hlp/autopilot.cpp`, `autod.h`, `ui_helper.cpp`, `wstack.cpp`, `messg.cpp` | **Partial (kinematics)** | Remainder → [05](05-navigation-autopilot-and-history.md) |
-| `src/ui-hlp/play.cpp`, `playtext.cpp`, `save.cpp`, `src/util/catalog.cpp`, `tutorial/*`, `examples/*`, `catalogs/*` | **Replaced / Planned** | Superseded by `.xaos.json` + embedded JS (optional offline asset converter) → [06](06-js-scripting-json-scenes-and-tutorials.md) |
-| `src/ui-hlp/render.cpp`, `src/ui/image_qt.cpp` | **Planned** | [07](07-offline-rendering-and-export.md) |
-| `Dockerfile.wasm`, `tools/compile-xaos-web`, `tools/postprocess-web` | **Planned** | [08](08-web-wasm-platform.md) |
-| `src/sffe/*`, `src/formeval/*` | **Planned** | Safe pure-Rust inline + Ultra Fractal compiler → [09](09-user-formula-compiler.md) |
-| `src/ui-mobile/*` (touch & compact UI) | **Planned** | [10](10-mobile-touch-platform.md) |
-| `src/ui-mobile/*` (gallery/rooms client), `server/*` | **Planned (opt-in)** | [11](11-community-hub.md) |
-| `src/util/thread.cpp`, `timers.cpp` | **Superseded** | Pure-Rust `WorkerPool` + `std::time::Instant` |

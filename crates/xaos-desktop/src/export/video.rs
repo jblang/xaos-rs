@@ -11,7 +11,7 @@ pub struct VideoPipe {
 }
 impl VideoPipe {
     pub fn new(path: &Path, width: usize, height: usize, fps: f64) -> Result<Self, String> {
-        if width % 2 != 0 || height % 2 != 0 {
+        if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
             return Err("H.264 video requires even width and height".into());
         }
         Self::spawn(std::ffi::OsStr::new("ffmpeg"), path, width, height, fps)

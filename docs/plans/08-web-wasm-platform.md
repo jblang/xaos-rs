@@ -1,6 +1,6 @@
 # Plan 08: Web (WASM) Platform
 
-- **Status:** Single-threaded milestone complete and manually validated; remaining Plan 08 work is deferred
+- **Status:** Single-threaded milestone complete (manually validated, remaining work deferred)
 - **XaoS References:** `Dockerfile.wasm`, `tools/compile-xaos-web`, `tools/postprocess-web`
 - **Dependencies:** [01](01-desktop-gui-and-i18n.md) (`eframe`/`egui` frontend, `CommandRegistry`, `InspectorRegistry`, `CanvasOverlay`), [05](05-navigation-autopilot-and-history.md), [06](06-js-scripting-json-scenes-and-tutorials.md), [07](07-offline-rendering-and-export.md)
 - **Implemented Modules:** `crates/xaos-web/`, `crates/xaos-core/src/time.rs`, `zoom/{cooperative,serial_pool,orbit_worker}.rs`, and `crates/xaos-desktop/src/gui/render_{thread,native,browser}.rs`
@@ -96,7 +96,7 @@ flowchart TD
 | `cargo check -p xaos-web --target wasm32-unknown-unknown --offline` | Passed |
 | Strict Clippy for `xaos-web` on WASM | Passed |
 | Strict Clippy for native `xaos-desktop --no-default-features --features gui --lib` | Passed |
-| Full workspace strict Clippy | Existing exporter lints in `export/anim.rs`, `export/tiled.rs`, and `export/video.rs` remain outside this milestone |
+| Full workspace strict Clippy | Failed on exporter lints at this milestone. [Resolved in the export follow-up](07-offline-rendering-and-export.md#export-lint-follow-up). |
 | `trunk build --release --offline` from `crates/xaos-web` | Passed; output in `target/web-dist` |
 | Release module size | Approximately 8.7 MiB raw / 2.75 MiB gzip |
 | SIMD | Release module target-feature metadata declares `+simd128`; per-kernel disassembly audit deferred |

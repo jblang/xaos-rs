@@ -120,4 +120,8 @@ Deliberate implementation choices and current limits:
   guesses or interactive budgets.
 - Video is H.264/MP4 via external ffmpeg; resume is available for PNG sequences.
 
-See `docs/usage.md` for commands, framing, output safety, and feature details.
+See the [usage guide](../usage.md#offline-rendering-and-export) for commands, framing, output safety and feature details.
+
+### Export lint follow-up
+
+The [workspace Clippy findings recorded during Plan 08](08-web-wasm-platform.md#verification) were resolved in the motion-blur branch, 3D scanline decoding, video dimension checks and a precision test fixture. On macOS with Rust 1.100.1, `./dev lint` passed with warnings denied. `./dev check` passed all 13 export integration tests as part of the workspace suite. The release smoke test reproduced a PNG and a missing animation frame byte for byte. A separate CLI check encoded a two-frame 160×100 MP4 with ffmpeg and rejected odd width and odd height independently.

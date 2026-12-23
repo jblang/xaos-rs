@@ -982,6 +982,11 @@ def load_existing_subtitle_translations() -> dict[str, dict[str, str]]:
 
 
 def main():
+    # A missing optional upstream checkout must never empty the bundled assets.
+    for directory, pattern in ((XAOS_EXAMPLES, "*/*.xpf"), (XAOS_TUTORIAL, "*.xaf"),
+                               (XAOS_CATALOGS, "*.cat")):
+        if not any(directory.glob(pattern)):
+            raise SystemExit(f"No {pattern} files in {directory}. Check the local XaoS checkout.")
     OUT_EXAMPLES.mkdir(parents=True, exist_ok=True)
     OUT_TUTORIALS.mkdir(parents=True, exist_ok=True)
 

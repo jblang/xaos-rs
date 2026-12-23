@@ -3,13 +3,14 @@
 
 //! Regenerate the icon from `assets/icon.xaos.json` with
 //! `cargo run --release -p xaos-desktop --example render_icon`.
+//! Pass a saved scene after `--` to replace the bundled scene and both PNGs.
 //!
 //! Keep an unmasked 1024px source for Apple's current asset-catalog/Icon Composer
 //! workflow. The direct NSApplication PNG path needs its own rounded silhouette,
 //! using the classic Mac template's 824px body and 100px transparent margins.
 //! https://developer.apple.com/design/human-interface-guidelines/app-icons/
 
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use eframe::icon_data::IconDataExt;
@@ -52,24 +53,26 @@ fn squircle_alpha(x: usize, y: usize) -> u8 {
     ((covered * 255 + SAMPLES * SAMPLES / 2) / (SAMPLES * SAMPLES)) as u8
 }
 
-fn write_png(path: &Path, rgba: Vec<u8>) -> Result<(), Box<dyn std::error::Error>> {
+fn encode_png(rgba: Vec<u8>) -> std::io::Result<Vec<u8>> {
     let icon = egui::IconData {
         rgba,
         width: CANVAS_SIZE as u32,
         height: CANVAS_SIZE as u32,
     };
-    let png = icon.to_png_bytes().map_err(std::io::Error::other)?;
-    std::fs::write(path, png)?;
-    Ok(())
+    icon.to_png_bytes().map_err(std::io::Error::other)
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-    let scene = SceneFile::from_json(include_str!("../assets/icon.xaos.json"))?;
-    write_png(
-        &assets.join("icon-source.png"),
-        render_snapshot(&scene, CANVAS_SIZE)?,
-    )?;
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let bundled = assets.join("icon.xaos.json");
+    let mut args = std::env::args_os().skip(1);
+    let input = args.next().map(PathBuf::from);
+    if args.next().is_some() {
+        return Err("usage: render_icon [scene.xaos.json]".into());
+    }
+    let json = std::fs::read_to_string(input.as_ref().unwrap_or(&bundled))?;
+    let scene = SceneFile::from_json(&json)?;
+    let source_png = encode_png(render_snapshot(&scene, CANVAS_SIZE)?)?;
 
     let snapshot = render_snapshot(&scene, BODY_SIZE)?;
     let mut rgba = vec![0; CANVAS_SIZE * CANVAS_SIZE * 4];
@@ -85,7 +88,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             rgba[target + 3] = alpha;
         }
     }
-    write_png(&assets.join("icon.png"), rgba)?;
+    // Finish both renders and writes before replacing any bundled asset.
+    let staging = tempfile::tempdir_in(&assets)?;
+    let stage = staging.path();
+    std::fs::write(stage.join("icon-source.png"), source_png)?;
+    std::fs::write(stage.join("icon.png"), encode_png(rgba)?)?;
+    if input.is_some() {
+        std::fs::write(stage.join("icon.xaos.json"), json)?;
+        std::fs::rename(stage.join("icon.xaos.json"), bundled)?;
+    }
+    for name in ["icon-source.png", "icon.png"] {
+        std::fs::rename(stage.join(name), assets.join(name))?;
+    }
     println!(
         "Rendered square source and padded squircle icon to {}",
         assets.display()

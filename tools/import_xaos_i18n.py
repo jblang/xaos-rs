@@ -290,6 +290,10 @@ def write_locale_ftl(
 
 
 def main() -> None:
+    for code in LOCALE_CODE_MAP:
+        source = XAOS_I18N_DIR / f"XaoS_{code}.ts"
+        if not source.is_file():
+            raise SystemExit(f"Missing {source}. Check the local XaoS checkout.")
     OUT_LOCALES_DIR.mkdir(parents=True, exist_ok=True)
 
     # English (en-US): full studio keys

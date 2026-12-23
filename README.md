@@ -11,24 +11,42 @@ A Rust fractal explorer with smooth real-time zooming, 32 built-in formulas, dee
 
 ## Run
 
-From the repository root, use a recent stable Rust toolchain and build in release mode for interactive performance:
+Already have Rust and a checkout? Run `cargo run --release` from the repository root. For everyday commands, see [A hapless human’s guide to surviving without AI](docs/survival-guide.md).
+
+### First desktop launch
+
+Install [Git](https://git-scm.com/downloads) and [stable Rust with rustup](https://rustup.rs/). Rust includes Cargo, the build tool. You also need a native compiler and linker. See the [Rust installation guide](https://doc.rust-lang.org/book/ch01-01-installation.html) and the [Linux menu dependencies](https://docs.rs/crate/muda/0.17.2).
+
+| Platform | Desktop build prerequisites |
+| --- | --- |
+| macOS | Run `xcode-select --install` if you don't have the Command Line Tools. |
+| Debian / Ubuntu | Run `sudo apt install build-essential pkg-config libgtk-3-dev libxdo-dev`. On other Linux distributions install the equivalent compiler, pkg-config, GTK 3 and libxdo development packages. |
+| Windows | Follow rustup's prompts to install the Visual Studio C++ build tools and Windows SDK. |
+
+Open a new terminal and check that both version commands work. If you already have the source, open its folder and skip the clone and `cd` steps.
 
 ```bash
+rustc --version
+cargo --version
+git clone https://github.com/jblang/xaos-rs.git
+cd xaos-rs
 cargo run --release
 ```
 
-The default build includes the desktop interface, clipboard support, translations, and JavaScript tutorials. Native GUI dependencies may require platform development libraries, including GTK 3 on Linux. Examples and tutorials are bundled; an upstream XaoS checkout is not needed to run the app.
+The first build downloads dependencies and compiles them before the studio opens. Subsequent runs reuse the build. Use release mode for smooth zooming. Examples and tutorials are bundled, so you can [start exploring](#start-exploring) without an upstream XaoS checkout.
 
-To run the initial single-threaded browser studio:
+The optional `./dev` task runner uses [Python 3.11+](https://www.python.org/downloads/) and its standard library. Cargo works without Python. Run `./dev doctor` to inspect your setup (`py -3 dev doctor` on Windows with the Python launcher). Only MP4 export needs `ffmpeg` with the libx264 encoder on your PATH.
+
+### Run in a browser
+
+With rustup and Python installed, run these commands from the repository root. The first installs the WASM target and tools and fetches dependencies. The second builds and serves the app.
 
 ```bash
-rustup target add wasm32-unknown-unknown
-cargo install trunk --locked
-cd crates/xaos-web
-trunk serve --release
+./dev web-setup
+./dev web
 ```
 
-Open `http://127.0.0.1:8080`. The browser build shares the studio's navigation, formula controls, palettes, effects, and scene galleries. JavaScript scripting, exports, persistence, and parallel Web Workers are deferred. See [browser setup and limitations](crates/xaos-web/README.md).
+Open <http://127.0.0.1:8080> in a WebGL2 browser. Press Ctrl+C in the terminal to stop the server. The single-threaded browser studio shares navigation, formula controls, palettes, effects and galleries. Scripting, export and persistent preferences are desktop features. See [browser setup, direct Trunk commands and limitations](crates/xaos-web/README.md).
 
 ## Start Exploring
 
@@ -51,7 +69,9 @@ Hold the left mouse button to zoom toward the cursor, or scroll to zoom in small
 | Space | Stop auto-zoom. |
 | `Cmd/Ctrl+Q` | Quit. |
 
-Open **Tutorials** from the menus for a guided introduction. The `Examples` Inspector tab contains bundled scenes; `Export` provides scripts, session recording, full-quality PNG export, and offline animation/video rendering. Exported PNGs embed their exact scene and can be dropped back into the app.
+Try **Examples** in the Inspector, choose a thumbnail, press `P` to change its palette and zoom toward a detail. On desktop, press `Cmd/Ctrl+S` to save a scene and `Cmd/Ctrl+O` to reopen it. [Bookmarks and preferences](docs/usage.md#bookmarks-and-preferences) are stored separately.
+
+On desktop, open **Help → Tutorials** for a guided introduction. The `Export` tab provides scripts, session recording, full-quality PNG export and offline animation/video rendering. Drop an exported PNG back into the studio to recover its embedded scene.
 
 ## Try an Example
 
@@ -72,9 +92,10 @@ You can also open scenes and scripts through the file dialog (`Cmd/Ctrl+O`) or d
 
 - [Usage guide](docs/usage.md): all controls, CLI options, scenes, and JavaScript examples.
 - [Fractal formulas](docs/formulas.md): mathematical equations and references for all 32 formulas and 7 planes.
-- [Architecture and development](docs/architecture.md): workspace layout, rendering lifecycle, build features, and tests.
+- [Architecture and development](docs/architecture.md) includes the module map, rendering lifecycle, build features and [common development tasks](docs/architecture.md#common-development-tasks).
 - [Rendering algorithms](docs/algorithms.md): mathematical details and engine optimizations.
 - [Roadmap](docs/plans/README.md): implementation plans and future work.
+- [Agent instructions](AGENTS.md) and [development workflows](docs/agent-workflows.md) cover verification, review and regeneration.
 
 ## License
 

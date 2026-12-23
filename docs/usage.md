@@ -42,6 +42,7 @@ cargo run --release -- eval 'JSON.stringify(xaos.getView())'
 | `--script <FILE.js>` | Run a JavaScript animation or tutorial on launch. |
 | `eval '<JS_CODE>'` | Evaluate JavaScript headlessly and print its result. Requires `scripting`. |
 | `--speedtest` | Run headless framebuffer, four-lane evaluation, perturbation, and DP rendering benchmarks. |
+| `--speedtest-full` | Include extended workloads such as 4K, filters and arbitrary-precision arithmetic. |
 | `-h`, `--help` | Show usage help. |
 
 Scene paths ending in `.xaos.json`, script paths ending in `.js`, and position URLs can also be passed directly without their corresponding option. Coordinates accept decimal strings so deep-zoom targets retain their precision.
@@ -89,6 +90,20 @@ Scene paths ending in `.xaos.json`, script paths ending in `.js`, and position U
 The floating HUD shows magnification, evaluator mode (`f64` or `PERT`), render timing, iteration count, formula, and palette information, with indicators for auto-zoom and autopilot. Click its chips to open the corresponding Inspector tab or stop automatic navigation. More commands are available through menus, the Command Palette, and the keyboard-shortcuts dialog (`Cmd/Ctrl+/`).
 
 With the live Julia Explorer open, click the main fractal canvas to lock its seed coordinates. Click again to resume following the cursor. The preview's Lock/Unlock button controls the same setting. Its Move button switches the floating preview between the bottom-right and top-left corners.
+
+## Bookmarks and preferences
+
+On desktop, open Preferences (`Cmd/Ctrl+,`) to see the path to `config.toml`. It stores bookmarks and preferences together. Files you save with **Save Snapshot** live wherever you chose to save them.
+
+| Platform | Configuration file |
+| --- | --- |
+| macOS | `~/Library/Application Support/xaos-rs/config.toml` |
+| Linux | `$XDG_CONFIG_HOME/xaos-rs/config.toml` if set, otherwise `~/.config/xaos-rs/config.toml` |
+| Windows | `%APPDATA%\xaos-rs\config.toml` |
+
+To reset settings and keep bookmarks, choose **Reset Defaults** and then **Save Preferences**. To back up or transfer both, close the studio and copy `config.toml`. Keep a copy of any existing destination file before restoring a backup, then reopen the studio. The file may be absent until you save preferences or change bookmarks.
+
+In the [browser studio](../crates/xaos-web/README.md#rendering-and-current-limits), bookmarks and preferences last only for the current session. Reloading the page clears changes.
 
 ## Scenes and Scripting
 
@@ -182,4 +197,4 @@ enables lossless `.webp`, and `--features hdr` enables linear-float `.exr`, sele
 by the `render-image` output extension. These optional formats use a full frame
 buffer and currently convert the engine's display colors, rather than retaining
 unclipped HDR lighting or a smooth-potential channel. PNG is the bounded-memory,
-scene-reproducible export format. Core remains free of external dependencies.
+scene-reproducible export format. Native `xaos-core` remains free of external dependencies.

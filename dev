@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""xaos-rs development tasks. Run from the repository root with Python 3.11+.
+
+  ./dev doctor                 Check Rust and report optional web and video tools
+  ./dev run [args...]          Run release desktop or pass through CLI arguments
+  ./dev test [args...]         Workspace tests (e.g. --release or slow_browser)
+  ./dev smoke                  Headless JS, PNG round-trip and animation resume
+  ./dev check                  Native builds, core dependencies, tests and docs
+  ./dev lint                   Strict workspace Clippy, all targets
+  ./dev bench [full]           Warm up, then report three runs and medians
+  ./dev web-setup              Install WASM target and Cargo tools, fetch crates
+  ./dev web-check              WASM builds, strict web and native GUI Clippy
+  ./dev web-build              Offline release bundle, gzip and SIMD check
+  ./dev web                    Build and serve on http://127.0.0.1:8080
+  ./dev serve [port]           Serve existing target/web-dist on loopback
+  ./dev icon [scene.xaos.json] Regenerate both PNGs and adopt an optional scene
+  ./dev docs                   Check local Markdown paths, plan links and status
+  ./dev credits                Refresh upstream credits from XaoS/CREDITS.md
+  ./dev review                 Inspect status, diff stats and whitespace
+  ./dev cargo COMMAND ...      Run stable Cargo directly, e.g. test -p xaos-core
+
+Set CARGO_NET_OFFLINE=true for cached Cargo builds. Web builds always use
+offline mode. Only web-setup installs tools. See docs/agent-workflows.md.
+"""
+import gzip
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+from statistics import median
+import subprocess
+import sys
+import tempfile
+
+try:
+    import tomllib
+except ImportError:
+    sys.exit("Use Python 3.11 or newer to run ./dev (requires tomllib).")
+from urllib.parse import unquote
+
+ROOT = Path(__file__).resolve().parent
+WEB = ROOT / "crates/xaos-web"
+DIST = ROOT / "target/web-dist"
+WASM = "wasm32-unknown-unknown"
+APP = ("cargo", "run", "--locked", "--release", "--quiet", "-p", "xaos-desktop", "--")
+
+
+def run(*args, cwd=ROOT, capture=False):
+    # rustup also sets the library search path used by rust-objcopy on macOS.
+    if args[0] in ("cargo", "trunk") and shutil.which("rustup"):
+        args = ("rustup", "run", "stable", *args)
+    print("+", shlex.join(args), flush=True)
+    return subprocess.run(args, cwd=cwd, check=True, text=True,
+                          stdout=subprocess.PIPE if capture else None).stdout
+
+
+def use_stable():
+    # Cargo subcommands and Trunk also need the real binaries before any proxies.
+    if shutil.which("rustup"):
+        try:
+            cargo = run("rustup", "which", "--toolchain", "stable", "cargo", capture=True)
+        except subprocess.CalledProcessError:
+            sys.exit("Could not locate stable Cargo. Try 'rustup toolchain install stable', "
+                     "then rerun ./dev doctor.")
+        os.environ["PATH"] = str(Path(cargo.strip()).parent) + os.pathsep + os.environ["PATH"]
+        os.environ["RUSTUP_TOOLCHAIN"] = "stable"
+
+
+def bindgen_version():
+    with (ROOT / "Cargo.lock").open("rb") as lock:
+        versions = [p["version"] for p in tomllib.load(lock)["package"]
+                    if p["name"] == "wasm-bindgen"]
+    if len(versions) != 1:
+        sys.exit("Expected a single wasm-bindgen version in Cargo.lock")
+    return versions[0]
+
+
+def doctor():
+    print("Python", sys.version.split()[0])
+    missing = [tool for tool in ("rustc", "cargo") if not shutil.which(tool)]
+    if missing:
+        sys.exit(f"Missing {', '.join(missing)} on PATH. Install stable Rust from "
+                 "https://rustup.rs/, reopen your terminal and rerun ./dev doctor.")
+    for tool in ("rustc", "cargo", "cargo-clippy", "rustfmt", "trunk", "wasm-bindgen"):
+        if tool == "trunk":
+            print("Optional browser tools")
+        if shutil.which(tool):
+            run(tool, "--version")
+        else:
+            print(tool, "missing")
+    lib = run("rustc", "--print", "target-libdir", "--target", WASM, capture=True)
+    print(WASM, "installed" if Path(lib.strip()).is_dir() else "missing")
+    print("Required wasm-bindgen CLI for web builds:", bindgen_version())
+    print("Optional ffmpeg:", shutil.which("ffmpeg") or "missing")
+
+
+def web_setup():
+    run("rustup", "target", "add", "--toolchain", "stable", WASM)
+    run("cargo", "install", "trunk", "--locked")
+    run("cargo", "install", "wasm-bindgen-cli", "--version", "=" + bindgen_version(), "--locked")
+    run("cargo", "fetch", "--locked", "--target", WASM)
+
+
+def web_check():
+    for package in ("xaos-core", "xaos-web"):
+        run("cargo", "check", "--locked", "-p", package, "--target", WASM, cwd=WEB)
+    run("cargo", "clippy", "--locked", "-p", "xaos-web", "--target", WASM,
+        "--", "-D", "warnings", cwd=WEB)
+    run("cargo", "clippy", "--locked", "-p", "xaos-desktop", "--lib",
+        "--no-default-features", "--features", "gui", "--", "-D", "warnings")
+
+
+def web_build():
+    expected = bindgen_version()
+    installed = shutil.which("wasm-bindgen")
+    if not installed or run(installed, "--version", capture=True).strip() != "wasm-bindgen " + expected:
+        sys.exit(f"Need wasm-bindgen {expected}. Run ./dev web-setup")
+    run("trunk", "build", "--release", "--locked", "--offline", cwd=WEB)
+    modules = list(DIST.glob("*.wasm"))
+    if len(modules) != 1:
+        sys.exit(f"Expected one WASM module in {DIST}, found {len(modules)}")
+    data = modules[0].read_bytes()
+    size = len(gzip.compress(data))
+    print(f"{modules[0].name}: {len(data):,} bytes, {size:,} gzip (goal <3 MB)")
+    if b"+\x07simd128" not in data:
+        sys.exit("Missing +simd128 target feature marker. Check crates/xaos-web/.cargo/config.toml")
+    print("Found +simd128 feature marker")
+
+
+def serve(port="8080"):
+    if not (DIST / "index.html").is_file():
+        sys.exit("Missing target/web-dist/index.html. Run ./dev web-build")
+    run(sys.executable, "-m", "http.server", port, "--bind", "127.0.0.1", "--directory", str(DIST))
+
+
+def smoke():
+    assets = ROOT / "crates/xaos-desktop/assets"
+    with tempfile.TemporaryDirectory() as directory:
+        output = Path(directory)
+        image = output / "scene.png"
+        copy = output / "copy.png"
+        frames = output / "frames"
+        size = ("--width", "160", "--height", "100")
+        run(*APP, "eval", "JSON.stringify(xaos.getView())")
+        scene = assets / "examples/hubicka_minibrot.xaos.json"
+        run(*APP, "render-image", *size, "--scene", str(scene), "-o", str(image))
+        run(*APP, "render-image", *size, "--scene", str(image), "-o", str(copy))
+        if image.read_bytes() != copy.read_bytes():
+            sys.exit("PNG changed after reopening and rendering its embedded scene")
+        movie = (*APP, "render-anim", *size, "--script", str(assets / "tutorials/intro.js"),
+                 "--fps", "2", "--duration", "1", "-o", str(frames))
+        run(*movie)
+        first = frames / "frame0000.png"
+        last = frames / "frame0001.png"
+        original = last.read_bytes()
+        last.unlink()
+        run(*movie, "--resume")
+        if not first.is_file() or last.read_bytes() != original:
+            sys.exit("Animation did not resume with the same frames")
+
+
+def benchmark(full):
+    flag = "--speedtest-full" if full else "--speedtest"
+    cmd = (*APP, flag)
+    run(*cmd, capture=True)  # warm-up
+    samples = {}
+    for _ in range(3):
+        report = run(*cmd, capture=True)
+        print(report)
+        for line in report.splitlines():
+            match = re.fullmatch(r"(.+?):\s+([\d.]+)\s+(\S+).*", line)
+            if match:
+                label, value, unit = match.groups()
+                samples.setdefault((label.strip(), unit), []).append(float(value))
+    if not samples or any(len(values) != 3 for values in samples.values()):
+        sys.exit("Inconsistent speedtest output. Inspect the raw reports above.")
+    print("Median primary metric (3 warm runs)")
+    for (label, unit), values in samples.items():
+        print(f"{label:26} {median(values):9.2f} {unit}")
+
+
+def check_docs():
+    docs = list(ROOT.glob("*.md")) + list((ROOT / "docs").rglob("*.md"))
+    docs += list((ROOT / "crates").rglob("*.md"))
+    plans = ROOT / "docs/plans"
+    index = (plans / "README.md").read_text(encoding="utf-8")
+    errors = []
+    numbers = set()
+    for plan in sorted(plans.glob("[0-9][0-9]-*.md")):
+        number = plan.name[:2]
+        row = f"| [{number}]({plan.name}) | "
+        entries = [line for line in index.splitlines() if line.startswith(row)]
+        status = re.search(r"^- \*\*Status:\*\* (.+)$", plan.read_text(encoding="utf-8"), re.M)
+        if number in numbers or len(entries) != 1:
+            errors.append(f"Duplicate or unindexed plan: {plan.name}")
+        elif not status or entries[0].split("|")[2].strip() != status[1].partition(" (")[0]:
+            errors.append(f"Missing or mismatched status in plan index: {plan.name}")
+        numbers.add(number)
+    for doc in docs:
+        fenced = False
+        for lineno, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
+            if line.lstrip().startswith(("```", "~~~")):
+                fenced = not fenced
+            if fenced:
+                continue
+            for label, url in re.findall(r"\[([^\]]*)\]\(([^)\s]+)\)", line):
+                path = unquote(url.split("#")[0])
+                if not path or re.match(r"\w+:|www\.|[^/]+@[^/]+$", path):
+                    continue
+                target = doc.parent / path
+                if not target.exists():
+                    errors.append(f"{doc.relative_to(ROOT)}:{lineno}: missing {path}")
+                elif re.fullmatch(r"\d\d", label) and target.suffix == ".md" and not target.name.startswith(label + "-"):
+                    errors.append(f"{doc.relative_to(ROOT)}:{lineno}: [{label}] points to {path}")
+    if errors:
+        sys.exit("\n".join(errors))
+    print(f"Checked local links in {len(docs)} documents and {len(numbers)} numbered plans")
+
+
+def credits():
+    local = ROOT / "CREDITS.md"
+    intro, marker, _ = local.read_bytes().partition(b"\n## Contributors\n")
+    upstream = (ROOT / "XaoS/CREDITS.md").read_bytes()
+    if not marker or not upstream.startswith(b"## Contributors\n"):
+        sys.exit("Credits headings changed. Review the upstream file before refreshing.")
+    local.write_bytes(intro + b"\n" + upstream)
+
+
+def main(args):
+    if not args or args[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return
+    task, *rest = args
+    if task in ("icon", "serve", "bench"):
+        if len(rest) > 1 or (task == "bench" and rest and rest != ["full"]):
+            sys.exit(__doc__)
+    elif rest and task not in ("run", "test", "cargo"):
+        sys.exit(__doc__)
+    if task == "doctor":
+        # Probing an empty rustup installation should never start a download.
+        os.environ["RUSTUP_AUTO_INSTALL"] = "0"
+    if task not in ("docs", "credits", "review", "serve"):
+        use_stable()
+    if task == "doctor":
+        doctor()
+    elif task == "cargo":
+        run("cargo", *rest)
+    elif task == "run":
+        run(*APP, *rest)
+    elif task == "smoke":
+        smoke()
+    elif task in ("test", "check"):
+        if task == "check":
+            check_docs()
+            run("cargo", "check", "--locked", "--workspace", "--all-targets")
+            for features in ([], ["--features", "gui"], ["--features", "cli,scripting"]):
+                run("cargo", "check", "--locked", "-p", "xaos-desktop", "--no-default-features", *features)
+            deps = run("cargo", "tree", "--locked", "-p", "xaos-core", "--depth", "1", capture=True)
+            if len(deps.splitlines()) != 1:
+                sys.exit("Unexpected native core dependencies:\n" + deps)
+        run("cargo", "test", "--locked", "--workspace", *rest)
+    elif task == "lint":
+        run("cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings")
+    elif task == "bench":
+        benchmark(bool(rest))
+    elif task == "web-setup":
+        web_setup()
+    elif task == "web-check":
+        web_check()
+    elif task in ("web", "web-build"):
+        web_build()
+        if task == "web":
+            serve()
+    elif task == "serve":
+        serve(*rest)
+    elif task == "icon":
+        run("cargo", "run", "--locked", "--release", "-p", "xaos-desktop",
+            "--example", "render_icon", "--", *rest)
+    elif task == "docs":
+        check_docs()
+    elif task == "credits":
+        credits()
+    elif task == "review":
+        run("git", "status", "--short", "--branch")
+        for scope in ([], ["--cached"]):
+            run("git", "diff", *scope, "--stat")
+            run("git", "diff", *scope, "--check")
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)
+    except OSError as error:
+        sys.exit(str(error))
+    except KeyboardInterrupt:
+        sys.exit(130)

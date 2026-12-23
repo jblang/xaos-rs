@@ -1,5 +1,7 @@
 # Agent Handoff — `xaos-rs`
 
+> Historical snapshot at `7ede824`. Start new work with [AGENTS.md](../../AGENTS.md) and the [current workflows](../agent-workflows.md).
+
 **Date:** 2026-12-20  
 **HEAD Commit:** `7ede824` (`Implement code review remediation across core and desktop (Phases 0-6)`)
 

@@ -4,6 +4,8 @@ This milestone runs the shared `XaosApp` studio in a browser using WebGL2 for di
 
 ## Run
 
+From the repository root, `./dev web-setup` installs the target and tools through Rustup and Cargo, matching the CLI to `Cargo.lock`. Run `./dev web` to build offline and serve the static output. After edits run `./dev web-build` and reload. The commands below support live rebuilds with Trunk.
+
 Install a recent stable Rust toolchain, then:
 
 ```bash
