@@ -1,11 +1,11 @@
-# Loose Ends
+# Loose ends
 
-**Date:** 2026-12-22
-**Status:** Open (nothing here is started)
-**Baseline Commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
-**Scope:** Small fixes left over from a repository review. Features stay in the [numbered plans](README.md#plan-index).
+- **Date:** 2026-12-22
+- **Status:** Open (nothing here is started)
+- **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
+- **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items are in recommended order and can be done independently. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit.
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 2, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit.
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -16,6 +16,9 @@ Items are in recommended order and can be done independently. When one is finish
 | [5](#5-formatting-has-drifted) | Formatting has drifted | Tooling | 71 of 110 Rust files differ |
 | [6](#6-some-messages-are-english-only) | Some messages are English-only | Localization | 44 literal toast calls |
 | [7](#7-shared-links-point-to-upstreams-site) | Shared links point to upstream's site | Product decision | Read in code |
+| [8](#8-some-shortcuts-dont-reach-the-studio) | Some shortcuts don't reach the studio | Probable bug | Read in studio and egui code, not reproduced |
+| [9](#9-settled-retries-trace-formulas-that-boundary-tracing-excludes) | Settled retries trace formulas that boundary tracing excludes | Possible bug | Read in code, no bad image seen |
+| [10](#10-browser-studio-details) | Browser studio details | Bugs | Read in code |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -46,7 +49,7 @@ Items are in recommended order and can be done independently. When one is finish
 | Bare file argument (`main.rs`, line 156) | No, only `.xaos.json` and `.js` |
 | `render-anim --scene` ([cli.rs](../../crates/xaos-desktop/src/export/cli.rs), line 127) | No, uses the JSON loader |
 
-**Suggested fix:** Move the extension check from `render-image` into one shared loader and use it everywhere. PNG reading needs the `export` feature, so builds without it should give a clear error. Update the CLI help and [usage guide](../usage.md#offline-rendering-and-export).
+**Suggested fix:** Move the extension check from `render-image` into one shared loader and use it everywhere. PNG reading needs the `export` feature, so builds without it should give a clear error. Update the CLI help and [user guide](../user-guide.md#offline-rendering-and-export).
 
 **Done when:** A test loads the same scene from JSON and PNG through the shared loader, and `./dev smoke` still passes.
 
@@ -70,11 +73,10 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 
 - **macOS has never run in CI.** Confirm it on a later run. If runners stay scarce, consider running macOS only on demand or on a schedule.
 - **Pushes to `main` queue behind each other.** `cancel-in-progress` applies only to pull requests, so one job waiting for a runner holds up the next push. Setting it to `true` lets a new push replace the older run.
-- **Windows-reserved file names** such as `aux`, `con`, `nul` and `com1` stop Git from checking out the repository there, with any extension. Add this to `AGENTS.md`. The Windows jobs catch it, but only after a push.
 
 ## 5. Formatting has drifted
 
-`./dev cargo fmt --all -- --check` reports 71 of 110 Rust files. This is why the [workflow guide](../agent-workflows.md#choose-checks) asks for per-file checks and warns against bulk formatting.
+`./dev cargo fmt --all -- --check` reports 71 of 110 Rust files. This is why the [development guide](../development.md#choose-checks) asks for per-file checks and warns against bulk formatting.
 
 **Suggested fix:** Make one commit that only runs rustfmt, while no other branch has Rust changes. List it in `.git-blame-ignore-revs`. Then add the check to `./dev lint`, add the `rustfmt` component to the CI toolchain step, and replace the per-file advice in the guide.
 
@@ -88,4 +90,30 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 
 `DEFAULT_POSITION_URL_BASE` in [position_url.rs](../../crates/xaos-core/src/nav/position_url.rs) is `https://xaos.app/`, the original XaoS web app. Pasting a link into this studio works. Whether that site understands the parameters is untested, and this project's browser build does not read position URLs yet.
 
-**Depends on:** Hosting the browser build and adding URL synchronization, both listed in [Plan 08](08-web-wasm-platform.md#remaining-plan-08-work). Then change the base URL. Keep decoding `xaos.app` links, since saved bookmarks contain them.
+**Depends on:** Hosting the browser build and adding URL synchronization, both listed under [remaining browser work](browser-platform.md#remaining-work). Then change the base URL. Keep decoding `xaos.app` links, since saved bookmarks contain them.
+
+## 8. Some shortcuts don't reach the studio
+
+**Problem:** [app.rs](../../crates/xaos-desktop/src/gui/app.rs) dispatches shortcuts from egui key events, and two kinds don't arrive as expected:
+
+- **Copy and paste coordinates** (`Ctrl+Shift+C` and `Ctrl+Shift+V`) on Linux and Windows. `egui-winit` 0.31.1 turns any Ctrl+C or Ctrl+V into a clipboard event, ignoring Shift, and sends no key event. macOS should work, because its native menu handles the shortcut.
+- **`+` typed as Shift+`=`** to raise iterations. It arrives with Shift set, and [commands.rs](../../crates/xaos-desktop/src/commands.rs) registers only the key without Shift. Plain `=` works.
+
+**Suggested fix:** Confirm both on the affected platforms first. Handle `Event::Copy` and `Event::Paste` with Shift held, or choose other shortcuts. Register Shift+Plus as an alternative. Then update the [controls](../user-guide.md#interactive-controls).
+
+## 9. Settled retries trace formulas that boundary tracing excludes
+
+**Problem:** `FractalSpec::supports_btrace` in [fractal/mod.rs](../../crates/xaos-core/src/fractal/mod.rs) excludes Julia sets, `Mbar` and `BurningShip`, because tracing can fill over small islands. Full resets respect it. The settled retry after reference-orbit exhaustion in [zoom/mod.rs](../../crates/xaos-core/src/zoom/mod.rs) ("STEP 4c") calls `render_btrace_with_retry` for every formula that supports perturbation.
+
+**Suggested fix:** Find a deep Julia or Burning Ship view that exhausts its orbit, and compare the settled frame with an export of the same view, which never traces. If they differ, use direct evaluation for ineligible formulas and add the view as a regression test.
+
+**Also check:**
+
+- The traced stripe seeds the viewport's center row, while its comment describes the real axis. They match only when the view is centered on the axis.
+- `FormulaMeta.supports_btrace` says yes for 14 formulas that the eligibility test excludes, and no renderer reads it. Remove it or make it agree.
+
+## 10. Browser studio details
+
+- The bookmark context menu in [bookmarks_section.rs](../../crates/xaos-desktop/src/gui/inspector/bookmarks_section.rs) offers **Copy Position URL**, which always fails there. Hide it or support the browser clipboard.
+- [xaos-web](../../crates/xaos-web/src/lib.rs) enables dynamic resolution only in the starting state. Loading an example or bookmark turns it off and makes navigation slower. Consider treating it as a browser preference.
+- Check whether `Cmd/Ctrl+R` reloads the page, and whether `Cmd/Ctrl+1` to `8` switch browser tabs instead of Inspector tabs.

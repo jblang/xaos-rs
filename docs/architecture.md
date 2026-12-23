@@ -1,85 +1,84 @@
-# Architecture and Development
+# Architecture
 
-This document covers the `xaos-rs` workspace boundaries, full code layout, core data structures and memory layouts, threading and concurrency protocols, implementation optimizations, scripting and UI extension architecture, Cargo features, testing, benchmarking, and offline tooling.
+How `xaos-rs` works: crate boundaries, the module map, data layouts, threads, optimizations, scripting, the studio, export, limits and Cargo features.
 
-- For launching, shortcuts, CLI flags, scenes, and scripts, see [usage.md](usage.md) and the [README](../README.md).
-- For mathematical definitions and external references for all 32 formulas and 7 planes, see [formulas.md](formulas.md).
-- For the mathematical principles, recurrences, complexity analyses, and theoretical references behind each algorithm, see [algorithms.md](algorithms.md).
-- For roadmap items and historical phase specs, see [plans/README.md](plans/README.md).
+| For | Read |
+| --- | --- |
+| Rules, examples and checks for changing the code | [Development guide](development.md) |
+| Controls, CLI options, scenes and scripts | [User guide](user-guide.md) |
+| The mathematics behind each algorithm | [Algorithm guide](algorithms.md) |
+| Equations and capabilities of the 32 formulas and 7 planes | [Formula reference](formulas.md) |
+| Design records and planned work | [Roadmap](plans/README.md) |
 
-## Table of Contents
+## Contents
 
-1. [Workspace Boundaries & Architectural Invariants](#1-workspace-boundaries--architectural-invariants)
-2. [Code Layout & Module Map](#2-code-layout--module-map)
-3. [Core Data Structures & Memory Layouts](#3-core-data-structures--memory-layouts)
-4. [Concurrency, Threading & Rendering Lifecycle](#4-concurrency-threading--rendering-lifecycle)
-5. [Implementation & Performance Optimizations](#5-implementation--performance-optimizations)
-6. [Scripting Runtime & Studio UI Architecture](#6-scripting-runtime--studio-ui-architecture)
-7. [Operational Limits, Cargo Features, Testing & Tooling](#7-operational-limits-cargo-features-testing--tooling)
-8. [Roadmap & Acknowledgments](#8-roadmap--acknowledgments)
+- [Workspace boundaries and invariants](#workspace-boundaries-and-invariants)
+- [Module map](#module-map)
+- [Data structures and memory layouts](#data-structures-and-memory-layouts)
+- [Threads and rendering lifecycle](#threads-and-rendering-lifecycle)
+- [Performance optimizations](#performance-optimizations)
+- [Scripting runtime and studio UI](#scripting-runtime-and-studio-ui)
+- [Offline rendering and export](#offline-rendering-and-export)
+- [Limits and Cargo features](#limits-and-cargo-features)
 
----
-
-## 1. Workspace Boundaries & Architectural Invariants
+## Workspace boundaries and invariants
 
 The repository is a three-crate Rust workspace. All rendering and image processing run on the CPU; `eframe`/`egui` displays the completed RGBA texture and Studio UI through `wgpu` on desktop and WebGL2 in the initial browser frontend.
 
 | Crate | Owns | Dependencies |
 | --- | --- | --- |
 | `xaos-core` | Fractal evaluation (32 formulas, 7 planes), DP zoom reuse, boundary tracing, arbitrary-precision math, perturbation/BLA, palettes, sample/image filters, session/navigation/autopilot state, JSON scene I/O, declarative overlays, and runtime-independent scripting abstractions. | Rust `std` only on native targets; target-specific `web-time` on WASM. |
-| `xaos-desktop` | The `xaos-rs` executable, CLI parser, headless benchmarks, JavaScript evaluation, image and animation export, `eframe`/`egui` Studio shell, background render thread, command/inspector/overlay/drop registries, clipboard, Fluent i18n, bundled assets, and embedded Boa JS runtime. | `xaos-core` plus optional `eframe`/`egui`, `muda`, `rfd`, `arboard`, `fluent-bundle`/`unic-langid`/`sys-locale`, and `boa_engine`. See [export features](#cargo-features) for the optional encoders and CPU compositor. |
+| `xaos-desktop` | The `xaos-rs` executable, CLI parser, headless benchmarks, JavaScript evaluation, image and animation export, `eframe`/`egui` Studio shell, background render thread, command/inspector/overlay/drop registries, clipboard, Fluent i18n, bundled assets, and embedded Boa JS runtime. | `xaos-core` plus optional `eframe`/`egui`, `muda`, `rfd`, `arboard`, `objc2` (macOS), `fluent-bundle`/`unic-langid`/`sys-locale`, and `boa_engine`. See [export features](#cargo-features) for the optional encoders and CPU compositor. |
 | `xaos-web` | Browser entry point, Trunk packaging, and the shared studio with cooperative single-threaded rendering. | `xaos-core`, `xaos-desktop` with only `gui`, `eframe`/WebGL2, and `wasm-bindgen`/`web-sys`. |
 
 Four architectural invariants govern the codebase:
 
-1. **Continuous sample caching over RGB framebuffers.** `ZoomEngine` caches double-buffered `FractalSample` values (plus opt-in Structure-of-Arrays `SampleAux` planes) rather than packed RGB pixels. Palette edits, color cycling, smooth-mode toggles, and image-stage filters resolve from cached samples without re-running fractal iterations.
+1. **Continuous sample caching over RGB framebuffers.** `ZoomEngine` caches double-buffered `FractalSample` values (plus opt-in Structure-of-Arrays `SampleAux` planes) rather than packed RGB pixels. Palette edits, color cycling and filters resolve from cached samples without re-running fractal iterations. The exception is switching to a coloring mode that needs orbit data the cache doesn't hold, which recalculates the frame.
 2. **Immutable snapshot message passing across threads.** `XaosApp` owns `SessionController` on the UI thread; on desktop, the dedicated `RenderWorker` thread exclusively owns `ZoomEngine` and `FilterPipeline`. The UI submits immutable `RenderRequest` snapshots and receives `CompletedFrame` buffers without sharing mutable engine state. The browser uses the same snapshots and buffers with a single-threaded renderer advanced once per UI frame.
-3. **Confined `unsafe` boundaries.** The core's unsafe thread-pool operations reside in [`crates/xaos-core/src/zoom/worker_pool.rs`](../crates/xaos-core/src/zoom/worker_pool.rs), behind checked slice/index validation and scoped lifetime guards. The browser serial executor is safe Rust. Native GUI platform code has a separate, documented macOS icon FFI call.
-4. **Non-blocking interactive loop.** Interactive zoom/pan frames operate under a `20 ms` deadline, heavy `BigFixed` reference-orbit builds run asynchronously on a dedicated `OrbitWorker` thread, and incomplete or downsampled frames automatically schedule settled continuation passes without further user input. Browser evaluation uses a cooperative `12 ms` budget with resumable reset rows; reference-orbit setup, individual rows, filters, and uploads can exceed that budget.
+3. **Confined `unsafe` boundaries.** The core's unsafe thread-pool operations reside in [`crates/xaos-core/src/zoom/worker_pool.rs`](../crates/xaos-core/src/zoom/worker_pool.rs), behind bounds validation and scoped lifetime guards. The browser serial executor is safe Rust. Native GUI platform code has a separate, documented macOS icon FFI call.
+4. **Responsive interaction.** The UI never waits for a render. On desktop, incremental zoom and pan frames have a `20 ms` calculation deadline, replacement reference orbits are built on an `OrbitWorker` thread, and unfinished frames schedule their own continuation. Two operations are not bounded by the deadline: a full reset, which only cancellation stops, and the first reference orbit after entering perturbation, which is computed in place. The browser spends about `12 ms` per animation frame and resumes resets row by row, but a single row, orbit setup, filters and uploads can exceed that.
 
----
-
-## 2. Code Layout & Module Map
+## Module map
 
 ### `crates/xaos-core/src/`
 
-#### Root, Precision, Coordinates & Boundary Tracing
+#### Root, precision, coordinates and boundary tracing
 
 | Path | Responsibility |
 | --- | --- |
 | [lib.rs](../crates/xaos-core/src/lib.rs) | Pure-`std` library root exporting core engine modules. |
 | [bigfixed.rs](../crates/xaos-core/src/bigfixed.rs) | Sign-magnitude arbitrary-precision fixed-point type (`BigFixed`), zero-allocation arithmetic, symmetric squaring, IEEE-754 conversion, base-$10^9$ decimal I/O. |
 | [viewport.rs](../crates/xaos-core/src/viewport.rs) | `ComplexRect`, `Viewport`, `ZoomKinematics`, precision-preserving relative zoom/pan/auto-zoom, and target parsing. |
-| [btrace.rs](../crates/xaos-core/src/btrace.rs) | Parallel horizontal-stripe queue-based boundary tracing (`render_boundary_trace_parallel`, `trace_stripe`) with real-axis seeding and shallow-band guard. |
+| [btrace.rs](../crates/xaos-core/src/btrace.rs) | Parallel horizontal-stripe queue-based boundary tracing (`render_boundary_trace_parallel`, `trace_stripe`) with center-row seeding and shallow-band guard. |
 
-#### `fractal/` — Formulas, Planes, Perturbation & BLA
+#### `fractal/`: formulas, planes, perturbation and BLA
 
 | Path | Responsibility |
 | --- | --- |
-| [fractal/mod.rs](../crates/xaos-core/src/fractal/mod.rs) | `FractalSpec`, 32-formula metadata catalog, `FormulaEvaluator` static dispatch, `PixelEvaluator`, `FractalSample`, `SampleAux`, and `AuxSample`. |
+| [fractal/mod.rs](../crates/xaos-core/src/fractal/mod.rs) | `FractalSpec`, `FormulaMeta` and the 32-formula catalog, perturbation and boundary-tracing eligibility, and `PixelEvaluator`. |
 | [fractal/standard.rs](../crates/xaos-core/src/fractal/standard.rs) | Fast-path `MandelbrotEvaluator` with analytical cardioid/bulb checks, 8×-unrolled rollback, adaptive periodicity, and 4-wide lockstep batching. |
 | [fractal/plane.rs](../crates/xaos-core/src/fractal/plane.rs) | 7 conformal `PlaneTransform` mappings using Smith's overflow-safe complex reciprocal and pole classification. |
 | [fractal/symmetry.rs](../crates/xaos-core/src/fractal/symmetry.rs) | `SymmetrySpec::for_spec` declaring exact reflection axes and point symmetry across all 32 formulas, 7 planes, `z0_offset`, and Julia seeds. |
-| [fractal/orbit.rs](../crates/xaos-core/src/fractal/orbit.rs) | `ReferenceOrbit`, live `BigFixed` endpoint for in-place extension, Julia `z_minus_z0` arrays, `BigFixedComplexScratch`, and `ComplexOps`. |
-| [fractal/perturbation.rs](../crates/xaos-core/src/fractal/perturbation.rs) | `PerturbationEvaluator` for 8 formulas (Parameter & Julia), Zhuoran rebasing, bidirectional rescaling, 4-wide SIMD bitmask loop, analytic DE, and `ExhaustionTracker`. |
+| [fractal/orbit.rs](../crates/xaos-core/src/fractal/orbit.rs) | `ReferenceOrbit`, live `BigFixed` endpoint for in-place extension, Julia `z_minus_z0` arrays, and the `BigFixedComplexScratch` and `ComplexOps` temporaries. |
+| [fractal/perturbation.rs](../crates/xaos-core/src/fractal/perturbation.rs) | `PerturbationEvaluator` for 8 formulas (Parameter & Julia), Zhuoran rebasing, bidirectional rescaling, multi-lane loops, auxiliary and analytic DE versions, and `ExhaustionTracker`. |
 | [fractal/bla.rs](../crates/xaos-core/src/fractal/bla.rs) | Conformal `BlaTable` ($\mathbb{C}$) and non-conformal `RealBlaTable` ($\mathbb{R}^{2\times 2}$) flat level-indexed binary trees and query logic. |
 | [fractal/orbit_trace.rs](../crates/xaos-core/src/fractal/orbit_trace.rs) | Interactive single-point orbit tracer backing the live orbit overlay. |
 | [fractal/julia_preview.rs](../crates/xaos-core/src/fractal/julia_preview.rs) | `JuliaPreviewRenderer` generating live Julia-set thumbnails (with `origin_point` symmetry reuse). |
 | [fractal/tests.rs](../crates/xaos-core/src/fractal/tests.rs) | Unit and parity tests (scalar vs 4-wide SIMD, deep-zoom `BigFixed` reference comparisons, BLA validity, symmetry). |
 
-#### `fractal/kernels/` — Formula Kernel Families
+#### `fractal/kernels/`: formula kernel families
 
 | Path | Responsibility |
 | --- | --- |
-| [kernels/mod.rs](../crates/xaos-core/src/fractal/kernels/mod.rs) | Generic scalar and 4-wide lockstep runners monomorphized over `#[inline(always)]` kernel functions. |
-| [kernels/multibrot.rs](../crates/xaos-core/src/fractal/kernels/multibrot.rs) | `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `Mbar`, `BurningShip`. |
-| [kernels/classic.rs](../crates/xaos-core/src/fractal/kernels/classic.rs) | `Mlambda`, `Trice`, `Manowar`, `Spider`, `Phoenix`, `Octo`, `Beryl`, `Catseye`, `Magnet`, `Magnet2`. |
+| [kernels/mod.rs](../crates/xaos-core/src/fractal/kernels/mod.rs) | `FormulaEvaluator` static dispatch, `KernelParams` and `PeriodTracker`. |
+| [kernels/multibrot.rs](../crates/xaos-core/src/fractal/kernels/multibrot.rs) | `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `BurningShip`. Each family file has its own scalar and four-lane runners. |
+| [kernels/classic.rs](../crates/xaos-core/src/fractal/kernels/classic.rs) | `Mbar`, `Mlambda`, `Trice`, `Manowar`, `Spider`, `Phoenix`, `Octo`, `Beryl`, `Catseye`, `Magnet`, `Magnet2`. |
 | [kernels/barnsley.rs](../crates/xaos-core/src/fractal/kernels/barnsley.rs) | `Barnsley`, `Barnsley2`, `Barnsley3`, `Symbarn`. |
 | [kernels/newton.rs](../crates/xaos-core/src/fractal/kernels/newton.rs) | Convergent root finders `Newton`, `Newton4`. |
 | [kernels/geometric.rs](../crates/xaos-core/src/fractal/kernels/geometric.rs) | Geometric / IFS trap formulas `Sier`, `Goldsier`, `Carpet`, `Carpet4`, `Koch`, `Hornflake`, `Circle7`, `Clock`. |
-| [kernels/auxiliary.rs](../crates/xaos-core/src/fractal/kernels/auxiliary.rs) | Separate aux-emitting kernels and analytic DE evaluators for all 32 formulas. |
+| [kernels/auxiliary.rs](../crates/xaos-core/src/fractal/kernels/auxiliary.rs) | Kernels that also return the final orbit state for all 32 formulas, and standard-precision analytic DE for `Mandel` and `Mandel3`–`9`. |
 
-#### `zoom/` — Dynamic-Programming Engine, Scheduling & Workers
+#### `zoom/`: dynamic programming, scheduling and workers
 
 | Path | Responsibility |
 | --- | --- |
@@ -89,7 +88,7 @@ Four architectural invariants govern the codebase:
 | [zoom/rows.rs](../crates/xaos-core/src/zoom/rows.rs) | Row evaluation, 7-neighbor solid guessing, neighbor-gated periodicity, `RowBatch` dual stack queue, and horizontal tiling. |
 | [zoom/cols.rs](../crates/xaos-core/src/zoom/cols.rs) | Striped vertical column evaluation into private column-major band buffers, `ColBatch` dual stack queue, and main-thread scatter. |
 | [zoom/transfer.rs](../crates/xaos-core/src/zoom/transfer.rs) | Dirty-gap-bridging `CopySpan` builder, parallel sample/aux copy (with DE rescaling), and nearest-neighbor gap fill. |
-| [zoom/refine.rs](../crates/xaos-core/src/zoom/refine.rs) | Time-sliced interior refinement (1-row serial / 32-row parallel slices) on iteration increases and exterior clamping on decreases. |
+| [zoom/refine.rs](../crates/xaos-core/src/zoom/refine.rs) | Time-sliced interior refinement (1-row serial / 32-row parallel slices) after iteration increases, and row evaluation for browser resets. |
 | [zoom/keyframe.rs](../crates/xaos-core/src/zoom/keyframe.rs) | Memory-bounded FIFO `KeyframeCache` for rapid zoom-out restoration. |
 | [zoom/orbit_worker.rs](../crates/xaos-core/src/zoom/orbit_worker.rs) | Native `OrbitWorker` thread and deferred same-thread browser jobs (`Compute`, `ComputeBest`, `Extend`), plus coarse-to-fine reference orbit search. |
 | [zoom/cooperative.rs](../crates/xaos-core/src/zoom/cooperative.rs) | Deadline-driven initial/reset passes that resume exact sample rows across browser frames. |
@@ -98,31 +97,31 @@ Four architectural invariants govern the codebase:
 | [zoom/worker_pool.rs](../crates/xaos-core/src/zoom/worker_pool.rs) | Pure-`std` persistent work-stealing `WorkerPool` and the core's scoped `unsafe` soundness boundary. |
 | [zoom/tests.rs](../crates/xaos-core/src/zoom/tests.rs) | DP reuse, symmetry, btrace, solid guessing, refinement, keyframe, and worker-pool tests. |
 
-#### `palette/` — Coloring, Perceptual Spaces & LUTs
+#### `palette/`: coloring, perceptual spaces and LUTs
 
 | Path | Responsibility |
 | --- | --- |
-| [palette/mod.rs](../crates/xaos-core/src/palette/mod.rs) | `TrueColor` (`0x00RRGGBB`), `ColoringSpec`, `OutColorMode` (13 modes), `InColorMode` (11 modes), `TrueColorMode` (14 modes). |
-| [palette/lut.rs](../crates/xaos-core/src/palette/lut.rs) | `TrueColorPalette`, 64-bit Lemire `fast_mod_cycle`, `exterior_raw`, `PaletteSpec`, and $O(N + S)$ gradient stop builder. |
-| [palette/transfer.rs](../crates/xaos-core/src/palette/transfer.rs) | Sample-to-RGB transfer functions across exterior, interior, distance-estimation shading, and truecolor modes. |
+| [palette/mod.rs](../crates/xaos-core/src/palette/mod.rs) | `FractalSample` and re-exports of the palette types. |
+| [palette/lut.rs](../crates/xaos-core/src/palette/lut.rs) | `TrueColor` (`0x00RRGGBB`), `TrueColorPalette`, 64-bit Lemire `fast_mod_cycle`, `exterior_raw`, `PaletteSpec`, and $O(N + S)$ gradient stop builder. |
+| [palette/transfer.rs](../crates/xaos-core/src/palette/transfer.rs) | `SampleAux`, `ColoringSpec`, `OutColorMode` (13 modes), `InColorMode` (11 modes), `TrueColorMode` (14 modes) and the sample-to-RGB functions. |
 | [palette/generate.rs](../crates/xaos-core/src/palette/generate.rs) | Seeded procedural generators: legacy `XaosLcg` (`Xaos0`/`Xaos1`/`Xaos2`) and `SplitMix64` `OklchHarmonic`. |
 | [palette/io.rs](../crates/xaos-core/src/palette/io.rs) | `.pal` / `.toml` palette parsing and serialization (preserving line 0 interior color on 31-stop XaoS `.pal` files). |
 | [palette/oklab.rs](../crates/xaos-core/src/palette/oklab.rs) | Pure-`std` sRGB ↔ linear RGB (cached `OnceLock<[f32; 256]>` LUT) ↔ Oklab ↔ Oklch conversions and shortest-arc hue blending. |
 
-#### `filters/` — Two-Stage Sample & Image Effects
+#### `filters/`: two-stage sample and image effects
 
 | Path | Responsibility |
 | --- | --- |
 | [filters/mod.rs](../crates/xaos-core/src/filters/mod.rs) | `FilterPipeline`, `FilterConfig`, `SampleBufferView`, bidirectional `CoordMapping`, and float/dimension sanitization. |
-| [filters/antialias.rs](../crates/xaos-core/src/filters/antialias.rs) | `Adaptive` quincunx edge detection and `Ssaa2x2` / `Ssaa4x4` linear-RGB resolve settings. |
+| [filters/antialias.rs](../crates/xaos-core/src/filters/antialias.rs) | Contrast and interior-edge detection for `Adaptive`, and linear-RGB averaging. `ZoomEngine` takes the 2×2 or 4×4 subsamples. |
 | [filters/dynamic_res.rs](../crates/xaos-core/src/filters/dynamic_res.rs) | EMA hysteresis divisor controller (`1`/`2`/`4`) and parallel bilinear upscaler with precomputed X weights. |
 | [filters/edge.rs](../crates/xaos-core/src/filters/edge.rs) | Sample-stage `Xaos1`, `Xaos2`, and `Sobel`/Scharr edge detection filters. |
 | [filters/emboss.rs](../crates/xaos-core/src/filters/emboss.rs) | Sample-stage directional log-potential emboss shading. |
 | [filters/motion_blur.rs](../crates/xaos-core/src/filters/motion_blur.rs) | Image-stage single-pass fused linear-RGB exponential accumulation buffer. |
-| [filters/rotate.rs](../crates/xaos-core/src/filters/rotate.rs) | `ExactAnalytic` viewport rotation plus `FastBilinear` / Catmull-Rom `FastBicubic` overscanned square resampling. |
-| [filters/starfield.rs](../crates/xaos-core/src/filters/starfield.rs) | Deterministic LCG starfield synthesis from wrapped exterior iteration counts. |
+| [filters/rotate.rs](../crates/xaos-core/src/filters/rotate.rs) | `FastBilinear` / Catmull-Rom `FastBicubic` resampling of an overscanned square. `ExactAnalytic` rotation happens in `ZoomEngine` and `PixelEvaluator`. |
+| [filters/starfield.rs](../crates/xaos-core/src/filters/starfield.rs) | Starfield synthesis from a hash of absolute pixel position and seed, weighted by exterior iteration. |
 | [filters/stereogram.rs](../crates/xaos-core/src/filters/stereogram.rs) | SIRDS union-find constraint synthesis running in place right-to-left. |
-| [filters/threed.rs](../crates/xaos-core/src/filters/threed.rs) | Heightfield column occlusion + Blinn-Phong shading written via 16×16 cache-tiled transpose. |
+| [filters/threed.rs](../crates/xaos-core/src/filters/threed.rs) | Heightfield column occlusion and Blinn-Phong shading, using a transposed scratch buffer. |
 
 #### `nav/`, `overlay/`, `scene/`, `scripting/`
 
@@ -134,7 +133,7 @@ Four architectural invariants govern the codebase:
 | [nav/history.rs](../crates/xaos-core/src/nav/history.rs) | `Arc`-backed `HistoryStack` with gesture coalescing (up to 256 snapshots). |
 | [nav/position_url.rs](../crates/xaos-core/src/nav/position_url.rs) | Shareable URL encoding/decoding of fractal state and precision coordinates. |
 | [nav/config.rs](../crates/xaos-core/src/nav/config.rs) | `UserConfig` TOML-subset persistence with atomic saves and invalid-file backups, plus `Bookmark` storage. |
-| [overlay/mod.rs](../crates/xaos-core/src/overlay/mod.rs) | Declarative `OverlayScene`, `OverlayPoint`, `GridOverlay` (`BigFixed` ticks), `ToastQueue`, `StatusTelemetry`, orbit/Julia/subtitle/vector primitives. |
+| [overlay/mod.rs](../crates/xaos-core/src/overlay/mod.rs) | Declarative `OverlayScene`, `OverlayPoint`, `GridOverlay` (`BigFixed` ticks), `ToastQueue`, `StatusTelemetry`, and line and subtitle items. |
 | [overlay/cpu_render.rs](../crates/xaos-core/src/overlay/cpu_render.rs) | Pure-`std` Liang-Barsky clipper and Xiaolin Wu anti-aliased line rasterizer for headless/export overlays. |
 | [scene/mod.rs](../crates/xaos-core/src/scene/mod.rs) | Versioned `.xaos.json` `SceneFile` schema with decimal-string `BigFixed` coordinates. |
 | [scene/json.rs](../crates/xaos-core/src/scene/json.rs) | Zero-dependency recursive-descent JSON parser and serializer (`MAX_JSON_DEPTH = 128`). |
@@ -145,7 +144,7 @@ Four architectural invariants govern the codebase:
 
 ### `crates/xaos-desktop/src/`
 
-#### Entry, Commands & Bundled Assets
+#### Entry, commands and bundled assets
 
 | Path | Responsibility |
 | --- | --- |
@@ -154,7 +153,9 @@ Four architectural invariants govern the codebase:
 | [commands.rs](../crates/xaos-desktop/src/commands.rs) | `Command`, `CommandSpec`, shortcut metadata, platform-specific command registries and dispatch. |
 | [bundled_assets.rs](../crates/xaos-desktop/src/bundled_assets.rs) | Compile-time embedded catalog of bundled example scenes and JavaScript tutorials. |
 
-#### Offline rendering and export
+#### Export (`export/`)
+
+See [offline rendering and export](#offline-rendering-and-export) for the design.
 
 | Path | Responsibility |
 | --- | --- |
@@ -167,40 +168,40 @@ Four architectural invariants govern the codebase:
 | [export/video.rs](../crates/xaos-desktop/src/export/video.rs) | Pipes RGBA frames to ffmpeg and checks encoder completion. |
 | [Integration tests](../crates/xaos-desktop/tests/export.rs) | Checks metadata, seams, overlays, timing, cancellation and deterministic resume. |
 
-#### Studio Shell (`gui/`) & Inspector (`gui/inspector/`)
+#### Studio shell (`gui/`) and Inspector (`gui/inspector/`)
 
 | Path | Responsibility |
 | --- | --- |
-| [gui/mod.rs](../crates/xaos-desktop/src/gui/mod.rs) | GUI module root and `eframe` runner startup. |
-| [gui/app.rs](../crates/xaos-desktop/src/gui/app.rs) | `XaosApp` owning `SessionController`, `RenderWorker`, texture uploads, input handling, and `maybe_submit_render`. |
+| [gui/mod.rs](../crates/xaos-desktop/src/gui/mod.rs) | GUI module declarations and exports. `main.rs` starts `eframe`. |
+| [gui/app.rs](../crates/xaos-desktop/src/gui/app.rs) | `XaosApp` owning `SessionController`, `RenderWorker`, texture uploads, input handling, Julia and orbit picking, `maybe_submit_render`, and the export thread. |
 | [gui/render_thread.rs](../crates/xaos-desktop/src/gui/render_thread.rs) | Shared `RenderState` pipeline, `RenderRequest`, `CompletedFrame`, RGBA packing, and target-selected `RenderWorker`. |
 | [gui/render_native.rs](../crates/xaos-desktop/src/gui/render_native.rs) | Native render thread, coalescing mailbox, cancellation, refinement pacing, and buffer recycling. |
 | [gui/render_browser.rs](../crates/xaos-desktop/src/gui/render_browser.rs) | Browser animation-frame scheduling with serial cooperative passes and automatic refinement. |
 | [gui/registry.rs](../crates/xaos-desktop/src/gui/registry.rs) | `InspectorRegistry` (8 `InspectorTab`s), `OverlayRegistry` (`CanvasOverlay`), and `DropRegistry` (`DropHandler`). |
-| [gui/tools.rs](../crates/xaos-desktop/src/gui/tools.rs) | Interactive canvas pointer tools (zoom, pan, box zoom, Julia seed pick, orbit pick). |
-| [gui/hud.rs](../crates/xaos-desktop/src/gui/hud.rs) | Non-destructive telemetry HUD, command palette (`Cmd/Ctrl+K`), and floating chrome. |
-| [gui/overlays.rs](../crates/xaos-desktop/src/gui/overlays.rs) | GPU `egui` painter backend for `OverlayScene` (grid, vectors, orbit, Julia preview, subtitles, toasts). |
-| [gui/menus.rs](../crates/xaos-desktop/src/gui/menus.rs) | Native macOS menus and the egui menu bar on other platforms, built from the command registry. |
+| [gui/tools.rs](../crates/xaos-desktop/src/gui/tools.rs) | Canvas navigation: hold-to-zoom, pan, rotate and the zoom box. |
+| [gui/hud.rs](../crates/xaos-desktop/src/gui/hud.rs) | Telemetry HUD, Zen Mode hint and status messages. |
+| [gui/overlays.rs](../crates/xaos-desktop/src/gui/overlays.rs) | `egui` painters for `OverlayScene`, plus the orbit inspector and Julia Explorer overlays and their state. |
+| [gui/menus.rs](../crates/xaos-desktop/src/gui/menus.rs) | Native macOS menus, the egui menu bar on other platforms, and the Command Palette, all built from the command registry. |
 | [gui/js_console.rs](../crates/xaos-desktop/src/gui/js_console.rs) | Interactive JavaScript REPL console backed by an isolated Boa context. |
-| [gui/prefs_dialog.rs](../crates/xaos-desktop/src/gui/prefs_dialog.rs) | Preferences modal for `UserConfig` settings (theme, locale, performance limits). |
+| [gui/prefs_dialog.rs](../crates/xaos-desktop/src/gui/prefs_dialog.rs) | Preferences dialog: navigation, autopilot speed, HUD, grid, messages, theme and locale. |
 | [gui/scene_drop.rs](../crates/xaos-desktop/src/gui/scene_drop.rs) | Restores JSON scenes and, with the `export` feature, scenes embedded in PNGs. |
 | [gui/speedtest.rs](../crates/xaos-desktop/src/gui/speedtest.rs) | Built-in 5-workload `--speedtest` benchmark runner. |
 | [gui/theme.rs](../crates/xaos-desktop/src/gui/theme.rs) | Studio UI color tokens, spacing, and typography styling. |
-| [gui/platform.rs](../crates/xaos-desktop/src/gui/platform.rs) | OS-specific helpers (file dialogs, clipboard glue, menu/shortcut conventions). |
-| [gui/inspector/mod.rs](../crates/xaos-desktop/src/gui/inspector/mod.rs) | Inspector panel host registering all built-in sections across the 8 tabs. |
+| [gui/platform.rs](../crates/xaos-desktop/src/gui/platform.rs) | File dialogs, clipboard and the macOS Dock icon. The browser versions report that these are unavailable. |
+| [gui/inspector/mod.rs](../crates/xaos-desktop/src/gui/inspector/mod.rs) | Inspector panel host registering the built-in sections. The browser omits Export. |
 | [gui/inspector/view_section.rs](../crates/xaos-desktop/src/gui/inspector/view_section.rs) | Coordinates, span, zoom, rotation, and viewport controls. |
 | [gui/inspector/formula_section.rs](../crates/xaos-desktop/src/gui/inspector/formula_section.rs) | Formula selector, Parameter/Julia mode, plane transform, and `z0_offset`. |
-| [gui/inspector/calc_section.rs](../crates/xaos-desktop/src/gui/inspector/calc_section.rs) | Iteration limits, perturbation/periodicity toggles, solid guess, dynamic res, AA. |
+| [gui/inspector/calc_section.rs](../crates/xaos-desktop/src/gui/inspector/calc_section.rs) | Iteration limits, bailout, periodicity, solid guessing, forced perturbation, telemetry and recalculation. |
 | [gui/inspector/color_editor.rs](../crates/xaos-desktop/src/gui/inspector/color_editor.rs) | Palette presets, procedural generators, gradient stop editor, cycling, `.pal`/`.toml` I/O, coloring modes. |
-| [gui/inspector/effects_stack.rs](../crates/xaos-desktop/src/gui/inspector/effects_stack.rs) | Edge, emboss, 3D heightfield, starfield, stereogram, and motion-blur effect controls. |
+| [gui/inspector/effects_stack.rs](../crates/xaos-desktop/src/gui/inspector/effects_stack.rs) | All filter controls, including rotation, antialiasing and dynamic resolution. |
 | [gui/inspector/history_section.rs](../crates/xaos-desktop/src/gui/inspector/history_section.rs) | Undo/redo history list in the Position tab. |
 | [gui/inspector/bookmarks_section.rs](../crates/xaos-desktop/src/gui/inspector/bookmarks_section.rs) | Saved-location thumbnail gallery, bookmark persistence, and position URL sharing. |
-| [gui/inspector/scene_gallery.rs](../crates/xaos-desktop/src/gui/inspector/scene_gallery.rs) | Shared borderless cards and background thumbnail cache for Examples and Bookmarks. |
-| [gui/inspector/examples_section.rs](../crates/xaos-desktop/src/gui/inspector/examples_section.rs) | Searchable scene gallery with cached thumbnails rendered on demand by a background `RenderWorker`. |
+| [gui/inspector/scene_gallery.rs](../crates/xaos-desktop/src/gui/inspector/scene_gallery.rs) | Shared borderless cards, thumbnail cache and background thumbnail `RenderWorker` for Examples and Bookmarks. |
+| [gui/inspector/examples_section.rs](../crates/xaos-desktop/src/gui/inspector/examples_section.rs) | Searchable gallery of bundled scenes. |
 | [gui/inspector/export_section.rs](../crates/xaos-desktop/src/gui/inspector/export_section.rs) | JavaScript session recorder, script controls, and background offline image/animation export settings. |
 | [gui/inspector/export_crop.rs](../crates/xaos-desktop/src/gui/inspector/export_crop.rs) | Previews export framing on the studio canvas. |
 
-#### Scripting & Localization
+#### Scripting and localization
 
 | Path | Responsibility |
 | --- | --- |
@@ -217,7 +218,7 @@ Four architectural invariants govern the codebase:
 | [Trunk.toml](../crates/xaos-web/Trunk.toml) | Sets the build output and local server address. |
 | [.cargo/config.toml](../crates/xaos-web/.cargo/config.toml) | Enables WASM SIMD when building from the web crate. |
 
-### Assets, Locales, Tooling & Declarations
+### Assets, locales, tooling and declarations
 
 | Path | Contents |
 | --- | --- |
@@ -226,13 +227,14 @@ Four architectural invariants govern the codebase:
 | [crates/xaos-desktop/locales/](../crates/xaos-desktop/locales) | 29 Fluent translation directories (`main.ftl`). |
 | [tools/convert_xaos_assets.py](../tools/convert_xaos_assets.py) | Offline importer converting upstream `XaoS/` `.xpf`/`.xaf` files to `.xaos.json` and `.js`. |
 | [tools/import_xaos_i18n.py](../tools/import_xaos_i18n.py) | Offline importer converting upstream Qt `.ts` translations to Fluent `.ftl` bundles. |
-| [types/xaos.d.ts](../types/xaos.d.ts) | TypeScript type declarations documenting the embedded `xaos.*` JavaScript API. |
+| [Type declarations](../types/xaos.d.ts) | TypeScript type declarations documenting the embedded `xaos.*` JavaScript API. |
+| [render_icon.rs](../crates/xaos-desktop/examples/render_icon.rs) | Renders the application icon for `./dev icon`. |
+| [dev](../dev) | Task runner for builds, checks and maintenance. |
+| [ci.yml](../.github/workflows/ci.yml) | Runs the `dev` tasks on GitHub. |
 
----
+## Data structures and memory layouts
 
-## 3. Core Data Structures & Memory Layouts
-
-### `FractalSample` & Double-Buffered Sample Grids
+### `FractalSample` and double-buffered sample grids
 
 Each pixel in `ZoomEngine` is stored as an 8-byte `#[repr(C)]` value rather than a packed RGB pixel:
 
@@ -245,9 +247,9 @@ pub struct FractalSample {
 }
 ```
 
-Separating integer `iter` from `smooth_frac` preserves full mantissa precision at high iteration counts where a single `f32` would collapse. `ZoomEngine` maintains `curr_samples` and `prev_samples` `Vec<FractalSample>` buffers and swaps them each frame in $O(1)$ without reallocating.
+Separating integer `iter` from `smooth_frac` preserves full mantissa precision at high iteration counts where a single `f32` would collapse. `ZoomEngine` maintains `curr_samples` and `prev_samples` `Vec<FractalSample>` buffers and swaps them each frame in $O(1)$ without reallocating. It also keeps double-buffered `curr_pixels` / `prev_pixels` (`Vec<TrueColor>`) plus reusable `dirty_rows` / `dirty_cols` masks so incremental DP reuse can copy already-colored pixels on eligible frames.
 
-### Opt-In SoA `SampleAux`
+### Opt-in `SampleAux`
 
 Coloring modes requiring final orbit coordinates or distance estimation opt into `SampleAux`, stored as separate contiguous Structure-of-Arrays (SoA) planes:
 
@@ -256,9 +258,9 @@ Coloring modes requiring final orbit coordinates or distance estimation opt into
 
 When the active `ColoringSpec` needs only `FractalSample`, `curr_aux` and `prev_aux` remain empty (0 bytes allocated). During parallel row evaluation, disjoint `AuxRowMut` slice views borrow one row across each active plane without aliasing.
 
-### DP Node Pool, `AxisPlan` & `CopySpan`
+### DP node pool, `AxisPlan` and `CopySpan`
 
-- **`DpNode` (8 bytes, `#[repr(C)]`)**: Half the size of C XaoS's 16-byte `dyn_data`:
+- **`DpNode` (8 bytes, `#[repr(C)]`):** Half the size of C XaoS's 16-byte `dyn_data`:
   ```rust
   #[repr(C)]
   struct DpNode {
@@ -267,36 +269,34 @@ When the active `ColoringSpec` needs only `FractalSample`, `curr_aux` and `prev_
   }
   ```
 - **Ring-buffered pool (`size * 5` nodes)**: Because `MAX_REUSE_OFFSET = 2`, an old index participates in at most `RING_WIDTH = 4` consecutive target windows. Reuse nodes live at `(old_idx << 2) | (new_idx & 3)`, while fresh-calculation nodes occupy `(size << 2) + new_idx`.
-- **SoA `AxisPlan`**: Stores `coords: Vec<f64>`, `source_index: Vec<usize>`, `needs_calc: Vec<bool>`, `needs_pixels: Vec<bool>`, `mirror_source: Vec<usize>`, and `mirror_target: Vec<usize>` in separate contiguous vectors so hot flag-scanning loops avoid loading coordinate or index arrays into cache lines.
-- **`CopySpan { src_start, dst_start, len }`**: Coalesced horizontal run descriptors merging adjacent clean X intervals (bridging dirty gaps that will be overwritten in Step 3).
+- **SoA `AxisPlan`:** Stores `coords: Vec<f64>`, `source_index: Vec<usize>`, `needs_calc: Vec<bool>`, `needs_pixels: Vec<bool>`, `mirror_source: Vec<u32>`, and `mirror_target: Vec<u32>` in separate contiguous vectors so hot flag-scanning loops avoid loading coordinate or index arrays into cache lines.
+- **`CopySpan { src_start, dst_start, len }`:** Coalesced horizontal run descriptors merging adjacent clean X intervals (bridging dirty gaps that will be overwritten in Step 3).
 
-### Precision, Orbits & BLA Binary Trees
+### Precision, orbits and BLA binary trees
 
-- **`BigFixed`**: Sign-magnitude representation (`neg: bool`, little-endian `limbs: Vec<u64>`) with `f` fractional 64-bit limbs (`2..=MAX_FRAC_LIMBS`, where `MAX_FRAC_LIMBS = 20` yields up to 1,280 fractional bits) plus 1 integer magnitude limb at `limbs[f]`. Product routines use a fixed 44-word stack array `[0u64; (MAX_FRAC_LIMBS + 1) * 2 + 2]`; `sub_to_f64` aligns limb differences into a stack `[0u64; MAX_FRAC_LIMBS + 1]` buffer with zero heap allocation.
-- **`ComplexRect` & `Viewport`**: Anchor origin/center in `BigFixed` and store half-extents/spans in `f64` across `[1e-250, 1e4]`.
-- **`ReferenceOrbit`**: Holds `f64` orbit arrays (`z_re`, `z_im`), precomputed Julia cancellation-free arrays (`z_minus_z0_re`, `z_minus_z0_im`), and the live `BigFixed` state `(last_zr, last_zi)` so `extend_cancellable` appends iterations in place without restarting from $n = 0$. `BigFixedComplexScratch` embeds four disjoint reusable `BigFixed` registers (`w1..w4`) wrapped by `ComplexOps`.
-- **`BlaTable` & `RealBlaTable`**: Flat level-indexed `Vec<Vec<Node>>` binary trees (bottom level = $2^0$ step leaves, each higher level halves node count and doubles skip length) plus a top-level `max_r_z_sq: f64` fast-reject bound:
-  - **`BlaNode` (56 bytes, 7 `f64`s)**: `a_re`, `a_im`, `b_re`, `b_im`, `r_z_sq`, `r_z`, `r_c` (conformal $\mathbb{C}$ map).
-  - **`RealBlaNode` (88 bytes, 11 `f64`s)**: `a00..a11`, `b00..b11`, `r_z_sq`, `r_z`, `r_c` (non-conformal $\mathbb{R}^{2\times 2}$ map for `Mbar` and `BurningShip`).
-- **`ExhaustionTracker`**: Lock-free atomic fast path (`best_iter: AtomicU32`, `hit: AtomicBool`) guarding a mutex-protected deepest exhausted pixel offset `(dx, dy)` so non-exhausted pixels never contend on a lock.
+- **`BigFixed`:** Sign-magnitude representation (`neg: bool`, little-endian `limbs: Vec<u64>`) with `f` fractional 64-bit limbs (`2..=MAX_FRAC_LIMBS`, where `MAX_FRAC_LIMBS = 20` yields up to 1,280 fractional bits) plus 1 integer magnitude limb at `limbs[f]`. Product routines use a fixed 44-word stack array `[0u64; (MAX_FRAC_LIMBS + 1) * 2 + 2]`; `sub_to_f64` aligns limb differences into a stack `[0u64; MAX_FRAC_LIMBS + 1]` buffer with zero heap allocation.
+- **`ComplexRect` & `Viewport`:** Anchor origin/center in `BigFixed` and store half-extents/spans in `f64` across `[1e-250, 1e4]`.
+- **`ReferenceOrbit`:** Holds interleaved `f64` orbit pairs (`z_re_im: Vec<[f64; 2]>`), precomputed Julia cancellation-free pairs (`z_minus_z0: Vec<[f64; 2]>`), and the live `BigFixed` state `(last_zr, last_zi)` so `extend_cancellable` appends iterations without restarting from $n = 0$. Background extension works on a copy and swaps it in when done. Each extension call allocates one `BigFixedComplexScratch`, which holds four complex registers (`w1..w4`) and the `ComplexOps` temporaries.
+- **`BlaTable` & `RealBlaTable`:** Flat `nodes: Vec<Node>` binary trees with inline level descriptors (`levels: [(u32, u32); MAX_BLA_LEVELS]`, `MAX_BLA_LEVELS = 24`, `num_levels: u8` — covering up to $2^{24}$ orbit steps with zero heap indirection per level) plus top-level `max_r_z_sq: f64` and `max_r_z: f64` fast-reject bounds:
+  - **`BlaNode` (48 bytes, 6 `f64`s):** `a_re`, `a_im`, `b_re`, `b_im`, `r_z`, `r_c` (conformal $\mathbb{C}$ map; unscaled probes compute `r_z * r_z` inline).
+  - **`RealBlaNode` (88 bytes, 11 `f64`s):** `a00..a11`, `b00..b11`, `r_z_sq`, `r_z`, `r_c` (non-conformal $\mathbb{R}^{2\times 2}$ map for `Mbar` and `BurningShip`).
+- **`ExhaustionTracker`:** Lock-free atomic fast path (`best_iter: AtomicU32`, `hit: AtomicBool`) guarding a mutex-protected deepest exhausted pixel offset `(dx, dy)` so non-exhausted pixels never contend on a lock.
 
-### Palettes, Keyframes & Filter Buffers
+### Palettes, keyframes and filter buffers
 
-- **`TrueColorPalette`**: `colors: Vec<TrueColor>` (`0x00RRGGBB`, slot `0` = interior, slots `1..=cycle_len` = exterior), `cycle_len: u32`, and precomputed Lemire multiplier `fastmod_m: u64 = (u64::MAX / cycle_len as u64).wrapping_add(1)`. `PaletteSpec` stores editable gradient stops and metadata.
-- **`KeyframeCache`**: Bounded FIFO ring capped by **both** `MAX_KEYFRAMES = 8` and `MAX_KEYFRAME_BYTES = 192 MiB`, evicting oldest snapshots before cloning `samples` + `aux` would exceed either cap.
-- **`FilterPipeline` & `CoordMapping`**: Separates pre-palette `SampleBufferView` buffers from post-palette `TrueColor` scratch buffers, owns `MotionBlurFilter`'s persistent linear-RGB accumulation buffer, and provides bidirectional `screen ↔ overscan ↔ downsampled ↔ complex` coordinate mapping.
+- **`TrueColorPalette`:** `colors: Vec<TrueColor>` (`0x00RRGGBB`, slot `0` = interior, slots `1..=cycle_len` = exterior), `cycle_len: u32`, and precomputed Lemire multiplier `fastmod_m: u64 = (u64::MAX / cycle_len as u64).wrapping_add(1)`. `PaletteSpec` stores editable gradient stops and metadata.
+- **`KeyframeCache`:** Bounded FIFO ring capped by **both** `MAX_KEYFRAMES = 8` and `MAX_KEYFRAME_BYTES = 192 MiB`, evicting the oldest snapshots first. The byte cap is soft: a single snapshot larger than the cap is still stored.
+- **`FilterPipeline` & `CoordMapping`:** Separates pre-palette `SampleBufferView` buffers from post-palette `TrueColor` scratch buffers, owns `MotionBlurFilter`'s persistent linear-RGB accumulation buffer, and provides bidirectional `screen ↔ overscan ↔ downsampled ↔ complex` coordinate mapping.
 
-### Session State, Persistence & Declarative Overlays
+### Session state, persistence and declarative overlays
 
-- **`SessionController` & `SessionState`**: Owns `CalculationSettings`, `PaletteSettings`, `NavigationSettings`, `SessionDirtyFlags`, `Autopilot`, `ZoomKinematics`, and an `Arc`-backed `HistoryStack` (up to 256 snapshots with continuous-gesture coalescing).
-- **Persistence & URLs**: `UserConfig` and `Bookmark` persist via a zero-dependency TOML-subset serializer in `nav/config.rs`; `nav/position_url.rs` encodes/decodes shareable position URLs. `SceneFile` wraps full session snapshots in versioned `.xaos.json` files parsed and emitted by `scene/json.rs` (zero-dependency recursive-descent parser with `MAX_JSON_DEPTH = 128` and decimal-string `BigFixed` coordinates).
-- **`OverlayScene`**: Backend-agnostic declarative scene containing `OverlayPoint` variants (`Screen`, `Scaled`, `Window`, and `BigFixed`-anchored `Complex`), `GridOverlay` (capped at `MAX_GRID_LINES_PER_AXIS = 64`), `ToastQueue` (capped at `MAX_TOASTS = 6`), `OrbitOverlay`, `JuliaPreviewOverlay`, `SubtitleCue`, `VectorLine`, and `StatusTelemetry`. The studio paints overlays in `gui/overlays.rs` and `gui/hud.rs`. Offline export composites supported overlays in `export/overlay.rs`.
+- **`SessionController` & `SessionState`:** `SessionState` is the cloneable exploration state: formula, mode, plane, viewport, calculation, palette, filters and navigation settings. `SessionController` owns it together with `SessionDirtyFlags`, `Autopilot`, `ZoomKinematics`, and an `Arc`-backed `HistoryStack` (up to 256 snapshots with continuous-gesture coalescing). The [development guide](development.md#session-state-reaches-several-places) lists every place that must know about a new field.
+- **Persistence & URLs:** `UserConfig` and `Bookmark` persist via a zero-dependency TOML-subset serializer in `nav/config.rs`; `nav/position_url.rs` encodes/decodes shareable position URLs. `SceneFile` wraps full session snapshots in versioned `.xaos.json` files parsed and emitted by `scene/json.rs` (zero-dependency recursive-descent parser with `MAX_JSON_DEPTH = 128` and decimal-string `BigFixed` coordinates).
+- **`OverlayScene`:** Backend-independent description of what to draw over the fractal: `GridOverlay` (capped at `MAX_GRID_LINES_PER_AXIS = 64`), `lines: Vec<LineItem>`, `subtitles: Vec<TextItem>` with one slot each for top, center and bottom, `ToastQueue` (capped at `MAX_TOASTS = 6`), and flags for the status display, hidden messages and a blanked screen. `OverlayPoint` positions items as `Screen`, `Scaled`, `Window` or `BigFixed`-anchored `Complex`. The studio paints it in `gui/overlays.rs` and export in `export/overlay.rs`. The orbit inspector and Julia Explorer are separate studio overlays, not part of this scene.
 
----
+## Threads and rendering lifecycle
 
-## 4. Concurrency, Threading & Rendering Lifecycle
-
-The graph below describes native rendering. The browser uses the same render-state and frame interfaces, but `render_browser.rs` advances one cooperative pass per animation frame on the UI thread. Its calculation executor is serial; reference-orbit work is deferred to a subsequent pass on that same thread. The browser keeps the last complete image visible during partial resets, coalesces new camera snapshots until the active frame finishes, and pins the reference orbit and resolution mapping throughout that pass. Dynamic-resolution timing includes the total computation of all reset slices.
+The graph below describes native rendering. The browser uses the same render-state and frame interfaces, but `render_browser.rs` advances one cooperative pass per animation frame on the UI thread. Its calculation executor is serial. Replacement reference orbits are deferred to a later pass on that same thread, and the first one is computed in place. The browser keeps the last complete image visible during partial resets, coalesces new camera snapshots until the active frame finishes, and pins the reference orbit and resolution mapping throughout that pass. Dynamic-resolution timing includes the total computation of all reset slices.
 
 ```mermaid
 flowchart LR
@@ -328,76 +328,91 @@ flowchart LR
     JobQ --> RefOrb
     RefOrb -->|"try_recv() completed orbit"| Eng
     Eng -->|"CompletedFrame (RGBA8)"| Tex
-    Tex -->|"recycle_buf (zero-alloc ping-pong)"| Eng
+    Tex -->|"recycle_rgba (zero-alloc ping-pong)"| Eng
 ```
 
-### 8-Step Rendering Lifecycle
+### Rendering lifecycle
+
+These steps describe desktop rendering. [Differences in the browser](#browser-differences) follow.
 
 1. **Apply input to the session.** Mouse gestures, commands, and virtual-clock scripts mutate `SessionController`; `SessionDirtyFlags` records what changed.
-2. **Submit a render snapshot.** `XaosApp::maybe_submit_render` sends a `RenderRequest` containing dimensions, viewport, formula/plane/mode, calculation and palette settings, filter configuration, and a generation counter.
-3. **Coalesce pending requests.** `RenderWorker::submit` keeps only the latest pending `RenderRequest` while OR-preserving hard-invalidation and iteration-reduction flags. Hard invalidation sets the cooperative `AtomicBool` cancel flag to abort the in-flight pass promptly; ordinary zoom updates let the current pass finish so continuous zooming stays fluid.
-4. **Prepare engine & coordinate mapping.** The worker applies settings, resolves working dimensions for dynamic resolution and overscanned rotation, resizes buffers if needed, and synchronizes formula, iteration limit, and palette LUT.
-5. **Reuse samples & evaluate missing work.** `ZoomEngine` plans X/Y DP reuse, copies coalesced spans, evaluates missing rows/columns (or full-reset boundary tracing / SIMD / aux fast paths), runs time-sliced interior refinement if `max_iterations` grew, and executes gap fill if the `20 ms` interactive deadline expired.
-6. **Resolve colors & run filters.** Sample-stage filters run on continuous `FractalSample` buffers, palette transfer resolves `TrueColor` pixels (with optional linear-RGB AA supersampling), image-stage filters run, and output is packed into RGBA8 alongside frame telemetry and any autopilot score.
-7. **Publish & recycle buffers.** The worker swaps the latest `CompletedFrame` into the mailbox and calls `egui::Context::request_repaint`. The UI uploads the texture, updates HUD telemetry and autopilot state, and pushes the previous RGBA `Vec<u8>` back via `recycle_buf` to eliminate per-frame allocations.
-8. **Schedule settled continuation.** If a pass was interactive, incomplete, downsampled, or has pending orbit, interior-refinement, or motion-blur convergence work, the worker automatically schedules another pass; any new `RenderRequest` supersedes it.
+2. **Submit a render snapshot.** `XaosApp::maybe_submit_render` sends a `RenderRequest` containing dimensions, viewport, formula/plane/mode, calculation and palette settings, filter configuration, and a generation counter. During continuous zoom, up to two generations may be in flight (`MAX_IN_FLIGHT_ZOOM_GENS = 2` in `gui/app.rs`), so the worker can start the next frame while the UI thread uploads and presents. Releasing the button or interrupting still stops without overshoot.
+3. **Coalesce pending requests.** `RenderWorker::submit` keeps only the latest pending `RenderRequest`, but preserves the hard-invalidation, iteration-reduction and iteration-change flags of the one it replaces. Hard invalidation, `interrupt()` and shutdown set an `AtomicBool` that aborts the current pass. Ordinary zoom updates let it finish, so continuous zooming stays fluid.
+4. **Prepare engine & coordinate mapping.** The worker applies settings, resolves working dimensions for dynamic resolution and overscanned rotation, resizes buffers if needed, and synchronizes formula, iteration limit, and palette LUT. Automatic iteration changes keep the cached frame, while explicit ones reset it.
+5. **Reuse samples & evaluate missing work.** `ZoomEngine` plans X/Y reuse, copies spans and evaluates the missing rows and columns. The `20 ms` deadline covers that evaluation, not planning and copying, and gap fill covers whatever is unfinished. If a full reset is needed, one of three paths runs to completion: auxiliary evaluation, boundary tracing, or direct four-lane evaluation.
+6. **Resolve colors & run filters.** The engine resolves samples to `TrueColor`. `FilterPipeline` then applies, in order: settled antialiasing, sample-based filters (edge, emboss, starfield, then 3D or stereogram), rotation and upscaling, and motion blur. Sample-based filters read the escape samples but draw onto the colored pixels. The result is packed into RGBA8 with telemetry and any autopilot score.
+7. **Publish & recycle buffers.** The worker swaps the latest `CompletedFrame` into the mailbox and calls `egui::Context::request_repaint`. The UI uploads the texture, updates HUD telemetry and autopilot state, and returns the previous buffer through `recycle_rgba` to avoid per-frame allocations.
+8. **Schedule settled continuation.** If a pass was interactive, incomplete, downsampled, or has pending orbit, interior-refinement, or motion-blur work, the worker schedules another pass. Any new `RenderRequest` supersedes it, and an interrupted frame is not continued. Unbudgeted settled passes wait for `INTERACTIVE_SETTLE_DELAY` (`45 ms`) of input idle so continuous zoom does not stall, while incomplete interactive refinements stay budgeted.
 
-### `OrbitWorker` Thread
+### Browser differences
 
-`OrbitWorker` runs a dedicated background OS thread over an `mpsc` channel accepting boxed `Compute`, `ComputeBest`, and `Extend` jobs. A monotonic `latest_job_id` plus per-job `AtomicBool` cancel flags discard stale jobs immediately when the user zooms past an older center. `extend_inner` polls the cancel flag every 256 iterations (`(iter & 255) == 0`) and trims `max_iterations` cleanly on abort. `TryRecvError::Disconnected` is handled gracefully. During interactive zooming, `ZoomEngine` keeps rendering with the cached orbit while the worker computes the next one; arriving orbits trigger `needs_full_reset = true` when `prev_ref_exhausted` was set. On settled frames, exhaustion falls back to synchronous retry (up to 3 attempts).
+- `take_latest_frame` renders synchronously, once per animation frame, under a `12 ms` budget.
+- Resets evaluate exact rows and can span several frames. They skip boundary tracing, symmetry and keyframe recording. An unfinished reset returns a frame with an empty `rgba` buffer, which means "keep the previous image".
+- New camera positions wait until a running reset finishes. An interrupt, resize, explicit iteration change or hard invalidation abandons it between slices. Nothing can cancel a slice that has started.
+- Reference-orbit exhaustion always uses the deferred job, never a synchronous retry.
 
-### `WorkerPool` & Workspace `unsafe` Soundness Boundary
+### `OrbitWorker` thread
 
-[`crates/xaos-core/src/zoom/worker_pool.rs`](../crates/xaos-core/src/zoom/worker_pool.rs) spawns `available_parallelism().clamp(1, 16) - 1` persistent OS threads via `thread::Builder`, tracking actual `active_workers` and falling back cleanly to sequential execution if spawning fails (`active_workers == 0`):
+`OrbitWorker` starts a background thread on first use and accepts `Compute`, `ComputeBest`, and `Extend` jobs over an `mpsc` channel. While a user zooms:
+
+- `ZoomEngine` keeps rendering with the cached orbit. It submits a replacement when the view leaves the orbit's useful range or pixels exhaust it, and submits nothing more while that job is in flight.
+- A finished orbit is accepted even if the view has moved on, because it is usually better than the current one. A resulting full redraw waits for the next settled pass (`needs_settled_reset`) so the zoom stays smooth.
+- `ExhaustionTracker` recovery is dispatched even when the frame ran out of time.
+
+Settled frames compute, extend and retry orbits synchronously, up to 3 attempts. Formula, setting and iteration changes, and settled work, cancel an outstanding job. A `latest_job_id` discards results that arrive too late, and `extend_inner` polls its cancel flag every 256 iterations. A cancelled job's partial orbit is dropped.
+
+### `WorkerPool` and the `unsafe` boundary
+
+[`crates/xaos-core/src/zoom/worker_pool.rs`](../crates/xaos-core/src/zoom/worker_pool.rs) runs work on persistent OS threads plus the calling thread. It starts them on first use and falls back to sequential execution if spawning fails. `ZoomEngine` limits its pool to 16 threads, the Julia preview to 4, and export uses every available core. Each `RenderWorker` owns an engine and a pool, so gallery thumbnails add another set of threads. Don't call the pool from inside one of its own tasks: `submit_lock` is held until the outer job finishes.
 
 - **Scoped zero-allocation dispatch:** `par_for` erases the lifetime of a stack-allocated `&dyn Fn(usize) + Sync` closure into `ActiveJob::task_fn`, serialized by `submit_lock` with `next_idx` wraparound assertions.
-- **Stack base-pointer descriptors:** `par_chunks_mut`, `par_zip_chunks_mut`, and `par_samples_and_aux_mut` pass single stack-allocated pointer descriptors (zero per-call `Vec` allocation) after validating bounds with checked multiplication and addition prior to entering any `unsafe` block.
+- **Stack base-pointer descriptors:** `par_chunks_mut`, `par_zip_chunks_mut`, `par_chunks_with_scratch_mut` and `par_samples_and_aux_mut` pass single stack-allocated pointer descriptors (zero per-call `Vec` allocation). Bounds are established before any `unsafe` block, from the slice lengths or with checked arithmetic where several buffers are involved.
 - **Dynamic work stealing:** Both workers and the calling thread pull work indices from a single shared `AtomicUsize::fetch_add(1, Ordering::AcqRel)`, balancing variable-cost fractal rows and hybrid P/E-core CPUs.
 - **Wakeup & panic safety:** An RAII `WaitGuard` (64-iteration spin followed by `Condvar::wait`) is constructed *before* publishing `remaining` and calling `work_cv.notify_all()`; the last completing worker locks the job mutex before `done_cv.notify_all()` to prevent missed wakeups. Panics in either workers or the caller are captured with `catch_unwind` and re-raised via `resume_unwind` after joining all active work, leaving the pool reusable. All mutex locks recover from poisoning via `.unwrap_or_else(|e| e.into_inner())`.
 
----
+## Performance optimizations
 
-## 5. Implementation & Performance Optimizations
-
-### Static Monomorphization & 4-Wide `[f64; 4]` Lockstep SIMD
+### Static dispatch and four-lane SIMD
 
 - **Zero dynamic dispatch in inner loops:** `FormulaEvaluator` dispatches via an enum (with `FormulaEvaluator::MandelFast` bypassing generic dispatch entirely for the default Mandelbrot set) and passes `#[inline(always)]` kernel function items into generic scalar and 4-wide `[f64; 4]` lockstep runners so LLVM auto-vectorizes across NEON/AVX2 without `dyn Fn` or function-pointer barriers.
 - **8×-unrolled pre-chunk rollback:** `MandelbrotEvaluator` runs 8-step blocks checking bailout once per block and rolls back to `(saved_re, saved_im)` on escape to recover the exact escape iteration and $|z|^2$.
-- **Perturbation 4-wide bitmask loop:** `PerturbationEvaluator::evaluate_4_samples` runs 4 `Mandel` lanes using `active: u8` and `stashed_mask: u8` bitmasks, stashing individual rebasing lanes and dropping to scalar `trace_unscaled` when `active.count_ones() <= 1`.
+- **Zero-spill 4→2→1 SIMD perturbation cascade:** For `Mandel` in Parameter mode, `evaluate_4_samples_unscaled` and `evaluate_4_samples_rescaled` keep hot 4-lane state limited to `(dz_re, dz_im, dc_re, dc_im)`, with no mask or output arrays in the loop. Diverging packets move to 2 lanes (`finish_2_lanes_*`), then to `#[cold] #[inline(never)]` scalar tails.
+- **General perturbation lanes:** All other perturbation formulas, and every Julia mode, use `evaluate_4_samples_general_const`, which tracks active lanes with a bitmask and finishes stragglers in cold scalar tails.
+- **Exact by design:** Several faster approximations were tried and [rejected](plans/perturbation-and-hidpi-performance.md#evaluated-and-intentionally-rejected-approximations) because they changed iteration counts.
 - **Tail lane padding:** Partial 2–3 lane non-periodic batches pad unused lanes with lane 0 to stay on the 4-wide path.
 
-### Zero-Cost Default Path via Kernel & Buffer Splitting
+### Split kernels and buffers
 
-All 32 auxiliary-emitting and analytic-DE evaluators live in separate functions inside [`kernels/auxiliary.rs`](../crates/xaos-core/src/fractal/kernels/auxiliary.rs). Default coloring modes never allocate `SampleAux`, carry zero extra live registers in iteration loops, and retain full solid-guessing (`guess_range > 0`) and boundary-tracing eligibility.
+Kernels that return orbit state or distance estimates are separate functions, in [`kernels/auxiliary.rs`](../crates/xaos-core/src/fractal/kernels/auxiliary.rs) and [`perturbation.rs`](../crates/xaos-core/src/fractal/perturbation.rs). Default coloring modes never allocate `SampleAux` and carry no extra live registers in iteration loops. Auxiliary modes pay more than the extra data: they disable solid guessing, boundary tracing, symmetry and interleaved scheduling. Distance estimation runs one pixel at a time, and formulas without an analytic derivative report `dist_est = -1`.
 
-### Cache-Locality & Memory-Bandwidth Optimizations
+### Cache locality and memory bandwidth
 
 - **Compact DP structures:** 8-byte `DpNode` ring pool (`size * 5`) and flag-separated SoA `AxisPlan` minimize cache misses during per-axis planning.
-- **Dirty-gap-bridging `CopySpan`s:** `transfer.rs` merges adjacent clean X spans across dirty holes that Step 3 will overwrite, cutting `copy_from_slice` calls; copying parallelizes across row bands when `width * height >= 1_500_000 && height >= 256`.
+- **Dirty-gap-bridging `CopySpan`s:** `transfer.rs` merges adjacent clean X spans across dirty holes that Step 3 will overwrite, cutting `copy_from_slice` calls; copying parallelizes across row bands when `width * height >= 1_000_000 && height >= 256`.
 - **Dual stack batch queues (`RowBatch`, `ColBatch`):** Separate non-periodic (`batch`) and periodic (`peri`) 4-lane stack buffers defer evaluation via `flush_if_last`, flushing only when a solid-guess or periodicity check actually reads the preceding pixel.
-- **Horizontal row tiling:** When `pending_rows` in a chunk is small relative to `num_threads` and `clean_xs.len() >= 256`, `scheduler.rs` splits each row into 2–4 horizontal tiles (`compute_row_samples_tile`) to keep all cores saturated.
+- **Horizontal row tiling:** When a pass has fewer rows than threads (or fewer than three times as many at high iteration counts) and `clean_xs.len() >= 256`, `scheduler.rs` splits each row into 2–4 horizontal tiles (`compute_row_samples_tile_into`) to keep all cores saturated.
 - **Private column-major band buffers (`cols.rs`):** Writing vertical columns directly into a row-major framebuffer causes cache-line thrashing and false sharing. `calculate_columns_batch` partitions `clean_ys` into `(num_threads * 4).min(n_clean / 16).max(num_threads)` horizontal bands; each worker fills a private column-major buffer (`col_idx * band_len + local_ci`) and the main thread scatters back after the parallel barrier.
-- **16×16 cache-tiled transpose (`threed.rs`):** Front-to-back heightfield columns write through a 16×16 tile buffer before flushing into the row-major `TrueColor` framebuffer.
+- **16×16 cache-tiled transpose (`threed.rs`):** Heightfield columns render into a transposed full-frame scratch buffer, which is then copied to the row-major framebuffer in 16×16 blocks.
 
-### Zero-Allocation Hot Paths
+### Low-allocation hot paths
 
 - Stack-scratch `BigFixed` `add_into` / `sub_into` / `mul_into` / `square_into` (44-word stack buffer), symmetric squaring ($n(n+1)/2$ products), stack `sub_to_f64`, and allocation-free `is_zero`.
-- Embedded disjoint `BigFixedComplexScratch` (`w1..w4`) inside `ReferenceOrbit` (zero allocations per orbit iteration even for `Mandel9`).
+- One `BigFixedComplexScratch` per orbit extension, so no orbit iteration allocates, even for `Mandel9`.
 - Single-compare BLA fast reject (`dz_mag2 < bla.max_r_z_sq`) skipping tree traversal when outside all skip radii.
 - Stack-descriptor `WorkerPool` chunk helpers and recycled `CompletedFrame` RGBA buffers.
 
-### Coloring & Filter Pipeline Fast Paths
+### Coloring and filter fast paths
 
 - **Division-free Lemire `fast_mod_cycle`:** Replaces hardware integer `% cycle_len` with a single `u128` multiply-shift; `exterior_raw` skips redundant multiplies on pre-wrapped adjacent LUT indices and blends using 8-bit fixed-point weights (`w = (t * 256.0) as u32`, `>> 8`).
-- **Cached sRGB→linear LUT:** `oklab.rs` caches a `OnceLock<[f32; 256]>` decode table shared by perceptual blending, linear-RGB antialiasing, and motion blur, eliminating `powf` from per-pixel loops.
+- **Cached sRGB→linear LUT:** `oklab.rs` caches a `OnceLock<[f32; 256]>` decode table shared by perceptual blending, linear-RGB antialiasing, and motion blur. Converting back to sRGB still calls `powf` for each channel.
 - **Linear-time gradient LUT build:** `lut.rs` advances a monotonic segment cursor `seg` across sorted stops in $O(\text{lut\_size} + \text{n\_stops})$ time.
+- **Incremental DP `TrueColor` reuse:** While colors stay the same between frames, `ZoomEngine` copies reused `TrueColor` spans alongside samples and resolves only dirty rows/columns. Any palette, phase or coloring change resolves the whole frame, as does distance-estimate coloring. On `discrete_zero_phase` (`OutColorMode::Iter` at phase `0`), it intentionally falls back to sequential parallel `resolve_pixels()` because single-LUT writes beat 4K span-copy bandwidth.
+- **Zero-copy identity filter passthrough:** When no filters are active and `mapping.is_identity_image_stage()` is true, `FilterPipeline::passthrough_if_identity` skips copying `engine.pixels()` through `out_pixels` so RGBA8 packing reads directly from `engine.pixels()`.
 - **Filter fast paths:** Single-pass fused linear-RGB `MotionBlurFilter` (`par_zip_chunks_mut`), in-place right-to-left `StereogramFilter` (`row[x] = row[same[x]]`), precomputed per-column X weights/indices in `DynamicRes`, and automatic skipping of wasted `Antialias`/`Edge`/`Emboss` passes whenever `Stereogram` or `Starfield` overwrite pixels from samples.
 
----
+## Scripting runtime and studio UI
 
-## 6. Scripting Runtime & Studio UI Architecture
-
-### Two-Layer Scripting Architecture
+### Scripting layers
 
 1. **Runtime-independent core (`crates/xaos-core/src/scripting/`):**
    - `ScriptHost` trait decouples script commands from concrete state, implemented by `SessionScriptHost` (live app/CLI) and `NoopScriptHost` (fast dry-run duration estimation).
@@ -407,32 +422,91 @@ All 32 auxiliary-emitting and analytic-DE evaluators live in separate functions 
    - Runs ES2023+ JavaScript inside `boa_engine` with loop-iteration, recursion, and stack sandbox limits.
    - Maintains isolated contexts and bridges (`script_ctx`/`bridge` for tutorials and scripts vs `repl_ctx`/`repl_bridge` for the interactive JS console).
    - Maps `VirtualClock` `WaitHandle` tokens to Boa `JsPromise` `ResolvingFunctions` so `await` and `Promise.all([...])` work natively.
+   - Reports a script that ends in a rejected promise as an error, which Boa itself does not do.
    - Estimates total tutorial runtime (`estimate_script_duration`) by running against `NoopScriptHost` and jumping directly by `clock.next_event_dt()` (capped at `MAX_DRY_RUN_EVENTS = 20_000`, `MAX_DRY_RUN_DURATION_SECS = 3_600.0`, and a `500 ms` wall-clock cap).
    - Implements deterministic `seek` by replaying from `t = 0` via `next_event_dt()` jumps capped at `target_secs`.
-   - `setUserFormula` is documented in [`types/xaos.d.ts`](../types/xaos.d.ts) and currently rejects calls because the formula compiler is planned.
+   - Declares `setUserFormula`, which rejects calls until the [formula compiler](plans/user-formula-compiler.md) exists.
 
-### Studio UI Registries & Localization
+### UI registries and localization
 
-- **Commands (`commands.rs`):** The `CommandRegistry` supplies labels, shortcuts, enabled states, and dispatch across native `muda` menus, keyboard handlers, the toolbar, and the `Cmd/Ctrl+K` command palette.
+- **Commands (`commands.rs`):** The `CommandRegistry` supplies labels, shortcuts, enabled states, and dispatch across native `muda` menus on macOS, the egui menu bar elsewhere, keyboard handlers, and the `Cmd/Ctrl+K` command palette. Printable keys, with or without Shift, don't trigger commands while a text input has focus.
 - **Extension registries (`gui/registry.rs`):**
   - `InspectorRegistry`: Registers nine sections across eight desktop tabs. WASM omits Export.
   - `OverlayRegistry`: Pluggable `CanvasOverlay` painters over the fractal canvas.
   - `DropRegistry`: Routes JSON and exported PNG scenes to `SceneDropHandler` and `.pal` / `.toml` files to `PaletteDropHandler`. `XaosApp::dispatch_dropped_file` handles JavaScript separately before consulting the registry.
-- **Localization (`i18n/mod.rs`):** Loads Fluent (`main.ftl`) bundles for 29 locales with system-locale detection and `en-US` fallback; compiles down to a zero-overhead passthrough when the `i18n` feature is disabled.
+- **Localization (`i18n/mod.rs`):** Loads Fluent (`main.ftl`) bundles for 29 locales, detects the system locale and falls back to `en-US`, then to the English text at the call site. Without the `i18n` feature, a stub returns that call-site text. Changing the locale at runtime rebuilds the native macOS menu. Some toast messages are [still English-only](plans/loose-ends.md#6-some-messages-are-english-only). See [how to add text or a locale](development.md#add-interface-text-or-a-locale).
 
----
+## Offline rendering and export
 
-## 7. Operational Limits, Cargo Features, Testing & Tooling
+Export renders at any size without the interactive engine. It shares `SessionController`, the formula and perturbation evaluators, palettes and filters with the studio, but evaluates every output pixel itself. It never uses `ZoomEngine`, solid guessing, boundary tracing or dynamic resolution. See the [user guide](user-guide.md#offline-rendering-and-export) for options.
 
-### Operational Capacity Constants
+```mermaid
+flowchart LR
+    CLI["export/cli.rs"] --> Image["export_image"]
+    CLI --> Anim["export_animation"]
+    GUI["Studio export thread"] --> Image
+    GUI --> Anim
+    Anim -->|"scene per frame"| Tiled["TiledRenderer"]
+    Image --> Tiled
+    Tiled -->|"bands or full frame"| Overlay["CpuOverlay"]
+    Overlay --> PNG["PNG, EXR or WebP"]
+    Overlay -->|"RGBA frames"| Video["ffmpeg pipe"]
+```
 
-For mathematical/algorithmic constants and precision thresholds, see [algorithms.md §13](algorithms.md#13-summary-of-algorithmic-thresholds--mathematical-constants).
+### Entry points and threads
+
+The CLI handles `render-image` and `render-anim` before any display starts and runs them on the main thread. The studio copies the current scene and overlays to a dedicated `xaos-export` thread, so exploring continues during a render. Both report through `ExportProgress` and stop on a shared `AtomicBool`. The studio catches a panic in that thread and shows it as a failed export.
+
+### Still images
+
+`TiledRenderer` builds one reference orbit for the whole image, when needed, and then evaluates tiles in order, with rows running in parallel on a worker pool.
+
+- **Precision** follows the spacing between output subsamples, so a large or supersampled image enters perturbation earlier than the same view on screen. Export returns an error when the view's half-extent is below `1e-12` and the formula or plane has no perturbation support.
+- **Filters** run on each tile. Tiles carry a 2-pixel halo for filters that read neighbors. Starfield and stereogram use absolute coordinates, so their patterns continue across tiles.
+- **Layout** depends on the filter. Normal images use tiles, assembled into bands. Stereograms need full-width rows. The 3D filter needs full-height columns, which are written to a temporary file and read back as rows.
+- **Antialiasing** averages subsamples in linear RGB. Filters that read samples use the one at the pixel center. A scene's antialiasing filter sets a minimum of 2×2 or 4×4.
+- **Rotation** is evaluated exactly, whatever mode the scene uses.
+
+PNG output streams one band at a time, so memory stays bounded for normal images. EXR and WebP need the full frame. All formats convert the engine's 8-bit display colors: 16-bit PNG and EXR add no precision.
+
+### Scene metadata
+
+Each PNG stores its scene as JSON in a compressed `xaos-json` text chunk, with non-ASCII characters escaped because the chunk is Latin-1. Reading stops before the image data and limits the text to 4 MiB, so opening an untrusted PNG never allocates its pixels.
+
+### Animation
+
+`export_animation` runs the script on the same virtual clock as playback, advancing exactly `1 / fps` per frame:
+
+1. Capture the session as a scene. If it differs from the scene in the pixel buffer, render it.
+2. Apply motion blur for the full frame duration.
+3. Composite overlays and write the frame. If the scene and overlays match the previous frame and blur has settled, copy the previous PNG instead.
+4. Save the checkpoint, then advance the clock, session and script. `waitComplete()` counts a frame as complete only once blur has settled.
+
+`xaos-render.json` holds a checksum for every finished frame and a hash of everything that affects the output: a renderer revision, the scene, script, image options, frame rate, duration and locale. Resume requires the hash to match, keeps frames up to the first bad checksum, and replays the script from zero. Frames before that point are recalculated only while motion blur is on, because blur depends on earlier pixels. The cached pixels remember which scene they show, so skipped frames can't leave stale content behind.
+
+Video frames go to ffmpeg through a pipe, never through a shell or intermediate files.
+
+### Overlays
+
+`CpuOverlay` draws lines, grids and subtitles with `tiny-skia` and `cosmic-text`, and handles a blanked screen. It paints one band at a time and must match a full-frame paint exactly. Subtitles scale with output size and follow the studio's panel style. Notifications are not exported.
+
+### Partial output
+
+Images, frames, checkpoints and video are written to a temporary file in the destination folder and renamed when complete. A failed or cancelled export leaves existing files unchanged. A cancelled animation keeps its finished frames for resume.
+
+## Limits and Cargo features
+
+### Capacity limits
+
+For mathematical/algorithmic constants and precision thresholds, see [thresholds and constants](algorithms.md#thresholds-and-constants).
 
 | Constant | Value | Location | Purpose |
 | --- | --- | --- | --- |
 | Browser `FRAME_BUDGET` | `12 ms` (cooperative) | `gui/render_browser.rs` | Browser evaluation slice; rows, reference work, and filters can exceed it. |
 | `INTERACTIVE_FRAME_BUDGET` | `20 ms` | `gui/render_native.rs` | Interactive render deadline during active zooming/panning. |
-| `WorkerPool` max threads | `16` (`clamp(1, 16)`) | `zoom/worker_pool.rs` | Upper bound on persistent pool threads (workers + caller). |
+| `INTERACTIVE_SETTLE_DELAY` | `45 ms` | `gui/render_native.rs` | Input-idle delay before running speculative unbudgeted settled passes. |
+| `MAX_IN_FLIGHT_ZOOM_GENS` | `2` | `gui/app.rs` | Maximum in-flight desktop zoom generations for render-ahead pipelining. |
+| Engine threads | `16` | `zoom/mod.rs` | Upper bound for interactive rendering, including the calling thread. Export is not limited. |
 | `MAX_KEYFRAMES` / `MAX_KEYFRAME_BYTES` | `8` / `192 MiB` | `zoom/keyframe.rs` | Dual count and memory ceiling on zoom-out keyframe ring. |
 | `HistoryStack` max snapshots | `256` | `nav/history.rs` | Bounded `Arc`-backed undo/redo history depth. |
 | `MAX_JSON_DEPTH` | `128` | `scene/json.rs` | Recursive-descent JSON nesting guard. |
@@ -440,8 +514,13 @@ For mathematical/algorithmic constants and precision thresholds, see [algorithms
 | `MAX_GRID_LINES_PER_AXIS` | `64` | `overlay/mod.rs` | Pathological draw guard for Cartesian grid overlay. |
 | `MAX_DRY_RUN_EVENTS` | `20_000` | `scripting/boa_runtime.rs` | Event cap for script duration estimator. |
 | `MAX_DRY_RUN_DURATION_SECS` | `3_600.0` s | `scripting/boa_runtime.rs` | Simulated time cap for duration estimator (`500 ms` wall cap). |
+| `LOOP_ITERATION_LIMIT` | `200_000` | `scripting/boa_runtime.rs` | Loop limit in a script, against runaway loops. |
+| `RECURSION_LIMIT` / `STACK_SIZE_LIMIT` | `128` / `4096` | `scripting/boa_runtime.rs` | Script call depth and stack size. |
+| `MAX_METADATA` | `4 MiB` | `export/png_io.rs` | Embedded scene size, on export and import. |
+| Export size | `65536` px per side | `export/mod.rs` | Tile size is limited to `4096`. |
+| `max_frames` | `216_000` | `export/anim.rs` | Default animation length limit, one hour at 60 fps. |
 
-### Cargo Features
+### Cargo features
 
 The following features belong to `xaos-desktop`. Native `xaos-core` uses only `std`. WASM builds use `web-time` in the core and browser dependencies in `xaos-web`.
 
@@ -467,76 +546,4 @@ cargo run --release -p xaos-desktop --no-default-features -- --speedtest
 cargo run --release -p xaos-desktop --no-default-features --features scripting -- eval 'JSON.stringify(xaos.getView())'
 ```
 
-### Build, Test, Clippy & Benchmarks
-
-For repeatable check sets, see [agent workflows](agent-workflows.md#choose-checks) or run `./dev` from the repository root.
-
-```bash
-# Run workspace unit and regression tests (release mode speeds up deep-zoom tests)
-cargo test --workspace --release
-
-# Test the dependency-free engine separately
-cargo test -p xaos-core --release
-
-# Check feature-gated headless and minimal-GUI builds
-cargo check -p xaos-desktop --no-default-features
-cargo check -p xaos-desktop --no-default-features --features gui
-
-# Lint across all workspace targets
-cargo clippy --workspace --all-targets -- -D warnings
-
-# Run the built-in 5-workload rendering benchmark
-cargo run --release -- --speedtest
-```
-
-Test suites live alongside the engine modules (notably [`fractal/tests.rs`](../crates/xaos-core/src/fractal/tests.rs) and [`zoom/tests.rs`](../crates/xaos-core/src/zoom/tests.rs)) and inside module `#[cfg(test)]` blocks across both crates, covering scalar/4-wide parity, `BigFixed` deep-zoom comparisons, BLA soundness, DP reuse, symmetry, coloring, filters, scene round-trips, Boa scripting/tutorial subtitle dictionaries, and render-worker behavior.
-
-`--speedtest` ([`gui/speedtest.rs`](../crates/xaos-desktop/src/gui/speedtest.rs)) measures five representative 800×600 workloads:
-1. RGBA8 buffer packing
-2. RGBA8 `memcpy` baseline
-3. 4-wide `f64` SIMD Mandelbrot throughput (`Miter/s`, `Mpix/s`)
-4. Deep-zoom Perturbation + BLA frame time
-5. Continuous DP zoom frame time, reuse percentage, and solid-guess percentage
-
-### Common development tasks
-
-Start with a similar feature and follow it through the [module map](#2-code-layout--module-map). Use the focused tests below while editing, then run the [checks for the affected areas](agent-workflows.md#choose-checks).
-
-#### Add a built-in formula
-
-1. Trace `Mandel3` in [the registry](../crates/xaos-core/src/fractal/mod.rs) and [kernels](../crates/xaos-core/src/fractal/kernels). Add the ID to `FormulaId::ALL` and choose a stable short name for saved scenes. Implement scalar, four-lane and auxiliary evaluation.
-2. Check symmetry, orbit tracing, Julia behavior and thumbnail rendering. Enable perturbation only with matching reference, delta and BLA support. Update the [capability table](formulas.md) and the formula count wherever displayed.
-3. Extend [fractal tests](../crates/xaos-core/src/fractal/tests.rs) with independent reference points. Run `./dev test fractal::tests`, then open the formula in the gallery and round-trip a saved scene.
-
-#### Add a command and shortcut
-
-1. Trace `ToggleGrid` through [commands.rs](../crates/xaos-desktop/src/commands.rs). Add a `Command`, register its ID, label key and shortcut in `with_defaults`, and check `all_builtin` and `with_browser_defaults`. The browser inherits commands unless explicitly excluded.
-2. Dispatch session changes through `SessionController`. Handle UI-only work via `UiEffect` in [app.rs](../crates/xaos-desktop/src/gui/app.rs). Keep the English fallback and [locale keys](../crates/xaos-desktop/locales) aligned.
-3. Run `./dev test commands::tests` and `./dev test i18n`. Verify menu, palette and shortcut behavior, including while typing. Update the [controls](usage.md#interactive-controls).
-
-#### Extend the JavaScript API
-
-1. For a state change, trace `setPalette` from its Boa registration through `HostOp` in [boa_runtime.rs](../crates/xaos-desktop/src/scripting/boa_runtime.rs) to [the session host](../crates/xaos-core/src/scripting/host.rs). Check the dry-run host, console and [recorder](../crates/xaos-core/src/scripting/recorder.rs).
-2. Update [the declarations](../types/xaos.d.ts) and [scripting examples](usage.md#scenes-and-scripting). For asynchronous actions, check virtual time, seeking and offline replay.
-3. Run `./dev test scripting` and `./dev smoke`. Exercise the new call with `./dev run eval` for synchronous expressions or `./dev run --script tour.js` for a saved script. Check that the GUI still builds without scripting.
-
-#### Investigate a partial redraw
-
-1. Reproduce with a fixed scene, viewport size and input sequence. Trace the request from `XaosApp::maybe_submit_render` through [shared rendering](../crates/xaos-desktop/src/gui/render_thread.rs) and the [native](../crates/xaos-desktop/src/gui/render_native.rs) or [browser](../crates/xaos-desktop/src/gui/render_browser.rs) worker.
-2. For a browser reset spanning several frames, assert that [cooperative rendering](../crates/xaos-core/src/zoom/cooperative.rs) preserves the last complete image until the replacement is ready. Cover queued motion, interruption and resize.
-3. Run `./dev test render_worker`, `./dev test slow_browser` and `./dev test cooperative`. Use the [interactive regression checks](agent-workflows.md#interactive-regression-checks) to compare desktop and browser behavior.
-
-### Offline Asset & Translation Tooling
-
-An optional local `XaoS/` checkout is ignored by Git and is never required to build or run `xaos-rs`:
-
-- [`tools/convert_xaos_assets.py`](../tools/convert_xaos_assets.py): Converts upstream `.xpf` examples and `.xaf` tutorials into the bundled `.xaos.json` scenes and `.js` tutorial scripts under `crates/xaos-desktop/assets/`.
-- [`tools/import_xaos_i18n.py`](../tools/import_xaos_i18n.py): Converts upstream Qt `.ts` translations into Fluent `.ftl` bundles under `crates/xaos-desktop/locales/`.
-
----
-
-## 8. Roadmap & Acknowledgments
-
-The [implementation plans](plans/README.md) cover both completed work and planned capabilities, including the implemented offline image/video export, planned user-defined and Ultra Fractal formula compilation (`setUserFormula`), the initial single-threaded web/WASM frontend, planned parallel browser rendering and mobile frontends, and an optional community hub. Plan documents are design records rather than a live completion checklist.
-
-`xaos-rs` builds on Jan Hubička's and Thomas Marsh's XaoS dynamic-programming zooming algorithm, boundary tracing, zoom kinematics, fractal formulas, palettes, examples, tutorials, and translations. The original project is maintained at [xaos-project/XaoS](https://github.com/xaos-project/XaoS).
+`./dev check` builds each supported combination. See [Choose checks](development.md#choose-checks).

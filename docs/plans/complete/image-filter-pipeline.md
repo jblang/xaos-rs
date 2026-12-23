@@ -1,12 +1,12 @@
-# Plan 04: Image Filter Pipeline
+# Image filter pipeline
 
 - **Status:** Completed
-- **XaoS References:** `src/engine/filter.cpp`, `anti.cpp`, `blur.cpp`, `edge.cpp`, `edge2.cpp`, `emboss.cpp`, `3d.cpp`, `stereogram.cpp`, `star.cpp`, `rotate.cpp`, `interlace.cpp`, `itersmall.cpp`, `palettef.cpp`
-- **Dependencies:** [01](01-desktop-gui-and-i18n.md) (UI expansion), [02](02-formula-engine-and-fractal-library.md), [03](03-coloring-modes-and-palette-system.md)
-- **Target Modules:** `src/filters/`, `src/gui/inspector/effects_stack.rs`
-- **Cargo Features:** default (pure `std`), optional `simd` (`wide` or `pulp`)
+- **XaoS references:** `src/engine/filter.cpp`, `anti.cpp`, `blur.cpp`, `edge.cpp`, `edge2.cpp`, `emboss.cpp`, `3d.cpp`, `stereogram.cpp`, `star.cpp`, `rotate.cpp`, `interlace.cpp`, `itersmall.cpp`, `palettef.cpp`
+- **Dependencies:** [Desktop studio and localization](desktop-gui-and-i18n.md) (UI expansion), [Formula engine and fractal library](formula-engine-and-fractal-library.md), [Coloring modes and palettes](coloring-modes-and-palette-system.md)
+- **Target modules:** `src/filters/`, `src/gui/inspector/effects_stack.rs`
+- **Cargo features:** default (pure `std`), optional `simd` (`wide` or `pulp`)
 
-## 1. Scope & XaoS Legacy Baseline
+## Scope and XaoS legacy baseline
 
 XaoS routes rendering through a composable linked list of filters with bidirectional pointer transforms (`convertup` / `convertdown`). Remaining filters to bring over:
 
@@ -22,18 +22,20 @@ XaoS routes rendering through a composable linked list of filters with bidirecti
   - **Starfield** (`star.cpp`): Textured exterior starfield effect.
   - **Motion Blur** (`blur.cpp`): Temporal trail blending across frames.
 
-### Intentionally Retired Legacy Filters
+### Intentionally retired legacy filters
+
 The following XaoS filters existed solely for 8-bit/16-bit/24-bit indexed displays and are **not** ported:
 `itersmall.cpp` (`smalliter_filter`), `palettef.cpp` (`palette_filter`), `truecolor_filter`, `fixedcolor_filter`, and `bitmap_filter`. `xaos-rs` natively operates on `FractalSample` + 32-bit truecolor.
 
-### Legacy Limitations in XaoS
+### Legacy limitations in XaoS
+
 - Every filter is re-compiled 4× via C `#include` templates (`c256.h`, `hicolor.h`, `true24.h`, `truecolor.h`).
 - Effects like Emboss, Edge, and 3D inspect quantized RGB brightness instead of exact iteration/potential values, introducing banding and palette coupling.
 - `rotate.cpp` uses nearest-neighbor DDA resampling, producing jagged edges.
 - `anti.cpp` blindly supersamples the entire image even inside flat solid regions.
 - `blur.cpp` blends in sRGB via a coarse 64×256 lookup table, darkening gradients.
 
-## 2. Modernized Design & Improvements
+## Modernized design and improvements
 
 Split filters cleanly into **two typed stages** separated by `resolve_pixels`, eliminating lossy RGB round-trips:
 
@@ -74,14 +76,14 @@ flowchart LR
 - **Bidirectional pointer mapping**: Every filter implements `screen_to_fractal(x, y)` and `fractal_to_screen(x, y)` so mouse-directed zooming and dragging remain exact even under active rotation or 3D projection.
 - All filters execute in horizontal row bands on the existing `WorkerPool`.
 
-## 3. Recommended Rust Crates & Alternatives
+## Recommended Rust crates and alternatives
 
 | Choice | Recommendation | Cargo Feature | Rationale & Alternatives |
 | --- | --- | --- | --- |
 | Filter kernels | **Pure `std`** on `WorkerPool` | default | All 9 filters are compact cache-local row loops (50–200 LOC each) operating directly on `FractalSample` and `u32` buffers with zero copy overhead. |
 | Explicit SIMD | Optional **`wide`** | `simd` | Useful for bilinear/bicubic rotation and linear-RGB motion blur blending across 4K+ buffers. |
 
-## 4. Proposed Rust Architecture & APIs
+## Proposed Rust architecture and APIs
 
 - `src/filters/mod.rs` — `FilterId`, `FilterConfig`, `SampleFilter` trait, `ImageFilter` trait, `FilterPipeline` (ordered composition + `screen_to_fractal` / `fractal_to_screen`).
 - `src/filters/edge.rs` — Discrete XaoS Edge 1 & Edge 2 + Sobel/Scharr gradient mode.
@@ -95,22 +97,23 @@ flowchart LR
 - `src/filters/dynamic_res.rs` — Coarse-to-fine interactive scaler replacing `interlace.cpp`.
 
 Integration points:
-- `ZoomEngine` remains the pure sample producer; `FilterPipeline` wraps `render_frame` so desktop GUI ([01](01-desktop-gui-and-i18n.md)), headless export ([07](07-offline-rendering-and-export.md)), and WASM ([08](08-web-wasm-platform.md)) share identical filter behavior.
+- `ZoomEngine` remains the pure sample producer; `FilterPipeline` wraps `render_frame` so desktop GUI ([desktop studio plan](desktop-gui-and-i18n.md)), headless export ([export plan](offline-rendering-and-export.md)), and WASM ([browser plan](../browser-platform.md)) share identical filter behavior.
 - Note: When `rotate` uses exact analytic mode, `PixelEvaluator` rotates `(dx, dy)` before plane transformation; when using fast interactive mode, `ZoomEngine` renders an overscanned square frame and `rotate.rs` resamples smoothly at 60 FPS.
 
-### UI Integration (Expanding Plan 01)
-- Registers filter toggle, stack reset, rotation/angle, AA, and dynamic-resolution commands in Plan [01](01-desktop-gui-and-i18n.md)'s `CommandRegistry`.
-- Plugs `src/gui/inspector/effects_stack.rs` into Plan 01's **`Effects & Quality` Inspector tab** via `InspectorRegistry`: a Blender/Photoshop-style modifier **Effects Stack** with drag-to-reorder cards, eye-icon visibility toggles, inline sliders (Emboss light angle, Pseudo-3D elevation/height, SIRDS eye separation, Motion Blur decay, AA threshold), plus rotation and dynamic-res controls.
+### UI integration
 
-## 5. Implementation Phases
+- Registers filter toggle, stack reset, rotation/angle, AA, and dynamic-resolution commands in the [desktop studio plan](desktop-gui-and-i18n.md)'s `CommandRegistry`.
+- Plugs `src/gui/inspector/effects_stack.rs` into the desktop studio plan's **`Effects & Quality` Inspector tab** via `InspectorRegistry`: a Blender/Photoshop-style modifier **Effects Stack** with drag-to-reorder cards, eye-icon visibility toggles, inline sliders (Emboss light angle, Pseudo-3D elevation/height, SIRDS eye separation, Motion Blur decay, AA threshold), plus rotation and dynamic-res controls.
+
+## Implementation phases
 
 1. Define `SampleFilter`, `ImageFilter`, `FilterPipeline`, and coordinate-mapping helpers (`screen_to_fractal` / `fractal_to_screen`).
 2. Implement Rotation (both fast overscanned bilinear/bicubic and exact analytic angle) + Dynamic Resolution.
 3. Implement sample-space visual effects: Edge (1, 2, Sobel), Emboss, Starfield, Pseudo-3D, and SIRDS Stereogram.
 4. Implement image-space Motion Blur (linear-RGB EMA) and Antialiasing (adaptive edge-only + 2×2 / 4×4 SSAA).
-5. Wire `FilterPipeline` into `ZoomEngine` host loop with `WorkerPool` parallel band execution and register `effects_stack.rs` in Plan 01's `Effects & Quality` tab.
+5. Wire `FilterPipeline` into `ZoomEngine` host loop with `WorkerPool` parallel band execution and register `effects_stack.rs` in the desktop studio plan's `Effects & Quality` tab.
 
-## 6. Testing & Verification
+## Testing and verification
 
 - **Coordinate round-trip**: Property-test (`proptest`) `fractal_to_screen(screen_to_fractal(p)) ≈ p` for rotation angles `0..360°`, overscan sizes, and stacked filter chains.
 - **Filter determinism**: Verify Starfield and SIRDS produce byte-identical outputs across thread counts `1`, `4`, and `8`.

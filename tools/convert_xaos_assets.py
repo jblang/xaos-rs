@@ -262,7 +262,7 @@ def convert_example(xpf_path: Path):
     text = xpf_path.read_text(encoding="latin-1", errors="ignore")
     forms = parse_sexprs(text)
     if any(isinstance(f[0], str) and f[0] == "usrform" for f in forms):
-        return None  # Custom formula expressions are Plan 08
+        return None  # Custom formula expressions need the user formula compiler
 
     formula = "mandel"
     plane = "mu"
@@ -844,7 +844,7 @@ def convert_tutorial(xaf_path: Path, catalogs: dict[str, dict[str, str]]):
                 en = "true" if en_b else "false"
                 lines.append(f'await xaos.setFilter({js_str(fid)}, {en});')
         elif cmd in ("usrform", "usrforminit"):
-            lines.append("// Note: XaoS usrform requires Plan-08 user formula engine (not yet implemented).")
+            lines.append("// Note: XaoS usrform requires the user formula compiler (not yet implemented).")
         elif cmd == "zoomcenter" and len(args) >= 2:
             cx_s, cy_s = sym_str(args[0]), sym_str(args[1])
             lines.append(f'await xaos.setZoomCenter({js_str(cx_s)}, {js_str(cy_s)});')

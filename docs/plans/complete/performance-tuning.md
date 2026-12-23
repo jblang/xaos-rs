@@ -1,37 +1,33 @@
-# Performance Tuning Plan & Optimization History
+# Performance tuning and optimization history
 
-**Date:** 2026-12-20  
-**Status:** Completed (Phases 1–4 implemented in commits `e0151c6` and `237e99e`; followed by `aba4e24` and [performance-tuning-2.md](performance-tuning-2.md))  
-**Baseline Commit:** `7ede824` (`Implement code review remediation across core and desktop (Phases 0-6)`)  
-**Related Docs:** [architecture.md](../architecture.md) · [algorithms.md](../algorithms.md) · [code-review-remediation-2.md](code-review-remediation-2.md) · [performance-tuning-2.md](performance-tuning-2.md) · [12-gpu-compute-backend.md](12-gpu-compute-backend.md) · [HANDOFF.md](HANDOFF.md)
+- **Date:** 2026-12-20
+- **Status:** Completed (Phases 1–4 implemented in commits `e0151c6` and `237e99e`; followed by `aba4e24` and the [perturbation and HiDPI performance](../perturbation-and-hidpi-performance.md))
+- **Baseline commit:** `7ede824` (`Implement code review remediation across core and desktop (Phases 0-6)`)
+- **Related docs:** [Architecture guide](../../architecture.md) · [Algorithm guide](../../algorithms.md) · [Code review follow-up](code-review-follow-up.md) · [Perturbation and HiDPI performance](../perturbation-and-hidpi-performance.md) · [GPU compute backend](../gpu-compute-backend.md)
 
 This plan serves two purposes:
 1. **Background & Institutional Memory:** Captures the foundational architectural performance pivot in commit `9f63124` (and how it intentionally departed from 1996 C/C++ XaoS, with concrete tradeoffs), followed by every subsequent optimization through `7ede824`.
 2. **Forward Tuning Roadmap:** Organizes the next high-leverage, zero-regression performance improvements into 4 concrete phases with benchmark gates.
 
----
+## Contents
 
-## Table of Contents
+- [Background I: departures from XaoS in `9f63124` and their tradeoffs](#background-i-departures-from-xaos-in-9f63124-and-their-tradeoffs)
+- [Background II: subsequent tuning (`f6639d9..7ede824`)](#background-ii-subsequent-tuning-f6639d97ede824)
+- [Verified baseline (`7ede824`) and measurement protocol](#verified-baseline-7ede824-and-measurement-protocol)
+- [Phase 1: immediate hot-path and frame-loop wins (Completed in `e0151c6` / `237e99e`)](#phase-1-immediate-hot-path-and-frame-loop-wins-completed-in-e0151c6--237e99e)
+- [Phase 2: scratch-buffer reuse and HiDPI/4K scaling (Completed in `237e99e`)](#phase-2-scratch-buffer-reuse-and-hidpi4k-scaling-completed-in-237e99e)
+- [Phase 3: deeper SIMD and arbitrary-precision throughput (Completed in `237e99e`)](#phase-3-deeper-simd-and-arbitrary-precision-throughput-completed-in-237e99e)
+- [Phase 4: expanded `--speedtest` coverage and regression guardrails (Completed in `237e99e`)](#phase-4-expanded---speedtest-coverage-and-regression-guardrails-completed-in-237e99e)
+- [Core performance invariants](#core-performance-invariants)
+- [Implementation summary (`237e99e` and follow-up `aba4e24`)](#implementation-summary-237e99e-and-follow-up-aba4e24)
 
-1. [Background I — Commit `9f63124`: Departures from XaoS & Performance Tradeoffs](#1-background-i--commit-9f63124-departures-from-xaos--performance-tradeoffs)
-2. [Background II — Subsequent Performance Tuning (`f6639d9..7ede824`)](#2-background-ii--subsequent-performance-tuning-f6639d97ede824)
-3. [Verified Baseline (`7ede824`) & Measurement Protocol](#3-verified-baseline-7ede824--measurement-protocol)
-4. [Phase 1 — Immediate Hot-Path & Frame-Loop Wins](#4-phase-1--immediate-hot-path--frame-loop-wins)
-5. [Phase 2 — Scratch-Buffer Reuse & HiDPI/4K Scaling](#5-phase-2--scratch-buffer-reuse--hidpi4k-scaling)
-6. [Phase 3 — Deeper SIMD & Arbitrary-Precision Throughput](#6-phase-3--deeper-simd--arbitrary-precision-throughput)
-7. [Phase 4 — Expanded `--speedtest` Coverage & Regression Guardrails](#7-phase-4--expanded---speedtest-coverage--regression-guardrails)
-8. [Core Performance Invariants](#8-core-performance-invariants)
-9. [Implementation Summary (`237e99e` & Follow-up `aba4e24`)](#9-implementation-summary-237e99e--follow-up-aba4e24)
-
----
-
-## 1. Background I — Commit `9f63124`: Departures from XaoS & Performance Tradeoffs
+## Background I: departures from XaoS in `9f63124` and their tradeoffs
 
 Commit `9f631240e1fff44a1dcb11ef82bb25be9df7ebd5` (*"Modernize zoom architecture, optimize deep perturbation/parallelism, and add coord jump/dump"*, `+3,343 / -1,148` lines across 21 files) was the decisive pivot between the initial literal port of XaoS (`f6639d9` / `35312eb`, pre-workspace `minifb` era) and the modern multi-core engine in `crates/xaos-core`.
 
 Upstream XaoS was engineered in 1996 around **single-core Pentiums, tight DRAM bandwidth, 8-bit indexed VGA hardware palettes, scalar x87 FPU loops, and native `double`/`long double` precision limits**. Commit `9f63124` deliberately inverted those assumptions for modern hardware (wide SIMD, 8–16+ hybrid P/E cores, large caches, high memory bandwidth, and arbitrary-precision deep zoom).
 
-### Side-by-Side Comparison vs. Upstream C/C++ XaoS
+### Side-by-side comparison vs. upstream C/C++ XaoS
 
 | Subsystem | Upstream C/C++ XaoS | `xaos-rs` after `9f63124` | Core Tradeoff |
 | --- | --- | --- | --- |
@@ -42,7 +38,7 @@ Upstream XaoS was engineered in 1996 around **single-core Pentiums, tight DRAM b
 | **Column & `btrace` layout** | Direct strided writes into row-major framebuffer; whole-screen `btrace` | Private column-major horizontal band buffers + scatter; parallel striped `btrace` + direct `iter <= 16` outer-band eval | **Extra scatter copy & ~5–15% redundant stripe-seam evaluations**, in exchange for **zero cache-line false sharing, full vertical 4-wide SIMD**, and **multi-core `btrace` without outer-band streaking**. |
 | **Deep zoom (`> 10^14×`)** | Hardware `double` / `long double` only (hits mantissa wall) | `f64` SIMD to `1e-13`, active-mask/stashed 4-wide perturbation + relaxed `BLA_EPS = 1e-7` + async `OrbitWorker` to `1e-250` | **Small linearization tolerance (`1e-7`) & brief 1–2 frame async orbit lag** during rapid deep zooms, in exchange for **~1,000 FPS deep zooming** without UI stalls. |
 
-### The 6 Major Pivots in `9f63124`
+### The 6 major pivots in `9f63124`
 
 1. **Continuous `FractalSample` buffers vs. pixel-buffer reuse (`src/palette.rs`, `src/zoom/mod.rs`):**
    - Replaced `prev_pixels`/`curr_pixels` with 8-byte `#[repr(C)] FractalSample { iter: u32, smooth_frac: f32 }`, added 64-bit Lemire division-free `fast_mod_cycle`, and deferred RGB generation to a single `resolve_pixels` pass.
@@ -63,9 +59,7 @@ Upstream XaoS was engineered in 1996 around **single-core Pentiums, tight DRAM b
 6. **Frame pacing & precision navigation (`src/bigfixed.rs`, `src/viewport.rs`, `src/main.rs`):**
    - Tightened the interactive frame budget (`33 ms → 24 ms`, later `20 ms` in the Studio shell), clamped `step_dt` to `1/60 s`, and added base-$10^9$ `BigFixed` decimal I/O (`D` dump, `G` goto, CLI targets).
 
----
-
-## 2. Background II — Subsequent Performance Tuning (`f6639d9..7ede824`)
+## Background II: subsequent tuning (`f6639d9..7ede824`)
 
 Chronological log of all notable performance work outside `9f63124`:
 
@@ -82,9 +76,7 @@ Chronological log of all notable performance work outside `9f63124`:
 
 *(Note: Pass 1 Phase 5 also tightened `INTERACTIVE_FRAME_BUDGET` to `20 ms` in `gui/render_thread.rs` and pushed the initial 800×600 full-reset frame below `5.0 ms`, activating exact `guess_range = 0` pixels across all 40 DP benchmark frames.)*
 
----
-
-## 3. Verified Baseline (`7ede824`) & Measurement Protocol
+## Verified baseline (`7ede824`) and measurement protocol
 
 Always compare release builds using the **median of 3 warm back-to-back runs** (`cargo run --release -- --speedtest`, 800×600):
 
@@ -98,11 +90,9 @@ Always compare release builds using the **median of 3 warm back-to-back runs** (
 
 *\*`solid 0.0%` is intentional: `choose_guess_range` disables solid guessing when `!use_perturbation && max_iterations <= 1200 && ema_frame_ms < 5.0 ms`.*
 
----
+## Phase 1: immediate hot-path and frame-loop wins *(Completed in `e0151c6` / `237e99e`)*
 
-## 4. Phase 1 — Immediate Hot-Path & Frame-Loop Wins *(Completed in `e0151c6` / `237e99e`)*
-
-*(Already detailed in [code-review-remediation-2.md](code-review-remediation-2.md) Phase 4.2 & Phase 5 — execute together with or immediately after Pass 2 correctness fixes.)*
+*(Already detailed in the [code review follow-up](code-review-follow-up.md) Phase 4.2 & Phase 5 — execute together with or immediately after Pass 2 correctness fixes.)*
 
 1. **Pre-blur caching during static `MotionBlur` settle (`zoom/mod.rs`, `filters/mod.rs`):**
    - Track `pixel_generation: u64` on `ZoomEngine` and cache the pre-blur signature `(pixel_generation, rect_key, mapping, pre_blur_config, interactive)` in `FilterPipeline`.
@@ -117,9 +107,7 @@ Always compare release builds using the **median of 3 warm back-to-back runs** (
    - Remove per-tick `host.to_scene_json()` from `BoaScriptRuntime::sync_from_host` (compute lazily on `xaos.toSceneJson()` after flushing `queued_ops`).
    - Early-return in `VirtualClock::tick` when `tracks.is_empty()` and use `retain_mut` to avoid per-tick `Vec` allocations.
 
----
-
-## 5. Phase 2 — Scratch-Buffer Reuse & HiDPI/4K Scaling *(Completed in `237e99e`)*
+## Phase 2: scratch-buffer reuse and HiDPI/4K scaling *(Completed in `237e99e`)*
 
 Several remaining per-frame or per-task allocations were left untouched in Pass 1 Phase 5 and matter most at HiDPI / 4K resolutions:
 
@@ -135,9 +123,7 @@ Several remaining per-frame or per-task allocations were left untouched in Pass 
    - Benchmark `copy_reused_samples` parallelization threshold (`1_500_000` pixels / `height >= 256`) on 2K/4K/5K HiDPI displays and tune row-band chunk sizes.
    - Profile `pack_truecolor_to_rgba` (`0x00RRGGBB → [R, G, B, 255]`) for auto-vectorization via 4- or 8-pixel chunked loops (or `u32` byte-shuffle / `swap_bytes`) and measure parallel pack break-even at 4K.
 
----
-
-## 6. Phase 3 — Deeper SIMD & Arbitrary-Precision Throughput *(Completed in `237e99e`)*
+## Phase 3: deeper SIMD and arbitrary-precision throughput *(Completed in `237e99e`)*
 
 1. **4-wide lockstep rescaled perturbation (`fractal/perturbation.rs`):**
    - Below `half_width < 1e-130`, evaluate 4 pixels in lockstep in $u$-space (`u = dz / s`) with active/stashed bitmasks and vectorized BLA queries, promoting individual lanes as they cross `UNSCALE_MAG_THRESHOLD = 1e-110`.
@@ -148,13 +134,11 @@ Several remaining per-frame or per-task allocations were left untouched in Pass 
 3. **Target-specific SIMD codegen audit (`standard.rs`, `multibrot.rs`, `perturbation.rs`):**
    - Inspect emitted assembly on `aarch64` (128-bit NEON, 2× `f64`/register) and `x86_64` (AVX2 256-bit, 4× `f64`/register; AVX-512 512-bit, 8× `f64`/register) to verify LLVM is not spilling `[f64; 4]` lanes or inserting scalar fallback branches in `MandelFast`, `Mandel3..9`, `BurningShip`, or `PerturbationEvaluator`.
    - Consider an optional portable-SIMD or runtime-dispatched 8-wide path only if assembly inspection shows clear headroom beyond auto-vectorization.
-4. **Heterogeneous GPU offloading for 4K / SSAA / export:** For 4K+ Retina viewports, `Ssaa4x4`, and offline video export, see [12-gpu-compute-backend.md](12-gpu-compute-backend.md) for the portable WGSL 4-regime precision ladder (`f32` / `df64` / `FloatExp32` perturbation+BLA) and adaptive CPU+GPU `HybridScheduler` work-stealing architecture.
+4. **Heterogeneous GPU offloading for 4K / SSAA / export:** For 4K+ Retina viewports, `Ssaa4x4`, and offline video export, see the [GPU compute backend](../gpu-compute-backend.md) for the portable WGSL 4-regime precision ladder (`f32` / `df64` / `FloatExp32` perturbation+BLA) and adaptive CPU+GPU `HybridScheduler` work-stealing architecture.
 
----
+## Phase 4: expanded `--speedtest` coverage and regression guardrails *(Completed in `237e99e`)*
 
-## 7. Phase 4 — Expanded `--speedtest` Coverage & Regression Guardrails *(Completed in `237e99e`)*
-
-Extend [`crates/xaos-desktop/src/gui/speedtest.rs`](../../crates/xaos-desktop/src/gui/speedtest.rs) with an optional `--speedtest-full` flag (leaving default `--speedtest` fast and directly comparable to `7ede824`):
+Extend [`crates/xaos-desktop/src/gui/speedtest.rs`](../../../crates/xaos-desktop/src/gui/speedtest.rs) with an optional `--speedtest-full` flag (leaving default `--speedtest` fast and directly comparable to `7ede824`):
 
 | New Workload | Measures |
 | --- | --- |
@@ -165,30 +149,26 @@ Extend [`crates/xaos-desktop/src/gui/speedtest.rs`](../../crates/xaos-desktop/sr
 | **Filter stack (`Edge`, `Emboss`, `ThreeD`, `MotionBlur`, `Ssaa2x2`)** | Pre-blur cache hit rate, shared log-height scratch savings, and linear-RGB fused pass bandwidth. |
 | **Deep `BigFixed` orbit (`1e-220`, 20k iters)** | `ReferenceOrbit` limb-multiplication throughput (schoolbook vs. Karatsuba). |
 
----
-
-## 8. Core Performance Invariants
+## Core performance invariants
 
 Every change in Phases 1–4 must preserve:
 
 1. **Pure-`std` `xaos-core`** — zero external crates.
-2. **Single-file `unsafe` confinement** — all `unsafe` strictly inside [`worker_pool.rs`](../../crates/xaos-core/src/zoom/worker_pool.rs).
+2. **Single-file `unsafe` confinement** — all `unsafe` strictly inside [`worker_pool.rs`](../../../crates/xaos-core/src/zoom/worker_pool.rs).
 3. **Static monomorphization** — pass `#[inline(always)]` function items (never `fn` pointers or `dyn Fn`) into generic scalar / `[f64; 4]` batch loops; keep `FormulaEvaluator::MandelFast` bypass intact.
 4. **Zero-cost default path** — keep `kernels/aux.rs` separate from default kernels and keep `SampleAux` unallocated when unused.
 5. **BLA fast reject** — keep `dz_mag2 < bla.max_r_z_sq` ahead of `BlaTable` memory loads.
 6. **Verification gates** — every phase passes `cargo test --workspace --release`, `cargo clippy --workspace --all-targets -- -D warnings`, `--no-default-features` + `--features gui` checks, and 3 warm `--speedtest` runs showing zero regressions vs. `7ede824`.
 
----
-
-## 9. Implementation Summary (`237e99e` & Follow-up `aba4e24`)
+## Implementation summary (`237e99e` and follow-up `aba4e24`)
 
 - **Phase 1 (`e0151c6` + `237e99e`):** Pre-blur `MotionBlur` caching, `fast_hypot` and early-handoff ordering, monomorphized 4-wide general perturbation, Julia Explorer preview caching, and lazy `toSceneJson()` landed in `e0151c6`. Early-return and `retain_mut` in `VirtualClock::tick` landed in `237e99e`.
 - **Phase 2 (`237e99e`):** Reused scratch buffers across `scheduler`/`cols`/`rows`, `btrace`, adaptive AA edge mask, and `stereogram`; deferred eager palette/coloring resolves before `render_frame`; shared a precomputed log-height plane across `Edge` (Sobel), `Emboss`, and `ThreeD`; tuned 4K sample copy bands; and vectorized/parallelized RGBA8 packing.
 - **Phase 3 (`237e99e`):** Added `max_r_z` rescaled BLA fast-reject, split and streamlined 4-wide lockstep rescaled/unscaled perturbation, added 4-wide SIMD periodicity in `MandelbrotEvaluator` and 4-step unrolled rollback in `multibrot::run_4`, and accelerated deep `BigFixed` arithmetic via direct equal-precision slices, zero-limb trimming, inline `pow2_f64`, and **2-guard-limb truncated schoolbook** multiplication (selected over Karatsuba).
 - **Phase 4 (`237e99e`):** Added `--speedtest-full` covering 4K DP/pack, rescaled `1e-180` perturbation, `BurningShip` perturbation, `Aux+DE` (`Mandel`/`Mandel9`), filter stack, and deep `BigFixed` orbit throughput (`1e-220`, 20k iters).
-- **Follow-up (`aba4e24`):** Eliminated continuous zoom chugging after perturbation activates via deferred settled passes, zoom pacing, `needs_settled_reset`, incomplete exhaustion recovery, tighter high-iteration deadline chunks, and fast perturbation pre-checks. Subsequent Retina/HiDPI 60 FPS work moved into [performance-tuning-2.md](performance-tuning-2.md).
+- **Follow-up (`aba4e24`):** Eliminated continuous zoom chugging after perturbation activates via deferred settled passes, zoom pacing, `needs_settled_reset`, incomplete exhaustion recovery, tighter high-iteration deadline chunks, and fast perturbation pre-checks. Subsequent Retina/HiDPI 60 FPS work moved into the [perturbation and HiDPI performance](../perturbation-and-hidpi-performance.md).
 
-### Verified `--speedtest` Progression (`7ede824` → `aba4e24`, 800×600 warm runs)
+### Verified `--speedtest` progression (`7ede824` → `aba4e24`, 800×600 warm runs)
 
 | Workload | `7ede824` Baseline | `aba4e24` |
 | --- | --- | --- |

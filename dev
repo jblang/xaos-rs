@@ -15,7 +15,7 @@
   ./dev web                    Build and serve on http://127.0.0.1:8080
   ./dev serve [port]           Serve existing target/web-dist on loopback
   ./dev icon [scene.xaos.json] Regenerate both PNGs and adopt an optional scene
-  ./dev docs                   Check local Markdown paths, plan links and status
+  ./dev docs                   Check local links, plan status, table math & Mermaid
   ./dev credits                Refresh upstream credits from XaoS/CREDITS.md
   ./dev review                 Inspect status, diff stats and whitespace
   ./dev cargo COMMAND ...      Run stable Cargo directly, e.g. test -p xaos-core
@@ -183,42 +183,104 @@ def benchmark(full):
         print(f"{label:26} {median(values):9.2f} {unit}")
 
 
+def heading_anchors(path):
+    """Return the fragment names GitHub gives a Markdown file's headings."""
+    anchors, counts, fenced = set(), {}, False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        heading = None if fenced else re.match(r"#{1,6} (.+)", line)
+        if heading:
+            text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading[1].strip())
+            slug = re.sub(r"[^\w\- ]", "", text.replace("*", "").lower()).replace(" ", "-")
+            count = counts.get(slug, 0)
+            counts[slug] = count + 1
+            anchors.add(f"{slug}-{count}" if count else slug)
+    return anchors
+
+
+PLAN_STATUSES = ("Open", "Planned", "Partially completed", "Completed")
+
+
 def check_docs():
     docs = list(ROOT.glob("*.md")) + list((ROOT / "docs").rglob("*.md"))
     docs += list((ROOT / "crates").rglob("*.md"))
     plans = ROOT / "docs/plans"
-    index = (plans / "README.md").read_text(encoding="utf-8")
+    index = (plans / "README.md").read_text(encoding="utf-8").splitlines()
     errors = []
-    numbers = set()
-    for plan in sorted(plans.glob("[0-9][0-9]-*.md")):
-        number = plan.name[:2]
-        row = f"| [{number}]({plan.name}) | "
-        entries = [line for line in index.splitlines() if line.startswith(row)]
-        status = re.search(r"^- \*\*Status:\*\* (.+)$", plan.read_text(encoding="utf-8"), re.M)
-        if number in numbers or len(entries) != 1:
-            errors.append(f"Duplicate or unindexed plan: {plan.name}")
-        elif not status or entries[0].split("|")[2].strip() != status[1].partition(" (")[0]:
-            errors.append(f"Missing or mismatched status in plan index: {plan.name}")
-        numbers.add(number)
+    anchors = {}
+    plan_files = [p for p in sorted(plans.rglob("*.md")) if p.name != "README.md"]
+    for plan in plan_files:
+        name = plan.relative_to(plans).as_posix()
+        text = plan.read_text(encoding="utf-8")
+        title = text.partition("\n")[0].removeprefix("# ")
+        rows = [line for line in index if re.match(rf"\| \[[^]]*\]\({re.escape(name)}\) \|", line)]
+        status = re.search(r"^- \*\*Status:\*\* (.+)$", text, re.M)
+        status = status[1].partition(" (")[0] if status else None
+        if len(rows) != 1:
+            errors.append(f"{name}: expected one row in the plan index, found {len(rows)}")
+        elif not rows[0].startswith(f"| [{title}]({name}) | {status} |"):
+            errors.append(f"{name}: title or status differs from the plan index")
+        if status not in PLAN_STATUSES:
+            errors.append(f"{name}: status must start with one of: {', '.join(PLAN_STATUSES)}")
+        elif (status == "Completed") != name.startswith("complete/"):
+            errors.append(f"{name}: completed plans, and only those, belong in complete/")
     for doc in docs:
         fenced = False
+        in_mermaid = False
+        in_display_math = False
+        mermaid_edges = {}
+        rel = doc.relative_to(ROOT)
         for lineno, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
             if line.lstrip().startswith(("```", "~~~")):
-                fenced = not fenced
+                if not fenced:
+                    fenced = True
+                    in_mermaid = line.lstrip().startswith("```mermaid")
+                    mermaid_edges = {}
+                else:
+                    fenced = False
+                    in_mermaid = False
+                continue
+            if in_mermaid:
+                for nm in re.finditer(r"\b\w+(\[|\{)([^\"\n][^\]\}\n]*)(\]|\})", line):
+                    if any(ch in nm.group(2) for ch in "()[]"):
+                        errors.append(f"{rel}:{lineno}: unquoted Mermaid label: {line.strip()}")
+                edge = re.match(r'^\s*(\w+)\s*-->\|"([^"]+)"\|', line)
+                if edge:
+                    key = (edge.group(1), edge.group(2))
+                    if key in mermaid_edges:
+                        errors.append(f"{rel}:{lineno}: duplicate Mermaid edge {key}")
+                    mermaid_edges[key] = lineno
+                continue
             if fenced:
                 continue
-            for label, url in re.findall(r"\[([^\]]*)\]\(([^)\s]+)\)", line):
-                path = unquote(url.split("#")[0])
-                if not path or re.match(r"\w+:|www\.|[^/]+@[^/]+$", path):
+            if line.strip() == "$$":
+                in_display_math = not in_display_math
+                continue
+            if in_display_math:
+                continue
+            if line.lstrip().startswith("|"):
+                no_code = re.sub(r"`[^`]*`", "", line)
+                for mm in re.finditer(r"(?<!\\)\$([^$\n]+)(?<!\\)\$", no_code):
+                    if "|" in mm.group(1):
+                        errors.append(f"{rel}:{lineno}: raw | inside table math: {mm.group(1)}")
+            for url in re.findall(r"\[[^\]]*\]\(([^)\s]+)\)", line):
+                path, _, fragment = unquote(url).partition("#")
+                if re.match(r"\w+:|www\.|[^/]+@[^/]+$", path):
                     continue
-                target = doc.parent / path
+                target = (doc.parent / path).resolve() if path else doc
                 if not target.exists():
-                    errors.append(f"{doc.relative_to(ROOT)}:{lineno}: missing {path}")
-                elif re.fullmatch(r"\d\d", label) and target.suffix == ".md" and not target.name.startswith(label + "-"):
-                    errors.append(f"{doc.relative_to(ROOT)}:{lineno}: [{label}] points to {path}")
+                    errors.append(f"{rel}:{lineno}: missing {path}")
+                elif fragment and target.suffix == ".md":
+                    if target not in anchors:
+                        anchors[target] = heading_anchors(target)
+                    if fragment not in anchors[target]:
+                        errors.append(f"{rel}:{lineno}: no heading for {url}")
+        if in_display_math:
+            errors.append(f"{rel}: unclosed $$ display math block")
     if errors:
         sys.exit("\n".join(errors))
-    print(f"Checked local links in {len(docs)} documents and {len(numbers)} numbered plans")
+    print(f"Checked local links in {len(docs)} documents and {len(plan_files)} plans")
 
 
 def credits():

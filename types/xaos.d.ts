@@ -24,8 +24,11 @@ declare global {
   type EasingFunction = "linear" | "smoothInOut" | "cubicInOut" | "expoInOut";
 
   interface MorphOptions {
-    /** Duration in virtual-clock seconds. */
-    duration: number;
+    /**
+     * Duration in virtual-clock seconds. Defaults: `morphView` and `morphJulia` 2,
+     * `morphAngle` 1.5, `LineHandle.morphTo` 1.
+     */
+    duration?: number;
     /** Optional easing curve (defaults to `ease.smoothInOut`). */
     easing?: EasingFunction;
   }
@@ -65,7 +68,12 @@ declare global {
 
   interface LineHandle {
     readonly id: number;
-    morphTo(target: Partial<LineCoords>, options: MorphOptions): Promise<void>;
+    /**
+     * Morphs the line's alpha, its endpoints, or both. To move it, pass all four
+     * coordinates and repeat `mode`, which otherwise defaults to `"screen"`.
+     * `color` and `width` are ignored.
+     */
+    morphTo(target: Partial<LineCoords>, options?: MorphOptions): Promise<void>;
     remove(): void;
   }
 
@@ -90,7 +98,7 @@ declare global {
     setView(target: ViewTarget): Promise<void>;
     animateView(target: ViewTarget): Promise<void>;
     getView(): ViewState;
-    morphView(target: ViewTarget, options: MorphOptions): Promise<void>;
+    morphView(target: ViewTarget, options?: MorphOptions): Promise<void>;
     setFormula(id: string): Promise<void>;
     setUserFormula(expr: string): Promise<void>;
     setPlane(planeId: string): Promise<void>;
@@ -99,11 +107,12 @@ declare global {
     setParameterMode(): Promise<void>;
     setJuliaSeed(seed: JuliaSeed): Promise<void>;
     setJuliaPreviewSeed(seed: JuliaSeed): Promise<void>;
-    morphJulia(seed: JuliaSeed, options: MorphOptions): Promise<void>;
+    morphJulia(seed: JuliaSeed, options?: MorphOptions): Promise<void>;
     setZ0Offset(re: number, im: number): Promise<void>;
     setAngle(degrees: number): Promise<void>;
-    morphAngle(degrees: number, options: MorphOptions): Promise<void>;
+    morphAngle(degrees: number, options?: MorphOptions): Promise<void>;
     setAutoRotate(enabled: boolean, speedDeg?: number): Promise<void>;
+    /** Fixes the iteration limit. `null` restores automatic scaling with depth. */
     setMaxIterations(iterations: number | null): Promise<void>;
     setBailout(radiusSq: number): Promise<void>;
     setPeriodicity(enabled: boolean): Promise<void>;
@@ -111,12 +120,14 @@ declare global {
     setZoomCenter(x: string | number, y: string | number): Promise<void>;
     setContinuousZoom(direction: -1 | 0 | 1): Promise<void>;
     setZoomSpeed(multiplier: number): Promise<void>;
+    /** Unknown mode names are ignored. */
     setColoring(options: ColoringOptions): Promise<void>;
     setPalette(options: PaletteOptions): Promise<void>;
     /**
      * Enables or disables a filter by shortname.
      * Supported IDs: `"edge"`, `"edge2"`, `"emboss"`, `"3d"`, `"stereogram"`,
      * `"starfield"`, `"antialias"`, `"blur"`, `"rotate"`, `"dynres"`, `"palette"`.
+     * Unknown IDs are ignored.
      */
     setFilter(
       id:
@@ -137,6 +148,11 @@ declare global {
     loadScene(json: string): Promise<void>;
     toSceneJson(): string;
     waitComplete(): Promise<void>;
+    /**
+     * Restores the state that converted XaoS tutorials expect, not the studio defaults:
+     * 170 fixed iterations, squared bailout 4 and discrete coloring.
+     * Call `setMaxIterations(null)` afterwards before zooming deep.
+     */
     reset(): Promise<void>;
   };
 

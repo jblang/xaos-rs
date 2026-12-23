@@ -1,29 +1,25 @@
-# Performance Tuning Plan II — 60+ FPS Perturbation & HiDPI Frame Pipeline
+# Perturbation and HiDPI performance
 
-**Date:** 2026-12-21  
-**Status:** Partially Completed — Phases 1–3 implemented in commit `7c64aa0` (*Implement Phases 1-3 of performance-tuning-2*); Phase 4 pending  
-**Baseline Commit:** `aba4e24` (`Eliminate continuous zoom chugging after perturbation activates`, following `237e99e` `Implement performance tuning plan (phases 1-4)`)  
-**Related Docs:** [architecture.md](../architecture.md) · [algorithms.md](../algorithms.md) · [performance-tuning.md](performance-tuning.md) · [12-gpu-compute-backend.md](12-gpu-compute-backend.md)
+- **Date:** 2026-12-21
+- **Status:** Partially completed (Phases 1–3 implemented in commit `7c64aa0`, *Implement Phases 1-3 of performance-tuning-2*; Phase 4 pending)
+- **Baseline commit:** `aba4e24` (`Eliminate continuous zoom chugging after perturbation activates`, following `237e99e` `Implement performance tuning plan (phases 1-4)`)
+- **Related docs:** [Architecture guide](../architecture.md) · [Algorithm guide](../algorithms.md) · [First performance pass](complete/performance-tuning.md) · [GPU compute backend](gpu-compute-backend.md)
 
 This plan targets the remaining gap between moderate-depth perturbation zooming and native `f64` SIMD zooming on Retina/HiDPI displays—eliminating the **60 → 30 FPS vsync cliff** while preserving bit-exact iteration counts, native `1×` resolution when idle, and all core `xaos-core` invariants.
 
----
+## Contents
 
-## Table of Contents
+- [Context and `aba4e24` baseline diagnosis](#context-and-aba4e24-baseline-diagnosis)
+- [Phase 1: zero-spill 4→2→1 SIMD perturbation, interleaved orbits and inline BLA (Completed in `7c64aa0`)](#phase-1-zero-spill-421-simd-perturbation-interleaved-orbits-and-inline-bla-completed-in-7c64aa0)
+- [Phase 2: double-buffered vsync render-ahead pipelining (Completed in `7c64aa0`)](#phase-2-double-buffered-vsync-render-ahead-pipelining-completed-in-7c64aa0)
+- [Phase 3: incremental DP `TrueColor` reuse and zero-copy identity filter packing (Completed in `7c64aa0`)](#phase-3-incremental-dp-truecolor-reuse-and-zero-copy-identity-filter-packing-completed-in-7c64aa0)
+- [Phase 4: fractional `1.5×` `DynamicRes`, rejected approximations and new benchmarks (Pending)](#phase-4-fractional-15-dynamicres-rejected-approximations-and-new-benchmarks-pending)
+- [Core performance invariants and verification gates](#core-performance-invariants-and-verification-gates)
+- [Implementation results (`7c64aa0`)](#implementation-results-7c64aa0)
 
-1. [Context & `aba4e24` Baseline Diagnosis](#1-context--aba4e24-baseline-diagnosis)
-2. [Phase 1 — Zero-Spill 4→2→1 SIMD Perturbation, Interleaved Orbits & Inline BLA](#2-phase-1--zero-spill-421-simd-perturbation-interleaved-orbits--inline-bla)
-3. [Phase 2 — Double-Buffered Vsync Render-Ahead Pipelining](#3-phase-2--double-buffered-vsync-render-ahead-pipelining)
-4. [Phase 3 — Incremental DP `TrueColor` Reuse & Zero-Copy Identity Filter Packing](#4-phase-3--incremental-dp-truecolor-reuse--zero-copy-identity-filter-packing)
-5. [Phase 4 — Fractional `1.5×` `DynamicRes`, Rejected Approximations & New Benchmarks](#5-phase-4--fractional-15-dynamicres-rejected-approximations--new-benchmarks)
-6. [Core Performance Invariants & Verification Gates](#6-core-performance-invariants--verification-gates)
-7. [Implementation Results (`7c64aa0`)](#7-implementation-results-7c64aa0)
+## Context and `aba4e24` baseline diagnosis
 
----
-
-## 1. Context & `aba4e24` Baseline Diagnosis
-
-### 1.1 Prior Completed Work (`237e99e` & `aba4e24`)
+### Prior completed work (`237e99e` and `aba4e24`)
 
 - **Commit `237e99e`** (*"Implement performance tuning plan (phases 1-4)"*) delivered pre-blur `MotionBlur` caching, `fast_hypot` / rescaled early-handoff ordering, monomorphized general perturbation, Julia Explorer preview caching, reusable engine/btrace/stereogram scratch buffers, shared log-height filter plane, parallel RGBA8 packing, and `--speedtest-full`.
 - **Commit `aba4e24`** (*"Eliminate continuous zoom chugging after perturbation activates"*) eliminated the `190–750 ms` mid-zoom stalls and reference-orbit starvation by:
@@ -33,7 +29,7 @@ This plan targets the remaining gap between moderate-depth perturbation zooming 
   - Tightening deadline chunk sizes at `max_iterations >= 1500` (`chunk_rows = num_threads.max(8)`, `col_chunk = 8`) with `stride = 4` row/column interleaving.
   - Adding `#[cold] #[inline(never)]` scalar fallback wrappers, alignment-gated NaN-safe BLA pre-checks, and single fast-path event checks in `evaluate_4_samples_unscaled` / `evaluate_4_samples_rescaled`.
 
-### 1.2 Verified `aba4e24` Baseline Measurements
+### Verified `aba4e24` baseline measurements
 
 **`--speedtest` & `--speedtest-full` (800×600, 3 warm runs):**
 
@@ -65,11 +61,11 @@ This plan targets the remaining gap between moderate-depth perturbation zooming 
 - Identity `FilterPipeline` `out_pixels` `memcpy` (`16.4 MiB`): **`~0.40–0.60 ms`**
 - Parallel `pack_truecolor_to_rgba_parallel` + DP copy overhead: **`~0.80–1.5 ms`** + thread dispatch/scatter
 
-### 1.3 The 60 → 30 FPS Vsync Cliff
+### The 60 → 30 FPS vsync cliff
 
 On a 60 Hz vsync display, any frame whose total render + main-thread upload/presentation turnaround exceeds **`16.67 ms`** waits for the next vsync tick and drops straight to **`30 FPS`**. Even when a render finishes in `15.5 ms`, strict `max 1 in flight` serialization in `XaosApp` leaves all worker threads idle for `~2–3 ms` while the main thread wakes up, runs `egui`, and uploads the `16.4 MiB` texture—so frames between `14–22 ms` routinely get halved to 30 FPS.
 
-### 1.4 Root-Cause Evidence in ARM64 Codegen
+### Root-cause evidence in ARM64 codegen
 
 Inspecting the emitted `aarch64` assembly (`rustc -O --emit=asm`) for `PerturbationEvaluator::evaluate_4_samples_unscaled` exposed why single-threaded perturbation takes `34.5–38.1 ms` for `40,000` pixels at `4.67e-13` while raw `f64` (`MandelbrotEvaluator::evaluate_4_samples`) takes `21.4–21.7 ms`:
 
@@ -80,7 +76,7 @@ Inspecting the emitted `aarch64` assembly (`rustc -O --emit=asm`) for `Perturbat
   - Current `PerturbationEvaluator`: **`34.5–38.1 ms`**
   - Zero-spill 4→2→1 lockstep cascade + interleaved `[zr, zi]` slice: **`25.3–25.9 ms`** (**`1.35×–1.51×` faster**, **`0 / 40,000` iteration mismatches**, within ~18% of unrolled `f64`'s `21.5 ms`).
 
-### Expected Cumulative Impact (`2560×1600` Retina Perturbation Zoom)
+### Expected cumulative impact (`2560×1600` Retina perturbation zoom)
 
 | Phase | Target | Expected Savings | Status |
 | --- | --- | --- | --- |
@@ -90,13 +86,11 @@ Inspecting the emitted `aarch64` assembly (`rustc -O --emit=asm`) for `Perturbat
 | Phase 4 | Fractional `1.5×` `DynamicRes` + new `--speedtest-full` guardrails | Opt-in `2.25×` fewer px + regression coverage | Pending |
 | **Combined (Phases 1–3)** | Native `1×` `2560×1600` Retina perturbation zoom | **`~22.3 ms → ~17.7–18.6 ms/frame` (faster than `f64` @ every res)** | Completed (`7c64aa0`) |
 
----
-
-## 2. Phase 1 — Zero-Spill 4→2→1 SIMD Perturbation, Interleaved Orbits & Inline BLA *(Completed in `7c64aa0`)*
+## Phase 1: zero-spill 4→2→1 SIMD perturbation, interleaved orbits and inline BLA *(Completed in `7c64aa0`)*
 
 **Files:** `crates/xaos-core/src/fractal/{perturbation,orbit,bla,orbit_trace}.rs`
 
-### 1.1 Zero-Spill 4→2→1 Lockstep SIMD Cascade
+### Zero-spill 4→2→1 lockstep SIMD cascade
 
 Refactor `evaluate_4_samples_unscaled` and `evaluate_4_samples_rescaled` in `perturbation.rs` so the hot 4-lane loop has **zero** mask/stash/output state live:
 
@@ -111,7 +105,7 @@ Refactor `evaluate_4_samples_unscaled` and `evaluate_4_samples_rescaled` in `per
 3. **Cold 1-lane scalar tail:**
    - When a pair diverges or reaches `iter >= max_iter`, finish each lane via `#[cold] #[inline(never)]` `trace_unscaled_cold` / `trace_rescaled_cold`, preserving exact `outlived_escaped_ref` and `ExhaustionTracker` recording.
 
-### 1.2 Interleaved Reference-Orbit Layout (`orbit.rs`)
+### Interleaved reference-orbit layout (`orbit.rs`)
 
 - Replace split `z_re: Vec<f64>` + `z_im: Vec<f64>` on `ReferenceOrbit` with a contiguous interleaved buffer:
   ```rust
@@ -121,7 +115,7 @@ Refactor `evaluate_4_samples_unscaled` and `evaluate_4_samples_rescaled` in `per
 - Pre-slice `let z_slice = &self.orbit.z_re_im[..=ref_max];` once at loop entry so `let [zr, zi] = z_slice[ref_idx];` emits a single `ldp` pair load from one cache line with one bounds check.
 - Update all callers across `orbit.rs`, `bla.rs`, `perturbation.rs`, `orbit_trace.rs`, and unit tests.
 
-### 1.3 Inline `BlaTable` & `RealBlaTable` Level Descriptors + 48-Byte `BlaNode` (`bla.rs`)
+### Inline `BlaTable` and `RealBlaTable` level descriptors + 48-byte `BlaNode` (`bla.rs`)
 
 1. Replace heap-allocated `level_offsets: Vec<usize>` and `level_lens: Vec<usize>` on both `BlaTable` and `RealBlaTable` with fixed inline descriptors:
    ```rust
@@ -135,13 +129,11 @@ Refactor `evaluate_4_samples_unscaled` and `evaluate_4_samples_rescaled` in `per
    - Compute `node.r_z * node.r_z` inline inside `find_unscaled` (1 cycle; avoids precision loss / `f32` underflow at `1e-260` rescaled depths).
    - Keep `pub max_r_z_sq: f64` and `pub max_r_z: f64` on `BlaTable` so the single-compare outer fast-reject stays untouched.
 
-### 1.4 General Multi-Formula & Julia 4-Wide Perturbation Cleanup (`perturbation.rs`)
+### General multi-formula and Julia 4-wide perturbation cleanup (`perturbation.rs`)
 
 - Update `evaluate_4_samples_general` (`Mandel3..9`, `Mbar`, `BurningShip`, and Julia sets) to use interleaved `z_re_im` / `z_minus_z0` loads, inline `BlaTable`/`RealBlaTable` level lookups, and `#[cold] #[inline(never)]` scalar fallback wrappers.
 
----
-
-## 3. Phase 2 — Double-Buffered Vsync Render-Ahead Pipelining *(Completed in `7c64aa0`)*
+## Phase 2: double-buffered vsync render-ahead pipelining *(Completed in `7c64aa0`)*
 
 **Files:** `crates/xaos-desktop/src/gui/{app,tools,render_thread}.rs`
 
@@ -169,13 +161,11 @@ With `let render_in_flight = self.request_gen > self.last_completed_gen;` (`max 
    - A 2-deep pipelined interactive zoom stream keeps zero dropped/stalled generations and emits consecutive distinct frames.
    - Stopping the stream triggers the deferred settled refinement pass and clears `has_pending_work`.
 
----
-
-## 4. Phase 3 — Incremental DP `TrueColor` Reuse & Zero-Copy Identity Filter Packing *(Completed in `7c64aa0`)*
+## Phase 3: incremental DP `TrueColor` reuse and zero-copy identity filter packing *(Completed in `7c64aa0`)*
 
 **Files:** `crates/xaos-core/src/zoom/{mod,transfer,refine}.rs`, `crates/xaos-core/src/filters/mod.rs`, `crates/xaos-desktop/src/gui/render_thread.rs`
 
-### 3.1 Double-Buffered `prev_pixels` & Dirty-Line-Only `resolve_pixels`
+### Double-buffered `prev_pixels` and dirty-line-only `resolve_pixels`
 
 On `2560×1600` (`4.1M` pixels), continuous zoom reuses `~97.5%` of pixels via DP, yet `resolve_pixels()` currently re-runs palette LUT coloring over **100%** of `curr_samples` (`~0.85 ms` every frame).
 
@@ -192,7 +182,7 @@ On `2560×1600` (`4.1M` pixels), continuous zoom reuses `~97.5%` of pixels via D
 3. Correctness tests:
    - Add bit-for-bit parity assertions (`curr_pixels == full_resolve_reference`) across zoom-in, zoom-out, pan, X/Y symmetry mirroring, `update_max_iterations_smooth` interior refinement, active `SampleAux` modes, palette/phase changes, and interrupted gap-fill frames.
 
-### 3.2 Zero-Copy Identity `FilterPipeline` Passthrough & RGBA8 Packing Audit
+### Zero-copy identity `FilterPipeline` passthrough and RGBA8 packing audit
 
 When no filters are active and `mapping.is_identity_image_stage()` is true, `apply_full_frame_dt_cancellable` currently executes a redundant `out_pixels.copy_from_slice(engine.pixels())` (`16.4 MiB` at Retina / `33.2 MiB` at 4K, **`~0.4–0.9 ms`**) right before `pack_truecolor_to_rgba_parallel` reads `out_pixels` again.
 
@@ -212,11 +202,9 @@ When no filters are active and `mapping.is_identity_image_stage()` is true, `app
    - If `pipeline.passthrough_if_identity(mapping)` returns `true`, skip `out_pixels.resize(...)` and `apply_full_frame_dt_cancellable(...)` entirely, and call `pack_truecolor_to_rgba_parallel(engine.pixels(), &mut rgba, engine.worker_pool())` directly (saving one full-frame read+write pass and keeping `out_pixels` unallocated on default views).
 3. Audit `pack_truecolor_slice` assembly on `aarch64` / `x86_64` to verify the 8-pixel unrolled `((px << 8) | 0xFF).to_be_bytes()` loop auto-vectorizes cleanly to SIMD `shl` + `orr` + `rev` stores.
 
----
+## Phase 4: fractional `1.5×` `DynamicRes`, rejected approximations and new benchmarks *(Pending)*
 
-## 5. Phase 4 — Fractional `1.5×` `DynamicRes`, Rejected Approximations & New Benchmarks *(Pending)*
-
-### 4.1 Intermediate `1.5×` (`2/3` Scale) `DynamicRes` Step
+### Intermediate `1.5×` (`2/3` scale) `DynamicRes` step
 
 **Files:** `crates/xaos-core/src/filters/{dynamic_res,mod}.rs`
 
@@ -226,7 +214,7 @@ When users opt into `DynamicRes` (for ultra-deep `50k+` iter spots or 5K/6K disp
 - At `2560×1600`, `1.5×` renders **`1707×1067`** (`1.82M` px = **`2.25×` fewer pixels**, cutting a `22 ms` frame to `~10 ms`) with substantially sharper detail than `2.0×`, snapping immediately back to native `1.0×` when settled (`INTERACTIVE_SETTLE_DELAY = 45 ms`).
 - Keep `DynamicRes` opt-in (`enabled: false` by default) so Phases 1–3 deliver native `1×` 60 FPS without resolution scaling.
 
-### 4.2 Evaluated & Intentionally Rejected Approximations
+### Evaluated and intentionally rejected approximations
 
 Recorded here so future tuning passes do not re-investigate dead ends:
 
@@ -236,7 +224,7 @@ Recorded here so future tuning passes do not re-investigate dead ends:
 | **Viewport-bound triangle-inequality BLA without `r_c`** (`(y.r_z - \|B_x\|·dc_bound) / \|A_x\|`) | `43.9 ms` vs. `36.0 ms`, tree collapsed `9 → 6` levels, **`309 / 40,000` iter mismatches** | Worst-case corner `dc_bound` kills upper BLA levels that interior/center pixels could safely use. |
 | **Naive `f64` perturbation periodicity** (`\|z_n - z_ref\| < pixel_step` or `\|\prod 2 z_m\| < eps`) | False black interior pixels on exterior passes near `z = 0`; precision loss below `1e-15` | `Z_n + δz_n` loses relative accuracy past `f64` ULP of `Z_n = O(1)`; neighbor solid guessing already skips ~95% of interior pixels in `O(1)`. If dense deep-minibrot interior speedup is needed later, implement exact hyperbolic-ball / reference-attractor detection as its own isolated feature. |
 
-### 4.3 New `--speedtest-full` Regression Guardrails
+### New `--speedtest-full` regression guardrails
 
 **File:** `crates/xaos-desktop/src/gui/speedtest.rs`
 
@@ -247,9 +235,7 @@ Add two workloads to `--speedtest-full` (leaving default `--speedtest` fast and 
 | **`Pert+Rebase (4.67e-13)`** | Moderate-depth unscaled perturbation (`40k` packet grid, `max_iter = 3048`, ~50% post-BLA single steps + 2 Zhuoran rebases) — catches NEON/AVX2 register-spill regressions that `1e-40` (mostly BLA skips) hides. | `≤ 26 ms` (1 thr, `≥ 1.35×` vs. `aba4e24`) |
 | **`Retina DP+Pack (2560x1600)`** | End-to-end 20-frame continuous zoom (`0.976` step) at `span = 4.668987e-13`, combining DP reuse + incremental `resolve_pixels` + identity `pack_truecolor_to_rgba_parallel`. | **`< 14 ms/frame` (`> 70 FPS`)** |
 
----
-
-## 6. Core Performance Invariants & Verification Gates
+## Core performance invariants and verification gates
 
 Every phase in this plan must preserve:
 
@@ -266,20 +252,18 @@ Every phase in this plan must preserve:
    - `cargo check -p xaos-desktop --no-default-features` and `cargo check -p xaos-desktop --features gui`.
    - 3 warm runs each of `./target/release/xaos-rs --speedtest` and `./target/release/xaos-rs --speedtest-full` confirming zero regressions vs. `aba4e24`.
 
----
-
-## 7. Implementation Results (`7c64aa0`)
+## Implementation results (`7c64aa0`)
 
 Phases 1–3 landed in commit `7c64aa0` (*Implement Phases 1-3 of performance-tuning-2*, 11 files changed, `+1,607 / -644` including this plan). **Phase 4 (`1.5×` `DynamicRes` and the two new `--speedtest-full` workloads) remains pending.**
 
-### Key Implementation Notes
+### Key implementation notes
 
 - **Phase 1:** Converted `ReferenceOrbit` to interleaved `z_re_im: Vec<[f64; 2]>` / `z_minus_z0: Vec<[f64; 2]>`, replaced heap BLA level metadata with inline `levels: [(u32, u32); MAX_BLA_LEVELS]` (`MAX_BLA_LEVELS = 24`), compacted `BlaNode` to 48 B, and rewrote `evaluate_4_samples_unscaled` / `evaluate_4_samples_rescaled` with zero-spill 4→2→1 lockstep SIMD cascades and cold 1-lane tail wrappers.
 - **Phase 2:** Enabled `MAX_IN_FLIGHT_ZOOM_GENS = 2` in `crates/xaos-desktop/src/gui/app.rs` and added `render_worker_pipelined_2_deep_stream_advances_and_settles_cleanly` in `crates/xaos-desktop/src/gui/render_thread.rs`.
 - **Phase 3:** Added `prev_pixels`, `dirty_rows`, `dirty_cols`, incremental span-copy/mirror/gap-fill pixel reuse in `crates/xaos-core/src/zoom/{mod,transfer}.rs`, bit-for-bit parity test `incremental_pixel_resolve_matches_full_resolve_bit_for_bit`, and `FilterPipeline::passthrough_if_identity(mapping)`.
   - **4K `discrete_zero_phase` gate:** Full parallel `resolve_pixels()` costs `0.73–1.42 ms` on single-LUT discrete zero-phase coloring vs. `3.67–7.07 ms` on smooth/phase-cycled/non-fast-path coloring. Gating `incremental_pixels` off when `discrete_zero_phase` is true eliminated an initial `+0.7 ms` 4K DP regression and beat `aba4e24` by `0.7–1.2 ms`.
 
-### `--speedtest-full` Comparison (`aba4e24` vs. `7c64aa0`, 3 warm runs)
+### `--speedtest-full` comparison (`aba4e24` vs. `7c64aa0`, 3 warm runs)
 
 | Workload | `aba4e24` | `7c64aa0` | Change |
 | --- | --- | --- | --- |
@@ -292,7 +276,7 @@ Phases 1–3 landed in commit `7c64aa0` (*Implement Phases 1-3 of performance-tu
 | `4K RGBA pack` | `0.91–0.98 ms/frame` (`32.2–34.8 GiB/s`) | **`0.89 ms/frame` (`35.4–35.6 GiB/s`)** | Faster |
 | `BigFixed` orbit (`1e-220`, 20k) | `6.65–6.89 ms` (`2.90–3.01 Miter/s`) | **`6.50–6.60 ms` (`3.03–3.08 Miter/s`)** | Slightly faster |
 
-### Interactive Zoom Results at `(-1.156961128768182253413, -0.302246083762273795121)` (`step = 0.976`, 20 frames)
+### Interactive zoom results at `(-1.156961128768182253413, -0.302246083762273795121)` (`step = 0.976`, 20 frames)
 
 | Resolution | Mode | `f64` (pre-pert) `zoom` / `zoom+pack` | `Pert @ 4.67e-13` `zoom` / `zoom+pack` | `Pert` vs `f64` |
 | --- | --- | --- | --- | --- |

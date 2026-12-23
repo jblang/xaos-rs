@@ -1,12 +1,12 @@
-# Plan 03: Coloring Modes & Palette System
+# Coloring modes and palettes
 
 - **Status:** Completed
-- **XaoS References:** `src/engine/formulas.cpp` (`incolorname`, `outcolorname`, `tcolorname`), `docalc.h`, `src/util/palette.cpp`
-- **Dependencies:** [01](01-desktop-gui-and-i18n.md) (UI expansion), [02](02-formula-engine-and-fractal-library.md) (`FractalSpec`, `FormulaKernel`)
-- **Target Modules:** `crates/xaos-core/src/palette/`, `crates/xaos-desktop/src/gui/inspector/color_editor.rs`
-- **Cargo Features:** default (pure `std`), optional `config` (`serde`, `toml`) for palette file I/O
+- **XaoS references:** `src/engine/formulas.cpp` (`incolorname`, `outcolorname`, `tcolorname`), `docalc.h`, `src/util/palette.cpp`
+- **Dependencies:** [Desktop studio and localization](desktop-gui-and-i18n.md) (UI expansion), [Formula engine and fractal library](formula-engine-and-fractal-library.md) (`FractalSpec`, `FormulaKernel`)
+- **Target modules:** `crates/xaos-core/src/palette/`, `crates/xaos-desktop/src/gui/inspector/color_editor.rs`
+- **Cargo features:** default (pure `std`), optional `config` (`serde`, `toml`) for palette file I/O
 
-## 1. Scope & XaoS Legacy Baseline
+## Scope and XaoS legacy baseline
 
 `xaos-rs` currently provides 3 fixed truecolor presets (`XaoS`, `Ocean Fire`, `Electric Ice`), discrete vs. continuous potential smooth coloring, and live forward palette cycling. XaoS additionally supports:
 
@@ -18,12 +18,13 @@
   `black`, `re*im sin(re^2) angle`, `sin(re) sin(im) sin(square)`, `hsv`, `hsv2`, `cos(re^c) cos(im^2) cos(square)`, `abs(re^2) abs(im^2) abs(square)`, `re*im re*re im*im`, `abs(im*cim) abs(re*cre) abs(re*cim)`, `abs(re*im-csqr) abs(re^2-csqr) abs(im^2-csqr)`, `angle angle2 angle`, `disable`, `simple red`, `simple blue`
 - **Palette management:** Seeded procedural generation (algorithms 0, 1, 2), forward and reverse color cycling (`y` / `Y`), configurable cycling speed, manual palette shift (`+` / `-` / arbitrary offset), custom 31-stop RGB editing, and palette config load/save.
 
-### Legacy Limitations in XaoS
+### Legacy limitations in XaoS
+
 - Coloring calculations are baked into the pixel buffer as 8/16/24/32-bit integers via `safeinterpol` bit-mask macros, forcing a full fractal recalculation whenever the user switches coloring modes.
 - Interpolating stops strictly in sRGB produces muddy, desaturated midtones (e.g., green ↔ red passing through brown/gray).
 - Random palettes use a single global LCG state with no perceptual contrast guarantees.
 
-## 2. Modernized Design & Improvements
+## Modernized design and improvements
 
 - **Opt-in `SampleAux` SoA buffer**: Keep the hot `FractalSample` strictly **8 bytes** (`iter: u32, smooth_frac: f32`) for the common `iter`/`smooth`/`smooth log` modes. Allocate a parallel optional `SampleAux` SoA buffer (`z_re: Vec<f32>`, `z_im: Vec<f32>`, `c_re: Vec<f32>`, `c_im: Vec<f32>`, optional `dist_est: Vec<f32>`) *only* when the active in/out/truecolor mode requires final orbit state. Switching among any compatible modes remains **instant (zero fractal recomputation)**.
 - **Modern Distance Estimation (DE)**: Add optional analytic derivative tracking ($dz/dc$ in `f64`, or running derivative in perturbation mode) for crisp boundary filaments:
@@ -36,7 +37,7 @@
 - **Arbitrary-stop gradients**: Support any number of color stops with explicit normalized positions `[0.0, 1.0]` (while seamlessly importing/exporting XaoS's 31-stop format).
 - **Safe RGB blending**: Replace `safeinterpol` mask macros with pure-`std` `u32` fixed-point blending and parallel `resolve_pixels` via `WorkerPool`.
 
-## 3. Recommended Rust Crates & Alternatives
+## Recommended Rust crates and alternatives
 
 | Choice | Recommendation | Cargo Feature | Rationale & Alternatives |
 | --- | --- | --- | --- |
@@ -44,7 +45,7 @@
 | Palette PRNG | **Pure `std`** (`SplitMix64` + XaoS LCG) | default | Deterministic, reproducible across platforms with no dependency overhead. |
 | Palette config files | **`serde` + `toml`** (with legacy XaoS `.pal` parser) | `config` | Clean human-readable palette presets while preserving XaoS custom palette import/export. |
 
-## 4. Proposed Rust Architecture & APIs
+## Proposed Rust architecture and APIs
 
 - `src/palette/mod.rs` — `FractalSample`, `SampleAux`, `ColoringSpec`, `OutColorMode`, `InColorMode`, `TrueColorMode`, `PaletteSpec`.
 - `src/palette/lut.rs` — `TrueColorPalette` (Lemire fastmod, `cycle_len`, arbitrary stops, `InterpolationSpace::Srgb | LinearSrgb | Oklch`).
@@ -59,19 +60,20 @@ Integration points:
 - **Degree-$p$ smooth escape & `smooth` vs. `smooth log`:** Generalize `exterior_smooth_with_log` to accept the formula's degree $p$ (dividing by $\log_2(p)$ for Multibrots `mandel3..9`) and implement XaoS's separate `smooth` and `smooth log` transfer curves.
 - **Solid-guessing & `btrace` gating (critical correctness rule):** Whenever `ColoringSpec::needs_aux()` is true (any non-zero `incoloring`, `biomorphs`, `binary decomposition`, or `truecolor`), **disable both `btrace` flat-band fills and 7-neighbor integer-`iter` solid guessing in `rows.rs`/`cols.rs`** so interior/continuous details are never smeared into flat blocks.
 
-### UI Integration (Expanding Plan 01)
-- Registers incoloring, outcoloring, truecolor, distance estimation, and palette generator/shift/reverse-cycle commands in Plan [01](01-desktop-gui-and-i18n.md)'s `CommandRegistry`.
-- Replaces Plan 01's `color_basic.rs` inside the **`Color` Inspector tab** with an Ultra Fractal-style visual Gradient Editor (`src/gui/inspector/color_editor.rs`): draggable stops, midpoints, RGB/Oklch picker, density/repeat/offset sliders, procedural seed dice, cycling speed/direction, swatch presets, and palette load/save.
+### UI integration
 
-## 5. Implementation Phases
+- Registers incoloring, outcoloring, truecolor, distance estimation, and palette generator/shift/reverse-cycle commands in the [desktop studio plan](desktop-gui-and-i18n.md)'s `CommandRegistry`.
+- Replaces the desktop studio plan's `color_basic.rs` inside the **`Color` Inspector tab** with an Ultra Fractal-style visual Gradient Editor (`src/gui/inspector/color_editor.rs`): draggable stops, midpoints, RGB/Oklch picker, density/repeat/offset sliders, procedural seed dice, cycling speed/direction, swatch presets, and palette load/save.
+
+## Implementation phases
 
 1. Split `src/palette.rs` into `src/palette/` submodules; add reverse cycling, arbitrary shift, signed speed, and Oklch interpolation.
 2. Add XaoS procedural palette generators (algorithms 0/1/2) + modern Oklch harmonic generator + 31-stop custom palette import/export.
 3. Add optional `SampleAux` SoA buffer wired through `ZoomEngine` copy/symmetry/keyframe paths (zero cost when disabled).
 4. Implement all 12 outcoloring modes, 11 incoloring modes, and 14 truecolor transfer modes.
-5. Add analytic Distance Estimation (DE) tracking for Mandelbrot, Multibrots, and Julia sets, and upgrade Plan 01's `Color` tab to `color_editor.rs` with coloring commands in `CommandRegistry`.
+5. Add analytic Distance Estimation (DE) tracking for Mandelbrot, Multibrots, and Julia sets, and upgrade the desktop studio plan's `Color` tab to `color_editor.rs` with coloring commands in `CommandRegistry`.
 
-## 6. Testing & Verification
+## Testing and verification
 
 - **Zero-overhead invariant**: Assert `size_of::<FractalSample>() == 8` and confirm `SampleAux` allocates 0 bytes in default `smooth`/`iter` mode.
 - **Mode parity**: Test each in/out/truecolor mode on known reference `(iter, z, c)` samples against XaoS's `docalc.h` formulas; guard division-by-zero (`real/imag` when `imag == 0`) and `NaN`s.

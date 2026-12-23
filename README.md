@@ -11,7 +11,7 @@ A Rust fractal explorer with smooth real-time zooming, 32 built-in formulas, dee
 
 ## Run
 
-Already have Rust and a checkout? Run `cargo run --release` from the repository root. For everyday commands, see [A hapless human’s guide to surviving without AI](docs/survival-guide.md).
+Already have Rust and a checkout? Run `cargo run --release` from the repository root. For everyday commands, see [A hapless human’s guide to surviving without AI](docs/cheat-sheet.md).
 
 ### First desktop launch
 
@@ -48,7 +48,7 @@ With rustup and Python installed, run these commands from the repository root. T
 
 Open <http://127.0.0.1:8080> in a WebGL2 browser. Press Ctrl+C in the terminal to stop the server. The single-threaded browser studio shares navigation, formula controls, palettes, effects and galleries. Scripting, export and persistent preferences are desktop features. See [browser setup, direct Trunk commands and limitations](crates/xaos-web/README.md).
 
-## Start Exploring
+## Start exploring
 
 Hold the left mouse button to zoom toward the cursor, or scroll to zoom in smaller steps. Use the Inspector to choose a fractal, edit its palette, and add effects.
 
@@ -69,11 +69,11 @@ Hold the left mouse button to zoom toward the cursor, or scroll to zoom in small
 | Space | Stop auto-zoom. |
 | `Cmd/Ctrl+Q` | Quit. |
 
-Try **Examples** in the Inspector, choose a thumbnail, press `P` to change its palette and zoom toward a detail. On desktop, press `Cmd/Ctrl+S` to save a scene and `Cmd/Ctrl+O` to reopen it. [Bookmarks and preferences](docs/usage.md#bookmarks-and-preferences) are stored separately.
+Try **Examples** in the Inspector, choose a thumbnail, press `P` to change its palette and zoom toward a detail. On desktop, press `Cmd/Ctrl+S` to save a scene and `Cmd/Ctrl+O` to reopen it. [Bookmarks and preferences](docs/user-guide.md#bookmarks-and-preferences) are stored separately.
 
 On desktop, open **Help → Tutorials** for a guided introduction. The `Export` tab provides scripts, session recording, full-quality PNG export and offline animation/video rendering. Drop an exported PNG back into the studio to recover its embedded scene.
 
-## Try an Example
+## Try an example
 
 ```bash
 # Open a bundled scene
@@ -88,14 +88,15 @@ cargo run --release -- --help
 
 You can also open scenes and scripts through the file dialog (`Cmd/Ctrl+O`) or drag them into the window.
 
-## More Documentation
+## More documentation
 
-- [Usage guide](docs/usage.md): all controls, CLI options, scenes, and JavaScript examples.
-- [Fractal formulas](docs/formulas.md): mathematical equations and references for all 32 formulas and 7 planes.
-- [Architecture and development](docs/architecture.md) includes the module map, rendering lifecycle, build features and [common development tasks](docs/architecture.md#common-development-tasks).
-- [Rendering algorithms](docs/algorithms.md): mathematical details and engine optimizations.
+- [User guide](docs/user-guide.md): all controls, CLI options, scenes, and JavaScript examples.
+- [Formula reference](docs/formulas.md): mathematical equations and references for all 32 formulas and 7 planes.
+- [Architecture guide](docs/architecture.md): module map, rendering lifecycle, export design, limits and build features.
+- [Development guide](docs/development.md): engineering rules, [common tasks](docs/development.md#common-development-tasks), checks and benchmarks.
+- [Algorithm guide](docs/algorithms.md): mathematical details and engine optimizations.
 - [Roadmap](docs/plans/README.md): implementation plans and future work.
-- [Agent instructions](AGENTS.md) and [development workflows](docs/agent-workflows.md) cover verification, review and regeneration.
+- [Agent instructions](AGENTS.md) and [agent workflow guide](docs/agent-workflows.md): how AI agents scope, verify and deliver changes.
 
 ## License
 

@@ -1,13 +1,11 @@
-# Code Review & Remediation Plan
+# Code review remediation
 
-**Date:** 2026-12-20  
-**Status:** Completed (Phases 0–6 implemented in commit `7ede824` — *Implement code review remediation across core and desktop (Phases 0-6)*; followed by [code-review-remediation-2.md](code-review-remediation-2.md))  
-**Scope:** Full workspace review (~53,024 LOC across `crates/xaos-core`, `crates/xaos-desktop`, and `types/xaos.d.ts`), cross-checked against the original `XaoS/` C++ sources  
-**Constraint:** Zero performance regressions (all changes must preserve or improve framebuffer, SIMD, perturbation/BLA, and DP throughput)
+- **Date:** 2026-12-20
+- **Status:** Completed (Phases 0–6 implemented in commit `7ede824` — *Implement code review remediation across core and desktop (Phases 0-6)*; followed by the [code review follow-up](code-review-follow-up.md))
+- **Scope:** Full workspace review (~53,024 LOC across `crates/xaos-core`, `crates/xaos-desktop`, and `types/xaos.d.ts`), cross-checked against the original `XaoS/` C++ sources
+- **Constraint:** Zero performance regressions (all changes must preserve or improve framebuffer, SIMD, perturbation/BLA, and DP throughput)
 
----
-
-## Executive Summary
+## Executive summary
 
 A full line-by-line review was conducted across six subsystems:
 1. Math, zooming, boundary tracing, and threading (`bigfixed.rs`, `viewport.rs`, `btrace.rs`, `zoom/`)
@@ -17,7 +15,7 @@ A full line-by-line review was conducted across six subsystems:
 5. Navigation, overlays, JSON scenes, and core scripting (`nav/`, `overlay/`, `scene/`, `scripting/`)
 6. Desktop frontend, Boa runtime, commands, bundled assets, and i18n (`crates/xaos-desktop/`)
 
-### Verified Baseline
+### Verified baseline
 
 | Check | Result |
 | --- | --- |
@@ -27,19 +25,19 @@ A full line-by-line review was conducted across six subsystems:
 | `unsafe` footprint | Confined solely to `crates/xaos-core/src/zoom/worker_pool.rs` (12 occurrences — audited in full in Phase 0) |
 | `#[allow(clippy::too_many_arguments)]` | 37 occurrences across workspace (including 1 unnecessary allow in `zoom/cols.rs:73`) |
 
-### Phase Overview
+### Phase overview
 
 | Phase | Focus | Severity | Subsystems | Net Performance Impact | Status |
 | --- | --- | --- | --- | --- | --- |
-| [Phase 0](#phase-0--soundness-deadlocks-panics--data-loss-critical--p0) | Soundness, deadlocks, panics & data loss | Critical (P0) | `worker_pool`, `render_thread`, `boa_runtime`, `scene/json`, `palette/lut`, `filters`, `prefs_dialog` | Neutral | Completed (`7ede824`) |
-| [Phase 1](#phase-1--deep-zoom-perturbation-reference-orbit-bla--bigfixed-correctness-critical--high) | Deep-zoom perturbation, orbit, BLA & `BigFixed` correctness | Critical / High | `perturbation`, `orbit`, `bla`, `bigfixed` | Neutral to faster (`hypot` outside loops, `u`-space compare) | Completed (`7ede824`) |
-| [Phase 2](#phase-2--zoom-engine-boundary-tracing--fractal-formula-parity-with-xaos-critical--high) | Zoom engine, boundary tracing & XaoS formula parity | Critical / High | `zoom/`, `btrace`, `fractal/symmetry`, `fractal/kernels/`, `orbit_trace`, `julia_preview` | Neutral to faster (fixed symmetry pairing) | Completed (`7ede824`) |
-| [Phase 3](#phase-3--palette-coloring-modes--image-filter-pipeline-parity-high--medium) | Palette, coloring modes & filter pipeline parity | High / Medium | `filters/`, `palette/` | Faster (skips wasted AA on Stereogram/Starfield) | Completed (`7ede824`) |
-| [Phase 4](#phase-4--navigation-overlays-sceneconfig-io-scripting--desktop-ux-correctness-high--medium) | Navigation, rotation, overlays, I/O, scripting & UI correctness | High / Medium | `nav/`, `overlay/`, `scene/`, `scripting/`, `xaos-desktop/` | Neutral to faster (debounced seek, clamped `dt`) | Completed (`7ede824`) |
-| [Phase 5](#phase-5--zero-regression-performance-improvements--allocation-elimination) | Hot-path & per-frame allocation elimination | Medium | Core engine, filters, palette, UI loop | **Significantly faster & lower GC/alloc pressure** | Completed (`7ede824`) |
-| [Phase 6](#phase-6--deduplication-dead-code-pruning--rust-idioms--clippy-hygiene) | Zero-cost deduplication, dead-code pruning & Clippy cleanliness | Low / Medium | Workspace-wide | Faster (`perturbation.rs` monomorphization removes per-iter `match`) | Completed (`7ede824`) |
+| [Phase 0](#phase-0-soundness-deadlocks-panics-and-data-loss-critical--p0) | Soundness, deadlocks, panics & data loss | Critical (P0) | `worker_pool`, `render_thread`, `boa_runtime`, `scene/json`, `palette/lut`, `filters`, `prefs_dialog` | Neutral | Completed (`7ede824`) |
+| [Phase 1](#phase-1-deep-zoom-perturbation-reference-orbit-bla-and-bigfixed-correctness-critical--high) | Deep-zoom perturbation, orbit, BLA & `BigFixed` correctness | Critical / High | `perturbation`, `orbit`, `bla`, `bigfixed` | Neutral to faster (`hypot` outside loops, `u`-space compare) | Completed (`7ede824`) |
+| [Phase 2](#phase-2-zoom-engine-boundary-tracing-and-fractal-formula-parity-with-xaos-critical--high) | Zoom engine, boundary tracing & XaoS formula parity | Critical / High | `zoom/`, `btrace`, `fractal/symmetry`, `fractal/kernels/`, `orbit_trace`, `julia_preview` | Neutral to faster (fixed symmetry pairing) | Completed (`7ede824`) |
+| [Phase 3](#phase-3-palette-coloring-modes-and-image-filter-pipeline-parity-high--medium) | Palette, coloring modes & filter pipeline parity | High / Medium | `filters/`, `palette/` | Faster (skips wasted AA on Stereogram/Starfield) | Completed (`7ede824`) |
+| [Phase 4](#phase-4-navigation-overlays-sceneconfig-io-scripting-and-desktop-ux-correctness-high--medium) | Navigation, rotation, overlays, I/O, scripting & UI correctness | High / Medium | `nav/`, `overlay/`, `scene/`, `scripting/`, `xaos-desktop/` | Neutral to faster (debounced seek, clamped `dt`) | Completed (`7ede824`) |
+| [Phase 5](#phase-5-zero-regression-performance-improvements-and-allocation-elimination) | Hot-path & per-frame allocation elimination | Medium | Core engine, filters, palette, UI loop | **Significantly faster & lower GC/alloc pressure** | Completed (`7ede824`) |
+| [Phase 6](#phase-6-deduplication-dead-code-pruning-and-rust-idioms--clippy-hygiene) | Zero-cost deduplication, dead-code pruning & Clippy cleanliness | Low / Medium | Workspace-wide | Faster (`perturbation.rs` monomorphization removes per-iter `match`) | Completed (`7ede824`) |
 
-### Performance Guardrails & Verification Protocol
+### Performance guardrails and verification protocol
 
 1. **Before Phase 0**, capture a release baseline:
    ```bash
@@ -53,11 +51,10 @@ A full line-by-line review was conducted across six subsystems:
    - Keep the `dz_mag2 < bla_max_r_z_sq` fast-reject check ahead of `BlaTable` memory loads.
    - Keep `MandelbrotEvaluator` (`standard.rs`) 8×-unrolled pre-chunk rollback loop intact and enum-dispatched (`FormulaEvaluator::MandelFast`).
 
----
+## Phase 0: soundness, deadlocks, panics and data loss (critical / P0)
 
-## Phase 0 — Soundness, Deadlocks, Panics & Data Loss (Critical / P0)
+### 0.1 `worker_pool.rs` unsafe soundness and spawn-failure deadlock
 
-### 0.1 `worker_pool.rs` Unsafe Soundness & Spawn-Failure Deadlock
 - **Files:** `crates/xaos-core/src/zoom/worker_pool.rs:136-150, 153, 176, 247-338, 374`
 - **Full `unsafe` audit findings:**
   1. `unsafe impl Send for ActiveJob` (`:44`): sound — serialized by `Mutex`, `TaskFn: Sync`, dereferenced only while `remaining > 0`.
@@ -74,7 +71,8 @@ A full line-by-line review was conducted across six subsystems:
   - Construct `WaitGuard` before `remaining.store(...)` / `notify_all()`.
   - Fix stale safety comment at `:374` (`in_flight` → `remaining`).
 
-### 0.2 `RenderWorker::drop` Condvar Lost-Wakeup Deadlock
+### 0.2 `RenderWorker::drop` Condvar lost-wakeup deadlock
+
 - **File:** `crates/xaos-desktop/src/gui/render_thread.rs:182-192` vs `:230-254`
 - **Issue:** `Drop::drop` stores `self.shutdown = true` and calls `cvar.notify_all()` **without locking `self.pending.0`**. If the worker thread just observed `shutdown == false` and has not yet entered `cvar.wait(slot)`, the wakeup is lost and `handle.join()` deadlocks on application exit.
 - **Zero-regression fix:**
@@ -95,7 +93,8 @@ A full line-by-line review was conducted across six subsystems:
   }
   ```
 
-### 0.3 `BoaScriptRuntime` Cross-Realm Corruption, `RefCell` Panic, Swallowed Async Errors & API Mismatch
+### 0.3 `BoaScriptRuntime` cross-realm corruption, `RefCell` panic, swallowed async errors and API mismatch
+
 - **Files:** `crates/xaos-desktop/src/scripting/boa_runtime.rs:647-651, 1357-1388, 1653-1656, 1792-1812, 1925-2041`, `types/xaos.d.ts:100`
 - **Issues:**
   1. **Cross-realm `Context` corruption & Promise leak (`:1653-1656, 1932, 1955-2041`):** `script_ctx` and `repl_ctx` share one `BridgeState`. Awaiting `sleep()`/`morphView()` in the JS Console inserts `repl_ctx` `ResolvingFunctions` into `bridge.pending_resolvers`; later `tick()` invokes them inside `script_ctx`, risking cross-realm corruption/panics. With no script running, REPL resolvers leak forever. Calling `xaos.reset()` in REPL also wipes the running script's clock and `cached_lines`.
@@ -106,14 +105,16 @@ A full line-by-line review was conducted across six subsystems:
   - Isolate `BridgeState` (`pending_resolvers`, `clock`, `cached_lines`) per context (`script_ctx` vs `repl_ctx`), sharing only the log buffer; reject or explicitly handle clock-based awaits in REPL when no clock is driving it.
   - Return a `bool` (`found`) from `with_bridge` in `make_line_handle` and invoke `resolvers.resolve.call(...)` after releasing `RefMut`.
   - Store the top-level `JsPromise` on `BoaScriptRuntime` and inspect `promise.state()` for `PromiseState::Rejected(reason)` after `ctx.run_jobs()` in both `load_script_inner` (return `Err`) and `tick` (record `last_error`, log, notify, stop).
-  - Either remove `xaos.setUserFormula` from `types/xaos.d.ts:100` until Plan 09 lands, or register a stub that returns a rejected Promise with a clear `"User formulas are not yet implemented"` error.
+  - Either remove `xaos.setUserFormula` from `types/xaos.d.ts:100` until the formula compiler plan lands, or register a stub that returns a rejected Promise with a clear `"User formulas are not yet implemented"` error.
 
-### 0.4 Unbounded Recursion DoS in JSON Parser
+### 0.4 Unbounded recursion DoS in JSON parser
+
 - **File:** `crates/xaos-core/src/scene/json.rs:380-427`
 - **Issue:** `Parser::parse_array` and `Parser::parse_object` recurse unconditionally through `parse_value()`; ~10k–50k nested `[` or `{` triggers a stack overflow.
 - **Zero-regression fix:** Add `depth: usize` to `Parser` with `const MAX_JSON_DEPTH: usize = 128;`, returning `Err("JSON nesting depth limit exceeded")` on overflow.
 
-### 0.5 Palette & Stereogram Panics + Filter Slice Bounds Guards
+### 0.5 Palette and stereogram panics + filter slice bounds guards
+
 - **Files:**
   - `crates/xaos-core/src/palette/lut.rs:212-249`
   - `crates/xaos-core/src/filters/stereogram.rs:64, 78-80`
@@ -128,21 +129,22 @@ A full line-by-line review was conducted across six subsystems:
   - Sanitize all filter config floats with `.is_finite()` prior to `.clamp()`.
   - Add explicit dimension and slice-length guards (and slice `&src[..len]` / `&mut dst[..len]`) in `apply_full_frame_dt`, all `SampleFilter`s, `dynamic_res.rs`, and `rotate.rs`.
 
-### 0.6 Bookmark Persistence Data Loss
+### 0.6 Bookmark persistence data loss
+
 - **Files:** `crates/xaos-desktop/src/gui/app.rs:251-260`, `crates/xaos-desktop/src/gui/prefs_dialog.rs:208`
 - **Issue:** `persist_cb` writes updated bookmarks directly to disk without updating `XaosApp.user_config.bookmarks`. Later saving Preferences writes the stale startup `user_config.bookmarks`, silently wiping all bookmarks added during the session. The fallback `if cfg.bookmarks.is_empty() && !persist_base.bookmarks.is_empty() { cfg = persist_base.clone(); }` also clobbers saved preference edits if the user deleted all bookmarks and added one back.
 - **Zero-regression fix:** Share `Arc<Mutex<Vec<Bookmark>>>` between `persist_cb` and `XaosApp` (syncing into `user_config.bookmarks` before saving in `prefs_dialog.rs`), and remove the `persist_base` fallback.
 
----
+## Phase 1: deep-zoom perturbation, reference orbit, BLA and `BigFixed` correctness (critical / high)
 
-## Phase 1 — Deep-Zoom Perturbation, Reference Orbit, BLA & `BigFixed` Correctness (Critical / High)
+### 1.1 Julia rebasing catastrophic cancellation
 
-### 1.1 Julia Rebasing Catastrophic Cancellation
 - **Locations:** `crates/xaos-core/src/fractal/perturbation.rs:1121-1125, 1207-1211, 1380-1388, 1531-1551, 1700-1709, 1881-1901, 2065-2073, 2293-2319`
 - **Issue:** In Julia mode (`Z_0` generally `O(1)`), computing `d0r = (zr + dz_re) - ref_re[0]` in `f64` swallows `dz` whenever `|dz| < 1e-16 * |Z_0|`. Whenever a periodic/near-periodic reference orbit returns within `~1e-16` of `Z_0`, `d0 == 0.0 < dz_mag2` triggers a rebase and **zeroes `dz` for every pixel**, collapsing the viewport to a solid color.
 - **Zero-regression fix:** For `is_julia`, store `z_minus_z0_re/im: Vec<f64>` on `ReferenceOrbit`, computed in `BigFixed` as `(last_z - Z_0).to_f64()` (exact cycles yield `0.0`). During rebase, compute `d0r = z_minus_z0_re[ref_idx] + dz_re` (or `z_minus_z0_re[ref_idx] * inv_s + u_re` in rescaled mode).
 
-### 1.2 `f64` Underflows Below `span ~ 1e-162` (Well Above the `1e-250` Floor)
+### 1.2 `f64` underflows below `span ~ 1e-162` (well above the `1e-250` floor)
+
 - **Locations & Fixes:**
   1. **`dc_mag_max` underflow (`perturbation.rs:977`):** `evaluate_4_samples_general` computes `max_mag2_4(dc_re, dc_im).sqrt()` *before* checking `if self.scale != 1.0`. For `span < 1e-162`, `dc_mag_max` underflows to `0.0`, bypassing BLA `dc_mag < node.r_c` checks for `Mandel3..9`, `Mbar`, and `BurningShip`.  
      *Fix:* Compute `s * max_mag2_4(dcr_u, dci_u).sqrt()` inside the rescaled branch (matching `evaluate_4_samples:424`).
@@ -157,17 +159,20 @@ A full line-by-line review was conducted across six subsystems:
   6. **`step_delta_rescaled` for `Mandel3..9` (`perturbation.rs:2551-2600`):** Factor `s` so `u` is squared before multiplying by `s` (avoids `dr^2` underflow when `Z == 0` and `|dz| < 2.2e-162`).
   7. **4-wide rescaled initial guard (`perturbation.rs:425-429, 1020-1024`):** Check `max_mag2_4(u_re, u_im) >= transition_u_sq` before entering the loop (matching `trace_rescaled:848`). Also document/assert `scale >= 1e-260` so `transition_u_sq` cannot overflow `f64`.
 
-### 1.3 Julia Premature Interior Return When `ref_idx == ref_max && !ref_escaped`
+### 1.3 Julia premature interior return when `ref_idx == ref_max && !ref_escaped`
+
 - **Locations:** `crates/xaos-core/src/fractal/perturbation.rs:1362-1379, 1512-1529, 1682-1699, 1862-1879, 2041-2064, 2269-2292`
 - **Issue:** Routinely triggered in production during interactive Julia zooms (`zoom/mod.rs:961-979`) when `orbit.max_iterations < evaluator.max_iterations` while `orbit_worker.submit_extend(...)` is running. All 6 tracers gate direct-`f64` continuation on `if ref_escaped`, returning `interior` prematurely for unescaped orbits.
 - **Zero-regression fix:** Always run the direct-`f64` continuation loop when `is_julia && ref_idx == ref_max`, returning `hit_exhausted = ref_escaped`.
 
-### 1.4 `NaN` Lane Blindness in BLA Eligibility
+### 1.4 `NaN` lane blindness in BLA eligibility
+
 - **Locations:** `crates/xaos-core/src/fractal/perturbation.rs:97-106, 530`
 - **Issue:** `if m2 > best` and `f64::max(NaN, x)` both ignore `NaN` lanes, allowing BLA to skip past a diverged lane.
 - **Zero-regression fix:** Use `if !(m2 <= best) { best = m2; }` (same branchless `fcmp`+`fcsel` codegen); `NaN` propagates so `NaN < bla_max_r_z_sq` safely evaluates `false`.
 
-### 1.5 `ReferenceOrbit` Cancellation Corruption, Off-by-One Escape & `BigFixed` Overflow
+### 1.5 `ReferenceOrbit` cancellation corruption, off-by-one escape and `BigFixed` overflow
+
 - **Locations:** `crates/xaos-core/src/fractal/orbit.rs:156-224, 441-444, 482-531`, `crates/xaos-core/src/bigfixed.rs:579, 646`, `crates/xaos-core/src/fractal/perturbation.rs:146, 402, 745, 836`
 - **Issues & Fixes:**
   1. **`extend_cancellable` state corruption (`orbit.rs:482-531`):** Returning `false` mid-loop leaves `z_re`/`z_im` grown and `last_zr`/`last_zi` advanced while `max_iterations` and `bla` stay stale; the next extend corrupts the orbit. *Fix:* On cancel with `iter > start_iter`, update `self.max_iterations = iter - 1` and rebuild BLA (or derive `start_iter` from `z_re.len()`). Also guard `u32::MAX` overflow (`checked_add(1)`) and assert `bailout_sq` consistency.
@@ -176,7 +181,8 @@ A full line-by-line review was conducted across six subsystems:
   4. **Inconsistent `ref_re.len() - 1` & `max_iterations.max(1)` (`perturbation.rs:146, 402, 745, 836`):** Use `.saturating_sub(1)` consistently and allow `max_iterations == 0` to match `FormulaEvaluator` and `evaluate_bigfixed`.
   5. **Low-severity DE note (`perturbation.rs:282, 2030, 2257`):** In Julia mode (`add_c = 0.0`), `dr` initialized to `pixel_step` can underflow below `1e-200` for high powers; optional exponent shift or scaling by `1.0` if needed.
 
-### 1.6 `BigFixed` Arithmetic Edge Cases
+### 1.6 `BigFixed` arithmetic edge cases
+
 - **File:** `crates/xaos-core/src/bigfixed.rs:116, 284, 374-386, 402-418, 653-660`
 - **Issues & Fixes:**
   1. **`from_f64` overflow wrapping (`:374-386`):** Values in `[2^64, 2^116)` satisfy `lsb_bit_pos < (f + 1) * 64` yet overflow MSB `lsb_bit_pos + 52 >= (f + 1) * 64`, shifting `2^64..=2^115` to **`0.0`**! *Fix:* Check `if biased_exp >= 1023 + 64` (normal MSB overflow) and saturate `result.limbs.fill(u64::MAX)`.
@@ -185,11 +191,10 @@ A full line-by-line review was conducted across six subsystems:
   4. **`required_frac_limbs_for_decimal` (`:116`):** Use `frac_digits.saturating_sub(exp)`.
   5. **`shl1_in_place` (`:653-660`):** Call `self.normalize_sign()` so overflowing `-(2^63)` to `0` doesn't leave `-0`.
 
----
+## Phase 2: zoom engine, boundary tracing and fractal formula parity with XaoS (critical / high)
 
-## Phase 2 — Zoom Engine, Boundary Tracing & Fractal Formula Parity with XaoS (Critical / High)
+### 2.1 `calculate_interleaved_aux` stale framebuffer when `clean_xs.is_empty()`
 
-### 2.1 `calculate_interleaved_aux` Stale Framebuffer When `clean_xs.is_empty()`
 - **File:** `crates/xaos-core/src/zoom/scheduler.rs:69-74, 177-379`
 - **Issues:**
   1. **Critical stale frame (`:200, 300-301`):** With auxiliary coloring active and a large pan (`clean_xs.is_empty()`), Pass 1 is skipped completely so dirty rows keep `y_plan.needs_pixels[ry] == true`. Pass 2 only computes rows in `clean_ys`, returning `incomplete = false` and leaving dirty rows (or the **entire screen** on a diagonal pan) with stale pixels from two frames ago.
@@ -201,13 +206,15 @@ A full line-by-line review was conducted across six subsystems:
   - When `clean_xs.is_empty()`, clear `y_plan.needs_calc[ry] = false; y_plan.needs_pixels[ry] = false;` and call `rebuild_clean_indices(&y_plan.needs_pixels, clean_ys)` so Pass 2 computes every pixel in row-major order.
   - Add cancel/deadline checks to `!use_parallel` rows, track `clean_y_count` in Pass 1, and chunk Pass 2 by column batches when `deadline.is_some()`.
 
-### 2.2 Inverted Symmetry Bound in `pair_symmetric_slots`
+### 2.2 Inverted symmetry bound in `pair_symmetric_slots`
+
 - **File:** `crates/xaos-core/src/zoom/dp.rs:513-624`  
 - **XaoS Ref:** `XaoS/src/engine/zoom.cpp:259, 284-296` (Jan Hubicka's original `istart` bug, accidentally masked in one branch by `realloc->symto = -1`)
 - **Issue:** As `i` increases toward `sym_idx`, `base_target = 2 * sym_idx - i` **decreases**. Updating a *lower* bound `min_partner_bound = partner_isize - 1` makes `j_start` exceed `range` after a single gap, turning `for j in j_start..range` into an empty loop and disabling nearly all symmetry mirroring. Also `-range..range` omits `+range` and excludes `size - 1`.
 - **Zero-regression fix:** Track an **upper** bound `max_partner_bound: isize = size as isize`, updated to `partner_isize` on each match, searching `j in -range..=range` with `cand >= 0 && cand < max_partner_bound && cand > sym_idx as isize`.
 
-### 2.3 Background Orbit Races, Cancellation Recovery & `ZoomEngine` State Transitions
+### 2.3 Background orbit races, cancellation recovery and `ZoomEngine` state transitions
+
 - **Files:** `crates/xaos-core/src/zoom/{mod.rs, transfer.rs, orbit_worker.rs}`
 - **Issues & Fixes:**
   1. **Glitched frame locked in after async orbit arrival (`zoom/mod.rs:928-935, 1648-1656`):** When `orbit_worker.try_recv()` delivers a deeper orbit while `prev_ref_exhausted == true`, clearing `prev_ref_exhausted` allows the zero-copy fast path to lock in the glitched frame forever if the camera stopped. *Fix:* Set `self.needs_full_reset = true;` before clearing `self.prev_ref_exhausted`.
@@ -222,13 +229,15 @@ A full line-by-line review was conducted across six subsystems:
   6. **`supersample_pixels` (`zoom/mod.rs:301-456`):** Center adaptive subpixel taps on `self.prev_x_offsets`/`self.prev_y_offsets` when reusing a valid frame (avoids ±2 px edge double-lines), and verify `cached_orbit` matches `(pf, is_julia, max_iterations >= max_iter)` before use. Fix redundant `&rect` at `:358`.
   7. **`orbit_worker.rs` (`:30-58, 102-155, 169-273, 309-423`):** Match `TryRecvError::Disconnected` in `try_recv` so a worker panic cannot wedge `in_flight = true` forever; set `in_flight = true` only when `tx.send().is_ok()`; check `cancel` before starting queued jobs; `Box<ReferenceOrbit>` and `Box<ComplexRect>` in `OrbitJob` (fixes `clippy::large_enum_variant`); rotate grid probe offsets by `exact_rotation_rad`.
 
-### 2.4 Boundary Tracing (`btrace.rs`) Enclosed-Island Erasure vs XaoS
+### 2.4 Boundary tracing (`btrace.rs`) enclosed-island erasure vs XaoS
+
 - **Files:** `crates/xaos-core/src/btrace.rs:88-153, 288-323`, `crates/xaos-core/src/fractal/mod.rs:967-969`  
 - **XaoS Ref:** `XaoS/src/engine/btrace.cpp:365-433, 486-501`
 - **Issue:** Seeding only the 4 outer edges of each stripe completely erases any enclosed island, minibrot, or disconnected Julia Cantor-dust component lying inside a border with uniform `iter > 16`. `supports_btrace()` currently returns `true` for disconnected Julia sets and non-simply-connected formulas (`BurningShip`, `Magnet`, `Magnet2`, `Manowar`, `Spider`, etc.).
 - **Zero-regression fix:** Restrict `supports_btrace()` to simply-connected parameter-plane formulas (disable for disconnected Julia sets and non-simply-connected formulas), and seed the `y = 0` real-axis row as a stripe boundary whenever inside the viewport (matching XaoS's `ydiv` split).
 
-### 2.5 Odd-Degree Multibrot Julia Symmetry Corruption
+### 2.5 Odd-degree Multibrot Julia symmetry corruption
+
 - **Files:** `crates/xaos-core/src/fractal/symmetry.rs:99-116`, `crates/xaos-core/src/fractal/julia_preview.rs:221-257`
 - **Issue:** `Mandel3`, `Mandel5`, and `Mandel9` Julia sets falsely declare `origin_point = Some((0.0, 0.0))`. For odd powers $p \in \{3, 5, 9\}$ and $c \ne 0$, $(-z)^p + c = -z^p + c \ne \pm(z^p + c)$ (counterexample: `Mandel3`, $c = 0.5$, $z_0 = +1$ escapes at iter 3 while $z_0 = -1$ converges). `JuliaPreviewRenderer` mirrors the top half 180° onto the bottom half, corrupting every non-zero odd-degree Multibrot Julia preview.
 - **Zero-regression fix:**
@@ -236,7 +245,8 @@ A full line-by-line review was conducted across six subsystems:
   - Odd degrees (`Mandel3 | Mandel5 | Mandel9`): `x_axis` when `seed_is_real`, `y_axis` when `seed_re.is_zero()` and plane preserves imaginary-axis reflection, `origin_point` **only** when `seed_re.is_zero() && seed_im.is_zero()`.
   - Add zero-allocation `BigFixed::is_zero(&self) -> bool` to fix both lossy `to_f64()` checks (`symmetry.rs:97-98, 178-181`) and avoid allocating `BigFixed::zero(2)` on every `SymmetrySpec::for_spec` call.
 
-### 2.6 Formula Kernel Parity Fixes vs XaoS
+### 2.6 Formula kernel parity fixes vs XaoS
+
 1. **8-iteration periodicity prologue (`kernels/mod.rs:116-161`, `multibrot.rs:240-280`, `aux.rs:1372-1411` vs `XaoS/src/engine/docalc.h:318-334`):** `PeriodTracker` and 4-wide lockstep periodicity start checking at iteration 1 instead of after XaoS's 8-iteration prologue (`standard.rs:303-315` already does it). In `Catseye` ($z_0 = c, z_1 = 2$), points near $(2, 0)$ falsely trip periodicity and create a black interior patch. *Fix:* Defer saving/comparing `(ref_re, ref_im)` until `step_count >= 8` in `PeriodTracker` and both 4-wide lockstep loops.
 2. **`Mlambda` smooth coloring (`kernels/classic.rs:994, 1058`, `aux.rs:777`, `fractal/mod.rs:524` vs `XaoS/src/engine/formulas.cpp:858-861`):** Using degree-2 potential (`degree2_smooth = true`) causes flat clamping bands when $|c| > 1$ and step discontinuities when $|c| < 1$. *Fix:* Pass `degree2_smooth = false` (`smooth_degree: None`) to use `exterior_smooth_ratio`.
 3. **Align `Mlambda`/`Beryl` periodicity gating (`kernels/mod.rs:196, 336` vs `aux.rs:716` & `formulas.cpp:2123, 2472`):** Gate `use_peri` with `&& p.formula.meta().has_periodicity` in `kernels/mod.rs`.
@@ -251,34 +261,37 @@ A full line-by-line review was conducted across six subsystems:
    - `fractal/mod.rs:1214-1217`: scale `pixel_step` by plane Jacobian $|d(\text{plane})/dz|$ for `evaluate_sample_with_de` on non-`Mu` planes.
    - `fractal/mod.rs:1006-1028`: compose or assert in `PixelEvaluator::rotated` if already rotated.
 
----
+## Phase 3: palette, coloring modes and image filter pipeline parity (high / medium)
 
-## Phase 3 — Palette, Coloring Modes & Image Filter Pipeline Parity (High / Medium)
+### 3.1 `SampleBufferView::continuous_height` interior height inversion
 
-### 3.1 `SampleBufferView::continuous_height` Interior Height Inversion
 - **File:** `crates/xaos-core/src/filters/mod.rs:424-432` (used by `threed.rs:32`, `stereogram.rs:76`, `emboss.rs:31`)  
 - **XaoS Ref:** `XaoS/src/engine/3d.cpp:139` (`i ? i : palsize`), `XaoS/src/engine/stereogram.cpp:113-116` (`i != 0 ? i : y - 1`)
 - **Issue:** Returning `0.0` for `s.is_interior()` turns the Mandelbrot set into a sunken crater in `ThreeDFilter`, sinks it to the back plane in `StereogramFilter`, and draws an inverted cliff in `EmbossFilter`.
 - **Zero-regression fix:** Return `self.max_iterations as f32` for `s.is_interior()`.
 
-### 3.2 `ThreeDFilter` Bottom-Row Smear & Top Black Void
+### 3.2 `ThreeDFilter` bottom-row smear and top black void
+
 - **File:** `crates/xaos-core/src/filters/threed.rs:70-124`
 - **Issue:** At default `elevation_deg = 35°`, row `y = h - 1` with `hc = 0` projects to `sy = 472` (for `h = 600`) while `prev_sy` starts at `599`, smearing row 599 across the bottom **21.3%** of the frame (41.3% at `10°`) and leaving a black void across the top 21.3%.
 - **Zero-regression fix:** Anchor the front-bottom row `y = h - 1` at `h - 1` (e.g., `sy_f = (h - 1) as f32 - ((h - 1 - y) as f32 * sin_e) - hc * height_scale`) and initialize `prev_sy = sy.min(h as isize - 1)` on the first row so only genuine height rises above the bottom edge.
 
-### 3.3 `EdgeMode::Xaos1` Broken Asymmetric Stencil
+### 3.3 `EdgeMode::Xaos1` broken asymmetric stencil
+
 - **File:** `crates/xaos-core/src/filters/edge.rs:76-89`  
 - **XaoS Ref:** `XaoS/src/engine/edged.h:10-57`
 - **Issue:** Checking `(x-1, y), (x+1, y), (x+1, y-1), (x+1, y+1)` omits `(x, y-1)` and `(x, y+1)` because XaoS's `up+1`/`down+1` offset only applied to a 3-pixel horizontal run-length writer.
 - **Zero-regression fix:** Check symmetric 4-neighbors `(x-1, y), (x+1, y), (x, y-1), (x, y+1)` for `!= cur` (or implement XaoS's true 3-pixel horizontal ribbon).
 
-### 3.4 `StarfieldFilter` Deep-Zoom Saturation
+### 3.4 `StarfieldFilter` deep-zoom saturation
+
 - **File:** `crates/xaos-core/src/filters/starfield.rs:90`  
 - **XaoS Ref:** `XaoS/src/engine/star.cpp:25` (`#define IMAGETYPE SMALLITER`), `XaoS/src/engine/stard.h:16-18`
 - **Issue:** `s.iter.min(255)` saturates deep-zoom exteriors to `255^3 / 2^24 ≈ 99%` solid static.
 - **Zero-regression fix:** Wrap exterior iterations as `((s.iter % 255) + 1) as u64`.
 
-### 3.5 Filter Composition Fixes (`Stereogram`, `Antialias`, `MotionBlur`)
+### 3.5 Filter composition fixes (`Stereogram`, `Antialias`, `MotionBlur`)
+
 - **Files:** `crates/xaos-core/src/filters/mod.rs:321-385, 609-610, 791-811, 834-907`, `motion_blur.rs:118-171`, `render_thread.rs:260-264`
 - **Fixes:**
   1. Skip wasted `supersample_pixels` (and `Edge`/`Emboss`) when `stereogram.enabled || starfield.enabled` (both overwrite pixels purely from `samples`).
@@ -287,18 +300,18 @@ A full line-by-line review was conducted across six subsystems:
   4. Reset temporal blur in `render_thread.rs:260-264` on `req.invalidate` and `mode`/`plane` changes (not just `(w, h)` and `formula`).
   5. Guard `half_width == 0.0` / `half_height == 0.0` in `CoordMapping::complex_offset_to_screen` (`filters/mod.rs:609-610`), and document/enforce `threed` vs `stereogram` mutual exclusion.
 
-### 3.6 Coloring Transfer & Palette I/O Fixes
+### 3.6 Coloring transfer and palette I/O fixes
+
 - **`OutColorMode::SmoothLog` 256× dynamic-range cliff (`palette/transfer.rs:920-939` vs `XaoS/src/engine/formulas.cpp:142-145`):** `if palette.cycle_len() > 512` divides `pos` by `256.0`, collapsing `lut_size = 1024`/`2048` palettes to 4–8 colors. *Fix:* Raise the legacy XaoS-65k threshold to `>= 32_768` (or explicitly tag 65k procedural palettes).
 - **High-iteration `f32` precision loss (`palette/transfer.rs:705-712, 940-959`, `zoom/mod.rs:701-735`):** Reduce `idx.rem_euclid(cycle) as f32` in `palette_discrete` and `palette.fast_mod_cycle(iter) as f32 + a.z_re` in `IterPlus*` and `zoom/mod.rs:703, 732` before casting to `f32`.
 - **Palette `.pal`/TOML round-trip (`palette/io.rs:26-38, 76-105, 109, 282-288`, `lut.rs:120-156`):** Preserve `interior_rgb` from line 0 when parsing 31-stop `.pal` files (instead of hardcoding `[0, 0, 0]` and injecting line 0 as an exterior stop); escape `\n`/`\r` in `export_palette_toml`; harden `parse_palette_auto` beyond literal `"stops ="` substring check; handle inline `#` comments in `parse_xaos_palette`.
 - **Phase-offset alignment (`palette/lut.rs:441` vs `384`):** Reconcile the 1-entry offset between `TrueColorPalette::xaos_default()` and `preset_specs(Srgb)[0].build()`.
 - **Document intentional XaoS divergences:** `Xaos2` HSV clamp vs 8-bit wrap (`generate.rs:106-132`), 31-stop `PaletteSpec` truncation for 65k procedural palettes (`generate.rs:235-244`), and `TrueColorMode::AbsSquares` uniform `64.0` fix (`transfer.rs:782-787`).
 
----
+## Phase 4: navigation, overlays, scene/config I/O, scripting and desktop UX correctness (high / medium)
 
-## Phase 4 — Navigation, Overlays, Scene/Config I/O, Scripting & Desktop UX Correctness (High / Medium)
+### 4.1 Navigation, rotation, history and overlays
 
-### 4.1 Navigation, Rotation, History & Overlays
 - **`SessionState::same_snapshot` deep-zoom history loss (`nav/session.rs:248-251`):** `f64::EPSILON * span.max(1.0)` drops all centered zooms with `span < 1e-16` from Undo/Redo. *Fix:* Pure relative tolerance `(a - b).abs() <= 1e-12 * a.abs().max(b.abs())` (with exact equality when both are `0.0`).
 - **Unified rotation projection:** Apply `rotate_screen_offset` (and its inverse for complex → screen) consistently across:
   - `ZoomBoxCommit` / `commit_zoom_box` (`nav/session.rs:55-97, 890-905`, `gui/tools.rs:140-163`)
@@ -322,7 +335,8 @@ A full line-by-line review was conducted across six subsystems:
 - **`scene/json.rs` & `scene/mod.rs`:** Reject `n >= 18446744073709551616.0` in `as_u64` (`json.rs:86`); use last-wins for duplicate object keys (`json.rs:64-69`); use `u32::try_from` / saturating conversions (`scene/mod.rs:355, 369, 415, 646, 656`); reconcile `view.angle` with `filters.rotate.angle_rad`; serialize `CalculationSettings::{base_min_iterations, max_iterations_cap}` when non-default; validate/clamp decoded filter parameters and reject wrong-typed `span_y`.
 - **Overlay clipping & grid labels (`overlay/cpu_render.rs:84-89`, `overlay/mod.rs:470-484, 547-565`):** Replace the `> max_span` drop with Liang-Barsky viewport clipping prior to `i32` conversion (and support `width_px > 1.5`); pass `is_axis` to `format_grid_label` (return `"0"` when `is_axis`); use saturating arithmetic for `k_end - k_start + 1`.
 
-### 4.2 Scripting, Virtual Clock & Recorder
+### 4.2 Scripting, virtual clock and recorder
+
 - **`SessionRecorder` (`scripting/recorder.rs:70-267`):**
   - Fix Parameter → Julia replay (emit `sleep(dt)` + `setJuliaSeed`, since `morphJulia` alone never enters Julia mode) and Julia → Parameter (don't suppress `sleep(dt)` for instantaneous `setParameterMode`).
   - Emit `await Promise.all([...])` for concurrent morphs in the same `dt` instead of multiplying duration by 2×–3×.
@@ -341,7 +355,8 @@ A full line-by-line review was conducted across six subsystems:
   - Harden `eval_repl` auto-async wrapping (ignore `"await "` / `";"` inside quotes) and store structured `LogKind::{Input, Output, Console, Error}` entries so `xaos-rs eval` (`main.rs:212-227`) doesn't strip user `console.log` lines starting with `>`/`<-`.
   - Document Boa's lack of built-in JS heap/string-repeat memory cap (or guard `String.prototype.repeat` / `ArrayBuffer` limits).
 
-### 4.3 Desktop GUI, Shortcuts, Render Thread & Feature Flags
+### 4.3 Desktop GUI, shortcuts, render thread and feature flags
+
 - **`Shift+<Letter>` focus gating (`crates/xaos-desktop/src/commands.rs:212-215, 1466-1474, 1951`):** Suppress unmodified **and** Shift-only printable keys when `text_input_focused == true` (`!primary && !alt && key != F11`) so typing `U`, `C`, `P` in text inputs no longer fires `Redo` / `ReversePaletteCycling` / `PrevPalette`. Update test at `:1951`. Include `Command::ToggleFilter` in `Command::all_builtin()` (`:367-438`).
 - **`render_thread.rs` `waitComplete()` & `interrupt()` (`gui/render_thread.rs:338-341, 367, 388-396`, `gui/app.rs:1621-1624`):**
   - Compute `needs_immediate_refine` before building `CompletedFrame` and set `has_pending_work = needs_immediate_refine || blur_pending` so `waitComplete()` doesn't resolve before downsampled frames refine.
@@ -361,11 +376,10 @@ A full line-by-line review was conducted across six subsystems:
   - Gate `ftl_source_for` with `#[cfg(feature = "i18n")]` (saves 688 KB when disabled) and gate scripting tests in `bundled_assets.rs` with `#[cfg(feature = "scripting")]`.
   - Don't `return Ok(...)` early inside `parse_cli_args` loop on `--url`/`--scene`/`--script`/positional files (silently drops trailing invalid args); box `SessionState` in `CliAction::RunGui` (`clippy::large_enum_variant`).
 
----
+## Phase 5: zero-regression performance improvements and allocation elimination
 
-## Phase 5 — Zero-Regression Performance Improvements & Allocation Elimination
+### Core engine hot paths
 
-### Core Engine Hot Paths
 1. **`orbit.rs:156-224` — Eliminate 4–8 heap allocs/iter for `Mandel3..9`:** Store 8 reusable scratch `BigFixed` fields inside `BigFixedComplexScratch` (currently `Mandel9` does ~800k malloc/frees per 100k-iter orbit).
 2. **`worker_pool.rs:224-230` — Zero-alloc `par_chunks_mut`:** Replace per-call `Vec<ChunkDesc<T>>` with a single stack `ChunkDesc` base pointer + `total_len` (computing `off = idx * chunk_len`).
 3. **`bigfixed.rs:546-549` — Stack `sub_to_f64`:** Compute limb difference into a stack `[u64; MAX_FRAC_LIMBS + 1]` instead of allocating via `self.sub(rhs)`.
@@ -374,7 +388,8 @@ A full line-by-line review was conducted across six subsystems:
 6. **`zoom/mod.rs:1674-1677` — `set_palette_deferred`:** Avoid eager full-frame `resolve_pixels()` right before `render_frame` overwrites it.
 7. **`zoom/keyframe.rs:26` — Memory-bounded `KeyframeCache`:** Cap by bytes (e.g., 128–256 MB) in addition to `MAX_KEYFRAMES = 8` (4K + aux + DE currently hits ~1.85 GB).
 
-### Palette & Filter Hot Paths
+### Palette and filter hot paths
+
 1. **`filters/stereogram.rs:72, 102` — Eliminate `2 * height` allocs/frame:** Back `same` with a reusable scratch slice (with union-find path compression), and eliminate `colors: Vec<u32>` by writing `row[x] = row[same[x]]` in place (`same[x] >= x` always holds).
 2. **`palette/oklab.rs:64-72`, `motion_blur.rs:94, 167`, `antialias.rs:107` — 256-entry `const SRGB_TO_LINEAR: [f32; 256]`:** Bit-exact replacement for per-pixel `powf(2.4)` (10–20× faster).
 3. **`filters/motion_blur.rs:162-182`, `filters/mod.rs:815-824` — In-place single-pass fusion:** Run `MotionBlurFilter` in place on `out_pixels` (eliminating `blur_scratch`, 8 MB at 4K) and fuse the two `par_chunks_mut` passes over `self.accum` into one (halving memory traffic & sync barriers).
@@ -384,7 +399,8 @@ A full line-by-line review was conducted across six subsystems:
 7. **`palette/transfer.rs:695-696` — `TrueColorPalette::exterior_raw`:** Avoid two redundant 128-bit Lemire `fast_mod_cycle` multiplies on pre-wrapped `i0`/`i1`.
 8. **`palette/lut.rs:309-315` — Linear-time `from_gradient_stops`:** Advance a monotonic cursor `seg` for `O(lut_size + n_stops)` instead of `O(lut_size * n_stops)`.
 
-### UI & Scripting Frame Loop
+### UI and scripting frame loop
+
 1. **`gui/app.rs:1060-1091` — Cache Julia Explorer preview:** Skip re-render + 256×256 GPU texture upload when `(formula, plane, z0_offset, seed_bits, dim, palette_version, smooth, phase_bits)` is unchanged.
 2. **`scripting/boa_runtime.rs:417, 1920` — Lazy `toSceneJson()`:** Stop serializing full `SessionState` + `BigFixed` decimals on every `tick()` (even when paused).
 3. **`gui/app.rs:1114-1155`, `gui/overlays.rs:84-93` — Conditional `StatusTelemetry` & single `OverlayScene` borrow:** Skip `format_center_coords()` and string allocs when `status_mode == StatusMode::None`; eliminate double `OverlayScene::clone()` per frame.
@@ -395,11 +411,10 @@ A full line-by-line review was conducted across six subsystems:
 8. **`overlay/mod.rs:365-449`, `cpu_render.rs:124-138`:** Use `f64` fast path in `floor_multiple_bigfixed` at shallow zooms (`exp >= -6`); hoist alpha and bounds outside `cpu_render.rs` inner pixel loops.
 9. **`palette/lut.rs` (`PRESET_COUNT` / `preset_spec`), `nav/config.rs:151`:** Avoid building all 3 full palette LUTs just to read `.len()` and avoid constructing/discarding 4 deep `BigFixed` starter bookmarks when parsing TOML.
 
----
+## Phase 6: deduplication, dead-code pruning and Rust idioms / Clippy hygiene
 
-## Phase 6 — Deduplication, Dead-Code Pruning & Rust Idioms / Clippy Hygiene
+### Zero-cost deduplication
 
-### Zero-Cost Deduplication
 1. **`perturbation.rs` (2,656 → ~1,200 LOC, faster):**
    - Introduce `#[derive(Clone, Copy)]` value types (`C64`, `TraceCursor`, `DeCursor`) — eliminates all 9 `#[allow(clippy::too_many_arguments)]`.
    - Define a zero-sized `trait PerturbKernel { const CONFORMAL: bool; ... }` implemented for marker structs (`MandelKernel`, ..., `BurningShipKernel`), and collapse the 6 duplicated scalar tracers into just **two** monomorphized loops: `trace_scalar_unscaled<K: PerturbKernel, const IS_JULIA: bool, const TRACK_DE: bool>` and `trace_scalar_rescaled<...>`. Eliminates per-iteration 8-way `match formula` branching while leaving the specialized Mandel-Parameter 4-wide lockstep loop untouched.
@@ -414,14 +429,16 @@ A full line-by-line review was conducted across six subsystems:
 6. **Canonical enum IDs:** Add `id()` / `from_id(&str)` on `EdgeMode`, `AntialiasMode`, `RotateMode`, and `PaletteAlgorithm` to eliminate duplicated tables across `scene/mod.rs`, `position_url.rs`, and `boa_runtime.rs`.
 7. **`xaos-desktop`:** Extract shared Julia Explorer PiP/SplitView toolbar helper (`app.rs:1174-1244, 1276-1334`), shared clipboard paste URL/coords helper (`app.rs:474-500`, `view_section.rs:277-318`), route `color_editor.rs:424-496` `rfd::FileDialog` calls through `platform.rs`, and localize remaining hardcoded English toasts/labels (`tools.rs:291`, `app.rs:420-590`, `scene_drop.rs:64`, `color_editor.rs:73`).
 
-### Dead Code & Unlinked Assets
+### Dead code and unlinked assets
+
 - **Legacy facade:** Migrate the 3 remaining imports of `xaos_core::mandelbrot` (`speedtest.rs:27`, `btrace.rs:509`, `zoom/tests.rs:659, 718`) to `xaos_core::fractal`, then deprecate/remove `crates/xaos-core/src/mandelbrot/mod.rs`.
 - **Unlinked bundled tutorials (1.19 MB):** 7 tutorials in `crates/xaos-desktop/src/bundled_assets.rs:15-171` (`3dtutor`, `bclosing`, `bintro`, `bolyai` [666 KB], `iter`, `msetren`, `render`) are not in `TUTORIAL_MENU_GROUPS`, not registered as commands, and unreachable from any UI. Either wire them into `TUTORIAL_MENU_GROUPS` or remove them from `BUNDLED_TUTORIALS`.
 - **Unused items to prune:**
   - `xaos-desktop`: `RenderRequest::smooth_coloring` (`render_thread.rs:53`), `paint_status_toast` (`hud.rs:347-374`), `let _ = StrokeKind::Inside;` no-ops (`app.rs:1335`, `effects_stack.rs:60`), `ParamKind`/`CommandParamSpec`/`CommandSpec::params` (`commands.rs:266-279, 449`), duplicate `primary == "rs"` branch (`i18n/mod.rs:146-148`), unused `new_default()` constructors (`history_bookmarks.rs:57`, `tutorials_section.rs:65`).
   - `xaos-core`: `SampleAux::copy_pixel` (`transfer.rs:181-189`), `AuxRowMut::copy_span_from` (`transfer.rs:244-246`), `FilterPipeline::{last_mapping, screen_to_fractal, fractal_to_screen}` (`filters/mod.rs:692-706`), `SampleBufferView::aux` (`filters/mod.rs:469`), `render_buf.truncate(r_len)` no-op (`filters/mod.rs:810`), unreachable `PaletteAlgorithm::OklchHarmonic` arm (`generate.rs:225`), `FormulaMeta::is_implemented` (`fractal/mod.rs:802`), `AxisPlan::{mirror_source_opt, has_mirror_target}` (`zoom/dp.rs:131-143`), `InterpolationMode::ZoomIn`/`PanOrMixed` distinction (`zoom/dp.rs:173-177`), `STATE_QUEUED` (`btrace.rs:33, 198`), `ToastMessage.duration_secs` (`overlay/mod.rs:212`), `OverlayColor::to_truecolor` (`overlay/mod.rs:66`), dead `(TAU - normalized).abs() > 1e-9` checks (`session.rs:682, 900`).
 
-### Rust Idioms & Clippy Zero-Warning Cleanup
+### Rust idioms and Clippy zero-warning cleanup
+
 - **5 deny-by-default `clippy::approx_constant` errors:** Use `std::f64::consts::LOG2_10` (`bigfixed.rs:115`), `std::f64::consts::PI` (`bigfixed.rs:732`), and `f64` golden ratio constant / `0.5 * (1.0 + 5.0_f64.sqrt())` (`fractal/kernels/aux.rs:1000`, `geometric.rs:66`, `orbit_trace.rs:472`).
 - **2 `clippy::if_same_then_else`:** Collapse identical branches in `nav/session.rs:1696-1703` and `gui/render_thread.rs:304-308`.
 - **2 `clippy::large_enum_variant`:** Box large variants in `OrbitJob` (`zoom/orbit_worker.rs:30`) and `CliAction::RunGui` (`main.rs:32`).
@@ -432,11 +449,9 @@ A full line-by-line review was conducted across six subsystems:
   - Rename misleading `INV_SQRT3` (`0.288_675_134_6`) to `INV_2_SQRT3` (`geometric.rs:162`, `aux.rs:1091`, `orbit_trace.rs:506`).
   - Fix `parse_rgb_triple` (`palette/io.rs:58`) to avoid allocating `Vec<&str>` for 3 items; remove redundant `c1[0] as i32 as f32` double casts (`generate.rs:272`, `lut.rs:395`).
 
----
+## Verification and regression-test matrix
 
-## Verification & Regression-Test Matrix
-
-### New Regression Tests to Add
+### New regression tests to add
 
 | Phase | Test | Guards Against |
 | --- | --- | --- |
@@ -460,7 +475,7 @@ A full line-by-line review was conducted across six subsystems:
 | 3 | `ThreeDFilter` interior > exterior height and no bottom-row smear at `elevation_deg = 35°`; `SmoothLog` continuity at `lut_size = 512` vs `1024`; `.pal` round-trip preserves non-black `interior_rgb` | Phase 3 |
 | 4 | `same_snapshot` records centered zoom `1e-20 → 1e-40`; `Shift+U/C/P` blocked when `text_input_focused`; `SessionRecorder` Parameter → Julia replay; `UserConfig` empty bookmarks round-trip; `ZoomBoxCommit` under rotation + Undo | Phase 4 |
 
-### Required Verification Commands
+### Required verification commands
 
 ```bash
 # 1. Full test suite
@@ -477,11 +492,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo run --release -- --speedtest
 ```
 
----
+## Implementation summary (`7ede824`)
 
-## Implementation Summary (`7ede824`)
-
-All phases (0–6) landed in commit `7ede824` (*Implement code review remediation across core and desktop (Phases 0-6)*, 84 files changed, `+3,694 / -15,963` including this plan and removing 7 unlinked bundled tutorials). Follow-up findings are tracked and implemented in [code-review-remediation-2.md](code-review-remediation-2.md).
+All phases (0–6) landed in commit `7ede824` (*Implement code review remediation across core and desktop (Phases 0-6)*, 84 files changed, `+3,694 / -15,963` including this plan and removing 7 unlinked bundled tutorials). Follow-up findings are tracked and implemented in [code-review-remediation-2.md](code-review-follow-up.md).
 
 - **Phase 0:** Worker pool bounds/fallback/panic safety, render-thread shutdown condvar race fix, isolated Boa REPL bridge & async rejection tracking, JSON nesting limit, palette stop guard, filter `NaN`/dimension checks, and bookmark sync.
 - **Phase 1:** Julia `z_minus_z0` rebasing, $u$-space Zhuoran checks, rescaled perturbation guards, `NaN`-propagating lanes, BLA norm bounds, and `BigFixed` overflow/normalization fixes.

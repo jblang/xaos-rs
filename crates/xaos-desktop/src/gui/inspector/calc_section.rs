@@ -24,7 +24,7 @@ use xaos_core::nav::{SessionController, MAX_ITER_MULTIPLIER, MIN_ITER_MULTIPLIER
 
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
 
-/// Calculation and precision controls for Plan 01.
+/// Calculation and precision controls.
 #[derive(Default)]
 pub struct CalcInspectorSection;
 

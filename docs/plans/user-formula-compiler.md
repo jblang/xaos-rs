@@ -1,19 +1,19 @@
-# Plan 09: User Formula & Ultra Fractal Compiler
+# User formula compiler
 
 - **Status:** Planned
 - **References:** `XaoS/src/sffe/*`, `XaoS/src/formeval/*`; [Gnofract 4D (`fract4d_compiler`)](https://github.com/fract4d/gnofract4d) and [Gnofract 4D Formulas](https://github.com/fract4d/formulas)
-- **Dependencies:** [01](01-desktop-gui-and-i18n.md) (UI expansion), [02](02-formula-engine-and-fractal-library.md), [03](03-coloring-modes-and-palette-system.md), [06](06-js-scripting-json-scenes-and-tutorials.md) (JS / JSON hooks)
-- **Target Modules:** `src/formula_compiler/`, `src/gui/inspector/formula_editor.rs`
-- **Cargo Features:** default (pure `std` frontend + IR + 4-wide SIMD VM), optional `jit` (`cranelift-jit`, `cranelift-frontend`, `cranelift-module`), optional `cli` (`ariadne`)
+- **Dependencies:** [Desktop studio and localization](complete/desktop-gui-and-i18n.md) (UI expansion), [Formula engine and fractal library](complete/formula-engine-and-fractal-library.md), [Coloring modes and palettes](complete/coloring-modes-and-palette-system.md), [Scripting, scenes and tutorials](complete/js-scripting-json-scenes-and-tutorials.md) (JS / JSON hooks)
+- **Target modules:** `src/formula_compiler/`, `src/gui/inspector/formula_editor.rs`
+- **Cargo features:** default (pure `std` frontend + IR + 4-wide SIMD VM), optional `jit` (`cranelift-jit`, `cranelift-frontend`, `cranelift-module`), optional `cli` (`ariadne`)
 
-## 1. Scope, XaoS Baseline & Gnofract 4D Reference
+## Scope, XaoS baseline and Gnofract 4D reference
 
 This plan replaces XaoS's expression-only `sffe` evaluator with a unified compiler that handles **both quick inline XaoS expressions and full Ultra Fractal formula files**, starting with `.ufm` formulas and expanding cleanly to the rest of the Ultra Fractal ecosystem.
 
-### Phased Feature Scope
+### Phased feature scope
 
 - **Phase A — Core: Inline Expressions + Ultra Fractal `.ufm` Formula Files**
-  - Inline `userformula` / `userinitial` expressions for quick live editing and XaoS parity (integrated with `.xaos.json` scenes and JS `xaos.setUserFormula(...)` in [06](06-js-scripting-json-scenes-and-tutorials.md), including the browser runtime from [08](08-web-wasm-platform.md)).
+  - Inline `userformula` / `userinitial` expressions for quick live editing and XaoS parity (integrated with `.xaos.json` scenes and JS `xaos.setUserFormula(...)` from the [scripting plan](complete/js-scripting-json-scenes-and-tutorials.md), including the [browser runtime](browser-platform.md)).
   - Multi-entry **`.ufm`** files with `;` comments and sections: `global:`, `init:`, `loop:`, `bailout:`, `default:`, `switch:`, and `builtin:`.
   - Parameter & UI metadata inside `default:`: `title`, `center`, `magn`, `angle`, `maxiter`, `periodicity`, `heading`/`endheading`, and `param`/`endparam` (`caption`, `default`, `min`, `max`, `enum`, `hint`, `visible`, `enabled`).
   - Core UF language semantics:
@@ -30,7 +30,7 @@ This plan replaces XaoS's expression-only `sffe` evaluator with a unified compil
   - **`.uxf` transformation files** (`global:`, `transform:`, `default:` rewriting `#pixel` / `#solid` before formula evaluation).
 
 - **Phase C — Expansion: `.ugr` Gradients & UF5 `.ulb` Class Libraries**
-  - **`.ugr` gradient files** imported directly into [03](03-coloring-modes-and-palette-system.md)'s `TrueColorPalette`.
+  - **`.ugr` gradient files** imported directly into the [coloring plan](complete/coloring-modes-and-palette-system.md)'s `TrueColorPalette`.
   - **`.ulb` class libraries** (`import`, `class`, `extends`, `func`, `static func`, `new`, plug-in `param` references for UF5+ formulas such as `Standard.ulb` / `common.ulb`).
 
 ### Reference: Gnofract 4D (`fract4d_compiler`)
@@ -41,11 +41,12 @@ This plan replaces XaoS's expression-only `sffe` evaluator with a unified compil
 - **Schema-driven UI:** Extracts `default:` / `param` declarations directly into GUI parameter widgets.
 - Open test corpus in [fract4d/formulas](https://github.com/fract4d/formulas).
 
-### Legacy Limitations Overcome
+### Legacy limitations overcome
+
 - **XaoS `sffe.cpp`:** Single expressions only, C `malloc`/`setjmp`, unoptimized tree-walk evaluator, scalar execution, terse errors.
 - **Gnofract 4D `fract4d_compiler`:** Shells out to an external C compiler (`gcc`/`clang`) to build `.so`/`.dll` plugins at runtime — requiring a local C toolchain, adding startup latency, breaking WebAssembly compatibility, and relying on unsafe C codegen.
 
-## 2. Modernized Design & Improvements
+## Modernized design and improvements
 
 - **Multiple Frontends, One Typed IR (`FormulaIr`):** Both quick inline expressions (desugared into `init:` + `loop:` + default `bailout:`) and full Ultra Fractal files (`.ufm`, `.ucl`, `.uxf`) lower into a single statically typed, SSA-friendly IR.
 - **Fused Kernel Optimization:** Fuse `.uxf` transform + `.ufm` `init`/`loop`/`bailout` + `.ucl` `init`/`loop`/`final` into one IR function prior to optimization:
@@ -56,7 +57,7 @@ This plan replaces XaoS's expression-only `sffe` evaluator with a unified compil
 - **Two Pure-Rust In-Process Backends (zero external C compiler!):**
   - **4-wide SIMD Register Bytecode VM (default, desktop + WASM):** Executes `FormulaIr` over flat `[f64; 4]` register pairs with lane predication/masking (falling back per-lane on divergent loops). Compiles in `< 5 ms` and runs identically on desktop and `wasm32` (`+simd128`).
   - **Cranelift Native JIT (optional `jit` feature, desktop):** Lowers `FormulaIr` straight to x86_64/ARM64 machine code in-process — matching Gnofract 4D's native speed with no `gcc`, temp files, or dynamic library loading.
-- **Auto-Generated GUI Schema & Serialization:** Parsing `default:` emits a typed `ParamSchema` (`caption`, `hint`, `min`, `max`, `enum`, `visible` conditions) used directly by [01](01-desktop-gui-and-i18n.md)'s `egui` inspector and persisted inside [06](06-js-scripting-json-scenes-and-tutorials.md)'s `.xaos.json` scene files.
+- **Auto-Generated GUI Schema & Serialization:** Parsing `default:` emits a typed `ParamSchema` (`caption`, `hint`, `min`, `max`, `enum`, `visible` conditions) used directly by the [desktop studio plan](complete/desktop-gui-and-i18n.md)'s `egui` inspector and persisted inside the [scripting plan](complete/js-scripting-json-scenes-and-tutorials.md)'s `.xaos.json` scene files.
 - **Deep-Zoom Policy for Arbitrary `.ufm` Formulas:** Non-perturbable `.ufm` formulas execute in `f64` SIMD/JIT down to `~1e-13`, with an opt-in slow per-pixel `BigFixed` fallback mode for deeper views and a future **symbolic perturbation hook** recognizing polynomial/analytic `.ufm` loops (`z = z^2 + #pixel`, `z = z^p + #pixel`) or `builtin:` tags to accelerate them with `xaos-rs`'s `1e-250` perturbation/BLA engine.
 - **Coloring & Solid-Guessing Safety under `.ucl`:** Arbitrary `.ucl` coloring algorithms disable both `btrace` flat-band fills and integer-`iter` solid guessing by default so custom orbit-trap and continuous coloring outputs are never smeared.
 - **Licensing Note (`GPL-2.0-or-later`):** Bundle only cleanly licensed open formulas (e.g., Gnofract 4D's GPL corpus); proprietary Ultra Fractal formula libraries are loaded directly from the user's own local formula directories and never redistributed with `xaos-rs`.
@@ -75,7 +76,7 @@ flowchart LR
     TC --> UI["ParamSchema -> egui controls & .xaos.json"]
 ```
 
-## 3. Recommended Rust Crates & Alternatives
+## Recommended Rust crates and alternatives
 
 | Choice | Recommendation | Cargo Feature | Rationale & Alternatives |
 | --- | --- | --- | --- |
@@ -84,7 +85,7 @@ flowchart LR
 | Rich CLI Diagnostics | Optional **`ariadne`** | `cli` | Multi-span source error underlines for `.ufm`/`.ucl`/inline syntax and type errors. Alternative: **`miette`**. |
 | Formula Library Indexer | **Pure `std`** lazy directory scanner | default | Scans `.ufm`/`.ucl`/`.uxf`/`.ugr` folders reading only entry headers until a formula is opened. |
 
-## 4. Proposed Rust Architecture & APIs
+## Proposed Rust architecture and APIs
 
 - `src/formula_compiler/uf_lexer.rs` — Tokenizer supporting UF `;` comments, `#builtin` symbols, `@param` references, `|z|` norm pipes, strings, complex literals, and `Span { start, end }`.
 - `src/formula_compiler/uf_parser.rs` — Multi-entry `.ufm`/`.ucl`/`.uxf` parser plus inline-expression entry point (desugared into the same AST).
@@ -94,30 +95,31 @@ flowchart LR
 - `src/formula_compiler/vm.rs` — Scalar and 4-wide `[f64; 4]` SIMD register VM with lane masking and divergent-loop scalar fallback.
 - `src/formula_compiler/jit.rs` (`#[cfg(feature = "jit")]`) — Lowers `FormulaIr` directly to native machine code via Cranelift.
 - `src/formula_compiler/stdlib.rs` — Built-in complex, real, and color functions matching UF semantics and C99/GSL branch cuts.
-- `src/formula_compiler/ugr.rs` — `.ugr` gradient file importer feeding [03](03-coloring-modes-and-palette-system.md)'s `TrueColorPalette`.
+- `src/formula_compiler/ugr.rs` — `.ugr` gradient file importer feeding the [coloring plan](complete/coloring-modes-and-palette-system.md)'s `TrueColorPalette`.
 
 Integration points:
-- Plugs into `PixelEvaluator::Compiled` inside `src/fractal/` ([02](02-formula-engine-and-fractal-library.md)).
+- Plugs into `PixelEvaluator::Compiled` inside `src/fractal/` ([formula engine plan](complete/formula-engine-and-fractal-library.md)).
 - `CompiledKernel` is immutable, `Send + Sync`, and keyed by `(source_hash, specialized_param_hash)` so `ZoomEngine` invalidates only when code or specialized parameters change.
 
-### UI Integration (Expanding Plan 01)
-- Registers User / UF Formula open and reload commands in Plan [01](01-desktop-gui-and-i18n.md)'s `CommandRegistry`.
-- Plugs `src/gui/inspector/formula_editor.rs` into Plan 01's **`Fractal` Inspector tab** via `InspectorRegistry`: collapsible live code editor drawer with span-highlighted syntax/type error underlines, lazy UF formula library browser, and dynamic `@param` widgets auto-generated from `ParamSchema`.
+### UI integration
 
-## 5. Implementation Phases
+- Registers User / UF Formula open and reload commands in the [desktop studio plan](complete/desktop-gui-and-i18n.md)'s `CommandRegistry`.
+- Plugs `src/gui/inspector/formula_editor.rs` into the desktop studio plan's **`Fractal` Inspector tab** via `InspectorRegistry`: collapsible live code editor drawer with span-highlighted syntax/type error underlines, lazy UF formula library browser, and dynamic `@param` widgets auto-generated from `ParamSchema`.
+
+## Implementation phases
 
 1. **Inline Core & VM:** Core `FormulaIr`, `stdlib` complex math, AST optimizer (`const fold`, `z^n`, CSE), and scalar + 4-wide `[f64; 4]` SIMD VM supporting XaoS inline expressions.
 2. **Ultra Fractal `.ufm` Support:** Multi-entry `.ufm` parser, static type checker, `global:`/`init:`/`loop:`/`bailout:`/`default:`/`switch:` sections, `ParamSchema` generation, and lazy formula directory indexer.
-3. **UI Expansion (Plan 01):** Plug `formula_editor.rs`, the lazy UF library browser, and dynamic `ParamSchema` widgets into Plan 01's **`Fractal` Inspector tab** and `CommandRegistry`.
+3. **UI expansion:** Plug `formula_editor.rs`, the lazy UF library browser, and dynamic `ParamSchema` widgets into the desktop studio plan's **`Fractal` Inspector tab** and `CommandRegistry`.
 4. **Optimization & Cranelift JIT:** `@param` constant specialization (dead-branch elimination for `enum`/`bool` modes) and optional `jit` feature backend lowering `FormulaIr` to native code.
 5. **`.ucl` Coloring, `.uxf` Transforms & `.ugr` Gradients:** Fuse `.uxf` + `.ufm` + `.ucl` into single per-pixel kernels (leveraging Gnofract 4D's fused-compilation architecture) and import `.ugr` gradients into `TrueColorPalette`.
 6. **UF5+ `.ulb` Class Libraries:** Add `import`, `class`, `extends`, methods, `new`, and plug-in `param` references for modern Ultra Fractal class libraries.
 
-## 6. Testing & Verification
+## Testing and verification
 
 - **UF Semantic Tests:** Explicitly verify `|z|` equals $x^2 + y^2$ while `cabs(z)` equals $\sqrt{x^2 + y^2}$; test implicit type widening, `if`/`elseif`/`else`, `while`/`repeat`, `@param` defaults/enums, `global:` execution once per frame, and `switch:` Mandelbrot↔Julia transitions.
 - **Public Formula Corpus Tests:** Parse and compile standard `.ufm` (and in Phase 4, `.ucl`/`.uxf`) files from [fract4d/formulas](https://github.com/fract4d/formulas); assert `Standard.ufm:Mandelbrot` matches native `mandel` escape counts pixel-for-pixel.
-- **Browser parity:** Verify inline and `.ufm` formulas run through the WASM-safe VM in Plan [08](08-web-wasm-platform.md)'s browser app, with the same scene and scripting behavior as desktop.
+- **Browser parity:** Verify inline and `.ufm` formulas run through the WASM-safe VM in the [browser app](browser-platform.md), with the same scene and scripting behavior as desktop.
 - **VM vs. JIT Equivalence:** Verify `vm.rs` and `jit.rs` produce identical escape counts and final `z` values across test grids for both inline and `.ufm` formulas.
 - **Safety & Error Tests:** Fuzz malformed `.ufm` inputs (`proptest`), verify clear span-located diagnostics, and confirm loop/memory caps abort infinite `while` loops cleanly.
 - **Performance Benchmarks (`criterion`):** Target VM within 3–6× and Cranelift JIT within 1.2–1.5× of hand-written Rust kernels on `z^2 + #pixel` and trig-heavy formulas.

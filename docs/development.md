@@ -1,0 +1,227 @@
+# Development guide
+
+How to change `xaos-rs` safely: the rules the code depends on, worked examples for common changes, and the checks to run. It is for human and AI contributors. For how the system works, read the [architecture guide](architecture.md). AI agents should also follow the [agent workflow guide](agent-workflows.md).
+
+## Contents
+
+- [Engineering rules](#engineering-rules)
+- [Common development tasks](#common-development-tasks)
+- [Choose checks](#choose-checks)
+- [Performance comparisons](#performance-comparisons)
+- [Generated files](#generated-files)
+- [Documentation](#documentation)
+
+## Engineering rules
+
+Each rule exists because breaking it caused, or would cause, a bug that the compiler can't catch.
+
+### Session state reaches several places
+
+`SessionState` is copied, compared, saved and replayed by separate hand-written code. A new field compiles without any of it, then disappears on save or undo. Decide what each destination should do:
+
+| Destination | Code | What it carries |
+| --- | --- | --- |
+| Undo and redo | `SessionState::same_snapshot` in [session.rs](../crates/xaos-core/src/nav/session.rs) | A field missing here changes without creating an undo step. Explorer and orbit-inspector toggles are left out deliberately. |
+| Scenes and exported PNGs | `to_json` and `from_json` in [scene/mod.rs](../crates/xaos-core/src/scene/mod.rs) | Everything that affects the image. Keep missing keys valid so older scenes load. |
+| Position URLs and bookmarks | [position_url.rs](../crates/xaos-core/src/nav/position_url.rs) | A shorter subset. It omits solid guessing, iteration bounds, filter seeds and 3D lighting. |
+| Preferences | `UserConfig` in [config.rs](../crates/xaos-core/src/nav/config.rs) | Navigation and interface choices, which are never part of a scene. |
+| Recording and scripts | [recorder.rs](../crates/xaos-core/src/scripting/recorder.rs), [host.rs](../crates/xaos-core/src/scripting/host.rs) and [boa_runtime.rs](../crates/xaos-desktop/src/scripting/boa_runtime.rs) | Changes that a recorded script must reproduce. |
+| Rendering | `RenderRequest`, `SessionDirtyFlags` and the [export renderer](../crates/xaos-desktop/src/export/tiled.rs) | Set the narrowest dirty flag. Export has its own evaluation path and doesn't use `ZoomEngine`. |
+
+A field that changes the mapping between screen and complex plane, such as rotation, also affects overlays, autopilot, pointer tools and reference-orbit selection. Convert coordinates through `CoordMapping`.
+
+### Numbers from outside are untrusted
+
+- `f64::clamp` returns `NaN` for a `NaN` input. Check `is_finite()` where scripts, scenes, URLs, filter settings and viewports enter the core.
+- Set the precision of `center_x` and `center_y` independently. One coordinate can need more limbs than the other.
+- Keep coordinates as `BigFixed` or decimal strings. Converting a deep center to `f64` loses the location.
+
+### Scalar and four-lane evaluation must agree
+
+- Every formula has scalar, four-lane and auxiliary versions. They must return the same iteration counts.
+- In lane loops, write escape tests as `!(r2 < bailout)` so `NaN` counts as escaped. Use a `NaN`-propagating maximum when combining lanes.
+- Perturbation switches between unscaled and rescaled arithmetic in both directions. Carry the loop state across each switch, including `hit_exhausted`, `de_overflow` and `de_exp2`.
+- Don't relax `PERTURBATION_PIXEL_STEP_THRESHOLD` or the BLA validity radii for speed. Read the [rejected approximations](plans/perturbation-and-hidpi-performance.md#evaluated-and-intentionally-rejected-approximations) first.
+- Coloring that needs orbit data must opt in to `SampleAux`. Default coloring must not allocate it.
+
+### Unsafe code and threads
+
+- In `xaos-core`, `unsafe` belongs only in [worker_pool.rs](../crates/xaos-core/src/zoom/worker_pool.rs), after bounds are checked. The one exception in the desktop crate is the macOS icon call in [platform.rs](../crates/xaos-desktop/src/gui/platform.rs).
+- Pool changes must preserve the epoch and null-task checks that stop a late-starting worker from running a finished job.
+- Cancelling a render must not publish a partly filled buffer as a finished frame, and must not leave a script waiting forever in `xaos.waitComplete()`.
+- In the browser, a reset can span several animation frames. Keep the previous complete image visible until the new one is ready.
+
+### Scripting bridge
+
+- Release every `RefCell` borrow from `with_bridge` before calling a JavaScript function or resolving a promise. The callback can re-enter the bridge and panic.
+- After `run_jobs()`, check the script's top-level promise for rejection. Boa returns `Ok(())` for an unhandled rejection.
+- Take time from `VirtualClock`, never the wall clock. Seeking and export replay scripts from zero.
+
+### Interface text and shortcuts
+
+- Every message key must exist in all 29 locales. The tests also reject the prefixes `cat-` and `xaos-ui-`.
+- Write placeables as `{ $name }` and pass values with `Localizer::text_args`.
+- Fluent trims leading spaces, so add the space before a unit suffix in Rust.
+- A command must not fire while someone types in a text field. This includes Shift with a letter.
+
+### Portability
+
+- Native `xaos-core` has no dependencies. Use its clock and pool APIs instead of `std::time` or threads, so the browser build keeps working.
+- Don't name files `aux`, `con`, `nul`, `prn`, `com1` to `com9` or `lpt1` to `lpt9`, with any extension. Git can't check them out on Windows.
+
+## Common development tasks
+
+Start with a similar feature and follow it through the [module map](architecture.md#module-map). Use the focused tests while editing, then run the [checks for the affected areas](#choose-checks).
+
+### Add a built-in formula
+
+1. Trace `Mandel3` in [the registry](../crates/xaos-core/src/fractal/mod.rs) and [kernels](../crates/xaos-core/src/fractal/kernels). Add the ID to `FormulaId::ALL` and choose a stable short name, which saved scenes depend on. Implement scalar, four-lane and auxiliary evaluation.
+2. Check symmetry, orbit tracing, Julia behavior and thumbnail rendering. Enable perturbation only with matching reference, delta and BLA support.
+3. Extend [fractal tests](../crates/xaos-core/src/fractal/tests.rs) with independent reference points. Run `./dev test fractal::tests`, then open the formula in the gallery and round-trip a saved scene.
+4. Add its equation and capability row to the [formula reference](formulas.md), and update the formula count wherever it appears.
+
+### Add a setting that affects the image
+
+1. Trace `use_periodicity` from `CalculationSettings` in [session.rs](../crates/xaos-core/src/nav/session.rs). Add the field, its default, and a `SessionController` setter that validates input and sets the dirty flags.
+2. Work through the [destination table](#session-state-reaches-several-places). For a scene, omit or default the key so existing files still load.
+3. Add the control to the matching [Inspector section](../crates/xaos-desktop/src/gui/inspector) and its [text](#add-interface-text-or-a-locale).
+4. Test the scene and URL round trips, undo, and loading a scene without the new key.
+
+### Add a filter
+
+1. Trace `Emboss` through [filters/mod.rs](../crates/xaos-core/src/filters/mod.rs). Decide whether it reads fractal samples (`SampleFilter`) or finished pixels (`ImageFilter`). Add its `FilterId`, configuration and place in the pipeline order.
+2. Store it in scenes and URLs, and add the Effects controls, command and script name.
+3. Add it to [tiled.rs](../crates/xaos-desktop/src/export/tiled.rs) separately, because export applies filters to tiles itself. A filter that reads neighbors needs enough halo. One that depends on position needs absolute coordinates. One that spans rows or columns needs its own strip layout.
+4. Run `./dev test filters` and the export tests. Extend the tests that compare different tile sizes.
+
+### Add a command and shortcut
+
+1. Trace `ToggleGrid` through [commands.rs](../crates/xaos-desktop/src/commands.rs). Add a `Command`, register its ID, label key and shortcut in `with_defaults`, and check `all_builtin` and `with_browser_defaults`. The browser inherits commands unless explicitly excluded.
+2. Dispatch session changes through `SessionController`. Handle UI-only work via `UiEffect` in [app.rs](../crates/xaos-desktop/src/gui/app.rs).
+3. Avoid Cmd/Ctrl+C, X and V with any extra modifier. egui turns them into clipboard events before the studio sees a key press.
+4. Run `./dev test commands::tests` and `./dev test i18n`. Verify menu, palette and shortcut behavior, including while typing. Update the [controls](user-guide.md#interactive-controls).
+
+### Add interface text or a locale
+
+For new text, add the key to every [`main.ftl`](../crates/xaos-desktop/locales) and look it up with an English fallback, such as `text_or("export-cancel", "Cancel export")`.
+
+For a new locale:
+
+1. In [i18n/mod.rs](../crates/xaos-desktop/src/i18n/mod.rs), add it to `SUPPORTED_LOCALES`, `ftl_source_for` and `normalize_locale`. Match regional and script variants, such as `zh-Hant`, before the plain language.
+2. Translate every key. Add a system font in `install_fallback_fonts` if the script needs one, and check right-to-left layout where it applies.
+3. Add the language to every [tutorial subtitle](#tutorial-subtitles).
+4. Run `./dev test i18n` and `./dev test bundled_assets`. Switch languages in the running app. On macOS, `MenuBarController::rebuild` must refresh the native menu.
+
+### Tutorial subtitles
+
+Subtitles are JavaScript dictionaries passed to `overlay.setSubtitle`. The renderer doesn't wrap lines, so keep explicit `\n` breaks. Aim for 35–45 characters per line, or 16–24 for Chinese, Japanese and Korean. Include all 29 languages, using `"en"` for `en-US`. A test checks coverage. It can't check fit, so view changed subtitles in the app.
+
+### Extend the JavaScript API
+
+1. For a state change, trace `setPalette` from its Boa registration through `HostOp` in [boa_runtime.rs](../crates/xaos-desktop/src/scripting/boa_runtime.rs) to [the session host](../crates/xaos-core/src/scripting/host.rs). Check the dry-run host, console and [recorder](../crates/xaos-core/src/scripting/recorder.rs).
+2. Update [the declarations](../types/xaos.d.ts) and [scripting examples](user-guide.md#scenes-and-scripting). For asynchronous actions, check virtual time, seeking and offline replay. The console rejects calls that wait.
+3. Run `./dev test scripting` and `./dev smoke`. Try the call with `./dev run eval` for synchronous expressions or `./dev run --script tour.js` for a saved script. Check that the GUI still builds without scripting.
+
+### Change export output
+
+Read the [export architecture](architecture.md#offline-rendering-and-export) and [export tests](../crates/xaos-desktop/tests/export.rs), then check what your change touches:
+
+- **Timing:** Test 1, 5, 30 and 60 fps. Use the full virtual frame duration, not the clamps meant for interactive frames. `xaos.waitComplete()` must wait for motion blur to settle.
+- **Resume:** Compare resumed frames byte for byte with an uninterrupted run, including effects switched off and views changed before the checkpoint. Replayed frames may not refresh the pixel buffer, so track which scene the cached pixels show separately from the script's state.
+- **Precision:** Choose it from the spacing between output subsamples, using the core renderer's threshold. Evaluating a small tile of a large poster tests this cheaply.
+- **Overlays:** Match the studio's caption size, padding and panels. Hiding notifications must keep subtitles. Compare full-frame and banded output byte for byte, with text and panels crossing band edges.
+- **Old checkpoints:** Increase the renderer revision in `export_animation` when pixels or timing change, so a resumed sequence can't mix versions. Tell users that existing checkpoints need a fresh render.
+
+### Investigate a partial redraw
+
+1. Reproduce it with a fixed scene, viewport size and input sequence. Trace the request from `XaosApp::maybe_submit_render` through [shared rendering](../crates/xaos-desktop/src/gui/render_thread.rs) and the [native](../crates/xaos-desktop/src/gui/render_native.rs) or [browser](../crates/xaos-desktop/src/gui/render_browser.rs) worker.
+2. For a browser reset spanning several frames, assert that [cooperative rendering](../crates/xaos-core/src/zoom/cooperative.rs) keeps the last complete image until the replacement is ready. Cover queued motion, interruption and resize.
+3. Run `./dev test render_worker`, `./dev test slow_browser` and `./dev test cooperative`. Use the [interactive checks](agent-workflows.md#interactive-regression-checks) to compare desktop and browser behavior.
+
+## Choose checks
+
+Run `./dev` to list tasks. While editing, use `./dev test FILTER` and confirm that the filter matched some tests.
+
+| Changed area | Run |
+| --- | --- |
+| Any Rust | `./dev check` and `./dev lint`. Check touched files with `rustup run stable rustfmt --edition 2021 --config skip_children=true --check path/to/file.rs`. Much of the code predates rustfmt, so don't format whole modules. |
+| Math, zoom, filters or scheduling | Also `./dev test --release` and `./dev bench`, or `./dev bench full` for extended workloads. |
+| Shared GUI or browser | Also `./dev test slow_browser`, `./dev test cooperative`, `./dev web-check`, `./dev web-build` and the [interactive checks](agent-workflows.md#interactive-regression-checks). |
+| Export | Also `./dev cargo test --locked -p xaos-desktop --test export` and `./dev smoke`. |
+| Assets, scripting or translations | Also `./dev test bundled_assets`, `./dev test scripting` and `./dev test i18n`. |
+| Docs or plans | `./dev docs`, plus the [manual checks](#documentation). |
+
+What the main tasks cover:
+
+- `check` runs the docs check, builds each supported feature combination, confirms native core has no dependencies, and runs the workspace and export tests, including the optional image formats.
+- `lint` runs strict Clippy on the workspace and the optional formats. `web-check` does the same for WASM and for the GUI built with only the `gui` feature.
+- `smoke` uses the release CLI in a temporary folder to evaluate JavaScript, round-trip a PNG scene and restore a missing animation frame.
+
+Both `check` and `lint` should pass. One zoom timing benchmark is ignored on purpose. Run it with `./dev test --release benchmark_800x600 -- --ignored --nocapture`.
+
+Unit tests sit next to the code they cover. The largest suites are [fractal/tests.rs](../crates/xaos-core/src/fractal/tests.rs), for lane parity, `BigFixed` references and BLA, and [zoom/tests.rs](../crates/xaos-core/src/zoom/tests.rs), for sample reuse and scheduling. Export has [integration tests](../crates/xaos-desktop/tests/export.rs). Prefer fixed inputs and ready-made results over sleeps.
+
+[CI](../.github/workflows/ci.yml) runs `check` and `lint` on Linux, macOS and Windows, and `smoke`, `web-check` and `web-build` on Linux, for pull requests and pushes to `main`. It calls the same `./dev` tasks, so change a check in `dev`, not in the workflow. Actions are pinned by commit.
+
+## Performance comparisons
+
+Run the same release workloads on the same idle machine before and after a change. `./dev bench` and `./dev bench full` discard a warm-up run, print three reports and give the median of each row's first figure. Save the raw reports under `target/` for the secondary figures. Lower is better for ms/frame and higher is better for throughput.
+
+| Workload | In |
+| --- | --- |
+| RGBA8 packing and a `memcpy` baseline | Both |
+| Four-lane `f64` Mandelbrot throughput | Both |
+| Perturbation and BLA at `1e-40` | Both |
+| Continuous zoom, with reuse and solid-guess percentages | Both |
+| 4K zoom and 4K packing | `full` |
+| Rescaled perturbation at `1e-180`, and Burning Ship perturbation | `full` |
+| Auxiliary data with distance estimation, and the filter stack | `full` |
+| `BigFixed` orbit throughput at `1e-220` | `full` |
+
+The standard workloads render at 800×600. Reading the results:
+
+- **`solid 0.0%` is normal** in shallow zooms. Below 5 ms per frame the engine calculates exact pixels instead of guessing.
+- **`1e-40` flatters perturbation**, because BLA skips most steps there. Also measure a moderate depth near `1e-13`, where single steps dominate.
+- **800×600 hides memory-bandwidth problems.** For changes to copying, coloring or packing, measure 4K with both `Iter` coloring at phase 0 and `Smooth`, which use different paths.
+- **For hot lane loops**, inspect the assembly for vector instructions and stack spills. Confirm that iteration counts still match the scalar or `BigFixed` reference.
+- **When calling the binary directly**, pass only `--speedtest-full`. The first speedtest flag wins.
+
+Investigate slower or noisy rows together with image parity, allocations and CPU load. The [first](plans/complete/performance-tuning.md) and [second](plans/perturbation-and-hidpi-performance.md) tuning reports hold earlier baselines and decisions.
+
+## Generated files
+
+- **Icon:** `./dev icon "path/to/saved.xaos.json"` renders both sizes, then replaces the bundled scene and PNGs. `./dev icon` alone regenerates them from the bundled scene. Check the 1024×1024 square and the padded transparent version, then rebuild the desktop binary.
+- **Examples and tutorials:** `python3 tools/convert_xaos_assets.py` clears and rebuilds the example JSON, the tutorial scripts and `bundled_assets.rs`. Put lasting changes in the generator. It reads existing subtitle translations first. Afterwards check that the unit tests in `bundled_assets.rs`, the pruned tutorial lists and the subtitle test thresholds survived.
+- **Locales:** Never run `python3 tools/import_xaos_i18n.py` against the live `locales/` folder. It cuts `en-US/main.ftl` down to an old subset and restores keys that the tests reject. Import into a disposable folder and merge by hand.
+- **Credits:** `./dev credits` keeps the local introduction and copies the upstream list from the Contributors heading onward. Review the change to [CREDITS.md](../CREDITS.md).
+
+The importers read an optional upstream checkout at `XaoS/`, which Git ignores and nothing else needs. Treat it as read-only, and record its revision with `git -C XaoS rev-parse HEAD`. They overwrite files, so start with clean destination paths, then review counts, deletions and hand-made differences before staging.
+
+## Documentation
+
+Put each fact in one place and link to it:
+
+| Document | Owns |
+| --- | --- |
+| [README](../README.md) | First launch and a short introduction |
+| [User guide](user-guide.md) | Controls, CLI options, scenes, scripting and export for users |
+| [Formula reference](formulas.md) | Exact equations, start and stop rules, and the capability table |
+| [Algorithm guide](algorithms.md) | The mathematics behind each algorithm, without file paths or memory layouts |
+| [Architecture guide](architecture.md) | Module map, data layouts, threads, optimizations, export design, limits and Cargo features |
+| This guide | Rules, common tasks, checks, benchmarks and generated files |
+| [Agent workflow guide](agent-workflows.md) | How AI agents scope, verify and hand over work |
+| [Maintainer cheat sheet](cheat-sheet.md) | Commands for the maintainer |
+| [Browser README](../crates/xaos-web/README.md) | Browser setup and limits |
+| [Roadmap and plans](plans/README.md) | Design records, status and open work |
+
+Check constants, struct sizes, thresholds and counts against the source, not another document. When behavior changes, search the docs for the old value.
+
+Keep the style consistent:
+
+- Write headings in sentence case, without numbers, and use "and" instead of `&`. Keep the capitals of product, formula and tool names.
+- Give long guides a `## Contents` list after the introduction. Refer to a section by a named link, not a number.
+- Label links with a readable name, such as "user guide", instead of a file name.
+- Start labeled list items with `**Label:**`.
+- Name plans by subject, without numbers. Start each with a `- **Status:**` line whose first words are `Open`, `Planned`, `Partially completed` or `Completed`, with any detail in parentheses. Completed plans move to `plans/complete/`. Leave their designs and results as written, but keep their links working.
+
+`./dev docs` checks links to files and headings, plan titles, status, location and index rows, table math, `$$` blocks and Mermaid labels. It doesn't check external links. In math, write `\lvert` instead of `|` inside tables, put blank lines around `$$` blocks, and leave no spaces just inside `$...$`. Quote Mermaid labels that contain brackets.

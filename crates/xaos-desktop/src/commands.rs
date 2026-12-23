@@ -278,7 +278,7 @@ pub struct CommandParamSpec {
     pub required: bool,
 }
 
-/// Unified command identifier covering Plan 01 built-ins and later custom extensions.
+/// Unified command identifier covering the built-ins and custom extensions.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Command {
     OpenFile,
@@ -523,7 +523,7 @@ impl CommandRegistry {
         Self::default()
     }
 
-    /// Creates a registry populated with all Plan 01 built-in studio commands.
+    /// Creates a registry populated with all built-in studio commands.
     pub fn with_defaults() -> Self {
         let mut reg = Self::new();
         let builtins = [
