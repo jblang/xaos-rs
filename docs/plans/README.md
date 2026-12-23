@@ -27,7 +27,7 @@ The desktop milestones through export are implemented. The browser studio runs o
 | [15](15-complex-dynamics-microscope-and-sonification.md) | Planned | Complex dynamics tools, external rays and sonification | [02](02-formula-engine-and-fractal-library.md), [05](05-navigation-autopilot-and-history.md) |
 | [16](16-webgpu-playground-and-executable-pngs.md) | Planned | WebGPU playground, embeddable explorer and executable PNGs | [06](06-js-scripting-json-scenes-and-tutorials.md), [07](07-offline-rendering-and-export.md), [08](08-web-wasm-platform.md), [12](12-gpu-compute-backend.md) |
 
-The [first](code-review-remediation.md) and [second](code-review-remediation-2.md) review passes are complete. The [first performance pass](performance-tuning.md) is complete. [Performance pass 2](performance-tuning-2.md) records phases 1–3 as complete and phase 4 as pending. [HANDOFF.md](HANDOFF.md) describes an earlier revision.
+The [first](code-review-remediation.md) and [second](code-review-remediation-2.md) review passes are complete. The [first performance pass](performance-tuning.md) is complete. [Performance pass 2](performance-tuning-2.md) records phases 1–3 as complete and phase 4 as pending. [HANDOFF.md](HANDOFF.md) describes an earlier revision. [Loose ends](loose-ends.md) lists small open fixes that belong to no numbered plan.
 
 ## Dependency Graph
 
