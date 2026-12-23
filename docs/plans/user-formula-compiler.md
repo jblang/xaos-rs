@@ -1,6 +1,6 @@
 # User formula compiler
 
-- **Status:** Partially completed (phase 1 and steps 1–5 and 7 of [phase 2](#phase-2-speed) are written, see [results](#results). Step 6 and the decision in step 8 wait for an x86-64 machine)
+- **Status:** Partially completed (phase 1 and steps 1–5 and 7 of [phase 2](#phase-2-speed) are written, see [results](#results). Native code is deferred, step 6 waits for an x86-64 machine, and phase 3 is next)
 - **XaoS references:** `XaoS/src/sffe/*`, the SFFE section of `XaoS/src/engine/formulas.cpp`, `uih_sffeset` in `XaoS/src/ui-hlp/ui_helper.cpp`, and the [User Formulas wiki page](https://github.com/xaos-project/XaoS/wiki/User-Formulas)
 - **Dependencies:** [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md)
 - **Follow-up:** [Autodiff perturbation compiler](autodiff-perturbation-compiler.md) holds the detailed design for phase 3. [Formula file compatibility](formula-file-compatibility.md) covers Ultra Fractal and Fractint files
@@ -172,6 +172,8 @@ The image mirrors when conjugating `z`, `c` and `p` conjugates the result. Call 
 
 ### Native code
 
+**Deferred on 2026-12-23:** the maintainer finds the interpreter fast enough. This design stays for when that changes.
+
 Two code generators are candidates, and a [bakeoff](#code-generator-bakeoff) decides between them. These rules hold for either:
 
 - **Placement:** A separate `xaos-jit` crate, behind a default desktop feature, holds the dependency and its `unsafe` code. `xaos-core` defines a small safe trait for a compiled kernel and never refers to the generator. Update the [unsafe code rule](../development.md#unsafe-code-and-threads) when the crate is added.
@@ -252,7 +254,7 @@ Kernels, symmetry rules and perturbation code keep working with `FormulaId`, and
 - **Links and bookmarks:** `formula=user` with two percent-encoded parameters.
 - **Undo:** Each applied formula is one step.
 - **Rendering:** A change of either expression is a full reset, through `requires_full_reset_from`.
-- **Recording and scripts:** `setUserFormula(expr, { initial })` selects a user formula, keeping the view when one is already active. `setFormula("user")` selects the last one used, or the default.
+- **Recording and scripts:** `setUserFormula(expr, { initial })` selects a user formula, keeping the view and bailout when one is already active. Otherwise it sets the squared bailout to 4. `setFormula("user")` selects the last one used, or the default.
 
 ### Rendering
 
@@ -293,13 +295,13 @@ Improve the interpreter first. That also helps the browser, where native code ca
 5. **Shorter path for `z`:** Write the result [straight into `z`](#the-path-of-z-between-steps-step-5), and skip `p` and `n` when the formula doesn't read them.
 6. **AVX2 on x86-64:** Compile the loop a second time for [wider vectors](#wider-vectors-on-x86-64-step-6) and choose at run time. This waits for a preview on the maintainer's Intel or AMD machine and for agreement on one `unsafe` block.
 7. **Mirror symmetry:** Derive [symmetry across the real axis](#mirror-symmetry-step-7) from the formula.
-8. **Decision:** Measure again on ARM64 and x86-64. The maintainer decides whether native code is still worth its cost. If not, the next two steps are dropped.
+8. **Decision:** Made on 2026-12-23. The maintainer finds the interpreter fast enough, so the next two steps are deferred until there is a need for them.
 9. **Bakeoff:** Build the Cranelift entry of the [comparison](#code-generator-bakeoff), and the dynasm-rs entry only if Cranelift falls short.
 10. **Native code:** Extend the winner to all of `FormulaIr`, including the auxiliary versions. Add background compilation, switching, caching and fallback.
 
-Steps 1–5 and 7 are done. Step 6 can't be measured on the Mac.
+Steps 1–5, 7 and 8 are done. Step 6 can't be measured on the Mac, and doesn't hold up phase 3.
 
-For step 8, `xaos-rs` has never run on the Intel or AMD machine. Run `./dev doctor` and `./dev check` there first, then each speed test:
+For step 6, `xaos-rs` has never run on the Intel or AMD machine. Run `./dev doctor` and `./dev check` there first, then each speed test:
 
 ```
 ./dev test --release function_speed -- --ignored --nocapture
@@ -307,7 +309,7 @@ For step 8, `xaos-rs` has never run on the Intel or AMD machine. Run `./dev doct
 ./dev test --release user_formula_frame_speed -- --ignored --nocapture
 ```
 
-**Done when** steps 1–7 are finished or rejected with measurements, and native code is either dropped or matches the interpreter exactly on the test set.
+**Done when** steps 1–7 are finished or rejected with measurements, and native code is either deferred or matches the interpreter exactly on the test set.
 
 ### Phase 3: perturbation
 
@@ -360,7 +362,7 @@ Burning Ship misses the first guess of 6 times. Native code should close most of
 **Phase 1, step 4 (2026-12-23):** The converter handles user formulas. All 173 upstream examples are now bundled, including the 14 that use custom formulas, and the `new40` tutorial now zooms into its own formula, which the converter used to skip.
 
 - **Automated:** A generated test checks that the 14 examples compile and are not blank. They also render without errors through `render-image`, and none looks blank or broken.
-- **`n`:** The tutorial's zoom was black when `n` counted 1, 2, 3. Upstream's source shows that the first two steps both see 1, and with that sequence the zoom follows detail down to a span of about 1e-9. The recording's last keyframes, near 1.2e-10, are still black. Whether they are in upstream is unknown. An earlier version of this plan wrongly blamed loop unrolling, which upstream doesn't use for user formulas.
+- **`n`:** The tutorial's zoom was black when `n` counted 1, 2, 3. Upstream's source shows that the first two steps both see 1, and with that sequence the zoom follows detail down to a span of about 1e-9. The recording's last keyframes, near 1.2e-10, are a solid olive color in the app and in XaoS 4.3.8. Earlier black renders used a squared bailout of 256 instead of 4, see [loose end 11](loose-ends.md#11-the-new40-tutorials-zoom-keeps-resetting). An earlier version of this plan wrongly blamed loop unrolling, which upstream doesn't use for user formulas.
 - **Not compared:** The examples and the tutorial have not been compared side by side with images from upstream XaoS.
 - **By hand:** The maintainer checked the converted examples, which look right. In the tutorial the zoom keeps resetting, which may not be related to user formulas. It is [loose end 11](loose-ends.md#11-the-new40-tutorials-zoom-keeps-resetting).
 

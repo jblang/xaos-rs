@@ -19,7 +19,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [8](#8-some-shortcuts-dont-reach-the-studio) | Some shortcuts don't reach the studio | Probable bug | Read in studio and egui code, not reproduced |
 | [9](#9-settled-retries-trace-formulas-that-boundary-tracing-excludes) | Settled retries trace formulas that boundary tracing excludes | Possible bug | Read in code, no bad image seen |
 | [10](#10-browser-studio-details) | Browser studio details | Bugs | Read in code |
-| [11](#11-the-new40-tutorials-zoom-keeps-resetting) | The `new40` tutorial's zoom keeps resetting | Bug | Fixed, black keyframes in `new40` unexplained |
+| [11](#11-the-new40-tutorials-zoom-keeps-resetting) | The `new40` tutorial's zoom keeps resetting | Bug | Fixed, `features` and `new30` not watched |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -137,6 +137,7 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 **Still open:**
 
 - The maintainer confirmed on 2026-12-23 that the zoom in `new40` is smooth and that `anim` and `other` look right. `features` and `new30` use `setContinuousZoom` too, but many minutes in, and haven't been watched.
-- The last keyframes of `new40`, near a span of 1.2e-10, are black. Compare them with the original.
+- **Last keyframes of `new40` (checked 2026-12-23):** they are right in the app. The maintainer saw the zoom end in a solid olive area, and XaoS 4.3.8 renders the last three recorded views as one solid olive color too. In exact arithmetic the centers escape after 50 steps.
+- **Black headless renders (explained 2026-12-23):** `render-anim` drew these views almost entirely black because the test scripts didn't call `xaos.reset()`, as the tutorial does. `setUserFormula` kept the current squared bailout, which is 256 for a new session and 4 after a reset. Orbits of this formula grow so slowly that few pass 256. With the reset, `render-anim` shows the same detail as the original. `setUserFormula` now sets 4 when it replaces a built-in formula, and recordings always write the bailout of a typed formula.
 
 **Done when:** The zooms look smooth in the app and the black keyframes are explained.
