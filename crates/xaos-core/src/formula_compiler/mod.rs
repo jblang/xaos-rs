@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// xaos-rs — real-time interactive fractal zoomer
+// Copyright (C) 2026 J.B. Langston
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+//! Compiler for formulas typed by the user, in the language of the original XaoS.
+//!
+//! Text becomes tokens ([`lexer`]), a syntax tree ([`parser`]), a typed intermediate
+//! representation ([`ir`]) and finally a program for the interpreter ([`vm`]). The
+//! [plan](../../../../docs/plans/user-formula-compiler.md) describes the language and
+//! how it differs from upstream.
+
+mod error;
+pub mod ir;
+mod lexer;
+mod lower;
+mod math;
+mod parser;
+#[cfg(test)]
+mod tests;
+mod vm;
+
+pub use error::{FormulaError, FormulaErrorKind, FormulaField};
+pub use math::Complex;
+pub use vm::{Lanes, OrbitEnd};
+
+use ir::{FormulaIr, Input};
+use vm::Program;
+
+/// Longest accepted expression, in bytes.
+pub const MAX_SOURCE_LEN: usize = 1024;
+/// Deepest accepted nesting of parentheses and signs.
+pub const MAX_NESTING: usize = 64;
+/// Most operations in the intermediate representation.
+pub const MAX_OPERATIONS: usize = 256;
+
+/// Source and compiled form of a user formula.
+///
+/// Two formulas are equal when their text is equal.
+#[derive(Clone, Debug)]
+pub struct UserFormula {
+    formula: String,
+    initial: String,
+    ir: FormulaIr,
+    step: Program,
+    /// `None` if the orbit begins at the default starting value.
+    start: Option<Program>,
+}
+
+impl PartialEq for UserFormula {
+    fn eq(&self, other: &Self) -> bool {
+        self.formula == other.formula && self.initial == other.initial
+    }
+}
+
+impl Eq for UserFormula {}
+
+impl UserFormula {
+    pub const DEFAULT_FORMULA: &'static str = "(abs(re(z))+i*abs(im(z)))^2+c";
+    pub const DEFAULT_INITIAL: &'static str = "0";
+
+    /// Compiles a formula and its initial value. A blank `initial` starts the orbit at
+    /// the default starting value, as does the expression `z`.
+    pub fn compile(formula: &str, initial: &str) -> Result<Self, FormulaError> {
+        let (ir, step) = compile_expression(formula)?;
+        let start = if initial.trim().is_empty() {
+            None
+        } else {
+            let (_, program) = compile_expression(initial).map_err(|e| FormulaError {
+                field: FormulaField::Initial,
+                ..e
+            })?;
+            Some(program)
+        };
+        Ok(Self {
+            formula: formula.to_string(),
+            initial: initial.to_string(),
+            ir,
+            step,
+            start,
+        })
+    }
+
+    pub fn formula(&self) -> &str {
+        &self.formula
+    }
+
+    pub fn initial(&self) -> &str {
+        &self.initial
+    }
+
+    /// The iterated expression, for analysis and native code.
+    pub fn ir(&self) -> &FormulaIr {
+        &self.ir
+    }
+
+    /// True if returning to an earlier `z` means that the orbit repeats.
+    pub fn supports_periodicity(&self) -> bool {
+        !(self.ir.reads(Input::P) || self.ir.reads(Input::N) || self.ir.is_random())
+    }
+
+    /// The first value of each orbit, given the default starting value and `c`.
+    pub fn start<const L: usize>(&self, default: Lanes<L>, c: Lanes<L>) -> Lanes<L> {
+        match &self.start {
+            Some(program) => program.evaluate(default, c, Lanes::ZERO, 0.0),
+            None => default,
+        }
+    }
+
+    /// Computes one step, where `n` counts from 1.
+    pub fn step<const L: usize>(&self, z: Lanes<L>, c: Lanes<L>, p: Lanes<L>, n: f64) -> Lanes<L> {
+        self.step.evaluate(z, c, p, n)
+    }
+
+    /// Iterates from `z` until `|z|²` reaches `bailout_sq` or is no longer a number, or
+    /// the limit is reached.
+    pub fn iterate<const L: usize>(
+        &self,
+        z: Lanes<L>,
+        c: Lanes<L>,
+        max_iterations: u32,
+        bailout_sq: f64,
+    ) -> [OrbitEnd; L] {
+        self.step.iterate(z, c, max_iterations, bailout_sq)
+    }
+}
+
+fn compile_expression(text: &str) -> Result<(FormulaIr, Program), FormulaError> {
+    let ast = parser::parse(text)?;
+    let seed = text_seed(text);
+    let ir = lower::lower(&ast, seed)?;
+    let program = Program::new(&ir, seed).map_err(|kind| FormulaError::new(kind, 0..text.len()))?;
+    Ok((ir, program))
+}
+
+/// FNV-1a hash of the text without case or spaces, so that both forms of a formula get
+/// the same random numbers.
+fn text_seed(text: &str) -> u64 {
+    text.bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .fold(0xCBF2_9CE4_8422_2325, |h, b| {
+            (h ^ u64::from(b.to_ascii_lowercase())).wrapping_mul(0x0100_0000_01B3)
+        })
+}

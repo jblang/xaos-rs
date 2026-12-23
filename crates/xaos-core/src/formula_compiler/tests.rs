@@ -1,0 +1,530 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// xaos-rs — real-time interactive fractal zoomer
+// Copyright (C) 2026 J.B. Langston
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+use super::ir::{Input, Op, ValueType};
+use super::parser::parse;
+use super::*;
+
+/// `z`, `c`, `p` and `n` for each column of the reference table.
+const POINTS: [([f64; 6], f64); 4] = [
+    ([0.3, 0.5, -0.7, 0.2, 0.1, -0.4], 1.0),
+    ([-1.2, 0.4, 0.25, -0.6, 0.8, 0.3], 2.0),
+    ([0.9, -1.1, -1.5, 0.05, -0.2, -0.9], 3.0),
+    ([-0.6, -0.8, 0.4, 0.7, 1.3, 0.6], 4.0),
+];
+
+fn one(re: f64, im: f64) -> Lanes<1> {
+    Lanes::splat(Complex::new(re, im))
+}
+
+fn compile(text: &str) -> UserFormula {
+    UserFormula::compile(text, "").unwrap_or_else(|e| panic!("{text}: {e}"))
+}
+
+fn value_at(f: &UserFormula, point: usize) -> Complex {
+    let ([zr, zi, cr, ci, pr, pi], n) = POINTS[point];
+    f.step(one(zr, zi), one(cr, ci), one(pr, pi), n).get(0)
+}
+
+fn error(text: &str) -> FormulaError {
+    match UserFormula::compile(text, "") {
+        Ok(_) => panic!("{text} should not compile"),
+        Err(e) => e,
+    }
+}
+
+fn close(a: f64, b: f64, tolerance: f64) -> bool {
+    (a - b).abs() <= tolerance * (1.0 + b.abs())
+}
+
+#[test]
+fn matches_the_original_parser() {
+    let mut checked = 0;
+    let mut failures = Vec::new();
+    for line in include_str!("testdata/reference.txt").lines() {
+        if line.starts_with('#') {
+            continue;
+        }
+        let (text, values) = line.split_once('|').unwrap();
+        let values: Vec<f64> = values.split(' ').map(|v| v.parse().unwrap()).collect();
+        let f = compile(text);
+        for (point, expected) in values.chunks(2).enumerate() {
+            let v = value_at(&f, point);
+            if !close(v.re, expected[0], 1e-9) || !close(v.im, expected[1], 1e-9) {
+                failures.push(format!("{text} at {point}: {v:?}, expected {expected:?}"));
+            }
+            checked += 1;
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    assert!(checked > 1500, "only {checked} values checked");
+}
+
+/// Compares two expressions at every reference point.
+#[track_caller]
+fn assert_same(a: &str, b: &str) {
+    let (fa, fb) = (compile(a), compile(b));
+    for point in 0..POINTS.len() {
+        let (x, y) = (value_at(&fa, point), value_at(&fb, point));
+        assert!(
+            close(x.re, y.re, 1e-13) && close(x.im, y.im, 1e-13),
+            "{a} = {x:?}, {b} = {y:?}"
+        );
+    }
+}
+
+#[test]
+fn accepts_what_upstream_rejects_by_accident() {
+    assert_same("-z^2", "0-(z^2)");
+    assert_same("+z", "z");
+    assert_same("2^-z", "1/(2^z)");
+    assert_same("2*-z^2", "0-2*z^2");
+    assert_same("sin(-z)", "sin(0-z)");
+    assert_same("z*+2", "2z");
+    assert_same("z(1-z)", "z*(1-z)");
+    assert_same("z c", "z*c");
+    assert_same(".5z", "z/2");
+    assert_same("logn(2,-3)", "logn(2;(-3))");
+    assert_same("inv(z)", "1/z");
+}
+
+#[test]
+fn corrects_broken_upstream_functions() {
+    assert_same("sqr(z)", "z*z");
+    // The second cube root is the principal one turned by a third of a circle.
+    assert_same("rtni(z;3;0)", "z^(1/3)");
+    assert_same("rtni(z;3;1)", "z^(1/3)*exp(i*pi2/3)");
+    assert_same("rtni(z;3;1)^3", "z");
+}
+
+#[test]
+fn real_values_stay_on_the_positive_side_of_branch_cuts() {
+    let f = compile("log(-abs(z))");
+    for point in 0..POINTS.len() {
+        assert_eq!(value_at(&f, point).im, core::f64::consts::PI);
+    }
+    assert_same("sqrt(-abs(z))", "i*sqrt(abs(z))");
+    assert_same("log(-1)", "i*pi");
+}
+
+#[test]
+fn functions_stay_finite_and_accurate_at_extremes() {
+    let at =
+        |text: &str, re, im| compile(text).step(one(re, im), one(0.0, 0.0), one(0.0, 0.0), 1.0);
+    let tan = at("tan(z)", 1.0, 1000.0).get(0);
+    assert_eq!((tan.re, tan.im), (0.0, 1.0));
+    let coth = at("coth(z)", -1000.0, 1.0).get(0);
+    assert_eq!((coth.re, coth.im), (-1.0, 0.0));
+    let cot = at("cot(z)", 1e-9, 0.0).get(0);
+    assert!(close(cot.re, 1e9, 1e-12));
+    let quotient = at("z/z", 1e200, -1e200).get(0);
+    assert!(close(quotient.re, 1.0, 1e-15) && quotient.im.abs() < 1e-15);
+    assert_eq!(at("z^-2", 0.0, 0.0).get(0), Complex::ZERO);
+    assert!(at("1/z", 0.0, 0.0).get(0).re.is_nan());
+}
+
+#[test]
+fn errors_name_the_problem_and_its_position() {
+    use FormulaErrorKind as K;
+    let cases: &[(&str, K, core::ops::Range<usize>)] = &[
+        ("", K::Empty, 0..0),
+        ("  ", K::Empty, 0..2),
+        ("z+", K::UnexpectedEnd, 2..2),
+        ("(z", K::UnbalancedParentheses, 0..1),
+        ("sin(z", K::UnbalancedParentheses, 3..4),
+        ("z)", K::UnbalancedParentheses, 1..2),
+        ("()", K::UnexpectedToken(")".into()), 1..2),
+        ("z*/2", K::UnexpectedToken("/".into()), 2..3),
+        ("z;c", K::UnexpectedToken(";".into()), 1..2),
+        ("(z,c)", K::UnexpectedToken(",".into()), 2..3),
+        ("z # c", K::UnexpectedCharacter('#'), 2..3),
+        ("z×c", K::UnexpectedCharacter('×'), 1..3),
+        ("z**2", K::DoubledOperator('*'), 1..3),
+        ("z^^2", K::DoubledOperator('^'), 1..3),
+        ("1 2", K::AdjacentNumbers, 2..3),
+        ("1.2.3", K::AdjacentNumbers, 3..5),
+        ("{3}", K::InvalidPair, 0..3),
+        ("{z,1}", K::InvalidPair, 0..2),
+        ("sin z", K::MissingArguments("sin".into()), 0..3),
+        ("floor(z)", K::UnsupportedFunction("floor".into()), 0..8),
+        (
+            "2+pow(z)",
+            K::WrongArgumentCount {
+                name: "pow".into(),
+                expected: 2,
+                found: 1,
+            },
+            2..8,
+        ),
+        (
+            "sin()",
+            K::WrongArgumentCount {
+                name: "sin".into(),
+                expected: 1,
+                found: 0,
+            },
+            0..5,
+        ),
+        (
+            "Sinn(z)",
+            K::UnknownFunction {
+                name: "sinn".into(),
+                suggestion: Some("sin"),
+            },
+            0..7,
+        ),
+        (
+            "z+q",
+            K::UnknownVariable {
+                name: "q".into(),
+                suggestion: None,
+            },
+            2..3,
+        ),
+    ];
+    for (text, kind, span) in cases {
+        let e = error(text);
+        assert_eq!((&e.kind, &e.span), (kind, span), "{text}");
+        assert_eq!(e.field, FormulaField::Formula);
+    }
+    let e = UserFormula::compile("z", "z+").unwrap_err();
+    assert_eq!(e.field, FormulaField::Initial);
+}
+
+#[test]
+fn oversized_input_fails_without_overflowing_the_stack() {
+    let nested = |n: usize| format!("{}z{}", "(".repeat(n), ")".repeat(n));
+    compile(&nested(MAX_NESTING - 1));
+    assert_eq!(error(&nested(MAX_NESTING)).kind, FormulaErrorKind::TooDeep);
+    assert_eq!(error(&"-".repeat(1000)).kind, FormulaErrorKind::TooDeep);
+    assert_eq!(
+        error(&"z".repeat(MAX_SOURCE_LEN + 1)).kind,
+        FormulaErrorKind::TooLong
+    );
+    // A long chain is not nested.
+    compile(&vec!["z"; MAX_OPERATIONS].join("+"));
+    assert_eq!(
+        error(&vec!["z"; MAX_OPERATIONS + 1].join("+")).kind,
+        FormulaErrorKind::TooComplex
+    );
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = math::mix(self.0);
+        (self.0 % n as u64) as usize
+    }
+
+    fn pick<T: Copy>(&mut self, items: &[T]) -> T {
+        items[self.below(items.len())]
+    }
+}
+
+#[test]
+fn random_text_never_panics() {
+    let pieces = [
+        "z", "c", "p", "n", "i", "pi", "2", ".5", "1e9", "1e999", "+", "-", "*", "/", "^", "(",
+        ")", "{", "}", "[", ";", ",", " ", "sin(", "pow(", "rtni(", "rand(", "é", "_", "q", "0",
+    ];
+    let mut rng = Rng(7);
+    let mut compiled = 0;
+    for _ in 0..50_000 {
+        let text: String = (0..1 + rng.below(12)).map(|_| rng.pick(&pieces)).collect();
+        match UserFormula::compile(&text, "") {
+            Ok(f) => {
+                compiled += 1;
+                value_at(&f, 0);
+            }
+            Err(e) => {
+                assert!(text.get(e.span.clone()).is_some(), "{text}: {:?}", e.span);
+                assert!(!e.to_string().is_empty());
+            }
+        }
+    }
+    assert!(compiled > 1000, "only {compiled} valid formulas");
+}
+
+fn random_formula(rng: &mut Rng, depth: usize) -> String {
+    if depth == 0 {
+        let leaves = [
+            "z",
+            "z",
+            "z",
+            "c",
+            "c",
+            "p",
+            "n",
+            "2",
+            "0.5",
+            "i",
+            "{0.3,-0.2}",
+            "rnd/1e10",
+        ];
+        return rng.pick(&leaves).to_string();
+    }
+    let a = random_formula(rng, depth - 1);
+    match rng.below(5) {
+        0 | 1 => {
+            let b = random_formula(rng, depth - 1);
+            format!("({a}{}{b})", rng.pick(&["+", "-", "*", "/"]))
+        }
+        2 => format!("({a})^{}", rng.pick(&["2", "3", "-1", "-3", "1.5", "7"])),
+        3 => format!("rtni({a};3;{})", rng.below(3)),
+        _ => {
+            let functions = [
+                "sin", "cos", "tan", "cot", "asin", "acos", "atan", "acot", "sinh", "cosh", "tanh",
+                "coth", "exp", "log", "log2", "log10", "sqrt", "sqr", "inv", "abs", "rabs", "re",
+                "im", "rand", "-",
+            ];
+            format!("{}({a})", rng.pick(&functions))
+        }
+    }
+}
+
+fn bits(end: &OrbitEnd) -> (u32, [u64; 4]) {
+    // Any NaN is as good as another.
+    let b = |v: f64| if v.is_nan() { u64::MAX } else { v.to_bits() };
+    (
+        end.iterations,
+        [
+            b(end.z.re),
+            b(end.z.im),
+            b(end.norm_sqr),
+            b(end.previous_norm_sqr),
+        ],
+    )
+}
+
+#[test]
+fn four_lanes_match_one_exactly() {
+    let mut rng = Rng(11);
+    let edge = [0.0, -0.0, 1.0, -1.0, 1e-300, 1e300, f64::INFINITY, f64::NAN];
+    let mut escapes = 0;
+    for round in 0..1500 {
+        let depth = 1 + rng.below(4);
+        let text = random_formula(&mut rng, depth);
+        let initial = rng.pick(&["", "0", "c^2", "rand(1)"]);
+        let f = UserFormula::compile(&text, initial).unwrap_or_else(|e| panic!("{text}: {e}"));
+        let mut c = Lanes::<4>::ZERO;
+        for lane in 0..4 {
+            let mut part = || match round % 5 {
+                0 => rng.pick(&edge),
+                _ => rng.below(4001) as f64 / 1000.0 - 2.0,
+            };
+            c.set(lane, Complex::new(part(), part()));
+        }
+        let start = f.start(c, c);
+        let four = f.iterate(start, c, 60, 16.0);
+        for (lane, end4) in four.iter().enumerate() {
+            let c1 = Lanes::<1>::splat(c.get(lane));
+            let end = f.iterate(f.start(c1, c1), c1, 60, 16.0)[0];
+            assert_eq!(bits(end4), bits(&end), "{text} at {:?}", c.get(lane));
+            escapes += u32::from(end.iterations < 60 && end.iterations > 0);
+        }
+    }
+    assert!(escapes > 500, "only {escapes} orbits escaped");
+}
+
+#[test]
+fn iterating_matches_single_steps() {
+    // Uses all inputs, so it covers how each advances between steps.
+    let f = UserFormula::compile("z^2+c+p/(5+n)", "c/2").unwrap();
+    let c = one(-0.4, 0.55);
+    let mut z = f.start(c, c);
+    assert_eq!(z.get(0), Complex::new(-0.2, 0.275));
+    let mut p = one(0.0, 0.0);
+    for n in 1..=20 {
+        let next = f.step(z, c, p, f64::from(n));
+        (p, z) = (z, next);
+        let end = f.iterate(f.start(c, c), c, n, 1e6)[0];
+        assert_eq!((end.iterations, end.z), (n, z.get(0)));
+    }
+}
+
+#[test]
+fn escape_counts_match_the_built_in_formulas() {
+    use crate::fractal::{FormulaEvaluator, FormulaId, FractalSpec};
+    let cases = [
+        ("z^2+c", FormulaId::Mandel),
+        ("z^3+c", FormulaId::Mandel3),
+        ("z^4+c", FormulaId::Mandel4),
+        ("z^9+c", FormulaId::Mandel9),
+        ("(abs(re(z))+i*abs(im(z)))^2+c", FormulaId::BurningShip),
+    ];
+    for (text, id) in cases {
+        let f = compile(text);
+        let mut spec = FractalSpec::for_formula(id);
+        spec.max_iterations = 300;
+        let built_in = FormulaEvaluator::from_spec(&spec, 0.0);
+        let mut different = 0;
+        for y in 0..80 {
+            for x in 0..80 {
+                let (re, im) = (f64::from(x) / 26.0 - 2.03, f64::from(y) / 32.0 - 1.27);
+                let c = one(re, im);
+                let end = f.iterate(c, c, 300, spec.bailout_sq)[0];
+                let expected = built_in.evaluate_sample(re, im, false);
+                let count = if expected.is_interior() {
+                    300
+                } else {
+                    expected.iter
+                };
+                different += u32::from(count != end.iterations);
+            }
+        }
+        // Orbits near the boundary amplify the last bit of rounding.
+        assert!(different <= 6, "{text}: {different} of 6400 differ");
+    }
+}
+
+#[test]
+fn random_numbers_repeat_but_vary() {
+    let f = compile("rand(1)");
+    let (z, zero) = (one(0.1, 0.2), one(0.0, 0.0));
+    let at = |f: &UserFormula, c, n| f.step(z, c, zero, n).get(0).re;
+    let first = at(&f, one(0.3, 0.4), 1.0);
+    assert!((0.0..1.0).contains(&first));
+    assert_eq!(first, at(&compile("RAND( 1 )"), one(0.3, 0.4), 1.0));
+    assert_ne!(first, at(&f, one(0.3, 0.4), 2.0));
+    assert_ne!(first, at(&f, one(0.3, 0.41), 1.0));
+    assert_ne!(at(&compile("rand(1)-rand(1)"), one(0.3, 0.4), 1.0), 0.0);
+    let rnd = compile("rnd");
+    assert_eq!(value_at(&rnd, 0), value_at(&rnd, 3));
+}
+
+#[test]
+fn intermediate_representation_is_typed_shared_and_folded() {
+    let f = compile("sin(z)*sin(z)+(2*3-6)*c+2^3");
+    let sines = f
+        .ir()
+        .values()
+        .iter()
+        .filter(|v| matches!(v.op, Op::Call(..)));
+    assert_eq!(sines.count(), 1);
+    assert!(f
+        .ir()
+        .values()
+        .iter()
+        .any(|v| v.op == Op::Constant(Complex::real(8.0))));
+
+    let ir = compile("abs(im(z))^3+c").ir().clone();
+    let cube = ir.values().iter().find(|v| matches!(v.op, Op::Powi(_, 3)));
+    assert_eq!(cube.unwrap().ty, ValueType::Real);
+    let expanded = ir.expand_powers();
+    assert!(!expanded
+        .values()
+        .iter()
+        .any(|v| matches!(v.op, Op::Powi(..))));
+
+    // Unused operations disappear.
+    assert_eq!(compile("im(re(z))").ir().values().len(), 1);
+}
+
+#[test]
+fn reports_properties_that_other_stages_rely_on() {
+    assert!(compile("z^2+c").ir().is_holomorphic());
+    assert!(compile("sin(z)/c+re(i+2)").ir().is_holomorphic());
+    assert!(!compile("re(z)+c").ir().is_holomorphic());
+    assert!(compile("z^2+c").supports_periodicity());
+    for text in ["z+p", "z*n", "z+rand(1)"] {
+        assert!(!compile(text).supports_periodicity(), "{text}");
+    }
+    assert!(compile("z^2+n").ir().reads(Input::N));
+}
+
+#[test]
+fn every_node_follows_its_operands() {
+    let ast = parse("sin(z^2+c)*-(p/2)").unwrap();
+    for (i, node) in ast.nodes.iter().enumerate() {
+        let operands = match &node.kind {
+            super::parser::NodeKind::Negate(a) => vec![*a],
+            super::parser::NodeKind::Binary(_, a, b) => vec![*a, *b],
+            super::parser::NodeKind::Call(_, args) => args.clone(),
+            _ => vec![],
+        };
+        assert!(operands.iter().all(|o| *o < i));
+    }
+}
+
+/// `cargo test --release -p xaos-core formula_speed -- --ignored --nocapture`
+#[test]
+#[ignore = "measures speed"]
+fn formula_speed() {
+    use crate::fractal::{FormulaEvaluator, FormulaId, FractalSpec};
+    use std::hint::black_box;
+    use std::time::Instant;
+    let grid: Vec<([f64; 4], [f64; 4])> = (0..2500)
+        .map(|i| {
+            let x = std::array::from_fn(|l| f64::from(i % 50 * 4 + l as i32) / 80.0 - 2.0);
+            (x, [f64::from(i / 50) / 20.0 - 1.25; 4])
+        })
+        .collect();
+    let limit = 1000;
+    for (text, id) in [
+        ("z^2+c", Some(FormulaId::Mandel)),
+        ("z^3+c", Some(FormulaId::Mandel3)),
+        (UserFormula::DEFAULT_FORMULA, Some(FormulaId::BurningShip)),
+        ("(z^5)+((0.8+0.4i)*(z^4))+z+c", None),
+        ("cosh(z^3+c)sinh(z^1.2)+c", None),
+        ("sin(z)+c", None),
+    ] {
+        let f = compile(text);
+        let run = || {
+            let time = Instant::now();
+            let mut steps = 0u64;
+            for &(re, im) in &grid {
+                let c = Lanes { re, im };
+                for end in black_box(f.iterate(c, c, limit, 256.0)) {
+                    steps += u64::from(end.iterations);
+                }
+            }
+            (time.elapsed().as_secs_f64(), steps)
+        };
+        run();
+        let (seconds, steps) = (0..5)
+            .map(|_| run())
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .unwrap();
+        let rate = steps as f64 / seconds / 1e6;
+        let mut line = format!("{text:32} {rate:8.1} M steps/s");
+        if let Some(id) = id {
+            let mut spec = FractalSpec::for_formula(id);
+            spec.max_iterations = limit;
+            // The shared kernel. The Mandelbrot fast path also skips known interior areas.
+            spec.z0_offset = (1e-18, 0.0);
+            let e = FormulaEvaluator::from_spec(&spec, 0.0);
+            let built_in = (0..6)
+                .map(|_| {
+                    let time = Instant::now();
+                    for &(x, y) in &grid {
+                        black_box(e.evaluate_4_samples(x, y, false));
+                    }
+                    time.elapsed().as_secs_f64()
+                })
+                .fold(f64::MAX, f64::min);
+            line += &format!(", {:.1} times slower than built in", seconds / built_in);
+        }
+        println!("{line}");
+    }
+}

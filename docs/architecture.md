@@ -66,6 +66,20 @@ Four architectural invariants govern the codebase:
 | [fractal/julia_preview.rs](../crates/xaos-core/src/fractal/julia_preview.rs) | `JuliaPreviewRenderer` generating live Julia-set thumbnails (with `origin_point` symmetry reuse). |
 | [fractal/tests.rs](../crates/xaos-core/src/fractal/tests.rs) | Unit and parity tests (scalar vs 4-wide SIMD, deep-zoom `BigFixed` reference comparisons, BLA validity, symmetry). |
 
+#### `formula_compiler/`: user formulas
+
+The engine does not use this module yet. See the [plan](plans/user-formula-compiler.md).
+
+| Path | Responsibility |
+| --- | --- |
+| [formula_compiler/mod.rs](../crates/xaos-core/src/formula_compiler/mod.rs) | `UserFormula`, which compiles and runs a formula and its initial value, and the input limits. |
+| [formula_compiler/lexer.rs](../crates/xaos-core/src/formula_compiler/lexer.rs), [parser.rs](../crates/xaos-core/src/formula_compiler/parser.rs) | Tokens with source positions, and a Pratt parser that builds a flat syntax tree. |
+| [formula_compiler/lower.rs](../crates/xaos-core/src/formula_compiler/lower.rs) | Name and argument checks, and translation into `FormulaIr`. |
+| [formula_compiler/ir.rs](../crates/xaos-core/src/formula_compiler/ir.rs) | `FormulaIr`: typed operations in static single assignment form, with constant folding and sharing of repeated values. |
+| [formula_compiler/math.rs](../crates/xaos-core/src/formula_compiler/math.rs) | The only definition of each complex operation, shared by folding and evaluation. |
+| [formula_compiler/vm.rs](../crates/xaos-core/src/formula_compiler/vm.rs) | Register interpreter for one point or four, without allocation during evaluation. |
+| [formula_compiler/error.rs](../crates/xaos-core/src/formula_compiler/error.rs) | Errors with a kind and a source range. |
+
 #### `fractal/kernels/`: formula kernel families
 
 | Path | Responsibility |
@@ -510,6 +524,7 @@ For mathematical/algorithmic constants and precision thresholds, see [thresholds
 | `MAX_KEYFRAMES` / `MAX_KEYFRAME_BYTES` | `8` / `192 MiB` | `zoom/keyframe.rs` | Dual count and memory ceiling on zoom-out keyframe ring. |
 | `HistoryStack` max snapshots | `256` | `nav/history.rs` | Bounded `Arc`-backed undo/redo history depth. |
 | `MAX_JSON_DEPTH` | `128` | `scene/json.rs` | Recursive-descent JSON nesting guard. |
+| `MAX_SOURCE_LEN` / `MAX_NESTING` / `MAX_OPERATIONS` | `1024` bytes / `64` / `256` | `formula_compiler/mod.rs` | Size of each user formula expression. |
 | `MAX_TOASTS` | `6` | `overlay/mod.rs` | Maximum simultaneous expiring toast notifications. |
 | `MAX_GRID_LINES_PER_AXIS` | `64` | `overlay/mod.rs` | Pathological draw guard for Cartesian grid overlay. |
 | `MAX_DRY_RUN_EVENTS` | `20_000` | `scripting/boa_runtime.rs` | Event cap for script duration estimator. |

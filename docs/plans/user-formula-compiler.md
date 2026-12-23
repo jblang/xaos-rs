@@ -1,6 +1,6 @@
 # User formula compiler
 
-- **Status:** Planned (scope agreed 2026-12-23, first in the [priorities](README.md#priorities))
+- **Status:** Partially completed (step 1 of phase 1 is done, see [results](#results))
 - **XaoS references:** `XaoS/src/sffe/*`, the SFFE section of `XaoS/src/engine/formulas.cpp`, `uih_sffeset` in `XaoS/src/ui-hlp/ui_helper.cpp`, and the [User Formulas wiki page](https://github.com/xaos-project/XaoS/wiki/User-Formulas)
 - **Dependencies:** [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md)
 - **Follow-up:** [Autodiff perturbation compiler](autodiff-perturbation-compiler.md) holds the detailed design for phase 3. [Formula file compatibility](formula-file-compatibility.md) covers Ultra Fractal and Fractint files
@@ -25,6 +25,7 @@ The work has three phases, each useful on its own:
 - [Design](#design)
 - [Implementation phases](#implementation-phases)
 - [Testing and verification](#testing-and-verification)
+- [Results](#results)
 - [Outside this plan](#outside-this-plan)
 
 ## The formula language
@@ -63,6 +64,8 @@ Valid XaoS formulas keep their meaning, including how operators group, except wh
 | `p` holds the wrong value on the second iteration when an initial value is set, and the first escape test ignores the initial value | Both use the actual orbit |
 | A constant initial value makes every Julia image a single color | Julia mode starts at the pixel and ignores the initial value |
 | `sqr(z)` computes `z^z`, and `inv` cannot be called because its name contains a typo | Both work as named |
+| `rtni` always returns -1 and overwrites `z`, so the `heart` example renders by accident | Returns the root. `heart` will look different |
+| Malformed input such as `sin()`, `z+` and `(z,c)` crashes | Reported as errors |
 | `atan2`, `ceil` and `floor` return a constant, and `rad`, `deg`, `sign` and `trunc` have no implementation | Rejected as unsupported. None is documented on the wiki |
 | `-z` and `2^-z` are errors | Accepted. A minus before anything except a number applies after `^`, so `-z^2` is `-(z^2)` |
 | `z**2` silently means `z*2` | Rejected, with a hint to use `^` |
@@ -89,7 +92,7 @@ Everything up to the interpreter lives in `xaos-core`, uses only `std` and conta
 
 - **`lexer.rs`:** Splits text into tokens. Each token keeps its position in the source.
 - **`parser.rs`:** A Pratt parser, which handles operator ranking from one table of binding strengths. It produces a typed syntax tree. A hand-written parser of this size needs no dependency and gives the best control over error messages.
-- **`check.rs`:** Resolves names and checks argument counts, separately from parsing. An unknown name suggests the closest known one.
+- **`lower.rs`:** Resolves names, checks argument counts and builds `FormulaIr`, separately from parsing. An unknown name suggests the closest known one.
 - **Errors:** A structured value with a kind and a source range, which the interface translates and underlines. Parsing never panics.
 
 Limits on source length, nesting and operation count protect against hostile scenes and links. Record the chosen limits in the [architecture guide](../architecture.md#limits-and-cargo-features).
@@ -245,6 +248,28 @@ The four-lane escape test must treat `NaN` as escaped, because typed formulas pr
 - **Speed:** Compare `z^2+c` with the built-in kernel. First guesses to test are within 6 times for the interpreter and within 1.5 times for native code.
 - **Deep zoom:** Compare against direct `BigFixed` evaluation, as the [autodiff plan](autodiff-perturbation-compiler.md#testing-and-verification) describes.
 - **By hand:** Type, break and fix a formula. Confirm that shortcuts don't fire in the text fields. Zoom, switch to Julia mode, undo, export, reload, and play the `new40` tutorial, whose zoom targets were chosen with upstream's `n`.
+
+## Results
+
+**Phase 1, step 1 (2026-12-23):** The parser, `FormulaIr`, optimizer, interpreter and math functions exist in `formula_compiler`. Nothing in the engine or the studio uses them yet.
+
+- **Reference values:** About 590 expressions agree with the original parser at four points each, within a relative error of 1e-9. They include the formulas of all upstream examples except `heart`, whose `rtni` is broken there.
+- **Built-in parity:** For four multibrots and Burning Ship, at most 6 of 6,400 points differ from the built-in iteration counts.
+- **Lanes:** 1,500 random formulas give bit-identical orbits with one lane and with four, including at zeros, infinities and `NaN`.
+- **Hostile input:** 50,000 random texts compile or fail with a valid position, and none panics.
+
+Interpreter speed on one thread of an Apple M3, with four lanes. Run `formula_speed` in the module's tests to repeat it:
+
+| Formula | Million steps per second | Compared with the built-in kernel |
+| --- | --- | --- |
+| `z^2+c` | 335 | 3.3 times slower |
+| `z^3+c` | 235 | 2.8 times slower |
+| `(abs(re(z))+i*abs(im(z)))^2+c` | 156 | 7.0 times slower |
+| `(z^5)+((0.8+0.4i)*(z^4))+z+c` | 102 | |
+| `sin(z)+c` | 82 | |
+| `cosh(z^3+c)sinh(z^1.2)+c` | 16 | |
+
+Burning Ship misses the first guess of 6 times. Native code should close most of that gap, so the interpreter was not tuned further.
 
 ## Outside this plan
 

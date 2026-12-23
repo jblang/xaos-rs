@@ -1,0 +1,443 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// xaos-rs — real-time interactive fractal zoomer
+// Copyright (C) 2026 J.B. Langston
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+//! Register interpreter for [`FormulaIr`], running one point or four in lockstep.
+//!
+//! Registers live in a fixed array on the stack, so evaluation never allocates. Values
+//! that don't change during an orbit are computed once before the loop.
+
+use super::error::FormulaErrorKind;
+use super::ir::{FormulaIr, Function, Input, Op, ValueType};
+use super::math::{random, Complex};
+
+type Reg = u8;
+
+/// One complex value per lane, with the parts stored separately for vectorization.
+#[derive(Clone, Copy, Debug)]
+pub struct Lanes<const L: usize> {
+    pub re: [f64; L],
+    pub im: [f64; L],
+}
+
+impl<const L: usize> Lanes<L> {
+    pub const ZERO: Self = Self {
+        re: [0.0; L],
+        im: [0.0; L],
+    };
+
+    #[inline(always)]
+    pub fn splat(v: Complex) -> Self {
+        Self {
+            re: [v.re; L],
+            im: [v.im; L],
+        }
+    }
+
+    #[inline(always)]
+    pub fn get(&self, lane: usize) -> Complex {
+        Complex::new(self.re[lane], self.im[lane])
+    }
+
+    #[inline(always)]
+    pub fn set(&mut self, lane: usize, v: Complex) {
+        self.re[lane] = v.re;
+        self.im[lane] = v.im;
+    }
+
+    #[inline(always)]
+    fn map(self, f: impl Fn(Complex) -> Complex) -> Self {
+        let mut out = Self::ZERO;
+        for lane in 0..L {
+            out.set(lane, f(self.get(lane)));
+        }
+        out
+    }
+
+    #[inline(always)]
+    fn zip(self, b: Self, f: impl Fn(Complex, Complex) -> Complex) -> Self {
+        let mut out = Self::ZERO;
+        for lane in 0..L {
+            out.set(lane, f(self.get(lane), b.get(lane)));
+        }
+        out
+    }
+}
+
+/// An operation with its operand types already decided.
+#[derive(Clone, Copy, Debug)]
+enum Code {
+    Add(Reg, Reg),
+    Sub(Reg, Reg),
+    Mul(Reg, Reg),
+    /// The second operand is real.
+    MulReal(Reg, Reg),
+    Div(Reg, Reg),
+    /// The second operand is real.
+    DivReal(Reg, Reg),
+    Neg(Reg),
+    Square(Reg),
+    PowerReciprocal(Reg),
+    Pow(Reg, Reg),
+    Call(Function, Reg),
+    Re(Reg),
+    Im(Reg),
+    Abs(Reg),
+    AbsRe(Reg),
+    NthRoot(Reg, Reg, Reg),
+    Random(Reg, u32),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Instruction {
+    code: Code,
+    out: Reg,
+    /// Clear the sign that arithmetic can leave on a zero imaginary part.
+    real: bool,
+}
+
+/// Registers with a fixed meaning. Constants follow.
+const REG_Z: Reg = 0;
+const REG_C: Reg = 1;
+const REG_P: Reg = 2;
+const REG_N: Reg = 3;
+const FIRST_FREE: usize = 4;
+
+/// Executable form of one expression.
+#[derive(Clone, Debug)]
+pub(super) struct Program {
+    constants: Vec<(Reg, Complex)>,
+    /// Runs once per orbit.
+    setup: Vec<Instruction>,
+    /// Runs every iteration.
+    body: Vec<Instruction>,
+    result: Reg,
+    registers: usize,
+    seed: u64,
+}
+
+impl Program {
+    pub fn new(ir: &FormulaIr, seed: u64) -> Result<Self, FormulaErrorKind> {
+        let ir = ir.expand_powers();
+        let values = ir.values();
+        let varies = ir.depending_on(&[Input::Z, Input::P, Input::N]);
+
+        // The last body operation that reads each value. Values from outside the body
+        // are never released, because the next iteration reads them again.
+        let mut last_use = vec![usize::MAX; values.len()];
+        for (i, v) in values.iter().enumerate() {
+            if varies[i] {
+                for o in v.op.operands() {
+                    last_use[o as usize] = i;
+                }
+            }
+        }
+        last_use[ir.result() as usize] = usize::MAX;
+
+        let mut program = Self {
+            constants: Vec::new(),
+            setup: Vec::new(),
+            body: Vec::new(),
+            result: 0,
+            registers: FIRST_FREE,
+            seed,
+        };
+        let mut regs: Vec<Reg> = vec![0; values.len()];
+
+        // Permanent registers first: constants and values that stay fixed.
+        for (i, v) in values.iter().enumerate() {
+            match v.op {
+                Op::Input(input) => {
+                    regs[i] = match input {
+                        Input::Z => REG_Z,
+                        Input::C => REG_C,
+                        Input::P => REG_P,
+                        Input::N => REG_N,
+                    };
+                }
+                Op::Constant(c) => {
+                    regs[i] = program.new_register()?;
+                    program.constants.push((regs[i], c));
+                }
+                _ if !varies[i] => {
+                    let out = program.new_register()?;
+                    let code = select(v.op, &ir, &regs);
+                    let real = v.ty == ValueType::Real;
+                    program.setup.push(Instruction { code, out, real });
+                    regs[i] = out;
+                }
+                _ => {}
+            }
+        }
+
+        let mut free: Vec<Reg> = Vec::new();
+        for (i, v) in values.iter().enumerate() {
+            if !varies[i] || matches!(v.op, Op::Input(_)) {
+                continue;
+            }
+            let code = select(v.op, &ir, &regs);
+            // Operands are read before the result is written, so their registers can be
+            // reused at once.
+            let mut released = [None; 3];
+            for (slot, o) in released.iter_mut().zip(v.op.operands()) {
+                let o = o as usize;
+                let temporary = varies[o] && !matches!(values[o].op, Op::Input(_));
+                if temporary && last_use[o] == i {
+                    *slot = Some(regs[o]);
+                }
+            }
+            for reg in released.into_iter().flatten() {
+                if !free.contains(&reg) {
+                    free.push(reg);
+                }
+            }
+            let out = match free.pop() {
+                Some(reg) => reg,
+                None => program.new_register()?,
+            };
+            let real = v.ty == ValueType::Real;
+            program.body.push(Instruction { code, out, real });
+            regs[i] = out;
+        }
+        program.result = regs[ir.result() as usize];
+        Ok(program)
+    }
+
+    fn new_register(&mut self) -> Result<Reg, FormulaErrorKind> {
+        let reg = Reg::try_from(self.registers).map_err(|_| FormulaErrorKind::TooComplex)?;
+        self.registers += 1;
+        Ok(reg)
+    }
+
+    /// Evaluates the expression once.
+    pub fn evaluate<const L: usize>(
+        &self,
+        z: Lanes<L>,
+        c: Lanes<L>,
+        p: Lanes<L>,
+        n: f64,
+    ) -> Lanes<L> {
+        let mut m = Machine::<L, 256>::new(self, z, c);
+        m.regs[usize::from(REG_P)] = p;
+        m.regs[usize::from(REG_N)] = Lanes::splat(Complex::real(n));
+        m.run(&self.setup);
+        m.run(&self.body);
+        m.regs[usize::from(self.result)]
+    }
+
+    /// Iterates from `z` until every lane escapes or `max_iterations` is reached.
+    pub fn iterate<const L: usize>(
+        &self,
+        z: Lanes<L>,
+        c: Lanes<L>,
+        max_iterations: u32,
+        bailout_sq: f64,
+    ) -> [OrbitEnd; L] {
+        // Clearing registers costs time on short orbits, so use a small file if it fits.
+        match self.registers {
+            0..=16 => self.iterate_with::<L, 16>(z, c, max_iterations, bailout_sq),
+            17..=64 => self.iterate_with::<L, 64>(z, c, max_iterations, bailout_sq),
+            _ => self.iterate_with::<L, 256>(z, c, max_iterations, bailout_sq),
+        }
+    }
+
+    fn iterate_with<const L: usize, const R: usize>(
+        &self,
+        start: Lanes<L>,
+        c: Lanes<L>,
+        max_iterations: u32,
+        bailout_sq: f64,
+    ) -> [OrbitEnd; L] {
+        let mut m = Machine::<L, R>::new(self, start, c);
+        m.run(&self.setup);
+
+        let mut norm = [0.0; L];
+        let mut ends = [OrbitEnd::default(); L];
+        let mut active = [true; L];
+        let mut remaining = L;
+        for lane in 0..L {
+            norm[lane] = start.get(lane).norm_sqr();
+            ends[lane] = OrbitEnd {
+                iterations: 0,
+                z: start.get(lane),
+                norm_sqr: norm[lane],
+                previous_norm_sqr: norm[lane],
+            };
+            // Test for being inside, never for being outside: NaN must count as escaped.
+            let inside = norm[lane] < bailout_sq;
+            if !inside {
+                active[lane] = false;
+                remaining -= 1;
+            }
+        }
+
+        let mut iteration = 0;
+        while remaining > 0 && iteration < max_iterations {
+            iteration += 1;
+            m.regs[usize::from(REG_N)].re = [f64::from(iteration); L];
+            m.run(&self.body);
+            let z = m.regs[usize::from(self.result) & (R - 1)];
+            m.regs[usize::from(REG_P)] = m.regs[usize::from(REG_Z)];
+            m.regs[usize::from(REG_Z)] = z;
+
+            let previous = norm;
+            let mut inside = true;
+            for lane in 0..L {
+                norm[lane] = z.re[lane] * z.re[lane] + z.im[lane] * z.im[lane];
+                inside &= norm[lane] < bailout_sq;
+            }
+            if inside {
+                continue;
+            }
+            for lane in 0..L {
+                let inside = norm[lane] < bailout_sq;
+                if active[lane] && !inside {
+                    active[lane] = false;
+                    remaining -= 1;
+                    ends[lane] = OrbitEnd {
+                        iterations: iteration,
+                        z: z.get(lane),
+                        norm_sqr: norm[lane],
+                        previous_norm_sqr: previous[lane],
+                    };
+                }
+            }
+        }
+        for lane in 0..L {
+            if active[lane] {
+                ends[lane] = OrbitEnd {
+                    iterations: max_iterations,
+                    z: m.regs[usize::from(REG_Z)].get(lane),
+                    norm_sqr: norm[lane],
+                    previous_norm_sqr: norm[lane],
+                };
+            }
+        }
+        ends
+    }
+}
+
+/// Where an orbit stopped.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OrbitEnd {
+    /// Steps taken. Equal to the limit if the orbit never escaped.
+    pub iterations: u32,
+    pub z: Complex,
+    pub norm_sqr: f64,
+    /// `|z|²` one step earlier, for smooth coloring.
+    pub previous_norm_sqr: f64,
+}
+
+/// Chooses the cheapest instruction for the operand types.
+fn select(op: Op, ir: &FormulaIr, regs: &[Reg]) -> Code {
+    let r = |id: u32| regs[id as usize];
+    let real = |id: u32| ir.values()[id as usize].ty == ValueType::Real;
+    match op {
+        Op::Add(a, b) => Code::Add(r(a), r(b)),
+        Op::Sub(a, b) => Code::Sub(r(a), r(b)),
+        Op::Mul(a, b) if real(b) => Code::MulReal(r(a), r(b)),
+        Op::Mul(a, b) if real(a) => Code::MulReal(r(b), r(a)),
+        Op::Mul(a, b) => Code::Mul(r(a), r(b)),
+        Op::Div(a, b) if real(b) => Code::DivReal(r(a), r(b)),
+        Op::Div(a, b) => Code::Div(r(a), r(b)),
+        Op::Neg(a) => Code::Neg(r(a)),
+        Op::Square(a) => Code::Square(r(a)),
+        Op::PowerReciprocal(a) => Code::PowerReciprocal(r(a)),
+        Op::Pow(a, b) => Code::Pow(r(a), r(b)),
+        Op::Call(f, a) => Code::Call(f, r(a)),
+        Op::Re(a) => Code::Re(r(a)),
+        Op::Im(a) => Code::Im(r(a)),
+        Op::Abs(a) => Code::Abs(r(a)),
+        Op::AbsRe(a) => Code::AbsRe(r(a)),
+        Op::NthRoot(a, b, c) => Code::NthRoot(r(a), r(b), r(c)),
+        Op::Random(a, site) => Code::Random(r(a), site),
+        Op::Constant(_) | Op::Input(_) | Op::Powi(..) => {
+            unreachable!("not an executable operation")
+        }
+    }
+}
+
+struct Machine<const L: usize, const R: usize> {
+    regs: [Lanes<L>; R],
+    start: Lanes<L>,
+    seed: u64,
+}
+
+impl<const L: usize, const R: usize> Machine<L, R> {
+    #[inline(always)]
+    fn new(program: &Program, z: Lanes<L>, c: Lanes<L>) -> Self {
+        const { assert!(R.is_power_of_two() && R >= FIRST_FREE) };
+        let mut regs = [Lanes::ZERO; R];
+        regs[usize::from(REG_Z)] = z;
+        regs[usize::from(REG_C)] = c;
+        for &(reg, value) in &program.constants {
+            regs[usize::from(reg)] = Lanes::splat(value);
+        }
+        Self {
+            regs,
+            start: z,
+            seed: program.seed,
+        }
+    }
+
+    #[inline(always)]
+    fn run(&mut self, code: &[Instruction]) {
+        for i in code {
+            // Masking proves to the compiler that the index is in range.
+            let r = |reg: Reg| self.regs[usize::from(reg) & (R - 1)];
+            let mut value = match i.code {
+                Code::Add(a, b) => r(a).zip(r(b), Complex::add),
+                Code::Sub(a, b) => r(a).zip(r(b), Complex::sub),
+                Code::Mul(a, b) => r(a).zip(r(b), Complex::mul),
+                Code::MulReal(a, b) => r(a).zip(r(b), Complex::mul_real),
+                Code::Div(a, b) => r(a).zip(r(b), Complex::div),
+                Code::DivReal(a, b) => r(a).zip(r(b), Complex::div_real),
+                Code::Neg(a) => r(a).map(Complex::neg),
+                Code::Square(a) => r(a).map(Complex::square),
+                Code::PowerReciprocal(a) => r(a).map(Complex::power_reciprocal),
+                Code::Pow(a, b) => r(a).zip(r(b), Complex::pow),
+                Code::Call(f, a) => r(a).map(|z| f.apply(z)),
+                Code::Re(a) => r(a).map(|z| Complex::real(z.re)),
+                Code::Im(a) => r(a).map(|z| Complex::real(z.im)),
+                Code::Abs(a) => r(a).map(|z| Complex::real(z.modulus())),
+                Code::AbsRe(a) => r(a).map(|z| Complex::real(z.re.abs())),
+                Code::NthRoot(a, n, k) => {
+                    let (a, n, k) = (r(a), r(n), r(k));
+                    let mut out = Lanes::ZERO;
+                    for lane in 0..L {
+                        out.set(lane, a.get(lane).nth_root(n.get(lane), k.get(lane)));
+                    }
+                    out
+                }
+                Code::Random(a, site) => {
+                    let (a, c, n) = (r(a), r(REG_C), r(REG_N));
+                    let seed = self.seed ^ u64::from(site);
+                    let mut out = Lanes::ZERO;
+                    for lane in 0..L {
+                        let v = random(seed, self.start.get(lane), c.get(lane), n.re[lane]);
+                        out.set(lane, Complex::real(a.re[lane] * v));
+                    }
+                    out
+                }
+            };
+            if i.real {
+                value.im = [0.0; L];
+            }
+            self.regs[usize::from(i.out) & (R - 1)] = value;
+        }
+    }
+}
