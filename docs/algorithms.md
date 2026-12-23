@@ -272,6 +272,8 @@ $$\text{mask} \leftarrow 2(\text{mask} + 1) - 1$$
 
 so short cycles are caught early and long cycles incur minimal overhead.
 
+The fast Mandelbrot kernel works in blocks of 8 steps and counts the steps that are left. Its prologue takes `8 + max_iterations % 8` steps, because the mask only ever matches if the number left is a multiple of 8. One generic routine handles single points and groups of four, so both give identical samples.
+
 ### Formula families
 
 See the [formula reference](formulas.md) for full equations, initialization rules, and external references for every formula.

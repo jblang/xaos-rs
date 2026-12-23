@@ -449,7 +449,21 @@ The lower limits also help built-in formulas, so they apply to all. Six pairs of
 
 At 1920×1080 the passes are larger, so only `phoenix` (2.19 to 2.00 ms) and the default `mandel` view (1.60 to 1.51 ms) gained clearly. With a pause of 6 ms before each frame, as in the app, frames take 2–4 ms because the cores slow down in between. `magnet` still improved from 3.8 to 2.6 ms, and the other differences were mostly within the noise.
 
-A test found that the built-in `mandel` gives a few points a different result alone than in a group of four, so the image depends slightly on the number of threads. This was already so: 24 of 576,000 points differed between one and eight threads with the old limits, and 65 with the new ones. User formulas don't have this problem.
+**Paced frames.** The slowdown after a pause comes from the processor lowering its clock, not from waking the workers. One thread alone slows down as much, spinning through the pause avoids it, and raising the thread priority changes nothing. It affects only frames shorter than about 1 ms: `mandel` at 1920×1080 (3.0 ms) and `magnet` (1.7 ms) take as long with a pause as without. Avoiding it would keep a core busy all the time, so nothing was changed.
+
+**Mandelbrot cycle detection.** A test found that the built-in `mandel` gave a few points a different result alone than in a group of four. The group version never refreshed its reference value unless the iteration limit was a multiple of 8, so many points inside the set ran to the limit. Both versions are now one routine, which also keeps the remaining points together after one escapes. All 32 built-in formulas now give identical samples alone and in groups.
+
+| `mandel` | Before | After |
+| --- | --- | --- |
+| 120,000 points near the period-3 bulb, limit 1003 | 88.9 ms | 5.3 ms |
+| The same, limit 1000 | 5.5 ms | 5.4 ms |
+| 120,000 points in Seahorse Valley, limit 1000 | 31.0 ms | 24.0 ms |
+| Zoom frame near the period-3 bulb, 800×600, limit 1003 | 3.02 ms | 0.36 ms |
+| Zoom frame, default view, 800×600, limit 1003 | 0.46 ms | 0.38 ms |
+| Zoom frame, default view, 1920×1080, limit 1003 | 1.77 ms | 1.57 ms |
+| Full redraw, default view, 1920×1080, limit 1003 | 6.7 ms | 7.0 ms |
+
+Full redraws are slightly slower because boundary tracing evaluates single points, and the shared routine is a little slower for those. Two attempts to avoid that didn't help. Grouping the first points of column bands, as for user formulas, gained nothing for `mandel`.
 
 *Step 5, path of `z`.* The last operation writes straight into `z` unless the formula reads `p`, and `n` is written only when it is read.
 

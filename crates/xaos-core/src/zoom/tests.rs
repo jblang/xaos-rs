@@ -2126,11 +2126,9 @@ fn zooms_do_not_depend_on_the_thread_count() {
             if formula.as_user().is_some() {
                 assert!(one.samples() == eight.samples(), "{formula:?}");
             }
-            // Threads change how points are grouped, and the built-in Mandelbrot kernel
-            // rounds a single point differently from a group of four.
             let pairs = one.samples().iter().zip(eight.samples());
             let different = pairs.filter(|(a, b)| a.iter != b.iter).count();
-            assert!(different * 1000 <= width * height, "{formula:?}: {different}");
+            assert_eq!(different, 0, "{formula:?}");
 
             let evaluator = PixelEvaluator::Standard {
                 evaluator: FormulaEvaluator::from_spec(&spec, 0.0),

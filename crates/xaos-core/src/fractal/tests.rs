@@ -2078,3 +2078,59 @@ fn mandel_4wide_periodicity_matches_scalar_and_nan_safe() {
         }
     }
 }
+
+#[test]
+fn single_points_match_groups_at_any_iteration_limit() {
+    for id in FormulaId::ALL {
+        for mode in [
+            FractalMode::Parameter,
+            FractalMode::Julia {
+                seed_re: BigFixed::from_f64(-0.12, 2),
+                seed_im: BigFixed::from_f64(0.74, 2),
+            },
+        ] {
+            // Limits that are not multiples of 8 used to break cycle detection in groups.
+            for limit in [7, 16, 17, 248, 250, 251] {
+                let mut spec = FractalSpec::for_formula(id);
+                spec.mode = mode.clone();
+                spec.max_iterations = limit;
+                let eval = FormulaEvaluator::from_spec(&spec, 1e-4);
+                let view = id.meta().default_view;
+                for i in 0..800 {
+                    let (column, row) = (i % 25 * 4, i / 25);
+                    let x = std::array::from_fn(|lane| {
+                        let across = (column + lane) as f64 / 100.0 - 0.5;
+                        view.center_x + view.span_x * across
+                    });
+                    let y = view.center_y + view.span_y * (row as f64 / 32.0 - 0.5);
+                    for check in [false, true] {
+                        let four = eval.evaluate_4_samples(x, [y; 4], check);
+                        let one = x.map(|x| eval.evaluate_sample(x, y, check));
+                        assert_eq!(one, four, "{id:?} {limit} {check} at {x:?}, {y}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn mandelbrot_groups_detect_cycles_like_single_points() {
+    // Points near the boundary, where cycles take long to settle.
+    let step = 3.0 / 400.0;
+    for max_iterations in [248, 250, 1003] {
+        let config = MandelbrotConfig {
+            max_iterations,
+            ..MandelbrotConfig::default()
+        };
+        let eval = MandelbrotEvaluator::new(config, step * 0.1);
+        for i in 0..30_000 {
+            let (column, row) = (i % 100 * 4, i / 100);
+            let x = std::array::from_fn(|lane| -2.25 + (column + lane) as f64 * step);
+            let y = -1.125 + row as f64 * step;
+            let four = eval.evaluate_4_samples(x, [y; 4], true);
+            let one = x.map(|x| eval.evaluate_sample(x, y, true));
+            assert_eq!(one, four, "{max_iterations} at {x:?}, {y}");
+        }
+    }
+}
