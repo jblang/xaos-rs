@@ -39,7 +39,7 @@ Every GPU shader runs on **100% of `fp32` ALUs** across Metal, Vulkan, DX12, and
 | **CPU (`xaos-core`)** | Sequential `BigFixed` `ReferenceOrbit` stepping & `extend_cancellable` (`OrbitWorker`) | Wide 64×64→128-bit `MULX`/`UMULH` carry chains at 4+ GHz beat single-thread GPU multi-limb arithmetic by **5×–20×**. |
 | **CPU (`WorkerPool`)** | Parallel `BlaTable` / `RealBlaTable` construction & compact GPU packing | Level-0 leaf derivatives and bottom-up merges finish in `< 0.5 ms` for 100k-iter orbits with zero GPU launch overhead. |
 | **CPU (`xaos-core`)** | 1D separable DP planning (`plan_axis_approximation`, `< 0.05 ms`) & `SymmetrySpec` pairing | Tiny sequential dynamic programs emitting compact `dirty_rows`, `dirty_cols`, and mirror lists (~48 KB at 4K). |
-| **CPU (`WorkerPool`)** | Exact 53-bit `f64` gap `[1e-13, 3e-12)` for non-perturbation formulas & Cranelift JIT formulas | Preserves precision and runs dynamic codegen before WGSL compilation. |
+| **CPU (`WorkerPool`)** | Exact 53-bit `f64` gap `[1e-13, 3e-12)` for non-perturbation formulas & user formulas | Preserves precision and runs dynamic codegen before WGSL compilation. |
 | **GPU (`wgpu`)** | VRAM double-buffered `curr_samples`/`prev_samples` DP gather & symmetry mirror | Keeps **94% DP pixel reuse** in VRAM with **zero per-frame pixel readback**. |
 | **GPU (`wgpu`)** | 2D pixel & subpixel evaluation (`f32`, `df64`, `f32`/`FloatExp32` Perturbation + BLA) | Massive parallelism for 4K/5K Retina (`8.3M–14.7M` px), `Ssaa4x4` (`132M` samples/frame), high iteration depths (`10k–100k`), and analytic rotation. |
 | **GPU (`wgpu`)** | Exhaustion atomic reduction & 4,096-point reference-candidate probe | Scans millions of pixels (or probes a dense 64×64 candidate grid in `< 0.1 ms` vs. CPU's 106-point grid) and returns a **64-byte** async packet guiding CPU `OrbitWorker`. |
@@ -59,7 +59,7 @@ On startup (or lazily on first GPU render), `HybridScheduler` measures:
 
 Routing uses **residency hysteresis**:
 - Small, lightly loaded CPU-resident frames stay on CPU (avoiding dispatch latency; 800×600 DP frames already run at `0.84 ms` on CPU).
-- High-resolution / `Ssaa2x2` / `Ssaa4x4` / high-iteration / GPU-resident sessions stay in VRAM until a hard precision or capability gate forces CPU (e.g., non-perturbation formulas in `[1e-13, 3e-12)` or unported JIT formulas from the formula compiler plan).
+- High-resolution / `Ssaa2x2` / `Ssaa4x4` / high-iteration / GPU-resident sessions stay in VRAM until a hard precision or capability gate forces CPU (e.g., non-perturbation formulas in `[1e-13, 3e-12)` or user formulas from the formula compiler plan).
 
 ### Cooperative heterogeneous tile work-stealing (heavy settled and export frames)
 

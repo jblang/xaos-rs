@@ -1,125 +1,251 @@
 # User formula compiler
 
-- **Status:** Planned
-- **References:** `XaoS/src/sffe/*`, `XaoS/src/formeval/*`; [Gnofract 4D (`fract4d_compiler`)](https://github.com/fract4d/gnofract4d) and [Gnofract 4D Formulas](https://github.com/fract4d/formulas)
-- **Dependencies:** [Desktop studio and localization](complete/desktop-gui-and-i18n.md) (UI expansion), [Formula engine and fractal library](complete/formula-engine-and-fractal-library.md), [Coloring modes and palettes](complete/coloring-modes-and-palette-system.md), [Scripting, scenes and tutorials](complete/js-scripting-json-scenes-and-tutorials.md) (JS / JSON hooks)
-- **Target modules:** `src/formula_compiler/`, `src/gui/inspector/formula_editor.rs`
-- **Cargo features:** default (pure `std` frontend + IR + 4-wide SIMD VM), optional `jit` (`cranelift-jit`, `cranelift-frontend`, `cranelift-module`), optional `cli` (`ariadne`)
+- **Status:** Planned (scope agreed 2026-12-23, first in the [priorities](README.md#priorities))
+- **XaoS references:** `XaoS/src/sffe/*`, the SFFE section of `XaoS/src/engine/formulas.cpp`, `uih_sffeset` in `XaoS/src/ui-hlp/ui_helper.cpp`, and the [User Formulas wiki page](https://github.com/xaos-project/XaoS/wiki/User-Formulas)
+- **Dependencies:** [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md)
+- **Follow-up:** [Autodiff perturbation compiler](autodiff-perturbation-compiler.md) holds the detailed design for phase 3. [Formula file compatibility](formula-file-compatibility.md) covers Ultra Fractal and Fractint files
+- **Target modules:** `crates/xaos-core/src/formula_compiler/`, a new `crates/xaos-jit/`, `crates/xaos-desktop/src/gui/inspector/formula_editor.rs`
 
-## Scope, XaoS baseline and Gnofract 4D reference
+## Goal
 
-This plan replaces XaoS's expression-only `sffe` evaluator with a unified compiler that handles **both quick inline XaoS expressions and full Ultra Fractal formula files**, starting with `.ufm` formulas and expanding cleanly to the rest of the Ultra Fractal ecosystem.
+Let users type a formula such as `z^2+c` and explore it like a built-in one, at close to built-in speed and, where the mathematics allows, at the same depth. It must work on desktop and in the browser, and survive scenes, links, undo, recording and export.
 
-### Phased feature scope
+Compatibility with the original XaoS covers the **formula language only**: the same text should give the same fractal. The parser, compiler and integration are new designs and don't follow upstream's code.
 
-- **Phase A — Core: Inline Expressions + Ultra Fractal `.ufm` Formula Files**
-  - Inline `userformula` / `userinitial` expressions for quick live editing and XaoS parity (integrated with `.xaos.json` scenes and JS `xaos.setUserFormula(...)` from the [scripting plan](complete/js-scripting-json-scenes-and-tutorials.md), including the [browser runtime](browser-platform.md)).
-  - Multi-entry **`.ufm`** files with `;` comments and sections: `global:`, `init:`, `loop:`, `bailout:`, `default:`, `switch:`, and `builtin:`.
-  - Parameter & UI metadata inside `default:`: `title`, `center`, `magn`, `angle`, `maxiter`, `periodicity`, `heading`/`endheading`, and `param`/`endparam` (`caption`, `default`, `min`, `max`, `enum`, `hint`, `visible`, `enabled`).
-  - Core UF language semantics:
-    - Static types: `bool`, `int`, `float`, `complex`, `color` (plus fixed/dynamic arrays in later phases) with implicit widening (`int` → `float` → `complex`).
-    - Critical semantic detail: **`|z|` is squared modulus** ($x^2 + y^2$), distinct from `cabs(z)` ($\sqrt{x^2 + y^2}$).
-    - Control flow: `if`/`elseif`/`else`/`endif`, `while`/`endwhile`, `repeat`/`until`.
-    - Built-in symbols: `#pixel`, `#z`, `#screenpixel`, `#center`, `#magn`, `#angle`, `#maxiter`, `#numiter`, `#isinside`, `#random`, `#pi`, `#e`, and `@param` references.
-    - UF3/UF4 helpers: local `func` declarations, `const` values, and dynamic `visible` / `enabled` predicates (e.g., `visible = (@mode == 1)`) inside `default:` evaluated live by the `ParamSchema` UI inspector.
-    - UF standard library: `real`, `imag`, `conj`, `flip`, `cabs`, `abs`, `sqr`, `sqrt`, `atan2`, trig/hyperbolic/exp/log, rounding, and power operators.
-  - **`switch:` mapping:** Automatic Mandelbrot↔Julia switching transferring coordinates and `@param` seeds.
+The work has three phases, each useful on its own:
 
-- **Phase B — Expansion: `.ucl` Coloring Algorithms & `.uxf` Transformations**
-  - **`.ucl` coloring files** (`global:`, `init:`, `loop:`, `final:`, `default:` with `#index`, `#color`, `#solid`, `#gradient`), unlocking thousands of community orbit-trap, triangle-inequality, and smooth coloring algorithms.
-  - **`.uxf` transformation files** (`global:`, `transform:`, `default:` rewriting `#pixel` / `#solid` before formula evaluation).
+1. **Parser and interpreter:** every XaoS formula works everywhere.
+2. **Native code:** formulas run at close to built-in speed on desktop.
+3. **Perturbation:** suitable formulas zoom as deep as the built-in ones.
 
-- **Phase C — Expansion: `.ugr` Gradients & UF5 `.ulb` Class Libraries**
-  - **`.ugr` gradient files** imported directly into the [coloring plan](complete/coloring-modes-and-palette-system.md)'s `TrueColorPalette`.
-  - **`.ulb` class libraries** (`import`, `class`, `extends`, `func`, `static func`, `new`, plug-in `param` references for UF5+ formulas such as `Standard.ulb` / `common.ulb`).
+## Contents
 
-### Reference: Gnofract 4D (`fract4d_compiler`)
+- [The formula language](#the-formula-language)
+- [Differences from upstream](#differences-from-upstream)
+- [Design](#design)
+- [Implementation phases](#implementation-phases)
+- [Testing and verification](#testing-and-verification)
+- [Outside this plan](#outside-this-plan)
 
-[Gnofract 4D](https://github.com/fract4d/gnofract4d) is a valuable open-source reference for compiling Ultra Fractal files (`.ufm`, `.ucl`, `.uxf`) outside Ultra Fractal itself:
-- Clear multi-stage compiler pipeline: lex/parse → type-checked AST & symbol table → TAC/IR + optimization → code generation.
-- **Fused per-pixel compilation:** Compiles `.uxf` transform + `.ufm` formula + `.ucl` coloring into a single per-pixel function so orbit traps and per-iteration color accumulators stay in registers without saving entire orbit histories.
-- **Schema-driven UI:** Extracts `default:` / `param` declarations directly into GUI parameter widgets.
-- Open test corpus in [fract4d/formulas](https://github.com/fract4d/formulas).
+## The formula language
 
-### Legacy limitations overcome
+A user formula has two expressions: the **formula**, which computes the next `z`, and the **initial value**, which computes the first one. All values are complex numbers. Input is case-insensitive.
 
-- **XaoS `sffe.cpp`:** Single expressions only, C `malloc`/`setjmp`, unoptimized tree-walk evaluator, scalar execution, terse errors.
-- **Gnofract 4D `fract4d_compiler`:** Shells out to an external C compiler (`gcc`/`clang`) to build `.so`/`.dll` plugins at runtime — requiring a local C toolchain, adding startup latency, breaking WebAssembly compatibility, and relying on unsafe C codegen.
+| Element | Behavior |
+| --- | --- |
+| Variables | `z` is the current value, `c` the plane point or Julia seed, `p` the previous `z` (first `0`), and `n` the iteration number, starting at 1 |
+| Constants | `i`, `e`, `pi`, `pi_2` (half of pi), `pi2` (twice pi), `rnd` |
+| Numbers | Decimals with an optional exponent, and constant pairs such as `{3,2}` or `[3;2]` |
+| Operators | `+ - * / ^`. Every operator groups from the left, so `2^3^2` is 64 |
+| Implied multiplication | Allowed between a value or `)` and a following value, function or `(`. It ranks with `*`, so `1/2z` is `(1/2)*z` |
+| Signed numbers | A sign at the start, or after `(`, `*`, `/` or `^`, belongs to the number, so `-2^2` is 4 |
+| Argument separators | `,` or `;` |
+| Powers and roots | `pow`, `powd`, `powi`, `powdc`, `sqr`, `sqrt`, `inv`, and `rtni(z;n;k)` for the k-th n-th root |
+| Logarithms | `exp`, `log`, `log2`, `log10`, and `logn` and `logcn` with the base first |
+| Trigonometry | `sin`, `cos`, `tan`, `cot`, `sinh`, `cosh`, `tanh`, `coth`, `asin`, `acos`, `atan`, `acot` |
+| Parts | `re`, `im`, `abs` for the modulus, `rabs` for the absolute value of the real part |
+| Random | `rand(x)` |
 
-## Modernized design and improvements
+Other rules:
 
-- **Multiple Frontends, One Typed IR (`FormulaIr`):** Both quick inline expressions (desugared into `init:` + `loop:` + default `bailout:`) and full Ultra Fractal files (`.ufm`, `.ucl`, `.uxf`) lower into a single statically typed, SSA-friendly IR.
-- **Fused Kernel Optimization:** Fuse `.uxf` transform + `.ufm` `init`/`loop`/`bailout` + `.ucl` `init`/`loop`/`final` into one IR function prior to optimization:
-  - **Constant folding & algebraic identities** (`x + 0`, `x * 1`, `x * 0`, `|z|` kept squared without `sqrt`).
-  - **`@param` specialization:** Specialize compile-time constant `enum` and `bool` parameters to dead-code-eliminate unused branches before codegen.
-  - **Power strength reduction:** Lower integer exponents `z^2`, `z^3`, …, `z^16` to optimal multiplication/squaring sequences instead of `exp(n * log(z))`.
-  - **Common subexpression elimination (CSE)** and real-valued fast paths (`is_real` tracking avoids full complex multiply for scalar-real factors).
-- **Two Pure-Rust In-Process Backends (zero external C compiler!):**
-  - **4-wide SIMD Register Bytecode VM (default, desktop + WASM):** Executes `FormulaIr` over flat `[f64; 4]` register pairs with lane predication/masking (falling back per-lane on divergent loops). Compiles in `< 5 ms` and runs identically on desktop and `wasm32` (`+simd128`).
-  - **Cranelift Native JIT (optional `jit` feature, desktop):** Lowers `FormulaIr` straight to x86_64/ARM64 machine code in-process — matching Gnofract 4D's native speed with no `gcc`, temp files, or dynamic library loading.
-- **Auto-Generated GUI Schema & Serialization:** Parsing `default:` emits a typed `ParamSchema` (`caption`, `hint`, `min`, `max`, `enum`, `visible` conditions) used directly by the [desktop studio plan](complete/desktop-gui-and-i18n.md)'s `egui` inspector and persisted inside the [scripting plan](complete/js-scripting-json-scenes-and-tutorials.md)'s `.xaos.json` scene files.
-- **Deep-Zoom Policy for Arbitrary `.ufm` Formulas:** Non-perturbable `.ufm` formulas execute in `f64` SIMD/JIT down to `~1e-13`, with an opt-in slow per-pixel `BigFixed` fallback mode for deeper views and a future **symbolic perturbation hook** recognizing polynomial/analytic `.ufm` loops (`z = z^2 + #pixel`, `z = z^p + #pixel`) or `builtin:` tags to accelerate them with `xaos-rs`'s `1e-250` perturbation/BLA engine.
-- **Coloring & Solid-Guessing Safety under `.ucl`:** Arbitrary `.ucl` coloring algorithms disable both `btrace` flat-band fills and integer-`iter` solid guessing by default so custom orbit-trap and continuous coloring outputs are never smeared.
-- **Licensing Note (`GPL-2.0-or-later`):** Bundle only cleanly licensed open formulas (e.g., Gnofract 4D's GPL corpus); proprietary Ultra Fractal formula libraries are loaded directly from the user's own local formula directories and never redistributed with `xaos-rs`.
-- **Safety & Sandboxing:** Strict caps on source size, AST depth, array allocation, and `while`/`repeat` iteration counts so untrusted community `.ufm`/`.ucl` files cannot OOM or hang the app.
+- **Defaults:** The formula is `(abs(re(z))+i*abs(im(z)))^2+c` and the initial value is `0`. The view is 5 by 5 around the origin, and the squared bailout is 4.
+- **Empty initial value:** The orbit starts where a built-in formula with `start_zero = false` starts: at `c` plus `z0_offset`, or at the pixel in Julia mode. Most upstream examples use this. An initial value of `z` means the same, because upstream rejects `z` there and falls back.
+- **Powers of zero:** `0^0` is 1, and any other power of zero is 0.
+- **Errors:** An invalid formula reports the problem and its position, and the last valid formula stays on screen.
+
+## Differences from upstream
+
+Valid XaoS formulas keep their meaning, including how operators group, except where upstream's own behavior is broken. The [formula reference](../formulas.md) must list these differences when they ship.
+
+| Upstream behavior | This implementation |
+| --- | --- |
+| `n` stays fixed for up to eight iterations at a time and depends on the iteration limit, because of loop unrolling | `n` counts 1, 2, 3 and so on, as documented. Formulas that use `n`, including the one in the tutorial, will look different |
+| `p` holds the wrong value on the second iteration when an initial value is set, and the first escape test ignores the initial value | Both use the actual orbit |
+| A constant initial value makes every Julia image a single color | Julia mode starts at the pixel and ignores the initial value |
+| `sqr(z)` computes `z^z`, and `inv` cannot be called because its name contains a typo | Both work as named |
+| `atan2`, `ceil` and `floor` return a constant, and `rad`, `deg`, `sign` and `trunc` have no implementation | Rejected as unsupported. None is documented on the wiki |
+| `-z` and `2^-z` are errors | Accepted. A minus before anything except a number applies after `^`, so `-z^2` is `-(z^2)` |
+| `z**2` silently means `z*2` | Rejected, with a hint to use `^` |
+| `rand` and `rnd` change on every run | Computed from the starting point, iteration and source text, so four-lane rendering, exports and script seeking stay repeatable |
+| Integer powers use logarithms | Small integer powers multiply, which is faster and more accurate. A few boundary pixels may differ |
+| Smooth coloring is unavailable | Available. Uses the existing `exterior_smooth_ratio`, which needs no known degree |
+
+## Design
 
 ```mermaid
 flowchart LR
-    Inline["Inline expr (XaoS)"] --> Parse["UF & Expr Parser"]
-    Ufm[".ufm formula"] --> Parse
-    Ucl[".ucl coloring (Phase B)"] --> Parse
-    Uxf[".uxf transform (Phase B)"] --> Parse
-    Parse --> TC["Type Checker + ParamSchema"]
-    TC --> Fuse["Fused FormulaIr + Optimizer (@param fold, z^n, CSE)"]
-    Fuse --> VM["4-wide SIMD Bytecode VM (default + WASM)"]
-    Fuse -.->|"optional jit feature"| JIT["Cranelift Native JIT (desktop)"]
-    TC --> UI["ParamSchema -> egui controls & .xaos.json"]
+    Text["Formula text"] --> Parser["Lexer and Pratt parser"]
+    Parser --> Check["Name and argument checks"]
+    Check --> IR["FormulaIr"]
+    IR --> Opt["Optimizer"]
+    Opt --> VM["Four-lane interpreter"]
+    Opt --> JIT["Native code"]
+    Opt --> Pert["Perturbation"]
 ```
 
-## Recommended Rust crates and alternatives
+Everything up to the interpreter lives in `xaos-core`, uses only `std` and contains no `unsafe` code.
 
-| Choice | Recommendation | Cargo Feature | Rationale & Alternatives |
-| --- | --- | --- | --- |
-| Frontend, IR & 4-wide VM | **Pure `std`** | default | Zero dependencies, full source-span tracking, exact UF semantics, clean WASM compilation. Alternatives: **`logos`** / **`chumsky`** if grammar complexity grows significantly in Phase C (`.ulb`). |
-| Native JIT (desktop) | **`cranelift-jit` + `cranelift-frontend` + `cranelift-module`** | `jit` | Pure Rust, fast compilation, no LLVM dependency, safe in-process execution replacing Gnofract 4D's `gcc` shell-out. Alternative: **`inkwell`** (LLVM) for marginally tighter SIMD at much higher build/runtime cost. |
-| Rich CLI Diagnostics | Optional **`ariadne`** | `cli` | Multi-span source error underlines for `.ufm`/`.ucl`/inline syntax and type errors. Alternative: **`miette`**. |
-| Formula Library Indexer | **Pure `std`** lazy directory scanner | default | Scans `.ufm`/`.ucl`/`.uxf`/`.ugr` folders reading only entry headers until a formula is opened. |
+### Parser
 
-## Proposed Rust architecture and APIs
+- **`lexer.rs`:** Splits text into tokens. Each token keeps its position in the source.
+- **`parser.rs`:** A Pratt parser, which handles operator ranking from one table of binding strengths. It produces a typed syntax tree. A hand-written parser of this size needs no dependency and gives the best control over error messages.
+- **`check.rs`:** Resolves names and checks argument counts, separately from parsing. An unknown name suggests the closest known one.
+- **Errors:** A structured value with a kind and a source range, which the interface translates and underlines. Parsing never panics.
 
-- `src/formula_compiler/uf_lexer.rs` — Tokenizer supporting UF `;` comments, `#builtin` symbols, `@param` references, `|z|` norm pipes, strings, complex literals, and `Span { start, end }`.
-- `src/formula_compiler/uf_parser.rs` — Multi-entry `.ufm`/`.ucl`/`.uxf` parser plus inline-expression entry point (desugared into the same AST).
-- `src/formula_compiler/catalog.rs` — Lazy library indexer discovering formula entries across user/bundled directories by name and metadata without eagerly compiling bodies.
-- `src/formula_compiler/types.rs` & `typecheck.rs` — Static types (`bool`/`int`/`float`/`complex`/`color`/arrays), widening rules, `@param` binding, `ParamSchema` extraction, and `switch:` mapping.
-- `src/formula_compiler/ir.rs` & `opt.rs` — Fused `FormulaIr` builder, `@param` constant specialization, dead-branch elimination, integer power-by-squaring, `|z|` strength reduction, and CSE.
-- `src/formula_compiler/vm.rs` — Scalar and 4-wide `[f64; 4]` SIMD register VM with lane masking and divergent-loop scalar fallback.
-- `src/formula_compiler/jit.rs` (`#[cfg(feature = "jit")]`) — Lowers `FormulaIr` directly to native machine code via Cranelift.
-- `src/formula_compiler/stdlib.rs` — Built-in complex, real, and color functions matching UF semantics and C99/GSL branch cuts.
-- `src/formula_compiler/ugr.rs` — `.ugr` gradient file importer feeding the [coloring plan](complete/coloring-modes-and-palette-system.md)'s `TrueColorPalette`.
+Limits on source length, nesting and operation count protect against hostile scenes and links. Record the chosen limits in the [architecture guide](../architecture.md#limits-and-cargo-features).
 
-Integration points:
-- Plugs into `PixelEvaluator::Compiled` inside `src/fractal/` ([formula engine plan](complete/formula-engine-and-fractal-library.md)).
-- `CompiledKernel` is immutable, `Send + Sync`, and keyed by `(source_hash, specialized_param_hash)` so `ZoomEngine` invalidates only when code or specialized parameters change.
+### Intermediate representation
 
-### UI integration
+`FormulaIr` is the contract between all three phases, so design it for the last one now:
 
-- Registers User / UF Formula open and reload commands in the [desktop studio plan](complete/desktop-gui-and-i18n.md)'s `CommandRegistry`.
-- Plugs `src/gui/inspector/formula_editor.rs` into the desktop studio plan's **`Fractal` Inspector tab** via `InspectorRegistry`: collapsible live code editor drawer with span-highlighted syntax/type error underlines, lazy UF formula library browser, and dynamic `@param` widgets auto-generated from `ParamSchema`.
+- **Form:** A flat list in static single assignment form, where each operation defines one value and refers only to earlier ones. Operations have no side effects.
+- **Types:** Each value is known to be real or complex. Real values skip the unused half of the arithmetic, which matters for formulas built from `re`, `im` and `abs`.
+- **Level:** Keep operations mathematical, such as "integer power" and "sine". The perturbation phase needs to recognize them, so expand them into arithmetic only when generating code.
+- **Properties:** Record whether the formula uses `n`, `p` or `rand`, and whether it is holomorphic.
+
+The optimizer folds constants, removes unused values, shares repeated subexpressions and recognizes integer powers. It must not reorder floating-point arithmetic, so that the interpreter and native code give identical results.
+
+### Interpreter
+
+`vm.rs` runs the list on one point or four, with registers in a fixed array on the stack and no allocation during evaluation. It has two lasting roles after native code exists: it runs the browser build, and it is the reference that native code is tested against.
+
+`math.rs` holds the complex functions. Write them from their definitions. Upstream's `gsl_complex_math.c` is GPL version 3 or later and this project is version 2 or later, so don't translate that file.
+
+### Native code
+
+Two code generators are candidates, and a [bakeoff](#code-generator-bakeoff) decides between them. These rules hold for either:
+
+- **Placement:** A separate `xaos-jit` crate, behind a default desktop feature, holds the dependency and its `unsafe` code. `xaos-core` defines a small safe trait for a compiled kernel and never refers to the generator. Update the [unsafe code rule](../development.md#unsafe-code-and-threads) when the crate is added.
+- **Unit of compilation:** The complete escape loop for four points, not one operation or one iteration. The call through the trait is then a negligible cost.
+- **Functions:** Call the same Rust functions as the interpreter for sine, logarithm and so on. Formulas dominated by them will gain less.
+- **Start-up:** Render with the interpreter at once, compile in the background, and switch between frames. Identical results make the switch invisible and keep cached samples valid.
+- **Lifetime:** The compiled kernel owns its executable memory and frees it when the last renderer drops it. Keep a small cache of recent formulas for undo.
+- **Fallback:** If compilation fails, or the system forbids generated code or lacks a needed processor feature, keep using the interpreter and log the reason.
+
+LLVM optimizes best, but is a very large dependency that slows builds and complicates packaging. WebAssembly through Wasmtime uses Cranelift underneath and adds a layer. Neither takes part.
+
+The browser cannot run generated machine code. It could load a generated WebAssembly module instead. Consider that only if measurements after the browser speed work call for it.
+
+### Code generator bakeoff
+
+| | [Cranelift](https://cranelift.dev/) | [dynasm-rs](https://github.com/CensoredUsername/dynasm-rs) |
+| --- | --- | --- |
+| What it is | A compiler back end | An assembler. We choose instructions and registers |
+| Code to maintain | One generator for all processors | One for x86-64 and one for ARM64, plus register allocation and calling conventions, including Windows |
+| Vector width | At most 128 bits on both processors, so two lanes per register | 256 bits with AVX2 on x86-64, so four lanes. 128 bits on ARM64 |
+| Maturity | Used by Wasmtime, but its JIT crate calls itself extremely experimental | Used by Wasmer and by [Fidget](https://crates.io/crates/fidget-jit), which compiles mathematical expressions |
+| License | Apache 2.0 with LLVM exception | MPL 2.0 |
+
+These facts were checked on 2026-12-23 against `cranelift-jit` 0.139.1 and `dynasmrt` 5.1.0. The built-in kernels are compiled for the baseline x86-64 processor, which also has 128-bit vectors, so Cranelift can match them without AVX2.
+
+**Entries:** Two small generators that read the same `FormulaIr` and implement the same trait. Each supports constants, `+`, `-`, `*`, integer powers, `re`, `im`, `abs` of a real value, and a call to one external function. Both must match the interpreter bit for bit before they are timed. Build them outside the workspace and delete the loser.
+
+**Formulas:**
+
+| Formula | Tests |
+| --- | --- |
+| `z^2+c` | The shortest loop, compared with the built-in kernel |
+| `(abs(re(z))+i*abs(im(z)))^2+c` | Real and complex values together |
+| `(z^5)+((0.8+0.4i)*(z^4))+z` | Shared subexpressions |
+| A generated polynomial with more live values than registers | Register allocation and spilling |
+| `sin(z)+c` | The cost of external calls |
+
+**Measurements:** Speed on one thread, time from `FormulaIr` to runnable code, added binary size and clean build time, lines of code and of `unsafe` code, and any trouble on each system. Time ARM64 on the maintainer's Mac. Time x86-64 on the maintainer's Intel or AMD machine, because shared CI machines are noisy. `xaos-rs` has never run there, so build it and run its speed test first. CI can still check that results are correct on Linux and Windows. Also check that generated code runs on Apple Silicon in a signed app.
+
+**Decision:** Cranelift wins unless dynasm-rs is at least 1.5 times faster on the first three formulas on x86-64 or ARM64, because dynasm-rs means maintaining two generators. The code for [perturbation](#perturbation) will be longer than an escape loop, which adds to that cost. The maintainer makes the final choice, and the results are recorded here.
+
+### Perturbation
+
+The [autodiff plan](autodiff-perturbation-compiler.md) describes how to derive the deep-zoom version of a formula automatically: a high-precision reference orbit, a difference formula that avoids cancellation, and derivatives for skipping iterations. Phase 3 here is that plan's phases 1–3.
+
+Not every formula qualifies. The analyzer sorts them by what they use:
+
+| Formula uses | Deep zoom |
+| --- | --- |
+| `+`, `-`, `*`, integer powers, `re`, `im`, `rabs`, `abs` of a real value | First step. `BigFixed` already has the arithmetic. Covers `z^2+c`, Burning Ship and `diamond_eye` |
+| Division, `exp`, `sin`, `cos`, `sinh`, `cosh` | Second step. `BigFixed` needs these functions first |
+| `p` or `n` | Possible, but the difference formula must carry the extra state |
+| Logarithms, non-integer powers, `sqrt`, inverse functions, `abs` of a complex value | Not planned. Branch cuts and missing high-precision functions make these costly |
+| `rand` | Never |
+
+Formulas that don't qualify stop at `f64` depth, as Newton does today, and the editor says so.
+
+### Identity and state
+
+`FormulaId` names a built-in formula in 31 files, and the kernels match on it exhaustively. Leave it alone and wrap it where the active formula is stored:
+
+```rust
+pub enum Formula {
+    BuiltIn(FormulaId),
+    User(Arc<UserFormula>),
+}
+```
+
+Kernels, symmetry rules and perturbation code keep working with `FormulaId`, and the compiler finds every place that must decide what to do with a user formula. `Formula` provides the metadata, so [formula files](formula-file-compatibility.md) can later supply their own title and default view. Two user formulas are equal when their source text is equal.
+
+`SessionState`, `FractalSpec` and `RenderRequest` hold a `Formula`. The [session state table](../development.md#session-state-reaches-several-places) lists every place that must handle it:
+
+- **Scenes and PNGs:** `formula.id` is `user`, with `formula.expression` and `formula.initial` beside it. The text is always embedded.
+- **Links and bookmarks:** `formula=user` with two percent-encoded parameters.
+- **Undo:** Each applied formula is one step.
+- **Rendering:** A change of either expression is a full reset, through `requires_full_reset_from`.
+- **Recording and scripts:** `setUserFormula(expr, { initial })` selects a user formula, keeping the view when one is already active. `setFormula("user")` selects the last one used, or the default.
+
+### Rendering
+
+Add a `User` variant to `FormulaEvaluator`, borrowing either the interpreter program or the native kernel. `ZoomEngine` and the export renderer both build evaluators through `FormulaEvaluator::from_spec`.
+
+| Capability | User formulas |
+| --- | --- |
+| Scalar and four-lane evaluation | Both, with identical iteration counts |
+| Orbit coloring modes | Yes, through the auxiliary versions |
+| Planes, rotation, `z0_offset`, Julia mode and Explorer, orbit inspector | Yes. `z0_offset` applies only with an empty initial value |
+| Solid guessing | Same rules as other untraced formulas |
+| Symmetry and boundary tracing | No. Tracing can fill over small islands |
+| Periodicity checks | Only for formulas that don't use `n`, `p` or `rand`, since those can revisit a `z` without repeating |
+| Distance estimation and deep zoom | From phase 3, for formulas that qualify |
+
+The four-lane escape test must treat `NaN` as escaped, because typed formulas produce it easily.
 
 ## Implementation phases
 
-1. **Inline Core & VM:** Core `FormulaIr`, `stdlib` complex math, AST optimizer (`const fold`, `z^n`, CSE), and scalar + 4-wide `[f64; 4]` SIMD VM supporting XaoS inline expressions.
-2. **Ultra Fractal `.ufm` Support:** Multi-entry `.ufm` parser, static type checker, `global:`/`init:`/`loop:`/`bailout:`/`default:`/`switch:` sections, `ParamSchema` generation, and lazy formula directory indexer.
-3. **UI expansion:** Plug `formula_editor.rs`, the lazy UF library browser, and dynamic `ParamSchema` widgets into the desktop studio plan's **`Fractal` Inspector tab** and `CommandRegistry`.
-4. **Optimization & Cranelift JIT:** `@param` constant specialization (dead-branch elimination for `enum`/`bool` modes) and optional `jit` feature backend lowering `FormulaIr` to native code.
-5. **`.ucl` Coloring, `.uxf` Transforms & `.ugr` Gradients:** Fuse `.uxf` + `.ufm` + `.ucl` into single per-pixel kernels (leveraging Gnofract 4D's fused-compilation architecture) and import `.ugr` gradients into `TrueColorPalette`.
-6. **UF5+ `.ulb` Class Libraries:** Add `import`, `class`, `extends`, methods, `new`, and plug-in `param` references for modern Ultra Fractal class libraries.
+### Phase 1: parser and interpreter
+
+1. **Language:** Build the parser, checks, `FormulaIr`, optimizer, interpreter and math functions as a standalone module.
+2. **Engine and state:** Add `Formula`, the evaluator variant and the state described above, including export, thumbnails, Julia preview and orbit trace.
+3. **Studio and scripting:** Add the editor to the `Fractal` tab with two text fields, apply on Enter, and an underlined error. Add a gallery entry and command, implement and record `setUserFormula`, and update the [type declarations](../../types/xaos.d.ts). Translate the new messages in all 29 locales. Upstream has finished translations of the parser errors in about 10 languages to start from.
+4. **XaoS content:** Teach [convert_xaos_assets.py](../../tools/convert_xaos_assets.py) about `usrform`, `usrformInit` and `(formula 'user)`, and regenerate the assets. Update the user guide, formula reference and architecture guide.
+
+**Done when** the 14 upstream examples that use custom formulas load and render, the bundled `new40` tutorial shows its formula, `setUserFormula` works, and the maintainer has tried the editor on desktop and in the browser. [Browser work](browser-platform.md#remaining-work) can start from here.
+
+### Phase 2: native code
+
+1. **Bakeoff:** Run the [comparison](#code-generator-bakeoff) and choose a generator. It needs only `FormulaIr` and the interpreter, so it can start after step 1 of phase 1.
+2. **Code generation:** Extend the winner to all of `FormulaIr`, including the auxiliary versions.
+3. **Integration:** Add background compilation, switching, caching and fallback.
+
+**Done when** native code matches the interpreter exactly on the test set and the measurements are recorded here.
+
+### Phase 3: perturbation
+
+1. **Polynomials and folds:** Follow [autodiff phases 1–3](autodiff-perturbation-compiler.md#phased-implementation-roadmap) for the first row of the table above.
+2. **More functions:** Extend `BigFixed` and the difference rules to the second row.
+
+**Done when** a typed `z^2+c` and Burning Ship match the built-in versions at `1e-180`, and unsuitable formulas are refused rather than drawn wrongly. Native code for the difference formulas is [autodiff phase 4](autodiff-perturbation-compiler.md#phased-implementation-roadmap).
 
 ## Testing and verification
 
-- **UF Semantic Tests:** Explicitly verify `|z|` equals $x^2 + y^2$ while `cabs(z)` equals $\sqrt{x^2 + y^2}$; test implicit type widening, `if`/`elseif`/`else`, `while`/`repeat`, `@param` defaults/enums, `global:` execution once per frame, and `switch:` Mandelbrot↔Julia transitions.
-- **Public Formula Corpus Tests:** Parse and compile standard `.ufm` (and in Phase 4, `.ucl`/`.uxf`) files from [fract4d/formulas](https://github.com/fract4d/formulas); assert `Standard.ufm:Mandelbrot` matches native `mandel` escape counts pixel-for-pixel.
-- **Browser parity:** Verify inline and `.ufm` formulas run through the WASM-safe VM in the [browser app](browser-platform.md), with the same scene and scripting behavior as desktop.
-- **VM vs. JIT Equivalence:** Verify `vm.rs` and `jit.rs` produce identical escape counts and final `z` values across test grids for both inline and `.ufm` formulas.
-- **Safety & Error Tests:** Fuzz malformed `.ufm` inputs (`proptest`), verify clear span-located diagnostics, and confirm loop/memory caps abort infinite `while` loops cleanly.
-- **Performance Benchmarks (`criterion`):** Target VM within 3–6× and Cranelift JIT within 1.2–1.5× of hand-written Rust kernels on `z^2 + #pixel` and trig-heavy formulas.
+- **Reference values:** Build a small harness from upstream's `sffe` sources outside this repository. Evaluate many expressions at many points and commit the resulting table as test data, leaving out the [known differences](#differences-from-upstream).
+- **Language rules:** Test grouping, implied multiplication, signed numbers, separators, both bracket styles and error positions.
+- **Built-in parity:** `z^2+c` with an empty initial value must match `mandel` iteration counts. Do the same for `mandel3` and Burning Ship. Allow only documented rounding differences.
+- **Lane parity:** Scalar, four-lane and auxiliary versions must agree for every function, including at poles, zero, infinity and `NaN`.
+- **Interpreter and native code:** Generate random valid formulas and require bit-identical results from both.
+- **State:** Add user formulas to the random round-trip tests for scenes and links. Older scenes must still load.
+- **Hostile input:** Random text must never panic. Oversized or deeply nested input must fail quickly.
+- **Speed:** Compare `z^2+c` with the built-in kernel. First guesses to test are within 6 times for the interpreter and within 1.5 times for native code.
+- **Deep zoom:** Compare against direct `BigFixed` evaluation, as the [autodiff plan](autodiff-perturbation-compiler.md#testing-and-verification) describes.
+- **By hand:** Type, break and fix a formula. Confirm that shortcuts don't fire in the text fields. Zoom, switch to Julia mode, undo, export, reload, and play the `new40` tutorial, whose zoom targets were chosen with upstream's `n`.
+
+## Outside this plan
+
+Formula files such as `.ufm` and `.frm`, declared parameters and custom coloring belong to [formula file compatibility](formula-file-compatibility.md).

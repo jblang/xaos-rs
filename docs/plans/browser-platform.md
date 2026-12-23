@@ -9,7 +9,7 @@
 
 ## Scope and XaoS legacy baseline
 
-XaoS runs in the browser (`xaos.app`) via Qt-for-WebAssembly + Emscripten. Splitting Web/WASM out ahead of [native mobile](mobile-touch-platform.md) and the optional [community hub](community-hub.md) gets a fast, zero-install basic web app shipping first. User-defined formulas are added afterward in the [formula compiler plan](user-formula-compiler.md):
+XaoS runs in the browser (`xaos.app`) via Qt-for-WebAssembly + Emscripten. Splitting Web/WASM out ahead of [native mobile](mobile-touch-platform.md) and the optional [community hub](community-hub.md) gets a fast, zero-install basic web app shipping first. User-defined formulas belong to the [formula compiler plan](user-formula-compiler.md):
 
 - **Zero-Install Browser Studio:** Reuses the [desktop studio plan](complete/desktop-gui-and-i18n.md)'s committed `eframe`/`egui` studio shell rendered via WebGPU / WebGL2.
 - **Browser Integration:** Bidirectional URL hash/query state sync ([navigation plan](complete/navigation-autopilot-and-history.md)), drag-and-drop `.xaos.json` / `.js` / embedded-PNG loading via `FileReader`, and Blob PNG download.
@@ -84,7 +84,7 @@ Large tiled stills, animation and video export stay on desktop.
 
 ### Outside this plan
 
-Mobile gestures and compact touch layouts belong to the [mobile plan](mobile-touch-platform.md); user-defined formulas belong to the [formula compiler plan](user-formula-compiler.md). The browser interface stays in English for now, because the translation feature is a desktop build option.
+Mobile gestures and compact touch layouts belong to the [mobile plan](mobile-touch-platform.md); user-defined formulas belong to the [formula compiler plan](user-formula-compiler.md), and opening formula files to the [formula file plan](formula-file-compatibility.md). The browser interface stays in English for now, because the translation feature is a desktop build option.
 
 ## Testing and verification
 
