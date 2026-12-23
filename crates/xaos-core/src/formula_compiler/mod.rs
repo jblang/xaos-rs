@@ -112,6 +112,11 @@ impl UserFormula {
         !(self.ir.reads(Input::P) || self.ir.reads(Input::N) || self.ir.is_random())
     }
 
+    /// The fastest number of points to iterate together: four or eight.
+    pub fn lanes(&self) -> usize {
+        self.step.lanes()
+    }
+
     /// The first value of each orbit, given the default starting value and `c`.
     pub fn start<const L: usize>(&self, default: Lanes<L>, c: Lanes<L>) -> Lanes<L> {
         match &self.start {

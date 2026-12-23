@@ -134,6 +134,8 @@ pub(super) struct Program {
     result: Reg,
     registers: usize,
     seed: u64,
+    /// Only arithmetic, so eight points take little longer than four.
+    arithmetic: bool,
 }
 
 impl Program {
@@ -165,6 +167,7 @@ impl Program {
             result: 0,
             registers: FIRST_FREE,
             seed,
+            arithmetic: false,
         };
         let mut regs: Vec<Reg> = vec![0; values.len()];
 
@@ -224,6 +227,12 @@ impl Program {
             regs[i] = out;
         }
         program.result = regs[ir.result() as usize];
+        program.arithmetic = !program.body.iter().any(|i| {
+            matches!(
+                i.code,
+                Code::Call(..) | Code::Pow(..) | Code::NthRoot(..) | Code::Random(..)
+            )
+        });
         Ok(program)
     }
 
@@ -231,6 +240,16 @@ impl Program {
         let reg = Reg::try_from(self.registers).map_err(|_| FormulaErrorKind::TooComplex)?;
         self.registers += 1;
         Ok(reg)
+    }
+
+    /// How many points to evaluate together. Functions run one point at a time, so
+    /// formulas that use them only lose from waiting for more points to escape.
+    pub fn lanes(&self) -> usize {
+        if self.arithmetic {
+            8
+        } else {
+            4
+        }
     }
 
     /// Evaluates the expression once. `start` is where the orbit began, and `step` counts

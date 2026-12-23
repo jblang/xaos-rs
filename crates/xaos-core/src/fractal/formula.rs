@@ -140,9 +140,12 @@ impl PartialEq<FormulaId> for Formula {
 mod tests {
     use super::*;
     use crate::bigfixed::BigFixed;
-    use crate::fractal::{trace_orbit, FormulaEvaluator, FractalMode, FractalSpec, SymmetrySpec};
+    use crate::fractal::{
+        trace_orbit, FormulaEvaluator, FractalMode, FractalSpec, PixelEvaluator, PlaneTransform,
+        SymmetrySpec,
+    };
     use crate::nav::{decode_position_url, encode_position_url, SessionController, SessionState};
-    use crate::palette::{FractalSample, TrueColorPalette};
+    use crate::palette::{AuxSample, FractalSample, TrueColorPalette};
     use crate::scene::{SceneFile, SceneMeta};
     use crate::scripting::SessionRecorder;
     use crate::zoom::ZoomEngine;
@@ -217,6 +220,88 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn rows_do_not_depend_on_the_group_size() {
+        for (formula, initial) in FORMULAS {
+            for plane in [PlaneTransform::Mu, PlaneTransform::InvMu] {
+                for angle in [0.0, 0.3] {
+                    let spec = spec(user(formula, initial), FractalMode::Parameter);
+                    let evaluator = PixelEvaluator::Standard {
+                        evaluator: FormulaEvaluator::from_spec(&spec, 0.0),
+                        origin_x: 0.0,
+                        origin_y: 0.0,
+                        plane,
+                    }
+                    .rotated(angle);
+                    // Row 0 contains the pole of the inverted plane.
+                    for (row, len) in (0..12).zip([31, 8, 9, 12, 13, 3].into_iter().cycle()) {
+                        let (x, y) = (|i| i as f64 * 0.125 - 2.0, f64::from(row) * 0.2);
+                        let mut seen = 0;
+                        evaluator.evaluate_row(len, x, y, true, |i, s| {
+                            assert_eq!(i, seen);
+                            seen += 1;
+                            let one = evaluator.evaluate_sample(x(i), y, false);
+                            assert!(
+                                same(s, one),
+                                "{formula} {plane:?} {angle} at {},{y}: {s:?} {one:?}",
+                                x(i)
+                            );
+                        });
+                        evaluator.evaluate_row_with_aux(len, x, y, true, |i, (s, a)| {
+                            let (s1, a1) = evaluator.evaluate_sample_with_aux(x(i), y, true);
+                            assert!(same(s, s1), "{formula} at {},{y}", x(i));
+                            let bits =
+                                |a: AuxSample| [a.z_re, a.z_im, a.c_re, a.c_im].map(f32::to_bits);
+                            assert_eq!(bits(a), bits(a1), "{formula} at {},{y}", x(i));
+                        });
+                        assert_eq!(seen, len);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "benchmark"]
+    fn user_formula_frame_speed() {
+        use std::time::Instant;
+        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
+        for (formula, x, y) in [
+            ("z^2+c", -0.7436, 0.1318),
+            ("z^3+c", 0.4, 0.6),
+            (UserFormula::DEFAULT_FORMULA, -1.755, -0.03),
+            ("(z^5)+((0.8+0.4i)*(z^4))+z+c", 0.3, 0.4),
+            ("sin(z)+c", 0.8, 0.7),
+        ] {
+            let mut spec = spec(user(formula, ""), FractalMode::Parameter);
+            spec.max_iterations = 500;
+            let mut viewport = spec.formula.default_viewport();
+            let palette = TrueColorPalette::xaos_default();
+            let mut engine = ZoomEngine::with_spec(800, 600, spec, palette);
+            let mut full = f64::MAX;
+            for _ in 0..8 {
+                engine.invalidate();
+                let t = Instant::now();
+                engine.render_frame(viewport.complex_rect(800, 600), None);
+                full = full.min(ms(t));
+            }
+            let (mut zoom, mut evaluated) = (0.0, 0);
+            for _ in 0..90 {
+                viewport.zoom_toward(x, y, 0.976);
+                let t = Instant::now();
+                evaluated += engine
+                    .render_frame(viewport.complex_rect(800, 600), None)
+                    .pixels_evaluated;
+                zoom += ms(t);
+            }
+            println!(
+                "{formula:32} full {full:6.2} ms  zoom {:6.2} ms/frame  {} pixels/frame",
+                zoom / 90.0,
+                evaluated / 90
+            );
         }
     }
 

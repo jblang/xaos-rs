@@ -47,20 +47,23 @@ pub(super) struct ColSpec {
     right_x: Option<usize>,
 }
 
-/// Small 4-lane vertically coherent stack batcher for a single column stripe.
+/// Small 4- or 8-lane vertically coherent stack batcher for a single column stripe.
 struct ColBatch {
-    local_ci: [usize; 4],
-    dy: [f64; 4],
+    local_ci: [usize; 8],
+    dy: [f64; 8],
     len: usize,
+    /// Points per group: four, or eight if the evaluator prefers it.
+    lanes: usize,
 }
 
 impl ColBatch {
     #[inline(always)]
-    fn new() -> Self {
+    fn new(evaluator: &PixelEvaluator<'_>) -> Self {
         Self {
-            local_ci: [0; 4],
-            dy: [0.0; 4],
+            local_ci: [0; 8],
+            dy: [0.0; 8],
             len: 0,
+            lanes: evaluator.lanes(),
         }
     }
 
@@ -94,7 +97,7 @@ impl ColBatch {
         self.local_ci[self.len] = local_ci;
         self.dy[self.len] = dy;
         self.len += 1;
-        if self.len == 4 {
+        if self.len == self.lanes {
             self.flush(col_out, dx, check_peri, evaluator)
         } else {
             0
@@ -113,17 +116,17 @@ impl ColBatch {
         if n == 0 {
             return 0;
         }
-        if n == 4 {
-            let batch = evaluator.evaluate_4_samples([dx; 4], self.dy, check_peri);
-            for lane in 0..4 {
+        if n > 4 {
+            // Only user formulas get here. A repeated point never changes their results.
+            let pad = self.dy[0];
+            self.dy[n..].fill(pad);
+            let batch = evaluator.evaluate_8_samples([dx; 8], self.dy, check_peri);
+            for lane in 0..n {
                 col_out[self.local_ci[lane]] = batch[lane];
             }
-        } else if n >= 2 && !check_peri {
-            let pad_dy = self.dy[0];
-            for slot in &mut self.dy[n..4] {
-                *slot = pad_dy;
-            }
-            let batch = evaluator.evaluate_4_samples([dx; 4], self.dy, false);
+        } else if n == 4 || (n >= 2 && !check_peri) {
+            let four = std::array::from_fn(|lane| self.dy[if lane < n { lane } else { 0 }]);
+            let batch = evaluator.evaluate_4_samples([dx; 4], four, check_peri);
             for lane in 0..n {
                 col_out[self.local_ci[lane]] = batch[lane];
             }
@@ -158,8 +161,8 @@ fn calculate_columns_stripe(
     let mut evaluated = 0usize;
     let mut guessed = 0usize;
     let n_clean = clean_ys.len();
-    let mut batch = ColBatch::new();
-    let mut peri = ColBatch::new();
+    let mut batch = ColBatch::new(evaluator);
+    let mut peri = ColBatch::new(evaluator);
 
     for (col_idx, spec) in col_specs.iter().enumerate() {
         let dx = x_coords[spec.col_x];

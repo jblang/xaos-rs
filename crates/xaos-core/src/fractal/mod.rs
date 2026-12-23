@@ -30,6 +30,7 @@
 
 mod bla;
 mod formula;
+mod groups;
 pub mod julia_preview;
 pub mod kernels;
 mod orbit;

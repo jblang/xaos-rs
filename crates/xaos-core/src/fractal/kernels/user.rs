@@ -51,6 +51,12 @@ impl<'a> UserKernel<'a> {
         }
     }
 
+    /// The fastest number of points to evaluate together: four or eight.
+    #[inline]
+    pub fn lanes(&self) -> usize {
+        self.formula.lanes()
+    }
+
     /// Returns the first orbit value and `c` for each point.
     #[inline]
     pub fn start<const L: usize>(&self, x: [f64; L], y: [f64; L]) -> (Lanes<L>, Lanes<L>) {

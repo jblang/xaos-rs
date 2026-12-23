@@ -35,20 +35,23 @@ use crate::palette::FractalSample;
 use super::dp::AxisPlan;
 use super::{FrameStats, RenderPassCtx};
 
-/// Small 4-lane stack batcher for row sample evaluation.
+/// Small 4- or 8-lane stack batcher for row sample evaluation.
 pub(super) struct RowBatch {
-    slots: [usize; 4],
-    dx: [f64; 4],
+    slots: [usize; 8],
+    dx: [f64; 8],
     len: usize,
+    /// Points per group: four, or eight if the evaluator prefers it.
+    lanes: usize,
 }
 
 impl RowBatch {
     #[inline(always)]
-    pub(super) fn new() -> Self {
+    pub(super) fn new(evaluator: &PixelEvaluator<'_>) -> Self {
         Self {
-            slots: [0; 4],
-            dx: [0.0; 4],
+            slots: [0; 8],
+            dx: [0.0; 8],
             len: 0,
+            lanes: evaluator.lanes(),
         }
     }
 
@@ -81,7 +84,7 @@ impl RowBatch {
         self.slots[self.len] = slot;
         self.dx[self.len] = dx;
         self.len += 1;
-        if self.len == 4 {
+        if self.len == self.lanes {
             self.flush(out, y, check_peri, evaluator)
         } else {
             0
@@ -100,17 +103,17 @@ impl RowBatch {
         if n == 0 {
             return 0;
         }
-        if n == 4 {
-            let batch = evaluator.evaluate_4_samples(self.dx, [y; 4], check_peri);
-            for lane in 0..4 {
+        if n > 4 {
+            // Only user formulas get here. A repeated point never changes their results.
+            let pad = self.dx[0];
+            self.dx[n..].fill(pad);
+            let batch = evaluator.evaluate_8_samples(self.dx, [y; 8], check_peri);
+            for lane in 0..n {
                 out[self.slots[lane]] = batch[lane];
             }
-        } else if n >= 2 && !check_peri {
-            let pad_dx = self.dx[0];
-            for slot in &mut self.dx[n..4] {
-                *slot = pad_dx;
-            }
-            let batch = evaluator.evaluate_4_samples(self.dx, [y; 4], false);
+        } else if n == 4 || (n >= 2 && !check_peri) {
+            let four = std::array::from_fn(|lane| self.dx[if lane < n { lane } else { 0 }]);
+            let batch = evaluator.evaluate_4_samples(four, [y; 4], check_peri);
             for lane in 0..n {
                 out[self.slots[lane]] = batch[lane];
             }
@@ -142,8 +145,8 @@ fn compute_row_samples_inner<const TILE_LOCAL: bool>(
 ) -> (usize, usize) {
     let mut evaluated = 0usize;
     let mut guessed = 0usize;
-    let mut batch = RowBatch::new();
-    let mut peri = RowBatch::new();
+    let mut batch = RowBatch::new(evaluator);
+    let mut peri = RowBatch::new(evaluator);
 
     if let (Some(up), Some(down)) = (up_row, down_row) {
         let n_clean = clean_xs.len();

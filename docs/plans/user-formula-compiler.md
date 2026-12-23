@@ -1,6 +1,6 @@
 # User formula compiler
 
-- **Status:** Partially completed (phase 1 and step 1 of phase 2 are written, see [results](#results))
+- **Status:** Partially completed (phase 1 and steps 1–2 of phase 2 are written, see [results](#results))
 - **XaoS references:** `XaoS/src/sffe/*`, the SFFE section of `XaoS/src/engine/formulas.cpp`, `uih_sffeset` in `XaoS/src/ui-hlp/ui_helper.cpp`, and the [User Formulas wiki page](https://github.com/xaos-project/XaoS/wiki/User-Formulas)
 - **Dependencies:** [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md)
 - **Follow-up:** [Autodiff perturbation compiler](autodiff-perturbation-compiler.md) holds the detailed design for phase 3. [Formula file compatibility](formula-file-compatibility.md) covers Ultra Fractal and Fractint files
@@ -112,7 +112,7 @@ Just before execution, `expand_powers` turns integer powers into multiplications
 
 ### Interpreter
 
-`vm.rs` runs the list on one point or four, with registers in a fixed array on the stack and no allocation during evaluation. It has two lasting roles after native code exists: it runs the browser build, and it is the reference that native code is tested against.
+`vm.rs` runs the list on one point, four or eight, with registers in a fixed array on the stack and no allocation during evaluation. It has two lasting roles after native code exists: it runs the browser build, and it is the reference that native code is tested against.
 
 `math.rs` holds the complex functions. Write them from their definitions. Upstream's `gsl_complex_math.c` is GPL version 3 or later and this project is version 2 or later, so don't translate that file.
 
@@ -202,7 +202,7 @@ Add a `User` variant to `FormulaEvaluator`, borrowing either the interpreter pro
 
 | Capability | User formulas |
 | --- | --- |
-| Scalar and four-lane evaluation | Both, with identical iteration counts |
+| Scalar, four-lane and eight-lane evaluation | All, with identical results |
 | Orbit coloring modes | Yes, through the auxiliary versions |
 | Planes, rotation, `z0_offset`, Julia mode and Explorer, orbit inspector | Yes. `z0_offset` applies only with an empty initial value |
 | Solid guessing | Same rules as other untraced formulas |
@@ -228,7 +228,7 @@ The four-lane escape test must treat `NaN` as escaped, because typed formulas pr
 Improve the interpreter first. That also helps the browser, where native code can't run, and may leave too little gain to justify a code generator.
 
 1. **Fused operations:** Merge common pairs of operations, with bit-identical results.
-2. **Eight points at a time:** Spread the interpreter's overhead over more points. The evaluators and the renderer now work in fours. Keep four for formulas dominated by functions, which got slower with eight in a prototype. Measure zooming as well as full redraws, on ARM64, x86-64 and in the browser.
+2. **Eight points at a time:** Spread the interpreter's overhead over more points. The built-in kernels stay at four. Also keep four for formulas dominated by functions, which got slower with eight in a prototype. Measure zooming as well as full redraws, on ARM64, x86-64 and in the browser.
 3. **Vector math functions:** Write four-lane `sin`, `cos`, `exp`, `log` and `atan2` instead of calling the system library for each point. Formulas that use them are the slowest, and neither the first two steps nor native code speeds up the functions themselves. Set an accuracy target first, and test it over the whole range, including at zeros, infinities and `NaN`.
 4. **Decision:** Measure again. The maintainer decides whether native code is still worth its cost. If not, the next two steps are dropped.
 5. **Bakeoff:** Run the [comparison](#code-generator-bakeoff) and choose a generator.
@@ -304,6 +304,20 @@ Speed from the same test as in phase 1, on one thread of an Apple M3:
 | `cosh(z^3+c)sinh(z^1.2)+c` | 16 | 16 | |
 
 A prototype that also computed eight points at a time reached about 800, 570 and 440 on the first three formulas. Sixteen points were slower than eight.
+
+**Phase 2, step 2 (2026-12-23):** Formulas made only of arithmetic run eight points at a time in full redraws, zooming, auxiliary coloring and export. Formulas with functions, general powers, roots or `rand` stay at four, and so do the Julia Explorer and all built-in formulas. A test compares whole rows with single points for several formulas, two planes, with and without rotation, and at row lengths that aren't multiples of eight. All samples have identical bits.
+
+Frame times at 800×600 with 500 iterations and cycle detection, on all threads of an Apple M3. Run `user_formula_frame_speed` to repeat them:
+
+| Formula | Full redraw before | Full redraw after | Zoom frame before | Zoom frame after |
+| --- | --- | --- | --- | --- |
+| `z^2+c` | 4.2 ms | 3.9 ms | 1.7–2.1 ms | 1.5 ms |
+| `z^3+c` | 5.2 ms | 4.5 ms | 1.8 ms | 1.5 ms |
+| `(abs(re(z))+i*abs(im(z)))^2+c` | 9.0 ms | 6.8 ms | 2.4 ms | 1.9 ms |
+| `(z^5)+((0.8+0.4i)*(z^4))+z+c` | 2.8 ms | 2.5 ms | 1.0 ms | 0.9 ms |
+| `sin(z)+c` | 5.1 ms | 5.2 ms | 1.3 ms | 1.3 ms |
+
+The gain is smaller than in the prototype, which measured only the interpreter, mostly on long orbits. Testing all lanes at once for repeated values didn't help. Zooming with a built-in formula takes the same time as before. Not yet measured on x86-64 or in the browser.
 
 ## Outside this plan
 

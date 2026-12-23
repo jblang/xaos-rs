@@ -58,6 +58,7 @@ Four architectural invariants govern the codebase:
 | [fractal/mod.rs](../crates/xaos-core/src/fractal/mod.rs) | `FractalSpec`, `FormulaMeta` and the 32-formula catalog, perturbation and boundary-tracing eligibility, and `PixelEvaluator`. |
 | [fractal/standard.rs](../crates/xaos-core/src/fractal/standard.rs) | Fast-path `MandelbrotEvaluator` with analytical cardioid/bulb checks, 8×-unrolled rollback, adaptive periodicity, and 4-wide lockstep batching. |
 | [fractal/plane.rs](../crates/xaos-core/src/fractal/plane.rs) | 7 conformal `PlaneTransform` mappings using Smith's overflow-safe complex reciprocal and pole classification. |
+| [fractal/groups.rs](../crates/xaos-core/src/fractal/groups.rs) | Row evaluation in groups of four points, or eight for user formulas made only of arithmetic. |
 | [fractal/symmetry.rs](../crates/xaos-core/src/fractal/symmetry.rs) | `SymmetrySpec::for_spec` declaring exact reflection axes and point symmetry across all 32 formulas, 7 planes, `z0_offset`, and Julia seeds. |
 | [fractal/orbit.rs](../crates/xaos-core/src/fractal/orbit.rs) | `ReferenceOrbit`, live `BigFixed` endpoint for in-place extension, Julia `z_minus_z0` arrays, and the `BigFixedComplexScratch` and `ComplexOps` temporaries. |
 | [fractal/perturbation.rs](../crates/xaos-core/src/fractal/perturbation.rs) | `PerturbationEvaluator` for 8 formulas (Parameter & Julia), Zhuoran rebasing, bidirectional rescaling, multi-lane loops, auxiliary and analytic DE versions, and `ExhaustionTracker`. |
@@ -77,7 +78,7 @@ The [plan](plans/user-formula-compiler.md) covers native code and deep zoom, whi
 | [formula_compiler/lower.rs](../crates/xaos-core/src/formula_compiler/lower.rs) | Name and argument checks, and translation into `FormulaIr`. |
 | [formula_compiler/ir.rs](../crates/xaos-core/src/formula_compiler/ir.rs) | `FormulaIr`: typed operations in static single assignment form, with constant folding, sharing of repeated values, and fusing of operation pairs for the interpreter. |
 | [formula_compiler/math.rs](../crates/xaos-core/src/formula_compiler/math.rs) | The only definition of each complex operation, shared by folding and evaluation. |
-| [formula_compiler/vm.rs](../crates/xaos-core/src/formula_compiler/vm.rs) | Register interpreter for one point or four, without allocation during evaluation. |
+| [formula_compiler/vm.rs](../crates/xaos-core/src/formula_compiler/vm.rs) | Register interpreter for one point, four or eight, without allocation during evaluation. |
 | [formula_compiler/error.rs](../crates/xaos-core/src/formula_compiler/error.rs) | Errors with a kind and a source range. |
 
 #### `fractal/kernels/`: formula kernel families

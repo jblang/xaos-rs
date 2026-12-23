@@ -1593,34 +1593,16 @@ impl ZoomEngine {
                                 aux_row.set(x, a);
                             }
                         } else {
-                            let mut x = 0usize;
-                            while x + 4 <= width {
-                                let out4 = evaluator.evaluate_4_samples_with_aux(
-                                    [
-                                        x_coords[x],
-                                        x_coords[x + 1],
-                                        x_coords[x + 2],
-                                        x_coords[x + 3],
-                                    ],
-                                    [dy, dy, dy, dy],
-                                    use_periodicity,
-                                );
-                                for lane in 0..4 {
-                                    row_out[x + lane] = out4[lane].0;
-                                    aux_row.set(x + lane, out4[lane].1);
-                                }
-                                x += 4;
-                            }
-                            while x < width {
-                                let (s, a) = evaluator.evaluate_sample_with_aux(
-                                    x_coords[x],
-                                    dy,
-                                    use_periodicity,
-                                );
-                                row_out[x] = s;
-                                aux_row.set(x, a);
-                                x += 1;
-                            }
+                            evaluator.evaluate_row_with_aux(
+                                width,
+                                |x| x_coords[x],
+                                dy,
+                                use_periodicity,
+                                |x, (s, a)| {
+                                    row_out[x] = s;
+                                    aux_row.set(x, a);
+                                },
+                            );
                         }
                     } else {
                         for x in 0..width {
@@ -1913,27 +1895,13 @@ impl ZoomEngine {
                             return;
                         }
                         let dy = y_coords[row_idx];
-                        let mut x = 0usize;
-                        while x + 4 <= width {
-                            let dx4 = [
-                                x_coords[x],
-                                x_coords[x + 1],
-                                x_coords[x + 2],
-                                x_coords[x + 3],
-                            ];
-                            let s4 = evaluator.evaluate_4_samples(
-                                dx4,
-                                [dy, dy, dy, dy],
-                                use_periodicity,
-                            );
-                            row_out[x..x + 4].copy_from_slice(&s4);
-                            x += 4;
-                        }
-                        while x < width {
-                            row_out[x] =
-                                evaluator.evaluate_sample(x_coords[x], dy, use_periodicity);
-                            x += 1;
-                        }
+                        evaluator.evaluate_row(
+                            width,
+                            |x| x_coords[x],
+                            dy,
+                            use_periodicity,
+                            |x, s| row_out[x] = s,
+                        );
                     });
                 reset_cancelled = cancelled_flag.load(Ordering::Relaxed);
 

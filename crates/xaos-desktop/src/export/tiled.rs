@@ -162,13 +162,22 @@ impl TiledRenderer {
                 return;
             }
             if aa == 1 && !coloring.needs_aux() {
-                for (group, chunk) in dst.chunks_mut(4).enumerate() {
-                    let dx = std::array::from_fn(|lane| {
+                let lanes = evaluator.lanes();
+                let dy = -self.rect.half_height + (y as f64 + row as f64 + 0.5) * step_y;
+                for (group, chunk) in dst.chunks_mut(lanes).enumerate() {
+                    let dx = |lane| {
                         -self.rect.half_width
-                            + (x as f64 + (group * 4 + lane) as f64 + 0.5) * step_x
-                    });
-                    let dy = [-self.rect.half_height + (y as f64 + row as f64 + 0.5) * step_y; 4];
-                    let samples = evaluator.evaluate_4_samples(dx, dy, periodic);
+                            + (x as f64 + (group * lanes + lane) as f64 + 0.5) * step_x
+                    };
+                    let mut samples = [FractalSample::interior(); 8];
+                    if lanes == 8 {
+                        let dx = std::array::from_fn(dx);
+                        samples = evaluator.evaluate_8_samples(dx, [dy; 8], periodic);
+                    } else {
+                        let dx = std::array::from_fn(dx);
+                        samples[..4]
+                            .copy_from_slice(&evaluator.evaluate_4_samples(dx, [dy; 4], periodic));
+                    }
                     for (out, sample) in chunk.iter_mut().zip(samples) {
                         *out = (
                             sample,
