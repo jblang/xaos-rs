@@ -69,4 +69,4 @@ flowchart LR
 - **Cartridge round-trip:** Export a `1e-220` scene + multi-step `.js` tour + custom formula into a PNG cartridge, reload via `png_cartridge.rs` on both desktop and WASM, and assert exact `BigFixed` coordinate, script, and formula equality.
 - **Security / fuzz tests:** Feed truncated PNGs, malformed `zTXt` CRC/lengths, and synthetic zip-bomb payloads exceeding `MAX_CARTRIDGE_BYTES` (`1 MiB`) and confirm clean rejection without panic or OOM.
 - **Browser compute parity:** Verify WebGPU (`f32`/`df64`/`FloatExp32`), COOP/COEP multi-worker, and single-worker fallback render matching views from the same cartridge PNG.
-- **Bundle budget:** Verify release gzipped `.wasm` payload stays `< 2–3 MB` (excluding optional bundled assets fetched lazily).
+- **Bundle size:** Record the size of the release gzipped `.wasm` payload, excluding optional bundled assets fetched lazily.

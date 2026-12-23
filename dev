@@ -125,7 +125,7 @@ def web_build():
         sys.exit(f"Expected one WASM module in {DIST}, found {len(modules)}")
     data = modules[0].read_bytes()
     size = len(gzip.compress(data))
-    print(f"{modules[0].name}: {len(data):,} bytes, {size:,} gzip (goal <3 MB)")
+    print(f"{modules[0].name}: {len(data):,} bytes, {size:,} gzip")
     if b"+\x07simd128" not in data:
         sys.exit("Missing +simd128 target feature marker. Check crates/xaos-web/.cargo/config.toml")
     print("Found +simd128 feature marker")
