@@ -174,7 +174,7 @@ impl ZoomEngine {
             if let Some((dx, dy)) = progress.exhaustion.take() {
                 if !self.orbit_worker.is_in_flight() {
                     self.orbit_worker.submit_compute(
-                        PerturbFormula::from_formula_id(self.spec.formula)
+                        self.spec.perturb_formula()
                             .unwrap_or(PerturbFormula::Mandel),
                         self.spec.mode.clone(),
                         rect.origin_x.add_f64(dx),

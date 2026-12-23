@@ -60,8 +60,12 @@ impl SymmetrySpec {
         let zero_z0_im = spec.z0_offset.1 == 0.0;
         let zero_z0 = spec.z0_offset == (0.0, 0.0);
 
+        let Some(formula) = spec.formula.built_in() else {
+            return Self::NONE;
+        };
+
         match &spec.mode {
-            FractalMode::Parameter => match spec.formula {
+            FractalMode::Parameter => match formula {
                 FormulaId::Mandel
                 | FormulaId::Mandel4
                 | FormulaId::Mandel6
@@ -105,7 +109,7 @@ impl SymmetrySpec {
             FractalMode::Julia { seed_re, seed_im } => {
                 let seed_is_real = seed_im.is_zero();
                 let seed_is_imag = seed_re.is_zero();
-                match spec.formula {
+                match formula {
                     FormulaId::Mandel | FormulaId::Mandel4 | FormulaId::Mandel6 => {
                         let x_axis = (seed_is_real
                             && zero_z0_im

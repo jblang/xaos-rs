@@ -1,0 +1,366 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// xaos-rs — real-time interactive fractal zoomer
+// Copyright (C) 2026 J.B. Langston
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+//! The active formula: one of the built-in formulas or one written by the user.
+
+use std::sync::Arc;
+
+use crate::formula_compiler::{FormulaError, UserFormula};
+use crate::viewport::Viewport;
+
+use super::{DefaultView, FormulaCategory, FormulaId, FormulaMeta};
+
+/// Identifies what to iterate. Cloning is cheap.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Formula {
+    BuiltIn(FormulaId),
+    User(Arc<UserFormula>),
+}
+
+impl Formula {
+    /// The name that marks a user formula in scenes, links and scripts.
+    pub const USER_SHORTNAME: &'static str = "user";
+
+    /// Compiles a user formula from its text.
+    pub fn user(formula: &str, initial: &str) -> Result<Self, FormulaError> {
+        UserFormula::compile(formula, initial).map(|f| Self::User(Arc::new(f)))
+    }
+
+    /// Reads a formula stored by name. Missing text of a user formula gets its default.
+    pub fn from_stored(
+        name: &str,
+        expression: Option<&str>,
+        initial: Option<&str>,
+    ) -> Result<Self, String> {
+        if name.trim().eq_ignore_ascii_case(Self::USER_SHORTNAME) {
+            let expression = expression.unwrap_or(UserFormula::DEFAULT_FORMULA);
+            let initial = initial.unwrap_or(UserFormula::DEFAULT_INITIAL);
+            return Self::user(expression, initial)
+                .map_err(|e| format!("invalid user formula: {e}"));
+        }
+        FormulaId::from_shortname(name)
+            .map(Self::BuiltIn)
+            .ok_or_else(|| format!("unknown formula '{name}'"))
+    }
+
+    #[inline]
+    pub fn built_in(&self) -> Option<FormulaId> {
+        match self {
+            Self::BuiltIn(id) => Some(*id),
+            Self::User(_) => None,
+        }
+    }
+
+    #[inline]
+    pub fn as_user(&self) -> Option<&UserFormula> {
+        match self {
+            Self::BuiltIn(_) => None,
+            Self::User(f) => Some(f),
+        }
+    }
+
+    pub fn meta(&self) -> FormulaMeta {
+        match self {
+            Self::BuiltIn(id) => id.meta(),
+            Self::User(f) => FormulaMeta {
+                shortname: Self::USER_SHORTNAME,
+                display_name: "User Formula",
+                category: FormulaCategory::User,
+                default_view: DefaultView {
+                    center_x: 0.0,
+                    center_y: 0.0,
+                    span_x: 5.0,
+                    span_y: 5.0,
+                },
+                default_bailout_sq: 4.0,
+                smooth_degree: None,
+                supports_perturbation: false,
+                supports_btrace: false,
+                supports_julia: true,
+                has_periodicity: f.supports_periodicity(),
+                is_convergent: false,
+                is_implemented: true,
+                start_zero: false,
+                default_is_julia: false,
+                default_seed: (0.0, 0.0),
+            },
+        }
+    }
+
+    pub fn supports_distance_estimation(&self) -> bool {
+        self.built_in()
+            .is_some_and(FormulaId::supports_distance_estimation)
+    }
+
+    pub fn default_viewport(&self) -> Viewport {
+        self.meta().default_view.to_viewport()
+    }
+}
+
+impl Default for Formula {
+    fn default() -> Self {
+        Self::BuiltIn(FormulaId::default())
+    }
+}
+
+impl From<FormulaId> for Formula {
+    fn from(id: FormulaId) -> Self {
+        Self::BuiltIn(id)
+    }
+}
+
+impl From<&Formula> for Formula {
+    fn from(formula: &Formula) -> Self {
+        formula.clone()
+    }
+}
+
+impl PartialEq<FormulaId> for Formula {
+    fn eq(&self, other: &FormulaId) -> bool {
+        self.built_in() == Some(*other)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bigfixed::BigFixed;
+    use crate::fractal::{trace_orbit, FormulaEvaluator, FractalMode, FractalSpec, SymmetrySpec};
+    use crate::nav::{decode_position_url, encode_position_url, SessionController, SessionState};
+    use crate::palette::{FractalSample, TrueColorPalette};
+    use crate::scene::{SceneFile, SceneMeta};
+    use crate::scripting::SessionRecorder;
+    use crate::zoom::ZoomEngine;
+
+    /// Formulas that use each input, functions, random numbers and poles.
+    const FORMULAS: [(&str, &str); 7] = [
+        ("z^2+c", ""),
+        (UserFormula::DEFAULT_FORMULA, UserFormula::DEFAULT_INITIAL),
+        ("z^2+c*0.7+p*0.3", "c/2"),
+        ("sin(z)*c+1/n", "1"),
+        ("(z^3-1)/(3*z^2)+c", "0"),
+        ("z^2+c+rand(0.01)", "0"),
+        ("log(z)*c", "0"),
+    ];
+
+    fn user(formula: &str, initial: &str) -> Formula {
+        Formula::user(formula, initial).unwrap()
+    }
+
+    fn julia(re: f64, im: f64) -> FractalMode {
+        FractalMode::Julia {
+            seed_re: BigFixed::from_f64(re, 2),
+            seed_im: BigFixed::from_f64(im, 2),
+        }
+    }
+
+    fn spec(formula: Formula, mode: FractalMode) -> FractalSpec {
+        FractalSpec {
+            mode,
+            max_iterations: 200,
+            use_periodicity: true,
+            ..FractalSpec::for_formula(formula)
+        }
+    }
+
+    fn points() -> impl Iterator<Item = ([f64; 4], [f64; 4])> {
+        (0..24).flat_map(|y| {
+            (0..6).map(move |x| {
+                let at = |lane: usize| f64::from(x * 4 + lane as i32) * 0.2 - 2.4;
+                (std::array::from_fn(at), [f64::from(y) * 0.2 - 2.4; 4])
+            })
+        })
+    }
+
+    fn same(a: FractalSample, b: FractalSample) -> bool {
+        a.iter == b.iter && a.smooth_frac.to_bits() == b.smooth_frac.to_bits()
+    }
+
+    #[test]
+    fn four_lanes_and_cycle_detection_do_not_change_user_formula_samples() {
+        for (formula, initial) in FORMULAS {
+            for mode in [FractalMode::Parameter, julia(-0.7, 0.27)] {
+                let spec = spec(user(formula, initial), mode);
+                let evaluator = FormulaEvaluator::from_spec(&spec, 0.0);
+                for (x, y) in points() {
+                    let four = evaluator.evaluate_4_samples(x, y, true);
+                    let four_aux = evaluator.evaluate_4_samples_with_aux(x, y, false);
+                    for lane in 0..4 {
+                        let one = evaluator.evaluate_sample(x[lane], y[lane], false);
+                        let one_aux = evaluator.evaluate_sample_with_aux(x[lane], y[lane], false);
+                        assert!(
+                            same(one, four[lane]),
+                            "{formula} at {},{}",
+                            x[lane],
+                            y[lane]
+                        );
+                        assert!(same(one, four_aux[lane].0) && same(one, one_aux.0));
+                        let bits = |v: f32| v.to_bits();
+                        assert_eq!(bits(one_aux.1.z_re), bits(four_aux[lane].1.z_re));
+                        assert_eq!(bits(one_aux.1.z_im), bits(four_aux[lane].1.z_im));
+                        assert_eq!(one_aux.1.dist_est, -1.0);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_user_formula_matches_the_same_built_in_formula() {
+        for mode in [FractalMode::Parameter, julia(-0.7, 0.27)] {
+            let mut ours = spec(user("z^2+c", ""), mode.clone());
+            ours.z0_offset = (0.1, -0.2);
+            let mut theirs = spec(FormulaId::Mandel.into(), mode);
+            theirs.z0_offset = ours.z0_offset;
+            theirs.bailout_sq = ours.bailout_sq;
+            let a = FormulaEvaluator::from_spec(&ours, 0.0);
+            let b = FormulaEvaluator::from_spec(&theirs, 0.0);
+            for (x, y) in points() {
+                let (a, b) = (
+                    a.evaluate_4_samples(x, y, false),
+                    b.evaluate_4_samples(x, y, false),
+                );
+                assert_eq!(a.map(|s| s.iter), b.map(|s| s.iter));
+            }
+        }
+    }
+
+    #[test]
+    fn the_engine_renders_a_user_formula_and_reacts_to_edits() {
+        let first = spec(user("z^2+c", "0"), FractalMode::Parameter);
+        let second = spec(user("z^3+c", "0"), FractalMode::Parameter);
+        assert_eq!(first.symmetry(), SymmetrySpec::NONE);
+        assert!(!first.supports_btrace() && !first.supports_perturbation());
+        assert!(second.requires_full_reset_from(&first));
+
+        let palette = TrueColorPalette::xaos_default();
+        let mut engine = ZoomEngine::with_spec(64, 48, first.clone(), palette);
+        engine.set_solid_guess_range(1);
+        let rect = first.formula.default_viewport().complex_rect(64, 48);
+        for spec in [first, second] {
+            engine.set_spec(spec.clone());
+            engine.render_frame(rect.clone(), None);
+            let evaluator = FormulaEvaluator::from_spec(&spec, 0.0);
+            for (i, sample) in engine.samples().iter().enumerate() {
+                let x = -rect.half_width + (i % 64) as f64 * (rect.width() / 64.0);
+                let y = -rect.half_height + (i / 64) as f64 * (rect.height() / 48.0);
+                let expected = evaluator.evaluate_sample(x, y, false);
+                assert!(same(*sample, expected), "pixel {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn scenes_and_links_keep_the_text_of_a_user_formula() {
+        for (formula, initial) in FORMULAS {
+            let state = SessionState {
+                formula: user(formula, initial),
+                viewport: user(formula, initial).default_viewport(),
+                ..SessionState::default()
+            };
+            let json = SceneFile::from_session_state(state.clone(), SceneMeta::default()).to_json();
+            let scene = SceneFile::from_json(&json).unwrap();
+            assert_eq!(scene.state.formula, state.formula);
+            let link = encode_position_url(&state);
+            assert!(!link.contains([' ', '+', '^']), "{link}");
+            assert_eq!(decode_position_url(&link).unwrap().formula, state.formula);
+        }
+        let default = Formula::from_stored("USER", None, None).unwrap();
+        let text = default.as_user().unwrap();
+        assert_eq!(text.formula(), UserFormula::DEFAULT_FORMULA);
+        assert_eq!(text.initial(), UserFormula::DEFAULT_INITIAL);
+        assert!(Formula::from_stored("user", Some("z^^2"), None).is_err());
+        assert!(Formula::from_stored("nonsense", Some("z^2"), None).is_err());
+    }
+
+    #[test]
+    fn editing_a_user_formula_keeps_the_view_and_is_one_undo_step() {
+        let mut session = SessionController::new();
+        assert!(!session.edit_user_formula(user("z^2+c", "0")));
+        session.set_formula(user("z^2+c", "0"));
+        session.set_mode_preserving_viewport(julia(0.1, 0.2));
+        let mut view = session.state().viewport.clone();
+        view.span_x = 0.5;
+        view.span_y = 0.5;
+        session.restore_state_with_history(
+            "Zoom",
+            SessionState {
+                viewport: view.clone(),
+                ..session.state().clone()
+            },
+        );
+        assert!(session.edit_user_formula(user("z^3+c", "0")));
+        assert_eq!(session.state().viewport.span_x, view.span_x);
+        assert!(session.state().mode.is_julia());
+        assert!(session.undo());
+        assert_eq!(session.state().formula, user("z^2+c", "0"));
+        assert_eq!(session.state().viewport.span_x, view.span_x);
+        assert!(session.redo());
+        assert_eq!(session.state().formula, user("z^3+c", "0"));
+
+        session.set_formula(FormulaId::Newton);
+        assert_eq!(session.user_formula(), user("z^3+c", "0"));
+        session.set_formula(session.user_formula());
+        session.next_formula();
+        assert_eq!(session.state().formula, FormulaId::Mandel);
+    }
+
+    #[test]
+    fn recordings_contain_the_text_of_a_user_formula() {
+        let mut state = SessionState {
+            formula: user("z^2+c", "0"),
+            ..SessionState::default()
+        };
+        let mut recorder = SessionRecorder::new();
+        recorder.start(&state);
+        state.formula = user("exp(z)\n+c", "");
+        recorder.record_snapshot(0.1, &state);
+        let script = recorder.stop();
+        assert!(script.contains(r#"xaos.setUserFormula("z^2+c", { initial: "0" });"#));
+        assert!(script.contains(r#"xaos.setUserFormula("exp(z)\n+c", { initial: "" });"#));
+    }
+
+    #[test]
+    fn orbit_traces_agree_with_escape_times() {
+        for (formula, initial) in FORMULAS {
+            let spec = spec(user(formula, initial), FractalMode::Parameter);
+            let evaluator = FormulaEvaluator::from_spec(&spec, 0.0);
+            for (x, y) in points() {
+                let sample = evaluator.evaluate_sample(x[0], y[0], false);
+                let trace = trace_orbit(&spec, x[0], y[0], 200);
+                if sample.is_interior() {
+                    continue; // Escaping in the last step also counts as inside.
+                }
+                assert!(trace.escaped);
+                let finite = trace.points.len() as u32;
+                assert!(
+                    finite == sample.iter + 1 || finite == sample.iter,
+                    "{formula}"
+                );
+            }
+        }
+        let spec = FractalSpec {
+            bailout_sq: 4.0,
+            ..FractalSpec::for_formula(user("z^2+c", "0"))
+        };
+        assert_eq!(
+            trace_orbit(&spec, 1.0, 0.0, 10).points,
+            [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)]
+        );
+    }
+}

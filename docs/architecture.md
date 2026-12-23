@@ -68,7 +68,7 @@ Four architectural invariants govern the codebase:
 
 #### `formula_compiler/`: user formulas
 
-The engine does not use this module yet. See the [plan](plans/user-formula-compiler.md).
+The [plan](plans/user-formula-compiler.md) covers native code and deep zoom, which do not exist yet.
 
 | Path | Responsibility |
 | --- | --- |
@@ -84,6 +84,8 @@ The engine does not use this module yet. See the [plan](plans/user-formula-compi
 
 | Path | Responsibility |
 | --- | --- |
+| [formula.rs](../crates/xaos-core/src/fractal/formula.rs) | `Formula`, which is a built-in `FormulaId` or a shared `UserFormula`, with its metadata. |
+| [kernels/user.rs](../crates/xaos-core/src/fractal/kernels/user.rs) | `UserKernel`, which gives user formulas the interfaces of the built-in kernels. |
 | [kernels/mod.rs](../crates/xaos-core/src/fractal/kernels/mod.rs) | `FormulaEvaluator` static dispatch, `KernelParams` and `PeriodTracker`. |
 | [kernels/multibrot.rs](../crates/xaos-core/src/fractal/kernels/multibrot.rs) | `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `BurningShip`. Each family file has its own scalar and four-lane runners. |
 | [kernels/classic.rs](../crates/xaos-core/src/fractal/kernels/classic.rs) | `Mbar`, `Mlambda`, `Trice`, `Manowar`, `Spider`, `Phoenix`, `Octo`, `Beryl`, `Catseye`, `Magnet`, `Magnet2`. |
@@ -205,6 +207,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | [gui/inspector/mod.rs](../crates/xaos-desktop/src/gui/inspector/mod.rs) | Inspector panel host registering the built-in sections. The browser omits Export. |
 | [gui/inspector/view_section.rs](../crates/xaos-desktop/src/gui/inspector/view_section.rs) | Coordinates, span, zoom, rotation, and viewport controls. |
 | [gui/inspector/formula_section.rs](../crates/xaos-desktop/src/gui/inspector/formula_section.rs) | Formula selector, Parameter/Julia mode, plane transform, and `z0_offset`. |
+| [gui/inspector/formula_editor.rs](../crates/xaos-desktop/src/gui/inspector/formula_editor.rs) | Text fields for the active user formula, with underlined and translated errors. |
 | [gui/inspector/calc_section.rs](../crates/xaos-desktop/src/gui/inspector/calc_section.rs) | Iteration limits, bailout, periodicity, solid guessing, forced perturbation, telemetry and recalculation. |
 | [gui/inspector/color_editor.rs](../crates/xaos-desktop/src/gui/inspector/color_editor.rs) | Palette presets, procedural generators, gradient stop editor, cycling, `.pal`/`.toml` I/O, coloring modes. |
 | [gui/inspector/effects_stack.rs](../crates/xaos-desktop/src/gui/inspector/effects_stack.rs) | All filter controls, including rotation, antialiasing and dynamic resolution. |
@@ -439,7 +442,7 @@ Kernels that return orbit state or distance estimates are separate functions, in
    - Reports a script that ends in a rejected promise as an error, which Boa itself does not do.
    - Estimates total tutorial runtime (`estimate_script_duration`) by running against `NoopScriptHost` and jumping directly by `clock.next_event_dt()` (capped at `MAX_DRY_RUN_EVENTS = 20_000`, `MAX_DRY_RUN_DURATION_SECS = 3_600.0`, and a `500 ms` wall-clock cap).
    - Implements deterministic `seek` by replaying from `t = 0` via `next_event_dt()` jumps capped at `target_secs`.
-   - Declares `setUserFormula`, which rejects calls until the [formula compiler](plans/user-formula-compiler.md) exists.
+   - `setUserFormula` compiles the text at once and rejects its promise if the text is invalid.
 
 ### UI registries and localization
 

@@ -26,7 +26,7 @@ use std::sync::Arc;
 use xaos_core::time::{Duration, Instant};
 
 use xaos_core::filters::{CoordMapping, FilterConfig, FilterPipeline};
-use xaos_core::fractal::{FormulaId, FractalMode, PlaneTransform};
+use xaos_core::fractal::{Formula, FormulaId, FractalMode, PlaneTransform};
 use xaos_core::nav::{score_sample_grid, AutopilotTileScore, CalculationSettings};
 use xaos_core::palette::{ColoringSpec, TrueColor, TrueColorPalette};
 use xaos_core::viewport::Viewport;
@@ -39,7 +39,7 @@ pub struct RenderRequest {
     pub width: usize,
     pub height: usize,
     pub viewport: Viewport,
-    pub formula: FormulaId,
+    pub formula: Formula,
     pub mode: FractalMode,
     pub plane: PlaneTransform,
     pub z0_offset: (f64, f64),
@@ -125,7 +125,7 @@ pub(super) struct RenderState {
     active_palette_ver: u64,
     last_max_iter: u32,
     last_screen_size: (usize, usize),
-    last_formula: FormulaId,
+    last_formula: Formula,
     last_mode: FractalMode,
     last_plane: PlaneTransform,
     pipeline: FilterPipeline,
@@ -155,7 +155,7 @@ impl RenderState {
             active_palette_ver: 0,
             last_max_iter: calc.effective_max_iterations(&vp),
             last_screen_size: (width, height),
-            last_formula: FormulaId::Mandel,
+            last_formula: FormulaId::Mandel.into(),
             last_mode: FractalMode::Parameter,
             last_plane: PlaneTransform::Mu,
             pipeline: FilterPipeline::new(),
@@ -186,7 +186,7 @@ impl RenderState {
             self.pipeline.reset_temporal();
             self.cooperative_mapping = None;
             self.last_screen_size = (w, h);
-            self.last_formula = req.formula;
+            self.last_formula = req.formula.clone();
             self.last_mode = req.mode.clone();
             self.last_plane = req.plane;
         }
@@ -224,7 +224,7 @@ impl RenderState {
 
         // Sync fractal spec / calculation config (excluding max_iterations handled below).
         let mut spec = self.engine.spec().clone();
-        spec.formula = req.formula;
+        spec.formula = req.formula.clone();
         spec.mode = req.mode.clone();
         spec.plane = req.plane;
         spec.z0_offset = req.z0_offset;
@@ -451,7 +451,7 @@ mod tests {
             width: 64,
             height: 48,
             viewport: Viewport::mandelbrot_default(),
-            formula: FormulaId::Mandel,
+            formula: FormulaId::Mandel.into(),
             mode: FractalMode::Parameter,
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
@@ -511,7 +511,7 @@ mod tests {
             width: 64,
             height: 48,
             viewport: Viewport::mandelbrot_default(),
-            formula: FormulaId::Mandel,
+            formula: FormulaId::Mandel.into(),
             mode: FractalMode::Parameter,
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
@@ -582,7 +582,7 @@ mod tests {
             width: 128,
             height: 96,
             viewport: base_vp.clone(),
-            formula: FormulaId::Mandel,
+            formula: FormulaId::Mandel.into(),
             mode: FractalMode::Parameter,
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
@@ -667,7 +667,7 @@ mod tests {
             width: 128,
             height: 96,
             viewport: base_vp.clone(),
-            formula: FormulaId::Mandel,
+            formula: FormulaId::Mandel.into(),
             mode: FractalMode::Parameter,
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
@@ -746,7 +746,7 @@ mod tests {
                 width: 64,
                 height: 48,
                 viewport: Viewport::mandelbrot_default(),
-                formula: FormulaId::Mandel,
+                formula: FormulaId::Mandel.into(),
                 mode: FractalMode::Parameter,
                 plane: PlaneTransform::Mu,
                 z0_offset: (0.0, 0.0),
@@ -802,7 +802,7 @@ mod tests {
             width: 256,
             height: 256,
             viewport: Viewport::mandelbrot_default(),
-            formula: FormulaId::Mandel,
+            formula: FormulaId::Mandel.into(),
             mode: FractalMode::Parameter,
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
@@ -843,7 +843,7 @@ mod tests {
             width: 128,
             height: 96,
             viewport: base_vp.clone(),
-            formula: FormulaId::Mandel,
+            formula: FormulaId::Mandel.into(),
             mode: FractalMode::Parameter,
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),

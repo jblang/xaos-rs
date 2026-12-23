@@ -405,7 +405,6 @@ fn formula_registry_metadata_is_complete_and_unique() {
     let mut names = HashSet::new();
     for id in FormulaId::ALL {
         let meta = id.meta();
-        assert_eq!(meta.id, id);
         assert!(!meta.shortname.is_empty());
         assert!(!meta.display_name.is_empty());
         assert!(names.insert(meta.shortname), "duplicate shortname {}", meta.shortname);
@@ -441,14 +440,14 @@ fn symmetry_spec_respects_formula_plane_and_z0_offset() {
 
     // Odd multibrot gets real, imaginary, and origin symmetry on Mu.
     spec.z0_offset = (0.0, 0.0);
-    spec.formula = FormulaId::Mandel3;
+    spec.formula = FormulaId::Mandel3.into();
     let m3_sym = spec.symmetry();
     assert_eq!(m3_sym.x_axis, Some(0.0));
     assert_eq!(m3_sym.y_axis, Some(0.0));
     assert_eq!(m3_sym.origin_point, Some((0.0, 0.0)));
 
     // Julia set with nonzero imaginary seed retains origin point reflection on Mu.
-    spec.formula = FormulaId::Mandel;
+    spec.formula = FormulaId::Mandel.into();
     spec.mode = FractalMode::Julia {
         seed_re: BigFixed::from_f64(-0.4, 2),
         seed_im: BigFixed::from_f64(0.6, 2),
@@ -540,7 +539,7 @@ fn zoom_engine_renders_all_seven_planes_without_nan_and_reuses_dp_frames() {
     let palette = TrueColorPalette::xaos_default();
     for plane in PlaneTransform::ALL {
         let spec = FractalSpec {
-            formula: FormulaId::Mandel,
+            formula: FormulaId::Mandel.into(),
             mode: FractalMode::Parameter,
             plane,
             z0_offset: (0.0, 0.0),
@@ -1054,7 +1053,7 @@ fn julia_preview_renderer_renders_caches_and_recolors_cleanly() {
         .render_julia(&mandel_spec, -0.4, 0.6, w, h, 96, &p1, false, 0.0)
         .to_vec();
     let julia_spec = FractalSpec {
-        formula: FormulaId::Mandel,
+        formula: FormulaId::Mandel.into(),
         mode: FractalMode::Julia {
             seed_re: BigFixed::from_f64(-0.4, 2),
             seed_im: BigFixed::from_f64(0.6, 2),
@@ -1175,7 +1174,7 @@ fn perturbation_and_bla_match_bigfixed_for_multibrots_mbar_burningship_and_julia
             },
         };
         let spec = FractalSpec {
-            formula: c.formula,
+            formula: c.formula.into(),
             mode: mode.clone(),
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
@@ -1242,7 +1241,7 @@ fn burning_ship_diffabs_handles_all_sign_combinations_and_fold_axes() {
         let cx = BigFixed::from_f64(cx_f, frac);
         let cy = BigFixed::from_f64(cy_f, frac);
         let spec = FractalSpec {
-            formula: FormulaId::BurningShip,
+            formula: FormulaId::BurningShip.into(),
             mode: FractalMode::Parameter,
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
@@ -1298,7 +1297,7 @@ fn zoom_engine_deep_perturbation_works_for_mandel3_mbar_burningship_and_julia() 
 
     for (formula, mode, cx_f, cy_f) in cases {
         let spec = FractalSpec {
-            formula,
+            formula: formula.into(),
             mode,
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
@@ -1349,7 +1348,7 @@ fn simd_4_aux_and_periodicity_match_scalar_lane_for_lane() {
         for is_julia in [false, true] {
             for check_peri in [false, true] {
                 let spec = FractalSpec {
-                    formula,
+                    formula: formula.into(),
                     mode: if is_julia {
                         FractalMode::Julia {
                             seed_re: BigFixed::from_f64(0.2754172970839669, 4),
@@ -1364,7 +1363,7 @@ fn simd_4_aux_and_periodicity_match_scalar_lane_for_lane() {
                     bailout_sq: 256.0,
                     use_periodicity: check_peri,
                 };
-                let ev = FormulaEvaluator::Kernel(KernelParams::from_spec(&spec, 1e-4));
+                let ev = FormulaEvaluator::Kernel(KernelParams::new(formula, &spec, 1e-4));
                 let s4 = ev.evaluate_4_samples(xs, ys, check_peri);
                 let a4 = ev.evaluate_4_samples_with_aux(xs, ys, check_peri);
                 for lane in 0..4 {
@@ -1386,7 +1385,7 @@ fn zoom_engine_iter_plus_imag_specialized_matches_color_sample() {
     use crate::palette::{color_sample, ColoringSpec, InColorMode, OutColorMode, TrueColorMode};
 
     let spec = FractalSpec {
-        formula: FormulaId::Mandel,
+        formula: FormulaId::Mandel.into(),
         mode: FractalMode::Julia {
             seed_re: BigFixed::from_f64(0.2754172970839669, 4),
             seed_im: BigFixed::from_f64(-0.0067143955333554, 4),
@@ -1498,7 +1497,7 @@ fn phase1_julia_rebase_and_unexhausted_continuation_and_nan_lane() {
         let eval = PerturbationEvaluator::new(&orbit, 0.0, 0.0, scale, 250, 4.0, None);
         let palette = TrueColorPalette::xaos_default();
         let spec = FractalSpec {
-            formula: FormulaId::Mandel,
+            formula: FormulaId::Mandel.into(),
             mode,
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
@@ -1602,7 +1601,7 @@ fn phase1_deep_zoom_1e200_general_formulas_match_bigfixed() {
         let eval_bla = PerturbationEvaluator::new(&orbit_bla, 0.0, 0.0, span, 300, 4.0, None);
         let eval_nobla = PerturbationEvaluator::new(&orbit_nobla, 0.0, 0.0, span, 300, 4.0, None);
         let spec = FractalSpec {
-            formula: fid,
+            formula: fid.into(),
             mode: FractalMode::Parameter,
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
@@ -1687,8 +1686,9 @@ fn phase2_formula_symmetry_btrace_and_pole_parity() {
     assert!(n_ev.evaluate_sample(5.0, 5.0, false).is_interior());
 
     // 1/mu pole returns exterior_discrete(0) for divergent formulas.
+    let inv_spec = FractalSpec::for_formula(FormulaId::Mandel);
     let inv_eval = PixelEvaluator::Standard {
-        evaluator: FormulaEvaluator::from_spec(&FractalSpec::for_formula(FormulaId::Mandel), 0.0),
+        evaluator: FormulaEvaluator::from_spec(&inv_spec, 0.0),
         origin_x: 0.0,
         origin_y: 0.0,
         plane: PlaneTransform::InvMu,

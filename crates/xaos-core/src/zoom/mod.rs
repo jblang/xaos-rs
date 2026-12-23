@@ -421,7 +421,7 @@ impl ZoomEngine {
         } else {
             1.0
         };
-        let pf = PerturbFormula::from_formula_id(self.spec.formula);
+        let pf = self.spec.perturb_formula();
         let is_julia = self.spec.mode.is_julia();
         let orbit_compatible = use_perturbation
             && pf.is_some()
@@ -1296,7 +1296,7 @@ impl ZoomEngine {
         let max_iter = self.spec.max_iterations;
         let target_frac = rect.origin_x.frac_limbs().max(rect.origin_y.frac_limbs());
         let bailout_sq = self.spec.bailout_sq;
-        let pf = PerturbFormula::from_formula_id(self.spec.formula)
+        let pf = self.spec.perturb_formula()
             .unwrap_or(PerturbFormula::Mandel);
         let is_julia = self.spec.mode.is_julia();
         let pert_scale = if rect.half_width < RESCALE_SPAN_THRESHOLD {
@@ -1429,7 +1429,7 @@ impl ZoomEngine {
             if recompute_first || attempt > 0 {
                 let new_cx = rect.origin_x.add_f64(cur_dx);
                 let new_cy = rect.origin_y.add_f64(cur_dy);
-                let pf = PerturbFormula::from_formula_id(self.spec.formula)
+                let pf = self.spec.perturb_formula()
                     .unwrap_or(PerturbFormula::Mandel);
                 self.orbit_worker.cancel_in_flight();
                 let Some(deeper) = ReferenceOrbit::compute_for_formula(
@@ -1531,7 +1531,7 @@ impl ZoomEngine {
             if recompute_first || attempt > 0 {
                 let new_cx = rect.origin_x.add_f64(cur_dx);
                 let new_cy = rect.origin_y.add_f64(cur_dy);
-                let pf = PerturbFormula::from_formula_id(self.spec.formula)
+                let pf = self.spec.perturb_formula()
                     .unwrap_or(PerturbFormula::Mandel);
                 self.orbit_worker.cancel_in_flight();
                 let Some(deeper) = ReferenceOrbit::compute_for_formula(
@@ -1661,10 +1661,16 @@ impl ZoomEngine {
     ) -> (bool, f64) {
         if !self.spec.use_periodicity
             || !self.spec.meta().has_periodicity
-            || self.spec.mode.is_julia()
             || use_perturbation
             || self.coloring.disables_periodicity()
         {
+            return (false, 0.0);
+        }
+        // User formulas look for exact repetition, which is safe everywhere.
+        if self.spec.formula.as_user().is_some() {
+            return (true, 0.0);
+        }
+        if self.spec.mode.is_julia() {
             return (false, 0.0);
         }
         let pixel_step = rect.pixel_step(width);
@@ -2311,7 +2317,7 @@ impl ZoomEngine {
                     if !self.orbit_worker.is_in_flight() {
                         let new_cx = rect.origin_x.add_f64(ex_dx);
                         let new_cy = rect.origin_y.add_f64(ex_dy);
-                        let pf = PerturbFormula::from_formula_id(self.spec.formula)
+                        let pf = self.spec.perturb_formula()
                             .unwrap_or(PerturbFormula::Mandel);
                         self.orbit_worker.submit_compute(
                             pf,
@@ -2442,7 +2448,7 @@ impl ZoomEngine {
 #[inline]
 fn build_pixel_evaluator<'a>(
     use_perturbation: bool,
-    spec: &FractalSpec,
+    spec: &'a FractalSpec,
     periodicity_tolerance: f64,
     origin_x: f64,
     origin_y: f64,

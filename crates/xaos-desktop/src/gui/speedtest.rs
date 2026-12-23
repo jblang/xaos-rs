@@ -382,7 +382,7 @@ fn run_speedtest_full_with_dims(
     let bs_y = BigFixed::from_decimal_str("-0.02804646179722768", frac_40).unwrap();
     let bs_vp = Viewport::at_high_precision(bs_x, bs_y, 1e-40);
     let bs_spec = FractalSpec {
-        formula: FormulaId::BurningShip,
+        formula: FormulaId::BurningShip.into(),
         mode: FractalMode::Parameter,
         max_iterations: 1000,
         bailout_sq: 256.0,
@@ -421,7 +421,7 @@ fn run_speedtest_full_with_dims(
     drop(eng_de);
 
     let m9_spec = FractalSpec {
-        formula: FormulaId::Mandel9,
+        formula: FormulaId::Mandel9.into(),
         max_iterations: 500,
         bailout_sq: 256.0,
         use_periodicity: true,

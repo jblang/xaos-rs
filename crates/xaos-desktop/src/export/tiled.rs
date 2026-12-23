@@ -10,7 +10,7 @@ use xaos_core::filters::{
     StereogramFilter, ThreeDFilter,
 };
 use xaos_core::fractal::{
-    FormulaEvaluator, PerturbFormula, PerturbationEvaluator, PixelEvaluator, ReferenceOrbit,
+    FormulaEvaluator, PerturbationEvaluator, PixelEvaluator, ReferenceOrbit,
 };
 use xaos_core::nav::SessionController;
 use xaos_core::palette::{color_sample, FractalSample, TrueColor, TrueColorPalette};
@@ -64,7 +64,7 @@ impl TiledRenderer {
         let orbit = if use_perturbation {
             Some(
                 ReferenceOrbit::compute_for_formula(
-                    PerturbFormula::from_formula_id(spec.formula).unwrap(),
+                    spec.perturb_formula().unwrap(),
                     &spec.mode,
                     &rect.origin_x,
                     &rect.origin_y,
@@ -342,9 +342,11 @@ mod tests {
     use super::*;
     use xaos_core::{
         bigfixed::BigFixed,
+        fractal::Formula,
         nav::{CalculationSettings, SessionState},
         scene::SceneMeta,
         viewport::Viewport,
+        zoom::ZoomEngine,
     };
 
     fn precision_scene(span: f64) -> SceneFile {
@@ -408,5 +410,48 @@ mod tests {
             .unwrap()
             .orbit
             .is_some());
+    }
+
+    #[test]
+    fn a_scene_file_with_a_user_formula_exports_what_the_engine_renders() {
+        let mut state = SessionState {
+            formula: Formula::user("z^2+c*(1+rand(0.25))", "c/2").unwrap(),
+            ..SessionState::default()
+        };
+        // Powers of two keep the sample coordinates exact.
+        state.viewport = Viewport {
+            span_x: 4.0,
+            span_y: 4.0,
+            ..state.formula.default_viewport()
+        };
+        let json = SceneFile::from_session_state(state, SceneMeta::default()).to_json();
+        let scene = SceneFile::from_json(&json).unwrap();
+
+        let options = ImageExportOptions {
+            width: 32,
+            height: 32,
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let renderer = TiledRenderer::new(&scene, &options, &cancel).unwrap();
+        let exported = renderer.tile(0, 0, 32, 32, &cancel).unwrap();
+
+        let mut session = SessionController::with_state(scene.state.clone());
+        let spec = scene.state.fractal_spec();
+        let mut engine = ZoomEngine::with_spec(32, 32, spec, session.active_palette().clone());
+        session.sync_to_engine(&mut engine, true);
+        engine.set_solid_guess_range(1);
+        // An export samples pixel centers and the engine samples their corners.
+        let mut rect = scene.state.viewport.complex_rect(32, 32);
+        let half = rect.width() / 64.0;
+        rect.origin_x = BigFixed::from_f64(half, 2);
+        rect.origin_y = BigFixed::from_f64(half, 2);
+        engine.render_frame(rect, None);
+        assert!(exported.iter().any(|&p| p != exported[0]));
+        let differing: Vec<_> = (0..32 * 32)
+            .filter(|&i| exported[i] != engine.pixels()[i])
+            .map(|i| (i % 32, i / 32, engine.samples()[i]))
+            .collect();
+        assert!(differing.is_empty(), "{} {differing:?}", differing.len());
     }
 }

@@ -115,26 +115,36 @@ impl UserFormula {
     /// The first value of each orbit, given the default starting value and `c`.
     pub fn start<const L: usize>(&self, default: Lanes<L>, c: Lanes<L>) -> Lanes<L> {
         match &self.start {
-            Some(program) => program.evaluate(default, c, Lanes::ZERO, 0.0),
+            Some(program) => program.evaluate(default, default, c, Lanes::ZERO, 0.0),
             None => default,
         }
     }
 
-    /// Computes one step, where `n` counts from 1.
-    pub fn step<const L: usize>(&self, z: Lanes<L>, c: Lanes<L>, p: Lanes<L>, n: f64) -> Lanes<L> {
-        self.step.evaluate(z, c, p, n)
+    /// Computes one step of the orbit that began at `start`, where `n` counts from 1.
+    pub fn step<const L: usize>(
+        &self,
+        start: Lanes<L>,
+        z: Lanes<L>,
+        c: Lanes<L>,
+        p: Lanes<L>,
+        n: f64,
+    ) -> Lanes<L> {
+        self.step.evaluate(start, z, c, p, n)
     }
 
     /// Iterates from `z` until `|z|²` reaches `bailout_sq` or is no longer a number, or
-    /// the limit is reached.
+    /// the limit is reached. `detect_cycles` stops early when `z` repeats exactly, and is
+    /// valid only if [`Self::supports_periodicity`] is true.
     pub fn iterate<const L: usize>(
         &self,
         z: Lanes<L>,
         c: Lanes<L>,
         max_iterations: u32,
         bailout_sq: f64,
+        detect_cycles: bool,
     ) -> [OrbitEnd; L] {
-        self.step.iterate(z, c, max_iterations, bailout_sq)
+        self.step
+            .iterate(z, c, max_iterations, bailout_sq, detect_cycles)
     }
 }
 

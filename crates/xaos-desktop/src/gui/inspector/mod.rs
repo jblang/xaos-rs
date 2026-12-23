@@ -28,6 +28,7 @@ pub mod examples_section;
 pub mod export_section;
 #[cfg(feature = "export")]
 pub mod export_crop;
+mod formula_editor;
 pub mod formula_section;
 pub mod history_section;
 mod scene_gallery;

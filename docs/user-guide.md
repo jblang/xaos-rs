@@ -6,7 +6,7 @@ See the [README](../README.md) for the first launch and basic controls. Run the 
 
 | Area | What you can do |
 | --- | --- |
-| Fractal | Choose among [32 formulas](formulas.md), switch between parameter and Julia views, select a complex-plane transform, and inspect orbits. Use the live Julia Explorer in picture-in-picture or split view. |
+| Fractal | Choose among [32 formulas](formulas.md) or [write your own](#write-your-own-formula), switch between parameter and Julia views, select a complex-plane transform, and inspect orbits. Use the live Julia Explorer in picture-in-picture or split view. |
 | Calculation | Adjust iterations, bailout, periodicity, solid guessing, and perturbation settings; inspect engine telemetry. |
 | Position | Edit coordinates, navigate history, and configure automatic navigation. |
 | Color | Choose coloring modes and palette presets, edit gradient stops, generate seeded palettes, import/export palettes, and animate colors with live cycling. |
@@ -16,6 +16,33 @@ See the [README](../README.md) for the first launch and basic controls. Run the 
 | Export | Record JavaScript sessions, run scripts, export full-quality PNGs, and render animation sequences or MP4 video. |
 
 The desktop interface provides eight Inspector tabs, menus (native on macOS), a searchable Command Palette, fullscreen and Zen modes, and persistent preferences. Translations include 29 locales with English fallback.
+
+## Write your own formula
+
+1. In the `Fractal` tab, choose **User Formula** at the end of the gallery, or run "Formula: User Formula" from the Command Palette.
+2. Edit the two fields. `z =` computes the next `z`, and `z₀ =` is the start of each orbit.
+3. Press Enter or select **Apply**. The view stays where it is, and undo restores the previous formula.
+
+If the text has an error, the editor underlines it and the last valid image stays. The [formula reference](formulas.md#user-formulas) lists the variables, functions and differences from the original XaoS.
+
+Scenes, links and recordings contain the text of the formula. User formulas render more slowly than built-in ones and have no deep zoom, so images become blocky beyond a magnification of about 1e13.
+
+### Formulas to try
+
+| `z =` | `z₀ =` | Common name | What you get |
+| --- | --- | --- | --- |
+| `c*z*(1-z)` | `0.5` | Logistic map | Two mirrored Mandelbrot-like halves |
+| `((z^2+c-1)/(2z+c-2))^2` | `0` | Magnet type 1 | A dark shape surrounded by bubbles |
+| `z^2+c/z` | `1` | McMullen map | Three clusters of nested rings |
+| `z^4+c/z^2` | `1` | McMullen map | Five clusters of nested rings |
+| `c*(z+1/z)` | `1` | | A glowing circle with fine dust inside |
+| `c*cos(z)` | `0` | Cosine map | A chain of shapes along the horizontal axis. Zoom out to see more |
+| `c*sinh(z)` | `1` | Hyperbolic sine map | A vertical star with lacy arms |
+| `c*exp(z)` | `0` | Exponential map | A large disc with rounded bulbs, repeating vertically. Zoom out to see more |
+| `(re(z)-i*im(z))^3+c` | `0` | Cubic multicorn | A four-armed cross. With `^2` it is the Tricorn, or Mandelbar |
+| `z^2+c+p*0.5` | `0` | Phoenix variant | A Mandelbrot-like shape that also depends on the previous `z` |
+
+Fractional powers such as `z^2.5+c` also work, with visible seams. Switch any of these to Julia mode, or move the pointer along an edge with the Julia Explorer on.
 
 ## Launch at a location
 

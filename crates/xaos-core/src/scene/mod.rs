@@ -28,7 +28,7 @@ use std::path::Path;
 
 use crate::bigfixed::BigFixed;
 use crate::filters::{AntialiasMode, EdgeMode, FilterConfig, FilterId, RotateMode};
-use crate::fractal::{FormulaId, FractalMode, PlaneTransform};
+use crate::fractal::{Formula, FractalMode, PlaneTransform};
 use crate::nav::SessionState;
 use crate::palette::{
     InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm, TrueColorMode,
@@ -98,6 +98,11 @@ impl SceneFile {
                 ),
             ),
         ];
+        if let Some(user) = s.formula.as_user() {
+            for (key, text) in [("expression", user.formula()), ("initial", user.initial())] {
+                formula_entries.push((key.to_string(), JsonValue::String(text.to_string())));
+            }
+        }
         if let FractalMode::Julia { seed_re, seed_im } = &s.mode {
             let jdigits = digits
                 .max(seed_re.frac_limbs().max(seed_im.frac_limbs()) * 20)
@@ -362,8 +367,11 @@ impl SceneFile {
         // Formula & mode.
         if let Some(f) = root.get("formula") {
             if let Some(id_s) = f.get("id").and_then(|v| v.as_str()) {
-                state.formula = FormulaId::from_shortname(id_s)
-                    .ok_or_else(|| format!("unknown formula '{id_s}'"))?;
+                state.formula = Formula::from_stored(
+                    id_s,
+                    f.get("expression").and_then(|v| v.as_str()),
+                    f.get("initial").and_then(|v| v.as_str()),
+                )?;
             }
             if let Some(plane_s) = f.get("plane").and_then(|v| v.as_str()) {
                 state.plane = PlaneTransform::from_id(plane_s)
@@ -852,6 +860,7 @@ pub fn load_scene(path: &Path) -> Result<SceneFile, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fractal::FormulaId;
 
     struct SplitMix64(u64);
     impl SplitMix64 {
@@ -904,7 +913,7 @@ mod tests {
                 span_x: span,
                 span_y: span * 0.75,
             },
-            formula: FormulaId::Mandel3,
+            formula: FormulaId::Mandel3.into(),
             plane: PlaneTransform::InvMu,
             mode: FractalMode::Julia {
                 seed_re: BigFixed::from_decimal_str("-0.75123456789", 4).unwrap(),
@@ -977,7 +986,7 @@ mod tests {
                     span_x: span,
                     span_y: span,
                 },
-                formula: FormulaId::ALL[(rng.next_u64() as usize) % FormulaId::ALL.len()],
+                formula: FormulaId::ALL[(rng.next_u64() as usize) % FormulaId::ALL.len()].into(),
                 plane: PlaneTransform::ALL[(rng.next_u64() as usize) % PlaneTransform::ALL.len()],
                 angle_rad: ((rng.next_f64() * 360.0) - 180.0).to_radians(),
                 ..SessionState::default()

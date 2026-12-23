@@ -228,7 +228,7 @@ mod tests {
         let _ = stack.undo();
         assert!(stack.can_redo());
 
-        s.formula = FormulaId::Mandel3;
+        s.formula = FormulaId::Mandel3.into();
         stack.push("Switch Formula", s.clone());
         assert!(!stack.can_redo());
         assert_eq!(stack.current().state.formula, FormulaId::Mandel3);

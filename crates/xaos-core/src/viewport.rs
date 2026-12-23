@@ -208,9 +208,9 @@ impl Viewport {
         }
     }
 
-    /// Default viewport bounds for the given [`crate::fractal::FormulaId`].
-    pub fn for_formula(formula: crate::fractal::FormulaId) -> Self {
-        formula.meta().default_view.to_viewport()
+    /// Default viewport bounds for the given formula.
+    pub fn for_formula(formula: impl Into<crate::fractal::Formula>) -> Self {
+        formula.into().default_viewport()
     }
 
     /// Constructs a deep-zoom viewport centered at exact `BigFixed` coordinates.

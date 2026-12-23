@@ -23,8 +23,9 @@ use core::fmt::Write as _;
 
 use crate::bigfixed::BigFixed;
 use crate::filters::{EdgeMode, FilterId};
-use crate::fractal::FractalMode;
+use crate::fractal::{Formula, FractalMode};
 use crate::nav::SessionState;
+use crate::scene::JsonValue;
 
 /// Records live [`SessionState`] deltas into a deterministic `.js` script,
 /// coalescing 60/120 Hz continuous motion frames into smooth morph commands.
@@ -311,11 +312,7 @@ impl SessionRecorder {
         }
 
         if formula_changed {
-            let _ = writeln!(
-                self.script,
-                "await xaos.setFormula(\"{}\");",
-                current.formula.meta().shortname
-            );
+            self.emit_formula(&current.formula);
             self.event_count += 1;
         }
         if plane_changed {
@@ -478,12 +475,31 @@ impl SessionRecorder {
         self.script.clone()
     }
 
+    fn emit_formula(&mut self, formula: &Formula) {
+        // A JSON string is also a valid JavaScript string.
+        let quote = |text: &str| JsonValue::String(text.to_string()).to_pretty_string();
+        let _ = match formula {
+            Formula::BuiltIn(id) => writeln!(
+                self.script,
+                "await xaos.setFormula(\"{}\");",
+                id.shortname()
+            ),
+            Formula::User(user) => writeln!(
+                self.script,
+                "await xaos.setUserFormula({}, {{ initial: {} }});",
+                quote(user.formula()).trim(),
+                quote(user.initial()).trim()
+            ),
+        };
+    }
+
     fn emit_full_setup(&mut self, s: &SessionState) {
-        let _ = writeln!(
-            self.script,
-            "await xaos.setFormula(\"{}\");",
-            s.formula.meta().shortname
-        );
+        self.emit_formula(&s.formula);
+        if s.formula.as_user().is_some() {
+            // `setUserFormula` keeps the view and mode if a user formula is active during
+            // playback. Select it again to start from the defaults.
+            let _ = writeln!(self.script, "await xaos.setFormula(\"user\");");
+        }
         let _ = writeln!(
             self.script,
             "await xaos.setPlane(\"{}\");",

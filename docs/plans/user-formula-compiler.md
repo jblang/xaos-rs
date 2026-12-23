@@ -1,6 +1,6 @@
 # User formula compiler
 
-- **Status:** Partially completed (step 1 of phase 1 is done, see [results](#results))
+- **Status:** Partially completed (steps 1–3 of phase 1 are written, see [results](#results))
 - **XaoS references:** `XaoS/src/sffe/*`, the SFFE section of `XaoS/src/engine/formulas.cpp`, `uih_sffeset` in `XaoS/src/ui-hlp/ui_helper.cpp`, and the [User Formulas wiki page](https://github.com/xaos-project/XaoS/wiki/User-Formulas)
 - **Dependencies:** [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md)
 - **Follow-up:** [Autodiff perturbation compiler](autodiff-perturbation-compiler.md) holds the detailed design for phase 3. [Formula file compatibility](formula-file-compatibility.md) covers Ultra Fractal and Fractint files
@@ -205,7 +205,7 @@ Add a `User` variant to `FormulaEvaluator`, borrowing either the interpreter pro
 | Planes, rotation, `z0_offset`, Julia mode and Explorer, orbit inspector | Yes. `z0_offset` applies only with an empty initial value |
 | Solid guessing | Same rules as other untraced formulas |
 | Symmetry and boundary tracing | No. Tracing can fill over small islands |
-| Periodicity checks | Only for formulas that don't use `n`, `p` or `rand`, since those can revisit a `z` without repeating |
+| Periodicity checks | Only for formulas that don't use `n`, `p` or `rand`, since those can revisit a `z` without repeating. They wait for `z` to repeat exactly, so they never change the image and also work in Julia mode |
 | Distance estimation and deep zoom | From phase 3, for formulas that qualify |
 
 The four-lane escape test must treat `NaN` as escaped, because typed formulas produce it easily.
@@ -251,7 +251,7 @@ The four-lane escape test must treat `NaN` as escaped, because typed formulas pr
 
 ## Results
 
-**Phase 1, step 1 (2026-12-23):** The parser, `FormulaIr`, optimizer, interpreter and math functions exist in `formula_compiler`. Nothing in the engine or the studio uses them yet.
+**Phase 1, step 1 (2026-12-23):** The parser, `FormulaIr`, optimizer, interpreter and math functions exist in `formula_compiler`.
 
 - **Reference values:** About 590 expressions agree with the original parser at four points each, within a relative error of 1e-9. They include the formulas of all upstream examples except `heart`, whose `rtni` is broken there.
 - **Built-in parity:** For four multibrots and Burning Ship, at most 6 of 6,400 points differ from the built-in iteration counts.
@@ -270,6 +270,13 @@ Interpreter speed on one thread of an Apple M3, with four lanes. Run `formula_sp
 | `cosh(z^3+c)sinh(z^1.2)+c` | 16 | |
 
 Burning Ship misses the first guess of 6 times. Native code should close most of that gap, so the interpreter was not tuned further.
+
+**Phase 1, steps 2 and 3 (2026-12-23):** User formulas work in the engine, export, scenes, links, undo, recordings, scripts, the Julia Explorer and the orbit inspector. The `Fractal` tab has a gallery entry and an editor, and all 29 locales have the new messages.
+
+- **Automated:** Tests cover lanes and auxiliary versions, cycle detection, the engine against direct evaluation, an exported scene file against the engine, round trips through scenes and links, undo, recording, scripting, and typing in the editor.
+- **By hand:** The maintainer tried the feature in the app and spot-checked several of the [suggested formulas](../user-guide.md#formulas-to-try), which look right. The translations have not been reviewed by native speakers.
+
+Step 4 is still open: the bundled examples and the `new40` tutorial don't use user formulas yet.
 
 ## Outside this plan
 

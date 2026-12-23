@@ -99,8 +99,14 @@ declare global {
     animateView(target: ViewTarget): Promise<void>;
     getView(): ViewState;
     morphView(target: ViewTarget, options?: MorphOptions): Promise<void>;
+    /** Selects a formula by ID. "user" selects the user formula used last. */
     setFormula(id: string): Promise<void>;
-    setUserFormula(expr: string): Promise<void>;
+    /**
+     * Selects a formula in the language of the original XaoS, such as `z^2+c`. Keeps the view
+     * if a user formula is already active. Rejects if the text is invalid.
+     * `initial` is the start of each orbit, "0" by default. If empty, `z` starts at `c`.
+     */
+    setUserFormula(expr: string, options?: { initial?: string }): Promise<void>;
     setPlane(planeId: string): Promise<void>;
     setJuliaMode(enabled: boolean): Promise<void>;
     setFastJulia(enabled: boolean): Promise<void>;

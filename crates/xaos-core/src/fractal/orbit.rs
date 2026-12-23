@@ -290,7 +290,7 @@ pub fn evaluate_bigfixed_for_spec(
     y: &BigFixed,
     palette: &TrueColorPalette,
 ) -> TrueColor {
-    let Some(formula) = PerturbFormula::from_formula_id(spec.formula) else {
+    let Some(formula) = spec.perturb_formula() else {
         return palette.interior();
     };
     let frac = match &spec.mode {

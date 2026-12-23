@@ -8,6 +8,7 @@ This reference documents all **32 built-in fractal formulas** (31 ported from [X
 ## Contents
 
 - [Coordinate pipeline and initialization rules](#coordinate-pipeline-and-initialization-rules)
+- [User formulas](#user-formulas)
 - [Plane transforms](#plane-transforms)
 - [Formula summary](#formula-summary)
 - [Multibrots and folded powers](#multibrots-and-folded-powers)
@@ -42,7 +43,42 @@ where $\delta_{z_0}$ is the user-configurable `z0_offset` (default $0 + 0i$).
 
 > **Note on XaoS initialization swaps:** Four kernels (`newton`, `newton4`, `octo`, `mlambda`) swap $(z_{\text{init}}, p)$ on entry to match upstream `XaoS/src/engine/formulas.cpp`. Each formula section below states the resulting effective $(z_0, c)$ or $(z_0, \lambda)$ directly.
 
-Custom user-defined formulas (`xaos.setUserFormula`) are declared in the [type declarations](../types/xaos.d.ts) and planned for a future release; see the [XaoS User Formulas Wiki](https://github.com/xaos-project/XaoS/wiki/User-Formulas) for upstream background.
+You can also [write your own formula](user-guide.md#write-your-own-formula). See [user formulas](#user-formulas) for the language.
+
+## User formulas
+
+The formula ID `user` stands for a formula written in the language of the original XaoS. It has two expressions: the **formula** computes the next $z$, and the **initial value** computes the first one. The defaults are `(abs(re(z))+i*abs(im(z)))^2+c` and `0`. An orbit escapes when $\lvert z \rvert^2$ reaches the bailout, 4 by default, or is no longer a number.
+
+User formulas work in every plane, in Julia mode and with every coloring mode except distance estimation. They have no deep zoom, symmetry or boundary tracing.
+
+| Element | Meaning |
+| --- | --- |
+| `z`, `c`, `p`, `n` | Current value, plane point or Julia seed, previous `z` (first 0), and iteration number, starting at 1 |
+| `i`, `e`, `pi`, `pi_2`, `pi2` | Constants. `pi_2` is half of pi and `pi2` is twice pi |
+| `rnd`, `rand(x)` | A constant that depends on the formula's text, and a random number for each point and step |
+| `{3,2}` or `[3;2]` | The complex number $3 + 2i$ |
+| `+ - * / ^` | Operators. All of them group from the left, so `2^3^2` is 64 |
+| `2z`, `z(z+c)` | Implied multiplication, which ranks with `*`, so `1/2z` is `(1/2)*z` |
+| `re`, `im`, `abs`, `rabs` | Real part, imaginary part, modulus, and absolute value of the real part |
+| `sqr`, `sqrt`, `inv`, `pow(z,x)` | Square, square root, reciprocal and power. `powi`, `powd` and `powdc` are variants of `pow` |
+| `rtni(z,n,k)` | The k-th n-th root |
+| `exp`, `log`, `log2`, `log10`, `logn(b,z)` | Exponential and logarithms. `ln` is the same as `log`, and `logcn` the same as `logn` |
+| `sin`, `cos`, `tan`, `cot`, `asin`, `acos`, `atan`, `acot` | Trigonometry |
+| `sinh`, `cosh`, `tanh`, `coth` | Hyperbolic functions |
+
+Upper and lower case are the same. Arguments are separated by `,` or `;`. A sign at the start or after `(`, `*`, `/` or `^` belongs to the number that follows, so `-2^2` is 4 but `-z^2` is `-(z^2)`. `0^0` is 1, and any other power of zero is 0.
+
+If the initial value is empty, the orbit starts at `c` plus `z0_offset`. In Julia mode it always starts at the pixel.
+
+Most XaoS formulas give the same image. These differ on purpose:
+
+- **`n`** counts every iteration. In XaoS it stays fixed for up to eight iterations at a time.
+- **`p` and the first escape test** follow the actual orbit when there is an initial value.
+- **`sqr`, `inv` and `rtni`** work as named. In XaoS they are broken, so its `heart` example looks different.
+- **Julia mode** ignores the initial value. In XaoS a constant one makes the whole image a single color.
+- **`rand` and `rnd`** give the same values every time, so exports match the screen.
+- **`atan2`, `ceil`, `floor`, `sign`, `trunc`, `rad` and `deg`** are errors. XaoS accepts them but never implemented them.
+- **`z**2`** is an error, with a hint to use `^`. XaoS reads it as `z*2`.
 
 ## Plane transforms
 

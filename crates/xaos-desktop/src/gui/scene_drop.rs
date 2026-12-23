@@ -100,7 +100,7 @@ mod tests {
     #[test]
     fn scene_drop_handler_loads_xaos_json_and_rejects_future_schema() {
         let st = SessionState {
-            formula: FormulaId::Mandel3,
+            formula: FormulaId::Mandel3.into(),
             viewport: Viewport::at_high_precision(
                 BigFixed::from_decimal_str("-0.74364388703715870475219150611477", 8).unwrap(),
                 BigFixed::from_decimal_str("0.13182590420531197493124567890123", 8).unwrap(),

@@ -36,10 +36,13 @@ mod classic;
 mod geometric;
 mod multibrot;
 mod newton;
+mod user;
 
 use crate::palette::{AuxSample, FractalSample};
 
-use super::{FormulaId, FractalMode, FractalSpec, MandelbrotEvaluator};
+pub use user::UserKernel;
+
+use super::{Formula, FormulaId, FractalMode, FractalSpec, MandelbrotEvaluator};
 
 /// Immutable parameters shared across scalar and 4-wide formula kernel loops.
 #[derive(Clone, Copy, Debug)]
@@ -58,16 +61,17 @@ pub struct KernelParams {
 }
 
 impl KernelParams {
+    /// Parameters for the built-in `formula`, with everything else taken from `spec`.
     #[inline]
-    pub fn from_spec(spec: &FractalSpec, periodicity_tolerance: f64) -> Self {
-        let meta = spec.formula.meta();
+    pub fn new(formula: FormulaId, spec: &FractalSpec, periodicity_tolerance: f64) -> Self {
+        let meta = formula.meta();
         let (is_julia, seed_re, seed_im) = match &spec.mode {
             FractalMode::Parameter => (false, 0.0, 0.0),
             FractalMode::Julia { seed_re, seed_im } => (true, seed_re.to_f64(), seed_im.to_f64()),
         };
         let bailout_sq = spec.bailout_sq.max(0.0);
         Self {
-            formula: spec.formula,
+            formula,
             is_julia,
             seed_re,
             seed_im,
@@ -202,17 +206,22 @@ impl PeriodTracker {
 }
 
 /// Enum-dispatched evaluator keeping the standard Mandelbrot hot path completely
-/// untouched while supporting all 32 formulas cleanly without trait objects.
+/// untouched while supporting every other formula without trait objects.
 #[derive(Clone, Copy)]
-pub enum FormulaEvaluator {
+pub enum FormulaEvaluator<'a> {
     MandelFast(MandelbrotEvaluator),
     Kernel(KernelParams),
+    User(UserKernel<'a>),
 }
 
-impl FormulaEvaluator {
+impl<'a> FormulaEvaluator<'a> {
     #[inline]
-    pub fn from_spec(spec: &FractalSpec, periodicity_tolerance: f64) -> Self {
-        if spec.formula == FormulaId::Mandel
+    pub fn from_spec(spec: &'a FractalSpec, periodicity_tolerance: f64) -> Self {
+        let id = match &spec.formula {
+            Formula::BuiltIn(id) => *id,
+            Formula::User(formula) => return Self::User(UserKernel::new(formula, spec)),
+        };
+        if id == FormulaId::Mandel
             && !spec.mode.is_julia()
             && spec.z0_offset == (0.0, 0.0)
         {
@@ -221,14 +230,14 @@ impl FormulaEvaluator {
                 periodicity_tolerance,
             ))
         } else {
-            Self::Kernel(KernelParams::from_spec(spec, periodicity_tolerance))
+            Self::Kernel(KernelParams::new(id, spec, periodicity_tolerance))
         }
     }
 
     #[inline(always)]
     pub fn is_convergent(&self) -> bool {
         match self {
-            Self::MandelFast(_) => false,
+            Self::MandelFast(_) | Self::User(_) => false,
             Self::Kernel(p) => p.formula.meta().is_convergent,
         }
     }
@@ -237,6 +246,7 @@ impl FormulaEvaluator {
     pub fn evaluate_sample(&self, x: f64, y: f64, check_periodicity: bool) -> FractalSample {
         match self {
             Self::MandelFast(ev) => ev.evaluate_sample(x, y, check_periodicity),
+            Self::User(k) => k.evaluate([x], [y], check_periodicity)[0],
             Self::Kernel(p) => {
                 let use_peri = check_periodicity
                     && p.periodicity_tolerance > 0.0
@@ -308,6 +318,7 @@ impl FormulaEvaluator {
                 auxiliary::eval_scalar_with_aux(&p, x, y, check_periodicity)
             }
             Self::Kernel(p) => auxiliary::eval_scalar_with_aux(p, x, y, check_periodicity),
+            Self::User(k) => k.evaluate_with_aux([x], [y], check_periodicity)[0],
         }
     }
 
@@ -336,6 +347,7 @@ impl FormulaEvaluator {
                 auxiliary::eval_4_with_aux(&p, x, y, check_periodicity)
             }
             Self::Kernel(p) => auxiliary::eval_4_with_aux(p, x, y, check_periodicity),
+            Self::User(k) => k.evaluate_with_aux(x, y, check_periodicity),
         }
     }
 
@@ -365,6 +377,7 @@ impl FormulaEvaluator {
                 auxiliary::eval_scalar_with_de(&p, x, y, check_periodicity, pixel_step)
             }
             Self::Kernel(p) => auxiliary::eval_scalar_with_de(p, x, y, check_periodicity, pixel_step),
+            Self::User(k) => k.evaluate_with_aux([x], [y], check_periodicity)[0],
         }
     }
 
@@ -377,6 +390,7 @@ impl FormulaEvaluator {
     ) -> [FractalSample; 4] {
         match self {
             Self::MandelFast(ev) => ev.evaluate_4_samples(x, y, check_periodicity),
+            Self::User(k) => k.evaluate(x, y, check_periodicity),
             Self::Kernel(p) => {
                 let use_peri = check_periodicity
                     && p.periodicity_tolerance > 0.0

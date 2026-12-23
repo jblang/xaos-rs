@@ -120,7 +120,7 @@ impl SceneThumbnails {
             width: THUMB_W,
             height: THUMB_H,
             viewport: state.viewport.clone(),
-            formula: state.formula,
+            formula: state.formula.clone(),
             mode: state.mode.clone(),
             plane: state.plane,
             z0_offset: state.z0_offset,

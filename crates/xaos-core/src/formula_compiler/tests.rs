@@ -38,7 +38,8 @@ fn compile(text: &str) -> UserFormula {
 
 fn value_at(f: &UserFormula, point: usize) -> Complex {
     let ([zr, zi, cr, ci, pr, pi], n) = POINTS[point];
-    f.step(one(zr, zi), one(cr, ci), one(pr, pi), n).get(0)
+    let z = one(zr, zi);
+    f.step(z, z, one(cr, ci), one(pr, pi), n).get(0)
 }
 
 fn error(text: &str) -> FormulaError {
@@ -130,7 +131,7 @@ fn real_values_stay_on_the_positive_side_of_branch_cuts() {
 #[test]
 fn functions_stay_finite_and_accurate_at_extremes() {
     let at =
-        |text: &str, re, im| compile(text).step(one(re, im), one(0.0, 0.0), one(0.0, 0.0), 1.0);
+        |text: &str, re, im| compile(text).step(one(re, im), one(re, im), one(0.0, 0.0), one(0.0, 0.0), 1.0);
     let tan = at("tan(z)", 1.0, 1000.0).get(0);
     assert_eq!((tan.re, tan.im), (0.0, 1.0));
     let coth = at("coth(z)", -1000.0, 1.0).get(0);
@@ -336,10 +337,10 @@ fn four_lanes_match_one_exactly() {
             c.set(lane, Complex::new(part(), part()));
         }
         let start = f.start(c, c);
-        let four = f.iterate(start, c, 60, 16.0);
+        let four = f.iterate(start, c, 60, 16.0, false);
         for (lane, end4) in four.iter().enumerate() {
             let c1 = Lanes::<1>::splat(c.get(lane));
-            let end = f.iterate(f.start(c1, c1), c1, 60, 16.0)[0];
+            let end = f.iterate(f.start(c1, c1), c1, 60, 16.0, false)[0];
             assert_eq!(bits(end4), bits(&end), "{text} at {:?}", c.get(lane));
             escapes += u32::from(end.iterations < 60 && end.iterations > 0);
         }
@@ -350,15 +351,16 @@ fn four_lanes_match_one_exactly() {
 #[test]
 fn iterating_matches_single_steps() {
     // Uses all inputs, so it covers how each advances between steps.
-    let f = UserFormula::compile("z^2+c+p/(5+n)", "c/2").unwrap();
+    let f = UserFormula::compile("z^2+c+p/(5+n)+rand(0.01)", "c/2").unwrap();
     let c = one(-0.4, 0.55);
-    let mut z = f.start(c, c);
+    let start = f.start(c, c);
+    let mut z = start;
     assert_eq!(z.get(0), Complex::new(-0.2, 0.275));
     let mut p = one(0.0, 0.0);
     for n in 1..=20 {
-        let next = f.step(z, c, p, f64::from(n));
+        let next = f.step(start, z, c, p, f64::from(n));
         (p, z) = (z, next);
-        let end = f.iterate(f.start(c, c), c, n, 1e6)[0];
+        let end = f.iterate(f.start(c, c), c, n, 1e6, false)[0];
         assert_eq!((end.iterations, end.z), (n, z.get(0)));
     }
 }
@@ -383,7 +385,7 @@ fn escape_counts_match_the_built_in_formulas() {
             for x in 0..80 {
                 let (re, im) = (f64::from(x) / 26.0 - 2.03, f64::from(y) / 32.0 - 1.27);
                 let c = one(re, im);
-                let end = f.iterate(c, c, 300, spec.bailout_sq)[0];
+                let end = f.iterate(c, c, 300, spec.bailout_sq, false)[0];
                 let expected = built_in.evaluate_sample(re, im, false);
                 let count = if expected.is_interior() {
                     300
@@ -402,7 +404,7 @@ fn escape_counts_match_the_built_in_formulas() {
 fn random_numbers_repeat_but_vary() {
     let f = compile("rand(1)");
     let (z, zero) = (one(0.1, 0.2), one(0.0, 0.0));
-    let at = |f: &UserFormula, c, n| f.step(z, c, zero, n).get(0).re;
+    let at = |f: &UserFormula, c, n| f.step(z, z, c, zero, n).get(0).re;
     let first = at(&f, one(0.3, 0.4), 1.0);
     assert!((0.0..1.0).contains(&first));
     assert_eq!(first, at(&compile("RAND( 1 )"), one(0.3, 0.4), 1.0));
@@ -495,7 +497,7 @@ fn formula_speed() {
             let mut steps = 0u64;
             for &(re, im) in &grid {
                 let c = Lanes { re, im };
-                for end in black_box(f.iterate(c, c, limit, 256.0)) {
+                for end in black_box(f.iterate(c, c, limit, 256.0, false)) {
                     steps += u64::from(end.iterations);
                 }
             }

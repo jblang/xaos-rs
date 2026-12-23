@@ -1946,7 +1946,7 @@ fn cooperative_reset_discards_partial_rows_after_view_or_formula_changes_and_can
     engine.render_frame_cooperative(rect.clone(), Duration::ZERO, None);
     assert_eq!(engine.cooperative_reset.as_ref().unwrap().next_row, 1);
     let mut spec = engine.spec().clone();
-    spec.formula = crate::fractal::FormulaId::Mandel3;
+    spec.formula = crate::fractal::FormulaId::Mandel3.into();
     engine.set_spec(spec);
     assert!(engine.cooperative_reset.is_none());
     let cancel = AtomicBool::new(true);

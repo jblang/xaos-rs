@@ -22,7 +22,7 @@
 
 use crate::bigfixed::BigFixed;
 use crate::filters::{EdgeMode, FilterId};
-use crate::fractal::{FormulaId, FractalMode, PlaneTransform};
+use crate::fractal::{Formula, FractalMode, PlaneTransform};
 use crate::nav::{JuliaExplorerMode, SessionController};
 use crate::overlay::{LineItem, OverlayPoint, OverlayScene, TextItem};
 use crate::palette::{ColoringSpec, PaletteAlgorithm};
@@ -45,7 +45,10 @@ pub trait ScriptHost {
     fn set_view_smooth(&mut self, cx: BigFixed, cy: BigFixed, span_x: f64, span_y: f64);
     fn get_viewport(&self) -> Viewport;
     fn get_view_snapshot(&self) -> ViewSnapshot;
-    fn set_formula(&mut self, id: FormulaId);
+    /// Selects a formula and its default view and mode.
+    fn set_formula(&mut self, formula: Formula);
+    /// Like [`Self::set_formula`], but keeps the view if a user formula is already active.
+    fn set_user_formula(&mut self, formula: Formula);
     fn set_plane(&mut self, plane: PlaneTransform);
     fn set_julia_mode(&mut self, enabled: bool);
     fn set_fast_julia(&mut self, enabled: bool);
@@ -139,8 +142,14 @@ impl ScriptHost for SessionScriptHost<'_> {
         }
     }
 
-    fn set_formula(&mut self, id: FormulaId) {
-        self.session.set_formula_preserving_bailout(id);
+    fn set_formula(&mut self, formula: Formula) {
+        self.session.set_formula_preserving_bailout(formula);
+    }
+
+    fn set_user_formula(&mut self, formula: Formula) {
+        if !self.session.edit_user_formula(formula.clone()) {
+            self.session.set_formula_preserving_bailout(formula);
+        }
     }
 
     fn set_plane(&mut self, plane: PlaneTransform) {

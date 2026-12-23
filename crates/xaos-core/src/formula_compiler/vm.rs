@@ -223,15 +223,17 @@ impl Program {
         Ok(reg)
     }
 
-    /// Evaluates the expression once.
+    /// Evaluates the expression once. `start` is where the orbit began.
     pub fn evaluate<const L: usize>(
         &self,
+        start: Lanes<L>,
         z: Lanes<L>,
         c: Lanes<L>,
         p: Lanes<L>,
         n: f64,
     ) -> Lanes<L> {
-        let mut m = Machine::<L, 256>::new(self, z, c);
+        let mut m = Machine::<L, 256>::new(self, start, c);
+        m.regs[usize::from(REG_Z)] = z;
         m.regs[usize::from(REG_P)] = p;
         m.regs[usize::from(REG_N)] = Lanes::splat(Complex::real(n));
         m.run(&self.setup);
@@ -240,18 +242,22 @@ impl Program {
     }
 
     /// Iterates from `z` until every lane escapes or `max_iterations` is reached.
+    ///
+    /// With `detect_cycles`, a lane also stops when it returns to exactly the same `z`.
+    /// It can then never escape, so this only saves time.
     pub fn iterate<const L: usize>(
         &self,
         z: Lanes<L>,
         c: Lanes<L>,
         max_iterations: u32,
         bailout_sq: f64,
+        detect_cycles: bool,
     ) -> [OrbitEnd; L] {
         // Clearing registers costs time on short orbits, so use a small file if it fits.
         match self.registers {
-            0..=16 => self.iterate_with::<L, 16>(z, c, max_iterations, bailout_sq),
-            17..=64 => self.iterate_with::<L, 64>(z, c, max_iterations, bailout_sq),
-            _ => self.iterate_with::<L, 256>(z, c, max_iterations, bailout_sq),
+            0..=16 => self.iterate_with::<L, 16>(z, c, max_iterations, bailout_sq, detect_cycles),
+            17..=64 => self.iterate_with::<L, 64>(z, c, max_iterations, bailout_sq, detect_cycles),
+            _ => self.iterate_with::<L, 256>(z, c, max_iterations, bailout_sq, detect_cycles),
         }
     }
 
@@ -261,6 +267,7 @@ impl Program {
         c: Lanes<L>,
         max_iterations: u32,
         bailout_sq: f64,
+        detect_cycles: bool,
     ) -> [OrbitEnd; L] {
         let mut m = Machine::<L, R>::new(self, start, c);
         m.run(&self.setup);
@@ -285,6 +292,9 @@ impl Program {
             }
         }
 
+        // Brent's method: compare with a saved value, and save again at powers of two.
+        let mut saved = start;
+        let mut next_save = 8;
         let mut iteration = 0;
         while remaining > 0 && iteration < max_iterations {
             iteration += 1;
@@ -299,6 +309,26 @@ impl Program {
             for lane in 0..L {
                 norm[lane] = z.re[lane] * z.re[lane] + z.im[lane] * z.im[lane];
                 inside &= norm[lane] < bailout_sq;
+            }
+            if detect_cycles {
+                for lane in 0..L {
+                    let repeats = z.re[lane].to_bits() == saved.re[lane].to_bits()
+                        && z.im[lane].to_bits() == saved.im[lane].to_bits();
+                    if repeats && active[lane] && norm[lane] < bailout_sq {
+                        active[lane] = false;
+                        remaining -= 1;
+                        ends[lane] = OrbitEnd {
+                            iterations: max_iterations,
+                            z: z.get(lane),
+                            norm_sqr: norm[lane],
+                            previous_norm_sqr: norm[lane],
+                        };
+                    }
+                }
+                if iteration == next_save {
+                    saved = z;
+                    next_save = next_save.saturating_mul(2);
+                }
             }
             if inside {
                 continue;

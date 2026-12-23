@@ -182,7 +182,7 @@ mod tests {
         rec.start(&st);
         assert!(rec.is_recording());
 
-        st.formula = FormulaId::BurningShip;
+        st.formula = FormulaId::BurningShip.into();
         st.viewport = Viewport::at_high_precision(
             BigFixed::from_decimal_str("-1.74999841099374081749002483162428", 8).unwrap(),
             BigFixed::from_decimal_str("0.000000000123456789", 8).unwrap(),
@@ -212,7 +212,7 @@ mod tests {
         host.reset_full_state();
         assert_eq!(host.session.state().calculation.bailout_radius_sq, 4.0);
 
-        host.set_formula(FormulaId::Mandel);
+        host.set_formula(FormulaId::Mandel.into());
         assert_eq!(
             host.session.state().calculation.bailout_radius_sq,
             4.0,
@@ -222,7 +222,7 @@ mod tests {
         host.set_bailout_sq(0.4);
         assert!((host.session.state().calculation.bailout_radius_sq - 0.4).abs() < 1e-12);
 
-        host.set_formula(FormulaId::Newton);
+        host.set_formula(FormulaId::Newton.into());
         assert!(
             (host.session.state().calculation.bailout_radius_sq - 0.4).abs() < 1e-12,
             "scripted setFormula must preserve explicit sub-4 bailout"
@@ -255,7 +255,7 @@ mod tests {
         }
         // Idle 1.0s before switching formula.
         rec.record_snapshot(1.0, &s);
-        s.formula = FormulaId::BurningShip;
+        s.formula = FormulaId::BurningShip.into();
         rec.record_snapshot(0.016, &s);
         let js = rec.stop();
         assert!(js.contains("xaos.morphView("), "expected coalesced morphView: {js}");

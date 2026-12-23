@@ -33,7 +33,8 @@ use boa_engine::property::Attribute;
 use boa_engine::{js_string, Context, JsArgs, JsNativeError, JsResult, JsValue, NativeFunction, Source};
 use xaos_core::bigfixed::BigFixed;
 use xaos_core::filters::{EdgeMode, FilterId};
-use xaos_core::fractal::{FormulaId, FractalMode, PlaneTransform};
+use xaos_core::formula_compiler::UserFormula;
+use xaos_core::fractal::{Formula, FormulaId, FractalMode, PlaneTransform};
 use xaos_core::nav::{SessionController, SessionState};
 use xaos_core::overlay::{LineItem, OverlayColor, OverlayPoint, OverlayScene, TextAlignH, TextAlignV, TextItem};
 use xaos_core::palette::{ColoringSpec, InColorMode, OutColorMode, PaletteAlgorithm, TrueColorMode};
@@ -55,7 +56,7 @@ const MAX_DRY_RUN_DURATION_SECS: f64 = 3600.0;
 struct NoopScriptHost {
     viewport: Viewport,
     angle_rad: f64,
-    formula: FormulaId,
+    formula: Formula,
     is_julia: bool,
     julia_seed: Option<(BigFixed, BigFixed)>,
 }
@@ -65,7 +66,7 @@ impl Default for NoopScriptHost {
         Self {
             viewport: Viewport::mandelbrot_default(),
             angle_rad: 0.0,
-            formula: FormulaId::Mandel,
+            formula: FormulaId::Mandel.into(),
             is_julia: false,
             julia_seed: None,
         }
@@ -96,15 +97,23 @@ impl ScriptHost for NoopScriptHost {
             angle_deg: self.angle_rad.to_degrees(),
         }
     }
-    fn set_formula(&mut self, id: FormulaId) {
-        self.formula = id;
-        self.viewport = Viewport::for_formula(id);
+    fn set_formula(&mut self, formula: Formula) {
+        let meta = formula.meta();
+        self.viewport = formula.default_viewport();
+        self.formula = formula;
         self.angle_rad = 0.0;
-        self.is_julia = id.meta().default_is_julia;
-        self.julia_seed = match id.meta().default_mode() {
+        self.is_julia = meta.default_is_julia;
+        self.julia_seed = match meta.default_mode() {
             FractalMode::Julia { seed_re, seed_im } => Some((seed_re, seed_im)),
             _ => None,
         };
+    }
+    fn set_user_formula(&mut self, formula: Formula) {
+        if self.formula.as_user().is_some() {
+            self.formula = formula;
+        } else {
+            self.set_formula(formula);
+        }
     }
     fn set_plane(&mut self, _plane: PlaneTransform) {}
     fn set_julia_mode(&mut self, enabled: bool) {
@@ -136,7 +145,7 @@ impl ScriptHost for NoopScriptHost {
     }
     fn set_parameter_mode(&mut self) {
         if self.is_julia {
-            self.viewport = Viewport::for_formula(self.formula);
+            self.viewport = self.formula.default_viewport();
             self.angle_rad = 0.0;
         }
         self.is_julia = false;
@@ -178,7 +187,7 @@ impl ScriptHost for NoopScriptHost {
         String::new()
     }
     fn reset_view(&mut self) {
-        self.viewport = Viewport::for_formula(self.formula);
+        self.viewport = self.formula.default_viewport();
         self.angle_rad = 0.0;
     }
     fn reset_full_state(&mut self) {
@@ -280,7 +289,8 @@ enum HostOp {
         span_x: f64,
         span_y: f64,
     },
-    SetFormula(FormulaId),
+    SetFormula(Formula),
+    SetUserFormula(Formula),
     SetPlane(PlaneTransform),
     SetJuliaMode(bool),
     SetFastJulia(bool),
@@ -353,7 +363,9 @@ struct BridgeState {
     queued_ops: Vec<HostOp>,
     cached_viewport: Viewport,
     cached_angle_rad: f64,
-    cached_formula: FormulaId,
+    cached_formula: Formula,
+    /// What `setFormula("user")` selects.
+    cached_user_formula: Formula,
     cached_is_julia: bool,
     cached_julia_seed: Option<(BigFixed, BigFixed)>,
     cached_session_state: SessionState,
@@ -376,7 +388,8 @@ impl BridgeState {
             queued_ops: Vec::new(),
             cached_viewport: Viewport::mandelbrot_default(),
             cached_angle_rad: 0.0,
-            cached_formula: FormulaId::Mandel,
+            cached_formula: FormulaId::Mandel.into(),
+            cached_user_formula: SessionController::new().user_formula(),
             cached_is_julia: false,
             cached_julia_seed: None,
             cached_session_state: SessionState::default(),
@@ -400,7 +413,8 @@ impl BridgeState {
     fn sync_from_host(&mut self, host: &SessionScriptHost<'_>, localizer: &Localizer) {
         self.cached_viewport = host.get_viewport();
         self.cached_angle_rad = host.get_angle_rad();
-        self.cached_formula = host.session.state().formula;
+        self.cached_formula = host.session.state().formula.clone();
+        self.cached_user_formula = host.session.user_formula();
         self.cached_is_julia = host.session.state().mode.is_julia();
         self.cached_julia_seed = host.get_julia_seed();
         self.cached_session_state = host.session.state().clone();
@@ -419,6 +433,19 @@ impl BridgeState {
             self.cached_locale = code.to_string();
             self.i18n_lookup = Some(Rc::new(move |key: &str| owned.text_or(key, key)));
         }
+    }
+
+    /// Mirrors [`ScriptHost::set_formula`] in the cached state.
+    fn select_formula(&mut self, formula: Formula) {
+        let meta = formula.meta();
+        self.cached_viewport = formula.default_viewport();
+        self.cached_angle_rad = 0.0;
+        self.cached_is_julia = meta.default_is_julia;
+        self.cached_julia_seed = match meta.default_mode() {
+            FractalMode::Julia { seed_re, seed_im } => Some((seed_re, seed_im)),
+            FractalMode::Parameter => None,
+        };
+        self.cached_formula = formula;
     }
 
     fn push_log(&mut self, msg: impl Into<String>) {
@@ -449,7 +476,8 @@ impl BridgeState {
                 span_x,
                 span_y,
             } => host.set_view_smooth(cx.clone(), cy.clone(), *span_x, *span_y),
-            HostOp::SetFormula(id) => host.set_formula(*id),
+            HostOp::SetFormula(formula) => host.set_formula(formula.clone()),
+            HostOp::SetUserFormula(formula) => host.set_user_formula(formula.clone()),
             HostOp::SetPlane(p) => host.set_plane(*p),
             HostOp::SetJuliaMode(en) => host.set_julia_mode(*en),
             HostOp::SetFastJulia(en) => host.set_fast_julia(*en),
@@ -557,7 +585,8 @@ impl BridgeState {
         }
         self.cached_viewport = host.get_viewport();
         self.cached_angle_rad = host.get_angle_rad();
-        self.cached_formula = host.session.state().formula;
+        self.cached_formula = host.session.state().formula.clone();
+        self.cached_user_formula = host.session.user_formula();
         self.cached_is_julia = host.session.state().mode.is_julia();
         self.cached_julia_seed = host.get_julia_seed();
         self.cached_session_state = host.session.state().clone();
@@ -1159,18 +1188,15 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             .get_or_undefined(0)
             .to_string(ctx)?
             .to_std_string_escaped();
-        let id = FormulaId::from_shortname(&name)
-            .ok_or_else(|| JsNativeError::error().with_message(format!("unknown formula '{name}'")))?;
         with_bridge(|b| {
-            b.cached_formula = id;
-            b.cached_viewport = Viewport::for_formula(id);
-            b.cached_angle_rad = 0.0;
-            b.cached_is_julia = id.meta().default_is_julia;
-            b.cached_julia_seed = match id.meta().default_mode() {
-                FractalMode::Julia { seed_re, seed_im } => Some((seed_re, seed_im)),
-                FractalMode::Parameter => None,
+            let formula = if name.trim().eq_ignore_ascii_case(Formula::USER_SHORTNAME) {
+                b.cached_user_formula.clone()
+            } else {
+                Formula::from_stored(&name, None, None)
+                    .map_err(|e| JsNativeError::error().with_message(e))?
             };
-            b.queued_ops.push(HostOp::SetFormula(id));
+            b.select_formula(formula.clone());
+            b.queued_ops.push(HostOp::SetFormula(formula));
             Ok(())
         })?;
         resolved_void(ctx)
@@ -1193,7 +1219,7 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
     let set_param_mode = NativeFunction::from_copy_closure(|_this, _args, ctx| {
         with_bridge(|b| {
             if b.cached_is_julia {
-                b.cached_viewport = Viewport::for_formula(b.cached_formula);
+                b.cached_viewport = b.cached_formula.default_viewport();
                 b.cached_angle_rad = 0.0;
             }
             b.cached_is_julia = false;
@@ -1704,13 +1730,39 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
         Ok(promise.into())
     });
 
-    let set_user_formula = NativeFunction::from_copy_closure(|_this, _args, ctx| {
-        rejected_promise("User formulas are not yet implemented", ctx)
+    let set_user_formula = NativeFunction::from_copy_closure(|_this, args, ctx| {
+        let text = args
+            .get_or_undefined(0)
+            .to_string(ctx)?
+            .to_std_string_escaped();
+        let mut initial = UserFormula::DEFAULT_INITIAL.to_string();
+        if let Some(options) = args.get_or_undefined(1).as_object() {
+            let value = options.get(js_string!("initial"), ctx)?;
+            if !value.is_undefined() {
+                initial = value.to_string(ctx)?.to_std_string_escaped();
+            }
+        }
+        let formula = match Formula::user(&text, &initial) {
+            Ok(formula) => formula,
+            Err(e) => return rejected_promise(&format!("invalid user formula: {e}"), ctx),
+        };
+        with_bridge(|b| {
+            if b.cached_formula.as_user().is_some() {
+                b.cached_formula = formula.clone();
+            } else {
+                b.select_formula(formula.clone());
+            }
+            b.cached_user_formula = formula.clone();
+            b.queued_ops.push(HostOp::SetUserFormula(formula));
+            Ok(())
+        })?;
+        resolved_void(ctx)
     });
 
     let reset = NativeFunction::from_copy_closure(|_this, _args, ctx| {
         with_bridge(|b| {
             b.cached_viewport = Viewport::mandelbrot_default();
+            b.cached_formula = FormulaId::Mandel.into();
             b.cached_angle_rad = 0.0;
             b.cached_julia_seed = None;
             b.cached_lines.clear();
@@ -2550,7 +2602,7 @@ mod tests {
         let mut target = SessionState::default();
         rec.start(&target);
 
-        target.formula = FormulaId::BurningShip;
+        target.formula = FormulaId::BurningShip.into();
         target.viewport = Viewport::at_high_precision(
             BigFixed::from_decimal_str("-1.7499984109937408174900248316", 8).unwrap(),
             BigFixed::from_decimal_str("0.000000123456789", 8).unwrap(),
@@ -2969,14 +3021,14 @@ mod tests {
         assert!(repl_res.is_err());
         assert!(rt.is_running());
 
-        // setUserFormula returns a rejected promise with clear message.
+        // setUserFormula reports errors in the text as a rejected promise.
         let uf_res = rt.eval_repl(
-            "await xaos.setUserFormula('z^2+c')",
+            "await xaos.setUserFormula('z^^2')",
             &mut session,
             &mut overlay,
             &loc,
         );
-        assert!(uf_res.is_err_and(|e| e.contains("not yet implemented")));
+        assert!(uf_res.is_err_and(|e| e.contains("invalid user formula")));
 
         // Advance active script to the deferred throw.
         let still = rt.tick(0.25, &mut session, &mut overlay, &loc, true);
@@ -3039,5 +3091,35 @@ mod tests {
         rt.seek(1.5, &mut session, &mut overlay, &loc).expect("seeks cleanly");
         assert!(session.state().palette.xaos_c256);
         assert_ne!(session.state().palette.phase, p0, "seek must advance palette cycling");
+    }
+
+    #[test]
+    fn user_formulas_can_be_set_edited_and_selected_again() {
+        let mut rt = BoaScriptRuntime::new();
+        let mut session = SessionController::new();
+        let mut overlay = OverlayScene::new();
+        let loc = Localizer::for_locale("en-US");
+        let mut run = |code: &str, session: &mut SessionController| {
+            rt.eval_repl(code, session, &mut overlay, &loc).unwrap()
+        };
+        let user = |f: &str, initial: &str| Formula::user(f, initial).unwrap();
+
+        run("await xaos.setUserFormula('z^2+c')", &mut session);
+        assert_eq!(session.state().formula, user("z^2+c", "0"));
+        assert_eq!(session.state().viewport.span_x, 5.0);
+
+        run(
+            "await xaos.setView({ x: 0.25, y: 0, span: 0.5 }); \
+             await xaos.setUserFormula('z^3+c', { initial: 'c' })",
+            &mut session,
+        );
+        assert_eq!(session.state().formula, user("z^3+c", "c"));
+        assert_eq!(session.state().viewport.span_x, 0.5);
+
+        run("await xaos.setFormula('newton')", &mut session);
+        assert_eq!(session.state().formula, FormulaId::Newton);
+        run("await xaos.setFormula('user')", &mut session);
+        assert_eq!(session.state().formula, user("z^3+c", "c"));
+        assert_eq!(session.state().viewport.span_x, 5.0);
     }
 }
