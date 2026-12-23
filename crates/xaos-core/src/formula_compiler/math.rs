@@ -94,6 +94,13 @@ impl Complex {
         Self::new(self.re * self.re - self.im * self.im, cross + cross)
     }
 
+    /// `self + i*k`, where `k` is known to be real. The product with zero gives the same
+    /// signed zeros and `NaN`s as [`Self::mul_real`] and [`Self::add`].
+    #[inline(always)]
+    pub(super) fn add_times_i(self, k: Self) -> Self {
+        Self::new(self.re + 0.0 * k.re, self.im + k.re)
+    }
+
     /// Division scaled by the larger part of `b`, so that `|b|²` cannot overflow.
     #[inline(always)]
     pub(super) fn div(self, b: Self) -> Self {

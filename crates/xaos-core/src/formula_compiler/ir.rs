@@ -118,6 +118,12 @@ pub enum Op {
     /// Reciprocal of a power, zero for zero. Only present after
     /// [`FormulaIr::expand_powers`].
     PowerReciprocal(ValueId),
+    /// `a^2 + b`. Only present after [`FormulaIr::fuse`], like the two below.
+    SquareAdd(ValueId, ValueId),
+    /// `a*b + c`, rounded after both operations.
+    MulAdd(ValueId, ValueId, ValueId),
+    /// `a + i*b`, where `b` is real.
+    AddTimesI(ValueId, ValueId),
 }
 
 impl Op {
@@ -128,7 +134,9 @@ impl Op {
             | Self::Sub(a, b)
             | Self::Mul(a, b)
             | Self::Div(a, b)
-            | Self::Pow(a, b) => [Some(a), Some(b), None],
+            | Self::Pow(a, b)
+            | Self::SquareAdd(a, b)
+            | Self::AddTimesI(a, b) => [Some(a), Some(b), None],
             Self::Neg(a)
             | Self::Powi(a, _)
             | Self::Call(_, a)
@@ -139,7 +147,7 @@ impl Op {
             | Self::Random(a, _)
             | Self::Square(a)
             | Self::PowerReciprocal(a) => [Some(a), None, None],
-            Self::NthRoot(a, b, c) => [Some(a), Some(b), Some(c)],
+            Self::NthRoot(a, b, c) | Self::MulAdd(a, b, c) => [Some(a), Some(b), Some(c)],
         };
         ids.into_iter().flatten()
     }
@@ -163,6 +171,9 @@ impl Op {
             Self::Random(a, site) => Self::Random(f(a), site),
             Self::Square(a) => Self::Square(f(a)),
             Self::PowerReciprocal(a) => Self::PowerReciprocal(f(a)),
+            Self::SquareAdd(a, b) => Self::SquareAdd(f(a), f(b)),
+            Self::MulAdd(a, b, c) => Self::MulAdd(f(a), f(b), f(c)),
+            Self::AddTimesI(a, b) => Self::AddTimesI(f(a), f(b)),
         }
     }
 }
@@ -249,6 +260,49 @@ impl FormulaIr {
         }
         b.finish(map[self.result as usize])
     }
+
+    /// Merges pairs of operations into one, so that the interpreter dispatches less often.
+    /// Every result keeps the same bits.
+    pub fn fuse(&self) -> Self {
+        let mut uses = vec![0u32; self.values.len()];
+        uses[self.result as usize] = 1;
+        for o in self.values.iter().flat_map(|v| v.op.operands()) {
+            uses[o as usize] += 1;
+        }
+        let varies = self.depending_on(&[Input::Z, Input::P, Input::N]);
+        // The sum of `term` and `other` as one operation. A shared term has to be computed
+        // anyway, a fixed one belongs before the loop, and a real one needs its imaginary
+        // part cleared.
+        let merge = |term: ValueId, other: ValueId| {
+            let i = term as usize;
+            if uses[i] != 1 || !varies[i] || self.values[i].ty == ValueType::Real {
+                return None;
+            }
+            let times_i = |k: ValueId, v: ValueId| {
+                // Not `-0 + i`, which can give a zero of the other sign.
+                let is_i = matches!(self.values[k as usize].op,
+                    Op::Constant(k) if k.re.to_bits() == 0 && k.im == 1.0);
+                is_i && self.values[v as usize].ty == ValueType::Real
+            };
+            match self.values[i].op {
+                Op::Square(a) => Some(Op::SquareAdd(a, other)),
+                Op::Mul(a, b) if times_i(a, b) => Some(Op::AddTimesI(other, b)),
+                Op::Mul(a, b) if times_i(b, a) => Some(Op::AddTimesI(other, a)),
+                Op::Mul(a, b) => Some(Op::MulAdd(a, b, other)),
+                _ => None,
+            }
+        };
+        let mut b = Builder::default();
+        let mut map: Vec<ValueId> = Vec::with_capacity(self.values.len());
+        for v in &self.values {
+            let op = match v.op {
+                Op::Add(x, y) => merge(x, y).or_else(|| merge(y, x)).unwrap_or(v.op),
+                op => op,
+            };
+            map.push(b.push(op.map_operands(|o| map[o as usize])));
+        }
+        b.finish(map[self.result as usize])
+    }
 }
 
 /// Key that identifies equal operations. Constants compare by bits, so that `0` and `-0`
@@ -278,6 +332,9 @@ fn op_key(op: Op) -> OpKey {
         Op::Random(a, site) => two(15, a, site),
         Op::Square(a) => two(16, a, 0),
         Op::PowerReciprocal(a) => two(17, a, 0),
+        Op::SquareAdd(a, b) => two(18, a, b),
+        Op::MulAdd(a, b, c) => OpKey(19, a.into(), b.into(), c.into()),
+        Op::AddTimesI(a, b) => two(20, a, b),
     }
 }
 
@@ -316,6 +373,13 @@ impl Builder {
             Op::Abs(a) if self.is_real(a) => Op::AbsRe(a),
             _ => op,
         };
+        let op = match op {
+            Op::AbsRe(a) => match self.values[a as usize].op {
+                Op::Re(whole) => Op::AbsRe(whole),
+                _ => op,
+            },
+            _ => op,
+        };
         let op = match (op, self.fold(op)) {
             (Op::Constant(c), _) | (_, Some(c)) if c.im == 0.0 => Op::Constant(Complex::real(c.re)),
             (_, Some(c)) => Op::Constant(c),
@@ -343,9 +407,11 @@ impl Builder {
             | Op::Neg(_)
             | Op::Powi(..)
             | Op::Square(_)
-            | Op::PowerReciprocal(_) => op.operands().all(|o| self.is_real(o)),
+            | Op::PowerReciprocal(_)
+            | Op::SquareAdd(..)
+            | Op::MulAdd(..) => op.operands().all(|o| self.is_real(o)),
             Op::Re(_) | Op::Im(_) | Op::Abs(_) | Op::AbsRe(_) | Op::Random(..) => true,
-            Op::Pow(..) | Op::Call(..) | Op::NthRoot(..) => false,
+            Op::Pow(..) | Op::Call(..) | Op::NthRoot(..) | Op::AddTimesI(..) => false,
         };
         if real {
             ValueType::Real
@@ -381,6 +447,9 @@ impl Builder {
             Op::NthRoot(..) => a.nth_root(b, c),
             Op::Square(_) => a.square(),
             Op::PowerReciprocal(_) => a.power_reciprocal(),
+            Op::SquareAdd(..) => a.square().add(b),
+            Op::MulAdd(..) => a.mul(b).add(c),
+            Op::AddTimesI(..) => a.add_times_i(b),
         })
     }
 

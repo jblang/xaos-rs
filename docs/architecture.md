@@ -75,7 +75,7 @@ The [plan](plans/user-formula-compiler.md) covers native code and deep zoom, whi
 | [formula_compiler/mod.rs](../crates/xaos-core/src/formula_compiler/mod.rs) | `UserFormula`, which compiles and runs a formula and its initial value, and the input limits. |
 | [formula_compiler/lexer.rs](../crates/xaos-core/src/formula_compiler/lexer.rs), [parser.rs](../crates/xaos-core/src/formula_compiler/parser.rs) | Tokens with source positions, and a Pratt parser that builds a flat syntax tree. |
 | [formula_compiler/lower.rs](../crates/xaos-core/src/formula_compiler/lower.rs) | Name and argument checks, and translation into `FormulaIr`. |
-| [formula_compiler/ir.rs](../crates/xaos-core/src/formula_compiler/ir.rs) | `FormulaIr`: typed operations in static single assignment form, with constant folding and sharing of repeated values. |
+| [formula_compiler/ir.rs](../crates/xaos-core/src/formula_compiler/ir.rs) | `FormulaIr`: typed operations in static single assignment form, with constant folding, sharing of repeated values, and fusing of operation pairs for the interpreter. |
 | [formula_compiler/math.rs](../crates/xaos-core/src/formula_compiler/math.rs) | The only definition of each complex operation, shared by folding and evaluation. |
 | [formula_compiler/vm.rs](../crates/xaos-core/src/formula_compiler/vm.rs) | Register interpreter for one point or four, without allocation during evaluation. |
 | [formula_compiler/error.rs](../crates/xaos-core/src/formula_compiler/error.rs) | Errors with a kind and a source range. |

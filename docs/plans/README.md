@@ -8,7 +8,7 @@ Keep state local to sessions and renderers. Preserve exact deep-zoom coordinates
 
 The maintainer chose the first three and their order. Everything after them is ranked by payoff divided by effort, each scored from 1 (small) to 5 (large). Large plans are split where their phases have different value. Scores are judgments from the plans, not measurements, so review them after the first three are done.
 
-1. **Build the user formula compiler:** a [parser and interpreter](user-formula-compiler.md#phase-1-parser-and-interpreter) for every XaoS formula, then [native code](user-formula-compiler.md#phase-2-native-code), then [deep zoom](user-formula-compiler.md#phase-3-perturbation), which uses autodiff phases 1–3. The browser work can start after the first phase.
+1. **Build the user formula compiler:** a [parser and interpreter](user-formula-compiler.md#phase-1-parser-and-interpreter) for every XaoS formula, then [speed](user-formula-compiler.md#phase-2-speed), with native code only if a faster interpreter isn't enough, then [deep zoom](user-formula-compiler.md#phase-3-perturbation), which uses autodiff phases 1–3. The browser work can start after the first phase.
 2. **Finish the browser platform:** complete its [remaining work](browser-platform.md#remaining-work), which includes loose ends 7 and 10.
 3. **Open Ultra Fractal and Fractint files:** settle the [open questions](formula-file-compatibility.md#open-questions), then follow the [formula file plan](formula-file-compatibility.md#implementation-phases).
 

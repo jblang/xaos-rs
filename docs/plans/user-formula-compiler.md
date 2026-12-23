@@ -1,6 +1,6 @@
 # User formula compiler
 
-- **Status:** Partially completed (phase 1 is written, see [results](#results))
+- **Status:** Partially completed (phase 1 and step 1 of phase 2 are written, see [results](#results))
 - **XaoS references:** `XaoS/src/sffe/*`, the SFFE section of `XaoS/src/engine/formulas.cpp`, `uih_sffeset` in `XaoS/src/ui-hlp/ui_helper.cpp`, and the [User Formulas wiki page](https://github.com/xaos-project/XaoS/wiki/User-Formulas)
 - **Dependencies:** [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md)
 - **Follow-up:** [Autodiff perturbation compiler](autodiff-perturbation-compiler.md) holds the detailed design for phase 3. [Formula file compatibility](formula-file-compatibility.md) covers Ultra Fractal and Fractint files
@@ -15,7 +15,7 @@ Compatibility with the original XaoS covers the **formula language only**: the s
 The work has three phases, each useful on its own:
 
 1. **Parser and interpreter:** every XaoS formula works everywhere.
-2. **Native code:** formulas run at close to built-in speed on desktop.
+2. **Speed:** a faster interpreter everywhere, then native code on desktop if the remaining gain justifies it.
 3. **Perturbation:** suitable formulas zoom as deep as the built-in ones.
 
 ## Contents
@@ -107,6 +107,8 @@ Limits on source length, nesting and operation count protect against hostile sce
 - **Properties:** Record whether the formula uses `n`, `p` or `rand`, and whether it is holomorphic.
 
 The optimizer folds constants, removes unused values, shares repeated subexpressions and recognizes integer powers. It must not reorder floating-point arithmetic, so that the interpreter and native code give identical results.
+
+Just before execution, `expand_powers` turns integer powers into multiplications and `fuse` merges pairs such as a square and an addition. Fusing only saves interpreter overhead, so native code should skip it.
 
 ### Interpreter
 
@@ -221,13 +223,18 @@ The four-lane escape test must treat `NaN` as escaped, because typed formulas pr
 
 **Done when** the 14 upstream examples that use custom formulas load and render, the bundled `new40` tutorial shows its formula, `setUserFormula` works, and the maintainer has tried the editor on desktop and in the browser. [Browser work](browser-platform.md#remaining-work) can start from here.
 
-### Phase 2: native code
+### Phase 2: speed
 
-1. **Bakeoff:** Run the [comparison](#code-generator-bakeoff) and choose a generator. It needs only `FormulaIr` and the interpreter, so it can start after step 1 of phase 1.
-2. **Code generation:** Extend the winner to all of `FormulaIr`, including the auxiliary versions.
-3. **Integration:** Add background compilation, switching, caching and fallback.
+Improve the interpreter first. That also helps the browser, where native code can't run, and may leave too little gain to justify a code generator.
 
-**Done when** native code matches the interpreter exactly on the test set and the measurements are recorded here.
+1. **Fused operations:** Merge common pairs of operations, with bit-identical results.
+2. **Eight points at a time:** Spread the interpreter's overhead over more points. The evaluators and the renderer now work in fours. Keep four for formulas dominated by functions, which got slower with eight in a prototype. Measure zooming as well as full redraws, on ARM64, x86-64 and in the browser.
+3. **Vector math functions:** Write four-lane `sin`, `cos`, `exp`, `log` and `atan2` instead of calling the system library for each point. Formulas that use them are the slowest, and neither the first two steps nor native code speeds up the functions themselves. Set an accuracy target first, and test it over the whole range, including at zeros, infinities and `NaN`.
+4. **Decision:** Measure again. The maintainer decides whether native code is still worth its cost. If not, the next two steps are dropped.
+5. **Bakeoff:** Run the [comparison](#code-generator-bakeoff) and choose a generator.
+6. **Native code:** Extend the winner to all of `FormulaIr`, including the auxiliary versions. Add background compilation, switching, caching and fallback.
+
+**Done when** steps 1–3 are finished or rejected with measurements, and native code is either dropped or matches the interpreter exactly on the test set.
 
 ### Phase 3: perturbation
 
@@ -282,6 +289,21 @@ Burning Ship misses the first guess of 6 times. Native code should close most of
 - **`n`:** The tutorial's zoom was black when `n` counted 1, 2, 3. Upstream's source shows that the first two steps both see 1, and with that sequence the zoom follows detail down to a span of about 1e-9. The recording's last keyframes, near 1.2e-10, are still black. Whether they are in upstream is unknown. An earlier version of this plan wrongly blamed loop unrolling, which upstream doesn't use for user formulas.
 - **Not compared:** The examples and the tutorial have not been compared side by side with images from upstream XaoS.
 - **By hand:** The maintainer checked the converted examples, which look right. In the tutorial the zoom keeps resetting, which may not be related to user formulas. It is [loose end 11](loose-ends.md#11-the-new40-tutorials-zoom-keeps-resetting).
+
+**Phase 2, step 1 (2026-12-23):** `fuse` merges $a^2 + b$, $ab + c$ and $a + ib$ with real $b$. The absolute value of a real part is also one operation now. A test compares fused and separate operations on 4,000 random formulas and ten chosen ones, at ordinary and extreme values. All results have identical bits.
+
+Speed from the same test as in phase 1, on one thread of an Apple M3:
+
+| Formula | Before | After | Compared with the built-in kernel |
+| --- | --- | --- | --- |
+| `z^2+c` | 339 | 484 | 2.3 times slower |
+| `z^3+c` | 238 | 296 | 2.0–2.2 times slower |
+| `(abs(re(z))+i*abs(im(z)))^2+c` | 158 | 221 | 4.8 times slower |
+| `(z^5)+((0.8+0.4i)*(z^4))+z+c` | 102 | 98–105 | |
+| `sin(z)+c` | 84 | 84 | |
+| `cosh(z^3+c)sinh(z^1.2)+c` | 16 | 16 | |
+
+A prototype that also computed eight points at a time reached about 800, 570 and 440 on the first three formulas. Sixteen points were slower than eight.
 
 ## Outside this plan
 

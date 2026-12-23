@@ -305,6 +305,11 @@ fn random_formula(rng: &mut Rng, depth: usize) -> String {
     }
 }
 
+fn value_bits(v: Complex) -> [u64; 2] {
+    // Any NaN is as good as another.
+    [v.re, v.im].map(|v| if v.is_nan() { u64::MAX } else { v.to_bits() })
+}
+
 fn bits(end: &OrbitEnd) -> (u32, [u64; 4]) {
     // Any NaN is as good as another.
     let b = |v: f64| if v.is_nan() { u64::MAX } else { v.to_bits() };
@@ -347,6 +352,67 @@ fn four_lanes_match_one_exactly() {
         }
     }
     assert!(escapes > 500, "only {escapes} orbits escaped");
+}
+
+#[test]
+fn fused_operations_match_separate_ones_exactly() {
+    let mut rng = Rng(5);
+    let edge = [0.0, -0.0, 1.0, -1.0, 1e-300, 1e300, f64::INFINITY, f64::NAN];
+    let mut texts: Vec<String> = [
+        UserFormula::DEFAULT_FORMULA,
+        "z^2+c",
+        "c+z*p",
+        "0.5z+c",
+        "re(z)*z+c",
+        "i*im(z)+z",
+        "log(rabs(z)-i*im(z)*-1)",
+        "sqrt(re(z)+i*im(z))",
+        "(re(z)*im(z)+c)*(re(z)*im(z)+p)",
+        "z*z+z*c",
+    ]
+    .map(String::from)
+    .to_vec();
+    texts.extend((0..4000).map(|_| {
+        let depth = 1 + rng.below(4);
+        random_formula(&mut rng, depth)
+    }));
+    let mut fused = 0;
+    for text in texts {
+        let f = compile(&text);
+        let expanded = f.ir().expand_powers();
+        let merged = expanded.fuse();
+        fused += u32::from(merged != expanded);
+        let separate = Program::from_expanded(&expanded, 1).unwrap();
+        let merged = Program::from_expanded(&merged, 1).unwrap();
+        for round in 0..12 {
+            let mut lanes = || {
+                let mut part = || match round % 2 {
+                    0 => rng.pick(&edge),
+                    _ => rng.below(4001) as f64 / 1000.0 - 2.0,
+                };
+                Lanes::<4> {
+                    re: std::array::from_fn(|_| part()),
+                    im: std::array::from_fn(|_| part()),
+                }
+            };
+            let (z, c, p) = (lanes(), lanes(), lanes());
+            let (a, b) = (
+                separate.evaluate(z, z, c, p, 3),
+                merged.evaluate(z, z, c, p, 3),
+            );
+            for lane in 0..4 {
+                assert_eq!(
+                    value_bits(a.get(lane)),
+                    value_bits(b.get(lane)),
+                    "{text} at z={:?} c={:?} p={:?}",
+                    z.get(lane),
+                    c.get(lane),
+                    p.get(lane)
+                );
+            }
+        }
+    }
+    assert!(fused > 150, "only {fused} formulas changed");
 }
 
 #[test]

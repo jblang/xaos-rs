@@ -100,6 +100,12 @@ enum Code {
     AbsRe(Reg),
     NthRoot(Reg, Reg, Reg),
     Random(Reg, u32),
+    SquareAdd(Reg, Reg),
+    MulAdd(Reg, Reg, Reg),
+    /// The second operand is real.
+    MulRealAdd(Reg, Reg, Reg),
+    /// The second operand is real.
+    AddTimesI(Reg, Reg),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -132,7 +138,11 @@ pub(super) struct Program {
 
 impl Program {
     pub fn new(ir: &FormulaIr, seed: u64) -> Result<Self, FormulaErrorKind> {
-        let ir = ir.expand_powers();
+        Self::from_expanded(&ir.expand_powers().fuse(), seed)
+    }
+
+    /// Compiles an expression without integer powers.
+    pub(super) fn from_expanded(ir: &FormulaIr, seed: u64) -> Result<Self, FormulaErrorKind> {
         let values = ir.values();
         let varies = ir.depending_on(&[Input::Z, Input::P, Input::N]);
 
@@ -175,7 +185,7 @@ impl Program {
                 }
                 _ if !varies[i] => {
                     let out = program.new_register()?;
-                    let code = select(v.op, &ir, &regs);
+                    let code = select(v.op, ir, &regs);
                     let real = v.ty == ValueType::Real;
                     program.setup.push(Instruction { code, out, real });
                     regs[i] = out;
@@ -189,7 +199,7 @@ impl Program {
             if !varies[i] || matches!(v.op, Op::Input(_)) {
                 continue;
             }
-            let code = select(v.op, &ir, &regs);
+            let code = select(v.op, ir, &regs);
             // Operands are read before the result is written, so their registers can be
             // reused at once.
             let mut released = [None; 3];
@@ -402,6 +412,11 @@ fn select(op: Op, ir: &FormulaIr, regs: &[Reg]) -> Code {
         Op::AbsRe(a) => Code::AbsRe(r(a)),
         Op::NthRoot(a, b, c) => Code::NthRoot(r(a), r(b), r(c)),
         Op::Random(a, site) => Code::Random(r(a), site),
+        Op::SquareAdd(a, b) => Code::SquareAdd(r(a), r(b)),
+        Op::MulAdd(a, b, c) if real(b) => Code::MulRealAdd(r(a), r(b), r(c)),
+        Op::MulAdd(a, b, c) if real(a) => Code::MulRealAdd(r(b), r(a), r(c)),
+        Op::MulAdd(a, b, c) => Code::MulAdd(r(a), r(b), r(c)),
+        Op::AddTimesI(a, b) => Code::AddTimesI(r(a), r(b)),
         Op::Constant(_) | Op::Input(_) | Op::Powi(..) => {
             unreachable!("not an executable operation")
         }
@@ -468,6 +483,12 @@ impl<const L: usize, const R: usize> Machine<L, R> {
                     }
                     out
                 }
+                Code::SquareAdd(a, b) => r(a).zip(r(b), |a, b| a.square().add(b)),
+                Code::MulAdd(a, b, c) => r(a).zip(r(b), Complex::mul).zip(r(c), Complex::add),
+                Code::MulRealAdd(a, b, c) => {
+                    r(a).zip(r(b), Complex::mul_real).zip(r(c), Complex::add)
+                }
+                Code::AddTimesI(a, b) => r(a).zip(r(b), Complex::add_times_i),
                 Code::Random(a, site) => {
                     let (a, c) = (r(a), r(REG_C));
                     let seed = self.seed ^ u64::from(site);
