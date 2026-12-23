@@ -29,6 +29,7 @@ mod lexer;
 mod lower;
 mod math;
 mod parser;
+mod real;
 #[cfg(test)]
 mod tests;
 mod vm;

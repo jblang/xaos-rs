@@ -1,6 +1,6 @@
 # User formula compiler
 
-- **Status:** Partially completed (phase 1 and steps 1–2 of phase 2 are written, see [results](#results))
+- **Status:** Partially completed (phase 1 and steps 1–3 of phase 2 are written, see [results](#results))
 - **XaoS references:** `XaoS/src/sffe/*`, the SFFE section of `XaoS/src/engine/formulas.cpp`, `uih_sffeset` in `XaoS/src/ui-hlp/ui_helper.cpp`, and the [User Formulas wiki page](https://github.com/xaos-project/XaoS/wiki/User-Formulas)
 - **Dependencies:** [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md)
 - **Follow-up:** [Autodiff perturbation compiler](autodiff-perturbation-compiler.md) holds the detailed design for phase 3. [Formula file compatibility](formula-file-compatibility.md) covers Ultra Fractal and Fractint files
@@ -318,6 +318,25 @@ Frame times at 800×600 with 500 iterations and cycle detection, on all threads 
 | `sin(z)+c` | 5.1 ms | 5.2 ms | 1.3 ms | 1.3 ms |
 
 The gain is smaller than in the prototype, which measured only the interpreter, mostly on long orbits. Testing all lanes at once for repeated values didn't help. Zooming with a built-in formula takes the same time as before. Not yet measured on x86-64 or in the browser.
+
+**Phase 2, step 3 (2026-12-23):** The browser build uses its own vectorized functions, in `real.rs`. Native builds keep the system library, because the new functions made whole frames slower on an Apple M3.
+
+- **Functions:** `exp`, `log`, `sqrt`, powers, and all trigonometric and hyperbolic functions, but not their inverses or `rtni`. They use only basic arithmetic. Extreme values fall back to the library.
+- **Accuracy:** The real functions stay within 2 units in the last place of the system library in tests. The complex functions agree within a relative error of 1e-13, and powers within 1e-12, at all combinations of about 100 ordinary and extreme parts. Every platform runs these tests. Images can differ from desktop in single pixels.
+
+Interpreter speed as WebAssembly with SIMD, in Safari's engine on an Apple M3, in million steps per second:
+
+| Formula | Library | New functions |
+| --- | --- | --- |
+| `c*z*log(z)` | 17 | 69 |
+| `tan(z)*c` | 30 | 69 |
+| `exp(z)+c` | 38 | 84 |
+| `cosh(z^3+c)sinh(z^1.2)+c` | 4.9 | 10.8 |
+| `sin(z)+c` | 31 | 47 |
+| `z^2+c` | 571 | 545 |
+| `(abs(re(z))+i*abs(im(z)))^2+c` | 213 | 198 |
+
+On the M3 itself, single functions took between 0.6 and 1.1 times as long as Apple's library, but a frame of `sin(z)+c` took 5.8 ms instead of 5.2 ms. One likely reason is that points that have already escaped still cost full work in vector code. The system libraries on Windows and Linux may be slower, so run `function_speed` on the Intel or AMD machine before settling this for x86-64.
 
 ## Outside this plan
 

@@ -77,7 +77,8 @@ The [plan](plans/user-formula-compiler.md) covers native code and deep zoom, whi
 | [formula_compiler/lexer.rs](../crates/xaos-core/src/formula_compiler/lexer.rs), [parser.rs](../crates/xaos-core/src/formula_compiler/parser.rs) | Tokens with source positions, and a Pratt parser that builds a flat syntax tree. |
 | [formula_compiler/lower.rs](../crates/xaos-core/src/formula_compiler/lower.rs) | Name and argument checks, and translation into `FormulaIr`. |
 | [formula_compiler/ir.rs](../crates/xaos-core/src/formula_compiler/ir.rs) | `FormulaIr`: typed operations in static single assignment form, with constant folding, sharing of repeated values, and fusing of operation pairs for the interpreter. |
-| [formula_compiler/math.rs](../crates/xaos-core/src/formula_compiler/math.rs) | The only definition of each complex operation, shared by folding and evaluation. |
+| [formula_compiler/math.rs](../crates/xaos-core/src/formula_compiler/math.rs) | The only definition of each complex operation, shared by folding and evaluation. The browser build switches to faster versions of most functions. |
+| [formula_compiler/real.rs](../crates/xaos-core/src/formula_compiler/real.rs) | Vectorized `exp`, `ln`, sine, cosine, hyperbolic functions and arctangent for the browser build. |
 | [formula_compiler/vm.rs](../crates/xaos-core/src/formula_compiler/vm.rs) | Register interpreter for one point, four or eight, without allocation during evaluation. |
 | [formula_compiler/error.rs](../crates/xaos-core/src/formula_compiler/error.rs) | Errors with a kind and a source range. |
 

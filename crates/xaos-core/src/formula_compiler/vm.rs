@@ -23,7 +23,7 @@
 
 use super::error::FormulaErrorKind;
 use super::ir::{FormulaIr, Function, Input, Op, ValueType};
-use super::math::{random, Complex};
+use super::math::{self, random, Complex};
 
 type Reg = u8;
 
@@ -60,7 +60,7 @@ impl<const L: usize> Lanes<L> {
     }
 
     #[inline(always)]
-    fn map(self, f: impl Fn(Complex) -> Complex) -> Self {
+    pub(super) fn map(self, f: impl Fn(Complex) -> Complex) -> Self {
         let mut out = Self::ZERO;
         for lane in 0..L {
             out.set(lane, f(self.get(lane)));
@@ -69,7 +69,7 @@ impl<const L: usize> Lanes<L> {
     }
 
     #[inline(always)]
-    fn zip(self, b: Self, f: impl Fn(Complex, Complex) -> Complex) -> Self {
+    pub(super) fn zip(self, b: Self, f: impl Fn(Complex, Complex) -> Complex) -> Self {
         let mut out = Self::ZERO;
         for lane in 0..L {
             out.set(lane, f(self.get(lane), b.get(lane)));
@@ -365,6 +365,11 @@ impl Program {
             }
             for lane in 0..L {
                 let inside = norm[lane] < bailout_sq;
+                if math::USE_FAST_FUNCTIONS && !self.arithmetic && !inside {
+                    // The other lanes still run. An ordinary value keeps this one from
+                    // needing the slow functions for extreme values.
+                    m.regs[usize::from(REG_Z)].set(lane, Complex::ONE);
+                }
                 if active[lane] && !inside {
                     active[lane] = false;
                     remaining -= 1;
@@ -488,8 +493,8 @@ impl<const L: usize, const R: usize> Machine<L, R> {
                 Code::Neg(a) => r(a).map(Complex::neg),
                 Code::Square(a) => r(a).map(Complex::square),
                 Code::PowerReciprocal(a) => r(a).map(Complex::power_reciprocal),
-                Code::Pow(a, b) => r(a).zip(r(b), Complex::pow),
-                Code::Call(f, a) => r(a).map(|z| f.apply(z)),
+                Code::Pow(a, b) => math::pow(r(a), r(b)),
+                Code::Call(f, a) => math::call(f, r(a)),
                 Code::Re(a) => r(a).map(|z| Complex::real(z.re)),
                 Code::Im(a) => r(a).map(|z| Complex::real(z.im)),
                 Code::Abs(a) => r(a).map(|z| Complex::real(z.modulus())),

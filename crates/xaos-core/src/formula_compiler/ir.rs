@@ -25,7 +25,8 @@
 
 use std::collections::HashMap;
 
-use super::math::Complex;
+use super::math::{call, Complex};
+use super::vm::Lanes;
 
 /// Index of the operation that defines a value.
 pub type ValueId = u32;
@@ -65,27 +66,8 @@ pub enum Function {
 }
 
 impl Function {
-    #[inline]
     pub(super) fn apply(self, z: Complex) -> Complex {
-        match self {
-            Self::Exp => z.exp(),
-            Self::Ln => z.ln(),
-            Self::Log2 => z.log2(),
-            Self::Log10 => z.log10(),
-            Self::Sqrt => z.sqrt(),
-            Self::Sin => z.sin(),
-            Self::Cos => z.cos(),
-            Self::Tan => z.tan(),
-            Self::Cot => z.cot(),
-            Self::Sinh => z.sinh(),
-            Self::Cosh => z.cosh(),
-            Self::Tanh => z.tanh(),
-            Self::Coth => z.coth(),
-            Self::Asin => z.asin(),
-            Self::Acos => z.acos(),
-            Self::Atan => z.atan(),
-            Self::Acot => z.acot(),
-        }
+        call(self, Lanes::<1>::splat(z)).get(0)
     }
 }
 

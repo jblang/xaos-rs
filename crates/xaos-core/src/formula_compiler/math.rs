@@ -20,9 +20,14 @@
 //!
 //! This is the only definition of each operation. The interpreter, constant folding and
 //! any native code generator must produce exactly these results, so don't reorder the
-//! arithmetic for speed in one place only.
+//! arithmetic for speed in one place only. The browser build uses its own faster versions
+//! of most functions, which agree with the others to about 15 digits.
 
 use core::f64::consts::{FRAC_PI_2, LN_10, LN_2, TAU};
+
+use super::ir::Function;
+use super::real::{self, Mask, Reals};
+use super::vm::Lanes;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Complex {
@@ -143,30 +148,33 @@ impl Complex {
         Self::new(radius * angle.cos(), radius * angle.sin())
     }
 
-    pub(super) fn exp(self) -> Self {
+    pub(super) fn pow(self, b: Self) -> Self {
+        pow(Lanes::<1>::splat(self), Lanes::splat(b)).get(0)
+    }
+
+    fn system_exp(self) -> Self {
         Self::polar(self.re.exp(), self.im)
     }
 
-    pub(super) fn ln(self) -> Self {
+    fn system_ln(self) -> Self {
         Self::new(self.re.hypot(self.im).ln(), self.arg())
     }
 
-    pub(super) fn pow(self, b: Self) -> Self {
+    fn system_pow(self, b: Self) -> Self {
         if self.is_zero() {
             return if b.is_zero() { Self::ONE } else { Self::ZERO };
         }
         if b == Self::ONE {
             return self;
         }
-        let log = self.ln();
+        let log = self.system_ln();
         Self::polar(
             (log.re * b.re - b.im * log.im).exp(),
             log.im * b.re + b.im * log.re,
         )
     }
 
-    /// Principal square root. Negative real numbers have a positive imaginary root.
-    pub(super) fn sqrt(self) -> Self {
+    fn system_sqrt(self) -> Self {
         if self.is_zero() {
             return Self::ZERO;
         }
@@ -188,28 +196,28 @@ impl Complex {
         )
     }
 
-    pub(super) fn sin(self) -> Self {
+    fn system_sin(self) -> Self {
         Self::new(
             self.re.sin() * self.im.cosh(),
             self.re.cos() * self.im.sinh(),
         )
     }
 
-    pub(super) fn cos(self) -> Self {
+    fn system_cos(self) -> Self {
         Self::new(
             self.re.cos() * self.im.cosh(),
             -(self.re.sin() * self.im.sinh()),
         )
     }
 
-    pub(super) fn sinh(self) -> Self {
+    fn system_sinh(self) -> Self {
         Self::new(
             self.re.sinh() * self.im.cos(),
             self.re.cosh() * self.im.sin(),
         )
     }
 
-    pub(super) fn cosh(self) -> Self {
+    fn system_cosh(self) -> Self {
         Self::new(
             self.re.cosh() * self.im.cos(),
             self.re.sinh() * self.im.sin(),
@@ -220,7 +228,7 @@ impl Complex {
     /// the hyperbolic functions would eventually overflow.
     const TAN_LIMIT: f64 = 300.0;
 
-    pub(super) fn tan(self) -> Self {
+    fn system_tan(self) -> Self {
         if self.im.abs() > Self::TAN_LIMIT {
             return Self::new(0.0, self.im.signum());
         }
@@ -229,7 +237,7 @@ impl Complex {
         Self::new(s * c / d, sh * self.im.cosh() / d)
     }
 
-    pub(super) fn cot(self) -> Self {
+    fn system_cot(self) -> Self {
         if self.im.abs() > Self::TAN_LIMIT {
             return Self::new(0.0, -self.im.signum());
         }
@@ -238,13 +246,13 @@ impl Complex {
         Self::new(s * c / d, -sh * self.im.cosh() / d)
     }
 
-    pub(super) fn tanh(self) -> Self {
-        let t = Self::new(-self.im, self.re).tan();
+    fn system_tanh(self) -> Self {
+        let t = Self::new(-self.im, self.re).system_tan();
         Self::new(t.im, -t.re)
     }
 
-    pub(super) fn coth(self) -> Self {
-        let t = Self::new(-self.im, self.re).cot();
+    fn system_coth(self) -> Self {
+        let t = Self::new(-self.im, self.re).system_cot();
         Self::new(-t.im, t.re)
     }
 
@@ -252,8 +260,8 @@ impl Complex {
     // points at ±1.
 
     pub(super) fn asin(self) -> Self {
-        let a = Self::ONE.sub(self).sqrt();
-        let b = Self::ONE.add(self).sqrt();
+        let a = Self::ONE.sub(self).system_sqrt();
+        let b = Self::ONE.add(self).system_sqrt();
         Self::new(
             self.re.atan2(a.re * b.re - a.im * b.im),
             (a.re * b.im - a.im * b.re).asinh(),
@@ -261,8 +269,8 @@ impl Complex {
     }
 
     pub(super) fn acos(self) -> Self {
-        let a = Self::ONE.sub(self).sqrt();
-        let b = Self::ONE.add(self).sqrt();
+        let a = Self::ONE.sub(self).system_sqrt();
+        let b = Self::ONE.add(self).system_sqrt();
         Self::new(2.0 * a.re.atan2(b.re), (b.re * a.im - b.im * a.re).asinh())
     }
 
@@ -282,12 +290,240 @@ impl Complex {
         Self::ONE.div(self).atan()
     }
 
-    pub(super) fn log2(self) -> Self {
-        self.ln().div_real(Self::real(LN_2))
+    fn system_log2(self) -> Self {
+        self.system_ln().div_real(Self::real(LN_2))
     }
 
-    pub(super) fn log10(self) -> Self {
-        self.ln().div_real(Self::real(LN_10))
+    fn system_log10(self) -> Self {
+        self.system_ln().div_real(Self::real(LN_10))
+    }
+}
+
+/// Results for ordinary values, and which of them are valid. The others need the `system`
+/// function.
+type Fast<const L: usize> = (Lanes<L>, Mask<L>);
+
+/// Fast versions of the functions, for all lanes at once.
+impl<const L: usize> Lanes<L> {
+    #[inline(always)]
+    fn parts(self) -> (Reals<L>, Reals<L>) {
+        (Reals(self.re), Reals(self.im))
+    }
+
+    #[inline(always)]
+    fn from_parts(re: Reals<L>, im: Reals<L>) -> Self {
+        Self { re: re.0, im: im.0 }
+    }
+
+    /// The squared modulus, and whether it neither overflowed nor lost digits.
+    #[inline(always)]
+    fn checked_norm(self) -> (Reals<L>, Mask<L>) {
+        let (x, y) = self.parts();
+        let norm = x * x + y * y;
+        let valid = Reals::splat(1e-290).less(norm).and(norm.at_most(1e290));
+        (norm, valid)
+    }
+
+    #[inline(always)]
+    fn fast_polar(log_radius: Reals<L>, angle: Reals<L>) -> Fast<L> {
+        let radius = real::exp(log_radius);
+        let (sin, cos) = real::sin_cos(angle);
+        let valid = log_radius.abs().at_most(real::EXP_LIMIT);
+        (
+            Self::from_parts(radius * cos, radius * sin),
+            valid.and(angle.abs().at_most(real::ANGLE_LIMIT)),
+        )
+    }
+
+    #[inline(always)]
+    fn fast_exp(self) -> Fast<L> {
+        let (x, y) = self.parts();
+        Self::fast_polar(x, y)
+    }
+
+    /// The logarithm divided by `base`, the natural logarithm of the wanted base.
+    #[inline(always)]
+    fn fast_log(self, base: f64) -> Fast<L> {
+        let (x, y) = self.parts();
+        let (norm, valid) = self.checked_norm();
+        let (re, im) = (real::ln(norm) * 0.5, real::atan2(y, x));
+        (Self::from_parts(re / base, im / base), valid)
+    }
+
+    #[inline(always)]
+    fn fast_pow(self, b: Self) -> Fast<L> {
+        let (log, valid) = self.fast_log(1.0);
+        let ((log_re, log_im), (re, im)) = (log.parts(), b.parts());
+        let (power, in_range) =
+            Self::fast_polar(log_re * re - im * log_im, log_im * re + im * log_re);
+        // The first power has to be exact.
+        let is_one = re.equals(1.0).and(im.equals(0.0));
+        (power, valid.and(in_range).and(is_one.not()))
+    }
+
+    #[inline(always)]
+    fn fast_sqrt(self) -> Fast<L> {
+        let (x, y) = self.parts();
+        let (norm, valid) = self.checked_norm();
+        let long = ((x.abs() + norm.sqrt()) * 0.5).sqrt();
+        let short = y.abs() / (long + long);
+        let left = x.less(Reals::splat(0.0));
+        let (re, im) = (left.select(short, long), left.select(long, short));
+        // On the branch cut, a negative zero counts as positive.
+        let below = y.less(Reals::splat(0.0));
+        (Self::from_parts(re, below.select(-im, im)), valid)
+    }
+
+    /// Sine and cosine of `x`, hyperbolic sine and cosine of `y`, and whether they are
+    /// valid.
+    #[inline(always)]
+    fn waves(x: Reals<L>, y: Reals<L>) -> ([Reals<L>; 4], Mask<L>) {
+        let ((sin, cos), (sinh, cosh)) = (real::sin_cos(x), real::sinh_cosh(y));
+        let valid = x.abs().at_most(real::ANGLE_LIMIT);
+        (
+            [sin, cos, sinh, cosh],
+            valid.and(y.abs().at_most(real::EXP_LIMIT)),
+        )
+    }
+
+    #[inline(always)]
+    fn fast_sin(self) -> Fast<L> {
+        let (x, y) = self.parts();
+        let ([sin, cos, sinh, cosh], valid) = Self::waves(x, y);
+        (Self::from_parts(sin * cosh, cos * sinh), valid)
+    }
+
+    #[inline(always)]
+    fn fast_cos(self) -> Fast<L> {
+        let (x, y) = self.parts();
+        let ([sin, cos, sinh, cosh], valid) = Self::waves(x, y);
+        (Self::from_parts(cos * cosh, -(sin * sinh)), valid)
+    }
+
+    #[inline(always)]
+    fn fast_sinh(self) -> Fast<L> {
+        let (x, y) = self.parts();
+        let ([sin, cos, sinh, cosh], valid) = Self::waves(y, x);
+        (Self::from_parts(sinh * cos, cosh * sin), valid)
+    }
+
+    #[inline(always)]
+    fn fast_cosh(self) -> Fast<L> {
+        let (x, y) = self.parts();
+        let ([sin, cos, sinh, cosh], valid) = Self::waves(y, x);
+        (Self::from_parts(cosh * cos, sinh * sin), valid)
+    }
+
+    /// The tangent, or the cotangent if `inverse`.
+    #[inline(always)]
+    fn fast_tan(x: Reals<L>, y: Reals<L>, inverse: bool) -> ([Reals<L>; 2], Mask<L>) {
+        let ([sin, cos, sinh, cosh], valid) = Self::waves(x, y);
+        let (long, im) = if inverse { (sin, -sinh) } else { (cos, sinh) };
+        let d = long * long + sinh * sinh;
+        (
+            [sin * cos / d, im * cosh / d],
+            valid.and(y.abs().at_most(Complex::TAN_LIMIT)),
+        )
+    }
+}
+
+/// Uses the system function for the lanes where the fast result is not valid.
+#[inline(always)]
+fn finish<const L: usize>(fast: Fast<L>, system: impl Fn(usize) -> Complex) -> Lanes<L> {
+    let (mut out, valid) = fast;
+    if !valid.all() {
+        for lane in 0..L {
+            if !valid.get(lane) {
+                out.set(lane, system(lane));
+            }
+        }
+    }
+    out
+}
+
+/// Whether to use the fast functions. In WebAssembly they take a quarter to two thirds of
+/// the time of the bundled library. The system library of an Apple M3 is about as fast by
+/// itself, and faster in whole frames, because escaped points cost it little.
+pub(super) const USE_FAST_FUNCTIONS: bool = cfg!(target_arch = "wasm32");
+
+#[inline(always)]
+pub(super) fn pow<const L: usize>(a: Lanes<L>, b: Lanes<L>) -> Lanes<L> {
+    if USE_FAST_FUNCTIONS {
+        fast_pow(a, b)
+    } else {
+        a.zip(b, Complex::system_pow)
+    }
+}
+
+#[inline(always)]
+pub(super) fn call<const L: usize>(function: Function, z: Lanes<L>) -> Lanes<L> {
+    if USE_FAST_FUNCTIONS {
+        fast_call(function, z)
+    } else {
+        z.map(|z| system_call(function, z))
+    }
+}
+
+fn system_call(function: Function, z: Complex) -> Complex {
+    match function {
+        Function::Exp => z.system_exp(),
+        Function::Ln => z.system_ln(),
+        Function::Log2 => z.system_log2(),
+        Function::Log10 => z.system_log10(),
+        Function::Sqrt => z.system_sqrt(),
+        Function::Sin => z.system_sin(),
+        Function::Cos => z.system_cos(),
+        Function::Tan => z.system_tan(),
+        Function::Cot => z.system_cot(),
+        Function::Sinh => z.system_sinh(),
+        Function::Cosh => z.system_cosh(),
+        Function::Tanh => z.system_tanh(),
+        Function::Coth => z.system_coth(),
+        Function::Asin => z.asin(),
+        Function::Acos => z.acos(),
+        Function::Atan => z.atan(),
+        Function::Acot => z.acot(),
+    }
+}
+
+/// Not inlined, so that each interpreter variant shares one copy.
+#[inline(never)]
+fn fast_pow<const L: usize>(a: Lanes<L>, b: Lanes<L>) -> Lanes<L> {
+    finish(a.fast_pow(b), |lane| a.get(lane).system_pow(b.get(lane)))
+}
+
+/// Not inlined, so that each interpreter variant shares one copy.
+#[inline(never)]
+fn fast_call<const L: usize>(function: Function, z: Lanes<L>) -> Lanes<L> {
+    let run = |fast: Fast<L>| finish(fast, |lane| system_call(function, z.get(lane)));
+    let (x, y) = z.parts();
+    match function {
+        Function::Exp => run(z.fast_exp()),
+        Function::Ln => run(z.fast_log(1.0)),
+        Function::Log2 => run(z.fast_log(LN_2)),
+        Function::Log10 => run(z.fast_log(LN_10)),
+        Function::Sqrt => run(z.fast_sqrt()),
+        Function::Sin => run(z.fast_sin()),
+        Function::Cos => run(z.fast_cos()),
+        Function::Sinh => run(z.fast_sinh()),
+        Function::Cosh => run(z.fast_cosh()),
+        Function::Tan | Function::Cot => {
+            let inverse = function == Function::Cot;
+            let ([re, im], valid) = Lanes::fast_tan(x, y, inverse);
+            run((Lanes::from_parts(re, im), valid))
+        }
+        // tanh(z) = -i tan(iz), and coth(z) = i cot(iz).
+        Function::Tanh => {
+            let ([re, im], valid) = Lanes::fast_tan(-y, x, false);
+            run((Lanes::from_parts(im, -re), valid))
+        }
+        Function::Coth => {
+            let ([re, im], valid) = Lanes::fast_tan(-y, x, true);
+            run((Lanes::from_parts(-im, re), valid))
+        }
+        Function::Asin | Function::Acos | Function::Atan | Function::Acot => {
+            z.map(|z| system_call(function, z))
+        }
     }
 }
 
@@ -307,4 +543,108 @@ pub(super) fn mix(v: u64) -> u64 {
     let v = (v ^ (v >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     let v = (v ^ (v >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     v ^ (v >> 31)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FUNCTIONS: [Function; 17] = [
+        Function::Exp,
+        Function::Ln,
+        Function::Log2,
+        Function::Log10,
+        Function::Sqrt,
+        Function::Sin,
+        Function::Cos,
+        Function::Tan,
+        Function::Cot,
+        Function::Sinh,
+        Function::Cosh,
+        Function::Tanh,
+        Function::Coth,
+        Function::Asin,
+        Function::Acos,
+        Function::Atan,
+        Function::Acot,
+    ];
+
+    /// Every combination of parts, four at a time.
+    fn points() -> impl Iterator<Item = Lanes<4>> {
+        let mut parts = vec![
+            0.0,
+            1e-200,
+            1e-9,
+            1.0,
+            299.0,
+            301.0,
+            709.0,
+            1e7,
+            1e200,
+            f64::INFINITY,
+        ];
+        parts.extend((1..40).map(|i| f64::from(i) * 0.137));
+        let signed: Vec<f64> = parts
+            .iter()
+            .flat_map(|&v| [v, -v])
+            .chain([f64::NAN])
+            .collect();
+        let all: Vec<Complex> = signed
+            .iter()
+            .flat_map(|&re| signed.iter().map(move |&im| Complex::new(re, im)))
+            .collect();
+        (0..all.len()).map(move |i| {
+            let mut z = Lanes::ZERO;
+            for lane in 0..4 {
+                z.set(lane, all[(i + lane * 997) % all.len()]);
+            }
+            z
+        })
+    }
+
+    fn assert_close(a: Complex, b: Complex, tolerance: f64, what: impl Fn() -> String) {
+        let same = |a: f64, b: f64| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan());
+        let near = (a.re - b.re).hypot(a.im - b.im) <= tolerance * b.re.hypot(b.im);
+        assert!(
+            (same(a.re, b.re) && same(a.im, b.im)) || near,
+            "{}: {a:?}, not {b:?}",
+            what()
+        );
+    }
+
+    #[test]
+    fn fast_functions_match_the_system_library() {
+        for z in points() {
+            for function in FUNCTIONS {
+                let fast = fast_call(function, z);
+                for lane in 0..4 {
+                    let z = z.get(lane);
+                    assert_close(fast.get(lane), system_call(function, z), 1e-13, || {
+                        format!("{function:?} of {z:?}")
+                    });
+                    let one = fast_call(function, Lanes::<1>::splat(z)).get(0);
+                    let bits = |v: f64| if v.is_nan() { 0 } else { v.to_bits() };
+                    assert_eq!(bits(one.re), bits(fast.get(lane).re));
+                    assert_eq!(bits(one.im), bits(fast.get(lane).im));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fast_powers_match_the_system_library() {
+        for exponent in [[0.0, 0.0], [1.0, 0.0], [1.2, 0.0], [-2.5, 0.3], [40.0, 1.0]] {
+            let b = Complex::new(exponent[0], exponent[1]);
+            for z in points() {
+                let fast = fast_pow(z, Lanes::splat(b));
+                for lane in 0..4 {
+                    let z = z.get(lane);
+                    // A power multiplies the rounding error of the logarithm.
+                    assert_close(fast.get(lane), z.system_pow(b), 1e-12, || {
+                        format!("{z:?}^{b:?}")
+                    });
+                }
+            }
+        }
+    }
 }
