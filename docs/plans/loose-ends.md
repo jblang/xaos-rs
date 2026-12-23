@@ -1,7 +1,7 @@
 # Loose ends
 
 - **Date:** 2026-12-22
-- **Status:** Open (nothing here is started)
+- **Status:** Open (12 is done)
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
@@ -19,7 +19,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [8](#8-some-shortcuts-dont-reach-the-studio) | Some shortcuts don't reach the studio | Probable bug | Read in studio and egui code, not reproduced |
 | [9](#9-settled-retries-trace-formulas-that-boundary-tracing-excludes) | Settled retries trace formulas that boundary tracing excludes | Possible bug | Read in code, no bad image seen |
 | [10](#10-browser-studio-details) | Browser studio details | Bugs | Read in code |
-| [12](#12-tutorial-translations-bury-the-scripts) | Tutorial translations bury the scripts | Cleanup | Counted |
+| [12](#12-tutorial-translations-bury-the-scripts) | Tutorial translations bury the scripts | Cleanup | Fixed 2026-12-23 |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -123,6 +123,6 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 
 **Problem:** Each tutorial caption is a dictionary of 29 languages inside the script, so most of a tutorial is translations. `julia.js` has 897 lines, or 309 with English only. The same captions are also repeated: the tutorials have 791, but only 377 different texts.
 
-**Suggested fix:** Write captions in plain English and look up translations by that text in a separate file. Scripts could still bring their own dictionary. Text without a translation appears in English, and a test should keep checking that bundled tutorials cover every language.
+**Fix (2026-12-23):** Tutorials contain plain English captions. Each other language has a `locales/<code>/tutorials.json` that maps the English text to its translation, and scripts can still pass their own dictionary. The maintainer approved doing this before the tutorial refactoring, so that the [XaoS importer](javascript-scene-format.md#xaos-files) doesn't have to handle translations.
 
-**When:** After the [tutorial refactoring](javascript-scene-format.md#tutorial-refactoring), which removes most of the repeated captions. The maintainer deferred this on 2026-12-23.
+**Evidence:** No caption had two different translations, so the English text works as the key. A comparison with the previous scripts found every caption unchanged in all 29 languages, and no other line changed. A test checks that every language has every caption and nothing unused.

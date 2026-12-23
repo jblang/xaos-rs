@@ -18,6 +18,7 @@ XAOS_TUTORIAL = ROOT / "XaoS" / "tutorial"
 XAOS_CATALOGS = ROOT / "XaoS" / "catalogs"
 OUT_EXAMPLES = ROOT / "crates" / "xaos-desktop" / "assets" / "examples"
 OUT_TUTORIALS = ROOT / "crates" / "xaos-desktop" / "assets" / "tutorials"
+LOCALES = ROOT / "crates" / "xaos-desktop" / "locales"
 OUT_RS = ROOT / "crates" / "xaos-desktop" / "src" / "bundled_assets.rs"
 
 FORMULAS = {
@@ -897,14 +898,9 @@ def convert_tutorial(xaf_path: Path, catalogs: dict[str, dict[str, str]]):
             opts = f'pos: {js_str(text_pos)}, align: {js_str(text_align)}'
             if subtitle_color:
                 opts += f', color: {js_str(subtitle_color)}'
-            translations = catalogs.get(key)
-            if translations:
-                lines.append("overlay.setSubtitle({")
-                for lang, val in translations.items():
-                    lines.append(f"  {js_str(lang)}: {js_str(val)},")
-                lines.append(f"}}, {{ {opts} }});")
-            else:
-                lines.append(f'overlay.setSubtitle({js_str(key)}, {{ {opts} }});')
+            # Captions are English here. The studio looks up translations by that text.
+            text = catalogs.get(key, {}).get("en", key)
+            lines.append(f'overlay.setSubtitle({js_str(text)}, {{ {opts} }});')
         elif cmd == "text" and args:
             txt = sym_str(args[0])
             opts = f'pos: {js_str(text_pos)}, align: {js_str(text_align)}'
@@ -958,27 +954,29 @@ def convert_tutorial(xaf_path: Path, catalogs: dict[str, dict[str, str]]):
 
 
 def load_existing_subtitle_translations() -> dict[str, dict[str, str]]:
-    """Preserves all 29-language subtitle dicts already embedded in OUT_TUTORIALS/*.js."""
-    preserved: dict[str, dict[str, str]] = {}
-    if not OUT_TUTORIALS.exists():
-        return preserved
-    pattern = re.compile(r"overlay\.setSubtitle\(\{(\s*.*?)\},\s*\{", re.DOTALL)
-    entry_re = re.compile(r'"([^"]+)"\s*:\s*("(?:\\.|[^"\\])*")')
-    for js_file in sorted(OUT_TUTORIALS.glob("*.js")):
-        text = js_file.read_text(encoding="utf-8")
-        for m in pattern.finditer(text):
-            d: dict[str, str] = {}
-            for em in entry_re.finditer(m.group(1)):
-                lang = em.group(1)
-                try:
-                    val = json.loads(em.group(2))
-                except json.JSONDecodeError:
-                    continue
-                d[lang] = val
-            en_val = d.get("en")
-            if en_val and len(d) >= len(preserved.get(en_val, {})):
-                preserved[en_val] = d
-    return preserved
+    """Reads locales/*/tutorials.json as {English text: {lang: translation}}."""
+    existing: dict[str, dict[str, str]] = {}
+    for path in sorted(LOCALES.glob("*/tutorials.json")):
+        for en_text, val in json.loads(path.read_text(encoding="utf-8")).items():
+            existing.setdefault(en_text, {})[path.parent.name] = val
+    return existing
+
+
+def write_subtitle_translations(catalogs: dict[str, dict[str, str]], scripts: list[str]):
+    """Writes the captions that the tutorials use, in order, to each locales/*/tutorials.json."""
+    by_text = {trans["en"]: trans for trans in catalogs.values() if "en" in trans}
+    used = {}
+    for script in scripts:
+        for m in re.finditer(r'overlay\.setSubtitle\(("(?:\\.|[^"\\])*")', script):
+            text = json.loads(m.group(1))
+            if text in by_text:
+                used[text] = by_text[text]
+    for path in sorted(LOCALES.iterdir()):
+        if not path.is_dir() or path.name == "en-US":
+            continue
+        translated = {en: trans[path.name] for en, trans in used.items() if path.name in trans}
+        content = json.dumps(translated, ensure_ascii=False, indent=2) + "\n"
+        (path / "tutorials.json").write_text(content, encoding="utf-8")
 
 
 def main():
@@ -990,7 +988,7 @@ def main():
     OUT_EXAMPLES.mkdir(parents=True, exist_ok=True)
     OUT_TUTORIALS.mkdir(parents=True, exist_ok=True)
 
-    # Preserve existing 29-language subtitle translations before cleaning tutorials.
+    # Many translations exist only here, not in the original catalogs.
     existing_subs = load_existing_subtitle_translations()
 
     # Clean previously generated files
@@ -1074,6 +1072,7 @@ def main():
             catalogs[key] = merged
 
     tutorials = []
+    scripts = []
     for path in sorted(XAOS_TUTORIAL.glob("*.xaf")):
         if safe_id(path.stem) not in allowed_tutorials:
             continue
@@ -1081,6 +1080,8 @@ def main():
         out_file = OUT_TUTORIALS / f"{slug}.js"
         out_file.write_text(content, encoding="utf-8")
         tutorials.append((slug, title, "tutorial", out_file.name))
+        scripts.append(content)
+    write_subtitle_translations(catalogs, scripts)
 
     rs = [
         "// SPDX-License-Identifier: GPL-2.0-or-later",

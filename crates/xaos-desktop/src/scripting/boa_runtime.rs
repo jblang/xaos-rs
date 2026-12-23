@@ -43,7 +43,7 @@ use xaos_core::scripting::{
 };
 use xaos_core::viewport::Viewport;
 
-use crate::i18n::Localizer;
+use crate::i18n::{translate_caption, Localizer};
 
 const MAX_LOG_ENTRIES: usize = 500;
 const LOOP_ITERATION_LIMIT: u64 = 200_000;
@@ -1825,7 +1825,8 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
 
     fn resolve_localized_text(val: &JsValue, ctx: &mut Context) -> JsResult<String> {
         if val.is_string() {
-            return Ok(val.to_string(ctx)?.to_std_string_escaped());
+            let text = val.to_string(ctx)?.to_std_string_escaped();
+            return with_bridge(|b| Ok(translate_caption(&b.cached_locale, &text).to_string()));
         }
         if let Some(obj) = val.as_object() {
             let locale = with_bridge(|b| Ok(b.cached_locale.clone()))?;
@@ -2847,50 +2848,42 @@ mod tests {
     }
 
     #[test]
-    fn all_tutorial_subtitle_dicts_cover_all_supported_languages() {
+    fn tutorial_captions_are_translated_into_every_language() {
         use crate::bundled_assets::BUNDLED_TUTORIALS;
-        use crate::i18n::SUPPORTED_LOCALES;
+        use crate::i18n::{captions_for, SUPPORTED_LOCALES};
+        use std::collections::BTreeSet;
+        use xaos_core::scene::JsonValue;
 
-        let expected_langs: Vec<&str> = SUPPORTED_LOCALES
-            .iter()
-            .map(|info| if info.code == "en-US" { "en" } else { info.code })
-            .collect();
-
-        let mut total_dicts = 0usize;
+        // Formulas and command listings read the same in every language.
+        let is_code = |text: &str| {
+            text.is_empty()
+                || text.starts_with("z=")
+                || text.starts_with("\n(")
+                || (text.starts_with("z^") && !text.contains(' '))
+        };
+        let mut captions = BTreeSet::new();
         for tut in BUNDLED_TUTORIALS {
-            let mut rest = tut.content;
-            while let Some(idx) = rest.find("overlay.setSubtitle({\n") {
-                let after = &rest[idx + "overlay.setSubtitle({\n".len()..];
+            for after in tut.content.split("overlay.setSubtitle(").skip(1) {
                 let end = after
-                    .find("\n}, ")
-                    .unwrap_or_else(|| panic!("unterminated subtitle dict in {}", tut.id));
-                let body = &after[..end];
-                let mut found_keys = std::collections::BTreeSet::new();
-                for line in body.lines() {
-                    let trimmed = line.trim();
-                    if let Some(after_q) = trimmed.strip_prefix('"') {
-                        if let Some((lang, _)) = after_q.split_once("\": ") {
-                            found_keys.insert(lang);
-                        }
-                    }
+                    .find(", { pos:")
+                    .unwrap_or_else(|| panic!("unexpected subtitle call in {}", tut.id));
+                let parsed = JsonValue::parse(&after[..end])
+                    .unwrap_or_else(|e| panic!("subtitle in {} is not a string: {e}", tut.id));
+                let text = parsed.as_str().expect("subtitle text").to_string();
+                if !is_code(&text) {
+                    captions.insert(text);
                 }
-                for lang in &expected_langs {
-                    assert!(
-                        found_keys.contains(lang),
-                        "tutorial {} subtitle #{} missing language '{}'",
-                        tut.id,
-                        total_dicts,
-                        lang
-                    );
-                }
-                total_dicts += 1;
-                rest = &after[end..];
             }
         }
-        assert!(
-            total_dicts > 750,
-            "expected >750 subtitle dicts after pruning unlinked tutorials, got {total_dicts}"
-        );
+        assert!(captions.len() > 350, "only {} captions found", captions.len());
+
+        for info in SUPPORTED_LOCALES.iter().filter(|info| info.code != "en-US") {
+            let translated: BTreeSet<_> = captions_for(info.code).keys().cloned().collect();
+            let missing: Vec<_> = captions.difference(&translated).collect();
+            assert!(missing.is_empty(), "{} lacks captions: {missing:?}", info.code);
+            let unused: Vec<_> = translated.difference(&captions).collect();
+            assert!(unused.is_empty(), "{} has unused captions: {unused:?}", info.code);
+        }
 
         let mset = crate::bundled_assets::find_bundled_tutorial("mset").expect("mset");
         let en_text = "Undoubtedly the most famous fractal is..";

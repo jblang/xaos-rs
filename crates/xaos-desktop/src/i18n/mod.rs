@@ -22,7 +22,11 @@
 #[cfg(feature = "i18n")]
 use fluent_bundle::{concurrent::FluentBundle, FluentResource};
 #[cfg(feature = "i18n")]
+use std::{collections::HashMap, sync::OnceLock};
+#[cfg(feature = "i18n")]
 use unic_langid::LanguageIdentifier;
+#[cfg(feature = "i18n")]
+use xaos_core::scene::JsonValue;
 
 /// Metadata for a supported studio locale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +102,78 @@ fn ftl_source_for(code: &str) -> &'static str {
         "zh-TW" => include_str!("../../locales/zh-TW/main.ftl"),
         _ => include_str!("../../locales/en-US/main.ftl"),
     }
+}
+
+/// Tutorial captions of one language as a JSON object from English text to translation.
+/// English has none, because the tutorials themselves contain it.
+#[cfg(feature = "i18n")]
+fn captions_source_for(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "ar" => include_str!("../../locales/ar/tutorials.json"),
+        "bn" => include_str!("../../locales/bn/tutorials.json"),
+        "cs" => include_str!("../../locales/cs/tutorials.json"),
+        "de" => include_str!("../../locales/de/tutorials.json"),
+        "es" => include_str!("../../locales/es/tutorials.json"),
+        "fr" => include_str!("../../locales/fr/tutorials.json"),
+        "he" => include_str!("../../locales/he/tutorials.json"),
+        "hi" => include_str!("../../locales/hi/tutorials.json"),
+        "hu" => include_str!("../../locales/hu/tutorials.json"),
+        "hy" => include_str!("../../locales/hy/tutorials.json"),
+        "id" => include_str!("../../locales/id/tutorials.json"),
+        "is" => include_str!("../../locales/is/tutorials.json"),
+        "it" => include_str!("../../locales/it/tutorials.json"),
+        "ja" => include_str!("../../locales/ja/tutorials.json"),
+        "ko" => include_str!("../../locales/ko/tutorials.json"),
+        "nl" => include_str!("../../locales/nl/tutorials.json"),
+        "pl" => include_str!("../../locales/pl/tutorials.json"),
+        "pt" => include_str!("../../locales/pt/tutorials.json"),
+        "ro" => include_str!("../../locales/ro/tutorials.json"),
+        "ru" => include_str!("../../locales/ru/tutorials.json"),
+        "sk" => include_str!("../../locales/sk/tutorials.json"),
+        "sr" => include_str!("../../locales/sr/tutorials.json"),
+        "sv" => include_str!("../../locales/sv/tutorials.json"),
+        "tr" => include_str!("../../locales/tr/tutorials.json"),
+        "uk" => include_str!("../../locales/uk/tutorials.json"),
+        "vi" => include_str!("../../locales/vi/tutorials.json"),
+        "zh" => include_str!("../../locales/zh/tutorials.json"),
+        "zh-TW" => include_str!("../../locales/zh-TW/tutorials.json"),
+        _ => return None,
+    })
+}
+
+/// Parses each language's captions the first time they are needed.
+#[cfg(feature = "i18n")]
+pub(crate) fn captions_for(code: &'static str) -> &'static HashMap<String, String> {
+    static CAPTIONS: [OnceLock<HashMap<String, String>>; SUPPORTED_LOCALES.len()] =
+        [const { OnceLock::new() }; SUPPORTED_LOCALES.len()];
+    let index = SUPPORTED_LOCALES
+        .iter()
+        .position(|info| info.code == code)
+        .unwrap_or(0);
+    CAPTIONS[index].get_or_init(|| {
+        let parsed = captions_source_for(code).and_then(|text| JsonValue::parse(text).ok());
+        let Some(JsonValue::Object(entries)) = parsed else {
+            return HashMap::new();
+        };
+        entries
+            .into_iter()
+            .filter_map(|(english, translation)| match translation {
+                JsonValue::String(text) => Some((english, text)),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+/// Translates a tutorial caption, found by its English text. Unknown text stays as it is.
+pub fn translate_caption<'a>(locale: &str, english: &'a str) -> &'a str {
+    #[cfg(feature = "i18n")]
+    if let Some(translation) = captions_for(normalize_locale(locale)).get(english) {
+        return translation;
+    }
+    #[cfg(not(feature = "i18n"))]
+    let _ = locale;
+    english
 }
 
 /// Normalizes an OS or user-supplied locale tag into one of [`SUPPORTED_LOCALES`].

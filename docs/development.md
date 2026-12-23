@@ -106,9 +106,11 @@ Start with a similar feature and follow it through the [module map](architecture
 
 For new text, add the key to every [`main.ftl`](../crates/xaos-desktop/locales) and look it up with an English fallback, such as `text_or("export-cancel", "Cancel export")`.
 
+Tutorials contain English captions. Each other language translates them in `locales/<code>/tutorials.json`, where the English text is the key. When you change a caption, change the key in all 28 files. A test reports missing and unused captions.
+
 For a new locale:
 
-1. In [i18n/mod.rs](../crates/xaos-desktop/src/i18n/mod.rs), add it to `SUPPORTED_LOCALES`, `ftl_source_for` and `normalize_locale`. Match regional and script variants, such as `zh-Hant`, before the plain language.
+1. In [i18n/mod.rs](../crates/xaos-desktop/src/i18n/mod.rs), add it to `SUPPORTED_LOCALES`, `ftl_source_for`, `captions_source_for` and `normalize_locale`. Match regional and script variants, such as `zh-Hant`, before the plain language.
 2. Translate every key. Add a system font in `install_fallback_fonts` if the script needs one, and check right-to-left layout where it applies.
 3. Add the language to every [tutorial subtitle](#tutorial-subtitles).
 4. Run `./dev test i18n` and `./dev test bundled_assets`. Switch languages in the running app. On macOS, `MenuBarController::rebuild` must refresh the native menu.
@@ -192,7 +194,7 @@ Investigate slower or noisy rows together with image parity, allocations and CPU
 ## Generated files
 
 - **Icon:** `./dev icon "path/to/saved.xaos.json"` renders both sizes, then replaces the bundled scene and PNGs. `./dev icon` alone regenerates them from the bundled scene. Check the 1024×1024 square and the padded transparent version, then rebuild the desktop binary.
-- **Examples and tutorials:** `python3 tools/convert_xaos_assets.py` clears and rebuilds the example JSON, the tutorial scripts and `bundled_assets.rs`. Put lasting changes in the generator. It reads existing subtitle translations first. Afterwards check that the unit tests in `bundled_assets.rs`, the pruned tutorial lists and the subtitle test thresholds survived.
+- **Examples and tutorials:** `python3 tools/convert_xaos_assets.py` clears and rebuilds the example JSON, the tutorial scripts and `bundled_assets.rs`. Put lasting changes in the generator. It keeps the caption translations in `locales/*/tutorials.json`, most of which aren't in the original catalogs. Afterwards check that the unit tests in `bundled_assets.rs`, the pruned tutorial lists and the subtitle test thresholds survived.
 - **Locales:** Never run `python3 tools/import_xaos_i18n.py` against the live `locales/` folder. It cuts `en-US/main.ftl` down to an old subset and restores keys that the tests reject. Import into a disposable folder and merge by hand.
 - **Credits:** `./dev credits` keeps the local introduction and copies the upstream list from the Contributors heading onward. Review the change to [CREDITS.md](../CREDITS.md).
 

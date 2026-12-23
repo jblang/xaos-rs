@@ -231,7 +231,7 @@ The header names the program and XaoS version, so `outcoloring 10` is never ambi
 
 ### Bundled files
 
-Use the importer to convert the 173 examples and 29 tutorials once more to the new API, keeping the existing translations. Then treat them as ordinary source files and delete the Python converter. Later improvements to tutorials no longer have to go through a generator. Move the tests that it writes into `bundled_assets.rs` to a normal test file.
+Use the importer to convert the 173 examples and 29 tutorials once more to the new API, keeping the captions exactly as they are, since [translations are found by the English text](loose-ends.md#12-tutorial-translations-bury-the-scripts). Then treat them as ordinary source files and delete the Python converter. Later improvements to tutorials no longer have to go through a generator. Move the tests that it writes into `bundled_assets.rs` to a normal test file.
 
 ## Implementation phases
 
@@ -254,7 +254,7 @@ Written on 2026-12-23 and waiting for review: the [declarations](../../types/dra
 - **Not tested:** the adapter used today's easing in place of ramps, and nothing has checked the declarations with a TypeScript compiler, since none is installed.
 - **Left out:** a scene that the original replaces before drawing it, and `(range 65536)`, which means the default adaptive guessing.
 
-**Translations** stay in the tutorials for now. The draft shows English only for easier review. Moving them to a separate file is [loose end 12](loose-ends.md#12-tutorial-translations-bury-the-scripts).
+**Translations** are no longer in the tutorials. They are looked up by the English text, see [loose end 12](loose-ends.md#12-tutorial-translations-bury-the-scripts).
 
 ### Tutorial changes
 
@@ -271,20 +271,19 @@ Changed captions need all 29 languages. Those translations will be machine-writt
 
 ### Tutorial refactoring
 
-The 29 converted tutorials have 49,420 lines, because XaoS's language had no loops, conditionals or functions. Measured on 2026-12-23:
+The 29 converted tutorials have 25,691 lines, because XaoS's language had no loops, conditionals or functions. Counts are from 2026-12-23. The line counts of single tutorials below were taken before the translations moved out, when the total was 49,420:
 
 | Repetition | Evidence | Replace with |
 | --- | --- | --- |
 | Combined tutorials copy the individual ones | `fractal`, `features`, `fmath` and `otherfr` have 22,816 lines and contain 23 other tutorials, complete except for a final cleanup line | Playlists: a menu entry that plays several tutorials in order, plus any introduction of its own |
 | `new30` shares most of its content with `features` | About three quarters matches | Shared sections, if a playlist can't express it |
-| Captions are repeated in 29 languages | 791 captions, 377 of them different | Mostly solved by playlists |
 | Geometry is listed line by line | `dimension`, `intro` and `escape` have 3,678 `addLine` calls, such as each edge of a Koch curve | Loops and recursive functions |
 | Similar pictures are set up one by one | Coloring modes, planes and palettes | A loop over a list of settings and captions |
 | Recorded mouse movements | `new40` and `anim` have many views and zoom targets a few hundredths of a second apart | One `morphView`, where it looks as good |
 
 Work in this order:
 
-1. **Playlists first.** They remove almost half the lines without changing any tutorial. Seeking and the progress bar must work across the whole list, and each tutorial must start from a known state.
+1. **Playlists first.** They remove many of the lines without changing any tutorial. Seeking and the progress bar must work across the whole list, and each tutorial must start from a known state.
 2. **Geometry**, starting with `dimension`.
 3. **Lists of settings**, then recorded movements one at a time.
 

@@ -3,70 +3,10 @@
 
 await xaos.reset();
 overlay.clearScreen();
-overlay.setSubtitle({
-  "en": "Autopilot",
-  "cs": "Autopilot",
-  "de": "Autopilot",
-  "es": "Piloto automático",
-  "fr": "Autopilote",
-  "hu": "Autopilot\n(Robotpilóta)",
-  "it": "Pilota automatico",
-  "pt": "Piloto automático",
-  "ro": "Pilot automat",
-  "ru": "Автопилот",
-  "ar": "الطيار الآلي",
-  "bn": "অটোপাইলট",
-  "he": "טייס אוטומטי",
-  "hi": "ऑटोपायलट",
-  "hy": "Ավտոպիլոտ",
-  "id": "Autopilot",
-  "is": "Sjálfstýring (Autopilot)",
-  "ja": "オートパイロット",
-  "ko": "자동 조종",
-  "nl": "Autopiloot",
-  "pl": "Autopilot",
-  "sk": "Autopilot",
-  "sr": "Аутопилот",
-  "sv": "Autopilot",
-  "tr": "Otopilot",
-  "uk": "Автопілот",
-  "vi": "Lái tự động (Autopilot)",
-  "zh": "自动驾驶",
-  "zh-TW": "自動導航（Autopilot）",
-}, { pos: "bottom", align: "center" });
+overlay.setSubtitle("Autopilot", { pos: "bottom", align: "center" });
 await sleep(4.000);
 overlay.clearScreen();
-overlay.setSubtitle({
-  "en": "If you are lazy, you\ncan enable autopilot to\nlet XaoS explore a fractal\nautomatically.",
-  "cs": "Ti línější můžou jednoduše\nzapnout autopilota a nechat\nXaoS zkoumat fraktál automaticky",
-  "de": "Wenn Sie faul sind, können Sie den\nAutopiloten einschalten und XaoS\ndas Fraktal automatisch erforschen\nlassen.",
-  "es": "Si eres un vago, puedes utilizar\nel piloto automático para permitir\nque XaoS explore un fractal automáticamente.",
-  "fr": "Si vous êtes paresseux, vous\npouvez activer le pilote automatique pour\nque XaoS explore les fractales\nautomatiquement.",
-  "hu": "A lusta felhasználók a robotpilóta\nsegítségével hátradőlve nézhetik a XaoS\nprogram automatikus fraktál-bejárását.",
-  "it": "Per le persone pigre è possibile\nabilitare il pilota automatico,\nper lasciare che XaoS esplori\nun frattale in maniera automatica.",
-  "pt": "Se estiver cansado, você\npode habilitar o piloto automático para\ndeixar que o XaoS explore um fractal\nautomaticamente.",
-  "ro": "Daca esti lenes, poti seta pilotul\nautomat pentru a lasa XaoS\nsa exploreze un fractal in mod\nautomat.",
-  "ru": "Если вам лень, вы можете\nвключить автопилот, чтобы\nXaoS автоматически исследовал\nфрактал.",
-  "ar": "إذا كنت كسولاً، يمكنك تفعيل\nالطيار الآلي ليدع XaoS يستكشف\nالفركتل تلقائياً.",
-  "bn": "অলস লাগলে অটোপাইলট চালু করে\nদিন, XaoS নিজে থেকেই\nফ্র্যাক্টাল ঘুরে দেখাবে।",
-  "he": "אם אתם עצלנים, תוכלו\nלהפעיל טייס אוטומטי כדי\nש-XaoS תחקור פרקטל\nבאופן אוטומטי.",
-  "hi": "यदि आप आलसी हैं, तो ऑटोपायलट\nचालू करें ताकि XaoS अपने आप\nफ्रैक्टल को एक्सप्लोर करे।",
-  "hy": "Եթե ալարում եք, կարող եք միացնել\nավտոպիլոտը, որ XaoS-ն ինքնուրույն\nուսումնասիրի ֆրակտալը։",
-  "id": "Jika Anda sedang malas, aktifkan\nautopilot agar XaoS menjelajahi fraktal\nsecara otomatis.",
-  "is": "Ef þú ert latur geturðu kveikt á\nsjálfstýringu til að láta XaoS kanna\nfraktal sjálfkrafa.",
-  "ja": "操作が面倒なときは、\nオートパイロットを有効にすれば\nXaoSが自動でフラクタルを探索します。",
-  "ko": "귀찮을 때는 자동 조종을 켜서\nXaoS가 프랙탈을 자동으로 탐험하게\n할 수 있습니다.",
-  "nl": "Als je lui bent, kun je de autopiloot\ninschakelen zodat XaoS een fractal\nautomatisch verkent.",
-  "pl": "Jeśli jesteś leniwy, możesz włączyć\nautopilot, by XaoS automatycznie\neksplorował fraktal.",
-  "sk": "Ak ste leniví, môžete zapnúť\nautopilota a nechať XaoS skúmať\nfraktál automaticky.",
-  "sr": "Ако сте лењи, можете укључити\nаутопилота да XaoS сам\nистражује фрактал.",
-  "sv": "Om du är lat kan du aktivera\nautopilot och låta XaoS utforska\nen fraktal automatiskt.",
-  "tr": "Tembelseniz otopilotu açıp XaoS'un\nbir fraktalı otomatik olarak\nkeşfetmesine izin verebilirsiniz.",
-  "uk": "Якщо вам ліньки, можете ввімкнути\nавтопілот, щоб XaoS автоматично\nдосліджував фрактал.",
-  "vi": "Nếu lười, bạn có thể bật chế độ\nlái tự động để XaoS tự mình\nkhám phá phân hình.",
-  "zh": "如果你懒得动手，\n可以开启自动驾驶，\n让 XaoS 自动探索分形。",
-  "zh-TW": "如果您有點懶，可以啟用自動導航，\n讓 XaoS 自動探索碎形。",
-}, { pos: "bottom", align: "center" });
+overlay.setSubtitle("If you are lazy, you\ncan enable autopilot to\nlet XaoS explore a fractal\nautomatically.", { pos: "bottom", align: "center" });
 await overlay.textSleep();
 overlay.clearScreen();
 overlay.display();
@@ -296,103 +236,13 @@ await xaos.setContinuousZoom(0);
 await xaos.waitComplete();
 await xaos.reset();
 overlay.clearScreen();
-overlay.setSubtitle({
-  "en": "Fast Julia browsing mode",
-  "cs": "Režim pro výběr Juliovy množiny",
-  "de": "Schneller Julia-Suchmodus",
-  "es": "Modo de visionamiento de Julias\nmás veloz",
-  "fr": "Mode d'exploration rapide Julia",
-  "hu": "Gyors Julia-böngésző mód",
-  "it": "Modo di esplorazione Julia veloce",
-  "pt": "Modo rápido de navegação Julia",
-  "ro": "Modul de parcurgere rapida\na unei multimi Julia",
-  "ru": "Быстрый режим просмотра Жюлиа",
-  "ar": "وضع تصفّح Julia السريع",
-  "bn": "দ্রুত Julia ব্রাউজিং মোড",
-  "he": "מצב דפדוף ז'וליה מהיר",
-  "hi": "तेज़ जूलिया ब्राउज़िंग मोड",
-  "hy": "Julia-ի արագ դիտման ռեժիմ",
-  "id": "Mode jelajah Julia cepat",
-  "is": "Hraður Julia-skoðunarhamur",
-  "ja": "高速ジュリア閲覧モード",
-  "ko": "빠른 줄리아 탐색 모드",
-  "nl": "Snelle Julia-verkenmodus",
-  "pl": "Tryb szybkiego przeglądania Julii",
-  "sk": "Rýchly režim prehliadania Juliových množín",
-  "sr": "Брзи режим прегледа Јулијевих скупова",
-  "sv": "Snabbt Julia-bläddringsläge",
-  "tr": "Hızlı Julia gezinti kipi",
-  "uk": "Швидкий перегляд множин Жюліа",
-  "vi": "Chế độ duyệt nhanh Julia",
-  "zh": "快速 Julia 浏览模式",
-  "zh-TW": "快速茱莉亞瀏覽模式",
-}, { pos: "bottom", align: "center" });
+overlay.setSubtitle("Fast Julia browsing mode", { pos: "bottom", align: "center" });
 await overlay.textSleep();
 overlay.clearScreen();
-overlay.setSubtitle({
-  "en": "This mode lets you morph\nthe Julia set according to the\ncurrent seed.",
-  "cs": "V tomto režimu můžete měnit\nparametr Juliovy množiny plynule",
-  "de": "In diesem Modus können Sie den\nAnfangswert einer Juliamenge\ndurch eine Animation finden.",
-  "es": "Este modo te permite varias la\nsemilla del Julia.",
-  "fr": "Ce mode permet de faire varier\nla valeur initiale du Julia.",
-  "hu": "Ebben az üzemmódban a\nJulia-halmaz közvetlenül vizsgálható\na mag-pont interaktív választásával.",
-  "it": "Questo modo permette la trasformazione\ndell'insieme di Julia in accordo con\nil seme attuale.",
-  "pt": "Este modo permite transformar\no conjunto Julia de acordo com a\nsemente atual.",
-  "ro": "Acest mod iti da voie sa \"morph\"\nmultimea Julia in concordanta cu\nsamanta (valoarea initiala) curenta.",
-  "ru": "Этот режим позволяет вам\nизменять множество Жюлиа\nв соответствии с текущим зерном.",
-  "ar": "يتيح لك هذا الوضع تشكيل\nمجموعة Julia حسب\nالبذرة الحالية.",
-  "bn": "এই মোডে বর্তমান বীজ অনুযায়ী\nJulia সেটকে পরিবর্তন (morph)\nকরা যায়।",
-  "he": "מצב זה מאפשר לעצב את קבוצת\nז'וליה בהדרגה בהתאם\nלזרע הנוכחי.",
-  "hi": "यह मोड आपको वर्तमान सीड के अनुसार\nजूलिया सेट को सहजता से बदलने\nदेता है।",
-  "hy": "Այս ռեժիմը թույլ է տալիս փոխակերպել\nJulia բազմությունը՝ ըստ ընթացիկ\nսերմի։",
-  "id": "Mode ini membiarkan Anda mengubah bentuk\nhimpunan Julia sesuai benih saat ini.",
-  "is": "Þessi hamur leyfir þér að ummynda\nJulia-mengið eftir núverandi fræi.",
-  "ja": "このモードでは、現在のシードに\n応じてジュリア集合を滑らかに\n変形させることができます。",
-  "ko": "이 모드에서는 현재 시드에 따라\n줄리아 집합을 실시간으로\n변형할 수 있습니다.",
-  "nl": "In deze modus kun je de Julia-set\nvloeiend laten vervormen op basis van\nhet huidige zaadpunt.",
-  "pl": "Ten tryb pozwala przekształcać\nzbiór Julii zgodnie z bieżącym\nziarnem.",
-  "sk": "Tento režim vám umožňuje plynulo\nmeniť Juliovu množinu podľa\naktuálneho zárodku.",
-  "sr": "Овај режим вам омогућава да мењате\nоблик Јулијевог скупа према\nтренутном семену.",
-  "sv": "Detta läge låter dig förvandla\nJuliamängden efter det aktuella fröet.",
-  "tr": "Bu kip, geçerli tohuma göre Julia\nkümesini anlık olarak dönüştürmenizi\nsağlar.",
-  "uk": "Цей режим дозволяє змінювати\nмножину Жюліа відповідно до\nпоточного зерна.",
-  "vi": "Chế độ này cho phép bạn biến đổi\ntập Julia theo hạt giống hiện tại.",
-  "zh": "此模式让你根据当前种子\n实时变形浏览 Julia 集。",
-  "zh-TW": "這個模式讓您依據目前的種子點\n即時變形茱莉亞集合。",
-}, { pos: "bottom", align: "center" });
+overlay.setSubtitle("This mode lets you morph\nthe Julia set according to the\ncurrent seed.", { pos: "bottom", align: "center" });
 await overlay.textSleep();
 overlay.clearScreen();
-overlay.setSubtitle({
-  "en": "It is also useful as a preview of an\narea before you zoom in - because of\nthe thematic correspondence between\nthe Julia and the point you choose,\nyou can see the approximate theme\naround a point before you zoom in.",
-  "cs": "Díky podobnosti s okolím\nbodu v Mandelbrotově množině je také\njej možné použít jako preview bodu\npřed tím, než tam začnete zoomovat",
-  "de": "Er ist auch nützlich als eine Vorschau\nder Juliamenge, bevor Sie hineinzoomen.\nWegen des thematischen Zusammenhangs\nzwischen Juliamenge und der Umgebung\ndes gewählten Punktes können Sie das\nungefähre Aussehen im Voraus bestimmen.",
-  "es": "También es útil como una\nvisión previa antes de ampliarlo - debido a \nla correspondencia temática entre el Julia\ny el punto que elijas,  puedes ver el tema\naproximado alrededor del punto antes de\nampliarlo.",
-  "fr": "Il est aussi utile pour prévisualiser\nune zone avant de zoomer - parce que\ndans la correspondance thématique \nentre le Julia et le point que \nvous choisissez, vous pouvez voir \nle thème approximatif près d'un \npoint avant de zoomer.",
-  "hu": "A Julia-halmaz konkrét kirajzolása\nelőtt érdemes használni, mivel\nközelítőleg máris látható, hogy a kép\nmilyen témájú lesz belenagyítás után.",
-  "it": "È anche utile come anteprima di\nun'area prima dell'ingrandimento: a\ncausa della corrispondenza tematica tra\nl'insieme di Julia e il punto scelto,\nè possibile vedere il tema approssimato\nintorno ad un punto prima di ingrandire.",
-  "pt": "Ele também serve como uma previsão de uma\nárea antes da ampliação - por causa da\ncorrespondência temática entre\no Julia e o ponto escolhido,\nvocê visualiza o tema aproximado\nao redor do ponto antes de ampliá-lo.",
-  "ro": "Este folositor de asemenea si ca\navanpremiera a unei zone inainte sa\no maresti - din cauza corespondentei\ntematice intre Julia si punctul ales,\npoti vedea tema aproximtiva din jurul\nunui punct inainte sa maresti.",
-  "ru": "Это также полезно в качестве предварительного\nпросмотра области перед увеличением - из-за\nтематического соответствия между Жюлиа и\nвыбранной точкой вы можете увидеть\nприблизительную тему вокруг точки, прежде\nчем увеличивать масштаб.",
-  "ar": "وهو مفيد أيضاً لمعاينة منطقة\nقبل التكبير - فبسبب توافق الطابع\nبين Julia والنقطة المختارة،\nيمكنك رؤية الطابع التقريبي\nحول النقطة قبل التكبير.",
-  "bn": "জুম করার আগে এলাকার প্রাকদর্শন\nহিসেবেও এটি কাজের - নকশার মিলের\nকারণে জুমের আগেই বিন্দুটির চারপাশের\nসম্ভাব্য রূপ দেখা যায়।",
-  "he": "הוא שימושי גם כתצוגה מקדימה\nלפני התקרבות - בזכות הדמיון\nהמוטיבי בין ז'וליה לנקודה שבחרתם,\nאפשר לראות את הסגנון המשוער\nסביב הנקודה לפני שמתקרבים.",
-  "hi": "यह ज़ूम इन करने से पहले पूर्वावलोकन\nमें भी उपयोगी है - जूलिया और चुने गए\nबिंदु के थीम मेल के कारण आप ज़ूम से\nपहले ही आसपास की थीम देख सकते हैं।",
-  "hy": "Օգտակար է նաև նախադիտման համար.\nթեմատիկ համապատասխանության շնորհիվ\nկարող եք տեսնել կետի շրջակա թեման\nմինչև մոտեցնելը։",
-  "id": "Juga berguna sebagai pratinjau sebelum\nmemperbesar — berkat kesamaan tema,\nAnda bisa melihat gambaran di sekitar\ntitik sebelum zoom masuk.",
-  "is": "Hann er einnig gagnlegur til\nforskoðunar áður en þú þysjar inn –\nvegna þematengsla sérðu áætlað þema í\nkringum punkt áður en þysjað er.",
-  "ja": "ズーム前のプレビューにも便利です。\nシード点とジュリア集合には\nテーマの対応関係があるため、\nズーム前にその付近の大まかな\n雰囲気を確認できます。",
-  "ko": "확대 전에 영역을 미리 볼 때도\n유용합니다. 줄리아 집합과 선택한 점\n사이에 주제 대응이 있으므로, 확대 전에\n대략적인 분위기를 확인할 수 있습니다.",
-  "nl": "Het is ook handig als voorproefje vóór\nhet inzoomen: door het thematische\nverband zie je het thema rond een punt\nal voordat je inzoomt.",
-  "pl": "Przydaje się też jako podgląd obszaru\nprzed przybliżeniem — dzięki zgodności\nmotywu między zbiorem Julii a wybranym\npunktem zobaczysz przybliżony motyw\nzanim przybliżysz.",
-  "sk": "Hodí sa aj ako náhľad oblasti pred\npriblížením – vďaka tematickej\nsúvislosti medzi Juliovou množinou\na zvoleným bodom uvidíte približný\nmotív okolia ešte pred priblížením.",
-  "sr": "Користан је и као преглед области\nпре зумирања – због тематске везе\nизмеђу Јулијевог скупа и изабране\nтачке, видите приближну тему околине\nпре него што зумирате.",
-  "sv": "Det är också användbart som\nförhandsvisning innan du zoomar in –\ngenom den tematiska kopplingen ser\ndu det ungefärliga temat kring en\npunkt innan du zoomar.",
-  "tr": "Yakınlaşmadan önce bir bölgeyi ön\nizlemek için de kullanışlıdır; tema\nilişkisi sayesinde yakınlaşmadan önce\no noktanın civarındaki temayı\ngörebilirsiniz.",
-  "uk": "Він також зручний для попереднього\nперегляду ділянки перед наближенням:\nчерез тематичну відповідність між\nЖюліа та точкою ви побачите приблизний\nмотив іще до збільшення.",
-  "vi": "Nó cũng hữu ích để xem trước một vùng\ntrước khi phóng to - nhờ sự tương ứng\nchủ đề giữa Julia và điểm bạn chọn,\nbạn thấy trước dáng vẻ quanh điểm đó.",
-  "zh": "它也适合在放大前预览某个区域——\n由于 Julia 集与所选点之间存在主题\n对应关系，你在放大前就能大致\n看到该点周围的风格。",
-  "zh-TW": "它也適合在放大前先預覽某個區域——\n由於茱莉亞集合與選取點之間\n存在主題上的對應關係，\n放大前就能先窺見該點周圍的大致主題。",
-}, { pos: "bottom", align: "center" });
+overlay.setSubtitle("It is also useful as a preview of an\narea before you zoom in - because of\nthe thematic correspondence between\nthe Julia and the point you choose,\nyou can see the approximate theme\naround a point before you zoom in.", { pos: "bottom", align: "center" });
 await overlay.textSleep();
 overlay.display();
 await xaos.setView({ x: "-0.75", y: "0", span: 2.500000000000e+00 });
@@ -406,37 +256,7 @@ await xaos.morphJulia({ re: "-1.7721656976744186704", im: "0" }, { duration: 3.0
 await sleep(1.000);
 await xaos.setFastJulia(false);
 overlay.clearScreen();
-overlay.setSubtitle({
-  "en": "Image rotation",
-  "cs": "Rotace obrazu",
-  "de": "Bildrotation",
-  "es": "Rotación de la imagen",
-  "fr": "Défilement d'images",
-  "hu": "Képforgatás",
-  "it": "Rotazione dell'immagine",
-  "pt": "Rotação de imagem",
-  "ro": "Rotirea imaginilor",
-  "ru": "Поворот изображения",
-  "ar": "تدوير الصورة",
-  "bn": "ছবি ঘোরানো",
-  "he": "סיבוב תמונה",
-  "hi": "छवि घुमाव",
-  "hy": "Պատկերի պտտում",
-  "id": "Rotasi gambar",
-  "is": "Snúningur mynda",
-  "ja": "画像の回転",
-  "ko": "이미지 회전",
-  "nl": "Afbeeldingsrotatie",
-  "pl": "Obrót obrazu",
-  "sk": "Otáčanie obrazu",
-  "sr": "Ротација слике",
-  "sv": "Bildrotation",
-  "tr": "Görüntü döndürme",
-  "uk": "Обертання зображення",
-  "vi": "Xoay ảnh",
-  "zh": "图像旋转",
-  "zh-TW": "影像旋轉",
-}, { pos: "bottom", align: "center" });
+overlay.setSubtitle("Image rotation", { pos: "bottom", align: "center" });
 await overlay.textSleep();
 overlay.display();
 await xaos.setFilter("rotate", true);
@@ -447,37 +267,7 @@ await Promise.all([
 ]);
 await xaos.setFilter("rotate", false);
 await xaos.setPalette({ cycleEnabled: false });
-overlay.setSubtitle({
-  "en": "Color cycling",
-  "cs": "Rotace palety",
-  "de": "Palettenrotation",
-  "es": "Color cíclico",
-  "fr": "Défilement de couleurs",
-  "hu": "Színforgatás",
-  "it": "Ciclo dei colori",
-  "pt": "Alteração de cor",
-  "ro": "Ciclarea culorilor",
-  "ru": "Цвет зацикливания",
-  "ar": "تدوير الألوان",
-  "bn": "কালার সাইক্লিং",
-  "he": "החלפת צבעים מחזורית",
-  "hi": "रंग साइक्लिंग",
-  "hy": "Գույների ցիկլային փոփոխություն",
-  "id": "Siklus warna",
-  "is": "Litahringrás",
-  "ja": "カラーサイクリング（色循環）",
-  "ko": "색상 순환",
-  "nl": "Kleurcyclus",
-  "pl": "Cykliczna zmiana kolorów",
-  "sk": "Cyklovanie farieb",
-  "sr": "Циклирање боја",
-  "sv": "Färgvandring",
-  "tr": "Renk döngüsü",
-  "uk": "Циклічна зміна кольорів",
-  "vi": "Xoay vòng màu",
-  "zh": "颜色循环",
-  "zh-TW": "色彩循環",
-}, { pos: "bottom", align: "center" });
+overlay.setSubtitle("Color cycling", { pos: "bottom", align: "center" });
 await overlay.textSleep();
 overlay.display();
 await xaos.setFilter("palette", true);
@@ -488,37 +278,7 @@ await xaos.setPalette({ cycleEnabled: false });
 await sleep(1.000);
 await xaos.setFilter("palette", false);
 overlay.clearScreen();
-overlay.setSubtitle({
-  "en": "Bailout",
-  "de": "Fluchtradius",
-  "hu": "Kilépési teszt",
-  "it": "Bailout",
-  "pt": "Bailout",
-  "ro": "Salvare (bailout)",
-  "ru": "Спасение",
-  "ar": "حد الهروب (Bailout)",
-  "bn": "বেইলআউট (Bailout)",
-  "cs": "Bailout",
-  "es": "Bailout",
-  "fr": "Bailout",
-  "he": "סף בריחה (Bailout)",
-  "hi": "बेलआउट",
-  "hy": "Դուրսբերման շեմ (Bailout)",
-  "id": "Bailout",
-  "is": "Flóttagildi (Bailout)",
-  "ja": "ベイルアウト（脱出判定値）",
-  "ko": "탈출 값 (Bailout)",
-  "nl": "Bailout",
-  "pl": "Wartość ucieczki (bailout)",
-  "sk": "Bailout (hranica úniku)",
-  "sr": "Bailout (граница бекства)",
-  "sv": "Flyktvärde (Bailout)",
-  "tr": "Kaçış eşiği (Bailout)",
-  "uk": "Поріг втечі (bailout)",
-  "vi": "Ngưỡng thoát (Bailout)",
-  "zh": "逃逸值 (Bailout)",
-  "zh-TW": "逃逸半徑（Bailout）",
-}, { pos: "bottom", align: "center" });
+overlay.setSubtitle("Bailout", { pos: "bottom", align: "center" });
 await overlay.textSleep();
 overlay.display();
 await xaos.setPalette({ preset: 0, phase: 0.0000 });
@@ -526,37 +286,7 @@ await xaos.setFormula("mandel");
 await xaos.setBailout(4.0);
 await xaos.setColoring({ out: "smooth" });
 await xaos.setView({ x: "-0.75", y: "0", span: 2.500000000000e+00 });
-overlay.setSubtitle({
-  "en": "That's the Mandelbrot set with an\noutcoloring mode 'smooth.'",
-  "de": "Das ist die Mandelbrotmenge unter\nVerwendung der äußeren Färbung Smooth.",
-  "hu": "A képen a Mandelbrot-halmaz látható\n'smooth' külső színezéssel.",
-  "it": "Questo è l'insieme di Mandelbrot con un\nmodo di colorazione esterna \"uniforme\".",
-  "pt": "Esse é o conjunto Mandelbrot com um\nmodo de cor externa 'suave.'",
-  "ro": "Aceasta este multimea Mandelbrot\ncu modul de colorare exterioara 'neted.'",
-  "ru": "Это множество Мандельброта с режимом «плавного» окрашивания снаружи.",
-  "ar": "هذه مجموعة Mandelbrot مع\nوضع التلوين الخارجي 'smooth'.",
-  "bn": "এটি 'smooth' আউট-কালারিং মোডে\nMandelbrot সেট।",
-  "cs": "Toto je Mandelbrotova množina\ns vnějším vybarvením 'smooth'.",
-  "es": "Este es el conjunto Mandelbrot con\nel modo de coloreado exterior 'smooth'.",
-  "fr": "Voici l'ensemble de Mandelbrot avec\nun mode de coloration extérieure\n« smooth ».",
-  "he": "זו קבוצת מנדלברוט עם מצב\nהצביעה החיצוני 'smooth'.",
-  "hi": "यह बाहरी रंग मोड 'smooth' के साथ\nमैंडलब्रॉट सेट है।",
-  "hy": "Սա Mandelbrot-ի բազմությունն է՝\n'smooth' արտաքին գունավորմամբ։",
-  "id": "Itu adalah himpunan Mandelbrot dengan\nmode pewarnaan luar 'smooth'.",
-  "is": "Þetta er Mandelbrot-mengið með ytri\nlitunaraðferðinni „smooth“.",
-  "ja": "外側カラーリングを「smooth」にした\nマンデルブロ集合です。",
-  "ko": "외부 채색 모드 'smooth'를 적용한\n만델브로트 집합입니다.",
-  "nl": "Dat is de Mandelbrot-verzameling met\nde buitenkleurmodus 'smooth'.",
-  "pl": "To zbiór Mandelbrota z trybem\nkolorowania zewnętrznego 'smooth'.",
-  "sk": "Toto je Mandelbrotova množina\ns režimom vonkajšieho farbenia „smooth“.",
-  "sr": "Ово је Манделбротов скуп са\nспољашњим режимом бојења 'smooth'.",
-  "sv": "Detta är Mandelbrotmängden med yttre\nfärgläggningsläget ’smooth’.",
-  "tr": "Bu, 'smooth' dış renklendirme kipinde\nMandelbrot kümesidir.",
-  "uk": "Це множина Мандельброта з режимом\nзовнішнього розфарбування 'smooth'.",
-  "vi": "Đây là tập Mandelbrot với chế độ\ntô màu ngoài 'smooth'.",
-  "zh": "这是使用“smooth”外部着色\n模式的 Mandelbrot 集。",
-  "zh-TW": "這是套用「平滑（smooth）」\n外部著色模式的曼德布洛特集合。",
-}, { pos: "bottom", align: "center" });
+overlay.setSubtitle("That's the Mandelbrot set with an\noutcoloring mode 'smooth.'", { pos: "bottom", align: "center" });
 await overlay.textSleep();
 overlay.display();
 await xaos.setPalette({ preset: 0, phase: 0.0000 });
@@ -564,71 +294,11 @@ await xaos.setFormula("mandel");
 await xaos.setBailout(64.0);
 await xaos.setColoring({ out: "smooth" });
 await xaos.setView({ x: "-0.75", y: "0", span: 2.500000000000e+00 });
-overlay.setSubtitle({
-  "en": "By increasing bailout to 64, you get\nmore balanced color transitions.",
-  "de": "Vergrößert man den Fluchtradius auf 64,\nerhält man ausgeglichenere\nFarbübergänge.",
-  "hu": "Ha a kilépési értéket 64-re állítjuk,\na színátmenetek finomabbak.",
-  "it": "Incrementando a 64 il valore di bailout,\notteniamo una variazione graduale\ndel colore.",
-  "pt": "Ampliando o valor para 64, obtemos\ntransições de cores mais balanceadas.",
-  "ro": "Prin marirea valorii de salvare\n(bailout) la 64, obtii\ntranzitii mai echilibrate de culoare.",
-  "ru": "Увеличив спасение до 64, вы получите\nболее сбалансированные цветовые\nпереходы.",
-  "ar": "بزيادة حد الهروب إلى 64، تحصل\nعلى انتقالات لونية أكثر توازناً.",
-  "bn": "বেইলআউট 64-এ বাড়ালে আরও\nসুষম রঙের রূপান্তর পাওয়া যায়।",
-  "cs": "Zvýšením hodnoty bailout na 64\nzískáte vyváženější barevné přechody.",
-  "es": "Al aumentar bailout a 64, obtienes\ntransiciones de color más\nequilibradas.",
-  "fr": "En augmentant le bailout à 64,\nvous obtenez des transitions de\ncouleurs plus équilibrées.",
-  "he": "על ידי הגדלת סף הבריחה ל-64,\nתקבלו מעברי צבע מאוזנים יותר.",
-  "hi": "बेलआउट को बढ़ाकर 64 करने पर अधिक\nसंतुलित रंग संक्रमण मिलते हैं।",
-  "hy": "Bailout-ը 64 դարձնելով՝ ստանում եք\nավելի հավասարակշռված անցումներ։",
-  "id": "Dengan menaikkan bailout ke 64, Anda\nmendapat gradasi warna lebih seimbang.",
-  "is": "Með því að hækka flóttagildið í 64\nfærðu jafnari litaskil.",
-  "ja": "ベイルアウト値を64に上げると、\n色の移り変わりがより自然になります。",
-  "ko": "탈출 값을 64로 올리면\n색 전환이 더 균형 잡혀집니다.",
-  "nl": "Door bailout te verhogen naar 64 krijg\nje evenwichtigere kleurovergangen.",
-  "pl": "Zwiększając wartość ucieczki do 64,\nuzyskasz bardziej zrównoważone\nprzejścia kolorów.",
-  "sk": "Zvýšením hodnoty bailout na 64\nzískate vyváženejšie prechody farieb.",
-  "sr": "Повећањем bailout-а на 64 добијате\nуједначеније прелазе боја.",
-  "sv": "Genom att öka flyktvärdet till 64\nfår du mer balanserade färgövergångar.",
-  "tr": "Kaçış eşiğini 64'e çıkarınca daha\ndengeli renk geçişleri elde edersiniz.",
-  "uk": "Збільшивши поріг втечі до 64,\nви отримаєте більш збалансовані\nколірні переходи.",
-  "vi": "Khi tăng ngưỡng thoát lên 64, bạn có\ncác chuyển màu cân đối hơn.",
-  "zh": "把逃逸值提高到 64 后，\n颜色过渡会更加均衡。",
-  "zh-TW": "把逃逸半徑提高到 64，\n就能獲得更均衡的色彩過渡。",
-}, { pos: "bottom", align: "center" });
+overlay.setSubtitle("By increasing bailout to 64, you get\nmore balanced color transitions.", { pos: "bottom", align: "center" });
 await overlay.textSleep();
 overlay.display();
 overlay.clearScreen();
-overlay.setSubtitle({
-  "en": "For most fractal types different bailout\nvalues result in similar fractals.",
-  "de": "Bei den meisten Fraktaltypen ergeben\nsich bei verschiedenen Werten für den\nFluchtradius ähnliche Fraktale.",
-  "hu": "A legtöbb fraktál csak kevéssé\nölt más formát, ha a kilépési értéket\nmegváltoztatjuk.",
-  "it": "Per quasi tutti i frattali, diversi\nvalori di bailout danno frattali simili.",
-  "pt": "Para a maioria dos fractais,\nvalores diferentes\nresultam em fractais similares.",
-  "ro": "Pentru majoritatea tipurilor de\nfractali, valori diferite de salvare\n(bailout) dau ca rezultat fractali\nasemanatori.",
-  "ru": "Для большинства типов фракталов\nразные значения спасения приводят\nк схожим фракталам.",
-  "ar": "في معظم أنواع الفركتلات، تعطي\nقيم الهروب المختلفة فركتلات متشابهة.",
-  "bn": "অধিকাংশ ফ্র্যাক্টাল ধরনের জন্য ভিন্ন\nবেইলআউট মানে একই রকম ফ্র্যাক্টাল আসে।",
-  "cs": "U většiny typů fraktálů dávají různé\nhodnoty bailout podobné fraktály.",
-  "es": "Para la mayoría de los fractales,\ndiferentes valores de bailout dan\nfractales similares.",
-  "fr": "Pour la plupart des types de fractales,\ndifférentes valeurs de bailout donnent\ndes fractales similaires.",
-  "he": "ברוב סוגי הפרקטלים, ערכי בריחה\nשונים נותנים פרקטלים דומים.",
-  "hi": "अधिकतर फ्रैक्टल प्रकारों में अलग\nबेलआउट मान से समान फ्रैक्टल बनते हैं।",
-  "hy": "Ֆրակտալների մեծ մասի համար տարբեր\nbailout արժեքները տալիս են նման\nֆրակտալներ։",
-  "id": "Untuk sebagian besar jenis fraktal,\nnilai bailout berbeda menghasilkan\nfraktal yang serupa.",
-  "is": "Fyrir flestar fraktaltegundir gefa\nólík flóttagildi svipaða fraktala.",
-  "ja": "たいていのフラクタルでは、ベイルアウト値が\n違っても似た形になりますが、",
-  "ko": "대부분의 프랙탈은 탈출 값이 달라도\n비슷한 모양이 나옵니다.",
-  "nl": "Voor de meeste fractaltypes geven\nandere bailout-waarden soortgelijke\nfractals.",
-  "pl": "Dla większości fraktali różne wartości\nucieczki dają podobne obrazy.",
-  "sk": "Pri väčšine fraktálov vedú rôzne\nhodnoty bailout k podobným tvarom.",
-  "sr": "Код већине типова фрактала различите\nвредности bailout-а дају сличне\nфрактале.",
-  "sv": "För de flesta fraktaltyper ger olika\nflyktvärden liknande fraktaler.",
-  "tr": "Çoğu fraktal türünde farklı kaçış\ndeğerleri benzer fraktallar verir.",
-  "uk": "Для більшості типів фракталів різні\nпороги втечі дають схожі фрактали.",
-  "vi": "Với hầu hết loại phân hình, giá trị\nngưỡng thoát khác nhau vẫn cho hình\ntương tự.",
-  "zh": "对大多数分形类型来说，\n不同的逃逸值产生的分形都差不多。",
-  "zh-TW": "對大多數碎形類型而言，\n不同的逃逸半徑會產生類似的碎形。",
-}, { pos: "bottom", align: "center" });
+overlay.setSubtitle("For most fractal types different bailout\nvalues result in similar fractals.", { pos: "bottom", align: "center" });
 await overlay.textSleep();
 overlay.display();
 await xaos.setPalette({ preset: 0, phase: 0.0000 });
@@ -645,37 +315,7 @@ await xaos.setJuliaMode(true);
 await xaos.setJuliaPreviewSeed({ re: "-0.6", im: "1.1" });
 await xaos.setPlane("mu");
 await xaos.setView({ x: "0", y: "0", span: 2.500000000000e+00 });
-overlay.setSubtitle({
-  "en": "That's not true for Barnsley fractals.",
-  "de": "Dies gilt nicht für Barnsley Fraktale.",
-  "hu": "A Barnsley-fraktálokra ez\nazonban nem igaz.",
-  "it": "Questo non vale\nper i frattali di Barnsley.",
-  "pt": "Isso não vale para os Barnsley.",
-  "ro": "Acest lucru nu este adevarat pentru\nfractalii Barnsley.",
-  "ru": "Это не относится к фракталам Барнсли.",
-  "ar": "لكن هذا لا ينطبق على فركتلات Barnsley.",
-  "bn": "Barnsley ফ্র্যাক্টালের ক্ষেত্রে তা সত্য নয়।",
-  "cs": "To ale neplatí pro\nBarnsleyho fraktály.",
-  "es": "Eso no es cierto para los\nfractales de Barnsley.",
-  "fr": "Ce n'est pas vrai pour les fractales\nde Barnsley.",
-  "he": "אבל זה לא נכון לגבי פרקטלי בארנסלי.",
-  "hi": "बार्न्सली फ्रैक्टल के लिए यह सही\nनहीं है।",
-  "hy": "Դա ճիշտ չէ Barnsley ֆրակտալների\nհամար։",
-  "id": "Hal itu tidak berlaku bagi fraktal\nBarnsley.",
-  "is": "Það á ekki við um Barnsley-fraktala.",
-  "ja": "バーンズリー・フラクタルでは\nそうではありません。",
-  "ko": "하지만 반슬리 프랙탈은\n그렇지 않습니다.",
-  "nl": "Dat geldt niet voor Barnsley-fractals.",
-  "pl": "Nie dotyczy to jednak fraktali Barnsleya.",
-  "sk": "To však neplatí pre Barnsleyho fraktály.",
-  "sr": "То не важи за Барнслијеве фрактале.",
-  "sv": "Det gäller inte för Barnsleyfraktaler.",
-  "tr": "Barnsley fraktallarında ise bu geçerli\ndeğildir.",
-  "uk": "Це не стосується фракталів Барнслі.",
-  "vi": "Điều đó không đúng với phân hình Barnsley.",
-  "zh": "但 Barnsley 分形并非如此。",
-  "zh-TW": "但巴恩斯利碎形並非如此。",
-}, { pos: "bottom", align: "center" });
+overlay.setSubtitle("That's not true for Barnsley fractals.", { pos: "bottom", align: "center" });
 await xaos.setBailout(0.2);
 await xaos.waitComplete();
 await xaos.setBailout(0.4);
@@ -726,36 +366,6 @@ await xaos.setBailout(4.8);
 await xaos.waitComplete();
 await overlay.textSleep();
 overlay.clearScreen();
-overlay.setSubtitle({
-  "en": "The end.",
-  "cs": "Konec",
-  "de": "Ende",
-  "es": "Fin",
-  "fr": "-=- Fin -=-",
-  "hu": "Vége.",
-  "it": "Fine.",
-  "pt": "Fim.",
-  "ro": "Sfarsit.",
-  "ru": "Конец.",
-  "ar": "النهاية.",
-  "bn": "সমাপ্ত।",
-  "he": "הסוף.",
-  "hi": "समाप्त।",
-  "hy": "Վերջ։",
-  "id": "Selesai.",
-  "is": "Endir.",
-  "ja": "おわり。",
-  "ko": "끝.",
-  "nl": "Het einde.",
-  "pl": "Koniec.",
-  "sk": "Koniec.",
-  "sr": "Крај.",
-  "sv": "Slut.",
-  "tr": "Son.",
-  "uk": "Кінець.",
-  "vi": "Hết.",
-  "zh": "完。",
-  "zh-TW": "結束。",
-}, { pos: "bottom", align: "center" });
+overlay.setSubtitle("The end.", { pos: "bottom", align: "center" });
 await sleep(4.000);
 overlay.display();

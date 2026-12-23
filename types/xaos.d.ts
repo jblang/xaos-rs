@@ -85,6 +85,10 @@ declare global {
     alpha?: number;
   }
 
+  /**
+   * Text to show. A string that matches a bundled tutorial caption appears in the interface
+   * language. For your own translations, pass an object such as `{ en: "Hello", es: "Hola" }`.
+   */
   type LocalizedText = string | Record<string, string>;
 
   const ease: {

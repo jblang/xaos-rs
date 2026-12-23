@@ -224,7 +224,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | --- | --- |
 | [crates/xaos-desktop/assets/examples/](../crates/xaos-desktop/assets/examples) | 159 bundled `.xaos.json` example scenes converted from XaoS. |
 | [crates/xaos-desktop/assets/tutorials/](../crates/xaos-desktop/assets/tutorials) | 29 bundled `.js` interactive tutorials converted from XaoS `.xaf` files. |
-| [crates/xaos-desktop/locales/](../crates/xaos-desktop/locales) | 29 Fluent translation directories (`main.ftl`). |
+| [crates/xaos-desktop/locales/](../crates/xaos-desktop/locales) | 29 translation directories: `main.ftl` holds the interface text, and `tutorials.json` maps English tutorial captions to their translations. English has only `main.ftl`. |
 | [tools/convert_xaos_assets.py](../tools/convert_xaos_assets.py) | Offline importer converting upstream `XaoS/` `.xpf`/`.xaf` files to `.xaos.json` and `.js`. |
 | [tools/import_xaos_i18n.py](../tools/import_xaos_i18n.py) | Offline importer converting upstream Qt `.ts` translations to Fluent `.ftl` bundles. |
 | [Type declarations](../types/xaos.d.ts) | TypeScript type declarations documenting the embedded `xaos.*` JavaScript API. |
