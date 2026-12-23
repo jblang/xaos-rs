@@ -9,7 +9,30 @@
 
 ## Follow-up
 
-Work is on the `javascript-scene-format` branch. The API is a draft, and the application doesn't use it yet. Next:
+Work is on the `javascript-scene-format` branch. The API is a draft, and the application doesn't use it yet.
+
+**On hold (decided 2026-12-23):** phase 2 waits until `user-formula-compiler` is merged into `main`, but not until the whole formula plan is finished. That branch adds typed formulas to scenes, recordings and scripts, which phase 2 rewrites. The review below doesn't have to wait.
+
+**Start reading here:** [positions and animations](#positions-are-json-animations-are-javascript), [API cleanup](#api-cleanup), then the draft files in step 1. The [embeddable canvas](embeddable-canvas.md) plan can wait.
+
+### Before phase 2: merge the formula branch
+
+`./dev check`, `lint` and `web-check` passed on `d487396` on 2026-12-23. These manual checks remain:
+
+```bash
+git worktree add --detach ../xaos-rs-formulas user-formula-compiler
+cd ../xaos-rs-formulas
+./dev run --zoom-to -0.7451580912923720817985245806515183082177268321 -0.1125749429183770344951578017081572097495400151 5e-38
+```
+
+1. **Deep zoom:** let the command above finish, then zoom in and out and rotate. Look for blocks, seams, speckles, wrong colors and slow stretches.
+2. **Ordinary zoom:** try Mandelbrot, Burning Ship, Newton and a Julia set. Pan and resize.
+3. **Typed formula:** enter `z^3-z+c`, undo and redo, save and reopen the scene, and open its copied link.
+4. **Browser:** run `./dev web` open <http://127.0.0.1:8080>, repeat step 2, then enter a typed formula, undo and redo. Saving files and copying links don't work there yet. To test loading, drop a scene saved on desktop onto the canvas.
+
+After merging, bring this branch up to date with `main`. Expect a conflict in the [roadmap](README.md), where both branches changed the priorities. Loose end 11 comes from the formula branch and 12 from this one, so keep both. Remove the extra checkout with `git worktree remove ../xaos-rs-formulas`.
+
+### Next steps
 
 1. **Review the draft:** the maintainer reads the [declarations](../../types/draft/xaos.d.ts) and the [Julia tutorial](../../types/draft/julia.xaos). Open questions:
    - Is it clear that `selectFormula` acts like choosing a formula in the application, while `setScene({ formula })` changes only the formula?
@@ -21,9 +44,7 @@ Work is on the `javascript-scene-format` branch. The API is a draft, and the app
    - Do `addBox`, `moveSeed` and the loops make the tutorial easier to follow?
 2. **Fix the draft:** apply the review, and turn the `xaos` and `overlay` globals into named interfaces for the [embeddable canvas](embeddable-canvas.md).
 3. **Check what is untested:** compile the declarations with TypeScript, and compare ramps with the original XaoS.
-4. **Start phase 2** together with phase 1 of the embeddable canvas.
-
-`user-formula-compiler` isn't merged into `main` yet and waits for the maintainer's manual tests. It also changes the roadmap, the loose ends and `types/xaos.d.ts`, so merge it before starting phase 2.
+4. **Start phase 2** after the merge, together with [phase 1 of the embeddable canvas](embeddable-canvas.md#implementation-phases). Typed formulas need to work in the new API from the start.
 
 ## Goal
 
