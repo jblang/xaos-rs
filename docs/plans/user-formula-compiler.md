@@ -1,6 +1,6 @@
 # User formula compiler
 
-- **Status:** Partially completed (phase 1 and steps 1–3 of phase 2 are written, see [results](#results))
+- **Status:** Partially completed (phase 1 and steps 1–3 of phase 2 are written, see [results](#results). Steps 4, 5 and 7 of [phase 2](#phase-2-speed) are next)
 - **XaoS references:** `XaoS/src/sffe/*`, the SFFE section of `XaoS/src/engine/formulas.cpp`, `uih_sffeset` in `XaoS/src/ui-hlp/ui_helper.cpp`, and the [User Formulas wiki page](https://github.com/xaos-project/XaoS/wiki/User-Formulas)
 - **Dependencies:** [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md)
 - **Follow-up:** [Autodiff perturbation compiler](autodiff-perturbation-compiler.md) holds the detailed design for phase 3. [Formula file compatibility](formula-file-compatibility.md) covers Ultra Fractal and Fractint files
@@ -116,6 +116,60 @@ Just before execution, `expand_powers` turns integer powers into multiplications
 
 `math.rs` holds the complex functions. Write them from their definitions. Upstream's `gsl_complex_math.c` is GPL version 3 or later and this project is version 2 or later, so don't translate that file.
 
+### Remaining interpreter work
+
+Four more changes are worth trying before any code generator. They are steps 4–7 of [phase 2](#phase-2-speed), and the [measurements](#results) behind them are in the results. Each must leave every sample unchanged. Keep a change only if a measurement shows a gain, and record the numbers either way.
+
+#### Where frame time goes (step 4)
+
+Zooming `z^2+c` runs about 2,000 million steps per second on all threads of an Apple M3. One thread alone reached about 800 in the eight-lane prototype. So much of a frame goes to something other than the interpreter's loop. A faster loop or native code won't touch that part, so find it first.
+
+- **Measure:** Take a sampling profile of `user_formula_frame_speed`, separately for full redraws and for zooming. Build with `CARGO_PROFILE_RELEASE_DEBUG=true` to get function names. On macOS, `sample` comes with the system. Lengthen the test's loops locally so the profiler has several seconds to work with. Also time the test with one thread and with all threads.
+- **Report:** The share of time in the interpreter's loop (`Program::iterate_with` and `Machine::run`), in starting orbits (`Machine::new`, the setup code, the initial value and the plane transform), in the rest of the zoom engine, and in threads that wait. Profile the built-in `mandel` the same way as a baseline.
+- **Act:** Fix what is small and belongs to user formulas. Report anything in the zoom engine that also slows built-in formulas, and let the maintainer decide where it goes.
+
+#### The path of `z` between steps (step 5)
+
+After each step, `iterate_with` copies the result into the register for `z` and the old `z` into the register for `p`, and `set_step` rewrites the register for `n`. A formula such as `z^2+c` is a single operation, so these copies are a large part of the chain from one step to the next. This is a guess from reading the code, not a measurement.
+
+- **Result straight into `z`:** When the formula doesn't read `p` and its result is the last operation of the body, let that operation write to `REG_Z`. Operands are read before the result is written, so the operation may read `z` itself. Keep the copies for every other formula, including those whose result is an input or a value computed once per orbit.
+- **`n` only when read:** Write `REG_N` only when the formula reads `n`. `rand` needs `Machine::step` but not the register.
+- **Check:** `Program::evaluate` reads the result register too, so check single steps, the initial value and the auxiliary versions. The existing tests for lanes, fused operations and whole rows already require identical bits. Compare `formula_speed` and `user_formula_frame_speed` before and after.
+
+#### Wider vectors on x86-64 (step 6)
+
+Native builds target the baseline x86-64 processor, whose vectors hold two `f64` values. Most desktops have AVX2, which holds four. Rust can compile the same loop a second time for AVX2 and choose at run time, with no code generator.
+
+- **Preview first:** On the maintainer's Intel or AMD machine, run `function_speed`, `formula_speed` and `user_formula_frame_speed` as usual and again with `RUSTFLAGS="-C target-feature=+avx2"`. Drop this step if the second run isn't clearly faster.
+- **Build:** Wrap `iterate_with` in a function marked `#[target_feature(enable = "avx2")]`, and call it when `is_x86_feature_detected!("avx2")` says the processor has it. Don't enable `fma`. Rust never merges a multiplication and an addition on its own, so both versions give identical bits.
+- **Unsafe code:** Calling such a function takes one `unsafe` block. The [unsafe code rule](../development.md#unsafe-code-and-threads) doesn't allow one here, so get the maintainer's agreement and update the rule.
+- **Check:** A test on x86-64 runs both versions on random formulas and requires identical bits. CI can run it. Only the maintainer's machine can measure the speed.
+- **Later:** The built-in kernels could use the same method. That is outside this plan.
+
+#### Mirror symmetry (step 7)
+
+Many formulas give an image that mirrors across the real axis, and the engine then computes only one half of what is in view. Built-in formulas declare this in `SymmetrySpec::for_spec`, which returns no symmetry for user formulas. Derive it from `FormulaIr` instead.
+
+The image mirrors when conjugating `z`, `c` and `p` conjugates the result. Call such a value *mirrored*, and decide it for each value in order:
+
+| Value | Mirrored when |
+| --- | --- |
+| `z`, `c`, `p`, `n` | Always |
+| Constant | Its imaginary part is zero |
+| `+`, `-`, `*`, `/`, negation, integer powers, fused operations | Every operand is |
+| `re`, `abs`, `rabs` | The operand is |
+| `exp`, `sin`, `cos`, `tan`, `cot`, `sinh`, `cosh`, `tanh`, `coth` | The operand is |
+| `im` | Never in the first version. Its sign flips, which needs a second class of values |
+| Logarithms, roots, other powers, inverse functions | Never in the first version. They have branch cuts, where the sign of a zero decides the result, and the interpreter clears that sign on real values |
+| `rand` | Never |
+
+- **Conditions:** The formula and the initial value must both be mirrored. The plane, `z0_offset` and Julia seed must meet the conditions that the built-in rule sets for `mandel`. A typed `z^2+c` must get the same symmetry across the real axis as `mandel` in every mode and plane.
+- **Where:** Decide it once in `UserFormula::compile` and read it in `SymmetrySpec::for_spec`.
+- **Check:** For random formulas that qualify, the orbits from a point and from its conjugate must have the same length and conjugate final values. Compare numbers and not bits, because zeros can differ in sign. Include every allowed function, since this relies on the system library being exactly odd or even. Test a frame across the real axis the way the existing symmetry tests do for built-in formulas. `z^2+c+i`, the default Burning Ship formula, `im(z)^2+c` and `log(z)+c` must be refused.
+- **Measure:** A full redraw of `z^2+c` in the default view, which contains the real axis. The zoom targets in `user_formula_frame_speed` are off the axis, so zooming there should not change.
+- **Docs:** Update the [rendering table](#rendering), the [formula reference](../formulas.md#user-formulas) and the test that expects no symmetry.
+- **Later:** `im`, and symmetry across the imaginary axis and around the origin, as `mandel3` has.
+
 ### Native code
 
 Two code generators are candidates, and a [bakeoff](#code-generator-bakeoff) decides between them. These rules hold for either:
@@ -143,7 +197,11 @@ The browser cannot run generated machine code. It could load a generated WebAsse
 
 These facts were checked on 2026-12-23 against `cranelift-jit` 0.139.1 and `dynasmrt` 5.1.0. The built-in kernels are compiled for the baseline x86-64 processor, which also has 128-bit vectors, so Cranelift can match them without AVX2.
 
-**Entries:** Two small generators that read the same `FormulaIr` and implement the same trait. Each supports constants, `+`, `-`, `*`, integer powers, `re`, `im`, `abs` of a real value, and a call to one external function. Both must match the interpreter bit for bit before they are timed. Build them outside the workspace and delete the loser.
+**Expected gain:** With 128-bit vectors, native code can at best match the built-in kernels. On an Apple M3 the eight-lane prototype of the interpreter was already within about 1.4 times of the built-in kernel on `z^2+c`, 1.1 times on `z^3+c` and 2.4 times on Burning Ship. Formulas dominated by functions gain nothing, and whole frames gain less than the loop does. [Step 8](#phase-2-speed) weighs this against the cost.
+
+**Order:** Build the Cranelift entry first. Build the dynasm-rs entry only if Cranelift falls short: it stays clearly slower than the built-in kernel on `z^2+c`, it fails in a signed app on Apple Silicon, or the maintainer finds its build time or size unacceptable. dynasm-rs can only be faster where it uses wider vectors, which means x86-64 with AVX2, and [step 6](#wider-vectors-on-x86-64-step-6) gives the interpreter those without a generator. On ARM64 both use 128 bits, so dynasm-rs can at best tie there with more code.
+
+**Entries:** Each entry is a small generator that reads the same `FormulaIr` and implements the same trait. It supports constants, `+`, `-`, `*`, integer powers, `re`, `im`, `abs` of a real value, and a call to one external function. It must match the interpreter bit for bit before it is timed. Build it outside the workspace, and delete the loser if there are two.
 
 **Formulas:**
 
@@ -157,7 +215,7 @@ These facts were checked on 2026-12-23 against `cranelift-jit` 0.139.1 and `dyna
 
 **Measurements:** Speed on one thread, time from `FormulaIr` to runnable code, added binary size and clean build time, lines of code and of `unsafe` code, and any trouble on each system. Time ARM64 on the maintainer's Mac. Time x86-64 on the maintainer's Intel or AMD machine, because shared CI machines are noisy. `xaos-rs` has never run there, so build it and run its speed test first. CI can still check that results are correct on Linux and Windows. Also check that generated code runs on Apple Silicon in a signed app.
 
-**Decision:** Cranelift wins unless dynasm-rs is at least 1.5 times faster on the first three formulas on x86-64 or ARM64, because dynasm-rs means maintaining two generators. The code for [perturbation](#perturbation) will be longer than an escape loop, which adds to that cost. The maintainer makes the final choice, and the results are recorded here.
+**Decision:** If both are built, Cranelift wins unless dynasm-rs is at least 1.5 times faster on the first three formulas on x86-64 or ARM64, because dynasm-rs means maintaining two generators. The code for [perturbation](#perturbation) will be longer than an escape loop, which adds to that cost. The maintainer makes the final choice, and the results are recorded here.
 
 ### Perturbation
 
@@ -206,7 +264,8 @@ Add a `User` variant to `FormulaEvaluator`, borrowing either the interpreter pro
 | Orbit coloring modes | Yes, through the auxiliary versions |
 | Planes, rotation, `z0_offset`, Julia mode and Explorer, orbit inspector | Yes. `z0_offset` applies only with an empty initial value |
 | Solid guessing | Same rules as other untraced formulas |
-| Symmetry and boundary tracing | No. Tracing can fill over small islands |
+| Symmetry | None yet. [Step 7 of phase 2](#mirror-symmetry-step-7) derives it across the real axis for formulas that qualify |
+| Boundary tracing | No. Tracing can fill over small islands |
 | Periodicity checks | Only for formulas that don't use `n`, `p` or `rand`, since those can revisit a `z` without repeating. They wait for `z` to repeat exactly, so they never change the image and also work in Julia mode |
 | Distance estimation and deep zoom | From phase 3, for formulas that qualify |
 
@@ -230,11 +289,25 @@ Improve the interpreter first. That also helps the browser, where native code ca
 1. **Fused operations:** Merge common pairs of operations, with bit-identical results.
 2. **Eight points at a time:** Spread the interpreter's overhead over more points. The built-in kernels stay at four. Also keep four for formulas dominated by functions, which got slower with eight in a prototype. Measure zooming as well as full redraws, on ARM64, x86-64 and in the browser.
 3. **Vector math functions:** Write four-lane `sin`, `cos`, `exp`, `log` and `atan2` instead of calling the system library for each point. Formulas that use them are the slowest, and neither the first two steps nor native code speeds up the functions themselves. Set an accuracy target first, and test it over the whole range, including at zeros, infinities and `NaN`.
-4. **Decision:** Measure again. The maintainer decides whether native code is still worth its cost. If not, the next two steps are dropped.
-5. **Bakeoff:** Run the [comparison](#code-generator-bakeoff) and choose a generator.
-6. **Native code:** Extend the winner to all of `FormulaIr`, including the auxiliary versions. Add background compilation, switching, caching and fallback.
+4. **Profile whole frames:** Find [where frame time goes](#where-frame-time-goes-step-4) outside the interpreter's loop, and fix what is small.
+5. **Shorter path for `z`:** Write the result [straight into `z`](#the-path-of-z-between-steps-step-5), and skip `p` and `n` when the formula doesn't read them.
+6. **AVX2 on x86-64:** Compile the loop a second time for [wider vectors](#wider-vectors-on-x86-64-step-6) and choose at run time. This waits for a preview on the maintainer's Intel or AMD machine and for agreement on one `unsafe` block.
+7. **Mirror symmetry:** Derive [symmetry across the real axis](#mirror-symmetry-step-7) from the formula.
+8. **Decision:** Measure again on ARM64 and x86-64. The maintainer decides whether native code is still worth its cost. If not, the next two steps are dropped.
+9. **Bakeoff:** Build the Cranelift entry of the [comparison](#code-generator-bakeoff), and the dynasm-rs entry only if Cranelift falls short.
+10. **Native code:** Extend the winner to all of `FormulaIr`, including the auxiliary versions. Add background compilation, switching, caching and fallback.
 
-**Done when** steps 1–3 are finished or rejected with measurements, and native code is either dropped or matches the interpreter exactly on the test set.
+Steps 1–3 are done. Steps 4, 5 and 7 need only the Mac and don't depend on each other, though profiling first shows what the others can gain. Step 6 can't be measured on the Mac.
+
+For step 8, `xaos-rs` has never run on the Intel or AMD machine. Run `./dev doctor` and `./dev check` there first, then each speed test:
+
+```
+./dev test --release function_speed -- --ignored --nocapture
+./dev test --release formula_speed -- --ignored --nocapture
+./dev test --release user_formula_frame_speed -- --ignored --nocapture
+```
+
+**Done when** steps 1–7 are finished or rejected with measurements, and native code is either dropped or matches the interpreter exactly on the test set.
 
 ### Phase 3: perturbation
 
@@ -252,6 +325,7 @@ Improve the interpreter first. That also helps the browser, where native code ca
 - **Interpreter and native code:** Generate random valid formulas and require bit-identical results from both.
 - **State:** Add user formulas to the random round-trip tests for scenes and links. Older scenes must still load.
 - **Hostile input:** Random text must never panic. Oversized or deeply nested input must fail quickly.
+- **Speed steps:** Steps 4–7 of phase 2 list their own checks under [remaining interpreter work](#remaining-interpreter-work).
 - **Speed:** Compare `z^2+c` with the built-in kernel. First guesses to test are within 6 times for the interpreter and within 1.5 times for native code.
 - **Deep zoom:** Compare against direct `BigFixed` evaluation, as the [autodiff plan](autodiff-perturbation-compiler.md#testing-and-verification) describes.
 - **By hand:** Type, break and fix a formula. Confirm that shortcuts don't fire in the text fields. Zoom, switch to Julia mode, undo, export, reload, and play the `new40` tutorial.
@@ -337,6 +411,23 @@ Interpreter speed as WebAssembly with SIMD, in Safari's engine on an Apple M3, i
 | `(abs(re(z))+i*abs(im(z)))^2+c` | 213 | 198 |
 
 On the M3 itself, single functions took between 0.6 and 1.1 times as long as Apple's library, but a frame of `sin(z)+c` took 5.8 ms instead of 5.2 ms. One likely reason is that points that have already escaped still cost full work in vector code. The system libraries on Windows and Linux may be slower, so run `function_speed` on the Intel or AMD machine before settling this for x86-64.
+
+**Phase 2, what is left to gain (2026-12-23):** Measured on an Apple M3 to choose steps 4–7.
+
+Lanes run in lockstep, so a point that has escaped is still computed until its whole group finishes. Temporary counters in `iterate_with` compared the steps that ran with the steps each point needed, during `user_formula_frame_speed`:
+
+| Formula | Needed steps, full redraw | Needed steps, zooming |
+| --- | --- | --- |
+| `z^2+c` | 77% | 92% |
+| `z^3+c` | 68% | 87% |
+| `(abs(re(z))+i*abs(im(z)))^2+c` | 82% | 90% |
+| `(z^5)+((0.8+0.4i)*(z^4))+z+c` | 60% | 77% |
+| `sin(z)+c`, with four lanes | 91% | 95% |
+
+- **Refilling lanes:** Giving an escaped lane the next point would recover the rest. The table limits that gain to 5–30% when zooming and 10–65% on full redraws, before the cost of doing it, and it needs a streaming interface through the zoom engine. Rejected for now.
+- **Frame throughput:** Zooming `z^2+c` ran 269 million steps in 90 frames, about 130 for each evaluated point. At 1.5 ms a frame that is about 2,000 million steps per second on all threads. A full redraw ran 8.4 million steps, in 3.9 ms. One thread reached about 800 million per second in the eight-lane prototype, on orbits of up to 1,000 steps. The frame times are from the step 2 table, because the counters slowed the run. Where the rest of the time goes has not been profiled. That is step 4.
+- **Distance to the built-in kernels:** By the step 1 table, the built-in kernels run about 1,110, 620 and 1,060 million steps per second on `z^2+c`, `z^3+c` and Burning Ship. The eight-lane prototype reached about 800, 570 and 440.
+- **Not pursued:** Another way of dispatching operations, because that cost is already spread over eight points. Sixteen lanes, which were slower. Fused multiply-add, which changes results.
 
 ## Outside this plan
 
