@@ -16,6 +16,19 @@ How to change `xaos-rs` safely: the rules the code depends on, worked examples f
 
 Each rule exists because breaking it caused, or would cause, a bug that the compiler can't catch.
 
+### Complexity must earn its place
+
+The engine exists to zoom deeper, faster and with more formulas. Complexity that serves one of those three is probably worth having. Complexity that serves none of them needs a stronger case: try the obvious way first, and keep the complex one only if the obvious way was observed to fall short.
+
+Either way, complexity must be contained and understandable:
+
+- **Contained:** keep a mechanism in one module behind a small interface, so the code around it can be read without knowing how it works. The [worker pool](../crates/xaos-core/src/zoom/worker_pool.rs) is the model: callers see a parallel loop and never touch its `unsafe` code.
+- **Shared:** logic that the studio, scripts and any later interface all need lives once, below all of them. A new way to drive the engine reuses that code and doesn't get a copy.
+- **Understandable:** say at the top of the module what the obvious way is, which goal the mechanism serves and what it costs. A reader new to Rust and to the algorithm should learn why it exists before reading how it works.
+- **Recorded:** when an alternative was tried, keep the measurement or failing case in the plan for the work.
+
+Existing mechanisms are checked against this in the [complexity register](plans/guided-code-review-and-rust-learning.md#complexity-register). Removing a mechanism that can't show its worth is a valid result.
+
 ### Session state reaches several places
 
 `SessionState` is copied, compared, saved and replayed by separate hand-written code. A new field compiles without any of it, then disappears on save or undo. Decide what each destination should do:
