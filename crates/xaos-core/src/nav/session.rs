@@ -1270,6 +1270,11 @@ impl SessionController {
         self.apply_formula_selection(formula.into(), false);
     }
 
+    /// Selects a formula and its default bailout, whatever the coloring mode.
+    pub fn set_formula_with_default_bailout(&mut self, formula: impl Into<Formula>) {
+        self.apply_formula_selection(formula.into(), true);
+    }
+
     /// Cycles to the next built-in formula in [`FormulaId::ALL`], starting over after a
     /// user formula.
     pub fn next_formula(&mut self) {

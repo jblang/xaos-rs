@@ -148,7 +148,8 @@ impl ScriptHost for SessionScriptHost<'_> {
 
     fn set_user_formula(&mut self, formula: Formula) {
         if !self.session.edit_user_formula(formula.clone()) {
-            self.session.set_formula_preserving_bailout(formula);
+            // The bailout of a built-in formula can hide all of a slowly growing one.
+            self.session.set_formula_with_default_bailout(formula);
         }
     }
 

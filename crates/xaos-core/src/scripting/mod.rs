@@ -230,6 +230,39 @@ mod tests {
     }
 
     #[test]
+    fn script_host_set_user_formula_uses_its_bailout_only_when_switching() {
+        let user = |text| crate::fractal::Formula::user(text, "").unwrap();
+        let mut session = SessionController::new();
+        let mut overlay = OverlayScene::new();
+        let mut host = SessionScriptHost::new(&mut session, &mut overlay);
+        let bailout =
+            |host: &SessionScriptHost<'_>| host.session.state().calculation.bailout_radius_sq;
+        assert_eq!(bailout(&host), 256.0);
+        host.set_user_formula(user("z^2+c"));
+        assert_eq!(bailout(&host), 4.0);
+        host.set_bailout_sq(100.0);
+        host.set_user_formula(user("z^3+c"));
+        assert_eq!(bailout(&host), 100.0);
+    }
+
+    #[test]
+    fn recordings_set_the_bailout_of_user_formulas() {
+        let mut state = SessionState::default();
+        let mut switched = SessionRecorder::new();
+        switched.start(&state);
+        assert_eq!(state.calculation.bailout_radius_sq, 256.0);
+        state.formula = crate::fractal::Formula::user("z^2+c", "").unwrap();
+        switched.record_snapshot(1.0, &state);
+        let mut started = SessionRecorder::new();
+        started.start(&state);
+        for script in [switched.stop(), started.stop()] {
+            let formula = script.find("xaos.setUserFormula(").unwrap();
+            let bailout = script.find("xaos.setBailout(256.0").expect(&script);
+            assert!(formula < bailout, "{script}");
+        }
+    }
+
+    #[test]
     fn phase4_recorder_emits_sleep_and_set_julia_seed_on_param_to_julia() {
         let mut s = SessionState::default();
         let mut rec = SessionRecorder::new();

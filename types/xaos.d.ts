@@ -103,7 +103,8 @@ declare global {
     setFormula(id: string): Promise<void>;
     /**
      * Selects a formula in the language of the original XaoS, such as `z^2+c`. Keeps the view
-     * if a user formula is already active. Rejects if the text is invalid.
+     * and bailout if a user formula is already active. Otherwise resets the view and sets the
+     * squared bailout to 4, so call `setBailout` afterwards. Rejects if the text is invalid.
      * `initial` is the start of each orbit, "0" by default. If empty, `z` starts at `c`.
      */
     setUserFormula(expr: string, options?: { initial?: string }): Promise<void>;

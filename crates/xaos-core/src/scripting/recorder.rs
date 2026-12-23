@@ -345,6 +345,20 @@ impl SessionRecorder {
             self.script.push_str("await xaos.setParameterMode();\n");
             self.event_count += 1;
         }
+        // `setUserFormula` changes the bailout when it replaces a built-in formula.
+        let to_user_formula =
+            prev.formula.as_user().is_none() && current.formula.as_user().is_some();
+        if to_user_formula
+            || (prev.calculation.bailout_radius_sq - current.calculation.bailout_radius_sq).abs()
+                > 1e-12
+        {
+            let _ = writeln!(
+                self.script,
+                "await xaos.setBailout({:.8});",
+                current.calculation.bailout_radius_sq
+            );
+            self.event_count += 1;
+        }
         if calc_changed {
             if prev.calculation.manual_max_iterations != current.calculation.manual_max_iterations {
                 match current.calculation.manual_max_iterations {
@@ -355,16 +369,6 @@ impl SessionRecorder {
                         let _ = writeln!(self.script, "await xaos.setMaxIterations(null);");
                     }
                 }
-                self.event_count += 1;
-            }
-            if (prev.calculation.bailout_radius_sq - current.calculation.bailout_radius_sq).abs()
-                > 1e-12
-            {
-                let _ = writeln!(
-                    self.script,
-                    "await xaos.setBailout({:.8});",
-                    current.calculation.bailout_radius_sq
-                );
                 self.event_count += 1;
             }
             if prev.calculation.use_periodicity != current.calculation.use_periodicity {
@@ -534,7 +538,11 @@ impl SessionRecorder {
         if let Some(m) = s.calculation.manual_max_iterations {
             let _ = writeln!(self.script, "await xaos.setMaxIterations({m});");
         }
-        if (s.calculation.bailout_radius_sq - crate::nav::DEFAULT_BAILOUT_RADIUS_SQ).abs() > 1e-9 {
+        // `setUserFormula` may change the bailout during playback, so always set it again.
+        if s.formula.as_user().is_some()
+            || (s.calculation.bailout_radius_sq - crate::nav::DEFAULT_BAILOUT_RADIUS_SQ).abs()
+                > 1e-9
+        {
             let _ = writeln!(
                 self.script,
                 "await xaos.setBailout({:.8});",

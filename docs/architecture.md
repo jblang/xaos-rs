@@ -444,7 +444,7 @@ Kernels that return orbit state or distance estimates are separate functions, in
    - Reports a script that ends in a rejected promise as an error, which Boa itself does not do.
    - Estimates total tutorial runtime (`estimate_script_duration`) by running against `NoopScriptHost` and jumping directly by `clock.next_event_dt()` (capped at `MAX_DRY_RUN_EVENTS = 20_000`, `MAX_DRY_RUN_DURATION_SECS = 3_600.0`, and a `500 ms` wall-clock cap).
    - Implements deterministic `seek` by replaying from `t = 0` via `next_event_dt()` jumps capped at `target_secs`.
-   - `setUserFormula` compiles the text at once and rejects its promise if the text is invalid.
+   - `setUserFormula` compiles the text at once and rejects its promise if the text is invalid. When it replaces a built-in formula, it sets the squared bailout to 4. `setFormula` keeps the bailout.
 
 ### UI registries and localization
 
