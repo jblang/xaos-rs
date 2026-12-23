@@ -227,13 +227,39 @@ Not every formula qualifies. The analyzer sorts them by what they use:
 
 | Formula uses | Deep zoom |
 | --- | --- |
-| `+`, `-`, `*`, integer powers, `re`, `im`, `rabs`, `abs` of a real value | First step. `BigFixed` already has the arithmetic. Covers `z^2+c`, Burning Ship and `diamond_eye` |
-| Division, `exp`, `sin`, `cos`, `sinh`, `cosh` | Second step. `BigFixed` needs these functions first |
-| `p` or `n` | Possible, but the difference formula must carry the extra state |
+| `+`, `-`, `*`, positive integer powers, division by a constant | First step. Covers `z^2+c`, `z^3-z+c` and `c*z*(1-z)` |
+| Also `re`, `im`, `rabs`, `abs` of a real value | Third step. Covers Burning Ship and `diamond_eye` |
+| Other division, `exp`, `sin`, `cos`, `sinh`, `cosh` | Last step. `BigFixed` needs these functions first, and the coefficients below never end, so large differences need a direct calculation |
+| `p` | Not planned. Possible, but the difference formula must carry the extra state |
+| `n` | Never with this method. Re-centering moves a pixel to an earlier step of the reference orbit, where `n` differs |
 | Logarithms, non-integer powers, `sqrt`, inverse functions, `abs` of a complex value | Not planned. Branch cuts and missing high-precision functions make these costly |
 | `rand` | Never |
 
 Formulas that don't qualify stop at `f64` depth, as Newton does today, and the editor says so.
+
+**Coefficients, not rules per operation (tested 2026-12-23).** The first design gave every operation its own difference rule. That fails near a critical point away from zero, where the slope is almost zero: in `c*z*(1-z)` the slope is $c(1-2z)$, and a $z$ near 0.5 rounded to `f64` leaves few correct digits. Built-in formulas escape this because their critical point is 0. Instead, expand the formula around each reference value:
+
+$$\delta' = \sum_{j+k>0} a_{jk}\,\delta z^j\,\delta c^k$$
+
+Compute every $a_{jk}$ in `BigFixed` along with the reference orbit, and round it only then. The pixel loop evaluates a short polynomial, and the coefficients also give the skip tables what they need.
+
+A prototype compared both methods with exact arithmetic on grids of 144 pixels around tiny copies of the set. Pixels whose count changes when they move by $10^{-12}$ of a pixel were left out:
+
+| Formula, start | Period | Span | Wrong with rules | Wrong with coefficients |
+| --- | --- | --- | --- | --- |
+| `z^3+z^2+c`, 0 | 106 | 3e-24 | 0 | 0 |
+| `(z-1)^2+c`, 1 | 135 | 2e-25 | 32 | 0 |
+| `z*z-2*z+c`, 1 | 135 | 2e-25 | 49 | 0 |
+| `c*z*(1-z)`, 0.5 | 170 | 2e-25 | 24 | 0 |
+| `c*z*(1-z)`, 0.5 | 1,060 | 3e-59 | 119 | 0 |
+
+Other findings:
+
+- **Starting value:** Starts that aren't a critical point, such as 0.2, 0.3 and `c`, had no wrong pixels in detailed views down to 1e-40. Those tests used the rules. Re-centering uses the exact difference between each reference value and the first one, as Julia mode does now.
+- **Not tested:** folds whose axis isn't at zero, such as `abs(re(z)-1)`, may have the same problem. Views deeper than 3e-59, skips and Julia mode weren't tested either.
+- **Constants:** The reference orbit uses the `f64` value of each constant, so the picture doesn't shift where deep zoom begins.
+- **Range:** `BigFixed` has one 64-bit integer limb. Check the size of every intermediate value, not only of `z`, and continue in `f64` before it overflows.
+- **Bailout:** Built-in perturbation raises squared bailouts below 4 to 4. User formulas must keep the chosen value.
 
 ### Identity and state
 
@@ -313,8 +339,10 @@ For step 6, `xaos-rs` has never run on the Intel or AMD machine. Run `./dev doct
 
 ### Phase 3: perturbation
 
-1. **Polynomials and folds:** Follow [autodiff phases 1–3](autodiff-perturbation-compiler.md#phased-implementation-roadmap) for the first row of the table above.
-2. **More functions:** Extend `BigFixed` and the difference rules to the second row.
+1. **Polynomials:** Compute the reference orbit and [coefficients](#perturbation) in `BigFixed`. Add the pixel loop with re-centering, auxiliary coloring, cooperative rendering, export and a message for formulas that don't qualify. Compare with exact arithmetic for the formulas in the table above.
+2. **Speed and depth:** Build skip tables from the coefficients, which must also cover formulas where $c$ isn't simply added. Rescale below `1e-130`, and add distance estimation.
+3. **Folds:** Test shifted fold axes in a prototype first, then add `re`, `im` and absolute values with two-by-two skip tables.
+4. **More functions:** Extend `BigFixed` to division and the functions in the last step of the table.
 
 **Done when** a typed `z^2+c` and Burning Ship match the built-in versions at `1e-180`, and unsuitable formulas are refused rather than drawn wrongly. Native code for the difference formulas is [autodiff phase 4](autodiff-perturbation-compiler.md#phased-implementation-roadmap).
 

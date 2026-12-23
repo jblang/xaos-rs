@@ -18,6 +18,8 @@ Because `xaos-core` **already** has `BigFixed` scratch ops, `OrbitWorker`, and *
 
 ## Mathematical and compiler pipeline
 
+> **Changed on 2026-12-23:** Tests showed that the difference rules per operation below give wrong pixels near critical points away from zero. Polynomials use [coefficients computed in high precision](user-formula-compiler.md#perturbation) instead, in the order given in [phase 3 of the formula compiler](user-formula-compiler.md#phase-3-perturbation). Treat the `delta_ir.rs` section and the matching roadmap phase as superseded for polynomials.
+
 ```mermaid
 flowchart LR
     Src["Inline or file formula"] --> IR["Typed FormulaIr"]
