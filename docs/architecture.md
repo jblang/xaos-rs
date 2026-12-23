@@ -77,7 +77,7 @@ Four architectural invariants govern the codebase:
 | [kernels/barnsley.rs](../crates/xaos-core/src/fractal/kernels/barnsley.rs) | `Barnsley`, `Barnsley2`, `Barnsley3`, `Symbarn`. |
 | [kernels/newton.rs](../crates/xaos-core/src/fractal/kernels/newton.rs) | Convergent root finders `Newton`, `Newton4`. |
 | [kernels/geometric.rs](../crates/xaos-core/src/fractal/kernels/geometric.rs) | Geometric / IFS trap formulas `Sier`, `Goldsier`, `Carpet`, `Carpet4`, `Koch`, `Hornflake`, `Circle7`, `Clock`. |
-| [kernels/aux.rs](../crates/xaos-core/src/fractal/kernels/aux.rs) | Separate aux-emitting kernels and analytic DE evaluators for all 32 formulas. |
+| [kernels/auxiliary.rs](../crates/xaos-core/src/fractal/kernels/auxiliary.rs) | Separate aux-emitting kernels and analytic DE evaluators for all 32 formulas. |
 
 #### `zoom/` — Dynamic-Programming Engine, Scheduling & Workers
 
@@ -368,7 +368,7 @@ flowchart LR
 
 ### Zero-Cost Default Path via Kernel & Buffer Splitting
 
-All 32 auxiliary-emitting and analytic-DE evaluators live in separate functions inside [`kernels/aux.rs`](../crates/xaos-core/src/fractal/kernels/aux.rs). Default coloring modes never allocate `SampleAux`, carry zero extra live registers in iteration loops, and retain full solid-guessing (`guess_range > 0`) and boundary-tracing eligibility.
+All 32 auxiliary-emitting and analytic-DE evaluators live in separate functions inside [`kernels/auxiliary.rs`](../crates/xaos-core/src/fractal/kernels/auxiliary.rs). Default coloring modes never allocate `SampleAux`, carry zero extra live registers in iteration loops, and retain full solid-guessing (`guess_range > 0`) and boundary-tracing eligibility.
 
 ### Cache-Locality & Memory-Bandwidth Optimizations
 

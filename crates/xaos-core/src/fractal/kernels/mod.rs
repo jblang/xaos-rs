@@ -19,7 +19,7 @@
 //! Zero-dyn-dispatch formula kernels implementing all 31 built-in XaoS formulas
 //! plus bonus `BurningShip`, each with scalar and 4-wide lockstep SIMD loops.
 
-mod aux;
+mod auxiliary; // `aux` is a reserved file name on Windows.
 mod barnsley;
 mod classic;
 mod geometric;
@@ -294,9 +294,9 @@ impl FormulaEvaluator {
                     log_bailout: ev.log_bailout,
                     periodicity_tolerance: ev.periodicity_tolerance,
                 };
-                aux::eval_scalar_with_aux(&p, x, y, check_periodicity)
+                auxiliary::eval_scalar_with_aux(&p, x, y, check_periodicity)
             }
-            Self::Kernel(p) => aux::eval_scalar_with_aux(p, x, y, check_periodicity),
+            Self::Kernel(p) => auxiliary::eval_scalar_with_aux(p, x, y, check_periodicity),
         }
     }
 
@@ -322,9 +322,9 @@ impl FormulaEvaluator {
                     log_bailout: ev.log_bailout,
                     periodicity_tolerance: ev.periodicity_tolerance,
                 };
-                aux::eval_4_with_aux(&p, x, y, check_periodicity)
+                auxiliary::eval_4_with_aux(&p, x, y, check_periodicity)
             }
-            Self::Kernel(p) => aux::eval_4_with_aux(p, x, y, check_periodicity),
+            Self::Kernel(p) => auxiliary::eval_4_with_aux(p, x, y, check_periodicity),
         }
     }
 
@@ -351,9 +351,9 @@ impl FormulaEvaluator {
                     log_bailout: ev.log_bailout,
                     periodicity_tolerance: ev.periodicity_tolerance,
                 };
-                aux::eval_scalar_with_de(&p, x, y, check_periodicity, pixel_step)
+                auxiliary::eval_scalar_with_de(&p, x, y, check_periodicity, pixel_step)
             }
-            Self::Kernel(p) => aux::eval_scalar_with_de(p, x, y, check_periodicity, pixel_step),
+            Self::Kernel(p) => auxiliary::eval_scalar_with_de(p, x, y, check_periodicity, pixel_step),
         }
     }
 
