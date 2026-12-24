@@ -117,7 +117,11 @@ For a new locale:
 
 ### Tutorial subtitles
 
-Subtitles are JavaScript dictionaries passed to `overlay.setSubtitle`. The renderer doesn't wrap lines, so keep explicit `\n` breaks. Aim for 35–45 characters per line, or 16–24 for Chinese, Japanese and Korean. Include all 29 languages, using `"en"` for `en-US`. A test checks coverage. It can't check fit, so view changed subtitles in the app.
+Tutorials contain English captions. Each other language has a `locales/<code>/tutorials.json` that maps the exact English text to its translation, so update all of them when a caption changes. The renderer doesn't wrap lines, so keep explicit `\n` breaks. Aim for 35–45 characters per line, or 16–24 for Chinese, Japanese and Korean. A test plays every tutorial and checks that each caption has all translations and that none are unused. It can't check fit, so view changed captions in the app.
+
+### Add or change a tutorial
+
+Tutorials are ordinary scripts in [assets/tutorials](../crates/xaos-desktop/assets/tutorials). Add a new one to the menu in [tutorials.rs](../crates/xaos-desktop/src/tutorials.rs). Its folder and file are named after the menu group and title, which a test checks. The ids in the menu connect it to its command and the translations of its title, so keep them when you rename a tutorial. Start each with `xaos.reset()`, since `playTutorial` can run it after another. Put a part that several tutorials play in `shared/`.
 
 ### Extend the JavaScript API
 
@@ -194,7 +198,7 @@ Investigate slower or noisy rows together with image parity, allocations and CPU
 ## Generated files
 
 - **Icon:** `./dev icon "path/to/saved.xaos"` renders both sizes, then replaces the bundled scene and PNGs. `./dev icon` alone regenerates them from the bundled scene. Check the 1024×1024 square and the padded transparent version, then rebuild the desktop binary.
-- **Examples and tutorials:** `python3 tools/convert_xaos_assets.py` clears and rebuilds the tutorial scripts and `bundled_assets.rs`. Put lasting changes in the generator. It lists the example positions but no longer writes them, until the [importer](plans/javascript-scene-format.md#xaos-files) replaces it. It keeps the caption translations in `locales/*/tutorials.json`, most of which aren't in the original catalogs. Afterwards check that the unit tests in `bundled_assets.rs`, the pruned tutorial lists and the subtitle test thresholds survived.
+- **Examples:** `python3 tools/convert_xaos_assets.py` rebuilds `bundled_assets.rs`, including its unit tests. Put lasting changes in the generator. It lists the example positions but doesn't write them, until the [importer](plans/javascript-scene-format.md#xaos-files) replaces it.
 - **Locales:** Never run `python3 tools/import_xaos_i18n.py` against the live `locales/` folder. It cuts `en-US/main.ftl` down to an old subset and restores keys that the tests reject. Import into a disposable folder and merge by hand.
 - **Credits:** `./dev credits` keeps the local introduction and copies the upstream list from the Contributors heading onward. Review the change to [CREDITS.md](../CREDITS.md).
 

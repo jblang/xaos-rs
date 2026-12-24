@@ -1,0 +1,143 @@
+// Phoenix
+// Based on XaoS tutorial/phoenix.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption("An introduction to fractals\n\nChapter 6-Phoenix", { position: "center", duration: 5 });
+
+xaos.setScene({
+  formula: "phoenix",
+  view: { x: -0.379, y: 0.2916, span: 3.284 },
+  palette: { random: { algorithm: "xaos-0", seed: 1792966073 } },
+});
+overlay.showFractal();
+await overlay.showCaption("This is the Mandelbrot set for\na formula known as Phoenix.");
+
+xaos.setScene({
+  view: { x: 0.188267, y: 0.923587, span: 0.0100905 },
+  palette: { random: { algorithm: "xaos-0", seed: 1324551901 } },
+});
+await sleep(2);
+
+xaos.setScene({
+  view: { x: 0.471443, y: -0.296993, span: 0.0302053 },
+  rotation: { angle: 150 },
+  palette: { random: { algorithm: "xaos-0", seed: 1627920637 } },
+});
+await sleep(2);
+
+await xaos.morphView({ x: 0.390047, y: -0.191011, span: 0.0262958 }, { duration: 6, easing: "linear" });
+await xaos.waitComplete();
+
+for (const scene of [
+  {
+    view: { x: -1.7599358, y: 0.014872406, span: 0.000169763 },
+    rotation: { angle: 21.2 },
+    palette: { random: { algorithm: "xaos-0", seed: 18031315 } },
+  },
+  {
+    view: { x: 0.25574, y: 0.45129, span: 0.19793 },
+    rotation: { angle: 0 },
+    coloring: { outside: "decomposition" },
+    palette: { random: { algorithm: "xaos-0", seed: 257898815 } },
+  },
+  {
+    view: { x: 0.22169, y: 0.75312, span: 0.17615 },
+    rotation: { angle: 177 },
+    palette: { random: { algorithm: "xaos-0", seed: 1729125249 } },
+  },
+]) {
+  xaos.setScene(scene);
+  await sleep(2);
+}
+
+xaos.setScene({
+  view: { x: -1.6126147398, y: -0.016209215424, span: 1.55929e-7 },
+  rotation: { angle: 21.2 },
+  coloring: { outside: "iter" },
+  palette: { random: { algorithm: "xaos-0", seed: 1090844670 } },
+});
+await overlay.showCaption("It looks different than the other\nfractals in XaoS, but some similarity\nto the Mandelbrot set can be found:");
+
+xaos.setScene({
+  view: { x: -1.0903, y: 0.1781, span: 0.12263 },
+  rotation: { angle: 159 },
+  palette: { random: { algorithm: "xaos-0", seed: 1729125249 } },
+});
+await sleep(3);
+
+xaos.setScene({
+  view: { x: -0.379, y: 0.2916, span: 3.284 },
+  rotation: { angle: 0 },
+  palette: { random: { algorithm: "xaos-0", seed: 1792966073 } },
+});
+await overlay.showCaption("the Phoenix set also contains a\n\"tail\" with miniature copies of\nthe whole set,");
+
+await xaos.morphView({ x: -1.75817, y: -0.0003012, span: 0.0378343 }, { duration: 4, easing: "linear" });
+await xaos.waitComplete();
+
+// ---- Julia sets ----
+
+xaos.setScene({
+  julia: { re: -1.7666199754, im: 0.006871538836 },
+  view: { x: -1.760882, y: 0.01045051, span: 0.00368701 },
+  coloring: { outside: "iter+real" },
+  palette: { random: { algorithm: "xaos-0", seed: 326098313 } },
+});
+await overlay.showCaption("there is still a correspondence of\n\"theme\" between the Mandelbrot\nversion and the Julias,");
+await overlay.showCaption("but the Julias are very different.");
+
+for (const scene of [
+  {
+    julia: { re: 0.56667, im: -0.5 },
+    view: { x: 0.0068593, y: -0.489751, span: 0.0485972 },
+    calculation: { maxIterations: 271 },
+    palette: { preset: "xaos" },
+  },
+  {
+    julia: { re: 0.143765808175, im: 0.394449637426 },
+    plane: "inv-mu",
+    view: { x: 0.7831, y: 0.2092, span: 6.044 },
+    rotation: { angle: -89 },
+    palette: { random: { algorithm: "xaos-0", seed: 504531543 } },
+  },
+  {
+    julia: { re: 0.56667, im: -0.5 },
+    plane: "mu",
+    view: { x: -0.051043, y: 0.83791, span: 0.13455 },
+    rotation: { angle: 0 },
+    coloring: { outside: "iter+imag" },
+    palette: { random: { algorithm: "xaos-0", seed: 1794703246 } },
+    filters: { edge: { mode: "xaos2" } },
+  },
+  {
+    julia: { re: 0.43390385733, im: -0.316084260454 },
+    view: { x: 0.04333, y: 0.00546, span: 1.846 },
+    rotation: { angle: 90 },
+    coloring: { outside: "iter" },
+    palette: { random: { algorithm: "xaos-0", seed: 906148114 } },
+    filters: { edge: false },
+  },
+  {
+    julia: { re: 0.19015226841, im: 0.766576988182 },
+    view: { x: 0.29204, y: 0.63386, span: 0.16135 },
+    rotation: { angle: -156 },
+    calculation: { maxIterations: 331 },
+    coloring: { outside: "iter+real" },
+    palette: { random: { algorithm: "xaos-0", seed: 1283437285 } },
+  },
+  {
+    julia: { re: 0.0867811906, im: 0.565033518356 },
+    plane: "inv-mu",
+    view: { x: -0.9381658, y: 0.3498999, span: 0.00367294 },
+    rotation: { angle: 33.7 },
+    calculation: { maxIterations: 170 },
+    coloring: { outside: "iter+real+imag+real/imag" },
+    palette: { random: { algorithm: "xaos-0", seed: 245241219 } },
+  },
+]) {
+  xaos.setScene(scene);
+  await sleep(3);
+}

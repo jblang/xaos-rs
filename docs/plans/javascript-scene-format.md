@@ -13,9 +13,9 @@ Work is on the `javascript-scene-format` branch. The maintainer approved the pla
 
 **Done and tried by the maintainer:** positions are saved and opened in the new format, every entry point uses the same loader, and scripts have `setScene` and `getScene`. See [what is built](#phases-2-and-3-so-far).
 
-**Built, for the maintainer to try:** the rest of the new API, and recordings that use it. The bundled tutorials still use the old calls.
+**Built, for the maintainer to try:** the rest of the new API, recordings that use it, and the [refactored tutorials](#refactored-tutorials).
 
-**Next:** import of XaoS files, then export.
+**Next:** remove the old calls, which nothing bundled uses any more. Then import of XaoS files, then export.
 
 ### Merging the formula branch
 
@@ -144,7 +144,7 @@ Much of the current API mirrors original commands so that converted tutorials wo
 5. **Choices are names,** not index numbers.
 6. **Nothing depends on what ran before.**
 
-The [declarations](../../types/xaos.d.ts) describe the result. The main changes from the calls that the bundled tutorials still use:
+The [declarations](../../types/xaos.d.ts) describe the result. The main changes from the older calls:
 
 | Old | New | Why |
 | --- | --- | --- |
@@ -225,7 +225,7 @@ The header names the program and XaoS version, so `outcoloring 10` is never ambi
 
 ### Bundled files
 
-Use the importer to convert the 173 examples and 29 tutorials once more to the new API, keeping the captions exactly as they are, since [translations are found by the English text](loose-ends.md#12-tutorial-translations-bury-the-scripts). Then treat them as ordinary source files and delete the Python converter. Later improvements to tutorials no longer have to go through a generator. Move the tests that it writes into `bundled_assets.rs` to a normal test file.
+The [tutorials](#refactored-tutorials) are done, and are ordinary source files now. Use the importer to convert the examples once more. Then delete the Python converter, and move the tests that it writes into `bundled_assets.rs` to a normal test file.
 
 ## Implementation phases
 
@@ -237,11 +237,11 @@ Each phase updates the documentation it affects.
 4. **XaoS import:** add the importer and `convert`. Convert the bundled files and icon scene to `.xaos`, compare them with the current versions, then remove the old calls, the old JSON format and the Python converter.
 5. **Tutorial:** rework "Animations and position files" as described below.
 6. **XaoS export:** add position export, then animation export.
-7. **Tutorial refactoring:** simplify all the tutorials as described [below](#tutorial-refactoring).
+7. **Tutorial refactoring:** simplify all the tutorials as described [below](#tutorial-refactoring). [Done](#refactored-tutorials) before phase 4.
 
 ### Phase 1 draft
 
-Written and approved on 2026-12-23. The declarations are now [xaos.d.ts](../../types/xaos.d.ts). The [Julia tutorial](../../types/draft/julia.xaos) replaces the converted one in phase 4, and until then a test runs it.
+Written and approved on 2026-12-23. The declarations are now [xaos.d.ts](../../types/xaos.d.ts). The [Julia tutorial](../../crates/xaos-desktop/assets/tutorials/an-introduction-to-fractals/julia-set.xaos) has replaced the converted one.
 
 - **Length:** the tutorial has 214 lines. The converted one has 309 when each caption is in English only, and 897 with all languages.
 - **Same picture:** a temporary adapter ran the draft on today's API. Both versions gave 648 frames at 240×160 and 4 frames per second. 319 were identical, and in the others at most 0.15% of the pixels differed by more than 16 levels.
@@ -284,7 +284,7 @@ Written and approved on 2026-12-23. The declarations are now [xaos.d.ts](../../t
 
 ### Tutorial changes
 
-`anim.js`, `features.js` and `new30.js` contain the same section, so change all three after phase 4. Playlists later remove the copy in `features.js`.
+The section is in [animations.xaos](../../crates/xaos-desktop/assets/tutorials/shared/animations.xaos), which three tutorials play.
 
 - **On-screen code:** replace the three XaoS command listings with a short `setScene`, the same call plus a `morphView` that zooms out, and the reverse. Run the code that is shown, so the picture matches it.
 - **"Simple command language":** say that animations are JavaScript and positions are the settings inside `setScene`.
@@ -295,9 +295,34 @@ Written and approved on 2026-12-23. The declarations are now [xaos.d.ts](../../t
 
 Changed captions need all 29 languages. Those translations will be machine-written and should be marked as unreviewed.
 
+### Refactored tutorials
+
+Done on 2026-12-23, ahead of the importer at the maintainer's request. The 29 tutorials have 4,849 lines instead of 25,691. Files are named after the menu, in a folder for each group. They keep their ids, which commands and title translations use.
+
+**Compared with the original:** XaoS rendered each `.xaf` without captions at 240×160 and 4 frames per second, or 25 for the recorded mouse movements. The new scripts were rendered the same way with captions off, and matched to those frames allowing for small differences in time. No frame of `intro`, `dimension`, `escape`, `power`, `newton`, `phoenix`, `pert` and `classic` differs clearly (22 levels RMS). For the others, side-by-side pictures show the same scenes and movements. The differences come from the renderers:
+
+- Exports don't draw the Julia preview. This accounts for `barnsley`, `julia` and part of `magnet`.
+- `xaos-2` palettes [clamp colors](../algorithms.md) that XaoS wraps around. The comparison used a build that wraps them.
+- Emboss, stereogram and motion blur look different, as do the limited palette and the `potential` coloring.
+- Color cycling drifts, since XaoS counts frames.
+- The smooth log picture in `outcolor` uses 100,000 iterations in XaoS, but the limit here is 50,000, which changes its colors.
+- `new40` shows a user formula in XaoS, which this branch can't, so it zooms into the Mandelbrot set as before.
+
+**Changed on the way:**
+
+- **Easing:** morphs run at constant speed unless the original asks for ramps. The converted scripts eased all of them.
+- **Reading time:** `readingTime` counts letters as XaoS does: a dash counts as 3, a full stop as 2, and spaces and other punctuation as none.
+- **`playTutorial(name)`** is new. It plays a bundled tutorial inside a script, and makes the playlists possible. The progress bar and seeking cover the whole list. Finding the length of the longest one takes 44 ms in a release build.
+- **Recorded mouse movements** are a few morphs that stay within 4% of the view's width.
+- **Black captions** in `mset`, `phoenix` and `escape` are white here, because captions have a dark panel.
+- **Koch curves, trees, boxes and the orbit** are calculated. Only the random coastline is a list of points.
+- **`kochCurve` is repeated** in three tutorials, and the box in three others. This keeps every file complete, and is little code.
+
+**Tests:** all 29 play to the end without an error, and every caption they show has all translations.
+
 ### Tutorial refactoring
 
-The 29 converted tutorials have 25,691 lines, because XaoS's language had no loops, conditionals or functions. Counts are from 2026-12-23. The line counts of single tutorials below were taken before the translations moved out, when the total was 49,420:
+This was the plan. The 29 converted tutorials have 25,691 lines, because XaoS's language had no loops, conditionals or functions. Counts are from 2026-12-23. The line counts of single tutorials below were taken before the translations moved out, when the total was 49,420:
 
 | Repetition | Evidence | Replace with |
 | --- | --- | --- |

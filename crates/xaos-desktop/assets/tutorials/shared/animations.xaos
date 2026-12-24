@@ -1,0 +1,134 @@
+// Animations
+// Based on XaoS tutorial/anim.xhf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption(
+  "As you have probably noticed,\nXaoS is able to replay animations\nand tutorials.",
+  { position: "center" }
+);
+await overlay.showCaption("They can be recorded directly\nfrom XaoS,", { position: "center" });
+
+// A recorded zoom.
+overlay.showFractal();
+await sleep(3.28);
+
+for (const [duration, x, y, span] of [
+  [0.09, -0.75, -0.007, 2.483],
+  [2.31, -0.31, -0.646, 0.8443],
+  [7.73, -0.1092, -0.9181, 0.01968],
+  [2.35, -0.10614, -0.9238, 0.006337],
+  [0.67, -0.1057, -0.92476, 0.005698],
+  [1.39, -0.10558, -0.92493, 0.005698],
+]) {
+  await xaos.morphView({ x, y, span }, { duration, easing: "linear" });
+}
+
+overlay.hideFractal();
+await overlay.showCaption(
+  "since animations and\nposition files are stored\nin a simple command language",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "(position files are\njust one frame animations).",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "Animations can be manually\nedited later to achieve more\nprofessional results.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "Most animations in these tutorials\nwere written completely manually,\nstarting from just a position file.",
+  { position: "center" }
+);
+
+overlay.setCaption(
+  "\n(palette 3 1758367448 0)\n(formula 'mandel)\n(maxiter 170)\n(view -0.79272158 0.16090545\n       0.00034821498 0.00034821498)\n",
+  { position: "top", align: "left" }
+);
+await xaos.waitComplete();
+
+await overlay.showCaption("A simple modification");
+
+overlay.setCaption(
+  "\n(palette 3 1758367448 0)\n(formula 'mandel)\n(maxiter 170)\n(view -0.79272158 0.16090545 0.00034821498 0.00034821498)\n(wait)\n(morphview 0 0 2 2)\n(usleep 10000000)\n",
+  { position: "top", align: "left" }
+);
+await xaos.waitComplete();
+
+await overlay.showCaption("generates an \"unzoom\" movie,");
+
+xaos.setScene({
+  view: { x: -0.79272158, y: 0.16090545, span: 0.000348215 },
+  palette: { random: { algorithm: "xaos-2", seed: 1758367448 } },
+});
+overlay.showFractal();
+overlay.setCaption(null, { position: "top" });
+await xaos.waitComplete();
+
+await xaos.morphView({ x: 0, y: 0, span: 2 }, { duration: 10, easing: "linear" });
+await xaos.waitComplete();
+await sleep(1);
+
+overlay.hideFractal();
+overlay.setCaption(
+  "\n(palette 3 1758367448 0)\n(formula 'mandel)\n(maxiter 170)\n(wait)\n(morphview -0.79272158 0.16090545 \n            0.00034821498 0.00034821498)\n(usleep 10000000)\n",
+  { position: "top", align: "left" }
+);
+await xaos.waitComplete();
+
+await overlay.showCaption("and this modification, a \"zoom\" movie.");
+
+xaos.setView({ x: -0.75, y: 0, span: 2.5 });
+overlay.showFractal();
+overlay.setCaption(null, { position: "top" });
+await xaos.waitComplete();
+
+await xaos.morphView(
+  { x: -0.79272158, y: 0.16090545, span: 0.000348215 },
+  { duration: 10, easing: "linear" }
+);
+await xaos.waitComplete();
+
+overlay.hideFractal();
+await overlay.showCaption(
+  "You can also write completely\nnew animations and effects.",
+  { position: "center" }
+);
+
+xaos.setScene({
+  view: { x: -0.75, y: 0, span: 0.1 },
+  calculation: { maxIterations: 1 },
+  palette: { preset: "xaos" },
+  filters: { edge: { mode: "xaos1" }, motionBlur: true },
+});
+overlay.showFractal();
+await sleep(1);
+
+xaos.setView({ x: -0.75, y: 0, span: 2.5 });
+await xaos.waitComplete();
+for (const maxIterations of [2, 3, 4, 5, 6, 8, 10, 12, 14, 20, 30, 100]) {
+  xaos.setCalculation({ maxIterations });
+  await xaos.waitComplete();
+}
+xaos.setFilters({ edge: false });
+await xaos.waitComplete();
+await sleep(1);
+
+overlay.hideFractal();
+await overlay.showCaption(
+  "XaoS also comes with\nmany example files, that can\nbe loaded randomly from the\nsave / load menu.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "You can also use position\nfiles to exchange coordinates with\nother programs.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "The only limits are your\nimagination, and the command\nlanguage described in the docs.",
+  { position: "center" }
+);
+
+overlay.showFractal();

@@ -1,0 +1,114 @@
+// Mandelbar, Lambda, Manowar and Spider
+// Based on XaoS tutorial/fourfr.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption(
+  "Mandelbar, Lambda, Manowar and Spider",
+  { position: "center", duration: 5 }
+);
+
+xaos.setScene({
+  formula: "mbar",
+  view: { x: -0.00817, y: -0.00088, span: 2.521, spanY: 3.529 },
+});
+overlay.showFractal();
+await overlay.showCaption("This is the Mandelbar set.", { duration: 3.5 });
+
+xaos.setCalculation({ maxIterations: 600 });
+overlay.setCaption("It's formula is: z = (conj(z))^2 + c");
+await xaos.morphView(
+  { x: 0.7403532753, y: -1.278489744, span: 4.16355e-6, spanY: 5.82897e-6 },
+  { duration: 7, easing: "linear" }
+);
+await sleep(2);
+
+xaos.setScene({
+  julia: { re: 0.180202102549, im: -0.443075131094 },
+  view: { x: 0.05842, y: -0.05412, span: 1.992, spanY: 2.789 },
+  coloring: { outside: "smooth" },
+});
+await overlay.showCaption("Some of its Julias are interesting.", { duration: 3.5 });
+
+xaos.setScene({
+  julia: { re: 0.268871319232, im: 0.600983720006 },
+  view: { x: 0.1005, y: 0.0057, span: 2.299, spanY: 3.219 },
+});
+await overlay.showCaption("But let's see other fractals now.", { duration: 3.5 });
+
+xaos.setScene({
+  formula: "mlambda",
+  julia: { re: 0.5, im: 0 },
+  view: { x: 0.5, y: 0, span: 2.5, spanY: 5.5 },
+  calculation: { maxIterations: 300 },
+  coloring: { outside: "iter" },
+});
+await overlay.showCaption("The Lambda fractal has a structure", { duration: 4 });
+
+overlay.setCaption("similar to Mandelbrot's.");
+await xaos.morphView(
+  { x: 2.8552699225, y: -0.56941678268, span: 1.92374e-7, spanY: 4.23223e-7 },
+  { duration: 7, easing: "linear" }
+);
+await sleep(2);
+
+xaos.setScene({
+  formula: "mandel",
+  julia: null,
+  plane: "lambda",
+  view: { x: 1.154, y: -0.00617, span: 5.417 },
+});
+await overlay.showCaption("It's like the Mandelbrot set\non the lambda plane.", { duration: 3.5 });
+
+xaos.setScene({
+  formula: "mlambda",
+  plane: "mu",
+  view: { x: 0.5, y: 0, span: 2.5, spanY: 5.5 },
+});
+await overlay.showCaption("But Lambda is a Julia set,\nhere is MandelLambda.", { duration: 3.5 });
+
+xaos.setJuliaPreview({ re: 0.5, im: 0 });
+overlay.setCaption("...fast Julia mode...");
+await xaos.morphJulia({ re: 1, im: 0.1 }, { duration: 7, easing: "linear" });
+await sleep(3);
+
+xaos.setJuliaPreview(null);
+xaos.setScene({
+  formula: "manowar",
+  view: { x: -0.00082, y: 0.009274, span: 1.13 },
+  calculation: { maxIterations: 500 },
+});
+await overlay.showCaption("This is the fractal Manowar.", { duration: 4.5 });
+
+overlay.setCaption("It was found by a user of Fractint.");
+await xaos.morphView(
+  { x: -0.10867742, y: -0.012469446, span: 0.00013476 },
+  { duration: 7, easing: "linear" }
+);
+await sleep(2.5);
+
+xaos.setScene({
+  julia: { re: -0.002321746544, im: -0.033693018765 },
+  view: { x: 0.1991, y: -0.0862, span: 2.648 },
+});
+await overlay.showCaption("It has Julias similar to the whole set.", { duration: 5 });
+
+xaos.setScene({ formula: "spider", julia: null, view: { x: 0, y: 0, span: 2.5, spanY: 4.5 } });
+await overlay.showCaption("This fractal is called Spider.", { duration: 5 });
+
+overlay.setCaption("It was found by a user of Fractint, too.");
+await xaos.morphView(
+  { x: -0.302249620182, y: -0.324228671386, span: 2.66221e-8, spanY: 4.79197e-8 },
+  { duration: 7, easing: "linear" }
+);
+await sleep(2);
+
+xaos.setScene({
+  julia: { re: 0.017075814143, im: 0.1095469017 },
+  view: { x: -0.3892, y: 0.08496, span: 2.459, spanY: 4.426 },
+});
+await overlay.showCaption("And it has Julias similar\nto the whole set, too.", { duration: 4 });
+
+overlay.clear();

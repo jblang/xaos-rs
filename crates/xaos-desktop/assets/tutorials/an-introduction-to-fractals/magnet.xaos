@@ -1,0 +1,191 @@
+// Magnet
+// Based on XaoS tutorial/magnet.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption("An introduction to fractals\n\nChapter 8-Magnet", { position: "center", duration: 5 });
+
+xaos.setScene({
+  formula: "magnet",
+  view: { x: 2.0193, y: -1.6338, span: 0.17812, spanY: 0.26124 },
+});
+overlay.showFractal();
+await overlay.showCaption("This is NOT the Mandelbrot set.");
+
+await xaos.morphView({ x: 1.5, y: 0, span: 3, spanY: 4.4 }, { duration: 6, easing: "linear" });
+await xaos.waitComplete();
+
+await overlay.showCaption("This fractal is called \"magnet\"\nsince its formula comes\nfrom theoretical physics.");
+await overlay.showCaption("It is derived from the study\nof theoretical lattices in the\ncontext of magnetic renormalization\ntransformations.");
+
+xaos.setScene({
+  view: { x: 1.847209822, y: -1.339254931, span: 7.03167e-6, spanY: 0.0000103131 },
+  rotation: { angle: -1 },
+  palette: { random: { algorithm: "xaos-0", seed: 2104064959 } },
+});
+await overlay.showCaption("Its similarity to the Mandelbrot set\nis interesting since this is a real\nworld formula.");
+
+for (const scene of [
+  {
+    view: { x: -0.33728908, y: -0.37438809, span: 0.000188563, spanY: 0.000276559 },
+    rotation: { angle: 26.7 },
+    coloring: { outside: "biomorphs" },
+    palette: { random: { algorithm: "xaos-0", seed: 1979730731 } },
+  },
+  {
+    view: { x: -0.3371366, y: -0.37663387, span: 0.000694399, spanY: 0.00101845 },
+    rotation: { angle: 88.3 },
+    palette: { random: { algorithm: "xaos-0", seed: 765726463 } },
+  },
+  {
+    view: { x: 1.275, y: 0.006127, span: 0.14027, spanY: 0.20573 },
+    rotation: { angle: 91 },
+    coloring: { outside: "iter+real" },
+    palette: { random: { algorithm: "xaos-0", seed: 1510803482 } },
+  },
+]) {
+  xaos.setScene(scene);
+  await sleep(2);
+}
+
+xaos.setScene({
+  view: { x: 2.095, y: -0.01928, span: 1.292, spanY: 1.895 },
+  rotation: { angle: -88.8 },
+  coloring: { outside: "decomposition" },
+  palette: { random: { algorithm: "xaos-0", seed: 1734551171 } },
+});
+await sleep(3);
+
+xaos.setScene({
+  view: { x: 1.2689826, y: -2.0404879, span: 0.000258881, spanY: 0.000379692 },
+  rotation: { angle: 180 },
+  coloring: { outside: "iter" },
+  palette: { random: { algorithm: "xaos-0", seed: 258644272 } },
+});
+await sleep(1);
+
+await xaos.morphView({ x: 1.5, y: 0, span: 3, spanY: 4.4 }, { duration: 10, easing: "linear" });
+await xaos.waitComplete();
+
+// ---- Julia sets ----
+
+xaos.setJuliaPreview({ re: 1.54042630268, im: 1.231336555963 });
+await overlay.showCaption("Its julia sets are quite unusual.");
+
+// ---- A square box around a point ----
+
+function boxSides(center, radius) {
+  const [left, right] = [center.re - radius, center.re + radius];
+  const [bottom, top] = [center.im - radius, center.im + radius];
+  const corners = [
+    { re: left, im: bottom },
+    { re: left, im: top },
+    { re: right, im: top },
+    { re: right, im: bottom },
+  ];
+  return corners.map((from, i) => ({ from, to: corners[(i + 1) % 4] }));
+}
+
+function addBox(center, radius, color) {
+  return boxSides(center, radius).map((side) => overlay.addLine({ ...side, color }));
+}
+
+function morphBox(box, center, radius, duration) {
+  return Promise.all(
+    boxSides(center, radius).map((side, i) => box[i].morphTo(side, { duration, easing: "linear" }))
+  );
+}
+
+const start = { re: 1.54042630268, im: 1.231336555963 };
+const radius = 0.03;
+const box = addBox(start, 0);
+await morphBox(box, start, radius, 1);
+for (const seed of [
+  { re: 1.4602, im: -1.209 },
+  { re: -0.3184, im: -1.1289 },
+  { re: -0.273, im: 1.378 },
+  start,
+]) {
+  await Promise.all([
+    xaos.morphJulia(seed, { duration: 3, easing: "linear" }),
+    morphBox(box, seed, radius, 3),
+  ]);
+}
+await morphBox(box, start, 0, 1);
+overlay.clearLines();
+
+xaos.setJuliaPreview(null);
+xaos.setScene({
+  julia: { re: 2.019302325581, im: -0.022 },
+  view: { x: -0.02084, y: 0.04831, span: 4.953, spanY: 7.265 },
+  rotation: { angle: 92 },
+  calculation: { maxIterations: 251 },
+  coloring: { outside: "iter+real" },
+  palette: { random: { algorithm: "xaos-0", seed: 999460631 } },
+});
+await sleep(3);
+
+xaos.setScene({
+  julia: { re: 1.277441860465, im: -0.924 },
+  plane: "inv-mu",
+  view: { x: 157, y: 380, span: 94.4, spanY: 138 },
+  rotation: { angle: 0 },
+  calculation: { maxIterations: 170 },
+  coloring: { outside: "iter" },
+  palette: { random: { algorithm: "xaos-0", seed: 1982820186 } },
+});
+await sleep(2);
+
+for (const scene of [
+  {
+    julia: { re: 3.020813953488, im: -0.022 },
+    plane: "mu",
+    view: { x: -0.9297, y: -0.02747, span: 1.683, spanY: 2.468 },
+    rotation: { angle: -88.9 },
+    coloring: { outside: "iter+real" },
+    palette: { random: { algorithm: "xaos-0", seed: 1716597759 } },
+  },
+  {
+    julia: { re: -0.261918604651, im: -0.022 },
+    view: { x: 0.9202, y: 0.05028, span: 1.371, spanY: 2.01 },
+    rotation: { angle: 86 },
+    coloring: { outside: "potential" },
+    palette: { random: { algorithm: "xaos-0", seed: 98634059 } },
+  },
+  {
+    julia: { re: 1.333081395349, im: 0 },
+    plane: "inv-lambda-minus-one",
+    view: { x: -0.01039, y: 0.00867, span: 1.341, spanY: 1.966 },
+    rotation: { angle: 0 },
+    coloring: { outside: "smooth" },
+    palette: { random: { algorithm: "xaos-0", seed: 952140389 } },
+  },
+  {
+    julia: { re: 1.648372093023, im: 0 },
+    plane: "mu",
+    view: { x: -0.01186, y: 0.016696, span: 0.8126, spanY: 1.1918 },
+    rotation: { angle: -91.6 },
+    coloring: { outside: "potential" },
+    palette: { random: { algorithm: "xaos-0", seed: 2094414250 } },
+  },
+]) {
+  xaos.setScene(scene);
+  await sleep(3);
+}
+
+// ---- The second formula ----
+
+xaos.setScene({
+  formula: "magnet2",
+  julia: null,
+  view: { x: 1, y: 0, span: 3, spanY: 3.2 },
+  rotation: { angle: 0 },
+  coloring: { outside: "iter" },
+  palette: { random: { algorithm: "xaos-2", seed: 1083366997 } },
+});
+await overlay.showCaption("There is also a second magnet fractal.");
+
+await xaos.morphView({ x: 1.94584, y: -0.90656, span: 0.0534806, spanY: 0.057046 }, { duration: 6, easing: "linear" });
+await xaos.waitComplete();

@@ -25,11 +25,11 @@ use egui::{Align, Align2, Color32, CornerRadius, Key, Layout, RichText, Vec2};
 #[cfg(not(target_arch = "wasm32"))]
 use muda::accelerator::{Accelerator, Code, Modifiers as MudaMods};
 
-use crate::bundled_assets::{TutorialMenuEntry, TUTORIAL_MENU_GROUPS};
 use crate::commands::{Command, CommandRegistry, MenuBarGroup};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::commands::{KeyCode, Shortcut};
 use crate::i18n::Localizer;
+use crate::tutorials::{Tutorial, TutorialMenuEntry, TUTORIAL_MENU_GROUPS};
 
 /// Converts a [`Shortcut`] to a native `muda` accelerator.
 ///
@@ -160,7 +160,7 @@ fn build_native_menu(commands: &CommandRegistry, localizer: &Localizer) -> muda:
                         TutorialMenuEntry::Separator => {
                             let _ = tsub.append(&PredefinedMenuItem::separator());
                         }
-                        TutorialMenuEntry::Item { id, title } => {
+                        TutorialMenuEntry::Item(Tutorial { id, title, .. }) => {
                             let item_key = format!("tutorial-item-{id}");
                             let item_title = localizer.text_or(&item_key, title);
                             let item = MenuItem::with_id(
@@ -290,7 +290,7 @@ impl MenuBarController {
                                                 TutorialMenuEntry::Separator => {
                                                     ui.separator();
                                                 }
-                                                TutorialMenuEntry::Item { id, title } => {
+                                                TutorialMenuEntry::Item(Tutorial { id, title, .. }) => {
                                                     let item_key = format!("tutorial-item-{id}");
                                                     let item_title =
                                                         localizer.text_or(&item_key, title);

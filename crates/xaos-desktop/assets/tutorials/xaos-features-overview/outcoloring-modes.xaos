@@ -1,0 +1,358 @@
+// Outcoloring modes
+// Based on XaoS tutorial/outcolor.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption("Out coloring modes", { position: "center", duration: 3 });
+
+xaos.setScene({
+  coloring: { outside: "truecolor", inside: "absdiff", outsideTrueColor: "black" },
+  palette: { random: { algorithm: "xaos-2", seed: 506457029 }, limitColors: true },
+});
+overlay.showFractal();
+await overlay.showCaption("The Mandelbrot set is just\nthe boring black lake\nin the middle of screen");
+
+xaos.setScene({
+  coloring: { outside: "iter", inside: "zero" },
+  palette: { preset: "xaos", limitColors: false },
+});
+await overlay.showCaption("The colorful stripes\naround it are the boundaries\nof the set.");
+await overlay.showCaption("Normally the coloring is\nbased on the number of iterations\nrequired to reach the bail-out value.");
+await overlay.showCaption("But there are other\nways to do the coloring.");
+
+const modes = "XaoS calls them\nout-coloring modes.";
+overlay.setCaption(modes);
+await sleep(overlay.readingTime(modes));
+await sleep(2);
+
+// ---- iter+real ----
+
+overlay.hideFractal();
+overlay.setCaption(null);
+await sleep(1);
+
+await overlay.showCaption(
+  "iter+real\n\nThis mode colors the boundaries by\nadding the real part of the last\norbit to the number of iterations.",
+  { position: "center" }
+);
+
+xaos.setView({ x: -1.57696, y: -0.0011658, span: 0.0500441 });
+overlay.showFractal();
+const useful = "You can use it to make\nquite boring images more interesting.";
+overlay.setCaption(useful);
+await sleep(overlay.readingTime(useful));
+
+xaos.setColoring({ outside: "iter+real" });
+await sleep(3);
+
+xaos.setScene({
+  formula: "barnsley",
+  julia: { re: 1.67550872093, im: 0 },
+  plane: "inv-lambda-minus-one",
+  view: { x: 0.0559, y: 0.139, span: 14.8 },
+  palette: { random: { algorithm: "xaos-0", seed: 1245049028 } },
+});
+overlay.setCaption(null);
+await sleep(3);
+
+xaos.setScene({
+  julia: { re: 1.823063961908, im: -0.043060945457 },
+  view: { x: 0.03302, y: 0.04938, span: 5.449 },
+  rotation: { angle: 49.2 },
+  palette: { random: { algorithm: "xaos-0", seed: 198115837 } },
+});
+await sleep(3);
+
+xaos.setScene({
+  formula: "phoenix",
+  julia: { re: 0.474200581395, im: -0.325 },
+  plane: "mu",
+  view: { x: 0.4427808, y: -0.1555987, span: 0.00114267 },
+  rotation: { angle: 0 },
+  palette: { preset: "xaos" },
+});
+await sleep(3);
+
+xaos.setScene({ formula: "mandel", julia: null, view: { x: -0.75, y: 0, span: 2.5 } });
+await overlay.showCaption("iter+imag is similar to iter+real.");
+
+xaos.setColoring({ outside: "iter+imag" });
+await overlay.showCaption("The only difference is that it uses\nthe imaginary part of the last\norbit.");
+
+for (const scene of [
+  {
+    formula: "barnsley",
+    julia: { re: 0.022867437962, im: 1.992536616123 },
+    plane: "inv-lambda-minus-one",
+    view: { x: -0.02256, y: -0.01292, span: 1.588 },
+    palette: { random: { algorithm: "xaos-0", seed: 1681768548 } },
+  },
+  {
+    formula: "magnet",
+    julia: { re: 3.02204258324, im: 0.04789220763 },
+    view: { x: -0.002476, y: 0.011078, span: 0.4363, spanY: 0.63991 },
+    palette: { random: { algorithm: "xaos-0", seed: 461113744 } },
+  },
+  {
+    formula: "octo",
+    julia: { re: -0.615566659855, im: 0 },
+    view: { x: -0.2206, y: -0.04937, span: 8.35 },
+    rotation: { angle: 90.5 },
+    palette: { random: { algorithm: "xaos-0", seed: 1158293466 } },
+  },
+]) {
+  xaos.setScene(scene);
+  await sleep(3);
+}
+await sleep(2);
+
+// ---- iter+real/imag ----
+
+overlay.hideFractal();
+await sleep(1);
+
+await overlay.showCaption(
+  "iter+real/imag\n\nThis mode colors the boundaries by\nadding the number of iterations to\nthe real part of the last orbit\ndivided by the imaginary part.",
+  { position: "center" }
+);
+
+xaos.setScene({
+  formula: "mandel",
+  julia: null,
+  plane: "mu",
+  view: { x: -0.75, y: 0, span: 2.5 },
+  rotation: { angle: 0 },
+  coloring: { outside: "iter+real/imag" },
+  palette: { random: { algorithm: "xaos-0", seed: 1615867634 } },
+});
+overlay.showFractal();
+await sleep(3);
+
+xaos.setScene({
+  formula: "phoenix",
+  julia: { re: 0.50445040404, im: -0.381968190247 },
+  plane: "inv-mu",
+  view: { x: 1.04, y: 0.17, span: 11 },
+  rotation: { angle: 92 },
+  palette: { random: { algorithm: "xaos-0", seed: 1330071445 } },
+});
+await sleep(3);
+
+xaos.setScene({
+  formula: "barnsley",
+  julia: { re: -94.896551724138, im: 0 },
+  plane: "inv-lambda-minus-one",
+  view: { x: -0.00272, y: -0.01674, span: 8.738 },
+  rotation: { angle: 0 },
+  palette: { random: { algorithm: "xaos-0", seed: 1126535193 } },
+});
+await sleep(3);
+
+xaos.setScene({
+  formula: "phoenix",
+  julia: { re: 0.56667, im: -0.5 },
+  plane: "mu",
+  view: { x: -0.161155, y: -0.537444, span: 0.0916634 },
+});
+await sleep(4);
+
+// ---- iter+real+imag+real/imag ----
+
+overlay.hideFractal();
+await sleep(1);
+
+await overlay.showCaption(
+  "iter+real+imag+real/imag\n\nis the sum of all the previous coloring\nmodes.",
+  { position: "center" }
+);
+
+xaos.setScene({
+  formula: "magnet",
+  julia: null,
+  plane: "inv-mu",
+  view: { x: -0.1709, y: -0.03823, span: 1.482, spanY: 2.173 },
+  rotation: { angle: -90.4 },
+  coloring: { outside: "iter+real+imag+real/imag" },
+  palette: { random: { algorithm: "xaos-0", seed: 2130172061 } },
+});
+overlay.showFractal();
+await sleep(3);
+
+xaos.setScene({
+  formula: "barnsley",
+  julia: { re: -0.002305711103, im: 1.638532298572 },
+  view: { x: -0.0023, y: -0.04014, span: 3.391 },
+  rotation: { angle: 0 },
+  palette: { random: { algorithm: "xaos-0", seed: 1323513393 } },
+});
+await sleep(3);
+
+xaos.setScene({
+  formula: "phoenix",
+  julia: { re: 0.278646917838, im: 0.016924855533 },
+  plane: "inv-mu-plus-quarter",
+  view: { x: 0.00716, y: -0.356, span: 11.3 },
+  rotation: { angle: -91.5 },
+  palette: { random: { algorithm: "xaos-0", seed: 1851145686 } },
+});
+await sleep(5);
+
+// ---- Binary decomposition ----
+
+overlay.hideFractal();
+await sleep(1);
+
+await overlay.showCaption(
+  "binary decomposition\n\nWhen the imaginary part is greater\nthan zero, this mode uses the number\nof iterations; otherwise it uses the\nmaximal number of iterations minus\nthe number of iterations of binary\ndecomposition.",
+  { position: "center" }
+);
+
+xaos.setScene({
+  formula: "mandel",
+  julia: null,
+  plane: "mu",
+  view: { x: -0.75, y: 0, span: 2.5 },
+  rotation: { angle: 0 },
+  calculation: { maxIterations: 59 },
+  coloring: { outside: "binary" },
+  palette: { preset: "xaos" },
+});
+overlay.showFractal();
+await sleep(3);
+
+xaos.setScene({
+  formula: "barnsley",
+  julia: { re: -1.074854651163, im: -0.15 },
+  plane: "inv-lambda-minus-one",
+  view: { x: 0.01213, y: -0.04933, span: 2.345 },
+  rotation: { angle: 67.6 },
+  calculation: { maxIterations: 170 },
+  palette: { random: { algorithm: "xaos-0", seed: 2088834949 } },
+});
+await sleep(3);
+
+xaos.setScene({
+  julia: { re: -1.073201026276, im: -0.001562255991 },
+  plane: "lambda",
+  view: { x: 1.115, y: -0.02274, span: 4.276 },
+  rotation: { angle: 0 },
+  palette: { random: { algorithm: "xaos-0", seed: 1783717633 } },
+});
+await sleep(2);
+
+xaos.setScene({
+  julia: { re: 1.033545721979, im: 0.090070716573 },
+  palette: { random: { algorithm: "xaos-0", seed: 997905221 } },
+});
+await sleep(2);
+
+for (const scene of [
+  {
+    formula: "magnet",
+    julia: { re: 1.990222304246, im: 0.009696577185 },
+    plane: "mu",
+    view: { x: 0.07979, y: 0.04018, span: 1.213, spanY: 1.779 },
+    palette: { random: { algorithm: "xaos-0", seed: 260946575 } },
+  },
+  {
+    formula: "mandel9",
+    julia: null,
+    plane: "inv-mu",
+    view: { x: 0, y: 0, span: 2.5 },
+    rotation: { angle: 23.5 },
+  },
+  {
+    formula: "barnsley",
+    julia: { re: -1.26980377907, im: 0.026041666667 },
+    plane: "lambda",
+    view: { x: 1.018, y: -0.0588, span: 4.577 },
+    rotation: { angle: 0 },
+    palette: { random: { algorithm: "xaos-0", seed: 941542766 } },
+  },
+  {
+    julia: { re: 1.02001973078, im: -0.02189586456 },
+    plane: "inv-lambda-minus-one",
+    view: { x: 0.05335, y: 0.06079, span: 2.747 },
+    palette: { random: { algorithm: "xaos-0", seed: 1737172376 } },
+  },
+]) {
+  xaos.setScene(scene);
+  await sleep(3);
+}
+await sleep(2);
+
+// ---- Biomorphs ----
+
+overlay.hideFractal();
+await sleep(1);
+
+await overlay.showCaption(
+  "biomorphs\n\nThis coloring mode is so called since\nit makes some fractals look like\none celled animals.",
+  { position: "center" }
+);
+
+xaos.setScene({
+  formula: "mandel5",
+  julia: { re: 0.586079744363, im: 0.000111769972 },
+  plane: "inv-mu",
+  view: { x: -0.04105, y: 0.02435, span: 4.935 },
+  calculation: { maxIterations: 153 },
+  coloring: { outside: "biomorphs" },
+  palette: { random: { algorithm: "xaos-0", seed: 1872601163 } },
+});
+overlay.showFractal();
+await sleep(3);
+
+for (const scene of [
+  {
+    formula: "barnsley",
+    julia: { re: 2.82368104221, im: 0.058112370654 },
+    view: { x: 0.005205, y: -0.002584, span: 1.601 },
+    palette: { random: { algorithm: "xaos-0", seed: 105062163 } },
+  },
+  {
+    formula: "mandel5",
+    julia: { re: 0.764282529447, im: -0.406580801894 },
+    view: { x: 0.07452, y: -0.00882, span: 5.044 },
+    palette: { random: { algorithm: "xaos-0", seed: 833849989 } },
+  },
+  {
+    formula: "newton",
+    julia: { re: -1.789604525622, im: 0.04005360812 },
+    plane: "lambda",
+    view: { x: 1.24, y: 0.13, span: 11.4 },
+    palette: { random: { algorithm: "xaos-0", seed: 277244305 } },
+  },
+  {
+    formula: "mandel5",
+    julia: { re: -0.822338823901, im: 0.832644742112 },
+    plane: "inv-mu",
+    view: { x: 0.2343, y: 0.00134, span: 5.078 },
+    palette: { random: { algorithm: "xaos-0", seed: 1938959247 } },
+  },
+  {
+    formula: "barnsley",
+    julia: { re: 0, im: -2.105263157895 },
+    plane: "inv-lambda-minus-one",
+    view: { x: 0.00389, y: -0.004145, span: 1.757 },
+    palette: { random: { algorithm: "xaos-0", seed: 2005948595 } },
+  },
+  {
+    formula: "mandel9",
+    julia: { re: 0.705529398518, im: -0.001488985315 },
+    plane: "inv-mu",
+    view: { x: 0.0256, y: 0.05061, span: 3.175 },
+    palette: { random: { algorithm: "xaos-0", seed: 446680187 } },
+  },
+]) {
+  xaos.setScene(scene);
+  await sleep(3);
+}
+await sleep(2);
+
+overlay.hideFractal();
+await sleep(1);
+
+await playTutorial("shared/outcoloring");

@@ -152,7 +152,8 @@ Four architectural invariants govern the codebase:
 | [main.rs](../crates/xaos-desktop/src/main.rs) | Binary entry point, CLI parsing, headless `--speedtest` / `eval`, and GUI launch. |
 | [lib.rs](../crates/xaos-desktop/src/lib.rs) | Desktop library root re-exporting modules for tests and tooling. |
 | [commands.rs](../crates/xaos-desktop/src/commands.rs) | `Command`, `CommandSpec`, shortcut metadata, platform-specific command registries and dispatch. |
-| [bundled_assets.rs](../crates/xaos-desktop/src/bundled_assets.rs) | Compile-time embedded catalog of bundled example scenes and JavaScript tutorials. |
+| [bundled_assets.rs](../crates/xaos-desktop/src/bundled_assets.rs) | Compile-time embedded catalog of bundled example scenes. |
+| [tutorials.rs](../crates/xaos-desktop/src/tutorials.rs) | The tutorial menu and its embedded scripts. |
 
 #### Export (`export/`)
 
@@ -207,7 +208,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | Path | Responsibility |
 | --- | --- |
 | [scripting/mod.rs](../crates/xaos-desktop/src/scripting/mod.rs) | Scripting feature gate and exports. |
-| [scripting/boa_runtime.rs](../crates/xaos-desktop/src/scripting/boa_runtime.rs) | Embedded `boa_engine` ES2023+ runtime, sandbox limits, isolated REPL context, Promise bridge, dry-run duration estimator, and deterministic `seek`. Also holds the older calls that the bundled tutorials use. |
+| [scripting/boa_runtime.rs](../crates/xaos-desktop/src/scripting/boa_runtime.rs) | Embedded `boa_engine` ES2023+ runtime, sandbox limits, isolated REPL context, Promise bridge, dry-run duration estimator, and deterministic `seek`. Also holds the older calls that will be removed. |
 | [scripting/boa_runtime/api.rs](../crates/xaos-desktop/src/scripting/boa_runtime/api.rs) | The declared script API: checks arguments, then changes the scene or schedules a morph. |
 | [i18n/mod.rs](../crates/xaos-desktop/src/i18n/mod.rs) | Fluent bundle loader, system locale detection, `en-US` fallback chain, and no-op stub when `i18n` feature is disabled. |
 
@@ -225,9 +226,9 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | Path | Contents |
 | --- | --- |
 | [crates/xaos-desktop/assets/examples/](../crates/xaos-desktop/assets/examples) | 159 bundled `.xaos.json` example scenes converted from XaoS. |
-| [crates/xaos-desktop/assets/tutorials/](../crates/xaos-desktop/assets/tutorials) | 29 bundled `.js` interactive tutorials converted from XaoS `.xaf` files. |
+| [crates/xaos-desktop/assets/tutorials/](../crates/xaos-desktop/assets/tutorials) | The 29 bundled tutorials, in folders named after the menu, and the parts that several of them play in `shared/`. |
 | [crates/xaos-desktop/locales/](../crates/xaos-desktop/locales) | 29 translation directories: `main.ftl` holds the interface text, and `tutorials.json` maps English tutorial captions to their translations. English has only `main.ftl`. |
-| [tools/convert_xaos_assets.py](../tools/convert_xaos_assets.py) | Offline importer converting upstream `XaoS/` tutorials to `.js` and listing the bundled assets. |
+| [tools/convert_xaos_assets.py](../tools/convert_xaos_assets.py) | Lists the bundled examples, with titles and authors from the upstream `XaoS/` files. |
 | [tools/import_xaos_i18n.py](../tools/import_xaos_i18n.py) | Offline importer converting upstream Qt `.ts` translations to Fluent `.ftl` bundles. |
 | [Type declarations](../types/xaos.d.ts) | TypeScript type declarations documenting the embedded `xaos.*` JavaScript API. |
 | [render_icon.rs](../crates/xaos-desktop/examples/render_icon.rs) | Renders the application icon for `./dev icon`. |

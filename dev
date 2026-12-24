@@ -152,7 +152,7 @@ def smoke():
         if image.read_bytes() != copy.read_bytes():
             sys.exit("PNG changed after reopening and rendering its embedded scene")
         movie = (*APP, "render-anim", *size, "--scene", str(image),
-                 "--script", str(assets / "tutorials/intro.js"), "--fps", "2",
+                 "--script", str(assets / "tutorials/an-introduction-to-fractals/introduction.xaos"), "--fps", "2",
                  "--duration", "1", "-o", str(frames))
         run(*movie)
         first = frames / "frame0000.png"

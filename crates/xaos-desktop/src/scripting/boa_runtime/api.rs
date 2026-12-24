@@ -18,8 +18,8 @@
 
 //! The script API that `types/xaos.d.ts` declares.
 //!
-//! The bundled tutorials still use the older calls in the parent module. Some old and new calls
-//! share a name, see [`add_beside_old`]. The old ones go away when the tutorials are converted.
+//! The older calls that the first tutorials used are still in the parent module. Some old and new
+//! calls share a name, see [`add_beside_old`]. Nothing bundled uses the old ones any more.
 
 use super::*;
 use boa_engine::object::FunctionObjectBuilder;
@@ -117,7 +117,10 @@ pub(super) fn register(xaos: &JsObject, overlay: &JsObject, ctx: &mut Context) -
         |args, _| Ok(args.get_or_undefined(1).is_number()),
         notify,
         ctx,
-    )
+    )?;
+
+    let play_tutorial = NativeFunction::from_copy_closure(|_this, args, ctx| play_tutorial(args, ctx));
+    ctx.register_global_builtin_callable(js_string!("playTutorial"), 1, play_tutorial)
 }
 
 fn add(
@@ -365,6 +368,20 @@ fn wait_for(
     Ok(promise.into())
 }
 
+/// Runs a bundled script as part of this one. The promise it returns settles when that script
+/// ends, and passes on its errors.
+fn play_tutorial(args: Args, ctx: &mut Context) -> JsResult<JsValue> {
+    if is_repl_bridge()? {
+        return rejected_promise("playTutorial() is not supported in the REPL", ctx);
+    }
+    let path = args.get_or_undefined(0).to_string(ctx)?;
+    let path = path.to_std_string_escaped();
+    let Some(script) = crate::tutorials::find_script(&path) else {
+        return Err(type_error(format!("There is no tutorial \"{path}\"")));
+    };
+    ctx.eval(Source::from_bytes(as_async_call(script).as_bytes()))
+}
+
 fn queue(op: HostOp) -> JsResult<JsValue> {
     with_bridge(|b| {
         b.queued_ops.push(op);
@@ -607,8 +624,19 @@ fn localized_text(value: &JsValue, ctx: &mut Context) -> JsResult<String> {
     }
 }
 
+/// Counts letters like XaoS: spaces and punctuation don't count, but dashes and full stops make
+/// the reader pause. It counts bytes, which gives Chinese more time for each character.
 fn seconds_to_read(text: &str, letters_per_second: f64) -> f64 {
-    0.5 + text.chars().count() as f64 / letters_per_second
+    let letters: usize = text
+        .bytes()
+        .map(|byte| match byte {
+            b'-' => 3,
+            b'.' => 2,
+            _ if byte.is_ascii_whitespace() || byte.is_ascii_punctuation() => 0,
+            _ => 1,
+        })
+        .sum();
+    0.5 + letters as f64 / letters_per_second
 }
 
 const LETTERS_PER_SECOND: f64 = 15.0;

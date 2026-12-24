@@ -28,8 +28,8 @@ use xaos_core::fractal::{FormulaId, PlaneTransform};
 use xaos_core::nav::{encode_position_url, SessionController};
 use xaos_core::palette::{InterpolationSpace, PaletteAlgorithm};
 
-use crate::bundled_assets::{TutorialMenuEntry, TUTORIAL_MENU_GROUPS};
 use crate::gui::InspectorTab;
+use crate::tutorials::tutorials;
 
 const SPEED_STEP_FACTOR: f64 = 1.25;
 const ITER_STEP_FACTOR: f64 = 1.25;
@@ -421,12 +421,8 @@ impl Command {
         for tab in InspectorTab::ALL {
             cmds.push(Self::FocusInspectorTab(tab));
         }
-        for group in TUTORIAL_MENU_GROUPS {
-            for entry in group.items {
-                if let TutorialMenuEntry::Item { id, .. } = *entry {
-                    cmds.push(Self::PlayTutorial(id.to_string()));
-                }
-            }
+        for tutorial in tutorials() {
+            cmds.push(Self::PlayTutorial(tutorial.id.to_string()));
         }
         cmds
     }
@@ -1408,25 +1404,21 @@ impl CommandRegistry {
             reg.register(item)
                 .expect("built-in plane command must be valid");
         }
-        for group in TUTORIAL_MENU_GROUPS {
-            for entry in group.items {
-                if let TutorialMenuEntry::Item { id, title } = *entry {
-                    let item = CommandSpec {
-                        id: format!("help.tutorial.{id}"),
-                        command: Command::PlayTutorial(id.to_string()),
-                        label_key: format!("cmd-tutorial-{id}"),
-                        default_label: format!("Tutorial: {title}"),
-                        shortcut: None,
-                        alt_shortcuts: Vec::new(),
-                        category: CommandCategory::Help,
-                        menu_group: None,
-                        inspector_tab: None,
-                        params: Vec::new(),
-                    };
-                    reg.register(item)
-                        .expect("built-in tutorial command must be valid");
-                }
-            }
+        for tutorial in tutorials() {
+            let item = CommandSpec {
+                id: format!("help.tutorial.{}", tutorial.id),
+                command: Command::PlayTutorial(tutorial.id.to_string()),
+                label_key: format!("cmd-tutorial-{}", tutorial.id),
+                default_label: format!("Tutorial: {}", tutorial.title),
+                shortcut: None,
+                alt_shortcuts: Vec::new(),
+                category: CommandCategory::Help,
+                menu_group: None,
+                inspector_tab: None,
+                params: Vec::new(),
+            };
+            reg.register(item)
+                .expect("built-in tutorial command must be valid");
         }
         #[cfg(feature = "export")]
         for (id, label, key) in [

@@ -1,0 +1,180 @@
+// True-color coloring
+// Based on XaoS tutorial/truecol.xhf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption(
+  "Usually fractals are colored using\na palette. In true-color mode, the\npalette is emulated.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "The only difference is that the\npalette is bigger and colors are\nsmoothly interpolated in coloring\nmodes.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "True-color coloring mode\nuses a completely different\ntechnique. It uses various parameters\nfrom the calculation",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "to generate an exact\ncolor - not just an index\ninto the palette.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "This makes it possible to display up\nto four values in each pixel.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "True color coloring mode of course\nrequires true color. So on 8bpp\ndisplays, you need to enable the\ntrue-color filter.",
+  { position: "center" }
+);
+
+xaos.setScene({
+  formula: "newton",
+  julia: { re: 1.00109011628, im: 0 },
+  view: { x: -1.2122, y: -0.006157, span: 0.26936 },
+  rotation: { angle: -90 },
+  calculation: { maxIterations: 3 },
+  coloring: {
+    outside: "truecolor",
+    inside: "truecolor",
+    outsideTrueColor: "cos-abs",
+    insideTrueColor: "cos-abs",
+  },
+});
+overlay.showFractal();
+await sleep(2);
+
+for (const scene of [
+  {
+    formula: "octo",
+    julia: null,
+    plane: "inv-mu",
+    view: { x: -3.0667, y: 0.005507, span: 0.31049 },
+    rotation: { angle: 88 },
+    calculation: { maxIterations: 25 },
+    coloring: { outsideTrueColor: "product-sine-angle", insideTrueColor: "sines" },
+  },
+  {
+    formula: "mandel",
+    julia: { re: -0.757136994615, im: -0.156945700118 },
+    view: { x: 1.196, y: -0.11047, span: 0.45714 },
+    rotation: { angle: 0 },
+    calculation: { maxIterations: 20 },
+    coloring: { outsideTrueColor: "sines", insideTrueColor: "product-sine-angle" },
+  },
+  {
+    formula: "barnsley",
+    julia: { re: -0.021075581395, im: 1.025 },
+    plane: "mu",
+    view: { x: 0.0596364, y: -1.11538, span: 0.0605633 },
+    rotation: { angle: -45.9 },
+    calculation: { maxIterations: 28 },
+    coloring: { outsideTrueColor: "product-sine-angle", insideTrueColor: "sines" },
+  },
+  {
+    formula: "mandel5",
+    julia: { re: 0.76925872093, im: 0.7875 },
+    plane: "inv-mu",
+    view: { x: 0.0844, y: -0.00391, span: 5.152 },
+    rotation: { angle: 0 },
+    calculation: { maxIterations: 4 },
+    coloring: { outsideTrueColor: "hsv", insideTrueColor: "hsv" },
+  },
+  {
+    formula: "barnsley",
+    julia: { re: -0.021075581395, im: 1.025 },
+    plane: "mu",
+    view: { x: -0.027164, y: -0.02079, span: 0.98288 },
+    calculation: { maxIterations: 28 },
+    coloring: { outsideTrueColor: "product-sine-angle", insideTrueColor: "product-sine-angle" },
+  },
+  {
+    formula: "newton",
+    julia: null,
+    plane: "lambda",
+    view: { x: 1.059, y: 0.106, span: 7.56 },
+    calculation: { maxIterations: 4 },
+    coloring: { outsideTrueColor: "hsv", insideTrueColor: "hsv" },
+  },
+  {
+    julia: { re: 1.011627906977, im: 0.0125 },
+    plane: "inv-lambda",
+    view: { x: -0.6152, y: -0.05759, span: 2.537 },
+    rotation: { angle: -92 },
+    calculation: { maxIterations: 21 },
+  },
+  { view: { x: 0.32435, y: 0.002152, span: 0.35158 } },
+  {
+    formula: "barnsley",
+    julia: { re: -0.021075581395, im: 1.025 },
+    plane: "inv-mu",
+    view: { x: -0.3134, y: 0.05978, span: 9.413 },
+    rotation: { angle: -45.9 },
+    calculation: { maxIterations: 28 },
+    coloring: { insideTrueColor: "product-sine-angle" },
+  },
+  {
+    formula: "magnet",
+    julia: null,
+    view: { x: 0.59578, y: -0.017137, span: 0.57299, spanY: 0.84038 },
+    rotation: { angle: -91 },
+    calculation: { maxIterations: 2 },
+    coloring: { outsideTrueColor: "product-sine-angle" },
+  },
+  {
+    formula: "mandel",
+    view: { x: -0.72954, y: 0.006168, span: 0.65246 },
+    rotation: { angle: 92 },
+    calculation: { maxIterations: 1 },
+    coloring: { outsideTrueColor: "sines", insideTrueColor: "sines" },
+  },
+  {
+    formula: "newton",
+    plane: "inv-mu-plus-quarter",
+    view: { x: -1.595, y: 0.05454, span: 6.763 },
+    rotation: { angle: -90.5 },
+  },
+  {
+    formula: "magnet",
+    plane: "inv-mu",
+    view: { x: -0.2292, y: 0.04117, span: 2.16, spanY: 3.168 },
+    rotation: { angle: 89.7 },
+    calculation: { maxIterations: 4 },
+    coloring: { outsideTrueColor: "product-sine-angle" },
+  },
+  {
+    formula: "barnsley",
+    julia: { re: -0.009189967916, im: 1.704056635566 },
+    view: { x: -0.03899, y: -0.04575, span: 3.535 },
+    rotation: { angle: 0 },
+    calculation: { maxIterations: 42 },
+    coloring: { outsideTrueColor: "hsv2", insideTrueColor: "hsv2" },
+  },
+  {
+    julia: { re: -0.6, im: 1.1 },
+    plane: "lambda",
+    view: { x: 0.9983, y: -0.05054, span: 2.833 },
+    calculation: { maxIterations: 1 },
+    coloring: { outsideTrueColor: "product-sine-angle", insideTrueColor: "hsv" },
+  },
+  {
+    formula: "magnet",
+    julia: null,
+    plane: "inv-mu",
+    view: { x: 0.79545, y: -0.015586, span: 0.27913, spanY: 0.40939 },
+    rotation: { angle: -90.6 },
+    calculation: { maxIterations: 4 },
+    coloring: { insideTrueColor: "sines" },
+  },
+]) {
+  xaos.setScene(scene);
+  await sleep(2);
+}
+
+xaos.setScene({
+  view: { x: 0.46754, y: 0.00108, span: 0.19677, spanY: 0.28859 },
+  rotation: { angle: 89.7 },
+});
+await sleep(4);

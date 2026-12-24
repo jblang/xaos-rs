@@ -80,7 +80,7 @@ On desktop, open **Help → Tutorials** for a guided introduction. The `Export` 
 cargo run --release -- crates/xaos-desktop/assets/examples/hubicka_minibrot.xaos
 
 # Play the introductory tutorial
-cargo run --release -- crates/xaos-desktop/assets/tutorials/intro.js
+cargo run --release -- crates/xaos-desktop/assets/tutorials/an-introduction-to-fractals/introduction.xaos
 
 # Show command-line options
 cargo run --release -- --help

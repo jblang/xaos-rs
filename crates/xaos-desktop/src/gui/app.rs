@@ -36,7 +36,7 @@ use xaos_core::scene::{SceneFile, SceneMeta};
 use xaos_core::scripting::SessionRecorder;
 use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
 
-use crate::bundled_assets::{find_bundled_tutorial, find_tutorial_menu_title};
+use crate::tutorials::find_tutorial;
 use crate::commands::{Command, CommandRegistry, KeyCode, Modifiers, Shortcut, UiEffect};
 use crate::files::{FractalFile, OPEN_EXTENSIONS};
 use crate::gui::hud::{self, HudAction};
@@ -594,17 +594,17 @@ impl XaosApp {
                 self.show_shortcuts = !self.show_shortcuts;
             }
             UiEffect::PlayTutorial(id) => {
-                if let Some(tut) = find_bundled_tutorial(&id) {
-                    let display_title = find_tutorial_menu_title(&id).unwrap_or(tut.title);
+                if let Some(tutorial) = find_tutorial(&id) {
+                    let title = tutorial.title;
                     self.stop_interactive_zoom_for_playback();
                     match self.script_runtime.load_script(
-                        display_title,
-                        tut.content,
+                        title,
+                        tutorial.script,
                         &mut self.session,
                         &mut self.overlay_scene,
                         &self.localizer,
                     ) {
-                        Ok(()) => self.show_toast(format!("Tutorial: {display_title}")),
+                        Ok(()) => self.show_toast(format!("Tutorial: {title}")),
                         Err(e) => self.show_toast(format!("Tutorial error: {e}")),
                     }
                 } else {

@@ -1,0 +1,216 @@
+// Filters
+// Based on XaoS tutorial/filter.xhf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption(
+  "A filter is an effect applied\nto each frame after the fractal\nis calculated.",
+  { position: "center" }
+);
+
+const following = "XaoS implements the\nfollowing filters:";
+overlay.setCaption(following, { position: "center" });
+await sleep(overlay.readingTime(following));
+
+xaos.setFilters({ motionBlur: true });
+await xaos.waitComplete();
+
+await overlay.showCaption("motion blur,", { position: "center" });
+
+overlay.showFractal();
+await xaos.morphView(
+  { x: 0.317788886723, y: -0.0325911744001, span: 2.54219e-8 },
+  { duration: 15, easing: "linear" }
+);
+
+xaos.setFilters({ motionBlur: false });
+
+// ---- Edge detection ----
+
+overlay.hideFractal();
+await overlay.showCaption("two edge detection filters,", { position: "center" });
+await overlay.showCaption(
+  "(the first makes wide lines and is\nuseful at high resolutions,",
+  { position: "center" }
+);
+
+xaos.setScene({
+  formula: "newton",
+  view: { x: 0, y: 0, span: 2.5 },
+  filters: { edge: { mode: "xaos1" } },
+});
+overlay.showFractal();
+await sleep(3);
+
+xaos.setFilters({ edge: { mode: "xaos2" } });
+await overlay.showCaption("the second makes\nnarrower lines),", { position: "center" });
+
+xaos.setScene({
+  formula: "phoenix",
+  julia: { re: 0.295058139535, im: 0 },
+  view: { x: 0.54252, y: 0.003686, span: 0.519 },
+  rotation: { angle: 90 },
+  coloring: { outside: "decomposition" },
+  palette: { random: { algorithm: "xaos-0", seed: 1134442210 } },
+});
+await sleep(3);
+
+xaos.setScene({
+  formula: "mandel",
+  julia: null,
+  plane: "inv-mu-minus-feigenbaum",
+  view: { x: -2.041, y: 0.02202, span: 5.6 },
+  rotation: { angle: 89.9 },
+  palette: { random: { algorithm: "xaos-0", seed: 2134834367 } },
+});
+await sleep(3);
+
+xaos.setScene({
+  formula: "barnsley",
+  julia: { re: 1.096607601829, im: 0.004173127256 },
+  plane: "lambda",
+  view: { x: 0.8508, y: 0.00156, span: 3.978 },
+  rotation: { angle: 0 },
+  coloring: { outside: "iter+real" },
+  palette: { random: { algorithm: "xaos-0", seed: 1217907078 } },
+});
+await sleep(4);
+
+xaos.setScene({
+  formula: "mandel",
+  julia: null,
+  plane: "mu",
+  view: { x: 0.3115022, y: -0.027162, span: 0.00133887 },
+  coloring: { outside: "iter" },
+  palette: { preset: "xaos" },
+  filters: { edge: false, starfield: true },
+});
+await overlay.showCaption("a simple star-field filter,", { position: "center" });
+
+xaos.setScene({
+  view: { x: -0.75, y: 0, span: 2.5 },
+  filters: { starfield: false, dynamicResolution: true },
+});
+
+// ---- Interlace ----
+
+overlay.hideFractal();
+await overlay.showCaption(
+  "an interlace filter, (this speeds up\ncalculations and gives the effect of\nmotion blur at higher resolutions),",
+  { position: "center" }
+);
+
+overlay.showFractal();
+await xaos.morphView(
+  { x: "-1.929321701117092285", y: -2.41421997821154e-7, span: 1.54358e-15 },
+  { duration: 15, easing: "linear" }
+);
+
+// ---- Random dot stereogram ----
+
+overlay.hideFractal();
+await overlay.showCaption("a random dot\nstereogram filter,", { position: "center" });
+await overlay.showCaption(
+  "(if you are unable to see anything\nin the next images and you can\nnormally see random dot stereograms,\nyou probably have the screen size\nincorrectly configured---use `xaos\n-help' for more information),",
+  { position: "center" }
+);
+
+xaos.setScene({
+  formula: "phoenix",
+  julia: { re: 0.56667, im: -0.5 },
+  view: { x: 0.199087, y: -0.562119, span: 0.0343251 },
+  filters: { stereogram: true, dynamicResolution: false },
+});
+overlay.showFractal();
+await sleep(6);
+
+xaos.setScene({
+  formula: "mandel",
+  julia: null,
+  view: { x: -1.76739, y: -0.0010376, span: 0.0374694 },
+});
+await sleep(6);
+
+xaos.setView({ x: -0.8399398, y: 0.2245206, span: 0.00590387 });
+await sleep(6);
+
+xaos.setView({ x: -0.75, y: 0, span: 2.5 });
+await sleep(1);
+
+await xaos.morphView(
+  { x: -0.020414, y: -0.83211, span: 0.10564 },
+  { duration: 10, easing: "linear" }
+);
+await xaos.waitComplete();
+await sleep(1);
+
+xaos.setFilters({ stereogram: false });
+await xaos.waitComplete();
+await sleep(1);
+
+xaos.setView({ x: -0.75, y: 0, span: 2.5 });
+
+// ---- Emboss ----
+
+overlay.hideFractal();
+await overlay.showCaption("an emboss filter,", { position: "center" });
+
+xaos.setScene({
+  view: { x: -1.2419331, y: 0.32407933, span: 0.000530657 },
+  coloring: { outside: "smooth" },
+  filters: { emboss: true },
+});
+overlay.showFractal();
+await sleep(2);
+
+for (const scene of [
+  { formula: "phoenix", view: { x: 0.21077, y: 0.67294, span: 0.10309 } },
+  {
+    formula: "octo",
+    plane: "inv-mu-minus-feigenbaum",
+    view: { x: 0.756, y: -0.629, span: 12 },
+    rotation: { angle: 90.41 },
+    coloring: { outside: "decomposition" },
+  },
+  {
+    formula: "mandel5",
+    plane: "inv-mu",
+    view: { x: -0.0125, y: -0.03543, span: 2.617 },
+    rotation: { angle: 0 },
+    calculation: { maxIterations: 1 },
+    coloring: { inside: "decomposition" },
+  },
+  {
+    formula: "magnet",
+    view: { x: 0.7352, y: 0.003314, span: 1.118, spanY: 1.64 },
+    rotation: { angle: -89.02 },
+    calculation: { maxIterations: 3 },
+  },
+  {
+    formula: "barnsley",
+    julia: { re: -0.023569826836, im: 0 },
+    plane: "inv-lambda-minus-one",
+    view: { x: -1.158, y: -1.071, span: 1.341 },
+    rotation: { angle: 0 },
+    calculation: { maxIterations: 2 },
+    coloring: { inside: "real/imag" },
+  },
+]) {
+  xaos.setScene(scene);
+  await sleep(2);
+}
+
+xaos.setFilters({ emboss: false });
+overlay.hideFractal();
+await overlay.showCaption(
+  "a palette emulator filter, \n(enables color cycling on\ntruecolor displays)",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "a true color filter, (creates\ntrue-color images on 8bpp displays).",
+  { position: "center" }
+);
+
+overlay.showFractal();

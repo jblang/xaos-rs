@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The JavaScript API of xaos-rs scripts and tutorials.
 //
-// The bundled tutorials were converted from XaoS and still use some older calls, which will be
-// removed. See docs/plans/javascript-scene-format.md. Don't use them in new scripts.
+// The bundled tutorials in crates/xaos-desktop/assets/tutorials are examples of its use.
+//
+// Some older calls still work but will be removed. See docs/plans/javascript-scene-format.md.
 
 /// <reference path="./scene.d.ts" />
 
@@ -162,6 +163,12 @@ declare global {
 
   /** Waits for a number of seconds of script time, which stops while playback is paused. */
   function sleep(seconds: number): Promise<void>;
+
+  /**
+   * Plays a bundled tutorial and waits for its end. The name is its folder and file, such as
+   * `"an-introduction-to-fractals/julia-set"`.
+   */
+  function playTutorial(name: string): Promise<void>;
 }
 
 export {};

@@ -469,10 +469,14 @@ fn mset_iteration_steps_wait_for_motion_blur_at_movie_frame_rates() {
     use xaos_desktop::export::anim::{export_animation, AnimExportOptions};
     let temp = tempfile::tempdir().unwrap();
     // Exercise the real opening, ending after its first six iteration steps.
-    let opening = include_str!("../assets/tutorials/mset.js")
-        .split_once("overlay.display();\nawait xaos.setMaxIterations(8);")
-        .expect("mset iteration sequence")
-        .0;
+    let tutorial = xaos_desktop::tutorials::find_tutorial("mset").unwrap();
+    let steps = "[2, 3, 4, 5, 6, 8, 10, 12, 14, 20, 30, 200]";
+    let (opening, _) = tutorial
+        .script
+        .split_once("xaos.setFilters({ edge: false });")
+        .expect("mset iteration sequence");
+    assert!(opening.contains(steps));
+    let opening = &opening.replace(steps, "[2, 3, 4, 5, 6]");
     let cancel = AtomicBool::new(false);
     for fps in [30.0, 60.0] {
         let directory = temp.path().join(format!("{fps}fps"));

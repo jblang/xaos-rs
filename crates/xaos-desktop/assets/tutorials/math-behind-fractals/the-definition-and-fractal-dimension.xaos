@@ -1,0 +1,284 @@
+// The definition and fractal dimension
+// Based on XaoS tutorial/dimension.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption(
+  "Keys:\n\nS - stop replay\nSpace - skip frame (can take a while)\nLeft/Right - adjust speed of subtitles",
+  { position: "center" }
+);
+
+const definition =
+  "Benoit Mandelbrot's definition:\na fractal is a set for which the\nHausdorff Besicovich dimension\nstrictly exceeds the\ntopological dimension.";
+for (const text of [
+  "The math behind fractals",
+  "Fractals are a very new field\nof math, so there are still lots\nof unsolved questions.",
+  "Even the definitions are not clean",
+  "We usually call something a fractal \nif some self-similarity can be found",
+  "One of the possible definitions is...",
+  definition,
+]) {
+  await overlay.showCaption(text, { position: "center" });
+}
+
+overlay.setCaption(definition, { position: "top" });
+await overlay.showCaption("What does this mean?");
+await overlay.showCaption("To explain it we first need\nto understand what the topological and\nHausdorff Besicovich dimensions are.");
+await sleep(2);
+
+// ---- Drawing shapes ----
+
+const red = "#ff7070";
+
+// A place on the largest centered square of the screen, from 0 to 1.
+const at = (x, y) => ({ x, y, space: "square" });
+
+// A shape is a list of lines: [x, y, x, y].
+function addShape(shape, color) {
+  return shape.map(([x1, y1, x2, y2]) => overlay.addLine({ from: at(x1, y1), to: at(x2, y2), color }));
+}
+
+function morphShape(lines, shape, duration = 1) {
+  return Promise.all(
+    shape.map(([x1, y1, x2, y2], i) =>
+      lines[i].morphTo({ from: at(x1, y1), to: at(x2, y2) }, { duration, easing: "linear" })
+    )
+  );
+}
+
+// Each line grows from its first point.
+function growShape(shape, color, duration) {
+  return morphShape(addShape(shape.map(([x, y]) => [x, y, x, y]), color), shape, duration);
+}
+
+// A line with a tick at each end.
+function lineWithEnds(left, right) {
+  return [
+    [left, 0.5, right, 0.5],
+    [left, 0.49, left, 0.51],
+    [right, 0.49, right, 0.51],
+  ];
+}
+
+function square(low, high) {
+  return [
+    [low, low, high, low],
+    [low, high, high, high],
+    [low, low, low, high],
+    [high, low, high, high],
+  ];
+}
+
+async function doubleLine(text) {
+  overlay.clearLines();
+  const lines = addShape(lineWithEnds(0.4, 0.6), red);
+  overlay.setCaption(text);
+  await sleep(overlay.readingTime(text));
+  await morphShape(lines, lineWithEnds(0.3, 0.7));
+  await growShape([[0.5, 0.49, 0.5, 0.51]], undefined, 0.5);
+  await sleep(1);
+}
+
+async function doubleSquare(text) {
+  overlay.clearLines();
+  const lines = addShape(square(0.4, 0.6), red);
+  overlay.setCaption(text);
+  await sleep(overlay.readingTime(text));
+  await morphShape(lines, square(0.3, 0.7));
+  await growShape([
+    [0.3, 0.5, 0.7, 0.5],
+    [0.5, 0.3, 0.5, 0.7],
+  ]);
+}
+
+// ---- Topological dimension ----
+
+await overlay.showCaption("The topological dimension\nis the \"normal\" dimension.");
+
+const point = addShape([[0.5, 0.5, 0.5, 0.5]], red);
+await overlay.showCaption("A point has 0 dimensions");
+
+const oneDimension = "A line has 1";
+overlay.setCaption(oneDimension);
+await morphShape(point, [[0.3, 0.5, 0.7, 0.5]]);
+await sleep(overlay.readingTime(oneDimension));
+
+overlay.clear();
+const twoDimensions = "A surface has 2, etc...";
+overlay.setCaption(twoDimensions);
+const flatSquare = addShape(
+  [
+    [0.3, 0.5, 0.7, 0.5],
+    [0.3, 0.5, 0.7, 0.5],
+    [0.3, 0.5, 0.3, 0.5],
+    [0.7, 0.5, 0.7, 0.5],
+  ],
+  red
+);
+await morphShape(flatSquare, square(0.3, 0.7));
+await sleep(overlay.readingTime(twoDimensions));
+overlay.setCaption(null);
+await sleep(2);
+
+// ---- Hausdorff Besicovich dimension ----
+
+await overlay.showCaption("The definition of the\nHausdorff Besicovich dimension\ncomes from the simple fact that:");
+await doubleLine("A line that is zoomed so that it doubles\nin length is twice as long as it was.");
+await doubleSquare("On the other hand, the size\nof a square that is similarly zoomed\ngrows by four times.");
+
+const higher = "Similar rules work in higher\ndimensions too.";
+overlay.setCaption(higher);
+await sleep(overlay.readingTime(higher));
+
+// The square becomes a cube: three edges to the back, and two sides that move along them.
+const backSides = addShape(
+  [
+    [0.3, 0.3, 0.7, 0.3],
+    [0.7, 0.3, 0.7, 0.7],
+  ],
+  red
+);
+await Promise.all([
+  growShape(
+    [
+      [0.3, 0.3, 0.4, 0.2],
+      [0.7, 0.3, 0.8, 0.2],
+      [0.7, 0.7, 0.8, 0.6],
+    ],
+    red
+  ),
+  morphShape(backSides, [
+    [0.4, 0.2, 0.8, 0.2],
+    [0.8, 0.2, 0.8, 0.6],
+  ]),
+]);
+// The lines that divide its top and its right side.
+await growShape([
+  [0.5, 0.3, 0.6, 0.2],
+  [0.7, 0.5, 0.8, 0.4],
+  [0.35, 0.25, 0.75, 0.25],
+  [0.75, 0.25, 0.75, 0.65],
+]);
+
+await overlay.showCaption("To calculate dimensions from\nthis fact, you can use the\nfollowing equation:");
+overlay.clearLines();
+const equation = "dimension = log s / log z\nwhere z is the zoom change and\ns is the size change";
+await overlay.showCaption(equation);
+
+overlay.setCaption(equation, { position: "top" });
+await doubleLine("for a line with zoom 2,\nthe size change is also 2.\nlog 2 / log 2 = 1");
+await doubleSquare("for a square with zoom 2,\nthe size change is 4.\nlog 4 / log 2 = 2");
+overlay.setCaption(null);
+await sleep(1);
+await overlay.showCaption("So this definition gives\nthe same results for normal shapes");
+await overlay.showCaption("Things will become more interesting\nwith fractals...");
+
+// ---- Drawing the von Koch curve ----
+
+// Splits each line between two points into four. The middle two form a peak, whose height is
+// relative to the length of the line. A height of 0 leaves the line straight.
+function splitLines(points, height) {
+  return points.flatMap((from, i) => {
+    if (i === points.length - 1) return [from];
+    const [dx, dy] = [points[i + 1].x - from.x, points[i + 1].y - from.y];
+    return [
+      from,
+      at(from.x + dx / 3, from.y + dy / 3),
+      at(from.x + dx / 2 + height * dy, from.y + dy / 2 - height * dx),
+      at(from.x + (dx * 2) / 3, from.y + (dy * 2) / 3),
+    ];
+  });
+}
+
+const peak = Math.sqrt(3) / 6;
+
+function kochCurve(iterations, from = at(0.05, 0.5), to = at(0.95, 0.5)) {
+  let points = [from, to];
+  for (let i = 0; i < iterations; i++) points = splitLines(points, peak);
+  return points;
+}
+
+function addCurve(points, color) {
+  return points.slice(1).map((to, i) => overlay.addLine({ from: points[i], to, color }));
+}
+
+function morphCurve(lines, points, duration) {
+  return Promise.all(
+    lines.map((line, i) =>
+      line.morphTo({ from: points[i], to: points[i + 1] }, { duration, easing: "linear" })
+    )
+  );
+}
+
+// Bends the lines of one iteration to make the next.
+async function growCurve(iteration, duration) {
+  overlay.clearLines();
+  const lines = addCurve(splitLines(kochCurve(iteration - 1), 0), red);
+  await morphCurve(lines, kochCurve(iteration), duration);
+}
+
+function addSnowflake() {
+  const corners = [at(0.2, 0.3), at(0.8, 0.3), at(0.5, 0.3 + 0.6 * Math.sin(Math.PI / 3))];
+  corners.forEach((corner, i) => addCurve(kochCurve(4, corner, corners[(i + 1) % 3]), red));
+}
+
+// ---- The dimension of a snowflake ----
+
+overlay.clearLines();
+addSnowflake();
+await overlay.showCaption("Consider a snowflake curve");
+await sleep(2);
+
+const splitting = "which is created by repeatedly\nsplitting a line into four lines.";
+overlay.setCaption(splitting);
+await sleep(overlay.readingTime(splitting));
+
+overlay.clearLines();
+await growShape([[0.05, 0.5, 0.95, 0.5]], red);
+await growCurve(1, 2);
+await growCurve(2, 1);
+await growCurve(3, 0.5);
+await growCurve(4, 0.2);
+await sleep(1);
+
+overlay.clearLines();
+addCurve(kochCurve(1), red);
+await overlay.showCaption("The new lines are 1/3 the size of\nthe original line");
+await overlay.showCaption("After zooming 3 times, these lines will\nbecome exactly as big as the\noriginal lines.");
+
+overlay.clearLines();
+addCurve(kochCurve(4), red);
+await overlay.showCaption("Because of the self similarity created\nby the infinite repeating\nof this metamorphosis,");
+const exactCopy = "each of these parts will\nbecome an exact copy of the original\nfractal.";
+overlay.setCaption(exactCopy);
+await sleep(overlay.readingTime(exactCopy));
+
+// One of the four parts, drawn in white over the red curve.
+addCurve(kochCurve(4).slice(0, 65));
+await sleep(2);
+await overlay.showCaption("Because there are four such copies, the\nfractal size grows by 4X");
+await sleep(2);
+
+await overlay.showCaption("After putting these values in equations:\nlog 4 / log 3 = 1.261");
+await overlay.showCaption("We get a value greater than 1\n(The topological dimension\nof the curve)");
+
+overlay.clear();
+addSnowflake();
+await overlay.showCaption("The Hausdorff Besicovich dimension\n(1.261) is greater than the\ntopological dimension.");
+await overlay.showCaption("According to this definition, \nthe snowflake is a fractal.");
+overlay.clearLines();
+await sleep(1);
+
+for (const text of [
+  "This definition, however, is not\nperfect since it excludes lots of\nshapes which are fractals.",
+  "But it shows one of the\ninteresting properties of fractals,",
+  "and it is quite popular.",
+  "The Hausdorff Besicovich dimension\nis also often called a \n\"fractal dimension\"",
+]) {
+  await overlay.showCaption(text, { position: "center" });
+}
+
+overlay.clear();
+overlay.showFractal();

@@ -117,7 +117,7 @@ pub fn export_animation(
     }
     check_cancel(cancel)?;
     let identity = serde_json::to_string(&(
-        6, // Renderer revision: raise it when frames can change, so that old ones aren't resumed.
+        7, // Renderer revision: raise it when frames can change, so that old ones aren't resumed.
         initial_scene.to_json(),
         source,
         &options.image,

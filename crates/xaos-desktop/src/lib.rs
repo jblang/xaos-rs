@@ -26,3 +26,4 @@ pub mod files;
 pub mod gui;
 pub mod i18n;
 pub mod scripting;
+pub mod tutorials;

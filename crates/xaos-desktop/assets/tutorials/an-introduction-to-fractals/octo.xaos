@@ -1,0 +1,118 @@
+// Octo
+// Based on XaoS tutorial/octo.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption("An introduction to fractals\n\nChapter 7-Octo", { position: "center", duration: 5 });
+
+xaos.setScene({
+  formula: "octo",
+  view: { x: 0, y: 0, span: 0.5 },
+  rotation: { angle: 149, speed: 154 },
+  calculation: { periodicity: false },
+  filters: { motionBlur: true },
+});
+overlay.showFractal();
+overlay.setCaption("Octo is a less well known fractal.");
+await xaos.morphView({ x: 0, y: 0, span: 2.5 }, { duration: 4, easing: "linear" });
+await sleep(0.59);
+
+// The rotation slows down.
+for (const [speed, seconds] of [
+  [144, 0.34],
+  [132, 0.31],
+  [121, 0.31],
+  [111, 0.34],
+  [101, 0.35],
+  [89, 0.34],
+  [78, 0.31],
+  [58, 0.31],
+  [48, 0.31],
+  [37, 0.31],
+  [27, 0.32],
+  [17.1, 0.33],
+  [6.4, 0.33],
+]) {
+  xaos.setRotation({ speed });
+  await sleep(seconds);
+}
+xaos.setRotation({ speed: 0 });
+await overlay.showCaption("We've chosen it for XaoS\nbecause of its unusual shape.");
+
+xaos.setScene({
+  plane: "inv-mu-plus-quarter",
+  view: { x: 0.615, y: 0.734, span: 31 },
+  rotation: { angle: 91.8 },
+  calculation: { maxIterations: 120 },
+  coloring: { outside: "smooth", inside: "zmag" },
+  palette: { random: { algorithm: "xaos-0", seed: 1272174002 } },
+  filters: { motionBlur: false },
+});
+await sleep(2);
+
+xaos.setScene({
+  plane: "inv-lambda",
+  view: { x: 1.933, y: 0.04551, span: 1.146 },
+  rotation: { angle: -92 },
+  calculation: { maxIterations: 100 },
+  coloring: { outside: "iter" },
+  palette: { random: { algorithm: "xaos-0", seed: 2020627370 } },
+});
+await xaos.morphView({ x: 1.363, y: 0.01996, span: 3.548 }, { duration: 3, easing: "linear" });
+await xaos.waitComplete();
+await sleep(1);
+
+xaos.setScene({
+  plane: "inv-mu",
+  view: { x: 0.06508, y: 0.02173, span: 6.011 },
+  rotation: { angle: 24.5 },
+  calculation: { maxIterations: 50 },
+  palette: { preset: "xaos" },
+});
+await xaos.waitComplete();
+
+await xaos.morphView({ x: 0.1308, y: -0.1578, span: 9.165 }, { duration: 2, easing: "linear" });
+await xaos.waitComplete();
+
+xaos.setScene({
+  plane: "mu",
+  view: { x: -0.07483202, y: 0.5429194, span: 0.00954433 },
+  calculation: { maxIterations: 170 },
+  palette: { random: { algorithm: "xaos-0", seed: 1581679475 }, phase: 27 },
+});
+await xaos.waitComplete();
+
+xaos.setPalette({ cycleSpeed: 47, limitColors: true });
+await overlay.showCaption("XaoS is also able\nto generate \"Julia-like\" sets,\nsimilar to those in the Newton set.");
+
+// ---- "Julia-like" sets ----
+
+xaos.setScene({
+  julia: { re: 0.010537790698, im: 0.8625 },
+  view: { x: 0.02298, y: -0.9176, span: 2.769 },
+  rotation: { angle: 0 },
+  coloring: { outside: "potential", inside: "zero" },
+  palette: {
+    random: { algorithm: "xaos-0", seed: 2090959176 },
+    phase: 0,
+    cycleSpeed: 0,
+    limitColors: false,
+  },
+});
+await sleep(3);
+
+xaos.setScene({
+  julia: { re: 0.001396113258, im: -0.429311972363 },
+  plane: "inv-mu",
+  view: { x: 0.05096, y: -0.2509, span: 3.124 },
+  calculation: { maxIterations: 251 },
+  coloring: { inside: "zmag" },
+  palette: { random: { algorithm: "xaos-0", seed: 1251438586 } },
+});
+await sleep(3);
+
+await xaos.morphView({ x: 1.08, y: 1.35, span: 26.8 }, { duration: 8, easing: "linear" });
+await xaos.waitComplete();
+await sleep(1);

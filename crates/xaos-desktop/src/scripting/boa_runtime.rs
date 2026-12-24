@@ -56,6 +56,13 @@ const MAX_DATA_DEPTH: usize = 16;
 const MAX_DATA_ENTRIES: u64 = 4096;
 const MAX_DRY_RUN_EVENTS: usize = 20_000;
 const MAX_DRY_RUN_DURATION_SECS: f64 = 3600.0;
+/// The longest tutorial takes about 50 ms, but far more in a debug build among other tests.
+const MAX_DRY_RUN_MILLIS: u64 = if cfg!(test) { 20_000 } else { 500 };
+
+/// Scripts run as the body of an async function, so that they can use `await` anywhere.
+fn as_async_call(source: &str) -> String {
+    format!("(async () => {{\n{source}\n}})();")
+}
 
 /// Fast event-driven dry-run computing the exact virtual-clock duration of a finite script.
 /// Returns `None` for open-ended/infinite scripts, errors, or scripts exceeding the event/time cap.
@@ -74,7 +81,7 @@ fn estimate_script_duration(source: &str, localizer: &Localizer, offline: bool) 
     }
 
     let mut ctx = build_sandboxed_context_with_clock(offline.then(|| Rc::clone(&bridge))).ok()?;
-    let wrapped = format!("(async () => {{\n{source}\n}})();");
+    let wrapped = as_async_call(source);
     let _guard = BridgeGuard::enter(&bridge);
     ctx.eval(Source::from_bytes(wrapped.as_bytes())).ok()?;
     ctx.run_jobs().ok()?;
@@ -85,7 +92,7 @@ fn estimate_script_duration(source: &str, localizer: &Localizer, offline: bool) 
     let mut overlay = OverlayScene::new();
     let mut host = SessionScriptHost::new(&mut session, &mut overlay);
     bridge.borrow_mut().drain_ops(&mut host);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(MAX_DRY_RUN_MILLIS);
     for _ in 0..MAX_DRY_RUN_EVENTS {
         if std::time::Instant::now() >= deadline {
             return None;
@@ -1813,7 +1820,7 @@ impl BoaScriptRuntime {
             b.sync_from_host(&host, localizer);
         }
 
-        let wrapped = format!("(async () => {{\n{src_s}\n}})();");
+        let wrapped = as_async_call(&src_s);
         let _guard = BridgeGuard::enter(&self.bridge);
         let eval_res = ctx.eval(Source::from_bytes(wrapped.as_bytes()));
         let top_promise = match eval_res {
@@ -2370,8 +2377,8 @@ mod tests {
         assert_eq!(rt.total_duration_secs(), None);
 
         // Bundled intro tutorial must report a finite positive duration and seek cleanly.
-        let intro = crate::bundled_assets::find_bundled_tutorial("intro").expect("intro");
-        rt.load_script(intro.title, intro.content, &mut session, &mut overlay, &loc)
+        let intro = crate::tutorials::find_tutorial("intro").expect("intro");
+        rt.load_script(intro.title, intro.script, &mut session, &mut overlay, &loc)
             .expect("intro loads");
         let intro_dur = rt.total_duration_secs().expect("intro has finite duration");
         assert!(intro_dur > 30.0, "expected intro duration > 30s, got {intro_dur}");
@@ -2388,8 +2395,8 @@ mod tests {
         let mut overlay = OverlayScene::new();
         let loc = Localizer::for_locale("en-US");
 
-        let mset = crate::bundled_assets::find_bundled_tutorial("mset").expect("mset");
-        rt.load_script(mset.title, mset.content, &mut session, &mut overlay, &loc)
+        let mset = crate::tutorials::find_tutorial("mset").expect("mset");
+        rt.load_script(mset.title, mset.script, &mut session, &mut overlay, &loc)
             .expect("mset loads");
         // Advance through the tutorial looking for the exact scene right after cat-nat7
         // (view centered at 0.294490997, -0.0163372737 with max_iter = 144).
@@ -2472,18 +2479,18 @@ mod tests {
             "expected longer duration in es ({es_dur}) than en ({en_dur})"
         );
 
-        let mset = crate::bundled_assets::find_bundled_tutorial("mset").expect("mset");
+        let mset = crate::tutorials::find_tutorial("mset").expect("mset");
         assert!(
-            !mset.content.contains("t(\"cat-"),
+            !mset.script.contains("t(\"cat-"),
             "mset tutorial must not contain t(\"cat- lookups"
         );
-        rt.load_script(mset.title, mset.content, &mut session, &mut overlay, &en_loc)
+        rt.load_script(mset.title, mset.script, &mut session, &mut overlay, &en_loc)
             .expect("mset loads in en-US");
         assert_eq!(
             overlay.subtitles[0].text,
             "Undoubtedly the most famous fractal is.."
         );
-        rt.load_script(mset.title, mset.content, &mut session, &mut overlay, &es_loc)
+        rt.load_script(mset.title, mset.script, &mut session, &mut overlay, &es_loc)
             .expect("mset loads in es");
         assert_eq!(
             overlay.subtitles[0].text,
@@ -2491,12 +2498,30 @@ mod tests {
         );
     }
 
+    /// Plays a script to its end, pausing wherever it waits. Returns the captions it showed.
+    fn play_to_end(name: &str, script: &str) -> std::collections::BTreeSet<String> {
+        let loc = Localizer::for_locale("en-US");
+        let mut session = SessionController::new();
+        let mut overlay = OverlayScene::new();
+        let mut rt = BoaScriptRuntime::new();
+        rt.load_script(name, script, &mut session, &mut overlay, &loc)
+            .unwrap_or_else(|problem| panic!("{name}: {problem}"));
+        let mut captions = std::collections::BTreeSet::new();
+        loop {
+            captions.extend(overlay.subtitles.iter().map(|caption| caption.text.clone()));
+            let step = rt.bridge.borrow().clock.next_event_dt().unwrap_or(0.0);
+            if !rt.tick(step, &mut session, &mut overlay, &loc, true) {
+                break;
+            }
+        }
+        assert_eq!(rt.last_error(), None, "{name}");
+        captions
+    }
+
     #[test]
-    fn tutorial_captions_are_translated_into_every_language() {
-        use crate::bundled_assets::BUNDLED_TUTORIALS;
+    fn tutorials_play_to_the_end_with_captions_in_every_language() {
         use crate::i18n::{captions_for, SUPPORTED_LOCALES};
         use std::collections::BTreeSet;
-        use xaos_core::scene::JsonValue;
 
         // Formulas and command listings read the same in every language.
         let is_code = |text: &str| {
@@ -2505,20 +2530,16 @@ mod tests {
                 || text.starts_with("\n(")
                 || (text.starts_with("z^") && !text.contains(' '))
         };
+        let players: Vec<_> = crate::tutorials::tutorials()
+            .map(|tutorial| {
+                std::thread::spawn(|| play_to_end(tutorial.path, tutorial.script))
+            })
+            .collect();
         let mut captions = BTreeSet::new();
-        for tut in BUNDLED_TUTORIALS {
-            for after in tut.content.split("overlay.setSubtitle(").skip(1) {
-                let end = after
-                    .find(", { pos:")
-                    .unwrap_or_else(|| panic!("unexpected subtitle call in {}", tut.id));
-                let parsed = JsonValue::parse(&after[..end])
-                    .unwrap_or_else(|e| panic!("subtitle in {} is not a string: {e}", tut.id));
-                let text = parsed.as_str().expect("subtitle text").to_string();
-                if !is_code(&text) {
-                    captions.insert(text);
-                }
-            }
+        for player in players {
+            captions.extend(player.join().unwrap());
         }
+        captions.retain(|text| !is_code(text));
         assert!(captions.len() > 350, "only {} captions found", captions.len());
 
         for info in SUPPORTED_LOCALES.iter().filter(|info| info.code != "en-US") {
@@ -2529,7 +2550,7 @@ mod tests {
             assert!(unused.is_empty(), "{} has unused captions: {unused:?}", info.code);
         }
 
-        let mset = crate::bundled_assets::find_bundled_tutorial("mset").expect("mset");
+        let mset = crate::tutorials::find_tutorial("mset").expect("mset");
         let en_text = "Undoubtedly the most famous fractal is..";
         for code in [
             "ar", "bn", "he", "hi", "hy", "id", "is", "ja", "ko", "nl", "pl", "sk", "sr", "sv",
@@ -2539,7 +2560,7 @@ mod tests {
             let mut session = SessionController::new();
             let mut overlay = OverlayScene::new();
             let loc = Localizer::for_locale(code);
-            rt.load_script(mset.title, mset.content, &mut session, &mut overlay, &loc)
+            rt.load_script(mset.title, mset.script, &mut session, &mut overlay, &loc)
                 .unwrap_or_else(|e| panic!("mset failed in {code}: {e}"));
             assert_eq!(overlay.subtitles.len(), 1);
             assert_ne!(
@@ -2555,7 +2576,7 @@ mod tests {
         let mut overlay_tw = OverlayScene::new();
         rt.load_script(
             mset.title,
-            mset.content,
+            mset.script,
             &mut session,
             &mut overlay_zh,
             &Localizer::for_locale("zh"),
@@ -2563,7 +2584,7 @@ mod tests {
         .expect("mset loads in zh");
         rt.load_script(
             mset.title,
-            mset.content,
+            mset.script,
             &mut session,
             &mut overlay_tw,
             &Localizer::for_locale("zh-TW"),
@@ -2923,11 +2944,36 @@ mod tests {
     }
 
     #[test]
-    fn the_draft_tutorial_runs() {
-        let source = include_str!("../../../../types/draft/julia.xaos");
+    fn a_script_can_play_a_tutorial() {
         let mut session = SessionController::new();
-        run(source, &mut session).unwrap();
-        assert!(session.state().mode.is_julia());
-        assert_eq!(session.viewport().span_x, 19.1);
+        run(
+            r#"
+            await playTutorial("shared/incoloring");
+            if (xaos.getScene().coloring.inside !== "sinre2im2") throw new Error("too early");
+            xaos.setPlane("lambda");
+            "#,
+            &mut session,
+        )
+        .unwrap();
+        assert_eq!(session.state().plane, xaos_core::fractal::PlaneTransform::Lambda);
+
+        let problem = run("await playTutorial('missing');", &mut session).unwrap_err();
+        assert!(problem.contains("There is no tutorial \"missing\""), "{problem}");
+    }
+
+    #[test]
+    fn playlists_have_a_length_and_can_seek() {
+        let loc = Localizer::for_locale("en-US");
+        let mut session = SessionController::new();
+        let mut overlay = OverlayScene::new();
+        let mut rt = BoaScriptRuntime::new();
+        let list = crate::tutorials::find_tutorial("fmath").unwrap();
+        rt.load_script(list.title, list.script, &mut session, &mut overlay, &loc)
+            .unwrap();
+        let length = rt.total_duration_secs().unwrap();
+        rt.seek(length - 1.0, &mut session, &mut overlay, &loc)
+            .unwrap();
+        assert!((rt.elapsed_secs() - (length - 1.0)).abs() < 1e-6);
+        assert!(overlay.subtitles[0].text.starts_with("So many calculations"));
     }
 }
