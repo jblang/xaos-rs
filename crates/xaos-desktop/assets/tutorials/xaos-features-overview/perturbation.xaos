@@ -20,19 +20,18 @@ await overlay.showCaption(
 );
 
 overlay.showFractal();
-await sleep(1);
+await sleep(2);
 
-for (const [re, im] of [
-  [-0.012354651163, 0.0625],
-  [0.029796511628, 0.175],
-  [0.219476744186, 0.375],
-]) {
-  xaos.setZ0Offset({ re, im });
-  await xaos.waitComplete();
+// Glide from the normal set to a perturbed one, slowly enough to watch it change.
+const perturbed = { re: 0.598837209302, im: 0.7375 };
+const steps = 80;
+for (let step = 1; step <= steps; step++) {
+  const part = step / steps;
+  xaos.setZ0Offset({ re: perturbed.re * part, im: perturbed.im * part });
+  await sleep(0.05);
 }
-
-xaos.setZ0Offset({ re: 0.598837209302, im: 0.7375 });
-await sleep(0.1);
+await xaos.waitComplete();
+await sleep(1);
 
 await overlay.showCaption("Its value doesn't affect the\nresulting fractal as much as the seed\ndoes for the Julias, but it is useful\nwhen you want to make a fractal more\nrandom.");
 
