@@ -28,11 +28,11 @@ for (const [duration, x, y, span] of [
 
 overlay.hideFractal();
 await overlay.showCaption(
-  "since animations and\nposition files are stored\nin a simple command language",
+  "since animations are\nstored as JavaScript.",
   { position: "center" }
 );
 await overlay.showCaption(
-  "(position files are\njust one frame animations).",
+  "Position files hold the settings\nof a single picture. You can paste\none into a script and animate it.",
   { position: "center" }
 );
 await overlay.showCaption(
@@ -44,53 +44,54 @@ await overlay.showCaption(
   { position: "center" }
 );
 
-overlay.setCaption(
-  "\n(palette 3 1758367448 0)\n(formula 'mandel)\n(maxiter 170)\n(view -0.79272158 0.16090545\n       0.00034821498 0.00034821498)\n",
-  { position: "top", align: "left" }
-);
-await xaos.waitComplete();
-
-await overlay.showCaption("A simple modification");
-
-overlay.setCaption(
-  "\n(palette 3 1758367448 0)\n(formula 'mandel)\n(maxiter 170)\n(view -0.79272158 0.16090545 0.00034821498 0.00034821498)\n(wait)\n(morphview 0 0 2 2)\n(usleep 10000000)\n",
-  { position: "top", align: "left" }
-);
-await xaos.waitComplete();
-
-await overlay.showCaption("generates an \"unzoom\" movie,");
-
+// The code on the screen is the code that runs.
+const position = `
 xaos.setScene({
   view: { x: -0.79272158, y: 0.16090545, span: 0.000348215 },
   palette: { random: { algorithm: "xaos-2", seed: 1758367448 } },
 });
-overlay.showFractal();
-overlay.setCaption(null, { position: "top" });
-await xaos.waitComplete();
-
-await xaos.morphView({ x: 0, y: 0, span: 2 }, { duration: 10, easing: "linear" });
-await xaos.waitComplete();
-await sleep(1);
-
-overlay.hideFractal();
-overlay.setCaption(
-  "\n(palette 3 1758367448 0)\n(formula 'mandel)\n(maxiter 170)\n(wait)\n(morphview -0.79272158 0.16090545 \n            0.00034821498 0.00034821498)\n(usleep 10000000)\n",
-  { position: "top", align: "left" }
+`;
+const unzoom = `${position}
+await xaos.morphView(
+  { x: 0, y: 0, span: 2 },
+  { duration: 10, easing: "linear" }
 );
-await xaos.waitComplete();
-
-await overlay.showCaption("and this modification, a \"zoom\" movie.");
-
-xaos.setView({ x: -0.75, y: 0, span: 2.5 });
-overlay.showFractal();
-overlay.setCaption(null, { position: "top" });
-await xaos.waitComplete();
+`;
+const zoom = `
+xaos.setScene({
+  view: { x: -0.75, y: 0, span: 2.5 },
+  palette: { random: { algorithm: "xaos-2", seed: 1758367448 } },
+});
 
 await xaos.morphView(
   { x: -0.79272158, y: 0.16090545, span: 0.000348215 },
   { duration: 10, easing: "linear" }
 );
-await xaos.waitComplete();
+`;
+
+function showCode(code) {
+  overlay.setCaption(code, { position: "top", align: "left" });
+}
+
+async function run(code) {
+  overlay.showFractal();
+  overlay.setCaption(null, { position: "top" });
+  await eval(`(async () => {${code}})()`);
+  await xaos.waitComplete();
+}
+
+showCode(position);
+await overlay.showCaption("A simple modification", { duration: 5 });
+
+showCode(unzoom);
+await overlay.showCaption("generates an \"unzoom\" movie,", { duration: 6 });
+await run(unzoom);
+await sleep(1);
+
+overlay.hideFractal();
+showCode(zoom);
+await overlay.showCaption("and this modification, a \"zoom\" movie.", { duration: 6 });
+await run(zoom);
 
 overlay.hideFractal();
 await overlay.showCaption(
@@ -119,15 +120,15 @@ await sleep(1);
 
 overlay.hideFractal();
 await overlay.showCaption(
-  "XaoS also comes with\nmany example files, that can\nbe loaded randomly from the\nsave / load menu.",
+  "XaoS also comes with\nmany example positions, which you\ncan open from the Examples tab.",
   { position: "center" }
 );
 await overlay.showCaption(
-  "You can also use position\nfiles to exchange coordinates with\nother programs.",
+  "You can also open position and\nanimation files from older\nversions of XaoS.",
   { position: "center" }
 );
 await overlay.showCaption(
-  "The only limits are your\nimagination, and the command\nlanguage described in the docs.",
+  "The only limits are your\nimagination, and the JavaScript\ncommands described in the docs.",
   { position: "center" }
 );
 

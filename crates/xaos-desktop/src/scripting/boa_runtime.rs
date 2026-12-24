@@ -1565,7 +1565,7 @@ mod tests {
         let is_code = |text: &str| {
             text.is_empty()
                 || text.starts_with("z=")
-                || text.starts_with("\n(")
+                || text.starts_with("\nxaos.")
                 || (text.starts_with("z^") && !text.contains(' '))
         };
         let players: Vec<_> = crate::tutorials::tutorials()

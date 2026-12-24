@@ -1,6 +1,6 @@
 # JavaScript scene format
 
-- **Status:** Partially completed (phase 5 remains, and phase 6 was dropped)
+- **Status:** Partially completed (built, except that phase 6 was dropped. Manual checks and the merge remain)
 - **Baseline commit:** `9c24e9c` on the `user-formula-compiler` branch, which the counts and code references describe
 - **XaoS references:** `src/ui-hlp/save.cpp`, `play.cpp`, `menu.cpp`, `uih_initstate` in `ui_helper.cpp`, `src/include/ui_helper.h`, `examples/`, `tutorial/`, `catalogs/`
 - **Dependencies:** [Scripting, scenes and tutorials](complete/js-scripting-json-scenes-and-tutorials.md), [offline rendering and export](complete/offline-rendering-and-export.md)
@@ -19,7 +19,7 @@ The old script calls are [removed](#old-calls-removed).
 
 **Dropped:** [export to XaoS files](#phase-6-results).
 
-**Next:** the [text of the animations tutorial](#tutorial-changes).
+**Next:** try the [new animations tutorial](#tutorial-changes), then merge.
 
 ### Merging the formula branch
 
@@ -40,9 +40,8 @@ After merging, bring this branch up to date with `main`. The scene code conflict
 
 ### Next steps
 
-1. **Tutorial:** [phase 5](#implementation-phases).
-2. **Check what is untested:** compile the declarations with TypeScript, and compare ramps with the original XaoS.
-3. **Later:** the script bindings stay in the desktop crate for now. [Phase 1 of the embeddable canvas](embeddable-canvas.md#implementation-phases) moves them.
+1. **Check what is untested:** compile the declarations with TypeScript, and compare ramps with the original XaoS.
+2. **Later:** the script bindings stay in the desktop crate for now. [Phase 1 of the embeddable canvas](embeddable-canvas.md#implementation-phases) moves them.
 
 ## Goal
 
@@ -225,7 +224,7 @@ Each phase updates the documentation it affects.
 2. **Scene format:** add the dictionary encoder and decoder, the merge and the detection of file contents to `scene/`. Add the new calls beside the old ones, including the dry-run host. A formula change must update the cached state used later in the same script. Declare `xaos` and `overlay` as named interfaces that a web page can use too.
 3. **Recording, opening and saving:** write recordings in the new API, and use one loader for the file dialog, drag-and-drop, `--scene`, file arguments, both render commands and `./dev icon`. It reads positions, scripts and PNGs, which also closes [loose end 2](loose-ends.md#2-exported-pngs-do-not-open-from-every-command). Save Snapshot writes JSON and recordings write JavaScript, both as `.xaos`. Exported PNGs and the check for resuming a render use the new dictionary.
 4. **XaoS import** ([done](#phase-4-results)): add the importer and `convert`. Convert the bundled files and icon scene to `.xaos`, compare them with the current versions, then remove the Python converter. The old calls and the old JSON format are already gone.
-5. **Tutorial:** rework "Animations and position files" as described below.
+5. **Tutorial** ([done](#tutorial-changes)): rework "Animations and position files".
 6. **XaoS export** ([dropped](#phase-6-results)): add position export, then animation export.
 7. **Tutorial refactoring:** simplify all the tutorials as described [below](#tutorial-refactoring). [Done](#refactored-tutorials) before phase 4.
 
@@ -284,14 +283,13 @@ The importer needs three functions that only the old calls used, so they are sti
 
 The section is in [animations.xaos](../../crates/xaos-desktop/assets/tutorials/shared/animations.xaos), which three tutorials play.
 
-- **On-screen code:** replace the three XaoS command listings with a short `setScene`, the same call plus a `morphView` that zooms out, and the reverse. Run the code that is shown, so the picture matches it.
-- **"Simple command language":** say that animations are JavaScript and positions are the settings inside `setScene`.
-- **"Position files are just one frame animations":** say that a position can be pasted into a script and animated.
-- **"Loaded randomly from the save / load menu":** point to the Examples tab.
-- **"Exchange coordinates with other programs":** mention that XaoS files can be opened.
-- **"Command language described in the docs":** point to JavaScript and the user guide.
+Done on 2026-12-24:
 
-Changed captions need all 29 languages. Those translations will be machine-written and should be marked as unreviewed.
+- **On-screen code:** a short `setScene`, the same call plus a `morphView` that zooms out, and the reverse. The script runs the text it shows, so the picture always matches. The listings stay for 5 or 6 seconds, because they take longer to read than the old commands.
+- **Changed captions:** animations are JavaScript, positions can be pasted into scripts, more positions are in the Examples tab, and files from older versions of XaoS can be opened.
+- **Translations:** the five changed captions are machine-written in all 28 other languages. Native speakers haven't reviewed them.
+
+**Checked:** the tutorials test plays all of them and finds every translation. Rendered at 640×480, the listings fit, and so do the new captions in every language. It hasn't been watched in the studio.
 
 ### Phase 4 results
 
