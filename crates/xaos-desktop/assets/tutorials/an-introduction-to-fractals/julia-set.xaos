@@ -29,7 +29,7 @@ await overlay.showCaption("but an infinite\nvariety of them.");
 await overlay.showCaption("Each is constructed from a \"seed\",");
 
 // A square around a point, made of four lines that move together.
-function addBox(center, radius, color) {
+function addBox(center, radius) {
   const sides = (c, r) => {
     const [left, right, bottom, top] = [c.re - r, c.re + r, c.im - r, c.im + r];
     const corners = [
@@ -40,7 +40,7 @@ function addBox(center, radius, color) {
     ];
     return corners.map((from, i) => ({ from, to: corners[(i + 1) % 4] }));
   };
-  const lines = sides(center, radius).map((side) => overlay.addLine({ ...side, color }));
+  const lines = sides(center, radius).map((side) => overlay.addLine(side));
   return {
     morphTo: (c, r, options) =>
       Promise.all(sides(c, r).map((side, i) => lines[i].morphTo(side, options))),
@@ -50,7 +50,7 @@ function addBox(center, radius, color) {
 }
 
 const boxRadius = 1 / 30;
-let box = addBox({ re: 0, im: 0 }, 0, "#ffe182");
+let box = addBox({ re: 0, im: 0 }, 0);
 
 // Moves the seed and its box together.
 function moveSeed(seed, easing) {
@@ -88,7 +88,7 @@ await overlay.showCaption("The most interesting Julias have\ntheir seed just at 
 const start = { re: 0.36700581395348844398, im: 0.025 };
 overlay.clear();
 xaos.setJuliaPreview(start);
-box = addBox(start, boxRadius, "#f5f7fc");
+box = addBox(start, boxRadius);
 
 await moveSeed({ re: 0.33539244186046518622, im: -0.0125 }, { rampIn: 0.5 });
 for (const [re, im] of [

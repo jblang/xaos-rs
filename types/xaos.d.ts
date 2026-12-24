@@ -143,6 +143,7 @@ declare global {
   interface Line {
     from: Point;
     to: Point;
+    /** White by default. */
     color?: string;
     width?: number;
     alpha?: number;

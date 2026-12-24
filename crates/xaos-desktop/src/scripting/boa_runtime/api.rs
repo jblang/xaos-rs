@@ -685,9 +685,7 @@ fn add_line(args: Args, ctx: &mut Context) -> JsResult<JsValue> {
     let start = start.ok_or_else(|| line.error("from", "is missing"))?;
     let end = overlay_point(&line, "to", ctx)?;
     let end = end.ok_or_else(|| line.error("to", "is missing"))?;
-    let color = line
-        .color(ctx)?
-        .unwrap_or(OverlayColor::rgba(255, 225, 130, 230));
+    let color = line.color(ctx)?.unwrap_or(DEFAULT_LINE_COLOR);
     let width_px = line.number("width", 0.0, 1000.0, ctx)?.unwrap_or(2.0) as f32;
     let alpha = line.number("alpha", 0.0, 1.0, ctx)?.unwrap_or(1.0) as f32;
     let id = with_bridge(|b| {

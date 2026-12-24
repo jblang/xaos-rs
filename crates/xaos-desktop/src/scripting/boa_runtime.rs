@@ -477,6 +477,9 @@ fn json_to_js(value: &JsonValue, ctx: &mut Context) -> JsResult<JsValue> {
     })
 }
 
+/// The white that imported XaoS lines use too.
+const DEFAULT_LINE_COLOR: OverlayColor = OverlayColor::rgba(245, 247, 252, 235);
+
 fn parse_hex_color(s: &str) -> OverlayColor {
     let trimmed = s.trim().trim_start_matches('#');
     if trimmed.len() == 6 {
@@ -488,7 +491,7 @@ fn parse_hex_color(s: &str) -> OverlayColor {
             return OverlayColor::rgba(r, g, b, 235);
         }
     }
-    OverlayColor::rgba(255, 225, 130, 230)
+    DEFAULT_LINE_COLOR
 }
 
 fn rejected_promise(msg: &str, ctx: &mut Context) -> JsResult<JsValue> {
@@ -1302,6 +1305,7 @@ mod tests {
         assert_eq!(overlay.subtitles.len(), 1);
         assert_eq!(overlay.subtitles[0].text, "Sin lugar a dudas el fractal\nmás famoso es...");
         assert_eq!(overlay.lines.len(), 1);
+        assert_eq!(overlay.lines[0].color, parse_hex_color("#f5f7fc"), "white by default");
 
         rt.tick(0.5, &mut session, &mut overlay, &loc, true);
         assert!((overlay.lines[0].alpha - 0.5).abs() < 1e-4);
