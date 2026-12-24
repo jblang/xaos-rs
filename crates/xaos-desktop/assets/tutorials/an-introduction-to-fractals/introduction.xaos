@@ -1,0 +1,247 @@
+// Introduction
+// Based on XaoS tutorial/intro.xaf
+// An introduction to fractals by Jan Hubicka, July 1997
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption(
+  "Keys:\n\nS - stop replay\nSpace - skip frame (can take a while)\nLeft/Right - adjust speed of subtitles",
+  { position: "center" }
+);
+
+// ---- What is a fractal? ----
+
+xaos.setScene({
+  formula: "barnsley",
+  julia: { re: -0.6, im: 1.1 },
+  view: { x: 0.63179, y: 0.75369, span: 0.41932 },
+  calculation: { maxIterations: 7 },
+});
+await overlay.showCaption("...Fractals...", { position: "center", duration: 5 });
+
+for (const text of [
+  "What is a fractal?",
+  "Benoit Mandelbrot's definition:\na fractal is a set for which the\nHausdorff Besicovich dimension\nstrictly exceeds the\ntopological dimension.",
+  "Still in the dark?",
+  "Don't worry.\nThis definition is only important if\nyou're a mathematician.",
+  "In English,\na fractal is a shape",
+]) {
+  await overlay.showCaption(text, { position: "center" });
+}
+
+overlay.showFractal();
+for (const [maxIterations, text] of [
+  [9, "that is built from pieces"],
+  [11, "each of which is approximately a\nreduced size copy of the whole\nfractal."],
+  [12, "This process repeats itself"],
+]) {
+  xaos.setCalculation({ maxIterations });
+  await overlay.showCaption(text, { position: "center" });
+}
+
+for (const [maxIterations, seconds] of [
+  [13, 1],
+  [14, 0.5],
+  [15, 0.2],
+  [17, 0.2],
+  [20, 0.2],
+]) {
+  xaos.setCalculation({ maxIterations });
+  await sleep(seconds);
+}
+xaos.setCalculation({ maxIterations: 25 });
+await overlay.showCaption("to build the complete fractal.");
+
+await overlay.showCaption("There are many surprising\nfacts about fractals:");
+await sleep(1);
+await overlay.showCaption("Fractals are independent of scale,");
+await xaos.morphView({ x: 0, y: 0, span: 2.5 }, { duration: 6, easing: "linear" });
+await xaos.waitComplete();
+
+await overlay.showCaption("they are self similar,");
+await overlay.showCaption("and they often resemble objects\nfound in the nature");
+await overlay.showCaption("There are also many\nmathematical structures\nthat define fractals,");
+await overlay.showCaption("like the one you see on the screen.");
+await sleep(1);
+
+overlay.hideFractal();
+await sleep(1);
+await overlay.showCaption("Most fractals are\ncreated by an iterative process");
+await overlay.showCaption("for example the fractal known\nas the von Koch curve");
+
+// ---- Drawing the von Koch curve ----
+
+// A place on the largest centered square of the screen, from 0 to 1.
+const at = (x, y) => ({ x, y, space: "square" });
+
+// Splits each line between two points into four. The middle two form a peak, whose height is
+// relative to the length of the line. A height of 0 leaves the line straight.
+function splitLines(points, height) {
+  return points.flatMap((from, i) => {
+    if (i === points.length - 1) return [from];
+    const [dx, dy] = [points[i + 1].x - from.x, points[i + 1].y - from.y];
+    return [
+      from,
+      at(from.x + dx / 3, from.y + dy / 3),
+      at(from.x + dx / 2 + height * dy, from.y + dy / 2 - height * dx),
+      at(from.x + (dx * 2) / 3, from.y + (dy * 2) / 3),
+    ];
+  });
+}
+
+const peak = Math.sqrt(3) / 6;
+
+function kochCurve(iterations, from = at(0.05, 0.5), to = at(0.95, 0.5)) {
+  let points = [from, to];
+  for (let i = 0; i < iterations; i++) points = splitLines(points, peak);
+  return points;
+}
+
+function addCurve(points, color) {
+  return points.slice(1).map((to, i) => overlay.addLine({ from: points[i], to, color }));
+}
+
+function morphCurve(lines, points, duration) {
+  return Promise.all(
+    lines.map((line, i) =>
+      line.morphTo({ from: points[i], to: points[i + 1] }, { duration, easing: "linear" })
+    )
+  );
+}
+
+// Bends the lines of one iteration to make the next.
+async function growCurve(iteration, duration, color) {
+  overlay.clearLines();
+  const lines = addCurve(splitLines(kochCurve(iteration - 1), 0), color);
+  await morphCurve(lines, kochCurve(iteration), duration);
+  return lines;
+}
+
+// Shows a caption during a movement, then leaves time to read it.
+async function captionDuring(text, movement) {
+  overlay.setCaption(text);
+  await movement;
+  await sleep(overlay.readingTime(text));
+}
+
+const start = at(0.05, 0.5);
+await captionDuring(
+  "is created by changing\none line",
+  morphCurve(addCurve([start, start]), kochCurve(0), 1)
+);
+await captionDuring("into four lines", growCurve(1, 1));
+
+await overlay.showCaption("This is the first\niteration of the process");
+await overlay.showCaption("Then we repeat this change");
+await captionDuring("after 2 iterations...", growCurve(2, 1));
+overlay.setCaption("after 3 iterations...");
+await growCurve(3, 0.5);
+
+const curve = growCurve(4, 0.5);
+await captionDuring("after 4 iterations..", curve);
+await overlay.showCaption("and after an infinite number of\niterations we get a fractal.");
+
+const snowflake = "Its shape looks like one third of\na snowflake.";
+overlay.setCaption(snowflake);
+await sleep(overlay.readingTime(snowflake));
+
+// The curve becomes one side of the snowflake, and the other two sides grow from its ends.
+const corners = [at(0.2, 0.3), at(0.8, 0.3), at(0.5, 0.3 + 0.6 * Math.sin(Math.PI / 3))];
+const sides = corners.map((corner, i) => kochCurve(4, corner, corners[(i + 1) % 3]));
+const growFrom = (point) => addCurve(sides[0].map(() => point));
+await Promise.all([
+  morphCurve(await curve, sides[0], 2),
+  morphCurve(growFrom(at(0.95, 0.5)), sides[1], 2),
+  morphCurve(growFrom(at(0.05, 0.5)), sides[2], 2),
+]);
+overlay.setCaption(null);
+await sleep(2);
+
+// ---- Tree ----
+
+await overlay.showCaption("Lots of other shapes could\nbe constructed by similar methods.");
+
+overlay.clearLines();
+const trunk = overlay.addLine({ from: at(0.5, 0.8), to: at(0.5, 0.5) });
+const branches = [0.65, 0.35].map((x) => ({
+  line: overlay.addLine({ from: at(0.5, 0.5), to: at(0.5, 0.2) }),
+  end: at(x, 0.24),
+}));
+const changeLine = "For example by changing a line\nin a different way";
+overlay.setCaption(changeLine);
+await sleep(overlay.readingTime(changeLine));
+await Promise.all(
+  branches.map(({ line, end }) => line.morphTo({ to: end }, { duration: 1, easing: "linear" }))
+);
+await sleep(1);
+
+// Draws a branch and the smaller ones that grow from its end. Angles are in degrees from
+// straight up.
+function addTree(from, length, angle, iterations) {
+  const radians = (angle * Math.PI) / 180;
+  const end = at(from.x + length * Math.sin(radians), from.y - length * Math.cos(radians));
+  overlay.addLine({ from, to: end });
+  if (iterations > 0) {
+    addTree(end, (length * 2) / 3, angle + 35, iterations - 1);
+    addTree(end, (length * 2) / 3, angle - 35, iterations - 1);
+  }
+}
+
+overlay.clearLines();
+addTree(at(0.5, 0.8), 0.267, 0, 5);
+await overlay.showCaption("We can get a tree.", { duration: 3 });
+await sleep(2);
+
+// ---- Coastline ----
+
+await overlay.showCaption("Iterations can possibly\nintroduce random noise into a fractal");
+
+overlay.clearLines();
+const twoLines = addCurve([at(0, 0.5), at(0.5, 0.5), at(1, 0.5)]);
+await overlay.showCaption("By changing a line into two");
+await captionDuring(
+  "lines and adding some small error",
+  morphCurve(twoLines, [at(0, 0.5), at(0.665, 0.68), at(1, 0.5)], 1)
+);
+
+// Made by moving the middle of every line by a random amount, seven times.
+// prettier-ignore
+const coastline = [
+  [0, 0.5], [0.041, 0.494], [0.058, 0.483], [0.083, 0.481], [0.103, 0.49], [0.131, 0.492],
+  [0.149, 0.501], [0.165, 0.528], [0.208, 0.541], [0.233, 0.515], [0.251, 0.504], [0.261, 0.491],
+  [0.267, 0.483], [0.27, 0.471], [0.281, 0.456], [0.295, 0.457], [0.304, 0.453], [0.308, 0.453],
+  [0.315, 0.457], [0.326, 0.455], [0.331, 0.455], [0.345, 0.458], [0.376, 0.452], [0.38, 0.456],
+  [0.391, 0.465], [0.399, 0.47], [0.404, 0.471], [0.412, 0.474], [0.415, 0.472], [0.417, 0.47],
+  [0.418, 0.47], [0.421, 0.468], [0.426, 0.469], [0.427, 0.479], [0.435, 0.485], [0.434, 0.494],
+  [0.435, 0.501], [0.442, 0.501], [0.445, 0.506], [0.453, 0.51], [0.457, 0.51], [0.464, 0.523],
+  [0.471, 0.526], [0.489, 0.535], [0.515, 0.54], [0.521, 0.539], [0.53, 0.543], [0.533, 0.544],
+  [0.539, 0.541], [0.559, 0.546], [0.571, 0.575], [0.606, 0.567], [0.618, 0.583], [0.622, 0.591],
+  [0.626, 0.598], [0.63, 0.602], [0.643, 0.6], [0.65, 0.609], [0.659, 0.627], [0.664, 0.63],
+  [0.669, 0.636], [0.67, 0.645], [0.663, 0.651], [0.668, 0.669], [0.665, 0.68], [0.668, 0.679],
+  [0.674, 0.681], [0.684, 0.678], [0.7, 0.669], [0.699, 0.661], [0.705, 0.657], [0.711, 0.655],
+  [0.714, 0.65], [0.716, 0.643], [0.712, 0.639], [0.71, 0.633], [0.712, 0.628], [0.713, 0.626],
+  [0.717, 0.623], [0.722, 0.622], [0.723, 0.618], [0.727, 0.611], [0.733, 0.601], [0.732, 0.597],
+  [0.732, 0.596], [0.737, 0.594], [0.743, 0.585], [0.742, 0.58], [0.744, 0.574], [0.745, 0.569],
+  [0.746, 0.566], [0.75, 0.56], [0.751, 0.558], [0.753, 0.556], [0.754, 0.55], [0.754, 0.548],
+  [0.755, 0.546], [0.759, 0.542], [0.761, 0.542], [0.765, 0.542], [0.771, 0.541], [0.772, 0.542],
+  [0.776, 0.544], [0.779, 0.545], [0.789, 0.55], [0.795, 0.558], [0.806, 0.557], [0.808, 0.566],
+  [0.816, 0.577], [0.834, 0.587], [0.841, 0.584], [0.852, 0.578], [0.859, 0.577], [0.864, 0.578],
+  [0.868, 0.577], [0.872, 0.574], [0.877, 0.57], [0.895, 0.557], [0.912, 0.56], [0.918, 0.562],
+  [0.924, 0.571], [0.936, 0.561], [0.949, 0.545], [0.947, 0.532], [0.948, 0.524], [0.949, 0.505],
+  [0.963, 0.5], [0.983, 0.497], [1, 0.5],
+];
+addCurve(coastline.map(([x, y]) => at(x, y)));
+
+// The two lines shrink into the ends of the coastline.
+const shrink = [at(0, 0.5), at(1, 0.5)].map((end, i) =>
+  twoLines[i].morphTo({ from: end, to: end }, { duration: 1, easing: "linear" })
+);
+await captionDuring("you can get fractals looking like\na coastline.", Promise.all(shrink));
+overlay.setCaption(null);
+await sleep(1);
+
+await overlay.showCaption("A similar process could\ncreate clouds, mountains, and lots of\nother shapes from nature");
+overlay.clear();
+overlay.showFractal();

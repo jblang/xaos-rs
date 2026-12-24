@@ -1,0 +1,9 @@
+// Filters
+// Based on XaoS tutorial/filter.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption("XaoS features overview\n\nfilters", { position: "center", duration: 4 });
+await playTutorial("shared/filters");

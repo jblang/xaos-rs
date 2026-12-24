@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Kovzsi2",
+    "author": "ZsKovacs",
+    "description": "Converted from XaoS examples/ZsKovacs/kovzsi2.xpf"
+  },
+  "formula": "mandel",
+  "julia": null,
+  "plane": "inv-mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "-0.87618",
+    "y": "0.299721",
+    "span": 0.0564895
+  },
+  "rotation": {
+    "angle": 0,
+    "speed": 0,
+    "quality": "bilinear"
+  },
+  "calculation": {
+    "maxIterations": 402,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter+real",
+    "inside": "zero",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "random": {
+      "algorithm": "xaos-0",
+      "seed": 392298113
+    },
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

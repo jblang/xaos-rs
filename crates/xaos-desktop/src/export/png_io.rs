@@ -4,14 +4,17 @@ use super::{
     check_cancel, overlay::CpuOverlay, tiled::TiledRenderer, ExportProgress, ImageExportOptions,
     ProgressUpdate,
 };
-use std::fs::File;
-use std::io::{BufReader, BufWriter, Seek, Write};
+use std::io::{BufWriter, Seek, Write};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use xaos_core::overlay::OverlayScene;
 use xaos_core::scene::SceneFile;
+use xaos_core::xaos_files::is_xaos_file;
 
 const MAX_METADATA: usize = 4 * 1024 * 1024;
+const JSON_KEYWORD: &str = "xaos-json";
+/// Where the original XaoS keeps the position of a PNG.
+const XAOS_KEYWORD: &str = "Metadata";
 
 pub fn rgba_bytes(pixels: &[u32]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(pixels.len() * 4);
@@ -55,7 +58,7 @@ pub fn encoder<W: Write>(
         return Err("scene metadata exceeds 4 MiB".into());
     }
     encoder
-        .add_ztxt_chunk("xaos-json".into(), json)
+        .add_ztxt_chunk(JSON_KEYWORD.into(), json)
         .map_err(|e| e.to_string())?;
     encoder.write_header().map_err(|e| e.to_string())
 }
@@ -150,11 +153,16 @@ pub fn write_frame(
     Ok(())
 }
 
-pub fn read_scene_from_png(path: &Path) -> Result<SceneFile, String> {
-    read_scene(BufReader::new(File::open(path).map_err(|e| e.to_string())?))
+/// A scene stored in a PNG.
+pub enum Embedded {
+    /// JSON from this program.
+    Json(String),
+    /// Commands from the original XaoS, as in a `.xpf` file.
+    Xaos(String),
 }
 
-pub fn read_scene<R: std::io::BufRead + Seek>(input: R) -> Result<SceneFile, String> {
+/// Reads the scene stored in a PNG, and prefers the one from this program.
+pub fn read_scene<R: std::io::BufRead + Seek>(input: R) -> Result<Embedded, String> {
     // read_info stops at IDAT; no allocation for a potentially huge image is needed.
     let decoder = png::Decoder::new_with_limits(
         input,
@@ -166,22 +174,48 @@ pub fn read_scene<R: std::io::BufRead + Seek>(input: R) -> Result<SceneFile, Str
         .read_info()
         .map_err(|e| format!("invalid PNG: {e}"))?;
     let info = reader.info();
-    for chunk in &info.compressed_latin1_text {
-        if chunk.keyword == "xaos-json" {
-            let mut chunk = chunk.clone();
-            chunk
-                .decompress_text_with_limit(MAX_METADATA)
-                .map_err(|e| e.to_string())?;
-            return SceneFile::from_json(&chunk.get_text().map_err(|e| e.to_string())?);
-        }
+    if let Some(json) = text_chunk(info, JSON_KEYWORD)? {
+        return Ok(Embedded::Json(json));
     }
-    for chunk in &info.uncompressed_latin1_text {
-        if chunk.keyword == "xaos-json" {
-            if chunk.text.len() > MAX_METADATA {
-                return Err("scene metadata exceeds 4 MiB".into());
-            }
-            return SceneFile::from_json(&chunk.text);
-        }
+    match text_chunk(info, XAOS_KEYWORD)? {
+        Some(text) if is_xaos_file(text.as_bytes()) => Ok(Embedded::Xaos(text)),
+        _ => Err("This PNG doesn't contain a XaoS scene".into()),
     }
-    Err("PNG contains no xaos-json scene metadata".into())
+}
+
+/// PNG has three kinds of text. XaoS leaves the choice to Qt.
+fn text_chunk(info: &png::Info, keyword: &str) -> Result<Option<String>, String> {
+    let text = if let Some(chunk) = info
+        .compressed_latin1_text
+        .iter()
+        .find(|chunk| chunk.keyword == keyword)
+    {
+        let mut chunk = chunk.clone();
+        chunk
+            .decompress_text_with_limit(MAX_METADATA)
+            .and_then(|()| chunk.get_text())
+            .map_err(|e| e.to_string())?
+    } else if let Some(chunk) = info
+        .uncompressed_latin1_text
+        .iter()
+        .find(|chunk| chunk.keyword == keyword)
+    {
+        chunk.text.clone()
+    } else if let Some(chunk) = info
+        .utf8_text
+        .iter()
+        .find(|chunk| chunk.keyword == keyword)
+    {
+        let mut chunk = chunk.clone();
+        chunk
+            .decompress_text_with_limit(MAX_METADATA)
+            .and_then(|()| chunk.get_text())
+            .map_err(|e| e.to_string())?
+    } else {
+        return Ok(None);
+    };
+    if text.len() > MAX_METADATA {
+        return Err("scene metadata exceeds 4 MiB".into());
+    }
+    Ok(Some(text))
 }

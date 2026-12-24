@@ -14,7 +14,7 @@
   ./dev web-build              Offline release bundle, gzip and SIMD check
   ./dev web                    Build and serve on http://127.0.0.1:8080
   ./dev serve [port]           Serve existing target/web-dist on loopback
-  ./dev icon [scene.xaos.json] Regenerate both PNGs and adopt an optional scene
+  ./dev icon [POSITION.xaos]   Regenerate both PNGs and adopt an optional scene
   ./dev docs                   Check local links, plan status, table math & Mermaid
   ./dev credits                Refresh upstream credits from XaoS/CREDITS.md
   ./dev review                 Inspect status, diff stats and whitespace
@@ -145,14 +145,15 @@ def smoke():
         copy = output / "copy.png"
         frames = output / "frames"
         size = ("--width", "160", "--height", "100")
-        run(*APP, "eval", "JSON.stringify(xaos.getView())")
-        scene = assets / "examples/hubicka_minibrot.xaos.json"
+        run(*APP, "eval", "JSON.stringify(xaos.getScene().view)")
+        scene = assets / "examples/hubicka_minibrot.xaos"
         run(*APP, "render-image", *size, "--scene", str(scene), "-o", str(image))
         run(*APP, "render-image", *size, "--scene", str(image), "-o", str(copy))
         if image.read_bytes() != copy.read_bytes():
             sys.exit("PNG changed after reopening and rendering its embedded scene")
-        movie = (*APP, "render-anim", *size, "--script", str(assets / "tutorials/intro.js"),
-                 "--fps", "2", "--duration", "1", "-o", str(frames))
+        movie = (*APP, "render-anim", *size, "--scene", str(image),
+                 "--script", str(assets / "tutorials/an-introduction-to-fractals/introduction.xaos"), "--fps", "2",
+                 "--duration", "1", "-o", str(frames))
         run(*movie)
         first = frames / "frame0000.png"
         last = frames / "frame0001.png"
@@ -260,7 +261,7 @@ def check_docs():
             if in_display_math:
                 continue
             if line.lstrip().startswith("|"):
-                no_code = re.sub(r"`[^`]*`", "", line)
+                no_code = re.sub(r"\$`[^`]*`\$|`[^`]*`", "", line)
                 for mm in re.finditer(r"(?<!\\)\$([^$\n]+)(?<!\\)\$", no_code):
                     if "|" in mm.group(1):
                         errors.append(f"{rel}:{lineno}: raw | inside table math: {mm.group(1)}")

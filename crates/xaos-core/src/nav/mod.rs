@@ -35,6 +35,6 @@ pub use position_url::{
 pub use session::{
     CalculationSettings, JuliaExplorerMode, NavigationSettings, PaletteSettings, SessionController,
     SessionDirtyFlags, SessionState, TickResult, ZoomBoxCommit, DEFAULT_BAILOUT_RADIUS_SQ,
-    DEFAULT_BASE_MIN_ITER, DEFAULT_MAX_ITER_CAP, DEFAULT_PALETTE_CYCLE_SPEED, MAX_ITER_MULTIPLIER,
-    MIN_ITER_MULTIPLIER,
+    DEFAULT_BASE_MIN_ITER, DEFAULT_MAX_ITER_CAP, DEFAULT_PALETTE_CYCLE_SPEED, MAX_ITERATION_LIMIT,
+    MAX_ITER_MULTIPLIER, MIN_ITER_MULTIPLIER,
 };

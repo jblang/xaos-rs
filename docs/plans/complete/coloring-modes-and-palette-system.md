@@ -28,7 +28,9 @@
 
 - **Opt-in `SampleAux` SoA buffer**: Keep the hot `FractalSample` strictly **8 bytes** (`iter: u32, smooth_frac: f32`) for the common `iter`/`smooth`/`smooth log` modes. Allocate a parallel optional `SampleAux` SoA buffer (`z_re: Vec<f32>`, `z_im: Vec<f32>`, `c_re: Vec<f32>`, `c_im: Vec<f32>`, optional `dist_est: Vec<f32>`) *only* when the active in/out/truecolor mode requires final orbit state. Switching among any compatible modes remains **instant (zero fractal recomputation)**.
 - **Modern Distance Estimation (DE)**: Add optional analytic derivative tracking ($dz/dc$ in `f64`, or running derivative in perturbation mode) for crisp boundary filaments:
-  $$d(c) \approx \frac{|z| \ln |z|}{|z'|}$$
+
+  $`\displaystyle d(c) \approx \frac{|z| \ln |z|}{|z'|}`$
+
   rendered with smooth grayscale/palette anti-aliased edge falloff.
 - **Perceptually uniform Oklab / Oklch gradients**: Support both `InterpolationSpace::LinearSrgb` (exact XaoS compatibility) and `InterpolationSpace::Oklch` (vivid, uniform-brightness interpolation with controllable hue path).
 - **Seeded procedural palettes + XaoS compat**:
@@ -57,7 +59,7 @@ Integration points:
 - `ZoomEngine` tracks `aux_active: bool` derived from `ColoringSpec::needs_aux()`. `copy_reused_samples`, `apply_row_symmetry`, and `btrace` mirror `SampleAux` lanes in lockstep only when `aux_active` is true.
 - `PerturbationEvaluator` writes final `Z_n + dz_n` (and running derivative for Distance Estimation) into `SampleAux` whenever `aux_active` is true.
 - Palette phase cycling supports signed speed (`f32`, negative = reverse `Y`) and discrete `shift_steps(i32)`.
-- **Degree-$p$ smooth escape & `smooth` vs. `smooth log`:** Generalize `exterior_smooth_with_log` to accept the formula's degree $p$ (dividing by $\log_2(p)$ for Multibrots `mandel3..9`) and implement XaoS's separate `smooth` and `smooth log` transfer curves.
+- **Degree-$`p`$ smooth escape & `smooth` vs. `smooth log`:** Generalize `exterior_smooth_with_log` to accept the formula's degree $p$ (dividing by $\log_2(p)$ for Multibrots `mandel3..9`) and implement XaoS's separate `smooth` and `smooth log` transfer curves.
 - **Solid-guessing & `btrace` gating (critical correctness rule):** Whenever `ColoringSpec::needs_aux()` is true (any non-zero `incoloring`, `biomorphs`, `binary decomposition`, or `truecolor`), **disable both `btrace` flat-band fills and 7-neighbor integer-`iter` solid guessing in `rows.rs`/`cols.rs`** so interior/continuous details are never smeared into flat blocks.
 
 ### UI integration

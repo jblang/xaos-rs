@@ -37,6 +37,9 @@ use super::history::HistoryStack;
 
 pub const DEFAULT_BASE_MIN_ITER: u32 = 1000;
 pub const DEFAULT_MAX_ITER_CAP: u32 = 50_000;
+/// The highest iteration limit from any source. Deep zooms reserve memory for every iteration,
+/// so a link or file with an absurd limit could otherwise exhaust it.
+pub const MAX_ITERATION_LIMIT: u32 = 2_000_000;
 pub const DEFAULT_BAILOUT_RADIUS_SQ: f64 = 256.0;
 pub const DEFAULT_PALETTE_CYCLE_SPEED: f32 = 18.0;
 pub const MIN_ITER_MULTIPLIER: f64 = 0.25;
@@ -129,9 +132,11 @@ impl Default for CalculationSettings {
 impl CalculationSettings {
     /// Resolves the active iteration limit, honoring manual override when set.
     pub fn effective_max_iterations(&self, viewport: &Viewport) -> u32 {
-        let cap = self.max_iterations_cap.max(MIN_EFFECTIVE_ITERATIONS);
+        let cap = self
+            .max_iterations_cap
+            .clamp(MIN_EFFECTIVE_ITERATIONS, MAX_ITERATION_LIMIT);
         if let Some(manual) = self.manual_max_iterations {
-            return manual.clamp(MIN_MANUAL_ITERATIONS, cap);
+            return manual.clamp(MIN_MANUAL_ITERATIONS, MAX_ITERATION_LIMIT);
         }
         let adaptive = viewport.adaptive_max_iterations(self.base_min_iterations, cap);
         ((adaptive as f64) * self.iter_multiplier)
@@ -161,6 +166,36 @@ pub struct PaletteSettings {
     pub cycle_enabled: bool,
     pub cycle_speed: f32,
     pub phase: f32,
+}
+
+impl PaletteSettings {
+    /// Compares settings for undo. While the colors cycle, the phase changes on every frame, so
+    /// it doesn't count as an edit.
+    fn same_snapshot(&self, other: &Self) -> bool {
+        // Naming every field makes the compiler ask about new ones.
+        let Self {
+            preset_index,
+            interpolation,
+            procedural_seed,
+            custom_spec,
+            xaos_c256,
+            smooth_coloring,
+            coloring,
+            cycle_enabled,
+            cycle_speed,
+            phase,
+        } = self;
+        *preset_index == other.preset_index
+            && *interpolation == other.interpolation
+            && *procedural_seed == other.procedural_seed
+            && *custom_spec == other.custom_spec
+            && *xaos_c256 == other.xaos_c256
+            && *smooth_coloring == other.smooth_coloring
+            && *coloring == other.coloring
+            && *cycle_enabled == other.cycle_enabled
+            && *cycle_speed == other.cycle_speed
+            && (*cycle_enabled || *phase == other.phase)
+    }
 }
 
 impl Default for PaletteSettings {
@@ -267,7 +302,7 @@ impl SessionState {
             && rel_close(self.viewport.span_y, other.viewport.span_y)
             && (self.angle_rad - other.angle_rad).abs() <= 1e-12
             && self.calculation == other.calculation
-            && self.palette == other.palette
+            && self.palette.same_snapshot(&other.palette)
             && self.filters == other.filters
             && self.navigation == other.navigation
     }
@@ -297,11 +332,19 @@ pub struct SessionDirtyFlags {
     pub calc_settings_changed: bool,
     pub iter_biased_down: bool,
     pub iter_limit_changed: bool,
+    /// Color cycling or continuous rotation moved on by itself.
+    pub effects_advanced: bool,
 }
 
 impl SessionDirtyFlags {
     #[inline]
     pub fn any(&self) -> bool {
+        self.effects_advanced || self.any_besides_effects()
+    }
+
+    /// Whether anything changed other than what cycling and continuous rotation do in every frame.
+    #[inline]
+    pub fn any_besides_effects(&self) -> bool {
         self.needs_redraw
             || self.invalidate_engine
             || self.palette_changed
@@ -342,6 +385,8 @@ fn normalize_angle(angle_rad: f64) -> f64 {
 /// calculation/palette settings, and synchronization with [`ZoomEngine`].
 pub struct SessionController {
     state: SessionState,
+    /// See [`Self::unwrapped_angle_rad`], which checks that it still matches `state`.
+    unwrapped_angle_rad: f64,
     history: HistoryStack,
     autopilot: Autopilot,
     kinematics: ZoomKinematics,
@@ -371,7 +416,11 @@ fn rebuild_palette_from_settings(
     if let Some(ref custom) = palette.custom_spec {
         let mut spec = custom.clone();
         spec.interpolation = palette.interpolation;
-        let lut = spec.build();
+        let lut = if palette.xaos_c256 {
+            spec.build_limited()
+        } else {
+            spec.build()
+        };
         (spec, lut)
     } else if let Some((seed, algo)) = palette.procedural_seed {
         crate::palette::generate_procedural_palette_with_c256(
@@ -384,8 +433,14 @@ fn rebuild_palette_from_settings(
         let specs = TrueColorPalette::preset_specs(palette.interpolation);
         let idx = palette.preset_index % presets.len().max(1);
         let spec = specs[idx].clone();
-        let lut = if palette.interpolation == InterpolationSpace::Srgb {
-            presets[idx].1.clone()
+        let srgb = palette.interpolation == InterpolationSpace::Srgb;
+        let lut = if srgb && palette.xaos_c256 && idx == 0 {
+            TrueColorPalette::xaos_default_limited()
+        } else if srgb {
+            // The other presets have fewer than 256 colors, so a limit only turns off blending.
+            presets[idx].1.clone().with_steps(palette.xaos_c256)
+        } else if palette.xaos_c256 {
+            spec.build_limited()
         } else {
             spec.build()
         };
@@ -393,7 +448,13 @@ fn rebuild_palette_from_settings(
     }
 }
 
-fn sync_rotation_fields(state: &mut SessionState) {
+/// Normalizes the angle and returns it as it was, including whole turns.
+fn sync_rotation_fields(state: &mut SessionState) -> f64 {
+    let angle = if state.filters.rotate.enabled {
+        state.filters.rotate.angle_rad
+    } else {
+        state.angle_rad
+    };
     if state.filters.rotate.enabled {
         let norm = normalize_angle(state.filters.rotate.angle_rad);
         state.filters.rotate.angle_rad = norm;
@@ -409,6 +470,7 @@ fn sync_rotation_fields(state: &mut SessionState) {
             state.filters.rotate.angle_rad = norm;
         }
     }
+    angle
 }
 
 impl SessionController {
@@ -420,7 +482,7 @@ impl SessionController {
         let presets = TrueColorPalette::presets();
         let preset_count = presets.len().max(1);
         state.palette.preset_index %= preset_count;
-        sync_rotation_fields(&mut state);
+        let unwrapped_angle_rad = sync_rotation_fields(&mut state);
 
         let (active_palette_spec, active_palette_cache) =
             rebuild_palette_from_settings(&state.palette, &presets);
@@ -431,6 +493,7 @@ impl SessionController {
         let history = HistoryStack::new(state.clone());
         Self {
             state,
+            unwrapped_angle_rad,
             history,
             autopilot: Autopilot::new(),
             kinematics: ZoomKinematics::new(),
@@ -444,6 +507,7 @@ impl SessionController {
                 calc_settings_changed: true,
                 iter_biased_down: false,
                 iter_limit_changed: false,
+                effects_advanced: false,
             },
             presets,
             active_palette_cache,
@@ -646,22 +710,15 @@ impl SessionController {
         } else {
             0.0
         };
-        if self.state.filters.rotate.enabled
-            && self.state.filters.rotate.continuous_speed_rad.abs() > 1e-6
-            && clamped_dt > 0.0
-        {
-            let next_angle = normalize_angle(
-                self.state.angle_rad + clamped_dt * self.state.filters.rotate.continuous_speed_rad,
-            );
-            self.state.angle_rad = next_angle;
-            self.state.filters.rotate.angle_rad = next_angle;
-            moved = true;
-        }
         if moved {
             self.dirty.needs_redraw = true;
-            if self.history.is_gesture_open() {
-                self.history.update_gesture(self.state.clone());
-            }
+        }
+        if self.turns_continuously() && clamped_dt > 0.0 {
+            self.advance_rotation(clamped_dt);
+            moved = true;
+        }
+        if moved && self.history.is_gesture_open() {
+            self.history.update_gesture(self.state.clone());
         }
 
         let mut palette_cycled = false;
@@ -672,7 +729,7 @@ impl SessionController {
                 .rem_euclid(cycle_len);
             if next_phase != self.state.palette.phase {
                 self.state.palette.phase = next_phase;
-                self.dirty.phase_changed = true;
+                self.dirty.effects_advanced = true;
                 palette_cycled = true;
             }
         }
@@ -685,21 +742,58 @@ impl SessionController {
         }
     }
 
+    fn turns_continuously(&self) -> bool {
+        let rotate = &self.state.filters.rotate;
+        rotate.enabled && rotate.continuous_speed_rad.abs() > 1e-6
+    }
+
+    /// Whether the picture changes in every frame without anyone touching it.
+    pub fn effects_running(&self) -> bool {
+        let palette = &self.state.palette;
+        self.turns_continuously() || (palette.cycle_enabled && palette.cycle_speed != 0.0)
+    }
+
+    fn advance_rotation(&mut self, dt_secs: f64) {
+        let turned = dt_secs * self.state.filters.rotate.continuous_speed_rad;
+        self.unwrapped_angle_rad = self.unwrapped_angle_rad() + turned;
+        let angle = normalize_angle(self.unwrapped_angle_rad);
+        self.state.angle_rad = angle;
+        self.state.filters.rotate.angle_rad = angle;
+        self.dirty.effects_advanced = true;
+    }
+
+    /// The angle including whole turns, which scripts need to turn as far as XaoS does.
+    pub fn unwrapped_angle_rad(&self) -> f64 {
+        let angle = self.state.angle_rad;
+        // Anything that sets the angle in another way starts again without turns.
+        if normalize_angle(self.unwrapped_angle_rad - angle).abs() < 1e-9 {
+            self.unwrapped_angle_rad
+        } else {
+            angle
+        }
+    }
+
+    /// Counts turns from the current angle again.
+    pub fn forget_turns(&mut self) {
+        self.unwrapped_angle_rad = self.state.angle_rad;
+    }
+
+    /// A snapshot whose angle includes whole turns. Applying it to a session keeps them.
+    pub fn snapshot_with_turns(&self) -> SessionState {
+        let mut state = self.state.clone();
+        state.angle_rad = self.unwrapped_angle_rad();
+        state.filters.rotate.angle_rad = state.angle_rad;
+        state
+    }
+
     /// Advances continuous auto-rotation and palette cycling by `dt_secs` without the
     /// interactive `0.1s` frame clamp (used by deterministic script `seek()`).
     pub fn advance_continuous_effects(&mut self, dt_secs: f64) {
         if !(dt_secs.is_finite() && dt_secs > 0.0) {
             return;
         }
-        if self.state.filters.rotate.enabled
-            && self.state.filters.rotate.continuous_speed_rad.abs() > 1e-6
-        {
-            let next_angle = normalize_angle(
-                self.state.angle_rad + dt_secs * self.state.filters.rotate.continuous_speed_rad,
-            );
-            self.state.angle_rad = next_angle;
-            self.state.filters.rotate.angle_rad = next_angle;
-            self.dirty.needs_redraw = true;
+        if self.turns_continuously() {
+            self.advance_rotation(dt_secs);
         }
         if self.state.palette.cycle_enabled {
             let cycle_len = self.active_palette().cycle_len() as f32;
@@ -708,7 +802,7 @@ impl SessionController {
                 .rem_euclid(cycle_len);
             if next_phase != self.state.palette.phase {
                 self.state.palette.phase = next_phase;
-                self.dirty.phase_changed = true;
+                self.dirty.effects_advanced = true;
             }
         }
     }
@@ -791,6 +885,7 @@ impl SessionController {
         if !angle_rad.is_finite() {
             return;
         }
+        self.unwrapped_angle_rad = angle_rad;
         let normalized = normalize_angle(angle_rad);
         if (normalized - self.state.angle_rad).abs() > f64::EPSILON {
             let was_enabled = self.state.filters.rotate.enabled;
@@ -1155,24 +1250,6 @@ impl SessionController {
         self.set_filters(cfg);
     }
 
-    /// Full XaoS `(initstate)` reset while preserving user navigation preferences.
-    pub fn reset_full_state(&mut self) {
-        let nav = self.state.navigation;
-        let mut next = SessionState {
-            navigation: nav,
-            ..SessionState::default()
-        };
-        next.calculation.manual_max_iterations = Some(170);
-        next.calculation.bailout_radius_sq = 4.0;
-        next.palette.coloring.out_mode = OutColorMode::Iter;
-        next.palette.coloring.in_mode = InColorMode::Zero;
-        next.palette.coloring.out_tcolor = TrueColorMode::Black;
-        next.palette.coloring.in_tcolor = TrueColorMode::Black;
-        next.palette.smooth_coloring = false;
-        next.palette.cycle_speed = 30.0;
-        self.restore_state(next);
-    }
-
     /// Resets view, zoom speed, iteration bias, and palette cycling to defaults.
     pub fn reset_view(&mut self) {
         self.state.viewport = self.state.formula.default_viewport();
@@ -1232,7 +1309,14 @@ impl SessionController {
         true
     }
 
-    fn apply_formula_selection(&mut self, formula: Formula, update_bailout: bool) {
+    /// Selects the active fractal formula, resetting viewport and mode.
+    ///
+    /// Updates `bailout_radius_sq` to the formula's default only when in `Smooth` coloring
+    /// mode; other coloring modes (such as `Iter`, `Iter+Real`, etc.) preserve the active
+    /// bailout radius matching original XaoS behavior.
+    pub fn set_formula(&mut self, formula: impl Into<Formula>) {
+        let formula = formula.into();
+        let update_bailout = self.state.palette.coloring.out_mode == OutColorMode::Smooth;
         let meta = formula.meta();
         self.remember_user_formula();
         self.state.viewport = formula.default_viewport();
@@ -1252,27 +1336,6 @@ impl SessionController {
         self.dirty.needs_redraw = true;
         self.history
             .push(format!("Formula: {}", meta.display_name), self.state.clone());
-    }
-
-    /// Selects the active fractal formula, resetting viewport and mode.
-    ///
-    /// Updates `bailout_radius_sq` to the formula's default only when in `Smooth` coloring
-    /// mode; other coloring modes (such as `Iter`, `Iter+Real`, etc.) preserve the active
-    /// bailout radius matching original XaoS behavior.
-    pub fn set_formula(&mut self, formula: impl Into<Formula>) {
-        let update_bailout = self.state.palette.coloring.out_mode == OutColorMode::Smooth;
-        self.apply_formula_selection(formula.into(), update_bailout);
-    }
-
-    /// Selects the active fractal formula while preserving `bailout_radius_sq` verbatim
-    /// (matching XaoS `set_formula` for scripted tutorials and animations).
-    pub fn set_formula_preserving_bailout(&mut self, formula: impl Into<Formula>) {
-        self.apply_formula_selection(formula.into(), false);
-    }
-
-    /// Selects a formula and its default bailout, whatever the coloring mode.
-    pub fn set_formula_with_default_bailout(&mut self, formula: impl Into<Formula>) {
-        self.apply_formula_selection(formula.into(), true);
     }
 
     /// Cycles to the next built-in formula in [`FormulaId::ALL`], starting over after a
@@ -1330,22 +1393,6 @@ impl SessionController {
             };
             self.reset_rotation();
         }
-        self.kinematics.stop();
-        self.auto_zoom = None;
-        self.dirty.invalidate_engine = true;
-        self.dirty.calc_settings_changed = true;
-        self.dirty.needs_redraw = true;
-    }
-
-    /// Switches between Parameter and Julia modes without resetting the viewport or rotation.
-    ///
-    /// Matches XaoS `(julia #t/#f)` scripting semantics so tutorials can zoom in on
-    /// Mandelbrot, switch to Julia at the same viewport, and morph back out smoothly.
-    pub fn set_mode_preserving_viewport(&mut self, mode: FractalMode) {
-        if self.state.mode.same_as(&mode) {
-            return;
-        }
-        self.state.mode = mode;
         self.kinematics.stop();
         self.auto_zoom = None;
         self.dirty.invalidate_engine = true;
@@ -1495,14 +1542,9 @@ impl SessionController {
     }
 
     pub fn set_manual_max_iterations(&mut self, iters: Option<u32>) {
-        let cap = self
-            .state
-            .calculation
-            .max_iterations_cap
-            .max(MIN_EFFECTIVE_ITERATIONS);
         let prev = self.effective_max_iterations();
         self.state.calculation.manual_max_iterations =
-            iters.map(|v| v.clamp(MIN_MANUAL_ITERATIONS, cap));
+            iters.map(|v| v.clamp(MIN_MANUAL_ITERATIONS, MAX_ITERATION_LIMIT));
         let next = self.effective_max_iterations();
         self.dirty.iter_biased_down |= next < prev;
         self.dirty.iter_limit_changed |= next != prev;
@@ -1591,37 +1633,8 @@ impl SessionController {
         self.set_palette_preset(prev);
     }
 
-    pub fn set_palette_preset(&mut self, idx: usize) {
-        let wrapped = idx % self.presets.len();
-        self.state.palette.preset_index = wrapped;
-        self.state.palette.procedural_seed = None;
-        self.state.palette.custom_spec = None;
-        let specs = TrueColorPalette::preset_specs(self.state.palette.interpolation);
-        let spec = specs[wrapped].clone();
-        let lut = if self.state.palette.interpolation == InterpolationSpace::Srgb {
-            self.presets[wrapped].1.clone()
-        } else {
-            spec.build()
-        };
-        let cycle_len = lut.cycle_len() as f32;
-        self.active_palette_name = spec.name.clone();
-        self.active_palette_spec = spec;
-        self.active_palette_cache = lut;
-        self.palette_version = self.palette_version.wrapping_add(1);
-        self.state.palette.phase = self.state.palette.phase.rem_euclid(cycle_len);
-        self.dirty.palette_changed = true;
-        self.dirty.phase_changed = true;
-    }
-
-    /// Rebuilds the active palette using `space` interpolation.
-    pub fn set_palette_interpolation(&mut self, space: InterpolationSpace) {
-        if self.state.palette.interpolation == space {
-            return;
-        }
-        self.state.palette.interpolation = space;
-        if let Some(custom) = self.state.palette.custom_spec.as_mut() {
-            custom.interpolation = space;
-        }
+    /// Rebuilds the colors after the palette settings changed.
+    fn rebuild_active_palette(&mut self) {
         let (spec, lut) = rebuild_palette_from_settings(&self.state.palette, &self.presets);
         let cycle_len = lut.cycle_len() as f32;
         self.active_palette_name = spec.name.clone();
@@ -1633,59 +1646,48 @@ impl SessionController {
         self.dirty.phase_changed = true;
     }
 
-    /// Toggles XaoS `C256` 255-entry procedural palette emulation (`(filter 'palette #t/#f)`).
+    pub fn set_palette_preset(&mut self, idx: usize) {
+        let wrapped = idx % self.presets.len();
+        self.state.palette.preset_index = wrapped;
+        self.state.palette.procedural_seed = None;
+        self.state.palette.custom_spec = None;
+        self.rebuild_active_palette();
+    }
+
+    /// Rebuilds the active palette using `space` interpolation.
+    pub fn set_palette_interpolation(&mut self, space: InterpolationSpace) {
+        if self.state.palette.interpolation == space {
+            return;
+        }
+        self.state.palette.interpolation = space;
+        if let Some(custom) = self.state.palette.custom_spec.as_mut() {
+            custom.interpolation = space;
+        }
+        self.rebuild_active_palette();
+    }
+
+    /// Limits the palette to 256 colors without blending, like XaoS's `(filter 'palette #t)`.
     pub fn set_xaos_c256(&mut self, enabled: bool) {
         if self.state.palette.xaos_c256 == enabled {
             return;
         }
         self.state.palette.xaos_c256 = enabled;
-        if self.state.palette.procedural_seed.is_some() {
-            let (spec, lut) = rebuild_palette_from_settings(&self.state.palette, &self.presets);
-            let cycle_len = lut.cycle_len() as f32;
-            self.active_palette_name = spec.name.clone();
-            self.active_palette_spec = spec;
-            self.active_palette_cache = lut;
-            self.palette_version = self.palette_version.wrapping_add(1);
-            self.state.palette.phase = self.state.palette.phase.rem_euclid(cycle_len);
-            self.dirty.palette_changed = true;
-            self.dirty.phase_changed = true;
-        }
+        self.rebuild_active_palette();
     }
 
     /// Generates and activates a deterministic procedural palette.
     pub fn generate_random_palette(&mut self, seed: u32, algorithm: PaletteAlgorithm) {
-        let (spec, lut) = crate::palette::generate_procedural_palette_with_c256(
-            seed,
-            algorithm,
-            self.state.palette.interpolation,
-            self.state.palette.xaos_c256,
-        );
-        let cycle_len = lut.cycle_len() as f32;
         self.state.palette.procedural_seed = Some((seed, algorithm));
         self.state.palette.custom_spec = None;
-        self.active_palette_name = spec.name.clone();
-        self.active_palette_spec = spec;
-        self.active_palette_cache = lut;
-        self.palette_version = self.palette_version.wrapping_add(1);
-        self.state.palette.phase = self.state.palette.phase.rem_euclid(cycle_len);
-        self.dirty.palette_changed = true;
-        self.dirty.phase_changed = true;
+        self.rebuild_active_palette();
     }
 
     /// Activates a custom user-defined or imported [`PaletteSpec`].
     pub fn set_custom_palette(&mut self, spec: PaletteSpec) {
-        let lut = spec.build();
-        let cycle_len = lut.cycle_len() as f32;
         self.state.palette.procedural_seed = None;
         self.state.palette.interpolation = spec.interpolation;
-        self.state.palette.custom_spec = Some(spec.clone());
-        self.active_palette_name = spec.name.clone();
-        self.active_palette_spec = spec;
-        self.active_palette_cache = lut;
-        self.palette_version = self.palette_version.wrapping_add(1);
-        self.state.palette.phase = self.state.palette.phase.rem_euclid(cycle_len);
-        self.dirty.palette_changed = true;
-        self.dirty.phase_changed = true;
+        self.state.palette.custom_spec = Some(spec);
+        self.rebuild_active_palette();
     }
 
     /// Shifts the palette phase by a discrete number of LUT steps (positive or negative).
@@ -1803,7 +1805,7 @@ impl SessionController {
     /// Restores a previously captured [`SessionState`] snapshot and marks engine state dirty.
     pub fn restore_state(&mut self, mut state: SessionState) {
         state.palette.preset_index %= self.presets.len();
-        sync_rotation_fields(&mut state);
+        self.unwrapped_angle_rad = sync_rotation_fields(&mut state);
         let (spec, lut) = rebuild_palette_from_settings(&state.palette, &self.presets);
         let cycle_len = lut.cycle_len() as f32;
         state.palette.phase = state.palette.phase.rem_euclid(cycle_len);
@@ -1825,12 +1827,75 @@ impl SessionController {
             calc_settings_changed: true,
             iter_biased_down: false,
             iter_limit_changed: true,
+            effects_advanced: false,
         };
     }
 
     /// Restores a snapshot and records it as a discrete entry in the Undo/Redo history stack.
     pub fn restore_state_with_history(&mut self, label: impl Into<String>, state: SessionState) {
         self.restore_state(state);
+        self.history.push(label, self.state.clone());
+    }
+
+    /// Switches to `state` as one undo step, recalculating only what the changes need. A new
+    /// palette, for example, keeps the calculated samples.
+    pub fn apply_scene(&mut self, label: impl Into<String>, mut state: SessionState) {
+        let old_limit = self.effective_max_iterations();
+        state.palette.preset_index %= self.presets.len();
+        self.unwrapped_angle_rad = sync_rotation_fields(&mut state);
+        let old = std::mem::replace(&mut self.state, state);
+        let new = &mut self.state;
+
+        let palette_changed = old.palette.preset_index != new.palette.preset_index
+            || old.palette.interpolation != new.palette.interpolation
+            || old.palette.procedural_seed != new.palette.procedural_seed
+            || old.palette.custom_spec != new.palette.custom_spec
+            || old.palette.xaos_c256 != new.palette.xaos_c256;
+        if palette_changed {
+            let (spec, lut) = rebuild_palette_from_settings(&new.palette, &self.presets);
+            self.active_palette_name = spec.name.clone();
+            self.active_palette_spec = spec;
+            self.active_palette_cache = lut;
+            self.palette_version = self.palette_version.wrapping_add(1);
+        }
+        let cycle_len = self.active_palette_cache.cycle_len() as f32;
+        new.palette.phase = new.palette.phase.rem_euclid(cycle_len);
+
+        let view_changed = !old.viewport.center_x.exact_eq(&new.viewport.center_x)
+            || !old.viewport.center_y.exact_eq(&new.viewport.center_y)
+            || old.viewport.span_x != new.viewport.span_x
+            || old.viewport.span_y != new.viewport.span_y;
+        let fractal_changed = old.formula != new.formula
+            || !old.mode.same_as(&new.mode)
+            || old.plane != new.plane
+            || old.z0_offset != new.z0_offset;
+        // A changed iteration limit doesn't need a full recalculation, as in
+        // `set_manual_max_iterations`. The other calculation settings do.
+        let limits_only = CalculationSettings {
+            base_min_iterations: old.calculation.base_min_iterations,
+            max_iterations_cap: old.calculation.max_iterations_cap,
+            iter_multiplier: old.calculation.iter_multiplier,
+            manual_max_iterations: old.calculation.manual_max_iterations,
+            ..new.calculation
+        } == old.calculation;
+        let calculation_changed = old.calculation != new.calculation;
+        let coloring_changed = old.palette.coloring != new.palette.coloring
+            || old.palette.smooth_coloring != new.palette.smooth_coloring;
+        let phase_changed = old.palette.phase != new.palette.phase;
+
+        if view_changed || fractal_changed {
+            self.kinematics.stop();
+            self.auto_zoom = None;
+        }
+        let new_limit = self.effective_max_iterations();
+        self.dirty.needs_redraw = true;
+        self.dirty.invalidate_engine |= view_changed || fractal_changed || !limits_only;
+        self.dirty.calc_settings_changed |= fractal_changed || calculation_changed;
+        self.dirty.palette_changed |= palette_changed;
+        self.dirty.phase_changed |= palette_changed || phase_changed;
+        self.dirty.smooth_changed |= coloring_changed;
+        self.dirty.iter_biased_down |= new_limit < old_limit;
+        self.dirty.iter_limit_changed |= new_limit != old_limit;
         self.history.push(label, self.state.clone());
     }
 
@@ -1882,7 +1947,7 @@ impl SessionController {
             } else {
                 engine.set_palette(self.active_palette().clone());
             }
-        } else if self.dirty.phase_changed {
+        } else if self.dirty.phase_changed || self.dirty.effects_advanced {
             if will_render {
                 engine.set_palette_phase_deferred(self.state.palette.phase);
             } else {
@@ -2395,5 +2460,63 @@ mod tests {
         assert!(s3.can_undo());
         assert!(s3.undo());
         assert!((s3.state().angle_rad - orig_angle).abs() < 1e-12);
+    }
+
+    #[test]
+    fn iteration_limits_from_any_source_are_bounded() {
+        let mut session = SessionController::new();
+        session.set_manual_max_iterations(Some(u32::MAX));
+        assert_eq!(session.effective_max_iterations(), MAX_ITERATION_LIMIT);
+        let mut calculation = session.state().calculation;
+        calculation.manual_max_iterations = Some(u32::MAX);
+        assert_eq!(
+            calculation.effective_max_iterations(session.viewport()),
+            MAX_ITERATION_LIMIT
+        );
+
+        session.set_manual_max_iterations(Some(1_000_000));
+        let url = crate::nav::encode_position_url(session.state());
+        assert!(url.contains("1000000"), "{url}");
+        let state = crate::nav::decode_position_url(&url.replace("1000000", "4000000000")).unwrap();
+        assert_eq!(
+            state.calculation.manual_max_iterations,
+            Some(MAX_ITERATION_LIMIT)
+        );
+    }
+
+    #[test]
+    fn effects_are_told_apart_from_other_changes() {
+        let mut session = SessionController::new();
+        session.toggle_palette_cycling();
+        let mut filters = session.state().filters;
+        filters.rotate.enabled = true;
+        filters.rotate.continuous_speed_rad = 1.0;
+        session.set_filters(filters);
+        assert!(session.effects_running());
+        session.take_dirty_flags();
+
+        assert!(session.step_frame(false, false, None, 800, 600, 0.05).moved);
+        let dirty = session.dirty_flags();
+        assert!(dirty.any() && !dirty.any_besides_effects());
+
+        session.set_palette_phase(3.0);
+        assert!(session.dirty_flags().any_besides_effects());
+    }
+
+    #[test]
+    fn whole_turns_are_kept_until_the_angle_is_set_again() {
+        let mut session = SessionController::new();
+        session.set_angle_rad(200f64.to_radians());
+        assert!((session.state().angle_rad.to_degrees() + 160.0).abs() < 1e-9);
+        assert!((session.unwrapped_angle_rad().to_degrees() - 200.0).abs() < 1e-9);
+
+        let turned = session.snapshot_with_turns();
+        session.set_angle_rad(0.0);
+        assert_eq!(session.unwrapped_angle_rad(), 0.0);
+        session.apply_scene("Set scene", turned);
+        assert!((session.unwrapped_angle_rad().to_degrees() - 200.0).abs() < 1e-9);
+
+        session.forget_turns();
+        assert!((session.unwrapped_angle_rad().to_degrees() + 160.0).abs() < 1e-9);
     }
 }

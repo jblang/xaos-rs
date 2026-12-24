@@ -28,4 +28,5 @@ pub mod scene;
 pub mod scripting;
 pub mod time;
 pub mod viewport;
+pub mod xaos_files;
 pub mod zoom;

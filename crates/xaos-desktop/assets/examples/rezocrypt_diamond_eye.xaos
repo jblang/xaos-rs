@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Diamond Eye",
+    "author": "Rezocrypt",
+    "description": "Converted from XaoS examples/Rezocrypt/diamond_eye.xpf"
+  },
+  "formula": {
+    "expression": "(abs(re(z))+(3-2i)*abs(im(z)))^2+c",
+    "initial": "0"
+  },
+  "julia": null,
+  "plane": "mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "-0.12908788196911104191723412503416",
+    "y": "-0.00213666807011380893770784952223",
+    "span": 3.81628588915695
+  },
+  "rotation": {
+    "angle": 0,
+    "speed": 0,
+    "quality": "bilinear"
+  },
+  "calculation": {
+    "maxIterations": 1000,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter",
+    "inside": "magcosre2",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "preset": "xaos",
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

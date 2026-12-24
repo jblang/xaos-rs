@@ -26,6 +26,7 @@ The work has three phases, each useful on its own:
 - [Implementation phases](#implementation-phases)
 - [Testing and verification](#testing-and-verification)
 - [Results](#results)
+- [Merging the branch](#merging-the-branch)
 - [Outside this plan](#outside-this-plan)
 
 ## The formula language
@@ -280,7 +281,7 @@ Kernels, symmetry rules and perturbation code keep working with `FormulaId`, and
 - **Links and bookmarks:** `formula=user` with two percent-encoded parameters.
 - **Undo:** Each applied formula is one step.
 - **Rendering:** A change of either expression is a full reset, through `requires_full_reset_from`.
-- **Recording and scripts:** `setUserFormula(expr, { initial })` selects a user formula, keeping the view and bailout when one is already active. Otherwise it sets the squared bailout to 4. `setFormula("user")` selects the last one used, or the default.
+- **Recording and scripts:** in the [scene format](complete/javascript-scene-format.md), `formula` is either a name or `{ expression, initial }`. `selectFormula` takes the same value and also sets the formula's own view and bailout. This replaced `setUserFormula` when the branch took in `main` on 2026-12-24.
 
 ### Rendering
 
@@ -306,7 +307,7 @@ The four-lane escape test must treat `NaN` as escaped, because typed formulas pr
 1. **Language:** Build the parser, checks, `FormulaIr`, optimizer, interpreter and math functions as a standalone module.
 2. **Engine and state:** Add `Formula`, the evaluator variant and the state described above, including export, thumbnails, Julia preview and orbit trace.
 3. **Studio and scripting:** Add the editor to the `Fractal` tab with two text fields, apply on Enter, and an underlined error. Add a gallery entry and command, implement and record `setUserFormula`, and update the [type declarations](../../types/xaos.d.ts). Translate the new messages in all 29 locales. Upstream has finished translations of the parser errors in about 10 languages to start from.
-4. **XaoS content:** Teach [convert_xaos_assets.py](../../tools/convert_xaos_assets.py) about `usrform`, `usrformInit` and `(formula 'user)`, and regenerate the assets. Update the user guide, formula reference and architecture guide.
+4. **XaoS content:** Teach `tools/convert_xaos_assets.py` (since replaced by the [importer](../../crates/xaos-core/src/xaos_files/import.rs)) about `usrform`, `usrformInit` and `(formula 'user)`, and regenerate the assets. Update the user guide, formula reference and architecture guide.
 
 **Done when** the 14 upstream examples that use custom formulas load and render, the bundled `new40` tutorial shows its formula, `setUserFormula` works, and the maintainer has tried the editor on desktop and in the browser. [Browser work](browser-platform.md#remaining-work) can start from here.
 
@@ -612,6 +613,22 @@ The typed formula was slower but more accurate there. See [accuracy of the built
 Cost follows the iterations per pixel, not the depth. One 1600×1000 image took 0.3 s for `z^2+c` around `c = i` at 1e-40, 1.8 s for `z^3+z^2+c` at 6e-24, and 5.0 s for the location above at 1e-15.
 
 **Checked by hand (2026-12-23):** The maintainer opened deep typed views on desktop. The location above at 1e-15 works but lags. Overall, zooming falls short of 60 and sometimes 30 frames per second, but is usable.
+
+## Merging the branch
+
+On 2026-12-24 the branch took in the new [scene format](complete/javascript-scene-format.md) and script API.
+
+- **Kept from this branch:** every fractal, skip table, zoom and threading file, unchanged. `main` hadn't touched them.
+- **Typed formulas in the new format:** scenes, scripts, recordings, links and PNGs hold their text. The XaoS importer reads `usrform` and `usrformInit`. An animation can now include one, as `iter.xaf` does.
+- **Examples:** the 14 with typed formulas were imported again from their `.xpf` files. Their settings match the earlier conversion. The 4.0 tutorial shows its formula again.
+- **Script timing:** a wait that ends inside a frame passes the rest of the frame on, so scripts take equally long at any frame rate. `main` lacked this, so it was carried over.
+
+These manual checks remain before the branch goes into `main`. Start with `./dev run --zoom-to -0.7451580912923720817985245806515183082177268321 -0.1125749429183770344951578017081572097495400151 5e-38`.
+
+1. **Deep zoom:** let the command finish, then zoom in and out and rotate. Look for blocks, seams, speckles, wrong colors and slow stretches.
+2. **Ordinary zoom:** try Mandelbrot, Burning Ship, Newton and a Julia set. Pan and resize.
+3. **Typed formula:** enter `z^3-z+c`, undo and redo, save and reopen the scene, and open its copied link. Play the 4.0 tutorial.
+4. **Browser:** run `./dev web`, open <http://127.0.0.1:8080>, repeat step 2, then enter a typed formula, undo and redo. To test loading, drop a scene saved on desktop onto the canvas.
 
 ## Outside this plan
 

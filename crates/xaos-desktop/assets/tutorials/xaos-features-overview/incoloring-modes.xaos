@@ -1,0 +1,91 @@
+// Incoloring modes
+// Based on XaoS tutorial/incolor.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption(
+  "Usually, points inside the set are\ndisplayed using a single solid\ncolor.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "This makes the set boundaries\nvery visible, but the areas inside the\nset are quite boring.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "To make it a bit more\ninteresting, you can use the\nvalue of the last orbit to assign\ncolor to points inside the set.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "XaoS has ten different\nways to do that. They are called\n\"in coloring modes\".",
+  { position: "center" }
+);
+
+// ---- zmag ----
+
+await overlay.showCaption(
+  "zmag\n\nColor is calculated from\nthe magnitude of the last orbit.",
+  { position: "center" }
+);
+
+xaos.setColoring({ inside: "zmag" });
+overlay.showFractal();
+await sleep(3);
+
+for (const scene of [
+  {
+    formula: "octo",
+    view: { x: 0.005507, y: 0.007392, span: 0.53036 },
+    palette: { random: { algorithm: "xaos-0", seed: 908613446 } },
+  },
+  {
+    formula: "mandel3",
+    julia: { re: 0.516351744186, im: -0.475 },
+    view: { x: 0.29424, y: -0.50094, span: 0.2024 },
+    coloring: { outside: "potential" },
+    palette: { random: { algorithm: "xaos-0", seed: 1374335931 } },
+  },
+  {
+    formula: "mandel",
+    julia: null,
+    view: { x: 0.11921, y: 0.61908, span: 0.12714 },
+    rotation: { angle: -154 },
+    coloring: { outside: "iter" },
+    palette: { random: { algorithm: "xaos-0", seed: 1296014835 } },
+  },
+  {
+    formula: "barnsley",
+    julia: { re: 0.99818082192, im: 0.007095044514 },
+    plane: "lambda",
+    view: { x: 1.122, y: 0.01506, span: 5.317 },
+    rotation: { angle: 0 },
+  },
+  {
+    plane: "inv-mu-plus-quarter",
+    view: { x: -1.669, y: -0.2679, span: 5.317 },
+    rotation: { angle: 82 },
+    calculation: { maxIterations: 51 },
+  },
+  {
+    julia: { re: 1.01936088559, im: -0.121682033198 },
+    plane: "mu",
+    view: { x: 0.49, y: -0.1048, span: 1.093 },
+    rotation: { angle: -91.6 },
+    calculation: { maxIterations: 33 },
+    palette: { random: { algorithm: "xaos-0", seed: 2075544141 } },
+  },
+  {
+    julia: { re: 0.003320069148, im: 1.134432438148 },
+    plane: "inv-mu",
+    view: { x: 0.1426, y: -0.07279, span: 4.545 },
+    rotation: { angle: 0 },
+    calculation: { maxIterations: 14 },
+    palette: { random: { algorithm: "xaos-0", seed: 178743984 } },
+  },
+]) {
+  xaos.setScene(scene);
+  await sleep(3);
+}
+
+await playTutorial("shared/incoloring");

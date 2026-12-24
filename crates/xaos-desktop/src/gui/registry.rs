@@ -34,7 +34,7 @@ pub enum InspectorTab {
     Effects,
     Examples,
     Bookmarks,
-    Export,
+    Render,
 }
 
 impl InspectorTab {
@@ -46,7 +46,7 @@ impl InspectorTab {
         Self::Effects,
         Self::Examples,
         Self::Bookmarks,
-        Self::Export,
+        Self::Render,
     ];
 
     #[inline]
@@ -59,7 +59,7 @@ impl InspectorTab {
             Self::Effects => "effects",
             Self::Examples => "examples",
             Self::Bookmarks => "bookmarks",
-            Self::Export => "export",
+            Self::Render => "render",
         }
     }
 
@@ -73,7 +73,7 @@ impl InspectorTab {
             Self::Effects => "inspector-tab-effects",
             Self::Examples => "inspector-tab-examples",
             Self::Bookmarks => "inspector-tab-bookmarks",
-            Self::Export => "inspector-tab-export",
+            Self::Render => "inspector-tab-render",
         }
     }
 
@@ -87,7 +87,7 @@ impl InspectorTab {
             Self::Effects => "Effects",
             Self::Examples => "Examples",
             Self::Bookmarks => "Bookmarks",
-            Self::Export => "Export",
+            Self::Render => "Render",
         }
     }
 }
@@ -461,7 +461,7 @@ impl DroppedFile {
         }
     }
 
-    /// Case-insensitive extension check supporting compound extensions like `xaos.json`.
+    /// Case-insensitive extension check that also accepts compound extensions.
     pub fn matches_extension(&self, ext: &str) -> bool {
         let needle = ext.trim().trim_start_matches('.').to_ascii_lowercase();
         if needle.is_empty() {
@@ -812,9 +812,9 @@ mod tests {
         }))
         .unwrap();
         reg.register_handler(Box::new(StubDropHandler {
-            id: "scene-xaos-json",
+            id: "compound",
             priority: 10,
-            exts: &[".xaos.json"],
+            exts: &[".scene.json"],
             handle: true,
         }))
         .unwrap();
@@ -844,14 +844,14 @@ mod tests {
         );
         assert_eq!(
             reg.handler_ids(),
-            vec!["skip-png", "scene-xaos-json", "script-js", "json-generic"]
+            vec!["skip-png", "compound", "script-js", "json-generic"]
         );
 
         let mut session = SessionController::new();
-        let scene = DroppedFile::from_path("/tmp/deep.XAOS.JSON");
+        let scene = DroppedFile::from_path("/tmp/deep.SCENE.JSON");
         assert_eq!(
             reg.dispatch_drop(&scene, &mut session).unwrap(),
-            DropOutcome::Handled(Some("scene-xaos-json".to_string()))
+            DropOutcome::Handled(Some("compound".to_string()))
         );
 
         let no_dot = DroppedFile::from_bytes("myjs", vec![]);

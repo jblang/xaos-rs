@@ -127,7 +127,7 @@ Following the Pass 1 remediation commit (`7ede824`), a second adversarial line-b
   - In `bigfixed.rs:add_mag_into`, saturate `out[..=frac_limbs].fill(u64::MAX)` when final `carry != 0`.
   - In `orbit.rs`, once `zr_f * zr_f + zi_f * zi_f >= safe_bigfixed_limit_sq(formula)` (below $(2^{60})^{2/p}$, e.g. `1e18` deg 2, `1e12` deg 3, `1e9` deg 4, `1e7` deg 5, `1e6` deg 6, `8192.0` deg 9 — never reached for standard `bailout_sq <= 8192.0`), complete the remaining 1–3 pre-bailout iterations in `f64` (storing `overflow_f64: Option<(f64, f64)>` for `extend`).
 
-### 1.3 Symmetric `NaN` propagation in 4-wide BLA guards and $u$-space `diffabs_scaled` for `BurningShip`
+### 1.3 Symmetric `NaN` propagation in 4-wide BLA guards and $`u`$-space `diffabs_scaled` for `BurningShip`
 
 - **File:** `crates/xaos-core/src/fractal/perturbation.rs:97-115, 2619-2630`
 - **Root Cause & Concrete Scenarios:**
@@ -141,7 +141,7 @@ Following the Pass 1 remediation commit (`7ede824`), a second adversarial line-b
         if a > b || a.is_nan() { a } else { b }
     }
     ```
-  - Compute `diffabs_scaled` directly in $u$-space:
+  - Compute `diffabs_scaled` directly in $`u`$-space:
     ```rust
     #[inline(always)]
     fn diffabs_scaled(a: f64, u: f64, s: f64) -> f64 {
@@ -316,7 +316,7 @@ cargo run --release -- --speedtest
 All phases (0–5) landed in commit `e0151c6` (*Implement pass 2 code review remediation (phases 0-5)*, 77 files changed, `+9,982 / -6,242`):
 
 - **Phase 0:** Hardened `WorkerPool` epoch seeding/wait predicate & cancellation, added cooperative SSAA/filter cancellation, guarded non-finite viewport/clock/script/toast inputs, and switched `MotionBlur`/CPU overlay dimensions to checked multiplication.
-- **Phase 1:** Fixed `BigFixed::add_mag_into` carry saturation, deep-zoom perturbation `hit_exhausted` / DE rescaling / Julia loop order / symmetric `NaN` propagation, `ReferenceOrbit` landing/overflow handling, and $u$-space `diffabs_scaled`.
+- **Phase 1:** Fixed `BigFixed::add_mag_into` carry saturation, deep-zoom perturbation `hit_exhausted` / DE rescaling / Julia loop order / symmetric `NaN` propagation, `ReferenceOrbit` landing/overflow handling, and $`u`$-space `diffabs_scaled`.
 - **Phase 2:** Fixed `ZoomEngine` reset/recolor/cancel invariants, aux scheduler deadline tracking, symmetry aux mirroring, XaoS formula bailouts/periodicity/cardioid parity, palette `xaos_65k_scaling` & TOML escaping/comment stripping, and `ThreeD`/stereogram filters.
 - **Phase 3:** Persisted custom palettes and `c256`, unified viewport rotation across autopilot/orbit probe/overlays/tools, hardened undo history and `iter_limit_changed`, and made scene/URL/config I/O lossless.
 - **Phase 4:** Improved `SessionRecorder` morph coalescing & delta emission, added `BoaScriptRuntime` intra-turn caching/lazy scene JSON/seek restore/`c256`, preserved all 29 tutorial subtitle languages in `tools/convert_xaos_assets.py`, and added localized command search and desktop UX fixes.

@@ -58,35 +58,35 @@ Hold the left mouse button to zoom toward the cursor, or scroll to zoom in small
 | --- | --- |
 | Left / right mouse (hold) | Zoom in / out toward the cursor. |
 | Middle-drag | Pan. |
-| `P` / Shift+`P` | Next / previous palette. |
+| `P` / Shift+`P` | Random palette / next preset. |
 | `S` / `C` | Toggle smooth coloring / palette cycling. |
 | `R` | Reset the view. |
 | `Cmd/Ctrl+Z` / `Cmd/Ctrl+Shift+Z` | Undo / redo. |
 | `Cmd/Ctrl+B` | Toggle the Inspector. |
 | `Cmd/Ctrl+K` | Search available commands. |
-| `Cmd/Ctrl+S` | Save the current view and settings as a `.xaos.json` scene. |
+| `Cmd/Ctrl+S` | Save the current view and settings as a `.xaos` file. |
 | Tab or `F` | Toggle Zen Mode. |
 | Space | Stop auto-zoom. |
 | `Cmd/Ctrl+Q` | Quit. |
 
 Try **Examples** in the Inspector, choose a thumbnail, press `P` to change its palette and zoom toward a detail. On desktop, press `Cmd/Ctrl+S` to save a scene and `Cmd/Ctrl+O` to reopen it. [Bookmarks and preferences](docs/user-guide.md#bookmarks-and-preferences) are stored separately.
 
-On desktop, open **Help → Tutorials** for a guided introduction. The `Export` tab provides scripts, session recording, full-quality PNG export and offline animation/video rendering. Drop an exported PNG back into the studio to recover its embedded scene.
+On desktop, open **Help → Tutorials** for a guided introduction. The `Render` tab provides scripts, session recording, full-quality PNG export and offline animation/video rendering. Drop an exported PNG back into the studio to recover its embedded scene.
 
 ## Try an example
 
 ```bash
 # Open a bundled scene
-cargo run --release -- --scene crates/xaos-desktop/assets/examples/hubicka_minibrot.xaos.json
+cargo run --release -- crates/xaos-desktop/assets/examples/hubicka_minibrot.xaos
 
 # Play the introductory tutorial
-cargo run --release -- --script crates/xaos-desktop/assets/tutorials/intro.js
+cargo run --release -- crates/xaos-desktop/assets/tutorials/an-introduction-to-fractals/introduction.xaos
 
 # Show command-line options
 cargo run --release -- --help
 ```
 
-You can also open scenes and scripts through the file dialog (`Cmd/Ctrl+O`) or drag them into the window.
+You can also open positions and scripts through the file dialog (`Cmd/Ctrl+O`) or drag them into the window.
 
 ## More documentation
 
@@ -95,6 +95,7 @@ You can also open scenes and scripts through the file dialog (`Cmd/Ctrl+O`) or d
 - [Architecture guide](docs/architecture.md): module map, rendering lifecycle, export design, limits and build features.
 - [Development guide](docs/development.md): engineering rules, [common tasks](docs/development.md#common-development-tasks), checks and benchmarks.
 - [Algorithm guide](docs/algorithms.md): mathematical details and engine optimizations.
+- [Changelog](CHANGELOG.md): features added so far, by date.
 - [Roadmap](docs/plans/README.md): implementation plans and future work.
 - [Agent instructions](AGENTS.md) and [agent workflow guide](docs/agent-workflows.md): how AI agents scope, verify and deliver changes.
 

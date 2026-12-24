@@ -430,7 +430,7 @@ mod tests {
         let mut session = SessionController::new();
         assert!(!session.edit_user_formula(user("z^2+c", "0")));
         session.set_formula(user("z^2+c", "0"));
-        session.set_mode_preserving_viewport(julia(0.1, 0.2));
+        session.set_mode(julia(0.1, 0.2));
         let mut view = session.state().viewport.clone();
         view.span_x = 0.5;
         view.span_y = 0.5;
@@ -466,10 +466,20 @@ mod tests {
         let mut recorder = SessionRecorder::new();
         recorder.start(&state);
         state.formula = user("exp(z)\n+c", "");
-        recorder.record_snapshot(0.1, &state);
+        recorder.record_snapshot(0.1, &state, false);
         let script = recorder.stop();
-        assert!(script.contains(r#"xaos.setUserFormula("z^2+c", { initial: "0" });"#));
-        assert!(script.contains(r#"xaos.setUserFormula("exp(z)\n+c", { initial: "" });"#));
+        let (start, change) = script.split_once("});").unwrap();
+        assert!(start.contains(r#""expression": "z^2+c""#), "{script}");
+        assert!(change.contains(r#""exp(z)\n+c""#), "{script}");
+        assert!(change.contains(r#"initial: """#), "{script}");
+
+        // A change of one part still records both, because the formula is replaced as a whole.
+        let mut recorder = SessionRecorder::new();
+        recorder.start(&state);
+        state.formula = user("exp(z)\n+c", "1");
+        recorder.record_snapshot(0.1, &state, false);
+        let script = recorder.stop();
+        assert_eq!(script.matches("exp(z)").count(), 2, "{script}");
     }
 
     #[test]

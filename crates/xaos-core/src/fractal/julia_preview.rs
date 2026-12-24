@@ -117,6 +117,76 @@ pub fn render_formula_thumbnail(
     pixels
 }
 
+/// Draws the small Julia set of XaoS's fast Julia mode, `size` pixels wide and high.
+///
+/// Returns `None` for user formulas and others without XaoS's fast algorithm, where the original calculates the
+/// preview like any other picture. The fast one covers |z| < 2, leaves the plane and the bailout
+/// setting out, and always colors by iteration. Points outside the disc get the first color.
+pub fn render_julia_disc(
+    formula: &Formula,
+    (seed_re, seed_im): (f64, f64),
+    size: usize,
+    palette: &TrueColorPalette,
+    phase: f32,
+) -> Option<Vec<TrueColor>> {
+    use crate::fractal::FormulaId::*;
+    let formula = formula.built_in()?;
+    if !matches!(
+        formula,
+        Mandel
+            | Mandel3
+            | Mandel4
+            | Mandel5
+            | Mandel6
+            | Mandel9
+            | Mbar
+            | Barnsley
+            | Barnsley2
+            | Barnsley3
+            | Symbarn
+    ) {
+        return None;
+    }
+    // `docalc.h` compares |z|² with the radius, and stops after `QMAX` iterations.
+    const RADIUS: f64 = 2.0;
+    const ITERATIONS: u32 = 1000;
+    // The original counts in a byte, starting over at the end of a palette of up to 256 colors.
+    let cycle = palette.cycle_len().min(255) as u32;
+    let spec = FractalSpec {
+        mode: FractalMode::Julia {
+            seed_re: BigFixed::from_f64(seed_re, 2),
+            seed_im: BigFixed::from_f64(seed_im, 2),
+        },
+        z0_offset: (0.0, 0.0),
+        bailout_sq: RADIUS,
+        max_iterations: ITERATIONS,
+        ..FractalSpec::for_formula(formula)
+    };
+    let evaluator = FormulaEvaluator::from_spec(&spec, 0.0);
+    let step = 2.0 * RADIUS / size as f64;
+    let wrapped_phase = phase.rem_euclid(palette.cycle_len() as f32);
+    let mut pixels = Vec::with_capacity(size * size);
+    for y in 0..size {
+        let im = -RADIUS + (y as f64 + 0.5) * step;
+        for x in 0..size {
+            let re = -RADIUS + (x as f64 + 0.5) * step;
+            let sample = if re * re + im * im >= RADIUS * RADIUS {
+                FractalSample::exterior_discrete(0)
+            } else {
+                evaluator.evaluate_sample(re, im, false)
+            };
+            // The first iteration always runs, and the first color stands for it.
+            let shown = if sample.is_interior() {
+                sample
+            } else {
+                FractalSample::exterior_discrete(sample.iter.saturating_sub(1) % cycle)
+            };
+            pixels.push(palette.color_of_prewrapped(shown, false, wrapped_phase));
+        }
+    }
+    Some(pixels)
+}
+
 /// Interactive truecolor Julia preview renderer with sample caching, 180° origin-symmetry
 /// mirroring (zero seam at `x = 0`), and instant palette recoloring.
 pub struct JuliaPreviewRenderer {

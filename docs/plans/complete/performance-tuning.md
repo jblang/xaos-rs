@@ -57,7 +57,7 @@ Upstream XaoS was engineered in 1996 around **single-core Pentiums, tight DRAM b
    - Kept unscaled 4-wide perturbation SIMD running across lane escapes and partial Zhuoran rebases via `active: u8` + `stashed_mask: u8` (dropping to scalar only when `<= 1` lane remains), hoisted $2 Z_n$, gated BLA lookups behind `dz_mag2 < bla.max_r_z_sq`, relaxed `BLA_EPS` (`1e-12 → 1e-7`) and `BLA_MERGE_SAFETY` (`0.5 → 0.49`), added `outlived_escaped_ref` detection, and moved coarse-to-fine reference search (`submit_compute_best`) onto the background `OrbitWorker`.
    - *Tradeoff:* Decoupled deep-zoom frame pacing from `BigFixed` orbit latency to reach ~1,000 FPS at 800×600. Trades slightly looser linearization tolerance and occasional 1–2 frame async orbit lag during rapid deep jumps.
 6. **Frame pacing & precision navigation (`src/bigfixed.rs`, `src/viewport.rs`, `src/main.rs`):**
-   - Tightened the interactive frame budget (`33 ms → 24 ms`, later `20 ms` in the Studio shell), clamped `step_dt` to `1/60 s`, and added base-$10^9$ `BigFixed` decimal I/O (`D` dump, `G` goto, CLI targets).
+   - Tightened the interactive frame budget (`33 ms → 24 ms`, later `20 ms` in the Studio shell), clamped `step_dt` to `1/60 s`, and added base-$`10^9`$ `BigFixed` decimal I/O (`D` dump, `G` goto, CLI targets).
 
 ## Background II: subsequent tuning (`f6639d9..7ede824`)
 
@@ -72,7 +72,7 @@ Chronological log of all notable performance work outside `9f63124`:
 | `e328417` | **Multi-formula & Julia perturbation/BLA:** Extended perturbation & BLA to `Mandel3..6`, `Mandel9`, `Mbar`, `BurningShip`, and Julia sets; added non-conformal $2 \times 2$ `RealBlaTable` and doubled Julia conformal BLA merge safety from `0.49` to **`0.98`** (since $B = 0$ in Julia mode). |
 | `a244576` / `7578cfe` | **Zero-cost default shading path:** Made `SampleAux` strictly opt-in (0 bytes allocated when unused) and isolated all aux/DE-emitting evaluators into `fractal/kernels/aux.rs` so normal renders pay zero extra live-register pressure. |
 | `73afb5c` | **Two-stage filter pipeline fast paths:** Added `DynamicRes` EMA hysteresis (`1`/`2`/`4`), `ExactAnalytic` zero-overscan rotation, and skipped wasted `Antialias`/`Edge`/`Emboss` passes whenever `Stereogram` or `Starfield` overwrite pixels from samples. |
-| `7ede824` | **Pass 1 Phase 5 allocation & inner-loop sweep:** Embedded 4 disjoint reusable `BigFixed` scratch registers (`w1..w4`) + `ComplexOps` in `orbit.rs` (zero heap allocs/iter even for `Mandel9`); zero-alloc `BigFixed::is_zero` & stack `sub_to_f64` (`[u64; MAX_FRAC_LIMBS + 1]`); stack-descriptor zero-alloc `WorkerPool::par_chunks_mut` / `par_zip_chunks_mut` / `par_samples_and_aux_mut`; `MAX_KEYFRAME_BYTES = 192 MiB` memory cap on `KeyframeCache`; `OnceLock<[f32; 256]>` sRGB→linear LUT (eliminating per-pixel `powf(2.4)`); `TrueColorPalette::exterior_raw` skipping redundant Lemire multiplies; $O(\text{lut\_size} + \text{n\_stops})$ monotonic cursor gradient LUT build; single-pass fused linear-RGB `MotionBlur`; 16×16 cache-tiled `ThreeD` transpose; in-place right-to-left `Stereogram`; and precomputed X weights/indices in `DynamicRes`. |
+| `7ede824` | **Pass 1 Phase 5 allocation & inner-loop sweep:** Embedded 4 disjoint reusable `BigFixed` scratch registers (`w1..w4`) + `ComplexOps` in `orbit.rs` (zero heap allocs/iter even for `Mandel9`); zero-alloc `BigFixed::is_zero` & stack `sub_to_f64` (`[u64; MAX_FRAC_LIMBS + 1]`); stack-descriptor zero-alloc `WorkerPool::par_chunks_mut` / `par_zip_chunks_mut` / `par_samples_and_aux_mut`; `MAX_KEYFRAME_BYTES = 192 MiB` memory cap on `KeyframeCache`; `OnceLock<[f32; 256]>` sRGB→linear LUT (eliminating per-pixel `powf(2.4)`); `TrueColorPalette::exterior_raw` skipping redundant Lemire multiplies; $`O(\mathrm{lut\_size} + \mathrm{n\_stops})`$ monotonic cursor gradient LUT build; single-pass fused linear-RGB `MotionBlur`; 16×16 cache-tiled `ThreeD` transpose; in-place right-to-left `Stereogram`; and precomputed X weights/indices in `DynamicRes`. |
 
 *(Note: Pass 1 Phase 5 also tightened `INTERACTIVE_FRAME_BUDGET` to `20 ms` in `gui/render_thread.rs` and pushed the initial 800×600 full-reset frame below `5.0 ms`, activating exact `guess_range = 0` pixels across all 40 DP benchmark frames.)*
 
@@ -126,7 +126,7 @@ Several remaining per-frame or per-task allocations were left untouched in Pass 
 ## Phase 3: deeper SIMD and arbitrary-precision throughput *(Completed in `237e99e`)*
 
 1. **4-wide lockstep rescaled perturbation (`fractal/perturbation.rs`):**
-   - Below `half_width < 1e-130`, evaluate 4 pixels in lockstep in $u$-space (`u = dz / s`) with active/stashed bitmasks and vectorized BLA queries, promoting individual lanes as they cross `UNSCALE_MAG_THRESHOLD = 1e-110`.
+   - Below `half_width < 1e-130`, evaluate 4 pixels in lockstep in $`u`$-space (`u = dz / s`) with active/stashed bitmasks and vectorized BLA queries, promoting individual lanes as they cross `UNSCALE_MAG_THRESHOLD = 1e-110`.
 2. **Sub-quadratic / faster deep `BigFixed` reference orbits (`bigfixed.rs`, `fractal/orbit.rs`):**
    - Profile `ReferenceOrbit::compute` / `extend_cancellable` at `16–20` fractional limbs (`1e-220` to `1e-250`) and `50k+` iterations.
    - Evaluate Karatsuba multiplication/squaring crossover for `f >= 12` limbs (keeping schoolbook symmetric squaring below crossover), and consider trimming trailing zero fractional limbs when early iterations are small.
@@ -143,7 +143,7 @@ Extend [`crates/xaos-desktop/src/gui/speedtest.rs`](../../../crates/xaos-desktop
 | New Workload | Measures |
 | --- | --- |
 | **4K DP zoom (`3840×2160`)** | Memory bandwidth, `CopySpan` scaling, `resolve_pixels`, `pack_truecolor_to_rgba`, and `WorkerPool` load balance at HiDPI resolutions. |
-| **Rescaled perturbation (`1e-180`)** | $u$-space delta loop, `fast_hypot`, BLA rescaled skips, and hysteresis handoffs. |
+| **Rescaled perturbation (`1e-180`)** | $`u`$-space delta loop, `fast_hypot`, BLA rescaled skips, and hysteresis handoffs. |
 | **`BurningShip` perturbation (`1e-40`)** | Non-conformal `RealBlaTable` ($2 \times 2$ Frobenius norms) and fold-axis clamping overhead. |
 | **Aux + Analytic DE (`mandel`, `mandel9`)** | `SampleAux` SoA copy/resolve overhead and DE derivative throughput. |
 | **Filter stack (`Edge`, `Emboss`, `ThreeD`, `MotionBlur`, `Ssaa2x2`)** | Pre-blur cache hit rate, shared log-height scratch savings, and linear-RGB fused pass bandwidth. |

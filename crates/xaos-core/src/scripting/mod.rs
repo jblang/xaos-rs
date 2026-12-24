@@ -24,7 +24,7 @@ pub mod host;
 pub mod recorder;
 
 pub use clock::{EasingKind, MorphTrack, VirtualClock, WaitHandle};
-pub use host::{ScriptHost, SessionScriptHost, ViewSnapshot};
+pub use host::{ScriptHost, SessionScriptHost};
 pub use recorder::SessionRecorder;
 
 #[cfg(test)]
@@ -128,10 +128,10 @@ mod tests {
                 alpha: 1.0,
             });
             let hw = clock.schedule_wait_complete();
-            // Shortest path from +170° to -170° should be +20° (passing 180°), not -340°.
+            // Like XaoS, -170° to 170° turns 340° through 0, not 20° the short way.
             let ha = clock.schedule_angle_morph(
-                170.0_f64.to_radians(),
                 (-170.0_f64).to_radians(),
+                170.0_f64.to_radians(),
                 1.0,
                 EasingKind::Linear,
             );
@@ -160,8 +160,7 @@ mod tests {
         let mut host = SessionScriptHost::new(&mut session, &mut overlay);
         let done_mid = clock.tick(0.5, &mut host, false);
         assert!(done_mid.is_empty());
-        // Midpoint angle should be ~180° (π radians, normalized to ±π).
-        assert!((host.get_angle_rad().abs() - core::f64::consts::PI).abs() < 1e-6);
+        assert!(host.get_angle_rad().abs() < 1e-6);
         let line_mid = host.get_line(line_id).unwrap();
         assert!((line_mid.alpha - 0.5).abs() < 1e-5);
 
@@ -175,128 +174,114 @@ mod tests {
         assert!((ji.to_f64() - 0.4).abs() < 1e-9);
     }
 
-    #[test]
-    fn session_recorder_emits_idiomatic_js_with_exact_bigfixed_coords() {
-        let mut rec = SessionRecorder::new();
-        let mut st = SessionState::default();
-        rec.start(&st);
-        assert!(rec.is_recording());
+    /// Seconds since the last frame, and what the user did in it.
+    type Step<'a> = (f64, &'a dyn Fn(&mut SessionState));
 
-        st.formula = FormulaId::BurningShip.into();
-        st.viewport = Viewport::at_high_precision(
-            BigFixed::from_decimal_str("-1.74999841099374081749002483162428", 8).unwrap(),
-            BigFixed::from_decimal_str("0.000000000123456789", 8).unwrap(),
-            1e-25,
-        );
-        st.angle_rad = 30.0_f64.to_radians();
-        st.palette.preset_index = 2;
-        st.filters.set_enabled(FilterId::Edge, true);
-        rec.record_snapshot(2.5, &st);
-
-        let js = rec.stop();
-        assert!(!rec.is_recording());
-        assert!(js.contains("xaos.setFormula(\"burningship\")"));
-        assert!(js.contains("xaos.morphView("));
-        assert!(js.contains("-1.74999841099374081749002483162428"));
-        assert!(js.contains("xaos.morphAngle(30.0000"));
-        assert!(js.contains("xaos.setPalette({ preset: 2"));
-        assert!(js.contains("xaos.setFilter(\"edge\", true)"));
-    }
-
-    #[test]
-    fn script_host_set_formula_preserves_bailout_and_allows_sub_four() {
-        let mut session = SessionController::new();
-        let mut overlay = OverlayScene::new();
-        let mut host = SessionScriptHost::new(&mut session, &mut overlay);
-
-        host.reset_full_state();
-        assert_eq!(host.session.state().calculation.bailout_radius_sq, 4.0);
-
-        host.set_formula(FormulaId::Mandel.into());
-        assert_eq!(
-            host.session.state().calculation.bailout_radius_sq,
-            4.0,
-            "scripted setFormula must preserve reset bailout=4.0"
-        );
-
-        host.set_bailout_sq(0.4);
-        assert!((host.session.state().calculation.bailout_radius_sq - 0.4).abs() < 1e-12);
-
-        host.set_formula(FormulaId::Newton.into());
-        assert!(
-            (host.session.state().calculation.bailout_radius_sq - 0.4).abs() < 1e-12,
-            "scripted setFormula must preserve explicit sub-4 bailout"
-        );
-    }
-
-    #[test]
-    fn script_host_set_user_formula_uses_its_bailout_only_when_switching() {
-        let user = |text| crate::fractal::Formula::user(text, "").unwrap();
-        let mut session = SessionController::new();
-        let mut overlay = OverlayScene::new();
-        let mut host = SessionScriptHost::new(&mut session, &mut overlay);
-        let bailout =
-            |host: &SessionScriptHost<'_>| host.session.state().calculation.bailout_radius_sq;
-        assert_eq!(bailout(&host), 256.0);
-        host.set_user_formula(user("z^2+c"));
-        assert_eq!(bailout(&host), 4.0);
-        host.set_bailout_sq(100.0);
-        host.set_user_formula(user("z^3+c"));
-        assert_eq!(bailout(&host), 100.0);
-    }
-
-    #[test]
-    fn recordings_set_the_bailout_of_user_formulas() {
+    /// The lines that recording `steps` adds after the opening `setScene`.
+    fn recorded(steps: &[Step]) -> String {
+        let mut recorder = SessionRecorder::new();
         let mut state = SessionState::default();
-        let mut switched = SessionRecorder::new();
-        switched.start(&state);
-        assert_eq!(state.calculation.bailout_radius_sq, 256.0);
-        state.formula = crate::fractal::Formula::user("z^2+c", "").unwrap();
-        switched.record_snapshot(1.0, &state);
-        let mut started = SessionRecorder::new();
-        started.start(&state);
-        for script in [switched.stop(), started.stop()] {
-            let formula = script.find("xaos.setUserFormula(").unwrap();
-            let bailout = script.find("xaos.setBailout(256.0").expect(&script);
-            assert!(formula < bailout, "{script}");
+        recorder.start(&state);
+        let opening = recorder.current_script().len();
+        for (dt, change) in steps {
+            change(&mut state);
+            recorder.record_snapshot(*dt, &state, false);
+        }
+        recorder.stop().split_off(opening)
+    }
+
+    #[test]
+    fn recordings_open_with_every_setting() {
+        let mut recorder = SessionRecorder::new();
+        recorder.start(&SessionState::default());
+        let script = recorder.stop();
+        assert!(!crate::scene::is_position(&script));
+        for section in ["formula", "julia", "calculation", "coloring", "palette", "filters"] {
+            assert!(script.contains(&format!("\"{section}\"")), "{section}");
         }
     }
 
     #[test]
-    fn phase4_recorder_emits_sleep_and_set_julia_seed_on_param_to_julia() {
-        let mut s = SessionState::default();
-        let mut rec = SessionRecorder::new();
-        rec.start(&s);
-        s.mode = crate::fractal::FractalMode::Julia {
-            seed_re: BigFixed::from_f64(-0.75, 4),
-            seed_im: BigFixed::from_f64(0.1, 4),
-        };
-        rec.record_snapshot(0.5, &s);
-        let js = rec.stop();
-        assert!(js.contains("await sleep(0.500);"), "js={js}");
-        assert!(js.contains("await xaos.setJuliaSeed("), "js={js}");
+    fn recordings_write_only_what_changed() {
+        let script = recorded(&[
+            (1.0, &|_| {}),
+            (0.016, &|s| {
+                s.palette.preset_index = 2;
+                s.filters.set_enabled(FilterId::Edge, true);
+                s.calculation.iter_multiplier = 2.0;
+            }),
+            (0.5, &|s| s.filters.set_enabled(FilterId::Edge, false)),
+        ]);
+        assert_eq!(
+            script,
+            "await sleep(1.016);\n\
+             xaos.setScene({ calculation: { iterationMultiplier: 2 }, \
+             palette: { preset: \"electric-ice\" }, \
+             filters: { edge: { mode: \"sobel\", strength: 1 } } });\n\
+             await sleep(0.5);\n\
+             xaos.setScene({ filters: { edge: false } });\n"
+        );
     }
 
     #[test]
-    fn pass2_phase4_recorder_coalesces_60hz_motion_and_emits_idle_before_switch() {
-        let mut s = SessionState::default();
-        let mut rec = SessionRecorder::new();
-        rec.start(&s);
+    fn recordings_turn_motion_into_one_morph() {
+        let mut steps: Vec<Step> = Vec::new();
         for _ in 0..300 {
-            s.viewport.zoom_toward_offset(0.0, 0.0, 0.99);
-            rec.record_snapshot(1.0 / 60.0, &s);
+            steps.push((1.0 / 60.0, &|s| {
+                s.viewport.zoom_toward_offset(0.0, 0.0, 0.99);
+                s.angle_rad += 0.001;
+            }));
         }
-        // Idle 1.0s before switching formula.
-        rec.record_snapshot(1.0, &s);
-        s.formula = FormulaId::BurningShip.into();
-        rec.record_snapshot(0.016, &s);
-        let js = rec.stop();
-        assert!(js.contains("xaos.morphView("), "expected coalesced morphView: {js}");
-        assert!(js.contains("duration: 5.000"), "expected ~5.0s morph: {js}");
-        assert!(js.contains("await sleep(1.000);"), "expected pre-switch sleep: {js}");
-        let sleep_pos = js.find("await sleep(1.000);").unwrap();
-        let switch_pos = js.find("await xaos.setFormula(\"burningship\");").unwrap();
-        assert!(sleep_pos < switch_pos);
+        steps.push((1.0, &|_| {}));
+        steps.push((0.0, &|s| {
+            s.formula = FormulaId::BurningShip.into();
+            s.viewport = s.formula.default_viewport();
+        }));
+        let script = recorded(&steps);
+        assert_eq!(script.matches("morphView").count(), 1, "{script}");
+        assert_eq!(script.matches("morphRotation").count(), 1, "{script}");
+        assert!(script.contains("{ duration: 5 }"), "{script}");
+        let pause = script.find("await sleep(1);").unwrap();
+        let switch = script
+            .find("xaos.setScene({ formula: \"burningship\", view: {")
+            .unwrap();
+        assert!(pause < switch, "{script}");
+    }
+
+    #[test]
+    fn recordings_leave_out_what_moves_by_itself() {
+        let script = recorded(&[
+            (0.0, &|s| {
+                s.palette.cycle_enabled = true;
+                s.filters.rotate.enabled = true;
+                s.filters.rotate.continuous_speed_rad = 0.5;
+            }),
+            (1.0, &|s| {
+                s.palette.phase = 30.0;
+                s.angle_rad = 0.5;
+                s.filters.rotate.angle_rad = 0.5;
+            }),
+            (1.0, &|s| {
+                s.palette.phase = 60.0;
+                s.palette.cycle_enabled = false;
+            }),
+        ]);
+        let lines: Vec<_> = script.lines().collect();
+        assert_eq!(lines.len(), 3, "{script}");
+        assert!(lines[0].contains("cycleSpeed") && lines[0].contains("speed: 28.6"), "{script}");
+        assert_eq!(lines[1], "await sleep(2);");
+        assert_eq!(lines[2], "xaos.setScene({ palette: { phase: 60, cycleSpeed: 0 } });");
+    }
+
+    #[test]
+    fn recordings_switch_to_a_julia_set_at_once() {
+        let script = recorded(&[(0.5, &|s| {
+            s.mode = crate::fractal::FractalMode::Julia {
+                seed_re: BigFixed::from_f64(-0.75, 4),
+                seed_im: BigFixed::from_f64(0.125, 4),
+            }
+        })]);
+        assert!(script.starts_with("await sleep(0.5);\nxaos.setScene({ julia: { re: \"-0.75"), "{script}");
     }
 
     #[test]
@@ -343,5 +328,45 @@ mod tests {
             vp.center_x.to_f64(),
             vp.center_y.to_f64()
         );
+    }
+
+    #[test]
+    fn recordings_keep_a_phase_that_was_set_while_colors_cycle() {
+        let mut recorder = SessionRecorder::new();
+        let mut state = SessionState::default();
+        state.palette.cycle_enabled = true;
+        recorder.start(&state);
+        let opening = recorder.current_script().len();
+        state.palette.phase = 150.0;
+        recorder.record_snapshot(5.0, &state, false);
+        state.palette.procedural_seed = Some((5, crate::palette::PaletteAlgorithm::ALL[0]));
+        state.palette.phase = 0.0;
+        recorder.record_snapshot(0.0, &state, true);
+        let script = recorder.stop().split_off(opening);
+        assert!(
+            script.starts_with("await sleep(5);\nxaos.setScene({ palette: {"),
+            "{script}"
+        );
+        assert!(script.contains("phase: 0"), "{script}");
+    }
+
+    #[test]
+    fn recorded_rotations_continue_past_half_a_turn() {
+        let mut steps: Vec<Step> = Vec::new();
+        for _ in 0..100 {
+            steps.push((0.1, &|s| {
+                let degrees = s.angle_rad.to_degrees() + 4.0;
+                let wrapped = if degrees > 180.0 {
+                    degrees - 360.0
+                } else {
+                    degrees
+                };
+                s.angle_rad = wrapped.to_radians();
+                s.filters.rotate.angle_rad = s.angle_rad;
+                s.filters.rotate.enabled = true;
+            }));
+        }
+        let script = recorded(&steps);
+        assert!(script.contains("xaos.morphRotation(400"), "{script}");
     }
 }

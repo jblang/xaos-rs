@@ -14,22 +14,23 @@ The maintainer chose the first three and their order. Everything after them is r
 
 | Rank | Work | Payoff | Effort | Ratio | Why |
 | --- | --- | --- | --- | --- | --- |
-| 4 | [Bug fixes](loose-ends.md): loose ends 1, 2, 8, 9 and 11 | 3 | 1 | 3.0 | Covers a possible frozen canvas, PNGs that some commands reject, dead shortcuts, a possible deep-zoom rendering error and a tutorial whose zoom keeps resetting |
+| 4 | [Bug fixes](loose-ends.md): loose ends 1, 8 and 9 | 3 | 1 | 3.0 | Covers a possible frozen canvas, dead shortcuts and a possible deep-zoom rendering error |
 | 5 | [Minibrot finder](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 1 | 4 | 2 | 2.0 | One click centers the nearest minibrot, which is tedious by hand. Reuses the orbit worker |
 | 6 | [Sharper dynamic resolution](perturbation-and-hidpi-performance.md#phase-4-fractional-15-dynamicres-rejected-approximations-and-new-benchmarks-pending): performance phase 4 | 2 | 1 | 2.0 | Mostly helps the browser, where dynamic resolution starts enabled |
-| 7 | [Other loose ends](loose-ends.md): 3, 4, 5 and 6 | 2 | 1 | 2.0 | Formatting, CI, a manual check and untranslated messages |
+| 7 | [Other loose ends](loose-ends.md): 3, 4, 5, 6, 14 and 15 | 2 | 1 | 2.0 | Formatting, CI, manual checks, untranslated messages and a tutorial addition |
 | 8 | [Touch and small screens](mobile-touch-platform.md#implementation-phases): mobile phases 1–3 | 5 | 3 | 1.7 | Makes the finished browser studio usable on phones without an app store |
 | 9 | [External rays](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 2 | 3 | 2 | 1.5 | Strong teaching tool. Draws through the existing overlays |
-| 10 | [Playground and richer PNGs](webgpu-playground-and-executable-pngs.md#phased-implementation-roadmap): playground phases 1, 2 and 4 | 4 | 3 | 1.3 | Embeds, a live script editor, and scripts and formulas inside PNGs. Scenes in PNGs already work on desktop |
-| 11 | [Fast zoom videos](log-polar-cinema-and-timeline.md#phased-implementation-roadmap): cinema phases 1–2 | 4 | 3 | 1.3 | Reuses samples across frames, so long deep-zoom videos should render much faster |
-| 12 | [GPU rendering](gpu-compute-backend.md#phased-implementation-roadmap-and-effort-estimates): GPU phases 1–2 | 4 | 4 | 1.0 | Helps high iteration counts and large images most. Ordinary CPU zooming is already fast |
-| 13 | [Orbit sound and tutorials](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phases 3–4 | 2 | 2 | 1.0 | Fun and educational, but few sessions would use it |
-| 14 | [Timeline editor](log-polar-cinema-and-timeline.md#phased-implementation-roadmap): cinema phases 3–4 | 3 | 4 | 0.8 | Editing scripts from a timeline without losing hand-written code is the hard part |
-| 15 | [Browser GPU rendering](webgpu-playground-and-executable-pngs.md#phased-implementation-roadmap): playground phase 3 | 3 | 4 | 0.8 | Needs GPU phases 1–2 |
-| 16 | [Native Android app](mobile-touch-platform.md#implementation-phases): mobile phase 4 | 2 | 3 | 0.7 | The browser version covers most of the need after phases 1–3 |
-| 17 | [Full GPU coverage](gpu-compute-backend.md#phased-implementation-roadmap-and-effort-estimates): GPU phases 3–4 | 3 | 5 | 0.6 | Every formula, coloring mode and filter has to be written again and kept matching the CPU |
-| 18 | [Compiled deep zoom](autodiff-perturbation-compiler.md#phased-implementation-roadmap): autodiff phase 4 | 2 | 4 | 0.5 | Only speeds up autodiff phases 1–3. Needs the GPU backend for shaders |
-| 19 | [Community hub](community-hub.md) | 2 | 4 | 0.5 | Needs a hosted service with accounts. Links and PNGs already allow sharing without one |
+| 10 | [Embeddable canvas](embeddable-canvas.md#implementation-phases): canvas phases 1–4 | 4 | 3 | 1.3 | Lets any web page show and control XaoS, up to a complete web interface |
+| 11 | [Playground and richer PNGs](webgpu-playground-and-executable-pngs.md#phased-implementation-roadmap): playground phases 1, 2 and 4 | 4 | 3 | 1.3 | Embeds, a live script editor, and scripts and formulas inside PNGs. Scenes in PNGs already work on desktop |
+| 12 | [Fast zoom videos](log-polar-cinema-and-timeline.md#phased-implementation-roadmap): cinema phases 1–2 | 4 | 3 | 1.3 | Reuses samples across frames, so long deep-zoom videos should render much faster |
+| 13 | [GPU rendering](gpu-compute-backend.md#phased-implementation-roadmap-and-effort-estimates): GPU phases 1–2 | 4 | 4 | 1.0 | Helps high iteration counts and large images most. Ordinary CPU zooming is already fast |
+| 14 | [Orbit sound and tutorials](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phases 3–4 | 2 | 2 | 1.0 | Fun and educational, but few sessions would use it |
+| 15 | [Timeline editor](log-polar-cinema-and-timeline.md#phased-implementation-roadmap): cinema phases 3–4 | 3 | 4 | 0.8 | Editing scripts from a timeline without losing hand-written code is the hard part |
+| 16 | [Browser GPU rendering](webgpu-playground-and-executable-pngs.md#phased-implementation-roadmap): playground phase 3 | 3 | 4 | 0.8 | Needs GPU phases 1–2 |
+| 17 | [Native Android app](mobile-touch-platform.md#implementation-phases): mobile phase 4 | 2 | 3 | 0.7 | The browser version covers most of the need after phases 1–3 |
+| 18 | [Full GPU coverage](gpu-compute-backend.md#phased-implementation-roadmap-and-effort-estimates): GPU phases 3–4 | 3 | 5 | 0.6 | Every formula, coloring mode and filter has to be written again and kept matching the CPU |
+| 19 | [Compiled deep zoom](autodiff-perturbation-compiler.md#phased-implementation-roadmap): autodiff phase 4 | 2 | 4 | 0.5 | Only speeds up autodiff phases 1–3. Needs the GPU backend for shaders |
+| 20 | [Community hub](community-hub.md) | 2 | 4 | 0.5 | Needs a hosted service with accounts. Links and PNGs already allow sharing without one |
 
 Ties go to the higher payoff.
 
@@ -42,8 +43,12 @@ Unfinished plans live in this directory. Finished ones move to `complete/` and s
 | Plan | Status | Scope | Depends on |
 | --- | --- | --- | --- |
 | [Loose ends](loose-ends.md) | Open | Small fixes that belong to no feature plan | None |
+| [Repository review and next steps](repository-review-and-next-steps.md) | Open | Review findings, the state of unmerged branches and the order of work the maintainer chose on 2026-12-23 | None |
+| [Mathematics review](mathematics-review.md) | Planned | Questions about the mathematics in the algorithm guide, for a mathematician to review without reading code | None |
+| [Guided code review and Rust learning](guided-code-review-and-rust-learning.md) | Planned | The maintainer builds a working model of each part and learns to read its Rust, going deeper on demand | None |
 | [Perturbation and HiDPI performance](perturbation-and-hidpi-performance.md) | Partially completed | Faster deep zooms on high-resolution displays. Phase 4 is pending | [Performance tuning](complete/performance-tuning.md) |
 | [Browser platform](browser-platform.md) | Partially completed | Shared browser studio, WebGL2 display and cooperative rendering. [Workers, scripting and persistence remain](browser-platform.md#remaining-work) | [Desktop studio](complete/desktop-gui-and-i18n.md), [navigation](complete/navigation-autopilot-and-history.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md), [export](complete/offline-rendering-and-export.md) |
+| [Embeddable canvas](embeddable-canvas.md) | Planned | Script bindings outside the desktop application, and a JavaScript package for web pages and custom interfaces | [JavaScript scene format](complete/javascript-scene-format.md), [browser](browser-platform.md) |
 | [User formula compiler](user-formula-compiler.md) | Partially completed | Typed XaoS formulas, native code and deep zoom | [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md) |
 | [Formula file compatibility](formula-file-compatibility.md) | Planned | Ultra Fractal and Fractint formula files, parameters and coloring | [Formula compiler](user-formula-compiler.md), [browser](browser-platform.md), [coloring](complete/coloring-modes-and-palette-system.md) |
 | [Mobile and touch platform](mobile-touch-platform.md) | Planned | Mobile platforms, touch gestures and responsive controls | [Desktop studio](complete/desktop-gui-and-i18n.md), [navigation](complete/navigation-autopilot-and-history.md), [browser](browser-platform.md) |
@@ -68,6 +73,7 @@ Unfinished plans live in this directory. Finished ones move to `complete/` and s
 | [Code review remediation](complete/code-review-remediation.md) | Completed | First full review of the core and desktop crates | None |
 | [Code review follow-up](complete/code-review-follow-up.md) | Completed | Second review, covering what the first missed or introduced | [Code review](complete/code-review-remediation.md) |
 | [Performance tuning and optimization history](complete/performance-tuning.md) | Completed | Performance history since the Rust rewrite and the first tuning pass | [Code review](complete/code-review-remediation.md), [code review follow-up](complete/code-review-follow-up.md) |
+| [JavaScript scene format](complete/javascript-scene-format.md) | Completed | One scene dictionary for JSON positions and JavaScript animations, a cleaner script API, and XaoS file import | [Scripting](complete/js-scripting-json-scenes-and-tutorials.md), [export](complete/offline-rendering-and-export.md) |
 
 ## Dependency graph
 
@@ -83,6 +89,10 @@ flowchart TD
     Navigation --> Scripts["Scripts and scenes"]
     Scripts --> Export["Export"]
     Export --> Browser["Browser studio"]
+    Export --> Format["JavaScript scenes"]
+    Format --> Browser
+    Format --> Canvas["Embeddable canvas"]
+    Browser --> Canvas
     Scripts --> Compiler["Formula compiler"]
     Compiler --> Files["Formula files"]
     Browser --> Files
@@ -110,7 +120,7 @@ This maps upstream subsystems to the Rust implementation or the plan tracking re
 | `src/engine/filter.cpp` and individual effects, `interlace.cpp` | [Filter pipeline](complete/image-filter-pipeline.md) and dynamic resolution |
 | Indexed display paths including `itersmall.cpp`, `palettef.cpp`, `c256.h`, `hicolor.h` and `true24.h` | Retired in favor of cached samples and truecolor output |
 | `src/ui-hlp/autopilot.cpp`, `ui_helper.cpp`, `wstack.cpp`, `messg.cpp` | [Session, navigation and overlays](complete/navigation-autopilot-and-history.md) |
-| `src/ui-hlp/play.cpp`, `playtext.cpp`, `save.cpp`, `src/util/catalog.cpp`, `tutorial/`, `examples/`, `catalogs/` | [JSON scenes and JavaScript](../user-guide.md#scenes-and-scripting) with [offline asset conversion](../development.md#generated-files) |
+| `src/ui-hlp/play.cpp`, `playtext.cpp`, `save.cpp`, `src/util/catalog.cpp`, `tutorial/`, `examples/`, `catalogs/` | [JSON scenes and JavaScript](../user-guide.md#positions-and-scripting) with [offline asset conversion](../development.md#generated-files) |
 | `src/ui-hlp/render.cpp`, `src/ui/image_qt.cpp` | [Offline rendering and export](../user-guide.md#offline-rendering-and-export) |
 | `Dockerfile.wasm`, `tools/compile-xaos-web`, `tools/postprocess-web` | [Single-threaded browser build](../../crates/xaos-web/README.md) using Trunk |
 | `src/sffe/`, `src/formeval/` | Planned [formula compiler](user-formula-compiler.md) |

@@ -67,12 +67,14 @@ Given `pixel_step = width_complex / width_pixels`:
 - **Perturbation eligibility:** Supported for 8 polynomial/folded formulas (`Mandel`, `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `Mbar`, `BurningShip`) and for polynomial user formulas, in both Parameter and Julia modes on the untransformed `mu` plane with zero initial-value offset ($z_0 = 0$ in Parameter mode).
 - **Standard `f64` regime** (`pixel_step >= 1e-13`, unless forced or unsupported): Keeps roughly 225 ULPs/pixel of mantissa margin for $|c| \le 2$.
 - **Unscaled perturbation regime** (`pixel_step < 1e-13` and `half_width >= 1e-130`): Evaluates `f64` deltas $\delta z, \delta c$ around a high-precision reference orbit; periodicity checking is disabled.
-- **Rescaled perturbation regime** (`half_width < 1e-130`, down to span `1e-250`): Tracks scaled deltas $u = \delta z / s$ with $s = \max(\text{half\_width}, 10^{-260})$ to avoid `f64` underflow.
-- **Adaptive periodicity gating:** Enabled only for non-Julia, non-perturbation, periodicity-capable formulas whose active coloring mode does not depend on exact final orbit state. Interior coloring modes also disable the cardioid and bulb shortcut, so interior samples keep their true final orbit. On the `mu` plane, the cycle tolerance is `pixel_step`. On transformed planes, a $5 \times 5$ finite-difference grid probe measures the minimum mapped step $\min(\|P(x + \Delta x, y) - P(x, y)\|, \|P(x, y + \Delta y) - P(x, y)\|)$ across the viewport (accounting for rotation), and the tolerance is the smaller of that and `pixel_step`.
+- **Rescaled perturbation regime** (`half_width < 1e-130`, down to span `1e-250`): Tracks scaled deltas $u = \delta z / s$ with $`s = \max(\mathrm{half\_width}, 10^{-260})`$ to avoid `f64` underflow.
+- **Adaptive periodicity gating:** Enabled only for non-Julia, non-perturbation, periodicity-capable formulas whose active coloring mode does not depend on exact final orbit state. Interior coloring modes also disable the cardioid and bulb shortcut, so interior samples keep their true final orbit. On the `mu` plane, the cycle tolerance is `pixel_step`. On transformed planes, a $5 \times 5$ finite-difference grid probe measures the minimum mapped step $`\min(\|P(x + \Delta x, y) - P(x, y)\|, \|P(x, y + \Delta y) - P(x, y)\|)`$ across the viewport (accounting for rotation), and the tolerance is the smaller of that and `pixel_step`.
 
 Adaptive solid guessing and dynamic resolution each keep their own exponential moving average of frame duration, with the same weights:
 
-$$\text{ema}_{\text{new}} = 0.75 \cdot \text{ema}_{\text{old}} + 0.25 \cdot t_{\text{frame}}$$
+```math
+\text{ema}_{\text{new}} = 0.75 \cdot \text{ema}_{\text{old}} + 0.25 \cdot t_{\text{frame}}
+```
 
 ### Execution paths
 
@@ -89,12 +91,14 @@ Because axis-aligned zoom and pan transforms are separable across $x$ and $y$, o
 Given sorted previous-frame coordinates `old_coords[0..size]` (shifted relative to the new frame's origin and rotated into screen axes when exact rotation is active) and uniform target positions across `[new_begin, new_end]`:
 
 1. Quantize old positions into 1/64-pixel fixed point (`FIXED_POINT_SCALE = 64`):
-   $$p_k = \text{round\_clamp}\!\left((\text{old\_coords}[k] - \text{new\_begin}) \cdot \frac{\text{size} \cdot 64}{\text{new\_end} - \text{new\_begin}}\right)$$
+
+   $`\displaystyle p_k = \mathrm{round\_clamp}\!\left((\mathrm{old\_coords}[k] - \mathrm{new\_begin}) \cdot \frac{\text{size} \cdot 64}{\mathrm{new\_end} - \mathrm{new\_begin}}\right)`$
+
    A reverse pass enforces monotonicity ($p_k \le p_{k+1}$) with a sentinel $p_{\text{size}} = +\infty$.
 2. Target positions are $q_i = 64 i$ for $i = 0, \dots, \text{size} - 1$.
 3. Within the reuse window `MAX_REUSE_OFFSET = 2` pixels (`MAX_REUSE_FIXED = 128`):
    - **Reuse** old line $k$ at new slot $i$: squared positional error cost $(p_k - q_i)^2$.
-   - **Calculate fresh** at new slot $i$: constant penalty `FRESH_CALC_COST` $= 128^2 = 16\,384$.
+   - **Calculate fresh** at new slot $i$: constant penalty `FRESH_CALC_COST` $`= 128^2 = 16\,384`$.
 
 Thus, reusing a previous line is strictly cheaper whenever its distance to the ideal pixel coordinate is less than 2 pixels; beyond that threshold, computing a fresh line is optimal.
 
@@ -102,7 +106,9 @@ Thus, reusing a previous line is strictly cheaper whenever its distance to the i
 
 Because both $p_k$ and $q_i$ are monotonic, each new slot $i$ only considers old indices $k$ satisfying:
 
-$$\max(q_i - 128, -64) < p_k < q_i + 128$$
+```math
+\max(q_i - 128, -64) < p_k < q_i + 128
+```
 
 Two prefix-minimum arrays track the cheapest valid assignment up to each old index for the previous and current rows. For each new slot, the algorithm evaluates **Option 1 (fresh calculation)** and then scans **Option 2 (reuse)** in three phases whenever the previous slot's window `[prev_start, prev_end)` is non-empty:
 
@@ -133,7 +139,7 @@ Backtracking from the final minimum node classifies every slot as reused or fres
    - Odd-degree Multibrots (`Mandel3`, `Mandel5`, `Mandel9`) have origin point symmetry **only** when the seed is exactly zero, real-axis symmetry for real seeds, and imaginary-axis symmetry for purely imaginary seeds on reflection-preserving planes.
    - [User formulas](formulas.md#user-formulas) have real-axis symmetry when `FormulaIr::mirrors` can prove it.
    - Whenever a symmetry axis lies inside the viewport, each dirty slot looks for a partner near $2 \cdot \text{axis} - c$, within 2 slots and 2 pixel steps. It copies a clean partner instead of iterating. If both are dirty, one is computed and the other mirrors it. Mirroring must preserve strict coordinate monotonicity (gap $> \text{step} \cdot 10^{-3}$).
-   - Axis mirroring is disabled when auxiliary final-$z$ channels (which are signed) or non-zero exact rotation are active. Julia preview thumbnails also exploit `origin_point` symmetry to compute half the grid.
+   - Axis mirroring is disabled when auxiliary final-$`z`$ channels (which are signed) or non-zero exact rotation are active. Julia preview thumbnails also exploit `origin_point` symmetry to compute half the grid.
 
 ### Further reading
 
@@ -149,7 +155,9 @@ After DP identifies reusable rows and columns, contiguous clean spans can be cop
 
 1. **Zoom-out border seeding:** During outward zooms with solid guessing enabled, the outer frame borders (rows `0` and `H - 1`, columns `0` and `W - 1`) are evaluated first so newly exposed perimeter regions have clean neighbors on both sides.
 2. **Adaptive stride:**
-   $$\text{stride} = \begin{cases} 1 & \text{if } \text{guess\_range} = 0 \text{ or } \text{max\_dirty\_run} \le 1 \\ \operatorname{clamp}(2 \cdot \text{guess\_range},\ 1,\ \min(\text{max\_dirty\_run} + 1,\ 16)) & \text{otherwise} \end{cases}$$
+
+   $`\displaystyle \text{stride} = \begin{cases} 1 & \text{if } \mathrm{guess\_range} = 0 \text{ or } \mathrm{max\_dirty\_run} \le 1 \\ \mathrm{clamp}(2 \cdot \mathrm{guess\_range},\ 1,\ \min(\mathrm{max\_dirty\_run} + 1,\ 16)) & \text{otherwise} \end{cases}`$
+
    When a deadline is set and the result would be 1, a frame with at least 24 dirty rows or columns uses stride 4, so an interrupted frame is still covered evenly. Passes start at offset `0`, then bisect the remaining offsets so coarse scaffolding fills the entire frame early.
 3. **Interleaved sweeps:** Each pass evaluates pending dirty rows and then pending dirty columns, marking them clean after each sweep so later passes enjoy progressively tighter neighbor bounds. Frames with auxiliary channels skip interleaving: they evaluate all dirty rows, then all dirty columns.
 
@@ -259,7 +267,7 @@ flowchart TD
 
 For standard Mandelbrot evaluation with bailout radius squared $R_{\text{bail}}^2 \ge 4$:
 
-- **Main cardioid:** With $x_m = c_r - 0.25$ and $q = x_m^2 + c_i^2$, points satisfying $q (q + x_m) \le 0.25\, c_i^2$ remain bounded forever.
+- **Main cardioid:** With $x_m = c_r - 0.25$ and $q = x_m^2 + c_i^2$, points satisfying $`q (q + x_m) \le 0.25\, c_i^2`$ remain bounded forever.
 - **Period-2 bulb:** Points satisfying $(c_r + 1)^2 + c_i^2 \le 0.0625$ belong to the period-2 bulb.
 
 Both checks immediately classify interior points in $O(1)$ without iterating. Bailout tests use NaN-safe negated comparisons (`!(r2 < bailout)`).
@@ -268,7 +276,9 @@ Both checks immediately classify interior points in $O(1)$ without iterating. Ba
 
 To detect attracting interior cycles in $O(1)$ space, the iterator compares $(z_r, z_i)$ against a saved reference iterate $(z_{r,\text{ref}}, z_{i,\text{ref}})$ within tolerance `tol` after an 8-iteration prologue (`step_count >= 8`). The checkpoint interval mask starts at `7` (save every 8 iterations) and doubles every 10 updates:
 
-$$\text{mask} \leftarrow 2(\text{mask} + 1) - 1$$
+```math
+\text{mask} \leftarrow 2(\text{mask} + 1) - 1
+```
 
 so short cycles are caught early and long cycles incur minimal overhead.
 
@@ -280,8 +290,8 @@ See the [formula reference](formulas.md) for full equations, initialization rule
 
 | Family | Formulas | Mathematical Characteristics |
 | --- | --- | --- |
-| **Multibrots & folded** | `Mandel`, `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `Mbar`, `BurningShip` | Closed-form degree-$p$ real/imaginary expansions (zero transcendental calls), conjugate (`Mbar`), and absolute-value folded (`BurningShip`) variants with periodicity tracking. |
-| **Classic, multi-state, rational & dual** | `Mlambda`, `Trice`, `Manowar`, `Spider`, `Phoenix`, `Octo`, `Beryl`, `Catseye`, `Magnet`, `Magnet2` | 2-state recurrence histories ($z_{n-1}$ / $p_n$), denominator pole guard `POLE_EPS = 1e-30` (for `Catseye`, a zero parameter maps to interior and a zero iterate to exterior), and dual escape-to-$\infty$ (`MAGNET_INF_BAILOUT = 10_000`) / convergence-to-$z=1$ (`conv_thresh = 0.04 / bailout_sq`). |
+| **Multibrots & folded** | `Mandel`, `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `Mbar`, `BurningShip` | Closed-form degree-$`p`$ real/imaginary expansions (zero transcendental calls), conjugate (`Mbar`), and absolute-value folded (`BurningShip`) variants with periodicity tracking. |
+| **Classic, multi-state, rational & dual** | `Mlambda`, `Trice`, `Manowar`, `Spider`, `Phoenix`, `Octo`, `Beryl`, `Catseye`, `Magnet`, `Magnet2` | 2-state recurrence histories ($z_{n-1}$ / $p_n$), denominator pole guard `POLE_EPS = 1e-30` (for `Catseye`, a zero parameter maps to interior and a zero iterate to exterior), and dual escape-to-$`\infty`$ (`MAGNET_INF_BAILOUT = 10_000`) / convergence-to-$`z=1`$ (`conv_thresh = 0.04 / bailout_sq`). |
 | **Piecewise Barnsley** | `Barnsley`, `Barnsley2`, `Barnsley3`, `Symbarn` | Sign-branched complex multiplications matching XaoS `formulas.cpp` (`Barnsley3` default `bailout_sq = 4.0`). |
 | **Root convergence** | `Newton`, `Newton4` | Convergent root finders terminating when $\lVert z_{n+1} - z_n \rVert^2 \le 10^{-6}$ (`CONVERGENCE_EPS_SQ`) or iteration exhaustion, with `POLE_EPS` denominator guard. |
 | **Geometric / IFS traps** | `Sier`, `Goldsier`, `Carpet`, `Carpet4`, `Koch`, `Hornflake`, `Circle7`, `Clock` | Region-folding affine maps with bailout boundary traps and golden-ratio / hexagonal constants. |
@@ -300,20 +310,24 @@ Before iterating, each viewport coordinate $\mu = x + iy$ maps into the formula 
 | `inv-lambda-minus-one` | $\frac{1/\mu + 1}{2} - \frac{(1/\mu + 1)^2}{4}$ | Pole at $\mu = 0$. |
 | `inv-mu-minus-feigenbaum` | $1 / \mu - 1.40115$ | Pole at $\mu = 0$. |
 
-Complex reciprocals use **Smith's overflow-safe algorithm** (normalizing by $\max(|x|, |y|)$) to prevent intermediate overflow when $|x| > 10^{154}$. Finite inputs landing on a pole ($\max(|x|, |y|) < 10^{-12}$ or non-finite output) return exterior iteration `0` for divergent formulas and interior for convergent formulas (`Newton`, `Newton4`).
+Complex reciprocals use **Smith's overflow-safe algorithm** (normalizing by $`\max(|x|, |y|)`$) to prevent intermediate overflow when $|x| > 10^{154}$. Finite inputs landing on a pole ($\max(|x|, |y|) < 10^{-12}$ or non-finite output) return exterior iteration `0` for divergent formulas and interior for convergent formulas (`Newton`, `Newton4`).
 
 ### Analytic distance estimation
 
 For conformal polynomial formulas (`Mandel`, `Mandel3..6`, `Mandel9`), stepping the complex derivative alongside the orbit:
 
-$$dz_{n+1} = p\, z_n^{p-1}\, dz_n + \text{add\_c}$$
+```math
+dz_{n+1} = p\, z_n^{p-1}\, dz_n + \mathrm{add\_c}
+```
 
 (with `add_c = 1` in Parameter mode and `0` in Julia mode, starting from $dz_0 = 1$) produces the distance estimate at escape, normalized to pixels and clamped to $[0, 10^6]$:
 
-$$d = \frac{0.5\,|z|\,\ln|z|^2}{|dz| \cdot \Delta_{\text{px}}}$$
+```math
+d = \frac{0.5\,|z|\,\ln|z|^2}{|dz| \cdot \Delta_{\text{px}}}
+```
 
-- On non-`mu` planes, $\Delta_{\text{px}}$ is multiplied by the central finite-difference plane Jacobian $\|P(c + \varepsilon) - P(c - \varepsilon)\| / (2\varepsilon)$.
-- In deep perturbation, derivatives step directly against the reconstructed iterate $(Z_n + \delta z_n)$. Parameter mode starts from $dz_0 = \text{add\_c} = \Delta_{\text{px}}$ and omits the final division, which gives the same result without a tiny divisor.
+- On non-`mu` planes, $\Delta_{\text{px}}$ is multiplied by the central finite-difference plane Jacobian $`\|P(c + \varepsilon) - P(c - \varepsilon)\| / (2\varepsilon)`$.
+- In deep perturbation, derivatives step directly against the reconstructed iterate $(Z_n + \delta z_n)$. Parameter mode starts from $`dz_0 = \mathrm{add\_c} = \Delta_{\text{px}}`$ and omits the final division, which gives the same result without a tiny divisor.
 - When a derivative component passes $10^{150}$, the distance is reported as 0. Julia perturbation instead rescales by powers of $2^{512}$ and tracks the exponent.
 - Under zoom reuse, previously computed distances scale linearly by `prev_half_width / curr_half_width`.
 
@@ -322,7 +336,7 @@ For how formula dispatch, 4-wide lockstep batching, 8× rollback, and separate a
 ### Further reading
 
 - [Plotting algorithms for the Mandelbrot set — Wikipedia](https://en.wikipedia.org/wiki/Plotting_algorithms_for_the_Mandelbrot_set) — Cardioid/bulb tests, periodicity detection, and distance estimation.
-- [Cycle detection — Wikipedia](https://en.wikipedia.org/wiki/Cycle_detection) — $O(1)$-space exponential-window cycle detection.
+- [Cycle detection — Wikipedia](https://en.wikipedia.org/wiki/Cycle_detection) — $`O(1)`$-space exponential-window cycle detection.
 - [Inigo Quilez, *Distance to Fractals*](https://iquilezles.org/articles/distancefractals/) — Derivation of Hubbard–Douady potential and analytic DE.
 
 ## Arbitrary-precision arithmetic
@@ -333,13 +347,17 @@ Deep zooms down to span `1e-250` exceed IEEE-754 `f64` (~15.9 decimal digits). `
 
 A number with $f$ fractional 64-bit limbs and one integer magnitude limb represents:
 
-$$x = (-1)^{\text{neg}} \sum_{k=0}^{f} \text{limbs}[k] \cdot 2^{64(k - f)}$$
+```math
+x = (-1)^{\text{neg}} \sum_{k=0}^{f} \text{limbs}[k] \cdot 2^{64(k - f)}
+```
 
 with $f \in [2, 20]$ (up to **1,280 fractional bits**, ~385 decimal digits). Automatic precision sizing reserves about **128 guard bits** beyond the viewport depth:
 
-$$f = \operatorname{clamp}\!\left(\left\lceil \frac{\max(0, -\log_2(\text{span})) + 128}{64} \right\rceil,\ 3,\ 20\right)$$
+```math
+f = \mathrm{clamp}\!\left(\left\lceil \frac{\max(0, -\log_2(\text{span})) + 128}{64} \right\rceil,\ 3,\ 20\right)
+```
 
-Decimal input precision is estimated as $\max(0, \text{frac\_digits} - \text{exp}) \cdot \log_2(10) + 128$, and coordinate serialization formats $\operatorname{clamp}(\lceil \max(0, -\log_{10}(\text{span})) \rceil + 8, 16, 385)$ digits.
+Decimal input precision is estimated as $`\max(0, \mathrm{frac\_digits} - \text{exp}) \cdot \log_2(10) + 128`$, and coordinate serialization formats $`\mathrm{clamp}(\lceil \max(0, -\log_{10}(\text{span})) \rceil + 8, 16, 385)`$ digits.
 
 ### Cancellation-free IEEE-754 interoperability
 
@@ -357,10 +375,10 @@ Products saturate to the largest value on overflow rather than wrapping silently
 
 For a full product this reduces `u64 × u64` multiplications from $n^2$ to $n(n + 1)/2$. From 4 fractional limbs up, products also skip low-order terms that cannot affect the result, keeping 2 guard limbs.
 
-### Base-$10^9$ radix conversion
+### Base-$`10^9`$ radix conversion
 
 - **To decimal:** Repeatedly multiplies the fractional limbs by $10^9$ in 128-bit arithmetic, extracting 9 decimal digits per step, rounding half-up, and trimming trailing zeros.
-- **From decimal:** Parses signed decimal/scientific notation into big-endian base-$10^9$ chunks, repeatedly shifts left by 64 bits dividing by $10^9$ to extract binary limbs MSB-to-LSB, and rounds half-up from the residual chunk.
+- **From decimal:** Parses signed decimal/scientific notation into big-endian base-$`10^9`$ chunks, repeatedly shifts left by 64 bits dividing by $10^9$ to extract binary limbs MSB-to-LSB, and rounds half-up from the residual chunk.
 
 ### Further reading
 
@@ -375,7 +393,9 @@ Perturbation theory evaluates a single high-precision **reference orbit** $Z_n$ 
 
 For degree-2 reference iteration, replacing $2 z_r z_i$ with the 3-squaring complex identity reduces expensive multi-limb multiplications:
 
-$$\operatorname{Re}(z^2 + c) = z_r^2 - z_i^2 + c_r, \qquad \operatorname{Im}(z^2 + c) = (z_r + z_i)^2 - z_r^2 - z_i^2 + c_i$$
+```math
+\mathrm{Re}(z^2 + c) = z_r^2 - z_i^2 + c_r, \qquad \mathrm{Im}(z^2 + c) = (z_r + z_i)^2 - z_r^2 - z_i^2 + c_i
+```
 
 Landing-point bailout at `iter == target_max_iter` avoids spuriously flagging an orbit as escaped right on the iteration boundary.
 
@@ -383,11 +403,15 @@ Landing-point bailout at `iter == target_max_iter` avoids spuriously flagging an
 
 Subtracting $Z_{n+1} = Z_n^2 + C$ from $z_{n+1} = (Z_n + \delta z_n)^2 + (C + \delta c)$ yields (for `Mandel`):
 
-$$\delta z_{n+1} = (2 Z_n + \delta z_n)\,\delta z_n + \delta c, \qquad z_n = Z_n + \delta z_n$$
+```math
+\delta z_{n+1} = (2 Z_n + \delta z_n)\,\delta z_n + \delta c, \qquad z_n = Z_n + \delta z_n
+```
 
 Higher-degree Multibrots (`Mandel3..6`, `Mandel9`) expand $(Z_n + \delta z_n)^p - Z_n^p$ via factored binomials; `Mbar` conjugates $\delta z_n$; and `BurningShip` avoids catastrophic cancellation near fold axes using:
 
-$$\operatorname{diffabs}(a, b) = |a + b| - |a|$$
+```math
+\mathrm{diffabs}(a, b) = |a + b| - |a|
+```
 
 Polynomial user formulas use coefficients computed for each reference step, up to the full degree of the formula:
 
@@ -400,34 +424,47 @@ $$\delta z_{n+1} = \sum_{j+k>0} a_{jk}\,\delta z_n^j\,\delta c^k$$
 When the delta outweighs the true iterate, relative error explodes (producing classic perturbation "glitches"). Zhuoran rebasing avoids secondary reference orbits by resetting back to `ref_idx = 0`:
 
 - **Parameter mode ($Z_0 = 0$):** Rebase when $|Z_n + \delta z_n|^2 < |\delta z_n|^2$ or `ref_idx == ref_max`, setting $\delta z \leftarrow Z_n + \delta z_n$.
-- **Julia mode ($Z_0$ generally $O(1)$):** Subtracting $Z_0$ in `f64` from $(Z_n + \delta z_n)$ would swallow tiny $\delta z$ values whenever $|\delta z| < 10^{-16} |Z_0|$. Instead, $(Z_n - Z_0)$ is precomputed in arbitrary precision and stored alongside the orbit so rebasing evaluates:
-  $$d_0 = (Z_n - Z_0) + \delta z_n$$
+- **Julia mode ($Z_0$ generally $`O(1)`$):** Subtracting $Z_0$ in `f64` from $(Z_n + \delta z_n)$ would swallow tiny $\delta z$ values whenever $|\delta z| < 10^{-16} |Z_0|$. Instead, $(Z_n - Z_0)$ is precomputed in arbitrary precision and stored alongside the orbit so rebasing evaluates:
+
+  $`\displaystyle d_0 = (Z_n - Z_0) + \delta z_n`$
+
   triggering when $|d_0|^2 < |\delta z_n|^2$. At `ref_idx == ref_max`, Julia mode does not rebase. Iteration continues directly in `f64` ($z_{n+1} = f(z_n) + C$) regardless of whether the reference escaped, preventing premature interior classification.
 
 ### Bidirectional rescaling below half-width `1e-130`
 
-Squares of deltas underflow `f64` near $|\delta z| \approx 10^{-162}$. Rescaling starts well before that, at `half_width < 1e-130`. Introducing $s = \max(\text{half\_width}, 10^{-260})$, $u_n = \delta z_n / s$, and $\Delta = \delta c / s$ yields (for `Mandel`):
+Squares of deltas underflow `f64` near $|\delta z| \approx 10^{-162}$. Rescaling starts well before that, at `half_width < 1e-130`. Introducing $`s = \max(\mathrm{half\_width}, 10^{-260})`$, $u_n = \delta z_n / s$, and $\Delta = \delta c / s$ yields (for `Mandel`):
 
-$$u_{n+1,r} = 2 (Z_{n,r} u_{n,r} - Z_{n,i} u_{n,i}) + s (u_{n,r}^2 - u_{n,i}^2) + \Delta_r$$
-$$u_{n+1,i} = 2 (Z_{n,r} u_{n,i} + Z_{n,i} u_{n,r} + s u_{n,r} u_{n,i}) + \Delta_i$$
+```math
+u_{n+1,r} = 2 (Z_{n,r} u_{n,r} - Z_{n,i} u_{n,i}) + s (u_{n,r}^2 - u_{n,i}^2) + \Delta_r
+```
+```math
+u_{n+1,i} = 2 (Z_{n,r} u_{n,i} + Z_{n,i} u_{n,r} + s u_{n,r} u_{n,i}) + \Delta_i
+```
 
 - Higher-degree steps factor powers of $s$ outside $u^2$ so tiny products do not vanish when $Z_n = 0$.
-- Zhuoran rebase checks execute in $u$-space ($|Z_n / s + u_n|^2 < |u_n|^2$, or $|(Z_n - Z_0) / s + u_n|^2 < |u_n|^2$ in Julia mode), preventing $|\delta z|^2$ underflow below `2.2e-162`.
+- Zhuoran rebase checks execute in $`u`$-space ($|Z_n / s + u_n|^2 < |u_n|^2$, or $|(Z_n - Z_0) / s + u_n|^2 < |u_n|^2$ in Julia mode), preventing $|\delta z|^2$ underflow below `2.2e-162`.
 - **Hysteresis:** Once $|u_n \cdot s| \ge 10^{-110}$ (`UNSCALE_MAG_THRESHOLD`) or becomes non-finite, evaluation promotes to the faster unscaled loop. If a rare unscaled rebase drops $|\delta z| < 10^{-130}$ (`RESCALE_HANDBACK_THRESHOLD`, 20 orders of magnitude hysteresis) when $s \neq 1$, evaluation hands back to rescaled space.
 
 ### Conformal and non-conformal bilinear approximation (BLA)
 
-Over any segment of $2^L$ iterations where $|\delta z_n|$ remains small relative to $|Z_n|$, a binary tree of low-degree maps skips $2^L$ steps at once (aligned at $m = \text{ref\_idx} - 1$ in Parameter mode, which skips $Z_0 = 0$, and at $m = \text{ref\_idx}$ in Julia mode):
+Over any segment of $2^L$ iterations where $|\delta z_n|$ remains small relative to $|Z_n|$, a binary tree of low-degree maps skips $2^L$ steps at once (aligned at $`m = \mathrm{ref\_idx} - 1`$ in Parameter mode, which skips $Z_0 = 0$, and at $`m = \mathrm{ref\_idx}`$ in Julia mode):
 
 - **Conformal BLA (`Mandel`, `Mandel3..6`, `Mandel9`):**
-  $$\delta z_{n + 2^L} \approx A\,\delta z_n + C\,\delta z_n^2 + B\,\delta c, \qquad A, B, C \in \mathbb{C}$$
+
+  $`\displaystyle \delta z_{n + 2^L} \approx A\,\delta z_n + C\,\delta z_n^2 + B\,\delta c, \qquad A, B, C \in \mathbb{C}`$
+
   The quadratic term isn't part of classic BLA. At the same tolerance `BLA_EPS = 1e-7` ($\varepsilon$), it raises the largest usable $|\delta z|$ from about `4e-7` to above `1e-5`, so far fewer steps are taken one at a time. Leaves use $A = f'(Z_n)$, $C = f''(Z_n) / 2$ and $B = 1$ (Parameter) or $0$ (Julia). Their radius is $r_z = \max(0, \min(|Z_n| \min(\tfrac{1}{2}, \sqrt{\varepsilon / K_p}), \sqrt{R_{\text{bail}}^2} - |Z_n|))$ with $r_c = \infty$. $K_p$ bounds the terms past $\delta z^2$. It is $0$ for degree 2, where the leaf is exact, and grows to $466/9$ for degree 9. Bottom-up merges ($O(N)$ total) compose:
-  $$A = A_Y A_X, \qquad B = A_Y B_X + B_Y, \qquad C = A_Y C_X + C_Y A_X^2$$
-  $$r_z = \min\!\left(r_{z,X},\ r_{\text{reach}},\ \sqrt{\frac{\varepsilon\,|A_Y|}{4\,|C_Y|\,|C_X|}}\right), \qquad r_c = \min\!\left(r_{c,X},\ r_{c,Y},\ \frac{0.019\, r_{z,Y}}{|B_X|},\ \frac{\varepsilon\,|A_Y|}{4\,|C_Y|\,|B_X|}\right)$$
+
+  $`\displaystyle A = A_Y A_X, \qquad B = A_Y B_X + B_Y, \qquad C = A_Y C_X + C_Y A_X^2`$
+
+  $`\displaystyle r_z = \min\!\left(r_{z,X},\ r_{\text{reach}},\ \sqrt{\frac{\varepsilon\,|A_Y|}{4\,|C_Y|\,|C_X|}}\right), \qquad r_c = \min\!\left(r_{c,X},\ r_{c,Y},\ \frac{0.019\, r_{z,Y}}{|B_X|},\ \frac{\varepsilon\,|A_Y|}{4\,|C_Y|\,|B_X|}\right)`$
+
   where $r_{\text{reach}}$ solves $|A_X|\, r + |C_X|\, r^2 = 0.98\, r_{z,Y}$. The terms with $\varepsilon$ bound what a merge drops. The shares `0.98` and `0.019` keep the first half's result inside the second half's radius. Merged $A$ and $B$ are capped by `BLA_MAX_COEFF = 1e140`. $C$ grows like $A^2$ and only has to stay finite. Distance estimates carry the derivative through a skip as $A + 2C\,\delta z$.
 - **Non-conformal real BLA (`Mbar`, `BurningShip`):**
-  $$\begin{pmatrix} \delta x' \\ \delta y' \end{pmatrix} \approx A \begin{pmatrix} \delta x \\ \delta y \end{pmatrix} + B \begin{pmatrix} \delta c_x \\ \delta c_y \end{pmatrix}, \qquad A, B \in \mathbb{R}^{2\times 2}$$
-  Bounds operator growth via scaled Frobenius norms $\|A\|_F$ and $\|B\|_F$ (avoiding underflow for small entries). `BurningShip` leaves additionally clamp $r_z \le \min(|Z_r|, |Z_i|)$ so a skip never crosses a fold axis where $|x|$ or $|y|$ changes sign.
+
+  $`\displaystyle \begin{pmatrix} \delta x' \\ \delta y' \end{pmatrix} \approx A \begin{pmatrix} \delta x \\ \delta y \end{pmatrix} + B \begin{pmatrix} \delta c_x \\ \delta c_y \end{pmatrix}, \qquad A, B \in \mathbb{R}^{2\times 2}`$
+
+  Bounds operator growth via scaled Frobenius norms $`\|A\|_F`$ and $`\|B\|_F`$ (avoiding underflow for small entries). `BurningShip` leaves additionally clamp $r_z \le \min(|Z_r|, |Z_i|)$ so a skip never crosses a fold axis where $|x|$ or $|y|$ changes sign.
 - **Query:** Selects the highest aligned level from trailing zeros of $m$ and leading zeros of remaining steps, descending from largest to smallest power of 2 while checking validity radii (using $s \cdot \max|\Delta|$ as the conservative bound in rescaled mode).
 
 ```mermaid
@@ -489,10 +526,13 @@ For `ReferenceOrbit` storage, `BlaNode`/`RealBlaNode` byte layouts, `ExhaustionT
 Storing the integer escape count separately from the fractional escape $\in [0, 0.999999]$ prevents floating-point precision loss at high iteration counts:
 
 1. **Degree-2 potential** (`Mandel`, `Mbar`, `BurningShip`):
-   $$\text{smooth\_frac} = \operatorname{clamp}\!\left(1 + \log_2\!\max\!\left(1, \tfrac{1}{2}\log_2 R_{\text{bail}}^2\right) - \log_2\!\max\!\left(1, \tfrac{1}{2}\log_2 |z|^2\right),\ 0,\ 0.999999\right)$$
-2. **Degree-$p$ potential** (`Mandel3..6`, `Mandel9`): Multiplies the difference by $1 / \log_2 p$.
+
+   $`\displaystyle \mathrm{smooth\_frac} = \mathrm{clamp}\!\left(1 + \log_2\!\max\!\left(1, \tfrac{1}{2}\log_2 R_{\text{bail}}^2\right) - \log_2\!\max\!\left(1, \tfrac{1}{2}\log_2 |z|^2\right),\ 0,\ 0.999999\right)`$
+
+2. **Degree-$`p`$ potential** (`Mandel3..6`, `Mandel9`): Multiplies the difference by $1 / \log_2 p$.
 3. **XaoS ratio smoothing** (the remaining formulas, such as `Mlambda`, `Trice`, `Newton` and `Magnet`):
-   $$\text{smooth\_frac} = \operatorname{clamp}\!\left(\frac{\ln(R_{\text{bail}}^2 / \text{prev\_mag})}{\ln(|z|^2 / \text{prev\_mag})},\ 0,\ 0.999999\right)$$
+
+   $`\displaystyle \mathrm{smooth\_frac} = \mathrm{clamp}\!\left(\frac{\ln(R_{\text{bail}}^2 / \mathrm{prev\_mag})}{\ln(|z|^2 / \mathrm{prev\_mag})},\ 0,\ 0.999999\right)`$
 
 `Beryl` and the geometric formulas use discrete counts, with a fraction of 0.
 
@@ -502,18 +542,23 @@ When required by the active coloring mode, the engine retains final orbit coordi
 
 - **13 exterior modes:** `Iter`, `IterPlusReal`, `IterPlusImag`, `IterPlusRealDivImag`, `IterPlusAll`, `BinaryDecomposition`, `Biomorphs`, `Potential`, `ColorDecomposition`, `Smooth`, `SmoothLog`, `TrueColor`, `DistanceEst` (plus optional multiplicative `de_shading`).
 - **11 interior modes:** `Zero`, `ZMag`, `DecompositionLike`, `RealDivImag`, `AbsDiff`, `CosMag`, `MagCosRealSq`, `SinRealSqMinusImagSq`, `AtanProduct`, `Squares`, `TrueColor`.
+- **`Potential`:** The palette position is $16 \sqrt{\ln \lvert z \rvert^2 / \text{iter}}$. Points that escape at once divide by zero, and there it gives the same colors as XaoS on ARM processors. XaoS on x86 converts such numbers differently.
 - **14 direct `TrueColor` mappings:** Trigonometric and polynomial RGB functions over $(z_r, z_i, c_r, c_i)$ matching XaoS `docalc.cpp` with finite clamping.
 
 ### Division-free modular palette wrapping (Lemire fastmod)
 
 Wrapping iteration counts modulo cycle length $L$ avoids integer division using Lemire's precomputed multiplier $m = \lfloor (2^{64} - 1) / L \rfloor + 1$:
 
-$$\text{iter} \bmod L = \left\lfloor \frac{((m \cdot \text{iter}) \bmod 2^{64}) \cdot L}{2^{64}} \right\rfloor$$
+```math
+\text{iter} \bmod L = \left\lfloor \frac{((m \cdot \text{iter}) \bmod 2^{64}) \cdot L}{2^{64}} \right\rfloor
+```
 
 ### Perceptual interpolation and procedural palettes
 
 - **Gradient interpolation:** Stops blend in sRGB (the default), linear RGB or Oklch. Oklch interpolates hue along the shortest angular arc for perceptually even lightness and saturation. `.pal` import preserves line 0 as `interior_rgb` on 31-stop XaoS files.
-- **Legacy XaoS generators (`Xaos0`, `Xaos1`, `Xaos2`):** Replicate `XaoS/src/util/palette.cpp`'s exact LCG PRNG (`state = (state * 1_103_515_245 + 12_345) & 0x00ff_ffff`), segment counts, parity rules, and HSV generation (clamping channels to `0..=255` rather than wrapping) over 65k-entry LUTs, or 255 entries in C256 mode.
+- **Legacy XaoS generators (`Xaos0`, `Xaos1`, `Xaos2`):** Replicate `XaoS/src/util/palette.cpp`'s exact LCG PRNG (`state = (state * 1_103_515_245 + 12_345) & 0x00ff_ffff`), segment counts, parity rules, and HSV generation (including the 8-bit wraparound of bright colors in `Xaos2`) over 65k-entry LUTs.
+- **XaoS default palette:** Repeats its 31 stops over 65,534 entries. The colors repeat after 248 entries, but the full size matters to `SmoothLog` and to modes with negative positions.
+- **Limited palettes:** With `limitColors`, a palette has at most 256 entries and colors never blend between them, like XaoS's `palette` filter. In random palettes, the first color is also the inside color.
 - **Modern `OklchHarmonic`:** Uses a deterministic `SplitMix64` PRNG across complementary, split-complementary, triadic, or analogous hue templates with alternating dark-valley / bright-peak lightness bands for guaranteed contrast.
 
 For palette LUT layout, `SampleAux` allocation, `OnceLock` sRGB decoding, Lemire/fixed-point blend code, and $O(N + S)$ gradient stop construction, see [coloring and filter fast paths](architecture.md#coloring-and-filter-fast-paths).
@@ -540,15 +585,19 @@ For ring capacity and memory-eviction bounds, see [operational limits](architect
 
 Interactive zooming replicates XaoS's exponential acceleration/deceleration curve (`MAX_ZOOM_STEP = 0.024`, `ZOOM_ACCEL = 0.0018`, `REFERENCE_FRAME_SECS = 0.05`, speed multiplier `0.25x..=16.0x`). Zooming operates strictly on relative offsets from the current center so limb precision expands cleanly with depth. Auto-zoom glides the target point smoothly toward screen center with:
 
-$$\text{recenter\_blend} = \operatorname{clamp}\!\left(1 - \text{eff\_scale}^{2.5},\ 0,\ 1\right)$$
+```math
+\mathrm{recenter\_blend} = \mathrm{clamp}\!\left(1 - \mathrm{eff\_scale}^{2.5},\ 0,\ 1\right)
+```
 
 ### Adaptive iteration scaling
 
 With `depth_bits = max(1, zoom_factor).log2()`:
 
-$$\text{target} = \operatorname{clamp}\!\left(\text{base\_min} + 40 \cdot \text{depth\_bits} + 0.2 \cdot \text{depth\_bits}^2,\ \text{base\_min},\ \text{max\_cap}\right)$$
+```math
+\text{target} = \mathrm{clamp}\!\left(\mathrm{base\_min} + 40 \cdot \mathrm{depth\_bits} + 0.2 \cdot \mathrm{depth\_bits}^2,\ \mathrm{base\_min},\ \mathrm{max\_cap}\right)
+```
 
-Defaults are `DEFAULT_BASE_MIN_ITER = 1_000`, `DEFAULT_MAX_ITER_CAP = 50_000`, and manual bias multiplier `0.25x..=8.0x`. Passive updates fire with asymmetric hysteresis when `target > current + current / 4` (`+25%`) or `target < current - current / 3` (`-33%`).
+Defaults are `DEFAULT_BASE_MIN_ITER = 1_000`, `DEFAULT_MAX_ITER_CAP = 50_000`, and manual bias multiplier `0.25x..=8.0x`. The cap applies to the automatic limit only. A manual limit can be up to `MAX_ITERATION_LIMIT = 2_000_000`, which bounds the memory a deep zoom reserves. Passive updates fire with asymmetric hysteresis when `target > current + current / 4` (`+25%`) or `target < current - current / 3` (`-33%`).
 
 ## Sample and image filters
 
@@ -559,15 +608,15 @@ Effects separate into two stages connected by a bidirectional coordinate mapping
 
 | Filter | Stage | Principle |
 | --- | --- | --- |
-| **Edge detection** | Sample | `Xaos1` marks pixels differing from any 4-neighbor; `Xaos2` marks only pixels higher than a neighbor, treating interior as height `0`, for thinner lines; `Sobel` computes weighted Scharr gradient magnitude over log-potential height. |
-| **Emboss** | Sample | Builds a surface normal from finite differences of log-potential height and applies diffuse light from direction $\theta$ at a fixed elevation. |
+| **Edge detection** | Sample | `Xaos1` marks pixels whose palette entry differs from any 4-neighbor; `Xaos2` marks only those with a higher entry than a neighbor, treating interior as entry `0`, for thinner lines. Both use the entries of the current coloring mode; `Sobel` computes weighted Scharr gradient magnitude over log-potential height. |
+| **Emboss** | Sample | Gray relief from XaoS. Points get one of 8 gray heights from the current coloring mode, blended in smooth modes. The result is $128$ plus the height 4 pixels away in direction $\theta$ minus the height here, times the strength. With edge detection on, only the edges have a height. |
 | **Starfield** | Sample | Maps a deterministic per-pixel hash against wrapped exterior iteration `(iter % 255) + 1` (preventing deep-zoom star saturation) over a black sky. |
 | **3D heightfield** | Sample | Front-to-back column occlusion projection anchored at bottom row `y = H - 1`, shaded via Blinn-Phong diffuse and specular reflection from finite-difference surface normals. |
-| **Stereogram (SIRDS)** | Sample | Single-image random-dot stereogram enforcing eye-separation constraints via union-find (`left < right => same[left] = right`), forcing divisor `1` and exact analytic rotation so horizontal scanlines remain fusible. |
+| **Stereogram (SIRDS)** | Sample | Single-image random-dot stereogram as in XaoS, at half resolution. Each dot copies the one a separation to its left, which depends on the palette entry, the eye distance and the size of the view. Dots without a partner get a random dark blue. Forces divisor `1` and exact analytic rotation so horizontal scanlines remain fusible. |
 | **Dynamic resolution** | Mapping + Image | Selects an interactive downsampling divisor (`1`, `2`, `4`) with bilinear upscaling. The divisor doubles when average frame time passes 1.15× the target and halves after 4 frames below 0.55×. |
 | **Antialiasing** | Sample + Resolve | `Adaptive` samples a 2×2 grid only where a pixel's color channels differ from a 4-neighbor or an interior edge crosses. `Ssaa2x2` / `Ssaa4x4` sample every pixel. Subpixels average in **linear RGB** to avoid dark fringe artifacts. |
-| **Rotation** | Mapping / Image | `ExactAnalytic` rotates coordinates directly during iteration with zero resampling blur; `FastBilinear` / Catmull-Rom `FastBicubic` evaluate an even-aligned overscanned square $\lceil \sqrt{w^2 + h^2} \rceil + 2$ and resample back. |
-| **Motion blur** | Image | Exponential temporal accumulation in **linear RGB**, with a time constant of $0.2 \cdot \text{decay} / 0.55$ seconds, clamped to 0.04–0.6 s. It snaps to the final image after 4 time constants, and resets on hard invalidation, resize, or formula/mode/plane changes. |
+| **Rotation** | Mapping / Image | `ExactAnalytic` rotates coordinates directly during iteration with zero resampling blur; `FastBilinear` / Catmull-Rom `FastBicubic` evaluate an even-aligned overscanned square $\lceil \sqrt{w^2 + h^2} \rceil + 2$ and resample back. Once a script morphs the angle, the studio plays exact rotation as `FastBilinear` until the script ends, since each new angle would otherwise reset the frame. Exports are unaffected. |
+| **Motion blur** | Image | Exponential temporal accumulation of the stored sRGB values, as in XaoS, with a time constant of $0.2 \cdot \text{decay} / 0.55$ seconds, clamped to 0.04–0.6 s. It snaps to the final image after 4 time constants, and resets on hard invalidation, resize, or formula/mode/plane changes. |
 
 For cache tiling, fused linear-RGB passes, skipped-filter logic, and slice validation details, see [coloring and filter fast paths](architecture.md#coloring-and-filter-fast-paths).
 
@@ -578,11 +627,13 @@ For cache tiling, fused linear-RGB passes, skipped-filter logic, and slice valid
 Autopilot evaluates cached escape samples directly (independent of palette or image filters) across a $12 \times 12$ tile grid. Each tile combines:
 
 - **Shannon entropy** over a 65-bin histogram (`iter & 63` for exterior, bin `64` for interior):
-  $$H = -\sum_{i=0}^{64} p_i \ln p_i$$
+
+  $`\displaystyle H = -\sum_{i=0}^{64} p_i \ln p_i`$
+
 - **Boundary density:** fraction of adjacent horizontal/vertical pixel pairs with differing `iter` (weighting interior↔exterior transitions $3\times$).
 - **Smooth-fraction variance:** variance of `smooth_frac` across exterior pixels.
 
-The score is $0.55 H + 2.4\,\text{boundary} + 0.6\sqrt{\text{variance}}$, multiplied by 1.45 for tiles that mix interior and exterior and by a slight preference for the center. Tiles with `interior_frac > 0.92` or zero boundary edges are rejected. The highest-scoring tile drives smooth zoom-in (`HuntingZoomIn`); if the best score stays below 0.25 for 6 observations, or the span reaches `1e-240`, the state machine backs out (`BackingOut`, capped at `max_span.max(viewport.span_x)`).
+The score is $`0.55 H + 2.4\,\text{boundary} + 0.6\sqrt{\text{variance}}`$, multiplied by 1.45 for tiles that mix interior and exterior and by a slight preference for the center. Tiles with `interior_frac > 0.92` or zero boundary edges are rejected. The highest-scoring tile drives smooth zoom-in (`HuntingZoomIn`); if the best score stays below 0.25 for 6 observations, or the span reaches `1e-240`, the state machine backs out (`BackingOut`, capped at `max_span.max(viewport.span_x)`).
 
 ### Arbitrary-precision Cartesian grid projection
 
@@ -603,12 +654,18 @@ Interactive tutorials and recorded animations advance on a deterministic virtual
 When morphing from `(start_x, start_y, s_0)` to `(end_x, end_y, s_1)` over eased progress $e(t) \in [0, 1]$:
 
 - **Span progression** interpolates exponentially in log-space so visual zoom rate feels constant:
-  $$s(t) = s_0 \left(\frac{s_1}{s_0}\right)^{e(t)}$$
+
+  $`\displaystyle s(t) = s_0 \left(\frac{s_1}{s_0}\right)^{e(t)}`$
+
 - **Zoom-compensated center trajectory** matches XaoS's analytical integral (`ui_helper.cpp`):
   - **Zooming in ($s_1 < s_0$):** anchored relative to the high-precision destination `end` to eliminate cancellation:
-    $$c(t) = \text{end} + (\text{start} - \text{end}) \cdot \frac{s(t) - s_1}{s_0 - s_1}$$
+
+    $`\displaystyle c(t) = \text{end} + (\text{start} - \text{end}) \cdot \frac{s(t) - s_1}{s_0 - s_1}`$
+
   - **Zooming out ($s_1 > s_0$):** anchored relative to `start`:
-    $$c(t) = \text{start} + (\text{end} - \text{start}) \cdot \frac{s_0 - s(t)}{s_0 - s_1}$$
+
+    $`\displaystyle c(t) = \text{start} + (\text{end} - \text{start}) \cdot \frac{s_0 - s(t)}{s_0 - s_1}`$
+
   - **Equal spans:** linear interpolation $\text{start} + (\text{end} - \text{start}) \cdot e(t)$.
 
 This keeps deep-zoom targets smoothly centered instead of flying out of view at shallow magnification and snapping back at the end.
@@ -639,7 +696,7 @@ For operational capacity limits (frame budget, thread count, keyframe bytes, JSO
 | `BLA_MAX_COEFF` | `1e140` | Upper bound on merged BLA coefficients. |
 | `POLE_EPS` | `1e-30` | Denominator pole guard (`Catseye`, `Newton`, `Magnet`). |
 | `CONVERGENCE_EPS_SQ` | `1e-6` | Squared root-convergence threshold for `Newton`/`Newton4`. |
-| `MAGNET_INF_BAILOUT` | `10_000.0` | Escape-to-$\infty$ threshold for `Magnet`/`Magnet2`. |
+| `MAGNET_INF_BAILOUT` | `10_000.0` | Escape-to-$`\infty`$ threshold for `Magnet`/`Magnet2`. |
 | `MAX_FRAC_LIMBS` | `20` (1,280 bits) | Maximum `BigFixed` fractional precision (~385 decimal digits). |
 | `DEFAULT_BASE_MIN_ITER` / `DEFAULT_MAX_ITER_CAP` | `1_000` / `50_000` | Adaptive iteration bounds. |
 | `MIN_SPAN` / `MAX_SPAN` | `1e-250` / `1e4` | Supported complex viewport span range. |

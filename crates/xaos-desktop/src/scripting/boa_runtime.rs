@@ -27,193 +27,39 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use boa_engine::builtins::promise::{PromiseState, ResolvingFunctions};
-use boa_engine::object::builtins::JsPromise;
-use boa_engine::object::ObjectInitializer;
+use boa_engine::object::builtins::{JsArray, JsPromise};
+use boa_engine::object::{JsObject, ObjectInitializer};
 use boa_engine::property::Attribute;
-use boa_engine::{js_string, Context, JsArgs, JsNativeError, JsResult, JsValue, NativeFunction, Source};
+use boa_engine::{js_string, Context, JsArgs, JsError, JsNativeError, JsResult, JsValue, NativeFunction, Source};
 use xaos_core::bigfixed::BigFixed;
-use xaos_core::filters::{EdgeMode, FilterId};
-use xaos_core::formula_compiler::UserFormula;
-use xaos_core::fractal::{Formula, FormulaId, FractalMode, PlaneTransform};
-use xaos_core::nav::{SessionController, SessionState};
+use xaos_core::fractal::FractalMode;
+use xaos_core::nav::{JuliaExplorerMode, SessionController, SessionState};
 use xaos_core::overlay::{LineItem, OverlayColor, OverlayPoint, OverlayScene, TextAlignH, TextAlignV, TextItem};
-use xaos_core::palette::{ColoringSpec, InColorMode, OutColorMode, PaletteAlgorithm, TrueColorMode};
-use xaos_core::scene::SceneFile;
+use xaos_core::scene::{JsonValue, SceneFile, SceneMeta};
 use xaos_core::scripting::{
-    EasingKind, ScriptHost, SessionScriptHost, ViewSnapshot, VirtualClock, WaitHandle,
+    EasingKind, ScriptHost, SessionScriptHost, VirtualClock, WaitHandle,
 };
 use xaos_core::viewport::Viewport;
 
-use crate::i18n::Localizer;
+use crate::i18n::{translate_caption, Localizer};
+
+mod api;
 
 const MAX_LOG_ENTRIES: usize = 500;
 const LOOP_ITERATION_LIMIT: u64 = 200_000;
 const RECURSION_LIMIT: usize = 128;
 const STACK_SIZE_LIMIT: usize = 4096;
+/// Limits for objects that scripts pass to `setScene`.
+const MAX_DATA_DEPTH: usize = 16;
+const MAX_DATA_ENTRIES: u64 = 4096;
 const MAX_DRY_RUN_EVENTS: usize = 20_000;
 const MAX_DRY_RUN_DURATION_SECS: f64 = 3600.0;
+/// The longest tutorial takes about 50 ms, but far more in a debug build among other tests.
+const MAX_DRY_RUN_MILLIS: u64 = if cfg!(test) { 20_000 } else { 500 };
 
-struct NoopScriptHost {
-    viewport: Viewport,
-    angle_rad: f64,
-    formula: Formula,
-    is_julia: bool,
-    julia_seed: Option<(BigFixed, BigFixed)>,
-}
-
-impl Default for NoopScriptHost {
-    fn default() -> Self {
-        Self {
-            viewport: Viewport::mandelbrot_default(),
-            angle_rad: 0.0,
-            formula: FormulaId::Mandel.into(),
-            is_julia: false,
-            julia_seed: None,
-        }
-    }
-}
-
-impl ScriptHost for NoopScriptHost {
-    fn set_view(&mut self, cx: BigFixed, cy: BigFixed, span_x: f64, span_y: f64) {
-        self.viewport = Viewport {
-            center_x: cx,
-            center_y: cy,
-            span_x,
-            span_y,
-        };
-    }
-    fn set_view_smooth(&mut self, cx: BigFixed, cy: BigFixed, span_x: f64, span_y: f64) {
-        self.set_view(cx, cy, span_x, span_y);
-    }
-    fn get_viewport(&self) -> Viewport {
-        self.viewport.clone()
-    }
-    fn get_view_snapshot(&self) -> ViewSnapshot {
-        ViewSnapshot {
-            x: "0".to_string(),
-            y: "0".to_string(),
-            span_x: self.viewport.span_x,
-            span_y: self.viewport.span_y,
-            angle_deg: self.angle_rad.to_degrees(),
-        }
-    }
-    fn set_formula(&mut self, formula: Formula) {
-        let meta = formula.meta();
-        self.viewport = formula.default_viewport();
-        self.formula = formula;
-        self.angle_rad = 0.0;
-        self.is_julia = meta.default_is_julia;
-        self.julia_seed = match meta.default_mode() {
-            FractalMode::Julia { seed_re, seed_im } => Some((seed_re, seed_im)),
-            _ => None,
-        };
-    }
-    fn set_user_formula(&mut self, formula: Formula) {
-        if self.formula.as_user().is_some() {
-            self.formula = formula;
-        } else {
-            self.set_formula(formula);
-        }
-    }
-    fn set_plane(&mut self, _plane: PlaneTransform) {}
-    fn set_julia_mode(&mut self, enabled: bool) {
-        if enabled && !self.is_julia && self.julia_seed.is_none() {
-            let meta = self.formula.meta();
-            self.julia_seed = Some(if self.viewport.zoom_factor() > 1.5 {
-                (self.viewport.center_x.clone(), self.viewport.center_y.clone())
-            } else if meta.default_seed != (0.0, 0.0) {
-                (
-                    BigFixed::from_f64(meta.default_seed.0, 2),
-                    BigFixed::from_f64(meta.default_seed.1, 2),
-                )
-            } else {
-                (BigFixed::from_f64(-0.7, 2), BigFixed::from_f64(0.27015, 2))
-            });
-        }
-        self.is_julia = enabled;
-    }
-    fn set_fast_julia(&mut self, _enabled: bool) {}
-    fn set_julia_seed(&mut self, re: BigFixed, im: BigFixed) {
-        self.is_julia = true;
-        self.julia_seed = Some((re, im));
-    }
-    fn set_scripted_julia_seed(&mut self, re: BigFixed, im: BigFixed) {
-        self.julia_seed = Some((re, im));
-    }
-    fn get_julia_seed(&self) -> Option<(BigFixed, BigFixed)> {
-        self.julia_seed.clone()
-    }
-    fn set_parameter_mode(&mut self) {
-        if self.is_julia {
-            self.viewport = self.formula.default_viewport();
-            self.angle_rad = 0.0;
-        }
-        self.is_julia = false;
-        self.julia_seed = None;
-    }
-    fn set_z0_offset(&mut self, _re: f64, _im: f64) {}
-    fn set_angle_rad(&mut self, angle_rad: f64) {
-        self.angle_rad = angle_rad;
-    }
-    fn get_angle_rad(&self) -> f64 {
-        self.angle_rad
-    }
-    fn set_auto_rotate(&mut self, _enabled: bool, _speed_deg: Option<f64>) {}
-    fn set_max_iterations(&mut self, _manual: Option<u32>) {}
-    fn set_bailout_sq(&mut self, _bailout_sq: f64) {}
-    fn set_periodicity(&mut self, _enabled: bool) {}
-    fn set_solid_guess_range(&mut self, _range: usize) {}
-    fn set_coloring(&mut self, _spec: ColoringSpec) {}
-    fn set_palette_preset(&mut self, _idx: usize) {}
-    fn set_palette_procedural(&mut self, _seed: u32, _algo: PaletteAlgorithm) {}
-    fn set_palette_phase(&mut self, _phase: f32) {}
-    fn set_palette_cycling(&mut self, _enabled: bool, _speed: Option<f32>) {}
-    fn set_palette_c256(&mut self, _enabled: bool) {}
-    fn set_filter_enabled(&mut self, _id: FilterId, _enabled: bool) {}
-    fn set_edge_filter(&mut self, _enabled: bool, _mode: Option<EdgeMode>) {}
-    fn load_scene_json(&mut self, json: &str) -> Result<(), String> {
-        let scene = SceneFile::from_json(json)?;
-        self.formula = scene.state.formula;
-        self.viewport = scene.state.viewport;
-        self.angle_rad = scene.state.angle_rad;
-        self.is_julia = scene.state.mode.is_julia();
-        self.julia_seed = match scene.state.mode {
-            FractalMode::Julia { seed_re, seed_im } => Some((seed_re, seed_im)),
-            FractalMode::Parameter => None,
-        };
-        Ok(())
-    }
-    fn to_scene_json(&self) -> String {
-        String::new()
-    }
-    fn reset_view(&mut self) {
-        self.viewport = self.formula.default_viewport();
-        self.angle_rad = 0.0;
-    }
-    fn reset_full_state(&mut self) {
-        *self = Self::default();
-    }
-    fn add_line(&mut self, _item: LineItem) -> u32 {
-        0
-    }
-    fn update_line(&mut self, _id: u32, _start: OverlayPoint, _end: OverlayPoint, _alpha: f32) -> bool {
-        true
-    }
-    fn get_line(&self, _id: u32) -> Option<LineItem> {
-        None
-    }
-    fn remove_line(&mut self, _id: u32) -> bool {
-        true
-    }
-    fn clear_lines(&mut self) {}
-    fn set_subtitle(&mut self, _item: TextItem) {}
-    fn set_subtitle_slot(&mut self, _item: TextItem) {}
-    fn clear_subtitle(&mut self) {}
-    fn clear_screen(&mut self) {}
-    fn display(&mut self) {}
-    fn set_grid(&mut self, _enabled: bool) {}
-    fn notify(&mut self, _msg: String, _duration_secs: f32) {}
-    fn log_message(&mut self, _msg: String) {}
+/// Scripts run as the body of an async function, so that they can use `await` anywhere.
+fn as_async_call(source: &str) -> String {
+    format!("(async () => {{\n{source}\n}})();")
 }
 
 /// Fast event-driven dry-run computing the exact virtual-clock duration of a finite script.
@@ -225,22 +71,21 @@ fn estimate_script_duration(source: &str, localizer: &Localizer, offline: bool) 
         Rc::new(RefCell::new(Vec::new())),
         false,
     )));
-    {
-        let mut b = bridge.borrow_mut();
-        let owned = Localizer::for_locale(localizer.active_locale());
-        b.cached_locale = localizer.active_locale().to_string();
-        b.i18n_lookup = Some(Rc::new(move |key: &str| owned.text_or(key, key)));
-    }
+    bridge.borrow_mut().cached_locale = localizer.active_locale().to_string();
 
     let mut ctx = build_sandboxed_context_with_clock(offline.then(|| Rc::clone(&bridge))).ok()?;
-    let wrapped = format!("(async () => {{\n{source}\n}})();");
+    let wrapped = as_async_call(source);
     let _guard = BridgeGuard::enter(&bridge);
     ctx.eval(Source::from_bytes(wrapped.as_bytes())).ok()?;
     ctx.run_jobs().ok()?;
-    bridge.borrow_mut().queued_ops.clear();
 
-    let mut noop_host = NoopScriptHost::default();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    // The script runs on a session of its own, so that `getView` and `getScene` answer as they
+    // will during playback.
+    let mut session = SessionController::new();
+    let mut overlay = OverlayScene::new();
+    let mut host = SessionScriptHost::new(&mut session, &mut overlay);
+    bridge.borrow_mut().drain_ops(&mut host);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(MAX_DRY_RUN_MILLIS);
     for _ in 0..MAX_DRY_RUN_EVENTS {
         if std::time::Instant::now() >= deadline {
             return None;
@@ -260,94 +105,45 @@ fn estimate_script_duration(source: &str, localizer: &Localizer, offline: bool) 
         if now + dt > MAX_DRY_RUN_DURATION_SECS {
             return None;
         }
-        let completed = bridge.borrow_mut().clock.tick(dt, &mut noop_host, true);
+        let completed = {
+            let mut b = bridge.borrow_mut();
+            let completed = b.clock.tick(dt, &mut host, true);
+            b.cache_session(&host);
+            completed
+        };
         if completed.is_empty() {
             return None;
         }
         for handle in completed {
-            let res_opt = bridge.borrow_mut().pending_resolvers.remove(&handle);
+            let res_opt = bridge.borrow_mut().finish_wait(&handle);
             if let Some(resolvers) = res_opt {
                 let _ = resolvers.resolve.call(&JsValue::undefined(), &[], &mut ctx);
             }
         }
         ctx.run_jobs().ok()?;
-        bridge.borrow_mut().queued_ops.clear();
+        bridge.borrow_mut().drain_ops(&mut host);
     }
     None
 }
 
 enum HostOp {
-    SetView {
-        cx: BigFixed,
-        cy: BigFixed,
-        span_x: f64,
-        span_y: f64,
-    },
     SetViewSmooth {
         cx: BigFixed,
         cy: BigFixed,
         span_x: f64,
         span_y: f64,
     },
-    SetFormula(Formula),
-    SetUserFormula(Formula),
-    SetPlane(PlaneTransform),
-    SetJuliaMode(bool),
-    SetFastJulia(bool),
-    SetParameterMode,
-    SetJuliaSeed {
-        re: BigFixed,
-        im: BigFixed,
+    SetJuliaPreview(Option<(BigFixed, BigFixed)>),
+    SetScene {
+        label: String,
+        state: Box<SessionState>,
     },
-    SetScriptedJuliaSeed {
-        re: BigFixed,
-        im: BigFixed,
-    },
-    SetZ0Offset {
-        re: f64,
-        im: f64,
-    },
-    SetAngleRad(f64),
-    SetAutoRotate {
-        enabled: bool,
-        speed_deg: Option<f64>,
-    },
-    SetMaxIterations(Option<u32>),
-    SetBailout(f64),
-    SetPeriodicity(bool),
-    SetSolidGuessRange(usize),
-    SetColoring {
-        out_mode: Option<OutColorMode>,
-        in_mode: Option<InColorMode>,
-        out_tcolor: Option<TrueColorMode>,
-        in_tcolor: Option<TrueColorMode>,
-        de_shading: Option<bool>,
-    },
-    SetPalette {
-        preset: Option<usize>,
-        procedural: Option<(u32, PaletteAlgorithm)>,
-        phase: Option<f32>,
-        cycle_enabled: Option<bool>,
-        cycle_speed: Option<f32>,
-    },
-    SetPaletteC256(bool),
-    SetFilter {
-        id: FilterId,
-        enabled: bool,
-    },
-    SetEdgeFilter {
-        enabled: bool,
-        mode: Option<EdgeMode>,
-    },
-    LoadScene(String),
-    ResetFullState,
     AddLine(LineItem),
     RemoveLine(u32),
     ClearLines,
     SetSubtitle(TextItem),
-    ClearSubtitle,
-    ClearScreen,
-    Display,
+    ClearOverlay,
+    HideFractal(bool),
     SetGrid(bool),
     Notify {
         msg: String,
@@ -355,28 +151,26 @@ enum HostOp {
     },
 }
 
-type I18nLookupFn = Rc<dyn Fn(&str) -> String>;
-
 struct BridgeState {
     clock: VirtualClock,
     pending_resolvers: HashMap<WaitHandle, ResolvingFunctions>,
+    /// The number of the latest caption at each position.
+    captions: [u64; 3],
+    /// Captions to remove when their time is over, by position and number.
+    caption_ends: HashMap<WaitHandle, (TextAlignV, u64)>,
     queued_ops: Vec<HostOp>,
     cached_viewport: Viewport,
     cached_angle_rad: f64,
-    cached_formula: Formula,
-    /// What `setFormula("user")` selects.
-    cached_user_formula: Formula,
     cached_is_julia: bool,
     cached_julia_seed: Option<(BigFixed, BigFixed)>,
+    /// The session's settings, including the first `replayed_ops` entries of `queued_ops`.
     cached_session_state: SessionState,
+    replayed_ops: usize,
     cached_lines: HashMap<u32, LineItem>,
     next_line_id: u32,
-    letters_per_sec: f64,
-    last_text_chars: usize,
     cancel_flag: Arc<AtomicBool>,
     logs: Rc<RefCell<Vec<String>>>,
     cached_locale: String,
-    i18n_lookup: Option<I18nLookupFn>,
     is_repl: bool,
 }
 
@@ -385,39 +179,96 @@ impl BridgeState {
         Self {
             clock: VirtualClock::new(),
             pending_resolvers: HashMap::new(),
+            captions: [0; 3],
+            caption_ends: HashMap::new(),
             queued_ops: Vec::new(),
             cached_viewport: Viewport::mandelbrot_default(),
             cached_angle_rad: 0.0,
-            cached_formula: FormulaId::Mandel.into(),
-            cached_user_formula: SessionController::new().user_formula(),
             cached_is_julia: false,
             cached_julia_seed: None,
             cached_session_state: SessionState::default(),
+            replayed_ops: 0,
             cached_lines: HashMap::new(),
             next_line_id: 1,
-            letters_per_sec: 15.0,
-            last_text_chars: 0,
             cancel_flag,
             logs,
             cached_locale: String::new(),
-            i18n_lookup: None,
             is_repl,
         }
     }
 
-    fn text_sleep_duration(&self) -> f64 {
-        let rate = self.letters_per_sec.clamp(1.0, 200.0);
-        (0.5 + (self.last_text_chars as f64) / rate).clamp(0.5, 30.0)
+    /// Copies the settings of a session that has no operations waiting.
+    fn cache_session(&mut self, host: &SessionScriptHost<'_>) {
+        self.cached_viewport = host.get_viewport();
+        self.cached_angle_rad = host.get_angle_rad();
+        self.cached_is_julia = host.session.state().mode.is_julia();
+        self.cached_julia_seed = host.get_julia_seed();
+        self.cached_session_state = host.session.snapshot_with_turns();
+        self.replayed_ops = 0;
+    }
+
+    /// The settings as the script sees them, after everything it has asked for so far.
+    fn current_state(&mut self) -> &SessionState {
+        if self.replayed_ops < self.queued_ops.len() {
+            let mut session = SessionController::with_state(self.cached_session_state.clone());
+            let mut overlay = OverlayScene::new();
+            let mut next_line_id = self.next_line_id;
+            let mut host = SessionScriptHost::new(&mut session, &mut overlay);
+            for op in &self.queued_ops[self.replayed_ops..] {
+                Self::apply_op(op, &mut host, &mut next_line_id);
+            }
+            self.cached_session_state = session.snapshot_with_turns();
+            self.replayed_ops = self.queued_ops.len();
+        }
+        &self.cached_session_state
+    }
+
+    /// Shows a caption and returns its number. An empty one clears its position.
+    fn show_caption(&mut self, item: TextItem) -> u64 {
+        let latest = &mut self.captions[item.v_align as usize];
+        *latest += 1;
+        let number = *latest;
+        self.queued_ops.push(HostOp::SetSubtitle(item));
+        number
+    }
+
+    /// Ends a wait. The caller then continues the part of the script that waited.
+    fn finish_wait(&mut self, handle: &WaitHandle) -> Option<ResolvingFunctions> {
+        if let Some((position, number)) = self.caption_ends.remove(handle) {
+            if self.captions[position as usize] == number {
+                let mut nothing = TextItem::subtitle("");
+                nothing.v_align = position;
+                self.show_caption(nothing);
+            }
+        }
+        self.pending_resolvers.remove(handle)
+    }
+
+    fn set_scene(&mut self, scene: SceneFile) {
+        let state = scene.state;
+        self.cached_viewport = state.viewport.clone();
+        self.cached_angle_rad = state.angle_rad;
+        self.cached_is_julia = state.mode.is_julia();
+        self.cached_julia_seed = match &state.mode {
+            FractalMode::Julia { seed_re, seed_im } => Some((seed_re.clone(), seed_im.clone())),
+            FractalMode::Parameter => state
+                .scripted_julia_seed
+                .map(|(re, im)| (BigFixed::from_f64(re, 4), BigFixed::from_f64(im, 4))),
+        };
+        self.cached_session_state = state.clone();
+        // A scene holds every setting, so it replaces one from just before.
+        if matches!(self.queued_ops.last(), Some(HostOp::SetScene { .. })) {
+            self.queued_ops.pop();
+        }
+        self.queued_ops.push(HostOp::SetScene {
+            label: scene.meta.title.unwrap_or_else(|| "Set scene".to_string()),
+            state: Box::new(state),
+        });
+        self.replayed_ops = self.queued_ops.len();
     }
 
     fn sync_from_host(&mut self, host: &SessionScriptHost<'_>, localizer: &Localizer) {
-        self.cached_viewport = host.get_viewport();
-        self.cached_angle_rad = host.get_angle_rad();
-        self.cached_formula = host.session.state().formula.clone();
-        self.cached_user_formula = host.session.user_formula();
-        self.cached_is_julia = host.session.state().mode.is_julia();
-        self.cached_julia_seed = host.get_julia_seed();
-        self.cached_session_state = host.session.state().clone();
+        self.cache_session(host);
         self.cached_lines.clear();
         let mut max_id = 0u32;
         for line in &host.overlay.lines {
@@ -428,24 +279,9 @@ impl BridgeState {
             self.next_line_id = max_id.saturating_add(1);
         }
         let code = localizer.active_locale();
-        if self.cached_locale != code || self.i18n_lookup.is_none() {
-            let owned = Localizer::for_locale(code);
+        if self.cached_locale != code {
             self.cached_locale = code.to_string();
-            self.i18n_lookup = Some(Rc::new(move |key: &str| owned.text_or(key, key)));
         }
-    }
-
-    /// Mirrors [`ScriptHost::set_formula`] in the cached state.
-    fn select_formula(&mut self, formula: Formula) {
-        let meta = formula.meta();
-        self.cached_viewport = formula.default_viewport();
-        self.cached_angle_rad = 0.0;
-        self.cached_is_julia = meta.default_is_julia;
-        self.cached_julia_seed = match meta.default_mode() {
-            FractalMode::Julia { seed_re, seed_im } => Some((seed_re, seed_im)),
-            FractalMode::Parameter => None,
-        };
-        self.cached_formula = formula;
     }
 
     fn push_log(&mut self, msg: impl Into<String>) {
@@ -461,102 +297,17 @@ impl BridgeState {
         op: &HostOp,
         host: &mut SessionScriptHost<'_>,
         next_line_id: &mut u32,
-        logs: Option<&Rc<RefCell<Vec<String>>>>,
     ) {
         match op {
-            HostOp::SetView {
-                cx,
-                cy,
-                span_x,
-                span_y,
-            } => host.set_view(cx.clone(), cy.clone(), *span_x, *span_y),
             HostOp::SetViewSmooth {
                 cx,
                 cy,
                 span_x,
                 span_y,
             } => host.set_view_smooth(cx.clone(), cy.clone(), *span_x, *span_y),
-            HostOp::SetFormula(formula) => host.set_formula(formula.clone()),
-            HostOp::SetUserFormula(formula) => host.set_user_formula(formula.clone()),
-            HostOp::SetPlane(p) => host.set_plane(*p),
-            HostOp::SetJuliaMode(en) => host.set_julia_mode(*en),
-            HostOp::SetFastJulia(en) => host.set_fast_julia(*en),
-            HostOp::SetParameterMode => host.set_parameter_mode(),
-            HostOp::SetJuliaSeed { re, im } => host.set_julia_seed(re.clone(), im.clone()),
-            HostOp::SetScriptedJuliaSeed { re, im } => {
-                host.set_scripted_julia_seed(re.clone(), im.clone())
+            HostOp::SetScene { label, state } => {
+                host.session.apply_scene(label.clone(), (**state).clone());
             }
-            HostOp::SetZ0Offset { re, im } => host.set_z0_offset(*re, *im),
-            HostOp::SetAngleRad(a) => host.set_angle_rad(*a),
-            HostOp::SetAutoRotate { enabled, speed_deg } => {
-                host.set_auto_rotate(*enabled, *speed_deg);
-            }
-            HostOp::SetMaxIterations(m) => host.set_max_iterations(*m),
-            HostOp::SetBailout(b) => host.set_bailout_sq(*b),
-            HostOp::SetPeriodicity(p) => host.set_periodicity(*p),
-            HostOp::SetSolidGuessRange(r) => host.set_solid_guess_range(*r),
-            HostOp::SetColoring {
-                out_mode,
-                in_mode,
-                out_tcolor,
-                in_tcolor,
-                de_shading,
-            } => {
-                let mut spec = host.session.state().palette.coloring;
-                if let Some(m) = out_mode {
-                    spec.out_mode = *m;
-                }
-                if let Some(m) = in_mode {
-                    spec.in_mode = *m;
-                }
-                if let Some(m) = out_tcolor {
-                    spec.out_tcolor = *m;
-                }
-                if let Some(m) = in_tcolor {
-                    spec.in_tcolor = *m;
-                }
-                if let Some(d) = de_shading {
-                    spec.de_shading = *d;
-                }
-                host.set_coloring(spec);
-            }
-            HostOp::SetPalette {
-                preset,
-                procedural,
-                phase,
-                cycle_enabled,
-                cycle_speed,
-            } => {
-                if let Some((seed, algo)) = procedural {
-                    host.set_palette_procedural(*seed, *algo);
-                } else if let Some(idx) = preset {
-                    host.set_palette_preset(*idx);
-                }
-                if let Some(p) = phase {
-                    host.set_palette_phase(*p);
-                }
-                if let Some(en) = cycle_enabled {
-                    host.set_palette_cycling(*en, *cycle_speed);
-                } else if let Some(spd) = cycle_speed {
-                    host.session.set_palette_cycle_speed(*spd);
-                }
-            }
-            HostOp::SetPaletteC256(en) => host.set_palette_c256(*en),
-            HostOp::SetFilter { id, enabled } => host.set_filter_enabled(*id, *enabled),
-            HostOp::SetEdgeFilter { enabled, mode } => host.set_edge_filter(*enabled, *mode),
-            HostOp::LoadScene(json) => {
-                if let Err(e) = host.load_scene_json(json) {
-                    if let Some(logs) = logs {
-                        let mut l = logs.borrow_mut();
-                        if l.len() >= MAX_LOG_ENTRIES {
-                            let overflow = l.len() + 1 - MAX_LOG_ENTRIES;
-                            l.drain(0..overflow);
-                        }
-                        l.push(format!("loadScene error: {e}"));
-                    }
-                }
-            }
-            HostOp::ResetFullState => host.reset_full_state(),
             HostOp::AddLine(item) => {
                 let assigned = item.id;
                 host.overlay.add_line(item.clone());
@@ -569,9 +320,20 @@ impl BridgeState {
             }
             HostOp::ClearLines => host.clear_lines(),
             HostOp::SetSubtitle(item) => host.set_subtitle_slot(item.clone()),
-            HostOp::ClearSubtitle => host.clear_subtitle(),
-            HostOp::ClearScreen => host.clear_screen(),
-            HostOp::Display => host.display(),
+            HostOp::ClearOverlay => {
+                host.overlay.clear_lines();
+                host.overlay.clear_subtitles();
+            }
+            HostOp::HideFractal(hidden) => host.overlay.screen_blanked = *hidden,
+            HostOp::SetJuliaPreview(seed) => {
+                host.session.set_julia_explorer_mode(if seed.is_some() {
+                    JuliaExplorerMode::Pip
+                } else {
+                    JuliaExplorerMode::Off
+                });
+                let seed = seed.as_ref().map(|(re, im)| (re.to_f64(), im.to_f64()));
+                host.session.set_scripted_julia_seed(seed);
+            }
             HostOp::SetGrid(en) => host.set_grid(*en),
             HostOp::Notify { msg, duration_secs } => host.notify(msg.clone(), *duration_secs),
         }
@@ -579,17 +341,10 @@ impl BridgeState {
 
     fn drain_ops(&mut self, host: &mut SessionScriptHost<'_>) {
         let ops = std::mem::take(&mut self.queued_ops);
-        let logs = Rc::clone(&self.logs);
         for op in &ops {
-            Self::apply_op(op, host, &mut self.next_line_id, Some(&logs));
+            Self::apply_op(op, host, &mut self.next_line_id);
         }
-        self.cached_viewport = host.get_viewport();
-        self.cached_angle_rad = host.get_angle_rad();
-        self.cached_formula = host.session.state().formula.clone();
-        self.cached_user_formula = host.session.user_formula();
-        self.cached_is_julia = host.session.state().mode.is_julia();
-        self.cached_julia_seed = host.get_julia_seed();
-        self.cached_session_state = host.session.state().clone();
+        self.cache_session(host);
     }
 }
 
@@ -643,24 +398,83 @@ fn parse_bigfixed_arg(val: &JsValue, frac_limbs: usize, ctx: &mut Context) -> Js
         .map_err(|e| JsNativeError::syntax().with_message(e).into())
 }
 
-fn parse_easing(val: Option<&JsValue>, ctx: &mut Context) -> EasingKind {
-    let Some(v) = val else {
-        return EasingKind::SmoothInOut;
+/// Converts plain data from a script. Properties that are `undefined` count as left out.
+fn js_to_json(value: &JsValue, depth: usize, ctx: &mut Context) -> JsResult<Option<JsonValue>> {
+    let fail = |problem: &str| Err(JsNativeError::typ().with_message(problem.to_string()).into());
+    if depth > MAX_DATA_DEPTH {
+        return fail("The scene is nested too deeply");
+    }
+    if value.is_undefined() {
+        return Ok(None);
+    }
+    if value.is_null() {
+        return Ok(Some(JsonValue::Null));
+    }
+    if let Some(flag) = value.as_boolean() {
+        return Ok(Some(JsonValue::Bool(flag)));
+    }
+    if let Some(number) = value.as_number() {
+        return Ok(Some(JsonValue::Number(number)));
+    }
+    if let Some(text) = value.as_string() {
+        return Ok(Some(JsonValue::String(text.to_std_string_escaped())));
+    }
+    let Some(object) = value.as_object().filter(|object| !object.is_callable()) else {
+        return fail("A scene can only contain plain values, lists and objects");
     };
-    if v.is_undefined() || v.is_null() {
-        return EasingKind::SmoothInOut;
+    if object.is_array() {
+        let length = object.get(js_string!("length"), ctx)?.to_length(ctx)?;
+        if length > MAX_DATA_ENTRIES {
+            return fail("A list in the scene is too long");
+        }
+        let mut items = Vec::new();
+        for index in 0..length {
+            let item = object.get(index, ctx)?;
+            items.push(js_to_json(&item, depth + 1, ctx)?.unwrap_or(JsonValue::Null));
+        }
+        return Ok(Some(JsonValue::Array(items)));
     }
-    let s = v
-        .to_string(ctx)
-        .map(|js| js.to_std_string_escaped())
-        .unwrap_or_default();
-    match s.to_ascii_lowercase().as_str() {
-        "linear" => EasingKind::Linear,
-        "cubicinout" | "cubic_in_out" => EasingKind::CubicInOut,
-        "expoinout" | "expo_in_out" => EasingKind::ExpoInOut,
-        _ => EasingKind::SmoothInOut,
+    let keys = object.own_property_keys(ctx)?;
+    if keys.len() as u64 > MAX_DATA_ENTRIES {
+        return fail("The scene has too many settings");
     }
+    let mut entries = Vec::new();
+    for key in keys {
+        let item = object.get(key.clone(), ctx)?;
+        if let Some(item) = js_to_json(&item, depth + 1, ctx)? {
+            entries.push((key.to_string(), item));
+        }
+    }
+    Ok(Some(JsonValue::Object(entries)))
 }
+
+fn json_to_js(value: &JsonValue, ctx: &mut Context) -> JsResult<JsValue> {
+    Ok(match value {
+        JsonValue::Null => JsValue::null(),
+        JsonValue::Bool(flag) => JsValue::from(*flag),
+        JsonValue::Number(number) => JsValue::from(*number),
+        JsonValue::String(text) => js_string!(text.as_str()).into(),
+        JsonValue::Array(items) => {
+            let array = JsArray::new(ctx);
+            for item in items {
+                let item = json_to_js(item, ctx)?;
+                array.push(item, ctx)?;
+            }
+            array.into()
+        }
+        JsonValue::Object(entries) => {
+            let object = JsObject::with_object_proto(ctx.intrinsics());
+            for (key, item) in entries {
+                let item = json_to_js(item, ctx)?;
+                object.create_data_property_or_throw(js_string!(key.as_str()), item, ctx)?;
+            }
+            object.into()
+        }
+    })
+}
+
+/// The white that imported XaoS lines use too.
+const DEFAULT_LINE_COLOR: OverlayColor = OverlayColor::rgba(245, 247, 252, 235);
 
 fn parse_hex_color(s: &str) -> OverlayColor {
     let trimmed = s.trim().trim_start_matches('#');
@@ -673,71 +487,7 @@ fn parse_hex_color(s: &str) -> OverlayColor {
             return OverlayColor::rgba(r, g, b, 235);
         }
     }
-    OverlayColor::rgba(255, 225, 130, 230)
-}
-
-fn parse_overlay_points(
-    obj: &boa_engine::JsObject,
-    ctx: &mut Context,
-) -> JsResult<(OverlayPoint, OverlayPoint)> {
-    let mode = obj
-        .get(js_string!("mode"), ctx)?
-        .to_string(ctx)
-        .map(|s| s.to_std_string_escaped())
-        .unwrap_or_else(|_| "screen".to_string());
-    let x1 = obj.get(js_string!("x1"), ctx)?;
-    let y1 = obj.get(js_string!("y1"), ctx)?;
-    let x2 = obj.get(js_string!("x2"), ctx)?;
-    let y2 = obj.get(js_string!("y2"), ctx)?;
-    match mode.to_ascii_lowercase().as_str() {
-        "complex" => {
-            let p0 = OverlayPoint::Complex {
-                re: parse_bigfixed_arg(&x1, 4, ctx)?,
-                im: parse_bigfixed_arg(&y1, 4, ctx)?,
-            };
-            let p1 = OverlayPoint::Complex {
-                re: parse_bigfixed_arg(&x2, 4, ctx)?,
-                im: parse_bigfixed_arg(&y2, 4, ctx)?,
-            };
-            Ok((p0, p1))
-        }
-        "scaled" => Ok((
-            OverlayPoint::Scaled {
-                x: x1.to_number(ctx).unwrap_or(0.0),
-                y: y1.to_number(ctx).unwrap_or(0.0),
-            },
-            OverlayPoint::Scaled {
-                x: x2.to_number(ctx).unwrap_or(0.0),
-                y: y2.to_number(ctx).unwrap_or(0.0),
-            },
-        )),
-        "window" => Ok((
-            OverlayPoint::Window {
-                x: x1.to_number(ctx).unwrap_or(0.0),
-                y: y1.to_number(ctx).unwrap_or(0.0),
-            },
-            OverlayPoint::Window {
-                x: x2.to_number(ctx).unwrap_or(0.0),
-                y: y2.to_number(ctx).unwrap_or(0.0),
-            },
-        )),
-        _ => Ok((
-            OverlayPoint::Screen {
-                x: x1.to_number(ctx).unwrap_or(0.0),
-                y: y1.to_number(ctx).unwrap_or(0.0),
-            },
-            OverlayPoint::Screen {
-                x: x2.to_number(ctx).unwrap_or(0.0),
-                y: y2.to_number(ctx).unwrap_or(0.0),
-            },
-        )),
-    }
-}
-
-fn resolved_void(ctx: &mut Context) -> JsResult<JsValue> {
-    let (p, res) = JsPromise::new_pending(ctx);
-    let _ = res.resolve.call(&JsValue::undefined(), &[], ctx);
-    Ok(p.into())
+    DEFAULT_LINE_COLOR
 }
 
 fn rejected_promise(msg: &str, ctx: &mut Context) -> JsResult<JsValue> {
@@ -765,93 +515,58 @@ fn extract_rejection_reason(promise: &JsPromise, ctx: &mut Context) -> Option<St
     }
 }
 
+fn lookup_dict_string(
+    obj: &boa_engine::JsObject,
+    key: &str,
+    ctx: &mut Context,
+) -> JsResult<Option<String>> {
+    let v = obj.get(js_string!(key), ctx)?;
+    if v.is_string() {
+        Ok(Some(v.to_string(ctx)?.to_std_string_escaped()))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Text for the reader, in their language if there is a translation.
+fn localized_text(val: &JsValue, ctx: &mut Context) -> JsResult<String> {
+    if val.is_string() {
+        let text = val.to_string(ctx)?.to_std_string_escaped();
+        return with_bridge(|b| Ok(translate_caption(&b.cached_locale, &text).to_string()));
+    }
+    if let Some(obj) = val.as_object().filter(|obj| !obj.is_callable()) {
+        let locale = with_bridge(|b| Ok(b.cached_locale.clone()))?;
+        let trimmed = locale.trim().replace('_', "-");
+        let lower = trimmed.to_ascii_lowercase();
+        let primary = lower.split('-').next().unwrap_or("en");
+
+        let mut candidates: Vec<&str> = Vec::with_capacity(5);
+        for cand in [trimmed.as_str(), lower.as_str(), primary, "en", "en-US"] {
+            if !cand.is_empty() && !candidates.contains(&cand) {
+                candidates.push(cand);
+            }
+        }
+        for cand in candidates {
+            if let Some(found) = lookup_dict_string(&obj, cand, ctx)? {
+                return Ok(found);
+            }
+        }
+        for prop_key in obj.own_property_keys(ctx)? {
+            let v = obj.get(prop_key, ctx)?;
+            if v.is_string() {
+                return Ok(v.to_string(ctx)?.to_std_string_escaped());
+            }
+        }
+        return Ok(String::new());
+    }
+    Err(JsNativeError::typ()
+        .with_message("The text must be a string or an object such as { en: \"Hello\" }")
+        .into())
+}
+
 fn make_line_handle(line_id: u32, ctx: &mut Context) -> JsResult<JsValue> {
     let morph_fn = NativeFunction::from_copy_closure_with_captures(
-        |_this, args, id, ctx| {
-            let target = args
-                .get_or_undefined(0)
-                .as_object()
-                .ok_or_else(|| JsNativeError::typ().with_message("morphTo requires an object"))?;
-            let opts = args.get_or_undefined(1).as_object();
-            let duration = if let Some(ref o) = opts {
-                let dv = o.get(js_string!("duration"), ctx)?;
-                if dv.is_undefined() {
-                    1.0
-                } else {
-                    let d = dv.to_number(ctx)?;
-                    if !d.is_finite() || d < 0.0 {
-                        return Err(JsNativeError::range()
-                            .with_message("duration must be a non-negative finite number")
-                            .into());
-                    }
-                    d
-                }
-            } else {
-                1.0
-            };
-            let easing = if let Some(ref o) = opts {
-                let ev = o.get(js_string!("easing"), ctx)?;
-                parse_easing(Some(&ev), ctx)
-            } else {
-                EasingKind::SmoothInOut
-            };
-            let has_coords = !target.get(js_string!("x1"), ctx)?.is_undefined()
-                || !target.get(js_string!("y1"), ctx)?.is_undefined()
-                || !target.get(js_string!("x2"), ctx)?.is_undefined()
-                || !target.get(js_string!("y2"), ctx)?.is_undefined();
-            let end_pts_opt = if has_coords {
-                Some(parse_overlay_points(&target, ctx)?)
-            } else {
-                None
-            };
-            let end_alpha_val = target.get(js_string!("alpha"), ctx)?;
-            let end_alpha_opt = if end_alpha_val.is_undefined() {
-                None
-            } else {
-                let a = end_alpha_val.to_number(ctx)? as f32;
-                Some(if a.is_finite() { a.clamp(0.0, 1.0) } else { 1.0 })
-            };
-
-            if is_repl_bridge()? {
-                return rejected_promise(
-                    "Async clock animations are not supported in the REPL",
-                    ctx,
-                );
-            }
-
-            let (promise, resolvers) = JsPromise::new_pending(ctx);
-            let found = with_bridge(|b| {
-                let Some(cur) = b.cached_lines.get(id).cloned() else {
-                    return Ok(false);
-                };
-                let (end_p0, end_p1) = end_pts_opt
-                    .clone()
-                    .unwrap_or_else(|| (cur.start.clone(), cur.end.clone()));
-                let end_alpha = end_alpha_opt.unwrap_or(cur.alpha);
-                let h = b.clock.schedule_line_morph(
-                    *id,
-                    cur.start.clone(),
-                    cur.end.clone(),
-                    cur.alpha,
-                    end_p0.clone(),
-                    end_p1.clone(),
-                    end_alpha,
-                    duration,
-                    easing,
-                );
-                if let Some(cached) = b.cached_lines.get_mut(id) {
-                    cached.start = end_p0;
-                    cached.end = end_p1;
-                    cached.alpha = end_alpha;
-                }
-                b.pending_resolvers.insert(h, resolvers.clone());
-                Ok(true)
-            })?;
-            if !found {
-                let _ = resolvers.resolve.call(&JsValue::undefined(), &[], ctx);
-            }
-            Ok(promise.into())
-        },
+        |_this, args, id, ctx| api::morph_line(*id, args, ctx),
         line_id,
     );
 
@@ -905,27 +620,6 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
     ctx.runtime_limits_mut()
         .set_stack_size_limit(STACK_SIZE_LIMIT);
 
-    // ease.*
-    let ease_obj = ObjectInitializer::new(&mut ctx)
-        .property(js_string!("linear"), js_string!("linear"), Attribute::READONLY)
-        .property(
-            js_string!("smoothInOut"),
-            js_string!("smoothInOut"),
-            Attribute::READONLY,
-        )
-        .property(
-            js_string!("cubicInOut"),
-            js_string!("cubicInOut"),
-            Attribute::READONLY,
-        )
-        .property(
-            js_string!("expoInOut"),
-            js_string!("expoInOut"),
-            Attribute::READONLY,
-        )
-        .build();
-    ctx.register_global_property(js_string!("ease"), ease_obj, Attribute::READONLY)?;
-
     // sleep(seconds)
     let sleep_fn = NativeFunction::from_copy_closure(|_this, args, ctx| {
         if is_repl_bridge()? {
@@ -947,22 +641,6 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
         Ok(promise.into())
     });
     ctx.register_global_builtin_callable(js_string!("sleep"), 1, sleep_fn)?;
-
-    // t(key)
-    let t_fn = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let key = args
-            .get_or_undefined(0)
-            .to_string(ctx)?
-            .to_std_string_escaped();
-        let resolved = with_bridge(|b| {
-            Ok(match b.i18n_lookup {
-                Some(ref lookup) => lookup(&key),
-                None => key.clone(),
-            })
-        })?;
-        Ok(js_string!(resolved).into())
-    });
-    ctx.register_global_builtin_callable(js_string!("t"), 1, t_fn)?;
 
     // console.{log,warn,error}
     let make_log_fn = |prefix: &'static str| {
@@ -996,1062 +674,7 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
         .build();
     ctx.register_global_property(js_string!("console"), console_obj, Attribute::READONLY)?;
 
-    // xaos.*
-    let set_view = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let obj = args
-            .get_or_undefined(0)
-            .as_object()
-            .ok_or_else(|| JsNativeError::typ().with_message("setView requires an object"))?;
-        let span = obj.get(js_string!("span"), ctx)?.to_number(ctx)?;
-        if !span.is_finite() || span <= 0.0 {
-            return Err(JsNativeError::range()
-                .with_message("setView span must be a positive finite number")
-                .into());
-        }
-        let span_y_val = obj.get(js_string!("spanY"), ctx)?;
-        let span_y = if span_y_val.is_undefined() {
-            span
-        } else {
-            let sy = span_y_val.to_number(ctx)?;
-            if !sy.is_finite() || sy <= 0.0 {
-                return Err(JsNativeError::range()
-                    .with_message("setView spanY must be a positive finite number")
-                    .into());
-            }
-            sy
-        };
-        let frac = BigFixed::required_frac_limbs(span.min(span_y));
-        let cx = parse_bigfixed_arg(&obj.get(js_string!("x"), ctx)?, frac, ctx)?;
-        let cy = parse_bigfixed_arg(&obj.get(js_string!("y"), ctx)?, frac, ctx)?;
-        with_bridge(|b| {
-            b.cached_viewport = Viewport {
-                center_x: cx.clone(),
-                center_y: cy.clone(),
-                span_x: span.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN),
-                span_y: span_y.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN),
-            };
-            b.queued_ops.push(HostOp::SetView {
-                cx,
-                cy,
-                span_x: span,
-                span_y,
-            });
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let animate_view = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let obj = args
-            .get_or_undefined(0)
-            .as_object()
-            .ok_or_else(|| JsNativeError::typ().with_message("animateView requires an object"))?;
-        let span = obj.get(js_string!("span"), ctx)?.to_number(ctx)?;
-        if !span.is_finite() || span <= 0.0 {
-            return Err(JsNativeError::range()
-                .with_message("animateView span must be a positive finite number")
-                .into());
-        }
-        let span_y_val = obj.get(js_string!("spanY"), ctx)?;
-        let span_y = if span_y_val.is_undefined() {
-            span
-        } else {
-            let sy = span_y_val.to_number(ctx)?;
-            if !sy.is_finite() || sy <= 0.0 {
-                return Err(JsNativeError::range()
-                    .with_message("animateView spanY must be a positive finite number")
-                    .into());
-            }
-            sy
-        };
-        let frac = BigFixed::required_frac_limbs(span.min(span_y));
-        let cx = parse_bigfixed_arg(&obj.get(js_string!("x"), ctx)?, frac, ctx)?;
-        let cy = parse_bigfixed_arg(&obj.get(js_string!("y"), ctx)?, frac, ctx)?;
-        with_bridge(|b| {
-            b.cached_viewport = Viewport {
-                center_x: cx.clone(),
-                center_y: cy.clone(),
-                span_x: span.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN),
-                span_y: span_y.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN),
-            };
-            b.queued_ops.push(HostOp::SetViewSmooth {
-                cx,
-                cy,
-                span_x: span,
-                span_y,
-            });
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let get_view = NativeFunction::from_copy_closure(|_this, _args, ctx| {
-        let (x, y, span_x, span_y, angle_deg) = with_bridge(|b| {
-            let (xs, ys) = b.cached_viewport.format_center_coords();
-            Ok((
-                xs,
-                ys,
-                b.cached_viewport.span_x,
-                b.cached_viewport.span_y,
-                b.cached_angle_rad.to_degrees(),
-            ))
-        })?;
-        let obj = ObjectInitializer::new(ctx)
-            .property(js_string!("x"), js_string!(x), Attribute::all())
-            .property(js_string!("y"), js_string!(y), Attribute::all())
-            .property(js_string!("spanX"), JsValue::new(span_x), Attribute::all())
-            .property(js_string!("spanY"), JsValue::new(span_y), Attribute::all())
-            .property(js_string!("angleDeg"), JsValue::new(angle_deg), Attribute::all())
-            .build();
-        Ok(obj.into())
-    });
-
-    let morph_view = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let obj = args
-            .get_or_undefined(0)
-            .as_object()
-            .ok_or_else(|| JsNativeError::typ().with_message("morphView requires a target object"))?;
-        let opts = args.get_or_undefined(1).as_object();
-        let duration = if let Some(ref o) = opts {
-            let dv = o.get(js_string!("duration"), ctx)?;
-            if dv.is_undefined() {
-                2.0
-            } else {
-                let d = dv.to_number(ctx)?;
-                if !d.is_finite() || d < 0.0 {
-                    return Err(JsNativeError::range()
-                        .with_message("morphView duration must be a non-negative finite number")
-                        .into());
-                }
-                d
-            }
-        } else {
-            2.0
-        };
-        let easing = if let Some(ref o) = opts {
-            let ev = o.get(js_string!("easing"), ctx)?;
-            parse_easing(Some(&ev), ctx)
-        } else {
-            EasingKind::SmoothInOut
-        };
-        let span = obj.get(js_string!("span"), ctx)?.to_number(ctx)?;
-        if !span.is_finite() || span <= 0.0 {
-            return Err(JsNativeError::range()
-                .with_message("morphView span must be a positive finite number")
-                .into());
-        }
-        let span_y_val = obj.get(js_string!("spanY"), ctx)?;
-        let span_y = if span_y_val.is_undefined() {
-            span
-        } else {
-            let sy = span_y_val.to_number(ctx)?;
-            if !sy.is_finite() || sy <= 0.0 {
-                return Err(JsNativeError::range()
-                    .with_message("morphView spanY must be a positive finite number")
-                    .into());
-            }
-            sy
-        };
-        let frac = BigFixed::required_frac_limbs(span.min(span_y));
-        let end_x = parse_bigfixed_arg(&obj.get(js_string!("x"), ctx)?, frac, ctx)?;
-        let end_y = parse_bigfixed_arg(&obj.get(js_string!("y"), ctx)?, frac, ctx)?;
-
-        if is_repl_bridge()? {
-            return rejected_promise("morphView() is not supported in the REPL", ctx);
-        }
-        let (promise, resolvers) = JsPromise::new_pending(ctx);
-        with_bridge(|b| {
-            let start = b.cached_viewport.clone();
-            let h = b.clock.schedule_view_morph(
-                &start,
-                end_x.clone(),
-                end_y.clone(),
-                span,
-                span_y,
-                duration,
-                easing,
-            );
-            b.cached_viewport = Viewport {
-                center_x: end_x,
-                center_y: end_y,
-                span_x: span.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN),
-                span_y: span_y.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN),
-            };
-            b.pending_resolvers.insert(h, resolvers);
-            Ok(())
-        })?;
-        Ok(promise.into())
-    });
-
-    let set_formula = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let name = args
-            .get_or_undefined(0)
-            .to_string(ctx)?
-            .to_std_string_escaped();
-        with_bridge(|b| {
-            let formula = if name.trim().eq_ignore_ascii_case(Formula::USER_SHORTNAME) {
-                b.cached_user_formula.clone()
-            } else {
-                Formula::from_stored(&name, None, None)
-                    .map_err(|e| JsNativeError::error().with_message(e))?
-            };
-            b.select_formula(formula.clone());
-            b.queued_ops.push(HostOp::SetFormula(formula));
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let set_plane = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let name = args
-            .get_or_undefined(0)
-            .to_string(ctx)?
-            .to_std_string_escaped();
-        let plane = PlaneTransform::from_id(&name)
-            .ok_or_else(|| JsNativeError::error().with_message(format!("unknown plane '{name}'")))?;
-        with_bridge(|b| {
-            b.queued_ops.push(HostOp::SetPlane(plane));
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let set_param_mode = NativeFunction::from_copy_closure(|_this, _args, ctx| {
-        with_bridge(|b| {
-            if b.cached_is_julia {
-                b.cached_viewport = b.cached_formula.default_viewport();
-                b.cached_angle_rad = 0.0;
-            }
-            b.cached_is_julia = false;
-            b.cached_julia_seed = None;
-            b.queued_ops.push(HostOp::SetParameterMode);
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let set_julia_mode = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let enabled = args.get_or_undefined(0).to_boolean();
-        with_bridge(|b| {
-            let was_julia = b.cached_is_julia;
-            b.cached_is_julia = enabled;
-            if enabled && !was_julia && b.cached_julia_seed.is_none() {
-                let meta = b.cached_formula.meta();
-                b.cached_julia_seed = Some(if b.cached_viewport.zoom_factor() > 1.5 {
-                    (
-                        b.cached_viewport.center_x.clone(),
-                        b.cached_viewport.center_y.clone(),
-                    )
-                } else if meta.default_seed != (0.0, 0.0) {
-                    (
-                        BigFixed::from_f64(meta.default_seed.0, 2),
-                        BigFixed::from_f64(meta.default_seed.1, 2),
-                    )
-                } else {
-                    (BigFixed::from_f64(-0.7, 2), BigFixed::from_f64(0.27015, 2))
-                });
-            }
-            b.queued_ops.push(HostOp::SetJuliaMode(enabled));
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let set_fast_julia = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let enabled = args.get_or_undefined(0).to_boolean();
-        with_bridge(|b| {
-            b.queued_ops.push(HostOp::SetFastJulia(enabled));
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let set_julia_seed = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let obj = args
-            .get_or_undefined(0)
-            .as_object()
-            .ok_or_else(|| JsNativeError::typ().with_message("setJuliaSeed requires { re, im }"))?;
-        let re = parse_bigfixed_arg(&obj.get(js_string!("re"), ctx)?, 4, ctx)?;
-        let im = parse_bigfixed_arg(&obj.get(js_string!("im"), ctx)?, 4, ctx)?;
-        with_bridge(|b| {
-            b.cached_is_julia = true;
-            b.cached_julia_seed = Some((re.clone(), im.clone()));
-            b.queued_ops.push(HostOp::SetJuliaSeed { re, im });
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let set_julia_preview_seed = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let obj = args
-            .get_or_undefined(0)
-            .as_object()
-            .ok_or_else(|| JsNativeError::typ().with_message("setJuliaPreviewSeed requires { re, im }"))?;
-        let re = parse_bigfixed_arg(&obj.get(js_string!("re"), ctx)?, 4, ctx)?;
-        let im = parse_bigfixed_arg(&obj.get(js_string!("im"), ctx)?, 4, ctx)?;
-        with_bridge(|b| {
-            b.cached_julia_seed = Some((re.clone(), im.clone()));
-            b.queued_ops.push(HostOp::SetScriptedJuliaSeed { re, im });
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let set_z0_offset = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let re = args.get_or_undefined(0).to_number(ctx)?;
-        let im = args.get_or_undefined(1).to_number(ctx)?;
-        if !re.is_finite() || !im.is_finite() {
-            return Err(JsNativeError::range()
-                .with_message("setZ0Offset requires finite numbers")
-                .into());
-        }
-        with_bridge(|b| {
-            b.queued_ops.push(HostOp::SetZ0Offset { re, im });
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let morph_julia = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let obj = args
-            .get_or_undefined(0)
-            .as_object()
-            .ok_or_else(|| JsNativeError::typ().with_message("morphJulia requires { re, im }"))?;
-        let opts = args.get_or_undefined(1).as_object();
-        let duration = if let Some(ref o) = opts {
-            let dv = o.get(js_string!("duration"), ctx)?;
-            if dv.is_undefined() {
-                2.0
-            } else {
-                let d = dv.to_number(ctx)?;
-                if !d.is_finite() || d < 0.0 {
-                    return Err(JsNativeError::range()
-                        .with_message("morphJulia duration must be a non-negative finite number")
-                        .into());
-                }
-                d
-            }
-        } else {
-            2.0
-        };
-        let easing = if let Some(ref o) = opts {
-            let ev = o.get(js_string!("easing"), ctx)?;
-            parse_easing(Some(&ev), ctx)
-        } else {
-            EasingKind::SmoothInOut
-        };
-        let end_re = parse_bigfixed_arg(&obj.get(js_string!("re"), ctx)?, 4, ctx)?;
-        let end_im = parse_bigfixed_arg(&obj.get(js_string!("im"), ctx)?, 4, ctx)?;
-        if is_repl_bridge()? {
-            return rejected_promise("morphJulia() is not supported in the REPL", ctx);
-        }
-        let (promise, resolvers) = JsPromise::new_pending(ctx);
-        with_bridge(|b| {
-            let (sr, si) = b
-                .cached_julia_seed
-                .clone()
-                .unwrap_or_else(|| (BigFixed::zero(4), BigFixed::zero(4)));
-            let h = b
-                .clock
-                .schedule_julia_morph(sr, si, end_re.clone(), end_im.clone(), duration, easing);
-            b.cached_julia_seed = Some((end_re, end_im));
-            b.pending_resolvers.insert(h, resolvers);
-            Ok(())
-        })?;
-        Ok(promise.into())
-    });
-
-    let set_angle = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let deg = args.get_or_undefined(0).to_number(ctx)?;
-        if !deg.is_finite() {
-            return Err(JsNativeError::range()
-                .with_message("setAngle requires a finite number")
-                .into());
-        }
-        let rad = deg.to_radians();
-        with_bridge(|b| {
-            b.cached_angle_rad = rad;
-            b.queued_ops.push(HostOp::SetAngleRad(rad));
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let morph_angle = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let deg = args.get_or_undefined(0).to_number(ctx)?;
-        if !deg.is_finite() {
-            return Err(JsNativeError::range()
-                .with_message("morphAngle requires a finite angle")
-                .into());
-        }
-        let opts = args.get_or_undefined(1).as_object();
-        let duration = if let Some(ref o) = opts {
-            let dv = o.get(js_string!("duration"), ctx)?;
-            if dv.is_undefined() {
-                1.5
-            } else {
-                let d = dv.to_number(ctx)?;
-                if !d.is_finite() || d < 0.0 {
-                    return Err(JsNativeError::range()
-                        .with_message("morphAngle duration must be a non-negative finite number")
-                        .into());
-                }
-                d
-            }
-        } else {
-            1.5
-        };
-        let easing = if let Some(ref o) = opts {
-            let ev = o.get(js_string!("easing"), ctx)?;
-            parse_easing(Some(&ev), ctx)
-        } else {
-            EasingKind::SmoothInOut
-        };
-        let end_rad = deg.to_radians();
-        if is_repl_bridge()? {
-            return rejected_promise("morphAngle() is not supported in the REPL", ctx);
-        }
-        let (promise, resolvers) = JsPromise::new_pending(ctx);
-        with_bridge(|b| {
-            let start = b.cached_angle_rad;
-            let h = b.clock.schedule_angle_morph(start, end_rad, duration, easing);
-            b.cached_angle_rad = end_rad;
-            b.pending_resolvers.insert(h, resolvers);
-            Ok(())
-        })?;
-        Ok(promise.into())
-    });
-
-    let set_auto_rotate = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let enabled = args.get_or_undefined(0).to_boolean();
-        let speed_v = args.get_or_undefined(1);
-        let speed_deg = if speed_v.is_number() {
-            let s = speed_v.to_number(ctx)?;
-            if !s.is_finite() {
-                return Err(JsNativeError::range()
-                    .with_message("setAutoRotate speed must be a finite number")
-                    .into());
-            }
-            Some(s)
-        } else {
-            None
-        };
-        with_bridge(|b| {
-            b.queued_ops.push(HostOp::SetAutoRotate { enabled, speed_deg });
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let set_max_iter = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let val = args.get_or_undefined(0);
-        let manual = if val.is_null() || val.is_undefined() {
-            None
-        } else {
-            let n = val.to_number(ctx)?;
-            if !n.is_finite() {
-                return Err(JsNativeError::range()
-                    .with_message("setMaxIterations requires a finite number")
-                    .into());
-            }
-            Some(n.clamp(1.0, 1_000_000.0) as u32)
-        };
-        with_bridge(|b| {
-            b.queued_ops.push(HostOp::SetMaxIterations(manual));
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let set_bailout = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let raw = args.get_or_undefined(0).to_number(ctx)?;
-        if !raw.is_finite() {
-            return Err(JsNativeError::range()
-                .with_message("setBailout requires a finite number")
-                .into());
-        }
-        let b_sq = raw.max(0.0);
-        with_bridge(|b| {
-            b.queued_ops.push(HostOp::SetBailout(b_sq));
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let set_periodicity = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let enabled = args.get_or_undefined(0).to_boolean();
-        with_bridge(|b| {
-            b.queued_ops.push(HostOp::SetPeriodicity(enabled));
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let set_solid_guess_range = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let r = args.get_or_undefined(0).to_number(ctx)?.max(0.0) as usize;
-        with_bridge(|b| {
-            b.queued_ops.push(HostOp::SetSolidGuessRange(r));
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let set_zoom_center = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let x_val = args.get_or_undefined(0);
-        let y_val = args.get_or_undefined(1);
-        let cx = parse_bigfixed_arg(x_val, 8, ctx)?;
-        let cy = parse_bigfixed_arg(y_val, 8, ctx)?;
-        with_bridge(|b| {
-            b.clock.set_zoom_center(Some((cx, cy)));
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let set_continuous_zoom = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let dir = args.get_or_undefined(0).to_number(ctx).unwrap_or(0.0).clamp(-1.0, 1.0) as i8;
-        with_bridge(|b| {
-            b.clock.set_continuous_zoom(dir);
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let set_zoom_speed = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let mult = args.get_or_undefined(0).to_number(ctx)?;
-        if !mult.is_finite() || mult < 0.0 {
-            return Err(JsNativeError::range()
-                .with_message("setZoomSpeed requires a non-negative finite number")
-                .into());
-        }
-        with_bridge(|b| {
-            b.clock.set_zoom_speed(mult);
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let set_coloring = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let obj = args
-            .get_or_undefined(0)
-            .as_object()
-            .ok_or_else(|| JsNativeError::typ().with_message("setColoring requires an object"))?;
-        let out_v = obj.get(js_string!("out"), ctx)?;
-        let out_mode = if out_v.is_string() {
-            OutColorMode::from_shortname(&out_v.to_string(ctx)?.to_std_string_escaped())
-        } else {
-            None
-        };
-        let in_v = obj.get(js_string!("in"), ctx)?;
-        let in_mode = if in_v.is_string() {
-            InColorMode::from_shortname(&in_v.to_string(ctx)?.to_std_string_escaped())
-        } else {
-            None
-        };
-        let ot_v = obj.get(js_string!("outTrueColor"), ctx)?;
-        let out_tcolor = if ot_v.is_number() {
-            TrueColorMode::from_index(ot_v.to_number(ctx)? as usize)
-        } else {
-            None
-        };
-        let it_v = obj.get(js_string!("inTrueColor"), ctx)?;
-        let in_tcolor = if it_v.is_number() {
-            TrueColorMode::from_index(it_v.to_number(ctx)? as usize)
-        } else {
-            None
-        };
-        let de_v = obj.get(js_string!("deShading"), ctx)?;
-        let de_shading = if de_v.is_boolean() {
-            Some(de_v.to_boolean())
-        } else {
-            None
-        };
-        with_bridge(|b| {
-            b.queued_ops.push(HostOp::SetColoring {
-                out_mode,
-                in_mode,
-                out_tcolor,
-                in_tcolor,
-                de_shading,
-            });
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let set_palette = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let obj = args
-            .get_or_undefined(0)
-            .as_object()
-            .ok_or_else(|| JsNativeError::typ().with_message("setPalette requires an object"))?;
-        let preset_v = obj.get(js_string!("preset"), ctx)?;
-        let preset = if preset_v.is_number() {
-            Some(preset_v.to_number(ctx)?.max(0.0) as usize)
-        } else {
-            None
-        };
-        let algo_v = obj.get(js_string!("algo"), ctx)?;
-        let seed_v = obj.get(js_string!("seed"), ctx)?;
-        let procedural = if algo_v.is_string() || seed_v.is_number() {
-            let algo_str = if algo_v.is_string() {
-                algo_v.to_string(ctx)?.to_std_string_escaped()
-            } else {
-                "xaos-0".to_string()
-            };
-            let algo = match algo_str.to_ascii_lowercase().as_str() {
-                "xaos-1" => PaletteAlgorithm::Xaos1,
-                "xaos-2" => PaletteAlgorithm::Xaos2,
-                "oklch-harmonic" => PaletteAlgorithm::OklchHarmonic,
-                _ => PaletteAlgorithm::Xaos0,
-            };
-            let seed = if seed_v.is_number() {
-                seed_v.to_number(ctx)? as i64 as u32
-            } else {
-                1
-            };
-            Some((seed, algo))
-        } else {
-            None
-        };
-        let phase_v = obj.get(js_string!("phase"), ctx)?;
-        let phase = if phase_v.is_number() {
-            Some(phase_v.to_number(ctx)? as f32)
-        } else {
-            None
-        };
-        let cycle_en_v = obj.get(js_string!("cycleEnabled"), ctx)?;
-        let cycle_enabled = if cycle_en_v.is_boolean() {
-            Some(cycle_en_v.to_boolean())
-        } else {
-            None
-        };
-        let cycle_spd_v = obj.get(js_string!("cycleSpeed"), ctx)?;
-        let cycle_speed = if cycle_spd_v.is_number() {
-            Some(cycle_spd_v.to_number(ctx)? as f32)
-        } else {
-            None
-        };
-        with_bridge(|b| {
-            b.queued_ops.push(HostOp::SetPalette {
-                preset,
-                procedural,
-                phase,
-                cycle_enabled,
-                cycle_speed,
-            });
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let set_filter = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let name = args
-            .get_or_undefined(0)
-            .to_string(ctx)?
-            .to_std_string_escaped()
-            .to_ascii_lowercase();
-        let enabled = args.get_or_undefined(1).to_boolean();
-        if name == "palette" {
-            with_bridge(|b| {
-                b.queued_ops.push(HostOp::SetPaletteC256(enabled));
-                Ok(())
-            })?;
-        } else if name == "edge2" {
-            with_bridge(|b| {
-                b.queued_ops.push(HostOp::SetEdgeFilter {
-                    enabled,
-                    mode: Some(EdgeMode::Xaos2),
-                });
-                Ok(())
-            })?;
-        } else if name == "edge" {
-            with_bridge(|b| {
-                b.queued_ops.push(HostOp::SetEdgeFilter {
-                    enabled,
-                    mode: Some(EdgeMode::Xaos1),
-                });
-                Ok(())
-            })?;
-        } else if let Some(id) = FilterId::from_shortname(&name) {
-            with_bridge(|b| {
-                b.queued_ops.push(HostOp::SetFilter { id, enabled });
-                Ok(())
-            })?;
-        }
-        resolved_void(ctx)
-    });
-
-    let load_scene = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let json = args
-            .get_or_undefined(0)
-            .to_string(ctx)?
-            .to_std_string_escaped();
-        with_bridge(|b| {
-            if let Ok(scene) = xaos_core::scene::SceneFile::from_json(&json) {
-                b.cached_viewport = scene.state.viewport;
-                b.cached_angle_rad = scene.state.angle_rad;
-                b.cached_formula = scene.state.formula;
-                b.cached_is_julia = scene.state.mode.is_julia();
-                b.cached_julia_seed = match scene.state.mode {
-                    FractalMode::Julia { seed_re, seed_im } => Some((seed_re, seed_im)),
-                    FractalMode::Parameter => None,
-                };
-            }
-            b.queued_ops.push(HostOp::LoadScene(json));
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let to_scene_json = NativeFunction::from_copy_closure(|_this, _args, _ctx| {
-        let s = with_bridge(|b| {
-            let mut tmp_session = SessionController::with_state(b.cached_session_state.clone());
-            let mut tmp_overlay = OverlayScene::new();
-            let mut tmp_next_id = b.next_line_id;
-            let mut host = SessionScriptHost::new(&mut tmp_session, &mut tmp_overlay);
-            for op in &b.queued_ops {
-                BridgeState::apply_op(op, &mut host, &mut tmp_next_id, None);
-            }
-            Ok(host.to_scene_json())
-        })?;
-        Ok(js_string!(s).into())
-    });
-
-    let wait_complete = NativeFunction::from_copy_closure(|_this, _args, ctx| {
-        if is_repl_bridge()? {
-            return rejected_promise("waitComplete() is not supported in the REPL", ctx);
-        }
-        let (promise, resolvers) = JsPromise::new_pending(ctx);
-        with_bridge(|b| {
-            let h = b.clock.schedule_wait_complete();
-            b.pending_resolvers.insert(h, resolvers);
-            Ok(())
-        })?;
-        Ok(promise.into())
-    });
-
-    let set_user_formula = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let text = args
-            .get_or_undefined(0)
-            .to_string(ctx)?
-            .to_std_string_escaped();
-        let mut initial = UserFormula::DEFAULT_INITIAL.to_string();
-        if let Some(options) = args.get_or_undefined(1).as_object() {
-            let value = options.get(js_string!("initial"), ctx)?;
-            if !value.is_undefined() {
-                initial = value.to_string(ctx)?.to_std_string_escaped();
-            }
-        }
-        let formula = match Formula::user(&text, &initial) {
-            Ok(formula) => formula,
-            Err(e) => return rejected_promise(&format!("invalid user formula: {e}"), ctx),
-        };
-        with_bridge(|b| {
-            if b.cached_formula.as_user().is_some() {
-                b.cached_formula = formula.clone();
-            } else {
-                b.select_formula(formula.clone());
-            }
-            b.cached_user_formula = formula.clone();
-            b.queued_ops.push(HostOp::SetUserFormula(formula));
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let reset = NativeFunction::from_copy_closure(|_this, _args, ctx| {
-        with_bridge(|b| {
-            b.cached_viewport = Viewport::mandelbrot_default();
-            b.cached_formula = FormulaId::Mandel.into();
-            b.cached_angle_rad = 0.0;
-            b.cached_julia_seed = None;
-            b.cached_lines.clear();
-            b.last_text_chars = 0;
-            b.clock.reset_zoom();
-            b.queued_ops.push(HostOp::ResetFullState);
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let xaos_obj = ObjectInitializer::new(&mut ctx)
-        .function(set_view, js_string!("setView"), 1)
-        .function(animate_view, js_string!("animateView"), 1)
-        .function(get_view, js_string!("getView"), 0)
-        .function(morph_view, js_string!("morphView"), 2)
-        .function(set_formula, js_string!("setFormula"), 1)
-        .function(set_user_formula, js_string!("setUserFormula"), 1)
-        .function(set_plane, js_string!("setPlane"), 1)
-        .function(set_julia_mode, js_string!("setJuliaMode"), 1)
-        .function(set_fast_julia, js_string!("setFastJulia"), 1)
-        .function(set_param_mode, js_string!("setParameterMode"), 0)
-        .function(set_julia_seed, js_string!("setJuliaSeed"), 1)
-        .function(set_julia_preview_seed, js_string!("setJuliaPreviewSeed"), 1)
-        .function(morph_julia, js_string!("morphJulia"), 2)
-        .function(set_z0_offset, js_string!("setZ0Offset"), 2)
-        .function(set_angle, js_string!("setAngle"), 1)
-        .function(morph_angle, js_string!("morphAngle"), 2)
-        .function(set_auto_rotate, js_string!("setAutoRotate"), 2)
-        .function(set_max_iter, js_string!("setMaxIterations"), 1)
-        .function(set_bailout, js_string!("setBailout"), 1)
-        .function(set_periodicity, js_string!("setPeriodicity"), 1)
-        .function(set_solid_guess_range, js_string!("setSolidGuessRange"), 1)
-        .function(set_zoom_center, js_string!("setZoomCenter"), 2)
-        .function(set_continuous_zoom, js_string!("setContinuousZoom"), 1)
-        .function(set_zoom_speed, js_string!("setZoomSpeed"), 1)
-        .function(set_coloring, js_string!("setColoring"), 1)
-        .function(set_palette, js_string!("setPalette"), 1)
-        .function(set_filter, js_string!("setFilter"), 2)
-        .function(load_scene, js_string!("loadScene"), 1)
-        .function(to_scene_json, js_string!("toSceneJson"), 0)
-        .function(wait_complete, js_string!("waitComplete"), 0)
-        .function(reset, js_string!("reset"), 0)
-        .build();
-    ctx.register_global_property(js_string!("xaos"), xaos_obj, Attribute::READONLY)?;
-
-    // overlay.*
-    let add_line = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let obj = args
-            .get_or_undefined(0)
-            .as_object()
-            .ok_or_else(|| JsNativeError::typ().with_message("addLine requires an object"))?;
-        let (start, end) = parse_overlay_points(&obj, ctx)?;
-        let color_v = obj.get(js_string!("color"), ctx)?;
-        let color = if color_v.is_string() {
-            parse_hex_color(&color_v.to_string(ctx)?.to_std_string_escaped())
-        } else {
-            OverlayColor::rgba(255, 225, 130, 230)
-        };
-        let width_v = obj.get(js_string!("width"), ctx)?;
-        let width_px = if width_v.is_number() {
-            width_v.to_number(ctx)? as f32
-        } else {
-            2.0
-        };
-        let alpha_v = obj.get(js_string!("alpha"), ctx)?;
-        let alpha = if alpha_v.is_number() {
-            alpha_v.to_number(ctx)? as f32
-        } else {
-            1.0
-        };
-        let id = with_bridge(|b| {
-            let id = b.next_line_id;
-            b.next_line_id = b.next_line_id.saturating_add(1);
-            let item = LineItem {
-                id,
-                start,
-                end,
-                color,
-                width_px,
-                alpha,
-            };
-            b.cached_lines.insert(id, item.clone());
-            b.queued_ops.push(HostOp::AddLine(item));
-            Ok(id)
-        })?;
-        make_line_handle(id, ctx)
-    });
-
-    let clear_lines = NativeFunction::from_copy_closure(|_this, _args, _ctx| {
-        with_bridge(|b| {
-            b.cached_lines.clear();
-            b.queued_ops.push(HostOp::ClearLines);
-            Ok(JsValue::undefined())
-        })
-    });
-
-    fn lookup_dict_string(
-        obj: &boa_engine::JsObject,
-        key: &str,
-        ctx: &mut Context,
-    ) -> JsResult<Option<String>> {
-        let v = obj.get(js_string!(key), ctx)?;
-        if v.is_string() {
-            Ok(Some(v.to_string(ctx)?.to_std_string_escaped()))
-        } else {
-            Ok(None)
-        }
-    }
-
-    fn resolve_localized_text(val: &JsValue, ctx: &mut Context) -> JsResult<String> {
-        if val.is_string() {
-            return Ok(val.to_string(ctx)?.to_std_string_escaped());
-        }
-        if let Some(obj) = val.as_object() {
-            let locale = with_bridge(|b| Ok(b.cached_locale.clone()))?;
-            let trimmed = locale.trim().replace('_', "-");
-            let lower = trimmed.to_ascii_lowercase();
-            let primary = lower.split('-').next().unwrap_or("en");
-
-            let mut candidates: Vec<&str> = Vec::with_capacity(5);
-            for cand in [trimmed.as_str(), lower.as_str(), primary, "en", "en-US"] {
-                if !cand.is_empty() && !candidates.contains(&cand) {
-                    candidates.push(cand);
-                }
-            }
-            for cand in candidates {
-                if let Some(found) = lookup_dict_string(&obj, cand, ctx)? {
-                    return Ok(found);
-                }
-            }
-            for prop_key in obj.own_property_keys(ctx)? {
-                let v = obj.get(prop_key, ctx)?;
-                if v.is_string() {
-                    return Ok(v.to_string(ctx)?.to_std_string_escaped());
-                }
-            }
-            return Ok(String::new());
-        }
-        Ok(val.to_string(ctx)?.to_std_string_escaped())
-    }
-
-    let set_subtitle = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let text = resolve_localized_text(args.get_or_undefined(0), ctx)?;
-        let char_count = text.chars().count();
-        let mut item = TextItem::subtitle(text);
-        if let Some(opts) = args.get_or_undefined(1).as_object() {
-            let pos = opts.get(js_string!("pos"), ctx)?;
-            if pos.is_string() {
-                item.v_align = match pos
-                    .to_string(ctx)?
-                    .to_std_string_escaped()
-                    .to_ascii_lowercase()
-                    .as_str()
-                {
-                    "top" => TextAlignV::Top,
-                    "center" | "middle" => TextAlignV::Center,
-                    _ => TextAlignV::Bottom,
-                };
-            }
-            let align = opts.get(js_string!("align"), ctx)?;
-            if align.is_string() {
-                item.h_align = match align
-                    .to_string(ctx)?
-                    .to_std_string_escaped()
-                    .to_ascii_lowercase()
-                    .as_str()
-                {
-                    "left" => TextAlignH::Left,
-                    "right" => TextAlignH::Right,
-                    _ => TextAlignH::Center,
-                };
-            }
-            let color_v = opts.get(js_string!("color"), ctx)?;
-            if color_v.is_string() {
-                item.color = parse_hex_color(&color_v.to_string(ctx)?.to_std_string_escaped());
-            }
-            let size = opts.get(js_string!("size"), ctx)?;
-            if size.is_number() {
-                item.font_size = size.to_number(ctx)? as f32;
-            }
-            let alpha = opts.get(js_string!("alpha"), ctx)?;
-            if alpha.is_number() {
-                item.alpha = alpha.to_number(ctx)? as f32;
-            }
-        }
-        with_bridge(|b| {
-            b.last_text_chars = char_count;
-            b.queued_ops.push(HostOp::SetSubtitle(item));
-            Ok(JsValue::undefined())
-        })
-    });
-
-    let clear_subtitle = NativeFunction::from_copy_closure(|_this, _args, _ctx| {
-        with_bridge(|b| {
-            b.last_text_chars = 0;
-            b.queued_ops.push(HostOp::ClearSubtitle);
-            Ok(JsValue::undefined())
-        })
-    });
-
-    let clear_screen = NativeFunction::from_copy_closure(|_this, _args, _ctx| {
-        with_bridge(|b| {
-            b.cached_lines.clear();
-            b.last_text_chars = 0;
-            b.queued_ops.push(HostOp::ClearScreen);
-            Ok(JsValue::undefined())
-        })
-    });
-
-    let display = NativeFunction::from_copy_closure(|_this, _args, _ctx| {
-        with_bridge(|b| {
-            b.cached_lines.clear();
-            b.last_text_chars = 0;
-            b.queued_ops.push(HostOp::Display);
-            Ok(JsValue::undefined())
-        })
-    });
-
-    let set_letters_per_sec = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let rate = args.get_or_undefined(0).to_number(ctx).unwrap_or(15.0);
-        with_bridge(|b| {
-            if rate.is_finite() {
-                b.letters_per_sec = rate.clamp(1.0, 200.0);
-            }
-            Ok(JsValue::undefined())
-        })
-    });
-
-    let text_sleep_duration = NativeFunction::from_copy_closure(|_this, _args, _ctx| {
-        let dur = with_bridge(|b| Ok(b.text_sleep_duration()))?;
-        Ok(JsValue::new(dur))
-    });
-
-    let text_sleep = NativeFunction::from_copy_closure(|_this, _args, ctx| {
-        if is_repl_bridge()? {
-            return rejected_promise("textSleep() is not supported in the REPL", ctx);
-        }
-        let (promise, resolvers) = JsPromise::new_pending(ctx);
-        with_bridge(|b| {
-            let dur = b.text_sleep_duration();
-            let h = b.clock.schedule_sleep(dur);
-            b.pending_resolvers.insert(h, resolvers);
-            Ok(())
-        })?;
-        Ok(promise.into())
-    });
-
-    let set_grid = NativeFunction::from_copy_closure(|_this, args, _ctx| {
-        let enabled = args.get_or_undefined(0).to_boolean();
-        with_bridge(|b| {
-            b.queued_ops.push(HostOp::SetGrid(enabled));
-            Ok(JsValue::undefined())
-        })
-    });
-
-    let notify = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let msg = resolve_localized_text(args.get_or_undefined(0), ctx)?;
-        let dur_v = args.get_or_undefined(1);
-        let duration_secs = if dur_v.is_number() {
-            let d = dur_v.to_number(ctx)? as f32;
-            if d.is_finite() {
-                d.clamp(0.1, 60.0)
-            } else {
-                3.0
-            }
-        } else {
-            3.0
-        };
-        with_bridge(|b| {
-            b.queued_ops.push(HostOp::Notify { msg, duration_secs });
-            Ok(JsValue::undefined())
-        })
-    });
-
-    let overlay_obj = ObjectInitializer::new(&mut ctx)
-        .function(add_line, js_string!("addLine"), 1)
-        .function(clear_lines, js_string!("clearLines"), 0)
-        .function(set_subtitle, js_string!("setSubtitle"), 2)
-        .function(clear_subtitle, js_string!("clearSubtitle"), 0)
-        .function(clear_screen, js_string!("clearScreen"), 0)
-        .function(display, js_string!("display"), 0)
-        .function(set_letters_per_sec, js_string!("setLettersPerSec"), 1)
-        .function(text_sleep_duration, js_string!("textSleepDuration"), 0)
-        .function(text_sleep, js_string!("textSleep"), 0)
-        .function(set_grid, js_string!("setGrid"), 1)
-        .function(notify, js_string!("notify"), 2)
-        .build();
-    ctx.register_global_property(js_string!("overlay"), overlay_obj, Attribute::READONLY)?;
+    api::register(&mut ctx)?;
 
     Ok(ctx)
 }
@@ -2126,6 +749,11 @@ impl BoaScriptRuntime {
     }
 
     #[inline]
+    pub fn is_turning(&self) -> bool {
+        self.running && self.bridge.borrow().clock.is_turning()
+    }
+
+    #[inline]
     pub fn is_paused(&self) -> bool {
         self.bridge.borrow().clock.is_paused()
     }
@@ -2157,6 +785,11 @@ impl BoaScriptRuntime {
         self.logs.borrow().clone()
     }
 
+    /// Adds a line to the console.
+    pub fn log(&mut self, message: String) {
+        self.bridge.borrow_mut().push_log(message);
+    }
+
     pub fn clear_logs(&mut self) {
         self.logs.borrow_mut().clear();
     }
@@ -2183,10 +816,10 @@ impl BoaScriptRuntime {
         self.cancel_flag.store(true, Ordering::Release);
         let mut b = self.bridge.borrow_mut();
         b.pending_resolvers.clear();
+        b.caption_ends.clear();
         b.queued_ops.clear();
+        b.replayed_ops = 0;
         b.cached_lines.clear();
-        b.last_text_chars = 0;
-        b.letters_per_sec = 15.0;
         b.clock.reset();
         self.top_promise = None;
         self.script_ctx = None;
@@ -2231,15 +864,17 @@ impl BoaScriptRuntime {
             let mut b = self.bridge.borrow_mut();
             b.clock.reset();
             b.pending_resolvers.clear();
+            b.caption_ends.clear();
             b.queued_ops.clear();
+            b.replayed_ops = 0;
             b.cached_lines.clear();
-            b.last_text_chars = 0;
-            b.letters_per_sec = 15.0;
+            // Turns from before the script aren't its business.
+            session.forget_turns();
             let host = SessionScriptHost::new(session, overlay);
             b.sync_from_host(&host, localizer);
         }
 
-        let wrapped = format!("(async () => {{\n{src_s}\n}})();");
+        let wrapped = as_async_call(&src_s);
         let _guard = BridgeGuard::enter(&self.bridge);
         let eval_res = ctx.eval(Source::from_bytes(wrapped.as_bytes()));
         let top_promise = match eval_res {
@@ -2424,14 +1059,16 @@ impl BoaScriptRuntime {
         let completed = {
             let mut b = self.bridge.borrow_mut();
             let mut host = SessionScriptHost::new(session, overlay);
+            // Continuing the script has to see where this step's morphs ended.
+            let completed = b.clock.tick(dt_secs, &mut host, render_complete);
             b.sync_from_host(&host, localizer);
-            b.clock.tick(dt_secs, &mut host, render_complete)
+            completed
         };
 
         if !completed.is_empty() {
             let _guard = BridgeGuard::enter(&self.bridge);
             for handle in completed {
-                let res_opt = self.bridge.borrow_mut().pending_resolvers.remove(&handle);
+                let res_opt = self.bridge.borrow_mut().finish_wait(&handle);
                 if let Some(resolvers) = res_opt {
                     let _ = resolvers.resolve.call(&JsValue::undefined(), &[], ctx);
                 }
@@ -2457,6 +1094,7 @@ impl BoaScriptRuntime {
                 overlay.push_toast(msg, 5.0);
                 let mut b = self.bridge.borrow_mut();
                 b.pending_resolvers.clear();
+                b.caption_ends.clear();
                 b.clock.reset();
                 self.top_promise = None;
                 self.script_ctx = None;
@@ -2569,7 +1207,9 @@ impl BoaScriptRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use xaos_core::fractal::{Formula, FormulaId};
     use xaos_core::nav::SessionState;
+    use xaos_core::palette::{OutColorMode, TrueColorMode};
     use xaos_core::scripting::SessionRecorder;
 
     #[test]
@@ -2580,11 +1220,11 @@ mod tests {
         let loc = Localizer::for_locale("en-US");
 
         let script = r#"
-            await xaos.setFormula("mandel");
-            await xaos.setView({ x: "-0.75", y: "0", span: 2.0 });
+            xaos.selectFormula("mandel");
+            xaos.setView({ x: "-0.75", y: "0", span: 2.0 });
             await xaos.morphView(
                 { x: "-0.7436438870371587", y: "0.13182590420531197", span: 1e-12 },
-                { duration: 4.0, easing: ease.linear }
+                { duration: 4.0, easing: "linear" }
             );
             console.log("morph done");
         "#;
@@ -2645,7 +1285,7 @@ mod tests {
         );
         target.angle_rad = 25.0_f64.to_radians();
         target.palette.preset_index = 2;
-        rec.record_snapshot(1.0, &target);
+        rec.record_snapshot(1.0, &target, false);
         let js = rec.stop();
 
         let mut rt = BoaScriptRuntime::new();
@@ -2664,6 +1304,24 @@ mod tests {
         assert!((session.viewport().span_x - 1e-20).abs() < 1e-29);
         assert!((session.state().angle_rad.to_degrees() - 25.0).abs() < 1e-2);
         assert_eq!(session.state().palette.preset_index, 2);
+
+        // Played over a session with other settings, the recording ends the same.
+        target.filters.set_threed_enabled(true);
+        let mut rec = SessionRecorder::new();
+        rec.start(&target);
+        target.filters.set_threed_enabled(false);
+        target.palette.coloring.out_tcolor = TrueColorMode::Hsv;
+        target.calculation.iter_multiplier = 2.0;
+        rec.record_snapshot(0.2, &target, false);
+        let mut session = SessionController::new();
+        session.set_formula(FormulaId::Newton);
+        session.set_julia_seed(BigFixed::from_f64(0.5, 4), BigFixed::from_f64(0.5, 4));
+        session.set_palette_cycling(true);
+        run(&rec.stop(), &mut session).unwrap();
+        let json = |state: &SessionState| {
+            SceneFile::from_session_state(state.clone(), SceneMeta::default()).to_json()
+        };
+        assert_eq!(json(session.state()), json(&target));
     }
 
     #[test]
@@ -2671,18 +1329,19 @@ mod tests {
         let mut rt = BoaScriptRuntime::new();
         let mut session = SessionController::new();
         let mut overlay = OverlayScene::new();
-        let loc = Localizer::for_locale("en-US");
+        let loc = Localizer::for_locale("es");
 
         let script = r#"
-            overlay.setSubtitle(t("ui-inspector"), { pos: "bottom" });
-            const ln = overlay.addLine({ mode: "screen", x1: 0.1, y1: 0.1, x2: 0.3, y2: 0.3, alpha: 1.0 });
-            await ln.morphTo({ mode: "screen", x1: 0.5, y1: 0.5, x2: 0.9, y2: 0.9, alpha: 0.0 }, { duration: 1.0, easing: ease.linear });
+            overlay.setCaption("Undoubtedly the most famous fractal is..");
+            const ln = overlay.addLine({ from: { x: 0.1, y: 0.1 }, to: { x: 0.3, y: 0.3 }, alpha: 1.0 });
+            await ln.morphTo({ from: { x: 0.5, y: 0.5 }, to: { x: 0.9, y: 0.9 }, alpha: 0.0 }, { duration: 1.0, easing: "linear" });
         "#;
         rt.load_script("sub_line", script, &mut session, &mut overlay, &loc)
             .expect("loads");
         assert_eq!(overlay.subtitles.len(), 1);
-        assert_eq!(overlay.subtitles[0].text, loc.text("ui-inspector"));
+        assert_eq!(overlay.subtitles[0].text, "Sin lugar a dudas el fractal\nmás famoso es...");
         assert_eq!(overlay.lines.len(), 1);
+        assert_eq!(overlay.lines[0].color, parse_hex_color("#f5f7fc"), "white by default");
 
         rt.tick(0.5, &mut session, &mut overlay, &loc, true);
         assert!((overlay.lines[0].alpha - 0.5).abs() < 1e-4);
@@ -2692,29 +1351,27 @@ mod tests {
     }
 
     #[test]
-    fn boa_screen_blanking_low_iters_wait_complete_parallel_morph_and_text_sleep() {
+    fn boa_screen_blanking_low_iters_wait_complete_parallel_morph_and_caption() {
         let mut rt = BoaScriptRuntime::new();
         let mut session = SessionController::new();
         let mut overlay = OverlayScene::new();
         let loc = Localizer::for_locale("en-US");
 
         let script = r#"
-            overlay.clearScreen();
-            await xaos.setMaxIterations(7);
+            overlay.hideFractal();
+            xaos.setCalculation({ maxIterations: 7 });
             await xaos.waitComplete();
-            await xaos.setMaxIterations(9);
-            await xaos.setMaxIterations(13);
-            await xaos.setMaxIterations(14);
-            overlay.display();
-            const a = overlay.addLine({ mode: "scaled", x1: 0.0, y1: 0.5, x2: 0.5, y2: 0.5 });
-            const b = overlay.addLine({ mode: "scaled", x1: 0.5, y1: 0.5, x2: 1.0, y2: 0.5 });
+            xaos.setCalculation({ maxIterations: 9 });
+            xaos.setCalculation({ maxIterations: 14 });
+            overlay.showFractal();
+            const at = (x, y) => ({ x, y, space: "square" });
+            const a = overlay.addLine({ from: at(0, 0.5), to: at(0.5, 0.5) });
+            const b = overlay.addLine({ from: at(0.5, 0.5), to: at(1, 0.5) });
             await Promise.all([
-                a.morphTo({ mode: "scaled", x1: 0.0, y1: 0.0, x2: 0.5, y2: 0.0 }, { duration: 1.0, easing: ease.linear }),
-                b.morphTo({ mode: "scaled", x1: 0.5, y1: 1.0, x2: 1.0, y2: 1.0 }, { duration: 1.0, easing: ease.linear }),
+                a.morphTo({ from: at(0, 0), to: at(0.5, 0) }, { duration: 1.0, easing: "linear" }),
+                b.morphTo({ from: at(0.5, 1), to: at(1, 1) }, { duration: 1.0, easing: "linear" }),
             ]);
-            overlay.setLettersPerSec(10);
-            overlay.setSubtitle("1234567890", { pos: "center", align: "center" });
-            await overlay.textSleep();
+            await overlay.showCaption("123456789012345", { position: "center" });
         "#;
 
         rt.load_script("parity", script, &mut session, &mut overlay, &loc)
@@ -2743,7 +1400,7 @@ mod tests {
             other => panic!("expected Scaled points, got {other:?}"),
         }
 
-        // Complete the morph -> enters textSleep(0.5 + 10 / 10 = 1.5s).
+        // Complete the morph -> shows the caption for 0.5 + 15 / 15 = 1.5s.
         assert!(rt.tick(0.5, &mut session, &mut overlay, &loc, true));
         assert!(rt.tick(1.0, &mut session, &mut overlay, &loc, true));
         assert!(!rt.tick(0.5, &mut session, &mut overlay, &loc, true));
@@ -2757,10 +1414,9 @@ mod tests {
         let loc = Localizer::for_locale("en-US");
 
         let script = r#"
-            await xaos.setView({ x: "-0.563733", y: "-0.642253", span: 0.0193372 });
-            await xaos.setJuliaMode(true);
-            await xaos.setJuliaPreviewSeed({ re: "-0.563733", im: "-0.642253" });
-            await xaos.morphView({ x: "0", y: "0", span: 2.5 }, { duration: 2.0, easing: ease.linear });
+            xaos.setView({ x: "-0.563733", y: "-0.642253", span: 0.0193372 });
+            xaos.setJulia({ re: "-0.563733", im: "-0.642253" });
+            await xaos.morphView({ x: "0", y: "0", span: 2.5 }, { duration: 2.0, easing: "linear" });
         "#;
         rt.load_script("julia_preserve", script, &mut session, &mut overlay, &loc)
             .expect("loads");
@@ -2784,16 +1440,14 @@ mod tests {
         let mut overlay = OverlayScene::new();
         let loc = Localizer::for_locale("en-US");
 
-        // 2.0 + max(1.5, 3.0) + (0.5 + 10/10) = 6.5s
+        // 2.0 + max(1.5, 3.0) + (0.5 + 15/15) = 6.5s
         let finite_script = r#"
             await sleep(2.0);
             await Promise.all([
-                xaos.morphView({ x: "0", y: "0", span: 1.0 }, { duration: 1.5, easing: ease.linear }),
+                xaos.morphView({ x: "0", y: "0", span: 1.0 }, { duration: 1.5, easing: "linear" }),
                 sleep(3.0),
             ]);
-            overlay.setLettersPerSec(10);
-            overlay.setSubtitle("1234567890", { pos: "bottom" });
-            await overlay.textSleep();
+            await overlay.showCaption("123456789012345");
         "#;
         rt.load_script("dur_test", finite_script, &mut session, &mut overlay, &loc)
             .expect("loads");
@@ -2812,8 +1466,8 @@ mod tests {
         assert_eq!(rt.total_duration_secs(), None);
 
         // Bundled intro tutorial must report a finite positive duration and seek cleanly.
-        let intro = crate::bundled_assets::find_bundled_tutorial("intro").expect("intro");
-        rt.load_script(intro.title, intro.content, &mut session, &mut overlay, &loc)
+        let intro = crate::tutorials::find_tutorial("intro").expect("intro");
+        rt.load_script(intro.title, intro.script, &mut session, &mut overlay, &loc)
             .expect("intro loads");
         let intro_dur = rt.total_duration_secs().expect("intro has finite duration");
         assert!(intro_dur > 30.0, "expected intro duration > 30s, got {intro_dur}");
@@ -2830,8 +1484,8 @@ mod tests {
         let mut overlay = OverlayScene::new();
         let loc = Localizer::for_locale("en-US");
 
-        let mset = crate::bundled_assets::find_bundled_tutorial("mset").expect("mset");
-        rt.load_script(mset.title, mset.content, &mut session, &mut overlay, &loc)
+        let mset = crate::tutorials::find_tutorial("mset").expect("mset");
+        rt.load_script(mset.title, mset.script, &mut session, &mut overlay, &loc)
             .expect("mset loads");
         // Advance through the tutorial looking for the exact scene right after cat-nat7
         // (view centered at 0.294490997, -0.0163372737 with max_iter = 144).
@@ -2864,7 +1518,7 @@ mod tests {
         let mut overlay = OverlayScene::new();
 
         let dict_script = r#"
-            overlay.setSubtitle({ en: "Hello", es: "Hola" }, { pos: "bottom" });
+            overlay.setCaption({ en: "Hello", es: "Hola" });
         "#;
         let en_loc = Localizer::for_locale("en-US");
         let es_loc = Localizer::for_locale("es");
@@ -2884,23 +1538,21 @@ mod tests {
         assert_eq!(overlay.subtitles[0].text, "Hello");
 
         let exact_script = r#"
-            overlay.setSubtitle({ "en-US": "US", en: "Generic" }, { pos: "bottom" });
+            overlay.setCaption({ "en-US": "US", en: "Generic" });
         "#;
         rt.load_script("exact_en_us", exact_script, &mut session, &mut overlay, &en_loc)
             .expect("exact en-US loads");
         assert_eq!(overlay.subtitles[0].text, "US");
 
         let no_en_script = r#"
-            overlay.setSubtitle({ hu: "Szia" }, { pos: "bottom" });
+            overlay.setCaption({ hu: "Szia" });
         "#;
         rt.load_script("no_en", no_en_script, &mut session, &mut overlay, &en_loc)
             .expect("no-en dict loads");
         assert_eq!(overlay.subtitles[0].text, "Szia");
 
         let sleep_script = r#"
-            overlay.setLettersPerSec(10);
-            overlay.setSubtitle({ en: "Hi", es: "Hola mucho gusto amigo" }, { pos: "bottom" });
-            await overlay.textSleep();
+            await overlay.showCaption({ en: "Hi", es: "Hola mucho gusto amigo" });
         "#;
         rt.load_script("sleep_en", sleep_script, &mut session, &mut overlay, &en_loc)
             .expect("sleep en loads");
@@ -2914,18 +1566,14 @@ mod tests {
             "expected longer duration in es ({es_dur}) than en ({en_dur})"
         );
 
-        let mset = crate::bundled_assets::find_bundled_tutorial("mset").expect("mset");
-        assert!(
-            !mset.content.contains("t(\"cat-"),
-            "mset tutorial must not contain t(\"cat- lookups"
-        );
-        rt.load_script(mset.title, mset.content, &mut session, &mut overlay, &en_loc)
+        let mset = crate::tutorials::find_tutorial("mset").expect("mset");
+        rt.load_script(mset.title, mset.script, &mut session, &mut overlay, &en_loc)
             .expect("mset loads in en-US");
         assert_eq!(
             overlay.subtitles[0].text,
             "Undoubtedly the most famous fractal is.."
         );
-        rt.load_script(mset.title, mset.content, &mut session, &mut overlay, &es_loc)
+        rt.load_script(mset.title, mset.script, &mut session, &mut overlay, &es_loc)
             .expect("mset loads in es");
         assert_eq!(
             overlay.subtitles[0].text,
@@ -2933,53 +1581,59 @@ mod tests {
         );
     }
 
-    #[test]
-    fn all_tutorial_subtitle_dicts_cover_all_supported_languages() {
-        use crate::bundled_assets::BUNDLED_TUTORIALS;
-        use crate::i18n::SUPPORTED_LOCALES;
-
-        let expected_langs: Vec<&str> = SUPPORTED_LOCALES
-            .iter()
-            .map(|info| if info.code == "en-US" { "en" } else { info.code })
-            .collect();
-
-        let mut total_dicts = 0usize;
-        for tut in BUNDLED_TUTORIALS {
-            let mut rest = tut.content;
-            while let Some(idx) = rest.find("overlay.setSubtitle({\n") {
-                let after = &rest[idx + "overlay.setSubtitle({\n".len()..];
-                let end = after
-                    .find("\n}, ")
-                    .unwrap_or_else(|| panic!("unterminated subtitle dict in {}", tut.id));
-                let body = &after[..end];
-                let mut found_keys = std::collections::BTreeSet::new();
-                for line in body.lines() {
-                    let trimmed = line.trim();
-                    if let Some(after_q) = trimmed.strip_prefix('"') {
-                        if let Some((lang, _)) = after_q.split_once("\": ") {
-                            found_keys.insert(lang);
-                        }
-                    }
-                }
-                for lang in &expected_langs {
-                    assert!(
-                        found_keys.contains(lang),
-                        "tutorial {} subtitle #{} missing language '{}'",
-                        tut.id,
-                        total_dicts,
-                        lang
-                    );
-                }
-                total_dicts += 1;
-                rest = &after[end..];
+    /// Plays a script to its end, pausing wherever it waits. Returns the captions it showed.
+    fn play_to_end(name: &str, script: &str) -> std::collections::BTreeSet<String> {
+        let loc = Localizer::for_locale("en-US");
+        let mut session = SessionController::new();
+        let mut overlay = OverlayScene::new();
+        let mut rt = BoaScriptRuntime::new();
+        rt.load_script(name, script, &mut session, &mut overlay, &loc)
+            .unwrap_or_else(|problem| panic!("{name}: {problem}"));
+        let mut captions = std::collections::BTreeSet::new();
+        loop {
+            captions.extend(overlay.subtitles.iter().map(|caption| caption.text.clone()));
+            let step = rt.bridge.borrow().clock.next_event_dt().unwrap_or(0.0);
+            if !rt.tick(step, &mut session, &mut overlay, &loc, true) {
+                break;
             }
         }
-        assert!(
-            total_dicts > 750,
-            "expected >750 subtitle dicts after pruning unlinked tutorials, got {total_dicts}"
-        );
+        assert_eq!(rt.last_error(), None, "{name}");
+        captions
+    }
 
-        let mset = crate::bundled_assets::find_bundled_tutorial("mset").expect("mset");
+    #[test]
+    fn tutorials_play_to_the_end_with_captions_in_every_language() {
+        use crate::i18n::{captions_for, SUPPORTED_LOCALES};
+        use std::collections::BTreeSet;
+
+        // Formulas and command listings read the same in every language.
+        let is_code = |text: &str| {
+            text.is_empty()
+                || text.starts_with("z=")
+                || text.starts_with("\nxaos.")
+                || (text.starts_with("z^") && !text.contains(' '))
+        };
+        let players: Vec<_> = crate::tutorials::tutorials()
+            .map(|tutorial| {
+                std::thread::spawn(|| play_to_end(tutorial.path, tutorial.script))
+            })
+            .collect();
+        let mut captions = BTreeSet::new();
+        for player in players {
+            captions.extend(player.join().unwrap());
+        }
+        captions.retain(|text| !is_code(text));
+        assert!(captions.len() > 350, "only {} captions found", captions.len());
+
+        for info in SUPPORTED_LOCALES.iter().filter(|info| info.code != "en-US") {
+            let translated: BTreeSet<_> = captions_for(info.code).keys().cloned().collect();
+            let missing: Vec<_> = captions.difference(&translated).collect();
+            assert!(missing.is_empty(), "{} lacks captions: {missing:?}", info.code);
+            let unused: Vec<_> = translated.difference(&captions).collect();
+            assert!(unused.is_empty(), "{} has unused captions: {unused:?}", info.code);
+        }
+
+        let mset = crate::tutorials::find_tutorial("mset").expect("mset");
         let en_text = "Undoubtedly the most famous fractal is..";
         for code in [
             "ar", "bn", "he", "hi", "hy", "id", "is", "ja", "ko", "nl", "pl", "sk", "sr", "sv",
@@ -2989,7 +1643,7 @@ mod tests {
             let mut session = SessionController::new();
             let mut overlay = OverlayScene::new();
             let loc = Localizer::for_locale(code);
-            rt.load_script(mset.title, mset.content, &mut session, &mut overlay, &loc)
+            rt.load_script(mset.title, mset.script, &mut session, &mut overlay, &loc)
                 .unwrap_or_else(|e| panic!("mset failed in {code}: {e}"));
             assert_eq!(overlay.subtitles.len(), 1);
             assert_ne!(
@@ -3005,7 +1659,7 @@ mod tests {
         let mut overlay_tw = OverlayScene::new();
         rt.load_script(
             mset.title,
-            mset.content,
+            mset.script,
             &mut session,
             &mut overlay_zh,
             &Localizer::for_locale("zh"),
@@ -3013,7 +1667,7 @@ mod tests {
         .expect("mset loads in zh");
         rt.load_script(
             mset.title,
-            mset.content,
+            mset.script,
             &mut session,
             &mut overlay_tw,
             &Localizer::for_locale("zh-TW"),
@@ -3056,15 +1710,6 @@ mod tests {
         assert!(repl_res.is_err());
         assert!(rt.is_running());
 
-        // setUserFormula reports errors in the text as a rejected promise.
-        let uf_res = rt.eval_repl(
-            "await xaos.setUserFormula('z^^2')",
-            &mut session,
-            &mut overlay,
-            &loc,
-        );
-        assert!(uf_res.is_err_and(|e| e.contains("invalid user formula")));
-
         // Advance active script to the deferred throw.
         let still = rt.tick(0.25, &mut session, &mut overlay, &loc, true);
         assert!(!still);
@@ -3073,7 +1718,7 @@ mod tests {
         // Partial line.morphTo({ alpha: 0 }) preserves existing coordinates.
         rt.load_script(
             "line-partial",
-            "const l = overlay.addLine({ x1: 0.2, y1: 0.3, x2: 0.8, y2: 0.7 }); await l.morphTo({ alpha: 0 }, { duration: 0.2 });",
+            "const l = overlay.addLine({ from: { x: 0.2, y: 0.3 }, to: { x: 0.8, y: 0.7 } }); await l.morphTo({ alpha: 0 }, { duration: 0.2 });",
             &mut session,
             &mut overlay,
             &loc,
@@ -3105,13 +1750,11 @@ mod tests {
         rt.load_script(
             "intraturn-and-seek",
             r#"
-            await xaos.setFormula("burningship");
-            const v = xaos.getView();
-            const j = xaos.toSceneJson();
-            if (!j.includes("burningship")) { throw new Error("lazy toSceneJson missed burningship: " + j); }
-            if (Math.abs(v.spanX - 3.5) > 1e-6 && v.spanX < 1.0) { throw new Error("bad burningship span: " + v.spanX); }
-            await xaos.setFilter("palette", true);
-            await xaos.setPalette({ cycleEnabled: true, cycleSpeed: 60 });
+            xaos.selectFormula("burningship");
+            const { formula, view } = xaos.getScene();
+            if (formula !== "burningship") throw new Error("getScene missed the formula: " + formula);
+            if (view.span < 1) throw new Error("bad burningship span: " + view.span);
+            xaos.setPalette({ limitColors: true, cycleSpeed: 60 });
             await sleep(2.0);
             "#,
             &mut session,
@@ -3128,33 +1771,391 @@ mod tests {
         assert_ne!(session.state().palette.phase, p0, "seek must advance palette cycling");
     }
 
+    fn run(script: &str, session: &mut SessionController) -> Result<(), String> {
+        let loc = Localizer::for_locale("en-US");
+        let mut overlay = OverlayScene::new();
+        let mut rt = BoaScriptRuntime::new();
+        rt.load_script("test", script, session, &mut overlay, &loc)?;
+        while rt.tick(0.05, session, &mut overlay, &loc, true) {}
+        rt.last_error().map_or(Ok(()), |problem| Err(problem.to_string()))
+    }
+
     #[test]
-    fn user_formulas_can_be_set_edited_and_selected_again() {
+    fn set_scene_changes_everything_in_one_undo_step() {
+        let mut session = SessionController::new();
+        let before = session.snapshot();
+        run(
+            r##"
+            const scene = {
+                formula: "mandel3",
+                julia: { re: "0.25", im: -0.5 },
+                view: { x: "-0.75123456789012345678901234567890", y: 0, span: 1e-20 },
+                palette: { gradient: { stops: [
+                    { position: 0, color: "#000000" }, { position: 1, color: "#ff8000" } ] } },
+                filters: { edge: { strength: 1 }, emboss: undefined },
+            };
+            if (xaos.setScene(scene) !== undefined) throw new Error("setScene returned a value");
+            "##,
+            &mut session,
+        )
+        .unwrap();
+        let state = session.state();
+        assert_eq!(state.formula, FormulaId::Mandel3);
+        assert!(state.mode.is_julia() && state.filters.edge.enabled);
+        assert_eq!(state.palette.custom_spec.as_ref().unwrap().stops.len(), 2);
+        assert_eq!(state.viewport.span_x, 1e-20);
+        assert!(session.undo());
+        assert!(session.state().same_snapshot(&before));
+    }
+
+    #[test]
+    fn get_scene_sees_earlier_calls_and_finished_morphs() {
+        let mut session = SessionController::new();
+        run(
+            r#"
+            const check = (found, expected) => {
+                if (found !== expected) throw new Error(`${found} instead of ${expected}`);
+            };
+            xaos.selectFormula("burningship");
+            check(xaos.getScene().formula, "burningship");
+            xaos.setScene({ coloring: { outside: "smooth" } });
+            xaos.setCalculation({ maxIterations: 300 });
+            xaos.setScene({ rotation: { angle: 30 } });
+            const scene = xaos.getScene();
+            check(scene.formula, "burningship");
+            check(scene.coloring.outside, "smooth");
+            check(scene.calculation.maxIterations, 300);
+            check(Array.isArray(scene.filters), false);
+            await xaos.morphView({ x: "0.5", y: "0.25", span: 0.5 }, { duration: 1.03 });
+            check(xaos.getScene().view.span, 0.5);
+            check(Number(xaos.getScene().view.x), 0.5);
+
+            const saved = JSON.stringify(xaos.getScene());
+            xaos.reset();
+            xaos.setScene(JSON.parse(saved));
+            check(JSON.stringify(xaos.getScene()), saved);
+            "#,
+            &mut session,
+        )
+        .unwrap();
+        assert_eq!(session.state().formula, FormulaId::BurningShip);
+        assert_eq!(session.state().calculation.manual_max_iterations, Some(300));
+    }
+
+    #[test]
+    fn set_scene_explains_mistakes_and_then_changes_nothing() {
+        for (scene, expected) in [
+            ("{ formula: 'mandel3', view: { spam: 1 } }", "view.spam"),
+            ("{ formula: 'mandel3', view: { span: NaN } }", "view.span"),
+            ("{ formula: 'mandel3', view: () => 1 }", "plain values"),
+            ("'{}'", "must be an object"),
+            ("undefined", "must be an object"),
+            ("(() => { const a = {}; a.view = a; return a; })()", "too deeply"),
+            ("{ palette: { gradient: { stops: new Array(4e9) } } }", "too long"),
+        ] {
+            let mut session = SessionController::new();
+            let before = session.snapshot();
+            let error = run(&format!("xaos.setScene({scene});"), &mut session).unwrap_err();
+            assert!(error.contains("TypeError") && error.contains(expected), "{error}");
+            assert!(session.state().same_snapshot(&before));
+        }
+    }
+
+    #[test]
+    fn a_saved_position_gives_the_same_state_in_a_script() {
+        let mut session = SessionController::new();
+        for example in crate::bundled_assets::BUNDLED_EXAMPLES.iter().step_by(20) {
+            let position = SceneFile::from_json(example.content).unwrap();
+            run(&format!("xaos.setScene({});", example.content), &mut session).unwrap();
+            let found = SceneFile::from_session_state(session.snapshot(), position.meta.clone());
+            assert_eq!(found.to_json(), position.to_json(), "{}", example.id);
+        }
+    }
+
+    /// Runs `script` with a `check(found, expected)` function.
+    fn run_checks(script: &str) -> SessionController {
+        let mut session = SessionController::new();
+        let check = r#"
+            const check = (found, expected) => {
+                const [a, b] = [JSON.stringify(found), JSON.stringify(expected)];
+                if (a !== b) throw new Error(`${a} instead of ${b}`);
+            };
+        "#;
+        run(&format!("{check}{script}"), &mut session).unwrap();
+        session
+    }
+
+    #[test]
+    fn setters_take_their_part_of_the_scene() {
+        run_checks(
+            r##"
+            xaos.setPlane("inv-mu");
+            xaos.setZ0Offset({ re: 0.5, im: -0.25 });
+            xaos.setView({ span: 0.5 });
+            xaos.setRotation({ angle: 30 });
+            xaos.setCalculation({ maxIterations: 200, solidGuess: 4 });
+            xaos.setColoring({ outside: "truecolor", outsideTrueColor: "hsv" });
+            xaos.setPalette({ preset: "ocean-fire", cycleSpeed: 20 });
+            check(xaos.setFilters({ motionBlur: { decay: 0.25 }, edge: true }), undefined);
+            const scene = xaos.getScene();
+            check(scene.plane, "inv-mu");
+            check(scene.z0Offset, { re: 0.5, im: -0.25 });
+            check(scene.view, { x: "-0.75", y: "0", span: 0.5 });
+            check(scene.calculation.maxIterations, 200);
+            check(scene.calculation.solidGuess, 4);
+            check(scene.coloring.outsideTrueColor, "hsv");
+            check([scene.palette.preset, scene.palette.cycleSpeed], ["ocean-fire", 20]);
+            check(scene.filters.motionBlur, { decay: 0.25 });
+            check(scene.filters.edge.strength, 1);
+
+            xaos.setJulia({ re: 0.25, im: 0 });
+            check(Number(xaos.getScene().julia.re), 0.25);
+            check(xaos.getScene().view.span, 0.5);
+            xaos.setJulia(null);
+            check(xaos.getScene().julia, null);
+
+            xaos.reset();
+            const first = xaos.getScene();
+            check(first.calculation.maxIterations, null);
+            check(first.filters.edge, false);
+            xaos.setCalculation({ bailoutSquared: 9 });
+            xaos.selectFormula("newton");
+            check(xaos.getScene().formula, "newton");
+            check(xaos.getScene().calculation.bailoutSquared, 4);
+            "##,
+        );
+    }
+
+    #[test]
+    fn short_waits_take_equally_long_at_any_frame_rate() {
+        for fps in [10.0, 30.0, 60.0] {
+            let mut session = SessionController::new();
+            let mut overlay = OverlayScene::new();
+            let loc = Localizer::for_locale("en-US");
+            let mut rt = BoaScriptRuntime::new();
+            let script = "for (let i = 0; i < 100; i++) await sleep(0.02);";
+            rt.load_script("waits", script, &mut session, &mut overlay, &loc)
+                .unwrap();
+            let mut frames = 1;
+            while rt.tick(1.0 / fps, &mut session, &mut overlay, &loc, true) {
+                frames += 1;
+            }
+            let time = f64::from(frames) / fps;
+            assert!((time - 2.0).abs() <= 1.01 / fps, "{fps} fps: {time} s");
+        }
+    }
+
+    #[test]
+    fn scripts_can_type_formulas() {
+        let mut session = SessionController::new();
+        run(
+            r#"
+            const check = (found, expected) => {
+                if (found !== expected) throw new Error(`${found} instead of ${expected}`);
+            };
+            xaos.selectFormula({ expression: "z^3+c" });
+            const { formula, view, calculation } = xaos.getScene();
+            check(formula.expression, "z^3+c");
+            check(formula.initial, "0");
+            check(view.span, 5);
+            check(calculation.bailoutSquared, 4);
+
+            // Changing the text alone keeps everything else.
+            xaos.setScene({ view: { span: 1 }, calculation: { bailoutSquared: 9 } });
+            xaos.setScene({ formula: { expression: "z^4+c", initial: "c/2" } });
+            check(xaos.getScene().view.span, 1);
+            check(xaos.getScene().calculation.bailoutSquared, 9);
+            "#,
+            &mut session,
+        )
+        .unwrap();
+        assert_eq!(
+            session.state().formula,
+            Formula::user("z^4+c", "c/2").unwrap()
+        );
+    }
+
+    #[test]
+    fn new_calls_reject_mistakes() {
+        for (call, expected) in [
+            ("xaos.setView({ span: -1 })", "view.span"),
+            ("xaos.setView({}, { smoth: true })", "options.smoth"),
+            ("xaos.setColoring({ outsid: 'iter' })", "coloring.outsid"),
+            ("xaos.setFilters({ blur: true })", "filters.blur"),
+            ("xaos.setPalette({ algo: 'xaos-2', seed: 1 })", "palette.algo"),
+            ("xaos.setPlane()", "plane"),
+            ("xaos.selectFormula('nope')", "'nope'"),
+            ("xaos.selectFormula({ expression: 'z^^2' })", "formula: "),
+            ("xaos.selectFormula({ initial: '0' })", "formula.expression"),
+            ("xaos.morphView({ span: 1 }, { easing: 'fast' })", "options.easing"),
+            ("xaos.morphView({ span: 1 }, { easing: { rampIn: -1 } })", "options.easing.rampIn"),
+            ("xaos.morphJulia({ re: 0, im: 0 })", "seed to start from"),
+            ("xaos.setJuliaPreview({ re: 0 })", "seed.im"),
+            ("xaos.startZoom({ direction: 'up' })", "in, out"),
+            ("overlay.setCaption('a', { position: 'middle' })", "options.position"),
+            ("overlay.setCaption('a', { color: 'red' })", "options.color"),
+            ("overlay.setCaption(undefined)", "text"),
+            ("overlay.setGrid(1)", "setGrid"),
+            ("overlay.addLine({ from: { x: 0, y: 0 } })", "line.to"),
+            ("overlay.addLine({ from: { x: 0 }, to: { x: 0, y: 0 } })", "point.y"),
+        ] {
+            let error = run(&format!("await {call};"), &mut SessionController::new());
+            let error = error.expect_err(call);
+            assert!(error.contains("TypeError") && error.contains(expected), "{call}: {error}");
+        }
+    }
+
+    #[test]
+    fn captions_leave_when_they_have_been_read_unless_replaced() {
+        let loc = Localizer::for_locale("en-US");
+        let (mut session, mut overlay) = (SessionController::new(), OverlayScene::new());
+        let mut rt = BoaScriptRuntime::new();
+        rt.load_script(
+            "captions",
+            r##"
+            overlay.setCaption("Title", { position: "top" });
+            await overlay.showCaption("0123456789", { color: "#ff8000" });
+            overlay.showCaption("old", { duration: 1 });
+            await sleep(0.5);
+            overlay.setCaption("new");
+            await sleep(1);
+            overlay.setCaption(null);
+            await sleep(1);
+            "##,
+            &mut session,
+            &mut overlay,
+            &loc,
+        )
+        .unwrap();
+        let mut seen: Vec<Vec<String>> = Vec::new();
+        loop {
+            let now: Vec<_> = overlay.subtitles.iter().map(|item| item.text.clone()).collect();
+            if seen.last() != Some(&now) {
+                seen.push(now);
+            }
+            if !rt.tick(0.1, &mut session, &mut overlay, &loc, true) {
+                break;
+            }
+        }
+        let expected = [vec!["Title", "0123456789"], vec!["Title", "old"], vec!["Title", "new"], vec!["Title"]];
+        assert_eq!(seen, expected);
+        assert_eq!(rt.last_error(), None);
+        // 0.5 seconds and 15 letters per second.
+        let length = rt.total_duration_secs().unwrap();
+        assert!((length - (0.5 + 10.0 / 15.0 + 2.5)).abs() < 1e-9, "{length}");
+    }
+
+    #[test]
+    fn zoom_and_rotation_calls_move_the_view() {
+        let session = run_checks(
+            r#"
+            xaos.startZoom({ toward: { re: 0.25, im: 0 }, speed: 2 });
+            await sleep(3);
+            xaos.stopZoom();
+            const { span } = xaos.getScene().view;
+            check(span < 0.3 && span > 0.05, true);
+            await sleep(2);
+            const coasted = xaos.getScene().view.span;
+            check(coasted < span, true);
+            await sleep(1);
+            check(xaos.getScene().view.span, coasted);
+            await xaos.morphRotation(45, { duration: 1, easing: { rampIn: 0.2 } });
+            check(Math.round(xaos.getScene().rotation.angle), 45);
+            xaos.setView({ x: 0 }, { smooth: true });
+            check(xaos.getScene().view.x, "0");
+            "#,
+        );
+        assert!(session.state().filters.rotate.enabled);
+    }
+
+    #[test]
+    fn a_script_can_play_a_tutorial() {
+        let mut session = SessionController::new();
+        run(
+            r#"
+            await playTutorial("shared/incoloring");
+            if (xaos.getScene().coloring.inside !== "sinre2im2") throw new Error("too early");
+            xaos.setPlane("lambda");
+            "#,
+            &mut session,
+        )
+        .unwrap();
+        assert_eq!(session.state().plane, xaos_core::fractal::PlaneTransform::Lambda);
+
+        let problem = run("await playTutorial('missing');", &mut session).unwrap_err();
+        assert!(problem.contains("There is no tutorial \"missing\""), "{problem}");
+    }
+
+    #[test]
+    fn playlists_have_a_length_and_can_seek() {
+        let loc = Localizer::for_locale("en-US");
+        let mut session = SessionController::new();
+        let mut overlay = OverlayScene::new();
+        let mut rt = BoaScriptRuntime::new();
+        let list = crate::tutorials::find_tutorial("fmath").unwrap();
+        rt.load_script(list.title, list.script, &mut session, &mut overlay, &loc)
+            .unwrap();
+        let length = rt.total_duration_secs().unwrap();
+        rt.seek(length - 1.0, &mut session, &mut overlay, &loc)
+            .unwrap();
+        assert!((rt.elapsed_secs() - (length - 1.0)).abs() < 1e-6);
+        assert!(overlay.subtitles[0].text.starts_with("So many calculations"));
+    }
+
+    #[test]
+    fn rotations_turn_as_far_as_in_xaos() {
+        let loc = Localizer::for_locale("en-US");
+        // The start angle, the target and the angle halfway there.
+        for (start, end, halfway) in [
+            (200.0, 230.0, 215.0),
+            (-170.0, 170.0, 0.0),
+            (0.0, 720.0, 360.0),
+        ] {
+            let mut rt = BoaScriptRuntime::new();
+            let mut session = SessionController::new();
+            let mut overlay = OverlayScene::new();
+            let script = format!(
+                "xaos.setRotation({{ angle: {start} }});
+                 await sleep(1);
+                 xaos.setPalette({{ phase: 5 }});
+                 await xaos.morphRotation({end}, {{ duration: 1, easing: 'linear' }});
+                 console.log(Math.round(xaos.getScene().rotation.angle));
+                 await xaos.morphRotation({end} + 10, {{ duration: 1, easing: 'linear' }});"
+            );
+            rt.load_script("turn", script, &mut session, &mut overlay, &loc)
+                .unwrap();
+            rt.tick(1.0, &mut session, &mut overlay, &loc, true);
+            let mut angle_after = |dt| {
+                rt.tick(dt, &mut session, &mut overlay, &loc, true);
+                session.unwrapped_angle_rad().to_degrees()
+            };
+            assert!(
+                (angle_after(0.5) - halfway).abs() < 1e-6,
+                "{start} to {end}"
+            );
+            assert!((angle_after(0.5) - end).abs() < 1e-6);
+            assert!((angle_after(0.5) - end - 5.0).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn a_preview_ends_when_a_script_switches_to_a_julia_set() {
         let mut rt = BoaScriptRuntime::new();
         let mut session = SessionController::new();
         let mut overlay = OverlayScene::new();
         let loc = Localizer::for_locale("en-US");
-        let mut run = |code: &str, session: &mut SessionController| {
-            rt.eval_repl(code, session, &mut overlay, &loc).unwrap()
-        };
-        let user = |f: &str, initial: &str| Formula::user(f, initial).unwrap();
-
-        run("await xaos.setUserFormula('z^2+c')", &mut session);
-        assert_eq!(session.state().formula, user("z^2+c", "0"));
-        assert_eq!(session.state().viewport.span_x, 5.0);
-
-        run(
-            "await xaos.setView({ x: 0.25, y: 0, span: 0.5 }); \
-             await xaos.setUserFormula('z^3+c', { initial: 'c' })",
-            &mut session,
-        );
-        assert_eq!(session.state().formula, user("z^3+c", "c"));
-        assert_eq!(session.state().viewport.span_x, 0.5);
-
-        run("await xaos.setFormula('newton')", &mut session);
-        assert_eq!(session.state().formula, FormulaId::Newton);
-        run("await xaos.setFormula('user')", &mut session);
-        assert_eq!(session.state().formula, user("z^3+c", "c"));
-        assert_eq!(session.state().viewport.span_x, 5.0);
+        let script = "xaos.setJuliaPreview({ re: 0, im: 1 });
+            await sleep(1);
+            xaos.setScene({ julia: { re: 0, im: 1 } });
+            await sleep(1);
+            xaos.setScene({ julia: null });
+            await sleep(1);";
+        rt.load_script("preview", script, &mut session, &mut overlay, &loc)
+            .unwrap();
+        assert_eq!(session.state().julia_explorer_mode, JuliaExplorerMode::Pip);
+        for _ in 0..2 {
+            rt.tick(1.0, &mut session, &mut overlay, &loc, true);
+            assert_eq!(session.state().julia_explorer_mode, JuliaExplorerMode::Off);
+        }
     }
 }

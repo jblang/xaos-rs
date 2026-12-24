@@ -1,0 +1,124 @@
+// Triceratops and Catseye fractals
+// Based on XaoS tutorial/trice.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption("Triceratops and Catseye fractals", { position: "center", duration: 3 });
+
+xaos.setScene({
+  view: { x: -0.5632, y: -0.00595, span: 2.428 },
+  palette: { random: { algorithm: "xaos-2", seed: 974867599 }, phase: 3, limitColors: true },
+});
+overlay.showFractal();
+await overlay.showCaption("If you change the bailout value", { duration: 3 });
+
+xaos.setPalette({ preset: "xaos", phase: 0 });
+await overlay.showCaption("of an escape-time fractal", { duration: 3 });
+await overlay.showCaption("to a smaller value,", { duration: 3 });
+
+xaos.setCalculation({ bailoutSquared: 1 });
+await overlay.showCaption("you will get an other fractal.", { duration: 3.5 });
+
+overlay.setCaption("With this method we can get");
+await xaos.morphView(
+  { x: 0.2962971, y: -0.01739749, span: 0.00162261 },
+  { duration: 3.5, easing: "linear" }
+);
+
+xaos.setCalculation({ maxIterations: 1000 });
+await overlay.showCaption("very interesting patterns", { duration: 3 });
+
+xaos.setScene({
+  view: { x: -0.5632, y: -0.00595, span: 2.428 },
+  calculation: { maxIterations: 800 },
+});
+overlay.setCaption("with separate areas of one color.");
+await xaos.morphView(
+  { x: -0.79852004338, y: 0.16597586052, span: 6.51282e-7 },
+  { duration: 6, easing: "linear" }
+);
+await sleep(2);
+
+xaos.setScene({
+  formula: "trice",
+  view: { x: 0.04141, y: 0.0715, span: 2.422, spanY: 4.36 },
+  calculation: { maxIterations: 170, bailoutSquared: 4 },
+  palette: { random: { algorithm: "xaos-0", seed: 1814919022 } },
+});
+await overlay.showCaption("The Triceratops fractal", { duration: 3.5 });
+
+overlay.setCaption("is also made with this method.");
+await xaos.morphView(
+  { x: 0.295245, y: 0.1022278, span: 0.00136492, spanY: 0.00245708 },
+  { duration: 5, easing: "linear" }
+);
+await sleep(2);
+
+xaos.setCalculation({ maxIterations: 1000 });
+await overlay.showCaption("Many similar pictures can be", { duration: 3 });
+
+overlay.setCaption("made of Triceratops.");
+await xaos.morphView(
+  { x: 0.29560558256862, y: 0.10265658338044, span: 1.25997e-10, spanY: 2.26815e-10 },
+  { duration: 6, easing: "linear" }
+);
+await sleep(3);
+
+xaos.setScene({
+  formula: "catseye",
+  view: { x: 0.09452, y: 0.06434, span: 2.747, spanY: 4.945 },
+  rotation: { angle: 90.97 },
+  calculation: { maxIterations: 170 },
+  palette: { random: { algorithm: "xaos-1", seed: 1935120149 } },
+});
+await overlay.showCaption("The Catseye fractal", { duration: 3 });
+
+overlay.setCaption("is like an eye of a cat.");
+await xaos.morphView(
+  { x: 0.56456577513, y: -0.832734519159, span: 1.28241e-8, spanY: 2.30853e-8 },
+  { duration: 6, easing: "linear" }
+);
+await sleep(2);
+
+xaos.setScene({
+  view: { x: 0.02017, y: -0.07466, span: 4.721, spanY: 8.499 },
+  rotation: { angle: 0 },
+});
+await overlay.showCaption("But if we raise the bailout value...", { duration: 3.5 });
+
+xaos.setCalculation({ bailoutSquared: 16 });
+await overlay.showCaption("...we get a more interesting fractal...", { duration: 3.5 });
+
+xaos.setCalculation({ maxIterations: 500 });
+overlay.setCaption("...with bubbles...");
+await xaos.morphView(
+  { x: 0.406444922, y: 1.14602861, span: 0.0000218542, spanY: 0.000039343 },
+  { duration: 6, easing: "linear" }
+);
+await sleep(2);
+
+xaos.setScene({
+  julia: { re: 0.944895940589, im: -2.757462258912 },
+  view: { x: 1.542, y: -0.8268, span: 1.328, spanY: 2.391 },
+});
+overlay.setCaption("...and beautiful Julias.");
+await sleep(3);
+
+for (const scene of [
+  {
+    julia: { re: 0.986276535681, im: -2.832822174303 },
+    view: { x: 0.3128, y: -0.03694, span: 4.642, spanY: 8.358 },
+  },
+  { julia: { re: 0.98685964057, im: 0.125585440687 } },
+  {
+    julia: { re: -0.965696139804, im: 2.72592670768 },
+    view: { x: 1.6043, y: -0.77232, span: 0.66467, spanY: 1.1967 },
+  },
+]) {
+  xaos.setScene(scene);
+  await sleep(3);
+}
+
+overlay.clear();

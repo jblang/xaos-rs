@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Spiral",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/spiral.xpf"
+  },
+  "formula": "mandel3",
+  "julia": {
+    "re": "0.062415825408122496282",
+    "im": "-0.77685069099231027928"
+  },
+  "plane": "mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "0.0070184",
+    "y": "0.003958",
+    "span": 0.13512
+  },
+  "rotation": {
+    "angle": 0,
+    "speed": 0,
+    "quality": "bilinear"
+  },
+  "calculation": {
+    "maxIterations": 590,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter",
+    "inside": "zero",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "preset": "xaos",
+    "interpolation": "srgb",
+    "phase": 34,
+    "cycleSpeed": 45,
+    "limitColors": true
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

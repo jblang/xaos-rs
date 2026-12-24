@@ -239,7 +239,7 @@ A full line-by-line review was conducted across six subsystems:
 ### 2.5 Odd-degree Multibrot Julia symmetry corruption
 
 - **Files:** `crates/xaos-core/src/fractal/symmetry.rs:99-116`, `crates/xaos-core/src/fractal/julia_preview.rs:221-257`
-- **Issue:** `Mandel3`, `Mandel5`, and `Mandel9` Julia sets falsely declare `origin_point = Some((0.0, 0.0))`. For odd powers $p \in \{3, 5, 9\}$ and $c \ne 0$, $(-z)^p + c = -z^p + c \ne \pm(z^p + c)$ (counterexample: `Mandel3`, $c = 0.5$, $z_0 = +1$ escapes at iter 3 while $z_0 = -1$ converges). `JuliaPreviewRenderer` mirrors the top half 180° onto the bottom half, corrupting every non-zero odd-degree Multibrot Julia preview.
+- **Issue:** `Mandel3`, `Mandel5`, and `Mandel9` Julia sets falsely declare `origin_point = Some((0.0, 0.0))`. For odd powers $`p \in \{3, 5, 9\}`$ and $c \ne 0$, $(-z)^p + c = -z^p + c \ne \pm(z^p + c)$ (counterexample: `Mandel3`, $c = 0.5$, $z_0 = +1$ escapes at iter 3 while $z_0 = -1$ converges). `JuliaPreviewRenderer` mirrors the top half 180° onto the bottom half, corrupting every non-zero odd-degree Multibrot Julia preview.
 - **Zero-regression fix:**
   - Even degrees (`Mandel | Mandel4 | Mandel6`): keep `origin_point = Some((0.0, 0.0))` when plane preserves origin, `x_axis` when `seed_is_real`.
   - Odd degrees (`Mandel3 | Mandel5 | Mandel9`): `x_axis` when `seed_is_real`, `y_axis` when `seed_re.is_zero()` and plane preserves imaginary-axis reflection, `origin_point` **only** when `seed_re.is_zero() && seed_im.is_zero()`.
@@ -497,7 +497,7 @@ cargo run --release -- --speedtest
 All phases (0–6) landed in commit `7ede824` (*Implement code review remediation across core and desktop (Phases 0-6)*, 84 files changed, `+3,694 / -15,963` including this plan and removing 7 unlinked bundled tutorials). Follow-up findings are tracked and implemented in [code-review-remediation-2.md](code-review-follow-up.md).
 
 - **Phase 0:** Worker pool bounds/fallback/panic safety, render-thread shutdown condvar race fix, isolated Boa REPL bridge & async rejection tracking, JSON nesting limit, palette stop guard, filter `NaN`/dimension checks, and bookmark sync.
-- **Phase 1:** Julia `z_minus_z0` rebasing, $u$-space Zhuoran checks, rescaled perturbation guards, `NaN`-propagating lanes, BLA norm bounds, and `BigFixed` overflow/normalization fixes.
+- **Phase 1:** Julia `z_minus_z0` rebasing, $`u`$-space Zhuoran checks, rescaled perturbation guards, `NaN`-propagating lanes, BLA norm bounds, and `BigFixed` overflow/normalization fixes.
 - **Phase 2:** Zoom scheduler/aux/cancel fixes, DP `pair_symmetric_slots` mirror bounds, `btrace` real-axis seeding, `BigFixed::is_zero`, and XaoS formula/periodicity/pole parity fixes.
 - **Phase 3:** `ThreeD` interior height & bottom anchoring, symmetric `EdgeMode::Xaos1`, `Starfield` wrap, temporal blur reset, `SmoothLog` threshold, cycle-mod precision, and `.pal` line-0 `interior_rgb` preservation.
 - **Phase 4:** Navigation/snapshot/URL/bookmark fixes, Liang-Barsky overlay clipping, scripting recorder & focus-gating fixes, prefs locale reset, and `--no-default-features` `cfg` gating.

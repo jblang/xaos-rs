@@ -234,12 +234,12 @@ impl InspectorSection for EffectsStackSection {
             }
             if cfg.stereogram.enabled {
                 ui.add(
-                    Slider::new(&mut cfg.stereogram.eye_separation_px, 40.0_f32..=240.0_f32)
+                    Slider::new(&mut cfg.stereogram.eye_separation_px, 40.0_f32..=800.0_f32)
                         .text(loc.text_or("effects-eye-sep", "Eye Sep"))
                         .suffix(" px"),
                 );
                 ui.add(
-                    Slider::new(&mut cfg.stereogram.depth_scale, 0.05_f32..=0.85_f32)
+                    Slider::new(&mut cfg.stereogram.depth_scale, 0.1_f32..=4.0_f32)
                         .text(loc.text_or("effects-depth", "Depth")),
                 );
                 ui.horizontal(|ui| {

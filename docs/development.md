@@ -16,6 +16,19 @@ How to change `xaos-rs` safely: the rules the code depends on, worked examples f
 
 Each rule exists because breaking it caused, or would cause, a bug that the compiler can't catch.
 
+### Complexity must earn its place
+
+The engine exists to zoom deeper, faster and with more formulas. Complexity that serves one of those three is probably worth having. Complexity that serves none of them needs a stronger case: try the obvious way first, and keep the complex one only if the obvious way was observed to fall short.
+
+Either way, complexity must be contained and understandable:
+
+- **Contained:** keep a mechanism in one module behind a small interface, so the code around it can be read without knowing how it works. The [worker pool](../crates/xaos-core/src/zoom/worker_pool.rs) is the model: callers see a parallel loop and never touch its `unsafe` code.
+- **Shared:** logic that the studio, scripts and any later interface all need lives once, below all of them. A new way to drive the engine reuses that code and doesn't get a copy.
+- **Understandable:** say at the top of the module what the obvious way is, which goal the mechanism serves and what it costs. A reader new to Rust and to the algorithm should learn why it exists before reading how it works.
+- **Recorded:** when an alternative was tried, keep the measurement or failing case in the plan for the work.
+
+Existing mechanisms are checked against this in the [complexity register](plans/guided-code-review-and-rust-learning.md#complexity-register). Removing a mechanism that can't show its worth is a valid result.
+
 ### Session state reaches several places
 
 `SessionState` is copied, compared, saved and replayed by separate hand-written code. A new field compiles without any of it, then disappears on save or undo. Decide what each destination should do:
@@ -106,21 +119,27 @@ Start with a similar feature and follow it through the [module map](architecture
 
 For new text, add the key to every [`main.ftl`](../crates/xaos-desktop/locales) and look it up with an English fallback, such as `text_or("export-cancel", "Cancel export")`.
 
+Tutorials contain English captions. Each other language translates them in `locales/<code>/tutorials.json`, where the English text is the key. When you change a caption, change the key in all 28 files. A test reports missing and unused captions.
+
 For a new locale:
 
-1. In [i18n/mod.rs](../crates/xaos-desktop/src/i18n/mod.rs), add it to `SUPPORTED_LOCALES`, `ftl_source_for` and `normalize_locale`. Match regional and script variants, such as `zh-Hant`, before the plain language.
+1. In [i18n/mod.rs](../crates/xaos-desktop/src/i18n/mod.rs), add it to `SUPPORTED_LOCALES`, `ftl_source_for`, `captions_source_for` and `normalize_locale`. Match regional and script variants, such as `zh-Hant`, before the plain language.
 2. Translate every key. Add a system font in `install_fallback_fonts` if the script needs one, and check right-to-left layout where it applies.
 3. Add the language to every [tutorial subtitle](#tutorial-subtitles).
 4. Run `./dev test i18n` and `./dev test bundled_assets`. Switch languages in the running app. On macOS, `MenuBarController::rebuild` must refresh the native menu.
 
 ### Tutorial subtitles
 
-Subtitles are JavaScript dictionaries passed to `overlay.setSubtitle`. The renderer doesn't wrap lines, so keep explicit `\n` breaks. Aim for 35–45 characters per line, or 16–24 for Chinese, Japanese and Korean. Include all 29 languages, using `"en"` for `en-US`. A test checks coverage. It can't check fit, so view changed subtitles in the app.
+Tutorials contain English captions. Each other language has a `locales/<code>/tutorials.json` that maps the exact English text to its translation, so update all of them when a caption changes. The renderer doesn't wrap lines, so keep explicit `\n` breaks. Aim for 35–45 characters per line, or 16–24 for Chinese, Japanese and Korean. A test plays every tutorial and checks that each caption has all translations and that none are unused. It can't check fit, so view changed captions in the app.
+
+### Add or change a tutorial
+
+Tutorials are ordinary scripts in [assets/tutorials](../crates/xaos-desktop/assets/tutorials). Add a new one to the menu in [tutorials.rs](../crates/xaos-desktop/src/tutorials.rs). Its folder and file are named after the menu group and title, which a test checks. The ids in the menu connect it to its command and the translations of its title, so keep them when you rename a tutorial. Start each with `xaos.reset()`, since `playTutorial` can run it after another. Put a part that several tutorials play in `shared/`.
 
 ### Extend the JavaScript API
 
-1. For a state change, trace `setPalette` from its Boa registration through `HostOp` in [boa_runtime.rs](../crates/xaos-desktop/src/scripting/boa_runtime.rs) to [the session host](../crates/xaos-core/src/scripting/host.rs). Check the dry-run host, console and [recorder](../crates/xaos-core/src/scripting/recorder.rs).
-2. Update [the declarations](../types/xaos.d.ts) and [scripting examples](user-guide.md#scenes-and-scripting). For asynchronous actions, check virtual time, seeking and offline replay. The console rejects calls that wait.
+1. For a new setting, add it to the [scene dictionary](../crates/xaos-core/src/scene/dictionary.rs) and the [scene declarations](../types/scene.d.ts). `setScene`, the setter for that section, saved positions and [recordings](../crates/xaos-core/src/scripting/recorder.rs) then support it. For a new action, follow `morphView` from its registration in [api.rs](../crates/xaos-desktop/src/scripting/boa_runtime/api.rs) to the [clock](../crates/xaos-core/src/scripting/clock.rs), or `hideFractal` through `HostOp` in [boa_runtime.rs](../crates/xaos-desktop/src/scripting/boa_runtime.rs).
+2. Update [the declarations](../types/xaos.d.ts) and [scripting examples](user-guide.md#positions-and-scripting). For asynchronous actions, check virtual time, seeking and offline replay. The console rejects calls that wait.
 3. Run `./dev test scripting` and `./dev smoke`. Try the call with `./dev run eval` for synchronous expressions or `./dev run --script tour.js` for a saved script. Check that the GUI still builds without scripting.
 
 ### Change export output
@@ -191,8 +210,8 @@ Investigate slower or noisy rows together with image parity, allocations and CPU
 
 ## Generated files
 
-- **Icon:** `./dev icon "path/to/saved.xaos.json"` renders both sizes, then replaces the bundled scene and PNGs. `./dev icon` alone regenerates them from the bundled scene. Check the 1024×1024 square and the padded transparent version, then rebuild the desktop binary.
-- **Examples and tutorials:** `python3 tools/convert_xaos_assets.py` clears and rebuilds the example JSON, the tutorial scripts and `bundled_assets.rs`. Put lasting changes in the generator. It reads existing subtitle translations first. Afterwards check that the unit tests in `bundled_assets.rs`, the pruned tutorial lists and the subtitle test thresholds survived.
+- **Icon:** `./dev icon "path/to/saved.xaos"` renders both sizes, then replaces the bundled scene and PNGs. `./dev icon` alone regenerates them from the bundled scene. Check the 1024×1024 square and the padded transparent version, then rebuild the desktop binary.
+- **Examples:** the positions in `assets/examples/` are ordinary files now. They match what the [importer](../crates/xaos-core/src/xaos_files/mod.rs) makes of XaoS's `.xpf` files. To add one, run `./dev run convert FILE.xpf -o FILE.xaos`, add a `meta` title and author, and list it in `bundled_assets.rs`.
 - **Locales:** Never run `python3 tools/import_xaos_i18n.py` against the live `locales/` folder. It cuts `en-US/main.ftl` down to an old subset and restores keys that the tests reject. Import into a disposable folder and merge by hand.
 - **Credits:** `./dev credits` keeps the local introduction and copies the upstream list from the Contributors heading onward. Review the change to [CREDITS.md](../CREDITS.md).
 
@@ -214,6 +233,7 @@ Put each fact in one place and link to it:
 | Document | Owns |
 | --- | --- |
 | [README](../README.md) | First launch and a short introduction |
+| [Changelog](../CHANGELOG.md) | Features on `main` by the day they arrived. Add an entry when a feature merges |
 | [User guide](user-guide.md) | Controls, CLI options, scenes, scripting and export for users |
 | [Formula reference](formulas.md) | Exact equations, start and stop rules, and the capability table |
 | [Algorithm guide](algorithms.md) | The mathematics behind each algorithm, without file paths or memory layouts |
@@ -235,3 +255,5 @@ Keep the style consistent:
 - Name plans by subject, without numbers. Start each with a `- **Status:**` line whose first words are `Open`, `Planned`, `Partially completed` or `Completed`, with any detail in parentheses. Completed plans move to `plans/complete/`. Leave their designs and results as written, but keep their links working.
 
 `./dev docs` checks links to files and headings, plan titles, status, location and index rows, table math, `$$` blocks and Mermaid labels. It doesn't check external links. In math, write `\lvert` instead of `|` inside tables, put blank lines around `$$` blocks, and leave no spaces just inside `$...$`. Quote Mermaid labels that contain brackets.
+
+GitHub drops backslashes before punctuation in plain `$...$` and `$$...$$` math, which breaks commands such as `\,` and `\{`. Write display math in a `math` code block. Write inline math that contains such a command, `*`, or touches a word or hyphen as ``$`...`$``. Use `\mathrm{name}` instead of `\operatorname{name}`. For display math inside a list item, put ``$`\displaystyle ...`$`` in its own paragraph.

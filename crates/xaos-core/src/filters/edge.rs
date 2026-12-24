@@ -24,21 +24,37 @@
 //! Edge detection sample-space filter supporting XaoS's discrete `edge` & `edge2`
 //! modes plus a smooth continuous-potential Scharr gradient magnitude mode.
 
-use crate::palette::{pack_rgb, FractalSample, TrueColor};
+use crate::palette::{pack_rgb, TrueColor};
 use crate::zoom::WorkerPool;
 
 use super::{compute_log_height_plane, EdgeConfig, EdgeMode, FilterId, SampleBufferView, SampleFilter};
 
 pub struct EdgeFilter(pub EdgeConfig);
 
-/// Maps samples to XaoS's interior-is-zero ordering (`edge2d.h`) so interior pixels
-/// compare less than all exterior pixels instead of `u32::MAX`.
+/// Whether XaoS draws an edge at `(x, y)` of a plane of palette entries. `up` and `down` are the
+/// offsets of the rows above and below. The first and last column never have edges.
 #[inline(always)]
-fn edge_key(s: FractalSample) -> u32 {
-    if s.is_interior() {
-        0
+pub(crate) fn is_xaos_edge(
+    mode: EdgeMode,
+    entries: &[u32],
+    w: usize,
+    (up, row, down): (usize, usize, usize),
+    x: usize,
+) -> bool {
+    if x == 0 || x + 1 == w {
+        return false;
+    }
+    let cur = entries[row + x];
+    let neighbors = [
+        entries[up + x],
+        entries[down + x],
+        entries[row + x - 1],
+        entries[row + x + 1],
+    ];
+    if mode == EdgeMode::Xaos2 {
+        neighbors.iter().any(|&n| cur > n)
     } else {
-        s.iter.saturating_add(1)
+        neighbors.iter().any(|&n| cur != n)
     }
 }
 
@@ -58,28 +74,44 @@ impl EdgeFilter {
             _ => return,
         };
         scratch.resize(len, 0);
-        let samples = src.samples;
         let mode = self.0.mode;
+        if mode != EdgeMode::Sobel {
+            // XaoS looks for edges in the picture that the coloring mode gives.
+            let cycle = src.palette.cycle_len() as u32;
+            let xaos_log = src.palette.uses_xaos_65k_scaling();
+            pool.par_chunks_mut(&mut scratch[..len], w, |y, row| {
+                for (x, entry) in row.iter_mut().enumerate() {
+                    *entry = src.entry(y * w + x, cycle, xaos_log);
+                }
+            });
+            let entries = &scratch[..len];
+            pool.par_chunks_mut(&mut pixels[..len], w, |y, row| {
+                let rows = (y.saturating_sub(1) * w, y * w, (y + 1).min(h - 1) * w);
+                for (x, out) in row.iter_mut().enumerate() {
+                    *out = if is_xaos_edge(mode, entries, w, rows, x) {
+                        src.entry_color(entries[y * w + x])
+                    } else {
+                        src.interior_color()
+                    };
+                }
+            });
+            return;
+        }
         let raw_strength = if self.0.strength.is_finite() {
             self.0.strength
         } else {
             1.0
         };
         let strength = raw_strength.clamp(0.0, 4.0);
-        let bg = src.interior_color;
 
         let local_lh;
-        let lh: &[f32] = if mode == EdgeMode::Sobel {
-            if let Some(buf) = log_heights.filter(|b| b.len() >= len) {
-                &buf[..len]
-            } else {
-                let mut tmp = Vec::new();
-                compute_log_height_plane(src, &mut tmp, pool);
-                local_lh = tmp;
-                &local_lh[..len]
-            }
+        let lh: &[f32] = if let Some(buf) = log_heights.filter(|b| b.len() >= len) {
+            &buf[..len]
         } else {
-            &[]
+            let mut tmp = Vec::new();
+            compute_log_height_plane(src, &mut tmp, pool);
+            local_lh = tmp;
+            &local_lh[..len]
         };
 
         pool.par_chunks_mut(&mut scratch[..len], w, |y, row_out| {
@@ -87,66 +119,34 @@ impl EdgeFilter {
             let up_off = y.saturating_sub(1) * w;
             let dn_off = (y + 1).min(h - 1) * w;
 
-            match mode {
-                EdgeMode::Xaos1 => {
-                    for x in 0..w {
-                        if x == 0 || x + 1 == w {
-                            row_out[x] = bg;
-                            continue;
-                        }
-                        let cur = samples[row_off + x].iter;
-                        let is_edge = samples[row_off + x + 1].iter != cur
-                            || samples[row_off + x - 1].iter != cur
-                            || samples[up_off + x].iter != cur
-                            || samples[dn_off + x].iter != cur;
-                        row_out[x] = if is_edge { pixels[row_off + x] } else { bg };
-                    }
-                }
-                EdgeMode::Xaos2 => {
-                    for x in 0..w {
-                        if x == 0 || x + 1 == w {
-                            row_out[x] = bg;
-                            continue;
-                        }
-                        let cur = edge_key(samples[row_off + x]);
-                        let is_edge = cur > edge_key(samples[up_off + x])
-                            || cur > edge_key(samples[dn_off + x])
-                            || cur > edge_key(samples[row_off + x + 1])
-                            || cur > edge_key(samples[row_off + x - 1]);
-                        row_out[x] = if is_edge { pixels[row_off + x] } else { bg };
-                    }
-                }
-                EdgeMode::Sobel => {
-                    let up_row = &lh[up_off..up_off + w];
-                    let cur_row = &lh[row_off..row_off + w];
-                    let dn_row = &lh[dn_off..dn_off + w];
-                    let px_row = &pixels[row_off..row_off + w];
-                    let scale = strength * 0.45;
-                    for (x, out) in row_out.iter_mut().enumerate() {
-                        let lx = x.saturating_sub(1);
-                        let rx = (x + 1).min(w - 1);
-                        let h00 = up_row[lx];
-                        let h10 = up_row[x];
-                        let h20 = up_row[rx];
-                        let h01 = cur_row[lx];
-                        let h21 = cur_row[rx];
-                        let h02 = dn_row[lx];
-                        let h12 = dn_row[x];
-                        let h22 = dn_row[rx];
+            let up_row = &lh[up_off..up_off + w];
+            let cur_row = &lh[row_off..row_off + w];
+            let dn_row = &lh[dn_off..dn_off + w];
+            let px_row = &pixels[row_off..row_off + w];
+            let scale = strength * 0.45;
+            for (x, out) in row_out.iter_mut().enumerate() {
+                let lx = x.saturating_sub(1);
+                let rx = (x + 1).min(w - 1);
+                let h00 = up_row[lx];
+                let h10 = up_row[x];
+                let h20 = up_row[rx];
+                let h01 = cur_row[lx];
+                let h21 = cur_row[rx];
+                let h02 = dn_row[lx];
+                let h12 = dn_row[x];
+                let h22 = dn_row[rx];
 
-                        // Scharr 3x3 gradient for superior rotational isotropy.
-                        let gx = (3.0 * h20 + 10.0 * h21 + 3.0 * h22)
-                            - (3.0 * h00 + 10.0 * h01 + 3.0 * h02);
-                        let gy = (3.0 * h02 + 10.0 * h12 + 3.0 * h22)
-                            - (3.0 * h00 + 10.0 * h10 + 3.0 * h20);
-                        let gain = (gx.hypot(gy) * scale).clamp(0.0, 1.0);
-                        let c = px_row[x];
-                        let r = (((c >> 16) & 0xFF) as f32 * gain).round().clamp(0.0, 255.0) as u8;
-                        let g = (((c >> 8) & 0xFF) as f32 * gain).round().clamp(0.0, 255.0) as u8;
-                        let b = ((c & 0xFF) as f32 * gain).round().clamp(0.0, 255.0) as u8;
-                        *out = pack_rgb(r, g, b);
-                    }
-                }
+                // Scharr 3x3 gradient for superior rotational isotropy.
+                let gx = (3.0 * h20 + 10.0 * h21 + 3.0 * h22)
+                    - (3.0 * h00 + 10.0 * h01 + 3.0 * h02);
+                let gy = (3.0 * h02 + 10.0 * h12 + 3.0 * h22)
+                    - (3.0 * h00 + 10.0 * h10 + 3.0 * h20);
+                let gain = (gx.hypot(gy) * scale).clamp(0.0, 1.0);
+                let c = px_row[x];
+                let r = (((c >> 16) & 0xFF) as f32 * gain).round().clamp(0.0, 255.0) as u8;
+                let g = (((c >> 8) & 0xFF) as f32 * gain).round().clamp(0.0, 255.0) as u8;
+                let b = ((c & 0xFF) as f32 * gain).round().clamp(0.0, 255.0) as u8;
+                *out = pack_rgb(r, g, b);
             }
         });
 

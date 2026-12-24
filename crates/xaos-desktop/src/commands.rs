@@ -22,14 +22,16 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::hash::{BuildHasher, RandomState};
 
 use xaos_core::filters::{AntialiasMode, EdgeMode, FilterId, RotateMode};
 use xaos_core::fractal::{FormulaId, PlaneTransform};
 use xaos_core::nav::{encode_position_url, SessionController};
 use xaos_core::palette::{InterpolationSpace, PaletteAlgorithm};
+use xaos_core::time::Instant;
 
-use crate::bundled_assets::{TutorialMenuEntry, TUTORIAL_MENU_GROUPS};
 use crate::gui::InspectorTab;
+use crate::tutorials::tutorials;
 
 const SPEED_STEP_FACTOR: f64 = 1.25;
 const ITER_STEP_FACTOR: f64 = 1.25;
@@ -282,7 +284,7 @@ pub struct CommandParamSpec {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Command {
     OpenFile,
-    SaveSnapshot,
+    SavePosition,
     Quit,
     Undo,
     Redo,
@@ -355,7 +357,7 @@ impl Command {
     pub fn all_builtin() -> Vec<Command> {
         let mut cmds = vec![
             Self::OpenFile,
-            Self::SaveSnapshot,
+            Self::SavePosition,
             Self::Quit,
             Self::Undo,
             Self::Redo,
@@ -424,15 +426,25 @@ impl Command {
         for tab in InspectorTab::ALL {
             cmds.push(Self::FocusInspectorTab(tab));
         }
-        for group in TUTORIAL_MENU_GROUPS {
-            for entry in group.items {
-                if let TutorialMenuEntry::Item { id, .. } = *entry {
-                    cmds.push(Self::PlayTutorial(id.to_string()));
-                }
-            }
+        for tutorial in tutorials() {
+            cmds.push(Self::PlayTutorial(tutorial.id.to_string()));
         }
         cmds
     }
+}
+
+/// Picks a seed and one of XaoS's three palette algorithms, like its `randompalette`.
+fn random_xaos_palette() -> (u32, PaletteAlgorithm) {
+    // The hasher's keys are random on desktop. In the browser they aren't, but the time differs.
+    let random = RandomState::new().hash_one(Instant::now());
+    let algorithms = [
+        PaletteAlgorithm::Xaos0,
+        PaletteAlgorithm::Xaos1,
+        PaletteAlgorithm::Xaos2,
+    ];
+    // XaoS's seeds have 31 bits.
+    let seed = (random >> 33) as u32;
+    (seed, algorithms[(random % 3) as usize])
 }
 
 /// Declarative metadata describing a command in menus, Command Palette, and key handling.
@@ -465,7 +477,7 @@ pub enum UiEffect {
     FocusInspectorTab(InspectorTab),
     OpenCommandPalette,
     OpenFileDialog,
-    SaveSnapshotDialog,
+    SavePositionDialog,
     UndoResult(bool),
     RedoResult(bool),
     CopyCoordinates(String),
@@ -543,15 +555,39 @@ impl CommandRegistry {
                 None,
             ),
             spec(
-                "file.save-snapshot",
-                Command::SaveSnapshot,
-                "cmd-file-save-snapshot",
-                "Save Snapshot...",
+                "file.save-position",
+                Command::SavePosition,
+                "cmd-file-save-position",
+                "Save Position...",
                 Some(Shortcut::primary(KeyCode::char('S'))),
                 vec![],
                 CommandCategory::File,
                 Some(MenuBarGroup::File),
                 None,
+            ),
+            #[cfg(feature = "export")]
+            spec(
+                "file.save-image",
+                Command::Custom("file.save-image".into()),
+                "cmd-file-save-image",
+                "Save Image...",
+                None,
+                vec![],
+                CommandCategory::File,
+                Some(MenuBarGroup::File),
+                Some(InspectorTab::Render),
+            ),
+            #[cfg(feature = "export")]
+            spec(
+                "file.render",
+                Command::FocusInspectorTab(InspectorTab::Render),
+                "cmd-file-render",
+                "Render...",
+                None,
+                vec![],
+                CommandCategory::File,
+                Some(MenuBarGroup::File),
+                Some(InspectorTab::Render),
             ),
             spec(
                 "file.toggle-recording",
@@ -562,7 +598,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::File,
                 Some(MenuBarGroup::File),
-                Some(InspectorTab::Export),
+                Some(InspectorTab::Render),
             ),
             spec(
                 "file.quit",
@@ -774,7 +810,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::Window,
                 Some(MenuBarGroup::Window),
-                Some(InspectorTab::Export),
+                Some(InspectorTab::Render),
             ),
             spec(
                 "animate.toggle-pause",
@@ -785,7 +821,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 Some(MenuBarGroup::View),
-                Some(InspectorTab::Export),
+                Some(InspectorTab::Render),
             ),
             spec(
                 "animate.stop-script",
@@ -796,7 +832,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 Some(MenuBarGroup::View),
-                Some(InspectorTab::Export),
+                Some(InspectorTab::Render),
             ),
             spec(
                 "window.toggle-fullscreen",
@@ -887,15 +923,39 @@ impl CommandRegistry {
                 Some(InspectorTab::Bookmarks),
             ),
             spec(
-                "inspector.tab-export",
-                Command::FocusInspectorTab(InspectorTab::Export),
-                "cmd-inspector-tab-export",
-                "Show Export Tab",
+                "inspector.tab-render",
+                Command::FocusInspectorTab(InspectorTab::Render),
+                "cmd-inspector-tab-render",
+                "Show Render Tab",
                 Some(Shortcut::primary(KeyCode::Char('8'))),
                 vec![],
                 CommandCategory::Window,
                 Some(MenuBarGroup::Window),
-                Some(InspectorTab::Export),
+                Some(InspectorTab::Render),
+            ),
+            #[cfg(feature = "export")]
+            spec(
+                "file.render-image",
+                Command::Custom("file.render-image".into()),
+                "cmd-file-render-image",
+                "Render Image...",
+                None,
+                vec![],
+                CommandCategory::File,
+                None,
+                Some(InspectorTab::Render),
+            ),
+            #[cfg(feature = "export")]
+            spec(
+                "file.render-animation",
+                Command::Custom("file.render-animation".into()),
+                "cmd-file-render-animation",
+                "Render Animation...",
+                None,
+                vec![],
+                CommandCategory::File,
+                None,
+                Some(InspectorTab::Render),
             ),
             // Help
             spec(
@@ -1046,8 +1106,8 @@ impl CommandRegistry {
                 "color.random-palette",
                 Command::RandomPalette,
                 "cmd-color-random-palette",
-                "Generate Random Palette (Oklch)",
-                None,
+                "Generate Random Palette",
+                Some(Shortcut::single(KeyCode::char('P'))),
                 vec![],
                 CommandCategory::Color,
                 None,
@@ -1124,7 +1184,7 @@ impl CommandRegistry {
                 Command::NextPalette,
                 "cmd-color-next-palette",
                 "Next Palette",
-                Some(Shortcut::single(KeyCode::char('P'))),
+                Some(Shortcut::shift(KeyCode::char('P'))),
                 vec![],
                 CommandCategory::Color,
                 None,
@@ -1135,7 +1195,7 @@ impl CommandRegistry {
                 Command::PrevPalette,
                 "cmd-color-prev-palette",
                 "Previous Palette",
-                Some(Shortcut::shift(KeyCode::char('P'))),
+                None,
                 vec![],
                 CommandCategory::Color,
                 None,
@@ -1415,52 +1475,21 @@ impl CommandRegistry {
             reg.register(item)
                 .expect("built-in plane command must be valid");
         }
-        for group in TUTORIAL_MENU_GROUPS {
-            for entry in group.items {
-                if let TutorialMenuEntry::Item { id, title } = *entry {
-                    let item = CommandSpec {
-                        id: format!("help.tutorial.{id}"),
-                        command: Command::PlayTutorial(id.to_string()),
-                        label_key: format!("cmd-tutorial-{id}"),
-                        default_label: format!("Tutorial: {title}"),
-                        shortcut: None,
-                        alt_shortcuts: Vec::new(),
-                        category: CommandCategory::Help,
-                        menu_group: None,
-                        inspector_tab: None,
-                        params: Vec::new(),
-                    };
-                    reg.register(item)
-                        .expect("built-in tutorial command must be valid");
-                }
-            }
-        }
-        #[cfg(feature = "export")]
-        for (id, label, key) in [
-            (
-                "file.export-image",
-                "Export Image…",
-                "cmd-file-export-image",
-            ),
-            (
-                "file.export-animation",
-                "Export Animation…",
-                "cmd-file-export-animation",
-            ),
-            ("file.save-png", "Save PNG…", "cmd-file-save-png"),
-        ] {
-            reg.register(spec(
-                id,
-                Command::Custom(id.into()),
-                key,
-                label,
-                None,
-                vec![],
-                CommandCategory::File,
-                Some(MenuBarGroup::File),
-                Some(InspectorTab::Export),
-            ))
-            .expect("export commands must register cleanly");
+        for tutorial in tutorials() {
+            let item = CommandSpec {
+                id: format!("help.tutorial.{}", tutorial.id),
+                command: Command::PlayTutorial(tutorial.id.to_string()),
+                label_key: format!("cmd-tutorial-{}", tutorial.id),
+                default_label: format!("Tutorial: {}", tutorial.title),
+                shortcut: None,
+                alt_shortcuts: Vec::new(),
+                category: CommandCategory::Help,
+                menu_group: None,
+                inspector_tab: None,
+                params: Vec::new(),
+            };
+            reg.register(item)
+                .expect("built-in tutorial command must be valid");
         }
         reg
     }
@@ -1472,7 +1501,7 @@ impl CommandRegistry {
             if matches!(
                 spec.command,
                 Command::OpenFile
-                    | Command::SaveSnapshot
+                    | Command::SavePosition
                     | Command::Quit
                     | Command::CopyCoordinates
                     | Command::PasteCoordinates
@@ -1484,7 +1513,7 @@ impl CommandRegistry {
                     | Command::ToggleScriptPause
                     | Command::StopScript
                     | Command::PlayTutorial(_)
-                    | Command::FocusInspectorTab(InspectorTab::Export)
+                    | Command::FocusInspectorTab(InspectorTab::Render)
                     | Command::Custom(_)
             ) {
                 continue;
@@ -1654,7 +1683,7 @@ impl CommandRegistry {
     ) -> Result<UiEffect, CommandError> {
         match cmd {
             Command::OpenFile => Ok(UiEffect::OpenFileDialog),
-            Command::SaveSnapshot => Ok(UiEffect::SaveSnapshotDialog),
+            Command::SavePosition => Ok(UiEffect::SavePositionDialog),
             Command::Quit => Ok(UiEffect::Quit),
             Command::Undo => Ok(UiEffect::UndoResult(session.undo())),
             Command::Redo => Ok(UiEffect::RedoResult(session.redo())),
@@ -1726,12 +1755,12 @@ impl CommandRegistry {
                 Ok(UiEffect::None)
             }
             Command::RandomPalette => {
-                let next_seed = session
-                    .state()
-                    .palette
-                    .procedural_seed
-                    .map_or(1u32, |(s, _)| s.wrapping_add(1).max(1));
-                session.generate_random_palette(next_seed, PaletteAlgorithm::OklchHarmonic);
+                // Each palette is its own undo step, so one that was passed by can be recovered.
+                session.record_history("Edit");
+                let (seed, algorithm) = random_xaos_palette();
+                session.generate_random_palette(seed, algorithm);
+                session.set_palette_phase(0.0);
+                session.record_history("Random Palette");
                 Ok(UiEffect::None)
             }
             Command::CycleInterpolationSpace => {
@@ -2230,6 +2259,44 @@ mod tests {
     }
 
     #[test]
+    fn each_random_palette_is_one_undo_step() {
+        let reg = CommandRegistry::with_defaults();
+        for cycling in [false, true] {
+            let mut session = SessionController::new();
+            if cycling {
+                reg.dispatch_by_id("color.toggle-cycle", &mut session)
+                    .unwrap();
+                assert!(session.state().palette.cycle_enabled);
+            }
+            let mut phase = 0.0;
+            // Stands in for the frames that cycle the colors between two key presses.
+            let mut cycle = |session: &mut SessionController| {
+                if cycling {
+                    phase += 3.0;
+                    session.set_palette_phase(phase);
+                }
+            };
+            let mut seeds = vec![session.state().palette.procedural_seed];
+            for _ in 0..4 {
+                cycle(&mut session);
+                reg.dispatch_by_id("color.random-palette", &mut session)
+                    .unwrap();
+                seeds.push(session.state().palette.procedural_seed);
+            }
+            for seed in seeds.iter().rev().skip(1) {
+                cycle(&mut session);
+                assert!(session.undo());
+                assert_eq!(session.state().palette.procedural_seed, *seed);
+            }
+            for seed in &seeds[1..] {
+                cycle(&mut session);
+                assert!(session.redo());
+                assert_eq!(session.state().palette.procedural_seed, *seed);
+            }
+        }
+    }
+
+    #[test]
     fn palette_commands_dispatch_and_bind_cleanly() {
         let reg = CommandRegistry::with_defaults();
         let mut session = SessionController::new();
@@ -2253,12 +2320,28 @@ mod tests {
             InterpolationSpace::LinearSrgb
         );
 
-        reg.dispatch_by_id("color.random-palette", &mut session)
-            .unwrap();
-        assert_eq!(
-            session.state().palette.procedural_seed,
-            Some((1, PaletteAlgorithm::OklchHarmonic))
-        );
+        let mut seen = HashSet::new();
+        for _ in 0..50 {
+            session.set_palette_phase(8.0);
+            reg.dispatch_by_id("color.random-palette", &mut session)
+                .unwrap();
+            let palette = &session.state().palette;
+            let (seed, algorithm) = palette.procedural_seed.expect("a random palette");
+            assert_ne!(
+                algorithm,
+                PaletteAlgorithm::OklchHarmonic,
+                "XaoS doesn't have it"
+            );
+            assert_eq!(palette.phase, 0.0);
+            seen.insert((seed, algorithm.id()));
+        }
+        assert!(seen.len() > 45, "only {} different palettes", seen.len());
+        for algorithm in ["xaos-0", "xaos-1", "xaos-2"] {
+            assert!(
+                seen.iter().any(|(_, id)| *id == algorithm),
+                "{algorithm} never came up"
+            );
+        }
 
         let before_otc = session.state().palette.coloring.out_tcolor;
         let before_itc = session.state().palette.coloring.in_tcolor;
@@ -2336,7 +2419,7 @@ mod browser_command_tests {
             .is_some());
         for command in [
             Command::OpenFile,
-            Command::SaveSnapshot,
+            Command::SavePosition,
             Command::Quit,
             Command::ToggleJsConsole,
             Command::ToggleRecording,

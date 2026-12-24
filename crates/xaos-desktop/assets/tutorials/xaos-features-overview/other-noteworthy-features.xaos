@@ -1,0 +1,136 @@
+// Other noteworthy features
+// Based on XaoS tutorial/other.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+
+// ---- Autopilot ----
+
+overlay.hideFractal();
+await overlay.showCaption("Autopilot", { position: "center", duration: 4 });
+await overlay.showCaption(
+  "If you are lazy, you\ncan enable autopilot to\nlet XaoS explore a fractal\nautomatically.",
+  { position: "center" }
+);
+
+// A recorded zoom, since the autopilot chooses its own way every time.
+overlay.showFractal();
+for (const [duration, x, y, span] of [
+  [0.61, -0.72, -0.1, 1.977],
+  [4.79, -0.557, -0.5974, 0.1923],
+  [2.88, -0.5842, -0.6158, 0.04744],
+  [3.21, -0.5897, -0.6205, 0.00999],
+  [4.47, -0.59108, -0.62212, 0.001139],
+  [2.9, -0.591363, -0.622236, 0.000278],
+  [3.44, -0.5914288, -0.6222631, 0.00005227],
+  [5.26, -0.59140032, -0.62224975, 4.056e-6],
+  [6.22, -0.591397849, -0.622249079, 2.031e-7],
+]) {
+  await xaos.morphView({ x, y, span }, { duration, easing: "linear" });
+}
+
+await xaos.waitComplete();
+
+xaos.setView({ x: -0.75, y: 0, span: 2.5 });
+
+// ---- Fast Julia browsing mode ----
+
+overlay.hideFractal();
+await overlay.showCaption("Fast Julia browsing mode", { position: "center" });
+await overlay.showCaption(
+  "This mode lets you morph\nthe Julia set according to the\ncurrent seed.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "It is also useful as a preview of an\narea before you zoom in - because of\nthe thematic correspondence between\nthe Julia and the point you choose,\nyou can see the approximate theme\naround a point before you zoom in.",
+  { position: "center" }
+);
+
+overlay.showFractal();
+await xaos.waitComplete();
+
+xaos.setJuliaPreview({ re: -1.772165697674, im: 0 });
+await sleep(1);
+
+for (const [re, im] of [
+  [0.535610465116, 0],
+  [-0.286337209302, -1.075],
+  [-1.772165697674, 0],
+]) {
+  await xaos.morphJulia({ re, im }, { duration: 3, easing: "linear" });
+}
+await sleep(1);
+
+xaos.setJuliaPreview(null);
+
+// ---- Image rotation ----
+
+overlay.hideFractal();
+await overlay.showCaption("Image rotation", { position: "center" });
+
+overlay.showFractal();
+await sleep(1);
+
+await Promise.all([
+  xaos.morphView({ x: -1.861217, y: -0.00002964, span: 0.00466299 }, { duration: 10, easing: "linear" }),
+  xaos.morphRotation(720, { duration: 10, easing: "linear" }),
+]);
+
+await overlay.showCaption("Color cycling", { position: "center" });
+
+xaos.setPalette({ cycleSpeed: 30, limitColors: true });
+await xaos.morphView(
+  { x: -1.863875649, y: -4.344e-8, span: 4.04259e-6 },
+  { duration: 5, easing: "linear" }
+);
+await sleep(1);
+
+xaos.setPalette({ cycleSpeed: 0 });
+await sleep(1);
+
+xaos.setPalette({ limitColors: false });
+
+// ---- Bailout ----
+
+overlay.hideFractal();
+await overlay.showCaption("Bailout", { position: "center" });
+
+xaos.setScene({
+  view: { x: -0.75, y: 0, span: 2.5 },
+  rotation: { angle: 0 },
+  coloring: { outside: "smooth" },
+  palette: { phase: 0 },
+});
+overlay.showFractal();
+await overlay.showCaption("That's the Mandelbrot set with an\noutcoloring mode 'smooth.'");
+
+xaos.setCalculation({ bailoutSquared: 64 });
+await overlay.showCaption("By increasing bailout to 64, you get\nmore balanced color transitions.");
+
+overlay.hideFractal();
+await overlay.showCaption("For most fractal types different bailout\nvalues result in similar fractals.");
+
+xaos.setScene({
+  formula: "barnsley",
+  julia: { re: -0.6, im: 1.1 },
+  view: { x: 0, y: 0, span: 2.5 },
+  calculation: { bailoutSquared: 0.2 },
+  coloring: { outside: "iter" },
+});
+overlay.showFractal();
+const barnsley = "That's not true for Barnsley fractals.";
+overlay.setCaption(barnsley);
+await xaos.waitComplete();
+
+for (let fifths = 2; fifths <= 24; fifths++) {
+  xaos.setCalculation({ bailoutSquared: fifths / 5 });
+  await xaos.waitComplete();
+}
+await sleep(overlay.readingTime(barnsley));
+
+overlay.hideFractal();
+await overlay.showCaption("The end.", { duration: 4 });
+
+overlay.clear();
+overlay.showFractal();

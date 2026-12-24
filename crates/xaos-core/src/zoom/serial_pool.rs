@@ -30,39 +30,6 @@ impl WorkerPool {
         }
     }
 
-    /// Splits `slice` into disjoint mutable chunks of length `chunk_len` paired with
-    /// disjoint mutable scratch buffers of length `scratch_chunk_len`.
-    pub(crate) fn par_chunks_with_scratch_mut<
-        T: Send,
-        S: Send,
-        F: Fn(usize, &mut [T], &mut [S]) + Sync,
-    >(
-        &self,
-        slice: &mut [T],
-        chunk_len: usize,
-        scratch: &mut [S],
-        scratch_chunk_len: usize,
-        f: F,
-    ) {
-        if slice.is_empty() {
-            return;
-        }
-        let chunk_len = chunk_len.max(1);
-        let num_chunks = slice.len().div_ceil(chunk_len);
-        let needed_scratch = num_chunks
-            .checked_mul(scratch_chunk_len)
-            .expect("par_chunks_with_scratch_mut scratch size overflow");
-        assert!(
-            scratch.len() >= needed_scratch,
-            "par_chunks_with_scratch_mut scratch buffer too small: {} < {needed_scratch}",
-            scratch.len()
-        );
-        for (idx, chunk) in slice.chunks_mut(chunk_len).enumerate() {
-            let s_off = idx * scratch_chunk_len;
-            f(idx, chunk, &mut scratch[s_off..s_off + scratch_chunk_len]);
-        }
-    }
-
     /// Splits two equal-length slices into aligned disjoint mutable chunks in parallel.
     pub(crate) fn par_zip_chunks_mut<A: Send, B: Send, F: Fn(usize, &mut [A], &mut [B]) + Sync>(
         &self,
@@ -160,15 +127,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn serial_executor_handles_tails_scratch_empty_buffers_and_auxiliary_rows() {
+    fn serial_executor_handles_tails_empty_buffers_and_auxiliary_rows() {
         let pool = WorkerPool::new(16);
         assert_eq!(pool.num_threads(), 1);
         let mut values = [0_u32; 7];
-        let mut scratch = [0_u32; 6];
-        pool.par_chunks_with_scratch_mut(&mut values, 3, &mut scratch, 2, |i, data, scratch| {
-            scratch.fill(i as u32 + 1);
-            data.fill(scratch[0]);
-        });
+        pool.par_chunks_mut(&mut values, 3, |i, data| data.fill(i as u32 + 1));
         assert_eq!(values, [1, 1, 1, 2, 2, 2, 3]);
         let mut other = [0_u32; 7];
         pool.par_zip_chunks_mut(&mut values, &mut other, 3, |_, a, b| b.copy_from_slice(a));

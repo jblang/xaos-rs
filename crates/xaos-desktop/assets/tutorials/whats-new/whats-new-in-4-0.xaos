@@ -1,0 +1,40 @@
+// What's new in 4.0?
+// Based on XaoS tutorial/new40.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption("What's new in version 4.0?", { position: "center", duration: 5 });
+await overlay.showCaption(
+  "XaoS version 4.0 does not have so many\nnew features like the previous releases.\nIt focuses mainly on bug fixing and\nintroduction of the Qt driver\nthat provides a modern look\non all platforms.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "Nevertheless, some new types of formulas\ncan be created by inserting\nthe current iteration number n\nin the user formula.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "One example is the formula z=z±1/z.\nIt can be entered by typing z+(1/z)*(-1)^n.",
+  { position: "center", duration: 5 }
+);
+
+xaos.setScene({
+  formula: { expression: "z+(1/z)*(-1)^n", initial: "z" },
+  view: { x: 0, y: 0, span: 5 },
+});
+overlay.showFractal();
+await sleep(2.96);
+
+// A recorded zoom.
+for (const [duration, x, y, span] of [
+  [0.83, -0.15, -0.02, 3.545],
+  [11, -0.5902, -0.1794, 0.01696],
+  [11.61, -0.5932108, -0.1803724, 0.00006033],
+  [10.12, -0.593220238, -0.180375014, 4.4e-7],
+  [16.53, -0.593220280138, -0.1803750390104, 1.438e-10],
+  [0.5, -0.593220280148, -0.180375039017, 1.238e-10],
+  [2.15, -0.593220280149, -0.1803750390177, 1.228e-10],
+]) {
+  await xaos.morphView({ x, y, span }, { duration, easing: "linear" });
+}

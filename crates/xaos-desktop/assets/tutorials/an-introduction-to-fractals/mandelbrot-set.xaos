@@ -1,0 +1,212 @@
+// Mandelbrot set
+// Based on XaoS tutorial/mset.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+const gently = { rampIn: 1, rampOut: 1 };
+
+xaos.reset();
+xaos.setScene({
+  view: { x: -0.75, y: 0, span: 0.1 },
+  calculation: { maxIterations: 1, bailoutSquared: 4 },
+  filters: { edge: { mode: "xaos1" }, motionBlur: true },
+});
+overlay.setCaption("Undoubtedly the most famous fractal is..");
+await xaos.waitComplete();
+xaos.setView({ x: -0.75, y: 0, span: 2.5 });
+await xaos.waitComplete();
+
+for (const maxIterations of [2, 3, 4, 5, 6, 8, 10, 12, 14, 20, 30, 200]) {
+  xaos.setCalculation({ maxIterations });
+  if (maxIterations === 8) overlay.setCaption(null);
+  await xaos.waitComplete();
+}
+xaos.setFilters({ edge: false });
+await xaos.waitComplete();
+
+await overlay.showCaption("The Mandelbrot Set", { duration: 3 });
+await sleep(1);
+
+await overlay.showCaption("It is generated from\na very simple formula,");
+await overlay.showCaption("z=z^2+c", { duration: 3 });
+
+const beautiful = "but it is one of the\nmost beautiful fractals.";
+overlay.setCaption(beautiful);
+await sleep(overlay.readingTime(beautiful));
+
+xaos.setView({ x: 0, y: 0, span: 0.3 });
+await xaos.waitComplete();
+
+// ---- Miniature copies ----
+
+xaos.setFilters({ motionBlur: false });
+overlay.setCaption("Since the Mandelbrot set is a fractal,");
+await xaos.morphView({ x: -0.75, y: 0, span: 2.5 }, { duration: 5, easing: gently });
+
+overlay.setCaption(null);
+await xaos.waitComplete();
+
+await overlay.showCaption("its boundaries contain");
+
+xaos.setCalculation({ periodicity: false });
+overlay.setCaption("miniature copies of\nthe whole set.");
+await xaos.morphView({ x: -1.76329, y: -0.0018062, span: 0.0480762 }, { duration: 4, easing: gently });
+
+overlay.setCaption(null);
+await xaos.waitComplete();
+
+await overlay.showCaption("This is the largest one, about 50\ntimes smaller than the entire set.");
+
+xaos.setCalculation({ periodicity: true });
+await sleep(1);
+
+await overlay.showCaption("The Mandelbrot set is\nnot completely self similar,");
+await overlay.showCaption("so each miniature\ncopy is different.");
+
+await xaos.morphView({ x: -1.78384796, y: -0.0156186314, span: 0.0000328609 }, { duration: 5, easing: gently });
+await xaos.waitComplete();
+
+await overlay.showCaption("This one is about 76,000 times\nsmaller than the whole.");
+await overlay.showCaption("Copies in different parts\nof the set differ more.");
+
+for (const scene of [
+  {
+    view: { x: -0.69697092226, y: -0.44313598753, span: 2.11023e-7 },
+    rotation: { angle: -154 },
+    calculation: { maxIterations: 600 },
+    palette: { random: { algorithm: "xaos-0", seed: 344773041 } },
+  },
+  {
+    view: { x: -0.1797721, y: -0.8418266, span: 0.00125912 },
+    rotation: { angle: -84 },
+    palette: { random: { algorithm: "xaos-0", seed: 1322755214 } },
+  },
+  {
+    view: { x: -0.76938957, y: -0.11612439, span: 0.000387984 },
+    rotation: { angle: 0 },
+    calculation: { maxIterations: 520 },
+    palette: { random: { algorithm: "xaos-2", seed: 420905417 } },
+  },
+  {
+    view: { x: 0.3146669, y: -0.02931828, span: 0.00155587 },
+    rotation: { angle: -140 },
+    calculation: { maxIterations: 204 },
+    palette: { random: { algorithm: "xaos-0", seed: 2003101440 } },
+  },
+]) {
+  xaos.setScene(scene);
+  await sleep(3);
+}
+
+// ---- Shapes from nature ----
+
+xaos.setScene({
+  view: { x: -0.75, y: 0, span: 2.5 },
+  rotation: { angle: 0 },
+  calculation: { maxIterations: 170 },
+  palette: { random: { algorithm: "xaos-0", seed: 739115845 } },
+});
+await overlay.showCaption("The boundaries don't just contain\ncopies of the whole set,");
+await overlay.showCaption("but a truly infinite variety\nof different shapes.");
+await overlay.showCaption("Some of them are surprisingly\nsimilar to those found in nature:");
+
+overlay.setCaption("you can see trees,");
+await xaos.morphView({ x: -0.354983, y: 0.638129, span: 0.0145266 }, { duration: 7, easing: gently });
+
+overlay.setCaption(null);
+await xaos.waitComplete();
+await sleep(1);
+
+xaos.setScene({
+  view: { x: -0.209751, y: -1.10856, span: 0.0278041 },
+  coloring: { outside: "smooth" },
+  palette: { random: { algorithm: "xaos-0", seed: 650671357 } },
+});
+overlay.setCaption("rivers with lakes,");
+await sleep(1);
+
+await xaos.morphView({ x: -0.075401, y: -0.89142, span: 0.21501 }, { duration: 10, easing: { rampIn: 5 } });
+
+await xaos.morphView({ x: -0.08732, y: -0.0515, span: 2.866 }, { duration: 5, easing: { rampOut: 3 } });
+
+overlay.setCaption(null);
+await xaos.waitComplete();
+
+xaos.setScene({
+  view: { x: 0.23616578, y: -0.56339523, span: 0.000549826 },
+  calculation: { maxIterations: 139 },
+  coloring: { outside: "iter" },
+  palette: { preset: "xaos" },
+  filters: { starfield: true },
+});
+overlay.setCaption("galaxies,");
+await xaos.waitComplete();
+await sleep(3);
+
+xaos.setScene({
+  view: { x: -1.780499, y: -0.00219937, span: 0.00479319 },
+  calculation: { maxIterations: 46 },
+  coloring: { inside: "zmag" },
+  palette: { random: { algorithm: "xaos-0", seed: 477945530 }, limitColors: true },
+  filters: { starfield: false },
+});
+await xaos.waitComplete();
+
+xaos.setPalette({ cycleSpeed: -17 });
+await overlay.showCaption("and waterfalls.", { duration: 6 });
+
+// ---- Novel shapes ----
+
+xaos.setScene({
+  view: { x: 0.19232992, y: 0.59284158, span: 0.000154789 },
+  calculation: { maxIterations: 127 },
+  coloring: { inside: "zero" },
+  palette: {
+    random: { algorithm: "xaos-0", seed: 155652149 },
+    phase: 0,
+    cycleSpeed: 0,
+    limitColors: false,
+  },
+});
+await overlay.showCaption("The Mandelbrot set also contains many\ncompletely novel shapes.");
+
+xaos.setScene({
+  view: { x: 0.294490997, y: -0.0163372737, span: 0.0000138726 },
+  calculation: { maxIterations: 144 },
+  coloring: { outside: "iter+real" },
+});
+await sleep(2);
+
+await xaos.morphView({ x: 0.2944910925, y: -0.01633561217, span: 1.08357e-6 }, { duration: 3, easing: gently });
+await xaos.waitComplete();
+await sleep(3);
+
+xaos.setScene({
+  view: { x: -0.56159435, y: 0.64187615, span: 0.000436702 },
+  calculation: { maxIterations: 170 },
+  coloring: { outside: "iter" },
+  palette: { random: { algorithm: "xaos-0", seed: 1750754674 } },
+});
+await sleep(3);
+
+xaos.setScene({
+  view: { x: -1.94257718066647, y: -0.0000177233397602, span: 2.49864e-11 },
+  rotation: { angle: 7.24 },
+  coloring: { outside: "iter+real", inside: "zmag" },
+  palette: { random: { algorithm: "xaos-0", seed: 1499405657 } },
+});
+await sleep(2);
+
+await xaos.morphView({ x: -1.9425771806688, y: -0.0000177233394905, span: 1.47712e-10 }, { duration: 4, easing: gently });
+await xaos.waitComplete();
+
+xaos.setScene({
+  view: { x: 0.2989409252714, y: -0.01731148436377, span: 1.15337e-9 },
+  rotation: { angle: 0 },
+  coloring: { outside: "iter", inside: "zero" },
+  palette: { random: { algorithm: "xaos-0", seed: 780175578 } },
+});
+await sleep(4);
+await xaos.waitComplete();
+
+await xaos.morphView({ x: -0.75, y: 0, span: 2.5 }, { duration: 25, easing: { rampIn: 8, rampOut: 4 } });
+await xaos.waitComplete();

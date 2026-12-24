@@ -1,0 +1,17 @@
+// All features
+// Based on XaoS tutorial/features.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+for (const name of [
+  "outcoloring-modes",
+  "incoloring-modes",
+  "true-color-coloring-modes",
+  "filters",
+  "planes",
+  "animations-and-position-files",
+  "perturbation",
+  "random-palettes",
+  "other-noteworthy-features",
+]) {
+  await playTutorial(`xaos-features-overview/${name}`);
+}

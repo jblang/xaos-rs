@@ -1,16 +1,16 @@
 # Loose ends
 
 - **Date:** 2026-12-22
-- **Status:** Open (nothing here is started)
+- **Status:** Open (2 and 12 are done)
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 2, 8, 9 and 11 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23.
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23.
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
 | [1](#1-render-thread-panics-leave-a-frozen-canvas) | Render-thread panics leave a frozen canvas | Probable bug | Read in code, not reproduced |
-| [2](#2-exported-pngs-do-not-open-from-every-command) | Exported PNGs do not open from every command | Bug | `--scene` reproduced, `render-anim` read in code |
+| [2](#2-exported-pngs-do-not-open-from-every-command) | Exported PNGs do not open from every command | Bug | Fixed 2026-12-23 |
 | [3](#3-startup-config-notice-has-not-been-seen-in-the-app) | Startup config notice has not been seen in the app | Manual check | Automated tests only |
 | [4](#4-ci-follow-ups) | CI follow-ups | Tooling | macOS jobs never ran |
 | [5](#5-formatting-has-drifted) | Formatting has drifted | Tooling | 71 of 110 Rust files differ |
@@ -19,7 +19,11 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [8](#8-some-shortcuts-dont-reach-the-studio) | Some shortcuts don't reach the studio | Probable bug | Read in studio and egui code, not reproduced |
 | [9](#9-settled-retries-trace-formulas-that-boundary-tracing-excludes) | Settled retries trace formulas that boundary tracing excludes | Possible bug | Read in code, no bad image seen |
 | [10](#10-browser-studio-details) | Browser studio details | Bugs | Read in code |
-| [11](#11-the-new40-tutorials-zoom-keeps-resetting) | The `new40` tutorial's zoom keeps resetting | Bug | Fixed, `features` and `new30` not watched |
+| [11](#11-the-new40-tutorials-zoom-keeps-resetting) | The `new40` tutorial's zoom keeps resetting | Bug | Fixed 2026-12-23 |
+| [12](#12-tutorial-translations-bury-the-scripts) | Tutorial translations bury the scripts | Cleanup | Fixed 2026-12-23 |
+| [13](#13-stereograms-ignore-the-screens-pixel-density) | Stereograms ignore the screen's pixel density | Difference from XaoS | Read in code |
+| [14](#14-eased-motion-hasnt-been-compared-with-xaos) | Eased motion hasn't been compared with XaoS | Manual check | Automated tests only |
+| [15](#15-the-animations-tutorial-doesnt-show-the-endless-zoom) | The animations tutorial doesn't show the endless zoom | Tutorial | Script exists as an example |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -54,6 +58,8 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 
 **Done when:** A test loads the same scene from JSON and PNG through the shared loader, and `./dev smoke` still passes.
 
+**Fix (2026-12-23):** Every entry point uses [files.rs](../../crates/xaos-desktop/src/files.rs), which goes by the contents of the file. `./dev smoke` opens an exported PNG with both render commands.
+
 ## 3. Startup config notice has not been seen in the app
 
 Commit `2af6706` keeps an invalid `config.toml` as `config.toml.invalid` and reports the problem at startup. Tests cover the files and the bookmark error, but nobody has confirmed the notice in a running window.
@@ -86,6 +92,8 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 [app.rs](../../crates/xaos-desktop/src/gui/app.rs) has 44 toast calls with literal English text, such as "Undo" and "Save failed". They bypass `Localizer`, while the rest of the studio supports 29 languages. Some errors passed through from lower layers are also English.
 
 **Suggested fix:** Reuse existing keys where they fit, such as `prefs-save-failed-toast`. Add the rest to every locale, because the i18n tests require matching keys. Leave detailed error text in English and translate the sentence around it.
+
+**Also unreviewed:** all 29 translations were written by machine, and no native speaker has read any of them. Ask people who read a language to look over its file in [locales](../../crates/xaos-desktop/locales). Hungarian is a likely first, since a XaoS maintainer reads it. Record each language here once it has been read.
 
 ## 7. Shared links point to upstream's site
 
@@ -141,3 +149,29 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 - **Black headless renders (explained 2026-12-23):** `render-anim` drew these views almost entirely black because the test scripts didn't call `xaos.reset()`, as the tutorial does. `setUserFormula` kept the current squared bailout, which is 256 for a new session and 4 after a reset. Orbits of this formula grow so slowly that few pass 256. With the reset, `render-anim` shows the same detail as the original. `setUserFormula` now sets 4 when it replaces a built-in formula, and recordings always write the bailout of a typed formula.
 
 **Done when:** The zooms look smooth in the app and the black keyframes are explained.
+
+**After the merge with `main` (2026-12-24):** the script calls named here are gone. The rewritten tutorials use `startZoom`, which has the same speed and coasting as the fix above, and the 4.0 tutorial morphs through the recorded views instead. The test went with the old tutorial.
+
+## 12. Tutorial translations bury the scripts
+
+**Problem:** Each tutorial caption is a dictionary of 29 languages inside the script, so most of a tutorial is translations. `julia.js` has 897 lines, or 309 with English only. The same captions are also repeated: the tutorials have 791, but only 377 different texts.
+
+**Fix (2026-12-23):** Tutorials contain plain English captions. Each other language has a `locales/<code>/tutorials.json` that maps the English text to its translation, and scripts can still pass their own dictionary. The maintainer approved doing this before the tutorial refactoring, so that the [XaoS importer](complete/javascript-scene-format.md#xaos-files) doesn't have to handle translations.
+
+**Evidence:** No caption had two different translations, so the English text works as the key. A comparison with the previous scripts found every caption unchanged in all 29 languages, and no other line changed. A test checks that every language has every caption and nothing unused.
+
+## 13. Stereograms ignore the screen's pixel density
+
+**Problem:** XaoS spaces the dots for eyes 8.5 cm apart, using the physical pixel density that Qt reports (`mainwindow.cpp`). `StereogramConfig` in [filters/mod.rs](../../crates/xaos-core/src/filters/mod.rs) always uses 340 pixels, which is 8.5 cm only at about 100 pixels per inch. On a MacBook with 224 pixels per inch it is 3.9 cm, so the depth is flatter than in XaoS. The tutorial tells people to adjust "Eye Sep".
+
+**Suggested fix:** Compare 340 and 680 pixels on a Retina screen first, because a wider spacing can also be harder to see. Then either scale the default by the display's scale factor, which also works in the browser, or store the distance in centimeters and ask the system for the real density. Exports have no physical size and keep a fixed number of pixels. The maintainer will work on this later (2026-12-24).
+
+## 14. Eased motion hasn't been compared with XaoS
+
+Imported animations turn the ramps of `smoothmorph` into easing. Nobody has compared the result with the original side by side.
+
+**To check:** play a tutorial that uses `smoothmorph` in both programs, and watch how movements start and stop.
+
+## 15. The animations tutorial doesn't show the endless zoom
+
+The [endless zoom](../../crates/xaos-desktop/examples/endless-zoom.xaos) is only an example file. Show it in the [animations tutorial](../../crates/xaos-desktop/assets/tutorials/shared/animations.xaos) once the maintainer is happy with the script.

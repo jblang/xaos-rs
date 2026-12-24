@@ -3,8 +3,9 @@
 // xaos-rs — real-time interactive fractal zoomer
 // Copyright (C) 2026 J.B. Langston
 //
-// Inspired by XaoS:
+// Partly ported from XaoS, with changes:
 //   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/emboss.cpp
+// Thanks to everyone who worked on XaoS. See CREDITS.md.
 //
 // This program is free software; you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
@@ -19,20 +20,48 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Smooth continuous-potential emboss / directional bump shading filter.
+//! Gray emboss filter.
 
 use crate::palette::{pack_rgb, TrueColor};
 use crate::zoom::WorkerPool;
 
-use super::{compute_log_height_plane, EmbossConfig, FilterId, SampleBufferView, SampleFilter};
+use super::edge::is_xaos_edge;
+use super::{EdgeConfig, EdgeMode, EmbossConfig, FilterId, SampleBufferView, SampleFilter};
 
+/// XaoS draws the fractal with a palette of 8 entries, so there are 7 outside heights.
+const HEIGHTS: u32 = 7;
+/// Height difference between entries, in gray levels.
+const HEIGHT_STEP: u32 = 32;
+/// XaoS compares points 0.1 cm apart, horizontally and vertically. That is 4 of its default pixels.
+const DISTANCE: f32 = 4.0;
+
+/// Gray relief of the picture, as in `emboss.cpp`. It ignores the palette.
 pub struct EmbossFilter(pub EmbossConfig);
 
 impl EmbossFilter {
-    pub(crate) fn apply_samples_with_heights(
+    /// Pixels around a tile that the filter reads, with edge detection included.
+    pub const HALO: usize = 8;
+
+    /// Where the compared point is. 45 degrees gives XaoS's direction, down and to the right.
+    fn offset(&self, pixel_scale: usize) -> (isize, isize) {
+        let angle = if self.0.angle_deg.is_finite() {
+            self.0.angle_deg
+        } else {
+            45.0
+        };
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let distance = (DISTANCE / pixel_scale.max(1) as f32).max(1.0) * core::f32::consts::SQRT_2;
+        (
+            (distance * cos).round() as isize,
+            (distance * sin).round() as isize,
+        )
+    }
+
+    /// Applies the filter, to the edges only if edge detection is on.
+    pub fn apply_with_edges(
         &self,
         src: &SampleBufferView<'_>,
-        log_heights: Option<&[f32]>,
+        edge: &EdgeConfig,
         pixels: &mut [TrueColor],
         scratch: &mut Vec<TrueColor>,
         pool: &WorkerPool,
@@ -44,62 +73,57 @@ impl EmbossFilter {
             _ => return,
         };
         scratch.resize(len, 0);
-
-        let local_lh;
-        let lh: &[f32] = if let Some(buf) = log_heights.filter(|b| b.len() >= len) {
-            &buf[..len]
-        } else {
-            let mut tmp = Vec::new();
-            compute_log_height_plane(src, &mut tmp, pool);
-            local_lh = tmp;
-            &local_lh[..len]
-        };
-
-        let rad = if self.0.angle_deg.is_finite() {
-            self.0.angle_deg.to_radians()
-        } else {
-            45.0_f32.to_radians()
-        };
-        let lx = rad.cos();
-        let ly = rad.sin();
-        let lz = 0.7_f32;
-        let l_inv = 1.0 / (lx * lx + ly * ly + lz * lz).sqrt();
-        let (nlx, nly, nlz) = (lx * l_inv, ly * l_inv, lz * l_inv);
-        let s = if self.0.strength.is_finite() {
-            self.0.strength
-        } else {
-            1.0
-        }
-        .clamp(0.0, 2.0);
-        let gain = 6.0_f32;
-
-        pool.par_chunks_mut(&mut scratch[..len], w, |y, row_out| {
-            let row_off = y * w;
-            let up_row = &lh[y.saturating_sub(1) * w..][..w];
-            let cur_row = &lh[row_off..][..w];
-            let dn_row = &lh[(y + 1).min(h - 1) * w..][..w];
-            let px_row = &pixels[row_off..][..w];
-            for (x, out) in row_out.iter_mut().enumerate() {
-                let l = x.saturating_sub(1);
-                let r_idx = (x + 1).min(w - 1);
-                let dh_dx = 0.5 * (cur_row[r_idx] - cur_row[l]);
-                let dh_dy = 0.5 * (dn_row[x] - up_row[x]);
-                let nx = -dh_dx * gain;
-                let ny = -dh_dy * gain;
-                let nz = 1.0_f32;
-                let n_inv = 1.0 / (nx * nx + ny * ny + nz * nz).sqrt();
-                let dot = ((nx * nlx + ny * nly + nz * nlz) * n_inv).max(0.0);
-                let shade = (1.0 - s) + s * (0.25 + 1.15 * dot);
-
-                let c = px_row[x];
-                let r = (((c >> 16) & 0xFF) as f32 * shade).round().clamp(0.0, 255.0) as u8;
-                let g = (((c >> 8) & 0xFF) as f32 * shade).round().clamp(0.0, 255.0) as u8;
-                let b = ((c & 0xFF) as f32 * shade).round().clamp(0.0, 255.0) as u8;
-                *out = pack_rgb(r, g, b);
+        let edge_mode = edge.enabled.then_some(match edge.mode {
+            EdgeMode::Xaos2 => EdgeMode::Xaos2,
+            EdgeMode::Xaos1 | EdgeMode::Sobel => EdgeMode::Xaos1,
+        });
+        pool.par_chunks_mut(&mut scratch[..len], w, |y, row| {
+            for (x, height) in row.iter_mut().enumerate() {
+                // Blended heights would make every point an edge.
+                *height = if edge_mode.is_some() {
+                    src.entry(y * w + x, HEIGHTS, true) * HEIGHT_STEP
+                } else {
+                    src.gray(y * w + x, HEIGHTS, HEIGHT_STEP)
+                };
             }
         });
+        let heights = &scratch[..len];
+        let height = |x: usize, y: usize| -> i32 {
+            if let Some(mode) = edge_mode {
+                let rows = (y.saturating_sub(1) * w, y * w, (y + 1).min(h - 1) * w);
+                if !is_xaos_edge(mode, heights, w, rows, x) {
+                    return 0;
+                }
+            }
+            heights[y * w + x] as i32
+        };
 
-        pixels[..w * h].copy_from_slice(&scratch[..w * h]);
+        let (dx, dy) = self.offset(src.pixel_scale);
+        let strength = if self.0.strength.is_finite() {
+            self.0.strength.clamp(0.0, 2.0)
+        } else {
+            1.0
+        };
+        // XaoS calculates a wider picture for the points beyond the border. This repeats the last
+        // points that have a partner instead.
+        let first = |d: isize| d.min(0).unsigned_abs();
+        let last = |size: usize, d: isize| (size - 1).saturating_sub(d.max(0) as usize);
+        let fits = w > dx.unsigned_abs() && h > dy.unsigned_abs();
+
+        pool.par_chunks_mut(&mut pixels[..len], w, |y, row| {
+            if !fits {
+                row.fill(pack_rgb(128, 128, 128));
+                return;
+            }
+            let sy = y.clamp(first(dy), last(h, dy));
+            for (x, out) in row.iter_mut().enumerate() {
+                let sx = x.clamp(first(dx), last(w, dx));
+                let difference = height(sx.wrapping_add_signed(dx), sy.wrapping_add_signed(dy))
+                    - height(sx, sy);
+                let gray = (128.0 + difference as f32 * strength).clamp(0.0, 255.0) as u8;
+                *out = pack_rgb(gray, gray, gray);
+            }
+        });
     }
 }
 
@@ -115,6 +139,6 @@ impl SampleFilter for EmbossFilter {
         scratch: &mut Vec<TrueColor>,
         pool: &WorkerPool,
     ) {
-        self.apply_samples_with_heights(src, None, pixels, scratch, pool);
+        self.apply_with_edges(src, &EdgeConfig::default(), pixels, scratch, pool);
     }
 }

@@ -36,7 +36,7 @@ env PATH="$(dirname "$(rustup which cargo)"):$PATH" trunk serve --release
 - Hold left/right mouse to zoom in/out; middle-drag pans and the wheel zooms toward the cursor.
 - `Cmd/Ctrl+B` opens the Inspector; choose formulas, planes, Julia mode, palettes, effects, examples, and bookmarks there.
 - `Cmd/Ctrl+K` opens the Command Palette, `R` resets the view, and Tab or `F` toggles Zen Mode.
-- Drop `.xaos.json` scenes or `.pal`/`.toml` palettes onto the canvas to load them.
+- Drop `.xaos` positions or `.pal`/`.toml` palettes onto the canvas to load them.
 
 The fractal uses CSS pixel resolution on high-DPI displays; the UI retains native display resolution. Dynamic resolution starts enabled, lowering detail during navigation and restoring it when idle. Loading a scene or bookmark that doesn't include it turns it off. Turn it back on under Effects.
 

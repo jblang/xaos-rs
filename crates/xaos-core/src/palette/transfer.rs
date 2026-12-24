@@ -694,21 +694,13 @@ pub fn palette_continuous(palette: &TrueColorPalette, pos: f32, wrapped_phase: f
     if !pos.is_finite() {
         return palette.exterior(0);
     }
-    let cycle_u = palette.cycle_len();
-    let cycle_f = cycle_u as f32;
-    let wrapped = (pos + wrapped_phase).rem_euclid(cycle_f);
-    let i0 = (wrapped as usize).min(cycle_u - 1);
-    let i1 = if i0 + 1 < cycle_u { i0 + 1 } else { 0 };
-    let t = (wrapped - i0 as f32).clamp(0.0, 1.0);
-    let w = (t * 256.0) as u32;
-    let inv = 256 - w;
-
-    let c0 = palette.exterior_raw(i0);
-    let c1 = palette.exterior_raw(i1);
-    let r = ((((c0 >> 16) & 0xff) * inv + ((c1 >> 16) & 0xff) * w) >> 8) as u8;
-    let g = ((((c0 >> 8) & 0xff) * inv + ((c1 >> 8) & 0xff) * w) >> 8) as u8;
-    let b = (((c0 & 0xff) * inv + (c1 & 0xff) * w) >> 8) as u8;
-    pack_rgb(r, g, b)
+    let cycle_f = palette.cycle_len() as f32;
+    let shifted = if palette.is_stepped() {
+        pos.floor() + wrapped_phase.floor()
+    } else {
+        pos + wrapped_phase
+    };
+    palette.blend_wrapped(shifted.rem_euclid(cycle_f))
 }
 
 #[inline(always)]
@@ -842,6 +834,184 @@ fn eval_truecolor(
     pack_rgb(out_r, out_g, out_b)
 }
 
+/// Palette position of an inside point, in entries. It can be negative or beyond the last entry.
+#[inline(always)]
+fn interior_position(mode: InColorMode, a: AuxSample, max_iterations: u32) -> f64 {
+    let zre = a.z_re as f64;
+    let zim = a.z_im as f64;
+    let pre = a.c_re as f64;
+    let pim = a.c_im as f64;
+    let z2 = zre * zre + zim * zim;
+    match mode {
+        InColorMode::Zero | InColorMode::TrueColor => 0.0,
+        InColorMode::ZMag => {
+            z2 * (max_iterations >> 1) as f64 + 1.0
+        }
+        InColorMode::DecompositionLike => {
+            (zre.atan2(zim) / TAU + 0.75) * (20_000.0 / 256.0)
+        }
+        InColorMode::RealDivImag => {
+            100.0 / 256.0 + safe_div(zre, zim) * 10.0
+        }
+        InColorMode::AbsDiff => {
+            // XaoS overwrites the real part of `c` with |c_im| by mistake, and keeps the sign of
+            // the imaginary part. Its pictures depend on that, so this does the same.
+            let diff = (pim.abs() - zre.abs()).abs() + (pim - zim.abs()).abs();
+            (max_iterations as f64 / 256.0) + diff * 64.0
+        }
+        InColorMode::CosMag => {
+            let prod = zre * zim * pre * pim;
+            let bucket = finite_to_i32(z2 * 10.0);
+            if bucket & 1 != 0 {
+                finite_cos(prod) * 256.0
+            } else {
+                finite_sin(prod) * 256.0
+            }
+        }
+        InColorMode::MagCosRealSq => {
+            z2 * finite_cos(zre * zre) * 256.0
+        }
+        InColorMode::SinRealSqMinusImagSq => {
+            finite_sin(zre * zre - zim * zim) * 256.0
+        }
+        InColorMode::AtanProduct => {
+            let prod = zre * zim * pre * pim;
+            if prod.is_finite() {
+                prod.atan() * 64.0
+            } else {
+                0.0
+            }
+        }
+        InColorMode::Squares => {
+            let sx = finite_to_i32(zre * 40.0).unsigned_abs() & 1;
+            let sy = finite_to_i32(zim * 40.0).unsigned_abs() & 1;
+            let angle = if (sx ^ sy) != 0 {
+                zre.atan2(zim)
+            } else {
+                zim.atan2(zre)
+            };
+            (angle / TAU + 0.75) * (20_000.0 / 256.0)
+        }
+    }
+}
+
+/// What the `iter+...` modes add to the iteration count.
+#[inline(always)]
+fn orbit_term(mode: OutColorMode, a: AuxSample) -> f64 {
+    let zre = a.z_re as f64;
+    let zim = a.z_im as f64;
+    match mode {
+        OutColorMode::IterPlusReal => zre,
+        OutColorMode::IterPlusImag => zim,
+        OutColorMode::IterPlusRealDivImag => safe_div(zre, zim),
+        OutColorMode::IterPlusAll => zre + zim + safe_div(zre, zim),
+        _ => 0.0,
+    }
+}
+
+/// Palette position of the `potential` mode, `sqrt(ln|z|^2 / iter) * 16`.
+///
+/// XaoS converts it to an integer in 1/256 of an entry. A point that escapes at once divides by
+/// zero, which becomes the largest integer, and the root of a negative number becomes 0. That is
+/// what the original does on ARM processors such as Apple's. x86 converts these differently.
+#[inline(always)]
+fn potential_position(a: AuxSample, iter: u32) -> f64 {
+    let z2 = a.z_re as f64 * a.z_re as f64 + a.z_im as f64 * a.z_im as f64;
+    let fixed = (z2.ln() / (iter as f64 * 256.0)).sqrt() * 65_536.0;
+    if fixed.is_nan() {
+        0.0
+    } else {
+        fixed.min(i32::MAX as f64) / 256.0
+    }
+}
+
+#[inline(always)]
+fn decomposition_position(a: AuxSample) -> f64 {
+    ((a.z_re as f64).atan2(a.z_im as f64) / TAU + 0.75) * (20_000.0 / 256.0)
+}
+
+/// Matches XaoS 4.x `SMOOTHOUTPUT`: `log(iter) * (size - 1) / log(maxiter * 256) + 1`, with both
+/// counts in 1/256, then `>> 8`, so a palette of 65,533 entries spans about 256 of them.
+#[inline(always)]
+fn xaos_smooth_log_position(raw: f64, max_iterations: f64, cycle: f64) -> f64 {
+    let raw_fp = (raw * 256.0).max(1.0);
+    let max_fp = (max_iterations * 256.0).max(2.0);
+    (raw_fp.ln() * cycle / max_fp.ln() + 1.0) / 256.0
+}
+
+/// The palette entry XaoS draws a point with, for filters that work on entries, not on colors.
+///
+/// 0 is the inside color. Entries `1..=cycle` are the outside colors before color cycling. A
+/// filter chooses `cycle` to get the entry of a palette with that size. `xaos_log` is the scale of
+/// the `smooth log` mode, see [`TrueColorPalette::uses_xaos_65k_scaling`].
+#[inline]
+pub fn palette_entry(
+    sample: FractalSample,
+    aux: Option<AuxSample>,
+    coloring: &ColoringSpec,
+    max_iterations: u32,
+    cycle: u32,
+    xaos_log: bool,
+) -> u32 {
+    palette_position(sample, aux, coloring, max_iterations, cycle, xaos_log) as u32
+}
+
+/// Like [`palette_entry`], with the distance to the next entry as the fraction.
+#[inline]
+pub fn palette_position(
+    sample: FractalSample,
+    aux: Option<AuxSample>,
+    coloring: &ColoringSpec,
+    max_iterations: u32,
+    cycle: u32,
+    xaos_log: bool,
+) -> f64 {
+    let cycle = cycle.max(1);
+    let a = aux.unwrap_or_default();
+    let wrap = |pos: f64| {
+        if pos.is_finite() {
+            let wrapped = pos.rem_euclid(cycle as f64);
+            // Rounding can make a tiny negative number equal to `cycle`.
+            1.0 + if wrapped < cycle as f64 { wrapped } else { 0.0 }
+        } else {
+            1.0
+        }
+    };
+    if sample.is_interior() {
+        return match coloring.in_mode {
+            InColorMode::Zero => 0.0,
+            // True color has no entries. XaoS uses 1 for the inside and 0 for the outside.
+            InColorMode::TrueColor => 1.0,
+            mode => wrap(interior_position(mode, a, max_iterations)),
+        };
+    }
+    let iter = sample.iter;
+    let reflected = max_iterations as f64 - iter as f64;
+    match coloring.out_mode {
+        OutColorMode::Iter | OutColorMode::DistanceEst => (1 + iter % cycle) as f64,
+        OutColorMode::Smooth => wrap(iter as f64 + sample.smooth_frac as f64),
+        OutColorMode::SmoothLog => {
+            let raw = (iter as f64 + sample.smooth_frac as f64).max(0.0);
+            let max_it = max_iterations.max(1) as f64;
+            wrap(if xaos_log {
+                xaos_smooth_log_position(raw, max_it, cycle as f64)
+            } else {
+                (raw + 1.0).ln() * cycle as f64 / (max_it + 1.0).ln().max(1e-6)
+            })
+        }
+        OutColorMode::BinaryDecomposition if a.z_im > 0.0 => wrap(reflected),
+        OutColorMode::Biomorphs if a.z_im.abs() < 2.0 || a.z_re.abs() < 2.0 => wrap(reflected),
+        OutColorMode::BinaryDecomposition | OutColorMode::Biomorphs => (1 + iter % cycle) as f64,
+        OutColorMode::Potential => wrap(potential_position(a, iter)),
+        OutColorMode::ColorDecomposition => wrap(decomposition_position(a)),
+        OutColorMode::TrueColor => 0.0,
+        mode => {
+            let term = orbit_term(mode, a);
+            wrap(iter as f64 + if term.is_finite() { term } else { 0.0 })
+        }
+    }
+}
+
 /// Maps a single [`FractalSample`] (and optional [`AuxSample`]) to packed RGB under `coloring`.
 pub fn color_sample(
     palette: &TrueColorPalette,
@@ -856,66 +1026,10 @@ pub fn color_sample(
             return palette.interior();
         }
         let a = aux.unwrap_or_default();
-        let zre = a.z_re as f64;
-        let zim = a.z_im as f64;
-        let pre = a.c_re as f64;
-        let pim = a.c_im as f64;
-        let z2 = zre * zre + zim * zim;
-
-        let pos = match coloring.in_mode {
-            InColorMode::Zero => return palette.interior(),
-            InColorMode::ZMag => {
-                z2 * (max_iterations >> 1) as f64 + 1.0
-            }
-            InColorMode::DecompositionLike => {
-                (zre.atan2(zim) / TAU + 0.75) * (20_000.0 / 256.0)
-            }
-            InColorMode::RealDivImag => {
-                100.0 / 256.0 + safe_div(zre, zim) * 10.0
-            }
-            InColorMode::AbsDiff => {
-                // Note: uses distinct |c_re| and |c_im| (correcting XaoS's duplicate `pre` typo).
-                let diff = (pre.abs() - zre.abs()).abs() + (pim.abs() - zim.abs()).abs();
-                (max_iterations as f64 / 256.0) + diff * 64.0
-            }
-            InColorMode::CosMag => {
-                let prod = zre * zim * pre * pim;
-                let bucket = finite_to_i32(z2 * 10.0);
-                if bucket & 1 != 0 {
-                    finite_cos(prod) * 256.0
-                } else {
-                    finite_sin(prod) * 256.0
-                }
-            }
-            InColorMode::MagCosRealSq => {
-                z2 * finite_cos(zre * zre) * 256.0
-            }
-            InColorMode::SinRealSqMinusImagSq => {
-                finite_sin(zre * zre - zim * zim) * 256.0
-            }
-            InColorMode::AtanProduct => {
-                let prod = zre * zim * pre * pim;
-                if prod.is_finite() {
-                    prod.atan() * 64.0
-                } else {
-                    0.0
-                }
-            }
-            InColorMode::Squares => {
-                let sx = finite_to_i32(zre * 40.0).unsigned_abs() & 1;
-                let sy = finite_to_i32(zim * 40.0).unsigned_abs() & 1;
-                let angle = if (sx ^ sy) != 0 {
-                    zre.atan2(zim)
-                } else {
-                    zim.atan2(zre)
-                };
-                (angle / TAU + 0.75) * (20_000.0 / 256.0)
-            }
-            InColorMode::TrueColor => {
-                return eval_truecolor(coloring.in_tcolor, a, true, palette.interior());
-            }
-        };
-
+        if coloring.in_mode == InColorMode::TrueColor {
+            return eval_truecolor(coloring.in_tcolor, a, true, palette.interior());
+        }
+        let pos = interior_position(coloring.in_mode, a, max_iterations);
         return palette_continuous(palette, pos as f32, wrapped_phase);
     }
 
@@ -937,56 +1051,19 @@ pub fn color_sample(
             let raw = (iter as f64 + sample.smooth_frac as f64).max(0.0);
             let cycle = palette.cycle_len() as f64;
             let pos = if palette.uses_xaos_65k_scaling() {
-                // Match XaoS 4.x TRUECOLOR `SMOOTHOUTPUT`: `log(iter_fp) * (size - 1) / log(maxiter * 256) + 1`,
-                // then `>> 8` (dividing by 256 so 65533-entry palettes span ~256 entries smoothly).
-                let raw_fp = (raw * 256.0).max(1.0);
-                let max_fp = (max_it * 256.0).max(2.0);
-                ((raw_fp.ln() * cycle / max_fp.ln() + 1.0) / 256.0) as f32
+                xaos_smooth_log_position(raw, max_it, cycle) as f32
             } else {
                 let denom = (max_it + 1.0).ln().max(1e-6);
                 ((raw + 1.0).ln() * cycle / denom) as f32
             };
             palette_continuous(palette, pos, wrapped_phase)
         }
-        OutColorMode::IterPlusReal => {
-            let a = aux.unwrap_or_default();
+        OutColorMode::IterPlusReal
+        | OutColorMode::IterPlusImag
+        | OutColorMode::IterPlusRealDivImag
+        | OutColorMode::IterPlusAll => {
             let cycle = palette.cycle_len() as f64;
-            let term = a.z_re as f64;
-            let pos = if term.is_finite() {
-                (palette.fast_mod_cycle(iter) as f64 + term).rem_euclid(cycle) as f32
-            } else {
-                palette.fast_mod_cycle(iter) as f32
-            };
-            palette_continuous(palette, pos, wrapped_phase)
-        }
-        OutColorMode::IterPlusImag => {
-            let a = aux.unwrap_or_default();
-            let cycle = palette.cycle_len() as f64;
-            let term = a.z_im as f64;
-            let pos = if term.is_finite() {
-                (palette.fast_mod_cycle(iter) as f64 + term).rem_euclid(cycle) as f32
-            } else {
-                palette.fast_mod_cycle(iter) as f32
-            };
-            palette_continuous(palette, pos, wrapped_phase)
-        }
-        OutColorMode::IterPlusRealDivImag => {
-            let a = aux.unwrap_or_default();
-            let cycle = palette.cycle_len() as f64;
-            let term = safe_div(a.z_re as f64, a.z_im as f64);
-            let pos = if term.is_finite() {
-                (palette.fast_mod_cycle(iter) as f64 + term).rem_euclid(cycle) as f32
-            } else {
-                palette.fast_mod_cycle(iter) as f32
-            };
-            palette_continuous(palette, pos, wrapped_phase)
-        }
-        OutColorMode::IterPlusAll => {
-            let a = aux.unwrap_or_default();
-            let zre = a.z_re as f64;
-            let zim = a.z_im as f64;
-            let cycle = palette.cycle_len() as f64;
-            let term = zre + zim + safe_div(zre, zim);
+            let term = orbit_term(coloring.out_mode, aux.unwrap_or_default());
             let pos = if term.is_finite() {
                 (palette.fast_mod_cycle(iter) as f64 + term).rem_euclid(cycle) as f32
             } else {
@@ -1014,17 +1091,12 @@ pub fn color_sample(
         }
         OutColorMode::Potential => {
             let a = aux.unwrap_or_default();
-            let z2 = a.z_re as f64 * a.z_re as f64 + a.z_im as f64 * a.z_im as f64;
-            let pos = if iter > 0 && z2 > 1.0 && z2.is_finite() {
-                (z2.ln() / iter as f64).max(0.0).sqrt() * 16.0
-            } else {
-                0.0
-            };
+            let pos = potential_position(a, iter).rem_euclid(palette.cycle_len() as f64);
             palette_continuous(palette, pos as f32, wrapped_phase)
         }
         OutColorMode::ColorDecomposition => {
             let a = aux.unwrap_or_default();
-            let pos = ((a.z_re as f64).atan2(a.z_im as f64) / TAU + 0.75) * (20_000.0 / 256.0);
+            let pos = decomposition_position(a);
             palette_continuous(palette, pos as f32, wrapped_phase)
         }
         OutColorMode::TrueColor => {

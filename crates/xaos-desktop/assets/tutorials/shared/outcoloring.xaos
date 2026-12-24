@@ -1,0 +1,246 @@
+// New outcoloring modes
+// Based on XaoS tutorial/outnew.xhf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+
+// ---- Potential ----
+
+overlay.hideFractal();
+await overlay.showCaption(
+  "potential\n\nThis coloring mode looks\nvery good in true-color\nfor unzoomed images.",
+  { position: "center" }
+);
+
+xaos.setColoring({ outside: "potential" });
+overlay.showFractal();
+await sleep(3);
+
+for (const scene of [
+  {
+    formula: "mandel5",
+    julia: { re: 0.576105676205, im: -0.000368307141 },
+    plane: "inv-mu",
+    view: { x: -0.1414, y: -0.00246, span: 4.176 },
+    rotation: { angle: 57.4 },
+    palette: { random: { algorithm: "xaos-0", seed: 1827611901 } },
+  },
+  {
+    formula: "phoenix",
+    julia: { re: 0.48535441666, im: -0.348841121725 },
+    plane: "inv-mu-plus-quarter",
+    view: { x: 0.7794, y: 0.08007, span: 7.023 },
+    rotation: { angle: 89 },
+    palette: { random: { algorithm: "xaos-0", seed: 109680931 } },
+  },
+  {
+    formula: "barnsley",
+    julia: { re: 1.68077761628, im: -0.348958333333 },
+    plane: "inv-lambda",
+    view: { x: -0.5691, y: -0.0056, span: 4.176 },
+    rotation: { angle: 127 },
+    palette: { random: { algorithm: "xaos-0", seed: 1244298651 } },
+  },
+  {
+    julia: { re: -0.030963345142, im: 1.718048466736 },
+    plane: "inv-mu",
+    view: { x: 0.01973, y: 0.02145, span: 3.436 },
+    rotation: { angle: 0 },
+    palette: { random: { algorithm: "xaos-0", seed: 269758741 } },
+  },
+  {
+    julia: { re: -1.546548770317, im: 0 },
+    plane: "inv-mu-plus-quarter",
+    view: { x: -1.283, y: -0.07217, span: 3.724 },
+    rotation: { angle: 90 },
+    palette: { random: { algorithm: "xaos-0", seed: 992843336 }, limitColors: true },
+  },
+]) {
+  xaos.setScene(scene);
+  await sleep(3);
+}
+await sleep(2);
+
+// ---- Color decomposition ----
+
+overlay.hideFractal();
+await sleep(1);
+
+xaos.setScene({
+  formula: "mandel",
+  julia: null,
+  plane: "mu",
+  view: { x: -0.75, y: 0, span: 2.5 },
+  rotation: { angle: 0 },
+  coloring: { outside: "decomposition" },
+  palette: { preset: "xaos" },
+});
+await overlay.showCaption("color decomposition");
+
+overlay.showFractal();
+await overlay.showCaption("In this mode, the color is calculated\nfrom the angle of the last orbit.");
+
+xaos.setScene({ rotation: { speed: 10 }, palette: { cycleSpeed: -30 } });
+await sleep(8);
+
+xaos.setScene({ rotation: { speed: 0 }, palette: { cycleSpeed: 0, limitColors: false } });
+overlay.hideFractal();
+await overlay.showCaption(
+  "It is similar to\nbinary decomposition but\ninterpolates colors smoothly.",
+  { position: "center" }
+);
+
+xaos.setScene({
+  formula: "newton",
+  view: { x: 0, y: 0, span: 2.5 },
+  rotation: { angle: 0 },
+  palette: { phase: 0 },
+});
+overlay.showFractal();
+await overlay.showCaption("For the Newton type, it can be used\nto color the set based on which root\nis found, rather than the number of\niterations.");
+
+for (const scene of [
+  {
+    formula: "phoenix",
+    julia: { re: 0.56667, im: -0.5 },
+    view: { x: 0.000737, y: -0.498205, span: 0.0233898 },
+    calculation: { maxIterations: 222 },
+    palette: { random: { algorithm: "xaos-0", seed: 2076935928 } },
+  },
+  {
+    formula: "mandel",
+    julia: null,
+    view: { x: 0.3412215406, y: -0.04775941323, span: 2.36058e-6 },
+    calculation: { maxIterations: 481 },
+    coloring: { inside: "zmag" },
+    palette: { random: { algorithm: "xaos-0", seed: 95361573 } },
+  },
+  {
+    formula: "barnsley",
+    julia: { re: 1.14478577617, im: -7.1801e-7 },
+    plane: "inv-mu",
+    view: { x: 0.04009, y: 0.1683, span: 4.207 },
+    palette: { random: { algorithm: "xaos-0", seed: 2020659804 } },
+  },
+  {
+    formula: "mandel3",
+    julia: { re: 0.463662790698, im: -0.0375 },
+    view: { x: 0.3126, y: 0.1833, span: 5.519 },
+    palette: { random: { algorithm: "xaos-0", seed: 1138140310 } },
+  },
+  {
+    formula: "barnsley",
+    julia: { re: 1.02001973078, im: -0.02189586456 },
+    plane: "lambda",
+    view: { x: 0.8766, y: -0.1051, span: 3.265 },
+    palette: { preset: "xaos" },
+  },
+  {
+    formula: "mandel5",
+    julia: { re: 0.720552680113, im: 0.203172231114 },
+    plane: "inv-mu",
+    view: { x: 0.2435, y: 0.1847, span: 7.324 },
+    palette: { random: { algorithm: "xaos-0", seed: 1374519064 } },
+  },
+]) {
+  xaos.setScene(scene);
+  await sleep(3);
+}
+await sleep(2);
+
+// ---- Smooth ----
+
+overlay.hideFractal();
+await sleep(1);
+
+await overlay.showCaption(
+  "smooth\n\nSmooth coloring mode tries to remove\nstripes caused by iterations and\nmake smooth gradations.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "It does not work for the Newton set\nand magnet formulae since they have\nfinite attractors.",
+  { position: "center" }
+);
+
+xaos.setScene({
+  formula: "mandel",
+  julia: null,
+  plane: "mu",
+  view: { x: -0.75, y: 0, span: 2.5 },
+  coloring: { outside: "smooth", inside: "zero" },
+  palette: { preset: "xaos" },
+});
+overlay.showFractal();
+await sleep(3);
+
+for (const scene of [
+  {
+    formula: "phoenix",
+    julia: { re: 0.49022288223, im: -0.39052593131 },
+    plane: "inv-mu-plus-quarter",
+    view: { x: 0.8575, y: -0.2268, span: 9.693 },
+    rotation: { angle: 90 },
+    calculation: { maxIterations: 329 },
+    palette: { random: { algorithm: "xaos-0", seed: 1506744519 } },
+  },
+  {
+    julia: { re: 0.379360465116, im: -0.225 },
+    plane: "inv-mu",
+    view: { x: -1.65, y: -0.298, span: 10.3 },
+    calculation: { maxIterations: 170 },
+    palette: { preset: "xaos" },
+  },
+  {
+    formula: "mandel4",
+    julia: { re: -0.81140988372, im: -0.1 },
+    plane: "mu",
+    view: { x: -0.65025, y: -0.050542, span: 0.18216 },
+    rotation: { angle: 0 },
+    palette: { random: { algorithm: "xaos-0", seed: 523392987 } },
+  },
+]) {
+  xaos.setScene(scene);
+  await sleep(3);
+}
+await sleep(2);
+
+// ---- Smooth log ----
+
+overlay.hideFractal();
+await overlay.showCaption(
+  "smooth log\n\nSmooth log is basically the same as smooth,\nbut takes the logarithm of the interpolated\nitervalue, so the coloring gets much\nquieter in chaotic places.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "Thus more\ndetails are visible.\nAlso the images look finer.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "It has the same restrictions as\nsmooth (no newton, no magnet and only works for true color).",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "For example the same image without using smooth,\nwith smooth and with smooth log.",
+  { position: "center" }
+);
+
+xaos.setScene({
+  formula: "mandel",
+  julia: null,
+  view: { x: -0.7796352399, y: -0.1349988879, span: 4.54965e-6 },
+  calculation: { maxIterations: 100000 },
+  palette: { random: { algorithm: "xaos-2", seed: 598488124 } },
+});
+overlay.showFractal();
+for (const [outside, text] of [
+  ["iter", "Without using smooth..."],
+  ["smooth", "Just using smooth..."],
+  ["smoothlog", "The same image using smooth log."],
+]) {
+  xaos.setColoring({ outside });
+  overlay.setCaption(text);
+  await sleep(overlay.readingTime(text) + 3);
+}
+overlay.setCaption(null);
+await sleep(3);

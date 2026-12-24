@@ -28,7 +28,7 @@ pub fn export_xaos_31_stops(palette: &TrueColorPalette) -> String {
     let [ir, ig, ib] = unpack_rgb(palette.interior());
     out.push_str(&format!("{ir} {ig} {ib}\n"));
 
-    let cycle = palette.cycle_len().max(1);
+    let cycle = palette.pattern_len().max(1);
     for i in 0..30 {
         let idx = (i * cycle) / 30;
         let [r, g, b] = palette.exterior_rgb(idx);
