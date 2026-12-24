@@ -391,6 +391,13 @@ impl VirtualClock {
             })
     }
 
+    /// Whether a rotation morph is running.
+    pub fn is_turning(&self) -> bool {
+        self.tracks
+            .iter()
+            .any(|t| matches!(t.track, MorphTrack::AngleMorph { .. }))
+    }
+
     #[inline]
     pub fn active_track_count(&self) -> usize {
         self.tracks.len()

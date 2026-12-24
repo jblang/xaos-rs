@@ -1,0 +1,109 @@
+// Endless zoom
+//
+// The Mandelbrot set is full of tiny copies of itself, and every copy has copies of its own.
+// This script calculates where they are, dives from each one into the next, and turns the
+// picture so that every copy stands upright. All it is given is one rough guess.
+
+// ---- Complex numbers ----
+
+const ONE = { re: 1, im: 0 };
+const add = (a, b) => ({ re: a.re + b.re, im: a.im + b.im });
+const subtract = (a, b) => ({ re: a.re - b.re, im: a.im - b.im });
+const scale = (a, factor) => ({ re: a.re * factor, im: a.im * factor });
+const multiply = (a, b) => ({
+  re: a.re * b.re - a.im * b.im,
+  im: a.re * b.im + a.im * b.re,
+});
+const divide = (a, b) =>
+  scale(multiply(a, { re: b.re, im: -b.im }), 1 / (b.re ** 2 + b.im ** 2));
+
+// ---- Finding copies ----
+
+// In the middle of a copy, the orbit z = z^2 + c returns to 0 after `period` steps.
+// Newton's method finds that point from a rough guess.
+function findCenter(guess, period) {
+  let c = guess;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    let z = { re: 0, im: 0 };
+    let slope = { re: 0, im: 0 }; // how fast z changes with c
+    for (let step = 0; step < period; step++) {
+      slope = add(scale(multiply(z, slope), 2), ONE);
+      z = add(multiply(z, z), c);
+    }
+    c = subtract(c, divide(z, slope));
+  }
+  return c;
+}
+
+// The size of a copy compared with the whole set. It is a complex number, whose angle tells
+// how far the copy is turned.
+function findSize(c, period) {
+  let z = { re: 0, im: 0 };
+  let growth = ONE;
+  let sum = ONE;
+  for (let step = 1; step < period; step++) {
+    z = add(multiply(z, z), c);
+    growth = scale(multiply(z, growth), 2);
+    sum = add(sum, divide(ONE, growth));
+  }
+  return divide(ONE, multiply(sum, multiply(growth, growth)));
+}
+
+// The whole set has a copy with a period of 4 near the top. This finds the matching copy in
+// `outer`. Periods multiply from one copy to the next.
+function findCopyInside(outer) {
+  const period = outer.period * 4;
+  const guess = add(outer.center, multiply(outer.size, { re: -0.1565, im: 1.0323 }));
+  const center = findCenter(guess, period);
+  const size = findSize(center, period);
+
+  // Frame the copy just like the whole set in the first picture.
+  const middle = add(center, scale(size, -0.75));
+  const span = 2.5 * Math.hypot(size.re, size.im);
+
+  // Turn the short way from one copy to the next.
+  const upright = (-Math.atan2(size.im, size.re) * 180) / Math.PI;
+  const turns = Math.round((outer.angle - upright) / 360);
+  const angle = upright + turns * 360;
+
+  return { period, center, size, angle, view: { x: middle.re, y: middle.im, span } };
+}
+
+// ---- The show ----
+
+const wholeSet = {
+  period: 1,
+  center: { re: 0, im: 0 },
+  size: ONE,
+  angle: 0,
+  view: { x: -0.75, y: 0, span: 2.5 },
+};
+
+xaos.reset();
+xaos.setScene({
+  view: wholeSet.view,
+  coloring: { outside: "smoothlog" },
+  calculation: { maxIterations: 10000 },
+});
+await overlay.showCaption("The Mandelbrot set is full of\ntiny copies of itself.");
+
+let copy = wholeSet;
+for (let depth = 1; depth <= 4; depth++) {
+  copy = findCopyInside(copy);
+  xaos.morphRotation(copy.angle, { duration: 7 });
+  await xaos.morphView(copy.view, { duration: 7 });
+
+  const magnification = Math.round(wholeSet.view.span / copy.view.span)
+    .toString()
+    .replace(/\B(?=(\d{3})+$)/g, ",");
+  await overlay.showCaption(
+    `Copy ${depth}, magnified ${magnification} times`,
+    { duration: 2 }
+  );
+}
+
+overlay.setCaption("And all the way back");
+xaos.morphRotation(0, { duration: 10 });
+await xaos.morphView(wholeSet.view, { duration: 10 });
+overlay.setCaption(null);
+await sleep(1);

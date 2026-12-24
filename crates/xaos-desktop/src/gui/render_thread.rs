@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use xaos_core::time::{Duration, Instant};
 
-use xaos_core::filters::{CoordMapping, FilterConfig, FilterPipeline};
+use xaos_core::filters::{CoordMapping, FilterConfig, FilterPipeline, RotateMode};
 use xaos_core::fractal::{FormulaId, FractalMode, PlaneTransform};
 use xaos_core::nav::{score_sample_grid, AutopilotTileScore, CalculationSettings};
 use xaos_core::palette::{ColoringSpec, TrueColor, TrueColorPalette};
@@ -55,6 +55,30 @@ pub struct RenderRequest {
     pub iter_limit_changed: bool,
     pub interactive: bool,
     pub autopilot_enabled: bool,
+}
+
+/// Picks the rotation mode for script playback.
+///
+/// Exact rotation recalculates the whole picture whenever the angle changes, which is too
+/// slow for smooth playback. Once a script turns the picture, the studio uses the fast mode
+/// until the script ends. Switching back at every pause would recalculate the picture twice.
+#[derive(Default)]
+pub struct PlaybackRotation {
+    fast: bool,
+}
+
+impl PlaybackRotation {
+    /// Adjusts `filters` for the next frame. Returns `true` if the picture must be redrawn
+    /// because the mode changed. The scene keeps its own mode.
+    pub fn apply(&mut self, filters: &mut FilterConfig, running: bool, turning: bool) -> bool {
+        let was_fast = self.fast;
+        self.fast = running && (was_fast || turning);
+        let exact = filters.uses_exact_rotation();
+        if self.fast && exact {
+            filters.rotate.mode = RotateMode::FastBilinear;
+        }
+        exact && self.fast != was_fast
+    }
 }
 
 /// Completed RGBA8 frame produced by the platform-selected [`RenderWorker`].
@@ -571,6 +595,46 @@ mod tests {
             "disabling edge filter with motion blur enabled must report has_pending_work while fading"
         );
         drop(worker);
+    }
+
+    #[test]
+    fn a_turning_script_plays_with_fast_rotation_until_it_ends() {
+        use RotateMode::{ExactAnalytic, FastBicubic, FastBilinear};
+        let mut playback = PlaybackRotation::default();
+        let mut next = |mode, running, turning| {
+            let mut filters = FilterConfig::default();
+            filters.rotate.enabled = true;
+            filters.rotate.angle_rad = 0.5;
+            filters.rotate.mode = mode;
+            let redraw = playback.apply(&mut filters, running, turning);
+            (filters.rotate.mode, redraw)
+        };
+        assert_eq!(
+            next(ExactAnalytic, true, false),
+            (ExactAnalytic, false),
+            "a fixed angle"
+        );
+        assert_eq!(
+            next(ExactAnalytic, true, true),
+            (FastBilinear, true),
+            "turning starts"
+        );
+        assert_eq!(
+            next(ExactAnalytic, true, false),
+            (FastBilinear, false),
+            "a pause"
+        );
+        assert_eq!(
+            next(ExactAnalytic, false, false),
+            (ExactAnalytic, true),
+            "the script ends"
+        );
+        assert_eq!(next(ExactAnalytic, false, false), (ExactAnalytic, false));
+        assert_eq!(
+            next(FastBicubic, true, true),
+            (FastBicubic, false),
+            "a chosen fast mode"
+        );
     }
 
     #[test]

@@ -79,7 +79,10 @@ declare global {
     angle?: number;
     /** Degrees per second of continuous rotation. 0 stops it. */
     speed?: number;
-    /** By default, `"exact"` for a fixed angle and `"bilinear"` for continuous rotation. */
+    /**
+     * By default, `"exact"` for a fixed angle and `"bilinear"` for continuous rotation. The
+     * studio plays `morphRotation` with `"bilinear"` instead of `"exact"` to keep it smooth.
+     */
     quality?: "exact" | "bicubic" | "bilinear";
   }
 

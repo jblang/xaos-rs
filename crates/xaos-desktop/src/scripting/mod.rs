@@ -47,6 +47,9 @@ mod stub {
         pub fn is_animating_view(&self) -> bool {
             false
         }
+        pub fn is_turning(&self) -> bool {
+            false
+        }
         pub fn is_paused(&self) -> bool {
             false
         }

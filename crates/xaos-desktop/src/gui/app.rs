@@ -54,7 +54,7 @@ use crate::gui::registry::{
     CanvasOverlayContext, CanvasRect, DropOutcome, DropRegistry, DroppedFile, InspectorRegistry,
     InspectorTab, InspectorUiContext, OverlayRegistry,
 };
-use crate::gui::render_thread::{pack_truecolor_to_rgba, RenderRequest, RenderWorker};
+use crate::gui::render_thread::{pack_truecolor_to_rgba, PlaybackRotation, RenderRequest, RenderWorker};
 use crate::gui::theme::{apply_studio_theme, StudioTheme};
 use crate::gui::tools::CanvasTools;
 use crate::i18n::{install_fallback_fonts, Localizer};
@@ -167,6 +167,7 @@ pub struct XaosApp {
     overlay_registry: OverlayRegistry,
     drop_registry: DropRegistry,
     render_worker: RenderWorker,
+    playback_rotation: PlaybackRotation,
     menu_bar: MenuBarController,
     command_palette: CommandPalette,
     tools: CanvasTools,
@@ -360,6 +361,7 @@ impl XaosApp {
             overlay_registry,
             drop_registry,
             render_worker,
+            playback_rotation: PlaybackRotation::default(),
             menu_bar,
             command_palette: CommandPalette::new(),
             tools: CanvasTools::new(),
@@ -1878,7 +1880,13 @@ impl XaosApp {
     fn maybe_submit_render(&mut self, fb_size: (usize, usize), moved: bool, interactive: bool) {
         let resized = fb_size != self.last_fb_size;
         let dirty = self.session.dirty_flags();
-        if !resized && !moved && !dirty.any() {
+        let mut filters = self.session.state().filters;
+        let rotation_changed = self.playback_rotation.apply(
+            &mut filters,
+            self.script_runtime.is_running(),
+            self.script_runtime.is_turning(),
+        );
+        if !resized && !moved && !rotation_changed && !dirty.any() {
             return;
         }
 
@@ -1902,7 +1910,7 @@ impl XaosApp {
             coloring: state.palette.coloring,
             smooth_coloring: state.palette.smooth_coloring,
             palette_phase: state.palette.phase,
-            filters: state.filters,
+            filters,
             invalidate: consumed.invalidate_engine,
             iter_biased_down: consumed.iter_biased_down,
             iter_limit_changed: consumed.iter_limit_changed,

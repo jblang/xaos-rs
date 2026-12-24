@@ -750,6 +750,11 @@ impl BoaScriptRuntime {
     }
 
     #[inline]
+    pub fn is_turning(&self) -> bool {
+        self.running && self.bridge.borrow().clock.is_turning()
+    }
+
+    #[inline]
     pub fn is_paused(&self) -> bool {
         self.bridge.borrow().clock.is_paused()
     }
