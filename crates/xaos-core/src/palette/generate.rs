@@ -126,11 +126,11 @@ impl SplitMix64 {
 }
 
 /// Exact `hsv_to_rgb` from `XaoS/src/util/palette.cpp` lines 608–655.
-/// Intentional divergence: clamps RGB channels to `0..=255` instead of 8-bit wrapping.
+/// Bright colors exceed 255. Storing them in a byte wraps them around, as in XaoS, which gives
+/// this palette its sudden color changes.
 fn xaos_hsv_to_rgb(h: i32, s: i32, v: i32) -> [u8; 3] {
     if s == 0 {
-        let vc = v.clamp(0, 255) as u8;
-        return [vc, vc, vc];
+        return [v as u8; 3];
     }
     let h = ((h + 256) % 256 + 256) % 256;
     let hue = h * 6;
@@ -147,11 +147,7 @@ fn xaos_hsv_to_rgb(h: i32, s: i32, v: i32) -> [u8; 3] {
         4 => (t, p, v),
         _ => (v, p, q),
     };
-    [
-        r.clamp(0, 255) as u8,
-        g.clamp(0, 255) as u8,
-        b.clamp(0, 255) as u8,
-    ]
+    [r as u8, g as u8, b as u8]
 }
 
 fn generate_xaos_palette(
@@ -414,6 +410,27 @@ pub fn generate_procedural_palette_with_c256(
         PaletteAlgorithm::Xaos0 | PaletteAlgorithm::Xaos1 | PaletteAlgorithm::Xaos2 => {
             let max_entries = if c256 { 255 } else { XAOS_MAX_ENTRIES };
             generate_xaos_palette(seed, algorithm, interpolation, max_entries)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bright_colors_wrap_like_xaos() {
+        // Computed with `hsv_to_rgb` from XaoS.
+        let expected = [
+            ((186, 0, 319), [63, 63, 63]),
+            ((186, 255, 319), [115, 1, 63]),
+            ((100, 128, 100), [50, 100, 67]),
+            ((250, 200, 300), [44, 65, 99]),
+            ((281, 90, 260), [4, 222, 168]),
+            ((20, 60, 310), [54, 15, 237]),
+        ];
+        for ((h, s, v), rgb) in expected {
+            assert_eq!(xaos_hsv_to_rgb(h, s, v), rgb, "hsv {h} {s} {v}");
         }
     }
 }

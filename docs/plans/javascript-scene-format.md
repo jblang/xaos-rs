@@ -302,7 +302,6 @@ Done on 2026-12-23, ahead of the importer at the maintainer's request. The 29 tu
 **Compared with the original:** XaoS rendered each `.xaf` without captions at 240×160 and 4 frames per second, or 25 for the recorded mouse movements. The new scripts were rendered the same way with captions off, and matched to those frames allowing for small differences in time. No frame of `intro`, `dimension`, `escape`, `power`, `newton`, `phoenix`, `pert` and `classic` differs clearly (22 levels RMS). For the others, side-by-side pictures show the same scenes and movements. The differences come from the renderers:
 
 - Exports don't draw the Julia preview. This accounts for `barnsley`, `julia` and part of `magnet`.
-- `xaos-2` palettes [clamp colors](../algorithms.md) that XaoS wraps around. The comparison used a build that wraps them.
 - Emboss, stereogram and motion blur look different, as do the limited palette and the `potential` coloring.
 - Color cycling drifts, since XaoS counts frames.
 - The smooth log picture in `outcolor` uses 100,000 iterations in XaoS, but the limit here is 50,000, which changes its colors.
@@ -310,6 +309,7 @@ Done on 2026-12-23, ahead of the importer at the maintainer's request. The 29 tu
 
 **Changed on the way:**
 
+- **`xaos-2` palettes** wrap bright colors around as XaoS does. They used to be cut off at the brightest value. This changes the colors of 44 bundled examples. The comparison above already used the wrapped colors.
 - **Easing:** morphs run at constant speed unless the original asks for ramps. The converted scripts eased all of them.
 - **Reading time:** `readingTime` counts letters as XaoS does: a dash counts as 3, a full stop as 2, and spaces and other punctuation as none.
 - **`playTutorial(name)`** is new. It plays a bundled tutorial inside a script, and makes the playlists possible. The progress bar and seeking cover the whole list. Finding the length of the longest one takes 44 ms in a release build.

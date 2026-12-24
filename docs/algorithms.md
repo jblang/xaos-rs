@@ -504,7 +504,7 @@ $$\text{iter} \bmod L = \left\lfloor \frac{((m \cdot \text{iter}) \bmod 2^{64}) 
 ### Perceptual interpolation and procedural palettes
 
 - **Gradient interpolation:** Stops blend in sRGB (the default), linear RGB or Oklch. Oklch interpolates hue along the shortest angular arc for perceptually even lightness and saturation. `.pal` import preserves line 0 as `interior_rgb` on 31-stop XaoS files.
-- **Legacy XaoS generators (`Xaos0`, `Xaos1`, `Xaos2`):** Replicate `XaoS/src/util/palette.cpp`'s exact LCG PRNG (`state = (state * 1_103_515_245 + 12_345) & 0x00ff_ffff`), segment counts, parity rules, and HSV generation (clamping channels to `0..=255` rather than wrapping) over 65k-entry LUTs, or 255 entries in C256 mode.
+- **Legacy XaoS generators (`Xaos0`, `Xaos1`, `Xaos2`):** Replicate `XaoS/src/util/palette.cpp`'s exact LCG PRNG (`state = (state * 1_103_515_245 + 12_345) & 0x00ff_ffff`), segment counts, parity rules, and HSV generation (including the 8-bit wraparound of bright colors in `Xaos2`) over 65k-entry LUTs, or 255 entries in C256 mode.
 - **Modern `OklchHarmonic`:** Uses a deterministic `SplitMix64` PRNG across complementary, split-complementary, triadic, or analogous hue templates with alternating dark-valley / bright-peak lightness bands for guaranteed contrast.
 
 For palette LUT layout, `SampleAux` allocation, `OnceLock` sRGB decoding, Lemire/fixed-point blend code, and $O(N + S)$ gradient stop construction, see [coloring and filter fast paths](architecture.md#coloring-and-filter-fast-paths).
