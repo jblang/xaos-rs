@@ -854,8 +854,9 @@ fn interior_position(mode: InColorMode, a: AuxSample, max_iterations: u32) -> f6
             100.0 / 256.0 + safe_div(zre, zim) * 10.0
         }
         InColorMode::AbsDiff => {
-            // Note: uses distinct |c_re| and |c_im| (correcting XaoS's duplicate `pre` typo).
-            let diff = (pre.abs() - zre.abs()).abs() + (pim.abs() - zim.abs()).abs();
+            // XaoS overwrites the real part of `c` with |c_im| by mistake, and keeps the sign of
+            // the imaginary part. Its pictures depend on that, so this does the same.
+            let diff = (pim.abs() - zre.abs()).abs() + (pim - zim.abs()).abs();
             (max_iterations as f64 / 256.0) + diff * 64.0
         }
         InColorMode::CosMag => {

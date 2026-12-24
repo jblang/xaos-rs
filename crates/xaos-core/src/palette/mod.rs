@@ -479,6 +479,28 @@ mod tests {
     }
 
     #[test]
+    fn absdiff_ignores_the_real_part_of_c_like_xaos() {
+        let pal = TrueColorPalette::xaos_default();
+        let spec = ColoringSpec {
+            in_mode: InColorMode::AbsDiff,
+            ..ColoringSpec::default()
+        };
+        for c_re in [-1.0, 3.0] {
+            let aux = AuxSample {
+                z_re: 0.25,
+                z_im: 0.75,
+                c_re,
+                c_im: -0.5,
+                ..AuxSample::default()
+            };
+            let got = color_sample(&pal, FractalSample::interior(), Some(aux), &spec, 256, 0.0);
+            // 256 / 256 + (||c_im| - |z_re|| + |c_im - |z_im||) * 64
+            let expected = 1.0 + (0.25 + 1.25) * 64.0;
+            assert_eq!(got, palette_continuous(&pal, expected, 0.0));
+        }
+    }
+
+    #[test]
     fn all_coloring_and_truecolor_modes_handle_edge_values_safely() {
         let pal = TrueColorPalette::ocean_fire();
         let samples = [
