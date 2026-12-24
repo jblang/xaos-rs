@@ -4,6 +4,17 @@ Features on `main`, newest first, grouped by the day they arrived. xaos-rs has n
 
 Each entry describes the feature as it works today. Where a later change reshaped an earlier one, the entry sits at the date the feature first appeared. Work on unmerged branches is not listed. See the [roadmap](docs/plans/README.md) for what is planned and the [user guide](docs/user-guide.md) for how to use what is here.
 
+## 2026-12-24
+
+- **One scene format:** saved positions and scripts share the `.xaos` extension and the same names for every setting. A saved position can be pasted into `xaos.setScene` and animated. The older `.xaos.json` files no longer open.
+- **New script API:** `setScene` and `getScene` cover every setting at once, `reset` restores the studio defaults, and the older calls are gone. Recordings use the new calls. The [declarations](types/xaos.d.ts) describe them.
+- **Files from the original XaoS:** open `.xpf` positions, `.xaf` animations and PNGs saved by XaoS. `./dev run convert` turns them into `.xaos` files.
+- **Closer to XaoS:** filters, palettes, coloring and iteration limits match the original in more cases. `P` generates a random palette.
+- **Tutorials:** rewritten with the new API. The animations tutorial now teaches JavaScript.
+- **Smoother script rotation:** scripts that turn the picture play with fast rotation and finish in the scene's own mode.
+- **Endless zoom:** an [example script](crates/xaos-desktop/examples/endless-zoom.xaos) that calculates its way through copies of the Mandelbrot set.
+- **Menus:** a shorter File menu, and the `Export` tab is now called `Render`.
+
 ## 2026-12-23
 
 - **Documentation:** a [development guide](docs/development.md) with engineering rules and worked examples, and guides corrected against the source. Formulas in the guides now render on GitHub.
@@ -27,7 +38,7 @@ Each entry describes the feature as it works today. Where a later change reshape
 - **Video:** animations can be encoded as MP4 through `ffmpeg`.
 - **Headless rendering:** `render-image` and `render-anim` run without a window, and can be built without the desktop dependencies.
 - **Optional formats:** lossless WebP and EXR output, behind build features.
-- **Export in the studio:** an `Export` tab with resolution, supersampling, frame rate and a preview of the cropped area. Exports run in the background with progress and a cancel button.
+- **Export in the studio:** a `Render` tab with resolution, supersampling, frame rate and a preview of the cropped area. Exports run in the background with progress and a cancel button.
 - **Smoother display:** the studio prepares frames ahead of the display refresh, and unchanged parts of the image skip recoloring.
 
 ## 2026-12-20
@@ -37,7 +48,7 @@ Most of the application arrived on this day.
 ### Studio
 
 - **Desktop application:** a studio window built on `egui`, with rendering on its own thread so the interface stays responsive.
-- **Inspector:** eight tabs for the fractal, calculation, position, color, effects, examples, bookmarks and export.
+- **Inspector:** eight tabs for the fractal, calculation, position, color, effects, examples, bookmarks and rendering.
 - **Command Palette:** search every command by name, in the current language.
 - **HUD:** a floating readout of magnification, evaluator, timing, iterations, formula and palette. Its parts open the matching Inspector tab.
 - **Menus and shortcuts:** a menu bar that is native on macOS, a list of all keyboard shortcuts, and fullscreen and Zen modes.
@@ -83,7 +94,7 @@ Most of the application arrived on this day.
 
 ### Scripting and scenes
 
-- **Scenes:** save and open the complete state as a versioned `.xaos.json` file, with coordinates kept as decimal strings so deep positions stay exact.
+- **Scenes:** save and open the complete state as a `.xaos` file, with coordinates kept as decimal strings so deep positions stay exact.
 - **JavaScript:** scripts control the same session as the interface, with `async` and `await` for animations. They run in an embedded engine with limits on loops, recursion and stack depth.
 - **Animation calls:** timed moves of the view, Julia seed and rotation with easing, plus text and line overlays.
 - **JS Console:** an interactive prompt in the studio, and `eval` on the command line.

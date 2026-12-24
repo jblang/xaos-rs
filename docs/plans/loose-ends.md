@@ -20,6 +20,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [9](#9-settled-retries-trace-formulas-that-boundary-tracing-excludes) | Settled retries trace formulas that boundary tracing excludes | Possible bug | Read in code, no bad image seen |
 | [10](#10-browser-studio-details) | Browser studio details | Bugs | Read in code |
 | [12](#12-tutorial-translations-bury-the-scripts) | Tutorial translations bury the scripts | Cleanup | Fixed 2026-12-23 |
+| [13](#13-stereograms-ignore-the-screens-pixel-density) | Stereograms ignore the screen's pixel density | Difference from XaoS | Read in code |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -130,3 +131,9 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 **Fix (2026-12-23):** Tutorials contain plain English captions. Each other language has a `locales/<code>/tutorials.json` that maps the English text to its translation, and scripts can still pass their own dictionary. The maintainer approved doing this before the tutorial refactoring, so that the [XaoS importer](javascript-scene-format.md#xaos-files) doesn't have to handle translations.
 
 **Evidence:** No caption had two different translations, so the English text works as the key. A comparison with the previous scripts found every caption unchanged in all 29 languages, and no other line changed. A test checks that every language has every caption and nothing unused.
+
+## 13. Stereograms ignore the screen's pixel density
+
+**Problem:** XaoS spaces the dots for eyes 8.5 cm apart, using the physical pixel density that Qt reports (`mainwindow.cpp`). `StereogramConfig` in [filters/mod.rs](../../crates/xaos-core/src/filters/mod.rs) always uses 340 pixels, which is 8.5 cm only at about 100 pixels per inch. On a MacBook with 224 pixels per inch it is 3.9 cm, so the depth is flatter than in XaoS. The tutorial tells people to adjust "Eye Sep".
+
+**Suggested fix:** Compare 340 and 680 pixels on a Retina screen first, because a wider spacing can also be harder to see. Then either scale the default by the display's scale factor, which also works in the browser, or store the distance in centimeters and ask the system for the real density. Exports have no physical size and keep a fixed number of pixels. The maintainer will work on this later (2026-12-24).

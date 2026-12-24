@@ -19,11 +19,30 @@ The old script calls are [removed](#old-calls-removed).
 
 **Dropped:** [export to XaoS files](#phase-6-results).
 
-**Next:** try the [new animations tutorial](#tutorial-changes), then merge.
+### Before merging
 
-### Merging the formula branch
+This branch merges into `main` before `user-formula-compiler` (maintainer, 2026-12-24). It needs nothing from the formula branch, and that branch still has manual checks of its own. `main` was merged into this branch on 2026-12-24.
 
-`./dev check`, `lint` and `web-check` passed on `d487396` on 2026-12-23. These manual checks remain:
+The maintainer still has to try:
+
+1. **Animations tutorial:** play the [new version](#tutorial-changes) to the end.
+2. **Refactored tutorials:** play a few, and compare one whose motion eases in and out with the original XaoS. In "Other noteworthy features", watch the image rotation, which now plays with fast rotation.
+3. **PNG from the original XaoS:** open one.
+4. **Menus:** the File menu and the Render tab.
+5. **Recording:** record a session and replay it.
+
+Then open a pull request, so that CI also checks Linux and Windows.
+
+### After merging: the formula branch
+
+The formula branch then takes in `main`, and its conflicts are resolved there. A trial merge on 2026-12-24 found conflicts in 22 files, mostly the scene, scripting and session code, the rewritten tutorials and the documents.
+
+- **Scene code:** keep the new format and add typed formulas to `formula` in [dictionary.rs](../../crates/xaos-core/src/scene/dictionary.rs), which rejects them for now. They must also reach the script API, recordings and the declarations.
+- **Deleted files:** the old tutorials, `scene_drop.rs` and the Python converter stay deleted. Carry over what the formula branch changed in them.
+- **Fixes on both branches:** `CanvasReveal` in `app.rs` was copied from `9517852` on 2026-12-24, after the maintainer saw the Mandelbrot set flash in the Barnsley tutorial. Keep this branch's version, which also handles an interrupted frame. The zoom speed fix in `c4a9fde` is replaced by `startZoom`.
+- **Documents:** both branches changed the priorities in the [roadmap](README.md). Loose end 11 comes from the formula branch and 12 from this one, so keep both.
+
+`./dev check`, `lint` and `web-check` passed on `d487396` of that branch on 2026-12-23. These manual checks remain, and are best done after it takes in `main`:
 
 ```bash
 git worktree add --detach ../xaos-rs-formulas user-formula-compiler
@@ -34,14 +53,15 @@ cd ../xaos-rs-formulas
 1. **Deep zoom:** let the command above finish, then zoom in and out and rotate. Look for blocks, seams, speckles, wrong colors and slow stretches.
 2. **Ordinary zoom:** try Mandelbrot, Burning Ship, Newton and a Julia set. Pan and resize.
 3. **Typed formula:** enter `z^3-z+c`, undo and redo, save and reopen the scene, and open its copied link.
-4. **Browser:** run `./dev web` open <http://127.0.0.1:8080>, repeat step 2, then enter a typed formula, undo and redo. Saving files and copying links don't work there yet. To test loading, drop a scene saved on desktop onto the canvas.
+4. **Browser:** run `./dev web`, open <http://127.0.0.1:8080>, repeat step 2, then enter a typed formula, undo and redo. Saving files and copying links don't work there yet. To test loading, drop a scene saved on desktop onto the canvas.
 
-After merging, bring this branch up to date with `main`. The scene code conflicts: keep the new format and add typed formulas to `formula` in [dictionary.rs](../../crates/xaos-core/src/scene/dictionary.rs), which rejects them for now. Expect another conflict in the [roadmap](README.md), where both branches changed the priorities. Loose end 11 comes from the formula branch and 12 from this one, so keep both. Remove the extra checkout with `git worktree remove ../xaos-rs-formulas`.
+Remove the extra checkout with `git worktree remove ../xaos-rs-formulas`.
 
 ### Next steps
 
 1. **Check what is untested:** compare ramps with the original XaoS.
-2. **Later:** the script bindings stay in the desktop crate for now. [Phase 1 of the embeddable canvas](embeddable-canvas.md#implementation-phases) moves them.
+2. **Tutorial:** show the [endless zoom](../../crates/xaos-desktop/examples/endless-zoom.xaos) in the animations tutorial, once the maintainer is happy with the script.
+3. **Later:** the script bindings stay in the desktop crate for now. [Phase 1 of the embeddable canvas](embeddable-canvas.md#implementation-phases) moves them.
 
 ## Goal
 
@@ -365,6 +385,9 @@ Done on 2026-12-23, ahead of the importer at the maintainer's request. The 29 tu
 **Differences that remain:**
 
 - Color cycling drifts, since XaoS counts frames and the rewrite uses time. This is intended.
+- The tutorials don't mention XaoS's interlace, palette emulator and true color filters. [Dynamic resolution](../algorithms.md) replaces the first, and the other two worked around the displays of the time. The note about setting the screen size for stereograms names the "Eye Sep" setting instead of a command-line option of the original, with new machine translations.
+- The perturbation tutorial glides to the perturbed Mandelbrot set in about 4 seconds. XaoS draws three values in between as fast as it can, which is too quick to see now.
+- Slideshows show each still picture for 3 seconds (maintainer, 2026-12-24). XaoS mostly shows them for 2, and the galaxy in `mset` for 1. Quick sequences of iteration limits, captions that set their own reading time, and stops before or after a zoom keep XaoS's timing.
 - `smooth` coloring of `magnet` and `magnet2` gives other colors where points converge. XaoS uses constants meant for escaping points there, which moves the colors by about 3 entries. The fraction stored with each sample can't hold that.
 - `new40` shows a user formula in XaoS, which this branch can't, so it zooms into the Mandelbrot set as before.
 - Emboss combined with edge detection raises only the edges. No tutorial uses this, so it wasn't compared.
