@@ -58,6 +58,10 @@ declare global {
     morphView(view: View, options?: MorphOptions): Promise<void>;
     /** Moves the seed of the Julia set, or of the preview if it is showing. Throws without one. */
     morphJulia(seed: Complex, options?: MorphOptions): Promise<void>;
+    /**
+     * Turns to this angle in degrees. It turns by the whole difference: from 0, 720 makes two
+     * turns, and from 170, -170 turns back through 0.
+     */
     morphRotation(angle: number, options?: MorphOptions): Promise<void>;
 
     /** Zooms until `stopZoom`, after a short speed-up. Call again to change its course. */

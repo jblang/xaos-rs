@@ -19,6 +19,7 @@
 //! Records a session as a script. Settings become [`JsonValue`] scene dictionaries passed to
 //! `setScene`, and continuous motion becomes morphs.
 
+use core::f64::consts::PI;
 use core::fmt::Write as _;
 
 use crate::nav::SessionState;
@@ -37,6 +38,8 @@ pub struct SessionRecorder {
     idle_dt: f64,
     motion_dt: f64,
     motion: Motion,
+    /// Whole turns since the script last set the angle, because a playback counts them.
+    turns: f64,
     event_count: usize,
 }
 
@@ -148,8 +151,9 @@ impl SessionRecorder {
         );
     }
 
-    /// Adds what changed during the last `dt_secs` seconds.
-    pub fn record_snapshot(&mut self, dt_secs: f64, current: &SessionState) {
+    /// Adds what changed during the last `dt_secs` seconds. `phase_set` tells whether something
+    /// other than color cycling set the palette phase.
+    pub fn record_snapshot(&mut self, dt_secs: f64, current: &SessionState, phase_set: bool) {
         if !self.recording {
             return;
         }
@@ -165,7 +169,7 @@ impl SessionRecorder {
         let motion = Motion::between(&old, current);
         // A different fractal is a jump, even though its view changes too.
         let jump = old.formula != current.formula || old.mode.is_julia() != current.mode.is_julia();
-        let changes = if jump || Self::settings_differ(&old, current) {
+        let changes = if jump || phase_set || Self::settings_differ(&old, current) {
             let mut skip = Vec::new();
             if !jump {
                 skip.extend([("view", ""), ("rotation", "angle")]);
@@ -176,7 +180,7 @@ impl SessionRecorder {
             if turns_by_itself(&old) && turns_by_itself(current) {
                 skip.push(("rotation", "angle"));
             }
-            if old.palette.cycle_enabled && current.palette.cycle_enabled {
+            if old.palette.cycle_enabled && current.palette.cycle_enabled && !phase_set {
                 skip.push(("palette", "phase"));
             }
             changed_settings(&dictionary(&old), &dictionary(current), &skip)
@@ -187,6 +191,16 @@ impl SessionRecorder {
 
         if any_change || !motion.any() {
             self.flush_motion(&old);
+        }
+        let turned = current.angle_rad - old.angle_rad;
+        if changes
+            .get("rotation")
+            .and_then(|r| r.get("angle"))
+            .is_some()
+        {
+            self.turns = 0.0;
+        } else if turned.abs() > PI {
+            self.turns -= turned.signum();
         }
         if jump || !motion.any() {
             self.idle_dt += dt;
@@ -268,7 +282,8 @@ impl SessionRecorder {
         if let Some(view) = value("view").filter(|_| motion.view) {
             steps.push(("xaos.morphView", "xaos.setView", view));
         }
-        if let Some(angle) = angle.filter(|_| motion.angle) {
+        if let Some(angle) = angle.and_then(JsonValue::as_f64).filter(|_| motion.angle) {
+            let angle = JsonValue::Number(angle + 360.0 * self.turns);
             steps.push(("xaos.morphRotation", "", angle.to_script_string()));
         }
         if time < SHORTEST_STEP {

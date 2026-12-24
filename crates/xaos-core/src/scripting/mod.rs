@@ -128,10 +128,10 @@ mod tests {
                 alpha: 1.0,
             });
             let hw = clock.schedule_wait_complete();
-            // Shortest path from +170° to -170° should be +20° (passing 180°), not -340°.
+            // Like XaoS, -170° to 170° turns 340° through 0, not 20° the short way.
             let ha = clock.schedule_angle_morph(
-                170.0_f64.to_radians(),
                 (-170.0_f64).to_radians(),
+                170.0_f64.to_radians(),
                 1.0,
                 EasingKind::Linear,
             );
@@ -160,8 +160,7 @@ mod tests {
         let mut host = SessionScriptHost::new(&mut session, &mut overlay);
         let done_mid = clock.tick(0.5, &mut host, false);
         assert!(done_mid.is_empty());
-        // Midpoint angle should be ~180° (π radians, normalized to ±π).
-        assert!((host.get_angle_rad().abs() - core::f64::consts::PI).abs() < 1e-6);
+        assert!(host.get_angle_rad().abs() < 1e-6);
         let line_mid = host.get_line(line_id).unwrap();
         assert!((line_mid.alpha - 0.5).abs() < 1e-5);
 
@@ -186,7 +185,7 @@ mod tests {
         let opening = recorder.current_script().len();
         for (dt, change) in steps {
             change(&mut state);
-            recorder.record_snapshot(*dt, &state);
+            recorder.record_snapshot(*dt, &state, false);
         }
         recorder.stop().split_off(opening)
     }
@@ -329,5 +328,45 @@ mod tests {
             vp.center_x.to_f64(),
             vp.center_y.to_f64()
         );
+    }
+
+    #[test]
+    fn recordings_keep_a_phase_that_was_set_while_colors_cycle() {
+        let mut recorder = SessionRecorder::new();
+        let mut state = SessionState::default();
+        state.palette.cycle_enabled = true;
+        recorder.start(&state);
+        let opening = recorder.current_script().len();
+        state.palette.phase = 150.0;
+        recorder.record_snapshot(5.0, &state, false);
+        state.palette.procedural_seed = Some((5, crate::palette::PaletteAlgorithm::ALL[0]));
+        state.palette.phase = 0.0;
+        recorder.record_snapshot(0.0, &state, true);
+        let script = recorder.stop().split_off(opening);
+        assert!(
+            script.starts_with("await sleep(5);\nxaos.setScene({ palette: {"),
+            "{script}"
+        );
+        assert!(script.contains("phase: 0"), "{script}");
+    }
+
+    #[test]
+    fn recorded_rotations_continue_past_half_a_turn() {
+        let mut steps: Vec<Step> = Vec::new();
+        for _ in 0..100 {
+            steps.push((0.1, &|s| {
+                let degrees = s.angle_rad.to_degrees() + 4.0;
+                let wrapped = if degrees > 180.0 {
+                    degrees - 360.0
+                } else {
+                    degrees
+                };
+                s.angle_rad = wrapped.to_radians();
+                s.filters.rotate.angle_rad = s.angle_rad;
+                s.filters.rotate.enabled = true;
+            }));
+        }
+        let script = recorded(&steps);
+        assert!(script.contains("xaos.morphRotation(400"), "{script}");
     }
 }

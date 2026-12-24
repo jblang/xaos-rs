@@ -559,6 +559,33 @@ fn mset_iteration_steps_wait_for_motion_blur_at_movie_frame_rates() {
 
 #[cfg(feature = "scripting")]
 #[test]
+fn waiting_for_the_picture_ends_while_colors_cycle_under_motion_blur() {
+    use xaos_desktop::export::anim::{export_animation, AnimExportOptions};
+    let temp = tempfile::tempdir().unwrap();
+    let options = AnimExportOptions {
+        image: ImageExportOptions {
+            width: 32,
+            height: 24,
+            tile_size: 32,
+            ..options()
+        },
+        fps: 10.0,
+        max_frames: 40,
+        ..Default::default()
+    };
+    let script = "xaos.setFilters({ motionBlur: true });
+        xaos.setPalette({ cycleSpeed: 30 });
+        await sleep(0.5);
+        await xaos.waitComplete();
+        await sleep(0.5);";
+    let cancel = AtomicBool::new(false);
+    let report =
+        export_animation(temp.path(), &scene(), script, &options, &cancel, &ignore).unwrap();
+    assert!(report.frames < 20, "{} frames", report.frames);
+}
+
+#[cfg(feature = "scripting")]
+#[test]
 fn temporal_resume_matches_uninterrupted_render_and_dedup_waits_for_convergence() {
     use xaos_desktop::export::anim::{export_animation, AnimExportOptions};
     let temp = tempfile::tempdir().unwrap();

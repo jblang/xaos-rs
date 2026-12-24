@@ -25,7 +25,9 @@ use super::{JsonValue, SceneMeta, SCENE_VERSION};
 use crate::bigfixed::BigFixed;
 use crate::filters::{AntialiasMode, EdgeMode, FilterConfig, RotateMode};
 use crate::fractal::{FormulaId, FractalMode, PlaneTransform};
-use crate::nav::{SessionState, MAX_ITER_MULTIPLIER, MIN_ITER_MULTIPLIER};
+use crate::nav::{
+    JuliaExplorerMode, SessionState, MAX_ITERATION_LIMIT, MAX_ITER_MULTIPLIER, MIN_ITER_MULTIPLIER,
+};
 use crate::palette::{
     GradientStop, InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm, PaletteSpec,
     TrueColorMode,
@@ -497,7 +499,10 @@ pub fn merge(scene: &JsonValue, base: &SessionState) -> Result<(SceneMeta, Sessi
             let (seed_re, seed_im) = node.point(2)?;
             FractalMode::Julia { seed_re, seed_im }
         };
-        state.scripted_julia_seed = None;
+        // Like XaoS, switching to a Julia set or back ends a preview that a script opened.
+        if state.scripted_julia_seed.take().is_some() {
+            state.julia_explorer_mode = JuliaExplorerMode::Off;
+        }
     }
     if let Some(node) = fields.get("plane") {
         let name = node.string()?;
@@ -613,10 +618,10 @@ fn merge_calculation(node: &Node, state: &mut SessionState) -> Result<(), String
     if let Some(bounds) = entries.get("automaticIterations") {
         let limits = bounds.fields(&["min", "max"])?;
         if let Some(min) = limits.get("min") {
-            calc.base_min_iterations = min.integer(1, u32::MAX)?;
+            calc.base_min_iterations = min.integer(1, MAX_ITERATION_LIMIT)?;
         }
         if let Some(max) = limits.get("max") {
-            calc.max_iterations_cap = max.integer(1, u32::MAX)?;
+            calc.max_iterations_cap = max.integer(1, MAX_ITERATION_LIMIT)?;
         }
         if calc.base_min_iterations > calc.max_iterations_cap {
             return Err(bounds.error(format!(
@@ -629,7 +634,7 @@ fn merge_calculation(node: &Node, state: &mut SessionState) -> Result<(), String
         calc.manual_max_iterations = if *limit.value == JsonValue::Null {
             None
         } else {
-            Some(limit.integer(1, u32::MAX)?)
+            Some(limit.integer(1, MAX_ITERATION_LIMIT)?)
         };
     }
     if let Some(multiplier) = entries.get("iterationMultiplier") {

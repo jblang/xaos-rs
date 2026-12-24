@@ -23,7 +23,6 @@
 //! `sleep`, `morphView`, `morphJulia`, `morphRotation`, `line.morphTo`, and
 //! `waitComplete` with zero wall-clock drift.
 
-use core::f64::consts::{PI, TAU};
 
 use crate::bigfixed::BigFixed;
 use crate::overlay::OverlayPoint;
@@ -148,16 +147,6 @@ struct ActiveTrack {
     elapsed: f64,
     duration: f64,
     track: MorphTrack,
-}
-
-/// Computes shortest signed angular difference `end - start` in `[-π, π]`.
-#[inline]
-fn shortest_angle_delta(start: f64, end: f64) -> f64 {
-    let mut d = (end - start).rem_euclid(TAU);
-    if d > PI {
-        d -= TAU;
-    }
-    d
 }
 
 /// Zoom-compensated arbitrary-precision center interpolation so the destination
@@ -517,6 +506,7 @@ impl VirtualClock {
         handle
     }
 
+    /// Turns by the difference between the angles, as XaoS does, and not the shortest way.
     pub fn schedule_angle_morph(
         &mut self,
         start_rad: f64,
@@ -532,20 +522,13 @@ impl VirtualClock {
         };
         let sr = if start_rad.is_finite() { start_rad } else { 0.0 };
         let er = if end_rad.is_finite() { end_rad } else { sr };
-        let delta_rad = if sr.abs() <= core::f64::consts::PI + 1e-9
-            && er.abs() <= core::f64::consts::PI + 1e-9
-        {
-            shortest_angle_delta(sr, er)
-        } else {
-            er - sr
-        };
         self.tracks.push(ActiveTrack {
             handle,
             elapsed: 0.0,
             duration: dur,
             track: MorphTrack::AngleMorph {
                 start_rad: sr,
-                delta_rad,
+                delta_rad: er - sr,
                 easing,
             },
         });

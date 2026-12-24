@@ -36,6 +36,9 @@ use super::history::HistoryStack;
 
 pub const DEFAULT_BASE_MIN_ITER: u32 = 1000;
 pub const DEFAULT_MAX_ITER_CAP: u32 = 50_000;
+/// The highest iteration limit from any source. Deep zooms reserve memory for every iteration,
+/// so a link or file with an absurd limit could otherwise exhaust it.
+pub const MAX_ITERATION_LIMIT: u32 = 2_000_000;
 pub const DEFAULT_BAILOUT_RADIUS_SQ: f64 = 256.0;
 pub const DEFAULT_PALETTE_CYCLE_SPEED: f32 = 18.0;
 pub const MIN_ITER_MULTIPLIER: f64 = 0.25;
@@ -128,9 +131,11 @@ impl Default for CalculationSettings {
 impl CalculationSettings {
     /// Resolves the active iteration limit, honoring manual override when set.
     pub fn effective_max_iterations(&self, viewport: &Viewport) -> u32 {
-        let cap = self.max_iterations_cap.max(MIN_EFFECTIVE_ITERATIONS);
+        let cap = self
+            .max_iterations_cap
+            .clamp(MIN_EFFECTIVE_ITERATIONS, MAX_ITERATION_LIMIT);
         if let Some(manual) = self.manual_max_iterations {
-            return manual.max(MIN_MANUAL_ITERATIONS);
+            return manual.clamp(MIN_MANUAL_ITERATIONS, MAX_ITERATION_LIMIT);
         }
         let adaptive = viewport.adaptive_max_iterations(self.base_min_iterations, cap);
         ((adaptive as f64) * self.iter_multiplier)
@@ -326,11 +331,19 @@ pub struct SessionDirtyFlags {
     pub calc_settings_changed: bool,
     pub iter_biased_down: bool,
     pub iter_limit_changed: bool,
+    /// Color cycling or continuous rotation moved on by itself.
+    pub effects_advanced: bool,
 }
 
 impl SessionDirtyFlags {
     #[inline]
     pub fn any(&self) -> bool {
+        self.effects_advanced || self.any_besides_effects()
+    }
+
+    /// Whether anything changed other than what cycling and continuous rotation do in every frame.
+    #[inline]
+    pub fn any_besides_effects(&self) -> bool {
         self.needs_redraw
             || self.invalidate_engine
             || self.palette_changed
@@ -371,6 +384,8 @@ fn normalize_angle(angle_rad: f64) -> f64 {
 /// calculation/palette settings, and synchronization with [`ZoomEngine`].
 pub struct SessionController {
     state: SessionState,
+    /// See [`Self::unwrapped_angle_rad`], which checks that it still matches `state`.
+    unwrapped_angle_rad: f64,
     history: HistoryStack,
     autopilot: Autopilot,
     kinematics: ZoomKinematics,
@@ -430,7 +445,13 @@ fn rebuild_palette_from_settings(
     }
 }
 
-fn sync_rotation_fields(state: &mut SessionState) {
+/// Normalizes the angle and returns it as it was, including whole turns.
+fn sync_rotation_fields(state: &mut SessionState) -> f64 {
+    let angle = if state.filters.rotate.enabled {
+        state.filters.rotate.angle_rad
+    } else {
+        state.angle_rad
+    };
     if state.filters.rotate.enabled {
         let norm = normalize_angle(state.filters.rotate.angle_rad);
         state.filters.rotate.angle_rad = norm;
@@ -446,6 +467,7 @@ fn sync_rotation_fields(state: &mut SessionState) {
             state.filters.rotate.angle_rad = norm;
         }
     }
+    angle
 }
 
 impl SessionController {
@@ -457,7 +479,7 @@ impl SessionController {
         let presets = TrueColorPalette::presets();
         let preset_count = presets.len().max(1);
         state.palette.preset_index %= preset_count;
-        sync_rotation_fields(&mut state);
+        let unwrapped_angle_rad = sync_rotation_fields(&mut state);
 
         let (active_palette_spec, active_palette_cache) =
             rebuild_palette_from_settings(&state.palette, &presets);
@@ -468,6 +490,7 @@ impl SessionController {
         let history = HistoryStack::new(state.clone());
         Self {
             state,
+            unwrapped_angle_rad,
             history,
             autopilot: Autopilot::new(),
             kinematics: ZoomKinematics::new(),
@@ -481,6 +504,7 @@ impl SessionController {
                 calc_settings_changed: true,
                 iter_biased_down: false,
                 iter_limit_changed: false,
+                effects_advanced: false,
             },
             presets,
             active_palette_cache,
@@ -682,22 +706,15 @@ impl SessionController {
         } else {
             0.0
         };
-        if self.state.filters.rotate.enabled
-            && self.state.filters.rotate.continuous_speed_rad.abs() > 1e-6
-            && clamped_dt > 0.0
-        {
-            let next_angle = normalize_angle(
-                self.state.angle_rad + clamped_dt * self.state.filters.rotate.continuous_speed_rad,
-            );
-            self.state.angle_rad = next_angle;
-            self.state.filters.rotate.angle_rad = next_angle;
-            moved = true;
-        }
         if moved {
             self.dirty.needs_redraw = true;
-            if self.history.is_gesture_open() {
-                self.history.update_gesture(self.state.clone());
-            }
+        }
+        if self.turns_continuously() && clamped_dt > 0.0 {
+            self.advance_rotation(clamped_dt);
+            moved = true;
+        }
+        if moved && self.history.is_gesture_open() {
+            self.history.update_gesture(self.state.clone());
         }
 
         let mut palette_cycled = false;
@@ -708,7 +725,7 @@ impl SessionController {
                 .rem_euclid(cycle_len);
             if next_phase != self.state.palette.phase {
                 self.state.palette.phase = next_phase;
-                self.dirty.phase_changed = true;
+                self.dirty.effects_advanced = true;
                 palette_cycled = true;
             }
         }
@@ -721,21 +738,58 @@ impl SessionController {
         }
     }
 
+    fn turns_continuously(&self) -> bool {
+        let rotate = &self.state.filters.rotate;
+        rotate.enabled && rotate.continuous_speed_rad.abs() > 1e-6
+    }
+
+    /// Whether the picture changes in every frame without anyone touching it.
+    pub fn effects_running(&self) -> bool {
+        let palette = &self.state.palette;
+        self.turns_continuously() || (palette.cycle_enabled && palette.cycle_speed != 0.0)
+    }
+
+    fn advance_rotation(&mut self, dt_secs: f64) {
+        let turned = dt_secs * self.state.filters.rotate.continuous_speed_rad;
+        self.unwrapped_angle_rad = self.unwrapped_angle_rad() + turned;
+        let angle = normalize_angle(self.unwrapped_angle_rad);
+        self.state.angle_rad = angle;
+        self.state.filters.rotate.angle_rad = angle;
+        self.dirty.effects_advanced = true;
+    }
+
+    /// The angle including whole turns, which scripts need to turn as far as XaoS does.
+    pub fn unwrapped_angle_rad(&self) -> f64 {
+        let angle = self.state.angle_rad;
+        // Anything that sets the angle in another way starts again without turns.
+        if normalize_angle(self.unwrapped_angle_rad - angle).abs() < 1e-9 {
+            self.unwrapped_angle_rad
+        } else {
+            angle
+        }
+    }
+
+    /// Counts turns from the current angle again.
+    pub fn forget_turns(&mut self) {
+        self.unwrapped_angle_rad = self.state.angle_rad;
+    }
+
+    /// A snapshot whose angle includes whole turns. Applying it to a session keeps them.
+    pub fn snapshot_with_turns(&self) -> SessionState {
+        let mut state = self.state.clone();
+        state.angle_rad = self.unwrapped_angle_rad();
+        state.filters.rotate.angle_rad = state.angle_rad;
+        state
+    }
+
     /// Advances continuous auto-rotation and palette cycling by `dt_secs` without the
     /// interactive `0.1s` frame clamp (used by deterministic script `seek()`).
     pub fn advance_continuous_effects(&mut self, dt_secs: f64) {
         if !(dt_secs.is_finite() && dt_secs > 0.0) {
             return;
         }
-        if self.state.filters.rotate.enabled
-            && self.state.filters.rotate.continuous_speed_rad.abs() > 1e-6
-        {
-            let next_angle = normalize_angle(
-                self.state.angle_rad + dt_secs * self.state.filters.rotate.continuous_speed_rad,
-            );
-            self.state.angle_rad = next_angle;
-            self.state.filters.rotate.angle_rad = next_angle;
-            self.dirty.needs_redraw = true;
+        if self.turns_continuously() {
+            self.advance_rotation(dt_secs);
         }
         if self.state.palette.cycle_enabled {
             let cycle_len = self.active_palette().cycle_len() as f32;
@@ -744,7 +798,7 @@ impl SessionController {
                 .rem_euclid(cycle_len);
             if next_phase != self.state.palette.phase {
                 self.state.palette.phase = next_phase;
-                self.dirty.phase_changed = true;
+                self.dirty.effects_advanced = true;
             }
         }
     }
@@ -827,6 +881,7 @@ impl SessionController {
         if !angle_rad.is_finite() {
             return;
         }
+        self.unwrapped_angle_rad = angle_rad;
         let normalized = normalize_angle(angle_rad);
         if (normalized - self.state.angle_rad).abs() > f64::EPSILON {
             let was_enabled = self.state.filters.rotate.enabled;
@@ -1449,7 +1504,7 @@ impl SessionController {
     pub fn set_manual_max_iterations(&mut self, iters: Option<u32>) {
         let prev = self.effective_max_iterations();
         self.state.calculation.manual_max_iterations =
-            iters.map(|v| v.max(MIN_MANUAL_ITERATIONS));
+            iters.map(|v| v.clamp(MIN_MANUAL_ITERATIONS, MAX_ITERATION_LIMIT));
         let next = self.effective_max_iterations();
         self.dirty.iter_biased_down |= next < prev;
         self.dirty.iter_limit_changed |= next != prev;
@@ -1710,7 +1765,7 @@ impl SessionController {
     /// Restores a previously captured [`SessionState`] snapshot and marks engine state dirty.
     pub fn restore_state(&mut self, mut state: SessionState) {
         state.palette.preset_index %= self.presets.len();
-        sync_rotation_fields(&mut state);
+        self.unwrapped_angle_rad = sync_rotation_fields(&mut state);
         let (spec, lut) = rebuild_palette_from_settings(&state.palette, &self.presets);
         let cycle_len = lut.cycle_len() as f32;
         state.palette.phase = state.palette.phase.rem_euclid(cycle_len);
@@ -1731,6 +1786,7 @@ impl SessionController {
             calc_settings_changed: true,
             iter_biased_down: false,
             iter_limit_changed: true,
+            effects_advanced: false,
         };
     }
 
@@ -1745,7 +1801,7 @@ impl SessionController {
     pub fn apply_scene(&mut self, label: impl Into<String>, mut state: SessionState) {
         let old_limit = self.effective_max_iterations();
         state.palette.preset_index %= self.presets.len();
-        sync_rotation_fields(&mut state);
+        self.unwrapped_angle_rad = sync_rotation_fields(&mut state);
         let old = std::mem::replace(&mut self.state, state);
         let new = &mut self.state;
 
@@ -1850,7 +1906,7 @@ impl SessionController {
             } else {
                 engine.set_palette(self.active_palette().clone());
             }
-        } else if self.dirty.phase_changed {
+        } else if self.dirty.phase_changed || self.dirty.effects_advanced {
             if will_render {
                 engine.set_palette_phase_deferred(self.state.palette.phase);
             } else {
@@ -2363,5 +2419,63 @@ mod tests {
         assert!(s3.can_undo());
         assert!(s3.undo());
         assert!((s3.state().angle_rad - orig_angle).abs() < 1e-12);
+    }
+
+    #[test]
+    fn iteration_limits_from_any_source_are_bounded() {
+        let mut session = SessionController::new();
+        session.set_manual_max_iterations(Some(u32::MAX));
+        assert_eq!(session.effective_max_iterations(), MAX_ITERATION_LIMIT);
+        let mut calculation = session.state().calculation;
+        calculation.manual_max_iterations = Some(u32::MAX);
+        assert_eq!(
+            calculation.effective_max_iterations(session.viewport()),
+            MAX_ITERATION_LIMIT
+        );
+
+        session.set_manual_max_iterations(Some(1_000_000));
+        let url = crate::nav::encode_position_url(session.state());
+        assert!(url.contains("1000000"), "{url}");
+        let state = crate::nav::decode_position_url(&url.replace("1000000", "4000000000")).unwrap();
+        assert_eq!(
+            state.calculation.manual_max_iterations,
+            Some(MAX_ITERATION_LIMIT)
+        );
+    }
+
+    #[test]
+    fn effects_are_told_apart_from_other_changes() {
+        let mut session = SessionController::new();
+        session.toggle_palette_cycling();
+        let mut filters = session.state().filters;
+        filters.rotate.enabled = true;
+        filters.rotate.continuous_speed_rad = 1.0;
+        session.set_filters(filters);
+        assert!(session.effects_running());
+        session.take_dirty_flags();
+
+        assert!(session.step_frame(false, false, None, 800, 600, 0.05).moved);
+        let dirty = session.dirty_flags();
+        assert!(dirty.any() && !dirty.any_besides_effects());
+
+        session.set_palette_phase(3.0);
+        assert!(session.dirty_flags().any_besides_effects());
+    }
+
+    #[test]
+    fn whole_turns_are_kept_until_the_angle_is_set_again() {
+        let mut session = SessionController::new();
+        session.set_angle_rad(200f64.to_radians());
+        assert!((session.state().angle_rad.to_degrees() + 160.0).abs() < 1e-9);
+        assert!((session.unwrapped_angle_rad().to_degrees() - 200.0).abs() < 1e-9);
+
+        let turned = session.snapshot_with_turns();
+        session.set_angle_rad(0.0);
+        assert_eq!(session.unwrapped_angle_rad(), 0.0);
+        session.apply_scene("Set scene", turned);
+        assert!((session.unwrapped_angle_rad().to_degrees() - 200.0).abs() < 1e-9);
+
+        session.forget_turns();
+        assert!((session.unwrapped_angle_rad().to_degrees() + 160.0).abs() < 1e-9);
     }
 }

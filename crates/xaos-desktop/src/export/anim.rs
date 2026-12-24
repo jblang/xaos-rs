@@ -383,7 +383,8 @@ pub fn export_animation(
             // Like the UI's render worker, a finished fractal calculation still
             // has pending work while motion blur is converging. Scripts such as
             // mset.js use waitComplete to pace each iteration transition.
-            let render_complete = !temporal || blur.is_settled();
+            // Cycling and continuous rotation never let the blur settle, so don't wait for it.
+            let render_complete = !temporal || blur.is_settled() || session.effects_running();
             runtime.tick(dt, &mut session, &mut overlay, &localizer, render_complete);
         }
     }

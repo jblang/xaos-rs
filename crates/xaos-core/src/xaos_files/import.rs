@@ -33,7 +33,7 @@ use super::{decode, Content, Imported, Neighbors};
 use crate::bigfixed::BigFixed;
 use crate::filters::{EdgeMode, RotateMode};
 use crate::fractal::{FormulaId, FractalMode, PlaneTransform};
-use crate::nav::SessionState;
+use crate::nav::{SessionState, MAX_ITERATION_LIMIT};
 use crate::palette::{
     InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm, PaletteSpec, TrueColorMode,
     DEFAULT_SEGMENT_SIZE,
@@ -50,7 +50,6 @@ const MOST_COMMANDS: usize = 200_000;
 /// The greatest zoom step for each frame of 50 ms, `MAXSTEP` in XaoS.
 const NORMAL_ZOOM_STEP: f64 = 0.024;
 const NORMAL_LETTERS_PER_SECOND: f64 = 15.0;
-const MOST_ITERATIONS: f64 = 2_000_000.0;
 /// Below this width, coordinates need more digits than a JavaScript number holds.
 const NUMBER_PRECISION_SPAN: f64 = 1e-6;
 
@@ -538,7 +537,7 @@ impl<'a> Importer<'a> {
                 self.set.angle = true;
             }
             "maxiter" => {
-                let limit = args.number(0)?.clamp(1.0, MOST_ITERATIONS);
+                let limit = args.number(0)?.clamp(1.0, f64::from(MAX_ITERATION_LIMIT));
                 state.calculation.manual_max_iterations = Some(limit as u32);
             }
             "bailout" => state.calculation.bailout_radius_sq = args.number(0)?.max(0.0),

@@ -447,3 +447,38 @@ fn a_scene_is_one_undo_step_and_a_new_palette_keeps_the_samples() {
     assert!(session.undo() && session.undo());
     assert_eq!(json(session.state()), json(&before));
 }
+
+#[test]
+fn switching_to_a_julia_set_ends_a_scripted_preview() {
+    let value = JsonValue::parse(r#"{"julia":{"re":0.1,"im":0.2}}"#).unwrap();
+    let mut state = SessionState {
+        julia_explorer_mode: crate::nav::JuliaExplorerMode::Pip,
+        scripted_julia_seed: Some((0.1, 0.2)),
+        ..SessionState::default()
+    };
+    let shown = SceneFile::from_value_over(&value, &state).unwrap().state;
+    assert_eq!(
+        shown.julia_explorer_mode,
+        crate::nav::JuliaExplorerMode::Off
+    );
+
+    // One that the user opened stays.
+    state.scripted_julia_seed = None;
+    let shown = SceneFile::from_value_over(&value, &state).unwrap().state;
+    assert_eq!(
+        shown.julia_explorer_mode,
+        crate::nav::JuliaExplorerMode::Pip
+    );
+}
+
+#[test]
+fn iteration_limits_in_scenes_are_bounded() {
+    for calculation in [
+        r#"{"maxIterations":4000000000}"#,
+        r#"{"automaticIterations":{"max":4000000000}}"#,
+    ] {
+        let scene = format!(r#"{{"version":1,"calculation":{calculation}}}"#);
+        let problem = SceneFile::from_json(&scene).unwrap_err();
+        assert!(problem.contains("2000000"), "{problem}");
+    }
+}

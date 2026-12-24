@@ -93,6 +93,9 @@ pub struct CompletedFrame {
     pub stats: FrameStats,
     pub frame_ms: f64,
     pub has_pending_work: bool,
+    /// Samples are still being calculated. Unlike `has_pending_work`, this leaves out motion
+    /// blur and passes that only sharpen the picture.
+    pub calculation_pending: bool,
     pub interrupted: bool,
     pub autopilot_score: Option<(Option<AutopilotTileScore>, f64)>,
 }
@@ -327,6 +330,7 @@ impl RenderState {
                     },
                     frame_ms: self.cooperative_compute_ms,
                     has_pending_work: true,
+                    calculation_pending: true,
                     interrupted: false,
                     autopilot_score: None,
                 },
@@ -371,6 +375,7 @@ impl RenderState {
                     },
                     frame_ms: t0.elapsed().as_secs_f64() * 1000.0,
                     has_pending_work: false,
+                    calculation_pending: false,
                     interrupted: true,
                     autopilot_score: None,
                 },
@@ -418,6 +423,7 @@ impl RenderState {
             stats,
             frame_ms,
             has_pending_work,
+            calculation_pending: stats.incomplete || engine_pending,
             interrupted: false,
             autopilot_score,
         };

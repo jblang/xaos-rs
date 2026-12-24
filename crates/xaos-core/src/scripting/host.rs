@@ -33,6 +33,7 @@ pub trait ScriptHost {
     fn set_scripted_julia_seed(&mut self, re: BigFixed, im: BigFixed);
     fn get_julia_seed(&self) -> Option<(BigFixed, BigFixed)>;
     fn set_angle_rad(&mut self, angle_rad: f64);
+    /// The angle including whole turns.
     fn get_angle_rad(&self) -> f64;
 
     fn add_line(&mut self, item: LineItem) -> u32;
@@ -102,7 +103,7 @@ impl ScriptHost for SessionScriptHost<'_> {
     }
 
     fn get_angle_rad(&self) -> f64 {
-        self.session.state().angle_rad
+        self.session.unwrapped_angle_rad()
     }
 
     fn add_line(&mut self, mut item: LineItem) -> u32 {

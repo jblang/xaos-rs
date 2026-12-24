@@ -87,7 +87,10 @@ declare global {
   }
 
   interface Calculation {
-    /** `null` lets the limit grow with depth. A number isn't bound by `automaticIterations`. */
+    /**
+     * `null` lets the limit grow with depth. A number can be up to 2,000,000 and isn't bound
+     * by `automaticIterations`.
+     */
     maxIterations?: number | null;
     /** Scales the automatic limit, from 0.25 to 8. */
     iterationMultiplier?: number;

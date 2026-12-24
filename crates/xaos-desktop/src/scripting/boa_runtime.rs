@@ -206,7 +206,7 @@ impl BridgeState {
         self.cached_formula = host.session.state().formula;
         self.cached_is_julia = host.session.state().mode.is_julia();
         self.cached_julia_seed = host.get_julia_seed();
-        self.cached_session_state = host.session.state().clone();
+        self.cached_session_state = host.session.snapshot_with_turns();
         self.replayed_ops = 0;
     }
 
@@ -220,7 +220,7 @@ impl BridgeState {
             for op in &self.queued_ops[self.replayed_ops..] {
                 Self::apply_op(op, &mut host, &mut next_line_id);
             }
-            self.cached_session_state = session.state().clone();
+            self.cached_session_state = session.snapshot_with_turns();
             self.replayed_ops = self.queued_ops.len();
         }
         &self.cached_session_state
@@ -872,6 +872,8 @@ impl BoaScriptRuntime {
             b.queued_ops.clear();
             b.replayed_ops = 0;
             b.cached_lines.clear();
+            // Turns from before the script aren't its business.
+            session.forget_turns();
             let host = SessionScriptHost::new(session, overlay);
             b.sync_from_host(&host, localizer);
         }
@@ -1249,7 +1251,7 @@ mod tests {
         );
         target.angle_rad = 25.0_f64.to_radians();
         target.palette.preset_index = 2;
-        rec.record_snapshot(1.0, &target);
+        rec.record_snapshot(1.0, &target, false);
         let js = rec.stop();
 
         let mut rt = BoaScriptRuntime::new();
@@ -1276,7 +1278,7 @@ mod tests {
         target.filters.set_threed_enabled(false);
         target.palette.coloring.out_tcolor = TrueColorMode::Hsv;
         target.calculation.iter_multiplier = 2.0;
-        rec.record_snapshot(0.2, &target);
+        rec.record_snapshot(0.2, &target, false);
         let mut session = SessionController::new();
         session.set_formula(FormulaId::Newton);
         session.set_julia_seed(BigFixed::from_f64(0.5, 4), BigFixed::from_f64(0.5, 4));
@@ -2013,5 +2015,62 @@ mod tests {
             .unwrap();
         assert!((rt.elapsed_secs() - (length - 1.0)).abs() < 1e-6);
         assert!(overlay.subtitles[0].text.starts_with("So many calculations"));
+    }
+
+    #[test]
+    fn rotations_turn_as_far_as_in_xaos() {
+        let loc = Localizer::for_locale("en-US");
+        // The start angle, the target and the angle halfway there.
+        for (start, end, halfway) in [
+            (200.0, 230.0, 215.0),
+            (-170.0, 170.0, 0.0),
+            (0.0, 720.0, 360.0),
+        ] {
+            let mut rt = BoaScriptRuntime::new();
+            let mut session = SessionController::new();
+            let mut overlay = OverlayScene::new();
+            let script = format!(
+                "xaos.setRotation({{ angle: {start} }});
+                 await sleep(1);
+                 xaos.setPalette({{ phase: 5 }});
+                 await xaos.morphRotation({end}, {{ duration: 1, easing: 'linear' }});
+                 console.log(Math.round(xaos.getScene().rotation.angle));
+                 await xaos.morphRotation({end} + 10, {{ duration: 1, easing: 'linear' }});"
+            );
+            rt.load_script("turn", script, &mut session, &mut overlay, &loc)
+                .unwrap();
+            rt.tick(1.0, &mut session, &mut overlay, &loc, true);
+            let mut angle_after = |dt| {
+                rt.tick(dt, &mut session, &mut overlay, &loc, true);
+                session.unwrapped_angle_rad().to_degrees()
+            };
+            assert!(
+                (angle_after(0.5) - halfway).abs() < 1e-6,
+                "{start} to {end}"
+            );
+            assert!((angle_after(0.5) - end).abs() < 1e-6);
+            assert!((angle_after(0.5) - end - 5.0).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn a_preview_ends_when_a_script_switches_to_a_julia_set() {
+        let mut rt = BoaScriptRuntime::new();
+        let mut session = SessionController::new();
+        let mut overlay = OverlayScene::new();
+        let loc = Localizer::for_locale("en-US");
+        let script = "xaos.setJuliaPreview({ re: 0, im: 1 });
+            await sleep(1);
+            xaos.setScene({ julia: { re: 0, im: 1 } });
+            await sleep(1);
+            xaos.setScene({ julia: null });
+            await sleep(1);";
+        rt.load_script("preview", script, &mut session, &mut overlay, &loc)
+            .unwrap();
+        assert_eq!(session.state().julia_explorer_mode, JuliaExplorerMode::Pip);
+        for _ in 0..2 {
+            rt.tick(1.0, &mut session, &mut overlay, &loc, true);
+            assert_eq!(session.state().julia_explorer_mode, JuliaExplorerMode::Off);
+        }
     }
 }

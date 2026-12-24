@@ -23,13 +23,19 @@ The old script calls are [removed](#old-calls-removed).
 
 This branch merges into `main` before `user-formula-compiler` (maintainer, 2026-12-24). It needs nothing from the formula branch, and that branch still has manual checks of its own. `main` was merged into this branch on 2026-12-24.
 
-The maintainer still has to try:
+The maintainer has watched all the tutorials and opened a PNG from the original XaoS (2026-12-24), and chose to merge without trying these by hand:
 
-1. **Animations tutorial:** play the [new version](#tutorial-changes) to the end.
-2. **Refactored tutorials:** play a few, and compare one whose motion eases in and out with the original XaoS. In "Other noteworthy features", watch the image rotation, which now plays with fast rotation.
-3. **PNG from the original XaoS:** open one.
-4. **Menus:** the File menu and the Render tab.
-5. **Recording:** record a session and replay it.
+- **Menus:** the File menu and the Render tab.
+- **Recording:** record a session and replay it. Press `P` while the colors cycle, and turn the picture past half a turn.
+
+A review on 2026-12-24 found these problems. All are fixed and have tests, but they haven't been tried in the studio:
+
+- **Waiting while something moves by itself:** `waitComplete` never ended in the studio while colors cycled or the picture turned continuously, so an imported `(wait)` could hang. It now ends when the picture is calculated. Exports with motion blur had the same problem.
+- **Rotation:** `morphRotation` turns by the whole difference between the angles, like `morphangle` in XaoS. Angles past 180 degrees used to wrap, and smaller ones turned the short way. `getScene` includes whole turns while a script runs.
+- **Preferences:** opening an XaoS position keeps the navigation settings.
+- **Julia preview:** a preview that a script opened ends when the script switches to a Julia set.
+- **Recording:** a palette phase that is set while colors cycle is recorded, and so are rotations past half a turn.
+- **Iteration limits:** no source can set more than 2,000,000. A deep zoom reserves memory for every iteration, so a link could exhaust it.
 
 Then open a pull request, so that CI also checks Linux and Windows.
 
@@ -368,7 +374,7 @@ Done on 2026-12-23, ahead of the importer at the maintainer's request. The 29 tu
 - **The limited palette** has 256 entries without blending, also for presets and custom gradients. The inside color is the first color of a random palette.
 - **The default palette** has the full 65,534 entries, which changes the colors of `smooth log` and of negative positions.
 - **`potential`** handles points that escape at once like XaoS on ARM processors.
-- **Manual iteration limits** can be any number, so the smooth log picture uses 100,000 again, and `new30` uses 1,000,000.
+- **Manual iteration limits** can be up to 2,000,000, so the smooth log picture uses 100,000 again, and `new30` uses 1,000,000.
 - **Exported animations** show the Julia preview.
 
 | Tutorial | Frames | Clearly different before | After | What remains |

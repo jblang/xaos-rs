@@ -118,7 +118,7 @@ impl FractalFile {
                         .map(|scene| Self::Position(Box::new(scene)).into()),
                     // An image has no business reading the files next to it.
                     Embedded::Xaos(text) => {
-                        Self::import(text.as_bytes(), name, &mut NoNeighbors)
+                        Self::import(text.as_bytes(), name, base, &mut NoNeighbors)
                     }
                 };
             }
@@ -126,7 +126,7 @@ impl FractalFile {
             return Err("This build can't read scenes from PNG images".into());
         }
         if xaos_files::is_xaos_file(&bytes) {
-            return Self::import(&bytes, name, neighbors);
+            return Self::import(&bytes, name, base, neighbors);
         }
         let text = String::from_utf8(bytes)
             .map_err(|_| "This isn't a XaoS position or script".to_string())?;
@@ -140,14 +140,29 @@ impl FractalFile {
         }
     }
 
-    fn import(bytes: &[u8], name: &str, neighbors: &mut dyn Neighbors) -> Result<Opened, String> {
+    fn import(
+        bytes: &[u8],
+        name: &str,
+        base: &SessionState,
+        neighbors: &mut dyn Neighbors,
+    ) -> Result<Opened, String> {
         let imported = xaos_files::import(bytes, name, neighbors)
             .map_err(|e| format!("Can't import this XaoS file: {e}"))?;
         Ok(Opened {
             content: match imported.content {
-                Content::Position(state) => Self::Position(Box::new(
-                    SceneFile::from_session_state(*state, SceneMeta::default()),
-                )),
+                Content::Position(state) => {
+                    // These aren't part of a position, so they stay as the user has them.
+                    let state = SessionState {
+                        navigation: base.navigation,
+                        julia_explorer_mode: base.julia_explorer_mode,
+                        orbit_inspector_enabled: base.orbit_inspector_enabled,
+                        ..*state
+                    };
+                    Self::Position(Box::new(SceneFile::from_session_state(
+                        state,
+                        SceneMeta::default(),
+                    )))
+                }
                 Content::Script(source) => Self::Script(source),
             },
             warnings: imported.warnings,
@@ -280,5 +295,21 @@ mod tests {
         let opened = opened.unwrap();
         assert!(opened.content.contains("Good day"), "{}", opened.content);
         assert!(opened.warnings.is_empty());
+    }
+
+    #[test]
+    fn xaos_positions_keep_the_users_preferences() {
+        let mut base = SessionState::default();
+        base.navigation.fixed_step_zoom = !base.navigation.fixed_step_zoom;
+        base.orbit_inspector_enabled = true;
+        let opened =
+            FractalFile::from_bytes(b"(initstate)\n(maxiter 300)\n".to_vec(), "a.xpf", &base)
+                .unwrap();
+        let FractalFile::Position(scene) = opened.content else {
+            panic!("expected a position");
+        };
+        assert_eq!(scene.state.navigation, base.navigation);
+        assert!(scene.state.orbit_inspector_enabled);
+        assert_eq!(scene.state.calculation.manual_max_iterations, Some(300));
     }
 }

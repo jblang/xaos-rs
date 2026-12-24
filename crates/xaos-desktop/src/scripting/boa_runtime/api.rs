@@ -390,7 +390,7 @@ fn select_formula(args: Args, _ctx: &mut Context) -> JsResult<JsValue> {
     session.set_formula(formula);
     session.set_bailout_radius_sq(formula.meta().default_bailout_sq);
     show(SceneFile::from_session_state(
-        session.snapshot(),
+        session.snapshot_with_turns(),
         SceneMeta::default(),
     ))
 }

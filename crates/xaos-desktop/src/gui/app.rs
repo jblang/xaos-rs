@@ -29,7 +29,7 @@ use xaos_core::bigfixed::BigFixed;
 use xaos_core::fractal::{FractalMode, JuliaPreviewRenderer};
 use xaos_core::nav::{
     decode_position_url, looks_like_position_url, AutopilotPhase, Bookmark, JuliaExplorerMode,
-    SessionController, SessionState, UserConfig,
+    SessionController, SessionDirtyFlags, SessionState, UserConfig,
 };
 use xaos_core::overlay::{OverlayScene, StatusMode, StatusTelemetry};
 use xaos_core::scene::{SceneFile, SceneMeta};
@@ -193,6 +193,9 @@ pub struct XaosApp {
     last_completed_gen: u64,
     canvas_reveal: CanvasReveal,
     last_frame_has_pending_work: bool,
+    last_frame_calculating: bool,
+    /// The latest request with a change that cycling or continuous rotation didn't make.
+    last_changed_gen: u64,
     zen_mode: bool,
     zen_hint_until: Option<Instant>,
     fullscreen: bool,
@@ -388,6 +391,8 @@ impl XaosApp {
             last_completed_gen: 0,
             canvas_reveal: CanvasReveal::default(),
             last_frame_has_pending_work: false,
+            last_frame_calculating: false,
+            last_changed_gen: 0,
             zen_mode: false,
             zen_hint_until: None,
             fullscreen: false,
@@ -951,6 +956,7 @@ impl XaosApp {
         if let Some(frame) = self.render_worker.take_latest_frame() {
             self.last_completed_gen = self.last_completed_gen.max(frame.generation);
             self.last_frame_has_pending_work = frame.has_pending_work;
+            self.last_frame_calculating = frame.calculation_pending;
             if frame.interrupted {
                 // No picture is coming, so don't keep the canvas black for it.
                 self.canvas_reveal.frame_shown(frame.generation);
@@ -1899,6 +1905,9 @@ impl XaosApp {
         let consumed = self.session.take_dirty_flags();
         self.last_fb_size = fb_size;
         self.request_gen = self.request_gen.wrapping_add(1);
+        if resized || rotation_changed || dirty.any_besides_effects() {
+            self.last_changed_gen = self.request_gen;
+        }
 
         let state = self.session.state();
         self.render_worker.submit(RenderRequest {
@@ -1923,6 +1932,30 @@ impl XaosApp {
             interactive,
             autopilot_enabled: self.session.autopilot_enabled(),
         });
+    }
+}
+
+/// How far the render thread has come, for scripts that wait for the picture.
+#[derive(Clone, Copy)]
+struct FrameProgress {
+    requested_gen: u64,
+    changed_gen: u64,
+    completed_gen: u64,
+    has_pending_work: bool,
+    calculating: bool,
+}
+
+impl FrameProgress {
+    /// Color cycling and continuous rotation ask for a new picture in every frame and never let
+    /// motion blur settle. While they run, a calculated picture is enough, as in XaoS.
+    fn is_complete(&self, dirty: SessionDirtyFlags, effects_running: bool) -> bool {
+        if effects_running {
+            self.completed_gen >= self.changed_gen
+                && !dirty.any_besides_effects()
+                && !self.calculating
+        } else {
+            self.completed_gen >= self.requested_gen && !dirty.any() && !self.has_pending_work
+        }
     }
 }
 
@@ -2052,10 +2085,15 @@ impl eframe::App for XaosApp {
             }
         }
         self.process_script_ui_actions(ctx);
-        let render_complete = self.last_completed_gen >= self.request_gen
-            && !self.session.dirty_flags().any()
-            && !self.session.last_stats().incomplete
-            && !self.last_frame_has_pending_work;
+        let render_complete = FrameProgress {
+            requested_gen: self.request_gen,
+            changed_gen: self.last_changed_gen,
+            completed_gen: self.last_completed_gen,
+            has_pending_work: self.last_frame_has_pending_work
+                || self.session.last_stats().incomplete,
+            calculating: self.last_frame_calculating,
+        }
+        .is_complete(self.session.dirty_flags(), self.session.effects_running());
         let was_running = self.script_runtime.is_running();
         let script_active = self.script_runtime.tick(
             dt,
@@ -2068,7 +2106,10 @@ impl eframe::App for XaosApp {
             self.session.set_scripted_julia_seed(None);
         }
         if self.recorder.is_recording() {
-            self.recorder.record_snapshot(dt, self.session.state());
+            // `maybe_submit_render` clears the flags, so they cover the same time as the snapshot.
+            let phase_set = self.session.dirty_flags().phase_changed;
+            self.recorder
+                .record_snapshot(dt, self.session.state(), phase_set);
         }
         self.render_modals(ctx);
         let interactive_render = interactive || self.script_runtime.is_animating_view();
@@ -2185,6 +2226,38 @@ mod tests {
             reg.lookup_shortcut(cmd_k, true).map(|s| s.id.as_str()),
             Some("window.command-palette")
         );
+    }
+
+    #[test]
+    fn waiting_for_the_picture_ignores_what_moves_by_itself() {
+        let progress = FrameProgress {
+            requested_gen: 9,
+            changed_gen: 7,
+            completed_gen: 7,
+            has_pending_work: true,
+            calculating: false,
+        };
+        let effects = SessionDirtyFlags {
+            effects_advanced: true,
+            ..Default::default()
+        };
+        assert!(progress.is_complete(effects, true));
+        assert!(!progress.is_complete(effects, false));
+        let changed = SessionDirtyFlags {
+            needs_redraw: true,
+            ..effects
+        };
+        assert!(!progress.is_complete(changed, true));
+        assert!(!FrameProgress {
+            completed_gen: 6,
+            ..progress
+        }
+        .is_complete(effects, true));
+        assert!(!FrameProgress {
+            calculating: true,
+            ..progress
+        }
+        .is_complete(effects, true));
     }
 
     #[test]
