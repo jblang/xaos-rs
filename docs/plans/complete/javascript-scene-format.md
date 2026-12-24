@@ -1,19 +1,19 @@
 # JavaScript scene format
 
-- **Status:** Partially completed (built, except that phase 6 was dropped. Manual checks and the merge remain)
+- **Status:** Completed (export to XaoS files was dropped)
 - **Baseline commit:** `9c24e9c` on the `user-formula-compiler` branch, which the counts and code references describe
 - **XaoS references:** `src/ui-hlp/save.cpp`, `play.cpp`, `menu.cpp`, `uih_initstate` in `ui_helper.cpp`, `src/include/ui_helper.h`, `examples/`, `tutorial/`, `catalogs/`
-- **Dependencies:** [Scripting, scenes and tutorials](complete/js-scripting-json-scenes-and-tutorials.md), [offline rendering and export](complete/offline-rendering-and-export.md)
-- **Follow-up:** [Browser platform](browser-platform.md#remaining-work) needs a settled format before it saves files
+- **Dependencies:** [Scripting, scenes and tutorials](js-scripting-json-scenes-and-tutorials.md), [offline rendering and export](offline-rendering-and-export.md)
+- **Follow-up:** [Browser platform](../browser-platform.md#remaining-work) needs a settled format before it saves files
 - **Target modules:** `crates/xaos-core/src/scene/`, `crates/xaos-core/src/xaos_files/`, `crates/xaos-core/src/scripting/`, `crates/xaos-desktop/src/scripting/boa_runtime.rs`, `types/xaos.d.ts`
 
 ## Follow-up
 
-Work is on the `javascript-scene-format` branch. The maintainer approved the plan on 2026-12-23 and chose to continue without waiting for `user-formula-compiler`.
+Work was done on the `javascript-scene-format` branch. The maintainer approved the plan on 2026-12-23 and chose to continue without waiting for `user-formula-compiler`.
 
 **Done and tried by the maintainer:** positions are saved and opened in the new format, every entry point uses the same loader, and scripts have `setScene` and `getScene`. See [what is built](#phases-2-and-3-so-far). [XaoS files](#phase-4-results) can be imported.
 
-**Built, for the maintainer to try:** the rest of the new API, recordings that use it, and the [refactored tutorials](#refactored-tutorials).
+**Also built:** the rest of the new API, recordings that use it, and the [refactored tutorials](#refactored-tutorials).
 
 The old script calls are [removed](#old-calls-removed).
 
@@ -37,37 +37,13 @@ A review on 2026-12-24 found these problems. All are fixed and have tests, but t
 - **Recording:** a palette phase that is set while colors cycle is recorded, and so are rotations past half a turn.
 - **Iteration limits:** no source can set more than 2,000,000. A deep zoom reserves memory for every iteration, so a link could exhaust it.
 
-Then open a pull request, so that CI also checks Linux and Windows.
+The pull request into `main` lets CI check Linux and Windows.
 
-### After merging: the formula branch
+### Moved elsewhere
 
-The formula branch then takes in `main`, and its conflicts are resolved there. A trial merge on 2026-12-24 found conflicts in 22 files, mostly the scene, scripting and session code, the rewritten tutorials and the documents.
-
-- **Scene code:** keep the new format and add typed formulas to `formula` in [dictionary.rs](../../crates/xaos-core/src/scene/dictionary.rs), which rejects them for now. They must also reach the script API, recordings and the declarations.
-- **Deleted files:** the old tutorials, `scene_drop.rs` and the Python converter stay deleted. Carry over what the formula branch changed in them.
-- **Fixes on both branches:** `CanvasReveal` in `app.rs` was copied from `9517852` on 2026-12-24, after the maintainer saw the Mandelbrot set flash in the Barnsley tutorial. Keep this branch's version, which also handles an interrupted frame. The zoom speed fix in `c4a9fde` is replaced by `startZoom`.
-- **Documents:** both branches changed the priorities in the [roadmap](README.md). Loose end 11 comes from the formula branch and 12 from this one, so keep both.
-
-`./dev check`, `lint` and `web-check` passed on `d487396` of that branch on 2026-12-23. These manual checks remain, and are best done after it takes in `main`:
-
-```bash
-git worktree add --detach ../xaos-rs-formulas user-formula-compiler
-cd ../xaos-rs-formulas
-./dev run --zoom-to -0.7451580912923720817985245806515183082177268321 -0.1125749429183770344951578017081572097495400151 5e-38
-```
-
-1. **Deep zoom:** let the command above finish, then zoom in and out and rotate. Look for blocks, seams, speckles, wrong colors and slow stretches.
-2. **Ordinary zoom:** try Mandelbrot, Burning Ship, Newton and a Julia set. Pan and resize.
-3. **Typed formula:** enter `z^3-z+c`, undo and redo, save and reopen the scene, and open its copied link.
-4. **Browser:** run `./dev web`, open <http://127.0.0.1:8080>, repeat step 2, then enter a typed formula, undo and redo. Saving files and copying links don't work there yet. To test loading, drop a scene saved on desktop onto the canvas.
-
-Remove the extra checkout with `git worktree remove ../xaos-rs-formulas`.
-
-### Next steps
-
-1. **Check what is untested:** compare ramps with the original XaoS.
-2. **Tutorial:** show the [endless zoom](../../crates/xaos-desktop/examples/endless-zoom.xaos) in the animations tutorial, once the maintainer is happy with the script.
-3. **Later:** the script bindings stay in the desktop crate for now. [Phase 1 of the embeddable canvas](embeddable-canvas.md#implementation-phases) moves them.
+- **Merging the formula branch:** what to resolve and check is in the [formula compiler plan](../user-formula-compiler.md#merging-the-branch).
+- **Eased motion and the endless zoom:** loose ends [14](../loose-ends.md#14-eased-motion-hasnt-been-compared-with-xaos) and [15](../loose-ends.md#15-the-animations-tutorial-doesnt-show-the-endless-zoom).
+- **Script bindings:** they stay in the desktop crate until [phase 1 of the embeddable canvas](../embeddable-canvas.md#implementation-phases) moves them.
 
 ## Goal
 
@@ -75,7 +51,7 @@ Remove the extra checkout with `git worktree remove ../xaos-rs-formulas`.
 2. **XaoS files:** open and save the original `.xpf` and `.xaf` files in the application, without a separate Python script.
 3. **A clean API:** keep XaoS's rules in the importer, so the JavaScript API doesn't have to carry them.
 
-This replaces two decisions in the [scripting plan](complete/js-scripting-json-scenes-and-tutorials.md): separate names for JSON scenes, and keeping the original command language out of the application.
+This replaces two decisions in the [scripting plan](js-scripting-json-scenes-and-tutorials.md): separate names for JSON scenes, and keeping the original command language out of the application.
 
 ## Contents
 
@@ -173,7 +149,7 @@ Much of the current API mirrors original commands so that converted tutorials wo
 5. **Choices are names,** not index numbers.
 6. **Nothing depends on what ran before.**
 
-The [declarations](../../types/xaos.d.ts) describe the result. The main changes from the older calls:
+The [declarations](../../../types/xaos.d.ts) describe the result. The main changes from the older calls:
 
 | Old | New | Why |
 | --- | --- | --- |
@@ -230,7 +206,7 @@ The Python converter handled these, and the importer matches it:
 
 The converter got these wrong or left them out. The importer handles them:
 
-- **Easing:** XaoS morphs at constant speed after `initstate`. `smoothmorph` adds separate start and stop times for views, Julia seeds, angles and lines. The converter eases every morph by default, ignores the times and shares one setting among all four. The comment on `SmoothInOut` in [clock.rs](../../crates/xaos-core/src/scripting/clock.rs) says it matches XaoS exactly, but it doesn't.
+- **Easing:** XaoS morphs at constant speed after `initstate`. `smoothmorph` adds separate start and stop times for views, Julia seeds, angles and lines. The converter eases every morph by default, ignores the times and shares one setting among all four. The comment on `SmoothInOut` in [clock.rs](../../../crates/xaos-core/src/scripting/clock.rs) says it matches XaoS exactly, but it doesn't.
 - **Missing commands:** `moveview`, `clearline`, `palettecolors` and `speedup`.
 - **Long pauses:** anything over 30 seconds is cut to 30.
 
@@ -248,7 +224,7 @@ Each phase updates the documentation it affects.
 
 1. **Draft the API:** write the new declarations and convert one tutorial by hand. The maintainer reviews both before the rest is built. See the [draft](#phase-1-draft).
 2. **Scene format:** add the dictionary encoder and decoder, the merge and the detection of file contents to `scene/`. Add the new calls beside the old ones, including the dry-run host. A formula change must update the cached state used later in the same script. Declare `xaos` and `overlay` as named interfaces that a web page can use too.
-3. **Recording, opening and saving:** write recordings in the new API, and use one loader for the file dialog, drag-and-drop, `--scene`, file arguments, both render commands and `./dev icon`. It reads positions, scripts and PNGs, which also closes [loose end 2](loose-ends.md#2-exported-pngs-do-not-open-from-every-command). Save Position writes JSON and recordings write JavaScript, both as `.xaos`. Exported PNGs and the check for resuming a render use the new dictionary.
+3. **Recording, opening and saving:** write recordings in the new API, and use one loader for the file dialog, drag-and-drop, `--scene`, file arguments, both render commands and `./dev icon`. It reads positions, scripts and PNGs, which also closes [loose end 2](../loose-ends.md#2-exported-pngs-do-not-open-from-every-command). Save Position writes JSON and recordings write JavaScript, both as `.xaos`. Exported PNGs and the check for resuming a render use the new dictionary.
 4. **XaoS import** ([done](#phase-4-results)): add the importer and `convert`. Convert the bundled files and icon scene to `.xaos`, compare them with the current versions, then remove the Python converter. The old calls and the old JSON format are already gone.
 5. **Tutorial** ([done](#tutorial-changes)): rework "Animations and position files".
 6. **XaoS export** ([dropped](#phase-6-results)): add position export, then animation export.
@@ -256,14 +232,14 @@ Each phase updates the documentation it affects.
 
 ### Phase 1 draft
 
-Written and approved on 2026-12-23. The declarations are now [xaos.d.ts](../../types/xaos.d.ts). The [Julia tutorial](../../crates/xaos-desktop/assets/tutorials/an-introduction-to-fractals/julia-set.xaos) has replaced the converted one.
+Written and approved on 2026-12-23. The declarations are now [xaos.d.ts](../../../types/xaos.d.ts). The [Julia tutorial](../../../crates/xaos-desktop/assets/tutorials/an-introduction-to-fractals/julia-set.xaos) has replaced the converted one.
 
 - **Length:** the tutorial has 214 lines. The converted one has 309 when each caption is in English only, and 897 with all languages.
 - **Same picture:** a temporary adapter ran the draft on today's API. Both versions gave 648 frames at 240×160 and 4 frames per second. 319 were identical, and in the others at most 0.15% of the pixels differed by more than 16 levels.
 - **Not tested:** the adapter used today's easing in place of ramps, and nothing has checked the declarations with a TypeScript compiler, since none is installed.
 - **Left out:** a scene that the original replaces before drawing it, and `(range 65536)`, which means the default adaptive guessing.
 
-**Translations** are no longer in the tutorials. They are looked up by the English text, see [loose end 12](loose-ends.md#12-tutorial-translations-bury-the-scripts).
+**Translations** are no longer in the tutorials. They are looked up by the English text, see [loose end 12](../loose-ends.md#12-tutorial-translations-bury-the-scripts).
 
 ### Phases 2 and 3 so far
 
@@ -300,7 +276,7 @@ Written and approved on 2026-12-23. The declarations are now [xaos.d.ts](../../t
 
 ### Old calls removed
 
-Removed on 2026-12-23: every call that [xaos.d.ts](../../types/xaos.d.ts) doesn't declare, the global `t` and `ease`, the old easing names, and the old arguments of `setZ0Offset`, `setColoring`, `setPalette`, `addLine`, `morphTo` and `notify`. Old arguments now throw an error that names the wrong setting. Scripts and recordings made with the old calls no longer run.
+Removed on 2026-12-23: every call that [xaos.d.ts](../../../types/xaos.d.ts) doesn't declare, the global `t` and `ease`, the old easing names, and the old arguments of `setZ0Offset`, `setColoring`, `setPalette`, `addLine`, `morphTo` and `notify`. Old arguments now throw an error that names the wrong setting. Scripts and recordings made with the old calls no longer run.
 
 The importer needs three functions that only the old calls used, so they are still in the session: `reset_full_state`, `set_formula_preserving_bailout` and `set_mode_preserving_viewport`. They have the exact behavior of XaoS.
 
@@ -308,7 +284,7 @@ The importer needs three functions that only the old calls used, so they are sti
 
 ### Tutorial changes
 
-The section is in [animations.xaos](../../crates/xaos-desktop/assets/tutorials/shared/animations.xaos), which three tutorials play.
+The section is in [animations.xaos](../../../crates/xaos-desktop/assets/tutorials/shared/animations.xaos), which three tutorials play.
 
 Done on 2026-12-24:
 
@@ -391,7 +367,7 @@ Done on 2026-12-23, ahead of the importer at the maintainer's request. The 29 tu
 **Differences that remain:**
 
 - Color cycling drifts, since XaoS counts frames and the rewrite uses time. This is intended.
-- The tutorials don't mention XaoS's interlace, palette emulator and true color filters. [Dynamic resolution](../algorithms.md) replaces the first, and the other two worked around the displays of the time. The note about setting the screen size for stereograms names the "Eye Sep" setting instead of a command-line option of the original, with new machine translations.
+- The tutorials don't mention XaoS's interlace, palette emulator and true color filters. [Dynamic resolution](../../algorithms.md) replaces the first, and the other two worked around the displays of the time. The note about setting the screen size for stereograms names the "Eye Sep" setting instead of a command-line option of the original, with new machine translations.
 - The perturbation tutorial glides to the perturbed Mandelbrot set in about 4 seconds. XaoS draws three values in between as fast as it can, which is too quick to see now.
 - Slideshows show each still picture for 3 seconds (maintainer, 2026-12-24). XaoS mostly shows them for 2, and the galaxy in `mset` for 1. Quick sequences of iteration limits, captions that set their own reading time, and stops before or after a zoom keep XaoS's timing.
 - `smooth` coloring of `magnet` and `magnet2` gives other colors where points converge. XaoS uses constants meant for escaping points there, which moves the colors by about 3 entries. The fraction stored with each sample can't hold that.
@@ -437,7 +413,7 @@ Keep the scripts readable, since they also teach the API. Prefer a few plain lin
 
 Found by reading the code on 2026-12-23. The first three are fixed:
 
-- The [recorder](../../crates/xaos-core/src/scripting/recorder.rs) wrote `outTruecolor` and `inTruecolor`, but the runtime reads `outTrueColor` and `inTrueColor`. Recordings lost the true-color choice without an error.
+- The [recorder](../../../crates/xaos-core/src/scripting/recorder.rs) wrote `outTruecolor` and `inTruecolor`, but the runtime reads `outTrueColor` and `inTrueColor`. Recordings lost the true-color choice without an error.
 - Recordings omitted custom gradients, palette interpolation, the iteration multiplier and detailed filter settings.
 - Recordings didn't turn off filters that are already on during playback.
 - Converted tutorials ease morphs that the original runs at constant speed.
@@ -460,7 +436,7 @@ Found by reading the code on 2026-12-23. The first three are fixed:
 
 ## Outside this plan
 
-- Running scripts in the browser belongs to the [browser plan](browser-platform.md#remaining-work).
+- Running scripts in the browser belongs to the [browser plan](../browser-platform.md#remaining-work).
 - Installable packages and registering file types with the operating system.
 - Position URLs keep their format.
 - The JS Console doesn't accept XaoS commands.

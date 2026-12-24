@@ -39,7 +39,7 @@ All dated 2026-12-23:
 
 The maintainer asked to finish the two outstanding branches as quickly as is practical, and left the choice of what follows to the agent.
 
-**Update (2026-12-24):** `javascript-scene-format` now merges first. The maintainer chose to continue it without waiting, and it is built except for the parts that were dropped. The [scene format plan](javascript-scene-format.md#before-merging) lists what remains before each merge. The table and notes below record the order chosen on 2026-12-23.
+**Update (2026-12-24):** `javascript-scene-format` now merges first. The maintainer chose to continue it without waiting, and its [plan](complete/javascript-scene-format.md) is completed. The [formula compiler plan](user-formula-compiler.md#merging-the-branch) lists what remains for the other branch. The table and notes below record the order chosen on 2026-12-23.
 
 | Order | Work | Shortest practical path | Can wait |
 | --- | --- | --- | --- |
@@ -66,7 +66,7 @@ Read on 2026-12-23. Checks recorded in a branch's plan were not rerun for this r
 | `fix-docs-math` | Nothing new | Math that GitHub doesn't render, fixed in 14 documents | Merged into `main` as `f841ecf` after this review, then deleted |
 | `context-capture` | Nothing new | The same content as `main` at `6c8e7a5` | Deleted on 2026-12-23 after confirming its files matched `main` |
 
-The manual checks before merging the formula branch are listed in the [scene format plan](javascript-scene-format.md#after-merging-the-formula-branch). They cover a deep zoom, ordinary zooming in four formulas, a typed formula through undo, save and link, and the same in the browser.
+The manual checks before merging the formula branch are listed in the [formula compiler plan](user-formula-compiler.md#merging-the-branch). They cover a deep zoom, ordinary zooming in four formulas, a typed formula through undo, save and link, and the same in the browser.
 
 Merging will conflict in two places:
 

@@ -6,6 +6,30 @@
 - **Target modules:** `src/formula_compiler/`, `src/gui/inspector/formula_editor.rs`
 - **Cargo features:** default (pure `std` frontend + IR + 4-wide SIMD VM), optional `jit` (`cranelift-jit`, `cranelift-frontend`, `cranelift-module`), optional `cli` (`ariadne`)
 
+## Merging the branch
+
+The compiler is being built on the `user-formula-compiler` branch. Once the [scene format](complete/javascript-scene-format.md) is in `main`, that branch takes in `main` and its conflicts are resolved there. A trial merge on 2026-12-24 found conflicts in 22 files, mostly the scene, scripting and session code, the rewritten tutorials and the documents.
+
+- **Scene code:** keep the new format and add typed formulas to `formula` in [dictionary.rs](../../crates/xaos-core/src/scene/dictionary.rs), which rejects them for now. They must also reach the script API, recordings and the declarations.
+- **Deleted files:** the old tutorials, `scene_drop.rs` and the Python converter stay deleted. Carry over what the formula branch changed in them.
+- **Fixes on both branches:** `CanvasReveal` in `app.rs` was copied from `9517852` on 2026-12-24, after the maintainer saw the Mandelbrot set flash in the Barnsley tutorial. Keep the version from `main`, which also handles an interrupted frame. The zoom speed fix in `c4a9fde` is replaced by `startZoom`.
+- **Documents:** both branches changed the priorities in the [roadmap](README.md). Loose end 11 comes from the formula branch and 12 to 15 from the scene format work, so keep all of them.
+
+`./dev check`, `lint` and `web-check` passed on `d487396` of that branch on 2026-12-23. These manual checks remain, and are best done after it takes in `main`:
+
+```bash
+git worktree add --detach ../xaos-rs-formulas user-formula-compiler
+cd ../xaos-rs-formulas
+./dev run --zoom-to -0.7451580912923720817985245806515183082177268321 -0.1125749429183770344951578017081572097495400151 5e-38
+```
+
+1. **Deep zoom:** let the command above finish, then zoom in and out and rotate. Look for blocks, seams, speckles, wrong colors and slow stretches.
+2. **Ordinary zoom:** try Mandelbrot, Burning Ship, Newton and a Julia set. Pan and resize.
+3. **Typed formula:** enter `z^3-z+c`, undo and redo, save and reopen the scene, and open its copied link.
+4. **Browser:** run `./dev web`, open <http://127.0.0.1:8080>, repeat step 2, then enter a typed formula, undo and redo. Saving files and copying links don't work there yet. To test loading, drop a scene saved on desktop onto the canvas.
+
+Remove the extra checkout with `git worktree remove ../xaos-rs-formulas`.
+
 ## Scope, XaoS baseline and Gnofract 4D reference
 
 This plan replaces XaoS's expression-only `sffe` evaluator with a unified compiler that handles **both quick inline XaoS expressions and full Ultra Fractal formula files**, starting with `.ufm` formulas and expanding cleanly to the rest of the Ultra Fractal ecosystem.
