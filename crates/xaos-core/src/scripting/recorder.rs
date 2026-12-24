@@ -16,30 +16,101 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Session recorder diffing [`SessionState`] snapshots into clean, readable
-//! `.js` animation scripts preserving full [`BigFixed`] decimal precision.
+//! Records a session as a script. Settings become [`JsonValue`] scene dictionaries passed to
+//! `setScene`, and continuous motion becomes morphs.
 
+use core::f64::consts::PI;
 use core::fmt::Write as _;
 
-use crate::bigfixed::BigFixed;
-use crate::filters::{EdgeMode, FilterId};
-use crate::fractal::FractalMode;
 use crate::nav::SessionState;
+use crate::scene::{JsonValue, SceneFile, SceneMeta};
 
-/// Records live [`SessionState`] deltas into a deterministic `.js` script,
-/// coalescing 60/120 Hz continuous motion frames into smooth morph commands.
+/// Shorter pauses and movements aren't worth a line of their own.
+const SHORTEST_STEP: f64 = 0.05;
+
+/// Writes the changes between [`SessionState`] snapshots as a script. Movement recorded over
+/// many frames becomes a single morph.
 #[derive(Clone, Debug, Default)]
 pub struct SessionRecorder {
     recording: bool,
     script: String,
     last_state: Option<SessionState>,
     idle_dt: f64,
-    morph_dt: f64,
-    morph_view: bool,
-    morph_angle: bool,
-    morph_julia: bool,
-    morph_target: Option<SessionState>,
+    motion_dt: f64,
+    motion: Motion,
+    /// Whole turns since the script last set the angle, because a playback counts them.
+    turns: f64,
     event_count: usize,
+}
+
+/// What changed without a jump.
+#[derive(Clone, Copy, Debug, Default)]
+struct Motion {
+    view: bool,
+    angle: bool,
+    julia: bool,
+}
+
+impl Motion {
+    fn between(old: &SessionState, new: &SessionState) -> Self {
+        let differs = |a: f64, b: f64| (a - b).abs() > a * 1e-12;
+        let (from, to) = (&old.viewport, &new.viewport);
+        Self {
+            view: !from.center_x.exact_eq(&to.center_x)
+                || !from.center_y.exact_eq(&to.center_y)
+                || differs(from.span_x, to.span_x)
+                || differs(from.span_y, to.span_y),
+            angle: (old.angle_rad - new.angle_rad).abs() > 1e-6
+                && !(turns_by_itself(old) && turns_by_itself(new)),
+            julia: old.mode.is_julia() && new.mode.is_julia() && !old.mode.same_as(&new.mode),
+        }
+    }
+
+    fn any(self) -> bool {
+        self.view || self.angle || self.julia
+    }
+}
+
+fn turns_by_itself(state: &SessionState) -> bool {
+    state.filters.rotate.enabled && state.filters.rotate.continuous_speed_rad != 0.0
+}
+
+pub(crate) fn dictionary(state: &SessionState) -> JsonValue {
+    SceneFile::from_session_state(state.clone(), SceneMeta::default()).to_value()
+}
+
+/// Everything in `new` that isn't in `old`, leaving out the settings listed in `skip`.
+pub(crate) fn changed_settings(old: &JsonValue, new: &JsonValue, skip: &[(&str, &str)]) -> JsonValue {
+    let mut changes = Vec::new();
+    for (section, value) in new.as_object().unwrap_or_default() {
+        let before = old.get(section);
+        let skipped = |key: &str| skip.contains(&(section.as_str(), key));
+        if before == Some(value) || skipped("") {
+            continue;
+        }
+        // Sections merge when they are applied, except for points, which are always complete.
+        let entries = value
+            .as_object()
+            .filter(|_| section != "julia" && section != "z0Offset");
+        let value = match entries {
+            Some(entries) => {
+                let changed: Vec<_> = entries
+                    .iter()
+                    .filter(|(key, value)| {
+                        !skipped(key) && before.and_then(|b| b.get(key)) != Some(value)
+                    })
+                    .cloned()
+                    .collect();
+                if changed.is_empty() {
+                    continue;
+                }
+                JsonValue::Object(changed)
+            }
+            None => value.clone(),
+        };
+        changes.push((section.clone(), value));
+    }
+    JsonValue::Object(changes)
 }
 
 impl SessionRecorder {
@@ -61,494 +132,183 @@ impl SessionRecorder {
         self.script.clone()
     }
 
-    /// Starts recording from `initial`, emitting the initial setup commands.
+    /// Starts recording. The script begins with every setting of `initial`, so that it plays the
+    /// same whatever was open before.
     pub fn start(&mut self, initial: &SessionState) {
-        self.recording = true;
-        self.idle_dt = 0.0;
-        self.clear_morph();
-        self.event_count = 0;
-        self.script.clear();
-        self.script.push_str("// Recorded by xaos-rs SessionRecorder\n");
-        self.emit_full_setup(initial);
-        self.last_state = Some(initial.clone());
-    }
-
-    fn clear_morph(&mut self) {
-        self.morph_dt = 0.0;
-        self.morph_view = false;
-        self.morph_angle = false;
-        self.morph_julia = false;
-        self.morph_target = None;
-    }
-
-    fn flush_morph(&mut self) {
-        let Some(target) = self.morph_target.take() else {
-            self.clear_morph();
-            return;
+        *self = Self {
+            recording: true,
+            last_state: Some(initial.clone()),
+            ..Self::default()
         };
-        let dt = self.morph_dt;
-        let do_view = self.morph_view;
-        let do_angle = self.morph_angle;
-        let do_julia = self.morph_julia;
-        self.clear_morph();
-
-        let mut morph_cmds: Vec<String> = Vec::new();
-        if do_julia {
-            if let FractalMode::Julia { seed_re, seed_im } = &target.mode {
-                let re_s = seed_re.to_decimal_string(24.max(seed_re.frac_limbs() * 19));
-                let im_s = seed_im.to_decimal_string(24.max(seed_im.frac_limbs() * 19));
-                if dt >= 0.05 {
-                    morph_cmds.push(format!(
-                        "xaos.morphJulia({{ re: \"{re_s}\", im: \"{im_s}\" }}, {{ duration: {dt:.3} }})"
-                    ));
-                } else {
-                    let _ = writeln!(
-                        self.script,
-                        "await xaos.setJuliaSeed({{ re: \"{re_s}\", im: \"{im_s}\" }});"
-                    );
-                }
-                self.event_count += 1;
-            }
+        let mut settings = dictionary(initial);
+        if let JsonValue::Object(entries) = &mut settings {
+            entries.retain(|(key, _)| key != "version");
         }
-        if do_view && target.viewport.span_x.is_finite() {
-            let min_span = target.viewport.span_x.min(target.viewport.span_y);
-            let digits = BigFixed::decimal_digits_for_span(min_span);
-            let x_s = target.viewport.center_x.to_decimal_string(digits);
-            let y_s = target.viewport.center_y.to_decimal_string(digits);
-            let spany_part =
-                if (target.viewport.span_y - target.viewport.span_x).abs()
-                    > target.viewport.span_x * 1e-12
-                {
-                    format!(", spanY: {:.12e}", target.viewport.span_y)
-                } else {
-                    String::new()
-                };
-            if dt >= 0.05 {
-                morph_cmds.push(format!(
-                    "xaos.morphView({{ x: \"{x_s}\", y: \"{y_s}\", span: {:.12e}{spany_part} }}, {{ duration: {dt:.3}, easing: ease.smoothInOut }})",
-                    target.viewport.span_x
-                ));
-            } else {
-                let _ = writeln!(
-                    self.script,
-                    "await xaos.setView({{ x: \"{x_s}\", y: \"{y_s}\", span: {:.12e}{spany_part} }});",
-                    target.viewport.span_x
-                );
-            }
-            self.event_count += 1;
-        }
-        if do_angle && target.angle_rad.is_finite() {
-            let deg = target.angle_rad.to_degrees();
-            if dt >= 0.05 {
-                morph_cmds.push(format!("xaos.morphAngle({deg:.4}, {{ duration: {dt:.3} }})"));
-            } else {
-                let _ = writeln!(self.script, "await xaos.setAngle({deg:.4});");
-            }
-            self.event_count += 1;
-        }
-
-        if morph_cmds.len() == 1 {
-            let _ = writeln!(self.script, "await {};", morph_cmds[0]);
-        } else if morph_cmds.len() > 1 {
-            let _ = writeln!(self.script, "await Promise.all([{}]);", morph_cmds.join(", "));
-        }
-    }
-
-    fn flush_idle(&mut self) {
-        if self.idle_dt >= 0.05 {
-            let _ = writeln!(self.script, "await sleep({:.3});", self.idle_dt);
-            self.event_count += 1;
-            self.idle_dt = 0.0;
-        }
-    }
-
-    fn emit_view_cmd(&mut self, s: &SessionState) {
-        let min_span = s.viewport.span_x.min(s.viewport.span_y);
-        let digits = BigFixed::decimal_digits_for_span(min_span);
-        let x_s = s.viewport.center_x.to_decimal_string(digits);
-        let y_s = s.viewport.center_y.to_decimal_string(digits);
-        let spany_part = if (s.viewport.span_y - s.viewport.span_x).abs() > s.viewport.span_x * 1e-12
-        {
-            format!(", spanY: {:.12e}", s.viewport.span_y)
-        } else {
-            String::new()
-        };
         let _ = writeln!(
             self.script,
-            "await xaos.setView({{ x: \"{x_s}\", y: \"{y_s}\", span: {:.12e}{spany_part} }});",
-            s.viewport.span_x
+            "// Recorded by xaos-rs\nxaos.setScene({});",
+            settings.to_pretty_string().trim_end()
         );
     }
 
-    fn emit_palette_cmd(&mut self, s: &SessionState) {
-        if let Some((seed, algo)) = s.palette.procedural_seed {
-            let _ = writeln!(
-                self.script,
-                "await xaos.setPalette({{ seed: {seed}, algo: \"{}\", phase: {:.3}, cycleEnabled: {}, cycleSpeed: {:.3} }});",
-                algo.id(),
-                s.palette.phase,
-                s.palette.cycle_enabled,
-                s.palette.cycle_speed
-            );
-        } else {
-            let _ = writeln!(
-                self.script,
-                "await xaos.setPalette({{ preset: {}, phase: {:.3}, cycleEnabled: {}, cycleSpeed: {:.3} }});",
-                s.palette.preset_index,
-                s.palette.phase,
-                s.palette.cycle_enabled,
-                s.palette.cycle_speed
-            );
-        }
-    }
-
-    fn emit_coloring_cmd(&mut self, s: &SessionState) {
-        let c = &s.palette.coloring;
-        let _ = writeln!(
-            self.script,
-            "await xaos.setColoring({{ out: \"{}\", in: \"{}\", outTruecolor: {}, inTruecolor: {}, deShading: {} }});",
-            c.out_mode.shortname(),
-            c.in_mode.shortname(),
-            c.out_tcolor.index(),
-            c.in_tcolor.index(),
-            c.de_shading
-        );
-    }
-
-    /// Appends a snapshot delta after `dt_secs` seconds have elapsed.
-    pub fn record_snapshot(&mut self, dt_secs: f64, current: &SessionState) {
+    /// Adds what changed during the last `dt_secs` seconds. `phase_set` tells whether something
+    /// other than color cycling set the palette phase.
+    pub fn record_snapshot(&mut self, dt_secs: f64, current: &SessionState, phase_set: bool) {
         if !self.recording {
             return;
         }
-        let dt = if dt_secs.is_finite() && dt_secs > 0.0 {
-            dt_secs
+        let dt = if dt_secs.is_finite() {
+            dt_secs.max(0.0)
         } else {
             0.0
         };
-        let Some(prev) = self.last_state.clone() else {
-            self.emit_full_setup(current);
-            self.last_state = Some(current.clone());
+        let Some(old) = self.last_state.take() else {
+            self.start(current);
             return;
         };
-
-        let formula_changed = prev.formula != current.formula;
-        let plane_changed = prev.plane != current.plane;
-        let mode_changed = !prev.mode.same_as(&current.mode);
-        let entering_julia = mode_changed && !prev.mode.is_julia() && current.mode.is_julia();
-        let leaving_julia = mode_changed && prev.mode.is_julia() && !current.mode.is_julia();
-        let julia_seed_changed = mode_changed && !entering_julia && !leaving_julia;
-        let z0_changed = prev.z0_offset != current.z0_offset;
-        let view_changed = !prev.viewport.center_x.exact_eq(&current.viewport.center_x)
-            || !prev.viewport.center_y.exact_eq(&current.viewport.center_y)
-            || (prev.viewport.span_x - current.viewport.span_x).abs()
-                > prev.viewport.span_x * 1e-12
-            || (prev.viewport.span_y - current.viewport.span_y).abs()
-                > prev.viewport.span_y * 1e-12;
-        let angle_changed = (prev.angle_rad - current.angle_rad).abs() > 1e-6;
-        let auto_rot_changed = (prev.filters.rotate.continuous_speed_rad
-            - current.filters.rotate.continuous_speed_rad)
-            .abs()
-            > 1e-6
-            || (prev.filters.rotate.enabled != current.filters.rotate.enabled
-                && current.filters.rotate.continuous_speed_rad.abs() > 1e-6);
-        let calc_changed = prev.calculation != current.calculation;
-        let coloring_changed = prev.palette.coloring != current.palette.coloring;
-        let palette_changed = prev.palette.preset_index != current.palette.preset_index
-            || prev.palette.procedural_seed != current.palette.procedural_seed
-            || prev.palette.cycle_enabled != current.palette.cycle_enabled
-            || (prev.palette.cycle_speed - current.palette.cycle_speed).abs() > 1e-4
-            || (prev.palette.phase - current.palette.phase).abs() > 1e-4;
-        let c256_changed = prev.palette.xaos_c256 != current.palette.xaos_c256;
-        let filters_changed = prev.filters != current.filters;
-
-        let any_discrete = formula_changed
-            || plane_changed
-            || entering_julia
-            || leaving_julia
-            || z0_changed
-            || auto_rot_changed
-            || calc_changed
-            || coloring_changed
-            || palette_changed
-            || c256_changed
-            || filters_changed;
-        let any_continuous = view_changed || angle_changed || julia_seed_changed;
-
-        if !any_discrete && !any_continuous {
-            if self.morph_target.is_some() {
-                self.flush_morph();
+        let motion = Motion::between(&old, current);
+        // A different fractal is a jump, even though its view changes too.
+        let jump = old.formula != current.formula || old.mode.is_julia() != current.mode.is_julia();
+        let changes = if jump || phase_set || Self::settings_differ(&old, current) {
+            let mut skip = Vec::new();
+            if !jump {
+                skip.extend([("view", ""), ("rotation", "angle")]);
+                if current.mode.is_julia() {
+                    skip.push(("julia", ""));
+                }
             }
+            if turns_by_itself(&old) && turns_by_itself(current) {
+                skip.push(("rotation", "angle"));
+            }
+            if old.palette.cycle_enabled && current.palette.cycle_enabled && !phase_set {
+                skip.push(("palette", "phase"));
+            }
+            changed_settings(&dictionary(&old), &dictionary(current), &skip)
+        } else {
+            JsonValue::Object(Vec::new())
+        };
+        let any_change = changes.as_object().is_some_and(|c| !c.is_empty());
+
+        if any_change || !motion.any() {
+            self.flush_motion(&old);
+        }
+        let turned = current.angle_rad - old.angle_rad;
+        if changes
+            .get("rotation")
+            .and_then(|r| r.get("angle"))
+            .is_some()
+        {
+            self.turns = 0.0;
+        } else if turned.abs() > PI {
+            self.turns -= turned.signum();
+        }
+        if jump || !motion.any() {
             self.idle_dt += dt;
-            return;
         }
-
-        if !any_discrete && any_continuous {
+        if any_change {
             self.flush_idle();
-            self.morph_dt += dt;
-            self.morph_view |= view_changed;
-            self.morph_angle |= angle_changed;
-            self.morph_julia |= julia_seed_changed;
-            self.morph_target = Some(current.clone());
-            self.last_state = Some(current.clone());
-            return;
+            self.command(format!("xaos.setScene({});", changes.to_script_string()));
         }
-
-        // Discrete change occurred: flush any open continuous morph first.
-        if self.morph_target.is_some() {
-            self.flush_morph();
-        }
-        let had_prior_idle = self.idle_dt > 0.0;
-        if had_prior_idle {
+        if motion.any() && !jump {
             self.flush_idle();
+            self.motion_dt += dt;
+            self.motion.view |= motion.view;
+            self.motion.angle |= motion.angle;
+            self.motion.julia |= motion.julia;
         }
-        let single_shot_morph = !had_prior_idle && any_continuous && dt >= 0.05;
-        if !single_shot_morph && !had_prior_idle && dt >= 0.05 {
-            let _ = writeln!(self.script, "await sleep({dt:.3});");
-            self.event_count += 1;
-        } else if !had_prior_idle && !any_continuous {
-            self.idle_dt += dt;
-            self.flush_idle();
-        }
-
-        if formula_changed {
-            let _ = writeln!(
-                self.script,
-                "await xaos.setFormula(\"{}\");",
-                current.formula.meta().shortname
-            );
-            self.event_count += 1;
-        }
-        if plane_changed {
-            let _ = writeln!(
-                self.script,
-                "await xaos.setPlane(\"{}\");",
-                current.plane.id()
-            );
-            self.event_count += 1;
-        }
-        if z0_changed {
-            let _ = writeln!(
-                self.script,
-                "await xaos.setZ0Offset({:.8}, {:.8});",
-                current.z0_offset.0, current.z0_offset.1
-            );
-            self.event_count += 1;
-        }
-        if entering_julia {
-            if let FractalMode::Julia { seed_re, seed_im } = &current.mode {
-                let re_s = seed_re.to_decimal_string(24.max(seed_re.frac_limbs() * 19));
-                let im_s = seed_im.to_decimal_string(24.max(seed_im.frac_limbs() * 19));
-                let _ = writeln!(
-                    self.script,
-                    "await xaos.setJuliaSeed({{ re: \"{re_s}\", im: \"{im_s}\" }});"
-                );
-                self.event_count += 1;
-            }
-        } else if leaving_julia {
-            self.script.push_str("await xaos.setParameterMode();\n");
-            self.event_count += 1;
-        }
-        if calc_changed {
-            if prev.calculation.manual_max_iterations != current.calculation.manual_max_iterations {
-                match current.calculation.manual_max_iterations {
-                    Some(m) => {
-                        let _ = writeln!(self.script, "await xaos.setMaxIterations({m});");
-                    }
-                    None => {
-                        let _ = writeln!(self.script, "await xaos.setMaxIterations(null);");
-                    }
-                }
-                self.event_count += 1;
-            }
-            if (prev.calculation.bailout_radius_sq - current.calculation.bailout_radius_sq).abs()
-                > 1e-12
-            {
-                let _ = writeln!(
-                    self.script,
-                    "await xaos.setBailout({:.8});",
-                    current.calculation.bailout_radius_sq
-                );
-                self.event_count += 1;
-            }
-            if prev.calculation.use_periodicity != current.calculation.use_periodicity {
-                let _ = writeln!(
-                    self.script,
-                    "await xaos.setPeriodicity({});",
-                    current.calculation.use_periodicity
-                );
-                self.event_count += 1;
-            }
-            if prev.calculation.solid_guess_range != current.calculation.solid_guess_range
-                || prev.calculation.adaptive_solid_guess
-                    != current.calculation.adaptive_solid_guess
-            {
-                let r = if current.calculation.adaptive_solid_guess {
-                    9
-                } else {
-                    current.calculation.solid_guess_range
-                };
-                let _ = writeln!(self.script, "await xaos.setSolidGuessRange({r});");
-                self.event_count += 1;
-            }
-        }
-        if coloring_changed {
-            self.emit_coloring_cmd(current);
-            self.event_count += 1;
-        }
-        if palette_changed {
-            self.emit_palette_cmd(current);
-            self.event_count += 1;
-        }
-        if c256_changed {
-            let _ = writeln!(
-                self.script,
-                "await xaos.setFilter(\"palette\", {});",
-                current.palette.xaos_c256
-            );
-            self.event_count += 1;
-        }
-        if filters_changed {
-            for id in FilterId::ALL {
-                if id == FilterId::Edge {
-                    let was_on = prev.filters.edge.enabled;
-                    let now_on = current.filters.edge.enabled;
-                    if was_on != now_on
-                        || (now_on && prev.filters.edge.mode != current.filters.edge.mode)
-                    {
-                        let name = match current.filters.edge.mode {
-                            EdgeMode::Xaos2 => "edge2",
-                            _ => "edge",
-                        };
-                        let _ = writeln!(self.script, "await xaos.setFilter(\"{name}\", {now_on});");
-                        self.event_count += 1;
-                    }
-                    continue;
-                }
-                let was = prev.filters.is_enabled(id);
-                let now = current.filters.is_enabled(id);
-                if was != now {
-                    let _ = writeln!(
-                        self.script,
-                        "await xaos.setFilter(\"{}\", {});",
-                        id.shortname(),
-                        now
-                    );
-                    self.event_count += 1;
-                }
-            }
-        }
-        if auto_rot_changed {
-            let spd_deg = current.filters.rotate.continuous_speed_rad.to_degrees();
-            let _ = writeln!(
-                self.script,
-                "await xaos.setAutoRotate({}, {:.4});",
-                current.filters.rotate.enabled && spd_deg.abs() > 1e-4,
-                spd_deg
-            );
-            self.event_count += 1;
-        }
-
-        if any_continuous {
-            if single_shot_morph {
-                self.morph_dt = dt;
-                self.morph_view = view_changed;
-                self.morph_angle = angle_changed;
-                self.morph_julia = julia_seed_changed;
-                self.morph_target = Some(current.clone());
-                self.flush_morph();
-            } else {
-                self.morph_dt = dt;
-                self.morph_view = view_changed;
-                self.morph_angle = angle_changed;
-                self.morph_julia = julia_seed_changed;
-                self.morph_target = Some(current.clone());
-            }
-        }
-
         self.last_state = Some(current.clone());
     }
 
-    /// Stops recording and returns the completed `.js` script.
+    /// Stops recording and returns the script.
     pub fn stop(&mut self) -> String {
         self.recording = false;
-        if self.morph_target.is_some() {
-            self.flush_morph();
+        if let Some(state) = self.last_state.take() {
+            self.flush_motion(&state);
         }
         self.flush_idle();
         self.script.clone()
     }
 
-    fn emit_full_setup(&mut self, s: &SessionState) {
-        let _ = writeln!(
-            self.script,
-            "await xaos.setFormula(\"{}\");",
-            s.formula.meta().shortname
-        );
-        let _ = writeln!(
-            self.script,
-            "await xaos.setPlane(\"{}\");",
-            s.plane.id()
-        );
-        if s.z0_offset != (0.0, 0.0) {
-            let _ = writeln!(
-                self.script,
-                "await xaos.setZ0Offset({:.8}, {:.8});",
-                s.z0_offset.0, s.z0_offset.1
-            );
-        }
-        if let FractalMode::Julia { seed_re, seed_im } = &s.mode {
-            let re_s = seed_re.to_decimal_string(24.max(seed_re.frac_limbs() * 19));
-            let im_s = seed_im.to_decimal_string(24.max(seed_im.frac_limbs() * 19));
-            let _ = writeln!(
-                self.script,
-                "await xaos.setJuliaSeed({{ re: \"{re_s}\", im: \"{im_s}\" }});"
-            );
-        }
-        self.emit_view_cmd(s);
-        if s.angle_rad.abs() > 1e-6 {
-            let _ = writeln!(self.script, "await xaos.setAngle({:.4});", s.angle_rad.to_degrees());
-        }
-        if s.filters.rotate.enabled && s.filters.rotate.continuous_speed_rad.abs() > 1e-6 {
-            let _ = writeln!(
-                self.script,
-                "await xaos.setAutoRotate(true, {:.4});",
-                s.filters.rotate.continuous_speed_rad.to_degrees()
-            );
-        }
-        if let Some(m) = s.calculation.manual_max_iterations {
-            let _ = writeln!(self.script, "await xaos.setMaxIterations({m});");
-        }
-        if (s.calculation.bailout_radius_sq - crate::nav::DEFAULT_BAILOUT_RADIUS_SQ).abs() > 1e-9 {
-            let _ = writeln!(
-                self.script,
-                "await xaos.setBailout({:.8});",
-                s.calculation.bailout_radius_sq
-            );
-        }
-        if !s.calculation.use_periodicity {
-            let _ = writeln!(self.script, "await xaos.setPeriodicity(false);");
-        }
-        if !s.calculation.adaptive_solid_guess {
-            let _ = writeln!(
-                self.script,
-                "await xaos.setSolidGuessRange({});",
-                s.calculation.solid_guess_range
-            );
-        }
-        self.emit_coloring_cmd(s);
-        self.emit_palette_cmd(s);
-        if s.palette.xaos_c256 {
-            let _ = writeln!(self.script, "await xaos.setFilter(\"palette\", true);");
-        }
-        for id in FilterId::ALL {
-            if s.filters.is_enabled(id) {
-                let name = if id == FilterId::Edge && s.filters.edge.mode == EdgeMode::Xaos2 {
-                    "edge2"
-                } else {
-                    id.shortname()
-                };
-                let _ = writeln!(self.script, "await xaos.setFilter(\"{name}\", true);");
+    /// A quick check that avoids building dictionaries in every frame. It may report settings
+    /// that turn out to be the same.
+    fn settings_differ(old: &SessionState, new: &SessionState) -> bool {
+        let palette = |state: &SessionState| {
+            let mut palette = state.palette.clone();
+            if palette.cycle_enabled {
+                palette.phase = 0.0;
             }
+            palette
+        };
+        let filters = |state: &SessionState| {
+            let mut filters = state.filters;
+            filters.rotate.angle_rad = 0.0;
+            filters
+        };
+        old.plane != new.plane
+            || old.z0_offset != new.z0_offset
+            || old.calculation != new.calculation
+            || filters(old) != filters(new)
+            || palette(old) != palette(new)
+    }
+
+    fn command(&mut self, line: String) {
+        self.script.push_str(&line);
+        self.script.push('\n');
+        self.event_count += 1;
+    }
+
+    fn flush_idle(&mut self) {
+        if self.idle_dt >= SHORTEST_STEP {
+            let time = seconds(self.idle_dt);
+            self.idle_dt = 0.0;
+            self.command(format!("await sleep({time});"));
         }
     }
+
+    /// Writes the movement that ended in `target`.
+    fn flush_motion(&mut self, target: &SessionState) {
+        let motion = std::mem::take(&mut self.motion);
+        let time = std::mem::take(&mut self.motion_dt);
+        if !motion.any() {
+            return;
+        }
+        let scene = dictionary(target);
+        let value = |section: &str| scene.get(section).map(JsonValue::to_script_string);
+        let angle = scene.get("rotation").and_then(|r| r.get("angle"));
+        let mut steps = Vec::new();
+        if let Some(seed) = value("julia").filter(|_| motion.julia) {
+            steps.push(("xaos.morphJulia", "xaos.setJulia", seed));
+        }
+        if let Some(view) = value("view").filter(|_| motion.view) {
+            steps.push(("xaos.morphView", "xaos.setView", view));
+        }
+        if let Some(angle) = angle.and_then(JsonValue::as_f64).filter(|_| motion.angle) {
+            let angle = JsonValue::Number(angle + 360.0 * self.turns);
+            steps.push(("xaos.morphRotation", "", angle.to_script_string()));
+        }
+        if time < SHORTEST_STEP {
+            for (_, setter, value) in steps {
+                self.command(if setter.is_empty() {
+                    format!("xaos.setRotation({{ angle: {value} }});")
+                } else {
+                    format!("{setter}({value});")
+                });
+            }
+            return;
+        }
+        let time = seconds(time);
+        let mut morphs: Vec<_> = steps
+            .into_iter()
+            .map(|(morph, _, value)| format!("{morph}({value}, {{ duration: {time} }})"))
+            .collect();
+        self.command(if morphs.len() == 1 {
+            format!("await {};", morphs.remove(0))
+        } else {
+            format!("await Promise.all([\n  {},\n]);", morphs.join(",\n  "))
+        });
+    }
+}
+
+pub(crate) fn seconds(time: f64) -> f64 {
+    (time * 1000.0).round() / 1000.0
 }

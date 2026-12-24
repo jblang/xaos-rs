@@ -27,7 +27,7 @@ use crate::palette::{
 };
 use crate::viewport::Viewport;
 
-use super::{SessionState, DEFAULT_BAILOUT_RADIUS_SQ};
+use super::{SessionState, DEFAULT_BAILOUT_RADIUS_SQ, MAX_ITERATION_LIMIT};
 
 /// Default base URL for encoded shareable fractal positions.
 pub const DEFAULT_POSITION_URL_BASE: &str = "https://xaos.app/";
@@ -505,7 +505,7 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
     }
 
     if let Some(mi) = manual_iter {
-        state.calculation.manual_max_iterations = Some(mi.clamp(1, state.calculation.max_iterations_cap));
+        state.calculation.manual_max_iterations = Some(mi.clamp(1, MAX_ITERATION_LIMIT));
     } else if let Some(im) = iter_mul {
         if im.is_finite() && im > 0.0 {
             state.calculation.iter_multiplier = im.clamp(0.25, 8.0);

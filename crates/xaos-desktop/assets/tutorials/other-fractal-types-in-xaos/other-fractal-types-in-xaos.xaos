@@ -1,0 +1,15 @@
+// Other fractal types in XaoS
+// Based on XaoS tutorial/otherfr.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+overlay.hideFractal();
+await overlay.showCaption("Other fractal types in XaoS", { position: "center", duration: 3 });
+
+for (const name of [
+  "triceratops-and-catseye-fractals",
+  "mandelbar-lambda-manowar-and-spider",
+  "sierpinski-gasket-s-carpet-koch-snowflake",
+]) {
+  await playTutorial(`other-fractal-types-in-xaos/${name}`);
+}

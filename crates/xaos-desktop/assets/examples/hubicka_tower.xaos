@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Tower",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/tower.xpf"
+  },
+  "formula": "newton",
+  "julia": {
+    "re": "1.0010901162790698318",
+    "im": "0"
+  },
+  "plane": "mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "-0.603817",
+    "y": "0.000543598",
+    "span": 0.0629232
+  },
+  "rotation": {
+    "angle": 88.88400000000001,
+    "speed": 0,
+    "quality": "exact"
+  },
+  "calculation": {
+    "maxIterations": 170,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter",
+    "inside": "zero",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "random": {
+      "algorithm": "xaos-0",
+      "seed": 959136425
+    },
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

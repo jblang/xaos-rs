@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Eye",
+    "author": "Langston",
+    "description": "Converted from XaoS examples/Langston/eye.xpf"
+  },
+  "formula": "mandel",
+  "julia": null,
+  "plane": "mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "-1.0396579104749",
+    "y": "0.34832155577314",
+    "span": 2.6578793094374e-10,
+    "spanY": 2.645819675818e-10
+  },
+  "rotation": {
+    "angle": 122.83999999999999,
+    "speed": 0,
+    "quality": "exact"
+  },
+  "calculation": {
+    "maxIterations": 1000,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "smooth",
+    "inside": "zero",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "random": {
+      "algorithm": "xaos-2",
+      "seed": 9721874
+    },
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": {
+      "mode": "adaptive",
+      "contrastThreshold": 0.08
+    },
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

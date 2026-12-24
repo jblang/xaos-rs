@@ -1,180 +1,177 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// TypeScript declaration file for xaos-rs JavaScript scripts and tutorials.
+// The JavaScript API of xaos-rs scripts and tutorials.
+//
+// The bundled tutorials in crates/xaos-desktop/assets/tutorials are examples of its use.
+
+/// <reference path="./scene.d.ts" />
 
 declare global {
-  interface ViewTarget {
-    /** Exact arbitrary-precision real coordinate (string preserves full BigFixed precision). */
-    x: string | number;
-    /** Exact arbitrary-precision imaginary coordinate. */
-    y: string | number;
-    /** Horizontal complex-plane span. */
-    span: number;
-    /** Optional vertical span override. */
-    spanY?: number;
-  }
+  // ---- Controlling the fractal --------------------------------------------------------
 
-  interface ViewState {
-    x: string;
-    y: string;
-    spanX: number;
-    spanY: number;
-    angleDeg: number;
-  }
+  const xaos: Xaos;
+  const overlay: Overlay;
 
-  type EasingFunction = "linear" | "smoothInOut" | "cubicInOut" | "expoInOut";
+  /**
+   * Only calls that take time return a promise and need `await`. Everything else takes
+   * effect at once and throws if a value is wrong.
+   *
+   * The setters take the part of a scene with the same name. Settings that are left out keep
+   * their value.
+   */
+  interface Xaos {
+    /**
+     * Applies all the given settings together, as one step to undo. A mistake throws an error
+     * and changes nothing.
+     */
+    setScene(scene: Scene): void;
+    /** Returns every setting, in a form that `setScene` accepts. */
+    getScene(): Required<Omit<Scene, "meta">>;
+    /**
+     * Restores the settings of a new studio session. Keeps navigation preferences, captions
+     * and lines.
+     */
+    reset(): void;
+
+    /**
+     * Switches to a formula the way the studio does, with its own view, mode, rotation and
+     * bailout. To change the formula and nothing else, use `setScene({ formula })`.
+     */
+    selectFormula(formula: Formula): void;
+    /** Switches to the Julia set of this seed, or with `null` back to the ordinary fractal. */
+    setJulia(seed: Complex | null): void;
+    setPlane(plane: Plane): void;
+    setZ0Offset(offset: Complex): void;
+    /** With `smooth`, reuses the previous picture, for a view that continues a movement. */
+    setView(view: View, options?: { smooth?: boolean }): void;
+    setRotation(rotation: Rotation): void;
+    setCalculation(calculation: Calculation): void;
+    setColoring(coloring: Coloring): void;
+    setPalette(palette: Palette): void;
+    setFilters(filters: Filters): void;
+
+    /**
+     * Shows a small Julia set for this seed over the fractal. `null` hides it. Throws while
+     * the main picture is a Julia set.
+     */
+    setJuliaPreview(seed: Complex | null): void;
+
+    morphView(view: View, options?: MorphOptions): Promise<void>;
+    /** Moves the seed of the Julia set, or of the preview if it is showing. Throws without one. */
+    morphJulia(seed: Complex, options?: MorphOptions): Promise<void>;
+    /**
+     * Turns to this angle in degrees. It turns by the whole difference: from 0, 720 makes two
+     * turns, and from 170, -170 turns back through 0.
+     */
+    morphRotation(angle: number, options?: MorphOptions): Promise<void>;
+
+    /** Zooms until `stopZoom`, after a short speed-up. Call again to change its course. */
+    startZoom(options?: {
+      /** The point that stays in place. Defaults to the center of the view. */
+      toward?: Complex;
+      direction?: "in" | "out";
+      /** 1 is about 1.6x magnification per second. */
+      speed?: number;
+    }): void;
+    /** Lets the zoom coast to a stop, unless the script ends first. */
+    stopZoom(): void;
+
+    /** Waits until the picture is finished. */
+    waitComplete(): Promise<void>;
+  }
 
   interface MorphOptions {
-    /**
-     * Duration in virtual-clock seconds. Defaults: `morphView` and `morphJulia` 2,
-     * `morphAngle` 1.5, `LineHandle.morphTo` 1.
-     */
+    /** Seconds. The default is 2 for views and Julia seeds, 1.5 for rotation, 1 for lines. */
     duration?: number;
-    /** Optional easing curve (defaults to `ease.smoothInOut`). */
-    easing?: EasingFunction;
+    /** `"smooth"` by default. */
+    easing?: Easing;
   }
 
-  interface JuliaSeed {
-    re: string | number;
-    im: string | number;
+  /**
+   * Ramps are in seconds: the morph speeds up during `rampIn`, slows down during `rampOut`
+   * and moves at constant speed between. They shrink to fit if they exceed the duration.
+   */
+  type Easing =
+    | "linear" | "smooth" | "cubic" | "expo"
+    | { rampIn?: number; rampOut?: number };
+
+  // ---- Text and lines over the fractal ------------------------------------------------
+
+  interface Overlay {
+    /**
+     * Shows a caption, waits long enough to read it, then removes it.
+     * Use `setCaption` to do something else while it shows.
+     */
+    showCaption(text: LocalizedText, options?: CaptionOptions): Promise<void>;
+    /** Replaces the caption at the same position. `null` removes it. */
+    setCaption(text: LocalizedText | null, options?: CaptionOptions): void;
+    /** Seconds needed to read a text in the current language. */
+    readingTime(text: LocalizedText, options?: { lettersPerSecond?: number }): number;
+
+    addLine(line: Line): LineHandle;
+    clearLines(): void;
+
+    /** Removes all captions and lines. */
+    clear(): void;
+    /** Covers the fractal with black. Captions and lines stay visible. */
+    hideFractal(): void;
+    showFractal(): void;
+    setGrid(enabled: boolean): void;
+    /** Shows a short message like those of the studio, for 3 seconds by default. */
+    notify(message: LocalizedText, options?: { duration?: number }): void;
   }
 
-  interface ColoringOptions {
-    out?: string;
-    in?: string;
-    outTrueColor?: number;
-    inTrueColor?: number;
-    deShading?: boolean;
+  /**
+   * Plain text is shown in the current language if the application has a translation of it.
+   * Scripts can bring their own, such as `{ en: "Hello", es: "Hola" }`.
+   */
+  type LocalizedText = string | { en: string; [language: string]: string };
+
+  interface CaptionOptions {
+    position?: "top" | "center" | "bottom";
+    align?: "left" | "center" | "right";
+    /** Such as `"#ff8000"`. */
+    color?: string;
+    size?: number;
+    alpha?: number;
+    /** For `showCaption`: seconds to wait, instead of the time needed to read the text. */
+    duration?: number;
   }
 
-  interface PaletteOptions {
-    preset?: number;
-    algo?: "xaos-0" | "xaos-1" | "xaos-2" | "oklch-harmonic";
-    seed?: number;
-    phase?: number;
-    cycleEnabled?: boolean;
-    cycleSpeed?: number;
-  }
+  /**
+   * A complex number follows the fractal as it moves. `{ x, y }` is a place on the screen,
+   * from 0 to 1. `space: "square"` keeps shapes in proportion by using the largest centered
+   * square instead of the whole screen.
+   */
+  type Point = Complex | { x: number; y: number; space?: "screen" | "square" };
 
-  interface LineCoords {
-    mode?: "screen" | "scaled" | "window" | "complex";
-    x1: string | number;
-    y1: string | number;
-    x2: string | number;
-    y2: string | number;
+  interface Line {
+    from: Point;
+    to: Point;
+    /** White by default. */
     color?: string;
     width?: number;
     alpha?: number;
   }
 
   interface LineHandle {
-    readonly id: number;
-    /**
-     * Morphs the line's alpha, its endpoints, or both. To move it, pass all four
-     * coordinates and repeat `mode`, which otherwise defaults to `"screen"`.
-     * `color` and `width` are ignored.
-     */
-    morphTo(target: Partial<LineCoords>, options?: MorphOptions): Promise<void>;
+    /** Moves the line, fades it, or both. */
+    morphTo(
+      target: { from?: Point; to?: Point; alpha?: number },
+      options?: MorphOptions
+    ): Promise<void>;
     remove(): void;
   }
 
-  interface SubtitleOptions {
-    pos?: "top" | "center" | "bottom";
-    align?: "left" | "center" | "right";
-    color?: string;
-    size?: number;
-    alpha?: number;
-  }
+  // ---- Time ---------------------------------------------------------------------------
 
-  type LocalizedText = string | Record<string, string>;
-
-  const ease: {
-    readonly linear: "linear";
-    readonly smoothInOut: "smoothInOut";
-    readonly cubicInOut: "cubicInOut";
-    readonly expoInOut: "expoInOut";
-  };
-
-  const xaos: {
-    setView(target: ViewTarget): Promise<void>;
-    animateView(target: ViewTarget): Promise<void>;
-    getView(): ViewState;
-    morphView(target: ViewTarget, options?: MorphOptions): Promise<void>;
-    setFormula(id: string): Promise<void>;
-    setUserFormula(expr: string): Promise<void>;
-    setPlane(planeId: string): Promise<void>;
-    setJuliaMode(enabled: boolean): Promise<void>;
-    setFastJulia(enabled: boolean): Promise<void>;
-    setParameterMode(): Promise<void>;
-    setJuliaSeed(seed: JuliaSeed): Promise<void>;
-    setJuliaPreviewSeed(seed: JuliaSeed): Promise<void>;
-    morphJulia(seed: JuliaSeed, options?: MorphOptions): Promise<void>;
-    setZ0Offset(re: number, im: number): Promise<void>;
-    setAngle(degrees: number): Promise<void>;
-    morphAngle(degrees: number, options?: MorphOptions): Promise<void>;
-    setAutoRotate(enabled: boolean, speedDeg?: number): Promise<void>;
-    /** Fixes the iteration limit. `null` restores automatic scaling with depth. */
-    setMaxIterations(iterations: number | null): Promise<void>;
-    setBailout(radiusSq: number): Promise<void>;
-    setPeriodicity(enabled: boolean): Promise<void>;
-    setSolidGuessRange(range: number): Promise<void>;
-    setZoomCenter(x: string | number, y: string | number): Promise<void>;
-    setContinuousZoom(direction: -1 | 0 | 1): Promise<void>;
-    setZoomSpeed(multiplier: number): Promise<void>;
-    /** Unknown mode names are ignored. */
-    setColoring(options: ColoringOptions): Promise<void>;
-    setPalette(options: PaletteOptions): Promise<void>;
-    /**
-     * Enables or disables a filter by shortname.
-     * Supported IDs: `"edge"`, `"edge2"`, `"emboss"`, `"3d"`, `"stereogram"`,
-     * `"starfield"`, `"antialias"`, `"blur"`, `"rotate"`, `"dynres"`, `"palette"`.
-     * Unknown IDs are ignored.
-     */
-    setFilter(
-      id:
-        | "edge"
-        | "edge2"
-        | "emboss"
-        | "3d"
-        | "stereogram"
-        | "starfield"
-        | "antialias"
-        | "blur"
-        | "rotate"
-        | "dynres"
-        | "palette"
-        | (string & {}),
-      enabled: boolean
-    ): Promise<void>;
-    loadScene(json: string): Promise<void>;
-    toSceneJson(): string;
-    waitComplete(): Promise<void>;
-    /**
-     * Restores the state that converted XaoS tutorials expect, not the studio defaults:
-     * 170 fixed iterations, squared bailout 4 and discrete coloring.
-     * Call `setMaxIterations(null)` afterwards before zooming deep.
-     */
-    reset(): Promise<void>;
-  };
-
-  const overlay: {
-    addLine(line: LineCoords): LineHandle;
-    clearLines(): void;
-    setSubtitle(text: LocalizedText, options?: SubtitleOptions): void;
-    clearSubtitle(): void;
-    clearScreen(): void;
-    display(): void;
-    setLettersPerSec(charsPerSec: number): void;
-    textSleepDuration(): number;
-    textSleep(): Promise<void>;
-    setGrid(enabled: boolean): void;
-    notify(message: LocalizedText, durationSecs?: number): void;
-  };
-
-  /** Non-blocking delay driven by the deterministic VirtualClock. */
+  /** Waits for a number of seconds of script time, which stops while playback is paused. */
   function sleep(seconds: number): Promise<void>;
 
-  /** Resolves a Fluent localization key through the active UI locale bundle. */
-  function t(key: string): string;
+  /**
+   * Plays a bundled tutorial and waits for its end. The name is its folder and file, such as
+   * `"an-introduction-to-fractals/julia-set"`.
+   */
+  function playTutorial(name: string): Promise<void>;
 }
 
 export {};

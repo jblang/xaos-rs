@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Pavaszem",
+    "author": "ZsKovacs",
+    "description": "Converted from XaoS examples/ZsKovacs/pavaszem.xpf"
+  },
+  "formula": "barnsley",
+  "julia": {
+    "re": "1.0499881996553494467",
+    "im": "0.083487582093292521238"
+  },
+  "plane": "inv-mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "-0.71363",
+    "y": "0.0075101",
+    "span": 0.27275
+  },
+  "rotation": {
+    "angle": 0,
+    "speed": 0,
+    "quality": "bilinear"
+  },
+  "calculation": {
+    "maxIterations": 81,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter",
+    "inside": "zmag",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "random": {
+      "algorithm": "xaos-2",
+      "seed": 1876833598
+    },
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

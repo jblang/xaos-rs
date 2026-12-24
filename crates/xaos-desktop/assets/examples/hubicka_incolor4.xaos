@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Incolor4",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/incolor4.xpf"
+  },
+  "formula": "newton",
+  "julia": {
+    "re": "1.0221656976744186705",
+    "im": "-0.012500000000000000802"
+  },
+  "plane": "mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "-0.14459",
+    "y": "-0.49429",
+    "span": 0.16755
+  },
+  "rotation": {
+    "angle": -33.23199999999999,
+    "speed": 0,
+    "quality": "exact"
+  },
+  "calculation": {
+    "maxIterations": 8,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "truecolor",
+    "inside": "truecolor",
+    "outsideTrueColor": "hsv",
+    "insideTrueColor": "products",
+    "distanceShading": false
+  },
+  "palette": {
+    "random": {
+      "algorithm": "xaos-0",
+      "seed": 1335687195
+    },
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

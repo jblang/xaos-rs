@@ -1,0 +1,10 @@
+// Whole story: the math behind fractals
+// Based on XaoS tutorial/fmath.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+for (const name of [
+  "the-definition-and-fractal-dimension",
+  "escape-time-fractals",
+]) {
+  await playTutorial(`math-behind-fractals/${name}`);
+}

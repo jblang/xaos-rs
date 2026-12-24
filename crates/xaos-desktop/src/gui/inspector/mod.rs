@@ -109,7 +109,7 @@ mod tests {
         assert!(reg.has_sections(InspectorTab::Effects));
         assert!(reg.has_sections(InspectorTab::Examples));
         assert!(reg.has_sections(InspectorTab::Bookmarks));
-        assert!(reg.has_sections(InspectorTab::Export));
+        assert!(reg.has_sections(InspectorTab::Render));
         assert_eq!(
             reg.section_ids(),
             vec![

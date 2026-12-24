@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "new-icon"
+  },
+  "formula": "mandel",
+  "julia": null,
+  "plane": "mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "-1.7397162236490471018379457126673687979848404",
+    "y": "0.0000000000016964406186092541892421239347626",
+    "span": 2.0070103591877817e-35
+  },
+  "rotation": {
+    "angle": 0,
+    "speed": 0,
+    "quality": "bilinear"
+  },
+  "calculation": {
+    "maxIterations": null,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 256,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter",
+    "inside": "zero",
+    "outsideTrueColor": "product-sine-angle",
+    "insideTrueColor": "product-sine-angle",
+    "distanceShading": false
+  },
+  "palette": {
+    "preset": "ocean-fire",
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

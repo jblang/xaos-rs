@@ -20,10 +20,9 @@
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
 //! Deterministic virtual clock and smooth morph track scheduler driving
-//! `sleep`, `morphView`, `morphJulia`, `morphAngle`, `line.morphTo`, and
+//! `sleep`, `morphView`, `morphJulia`, `morphRotation`, `line.morphTo`, and
 //! `waitComplete` with zero wall-clock drift.
 
-use core::f64::consts::{PI, TAU};
 
 use crate::bigfixed::BigFixed;
 use crate::overlay::OverlayPoint;
@@ -31,25 +30,51 @@ use crate::viewport::Viewport;
 
 use super::host::ScriptHost;
 
-/// Easing curves exposed to scripts via `ease.*`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+/// How a morph progresses between its start and its end.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum EasingKind {
     Linear,
     #[default]
     SmoothInOut,
     CubicInOut,
     ExpoInOut,
+    /// XaoS's `smoothmorph`: speeds up evenly during the first part of the time, slows down
+    /// during the last part and moves at constant speed between. Both are fractions of the time.
+    Ramps { rise: f64, fall: f64 },
 }
 
 impl EasingKind {
+    /// Ramps given in seconds. They shrink to fit if they are longer than the morph.
+    pub fn ramps(ramp_in: f64, ramp_out: f64, duration: f64) -> Self {
+        let total = duration.max(ramp_in + ramp_out);
+        if total > 0.0 {
+            Self::Ramps {
+                rise: ramp_in / total,
+                fall: ramp_out / total,
+            }
+        } else {
+            Self::Linear
+        }
+    }
+
     /// Evaluates the easing curve for normalized progress `t` in `[0.0, 1.0]`.
     #[inline]
     pub fn eval(self, t: f64) -> f64 {
         let u = t.clamp(0.0, 1.0);
         match self {
             Self::Linear => u,
-            // Exact XaoS MORPHVALUE cubic Hermite curve.
             Self::SmoothInOut => u * u * (3.0 - 2.0 * u),
+            // MORPHVALUE in XaoS's ui_helper.h.
+            Self::Ramps { rise, fall } => {
+                let scale = 1.0 - (rise + fall) / 2.0;
+                if u < rise {
+                    u * u / (2.0 * rise * scale)
+                } else if 1.0 - u < fall {
+                    1.0 - (1.0 - u) * (1.0 - u) / (2.0 * fall * scale)
+                } else {
+                    (u - rise / 2.0) / scale
+                }
+            }
             Self::CubicInOut => {
                 if u < 0.5 {
                     4.0 * u * u * u
@@ -124,16 +149,6 @@ struct ActiveTrack {
     track: MorphTrack,
 }
 
-/// Computes shortest signed angular difference `end - start` in `[-π, π]`.
-#[inline]
-fn shortest_angle_delta(start: f64, end: f64) -> f64 {
-    let mut d = (end - start).rem_euclid(TAU);
-    if d > PI {
-        d -= TAU;
-    }
-    d
-}
-
 /// Zoom-compensated arbitrary-precision center interpolation so the destination
 /// remains visually locked during deep logarithmic zooms down to `1e-250`.
 fn interp_zoom_compensated_coord(
@@ -175,12 +190,6 @@ fn interp_overlay_point(a: &OverlayPoint, b: &OverlayPoint, e: f64) -> OverlayPo
                 y: y0 + (y1 - y0) * e,
             }
         }
-        (OverlayPoint::Window { x: x0, y: y0 }, OverlayPoint::Window { x: x1, y: y1 }) => {
-            OverlayPoint::Window {
-                x: x0 + (x1 - x0) * e,
-                y: y0 + (y1 - y0) * e,
-            }
-        }
         (
             OverlayPoint::Complex { re: r0, im: i0 },
             OverlayPoint::Complex { re: r1, im: i1 },
@@ -188,8 +197,80 @@ fn interp_overlay_point(a: &OverlayPoint, b: &OverlayPoint, e: f64) -> OverlayPo
             re: r0.add_f64(r1.sub_to_f64(r0) * e),
             im: i0.add_f64(i1.sub_to_f64(i0) * e),
         },
-        _ => b.clone(),
+        _ => OverlayPoint::Between(Box::new((a.clone(), b.clone())), e),
     }
+}
+
+// The speeds of XaoS's zoom, from MAXSTEP, STEP and FRAMERATE in its config.h, as changes of
+// `ln(span)`. At full speed the picture grows about 1.6 times each second.
+const ZOOM_RATE: f64 = 0.486;
+/// Speeding up takes about a third of a second.
+const ZOOM_SPEED_UP: f64 = 1.44;
+const ZOOM_SLOW_DOWN: f64 = 0.72;
+
+/// A zoom that a script starts and stops, with inertia. Positive rates zoom in.
+#[derive(Clone, Debug, Default)]
+struct ZoomMotion {
+    rate: f64,
+    target_rate: f64,
+    toward: Option<(BigFixed, BigFixed)>,
+}
+
+impl ZoomMotion {
+    fn is_moving(&self) -> bool {
+        self.rate != 0.0 || self.target_rate != 0.0
+    }
+
+    /// Returns how much `ln(span)` shrinks in `dt` seconds. The result doesn't depend on how the
+    /// time is divided into frames.
+    fn advance(&mut self, dt: f64) -> f64 {
+        let gap = self.target_rate - self.rate;
+        let change = if self.target_rate == 0.0 {
+            ZOOM_SLOW_DOWN
+        } else {
+            ZOOM_SPEED_UP
+        };
+        let time = (gap.abs() / change).min(dt);
+        let end = if time < dt {
+            self.target_rate
+        } else {
+            self.rate + gap.signum() * change * time
+        };
+        let distance = (self.rate + end) / 2.0 * time + self.target_rate * (dt - time);
+        self.rate = end;
+        distance
+    }
+}
+
+/// Shrinks `ln(span)` by `distance` while `toward` stays in place.
+fn zoom_view(host: &mut dyn ScriptHost, distance: f64, toward: Option<&(BigFixed, BigFixed)>) {
+    let vp = host.get_viewport();
+    let factor = (-distance).exp();
+    let next_sx = (vp.span_x * factor).clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
+    let next_sy = (vp.span_y * factor).clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
+    let actual_factor = next_sx / vp.span_x.max(Viewport::MIN_SPAN);
+    let (next_cx, next_cy) = if let Some((tx, ty)) = toward {
+        if actual_factor < 1.0 {
+            let frac = BigFixed::required_frac_limbs(next_sx.min(next_sy))
+                .max(tx.frac_limbs())
+                .max(ty.frac_limbs());
+            (
+                tx.with_precision(frac)
+                    .add_f64(vp.center_x.sub_to_f64(tx) * actual_factor),
+                ty.with_precision(frac)
+                    .add_f64(vp.center_y.sub_to_f64(ty) * actual_factor),
+            )
+        } else {
+            let w = 1.0 - actual_factor;
+            (
+                vp.center_x.add_f64(tx.sub_to_f64(&vp.center_x) * w),
+                vp.center_y.add_f64(ty.sub_to_f64(&vp.center_y) * w),
+            )
+        }
+    } else {
+        (vp.center_x.clone(), vp.center_y.clone())
+    };
+    host.set_view_smooth(next_cx, next_cy, next_sx, next_sy);
 }
 
 /// Deterministic virtual-clock Promise/morph scheduler.
@@ -200,9 +281,7 @@ pub struct VirtualClock {
     paused: bool,
     next_id: u64,
     tracks: Vec<ActiveTrack>,
-    zoom_center: Option<(BigFixed, BigFixed)>,
-    zoom_dir: i8,
-    zoom_speed: f64,
+    zoom: ZoomMotion,
 }
 
 impl Default for VirtualClock {
@@ -219,24 +298,25 @@ impl VirtualClock {
             paused: false,
             next_id: 1,
             tracks: Vec::new(),
-            zoom_center: None,
-            zoom_dir: 0,
-            zoom_speed: 1.0,
+            zoom: ZoomMotion::default(),
         }
     }
 
-    pub fn set_zoom_center(&mut self, center: Option<(BigFixed, BigFixed)>) {
-        self.zoom_center = center;
+    /// Zooms with inertia until [`Self::stop_zoom`]. A negative `speed` zooms out. `toward`
+    /// stays in place, or the center of the view if it is `None`.
+    pub fn start_zoom(&mut self, speed: f64, toward: Option<(BigFixed, BigFixed)>) {
+        self.zoom.target_rate = speed * ZOOM_RATE;
+        self.zoom.toward = toward;
     }
 
-    pub fn set_continuous_zoom(&mut self, dir: i8) {
-        self.zoom_dir = dir.clamp(-1, 1);
+    /// Lets the zoom coast to a stop.
+    pub fn stop_zoom(&mut self) {
+        self.zoom.target_rate = 0.0;
     }
 
-    pub fn set_zoom_speed(&mut self, mult: f64) {
-        if mult.is_finite() && mult > 0.0 {
-            self.zoom_speed = mult.clamp(0.05, 16.0);
-        }
+    /// Ends every zoom at once.
+    pub fn halt_zoom(&mut self) {
+        self.zoom = ZoomMotion::default();
     }
 
     #[inline]
@@ -276,9 +356,7 @@ impl VirtualClock {
         self.now_secs = 0.0;
         self.paused = false;
         self.tracks.clear();
-        self.zoom_center = None;
-        self.zoom_dir = 0;
-        self.zoom_speed = 1.0;
+        self.halt_zoom();
     }
 
     #[inline]
@@ -291,7 +369,7 @@ impl VirtualClock {
         if self.paused {
             return false;
         }
-        self.zoom_dir != 0
+        self.zoom.is_moving()
             || self.tracks.iter().any(|t| {
                 matches!(
                     t.track,
@@ -300,6 +378,13 @@ impl VirtualClock {
                         | MorphTrack::AngleMorph { .. }
                 )
             })
+    }
+
+    /// Whether a rotation morph is running.
+    pub fn is_turning(&self) -> bool {
+        self.tracks
+            .iter()
+            .any(|t| matches!(t.track, MorphTrack::AngleMorph { .. }))
     }
 
     #[inline]
@@ -421,6 +506,7 @@ impl VirtualClock {
         handle
     }
 
+    /// Turns by the difference between the angles, as XaoS does, and not the shortest way.
     pub fn schedule_angle_morph(
         &mut self,
         start_rad: f64,
@@ -436,20 +522,13 @@ impl VirtualClock {
         };
         let sr = if start_rad.is_finite() { start_rad } else { 0.0 };
         let er = if end_rad.is_finite() { end_rad } else { sr };
-        let delta_rad = if sr.abs() <= core::f64::consts::PI + 1e-9
-            && er.abs() <= core::f64::consts::PI + 1e-9
-        {
-            shortest_angle_delta(sr, er)
-        } else {
-            er - sr
-        };
         self.tracks.push(ActiveTrack {
             handle,
             elapsed: 0.0,
             duration: dur,
             track: MorphTrack::AngleMorph {
                 start_rad: sr,
-                delta_rad,
+                delta_rad: er - sr,
                 easing,
             },
         });
@@ -516,7 +595,7 @@ impl VirtualClock {
             return Vec::new();
         }
         let scaled_dt = dt_secs * self.speed;
-        let blocked_on_wait_only = self.zoom_dir == 0
+        let blocked_on_wait_only = !self.zoom.is_moving()
             && !self.tracks.is_empty()
             && self
                 .tracks
@@ -526,35 +605,9 @@ impl VirtualClock {
             self.now_secs += scaled_dt;
         }
 
-        if self.zoom_dir != 0 && scaled_dt > 0.0 {
-            let vp = host.get_viewport();
-            let rate = 1.4 * self.zoom_speed;
-            let factor = (-(self.zoom_dir as f64) * rate * scaled_dt).exp();
-            let next_sx = (vp.span_x * factor).clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
-            let next_sy = (vp.span_y * factor).clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
-            let actual_factor = next_sx / vp.span_x.max(Viewport::MIN_SPAN);
-            let (next_cx, next_cy) = if let Some((ref tx, ref ty)) = self.zoom_center {
-                if actual_factor < 1.0 {
-                    let frac = BigFixed::required_frac_limbs(next_sx.min(next_sy))
-                        .max(tx.frac_limbs())
-                        .max(ty.frac_limbs());
-                    (
-                        tx.with_precision(frac)
-                            .add_f64(vp.center_x.sub_to_f64(tx) * actual_factor),
-                        ty.with_precision(frac)
-                            .add_f64(vp.center_y.sub_to_f64(ty) * actual_factor),
-                    )
-                } else {
-                    let w = 1.0 - actual_factor;
-                    (
-                        vp.center_x.add_f64(tx.sub_to_f64(&vp.center_x) * w),
-                        vp.center_y.add_f64(ty.sub_to_f64(&vp.center_y) * w),
-                    )
-                }
-            } else {
-                (vp.center_x.clone(), vp.center_y.clone())
-            };
-            host.set_view_smooth(next_cx, next_cy, next_sx, next_sy);
+        if self.zoom.is_moving() && scaled_dt > 0.0 {
+            let distance = self.zoom.advance(scaled_dt);
+            zoom_view(host, distance, self.zoom.toward.as_ref());
         }
 
         if self.tracks.is_empty() {
@@ -714,5 +767,77 @@ mod tests {
         let done = clock.tick(0.25, &mut host, true);
         assert_eq!(done, vec![handle]);
         assert_eq!(clock.now(), 0.0, "WaitComplete tick itself should not add elapsed time");
+    }
+
+    #[test]
+    fn a_point_can_move_from_the_fractal_to_the_screen() {
+        let view = crate::viewport::Viewport::mandelbrot_default();
+        let rect = view.complex_rect(200, 200);
+        let on_fractal = OverlayPoint::Complex {
+            re: view.center_x.clone(),
+            im: view.center_y.clone(),
+        };
+        let corner = OverlayPoint::Screen { x: 1.0, y: 0.0 };
+        let halfway = interp_overlay_point(&on_fractal, &corner, 0.5);
+        let (x, y) = halfway.project(&rect, 200.0, 200.0).unwrap();
+        assert!((x - 150.0).abs() < 1e-9 && (y - 50.0).abs() < 1e-9, "{x} {y}");
+    }
+
+    #[test]
+    fn ramps_follow_xaos_and_fit_into_short_morphs() {
+        // MORPHVALUE(time, 10, 2, 4), calculated by hand: constant speed is 1 / (10 - 1 - 2).
+        let easing = EasingKind::ramps(2.0, 4.0, 10.0);
+        for (time, expected) in [
+            (0.0, 0.0),
+            (1.0, 0.25 / 7.0),
+            (2.0, 1.0 / 7.0),
+            (6.0, 5.0 / 7.0),
+            (8.0, 1.0 - 0.5 / 7.0),
+            (10.0, 1.0),
+        ] {
+            let found = easing.eval(time / 10.0);
+            assert!((found - expected).abs() < 1e-12, "{time}: {found}");
+        }
+        assert_eq!(
+            EasingKind::ramps(3.0, 1.0, 2.0),
+            EasingKind::Ramps { rise: 0.75, fall: 0.25 }
+        );
+        for (ramp_in, ramp_out) in [(0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (5.0, 5.0)] {
+            let easing = EasingKind::ramps(ramp_in, ramp_out, 1.0);
+            assert_eq!((easing.eval(0.0), easing.eval(1.0)), (0.0, 1.0));
+        }
+        assert_eq!(EasingKind::ramps(0.0, 0.0, 0.0), EasingKind::Linear);
+    }
+
+    #[test]
+    fn a_zoom_has_inertia_and_does_not_depend_on_the_frame_rate() {
+        let run = |frames: usize| {
+            let mut clock = VirtualClock::new();
+            let mut session = SessionController::with_state(SessionState::default());
+            let mut overlay = OverlayScene::new();
+            let mut host = SessionScriptHost::new(&mut session, &mut overlay);
+            let start = host.get_viewport();
+            let point = BigFixed::from_f64(0.25, 4);
+            clock.start_zoom(1.0, Some((point.clone(), point.clone())));
+            for _ in 0..frames {
+                clock.tick(2.0 / frames as f64, &mut host, true);
+            }
+            clock.stop_zoom();
+            assert!(clock.is_animating_view());
+            for _ in 0..frames {
+                clock.tick(2.0 / frames as f64, &mut host, true);
+            }
+            assert!(!clock.is_animating_view());
+            let end = host.get_viewport();
+            let place = |view: &Viewport| point.sub_to_f64(&view.center_x) / view.span_x;
+            assert!((place(&start) - place(&end)).abs() < 1e-9, "the point moved");
+            (start.span_x / end.span_x).ln()
+        };
+        // Two seconds at full speed, less half of the speed-up, plus the coasting.
+        let expected = ZOOM_RATE * 2.0 - ZOOM_RATE.powi(2) / 2.0 / ZOOM_SPEED_UP
+            + ZOOM_RATE.powi(2) / 2.0 / ZOOM_SLOW_DOWN;
+        for frames in [7, 60, 480] {
+            assert!((run(frames) - expected).abs() < 1e-9, "{frames} frames");
+        }
     }
 }

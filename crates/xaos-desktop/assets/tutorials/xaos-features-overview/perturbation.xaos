@@ -1,0 +1,89 @@
+// Perturbation
+// Based on XaoS tutorial/pert.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption("Perturbation", { position: "center", duration: 4 });
+await overlay.showCaption(
+  "Just as the Julia formula uses\ndifferent seeds to generate\nvarious Julias from one formula,",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "you can change the perturbation\nvalue for the Mandelbrot sets.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "It changes the starting position of\nthe orbit from the default value of 0.",
+  { position: "center" }
+);
+
+overlay.showFractal();
+await sleep(2);
+
+// Glide from the normal set to a perturbed one, slowly enough to watch it change.
+const perturbed = { re: 0.598837209302, im: 0.7375 };
+const steps = 80;
+for (let step = 1; step <= steps; step++) {
+  const part = step / steps;
+  xaos.setZ0Offset({ re: perturbed.re * part, im: perturbed.im * part });
+  await sleep(0.05);
+}
+await xaos.waitComplete();
+await sleep(1);
+
+await overlay.showCaption("Its value doesn't affect the\nresulting fractal as much as the seed\ndoes for the Julias, but it is useful\nwhen you want to make a fractal more\nrandom.");
+
+await xaos.morphView(
+  { x: -0.758669, y: -0.1510504, span: 0.00313652 },
+  { duration: 5, easing: "linear" }
+);
+await xaos.waitComplete();
+
+for (const scene of [
+  {
+    formula: "newton",
+    plane: "inv-mu-plus-quarter",
+    z0Offset: { re: 0.295058139535, im: -0.0125 },
+    view: { x: -1.877, y: 0.04055, span: 6.545 },
+    rotation: { angle: -89.83 },
+    palette: { random: { algorithm: "xaos-2", seed: 1298613279 } },
+  },
+  {
+    formula: "octo",
+    plane: "inv-mu",
+    z0Offset: { re: 0, im: -0.025 },
+    view: { x: 0.452, y: -0.086, span: 14 },
+    rotation: { angle: 0 },
+    palette: { random: { algorithm: "xaos-1", seed: 661894305 } },
+  },
+  {
+    formula: "newton",
+    plane: "mu",
+    z0Offset: { re: -0.368822674419, im: -0.0125 },
+    view: { x: 2.5795, y: 0.02721, span: 0.99831 },
+    coloring: { inside: "zmag" },
+    palette: { random: { algorithm: "xaos-1", seed: 783556080 } },
+  },
+  {
+    formula: "barnsley",
+    z0Offset: { re: 1.67550872093, im: 0 },
+    view: { x: 2.036, y: 0.00959, span: 1.128 },
+    rotation: { angle: -90.103 },
+    coloring: { outside: "truecolor", inside: "zero", outsideTrueColor: "square-difference" },
+    palette: { random: { algorithm: "xaos-1", seed: 2140656163 } },
+  },
+  {
+    formula: "newton",
+    plane: "inv-lambda-minus-one",
+    z0Offset: { re: -0.231831395349, im: -0.0125 },
+    view: { x: -0.0582, y: -0.01618, span: 2.798 },
+    rotation: { angle: 0 },
+    coloring: { outside: "smooth", inside: "sinre2im2" },
+    palette: { random: { algorithm: "xaos-1", seed: 1570942905 } },
+  },
+]) {
+  xaos.setScene(scene);
+  await sleep(5);
+}

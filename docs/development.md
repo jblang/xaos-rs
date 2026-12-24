@@ -119,21 +119,27 @@ Start with a similar feature and follow it through the [module map](architecture
 
 For new text, add the key to every [`main.ftl`](../crates/xaos-desktop/locales) and look it up with an English fallback, such as `text_or("export-cancel", "Cancel export")`.
 
+Tutorials contain English captions. Each other language translates them in `locales/<code>/tutorials.json`, where the English text is the key. When you change a caption, change the key in all 28 files. A test reports missing and unused captions.
+
 For a new locale:
 
-1. In [i18n/mod.rs](../crates/xaos-desktop/src/i18n/mod.rs), add it to `SUPPORTED_LOCALES`, `ftl_source_for` and `normalize_locale`. Match regional and script variants, such as `zh-Hant`, before the plain language.
+1. In [i18n/mod.rs](../crates/xaos-desktop/src/i18n/mod.rs), add it to `SUPPORTED_LOCALES`, `ftl_source_for`, `captions_source_for` and `normalize_locale`. Match regional and script variants, such as `zh-Hant`, before the plain language.
 2. Translate every key. Add a system font in `install_fallback_fonts` if the script needs one, and check right-to-left layout where it applies.
 3. Add the language to every [tutorial subtitle](#tutorial-subtitles).
 4. Run `./dev test i18n` and `./dev test bundled_assets`. Switch languages in the running app. On macOS, `MenuBarController::rebuild` must refresh the native menu.
 
 ### Tutorial subtitles
 
-Subtitles are JavaScript dictionaries passed to `overlay.setSubtitle`. The renderer doesn't wrap lines, so keep explicit `\n` breaks. Aim for 35–45 characters per line, or 16–24 for Chinese, Japanese and Korean. Include all 29 languages, using `"en"` for `en-US`. A test checks coverage. It can't check fit, so view changed subtitles in the app.
+Tutorials contain English captions. Each other language has a `locales/<code>/tutorials.json` that maps the exact English text to its translation, so update all of them when a caption changes. The renderer doesn't wrap lines, so keep explicit `\n` breaks. Aim for 35–45 characters per line, or 16–24 for Chinese, Japanese and Korean. A test plays every tutorial and checks that each caption has all translations and that none are unused. It can't check fit, so view changed captions in the app.
+
+### Add or change a tutorial
+
+Tutorials are ordinary scripts in [assets/tutorials](../crates/xaos-desktop/assets/tutorials). Add a new one to the menu in [tutorials.rs](../crates/xaos-desktop/src/tutorials.rs). Its folder and file are named after the menu group and title, which a test checks. The ids in the menu connect it to its command and the translations of its title, so keep them when you rename a tutorial. Start each with `xaos.reset()`, since `playTutorial` can run it after another. Put a part that several tutorials play in `shared/`.
 
 ### Extend the JavaScript API
 
-1. For a state change, trace `setPalette` from its Boa registration through `HostOp` in [boa_runtime.rs](../crates/xaos-desktop/src/scripting/boa_runtime.rs) to [the session host](../crates/xaos-core/src/scripting/host.rs). Check the dry-run host, console and [recorder](../crates/xaos-core/src/scripting/recorder.rs).
-2. Update [the declarations](../types/xaos.d.ts) and [scripting examples](user-guide.md#scenes-and-scripting). For asynchronous actions, check virtual time, seeking and offline replay. The console rejects calls that wait.
+1. For a new setting, add it to the [scene dictionary](../crates/xaos-core/src/scene/dictionary.rs) and the [scene declarations](../types/scene.d.ts). `setScene`, the setter for that section, saved positions and [recordings](../crates/xaos-core/src/scripting/recorder.rs) then support it. For a new action, follow `morphView` from its registration in [api.rs](../crates/xaos-desktop/src/scripting/boa_runtime/api.rs) to the [clock](../crates/xaos-core/src/scripting/clock.rs), or `hideFractal` through `HostOp` in [boa_runtime.rs](../crates/xaos-desktop/src/scripting/boa_runtime.rs).
+2. Update [the declarations](../types/xaos.d.ts) and [scripting examples](user-guide.md#positions-and-scripting). For asynchronous actions, check virtual time, seeking and offline replay. The console rejects calls that wait.
 3. Run `./dev test scripting` and `./dev smoke`. Try the call with `./dev run eval` for synchronous expressions or `./dev run --script tour.js` for a saved script. Check that the GUI still builds without scripting.
 
 ### Change export output
@@ -204,8 +210,8 @@ Investigate slower or noisy rows together with image parity, allocations and CPU
 
 ## Generated files
 
-- **Icon:** `./dev icon "path/to/saved.xaos.json"` renders both sizes, then replaces the bundled scene and PNGs. `./dev icon` alone regenerates them from the bundled scene. Check the 1024×1024 square and the padded transparent version, then rebuild the desktop binary.
-- **Examples and tutorials:** `python3 tools/convert_xaos_assets.py` clears and rebuilds the example JSON, the tutorial scripts and `bundled_assets.rs`. Put lasting changes in the generator. It reads existing subtitle translations first. Afterwards check that the unit tests in `bundled_assets.rs`, the pruned tutorial lists and the subtitle test thresholds survived.
+- **Icon:** `./dev icon "path/to/saved.xaos"` renders both sizes, then replaces the bundled scene and PNGs. `./dev icon` alone regenerates them from the bundled scene. Check the 1024×1024 square and the padded transparent version, then rebuild the desktop binary.
+- **Examples:** the positions in `assets/examples/` are ordinary files now. They match what the [importer](../crates/xaos-core/src/xaos_files/mod.rs) makes of XaoS's `.xpf` files. To add one, run `./dev run convert FILE.xpf -o FILE.xaos`, add a `meta` title and author, and list it in `bundled_assets.rs`.
 - **Locales:** Never run `python3 tools/import_xaos_i18n.py` against the live `locales/` folder. It cuts `en-US/main.ftl` down to an old subset and restores keys that the tests reject. Import into a disposable folder and merge by hand.
 - **Credits:** `./dev credits` keeps the local introduction and copies the upstream list from the Contributors heading onward. Review the change to [CREDITS.md](../CREDITS.md).
 

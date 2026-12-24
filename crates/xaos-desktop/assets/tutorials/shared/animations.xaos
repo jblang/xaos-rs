@@ -1,0 +1,135 @@
+// Animations
+// Based on XaoS tutorial/anim.xhf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption(
+  "As you have probably noticed,\nXaoS is able to replay animations\nand tutorials.",
+  { position: "center" }
+);
+await overlay.showCaption("They can be recorded directly\nfrom XaoS,", { position: "center" });
+
+// A recorded zoom.
+overlay.showFractal();
+await sleep(3.28);
+
+for (const [duration, x, y, span] of [
+  [0.09, -0.75, -0.007, 2.483],
+  [2.31, -0.31, -0.646, 0.8443],
+  [7.73, -0.1092, -0.9181, 0.01968],
+  [2.35, -0.10614, -0.9238, 0.006337],
+  [0.67, -0.1057, -0.92476, 0.005698],
+  [1.39, -0.10558, -0.92493, 0.005698],
+]) {
+  await xaos.morphView({ x, y, span }, { duration, easing: "linear" });
+}
+
+overlay.hideFractal();
+await overlay.showCaption(
+  "since animations are\nstored as JavaScript.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "Position files hold the settings\nof a single picture. You can paste\none into a script and animate it.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "Animations can be manually\nedited later to achieve more\nprofessional results.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "Most animations in these tutorials\nwere written completely manually,\nstarting from just a position file.",
+  { position: "center" }
+);
+
+// The code on the screen is the code that runs.
+const position = `
+xaos.setScene({
+  view: { x: -0.79272158, y: 0.16090545, span: 0.000348215 },
+  palette: { random: { algorithm: "xaos-2", seed: 1758367448 } },
+});
+`;
+const unzoom = `${position}
+await xaos.morphView(
+  { x: 0, y: 0, span: 2 },
+  { duration: 10, easing: "linear" }
+);
+`;
+const zoom = `
+xaos.setScene({
+  view: { x: -0.75, y: 0, span: 2.5 },
+  palette: { random: { algorithm: "xaos-2", seed: 1758367448 } },
+});
+
+await xaos.morphView(
+  { x: -0.79272158, y: 0.16090545, span: 0.000348215 },
+  { duration: 10, easing: "linear" }
+);
+`;
+
+function showCode(code) {
+  overlay.setCaption(code, { position: "top", align: "left" });
+}
+
+async function run(code) {
+  overlay.showFractal();
+  overlay.setCaption(null, { position: "top" });
+  await eval(`(async () => {${code}})()`);
+  await xaos.waitComplete();
+}
+
+showCode(position);
+await overlay.showCaption("A simple modification", { duration: 5 });
+
+showCode(unzoom);
+await overlay.showCaption("generates an \"unzoom\" movie,", { duration: 6 });
+await run(unzoom);
+await sleep(1);
+
+overlay.hideFractal();
+showCode(zoom);
+await overlay.showCaption("and this modification, a \"zoom\" movie.", { duration: 6 });
+await run(zoom);
+
+overlay.hideFractal();
+await overlay.showCaption(
+  "You can also write completely\nnew animations and effects.",
+  { position: "center" }
+);
+
+xaos.setScene({
+  view: { x: -0.75, y: 0, span: 0.1 },
+  calculation: { maxIterations: 1 },
+  palette: { preset: "xaos" },
+  filters: { edge: { mode: "xaos1" }, motionBlur: true },
+});
+overlay.showFractal();
+await sleep(1);
+
+xaos.setView({ x: -0.75, y: 0, span: 2.5 });
+await xaos.waitComplete();
+for (const maxIterations of [2, 3, 4, 5, 6, 8, 10, 12, 14, 20, 30, 100]) {
+  xaos.setCalculation({ maxIterations });
+  await xaos.waitComplete();
+}
+xaos.setFilters({ edge: false });
+await xaos.waitComplete();
+await sleep(1);
+
+overlay.hideFractal();
+await overlay.showCaption(
+  "XaoS also comes with\nmany example positions, which you\ncan open from the Examples tab.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "You can also open position and\nanimation files from older\nversions of XaoS.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "The only limits are your\nimagination, and the JavaScript\ncommands described in the docs.",
+  { position: "center" }
+);
+
+overlay.showFractal();

@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Barnsl3",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/barnsl3.xpf"
+  },
+  "formula": "barnsley",
+  "julia": {
+    "re": "-1.0221656976744186704",
+    "im": "-0.062500000000000004012"
+  },
+  "plane": "inv-mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "-0.78537",
+    "y": "0.20149",
+    "span": 0.43535
+  },
+  "rotation": {
+    "angle": 49.74000000000001,
+    "speed": 0,
+    "quality": "exact"
+  },
+  "calculation": {
+    "maxIterations": 33,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter",
+    "inside": "zmag",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "random": {
+      "algorithm": "xaos-1",
+      "seed": 1355057888
+    },
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

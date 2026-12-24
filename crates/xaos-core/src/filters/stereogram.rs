@@ -3,9 +3,10 @@
 // xaos-rs — real-time interactive fractal zoomer
 // Copyright (C) 2026 J.B. Langston
 //
-// Inspired by XaoS:
+// Partly ported from XaoS, with changes:
 //   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/stereogram.cpp
 //   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/stereod.h
+// Thanks to everyone who worked on XaoS. See CREDITS.md.
 //
 // This program is free software; you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
@@ -22,8 +23,8 @@
 
 //! Deterministic Magic-Eye single-image random-dot stereogram (SIRDS) filter.
 //!
-//! Each scanline runs an independent constraint solver seeded strictly from
-//! `(seed, row_index)`, guaranteeing byte-identical output across any thread count.
+//! Each scanline copies dots from its left and is seeded strictly from `(seed, row_index)`,
+//! guaranteeing byte-identical output across any thread count.
 
 use crate::palette::{pack_rgb, TrueColor};
 use crate::zoom::WorkerPool;
@@ -64,129 +65,130 @@ impl SampleFilter for StereogramFilter {
         scratch: &mut Vec<TrueColor>,
         pool: &WorkerPool,
     ) {
-        self.apply_samples_at(src, pixels, scratch, pool, 0, 0);
+        let _ = scratch;
+        let cycle = depth_cycle(src.max_iterations);
+        let count = src.width.saturating_mul(src.height).min(src.samples.len());
+        let nearest = (0..count)
+            .map(|idx| src.entry(idx, cycle, true))
+            .filter(|&entry| entry != 0)
+            .min()
+            .unwrap_or(0);
+        self.apply_rows(src, pixels, pool, 0, nearest);
     }
 }
 
+/// XaoS draws the depth with up to 256 palette entries.
+const DEPTH_ENTRIES: u32 = 256;
+/// Distances in cm, from `stereogram.cpp`.
+const USER_DISTANCE: f64 = 60.0;
+const ENTRY_DISTANCE: f64 = 0.3;
+const MIN_DISTANCE: f64 = 25.0;
+
+/// Number of outside entries in the palette that XaoS draws the depth with.
+pub fn depth_cycle(max_iterations: u32) -> u32 {
+    max_iterations.clamp(2, DEPTH_ENTRIES) - 1
+}
+
 impl StereogramFilter {
-    /// Applies the filter using absolute image coordinates for reproducible tiled exports.
-    pub fn apply_samples_at(
+    /// Pixels between equal dots for each palette entry. The inside is the farthest.
+    fn separations(&self, view_size: f64, max_iterations: u32, nearest: u32) -> Vec<usize> {
+        let eyes = if self.0.eye_separation_px.is_finite() {
+            self.0.eye_separation_px as f64
+        } else {
+            340.0
+        }
+        .clamp(16.0, 4096.0);
+        let depth = if self.0.depth_scale.is_finite() {
+            self.0.depth_scale as f64
+        } else {
+            1.0
+        }
+        .clamp(0.0, 10.0);
+        let step = ENTRY_DISTANCE * depth;
+
+        // The picture moves closer while zooming in, and starts over at a distance.
+        let half = view_size / 2.0;
+        let mut scale = ENTRY_DISTANCE * max_iterations as f64 + USER_DISTANCE;
+        let mut closest = half * scale;
+        while closest < MIN_DISTANCE && closest > 0.0 && scale.is_finite() {
+            scale *= 5.0;
+            closest = half * scale;
+        }
+        if !closest.is_finite() || closest < MIN_DISTANCE {
+            closest = MIN_DISTANCE;
+        }
+        let start = closest - step * nearest as f64;
+
+        (0..DEPTH_ENTRIES)
+            .map(|entry| {
+                let entry = if entry == 0 { DEPTH_ENTRIES - 1 } else { entry };
+                let distance = (step * entry as f64 + start).max(0.0);
+                ((eyes * distance / (distance + USER_DISTANCE)) as usize).max(2)
+            })
+            .collect()
+    }
+
+    /// Draws whole rows of a picture, starting at the even row `origin_y`. `nearest` is the
+    /// smallest outside entry in the picture. Rows don't depend on each other, so exports can
+    /// draw them in parts.
+    pub fn apply_rows(
         &self,
         src: &SampleBufferView<'_>,
         pixels: &mut [TrueColor],
-        scratch: &mut Vec<TrueColor>,
         pool: &WorkerPool,
-        _origin_x: usize,
         origin_y: usize,
+        nearest: u32,
     ) {
         let w = src.width;
         let h = src.height;
-        if w > u32::MAX as usize {
-            return;
-        }
         let len = match w.checked_mul(h) {
             Some(l) if l > 0 && src.samples.len() >= l && pixels.len() >= l => l,
             _ => return,
         };
-        let raw_eye = if self.0.eye_separation_px.is_finite() {
-            self.0.eye_separation_px
-        } else {
-            140.0
-        };
-        let eye_sep = raw_eye.clamp(24.0, (w as f32 * 0.5).max(24.0));
-        let raw_depth = if self.0.depth_scale.is_finite() {
-            self.0.depth_scale
-        } else {
-            0.35
-        };
-        let depth_scale = raw_depth.clamp(0.05, 0.9);
-        let inv_log_max = 1.0 / (src.max_iterations.max(1) as f32 + 1.0).ln().max(1.0);
+        let cycle = depth_cycle(src.max_iterations);
+        let separations = self.separations(src.view_size, src.max_iterations, nearest);
         let seed_base = (self.0.seed as u64).wrapping_mul(0xA24B_AED4_963E_E407);
 
-        let num_bands = (pool.num_threads() * 2).min(h).max(1);
-        let rows_per_band = h.div_ceil(num_bands);
-        let actual_bands = h.div_ceil(rows_per_band);
-        let scratch_len = match actual_bands.checked_mul(w) {
-            Some(l) => l,
-            None => return,
-        };
-        if scratch.len() < scratch_len {
-            scratch.resize(scratch_len, 0);
-        }
-
-        pool.par_chunks_with_scratch_mut(
-            &mut pixels[..len],
-            rows_per_band * w,
-            &mut scratch[..scratch_len],
-            w,
-            |band_idx, band_pixels, same| {
-                let y0 = band_idx * rows_per_band;
-                for (local_y, row) in band_pixels.chunks_exact_mut(w).enumerate() {
-                    let y = y0 + local_y;
-                    let row_off = y * w;
-                    for (i, slot) in same.iter_mut().enumerate() {
-                        *slot = i as u32;
-                    }
-
-                    for x in 0..w {
-                        let raw_h = src.continuous_height(row_off + x);
-                        let z = if raw_h.is_finite() && raw_h >= 0.0 {
-                            ((raw_h + 1.0).ln() * inv_log_max).clamp(0.0, 1.0)
-                        } else {
-                            0.0
-                        };
-                        let sep = (eye_sep * (1.0 - 0.5 * depth_scale * z))
-                            .round()
-                            .clamp(12.0, eye_sep) as usize;
-                        let half = sep / 2;
-                        if x < half {
-                            continue;
-                        }
-                        let mut left = x - half;
-                        let mut right = left + sep;
-                        if right >= w {
-                            continue;
-                        }
-                        while same[left] as usize != left {
-                            left = same[left] as usize;
-                        }
-                        while same[right] as usize != right {
-                            right = same[right] as usize;
-                        }
-                        if left < right {
-                            same[left] = right as u32;
-                        } else if right < left {
-                            same[right] = left as u32;
-                        }
-                    }
-
-                    let mut rng = SplitMix64::new(
-                        seed_base ^ ((y + origin_y) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
-                    );
-                    // `same[x] >= x` always holds, so resolving right-to-left in place is exact and zero-alloc.
-                    for x in (0..w).rev() {
-                        let s = same[x] as usize;
-                        if s == x {
-                            let v = rng.next_u64();
-                            let lum = (v & 0xFF) as u8;
-                            let r = lum;
-                            let g = lum.saturating_add(((v >> 8) & 0x1F) as u8);
-                            let b = lum.saturating_add(((v >> 16) & 0x2F) as u8);
-                            row[x] = pack_rgb(r, g, b);
-                        } else {
-                            row[x] = row[s];
-                        }
-                    }
+        pool.par_chunks_mut(&mut pixels[..len], w, |y, row| {
+            let mut rng = SplitMix64::new(
+                seed_base ^ ((y + origin_y) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+            );
+            // Dots are 2 pixels wide. Both rows of a pair show the same depth.
+            let samples = (y & !1) * w;
+            let mut last_entry = u32::MAX;
+            // Where the dot is copied from. It's left of the picture while negative.
+            let mut from = 0_isize;
+            let mut last_from = 0_isize;
+            for x in (0..w).step_by(2) {
+                let entry = src.entry(samples + x, cycle, true);
+                if entry == last_entry {
+                    from += 2;
+                } else {
+                    last_entry = entry;
+                    from = x as isize - separations[entry as usize] as isize;
                 }
-            },
-        );
+                // A source left of the last one belongs to a point that only one eye sees.
+                let hidden = from < last_from;
+                if !hidden {
+                    last_from = from;
+                }
+                for i in x..(x + 2).min(w) {
+                    row[i] = if hidden || from <= 0 {
+                        let shade = (rng.next_u64() >> 60) as u8;
+                        pack_rgb(shade * 4, shade * 4, shade * 16)
+                    } else {
+                        row[from as usize + i - x]
+                    };
+                }
+            }
+        });
     }
 }
 
 #[cfg(test)]
 mod phase0_tests {
     use super::*;
-    use crate::palette::FractalSample;
+    use crate::palette::{ColoringSpec, FractalSample};
 
     #[test]
     fn stereogram_handles_nan_config_without_panic() {
@@ -200,7 +202,11 @@ mod phase0_tests {
             samples: &samples,
             aux: None,
             max_iterations: 100,
-            interior_color: 0,
+            coloring: ColoringSpec::legacy_iter(),
+            palette: &crate::palette::TrueColorPalette::xaos_default(),
+            palette_phase: 0.0,
+            view_size: 2.0,
+            pixel_scale: 1,
         };
         let filter = StereogramFilter(StereogramConfig {
             enabled: true,

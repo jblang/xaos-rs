@@ -1,0 +1,459 @@
+// Planes
+// Based on XaoS tutorial/plane.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// Shows each scene in the normal plane, then in another one with a view that suits it.
+async function compare(plane, pairs) {
+  for (const [scene, view] of pairs) {
+    xaos.setScene({ ...scene, plane: "mu" });
+    await sleep(3);
+    xaos.setScene({ plane, view });
+    await sleep(3);
+  }
+}
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption(
+  "Usually, the real part of a point\nin the complex plane is mapped to\nthe x coordinate on the screen; the\nimaginary part is mapped to the y\ncoordinate.",
+  { position: "center" }
+);
+await overlay.showCaption("XaoS provides 6 alternative\nmapping modes", { position: "center" });
+
+// ---- 1/mu ----
+
+await overlay.showCaption(
+  "1/mu\n\nThis is an inversion - areas from\ninfinity come to 0 and 0 is mapped\nto infinity. This lets you see what\nhappens to a fractal when it is\ninfinitely unzoomed.",
+  { position: "center" }
+);
+
+overlay.showFractal();
+await overlay.showCaption("This is a normal Mandelbrot...");
+
+xaos.setScene({ plane: "inv-mu", view: { x: 1.104, y: -0.00618, span: 4.362 } });
+await overlay.showCaption("and this is an inverted one.");
+await sleep(0.5);
+
+await overlay.showCaption("As you can see, the set was\nin the center and now it is\nall around. The infinitely large\nblue area around the set\nis mapped into the small\ncircle around 0.");
+
+xaos.setScene({ formula: "mandel9", plane: "mu", view: { x: 0, y: 0, span: 2.5 } });
+await overlay.showCaption("The next few images will be\nshown in normal, and then inverted mode\nto let you see what happens");
+
+xaos.setPlane("inv-mu");
+await sleep(3);
+
+xaos.setScene({
+  julia: { re: 0.073764534884, im: 0.7875 },
+  plane: "mu",
+  view: { x: -0.00169, y: 0.0241, span: 2.813 },
+  coloring: { outside: "biomorphs" },
+  palette: { random: { algorithm: "xaos-0", seed: 1188637657 } },
+});
+await sleep(3);
+
+xaos.setScene({ plane: "inv-mu", view: { x: -0.01593, y: 0.03685, span: 6.772 } });
+await sleep(3);
+
+await compare("inv-mu", [
+  [
+    {
+      formula: "mandel5",
+      julia: { re: -0.579578488372, im: -0.0125 },
+      view: { x: 0.04427, y: 0.00332, span: 2.425 },
+      palette: { random: { algorithm: "xaos-0", seed: 732864367 } },
+    },
+    { x: 0.02166, y: 0.1158, span: 8.534 },
+  ],
+  [
+    {
+      formula: "barnsley",
+      julia: { re: 1.031818678468, im: -0.060273352373 },
+      view: { x: 0.01969, y: 0.03833, span: 3.355 },
+      coloring: { outside: "iter" },
+      palette: { random: { algorithm: "xaos-0", seed: 1361222802 } },
+    },
+    { x: 0.02601, y: 0.04272, span: 4.853 },
+  ],
+  [
+    {
+      formula: "octo",
+      julia: null,
+      view: { x: 0.05694, y: -0.02316, span: 1.966 },
+      palette: { random: { algorithm: "xaos-0", seed: 212885046 } },
+    },
+    { x: 0.174, y: -0.184, span: 11.3 },
+  ],
+  [
+    {
+      formula: "newton",
+      view: { x: 0, y: 0, span: 2.5 },
+      palette: { preset: "xaos" },
+    },
+    { x: 0.04362, y: 0.0509, span: 5.176 },
+  ],
+  [
+    {
+      julia: { re: -1.880576847956, im: -0.0018773702 },
+      view: { x: 0.5411, y: 0.0108, span: 2.81 },
+      rotation: { angle: -93.1 },
+      palette: { random: { algorithm: "xaos-0", seed: 540836405 } },
+    },
+    { x: -5.79, y: 0.118, span: 27.2 },
+  ],
+]);
+
+// ---- 1/mu+0.25 ----
+
+overlay.hideFractal();
+await sleep(1);
+
+await overlay.showCaption(
+  "1/mu+0.25\n\nThis is another inverted mode, but\nwith a different center of inversion.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "Since the center of inversion lies\nat the boundary of Mandelbrot set,\nyou can now see infinite parabolic\nboundaries.",
+  { position: "center" }
+);
+
+xaos.setScene({
+  formula: "mandel",
+  julia: null,
+  plane: "inv-mu-plus-quarter",
+  view: { x: -0.5779664, y: -0.00017814, span: 0.00677917 },
+  rotation: { angle: 0 },
+  palette: { preset: "xaos" },
+});
+overlay.showFractal();
+await xaos.waitComplete();
+
+await xaos.morphView({ x: 340, y: 8.1, span: 540 }, { duration: 10, easing: "linear" });
+await xaos.waitComplete();
+
+await overlay.showCaption("It has an interesting effect on\nother fractals too, since it usually\nbreaks their symmetry.");
+
+xaos.setScene({
+  formula: "octo",
+  plane: "mu",
+  view: { x: 0, y: 0, span: 2.5 },
+  palette: { random: { algorithm: "xaos-0", seed: 665365024 } },
+});
+await sleep(3);
+
+xaos.setScene({
+  plane: "inv-mu-plus-quarter",
+  view: { x: -1.426, y: -0.0505, span: 7.569 },
+  rotation: { angle: 91.1 },
+});
+await xaos.waitComplete();
+
+await xaos.morphView({ x: -17, y: 17, span: 250 }, { duration: 10, easing: "linear" });
+await xaos.waitComplete();
+
+await compare("inv-mu-plus-quarter", [
+  [
+    {
+      formula: "newton",
+      view: { x: 0.307, y: 0.04789, span: 2.876 },
+      rotation: { angle: 0 },
+      coloring: { outside: "iter+real" },
+      palette: { random: { algorithm: "xaos-0", seed: 1857311811 } },
+    },
+    { x: 1.5, y: -0.185, span: 16.3 },
+  ],
+  [
+    {
+      formula: "barnsley",
+      julia: { re: 1.058084231764, im: 0.143543136615 },
+      view: { x: 0.00466, y: -0.09511, span: 3.297 },
+      rotation: { angle: -83 },
+      coloring: { outside: "iter" },
+      palette: { random: { algorithm: "xaos-0", seed: 1722789775 } },
+    },
+    { x: 3.658, y: 0.02434, span: 8.924 },
+  ],
+]);
+
+// ---- lambda ----
+
+overlay.hideFractal();
+await overlay.showCaption(
+  "The lambda plane provides a\ncompletely different view.",
+  { position: "center" }
+);
+
+xaos.setScene({
+  formula: "mandel",
+  julia: null,
+  plane: "lambda",
+  view: { x: 0.9424, y: 0.05905, span: 4.893 },
+  rotation: { angle: 0 },
+  palette: { preset: "xaos" },
+});
+overlay.showFractal();
+await sleep(3);
+
+await compare("lambda", [
+  [
+    {
+      formula: "newton",
+      view: { x: 0, y: 0, span: 2.5 },
+      filters: { edge: { mode: "xaos2" } },
+    },
+    { x: 0.9993, y: 0.09856, span: 4.978 },
+  ],
+  [
+    {
+      formula: "barnsley",
+      julia: { re: 1.049085574715, im: 0.05798209078 },
+      view: { x: -0.1129, y: 0.00937, span: 3.93 },
+      palette: { random: { algorithm: "xaos-0", seed: 2094204211 } },
+      filters: { edge: false },
+    },
+    { x: 0.9009, y: -0.0657, span: 5.412 },
+  ],
+  [
+    {
+      formula: "mandel3",
+      julia: { re: 0.421511627907, im: 0 },
+      view: { x: -0.03046, y: 0.04685, span: 2.542 },
+      coloring: { outside: "binary" },
+      palette: { random: { algorithm: "xaos-0", seed: 2078692293 } },
+    },
+    { x: 0.9033, y: 0.0021, span: 4.207 },
+  ],
+]);
+
+// ---- 1/lambda ----
+
+overlay.hideFractal();
+await sleep(1);
+
+await overlay.showCaption(
+  "1/lambda\n\nThis is a combination of\ninversion and the lambda plane.",
+  { position: "center" }
+);
+
+xaos.setScene({
+  formula: "mandel",
+  julia: null,
+  plane: "inv-lambda",
+  view: { x: -0.04515, y: -0.02451, span: 2.068 },
+  palette: { preset: "xaos" },
+});
+overlay.showFractal();
+await sleep(3);
+
+await compare("inv-lambda", [
+  [
+    {
+      formula: "mandel9",
+      view: { x: 0.0015, y: 0.0273, span: 2.242 },
+      rotation: { angle: 90 },
+      coloring: { outside: "iter", inside: "zmag" },
+      palette: { random: { algorithm: "xaos-0", seed: 1366212337 } },
+    },
+    { x: -0.3872, y: 0.04514, span: 2.5 },
+  ],
+  [
+    {
+      formula: "phoenix",
+      julia: { re: 0.09960322679, im: 0.47676212211 },
+      view: { x: -0.08725, y: -0.06146, span: 2.051 },
+      rotation: { angle: -92 },
+      coloring: { outside: "iter+imag", inside: "zero" },
+      palette: { random: { algorithm: "xaos-0", seed: 1930829025 } },
+    },
+    { x: 0.1405, y: 0.00139, span: 3.027 },
+  ],
+  [
+    {
+      formula: "newton",
+      julia: null,
+      view: { x: 0, y: 0, span: 2.5 },
+      rotation: { angle: -93 },
+      coloring: { outside: "iter" },
+      palette: { random: { algorithm: "xaos-0", seed: 1389290519 } },
+    },
+    { x: -0.2721, y: 0.04681, span: 2.652 },
+  ],
+  [
+    {
+      julia: { re: 1.016519213872, im: -0.01532062307 },
+      view: { x: -0.1768, y: -0.0374, span: 1.351 },
+      rotation: { angle: -89.1 },
+      palette: { random: { algorithm: "xaos-0", seed: 1756695113 } },
+    },
+    { x: -0.7622, y: -0.1073, span: 3.375 },
+  ],
+  [
+    {
+      formula: "octo",
+      julia: null,
+      view: { x: 0.05057, y: -0.04221, span: 2.323 },
+      rotation: { angle: -93.6 },
+      palette: { random: { algorithm: "xaos-0", seed: 1623798698 } },
+    },
+    { x: 0.9905, y: -0.03988, span: 4.759 },
+  ],
+]);
+
+// ---- 1/(lambda-1) ----
+
+overlay.hideFractal();
+await sleep(1);
+
+await overlay.showCaption(
+  "1/(lambda-1)\n\nThis is combination of lambda,\nmove, and inversion.",
+  { position: "center" }
+);
+
+xaos.setScene({
+  formula: "mandel",
+  plane: "inv-lambda-minus-one",
+  view: { x: 0.015265, y: 0.00112, span: 0.77487 },
+  rotation: { angle: 0 },
+  palette: { preset: "xaos" },
+});
+overlay.showFractal();
+await overlay.showCaption(
+  "It gives a very interesting\ndeformation of the Mandelbrot set.",
+  { duration: 3 }
+);
+
+await xaos.morphView({ x: -1.14, y: 0.928, span: 24.1 }, { duration: 10, easing: "linear" });
+await xaos.waitComplete();
+await sleep(2);
+
+xaos.setScene({
+  formula: "octo",
+  plane: "mu",
+  view: { x: 0.05963, y: 0.01683, span: 2.246 },
+  palette: { random: { algorithm: "xaos-0", seed: 21687438 } },
+});
+await sleep(3);
+
+xaos.setScene({ plane: "inv-lambda-minus-one", view: { x: 0.02863, y: 0.00229, span: 1.644 } });
+await sleep(1);
+await xaos.waitComplete();
+
+await xaos.morphView({ x: 0.204, y: 0.0603, span: 11.6 }, { duration: 10, easing: "linear" });
+await xaos.waitComplete();
+
+await compare("inv-lambda-minus-one", [
+  [
+    {
+      formula: "newton",
+      view: { x: 0, y: 0, span: 2.5 },
+      coloring: { outside: "decomposition" },
+      palette: { random: { algorithm: "xaos-0", seed: 2079102097 } },
+    },
+    { x: 0.00822, y: 0.01861, span: 2.028 },
+  ],
+]);
+
+xaos.setScene({
+  formula: "barnsley",
+  julia: { re: 1.732677097478, im: 0.005783273783 },
+  plane: "mu",
+  view: { x: 0.03107, y: 0.00578, span: 3.747 },
+  coloring: { outside: "iter+real" },
+  palette: { random: { algorithm: "xaos-0", seed: 442412479 } },
+});
+await sleep(3);
+
+xaos.setScene({ plane: "inv-lambda-minus-one", view: { x: 0.02936, y: 0.00578, span: 3.545 } });
+await xaos.waitComplete();
+
+await xaos.morphView({ x: 0.151, y: 0.0058, span: 18 }, { duration: 10, easing: "linear" });
+await xaos.waitComplete();
+
+xaos.setScene({
+  formula: "magnet",
+  julia: { re: 2.075654764923, im: -0.014851143438 },
+  plane: "mu",
+  view: { x: -0.353, y: 0.04624, span: 7, spanY: 10.27 },
+  coloring: { outside: "biomorphs" },
+  palette: { random: { algorithm: "xaos-0", seed: 1478827629 } },
+});
+await sleep(3);
+
+xaos.setScene({
+  plane: "inv-lambda-minus-one",
+  view: { x: 0.029534, y: -0.005096, span: 0.39172, spanY: 0.57452 },
+});
+await xaos.waitComplete();
+
+await xaos.morphView(
+  { x: 0.4815, y: -0.0051, span: 4.936, spanY: 7.239 },
+  { duration: 10, easing: "linear" }
+);
+await xaos.waitComplete();
+await sleep(1);
+
+// ---- 1/(mu-1.40115) ----
+
+overlay.hideFractal();
+await sleep(1);
+
+await overlay.showCaption(
+  "1/(mu-1.40115)\n\nThis again, is inversion with a moved\ncenter.  The center is now placed\ninto Feigenbaum points - points\nwhere the Mandelbrot set is self\nsimilar. This highly magnifies the\ndetails around this point.",
+  { position: "center" }
+);
+
+xaos.setScene({
+  formula: "mandel",
+  julia: null,
+  plane: "inv-mu-minus-feigenbaum",
+  view: { x: -0.75, y: 0, span: 2.5 },
+  coloring: { outside: "iter" },
+  palette: { preset: "xaos" },
+});
+overlay.showFractal();
+await xaos.waitComplete();
+
+await xaos.morphView({ x: -20, y: 100, span: 6000 }, { duration: 10, easing: "linear" });
+await xaos.waitComplete();
+
+await compare("inv-mu-minus-feigenbaum", [
+  [
+    {
+      formula: "octo",
+      view: { x: -0.01687, y: -0.03823, span: 1.773 },
+      rotation: { angle: -91 },
+      palette: { random: { algorithm: "xaos-0", seed: 13426138 } },
+    },
+    { x: 1.101, y: -0.03384, span: 1.614 },
+  ],
+  [
+    {
+      formula: "newton",
+      view: { x: 0, y: 0, span: 2.5 },
+      rotation: { angle: -90 },
+      palette: { random: { algorithm: "xaos-0", seed: 379808765 } },
+    },
+    { x: -12.4, y: -1.93, span: 39.4 },
+  ],
+  [
+    {
+      formula: "barnsley",
+      julia: { re: 1.053779069767, im: 0.025 },
+      view: { x: 0.05278, y: 0.03018, span: 3.195 },
+      rotation: { angle: 0 },
+      palette: { random: { algorithm: "xaos-0", seed: 874618280 } },
+      filters: { edge: { mode: "xaos2" } },
+    },
+    { x: 0.213, y: 0.0768, span: 14.6 },
+  ],
+  [
+    {
+      formula: "phoenix",
+      julia: null,
+      view: { x: 0, y: 0, span: 2.5 },
+      palette: { random: { algorithm: "xaos-0", seed: 1022524630 } },
+      filters: { edge: false },
+    },
+    { x: -1000, y: 20, span: 7000 },
+  ],
+]);

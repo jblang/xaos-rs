@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "3D2",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/3d2.xpf"
+  },
+  "formula": "barnsley",
+  "julia": {
+    "re": "-1.0735871408490181187",
+    "im": "-0.08458622263859806199"
+  },
+  "plane": "inv-mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "1.9364",
+    "y": "-0.062527",
+    "span": 0.25864
+  },
+  "rotation": {
+    "angle": 0,
+    "speed": 0,
+    "quality": "bilinear"
+  },
+  "calculation": {
+    "maxIterations": 330,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "binary",
+    "inside": "zero",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "preset": "xaos",
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": {
+      "height": 0.35,
+      "elevation": 35,
+      "azimuth": 40,
+      "shininess": 24
+    },
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

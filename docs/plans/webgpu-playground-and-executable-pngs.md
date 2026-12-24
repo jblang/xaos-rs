@@ -49,7 +49,7 @@ flowchart LR
 
 - **Live Split-Pane Editor (optional drawer):** Edit `.js` tours or custom formulas alongside the canvas using the browser's native JS engine (zero embedded JS-engine bytes in the `.wasm` bundle).
 - **One-click "Save Cartridge PNG":** Exports the live view (plus optional active `.js` tour and custom formula) as a self-contained downloadable PNG cartridge.
-- **Minimal `?embed=1` Mode:** Chromeless interactive widget for embedding live deep-zoom fractals inside technical blogs, documentation, and math courses.
+- **Minimal `?embed=1` Mode:** Chromeless interactive widget for embedding live deep-zoom fractals inside technical blogs, documentation, and math courses. Pages that need to control the fractal use the [embeddable canvas](embeddable-canvas.md) instead.
 
 ## Proposed modules
 

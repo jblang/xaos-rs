@@ -29,15 +29,16 @@ use xaos_core::bigfixed::BigFixed;
 use xaos_core::fractal::{FractalMode, JuliaPreviewRenderer};
 use xaos_core::nav::{
     decode_position_url, looks_like_position_url, AutopilotPhase, Bookmark, JuliaExplorerMode,
-    SessionController, SessionState, UserConfig,
+    SessionController, SessionDirtyFlags, SessionState, UserConfig,
 };
 use xaos_core::overlay::{OverlayScene, StatusMode, StatusTelemetry};
 use xaos_core::scene::{SceneFile, SceneMeta};
 use xaos_core::scripting::SessionRecorder;
 use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
 
-use crate::bundled_assets::{find_bundled_tutorial, find_tutorial_menu_title};
+use crate::tutorials::find_tutorial;
 use crate::commands::{Command, CommandRegistry, KeyCode, Modifiers, Shortcut, UiEffect};
+use crate::files::{FractalFile, Opened, OPEN_EXTENSIONS};
 use crate::gui::hud::{self, HudAction};
 use crate::gui::inspector::{self, ScriptUiAction, ScriptUiState};
 use crate::gui::js_console::{show_playback_bar, JsConsoleDrawer, PlaybackAction};
@@ -53,7 +54,7 @@ use crate::gui::registry::{
     CanvasOverlayContext, CanvasRect, DropOutcome, DropRegistry, DroppedFile, InspectorRegistry,
     InspectorTab, InspectorUiContext, OverlayRegistry,
 };
-use crate::gui::render_thread::{pack_truecolor_to_rgba, RenderRequest, RenderWorker};
+use crate::gui::render_thread::{pack_truecolor_to_rgba, PlaybackRotation, RenderRequest, RenderWorker};
 use crate::gui::theme::{apply_studio_theme, StudioTheme};
 use crate::gui::tools::CanvasTools;
 use crate::i18n::{install_fallback_fonts, Localizer};
@@ -166,6 +167,7 @@ pub struct XaosApp {
     overlay_registry: OverlayRegistry,
     drop_registry: DropRegistry,
     render_worker: RenderWorker,
+    playback_rotation: PlaybackRotation,
     menu_bar: MenuBarController,
     command_palette: CommandPalette,
     tools: CanvasTools,
@@ -189,7 +191,11 @@ pub struct XaosApp {
     last_fb_size: (usize, usize),
     request_gen: u64,
     last_completed_gen: u64,
+    canvas_reveal: CanvasReveal,
     last_frame_has_pending_work: bool,
+    last_frame_calculating: bool,
+    /// The latest request with a change that cycling or continuous rotation didn't make.
+    last_changed_gen: u64,
     zen_mode: bool,
     zen_hint_until: Option<Instant>,
     fullscreen: bool,
@@ -331,9 +337,6 @@ impl XaosApp {
 
         let mut drop_registry = DropRegistry::new();
         drop_registry
-            .register_handler(Box::new(crate::gui::SceneDropHandler))
-            .expect("scene drop handler must register cleanly");
-        drop_registry
             .register_handler(Box::new(crate::gui::inspector::PaletteDropHandler))
             .expect("palette drop handler must register cleanly");
 
@@ -362,6 +365,7 @@ impl XaosApp {
             overlay_registry,
             drop_registry,
             render_worker,
+            playback_rotation: PlaybackRotation::default(),
             menu_bar,
             command_palette: CommandPalette::new(),
             tools: CanvasTools::new(),
@@ -385,7 +389,10 @@ impl XaosApp {
             last_fb_size: (0, 0),
             request_gen: 0,
             last_completed_gen: 0,
+            canvas_reveal: CanvasReveal::default(),
             last_frame_has_pending_work: false,
+            last_frame_calculating: false,
+            last_changed_gen: 0,
             zen_mode: false,
             zen_hint_until: None,
             fullscreen: false,
@@ -403,6 +410,25 @@ impl XaosApp {
 
     fn show_toast(&mut self, msg: impl Into<String>) {
         self.overlay_scene.push_toast(msg, TOAST_DURATION_SECS);
+    }
+
+    /// Lists what an imported file lost in the console, and shows the first of it.
+    fn report_warnings(&mut self, warnings: &[String]) {
+        for warning in warnings {
+            self.script_runtime.log(format!("Warning: {warning}"));
+        }
+        match warnings {
+            [] => {}
+            [only] => self.show_toast(only.clone()),
+            [first, rest @ ..] => {
+                let place = if cfg!(feature = "scripting") {
+                    " in the JavaScript console"
+                } else {
+                    ""
+                };
+                self.show_toast(format!("{first}\n({} more{place})", rest.len()));
+            }
+        }
     }
 
     fn stop_interactive_zoom_for_playback(&mut self) {
@@ -479,26 +505,20 @@ impl XaosApp {
                     self.dispatch_dropped_file(&dropped);
                 }
             }
-            UiEffect::SaveSnapshotDialog => {
-                if let Some(path) = platform::save_snapshot_dialog() {
-                    let is_json = path
+            UiEffect::SavePositionDialog => {
+                if let Some(path) = platform::save_position_dialog() {
+                    let is_text = path
                         .extension()
-                        .and_then(|e| e.to_str())
-                        .is_some_and(|e| e.eq_ignore_ascii_case("json"));
-                    let contents = if is_json {
+                        .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
+                    let contents = if is_text {
+                        self.session.format_coordinates_dump()
+                    } else {
+                        let title = path.file_stem().map(|s| s.to_string_lossy().into_owned());
                         SceneFile::from_session_state(
                             self.session.state().clone(),
-                            SceneMeta {
-                                title: path
-                                    .file_stem()
-                                    .and_then(|s| s.to_str())
-                                    .map(|s| s.trim_end_matches(".xaos").to_string()),
-                                ..Default::default()
-                            },
+                            SceneMeta { title, ..Default::default() },
                         )
                         .to_json()
-                    } else {
-                        self.session.format_coordinates_dump()
                     };
                     match std::fs::write(&path, contents) {
                         Ok(()) => self.show_toast(format!("Saved {}", path.display())),
@@ -602,17 +622,17 @@ impl XaosApp {
                 self.show_shortcuts = !self.show_shortcuts;
             }
             UiEffect::PlayTutorial(id) => {
-                if let Some(tut) = find_bundled_tutorial(&id) {
-                    let display_title = find_tutorial_menu_title(&id).unwrap_or(tut.title);
+                if let Some(tutorial) = find_tutorial(&id) {
+                    let title = tutorial.title;
                     self.stop_interactive_zoom_for_playback();
                     match self.script_runtime.load_script(
-                        display_title,
-                        tut.content,
+                        title,
+                        tutorial.script,
                         &mut self.session,
                         &mut self.overlay_scene,
                         &self.localizer,
                     ) {
-                        Ok(()) => self.show_toast(format!("Tutorial: {display_title}")),
+                        Ok(()) => self.show_toast(format!("Tutorial: {title}")),
                         Err(e) => self.show_toast(format!("Tutorial error: {e}")),
                     }
                 } else {
@@ -637,10 +657,10 @@ impl XaosApp {
             }
             UiEffect::CustomAction { id } => {
                 #[cfg(feature = "export")]
-                if matches!(id.as_str(), "file.export-image" | "file.export-animation" | "file.save-png") {
-                    self.active_tab = InspectorTab::Export;
+                if matches!(id.as_str(), "file.render-image" | "file.render-animation" | "file.save-image") {
+                    self.active_tab = InspectorTab::Render;
                     self.inspector_open = true;
-                    self.start_offline_export(ctx, id == "file.export-animation", id == "file.save-png");
+                    self.start_offline_export(ctx, id == "file.render-animation", id == "file.save-image");
                     return;
                 }
                 self.show_toast(format!("Executed '{id}'"));
@@ -661,7 +681,7 @@ impl XaosApp {
             .export
             .clone();
         if settings.running {
-            self.show_toast("An export is already running");
+            self.show_toast("A render is already running");
             return;
         }
         let mut image = settings.image.clone();
@@ -677,13 +697,16 @@ impl XaosApp {
         let script = if animation {
             let Some(path) = rfd::FileDialog::new()
                 .set_title("Choose animation script")
-                .add_filter("JavaScript", &["js"])
+                .add_filter("Script", crate::files::SCRIPT_EXTENSIONS)
                 .pick_file()
             else {
                 return;
             };
-            match std::fs::read_to_string(&path) {
-                Ok(source) => Some(source),
+            match FractalFile::open_script(&path) {
+                Ok(Opened { content, warnings }) => {
+                    self.report_warnings(&warnings);
+                    Some(content)
+                }
                 Err(error) => {
                     self.show_toast(format!("Cannot read script: {error}"));
                     return;
@@ -698,7 +721,7 @@ impl XaosApp {
                 .pick_folder()
         } else {
             rfd::FileDialog::new()
-                .set_title("Export fractal")
+                .set_title(if animation { "Save Video" } else { "Save Image" })
                 .set_file_name(if animation {
                     "xaos-animation.mp4"
                 } else {
@@ -731,7 +754,7 @@ impl XaosApp {
             let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
             g.export.running = true;
             g.export.progress = 0.0;
-            g.export.message = "Starting export…".into();
+            g.export.message = "Starting render…".into();
             g.export.cancel = Arc::clone(&cancel);
         }
         let repaint = ctx.clone();
@@ -767,7 +790,7 @@ impl XaosApp {
                         export_image(&output, &scene, &image, Some(&overlay), &cancel, &progress)
                     }
                 }))
-                .unwrap_or_else(|_| Err("Export worker failed".into()));
+                .unwrap_or_else(|_| Err("Render worker failed".into()));
                 let mut g = worker_shared.lock().unwrap_or_else(|e| e.into_inner());
                 g.export.running = false;
                 g.export.message = match result {
@@ -782,7 +805,7 @@ impl XaosApp {
         if let Err(error) = spawned {
             let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
             g.export.running = false;
-            g.export.message = format!("Cannot start export: {error}");
+            g.export.message = format!("Cannot start render: {error}");
         }
     }
 
@@ -800,7 +823,7 @@ impl XaosApp {
             }
         } else {
             self.recorder.start(self.session.state());
-            self.show_toast("Recording session to .js...");
+            self.show_toast("Recording session...");
         }
     }
 
@@ -814,13 +837,12 @@ impl XaosApp {
         };
         for action in actions {
             match action {
-                ScriptUiAction::LoadExample { title, json } => match SceneFile::from_json(&json) {
+                ScriptUiAction::LoadExample { title, json } => match SceneFile::from_json_over(
+                    &json,
+                    self.session.state(),
+                ) {
                     Ok(scene) => {
-                        self.script_runtime.cancel(&mut self.overlay_scene);
-                        self.session.set_scripted_julia_seed(None);
-                        self.tools.cancel_zoom_box();
-                        self.session
-                            .restore_state_with_history(format!("Example: {title}"), scene.state);
+                        self.show_position(format!("Example: {title}"), scene.state);
                         self.show_toast(format!("Loaded '{title}'"));
                     }
                     Err(e) => self.show_toast(format!("Example error: {e}")),
@@ -873,42 +895,12 @@ impl XaosApp {
     }
 
     fn dispatch_dropped_file(&mut self, file: &DroppedFile) {
-        if file.matches_extension("js") {
-            let text_res = if let Some(ref bytes) = file.bytes {
-                String::from_utf8(bytes.clone())
-                    .map_err(|_| format!("'{}' is not valid UTF-8", file.name))
-            } else if let Some(ref path) = file.path {
-                std::fs::read_to_string(path)
-                    .map_err(|e| format!("failed to read '{}': {e}", path.display()))
-            } else {
-                return;
-            };
-            match text_res {
-                Ok(src) => {
-                    self.stop_interactive_zoom_for_playback();
-                    match self.script_runtime.load_script(
-                        file.name.clone(),
-                        src,
-                        &mut self.session,
-                        &mut self.overlay_scene,
-                        &self.localizer,
-                    ) {
-                        Ok(()) => self.show_toast(format!("Running '{}'", file.name)),
-                        Err(e) => self.show_toast(format!("Script error: {e}")),
-                    }
-                }
-                Err(e) => self.show_toast(format!("Open script error: {e}")),
-            }
+        if OPEN_EXTENSIONS.iter().any(|ext| file.matches_extension(ext)) {
+            self.open_fractal_file(file);
             return;
         }
-        let is_scene_file = file.matches_extension("xaos.json") || file.matches_extension("json");
         match self.drop_registry.dispatch_drop(file, &mut self.session) {
             Ok(DropOutcome::Handled(msg_opt)) => {
-                if is_scene_file {
-                    self.script_runtime.cancel(&mut self.overlay_scene);
-                    self.session.set_scripted_julia_seed(None);
-                    self.tools.cancel_zoom_box();
-                }
                 self.show_toast(msg_opt.unwrap_or_else(|| format!("Opened {}", file.name)));
             }
             Ok(DropOutcome::Ignored) => {
@@ -918,11 +910,56 @@ impl XaosApp {
         }
     }
 
+    fn open_fractal_file(&mut self, file: &DroppedFile) {
+        let base = self.session.state();
+        let opened = match (&file.bytes, &file.path) {
+            (Some(bytes), _) => FractalFile::from_bytes(bytes.clone(), &file.name, base),
+            (None, Some(path)) => FractalFile::open(path, base),
+            (None, None) => return,
+        };
+        let opened = opened.map(|Opened { content, warnings }| {
+            self.report_warnings(&warnings);
+            content
+        });
+        match opened {
+            Ok(FractalFile::Position(scene)) => {
+                let title = scene.meta.title.unwrap_or_else(|| file.name.clone());
+                self.show_position(format!("Scene: {title}"), scene.state);
+                self.show_toast(format!("Loaded '{title}'"));
+            }
+            Ok(FractalFile::Script(source)) => {
+                self.stop_interactive_zoom_for_playback();
+                match self.script_runtime.load_script(
+                    file.name.clone(),
+                    source,
+                    &mut self.session,
+                    &mut self.overlay_scene,
+                    &self.localizer,
+                ) {
+                    Ok(()) => self.show_toast(format!("Running '{}'", file.name)),
+                    Err(e) => self.show_toast(format!("Script error: {e}")),
+                }
+            }
+            Err(e) => self.show_toast(format!("Can't open file: {e}")),
+        }
+    }
+
+    /// Ends whatever is moving and shows a saved position.
+    fn show_position(&mut self, label: String, mut state: SessionState) {
+        self.script_runtime.cancel(&mut self.overlay_scene);
+        state.scripted_julia_seed = None;
+        self.tools.cancel_zoom_box();
+        self.session.apply_scene(label, state);
+    }
+
     fn poll_render_worker(&mut self, ctx: &egui::Context) {
         if let Some(frame) = self.render_worker.take_latest_frame() {
             self.last_completed_gen = self.last_completed_gen.max(frame.generation);
             self.last_frame_has_pending_work = frame.has_pending_work;
+            self.last_frame_calculating = frame.calculation_pending;
             if frame.interrupted {
+                // No picture is coming, so don't keep the canvas black for it.
+                self.canvas_reveal.frame_shown(frame.generation);
                 let mut clean_stats = self.session.last_stats();
                 clean_stats.incomplete = false;
                 self.session.record_frame_stats(clean_stats, frame.frame_ms);
@@ -947,6 +984,7 @@ impl XaosApp {
                         TextureOptions::LINEAR,
                     ));
                 }
+                self.canvas_reveal.frame_shown(frame.generation);
             }
             self.render_worker.recycle_rgba(frame.rgba);
         }
@@ -1437,6 +1475,7 @@ impl XaosApp {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
                     og.scene = self.overlay_scene.clone();
+                    og.scene.screen_blanked |= self.canvas_reveal.is_waiting();
                     og.last_rect = Some(complex_rect.clone());
                     if self.overlay_scene.status_mode == StatusMode::Full {
                         let stats = self.session.last_stats();
@@ -1853,13 +1892,22 @@ impl XaosApp {
     fn maybe_submit_render(&mut self, fb_size: (usize, usize), moved: bool, interactive: bool) {
         let resized = fb_size != self.last_fb_size;
         let dirty = self.session.dirty_flags();
-        if !resized && !moved && !dirty.any() {
+        let mut filters = self.session.state().filters;
+        let rotation_changed = self.playback_rotation.apply(
+            &mut filters,
+            self.script_runtime.is_running(),
+            self.script_runtime.is_turning(),
+        );
+        if !resized && !moved && !rotation_changed && !dirty.any() {
             return;
         }
 
         let consumed = self.session.take_dirty_flags();
         self.last_fb_size = fb_size;
         self.request_gen = self.request_gen.wrapping_add(1);
+        if resized || rotation_changed || dirty.any_besides_effects() {
+            self.last_changed_gen = self.request_gen;
+        }
 
         let state = self.session.state();
         self.render_worker.submit(RenderRequest {
@@ -1877,13 +1925,67 @@ impl XaosApp {
             coloring: state.palette.coloring,
             smooth_coloring: state.palette.smooth_coloring,
             palette_phase: state.palette.phase,
-            filters: state.filters,
+            filters,
             invalidate: consumed.invalidate_engine,
             iter_biased_down: consumed.iter_biased_down,
             iter_limit_changed: consumed.iter_limit_changed,
             interactive,
             autopilot_enabled: self.session.autopilot_enabled(),
         });
+    }
+}
+
+/// How far the render thread has come, for scripts that wait for the picture.
+#[derive(Clone, Copy)]
+struct FrameProgress {
+    requested_gen: u64,
+    changed_gen: u64,
+    completed_gen: u64,
+    has_pending_work: bool,
+    calculating: bool,
+}
+
+impl FrameProgress {
+    /// Color cycling and continuous rotation ask for a new picture in every frame and never let
+    /// motion blur settle. While they run, a calculated picture is enough, as in XaoS.
+    fn is_complete(&self, dirty: SessionDirtyFlags, effects_running: bool) -> bool {
+        if effects_running {
+            self.completed_gen >= self.changed_gen
+                && !dirty.any_besides_effects()
+                && !self.calculating
+        } else {
+            self.completed_gen >= self.requested_gen && !dirty.any() && !self.has_pending_work
+        }
+    }
+}
+
+/// Keeps a blanked canvas black until the scene revealed behind it has been drawn. Otherwise
+/// the picture from before the blanking would show until the render thread catches up.
+#[derive(Default)]
+struct CanvasReveal {
+    was_blanked: bool,
+    shown_gen: u64,
+    wait_for: Option<u64>,
+}
+
+impl CanvasReveal {
+    fn frame_shown(&mut self, generation: u64) {
+        self.shown_gen = self.shown_gen.max(generation);
+        if self.wait_for.is_some_and(|wanted| self.shown_gen >= wanted) {
+            self.wait_for = None;
+        }
+    }
+
+    /// Call after submitting a render, with the latest requested generation.
+    fn update(&mut self, blanked: bool, requested_gen: u64) {
+        if self.was_blanked && !blanked && requested_gen > self.shown_gen {
+            self.wait_for = Some(requested_gen);
+        }
+        self.was_blanked = blanked;
+    }
+
+    fn is_waiting(&self) -> bool {
+        self.wait_for.is_some()
     }
 }
 
@@ -1983,10 +2085,15 @@ impl eframe::App for XaosApp {
             }
         }
         self.process_script_ui_actions(ctx);
-        let render_complete = self.last_completed_gen >= self.request_gen
-            && !self.session.dirty_flags().any()
-            && !self.session.last_stats().incomplete
-            && !self.last_frame_has_pending_work;
+        let render_complete = FrameProgress {
+            requested_gen: self.request_gen,
+            changed_gen: self.last_changed_gen,
+            completed_gen: self.last_completed_gen,
+            has_pending_work: self.last_frame_has_pending_work
+                || self.session.last_stats().incomplete,
+            calculating: self.last_frame_calculating,
+        }
+        .is_complete(self.session.dirty_flags(), self.session.effects_running());
         let was_running = self.script_runtime.is_running();
         let script_active = self.script_runtime.tick(
             dt,
@@ -1999,11 +2106,16 @@ impl eframe::App for XaosApp {
             self.session.set_scripted_julia_seed(None);
         }
         if self.recorder.is_recording() {
-            self.recorder.record_snapshot(dt, self.session.state());
+            // `maybe_submit_render` clears the flags, so they cover the same time as the snapshot.
+            let phase_set = self.session.dirty_flags().phase_changed;
+            self.recorder
+                .record_snapshot(dt, self.session.state(), phase_set);
         }
         self.render_modals(ctx);
         let interactive_render = interactive || self.script_runtime.is_animating_view();
         self.maybe_submit_render(fb_size, moved, interactive_render);
+        self.canvas_reveal
+            .update(self.overlay_scene.screen_blanked, self.request_gen);
 
         let cont_rot = self.session.state().filters.rotate.enabled
             && self.session.state().filters.rotate.continuous_speed_rad.abs() > 1e-6;
@@ -2073,7 +2185,7 @@ mod tests {
         let shift_p = translate_egui_key(egui::Key::P, shift).unwrap();
         assert_eq!(
             reg.lookup_shortcut(shift_p, false).map(|s| s.id.as_str()),
-            Some("color.prev-palette")
+            Some("color.next-palette")
         );
 
         let eq = translate_egui_key(egui::Key::Equals, none).unwrap();
@@ -2114,6 +2226,58 @@ mod tests {
             reg.lookup_shortcut(cmd_k, true).map(|s| s.id.as_str()),
             Some("window.command-palette")
         );
+    }
+
+    #[test]
+    fn waiting_for_the_picture_ignores_what_moves_by_itself() {
+        let progress = FrameProgress {
+            requested_gen: 9,
+            changed_gen: 7,
+            completed_gen: 7,
+            has_pending_work: true,
+            calculating: false,
+        };
+        let effects = SessionDirtyFlags {
+            effects_advanced: true,
+            ..Default::default()
+        };
+        assert!(progress.is_complete(effects, true));
+        assert!(!progress.is_complete(effects, false));
+        let changed = SessionDirtyFlags {
+            needs_redraw: true,
+            ..effects
+        };
+        assert!(!progress.is_complete(changed, true));
+        assert!(!FrameProgress {
+            completed_gen: 6,
+            ..progress
+        }
+        .is_complete(effects, true));
+        assert!(!FrameProgress {
+            calculating: true,
+            ..progress
+        }
+        .is_complete(effects, true));
+    }
+
+    #[test]
+    fn blanked_canvas_stays_black_until_the_new_scene_is_drawn() {
+        let mut reveal = CanvasReveal::default();
+        reveal.frame_shown(3);
+        reveal.update(true, 3);
+        assert!(!reveal.is_waiting());
+        // The script lifts the blanking and changes the formula in one step.
+        reveal.update(false, 4);
+        assert!(reveal.is_waiting());
+        reveal.update(false, 5);
+        reveal.frame_shown(3);
+        assert!(reveal.is_waiting(), "an older frame must not reveal the canvas");
+        reveal.frame_shown(5);
+        assert!(!reveal.is_waiting());
+        // Nothing changed behind the blanking, so there is no frame to wait for.
+        reveal.update(true, 5);
+        reveal.update(false, 5);
+        assert!(!reveal.is_waiting());
     }
 
     #[test]

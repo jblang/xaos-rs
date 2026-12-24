@@ -1,0 +1,9 @@
+// True-color coloring modes
+// Based on XaoS tutorial/truecol.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption("True-color coloring modes", { position: "center" });
+await playTutorial("shared/true-color");

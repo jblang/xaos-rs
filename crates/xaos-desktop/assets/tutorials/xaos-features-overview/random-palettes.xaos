@@ -1,0 +1,55 @@
+// Random palettes
+// Based on XaoS tutorial/palette.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+async function showPalettes(algorithm, seeds) {
+  for (const seed of seeds) {
+    xaos.setPalette({ random: { algorithm, seed }, phase: 0 });
+    await sleep(3);
+  }
+}
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption("Random palettes", { position: "center", duration: 4 });
+await overlay.showCaption(
+  "XaoS doesn't come with large\nlibrary of predefined palettes\nlike many other programs, but\ngenerates random palettes.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "So you can simply keep pressing 'P'\nuntil XaoS generates a palette that\nyou like for your fractal.",
+  { position: "center" }
+);
+await overlay.showCaption("Three different algorithms\nare used:", { position: "center" });
+
+xaos.setScene({
+  formula: "barnsley",
+  julia: { re: 1.022165697674, im: -0.0375 },
+  plane: "inv-mu",
+  view: { x: 0.1341, y: 0.03897, span: 9.02 },
+  palette: { limitColors: true },
+});
+overlay.showFractal();
+await xaos.waitComplete();
+
+await overlay.showCaption("The first makes stripes going from\nsome color to black.");
+
+xaos.setPalette({ cycleSpeed: 30 });
+await sleep(3);
+await showPalettes("xaos-0", [150949959, 1502890526, 642437974]);
+
+await overlay.showCaption("The second makes stripes from black\nto some color to white.");
+
+await showPalettes("xaos-1", [
+  999658208, 1165738401, 1668121821, 2140293197, 673420460, 271319198, 1491365278,
+  645592266, 1642408713, 2043158660, 49573586, 518313506,
+]);
+
+xaos.setPalette({ random: { algorithm: "xaos-1", seed: 2064431961 }, phase: 0 });
+await overlay.showCaption("The third is inspired by cubist\npaintings.");
+
+await showPalettes("xaos-2", [
+  2091177578, 217046201, 1454067645, 223337850, 1566818791, 1875286429, 499077340,
+  506263511, 218877334, 570595679, 546033592, 640132085,
+]);

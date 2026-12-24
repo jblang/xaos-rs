@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Elevators",
+    "author": "Rezocrypt",
+    "description": "Converted from XaoS examples/Rezocrypt/elevators.xpf"
+  },
+  "formula": "beryl",
+  "julia": {
+    "re": "1",
+    "im": "0"
+  },
+  "plane": "mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "-1.01928819199850906862042091721468",
+    "y": "-0.0938451418837288671543659252858",
+    "span": 0.03155510275164002
+  },
+  "rotation": {
+    "angle": 0,
+    "speed": 0,
+    "quality": "bilinear"
+  },
+  "calculation": {
+    "maxIterations": 997,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter",
+    "inside": "zero",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "preset": "xaos",
+    "interpolation": "srgb",
+    "phase": 203,
+    "cycleSpeed": 28,
+    "limitColors": true
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

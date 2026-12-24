@@ -1,16 +1,16 @@
 # Loose ends
 
 - **Date:** 2026-12-22
-- **Status:** Open (nothing here is started)
+- **Status:** Open (2 and 12 are done)
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 2, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit.
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit.
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
 | [1](#1-render-thread-panics-leave-a-frozen-canvas) | Render-thread panics leave a frozen canvas | Probable bug | Read in code, not reproduced |
-| [2](#2-exported-pngs-do-not-open-from-every-command) | Exported PNGs do not open from every command | Bug | `--scene` reproduced, `render-anim` read in code |
+| [2](#2-exported-pngs-do-not-open-from-every-command) | Exported PNGs do not open from every command | Bug | Fixed 2026-12-23 |
 | [3](#3-startup-config-notice-has-not-been-seen-in-the-app) | Startup config notice has not been seen in the app | Manual check | Automated tests only |
 | [4](#4-ci-follow-ups) | CI follow-ups | Tooling | macOS jobs never ran |
 | [5](#5-formatting-has-drifted) | Formatting has drifted | Tooling | 71 of 110 Rust files differ |
@@ -19,6 +19,10 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [8](#8-some-shortcuts-dont-reach-the-studio) | Some shortcuts don't reach the studio | Probable bug | Read in studio and egui code, not reproduced |
 | [9](#9-settled-retries-trace-formulas-that-boundary-tracing-excludes) | Settled retries trace formulas that boundary tracing excludes | Possible bug | Read in code, no bad image seen |
 | [10](#10-browser-studio-details) | Browser studio details | Bugs | Read in code |
+| [12](#12-tutorial-translations-bury-the-scripts) | Tutorial translations bury the scripts | Cleanup | Fixed 2026-12-23 |
+| [13](#13-stereograms-ignore-the-screens-pixel-density) | Stereograms ignore the screen's pixel density | Difference from XaoS | Read in code |
+| [14](#14-eased-motion-hasnt-been-compared-with-xaos) | Eased motion hasn't been compared with XaoS | Manual check | Automated tests only |
+| [15](#15-the-animations-tutorial-doesnt-show-the-endless-zoom) | The animations tutorial doesn't show the endless zoom | Tutorial | Script exists as an example |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -52,6 +56,8 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 **Suggested fix:** Move the extension check from `render-image` into one shared loader and use it everywhere. PNG reading needs the `export` feature, so builds without it should give a clear error. Update the CLI help and [user guide](../user-guide.md#offline-rendering-and-export).
 
 **Done when:** A test loads the same scene from JSON and PNG through the shared loader, and `./dev smoke` still passes.
+
+**Fix (2026-12-23):** Every entry point uses [files.rs](../../crates/xaos-desktop/src/files.rs), which goes by the contents of the file. `./dev smoke` opens an exported PNG with both render commands.
 
 ## 3. Startup config notice has not been seen in the app
 
@@ -119,3 +125,27 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 - The bookmark context menu in [bookmarks_section.rs](../../crates/xaos-desktop/src/gui/inspector/bookmarks_section.rs) offers **Copy Position URL**, which always fails there. Hide it or support the browser clipboard.
 - [xaos-web](../../crates/xaos-web/src/lib.rs) enables dynamic resolution only in the starting state. Loading an example or bookmark turns it off and makes navigation slower. Consider treating it as a browser preference.
 - Check whether `Cmd/Ctrl+R` reloads the page, and whether `Cmd/Ctrl+1` to `8` switch browser tabs instead of Inspector tabs.
+
+## 12. Tutorial translations bury the scripts
+
+**Problem:** Each tutorial caption is a dictionary of 29 languages inside the script, so most of a tutorial is translations. `julia.js` has 897 lines, or 309 with English only. The same captions are also repeated: the tutorials have 791, but only 377 different texts.
+
+**Fix (2026-12-23):** Tutorials contain plain English captions. Each other language has a `locales/<code>/tutorials.json` that maps the English text to its translation, and scripts can still pass their own dictionary. The maintainer approved doing this before the tutorial refactoring, so that the [XaoS importer](complete/javascript-scene-format.md#xaos-files) doesn't have to handle translations.
+
+**Evidence:** No caption had two different translations, so the English text works as the key. A comparison with the previous scripts found every caption unchanged in all 29 languages, and no other line changed. A test checks that every language has every caption and nothing unused.
+
+## 13. Stereograms ignore the screen's pixel density
+
+**Problem:** XaoS spaces the dots for eyes 8.5 cm apart, using the physical pixel density that Qt reports (`mainwindow.cpp`). `StereogramConfig` in [filters/mod.rs](../../crates/xaos-core/src/filters/mod.rs) always uses 340 pixels, which is 8.5 cm only at about 100 pixels per inch. On a MacBook with 224 pixels per inch it is 3.9 cm, so the depth is flatter than in XaoS. The tutorial tells people to adjust "Eye Sep".
+
+**Suggested fix:** Compare 340 and 680 pixels on a Retina screen first, because a wider spacing can also be harder to see. Then either scale the default by the display's scale factor, which also works in the browser, or store the distance in centimeters and ask the system for the real density. Exports have no physical size and keep a fixed number of pixels. The maintainer will work on this later (2026-12-24).
+
+## 14. Eased motion hasn't been compared with XaoS
+
+Imported animations turn the ramps of `smoothmorph` into easing. Nobody has compared the result with the original side by side.
+
+**To check:** play a tutorial that uses `smoothmorph` in both programs, and watch how movements start and stop.
+
+## 15. The animations tutorial doesn't show the endless zoom
+
+The [endless zoom](../../crates/xaos-desktop/examples/endless-zoom.xaos) is only an example file. Show it in the [animations tutorial](../../crates/xaos-desktop/assets/tutorials/shared/animations.xaos) once the maintainer is happy with the script.

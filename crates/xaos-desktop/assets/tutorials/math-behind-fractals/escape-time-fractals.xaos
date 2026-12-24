@@ -1,0 +1,232 @@
+// Escape time fractals
+// Based on XaoS tutorial/escape.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption("The math behind fractals\n\nchapter 2 - Escape time fractals", { position: "center" });
+
+const red = "#ff7070";
+
+// ---- Drawing the von Koch curve ----
+
+// A place on the largest centered square of the screen, from 0 to 1.
+const at = (x, y) => ({ x, y, space: "square" });
+
+// Splits each line between two points into four. The middle two form a peak, whose height is
+// relative to the length of the line. A height of 0 leaves the line straight.
+function splitLines(points, height) {
+  return points.flatMap((from, i) => {
+    if (i === points.length - 1) return [from];
+    const [dx, dy] = [points[i + 1].x - from.x, points[i + 1].y - from.y];
+    return [
+      from,
+      at(from.x + dx / 3, from.y + dy / 3),
+      at(from.x + dx / 2 + height * dy, from.y + dy / 2 - height * dx),
+      at(from.x + (dx * 2) / 3, from.y + (dy * 2) / 3),
+    ];
+  });
+}
+
+const peak = Math.sqrt(3) / 6;
+
+function kochCurve(iterations, from = at(0.05, 0.5), to = at(0.95, 0.5)) {
+  let points = [from, to];
+  for (let i = 0; i < iterations; i++) points = splitLines(points, peak);
+  return points;
+}
+
+function addCurve(points, color) {
+  return points.slice(1).map((to, i) => overlay.addLine({ from: points[i], to, color }));
+}
+
+function morphCurve(lines, points, duration) {
+  return Promise.all(
+    lines.map((line, i) =>
+      line.morphTo({ from: points[i], to: points[i + 1] }, { duration, easing: "linear" })
+    )
+  );
+}
+
+// Bends the lines of one iteration to make the next.
+async function growCurve(iteration, duration) {
+  overlay.clearLines();
+  const lines = addCurve(splitLines(kochCurve(iteration - 1), 0), red);
+  await morphCurve(lines, kochCurve(iteration), duration);
+}
+
+const subdivision = "Some fractals (like snowflake)\nare created by simple subdivision\nand repetition.";
+overlay.setCaption(subdivision);
+await growCurve(1, 2);
+await growCurve(2, 1);
+await growCurve(3, 0.5);
+await growCurve(4, 0.2);
+await sleep(overlay.readingTime(subdivision));
+
+overlay.clearLines();
+overlay.showFractal();
+await overlay.showCaption("XaoS can generate a different\ncategory of fractals - called\nescape time fractals.");
+await overlay.showCaption("The method to generate them\nis somewhat different, but is also\nbased on using iteration.");
+await overlay.showCaption("They treat the whole screen as\na complex plane");
+
+// ---- The complex plane ----
+
+async function growAxis(from, to) {
+  const axis = overlay.addLine({ from, to: from, color: red });
+  await axis.morphTo({ to }, { duration: 1, easing: "linear" });
+}
+
+const realAxis = "The real axis is placed horizontally";
+overlay.setCaption(realAxis);
+await sleep(overlay.readingTime(realAxis));
+await growAxis({ re: -3, im: 0 }, { re: 2, im: 0 });
+await sleep(1);
+
+const imaginaryAxis = "and the imaginary is placed vertically";
+overlay.setCaption(imaginaryAxis);
+await sleep(overlay.readingTime(imaginaryAxis));
+await growAxis({ re: 0, im: -2 }, { re: 0, im: 2 });
+overlay.setCaption(null);
+await sleep(1);
+
+// ---- Orbits ----
+
+overlay.clearLines();
+await overlay.showCaption("Each point has its own orbit");
+await overlay.showCaption("The trajectory of which is calculated\nusing the iterative function, f(z,c)\nwhere z is the previous position and c\nis the new position on the screen.");
+await sleep(1);
+await overlay.showCaption("For example in the Mandelbrot\nset, the iterative function is z=z^2+c");
+await overlay.showCaption("In case we want to examine\npoint 0 - 0.6i");
+
+// A cross marks the point.
+const c = { re: 0, im: -0.6 };
+overlay.addLine({ from: { re: -0.03, im: -0.63 }, to: { re: 0.03, im: -0.57 } });
+overlay.addLine({ from: { re: 0.03, im: -0.63 }, to: { re: -0.03, im: -0.57 } });
+await overlay.showCaption("We assign this parameter to c");
+await overlay.showCaption("Iteration of the orbit\nstarts at z=0+0i");
+await overlay.showCaption("Then we repeatedly calculate\nthe iterative function, and we\nrepeatedly get a new z value for\nthe next iteration.");
+
+let z = { re: 0, im: 0 };
+
+// Calculates z=z^2+c and draws a line to the new z. As in XaoS, the orbit is drawn relative
+// to the cross.
+function iterate() {
+  const next = { re: z.re * z.re - z.im * z.im + c.re, im: 2 * z.re * z.im + c.im };
+  overlay.addLine({
+    from: { re: c.re + z.re, im: c.im + z.im },
+    to: { re: c.re + next.re, im: c.im + next.im },
+  });
+  z = next;
+}
+
+for (const [text, seconds] of [
+  ["z=z^2+c\nz=0,  c=0-0.6i\nz=(0+0i)^2-0.6i=-0.6i", 2],
+  ["z=z^2+c\nz=0-0.6i,  c=0-0.6i\nz=(0-0.6i)^2-0.6i=-0.36-0.6i", 1],
+  ["z=z^2+c\nz=-0.36-0.6i,  c=0-0.6i\nz=(-0.36-0.6i)^2-0.6i=-0.23-0.16i", 1],
+]) {
+  iterate();
+  overlay.setCaption(text);
+  await sleep(overlay.readingTime(text) + seconds);
+}
+
+iterate();
+const finite = "We define the point that belongs to the\nset, in case the orbit stays finite.";
+overlay.setCaption(finite);
+await sleep(overlay.readingTime(finite) + 0.1);
+for (let i = 0; i < 46; i++) {
+  iterate();
+  await sleep(0.1);
+}
+
+for (const text of [
+  "In this case it does...",
+  "So this point is inside the set.",
+  "In other cases it would\ngo quickly to infinity.",
+  "(for example, the value 10+0i\nThe first iteration is 110, \nthe second 12110 etc..)",
+  "So such points are outside the set.",
+]) {
+  await overlay.showCaption(text);
+}
+overlay.clearLines();
+await sleep(1);
+
+// ---- Bailout ----
+
+for (const text of [
+  "We are still speaking about\ninfinite numbers and iterations\nof infinite numbers...",
+  "But computers are\nfinite, so they can't\ncalculate fractals exactly.",
+  "It can be proved that in the\ncase where the orbit's distance from\nzero is more than 2, the orbit\nalways goes to inifinity.",
+  "So we can interrupt calculations\nafter the orbit fails this test.\n(This is called the bailout test)",
+  "In cases where we calculate points\noutside the set, we now need just a\nfinite number of iterations.",
+  "This also creates the colorful\nstripes around the set.",
+  "They are colored according to the\nnumber of iterations of orbits needed\nto fall in the bailout set.",
+]) {
+  await overlay.showCaption(text);
+}
+await sleep(1);
+
+// ---- Iterations ----
+
+await overlay.showCaption("Inside the set we still\nneed infinite numbers of calculations");
+await overlay.showCaption("The only way to do it is to interrupt\nthe calculations after a given\nnumber of iterations and\nuse the approximate results");
+await overlay.showCaption("The maximal number of iterations\ntherefore specifies how exact \nthe approximation will be.");
+
+xaos.setScene({
+  view: { x: 0, y: 0, span: 4 },
+  calculation: { maxIterations: 1 },
+  palette: { random: { algorithm: "xaos-0", seed: 156627207 } },
+});
+await overlay.showCaption("Without any iterations you would create\njust a circle with a radius of 2\n(because of the bailout condition)");
+const moreIterations = "Greater numbers of iterations makes\nmore exact approximations, but\nit takes much longer to calculate.";
+overlay.setCaption(moreIterations);
+await sleep(overlay.readingTime(moreIterations) + 0.1);
+for (const maxIterations of [2, 3, 4, 5, 8, 12, 18, 30, 170]) {
+  xaos.setCalculation({ maxIterations });
+  await sleep(0.1);
+}
+await sleep(0.9);
+
+// ---- Reaching the limit ----
+
+const wholeSet = { x: -0.75, y: 0, span: 2.5 };
+xaos.setScene({ view: wholeSet, palette: { preset: "xaos" } });
+await overlay.showCaption("XaoS, by default, calculates\n170 iterations.");
+
+const farIn = "In some areas you could zoom for a\nlong time without reaching this limit.";
+overlay.setCaption(farIn);
+await sleep(overlay.readingTime(farIn));
+await xaos.morphView(
+  { x: -1.9999999999999676, y: 1.2553e-14, span: 1.52374e-13 },
+  { duration: 10, easing: "linear" }
+);
+await xaos.waitComplete();
+
+xaos.setView(wholeSet);
+const inexact = "In other areas you get\ninexact results quite soon.";
+overlay.setCaption(inexact);
+await sleep(overlay.readingTime(inexact));
+await xaos.morphView(
+  { x: -1.26634765, y: -0.0442400569, span: 0.0000168041 },
+  { duration: 5, easing: "linear" }
+);
+const boring = "Images get quite boring\nwhen this happens.";
+overlay.setCaption(boring);
+await sleep(overlay.readingTime(boring));
+await xaos.waitComplete();
+
+xaos.setCalculation({ maxIterations: 400 });
+await overlay.showCaption("But after increasing the number\nof iterations, you will get lots of new\nand exciting details.");
+
+xaos.setScene({ view: wholeSet, calculation: { maxIterations: 170 } });
+overlay.hideFractal();
+await overlay.showCaption(
+  "Other fractals in XaoS are\ncalculated using different formulae\nand bailout tests, but the method\nis basically the same.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "So many calculations are required\nthat XaoS performs lots of\noptimizations.\n\nYou might want to read about\nthese in the documentation.",
+  { position: "center" }
+);
+overlay.clear();
+overlay.showFractal();

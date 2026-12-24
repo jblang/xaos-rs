@@ -19,16 +19,21 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Linear-RGB temporal exponential moving average (EMA) motion blur filter.
+//! Temporal exponential moving average (EMA) motion blur filter.
 //!
-//! Accumulates frames in exact linear sRGB rather than gamma-encoded sRGB so
-//! trails blend smoothly without darkening or banding.
+//! Blends the stored sRGB values, not linear light, so trails fade like XaoS's. It keeps
+//! fractions of a level, which XaoS rounds away in every frame.
 
-use crate::palette::oklab::{linear_to_srgb, srgb_to_linear};
-use crate::palette::{pack_rgb, TrueColor};
+use crate::palette::{pack_rgb, unpack_rgb, TrueColor};
 use crate::zoom::WorkerPool;
 
 use super::{FilterId, ImageFilter, MotionBlurConfig};
+
+/// The channels as stored, without converting them to linear light, because XaoS blends them so.
+#[inline(always)]
+fn channels(c: TrueColor) -> [f32; 3] {
+    unpack_rgb(c).map(f32::from)
+}
 
 #[derive(Clone, Copy)]
 enum FrameTime {
@@ -155,11 +160,7 @@ impl MotionBlurFilter {
             pool.par_chunks_mut(&mut self.accum[..len], width, |y, row| {
                 let src_row = &src[y * width..][..width];
                 for (acc, &c) in row.iter_mut().zip(src_row.iter()) {
-                    *acc = [
-                        srgb_to_linear(((c >> 16) & 0xFF) as u8),
-                        srgb_to_linear(((c >> 8) & 0xFF) as u8),
-                        srgb_to_linear((c & 0xFF) as u8),
-                    ];
+                    *acc = channels(c);
                 }
             });
             dst[..len].copy_from_slice(&self.last_src[..len]);
@@ -175,11 +176,7 @@ impl MotionBlurFilter {
             pool.par_chunks_mut(&mut self.accum[..len], width, |y, row| {
                 let src_row = &src[y * width..][..width];
                 for (acc, &c) in row.iter_mut().zip(src_row.iter()) {
-                    *acc = [
-                        srgb_to_linear(((c >> 16) & 0xFF) as u8),
-                        srgb_to_linear(((c >> 8) & 0xFF) as u8),
-                        srgb_to_linear((c & 0xFF) as u8),
-                    ];
+                    *acc = channels(c);
                 }
             });
             dst[..len].copy_from_slice(&self.last_src[..len]);
@@ -200,18 +197,19 @@ impl MotionBlurFilter {
                     .zip(dst_row.iter_mut())
                     .zip(src_row.iter())
                 {
-                    let nr = acc[0] * keep + srgb_to_linear(((c >> 16) & 0xFF) as u8) * alpha;
-                    let ng = acc[1] * keep + srgb_to_linear(((c >> 8) & 0xFF) as u8) * alpha;
-                    let nb = acc[2] * keep + srgb_to_linear((c & 0xFF) as u8) * alpha;
-                    *acc = [nr, ng, nb];
-                    *out = pack_rgb(linear_to_srgb(nr), linear_to_srgb(ng), linear_to_srgb(nb));
+                    let color = channels(c);
+                    for (sum, value) in acc.iter_mut().zip(color) {
+                        *sum = *sum * keep + value * alpha;
+                    }
+                    let [r, g, b] = acc.map(|sum| (sum + 0.5) as u8);
+                    *out = pack_rgb(r, g, b);
                 }
             },
         );
         true
     }
 
-    /// Applies time-based linear-RGB EMA convergence matching XaoS `blur.cpp`
+    /// Applies time-based EMA convergence matching XaoS `blur.cpp`
     /// (`tau ≈ 0.20s`, full settle snap at `4 * tau ≈ 0.80s` for default `decay = 0.55`).
     pub fn apply_image_dt(
         &mut self,
@@ -262,11 +260,7 @@ impl MotionBlurFilter {
             pool.par_chunks_mut(&mut self.accum[..len], width, |y, row| {
                 let src_row = &src[y * width..][..width];
                 for (acc, &c) in row.iter_mut().zip(src_row.iter()) {
-                    *acc = [
-                        srgb_to_linear(((c >> 16) & 0xFF) as u8),
-                        srgb_to_linear(((c >> 8) & 0xFF) as u8),
-                        srgb_to_linear((c & 0xFF) as u8),
-                    ];
+                    *acc = channels(c);
                 }
             });
             self.last_src.resize(len, 0);
@@ -301,11 +295,7 @@ impl MotionBlurFilter {
             pool.par_chunks_mut(&mut self.accum[..len], width, |y, row| {
                 let src_row = &src[y * width..][..width];
                 for (acc, &c) in row.iter_mut().zip(src_row.iter()) {
-                    *acc = [
-                        srgb_to_linear(((c >> 16) & 0xFF) as u8),
-                        srgb_to_linear(((c >> 8) & 0xFF) as u8),
-                        srgb_to_linear((c & 0xFF) as u8),
-                    ];
+                    *acc = channels(c);
                 }
             });
             dst[..len].copy_from_slice(&src[..len]);
@@ -322,11 +312,7 @@ impl MotionBlurFilter {
             pool.par_chunks_mut(&mut self.accum[..len], width, |y, row| {
                 let src_row = &src[y * width..][..width];
                 for (acc, &c) in row.iter_mut().zip(src_row.iter()) {
-                    *acc = [
-                        srgb_to_linear(((c >> 16) & 0xFF) as u8),
-                        srgb_to_linear(((c >> 8) & 0xFF) as u8),
-                        srgb_to_linear((c & 0xFF) as u8),
-                    ];
+                    *acc = channels(c);
                 }
             });
             dst[..len].copy_from_slice(&src[..len]);
@@ -348,11 +334,12 @@ impl MotionBlurFilter {
                     .zip(dst_row.iter_mut())
                     .zip(src_row.iter())
                 {
-                    let nr = acc[0] * keep + srgb_to_linear(((c >> 16) & 0xFF) as u8) * alpha;
-                    let ng = acc[1] * keep + srgb_to_linear(((c >> 8) & 0xFF) as u8) * alpha;
-                    let nb = acc[2] * keep + srgb_to_linear((c & 0xFF) as u8) * alpha;
-                    *acc = [nr, ng, nb];
-                    *out = pack_rgb(linear_to_srgb(nr), linear_to_srgb(ng), linear_to_srgb(nb));
+                    let color = channels(c);
+                    for (sum, value) in acc.iter_mut().zip(color) {
+                        *sum = *sum * keep + value * alpha;
+                    }
+                    let [r, g, b] = acc.map(|sum| (sum + 0.5) as u8);
+                    *out = pack_rgb(r, g, b);
                 }
             },
         );

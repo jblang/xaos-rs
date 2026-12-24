@@ -56,6 +56,13 @@ impl JsonValue {
         out
     }
 
+    /// Serializes this value on one line as a JavaScript literal, such as `{ span: 2.5 }`.
+    pub fn to_script_string(&self) -> String {
+        let mut out = String::new();
+        self.write_script(&mut out);
+        out
+    }
+
     pub fn as_object(&self) -> Option<&[(String, JsonValue)]> {
         match self {
             Self::Object(entries) => Some(entries),
@@ -104,6 +111,34 @@ impl JsonValue {
         match self {
             Self::Array(items) => Some(items),
             _ => None,
+        }
+    }
+
+    fn write_script(&self, out: &mut String) {
+        match self {
+            Self::Array(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    out.push_str(if i > 0 { ", " } else { "" });
+                    item.write_script(out);
+                }
+                out.push(']');
+            }
+            Self::Object(entries) if entries.is_empty() => out.push_str("{}"),
+            Self::Object(entries) => {
+                for (i, (key, value)) in entries.iter().enumerate() {
+                    out.push_str(if i > 0 { ", " } else { "{ " });
+                    if !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphabetic()) {
+                        out.push_str(key);
+                    } else {
+                        write_json_string(out, key);
+                    }
+                    out.push_str(": ");
+                    value.write_script(out);
+                }
+                out.push_str(" }");
+            }
+            _ => self.write_pretty(out, 0),
         }
     }
 

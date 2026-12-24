@@ -168,6 +168,17 @@ impl PaletteSpec {
             self.interpolation,
         )
     }
+
+    /// Builds a palette of at most 256 colors, inside color included, without blending.
+    pub fn build_limited(&self) -> TrueColorPalette {
+        TrueColorPalette::from_gradient_stops(
+            self.interior_rgb,
+            &self.stops,
+            self.lut_size.min(super::generate::XAOS_LIMITED_ENTRIES - 1),
+            self.interpolation,
+        )
+        .with_steps(true)
+    }
 }
 
 /// Precomputed truecolor lookup table mapping iteration counts to packed `0x00RRGGBB` values.
@@ -178,10 +189,14 @@ impl PaletteSpec {
 pub struct TrueColorPalette {
     colors: Vec<TrueColor>,
     cycle_len: u32,
+    /// Entries after which the colors repeat. Smaller than `cycle_len` only in the default palette.
+    pattern_len: u32,
     /// Lemire fastmod multiplier `ceil(2^64 / cycle_len)` for division-free `% cycle_len`.
     fastmod_m: u64,
-    /// `true` only on legacy XaoS 65k procedural palettes that use `>> 8` scaling in `SmoothLog`.
+    /// `true` only on XaoS's palettes of about 65k entries, which use `>> 8` scaling in `SmoothLog`.
     xaos_65k_scaling: bool,
+    /// `true` when colors never blend between entries, as in XaoS's 256-color palettes.
+    stepped: bool,
 }
 
 impl TrueColorPalette {
@@ -204,12 +219,7 @@ impl TrueColorPalette {
         let stop_count = stops.len();
         if stop_count == 0 {
             let colors = vec![0x0000_0000, 0x00FF_FFFF];
-            return Self {
-                colors,
-                cycle_len: 1,
-                fastmod_m: Self::compute_fastmod(1),
-                xaos_65k_scaling: false,
-            };
+            return Self::from_raw_colors(colors);
         }
 
         let seg = segment_size.max(1);
@@ -250,13 +260,7 @@ impl TrueColorPalette {
             colors.push(0x0000_0000);
         }
         colors[0] = 0x0000_0000;
-        let cycle_len = (colors.len() - 1) as u32;
-        Self {
-            colors,
-            cycle_len,
-            fastmod_m: Self::compute_fastmod(cycle_len),
-            xaos_65k_scaling: false,
-        }
+        Self::from_raw_colors(colors)
     }
 
     /// Builds a smooth cyclic palette from arbitrary positioned [`GradientStop`]s.
@@ -269,12 +273,7 @@ impl TrueColorPalette {
         let interior = pack_rgb(interior_rgb[0], interior_rgb[1], interior_rgb[2]);
         if stops.is_empty() || lut_size == 0 {
             let colors = vec![interior, 0x00FF_FFFF];
-            return Self {
-                colors,
-                cycle_len: 1,
-                fastmod_m: Self::compute_fastmod(1),
-                xaos_65k_scaling: false,
-            };
+            return Self::from_raw_colors(colors);
         }
 
         let size = lut_size.clamp(1, 65_536);
@@ -283,12 +282,7 @@ impl TrueColorPalette {
             let mut colors = Vec::with_capacity(size + 1);
             colors.push(interior);
             colors.resize(size + 1, ext);
-            return Self {
-                colors,
-                cycle_len: size as u32,
-                fastmod_m: Self::compute_fastmod(size as u32),
-                xaos_65k_scaling: false,
-            };
+            return Self::from_raw_colors(colors);
         }
 
         let mut sorted: Vec<GradientStop> = stops
@@ -341,13 +335,7 @@ impl TrueColorPalette {
             colors.push(pack_rgb(r, g, b));
         }
 
-        let cycle_len = size as u32;
-        Self {
-            colors,
-            cycle_len,
-            fastmod_m: Self::compute_fastmod(cycle_len),
-            xaos_65k_scaling: false,
-        }
+        Self::from_raw_colors(colors)
     }
 
     /// Circularly shifts exterior palette entries by `steps` (keeping interior fixed at index `0`).
@@ -369,8 +357,10 @@ impl TrueColorPalette {
         Self {
             colors,
             cycle_len: self.cycle_len,
+            pattern_len: self.pattern_len,
             fastmod_m: self.fastmod_m,
             xaos_65k_scaling: self.xaos_65k_scaling,
+            stepped: self.stepped,
         }
     }
 
@@ -385,6 +375,39 @@ impl TrueColorPalette {
     pub(crate) fn with_xaos_65k_scaling(mut self, enabled: bool) -> Self {
         self.xaos_65k_scaling = enabled;
         self
+    }
+
+    /// Returns whether positions between two entries take the lower one instead of a blend.
+    #[inline(always)]
+    pub fn is_stepped(&self) -> bool {
+        self.stepped
+    }
+
+    #[inline]
+    pub(crate) fn with_steps(mut self, stepped: bool) -> Self {
+        self.stepped = stepped;
+        self
+    }
+
+    /// Blends entries at a position already wrapped into `[0, cycle_len)`.
+    #[inline(always)]
+    pub(crate) fn blend_wrapped(&self, pos: f32) -> TrueColor {
+        let cycle_u = self.cycle_len as usize;
+        let i0 = (pos as usize).min(cycle_u - 1);
+        if self.stepped {
+            return self.colors[i0 + 1];
+        }
+        let i1 = if i0 + 1 < cycle_u { i0 + 1 } else { 0 };
+        let t = (pos - i0 as f32).clamp(0.0, 1.0);
+        let w = (t * 256.0) as u32;
+        let inv = 256 - w;
+
+        let c0 = self.colors[i0 + 1];
+        let c1 = self.colors[i1 + 1];
+        let r = ((((c0 >> 16) & 0xff) * inv + ((c1 >> 16) & 0xff) * w) >> 8) as u8;
+        let g = ((((c0 >> 8) & 0xff) * inv + ((c1 >> 8) & 0xff) * w) >> 8) as u8;
+        let b = (((c0 & 0xff) * inv + (c1 & 0xff) * w) >> 8) as u8;
+        pack_rgb(r, g, b)
     }
 
     /// Returns the RGB triple of exterior entry `idx` (wrapping modulo `cycle_len`).
@@ -404,41 +427,51 @@ impl TrueColorPalette {
         Self {
             colors,
             cycle_len,
+            pattern_len: cycle_len,
             fastmod_m: Self::compute_fastmod(cycle_len),
             xaos_65k_scaling: false,
+            stepped: false,
         }
     }
 
-    /// Builds XaoS's default smooth palette (`mkdefaultpalette` / `mksmooth` in `palette.cpp`).
+    /// Builds XaoS's default palette (`mkdefaultpalette` in `palette.cpp`) for true color.
+    ///
+    /// The 31 stops repeat until all 65,534 entries are used, so the colors repeat after 248
+    /// entries. The size still matters: `smooth log` depends on it, and negative positions count
+    /// back from the end.
     pub fn xaos_default() -> Self {
-        let seg = DEFAULT_SEGMENT_SIZE;
+        Self::xaos_default_with_entries(super::generate::XAOS_TRUECOLOR_ENTRIES)
+            .with_xaos_65k_scaling(true)
+    }
+
+    /// The default palette in 256 colors, without blending.
+    pub fn xaos_default_limited() -> Self {
+        Self::xaos_default_with_entries(super::generate::XAOS_LIMITED_ENTRIES).with_steps(true)
+    }
+
+    fn xaos_default_with_entries(max_entries: usize) -> Self {
         let n = DEFAULT_STOPS.len();
-        let mut colors = Vec::with_capacity(n * seg + 1);
-        for i in 0..n {
-            let c0 = DEFAULT_STOPS[i];
-            let c1 = DEFAULT_STOPS[(i + 1) % n];
-            let mut r = c0[0] as f32;
-            let mut g = c0[1] as f32;
-            let mut b = c0[2] as f32;
-            let rs = (c1[0] as i32 as f32 - r) / seg as f32;
-            let gs = (c1[1] as i32 as f32 - g) / seg as f32;
-            let bs = (c1[2] as i32 as f32 - b) / seg as f32;
-            for _ in 0..seg {
-                colors.push(pack_rgb(
-                    r.clamp(0.0, 255.0) as u8,
-                    g.clamp(0.0, 255.0) as u8,
-                    b.clamp(0.0, 255.0) as u8,
-                ));
-                r += rs;
-                g += gs;
-                b += bs;
+        let segments = (max_entries + 3) / DEFAULT_SEGMENT_SIZE;
+        let mut colors = Vec::with_capacity(max_entries);
+        for i in 0..segments {
+            // The last segment returns to the first stop and leaves two entries unused.
+            let last = i + 1 == segments;
+            let steps = if last { max_entries - colors.len() - 2 } else { DEFAULT_SEGMENT_SIZE };
+            let start = DEFAULT_STOPS[i % n];
+            let end = DEFAULT_STOPS[if last { 0 } else { (i + 1) % n }];
+            let mut rgb = start.map(f32::from);
+            let delta: [f32; 3] =
+                core::array::from_fn(|c| (end[c] as f32 - rgb[c]) / steps as f32);
+            for _ in 0..steps {
+                colors.push(pack_rgb(rgb[0] as u8, rgb[1] as u8, rgb[2] as u8));
+                for (value, step) in rgb.iter_mut().zip(delta) {
+                    *value += step;
+                }
             }
         }
-        // Match XaoS `mksmooth` wrapping so `colors.len() == 31 * 8 + 1 == 249` (`cycle_len == 248`)
-        // with `colors[0]` interior black and `colors[248]` wrapping back to `DEFAULT_STOPS[0]`.
-        let wrap = DEFAULT_STOPS[0];
-        colors.push(pack_rgb(wrap[0], wrap[1], wrap[2]));
-        Self::from_raw_colors(colors)
+        let mut palette = Self::from_raw_colors(colors);
+        palette.pattern_len = palette.cycle_len.min((n * DEFAULT_SEGMENT_SIZE) as u32);
+        palette
     }
 
     /// High-contrast blue-white-amber cyclic palette.
@@ -475,6 +508,12 @@ impl TrueColorPalette {
         self.cycle_len as usize
     }
 
+    /// Number of outside entries to show in a preview. The default palette repeats after 248.
+    #[inline]
+    pub fn pattern_len(&self) -> usize {
+        self.pattern_len as usize
+    }
+
     /// Division-free Lemire fastmod computing `iter as usize % self.cycle_len()`.
     #[inline(always)]
     pub(crate) fn fast_mod_cycle(&self, iter: u32) -> usize {
@@ -492,12 +531,6 @@ impl TrueColorPalette {
     }
 
     /// Maps an exterior escape iteration count to a packed truecolor pixel.
-    /// Unchecked-wrap lookup for an already-wrapped exterior index `0..cycle_len`.
-    #[inline(always)]
-    pub(crate) fn exterior_raw(&self, wrapped_idx: usize) -> TrueColor {
-        self.colors[wrapped_idx + 1]
-    }
-
     #[inline(always)]
     pub fn exterior(&self, iterations: u32) -> TrueColor {
         self.colors[self.fast_mod_cycle(iterations) + 1]
@@ -514,11 +547,12 @@ impl TrueColorPalette {
         if sample.is_interior() {
             return self.colors[0];
         }
-        let cycle_u = self.cycle_len as usize;
         let cycle_f = self.cycle_len as f32;
         let base_idx = self.fast_mod_cycle(sample.iter);
         let frac = if smooth { sample.smooth_frac } else { 0.0 };
-        let mut pos = base_idx as f32 + frac + wrapped_phase;
+        // Stepped palettes rotate by whole entries.
+        let phase = if self.stepped { wrapped_phase.floor() } else { wrapped_phase };
+        let mut pos = base_idx as f32 + frac + phase;
         if pos >= cycle_f {
             pos -= cycle_f;
             if pos >= cycle_f {
@@ -526,18 +560,7 @@ impl TrueColorPalette {
             }
         }
 
-        let i0 = (pos as usize).min(cycle_u - 1);
-        let i1 = if i0 + 1 < cycle_u { i0 + 1 } else { 0 };
-        let t = (pos - i0 as f32).clamp(0.0, 1.0);
-        let w = (t * 256.0) as u32;
-        let inv = 256 - w;
-
-        let c0 = self.colors[i0 + 1];
-        let c1 = self.colors[i1 + 1];
-        let r = ((((c0 >> 16) & 0xff) * inv + ((c1 >> 16) & 0xff) * w) >> 8) as u8;
-        let g = ((((c0 >> 8) & 0xff) * inv + ((c1 >> 8) & 0xff) * w) >> 8) as u8;
-        let b = (((c0 & 0xff) * inv + (c1 & 0xff) * w) >> 8) as u8;
-        pack_rgb(r, g, b)
+        self.blend_wrapped(pos)
     }
 
     /// Maps a [`FractalSample`] to packed RGB with optional continuous smoothing and phase shift.

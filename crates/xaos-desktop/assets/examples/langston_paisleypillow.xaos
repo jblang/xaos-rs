@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Paisleypillow",
+    "author": "Langston",
+    "description": "Converted from XaoS examples/Langston/paisleypillow.xpf"
+  },
+  "formula": "mandel",
+  "julia": null,
+  "plane": "mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "-1.0396579104786746313",
+    "y": "0.34832155577651026376",
+    "span": 1.1763593571467723e-16,
+    "spanY": 1.189911884302841e-16
+  },
+  "rotation": {
+    "angle": 122.83999999999999,
+    "speed": 0,
+    "quality": "exact"
+  },
+  "calculation": {
+    "maxIterations": 3530,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "smooth",
+    "inside": "zero",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "random": {
+      "algorithm": "xaos-0",
+      "seed": 427368893
+    },
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": {
+      "mode": "adaptive",
+      "contrastThreshold": 0.08
+    },
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

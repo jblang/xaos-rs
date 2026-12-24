@@ -533,6 +533,7 @@ When required by the active coloring mode, the engine retains final orbit coordi
 
 - **13 exterior modes:** `Iter`, `IterPlusReal`, `IterPlusImag`, `IterPlusRealDivImag`, `IterPlusAll`, `BinaryDecomposition`, `Biomorphs`, `Potential`, `ColorDecomposition`, `Smooth`, `SmoothLog`, `TrueColor`, `DistanceEst` (plus optional multiplicative `de_shading`).
 - **11 interior modes:** `Zero`, `ZMag`, `DecompositionLike`, `RealDivImag`, `AbsDiff`, `CosMag`, `MagCosRealSq`, `SinRealSqMinusImagSq`, `AtanProduct`, `Squares`, `TrueColor`.
+- **`Potential`:** The palette position is $16 \sqrt{\ln \lvert z \rvert^2 / \text{iter}}$. Points that escape at once divide by zero, and there it gives the same colors as XaoS on ARM processors. XaoS on x86 converts such numbers differently.
 - **14 direct `TrueColor` mappings:** Trigonometric and polynomial RGB functions over $(z_r, z_i, c_r, c_i)$ matching XaoS `docalc.cpp` with finite clamping.
 
 ### Division-free modular palette wrapping (Lemire fastmod)
@@ -546,7 +547,9 @@ Wrapping iteration counts modulo cycle length $L$ avoids integer division using 
 ### Perceptual interpolation and procedural palettes
 
 - **Gradient interpolation:** Stops blend in sRGB (the default), linear RGB or Oklch. Oklch interpolates hue along the shortest angular arc for perceptually even lightness and saturation. `.pal` import preserves line 0 as `interior_rgb` on 31-stop XaoS files.
-- **Legacy XaoS generators (`Xaos0`, `Xaos1`, `Xaos2`):** Replicate `XaoS/src/util/palette.cpp`'s exact LCG PRNG (`state = (state * 1_103_515_245 + 12_345) & 0x00ff_ffff`), segment counts, parity rules, and HSV generation (clamping channels to `0..=255` rather than wrapping) over 65k-entry LUTs, or 255 entries in C256 mode.
+- **Legacy XaoS generators (`Xaos0`, `Xaos1`, `Xaos2`):** Replicate `XaoS/src/util/palette.cpp`'s exact LCG PRNG (`state = (state * 1_103_515_245 + 12_345) & 0x00ff_ffff`), segment counts, parity rules, and HSV generation (including the 8-bit wraparound of bright colors in `Xaos2`) over 65k-entry LUTs.
+- **XaoS default palette:** Repeats its 31 stops over 65,534 entries. The colors repeat after 248 entries, but the full size matters to `SmoothLog` and to modes with negative positions.
+- **Limited palettes:** With `limitColors`, a palette has at most 256 entries and colors never blend between them, like XaoS's `palette` filter. In random palettes, the first color is also the inside color.
 - **Modern `OklchHarmonic`:** Uses a deterministic `SplitMix64` PRNG across complementary, split-complementary, triadic, or analogous hue templates with alternating dark-valley / bright-peak lightness bands for guaranteed contrast.
 
 For palette LUT layout, `SampleAux` allocation, `OnceLock` sRGB decoding, Lemire/fixed-point blend code, and $O(N + S)$ gradient stop construction, see [coloring and filter fast paths](architecture.md#coloring-and-filter-fast-paths).
@@ -585,7 +588,7 @@ With `depth_bits = max(1, zoom_factor).log2()`:
 \text{target} = \mathrm{clamp}\!\left(\mathrm{base\_min} + 40 \cdot \mathrm{depth\_bits} + 0.2 \cdot \mathrm{depth\_bits}^2,\ \mathrm{base\_min},\ \mathrm{max\_cap}\right)
 ```
 
-Defaults are `DEFAULT_BASE_MIN_ITER = 1_000`, `DEFAULT_MAX_ITER_CAP = 50_000`, and manual bias multiplier `0.25x..=8.0x`. Passive updates fire with asymmetric hysteresis when `target > current + current / 4` (`+25%`) or `target < current - current / 3` (`-33%`).
+Defaults are `DEFAULT_BASE_MIN_ITER = 1_000`, `DEFAULT_MAX_ITER_CAP = 50_000`, and manual bias multiplier `0.25x..=8.0x`. The cap applies to the automatic limit only. A manual limit can be up to `MAX_ITERATION_LIMIT = 2_000_000`, which bounds the memory a deep zoom reserves. Passive updates fire with asymmetric hysteresis when `target > current + current / 4` (`+25%`) or `target < current - current / 3` (`-33%`).
 
 ## Sample and image filters
 
@@ -596,15 +599,15 @@ Effects separate into two stages connected by a bidirectional coordinate mapping
 
 | Filter | Stage | Principle |
 | --- | --- | --- |
-| **Edge detection** | Sample | `Xaos1` marks pixels differing from any 4-neighbor; `Xaos2` marks only pixels higher than a neighbor, treating interior as height `0`, for thinner lines; `Sobel` computes weighted Scharr gradient magnitude over log-potential height. |
-| **Emboss** | Sample | Builds a surface normal from finite differences of log-potential height and applies diffuse light from direction $\theta$ at a fixed elevation. |
+| **Edge detection** | Sample | `Xaos1` marks pixels whose palette entry differs from any 4-neighbor; `Xaos2` marks only those with a higher entry than a neighbor, treating interior as entry `0`, for thinner lines. Both use the entries of the current coloring mode; `Sobel` computes weighted Scharr gradient magnitude over log-potential height. |
+| **Emboss** | Sample | Gray relief from XaoS. Points get one of 8 gray heights from the current coloring mode, blended in smooth modes. The result is $128$ plus the height 4 pixels away in direction $\theta$ minus the height here, times the strength. With edge detection on, only the edges have a height. |
 | **Starfield** | Sample | Maps a deterministic per-pixel hash against wrapped exterior iteration `(iter % 255) + 1` (preventing deep-zoom star saturation) over a black sky. |
 | **3D heightfield** | Sample | Front-to-back column occlusion projection anchored at bottom row `y = H - 1`, shaded via Blinn-Phong diffuse and specular reflection from finite-difference surface normals. |
-| **Stereogram (SIRDS)** | Sample | Single-image random-dot stereogram enforcing eye-separation constraints via union-find (`left < right => same[left] = right`), forcing divisor `1` and exact analytic rotation so horizontal scanlines remain fusible. |
+| **Stereogram (SIRDS)** | Sample | Single-image random-dot stereogram as in XaoS, at half resolution. Each dot copies the one a separation to its left, which depends on the palette entry, the eye distance and the size of the view. Dots without a partner get a random dark blue. Forces divisor `1` and exact analytic rotation so horizontal scanlines remain fusible. |
 | **Dynamic resolution** | Mapping + Image | Selects an interactive downsampling divisor (`1`, `2`, `4`) with bilinear upscaling. The divisor doubles when average frame time passes 1.15× the target and halves after 4 frames below 0.55×. |
 | **Antialiasing** | Sample + Resolve | `Adaptive` samples a 2×2 grid only where a pixel's color channels differ from a 4-neighbor or an interior edge crosses. `Ssaa2x2` / `Ssaa4x4` sample every pixel. Subpixels average in **linear RGB** to avoid dark fringe artifacts. |
-| **Rotation** | Mapping / Image | `ExactAnalytic` rotates coordinates directly during iteration with zero resampling blur; `FastBilinear` / Catmull-Rom `FastBicubic` evaluate an even-aligned overscanned square $\lceil \sqrt{w^2 + h^2} \rceil + 2$ and resample back. |
-| **Motion blur** | Image | Exponential temporal accumulation in **linear RGB**, with a time constant of $0.2 \cdot \text{decay} / 0.55$ seconds, clamped to 0.04–0.6 s. It snaps to the final image after 4 time constants, and resets on hard invalidation, resize, or formula/mode/plane changes. |
+| **Rotation** | Mapping / Image | `ExactAnalytic` rotates coordinates directly during iteration with zero resampling blur; `FastBilinear` / Catmull-Rom `FastBicubic` evaluate an even-aligned overscanned square $\lceil \sqrt{w^2 + h^2} \rceil + 2$ and resample back. Once a script morphs the angle, the studio plays exact rotation as `FastBilinear` until the script ends, since each new angle would otherwise reset the frame. Exports are unaffected. |
+| **Motion blur** | Image | Exponential temporal accumulation of the stored sRGB values, as in XaoS, with a time constant of $0.2 \cdot \text{decay} / 0.55$ seconds, clamped to 0.04–0.6 s. It snaps to the final image after 4 time constants, and resets on hard invalidation, resize, or formula/mode/plane changes. |
 
 For cache tiling, fused linear-RGB passes, skipped-filter logic, and slice validation details, see [coloring and filter fast paths](architecture.md#coloring-and-filter-fast-paths).
 

@@ -1,0 +1,79 @@
+// What's new in 3.0?
+// Based on XaoS tutorial/new30.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption("What's new in version 3.0?", { position: "center" });
+await overlay.showCaption("1. Speedups", { position: "center", duration: 5 });
+await overlay.showCaption(
+  "The main calculation loops\nare now unrolled and\ndo periodicity checking.",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "New images are calculated using\nboundary detection,",
+  { position: "center" }
+);
+await overlay.showCaption("so calculating new images\nis now much faster.", { position: "center" });
+await overlay.showCaption(
+  "For example, calculation\nof the Mandelbrot set at\n1,000,000 iterations...",
+  { position: "center" }
+);
+
+overlay.setCaption("calculating...", { position: "center" });
+await xaos.waitComplete();
+
+xaos.setCalculation({ maxIterations: 1000000 });
+overlay.showFractal();
+await overlay.showCaption("finished.", { position: "center" });
+
+overlay.hideFractal();
+await overlay.showCaption(
+  "XaoS has a heuristic that\nautomatically disables periodicity\nchecking when it doesn't expect the\ncalculated point to be inside the set\n(when all surrounding points aren't).",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "Also the main zooming routines\nhave been optimized so zooming is\napproximately twice as fast.",
+  { position: "center" }
+);
+
+xaos.setCalculation({ maxIterations: 170 });
+await overlay.showCaption("XaoS now reaches 130FPS\non my 130Mhz Pentium.", { position: "center" });
+await sleep(3);
+
+// ---- The new modes and filters ----
+
+await overlay.showCaption("2. Filters.", { position: "center", duration: 5 });
+await playTutorial("shared/filters");
+await sleep(2);
+
+overlay.hideFractal();
+await sleep(1);
+await overlay.showCaption("3. Nine out-coloring modes.", { position: "center", duration: 5 });
+await playTutorial("shared/outcoloring");
+await sleep(2);
+
+overlay.hideFractal();
+await sleep(1);
+await overlay.showCaption("4. New in-coloring modes.", { position: "center", duration: 5 });
+await playTutorial("shared/incoloring");
+await sleep(2);
+
+overlay.hideFractal();
+await sleep(1);
+await overlay.showCaption("5. True-color coloring modes.", { position: "center", duration: 5 });
+await playTutorial("shared/true-color");
+await sleep(2);
+
+overlay.hideFractal();
+await sleep(1);
+await overlay.showCaption("6. Animation save/replay.", { position: "center", duration: 5 });
+await playTutorial("shared/animations");
+
+await overlay.showCaption(
+  "And many other enhancements, such\nas image rotation, better palette\ngeneration...  See the ChangeLog for\na complete list of changes.",
+  { position: "center" }
+);
+
+overlay.clear();

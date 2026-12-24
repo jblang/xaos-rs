@@ -42,7 +42,7 @@ where $\delta_{z_0}$ is the user-configurable `z0_offset` (default $0 + 0i$).
 
 > **Note on XaoS initialization swaps:** Four kernels (`newton`, `newton4`, `octo`, `mlambda`) swap $(z_{\text{init}}, p)$ on entry to match upstream `XaoS/src/engine/formulas.cpp`. Each formula section below states the resulting effective $(z_0, c)$ or $(z_0, \lambda)$ directly.
 
-Custom user-defined formulas (`xaos.setUserFormula`) are declared in the [type declarations](../types/xaos.d.ts) and planned for a future release; see the [XaoS User Formulas Wiki](https://github.com/xaos-project/XaoS/wiki/User-Formulas) for upstream background.
+Custom user-defined formulas are [planned](plans/user-formula-compiler.md) for a future release; see the [XaoS User Formulas Wiki](https://github.com/xaos-project/XaoS/wiki/User-Formulas) for upstream background.
 
 ## Plane transforms
 
@@ -60,7 +60,7 @@ Before evaluation, `PlaneTransform` maps each viewport coordinate $\mu = x + iy$
 
 ## Formula summary
 
-IDs match the `shortname` strings accepted by `.xaos.json` scenes and `xaos.setFormula(...)`. Perturbation requires the `mu` plane and $\delta_{z_0} = 0$. Boundary tracing (`btrace`) requires the `mu` plane and Parameter mode. Periodicity detection runs only in Parameter mode without perturbation, so a "Yes" has no effect in a Julia default view.
+IDs match the `shortname` strings accepted by saved positions and `xaos.selectFormula(...)`. Perturbation requires the `mu` plane and $\delta_{z_0} = 0$. Boundary tracing (`btrace`) requires the `mu` plane and Parameter mode. Periodicity detection runs only in Parameter mode without perturbation, so a "Yes" has no effect in a Julia default view.
 
 | ID | Display Name | Category | Default Mode (Seed) | Default $R^2$ | Perturb + BLA | Analytic DE | `btrace` | Periodicity | Smooth Mode |
 | --- | --- | --- | --- | --- | :---: | :---: | :---: | :---: | --- |

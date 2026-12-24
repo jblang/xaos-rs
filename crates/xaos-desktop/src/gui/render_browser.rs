@@ -80,6 +80,7 @@ impl RenderWorker {
                 stats: FrameStats::default(),
                 frame_ms: 0.0,
                 has_pending_work: false,
+                calculation_pending: false,
                 interrupted: true,
                 autopilot_score: None,
             });

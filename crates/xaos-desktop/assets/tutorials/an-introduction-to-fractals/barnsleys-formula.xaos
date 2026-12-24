@@ -1,0 +1,143 @@
+// Barnsley's formula
+// Based on XaoS tutorial/barnsley.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption("An introduction to fractals\n\nChapter 5-Barnsley's formula", { position: "center", duration: 5 });
+
+xaos.setScene({
+  formula: "barnsley",
+  view: { x: 0, y: 0, span: 2.5 },
+  palette: { random: { algorithm: "xaos-0", seed: 1686618586 } },
+});
+overlay.showFractal();
+await overlay.showCaption("Another formula\nintroduced by Michael Barnsley");
+await overlay.showCaption("generates this strange fractal.");
+await overlay.showCaption("It is not very interesting\nto explore,");
+
+// ---- A square box around a point ----
+
+function boxSides(center, radius) {
+  const [left, right] = [center.re - radius, center.re + radius];
+  const [bottom, top] = [center.im - radius, center.im + radius];
+  const corners = [
+    { re: left, im: bottom },
+    { re: left, im: top },
+    { re: right, im: top },
+    { re: right, im: bottom },
+  ];
+  return corners.map((from, i) => ({ from, to: corners[(i + 1) % 4] }));
+}
+
+function addBox(center, radius, color) {
+  return boxSides(center, radius).map((side) => overlay.addLine({ ...side, color }));
+}
+
+function morphBox(box, center, radius, duration) {
+  return Promise.all(
+    boxSides(center, radius).map((side, i) => box[i].morphTo(side, { duration, easing: "linear" }))
+  );
+}
+
+// ---- Julia sets ----
+
+const radius = 0.03;
+const box = addBox({ re: 0, im: 0 }, 0);
+let seed = { re: 1.00109011628, im: -0.625 };
+xaos.setJuliaPreview(seed);
+await morphBox(box, seed, radius, 1);
+await overlay.showCaption("but it has beautiful Julias!");
+
+for (const [re, im] of [
+  [1.0327, 0.5],
+  [0.3582, 1.237],
+  [-0.3582, 1.237],
+  [-1.0327, 0.65],
+  [-1.1591, -0.6125],
+]) {
+  seed = { re, im };
+  await Promise.all([
+    xaos.morphJulia(seed, { duration: 2, easing: "linear" }),
+    morphBox(box, seed, radius, 2),
+  ]);
+}
+await morphBox(box, seed, 0, 1);
+overlay.clearLines();
+
+await overlay.showCaption("It is interesting because it has\na \"crystalline\" structure,");
+await overlay.showCaption("rather than the \"organic\"\nstructure found in many other\nfractals.");
+
+xaos.setJuliaPreview(null);
+xaos.setScene({
+  julia: { re: 1.048510174419, im: -0.041666666667 },
+  plane: "inv-mu",
+  view: { x: -0.1884, y: -0.202, span: 7.146 },
+  calculation: { maxIterations: 311 },
+  coloring: { outside: "iter+real" },
+  palette: { random: { algorithm: "xaos-0", seed: 1183407127 } },
+});
+await sleep(3);
+
+for (const scene of [
+  {
+    julia: { re: -1.047292833013, im: -0.087398343635 },
+    view: { x: -0.1851, y: -0.09928, span: 7.507 },
+    calculation: { maxIterations: 170 },
+    coloring: { outside: "iter" },
+    palette: { random: { algorithm: "xaos-0", seed: 25997414 } },
+    filters: { edge: { mode: "xaos2" } },
+  },
+  {
+    julia: { re: 0.826176068905, im: -0.592504503108 },
+    plane: "mu",
+    view: { x: -0.5141, y: 0.2394, span: 1.84 },
+    calculation: { maxIterations: 54 },
+    coloring: { inside: "zmag" },
+    palette: { random: { algorithm: "xaos-2", seed: 558734359 } },
+    filters: { edge: false },
+  },
+  {
+    julia: { re: -1.022165697674, im: -0.0625 },
+    plane: "inv-mu",
+    view: { x: -0.78537, y: 0.20149, span: 0.43535 },
+    rotation: { angle: 50 },
+    calculation: { maxIterations: 33 },
+    palette: { random: { algorithm: "xaos-1", seed: 1355057888 } },
+  },
+  {
+    julia: { re: 0.582054512727, im: 0.835926265805 },
+    plane: "lambda",
+    view: { x: 1.009, y: 0.04757, span: 2.973 },
+    rotation: { angle: -45 },
+    calculation: { maxIterations: 50 },
+    palette: { random: { algorithm: "xaos-1", seed: 1808462409 } },
+  },
+  {
+    julia: { re: 0.005439029119, im: -1.009145143506 },
+    plane: "inv-mu",
+    view: { x: 1.0166, y: -0.015562, span: 0.55972 },
+    rotation: { angle: 0 },
+    calculation: { maxIterations: 38 },
+    coloring: { inside: "decomposition" },
+    palette: { random: { algorithm: "xaos-2", seed: 2052922397 } },
+  },
+]) {
+  xaos.setScene(scene);
+  await sleep(3);
+}
+
+// ---- The second formula ----
+
+xaos.setScene({
+  formula: "barnsley2",
+  julia: null,
+  plane: "mu",
+  view: { x: 0, y: 0, span: 2.5 },
+  calculation: { maxIterations: 170 },
+  coloring: { inside: "zero" },
+  palette: { random: { algorithm: "xaos-0", seed: 1686618586 } },
+});
+await overlay.showCaption("Michael Barnsley has also introduced\nother formulas.");
+await overlay.showCaption("One of them generates this fractal.");

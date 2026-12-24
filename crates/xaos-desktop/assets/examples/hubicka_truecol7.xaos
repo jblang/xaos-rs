@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Truecol7",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/truecol7.xpf"
+  },
+  "formula": "barnsley",
+  "julia": {
+    "re": "0.61070761175562445042",
+    "im": "-1.0807214554975420139"
+  },
+  "plane": "inv-mu-minus-feigenbaum",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "1.963",
+    "y": "-0.02066",
+    "span": 3.813
+  },
+  "rotation": {
+    "angle": -90.95799999999997,
+    "speed": 0,
+    "quality": "exact"
+  },
+  "calculation": {
+    "maxIterations": 14,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter",
+    "inside": "truecolor",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "products",
+    "distanceShading": false
+  },
+  "palette": {
+    "random": {
+      "algorithm": "xaos-2",
+      "seed": 890748090
+    },
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

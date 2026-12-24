@@ -1,0 +1,30 @@
+// Whole story: an introduction to fractals
+// Based on XaoS tutorial/fractal.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+for (const name of [
+  "introduction",
+  "mandelbrot-set",
+  "julia-set",
+  "higher-power-mandelbrots",
+  "newtons-method",
+  "barnsleys-formula",
+  "phoenix",
+  "octo",
+  "magnet",
+]) {
+  await playTutorial(`an-introduction-to-fractals/${name}`);
+}
+
+overlay.hideFractal();
+await overlay.showCaption("The end.", { position: "center", duration: 4 });
+await overlay.showCaption(
+  "The introduction to fractals\nwas done by Jan Hubicka in July 1997\nand later modified and updated\nfor new versions of XaoS\n\nCorrections by:\nTim Goodwin <tgoodwin@cygnus.co.uk>\nand\nDavid Meleedy <dmm@skepsis.com>\nand\nNix <nix@esperi.demon.co.uk>",
+  { position: "center" }
+);
+await overlay.showCaption(
+  "Please visit xaos.sourceforge.net\nto download XaoS for yourself.\n\nThank You",
+  { position: "center" }
+);
+xaos.reset();
+overlay.showFractal();

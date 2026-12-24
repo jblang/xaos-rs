@@ -32,7 +32,10 @@ pub mod threed;
 
 use core::f64::consts::TAU;
 
-use crate::palette::{FractalSample, SampleAux, TrueColor};
+use crate::palette::{
+    color_sample, palette_continuous, palette_entry, palette_position, unpack_rgb, ColoringSpec,
+    FractalSample, InColorMode, OutColorMode, SampleAux, TrueColor, TrueColorPalette,
+};
 use crate::viewport::ComplexRect;
 use crate::zoom::{WorkerPool, ZoomEngine};
 
@@ -177,7 +180,10 @@ impl Default for ThreeDConfig {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StereogramConfig {
     pub enabled: bool,
+    /// Shift between the images of both eyes for infinitely distant points. XaoS assumes 8.5 cm,
+    /// which is 340 pixels at its default pixel size.
     pub eye_separation_px: f32,
+    /// Scales the depth between palette entries. 1 is XaoS's depth.
     pub depth_scale: f32,
     pub seed: u32,
 }
@@ -186,8 +192,8 @@ impl Default for StereogramConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            eye_separation_px: 120.0,
-            depth_scale: 0.35,
+            eye_separation_px: 340.0,
+            depth_scale: 1.0,
             seed: 1,
         }
     }
@@ -349,6 +355,16 @@ impl FilterConfig {
         self.stereogram.enabled && !self.threed.enabled
     }
 
+    /// Returns `true` when a sample filter replaces the fractal's colors, which makes
+    /// antialiasing them pointless.
+    #[inline]
+    pub fn replaces_colors(&self) -> bool {
+        self.uses_stereogram()
+            || self.starfield.enabled
+            || self.emboss.enabled
+            || (self.edge.enabled && self.edge.mode != EdgeMode::Sobel)
+    }
+
     pub fn set_enabled(&mut self, id: FilterId, enabled: bool) {
         match id {
             FilterId::Edge => self.edge.enabled = enabled,
@@ -422,10 +438,74 @@ pub struct SampleBufferView<'a> {
     pub samples: &'a [FractalSample],
     pub aux: Option<&'a SampleAux>,
     pub max_iterations: u32,
-    pub interior_color: TrueColor,
+    pub coloring: ColoringSpec,
+    pub palette: &'a TrueColorPalette,
+    pub palette_phase: f32,
+    /// Size of the view in the complex plane: the smaller of width and height.
+    pub view_size: f64,
+    /// Screen pixels per sample along each axis, above 1 while the resolution is reduced.
+    pub pixel_scale: usize,
 }
 
 impl<'a> SampleBufferView<'a> {
+    #[inline(always)]
+    pub fn interior_color(&self) -> TrueColor {
+        self.palette.interior()
+    }
+
+    /// See [`palette_entry`].
+    #[inline(always)]
+    pub(crate) fn entry(&self, idx: usize, cycle: u32, xaos_log: bool) -> u32 {
+        palette_entry(
+            self.samples[idx],
+            self.aux.map(|aux| aux.get(idx)),
+            &self.coloring,
+            self.max_iterations,
+            cycle,
+            xaos_log,
+        )
+    }
+
+    /// The gray level XaoS draws a point with in a gray palette whose entries are `step` apart.
+    ///
+    /// Entries blend, except between the last one and the inside. True color modes have no
+    /// entries, so they give the brightness of their color.
+    #[inline(always)]
+    pub(crate) fn gray(&self, idx: usize, cycle: u32, step: u32) -> u32 {
+        let sample = self.samples[idx];
+        let aux = self.aux.map(|aux| aux.get(idx));
+        let true_color = if sample.is_interior() {
+            self.coloring.in_mode == InColorMode::TrueColor
+        } else {
+            self.coloring.out_mode == OutColorMode::TrueColor
+        };
+        if true_color {
+            let color =
+                color_sample(self.palette, sample, aux, &self.coloring, self.max_iterations, 0.0);
+            let [r, g, b] = unpack_rgb(color);
+            // XaoS exchanges red and blue here.
+            return (b as u32 * 76 + g as u32 * 151 + r as u32 * 29) >> 8;
+        }
+        let position =
+            palette_position(sample, aux, &self.coloring, self.max_iterations, cycle, true);
+        let entry = position as u32;
+        let next = if entry >= cycle { 1 } else { entry + 1 };
+        let weight = ((position - entry as f64) * 256.0) as u32;
+        (next * step * weight + entry * step * (256 - weight)) >> 8
+    }
+
+    /// The unblended color of an entry of the active palette, after color cycling.
+    #[inline(always)]
+    pub(crate) fn entry_color(&self, entry: u32) -> TrueColor {
+        if entry == 0 {
+            return self.interior_color();
+        }
+        let phase = self
+            .palette_phase
+            .rem_euclid(self.palette.cycle_len() as f32);
+        palette_continuous(self.palette, (entry - 1) as f32, phase)
+    }
+
     /// Returns a continuous scalar height/potential at linear pixel index `idx`
     /// (`max_iterations` for interior points matching XaoS `3d.cpp`/`stereogram.cpp`,
     /// and `iter + smooth_frac` for exterior points).
@@ -855,12 +935,12 @@ impl FilterPipeline {
         pool: &WorkerPool,
     ) {
         let overwrites_pixels = self.config.uses_stereogram() || self.config.starfield.enabled;
-        let need_edge = !overwrites_pixels && self.config.edge.enabled;
         let need_emboss = !overwrites_pixels && self.config.emboss.enabled;
+        // Emboss draws the edges itself, because it replaces their colors.
+        let need_edge = !overwrites_pixels && !need_emboss && self.config.edge.enabled;
         let need_threed = self.config.threed.enabled;
-        let need_log_heights = (need_edge && self.config.edge.mode == EdgeMode::Sobel)
-            || need_emboss
-            || need_threed;
+        let need_log_heights =
+            (need_edge && self.config.edge.mode == EdgeMode::Sobel) || need_threed;
         let log_heights = if need_log_heights {
             if let Some(len) = view.width.checked_mul(view.height) {
                 compute_log_height_plane(view, &mut self.log_height_buf, pool);
@@ -882,9 +962,9 @@ impl FilterPipeline {
             );
         }
         if need_emboss {
-            EmbossFilter(self.config.emboss).apply_samples_with_heights(
+            EmbossFilter(self.config.emboss).apply_with_edges(
                 view,
-                log_heights,
+                &self.config.edge,
                 pixels,
                 &mut self.scratch,
                 pool,
@@ -939,7 +1019,7 @@ impl FilterPipeline {
     /// 1. Settled AA (`Adaptive` / `Ssaa2x2` / `Ssaa4x4`) or raw `engine.pixels()`
     /// 2. Sample-space filters (`Edge`, `Emboss`, `Starfield`, `ThreeD`/`Stereogram`)
     /// 3. Geometric image stage (`Rotate` bilinear/bicubic + `DynamicRes` upscale)
-    /// 4. Temporal linear-RGB `MotionBlur`
+    /// 4. Temporal `MotionBlur`
     pub fn apply_full_frame(
         &mut self,
         engine: &ZoomEngine,
@@ -1038,8 +1118,10 @@ impl FilterPipeline {
 
         self.render_buf.resize(r_len, 0);
 
-        let overwrites_pixels = self.config.uses_stereogram() || self.config.starfield.enabled;
-        let aa_stats = if self.config.antialias.enabled && !interactive && !overwrites_pixels {
+        let aa_stats = if self.config.antialias.enabled
+            && !interactive
+            && !self.config.replaces_colors()
+        {
             engine.supersample_pixels_with_mask(
                 rect,
                 &self.config.antialias,
@@ -1062,7 +1144,11 @@ impl FilterPipeline {
             samples: engine.samples(),
             aux: engine.aux(),
             max_iterations: engine.spec().max_iterations,
-            interior_color: engine.palette().interior(),
+            coloring: engine.coloring(),
+            palette: engine.palette(),
+            palette_phase: engine.palette_phase(),
+            view_size: 2.0 * rect.half_width.min(rect.half_height),
+            pixel_scale: mapping.dyn_res_divisor.max(1),
         };
         let mut render_buf = core::mem::take(&mut self.render_buf);
         self.apply_sample_stage(&view, &mut render_buf, pool);
@@ -1488,7 +1574,11 @@ mod tests {
             samples: engine.samples(),
             aux: engine.aux(),
             max_iterations: 200,
-            interior_color: engine.palette().interior(),
+            coloring: engine.coloring(),
+            palette: engine.palette(),
+            palette_phase: 0.0,
+            view_size: 2.0,
+            pixel_scale: 1,
         };
         let base_px = engine.pixels().to_vec();
 
@@ -1574,7 +1664,7 @@ mod tests {
     }
 
     #[test]
-    fn motion_blur_converges_in_linear_rgb_and_resets_cleanly() {
+    fn motion_blur_blends_stored_colors_converges_and_resets_cleanly() {
         let (w, h) = (32usize, 24usize);
         let pool = WorkerPool::new(4);
         let frame_a = vec![pack_rgb(20, 40, 220); w * h];
@@ -1587,6 +1677,15 @@ mod tests {
         });
         blur.apply_image(w, h, &frame_a, &mut out, &pool);
         assert_eq!(out[0], frame_a[0]);
+
+        // Like XaoS, it blends the stored values, so every channel covers the same share.
+        blur.apply_image(w, h, &frame_b, &mut out, &pool);
+        let share = |c: usize| {
+            let [a, b, got] = [frame_a[0], frame_b[0], out[0]].map(|p| unpack_rgb(p)[c] as f32);
+            (got - a) / (b - a)
+        };
+        assert!(share(0) > 0.1 && share(0) < 0.9, "got {}", share(0));
+        assert!((share(0) - share(1)).abs() < 0.01 && (share(0) - share(2)).abs() < 0.01);
 
         for _ in 0..24 {
             blur.apply_image(w, h, &frame_b, &mut out, &pool);
@@ -1762,7 +1861,11 @@ mod tests {
             samples: &samples,
             aux: None,
             max_iterations: 100,
-            interior_color: 0,
+            coloring: ColoringSpec::legacy_iter(),
+            palette: &TrueColorPalette::xaos_default(),
+            palette_phase: 0.0,
+            view_size: 2.0,
+            pixel_scale: 1,
         };
         // Start from bright magenta so any preserved background pixels fail clearly.
         let mut pixels = vec![0x00FF_00FF; w * h];
@@ -1797,13 +1900,18 @@ mod tests {
 
         let bg = 0x00FF_FFFF;
         let ext_color = 0x0011_88CC;
+        let palette = TrueColorPalette::from_raw_colors(vec![bg, ext_color]);
         let view = SampleBufferView {
             width: w,
             height: h,
             samples: &samples,
             aux: None,
             max_iterations: 100,
-            interior_color: bg,
+            coloring: ColoringSpec::legacy_iter(),
+            palette: &palette,
+            palette_phase: 0.0,
+            view_size: 2.0,
+            pixel_scale: 1,
         };
         let mut pixels = vec![ext_color; w * h];
         let mut scratch = Vec::new();
@@ -1840,7 +1948,11 @@ mod tests {
             samples: &samples,
             aux: None,
             max_iterations: 100,
-            interior_color: 0,
+            coloring: ColoringSpec::legacy_iter(),
+            palette: &TrueColorPalette::xaos_default(),
+            palette_phase: 0.0,
+            view_size: 2.0,
+            pixel_scale: 1,
         };
         assert!(
             view.continuous_height((h / 2) * w + w / 2) > view.continuous_height(0),
@@ -1863,6 +1975,97 @@ mod tests {
         assert_ne!(pixels[(h - 1) * w], 0);
     }
 
+    fn filter_view<'a>(
+        samples: &'a [FractalSample],
+        aux: Option<&'a SampleAux>,
+        palette: &'a TrueColorPalette,
+        out_mode: OutColorMode,
+        width: usize,
+    ) -> SampleBufferView<'a> {
+        SampleBufferView {
+            width,
+            height: samples.len() / width,
+            samples,
+            aux,
+            max_iterations: 100,
+            coloring: ColoringSpec {
+                out_mode,
+                ..ColoringSpec::legacy_iter()
+            },
+            palette,
+            palette_phase: 0.0,
+            view_size: 2.0,
+            pixel_scale: 1,
+        }
+    }
+
+    #[test]
+    fn emboss_blends_the_gray_heights_of_xaos() {
+        let palette = TrueColorPalette::xaos_default();
+        let sample = |iter, smooth_frac| FractalSample { iter, smooth_frac };
+        let samples = [
+            FractalSample::interior(),
+            sample(0, 0.0),
+            sample(2, 0.5),
+            sample(6, 0.5),
+            sample(7, 0.0),
+        ];
+        let gray = |mode| {
+            let view = filter_view(&samples, None, &palette, mode, samples.len());
+            (0..samples.len()).map(|i| view.gray(i, 7, 32)).collect::<Vec<_>>()
+        };
+        // Entry 7 blends with entry 1, and eight iterations are one round.
+        assert_eq!(gray(OutColorMode::Smooth), [0, 32, 112, 128, 32]);
+        assert_eq!(gray(OutColorMode::Iter), [0, 32, 96, 224, 32]);
+
+        // A step down and to the right is darker by the height difference, everything else is 128.
+        let (w, h) = (16, 16);
+        let mut samples = vec![sample(2, 0.0); w * h];
+        for row in samples.chunks_exact_mut(w).skip(8) {
+            row.fill(sample(1, 0.0));
+        }
+        let view = filter_view(&samples, None, &palette, OutColorMode::Smooth, w);
+        let mut pixels = vec![0; w * h];
+        EmbossFilter(EmbossConfig {
+            enabled: true,
+            ..EmbossConfig::default()
+        })
+        .apply_samples(&view, &mut pixels, &mut Vec::new(), &WorkerPool::new(2));
+        for (y, row) in pixels.chunks_exact(w).enumerate() {
+            let level = if (4..8).contains(&y) { 96 } else { 128 };
+            assert!(row.iter().all(|&c| c == pack_rgb(level, level, level)), "row {y}");
+        }
+    }
+
+    #[test]
+    fn xaos_edges_follow_the_coloring_mode() {
+        let palette = TrueColorPalette::xaos_default();
+        let (w, h) = (8, 8);
+        // Equal iterations, with the orbit above the axis on the right half.
+        let samples = vec![FractalSample::exterior_discrete(5); w * h];
+        let mut aux = SampleAux::new();
+        aux.ensure_len(w * h);
+        for (idx, z_im) in aux.z_im.iter_mut().enumerate() {
+            *z_im = if idx % w < 4 { -3.0 } else { 3.0 };
+        }
+        let edges = |mode| {
+            let view = filter_view(&samples, Some(&aux), &palette, mode, w);
+            let mut pixels = vec![0; w * h];
+            EdgeFilter(EdgeConfig {
+                enabled: true,
+                mode: EdgeMode::Xaos1,
+                strength: 1.0,
+            })
+            .apply_samples(&view, &mut pixels, &mut Vec::new(), &WorkerPool::new(1));
+            pixels[3 * w..4 * w].to_vec()
+        };
+        assert_eq!(edges(OutColorMode::Iter), [palette.interior(); 8]);
+        let mut expected = [palette.interior(); 8];
+        expected[3] = palette.exterior(5);
+        expected[4] = palette.exterior(95);
+        assert_eq!(edges(OutColorMode::BinaryDecomposition), expected);
+    }
+
     #[test]
     fn phase3_edge_xaos1_symmetric_and_starfield_wrap() {
         let w = 5;
@@ -1875,11 +2078,17 @@ mod tests {
             samples: &samples,
             aux: None,
             max_iterations: 100,
-            interior_color: 0,
+            coloring: ColoringSpec::legacy_iter(),
+            palette: &TrueColorPalette::xaos_default(),
+            palette_phase: 0.0,
+            view_size: 2.0,
+            pixel_scale: 1,
         };
         let mut pixels = vec![0x00FF_FFFFu32; w * h];
         let mut scratch = Vec::new();
         let pool = WorkerPool::new(1);
+        let edge_color = view.palette.exterior(5);
+        assert_ne!(edge_color, view.interior_color());
         EdgeFilter(EdgeConfig {
             enabled: true,
             mode: EdgeMode::Xaos1,
@@ -1887,8 +2096,8 @@ mod tests {
         })
         .apply_samples(&view, &mut pixels, &mut scratch, &pool);
         // Vertical neighbors (2,1) and (2,3) MUST now be detected as edges symmetrically.
-        assert_eq!(pixels[w + 2], 0x00FF_FFFF);
-        assert_eq!(pixels[3 * w + 2], 0x00FF_FFFF);
+        assert_eq!(pixels[w + 2], edge_color);
+        assert_eq!(pixels[3 * w + 2], edge_color);
 
         // Starfield wraps high exterior iterations instead of saturating to ~99% static.
         let deep_samples = vec![FractalSample::exterior_discrete(255 * 100); 64 * 64];
@@ -1898,7 +2107,11 @@ mod tests {
             samples: &deep_samples,
             aux: None,
             max_iterations: 50_000,
-            interior_color: 0,
+            coloring: ColoringSpec::legacy_iter(),
+            palette: &TrueColorPalette::xaos_default(),
+            palette_phase: 0.0,
+            view_size: 2.0,
+            pixel_scale: 1,
         };
         let mut sf_pixels = vec![0u32; 64 * 64];
         StarfieldFilter(StarfieldConfig {
@@ -1926,7 +2139,11 @@ mod tests {
             samples: &samples,
             aux: None,
             max_iterations: 100,
-            interior_color: 0,
+            coloring: ColoringSpec::legacy_iter(),
+            palette: &TrueColorPalette::xaos_default(),
+            palette_phase: 0.0,
+            view_size: 2.0,
+            pixel_scale: 1,
         };
         let mut pixels = vec![0x00C0_8040u32; w * h];
         let mut scratch = Vec::new();

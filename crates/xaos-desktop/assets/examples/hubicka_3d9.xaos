@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "3D9",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/3d9.xpf"
+  },
+  "formula": "octo",
+  "julia": null,
+  "plane": "inv-mu-minus-feigenbaum",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "1.201",
+    "y": "-0.03054",
+    "span": 2.5
+  },
+  "rotation": {
+    "angle": -97.32000000000001,
+    "speed": 0,
+    "quality": "exact"
+  },
+  "calculation": {
+    "maxIterations": 170,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter",
+    "inside": "zero",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "preset": "xaos",
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": {
+      "height": 0.35,
+      "elevation": 35,
+      "azimuth": 40,
+      "shininess": 24
+    },
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

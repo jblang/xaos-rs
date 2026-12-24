@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Julia4",
+    "author": "Hubicka",
+    "description": "Converted from XaoS examples/Hubicka/julia4.xpf"
+  },
+  "formula": "mandel",
+  "julia": {
+    "re": "0.25739678786865861942",
+    "im": "-0.0010321602685012846797"
+  },
+  "plane": "inv-mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "-0.75055175079211811084",
+    "y": "3.8688352662098150318",
+    "span": 238.52819218580206
+  },
+  "rotation": {
+    "angle": 51.516,
+    "speed": 0,
+    "quality": "exact"
+  },
+  "calculation": {
+    "maxIterations": 640,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter",
+    "inside": "zero",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "random": {
+      "algorithm": "xaos-2",
+      "seed": 238464747
+    },
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

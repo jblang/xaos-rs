@@ -7,14 +7,20 @@ use std::{
 use xaos_core::{
     bigfixed::BigFixed,
     filters::EdgeMode,
+    fractal::FormulaId,
     nav::SessionState,
     overlay::OverlayScene,
     scene::{SceneFile, SceneMeta},
     viewport::Viewport,
 };
-use xaos_desktop::export::{
-    export_image, png_io, tiled::TiledRenderer, ImageExportOptions, ProgressUpdate,
+use xaos_desktop::{
+    export::{export_image, png_io, tiled::TiledRenderer, ImageExportOptions, ProgressUpdate},
+    files::FractalFile,
 };
+
+fn read_png(path: &std::path::Path) -> SceneFile {
+    FractalFile::open_position(path).unwrap().content
+}
 
 fn scene() -> SceneFile {
     let mut state = SessionState::default();
@@ -57,7 +63,7 @@ fn png_deep_scene_unicode_metadata_roundtrip_and_srgb_16bit() {
         &ignore,
     )
     .unwrap();
-    let restored = png_io::read_scene_from_png(&path).unwrap();
+    let restored = read_png(&path);
     assert_eq!(scene.to_json(), restored.to_json());
     assert!(scene
         .state
@@ -300,7 +306,7 @@ fn animation_is_deterministic_deduplicates_and_resumes_after_cancellation() {
         ..Default::default()
     };
     let script =
-        "await sleep(0.5); await xaos.setView({x: String(-0.6 + Math.random()*0.01), y: String(Date.now()/10000), span: 2}); await sleep(0.5);";
+        "await sleep(0.5); xaos.setView({x: String(-0.6 + Math.random()*0.01), y: String(Date.now()/10000), span: 2}); await sleep(0.5);";
     let cancel = AtomicBool::new(false);
     let report = export_animation(&first, &scene(), script, &options, &cancel, &ignore).unwrap();
     assert!(report.deduplicated_frames > 0);
@@ -373,6 +379,51 @@ fn animation_is_deterministic_deduplicates_and_resumes_after_cancellation() {
 
 #[cfg(feature = "scripting")]
 #[test]
+fn animations_show_the_julia_preview_in_the_top_left_corner() {
+    use xaos_desktop::export::anim::{export_animation, AnimExportOptions};
+    let temp = tempfile::tempdir().unwrap();
+    let options = AnimExportOptions {
+        image: ImageExportOptions {
+            width: 48,
+            height: 32,
+            tile_size: 32,
+            ..options()
+        },
+        fps: 10.0,
+        ..Default::default()
+    };
+    // Mandel3 draws the preview quickly, Newton 4 with the normal renderer.
+    for formula in ["mandel3", "newton4"] {
+        let dir = temp.path().join(formula);
+        let script = format!(
+            "xaos.selectFormula('{formula}'); await sleep(0.3);
+             xaos.setJuliaPreview({{ re: 0.4, im: 0.3 }}); await sleep(0.3);
+             xaos.setJuliaPreview({{ re: -0.5, im: 0.5 }}); await sleep(0.3);
+             xaos.setJuliaPreview(null); await sleep(0.3);"
+        );
+        let cancel = AtomicBool::new(false);
+        export_animation(&dir, &scene(), &script, &options, &cancel, &ignore).unwrap();
+        let frame = |index: u32| {
+            let file = fs::File::open(dir.join(format!("frame{index:04}.png"))).unwrap();
+            let mut reader = png::Decoder::new(std::io::BufReader::new(file)).read_info().unwrap();
+            let mut bytes = vec![0; reader.output_buffer_size().unwrap()];
+            let info = reader.next_frame(&mut bytes).unwrap();
+            assert_eq!((info.width, info.height), (48, 32));
+            let pixel_size = bytes.len() / (48 * 32);
+            bytes.chunks_exact(pixel_size).map(<[u8]>::to_vec).collect::<Vec<_>>()
+        };
+        let [plain, first, second, after] = [1, 4, 7, 10].map(frame);
+        let differs = |a: &[Vec<u8>], b: &[Vec<u8>], in_corner: bool| {
+            (0..48 * 32).any(|i| (i % 48 < 16 && i / 48 < 16) == in_corner && a[i] != b[i])
+        };
+        assert!(differs(&plain, &first, true), "{formula}: the preview is missing");
+        assert!(differs(&first, &second, true), "{formula}: the preview ignores its seed");
+        assert!(!differs(&plain, &first, false) && !differs(&first, &second, false));
+        assert_eq!(plain, after, "{formula}: the preview stays");
+    }
+}
+
+#[test]
 fn resume_rebuilds_pixels_after_blur_is_disabled_and_the_view_changes() {
     use xaos_desktop::export::anim::{export_animation, AnimExportOptions};
     let temp = tempfile::tempdir().unwrap();
@@ -388,7 +439,7 @@ fn resume_rebuilds_pixels_after_blur_is_disabled_and_the_view_changes() {
         fps: 10.0,
         ..Default::default()
     };
-    let source = "await xaos.setFilter('blur',true); await sleep(0.2); await xaos.setFilter('blur',false); await xaos.setView({x:'0.3',y:'0.6',span:0.12}); await sleep(1);";
+    let source = "xaos.setFilters({motionBlur:true}); await sleep(0.2); xaos.setFilters({motionBlur:false}); xaos.setView({x:'0.3',y:'0.6',span:0.12}); await sleep(1);";
     let cancel = AtomicBool::new(false);
     let baseline = export_animation(&first, &scene(), source, &options, &cancel, &ignore).unwrap();
     let progress = |p: ProgressUpdate| {
@@ -431,7 +482,7 @@ fn resume_rebuilds_pixels_after_blur_is_disabled_and_the_view_changes() {
 fn low_fps_movies_use_full_virtual_time_for_motion_blur() {
     use xaos_desktop::export::anim::{export_animation, AnimExportOptions};
     let temp = tempfile::tempdir().unwrap();
-    let source = "await xaos.setFilter('blur',true); await sleep(0.1); await xaos.setView({x:'0.3',y:'0.6',span:0.12}); await xaos.waitComplete();";
+    let source = "xaos.setFilters({motionBlur:true}); await sleep(0.1); xaos.setView({x:'0.3',y:'0.6',span:0.12}); await xaos.waitComplete();";
     let cancel = AtomicBool::new(false);
     for fps in [1.0, 5.0, 30.0] {
         let directory = temp.path().join(format!("{fps}fps"));
@@ -464,10 +515,14 @@ fn mset_iteration_steps_wait_for_motion_blur_at_movie_frame_rates() {
     use xaos_desktop::export::anim::{export_animation, AnimExportOptions};
     let temp = tempfile::tempdir().unwrap();
     // Exercise the real opening, ending after its first six iteration steps.
-    let opening = include_str!("../assets/tutorials/mset.js")
-        .split_once("overlay.display();\nawait xaos.setMaxIterations(8);")
-        .expect("mset iteration sequence")
-        .0;
+    let tutorial = xaos_desktop::tutorials::find_tutorial("mset").unwrap();
+    let steps = "[2, 3, 4, 5, 6, 8, 10, 12, 14, 20, 30, 200]";
+    let (opening, _) = tutorial
+        .script
+        .split_once("xaos.setFilters({ edge: false });")
+        .expect("mset iteration sequence");
+    assert!(opening.contains(steps));
+    let opening = &opening.replace(steps, "[2, 3, 4, 5, 6]");
     let cancel = AtomicBool::new(false);
     for fps in [30.0, 60.0] {
         let directory = temp.path().join(format!("{fps}fps"));
@@ -485,9 +540,7 @@ fn mset_iteration_steps_wait_for_motion_blur_at_movie_frame_rates() {
             export_animation(&directory, &scene(), opening, &options, &cancel, &ignore).unwrap();
         let mut counts = [0; 7];
         for index in 0..report.frames {
-            let frame =
-                png_io::read_scene_from_png(&directory.join(format!("frame{index:04}.png")))
-                    .unwrap();
+            let frame = read_png(&directory.join(format!("frame{index:04}.png")));
             let iterations = frame.state.calculation.manual_max_iterations.unwrap() as usize;
             assert!((1..=6).contains(&iterations));
             counts[iterations] += 1;
@@ -502,6 +555,33 @@ fn mset_iteration_steps_wait_for_motion_blur_at_movie_frame_rates() {
             "held frames must reuse fractal samples"
         );
     }
+}
+
+#[cfg(feature = "scripting")]
+#[test]
+fn waiting_for_the_picture_ends_while_colors_cycle_under_motion_blur() {
+    use xaos_desktop::export::anim::{export_animation, AnimExportOptions};
+    let temp = tempfile::tempdir().unwrap();
+    let options = AnimExportOptions {
+        image: ImageExportOptions {
+            width: 32,
+            height: 24,
+            tile_size: 32,
+            ..options()
+        },
+        fps: 10.0,
+        max_frames: 40,
+        ..Default::default()
+    };
+    let script = "xaos.setFilters({ motionBlur: true });
+        xaos.setPalette({ cycleSpeed: 30 });
+        await sleep(0.5);
+        await xaos.waitComplete();
+        await sleep(0.5);";
+    let cancel = AtomicBool::new(false);
+    let report =
+        export_animation(temp.path(), &scene(), script, &options, &cancel, &ignore).unwrap();
+    assert!(report.frames < 20, "{} frames", report.frames);
 }
 
 #[cfg(feature = "scripting")]
@@ -522,7 +602,7 @@ fn temporal_resume_matches_uninterrupted_render_and_dedup_waits_for_convergence(
         ..Default::default()
     };
     let script =
-        "await sleep(0.2); await xaos.setView({x: '-1', y: '0.2', span: 0.3}); await xaos.waitComplete(); await sleep(1.5);";
+        "await sleep(0.2); xaos.setView({x: '-1', y: '0.2', span: 0.3}); await xaos.waitComplete(); await sleep(1.5);";
     let cancel = AtomicBool::new(false);
     let first = temp.path().join("first");
     let second = temp.path().join("second");
@@ -586,10 +666,41 @@ fn invalid_export_options_and_missing_metadata_fail_without_publishing_files() {
             .write_image_data(&[0, 0, 0])
             .unwrap();
     }
-    assert!(png_io::read_scene(std::io::Cursor::new(bytes))
-        .unwrap_err()
-        .contains("no xaos-json"));
-    assert!(png_io::read_scene(std::io::Cursor::new(b"not a PNG")).is_err());
+    let error = |bytes| png_io::read_scene(std::io::Cursor::new(bytes)).err().unwrap();
+    assert!(error(bytes).contains("doesn't contain a XaoS scene"));
+    error(b"not a PNG".to_vec());
+}
+
+/// XaoS leaves the kind of text to Qt, which depends on its length and characters.
+#[test]
+fn images_from_the_original_xaos_open_as_positions() {
+    const POSITION: &str = "; Automatically generated by XaoS 4.3.4\n(initstate)\n\
+        (formula 'octo)\n(view 0.5 0.25 0.125 0.125)\n";
+    let open = |keyword: &str, kind: usize, text: &str| {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        let (keyword, text) = (keyword.to_string(), text.to_string());
+        match kind {
+            0 => encoder.add_text_chunk(keyword, text),
+            1 => encoder.add_ztxt_chunk(keyword, text),
+            _ => encoder.add_itxt_chunk(keyword, text),
+        }
+        .unwrap();
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[0, 0, 0]).unwrap();
+        writer.finish().unwrap();
+        FractalFile::from_bytes(bytes, "image.png", &SessionState::default())
+    };
+    for kind in 0..3 {
+        let FractalFile::Position(scene) = open("Metadata", kind, POSITION).unwrap().content else {
+            panic!("not a position");
+        };
+        assert_eq!(scene.state.formula, FormulaId::Octo);
+        // Text that another program put there.
+        assert!(open("Metadata", kind, "Taken in Spain").is_err());
+        assert!(open("Comment", kind, POSITION).is_err());
+    }
 }
 
 #[cfg(feature = "extra-formats")]

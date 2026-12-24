@@ -1,0 +1,76 @@
+// Sierpinski Gasket, S.Carpet, Koch Snowflake
+// Based on XaoS tutorial/classic.xaf
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+xaos.reset();
+xaos.setCalculation({ maxIterations: 170, bailoutSquared: 4 });
+overlay.hideFractal();
+await overlay.showCaption(
+  "Sierpinski Gasket, S.Carpet,\nKoch Snowflake",
+  { position: "center", duration: 5 }
+);
+
+xaos.setScene({
+  formula: "sier",
+  julia: { re: 0.5, im: 0.8660254 },
+  view: { x: 0.40571, y: 0.25007, span: 1.3406, spanY: 0.89436 },
+  rotation: { angle: 60.043 },
+  palette: { random: { algorithm: "xaos-1", seed: 504284649 } },
+  filters: { edge: { mode: "xaos2" } },
+});
+overlay.showFractal();
+await overlay.showCaption("This is the famous\nSierpinski Gasket fractal.", { duration: 3.5 });
+
+xaos.setFilters({ edge: false });
+await overlay.showCaption("And this is\nthe escape-time variant of it.", { duration: 3.5 });
+
+xaos.setScene({
+  julia: { re: 0, im: 1 },
+  view: { x: 0.5, y: 0.5, span: 1.5, spanY: 1 },
+  rotation: { angle: 0 },
+});
+await overlay.showCaption("You can change its shape by selecting", { duration: 3.5 });
+
+overlay.setCaption("another 'Julia seed'");
+await xaos.morphView(
+  { x: 0.5496221675, y: 0.316543832601, span: 4.30048e-8, spanY: 2.86699e-8 },
+  { duration: 8, easing: "linear" }
+);
+await sleep(2);
+
+xaos.setScene({
+  formula: "carpet",
+  julia: { re: 1, im: 1 },
+  view: { x: 0.5262, y: 0.5583, span: 1.16 },
+  palette: { random: { algorithm: "xaos-0", seed: 946083610 } },
+  filters: { edge: { mode: "xaos2" } },
+});
+await overlay.showCaption("This fractal is the Sierpinski Carpet.", { duration: 3.5 });
+
+xaos.setFilters({ edge: false });
+await overlay.showCaption("And here is its escape-time variant.", { duration: 3.5 });
+
+overlay.setCaption("This is famous, too.");
+await xaos.morphView(
+  { x: "0.7429239596791351", y: 0.357662405256179, span: 7.78397e-12, spanY: 7.72832e-12 },
+  { duration: 8, easing: "linear" }
+);
+await sleep(2);
+
+xaos.setScene({
+  formula: "koch",
+  julia: null,
+  view: { x: -0.1026, y: 0.04512, span: 2.437 },
+  palette: { random: { algorithm: "xaos-1", seed: 921212061 } },
+  filters: { motionBlur: true },
+});
+await overlay.showCaption("And finally, this is\nthe escape-time variant", { duration: 3.5 });
+
+overlay.setCaption("of the Koch Snowflake.");
+await xaos.morphView(
+  { x: 0.3920822, y: 0.5506665, span: 0.00234401 },
+  { duration: 7, easing: "linear" }
+);
+await sleep(2);
+
+overlay.clear();
