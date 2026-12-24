@@ -280,6 +280,58 @@ impl FormulaIr {
         mirrors[self.result as usize]
     }
 
+    /// The derivative with respect to `input`, holding the others fixed. `None` unless the
+    /// expression is a polynomial in it.
+    pub fn derivative(&self, input: Input) -> Option<Self> {
+        let depends = self.depending_on(&[input]);
+        let mut b = Builder::default();
+        // Each value, and its derivative if that isn't zero.
+        let mut map: Vec<(ValueId, Option<ValueId>)> = Vec::with_capacity(self.values.len());
+        for (v, depends) in self.values.iter().zip(depends) {
+            let value = b.push(v.op.map_operands(|o| map[o as usize].0));
+            let at = |o: ValueId| map[o as usize];
+            let slope = match v.op {
+                _ if !depends => None,
+                Op::Input(_) => Some(b.constant(Complex::ONE)),
+                Op::Add(x, y) => match (at(x).1, at(y).1) {
+                    (Some(dx), Some(dy)) => Some(b.push(Op::Add(dx, dy))),
+                    (dx, dy) => dx.or(dy),
+                },
+                Op::Sub(x, y) => match (at(x).1, at(y).1) {
+                    (Some(dx), Some(dy)) => Some(b.push(Op::Sub(dx, dy))),
+                    (dx, dy) => dx.or_else(|| dy.map(|dy| b.push(Op::Neg(dy)))),
+                },
+                Op::Neg(x) => at(x).1.map(|dx| b.push(Op::Neg(dx))),
+                Op::Mul(x, y) => {
+                    let ((x, dx), (y, dy)) = (at(x), at(y));
+                    let left = dx.map(|dx| b.times(dx, y));
+                    let right = dy.map(|dy| b.times(dy, x));
+                    match (left, right) {
+                        (Some(l), Some(r)) => Some(b.push(Op::Add(l, r))),
+                        (l, r) => l.or(r),
+                    }
+                }
+                Op::Div(x, y) if at(y).1.is_none() => {
+                    let y = at(y).0;
+                    at(x).1.map(|dx| b.push(Op::Div(dx, y)))
+                }
+                Op::Powi(x, 0) => at(x).1.and(None),
+                Op::Powi(x, k) if k > 0 => {
+                    let (x, dx) = at(x);
+                    let k_id = b.constant(Complex::real(f64::from(k)));
+                    let power = b.push(Op::Powi(x, k - 1));
+                    let outer = if k == 1 { k_id } else { b.times(k_id, power) };
+                    dx.map(|dx| b.times(dx, outer))
+                }
+                _ => return None,
+            };
+            map.push((value, slope));
+        }
+        let result = map[self.result as usize].1;
+        let result = result.unwrap_or_else(|| b.constant(Complex::ZERO));
+        Some(b.finish(result))
+    }
+
     /// Replaces integer powers with squarings and multiplications.
     pub fn expand_powers(&self) -> Self {
         let mut b = Builder::default();
@@ -428,6 +480,17 @@ impl Builder {
         self.values.push(Value { op, ty });
         self.known.insert(key, id);
         id
+    }
+
+    /// The product, without multiplying by one.
+    fn times(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        if self.as_constant(a) == Some(Complex::ONE) {
+            b
+        } else if self.as_constant(b) == Some(Complex::ONE) {
+            a
+        } else {
+            self.push(Op::Mul(a, b))
+        }
     }
 
     fn type_of(&self, op: Op) -> ValueType {

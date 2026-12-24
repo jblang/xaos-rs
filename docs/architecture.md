@@ -62,6 +62,7 @@ Four architectural invariants govern the codebase:
 | [fractal/symmetry.rs](../crates/xaos-core/src/fractal/symmetry.rs) | `SymmetrySpec::for_spec` declaring exact reflection axes and point symmetry across all 32 formulas, qualifying user formulas, 7 planes, `z0_offset`, and Julia seeds. |
 | [fractal/orbit.rs](../crates/xaos-core/src/fractal/orbit.rs) | `ReferenceOrbit`, live `BigFixed` endpoint for in-place extension, Julia `z_minus_z0` arrays, and the `BigFixedComplexScratch` and `ComplexOps` temporaries. |
 | [fractal/user_orbit.rs](../crates/xaos-core/src/fractal/user_orbit.rs) | `OrbitFormula`, and the reference orbit and pixel loop of polynomial user formulas. |
+| [fractal/user_jumps.rs](../crates/xaos-core/src/fractal/user_jumps.rs) | `JumpTable`, which skips steps in that loop. |
 | [fractal/perturbation.rs](../crates/xaos-core/src/fractal/perturbation.rs) | `PerturbationEvaluator` for 8 formulas (Parameter & Julia), Zhuoran rebasing, bidirectional rescaling, multi-lane loops, auxiliary and analytic DE versions, and `ExhaustionTracker`. |
 | [fractal/bla.rs](../crates/xaos-core/src/fractal/bla.rs) | Conformal `BlaTable` ($\mathbb{C}$) and non-conformal `RealBlaTable` ($\mathbb{R}^{2\times 2}$) flat level-indexed binary trees and query logic. |
 | [fractal/orbit_trace.rs](../crates/xaos-core/src/fractal/orbit_trace.rs) | Interactive single-point orbit tracer backing the live orbit overlay. |

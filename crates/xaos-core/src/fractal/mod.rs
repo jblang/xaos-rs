@@ -39,6 +39,7 @@ mod perturbation;
 pub mod plane;
 mod standard;
 pub mod symmetry;
+mod user_jumps;
 mod user_orbit;
 
 #[cfg(test)]

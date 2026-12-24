@@ -49,9 +49,10 @@ You can also [write your own formula](user-guide.md#write-your-own-formula). See
 
 The formula ID `user` stands for a formula written in the language of the original XaoS. It has two expressions: the **formula** computes the next $z$, and the **initial value** computes the first one. The defaults are `(abs(re(z))+i*abs(im(z)))^2+c` and `0`. An orbit escapes when $\lvert z \rvert^2$ reaches the bailout, 4 by default, or is no longer a number.
 
-User formulas work in every plane, in Julia mode and with every coloring mode except distance estimation. They have no boundary tracing.
+User formulas work in every plane, in Julia mode and with every coloring mode. Distance estimation needs a formula with deep zoom, as described below. User formulas have no boundary tracing.
 
-A user formula has deep zoom if both expressions use only `z`, `c`, constants, `+`, `-`, `*`, positive integer powers and division by constants. As for `mandel`, the plane must be `mu` and the offset zero. High powers can exceed the limit on the number of terms: `z^9+c` has deep zoom, `z^60+c` doesn't. Deep views are accurate but much slower than those of built-in formulas.
+A user formula has deep zoom if both expressions use only `z`, `c`, constants, `+`, `-`, `*`, positive integer powers and division by constants. As for `mandel`, the plane must be `mu` and the offset zero. High powers can exceed the limit on the number of terms: `z^9+c` has deep zoom, `z^60+c` doesn't. Deep views are accurate but several times slower than those of built-in formulas.
+
 A formula mirrors across the real axis, which saves time, if all its constants are real and it uses only arithmetic, integer powers, `re`, `abs`, `rabs`, `exp`, and trigonometric and hyperbolic functions other than inverses. The initial value must meet the same conditions, and so must the plane, offset and Julia seed as for `mandel`.
 
 | Element | Meaning |
@@ -71,7 +72,7 @@ A formula mirrors across the real axis, which saves time, if all its constants a
 
 Upper and lower case are the same. Arguments are separated by `,` or `;`. A sign at the start or after `(`, `*`, `/` or `^` belongs to the number that follows, so `-2^2` is 4 but `-z^2` is `-(z^2)`. `0^0` is 1, and any other power of zero is 0.
 
-If the initial value is empty, the orbit starts at `c` plus `z0_offset`. In Julia mode it always starts at the pixel.
+If the initial value is empty, the orbit starts at `c` plus `z0_offset`. The built-in Mandelbrot formulas start there too. With `0`, `z^2+c` draws the same shapes, but each point takes one more step, which shifts the colors. In Julia mode it always starts at the pixel.
 
 Most XaoS formulas give the same image. These differ on purpose:
 

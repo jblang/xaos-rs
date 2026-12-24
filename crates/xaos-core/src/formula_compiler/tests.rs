@@ -686,3 +686,64 @@ fn formula_speed() {
         println!("{line}");
     }
 }
+
+#[test]
+fn derivatives_match_finite_differences() {
+    let c = Complex::new(-0.4, 0.55);
+    let z = Complex::new(0.3, -0.7);
+    for text in [
+        "z^2+c",
+        "c*z*(1-z)",
+        "z^3/3-(c^2-z)*(2-i)+c^3",
+        "-(z-c)^5+z^1+z^0",
+        "sqr(z)*sqr(c)-c",
+        "3",
+    ] {
+        let formula = compile(text);
+        let value = |program: &Program, z: Complex, c: Complex| {
+            let (z, c) = (Lanes::<1>::splat(z), Lanes::splat(c));
+            program.evaluate(z, z, c, Lanes::ZERO, 1).get(0)
+        };
+        for input in [Input::Z, Input::C] {
+            let slope = Program::new(&formula.ir().derivative(input).unwrap(), 0).unwrap();
+            let got = value(&slope, z, c);
+            let h = 1e-5;
+            let moved = |by: f64| match input {
+                Input::Z => value(&formula.step, Complex::new(z.re + by, z.im), c),
+                _ => value(&formula.step, z, Complex::new(c.re + by, c.im)),
+            };
+            let difference = moved(h).sub(moved(-h)).div(Complex::real(2.0 * h));
+            let error = got.sub(difference).modulus();
+            assert!(error < 1e-8, "{text} by {input:?}: {got:?} {difference:?}");
+        }
+    }
+}
+
+#[test]
+fn only_polynomials_have_derivatives() {
+    for text in [
+        "sin(z)",
+        "c/z",
+        "z^-1",
+        "z^2.5",
+        "re(z)",
+        "abs(z)",
+        "p+z/sin(z)",
+        "z^c",
+    ] {
+        assert!(compile(text).ir().derivative(Input::Z).is_none(), "{text}");
+    }
+    // What doesn't depend on `z` may be anything.
+    assert!(compile("sin(c)*z^2").ir().derivative(Input::Z).is_some());
+    for (formula, initial, supported) in [
+        ("z^2+c", "", true),
+        ("c*z*(1-z)", "0.5", true),
+        ("z^2+c", "c^2/2", true),
+        ("z^2+c", "sin(c)", false),
+        ("sin(z)+c", "0", false),
+        ("z^2+c+p", "0", false),
+    ] {
+        let formula = UserFormula::compile(formula, initial).unwrap();
+        assert_eq!(formula.supports_distance_estimation(), supported);
+    }
+}

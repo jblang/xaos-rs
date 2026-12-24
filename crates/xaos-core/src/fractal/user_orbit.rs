@@ -29,12 +29,14 @@ use crate::bigfixed::BigFixed;
 use crate::formula_compiler::taylor::{
     Differences, TaylorMachine, TaylorProgram, Term, MAX_C_DEGREE,
 };
-use crate::formula_compiler::{Complex, UserFormula};
+use crate::formula_compiler::{limited, Complex, UserFormula};
 use crate::palette::{AuxSample, FractalSample};
 
 use super::bla::PerturbFormula;
+use super::kernels::distance_in_pixels;
 use super::orbit::ReferenceOrbit;
 use super::perturbation::{outlived_escaped_ref, PerturbationEvaluator};
+use super::user_jumps::JumpTable;
 
 /// A formula that can have a reference orbit.
 #[derive(Clone, Debug)]
@@ -69,6 +71,7 @@ pub struct UserOrbit {
     order: Vec<usize>,
     /// `terms.len()` coefficients for each step.
     coefficients: Vec<[f64; 2]>,
+    pub jumps: JumpTable,
     /// How the first value changes with powers of `dc`, from the first power on.
     start: [Complex; MAX_C_DEGREE],
     /// The first value was too large for `BigFixed`, so every pixel is computed directly.
@@ -126,6 +129,7 @@ impl UserOrbit {
             terms,
             order,
             coefficients: Vec::new(),
+            jumps: JumpTable::default(),
             start,
             start_overflowed,
             truncated: false,
@@ -178,7 +182,56 @@ impl UserOrbit {
                 .push([next.0.sub_to_f64(&user.z0.0), next.1.sub_to_f64(&user.z0.1)]);
         }
         orbit.max_iterations = target;
+        // As for built-in formulas, the first step of a parameter orbit usually leaves a
+        // critical point, so no jump contains it.
+        let base = usize::from(!orbit.is_julia);
+        user.jumps = JumpTable::new(
+            &orbit.z_re_im,
+            bailout_sq,
+            &user.terms,
+            &user.coefficients,
+            base,
+        );
         true
+    }
+}
+
+impl UserOrbit {
+    /// How the result of one step changes when `dz` and `dc` change by the two slopes.
+    fn step_slope(
+        &self,
+        coefficients: &[[f64; 2]],
+        dz: Complex,
+        dc_powers: &[Complex],
+        slope_z: Complex,
+        slope_c: Complex,
+    ) -> Complex {
+        let mut sum = Complex::ZERO;
+        let mut by_z = Complex::ZERO;
+        let mut by_c = Complex::ZERO;
+        // Horner's rule, from the highest power of `dz` down.
+        let mut degree = self.terms.first().map_or(0, |t| t.0);
+        let lower = |sum: &mut Complex, by_z: &mut Complex, by_c: &mut Complex| {
+            *by_z = by_z.mul(dz).add(*sum);
+            *by_c = by_c.mul(dz);
+            *sum = sum.mul(dz);
+        };
+        for (&(j, k), &[re, im]) in self.terms.iter().zip(coefficients) {
+            while degree > j {
+                lower(&mut sum, &mut by_z, &mut by_c);
+                degree -= 1;
+            }
+            let (v, k) = (Complex::new(re, im), usize::from(k));
+            sum = sum.add(v.mul(dc_powers[k]));
+            if k > 0 {
+                let by_power = Complex::real(k as f64).mul(dc_powers[k - 1]);
+                by_c = by_c.add(v.mul(by_power));
+            }
+        }
+        for _ in 0..degree {
+            lower(&mut sum, &mut by_z, &mut by_c);
+        }
+        by_z.mul(slope_z).add(by_c.mul(slope_c))
     }
 }
 
@@ -190,6 +243,8 @@ struct PixelEnd {
     previous_norm_sqr: f64,
     /// A longer reference orbit would follow this pixel better.
     outlived: bool,
+    /// How `z` changes when the point moves by one pixel, if that was asked for.
+    slope: Complex,
 }
 
 /// Larger absolute part. Unlike the squared modulus, it can't underflow.
@@ -199,11 +254,20 @@ fn size(v: Complex) -> f64 {
 }
 
 impl PerturbationEvaluator<'_> {
-    fn trace_user(&self, user: &UserOrbit, dx: f64, dy: f64) -> PixelEnd {
+    /// `SLOPE` also follows how `z` changes when the point moves by `pixel_step`.
+    fn trace_user<const SLOPE: bool>(
+        &self,
+        user: &UserOrbit,
+        dx: f64,
+        dy: f64,
+        pixel_step: f64,
+    ) -> PixelEnd {
         let orbit = self.orbit;
         let d = Complex::new(dx - self.ref_offset_x, dy - self.ref_offset_y);
+        let slope_c = Complex::real(if orbit.is_julia { 0.0 } else { pixel_step });
+        let mut slope = Complex::real(pixel_step);
         if user.start_overflowed {
-            return self.finish_user_directly(user, None, d, 0, None);
+            return self.finish_user_directly::<SLOPE>(user, None, d, 0, None, [slope, slope_c]);
         }
         // `powers[j]` is `dc^j`.
         let mut powers = [Complex::ZERO; MAX_C_DEGREE + 1];
@@ -211,13 +275,28 @@ impl PerturbationEvaluator<'_> {
         let mut dz = d;
         if !orbit.is_julia {
             dz = Complex::ZERO;
+            let mut by_c = Complex::ZERO;
             for j in 1..=MAX_C_DEGREE {
                 powers[j] = powers[j - 1].mul(d);
                 dz = dz.add(user.start[j - 1].mul(powers[j]));
+                let by_power = Complex::real(j as f64).mul(powers[j - 1]);
+                by_c = by_c.add(user.start[j - 1].mul(by_power));
             }
+            slope = by_c.mul(slope_c);
         }
         let last = orbit.z_re_im.len() - 1;
         let count = user.terms.len();
+        // A table made for a larger bailout could jump over an escape.
+        let largest_dz = if self.bailout_sq >= orbit.bailout_sq {
+            user.jumps.largest_dz
+        } else {
+            0.0
+        };
+        let dc = if orbit.is_julia {
+            0.0
+        } else {
+            d.re.hypot(d.im)
+        };
         let mut at = 0;
         let mut hit_end = false;
         let mut previous = None;
@@ -236,6 +315,7 @@ impl PerturbationEvaluator<'_> {
                     previous_norm_sqr: previous.unwrap_or(norm_sqr),
                     outlived: !user.truncated
                         && outlived_escaped_ref(orbit.escaped, last, iterations, hit_end),
+                    slope,
                 };
             }
             // Continue from the start of the reference when the pixel is closer to it, or
@@ -248,7 +328,33 @@ impl PerturbationEvaluator<'_> {
                 at = 0;
                 if last == 0 {
                     // There are no steps to follow. Only a formula with huge values gets here.
-                    return self.finish_user_directly(user, Some(z), d, iterations, previous);
+                    let slopes = [slope, slope_c];
+                    return self.finish_user_directly::<SLOPE>(
+                        user,
+                        Some(z),
+                        d,
+                        iterations,
+                        previous,
+                        slopes,
+                    );
+                }
+            }
+            let bound = size(dz) * std::f64::consts::SQRT_2;
+            if bound < largest_dz {
+                let limit = (last - at).min((self.max_iterations - iterations) as usize);
+                if let Some((jump, steps)) = user.jumps.find(at, limit, bound, dc) {
+                    let next = jump.apply(dz, powers[1]);
+                    let [z_re, z_im] = orbit.z_re_im[at + steps];
+                    // Colors need the last value inside, so don't jump to an escape.
+                    if Complex::new(z_re + next.re, z_im + next.im).norm_sqr() < self.bailout_sq {
+                        if SLOPE {
+                            slope = limited(jump.slope(dz, powers[1], slope, slope_c));
+                        }
+                        dz = next;
+                        at += steps;
+                        iterations += steps as u32;
+                        continue;
+                    }
                 }
             }
             let mut next = Complex::ZERO;
@@ -264,6 +370,9 @@ impl PerturbationEvaluator<'_> {
             for _ in 0..degree {
                 next = next.mul(dz);
             }
+            if SLOPE {
+                slope = limited(user.step_slope(step, dz, &powers, slope, slope_c));
+            }
             dz = next;
             previous = Some(norm_sqr);
             at += 1;
@@ -273,13 +382,14 @@ impl PerturbationEvaluator<'_> {
 
     /// Continues from `z`, or from the first value without it, in `f64`.
     #[cold]
-    fn finish_user_directly(
+    fn finish_user_directly<const SLOPE: bool>(
         &self,
         user: &UserOrbit,
         z: Option<Complex>,
         d: Complex,
         iterations: u32,
         previous: Option<f64>,
+        [mut slope, slope_c]: [Complex; 2],
     ) -> PixelEnd {
         use crate::formula_compiler::Lanes;
         let c = if self.orbit.is_julia {
@@ -290,13 +400,20 @@ impl PerturbationEvaluator<'_> {
                 self.orbit.c_im.to_f64() + d.im,
             )
         };
-        let c = Lanes::splat(c);
         // Only parameter mode has an initial value, whose default is the point.
-        let z = z.map_or_else(|| user.formula.start(c, c), Lanes::splat);
-        let remaining = self.max_iterations - iterations;
-        let [end] = user
-            .formula
-            .iterate(z, c, remaining, self.bailout_sq, false);
+        let formula = &user.formula;
+        let z = z.unwrap_or_else(|| {
+            slope = formula.start_slope(c, c, slope);
+            formula.start(Lanes::<1>::splat(c), Lanes::splat(c)).get(0)
+        });
+        let (remaining, bailout_sq) = (self.max_iterations - iterations, self.bailout_sq);
+        let (end, slope) = if SLOPE {
+            formula.iterate_with_slope(z, c, slope, slope_c, remaining, bailout_sq, false)
+        } else {
+            let (z, c) = (Lanes::splat(z), Lanes::splat(c));
+            let [end] = formula.iterate(z, c, remaining, bailout_sq, false);
+            (end, slope)
+        };
         PixelEnd {
             iterations: iterations + end.iterations,
             z: end.z,
@@ -307,11 +424,12 @@ impl PerturbationEvaluator<'_> {
                 end.previous_norm_sqr
             },
             outlived: false,
+            slope,
         }
     }
 
     pub(super) fn user_iterations(&self, user: &UserOrbit, dx: f64, dy: f64) -> (u32, bool) {
-        let end = self.trace_user(user, dx, dy);
+        let end = self.trace_user::<false>(user, dx, dy, 0.0);
         (end.iterations, end.outlived)
     }
 
@@ -321,7 +439,28 @@ impl PerturbationEvaluator<'_> {
         dx: f64,
         dy: f64,
     ) -> (FractalSample, AuxSample) {
-        let end = self.trace_user(user, dx, dy);
+        let end = self.trace_user::<false>(user, dx, dy, 0.0);
+        self.finish_user_sample(&end, dx, dy)
+    }
+
+    /// Also estimates the distance to the edge of the set in pixels.
+    pub(super) fn user_sample_with_distance(
+        &self,
+        user: &UserOrbit,
+        dx: f64,
+        dy: f64,
+        pixel_step: f64,
+    ) -> (FractalSample, AuxSample) {
+        if !user.formula.supports_distance_estimation() {
+            return self.user_sample(user, dx, dy);
+        }
+        let end = self.trace_user::<true>(user, dx, dy, pixel_step.max(1e-300));
+        let (sample, mut aux) = self.finish_user_sample(&end, dx, dy);
+        aux.dist_est = distance_in_pixels(sample.is_interior(), end.norm_sqr, end.slope);
+        (sample, aux)
+    }
+
+    fn finish_user_sample(&self, end: &PixelEnd, dx: f64, dy: f64) -> (FractalSample, AuxSample) {
         if end.outlived {
             if let Some(tracker) = self.exhaustion {
                 tracker.record(dx, dy, end.iterations);
@@ -635,7 +774,162 @@ mod tests {
                 let coefficients =
                     |o: &ReferenceOrbit| o.user.as_ref().unwrap().coefficients.clone();
                 assert_eq!(coefficients(&grown), coefficients(&whole), "{first}");
+                let jumps = |o: &ReferenceOrbit| o.user.as_ref().unwrap().jumps.clone();
+                assert_eq!(jumps(&grown), jumps(&whole), "{first}");
             }
+        }
+    }
+
+    #[test]
+    fn jumps_match_single_steps() {
+        for (formula, initial, seed, center, span) in [
+            ("z^2+c", "0", None, ["0", "1"], 1e-20),
+            ("z^2+c", "0", None, ["0", "1"], 1e-250),
+            // `c` multiplies `z`, and has powers of its own.
+            ("c*z*(1-z)", "0.5", None, ["4", "0"], 1e-20),
+            ("z^2+c^3+c^2-c", "0", None, ["-2", "0"], 1e-20),
+            ("z^2+c", "0", Some(["0", "1"]), ["0", "1"], 1e-20),
+        ] {
+            let frac = BigFixed::required_frac_limbs(span);
+            let parse = |t: &str| BigFixed::from_decimal_str(t, frac).unwrap();
+            let mode = match seed {
+                None => FractalMode::Parameter,
+                Some([re, im]) => FractalMode::Julia {
+                    seed_re: parse(re),
+                    seed_im: parse(im),
+                },
+            };
+            let mut orbit = ReferenceOrbit::compute_for_formula(
+                OrbitFormula::User(compile(formula, initial)),
+                &mode,
+                &parse(center[0]),
+                &parse(center[1]),
+                5000,
+                16.0,
+                None,
+            )
+            .unwrap();
+            let trace = |orbit: &ReferenceOrbit, bailout_sq| {
+                let evaluator =
+                    PerturbationEvaluator::new(orbit, 0.0, 0.0, 1.0, 5000, bailout_sq, None);
+                let user = orbit.user.as_ref().unwrap();
+                (0..256)
+                    .map(|i| {
+                        let at = |k: i32| (f64::from(k) - 7.63) / 16.0 * span;
+                        evaluator.trace_user::<true>(user, at(i % 16), at(i / 16), span)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            // The smaller bailout must not use jumps made for the larger one.
+            let (jumped, small) = (trace(&orbit, 16.0), trace(&orbit, 5.0));
+            let user = orbit.user.as_mut().unwrap();
+            assert!(user.jumps.largest_dz > span, "{formula} has no jumps");
+            user.jumps = JumpTable::default();
+            for (ends, bailout_sq) in [(jumped, 16.0), (small, 5.0)] {
+                for (a, b) in ends.iter().zip(trace(&orbit, bailout_sq)) {
+                    assert_eq!(a.iterations, b.iterations, "{formula} at {span:e}");
+                    let near = |x: f64, y: f64| (x - y).abs() < 1e-6 * y.abs().max(1.0);
+                    assert!(near(a.norm_sqr, b.norm_sqr), "{formula} at {span:e}");
+                    assert!(near(a.previous_norm_sqr, b.previous_norm_sqr), "{formula}");
+                    let slope = |end: &PixelEnd| end.slope.re.hypot(end.slope.im);
+                    let (a, b) = (slope(a), slope(&b));
+                    assert!((a - b).abs() <= 1e-6 * b, "{formula}: {a:e} {b:e}");
+                }
+            }
+        }
+    }
+
+    /// Distances in pixels on a grid of 16 by 16 pixels. `None` for points inside.
+    fn distances(spec: &FractalSpec, viewport: &Viewport, force: bool) -> Vec<Option<f32>> {
+        let mut engine =
+            ZoomEngine::with_spec(16, 16, spec.clone(), TrueColorPalette::xaos_default());
+        engine.set_solid_guess_range(0);
+        engine.set_force_perturbation(force);
+        engine.set_coloring(ColoringSpec {
+            out_mode: OutColorMode::DistanceEst,
+            ..ColoringSpec::default()
+        });
+        let stats = engine.render_frame(viewport.complex_rect(16, 16), None);
+        assert_eq!(stats.used_perturbation, force);
+        let aux = engine.aux().unwrap();
+        let samples = engine.samples().iter().enumerate();
+        samples
+            .map(|(i, s)| (!s.is_interior()).then(|| aux.get(i).dist_est))
+            .collect()
+    }
+
+    fn assert_close(a: &[Option<f32>], b: &[Option<f32>], tolerance: f32, name: &str) {
+        let mut compared = 0;
+        for (a, b) in a.iter().zip(b) {
+            let (Some(a), Some(b)) = (a, b) else {
+                assert_eq!(a, b, "{name}");
+                continue;
+            };
+            assert!((a - b).abs() <= tolerance * b.max(1e-3), "{name}: {a} {b}");
+            compared += u32::from(*b > 0.0);
+        }
+        assert!(compared > 100, "{name}: {compared}");
+    }
+
+    #[test]
+    fn distances_match_the_built_in_formulas() {
+        use crate::fractal::FormulaId;
+        for (id, text) in [(FormulaId::Mandel, "z^2+c"), (FormulaId::Mandel3, "z^3+c")] {
+            for (julia, x, y, span, force) in [
+                (false, -0.5, 0.0, 3.0, false),
+                (false, -0.75, 0.1, 0.02, true),
+                // Not centered on zero, where the slope vanishes and there is no estimate.
+                (true, 0.01, 0.02, 3.0, false),
+                (true, 0.01, 0.02, 3.0, true),
+                // Only for `z^2+c`, whose set has `c = i` on its edge.
+                (false, 0.0, 1.0, 1e-40, true),
+            ] {
+                let spec = |formula: Formula| {
+                    let mut spec = FractalSpec::for_formula(formula);
+                    spec.max_iterations = 300;
+                    spec.bailout_sq = 256.0;
+                    // The built-in test for repeats has a tolerance.
+                    spec.use_periodicity = false;
+                    if julia {
+                        spec.mode = FractalMode::Julia {
+                            seed_re: BigFixed::from_f64(-0.7, 4),
+                            seed_im: BigFixed::from_f64(0.27, 4),
+                        };
+                    }
+                    spec
+                };
+                if id == FormulaId::Mandel3 && span < 1e-30 {
+                    continue;
+                }
+                let frac = BigFixed::required_frac_limbs(span);
+                let at = |v| BigFixed::from_f64(v, frac);
+                let viewport = Viewport::at_high_precision(at(x), at(y), span);
+                let typed = spec(Formula::user(text, "0").unwrap());
+                let typed = distances(&typed, &viewport, force);
+                let built_in = distances(&spec(id.into()), &viewport, force);
+                let name = format!("{text} at {span:e}, Julia {julia}, deep {force}");
+                assert_close(&typed, &built_in, 1e-2, &name);
+            }
+        }
+    }
+
+    #[test]
+    fn deep_and_shallow_distances_are_equal() {
+        // `c` multiplies `z`, starts the orbit, or has powers.
+        for (formula, initial) in [
+            ("c*z*(1-z)", "0.5"),
+            ("z^2+c", "c^2/2"),
+            ("z^3-z+c^2-c", ""),
+        ] {
+            let mut spec = FractalSpec::for_formula(Formula::user(formula, initial).unwrap());
+            spec.max_iterations = 200;
+            spec.bailout_sq = 1000.0;
+            let viewport = view(0.3, 0.8, 4.0);
+            let (deep, shallow) = (
+                distances(&spec, &viewport, true),
+                distances(&spec, &viewport, false),
+            );
+            assert_close(&deep, &shallow, 1e-3, formula);
         }
     }
 

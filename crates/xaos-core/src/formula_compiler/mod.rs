@@ -41,11 +41,12 @@ mod vm;
 
 pub use error::{FormulaError, FormulaErrorKind, FormulaField};
 pub use math::Complex;
+pub(crate) use vm::limited;
 pub use vm::{Lanes, OrbitEnd};
 
 use ir::{FormulaIr, Input};
 use taylor::{Differences, TaylorProgram};
-use vm::Program;
+use vm::{Program, Slopes};
 
 /// Longest accepted expression, in bytes.
 pub const MAX_SOURCE_LEN: usize = 1024;
@@ -68,6 +69,10 @@ pub struct UserFormula {
     /// `None` if there is no `start`.
     start_ir: Option<FormulaIr>,
     deep_zoom: bool,
+    /// Only polynomials have it.
+    slopes: Option<Slopes>,
+    /// The same for `start`.
+    start_slopes: Option<Slopes>,
     mirrors: bool,
 }
 
@@ -103,6 +108,8 @@ impl UserFormula {
             && start_ir
                 .as_ref()
                 .is_none_or(|ir| TaylorProgram::for_start(ir, differences).is_some());
+        let slopes = deep_zoom.then(|| slopes(&ir)).flatten();
+        let start_slopes = start_ir.as_ref().and_then(self::slopes);
         Ok(Self {
             formula: formula.to_string(),
             initial: initial.to_string(),
@@ -111,6 +118,8 @@ impl UserFormula {
             start,
             start_ir,
             deep_zoom,
+            slopes,
+            start_slopes,
             mirrors,
         })
     }
@@ -137,6 +146,12 @@ impl UserFormula {
     /// polynomial in `z` and `c`.
     pub fn supports_deep_zoom(&self) -> bool {
         self.deep_zoom
+    }
+
+    /// True if the distance to the edge of the set can be estimated, which needs a
+    /// polynomial.
+    pub fn supports_distance_estimation(&self) -> bool {
+        self.slopes.is_some() && (self.start.is_none() || self.start_slopes.is_some())
     }
 
     /// True if returning to an earlier `z` means that the orbit repeats.
@@ -190,6 +205,62 @@ impl UserFormula {
         self.step
             .iterate(z, c, max_iterations, bailout_sq, detect_cycles)
     }
+}
+
+impl UserFormula {
+    /// How the first value changes when the default one and `c` both move by `d`.
+    pub(crate) fn start_slope(&self, default: Complex, c: Complex, d: Complex) -> Complex {
+        let Some(slopes) = &self.start_slopes else {
+            return d;
+        };
+        let at = |program: &Program| {
+            let (default, c) = (Lanes::<1>::splat(default), Lanes::splat(c));
+            program.evaluate(default, default, c, Lanes::ZERO, 0).get(0)
+        };
+        at(&slopes.by_z).add(at(&slopes.by_c)).mul(d)
+    }
+
+    /// Like [`Self::iterate`] for one point, and also returns how `z` changes when the first
+    /// value moves by `dz` and `c` by `dc`. The slope is infinite if it can't be computed.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn iterate_with_slope(
+        &self,
+        z: Complex,
+        c: Complex,
+        dz: Complex,
+        dc: Complex,
+        max_iterations: u32,
+        bailout_sq: f64,
+        detect_cycles: bool,
+    ) -> (OrbitEnd, Complex) {
+        match &self.slopes {
+            Some(slopes) => self.step.iterate_with_slope(
+                slopes,
+                z,
+                c,
+                dz,
+                dc,
+                max_iterations,
+                bailout_sq,
+                detect_cycles,
+            ),
+            None => {
+                let (z, c) = (Lanes::splat(z), Lanes::splat(c));
+                let [end] = self.iterate(z, c, max_iterations, bailout_sq, detect_cycles);
+                (end, Complex::real(f64::INFINITY))
+            }
+        }
+    }
+}
+
+/// `None` unless the expression is a polynomial.
+fn slopes(ir: &FormulaIr) -> Option<Slopes> {
+    // Only random numbers use the seed, and polynomials have none.
+    let program = |input| Program::new(&ir.derivative(input)?, 0).ok();
+    Some(Slopes {
+        by_z: program(Input::Z)?,
+        by_c: program(Input::C)?,
+    })
 }
 
 fn compile_expression(text: &str) -> Result<(FormulaIr, Program), FormulaError> {

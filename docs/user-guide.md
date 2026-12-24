@@ -25,7 +25,7 @@ The desktop interface provides eight Inspector tabs, menus (native on macOS), a 
 
 If the text has an error, the editor underlines it and the last valid image stays. The [formula reference](formulas.md#user-formulas) lists the variables, functions and differences from the original XaoS.
 
-Scenes, links and recordings contain the text of the formula. User formulas render more slowly than built-in ones. Formulas made only of `+`, `-`, `*`, positive whole powers and division by constants, such as `z^3-z+c`, zoom as deep as the built-in ones, but a deep image can take many seconds. All others become blocky beyond a magnification of about 1e13, and the editor says so.
+Scenes, links and recordings contain the text of the formula. User formulas render more slowly than built-in ones. Formulas made only of `+`, `-`, `*`, positive whole powers and division by constants, such as `z^3-z+c`, zoom as deep as the built-in ones and support distance estimation, but a full deep image can take a second or more. All others become blocky beyond a magnification of about 1e13, and the editor says so.
 
 ### Formulas to try
 

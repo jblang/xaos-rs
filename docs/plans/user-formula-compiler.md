@@ -1,6 +1,6 @@
 # User formula compiler
 
-- **Status:** Partially completed (phase 1 and steps 1–5 and 7 of [phase 2](#phase-2-speed) are written, see [results](#results). Native code is deferred, step 6 waits for an x86-64 machine. Step 1 of [phase 3](#phase-3-perturbation) is written, step 2 is next)
+- **Status:** Partially completed (phase 1 and steps 1–5 and 7 of [phase 2](#phase-2-speed) are written, see [results](#results). Native code is deferred, step 6 waits for an x86-64 machine. Steps 1 and 2 of [phase 3](#phase-3-perturbation) are written, step 3 is next)
 - **XaoS references:** `XaoS/src/sffe/*`, the SFFE section of `XaoS/src/engine/formulas.cpp`, `uih_sffeset` in `XaoS/src/ui-hlp/ui_helper.cpp`, and the [User Formulas wiki page](https://github.com/xaos-project/XaoS/wiki/User-Formulas)
 - **Dependencies:** [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md)
 - **Follow-up:** [Autodiff perturbation compiler](autodiff-perturbation-compiler.md) holds the detailed design for phase 3. [Formula file compatibility](formula-file-compatibility.md) covers Ultra Fractal and Fractint files
@@ -345,7 +345,7 @@ For step 6, `xaos-rs` has never run on the Intel or AMD machine. Run `./dev doct
 3. **Folds:** Test shifted fold axes in a prototype first, then add `re`, `im` and absolute values with two-by-two skip tables.
 4. **More functions:** Extend `BigFixed` to division and the functions in the last step of the table.
 
-Step 1 is done. It is [correct but slow](#results) until step 2 adds skips. It already reaches `1e-250` without rescaling, so step 2 needs that only if skips do.
+Steps 1 and 2 are done, see [results](#results). Neither needs rescaling to reach `1e-250`.
 
 **Done when** a typed `z^2+c` and Burning Ship match the built-in versions at `1e-180`, and unsuitable formulas are refused rather than drawn wrongly. Native code for the difference formulas is [autodiff phase 4](autodiff-perturbation-compiler.md#phased-implementation-roadmap).
 
@@ -613,6 +613,55 @@ The typed formula was slower but more accurate there. See [accuracy of the built
 Cost follows the iterations per pixel, not the depth. One 1600×1000 image took 0.3 s for `z^2+c` around `c = i` at 1e-40, 1.8 s for `z^3+z^2+c` at 6e-24, and 5.0 s for the location above at 1e-15.
 
 **Checked by hand (2026-12-23):** The maintainer opened deep typed views on desktop. The location above at 1e-15 works but lags. Overall, zooming falls short of 60 and sometimes 30 frames per second, but is usable.
+
+**Phase 3, step 2, skips (2026-12-24):** Typed polynomials now skip iterations. `fractal/user_jumps.rs` joins the coefficients of 2, 4, 8 and more steps into jumps:
+
+$$\delta' = a\,\delta z + b\,\delta c + c\,\delta z^2 + d\,\delta z\,\delta c + e\,\delta c^2$$
+
+Each jump leaves out at most a relative $10^{-12}$. Built-in formulas keep their own table and its $10^{-7}$. A jump that would land on an escaped value is taken in single steps, because smooth coloring needs the value before it. Sizes are compared without squaring them, so nothing underflows at 1e-250 and no rescaling is needed.
+
+Average ms per zoomed frame and ms for a full frame, at 1600×1000 on an M3 with 8 threads. Zoom rates differ from the step 1 table, so compare only within this one:
+
+| Formula and span | Without skips | With skips | `mandel` |
+| --- | --- | --- | --- |
+| `z^2+c`, 1e-11 | 43 / 1,100 | 37 / 967 | 7 / 398 |
+| `z^2+c`, 1e-15 | 232 / 4,599 | 61 / 1,208 | 10 / 291 |
+| `z^2+c`, 1e-20 | not measured | 28 / 775 | 6.5 / 161 |
+| `z^2+c`, 1e-37 | 1,370 / 25,135 | 61 / 1,129 | 12 / 329 |
+| `z^2+c`, `c = i`, 1e-40 | not measured | 1.3 / 70 | 1.1 / 6.4 |
+| `c*z*(1-z)`, 3.4e-59 | not measured | 78 / 1,340 | – |
+
+Samples that changed against single steps, of about 16,000, and the gain in speed per pixel:
+
+| Formula and span | Changed | Speed |
+| --- | --- | --- |
+| `z^2+c`, 1e-11 | 26 | 1.4× |
+| `z^2+c`, 1e-15 | 24 | 4.4× |
+| `z^2+c`, 1e-25 | 37 | 6.3× |
+| `z^2+c`, 1e-37 | 2 | 28× |
+| `c*z*(1-z)`, 1.7e-25 | 0 | 24× |
+| `c*z*(1-z)`, 3.4e-59 | 31 | 12× |
+| `(z-1)^2+c`, 1.7e-25 | 0 | 18× |
+| `z^3+z^2+c`, 2.7e-24 | 0 | 10× |
+| `z^2+c`, `c = i`, 1e-250 | 0 | 22× |
+| `z^2+c`, Julia set, 1e-60 | 0 | 7× |
+
+Experiments:
+
+- **Three terms, as in the built-in table (rejected):** at a tolerance of $10^{-7}$, 460–652 samples of `z^2+c` changed and 1,409 of `c*z*(1-z)`. At $10^{-12}$ at most 151 changed, but the limit on $\delta c$ blocked most jumps at 1e-11, which became slower than single steps (0.9×).
+- **Tolerance with five terms:** $10^{-7}$ changed 384–1,201 samples. $10^{-13}$ changed 0–14 and was 5–15% slower than $10^{-12}$.
+- **Searching from the shortest jump up (no gain):** within 3% of searching from the longest down, so the simpler search stayed.
+- **What remains:** in `z^2+c` a pixel takes about 390 single steps and 20–80 jumps. In 95% of those single steps the pixel is too far from the reference for any jump, so better tables won't help. Faster single steps would.
+
+**Phase 3, step 2, distance estimation (2026-12-24):** It works for every typed formula that has deep zoom, in `f64` and in deep views. The formula and its initial value are differentiated by $z$ and $c$ in the intermediate representation. Deep views use the coefficients and jumps.
+
+- Distances of `z^2+c` and `z^3+c` are within 1% of the built-in formulas on 16×16 grids, with and without deep zoom, for a Julia set, and for `z^2+c` at 1e-40.
+- Deep and `f64` distances agree within 0.1% for `c*z*(1-z)`, `z^2+c` starting at `c^2/2`, and `z^3-z+c^2-c`.
+- At a critical point the slope is zero and there is no estimate. Rounding can turn the 0 of the built-in formulas into the largest distance for such a pixel.
+
+**Checked by hand (2026-12-24):** On desktop, the maintainer zoomed built-in Mandelbrot at 60 frames per second in `f64` and in deep views. Typed formulas reach 60 in `f64` and drop below it in deep views. There were no speckles. With distance estimation, `z^2+c` had the same shapes as the built-in formula but its colors were shifted. The cause is the initial value `0`, not the distance: such an orbit takes one step more than the built-in one, which starts at `c`. Of 75,000 outside points, every count was one higher with `0` and equal with an empty initial value. The distances were identical in both cases.
+
+Formulas with functions keep the fallback colors. The usual estimate assumes polynomial growth, so it wouldn't be a distance for `sin(z)`.
 
 ## Merging the branch
 

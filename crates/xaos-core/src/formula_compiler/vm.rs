@@ -416,6 +416,102 @@ impl Program {
     }
 }
 
+/// The derivatives of a formula by `z` and `c`.
+#[derive(Clone, Debug)]
+pub(super) struct Slopes {
+    pub by_z: Program,
+    pub by_c: Program,
+}
+
+impl Program {
+    /// Iterates one point like [`Self::iterate`], and also returns how `z` changes when the
+    /// point moves, given how the first `z` and `c` change. A slope that grows too large
+    /// becomes infinite.
+    #[allow(clippy::too_many_arguments)]
+    pub fn iterate_with_slope(
+        &self,
+        slopes: &Slopes,
+        z: Complex,
+        c: Complex,
+        dz: Complex,
+        dc: Complex,
+        max_iterations: u32,
+        bailout_sq: f64,
+        detect_cycles: bool,
+    ) -> (OrbitEnd, Complex) {
+        let registers = self
+            .registers
+            .max(slopes.by_z.registers)
+            .max(slopes.by_c.registers);
+        let limits = (max_iterations, bailout_sq, detect_cycles);
+        match registers {
+            0..=16 => self.slope_loop::<16>(slopes, z, c, dz, dc, limits),
+            17..=64 => self.slope_loop::<64>(slopes, z, c, dz, dc, limits),
+            _ => self.slope_loop::<256>(slopes, z, c, dz, dc, limits),
+        }
+    }
+
+    fn slope_loop<const R: usize>(
+        &self,
+        slopes: &Slopes,
+        start: Complex,
+        c: Complex,
+        mut dz: Complex,
+        dc: Complex,
+        (max_iterations, bailout_sq, detect_cycles): (u32, f64, bool),
+    ) -> (OrbitEnd, Complex) {
+        let programs = [self, &slopes.by_z, &slopes.by_c];
+        let mut machines = programs.map(|program| {
+            let mut m = Machine::<1, R>::new(program, Lanes::splat(start), Lanes::splat(c));
+            m.run(&program.setup);
+            m
+        });
+        let mut end = OrbitEnd {
+            iterations: 0,
+            z: start,
+            norm_sqr: start.norm_sqr(),
+            previous_norm_sqr: start.norm_sqr(),
+        };
+        let mut saved = start;
+        let mut next_save = 8;
+        while end.norm_sqr < bailout_sq && end.iterations < max_iterations {
+            let [z, by_z, by_c] = std::array::from_fn(|i| {
+                let m = &mut machines[i];
+                m.regs[usize::from(REG_Z)] = Lanes::splat(end.z);
+                m.run(&programs[i].body);
+                m.regs[usize::from(programs[i].result) & (R - 1)].get(0)
+            });
+            dz = limited(by_z.mul(dz).add(by_c.mul(dc)));
+            end = OrbitEnd {
+                iterations: end.iterations + 1,
+                z,
+                norm_sqr: z.norm_sqr(),
+                previous_norm_sqr: end.norm_sqr,
+            };
+            if detect_cycles && end.norm_sqr < bailout_sq {
+                if z.re.to_bits() == saved.re.to_bits() && z.im.to_bits() == saved.im.to_bits() {
+                    end.iterations = max_iterations;
+                }
+                if end.iterations == next_save {
+                    saved = z;
+                    next_save = next_save.saturating_mul(2);
+                }
+            }
+        }
+        (end, dz)
+    }
+}
+
+/// `slope`, or infinity once it is too large to follow.
+#[inline(always)]
+pub(crate) fn limited(slope: Complex) -> Complex {
+    if slope.re.abs() < 1e150 && slope.im.abs() < 1e150 {
+        slope
+    } else {
+        Complex::real(f64::INFINITY)
+    }
+}
+
 /// The value of `n` in each step, counted from 1. XaoS updates `n` after it computes a
 /// step and before it counts that step, so the first two steps both see 1.
 fn formula_n(step: u32) -> f64 {

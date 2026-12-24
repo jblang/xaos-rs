@@ -40,6 +40,7 @@ mod user;
 
 use crate::palette::{AuxSample, FractalSample};
 
+pub(super) use user::distance_in_pixels;
 pub use user::UserKernel;
 
 use super::{Formula, FormulaId, FractalMode, FractalSpec, MandelbrotEvaluator};
@@ -377,7 +378,7 @@ impl<'a> FormulaEvaluator<'a> {
                 auxiliary::eval_scalar_with_de(&p, x, y, check_periodicity, pixel_step)
             }
             Self::Kernel(p) => auxiliary::eval_scalar_with_de(p, x, y, check_periodicity, pixel_step),
-            Self::User(k) => k.evaluate_with_aux([x], [y], check_periodicity)[0],
+            Self::User(k) => k.evaluate_with_distance(x, y, check_periodicity, pixel_step),
         }
     }
 

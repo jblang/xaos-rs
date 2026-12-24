@@ -149,4 +149,57 @@ impl<'a> UserKernel<'a> {
             (self.sample(end), aux)
         })
     }
+
+    /// Also estimates the distance to the edge of the set, in pixels of size `pixel_step`.
+    /// It is -1 for formulas that have no estimate.
+    pub fn evaluate_with_distance(
+        &self,
+        x: f64,
+        y: f64,
+        check_periodicity: bool,
+        pixel_step: f64,
+    ) -> (FractalSample, AuxSample) {
+        if !self.formula.supports_distance_estimation() {
+            return self.evaluate_with_aux([x], [y], check_periodicity)[0];
+        }
+        let (z, c) = self.start([x], [y]);
+        let (z, c) = (z.get(0), c.get(0));
+        // Moving the point by a pixel moves `z` by the slope.
+        let pixel = Complex::real(pixel_step.max(1e-300));
+        let (dz, dc) = if self.seed.is_some() {
+            (pixel, Complex::ZERO)
+        } else {
+            let default = Complex::new(x + self.z0_offset.0, y + self.z0_offset.1);
+            (self.formula.start_slope(default, c, pixel), pixel)
+        };
+        let (end, slope) = self.formula.iterate_with_slope(
+            z,
+            c,
+            dz,
+            dc,
+            self.max_iterations,
+            self.bailout_sq,
+            check_periodicity && self.can_repeat,
+        );
+        let sample = self.sample(&end);
+        let aux = AuxSample {
+            z_re: end.z.re as f32,
+            z_im: end.z.im as f32,
+            c_re: c.re as f32,
+            c_im: c.im as f32,
+            dist_est: distance_in_pixels(sample.is_interior(), end.norm_sqr, slope),
+        };
+        (sample, aux)
+    }
+}
+
+/// Distance to the edge of the set, for a last value that moves by `slope` when the point
+/// moves by one pixel. Zero inside the set and where the slope can't be used.
+pub(in crate::fractal) fn distance_in_pixels(inside: bool, norm_sqr: f64, slope: Complex) -> f32 {
+    let distance = 0.5 * norm_sqr.sqrt() * norm_sqr.ln() / slope.re.hypot(slope.im);
+    if inside || !(norm_sqr.is_finite() && norm_sqr > 1.0 && distance.is_finite()) {
+        0.0
+    } else {
+        distance.clamp(0.0, 1e6) as f32
+    }
 }

@@ -103,8 +103,10 @@ impl Formula {
     }
 
     pub fn supports_distance_estimation(&self) -> bool {
-        self.built_in()
-            .is_some_and(FormulaId::supports_distance_estimation)
+        match self {
+            Self::BuiltIn(id) => id.supports_distance_estimation(),
+            Self::User(f) => f.supports_distance_estimation(),
+        }
     }
 
     pub fn default_viewport(&self) -> Viewport {

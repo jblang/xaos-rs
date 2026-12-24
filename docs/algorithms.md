@@ -326,6 +326,7 @@ dz_{n+1} = p\, z_n^{p-1}\, dz_n + \mathrm{add\_c}
 d = \frac{0.5\,|z|\,\ln|z|^2}{|dz| \cdot \Delta_{\text{px}}}
 ```
 
+- **Typed polynomials:** `FormulaIr::derivative` derives $f_z$ and $f_c$ from the formula, and each step computes $dz' = f_z\,dz + f_c\,dc$. The initial value has derivatives too. Deep zoom takes the slopes from the coefficients of each step or jump instead. Both start from one pixel, in Julia mode as well. The estimate assumes that $z$ grows like $z^p$, so formulas whose highest power has a factor, such as `c*z*(1-z)`, need a large bailout to be accurate.
 - On non-`mu` planes, $\Delta_{\text{px}}$ is multiplied by the central finite-difference plane Jacobian $`\|P(c + \varepsilon) - P(c - \varepsilon)\| / (2\varepsilon)`$.
 - In deep perturbation, derivatives step directly against the reconstructed iterate $(Z_n + \delta z_n)$. Parameter mode starts from $`dz_0 = \mathrm{add\_c} = \Delta_{\text{px}}`$ and omits the final division, which gives the same result without a tiny divisor.
 - When a derivative component passes $10^{150}$, the distance is reported as 0. Julia perturbation instead rescales by powers of $2^{512}$ and tracks the exponent.
@@ -417,7 +418,7 @@ Polynomial user formulas use coefficients computed for each reference step, up t
 
 $$\delta z_{n+1} = \sum_{j+k>0} a_{jk}\,\delta z_n^j\,\delta c^k$$
 
-`TaylorProgram` computes every $a_{jk}$ in `BigFixed` and rounds it only at the end. Deriving a difference rule for each operation in `f64` instead gives wrong pixels near critical points away from zero, as in `c*z*(1-z)`. These formulas have no BLA skips yet, so they take every step. Below `half_width = 1e-130` they still use unscaled deltas.
+`TaylorProgram` computes every $a_{jk}$ in `BigFixed` and rounds it only at the end. Deriving a difference rule for each operation in `f64` instead gives wrong pixels near critical points away from zero, as in `c*z*(1-z)`. Their [jumps](#jumps-for-typed-polynomials) are built from the same coefficients. Deltas stay unscaled at any depth, because their sizes are compared without squaring them.
 
 ### Zhuoran rebasing and Julia-mode cancellation avoidance
 
@@ -498,6 +499,19 @@ flowchart TD
     HandOff -->|"Yes"| Unsc
     HandOff -->|"No"| Resc
 ```
+
+### Jumps for typed polynomials
+
+`JumpTable` skips steps of polynomial user formulas. Its jumps keep every term up to the second degree:
+
+$$\delta z' = a\,\delta z + b\,\delta c + c\,\delta z^2 + d\,\delta z\,\delta c + e\,\delta c^2$$
+
+The $\delta c$ terms cover formulas that don't simply add $c$, and keep jumps valid at shallow depths, where a table without them is no faster than single steps. Each half of a merge may leave out a relative $10^{-12}$, much less than `BLA_EPS`.
+
+- **One step:** $\delta z$ must stay inside the bailout, below $|a| / 4|c|$, and small enough for the terms past the second degree. The slope vanishes at $\delta z = -a / 2c$, so the second limit keeps clear of the critical point.
+- **Merge:** as in the table above, the first half must end inside the radius of the second. Each third-degree term that the merge drops has a limit of its own.
+- **Colors:** a jump that would end on an escaped value is taken in single steps, because smooth coloring needs the value before it.
+- **Bailout:** a pixel with a smaller bailout than the table takes every step.
 
 ### Reference orbit selection and exhaustion criterion
 

@@ -330,7 +330,10 @@ impl<'a> PerturbationEvaluator<'a> {
         dy_from_origin: f64,
         pixel_step: f64,
     ) -> (FractalSample, AuxSample) {
-        if self.orbit.user.is_some() || !self.orbit.formula.is_conformal() {
+        if let Some(user) = &self.orbit.user {
+            return self.user_sample_with_distance(user, dx_from_origin, dy_from_origin, pixel_step);
+        }
+        if !self.orbit.formula.is_conformal() {
             return self.evaluate_sample_with_aux(dx_from_origin, dy_from_origin);
         }
         let d_re = dx_from_origin - self.ref_offset_x;
