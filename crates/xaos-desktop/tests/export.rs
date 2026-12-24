@@ -305,7 +305,7 @@ fn animation_is_deterministic_deduplicates_and_resumes_after_cancellation() {
         ..Default::default()
     };
     let script =
-        "await sleep(0.5); await xaos.setView({x: String(-0.6 + Math.random()*0.01), y: String(Date.now()/10000), span: 2}); await sleep(0.5);";
+        "await sleep(0.5); xaos.setView({x: String(-0.6 + Math.random()*0.01), y: String(Date.now()/10000), span: 2}); await sleep(0.5);";
     let cancel = AtomicBool::new(false);
     let report = export_animation(&first, &scene(), script, &options, &cancel, &ignore).unwrap();
     assert!(report.deduplicated_frames > 0);
@@ -393,7 +393,7 @@ fn resume_rebuilds_pixels_after_blur_is_disabled_and_the_view_changes() {
         fps: 10.0,
         ..Default::default()
     };
-    let source = "await xaos.setFilter('blur',true); await sleep(0.2); await xaos.setFilter('blur',false); await xaos.setView({x:'0.3',y:'0.6',span:0.12}); await sleep(1);";
+    let source = "xaos.setFilters({motionBlur:true}); await sleep(0.2); xaos.setFilters({motionBlur:false}); xaos.setView({x:'0.3',y:'0.6',span:0.12}); await sleep(1);";
     let cancel = AtomicBool::new(false);
     let baseline = export_animation(&first, &scene(), source, &options, &cancel, &ignore).unwrap();
     let progress = |p: ProgressUpdate| {
@@ -436,7 +436,7 @@ fn resume_rebuilds_pixels_after_blur_is_disabled_and_the_view_changes() {
 fn low_fps_movies_use_full_virtual_time_for_motion_blur() {
     use xaos_desktop::export::anim::{export_animation, AnimExportOptions};
     let temp = tempfile::tempdir().unwrap();
-    let source = "await xaos.setFilter('blur',true); await sleep(0.1); await xaos.setView({x:'0.3',y:'0.6',span:0.12}); await xaos.waitComplete();";
+    let source = "xaos.setFilters({motionBlur:true}); await sleep(0.1); xaos.setView({x:'0.3',y:'0.6',span:0.12}); await xaos.waitComplete();";
     let cancel = AtomicBool::new(false);
     for fps in [1.0, 5.0, 30.0] {
         let directory = temp.path().join(format!("{fps}fps"));
@@ -529,7 +529,7 @@ fn temporal_resume_matches_uninterrupted_render_and_dedup_waits_for_convergence(
         ..Default::default()
     };
     let script =
-        "await sleep(0.2); await xaos.setView({x: '-1', y: '0.2', span: 0.3}); await xaos.waitComplete(); await sleep(1.5);";
+        "await sleep(0.2); xaos.setView({x: '-1', y: '0.2', span: 0.3}); await xaos.waitComplete(); await sleep(1.5);";
     let cancel = AtomicBool::new(false);
     let first = temp.path().join("first");
     let second = temp.path().join("second");

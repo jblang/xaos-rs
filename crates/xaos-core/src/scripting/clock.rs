@@ -201,12 +201,6 @@ fn interp_overlay_point(a: &OverlayPoint, b: &OverlayPoint, e: f64) -> OverlayPo
                 y: y0 + (y1 - y0) * e,
             }
         }
-        (OverlayPoint::Window { x: x0, y: y0 }, OverlayPoint::Window { x: x1, y: y1 }) => {
-            OverlayPoint::Window {
-                x: x0 + (x1 - x0) * e,
-                y: y0 + (y1 - y0) * e,
-            }
-        }
         (
             OverlayPoint::Complex { re: r0, im: i0 },
             OverlayPoint::Complex { re: r1, im: i1 },
@@ -298,9 +292,6 @@ pub struct VirtualClock {
     paused: bool,
     next_id: u64,
     tracks: Vec<ActiveTrack>,
-    zoom_center: Option<(BigFixed, BigFixed)>,
-    zoom_dir: i8,
-    zoom_speed: f64,
     zoom: ZoomMotion,
 }
 
@@ -318,9 +309,6 @@ impl VirtualClock {
             paused: false,
             next_id: 1,
             tracks: Vec::new(),
-            zoom_center: None,
-            zoom_dir: 0,
-            zoom_speed: 1.0,
             zoom: ZoomMotion::default(),
         }
     }
@@ -339,24 +327,7 @@ impl VirtualClock {
 
     /// Ends every zoom at once.
     pub fn halt_zoom(&mut self) {
-        self.zoom_center = None;
-        self.zoom_dir = 0;
-        self.zoom_speed = 1.0;
         self.zoom = ZoomMotion::default();
-    }
-
-    pub fn set_zoom_center(&mut self, center: Option<(BigFixed, BigFixed)>) {
-        self.zoom_center = center;
-    }
-
-    pub fn set_continuous_zoom(&mut self, dir: i8) {
-        self.zoom_dir = dir.clamp(-1, 1);
-    }
-
-    pub fn set_zoom_speed(&mut self, mult: f64) {
-        if mult.is_finite() && mult > 0.0 {
-            self.zoom_speed = mult.clamp(0.05, 16.0);
-        }
     }
 
     #[inline]
@@ -409,8 +380,7 @@ impl VirtualClock {
         if self.paused {
             return false;
         }
-        self.zoom_dir != 0
-            || self.zoom.is_moving()
+        self.zoom.is_moving()
             || self.tracks.iter().any(|t| {
                 matches!(
                     t.track,
@@ -635,8 +605,7 @@ impl VirtualClock {
             return Vec::new();
         }
         let scaled_dt = dt_secs * self.speed;
-        let blocked_on_wait_only = self.zoom_dir == 0
-            && !self.zoom.is_moving()
+        let blocked_on_wait_only = !self.zoom.is_moving()
             && !self.tracks.is_empty()
             && self
                 .tracks
@@ -646,10 +615,6 @@ impl VirtualClock {
             self.now_secs += scaled_dt;
         }
 
-        if self.zoom_dir != 0 && scaled_dt > 0.0 {
-            let distance = self.zoom_dir as f64 * 1.4 * self.zoom_speed * scaled_dt;
-            zoom_view(host, distance, self.zoom_center.as_ref());
-        }
         if self.zoom.is_moving() && scaled_dt > 0.0 {
             let distance = self.zoom.advance(scaled_dt);
             zoom_view(host, distance, self.zoom.toward.as_ref());

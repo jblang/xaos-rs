@@ -2,8 +2,6 @@
 // The JavaScript API of xaos-rs scripts and tutorials.
 //
 // The bundled tutorials in crates/xaos-desktop/assets/tutorials are examples of its use.
-//
-// Some older calls still work but will be removed. See docs/plans/javascript-scene-format.md.
 
 /// <reference path="./scene.d.ts" />
 

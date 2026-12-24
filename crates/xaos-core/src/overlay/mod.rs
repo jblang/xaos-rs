@@ -75,8 +75,6 @@ pub enum OverlayPoint {
     Screen { x: f64, y: f64 },
     /// Aspect-preserving centered square coordinates (`[0,1]×[0,1]` mapped by `min(w, h)`).
     Scaled { x: f64, y: f64 },
-    /// Centered window coordinates `[-1.0, 1.0]` (`(0, 0)` at center).
-    Window { x: f64, y: f64 },
     /// Arbitrary-precision complex-plane coordinates anchored in [`BigFixed`].
     Complex { re: BigFixed, im: BigFixed },
     /// On the way between two kinds of points, at a fraction of the distance on the screen.
@@ -118,7 +116,6 @@ impl OverlayPoint {
                 let py = height * 0.5 + (*y - 0.5) * scale;
                 return Some((px, py));
             }
-            Self::Window { x, y } => (*x * 0.5 + 0.5, *y * 0.5 + 0.5),
             Self::Complex { re, im } => {
                 let span_x = 2.0 * rect.half_width;
                 let span_y = 2.0 * rect.half_height;
@@ -806,13 +803,6 @@ impl OverlayScene {
         self.subtitles.clear();
     }
 
-    /// Exact XaoS `(clearscreen)` semantics: blanks the canvas black and clears text and lines.
-    pub fn clear_screen(&mut self) {
-        self.screen_blanked = true;
-        self.subtitles.clear();
-        self.lines.clear();
-    }
-
     /// Exact XaoS `(display)` semantics: unblanks the canvas and clears text and lines.
     pub fn display(&mut self) {
         self.screen_blanked = false;
@@ -967,7 +957,7 @@ mod tests {
     }
 
     #[test]
-    fn scaled_point_clear_screen_display_and_subtitle_slots() {
+    fn scaled_point_blanking_display_and_subtitle_slots() {
         let vp = Viewport::mandelbrot_default();
         let rect = vp.complex_rect(1600, 900);
         let center = OverlayPoint::Scaled { x: 0.5, y: 0.5 }
@@ -983,7 +973,7 @@ mod tests {
         assert!((left.1 - 450.0).abs() < 1e-6);
 
         let mut scene = OverlayScene::new();
-        scene.clear_screen();
+        scene.screen_blanked = true;
         assert!(scene.screen_blanked);
         let mut top = TextItem::subtitle("Top");
         top.v_align = TextAlignV::Top;

@@ -20,7 +20,7 @@ The maintainer chose the first two. Everything after them is ranked by payoff di
 | 7 | [Other loose ends](loose-ends.md): 3, 4, 5 and 6 | 2 | 1 | 2.0 | Formatting, CI, a manual check and untranslated messages |
 | 8 | [Touch and small screens](mobile-touch-platform.md#implementation-phases): mobile phases 1–3 | 5 | 3 | 1.7 | Makes the finished browser studio usable on phones without an app store |
 | 9 | [External rays](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 2 | 3 | 2 | 1.5 | Strong teaching tool. Draws through the existing overlays |
-| 10 | [XaoS files](javascript-scene-format.md#xaos-files): scene phases 4–6 | 4 | 3 | 1.3 | Opens and saves original XaoS positions and animations, and removes the Python converter and the old script calls |
+| 10 | [XaoS files](javascript-scene-format.md#xaos-files): scene phases 4–6 | 4 | 3 | 1.3 | Opens and saves original XaoS positions and animations, and removes the Python converter |
 | 11 | [Embeddable canvas](embeddable-canvas.md#implementation-phases): canvas phases 1–4 | 4 | 3 | 1.3 | Lets any web page show and control XaoS, up to a complete web interface |
 | 12 | [Playground and richer PNGs](webgpu-playground-and-executable-pngs.md#phased-implementation-roadmap): playground phases 1, 2 and 4 | 4 | 3 | 1.3 | Embeds, a live script editor, and scripts and formulas inside PNGs. Scenes in PNGs already work on desktop |
 | 13 | [Fast zoom videos](log-polar-cinema-and-timeline.md#phased-implementation-roadmap): cinema phases 1–2 | 4 | 3 | 1.3 | Reuses samples across frames, so long deep-zoom videos should render much faster |

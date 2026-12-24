@@ -24,7 +24,7 @@ pub mod host;
 pub mod recorder;
 
 pub use clock::{EasingKind, MorphTrack, VirtualClock, WaitHandle};
-pub use host::{ScriptHost, SessionScriptHost, ViewSnapshot};
+pub use host::{ScriptHost, SessionScriptHost};
 pub use recorder::SessionRecorder;
 
 #[cfg(test)]
@@ -286,29 +286,15 @@ mod tests {
     }
 
     #[test]
-    fn script_host_set_formula_preserves_bailout_and_allows_sub_four() {
+    fn xaos_formula_switch_preserves_bailout_and_allows_sub_four() {
         let mut session = SessionController::new();
-        let mut overlay = OverlayScene::new();
-        let mut host = SessionScriptHost::new(&mut session, &mut overlay);
+        session.reset_full_state();
+        session.set_formula_preserving_bailout(FormulaId::Mandel);
+        assert_eq!(session.state().calculation.bailout_radius_sq, 4.0);
 
-        host.reset_full_state();
-        assert_eq!(host.session.state().calculation.bailout_radius_sq, 4.0);
-
-        host.set_formula(FormulaId::Mandel);
-        assert_eq!(
-            host.session.state().calculation.bailout_radius_sq,
-            4.0,
-            "scripted setFormula must preserve reset bailout=4.0"
-        );
-
-        host.set_bailout_sq(0.4);
-        assert!((host.session.state().calculation.bailout_radius_sq - 0.4).abs() < 1e-12);
-
-        host.set_formula(FormulaId::Newton);
-        assert!(
-            (host.session.state().calculation.bailout_radius_sq - 0.4).abs() < 1e-12,
-            "scripted setFormula must preserve explicit sub-4 bailout"
-        );
+        session.set_bailout_radius_sq(0.4);
+        session.set_formula_preserving_bailout(FormulaId::Newton);
+        assert!((session.state().calculation.bailout_radius_sq - 0.4).abs() < 1e-12);
     }
 
     #[test]

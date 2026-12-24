@@ -18,8 +18,7 @@
 
 //! The script API that `types/xaos.d.ts` declares.
 //!
-//! The older calls that the first tutorials used are still in the parent module. Some old and new
-//! calls share a name, see [`add_beside_old`]. Nothing bundled uses the old ones any more.
+//! `sleep` and `console` are in the parent module.
 
 use super::*;
 use boa_engine::object::FunctionObjectBuilder;
@@ -27,8 +26,10 @@ use boa_engine::JsObject;
 
 type Args<'a> = &'a [JsValue];
 
-/// Adds the calls to the `xaos` and `overlay` objects.
-pub(super) fn register(xaos: &JsObject, overlay: &JsObject, ctx: &mut Context) -> JsResult<()> {
+/// Adds the `xaos` and `overlay` objects and `playTutorial`.
+pub(super) fn register(ctx: &mut Context) -> JsResult<()> {
+    let xaos = &JsObject::with_object_proto(ctx.intrinsics());
+    let overlay = &JsObject::with_object_proto(ctx.intrinsics());
     add(xaos, "setScene", 1, set_scene, ctx)?;
     add(xaos, "getScene", 0, get_scene, ctx)?;
     add(xaos, "reset", 0, reset, ctx)?;
@@ -57,36 +58,24 @@ pub(super) fn register(xaos: &JsObject, overlay: &JsObject, ctx: &mut Context) -
         |a, c| set_section("filters", a, c),
         ctx,
     )?;
-    add_beside_old(
+    add(
         xaos,
         "setZ0Offset",
-        |args, _| Ok(args.get_or_undefined(0).is_number()),
+        1,
         |a, c| set_section("z0Offset", a, c),
         ctx,
     )?;
-    add_beside_old(
+    add(
         xaos,
         "setColoring",
-        |args, ctx| {
-            has_any(
-                args,
-                &["out", "in", "outTrueColor", "inTrueColor", "deShading"],
-                ctx,
-            )
-        },
+        1,
         |a, c| set_section("coloring", a, c),
         ctx,
     )?;
-    add_beside_old(
+    add(
         xaos,
         "setPalette",
-        |args, ctx| {
-            let numbered = match args.get_or_undefined(0).as_object() {
-                Some(palette) => palette.get(js_string!("preset"), ctx)?.is_number(),
-                None => false,
-            };
-            Ok(numbered || has_any(args, &["algo", "seed", "cycleEnabled"], ctx)?)
-        },
+        1,
         |a, c| set_section("palette", a, c),
         ctx,
     )?;
@@ -94,31 +83,23 @@ pub(super) fn register(xaos: &JsObject, overlay: &JsObject, ctx: &mut Context) -
     add(xaos, "morphView", 2, morph_view, ctx)?;
     add(xaos, "morphJulia", 2, morph_julia, ctx)?;
     add(xaos, "morphRotation", 2, morph_rotation, ctx)?;
-    add(xaos, "morphAngle", 2, morph_rotation, ctx)?;
     add(xaos, "startZoom", 1, start_zoom, ctx)?;
     add(xaos, "stopZoom", 0, stop_zoom, ctx)?;
+    add(xaos, "waitComplete", 0, wait_complete, ctx)?;
 
     add(overlay, "showCaption", 2, show_caption, ctx)?;
     add(overlay, "setCaption", 2, set_caption, ctx)?;
     add(overlay, "readingTime", 2, reading_time, ctx)?;
-    add_beside_old(
-        overlay,
-        "addLine",
-        |a, c| has_any(a, OLD_LINE_KEYS, c),
-        add_line,
-        ctx,
-    )?;
+    add(overlay, "addLine", 1, add_line, ctx)?;
+    add(overlay, "clearLines", 0, clear_lines, ctx)?;
+    add(overlay, "setGrid", 1, set_grid, ctx)?;
     add(overlay, "clear", 0, clear_overlay, ctx)?;
     add(overlay, "hideFractal", 0, |_, _| hide_fractal(true), ctx)?;
     add(overlay, "showFractal", 0, |_, _| hide_fractal(false), ctx)?;
-    add_beside_old(
-        overlay,
-        "notify",
-        |args, _| Ok(args.get_or_undefined(1).is_number()),
-        notify,
-        ctx,
-    )?;
+    add(overlay, "notify", 2, notify, ctx)?;
 
+    ctx.register_global_property(js_string!("xaos"), xaos.clone(), Attribute::READONLY)?;
+    ctx.register_global_property(js_string!("overlay"), overlay.clone(), Attribute::READONLY)?;
     let play_tutorial = NativeFunction::from_copy_closure(|_this, args, ctx| play_tutorial(args, ctx));
     ctx.register_global_builtin_callable(js_string!("playTutorial"), 1, play_tutorial)
 }
@@ -137,48 +118,6 @@ fn add(
         .build();
     object.create_data_property_or_throw(js_string!(name), function, ctx)?;
     Ok(())
-}
-
-/// Adds a call that has the name of an old one. `is_old` tells from the arguments which of them
-/// the script means.
-fn add_beside_old(
-    object: &JsObject,
-    name: &'static str,
-    is_old: fn(Args, &mut Context) -> JsResult<bool>,
-    call: fn(Args, &mut Context) -> JsResult<JsValue>,
-    ctx: &mut Context,
-) -> JsResult<()> {
-    let old = object.get(js_string!(name), ctx)?;
-    let Some(old) = old.as_object() else {
-        return Err(type_error(format!("{name} has no old version")));
-    };
-    let function = NativeFunction::from_copy_closure_with_captures(
-        move |this, args, old: &JsObject, ctx| {
-            if is_old(args, ctx)? {
-                old.call(this, args, ctx)
-            } else {
-                call(args, ctx)
-            }
-        },
-        old.clone(),
-    );
-    let function = FunctionObjectBuilder::new(ctx.realm(), function)
-        .name(js_string!(name))
-        .build();
-    object.create_data_property_or_throw(js_string!(name), function, ctx)?;
-    Ok(())
-}
-
-fn has_any(args: Args, keys: &[&str], ctx: &mut Context) -> JsResult<bool> {
-    let Some(object) = args.get_or_undefined(0).as_object() else {
-        return Ok(false);
-    };
-    for key in keys {
-        if object.has_property(js_string!(*key), ctx)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 // ---- Reading arguments ------------------------------------------------------------------
@@ -311,10 +250,6 @@ const EASINGS: &[(&str, EasingKind)] = &[
     ("smooth", EasingKind::SmoothInOut),
     ("cubic", EasingKind::CubicInOut),
     ("expo", EasingKind::ExpoInOut),
-    // The old names.
-    ("smoothInOut", EasingKind::SmoothInOut),
-    ("cubicInOut", EasingKind::CubicInOut),
-    ("expoInOut", EasingKind::ExpoInOut),
 ];
 
 fn morph_options(
@@ -574,6 +509,10 @@ fn stop_zoom(_args: Args, _ctx: &mut Context) -> JsResult<JsValue> {
     })
 }
 
+fn wait_complete(_args: Args, ctx: &mut Context) -> JsResult<JsValue> {
+    wait_for("waitComplete", ctx, |b| Ok(b.clock.schedule_wait_complete()))
+}
+
 // ---- Text and lines ---------------------------------------------------------------------
 
 const POSITIONS: &[(&str, TextAlignV)] = &[
@@ -611,17 +550,6 @@ fn caption(text: &JsValue, options: &Options, ctx: &mut Context) -> JsResult<Tex
         item.alpha = alpha as f32;
     }
     Ok(item)
-}
-
-/// Text for the reader, in their language if there is a translation.
-fn localized_text(value: &JsValue, ctx: &mut Context) -> JsResult<String> {
-    if value.is_string() || (value.is_object() && !value.is_callable()) {
-        resolve_localized_text(value, ctx)
-    } else {
-        Err(type_error(
-            "The text must be a string or an object such as { en: \"Hello\" }",
-        ))
-    }
 }
 
 /// Counts letters like XaoS: spaces and punctuation don't count, but dashes and full stops make
@@ -682,6 +610,22 @@ fn reading_time(args: Args, ctx: &mut Context) -> JsResult<JsValue> {
     Ok(JsValue::new(seconds_to_read(&text, rate)))
 }
 
+fn clear_lines(_args: Args, _ctx: &mut Context) -> JsResult<JsValue> {
+    with_bridge(|b| {
+        b.cached_lines.clear();
+        Ok(())
+    })?;
+    queue(HostOp::ClearLines)
+}
+
+fn set_grid(args: Args, _ctx: &mut Context) -> JsResult<JsValue> {
+    let enabled = args
+        .get_or_undefined(0)
+        .as_boolean()
+        .ok_or_else(|| type_error("setGrid: must be true or false"))?;
+    queue(HostOp::SetGrid(enabled))
+}
+
 fn clear_overlay(_args: Args, _ctx: &mut Context) -> JsResult<JsValue> {
     with_bridge(|b| {
         b.cached_lines.clear();
@@ -701,8 +645,6 @@ fn notify(args: Args, ctx: &mut Context) -> JsResult<JsValue> {
     let msg = localized_text(args.get_or_undefined(0), ctx)?;
     queue(HostOp::Notify { msg, duration_secs })
 }
-
-const OLD_LINE_KEYS: &[&str] = &["mode", "x1", "y1", "x2", "y2"];
 
 fn overlay_point(
     options: &Options,
@@ -766,25 +708,14 @@ fn add_line(args: Args, ctx: &mut Context) -> JsResult<JsValue> {
     make_line_handle(id, ctx)
 }
 
-/// `line.morphTo`, for lines from either version of `addLine`.
+/// `line.morphTo`.
 pub(super) fn morph_line(id: u32, args: Args, ctx: &mut Context) -> JsResult<JsValue> {
     let (duration, easing) = morph_options(args.get_or_undefined(1), 1.0, ctx)?;
-    let target = args.get_or_undefined(0);
-    let (start, end, alpha);
-    if has_any(args, OLD_LINE_KEYS, ctx)? {
-        let object = target
-            .as_object()
-            .ok_or_else(|| type_error("morphTo needs an object"))?;
-        let points = parse_overlay_points(&object, ctx)?;
-        let faded = object.get(js_string!("alpha"), ctx)?;
-        alpha = faded.as_number().map(|alpha| alpha.clamp(0.0, 1.0));
-        (start, end) = (Some(points.0), Some(points.1));
-    } else {
-        let line = Options::read("line", target, &["from", "to", "alpha"], ctx)?;
-        start = overlay_point(&line, "from", ctx)?;
-        end = overlay_point(&line, "to", ctx)?;
-        alpha = line.number("alpha", 0.0, 1.0, ctx)?;
-    }
+    let keys = ["from", "to", "alpha"];
+    let line = Options::read("line", args.get_or_undefined(0), &keys, ctx)?;
+    let start = overlay_point(&line, "from", ctx)?;
+    let end = overlay_point(&line, "to", ctx)?;
+    let alpha = line.number("alpha", 0.0, 1.0, ctx)?;
     wait_for("morphTo", ctx, |b| {
         let Some(line) = b.cached_lines.get_mut(&id) else {
             // The line has been removed.
