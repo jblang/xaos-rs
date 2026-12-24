@@ -89,31 +89,12 @@ xaos.setScene({
 });
 await overlay.showCaption("a simple star-field filter,", { position: "center" });
 
-xaos.setScene({
-  view: { x: -0.75, y: 0, span: 2.5 },
-  filters: { starfield: false, dynamicResolution: true },
-});
-
-// ---- Interlace ----
-
-overlay.hideFractal();
-await overlay.showCaption(
-  "an interlace filter, (this speeds up\ncalculations and gives the effect of\nmotion blur at higher resolutions),",
-  { position: "center" }
-);
-
-overlay.showFractal();
-await xaos.morphView(
-  { x: "-1.929321701117092285", y: -2.41421997821154e-7, span: 1.54358e-15 },
-  { duration: 15, easing: "linear" }
-);
-
 // ---- Random dot stereogram ----
 
 overlay.hideFractal();
 await overlay.showCaption("a random dot\nstereogram filter,", { position: "center" });
 await overlay.showCaption(
-  "(if you are unable to see anything\nin the next images and you can\nnormally see random dot stereograms,\nyou probably have the screen size\nincorrectly configured---use `xaos\n-help' for more information),",
+  "(if you can't see anything in the\nnext images, try adjusting \"Eye Sep\"\nin the Effects tab),",
   { position: "center" }
 );
 
@@ -121,7 +102,7 @@ xaos.setScene({
   formula: "phoenix",
   julia: { re: 0.56667, im: -0.5 },
   view: { x: 0.199087, y: -0.562119, span: 0.0343251 },
-  filters: { stereogram: true, dynamicResolution: false },
+  filters: { starfield: false, stereogram: true },
 });
 overlay.showFractal();
 await sleep(6);
@@ -155,7 +136,7 @@ xaos.setView({ x: -0.75, y: 0, span: 2.5 });
 // ---- Emboss ----
 
 overlay.hideFractal();
-await overlay.showCaption("an emboss filter,", { position: "center" });
+await overlay.showCaption("an emboss filter.", { position: "center" });
 
 xaos.setScene({
   view: { x: -1.2419331, y: 0.32407933, span: 0.000530657 },
@@ -203,14 +184,3 @@ for (const scene of [
 }
 
 xaos.setFilters({ emboss: false });
-overlay.hideFractal();
-await overlay.showCaption(
-  "a palette emulator filter, \n(enables color cycling on\ntruecolor displays)",
-  { position: "center" }
-);
-await overlay.showCaption(
-  "a true color filter, (creates\ntrue-color images on 8bpp displays).",
-  { position: "center" }
-);
-
-overlay.showFractal();

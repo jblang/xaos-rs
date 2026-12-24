@@ -162,10 +162,6 @@ await overlay.showCaption(
   "It does not work for the Newton set\nand magnet formulae since they have\nfinite attractors.",
   { position: "center" }
 );
-await overlay.showCaption(
-  "And it only works for true color and\nhigh color display modes. So if you\nhave 8bpp, you will need to enable\nthe true color filter.",
-  { position: "center" }
-);
 
 xaos.setScene({
   formula: "mandel",

@@ -25,10 +25,6 @@ await overlay.showCaption(
   "This makes it possible to display up\nto four values in each pixel.",
   { position: "center" }
 );
-await overlay.showCaption(
-  "True color coloring mode of course\nrequires true color. So on 8bpp\ndisplays, you need to enable the\ntrue-color filter.",
-  { position: "center" }
-);
 
 xaos.setScene({
   formula: "newton",
