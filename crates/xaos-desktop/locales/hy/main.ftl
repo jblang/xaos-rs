@@ -61,7 +61,7 @@ cmd-category-help = Օգնություն
 
 # --- Հրամաններ ---
 cmd-file-open = Բացել...
-cmd-file-save-snapshot = Պահպանել պատկերը...
+cmd-file-save-position = Պահպանել դիրքը...
 cmd-file-toggle-recording = Սկսել / դադարեցնել գրանցումը (.xaos)
 cmd-file-quit = Ելք
 cmd-edit-undo = Հետարկել
@@ -92,7 +92,7 @@ cmd-inspector-tab-color = Ցուցադրել «Գույն» ներդիրը
 cmd-inspector-tab-effects = Ցուցադրել «Էֆեկտներ» ներդիրը
 cmd-inspector-tab-examples = Ցուցադրել «Օրինակներ» ներդիրը
 cmd-inspector-tab-bookmarks = Ցուցադրել «Էջանիշեր» ներդիրը
-cmd-inspector-tab-export = Ցուցադրել «Արտահանում» ներդիրը
+cmd-inspector-tab-render = Ցուցադրել «Ռենդեր» ներդիրը
 cmd-help-shortcuts = Ստեղնաշարի դյուրանցումներ
 cmd-help-about = xaos-rs-ի մասին
 cmd-tutorial-fractal = Ուսուցողական: Ամբողջ պատմությունը
@@ -213,7 +213,7 @@ inspector-tab-color = Գույն
 inspector-tab-effects = Էֆեկտներ
 inspector-tab-examples = Օրինակներ
 inspector-tab-bookmarks = Էջանիշեր
-inspector-tab-export = Արտահանում
+inspector-tab-render = Ռենդեր
 inspector-section-fractal = Բանաձև և հարթություն
 inspector-section-position = Դիրք և կոորդինատներ
 inspector-section-color-basic = Գունապնակ և գունավորում
@@ -469,14 +469,15 @@ scripts-examples-heading = Օրինակ տեսարաններ ({ $count })
 scripts-filter-hint = Զտել օրինակներն ըստ վերնագրի կամ հեղինակի...
 
 # Offline rendering and export (English fallback)
-cmd-file-export-image = Export Image…
-cmd-file-export-animation = Export Animation…
-cmd-file-save-png = Save PNG…
+cmd-file-render = Ռենդեր...
+cmd-file-render-image = Render Image...
+cmd-file-render-animation = Render Animation...
+cmd-file-save-image = Save Image...
 export-heading = Offline Rendering
 export-resolution = Resolution
 export-16-bit = 16-bit PNG channels
 export-exact = Exact mode (no periodicity shortcuts)
-export-crop = Show export crop
+export-crop = Show render crop
 export-video = Encode MP4 with ffmpeg
 export-resume = Resume PNG sequence
-export-cancel = Cancel export
+export-cancel = Cancel render

@@ -61,7 +61,7 @@ cmd-category-help = Hjälp
 
 # --- Kommandon ---
 cmd-file-open = Öppna...
-cmd-file-save-snapshot = Spara ögonblicksbild...
+cmd-file-save-position = Spara position...
 cmd-file-toggle-recording = Starta / Stoppa inspelning (.xaos)
 cmd-file-quit = Avsluta
 cmd-edit-undo = Ångra
@@ -92,7 +92,7 @@ cmd-inspector-tab-color = Visa fliken Färg
 cmd-inspector-tab-effects = Visa fliken Effekter
 cmd-inspector-tab-examples = Visa fliken Exempel
 cmd-inspector-tab-bookmarks = Visa fliken Bokmärken
-cmd-inspector-tab-export = Visa fliken Export
+cmd-inspector-tab-render = Visa fliken Rendering
 cmd-help-shortcuts = Tangentbordsgenvägar
 cmd-help-about = Om xaos-rs
 cmd-tutorial-fractal = Handledning: Hela berättelsen
@@ -213,7 +213,7 @@ inspector-tab-color = Färg
 inspector-tab-effects = Effekter
 inspector-tab-examples = Exempel
 inspector-tab-bookmarks = Bokmärken
-inspector-tab-export = Export
+inspector-tab-render = Rendering
 inspector-section-fractal = Formel & Plan
 inspector-section-position = Position & Koordinater
 inspector-section-color-basic = Palett & Färgläggning
@@ -469,14 +469,15 @@ scripts-examples-heading = Exempelscener ({ $count })
 scripts-filter-hint = Filtrera exempel efter titel eller författare...
 
 # Offline rendering and export (English fallback)
-cmd-file-export-image = Export Image…
-cmd-file-export-animation = Export Animation…
-cmd-file-save-png = Save PNG…
+cmd-file-render = Rendera...
+cmd-file-render-image = Render Image...
+cmd-file-render-animation = Render Animation...
+cmd-file-save-image = Save Image...
 export-heading = Offline Rendering
 export-resolution = Resolution
 export-16-bit = 16-bit PNG channels
 export-exact = Exact mode (no periodicity shortcuts)
-export-crop = Show export crop
+export-crop = Show render crop
 export-video = Encode MP4 with ffmpeg
 export-resume = Resume PNG sequence
-export-cancel = Cancel export
+export-cancel = Cancel render

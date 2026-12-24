@@ -71,7 +71,7 @@ Hold the left mouse button to zoom toward the cursor, or scroll to zoom in small
 
 Try **Examples** in the Inspector, choose a thumbnail, press `P` to change its palette and zoom toward a detail. On desktop, press `Cmd/Ctrl+S` to save a scene and `Cmd/Ctrl+O` to reopen it. [Bookmarks and preferences](docs/user-guide.md#bookmarks-and-preferences) are stored separately.
 
-On desktop, open **Help → Tutorials** for a guided introduction. The `Export` tab provides scripts, session recording, full-quality PNG export and offline animation/video rendering. Drop an exported PNG back into the studio to recover its embedded scene.
+On desktop, open **Help → Tutorials** for a guided introduction. The `Render` tab provides scripts, session recording, full-quality PNG export and offline animation/video rendering. Drop an exported PNG back into the studio to recover its embedded scene.
 
 ## Try an example
 

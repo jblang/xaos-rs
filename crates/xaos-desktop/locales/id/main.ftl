@@ -61,7 +61,7 @@ cmd-category-help = Bantuan
 
 # --- Perintah ---
 cmd-file-open = Buka...
-cmd-file-save-snapshot = Simpan Cuplikan...
+cmd-file-save-position = Simpan Posisi...
 cmd-file-toggle-recording = Mulai / Hentikan Perekaman (.xaos)
 cmd-file-quit = Keluar
 cmd-edit-undo = Urungkan
@@ -92,7 +92,7 @@ cmd-inspector-tab-color = Tampilkan Tab Warna
 cmd-inspector-tab-effects = Tampilkan Tab Efek
 cmd-inspector-tab-examples = Tampilkan Tab Contoh
 cmd-inspector-tab-bookmarks = Tampilkan Tab Markah
-cmd-inspector-tab-export = Tampilkan Tab Ekspor
+cmd-inspector-tab-render = Tampilkan Tab Render
 cmd-help-shortcuts = Pintasan Papan Ketik
 cmd-help-about = Tentang xaos-rs
 cmd-tutorial-fractal = Tutorial: Kisah lengkap
@@ -213,7 +213,7 @@ inspector-tab-color = Warna
 inspector-tab-effects = Efek
 inspector-tab-examples = Contoh
 inspector-tab-bookmarks = Markah
-inspector-tab-export = Ekspor
+inspector-tab-render = Render
 inspector-section-fractal = Rumus & Bidang
 inspector-section-position = Posisi & Koordinat
 inspector-section-color-basic = Palet & Pewarnaan
@@ -469,14 +469,15 @@ scripts-examples-heading = Contoh Adegan ({ $count })
 scripts-filter-hint = Saring contoh berdasarkan judul atau penulis...
 
 # Offline rendering and export (English fallback)
-cmd-file-export-image = Export Image…
-cmd-file-export-animation = Export Animation…
-cmd-file-save-png = Save PNG…
+cmd-file-render = Render...
+cmd-file-render-image = Render Image...
+cmd-file-render-animation = Render Animation...
+cmd-file-save-image = Save Image...
 export-heading = Offline Rendering
 export-resolution = Resolution
 export-16-bit = 16-bit PNG channels
 export-exact = Exact mode (no periodicity shortcuts)
-export-crop = Show export crop
+export-crop = Show render crop
 export-video = Encode MP4 with ffmpeg
 export-resume = Resume PNG sequence
-export-cancel = Cancel export
+export-cancel = Cancel render

@@ -496,8 +496,8 @@ impl XaosApp {
                     self.dispatch_dropped_file(&dropped);
                 }
             }
-            UiEffect::SaveSnapshotDialog => {
-                if let Some(path) = platform::save_snapshot_dialog() {
+            UiEffect::SavePositionDialog => {
+                if let Some(path) = platform::save_position_dialog() {
                     let is_text = path
                         .extension()
                         .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
@@ -648,10 +648,10 @@ impl XaosApp {
             }
             UiEffect::CustomAction { id } => {
                 #[cfg(feature = "export")]
-                if matches!(id.as_str(), "file.export-image" | "file.export-animation" | "file.save-png") {
-                    self.active_tab = InspectorTab::Export;
+                if matches!(id.as_str(), "file.render-image" | "file.render-animation" | "file.save-image") {
+                    self.active_tab = InspectorTab::Render;
                     self.inspector_open = true;
-                    self.start_offline_export(ctx, id == "file.export-animation", id == "file.save-png");
+                    self.start_offline_export(ctx, id == "file.render-animation", id == "file.save-image");
                     return;
                 }
                 self.show_toast(format!("Executed '{id}'"));
@@ -672,7 +672,7 @@ impl XaosApp {
             .export
             .clone();
         if settings.running {
-            self.show_toast("An export is already running");
+            self.show_toast("A render is already running");
             return;
         }
         let mut image = settings.image.clone();
@@ -712,7 +712,7 @@ impl XaosApp {
                 .pick_folder()
         } else {
             rfd::FileDialog::new()
-                .set_title("Export fractal")
+                .set_title(if animation { "Save Video" } else { "Save Image" })
                 .set_file_name(if animation {
                     "xaos-animation.mp4"
                 } else {
@@ -745,7 +745,7 @@ impl XaosApp {
             let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
             g.export.running = true;
             g.export.progress = 0.0;
-            g.export.message = "Starting export…".into();
+            g.export.message = "Starting render…".into();
             g.export.cancel = Arc::clone(&cancel);
         }
         let repaint = ctx.clone();
@@ -781,7 +781,7 @@ impl XaosApp {
                         export_image(&output, &scene, &image, Some(&overlay), &cancel, &progress)
                     }
                 }))
-                .unwrap_or_else(|_| Err("Export worker failed".into()));
+                .unwrap_or_else(|_| Err("Render worker failed".into()));
                 let mut g = worker_shared.lock().unwrap_or_else(|e| e.into_inner());
                 g.export.running = false;
                 g.export.message = match result {
@@ -796,7 +796,7 @@ impl XaosApp {
         if let Err(error) = spawned {
             let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
             g.export.running = false;
-            g.export.message = format!("Cannot start export: {error}");
+            g.export.message = format!("Cannot start render: {error}");
         }
     }
 

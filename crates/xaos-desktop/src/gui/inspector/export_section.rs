@@ -16,7 +16,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! JavaScript session recording and script controls for the `Export` tab.
+//! JavaScript session recording and script controls for the `Render` tab.
 
 use std::sync::{Arc, Mutex};
 
@@ -25,7 +25,7 @@ use xaos_core::nav::SessionController;
 
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
 
-/// Action emitted by the Examples and Export sections and handled on the main app loop.
+/// Action emitted by the Examples and Render tabs and handled on the main app loop.
 #[derive(Clone, Debug)]
 pub enum ScriptUiAction {
     LoadExample {
@@ -43,7 +43,7 @@ pub enum ScriptUiAction {
     ExportAnimation,
 }
 
-/// Shared state synchronizing the Examples and Export sections with `XaosApp`.
+/// Shared state synchronizing the Examples and Render tabs with `XaosApp`.
 #[derive(Clone, Debug, Default)]
 pub struct ScriptUiState {
     pub is_recording: bool,
@@ -102,7 +102,7 @@ impl InspectorSection for ExportInspectorSection {
     }
 
     fn tab(&self) -> InspectorTab {
-        InspectorTab::Export
+        InspectorTab::Render
     }
 
     fn title_key(&self) -> &'static str {
@@ -227,7 +227,7 @@ impl InspectorSection for ExportInspectorSection {
                 );
                 ui.checkbox(
                     &mut export.crop_preview,
-                    loc.text_or("export-crop", "Show export crop"),
+                    loc.text_or("export-crop", "Show render crop"),
                 );
                 ui.horizontal(|ui| {
                     ui.label("FPS");
@@ -244,13 +244,13 @@ impl InspectorSection for ExportInspectorSection {
                     );
                 });
                 if ui
-                    .button(loc.text_or("cmd-file-export-image", "Export Image…"))
+                    .button(loc.text_or("cmd-file-render-image", "Render Image..."))
                     .clicked()
                 {
                     actions.push(ScriptUiAction::ExportImage);
                 }
                 if ui
-                    .button(loc.text_or("cmd-file-export-animation", "Export Animation…"))
+                    .button(loc.text_or("cmd-file-render-animation", "Render Animation..."))
                     .clicked()
                 {
                     actions.push(ScriptUiAction::ExportAnimation);
@@ -259,7 +259,7 @@ impl InspectorSection for ExportInspectorSection {
             if export.running {
                 ui.add(egui::ProgressBar::new(export.progress).animate(true));
                 if ui
-                    .button(loc.text_or("export-cancel", "Cancel export"))
+                    .button(loc.text_or("export-cancel", "Cancel render"))
                     .clicked()
                 {
                     export

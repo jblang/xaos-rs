@@ -61,7 +61,7 @@ cmd-category-help = Довідка
 
 # --- Команди ---
 cmd-file-open = Відкрити...
-cmd-file-save-snapshot = Зберегти знімок...
+cmd-file-save-position = Зберегти позицію...
 cmd-file-toggle-recording = Почати / зупинити запис (.xaos)
 cmd-file-quit = Вийти
 cmd-edit-undo = Скасувати
@@ -92,7 +92,7 @@ cmd-inspector-tab-color = Показати вкладку «Колір»
 cmd-inspector-tab-effects = Показати вкладку «Ефекти»
 cmd-inspector-tab-examples = Показати вкладку «Приклади»
 cmd-inspector-tab-bookmarks = Показати вкладку «Закладки»
-cmd-inspector-tab-export = Показати вкладку «Експорт»
+cmd-inspector-tab-render = Показати вкладку «Рендеринг»
 cmd-help-shortcuts = Сполучення клавіш
 cmd-help-about = Про xaos-rs
 cmd-tutorial-fractal = Підручник: Уся історія
@@ -213,7 +213,7 @@ inspector-tab-color = Колір
 inspector-tab-effects = Ефекти
 inspector-tab-examples = Приклади
 inspector-tab-bookmarks = Закладки
-inspector-tab-export = Експорт
+inspector-tab-render = Рендеринг
 inspector-section-fractal = Формула та площина
 inspector-section-position = Положення і координати
 inspector-section-color-basic = Палітра та розфарбування
@@ -469,14 +469,15 @@ scripts-examples-heading = Приклади сцен ({ $count })
 scripts-filter-hint = Фільтрувати приклади за назвою або автором...
 
 # Offline rendering and export (English fallback)
-cmd-file-export-image = Export Image…
-cmd-file-export-animation = Export Animation…
-cmd-file-save-png = Save PNG…
+cmd-file-render = Рендеринг...
+cmd-file-render-image = Render Image...
+cmd-file-render-animation = Render Animation...
+cmd-file-save-image = Save Image...
 export-heading = Offline Rendering
 export-resolution = Resolution
 export-16-bit = 16-bit PNG channels
 export-exact = Exact mode (no periodicity shortcuts)
-export-crop = Show export crop
+export-crop = Show render crop
 export-video = Encode MP4 with ffmpeg
 export-resume = Resume PNG sequence
-export-cancel = Cancel export
+export-cancel = Cancel render

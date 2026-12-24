@@ -61,7 +61,7 @@ cmd-category-help = Помоћ
 
 # --- Команде ---
 cmd-file-open = Отвори...
-cmd-file-save-snapshot = Сачувај снимак...
+cmd-file-save-position = Сачувај позицију...
 cmd-file-toggle-recording = Покрени / заустави снимање (.xaos)
 cmd-file-quit = Изађи
 cmd-edit-undo = Поништи
@@ -92,7 +92,7 @@ cmd-inspector-tab-color = Прикажи картицу Боја
 cmd-inspector-tab-effects = Прикажи картицу Ефекти
 cmd-inspector-tab-examples = Прикажи картицу Примери
 cmd-inspector-tab-bookmarks = Прикажи картицу Обележивачи
-cmd-inspector-tab-export = Прикажи картицу Извоз
+cmd-inspector-tab-render = Прикажи картицу Рендеровање
 cmd-help-shortcuts = Пречице на тастатури
 cmd-help-about = О xaos-rs
 cmd-tutorial-fractal = Упутство: Цела прича
@@ -213,7 +213,7 @@ inspector-tab-color = Боја
 inspector-tab-effects = Ефекти
 inspector-tab-examples = Примери
 inspector-tab-bookmarks = Обележивачи
-inspector-tab-export = Извоз
+inspector-tab-render = Рендеровање
 inspector-section-fractal = Формула и раван
 inspector-section-position = Положај и координате
 inspector-section-color-basic = Палета и бојење
@@ -469,14 +469,15 @@ scripts-examples-heading = Примери сцена ({ $count })
 scripts-filter-hint = Филтрирај примере по наслову или аутору...
 
 # Offline rendering and export (English fallback)
-cmd-file-export-image = Export Image…
-cmd-file-export-animation = Export Animation…
-cmd-file-save-png = Save PNG…
+cmd-file-render = Рендеровање...
+cmd-file-render-image = Render Image...
+cmd-file-render-animation = Render Animation...
+cmd-file-save-image = Save Image...
 export-heading = Offline Rendering
 export-resolution = Resolution
 export-16-bit = 16-bit PNG channels
 export-exact = Exact mode (no periodicity shortcuts)
-export-crop = Show export crop
+export-crop = Show render crop
 export-video = Encode MP4 with ffmpeg
 export-resume = Resume PNG sequence
-export-cancel = Cancel export
+export-cancel = Cancel render

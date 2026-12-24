@@ -61,7 +61,7 @@ cmd-category-help = Aðstoð
 
 # --- Skipanir ---
 cmd-file-open = Opna...
-cmd-file-save-snapshot = Vista skjámynd...
+cmd-file-save-position = Vista stöðu...
 cmd-file-toggle-recording = Hefja / Stöðva upptöku (.xaos)
 cmd-file-quit = Hætta
 cmd-edit-undo = Afturkalla
@@ -92,7 +92,7 @@ cmd-inspector-tab-color = Sýna flipann Litur
 cmd-inspector-tab-effects = Sýna flipann Brellur
 cmd-inspector-tab-examples = Sýna flipann Dæmi
 cmd-inspector-tab-bookmarks = Sýna flipann Bókamerki
-cmd-inspector-tab-export = Sýna flipann Útflutningur
+cmd-inspector-tab-render = Sýna flipann Myndgerð
 cmd-help-shortcuts = Flýtilyklar
 cmd-help-about = Um xaos-rs
 cmd-tutorial-fractal = Leiðbeiningar: Sagan öll
@@ -213,7 +213,7 @@ inspector-tab-color = Litur
 inspector-tab-effects = Brellur
 inspector-tab-examples = Dæmi
 inspector-tab-bookmarks = Bókamerki
-inspector-tab-export = Útflutningur
+inspector-tab-render = Myndgerð
 inspector-section-fractal = Formúla og slétta
 inspector-section-position = Staða og hnit
 inspector-section-color-basic = Litaval og litun
@@ -469,14 +469,15 @@ scripts-examples-heading = Dæmasenur ({ $count })
 scripts-filter-hint = Sía dæmi eftir titli eða höfundi...
 
 # Offline rendering and export (English fallback)
-cmd-file-export-image = Export Image…
-cmd-file-export-animation = Export Animation…
-cmd-file-save-png = Save PNG…
+cmd-file-render = Myndgerð...
+cmd-file-render-image = Render Image...
+cmd-file-render-animation = Render Animation...
+cmd-file-save-image = Save Image...
 export-heading = Offline Rendering
 export-resolution = Resolution
 export-16-bit = 16-bit PNG channels
 export-exact = Exact mode (no periodicity shortcuts)
-export-crop = Show export crop
+export-crop = Show render crop
 export-video = Encode MP4 with ffmpeg
 export-resume = Resume PNG sequence
-export-cancel = Cancel export
+export-cancel = Cancel render

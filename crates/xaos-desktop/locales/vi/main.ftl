@@ -61,7 +61,7 @@ cmd-category-help = Trợ giúp
 
 # --- Lệnh ---
 cmd-file-open = Mở...
-cmd-file-save-snapshot = Lưu ảnh chụp...
+cmd-file-save-position = Lưu vị trí...
 cmd-file-toggle-recording = Bắt đầu / Dừng ghi (.xaos)
 cmd-file-quit = Thoát
 cmd-edit-undo = Hoàn tác
@@ -92,7 +92,7 @@ cmd-inspector-tab-color = Hiện thẻ Màu sắc
 cmd-inspector-tab-effects = Hiện thẻ Hiệu ứng
 cmd-inspector-tab-examples = Hiện thẻ Ví dụ
 cmd-inspector-tab-bookmarks = Hiện thẻ Dấu trang
-cmd-inspector-tab-export = Hiện thẻ Xuất
+cmd-inspector-tab-render = Hiện thẻ Kết xuất
 cmd-help-shortcuts = Phím tắt bàn phím
 cmd-help-about = Giới thiệu xaos-rs
 cmd-tutorial-fractal = Hướng dẫn: Toàn bộ câu chuyện
@@ -213,7 +213,7 @@ inspector-tab-color = Màu sắc
 inspector-tab-effects = Hiệu ứng
 inspector-tab-examples = Ví dụ
 inspector-tab-bookmarks = Dấu trang
-inspector-tab-export = Xuất
+inspector-tab-render = Kết xuất
 inspector-section-fractal = Công thức & Mặt phẳng
 inspector-section-position = Vị trí & Tọa độ
 inspector-section-color-basic = Bảng màu & Tô màu
@@ -469,14 +469,15 @@ scripts-examples-heading = Cảnh ví dụ ({ $count })
 scripts-filter-hint = Lọc ví dụ theo tiêu đề hoặc tác giả...
 
 # Offline rendering and export (English fallback)
-cmd-file-export-image = Export Image…
-cmd-file-export-animation = Export Animation…
-cmd-file-save-png = Save PNG…
+cmd-file-render = Kết xuất...
+cmd-file-render-image = Render Image...
+cmd-file-render-animation = Render Animation...
+cmd-file-save-image = Save Image...
 export-heading = Offline Rendering
 export-resolution = Resolution
 export-16-bit = 16-bit PNG channels
 export-exact = Exact mode (no periodicity shortcuts)
-export-crop = Show export crop
+export-crop = Show render crop
 export-video = Encode MP4 with ffmpeg
 export-resume = Resume PNG sequence
-export-cancel = Cancel export
+export-cancel = Cancel render

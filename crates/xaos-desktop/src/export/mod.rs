@@ -74,7 +74,7 @@ impl<F: Fn(ProgressUpdate) + Send + Sync> ExportProgress for F {
 
 pub(crate) fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
     if cancel.load(Ordering::Acquire) {
-        Err("Export cancelled".into())
+        Err("Render cancelled".into())
     } else {
         Ok(())
     }
@@ -101,7 +101,7 @@ pub fn export_image(
     let supported = (extension == "exr" && cfg!(feature = "hdr"))
         || (extension == "webp" && cfg!(feature = "extra-formats"));
     if !supported {
-        return Err(format!("unsupported export format: {extension} (enable hdr for EXR or extra-formats for WebP)"));
+        return Err(format!("unsupported image format: {extension} (enable hdr for EXR or extra-formats for WebP)"));
     }
     // Optional formats use a full frame; PNG remains the bounded-memory poster path.
     #[cfg(any(feature = "hdr", feature = "extra-formats"))]
@@ -151,7 +151,7 @@ pub fn export_image(
                     )
                     .map_err(|e| e.to_string())?;
             }
-            _ => return Err(format!("unsupported export format: {extension}")),
+            _ => return Err(format!("unsupported image format: {extension}")),
         }
         check_cancel(cancel)?;
         file.as_file().sync_all().map_err(|e| e.to_string())?;
@@ -160,6 +160,6 @@ pub fn export_image(
     }
     #[cfg(not(any(feature = "hdr", feature = "extra-formats")))]
     Err(format!(
-        "unsupported export format: {extension} (enable hdr for EXR or extra-formats for WebP)"
+        "unsupported image format: {extension} (enable hdr for EXR or extra-formats for WebP)"
     ))
 }

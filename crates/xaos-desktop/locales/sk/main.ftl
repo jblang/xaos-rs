@@ -61,7 +61,7 @@ cmd-category-help = Pomocník
 
 # --- Príkazy ---
 cmd-file-open = Otvoriť...
-cmd-file-save-snapshot = Uložiť snímku...
+cmd-file-save-position = Uložiť pozíciu...
 cmd-file-toggle-recording = Spustiť / zastaviť nahrávanie (.xaos)
 cmd-file-quit = Ukončiť
 cmd-edit-undo = Späť
@@ -92,7 +92,7 @@ cmd-inspector-tab-color = Zobraziť kartu Farba
 cmd-inspector-tab-effects = Zobraziť kartu Efekty
 cmd-inspector-tab-examples = Zobraziť kartu Príklady
 cmd-inspector-tab-bookmarks = Zobraziť kartu Záložky
-cmd-inspector-tab-export = Zobraziť kartu Export
+cmd-inspector-tab-render = Zobraziť kartu Vykreslenie
 cmd-help-shortcuts = Klávesové skratky
 cmd-help-about = O aplikácii xaos-rs
 cmd-tutorial-fractal = Výučba: Celý príbeh
@@ -213,7 +213,7 @@ inspector-tab-color = Farba
 inspector-tab-effects = Efekty
 inspector-tab-examples = Príklady
 inspector-tab-bookmarks = Záložky
-inspector-tab-export = Export
+inspector-tab-render = Vykreslenie
 inspector-section-fractal = Vzorec a rovina
 inspector-section-position = Poloha a súradnice
 inspector-section-color-basic = Paleta a vyfarbovanie
@@ -469,14 +469,15 @@ scripts-examples-heading = Ukážkové scény ({ $count })
 scripts-filter-hint = Filtrovať ukážky podľa názvu alebo autora...
 
 # Offline rendering and export (English fallback)
-cmd-file-export-image = Export Image…
-cmd-file-export-animation = Export Animation…
-cmd-file-save-png = Save PNG…
+cmd-file-render = Vykresliť...
+cmd-file-render-image = Render Image...
+cmd-file-render-animation = Render Animation...
+cmd-file-save-image = Save Image...
 export-heading = Offline Rendering
 export-resolution = Resolution
 export-16-bit = 16-bit PNG channels
 export-exact = Exact mode (no periodicity shortcuts)
-export-crop = Show export crop
+export-crop = Show render crop
 export-video = Encode MP4 with ffmpeg
 export-resume = Resume PNG sequence
-export-cancel = Cancel export
+export-cancel = Cancel render

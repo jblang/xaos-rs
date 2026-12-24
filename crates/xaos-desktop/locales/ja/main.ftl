@@ -61,7 +61,7 @@ cmd-category-help = ヘルプ
 
 # --- コマンド ---
 cmd-file-open = 開く...
-cmd-file-save-snapshot = スナップショットを保存...
+cmd-file-save-position = 位置を保存...
 cmd-file-toggle-recording = 録画を開始 / 停止 (.xaos)
 cmd-file-quit = 終了
 cmd-edit-undo = 元に戻す
@@ -92,7 +92,7 @@ cmd-inspector-tab-color = カラータブを表示
 cmd-inspector-tab-effects = エフェクトタブを表示
 cmd-inspector-tab-examples = 例タブを表示
 cmd-inspector-tab-bookmarks = ブックマークタブを表示
-cmd-inspector-tab-export = 書き出しタブを表示
+cmd-inspector-tab-render = レンダリングタブを表示
 cmd-help-shortcuts = キーボードショートカット
 cmd-help-about = xaos-rs について
 cmd-tutorial-fractal = チュートリアル：全体を通して読む
@@ -213,7 +213,7 @@ inspector-tab-color = カラー
 inspector-tab-effects = エフェクト
 inspector-tab-examples = 例
 inspector-tab-bookmarks = ブックマーク
-inspector-tab-export = 書き出し
+inspector-tab-render = レンダリング
 inspector-section-fractal = 公式と複素平面
 inspector-section-position = 位置と座標
 inspector-section-color-basic = パレットと着色
@@ -469,14 +469,15 @@ scripts-examples-heading = サンプルシーン ({ $count })
 scripts-filter-hint = タイトルまたは作者でサンプルを絞り込み...
 
 # Offline rendering and export (English fallback)
-cmd-file-export-image = Export Image…
-cmd-file-export-animation = Export Animation…
-cmd-file-save-png = Save PNG…
+cmd-file-render = レンダリング...
+cmd-file-render-image = Render Image...
+cmd-file-render-animation = Render Animation...
+cmd-file-save-image = Save Image...
 export-heading = Offline Rendering
 export-resolution = Resolution
 export-16-bit = 16-bit PNG channels
 export-exact = Exact mode (no periodicity shortcuts)
-export-crop = Show export crop
+export-crop = Show render crop
 export-video = Encode MP4 with ffmpeg
 export-resume = Resume PNG sequence
-export-cancel = Cancel export
+export-cancel = Cancel render

@@ -222,7 +222,7 @@ Each phase updates the documentation it affects.
 
 1. **Draft the API:** write the new declarations and convert one tutorial by hand. The maintainer reviews both before the rest is built. See the [draft](#phase-1-draft).
 2. **Scene format:** add the dictionary encoder and decoder, the merge and the detection of file contents to `scene/`. Add the new calls beside the old ones, including the dry-run host. A formula change must update the cached state used later in the same script. Declare `xaos` and `overlay` as named interfaces that a web page can use too.
-3. **Recording, opening and saving:** write recordings in the new API, and use one loader for the file dialog, drag-and-drop, `--scene`, file arguments, both render commands and `./dev icon`. It reads positions, scripts and PNGs, which also closes [loose end 2](loose-ends.md#2-exported-pngs-do-not-open-from-every-command). Save Snapshot writes JSON and recordings write JavaScript, both as `.xaos`. Exported PNGs and the check for resuming a render use the new dictionary.
+3. **Recording, opening and saving:** write recordings in the new API, and use one loader for the file dialog, drag-and-drop, `--scene`, file arguments, both render commands and `./dev icon`. It reads positions, scripts and PNGs, which also closes [loose end 2](loose-ends.md#2-exported-pngs-do-not-open-from-every-command). Save Position writes JSON and recordings write JavaScript, both as `.xaos`. Exported PNGs and the check for resuming a render use the new dictionary.
 4. **XaoS import** ([done](#phase-4-results)): add the importer and `convert`. Convert the bundled files and icon scene to `.xaos`, compare them with the current versions, then remove the Python converter. The old calls and the old JSON format are already gone.
 5. **Tutorial** ([done](#tutorial-changes)): rework "Animations and position files".
 6. **XaoS export** ([dropped](#phase-6-results)): add position export, then animation export.
@@ -245,7 +245,7 @@ Written and approved on 2026-12-23. The declarations are now [xaos.d.ts](../../t
 | --- | --- |
 | Encoder, decoder, merge and detection in `xaos-core` | Built. The format matches the draft, except that `interpolation` belongs only to `palette` and `maxIterations` can't exceed `automaticIterations.max` |
 | New API | Built. The [old calls are gone](#old-calls-removed). The differences from the draft are [below](#differences-from-the-draft) |
-| One loader, Save Snapshot, PNG metadata, resume check | Built |
+| One loader, Save Position, PNG metadata, resume check | Built |
 | Bundled examples and icon scene | Converted from the old JSON once, ahead of the importer. Centers moved by at most 1.4e-31 of the view's width |
 | Old JSON format, `loadScene`, `toSceneJson` | Removed |
 | Recordings | Built. A recording starts with every setting, then has only what changed. Movement becomes morphs |

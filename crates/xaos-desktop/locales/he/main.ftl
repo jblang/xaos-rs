@@ -61,7 +61,7 @@ cmd-category-help = עזרה
 
 # --- פקודות ---
 cmd-file-open = פתח...
-cmd-file-save-snapshot = שמור צילום מסך...
+cmd-file-save-position = שמור מיקום...
 cmd-file-toggle-recording = התחל / עצור הקלטה (.xaos)
 cmd-file-quit = יציאה
 cmd-edit-undo = ביטול פעולה
@@ -92,7 +92,7 @@ cmd-inspector-tab-color = הצג לשונית צבע
 cmd-inspector-tab-effects = הצג לשונית אפקטים
 cmd-inspector-tab-examples = הצג לשונית דוגמאות
 cmd-inspector-tab-bookmarks = הצג לשונית סימניות
-cmd-inspector-tab-export = הצג לשונית ייצוא
+cmd-inspector-tab-render = הצג לשונית רינדור
 cmd-help-shortcuts = קיצורי מקשים
 cmd-help-about = אודות xaos-rs
 cmd-tutorial-fractal = הדרכה: הסיפור המלא
@@ -213,7 +213,7 @@ inspector-tab-color = צבע
 inspector-tab-effects = אפקטים
 inspector-tab-examples = דוגמאות
 inspector-tab-bookmarks = סימניות
-inspector-tab-export = ייצוא
+inspector-tab-render = רינדור
 inspector-section-fractal = נוסחה ומישור
 inspector-section-position = מיקום וקואורדינטות
 inspector-section-color-basic = פלטה וצביעה
@@ -469,14 +469,15 @@ scripts-examples-heading = סצנות לדוגמה ({ $count })
 scripts-filter-hint = סנן דוגמאות לפי כותרת או מחבר...
 
 # Offline rendering and export (English fallback)
-cmd-file-export-image = Export Image…
-cmd-file-export-animation = Export Animation…
-cmd-file-save-png = Save PNG…
+cmd-file-render = רינדור...
+cmd-file-render-image = Render Image...
+cmd-file-render-animation = Render Animation...
+cmd-file-save-image = Save Image...
 export-heading = Offline Rendering
 export-resolution = Resolution
 export-16-bit = 16-bit PNG channels
 export-exact = Exact mode (no periodicity shortcuts)
-export-crop = Show export crop
+export-crop = Show render crop
 export-video = Encode MP4 with ffmpeg
 export-resume = Resume PNG sequence
-export-cancel = Cancel export
+export-cancel = Cancel render

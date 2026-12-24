@@ -61,7 +61,7 @@ cmd-category-help = Segítség
 
 # --- Parancsok ---
 cmd-file-open = Megnyitás...
-cmd-file-save-snapshot = Pillanatkép mentése...
+cmd-file-save-position = Pozíció mentése...
 cmd-file-toggle-recording = Felvétel indítása / leállítása (.xaos)
 cmd-file-quit = Kilépés
 cmd-edit-undo = Visszavonás
@@ -92,7 +92,7 @@ cmd-inspector-tab-color = Szín lap megjelenítése
 cmd-inspector-tab-effects = Effektek lap megjelenítése
 cmd-inspector-tab-examples = Példák lap megjelenítése
 cmd-inspector-tab-bookmarks = Könyvjelzők lap megjelenítése
-cmd-inspector-tab-export = Export lap megjelenítése
+cmd-inspector-tab-render = Renderelés lap megjelenítése
 cmd-help-shortcuts = Billentyűparancsok
 cmd-help-about = Névjegy: xaos-rs
 cmd-tutorial-fractal = Útmutató: Minden fejezet
@@ -213,7 +213,7 @@ inspector-tab-color = Színpaletta
 inspector-tab-effects = Effektek
 inspector-tab-examples = Példák
 inspector-tab-bookmarks = Könyvjelzők
-inspector-tab-export = Export
+inspector-tab-render = Renderelés
 inspector-section-fractal = Képlet és sík
 inspector-section-position = Pozíció és koordináták
 inspector-section-color-basic = Paletta és színezés
@@ -469,14 +469,15 @@ scripts-examples-heading = Példajelenetek ({ $count })
 scripts-filter-hint = Példák szűrése cím vagy szerző szerint...
 
 # Offline rendering and export (English fallback)
-cmd-file-export-image = Export Image…
-cmd-file-export-animation = Export Animation…
-cmd-file-save-png = Save PNG…
+cmd-file-render = Renderelés...
+cmd-file-render-image = Render Image...
+cmd-file-render-animation = Render Animation...
+cmd-file-save-image = Save Image...
 export-heading = Offline Rendering
 export-resolution = Resolution
 export-16-bit = 16-bit PNG channels
 export-exact = Exact mode (no periodicity shortcuts)
-export-crop = Show export crop
+export-crop = Show render crop
 export-video = Encode MP4 with ffmpeg
 export-resume = Resume PNG sequence
-export-cancel = Cancel export
+export-cancel = Cancel render

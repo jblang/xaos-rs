@@ -282,7 +282,7 @@ pub struct CommandParamSpec {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Command {
     OpenFile,
-    SaveSnapshot,
+    SavePosition,
     Quit,
     Undo,
     Redo,
@@ -353,7 +353,7 @@ impl Command {
     pub fn all_builtin() -> Vec<Command> {
         let mut cmds = vec![
             Self::OpenFile,
-            Self::SaveSnapshot,
+            Self::SavePosition,
             Self::Quit,
             Self::Undo,
             Self::Redo,
@@ -458,7 +458,7 @@ pub enum UiEffect {
     FocusInspectorTab(InspectorTab),
     OpenCommandPalette,
     OpenFileDialog,
-    SaveSnapshotDialog,
+    SavePositionDialog,
     UndoResult(bool),
     RedoResult(bool),
     CopyCoordinates(String),
@@ -536,15 +536,39 @@ impl CommandRegistry {
                 None,
             ),
             spec(
-                "file.save-snapshot",
-                Command::SaveSnapshot,
-                "cmd-file-save-snapshot",
-                "Save Snapshot...",
+                "file.save-position",
+                Command::SavePosition,
+                "cmd-file-save-position",
+                "Save Position...",
                 Some(Shortcut::primary(KeyCode::char('S'))),
                 vec![],
                 CommandCategory::File,
                 Some(MenuBarGroup::File),
                 None,
+            ),
+            #[cfg(feature = "export")]
+            spec(
+                "file.save-image",
+                Command::Custom("file.save-image".into()),
+                "cmd-file-save-image",
+                "Save Image...",
+                None,
+                vec![],
+                CommandCategory::File,
+                Some(MenuBarGroup::File),
+                Some(InspectorTab::Render),
+            ),
+            #[cfg(feature = "export")]
+            spec(
+                "file.render",
+                Command::FocusInspectorTab(InspectorTab::Render),
+                "cmd-file-render",
+                "Render...",
+                None,
+                vec![],
+                CommandCategory::File,
+                Some(MenuBarGroup::File),
+                Some(InspectorTab::Render),
             ),
             spec(
                 "file.toggle-recording",
@@ -555,7 +579,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::File,
                 Some(MenuBarGroup::File),
-                Some(InspectorTab::Export),
+                Some(InspectorTab::Render),
             ),
             spec(
                 "file.quit",
@@ -767,7 +791,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::Window,
                 Some(MenuBarGroup::Window),
-                Some(InspectorTab::Export),
+                Some(InspectorTab::Render),
             ),
             spec(
                 "animate.toggle-pause",
@@ -778,7 +802,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 Some(MenuBarGroup::View),
-                Some(InspectorTab::Export),
+                Some(InspectorTab::Render),
             ),
             spec(
                 "animate.stop-script",
@@ -789,7 +813,7 @@ impl CommandRegistry {
                 vec![],
                 CommandCategory::View,
                 Some(MenuBarGroup::View),
-                Some(InspectorTab::Export),
+                Some(InspectorTab::Render),
             ),
             spec(
                 "window.toggle-fullscreen",
@@ -880,15 +904,39 @@ impl CommandRegistry {
                 Some(InspectorTab::Bookmarks),
             ),
             spec(
-                "inspector.tab-export",
-                Command::FocusInspectorTab(InspectorTab::Export),
-                "cmd-inspector-tab-export",
-                "Show Export Tab",
+                "inspector.tab-render",
+                Command::FocusInspectorTab(InspectorTab::Render),
+                "cmd-inspector-tab-render",
+                "Show Render Tab",
                 Some(Shortcut::primary(KeyCode::Char('8'))),
                 vec![],
                 CommandCategory::Window,
                 Some(MenuBarGroup::Window),
-                Some(InspectorTab::Export),
+                Some(InspectorTab::Render),
+            ),
+            #[cfg(feature = "export")]
+            spec(
+                "file.render-image",
+                Command::Custom("file.render-image".into()),
+                "cmd-file-render-image",
+                "Render Image...",
+                None,
+                vec![],
+                CommandCategory::File,
+                None,
+                Some(InspectorTab::Render),
+            ),
+            #[cfg(feature = "export")]
+            spec(
+                "file.render-animation",
+                Command::Custom("file.render-animation".into()),
+                "cmd-file-render-animation",
+                "Render Animation...",
+                None,
+                vec![],
+                CommandCategory::File,
+                None,
+                Some(InspectorTab::Render),
             ),
             // Help
             spec(
@@ -1420,33 +1468,6 @@ impl CommandRegistry {
             reg.register(item)
                 .expect("built-in tutorial command must be valid");
         }
-        #[cfg(feature = "export")]
-        for (id, label, key) in [
-            (
-                "file.export-image",
-                "Export Image…",
-                "cmd-file-export-image",
-            ),
-            (
-                "file.export-animation",
-                "Export Animation…",
-                "cmd-file-export-animation",
-            ),
-            ("file.save-png", "Save PNG…", "cmd-file-save-png"),
-        ] {
-            reg.register(spec(
-                id,
-                Command::Custom(id.into()),
-                key,
-                label,
-                None,
-                vec![],
-                CommandCategory::File,
-                Some(MenuBarGroup::File),
-                Some(InspectorTab::Export),
-            ))
-            .expect("export commands must register cleanly");
-        }
         reg
     }
 
@@ -1457,7 +1478,7 @@ impl CommandRegistry {
             if matches!(
                 spec.command,
                 Command::OpenFile
-                    | Command::SaveSnapshot
+                    | Command::SavePosition
                     | Command::Quit
                     | Command::CopyCoordinates
                     | Command::PasteCoordinates
@@ -1469,7 +1490,7 @@ impl CommandRegistry {
                     | Command::ToggleScriptPause
                     | Command::StopScript
                     | Command::PlayTutorial(_)
-                    | Command::FocusInspectorTab(InspectorTab::Export)
+                    | Command::FocusInspectorTab(InspectorTab::Render)
                     | Command::Custom(_)
             ) {
                 continue;
@@ -1639,7 +1660,7 @@ impl CommandRegistry {
     ) -> Result<UiEffect, CommandError> {
         match cmd {
             Command::OpenFile => Ok(UiEffect::OpenFileDialog),
-            Command::SaveSnapshot => Ok(UiEffect::SaveSnapshotDialog),
+            Command::SavePosition => Ok(UiEffect::SavePositionDialog),
             Command::Quit => Ok(UiEffect::Quit),
             Command::Undo => Ok(UiEffect::UndoResult(session.undo())),
             Command::Redo => Ok(UiEffect::RedoResult(session.redo())),
@@ -2317,7 +2338,7 @@ mod browser_command_tests {
             .is_some());
         for command in [
             Command::OpenFile,
-            Command::SaveSnapshot,
+            Command::SavePosition,
             Command::Quit,
             Command::ToggleJsConsole,
             Command::ToggleRecording,

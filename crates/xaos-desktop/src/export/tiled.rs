@@ -83,7 +83,7 @@ impl TiledRenderer {
                     spec.bailout_sq,
                     Some(cancel),
                 )
-                .ok_or("Export cancelled")?,
+                .ok_or("Render cancelled")?,
             )
         } else {
             None

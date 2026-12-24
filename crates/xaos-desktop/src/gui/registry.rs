@@ -34,7 +34,7 @@ pub enum InspectorTab {
     Effects,
     Examples,
     Bookmarks,
-    Export,
+    Render,
 }
 
 impl InspectorTab {
@@ -46,7 +46,7 @@ impl InspectorTab {
         Self::Effects,
         Self::Examples,
         Self::Bookmarks,
-        Self::Export,
+        Self::Render,
     ];
 
     #[inline]
@@ -59,7 +59,7 @@ impl InspectorTab {
             Self::Effects => "effects",
             Self::Examples => "examples",
             Self::Bookmarks => "bookmarks",
-            Self::Export => "export",
+            Self::Render => "render",
         }
     }
 
@@ -73,7 +73,7 @@ impl InspectorTab {
             Self::Effects => "inspector-tab-effects",
             Self::Examples => "inspector-tab-examples",
             Self::Bookmarks => "inspector-tab-bookmarks",
-            Self::Export => "inspector-tab-export",
+            Self::Render => "inspector-tab-render",
         }
     }
 
@@ -87,7 +87,7 @@ impl InspectorTab {
             Self::Effects => "Effects",
             Self::Examples => "Examples",
             Self::Bookmarks => "Bookmarks",
-            Self::Export => "Export",
+            Self::Render => "Render",
         }
     }
 }

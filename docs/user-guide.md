@@ -13,7 +13,7 @@ See the [README](../README.md) for the first launch and basic controls. Run the 
 | Effects | Enable rotation, antialiasing, dynamic resolution, edge detection, embossing, pseudo-3D, stereograms, motion blur, and starfield effects. |
 | Examples | Browse rendered thumbnails, filter by title or author, and load bundled example scenes. |
 | Bookmarks | Save the current position and browse saved locations as thumbnail cards. Click to load; right-click to copy the position URL or remove a bookmark. |
-| Export | Record JavaScript sessions, run scripts, export full-quality PNGs, and render animation sequences or MP4 video. |
+| Render | Record JavaScript sessions, run scripts, render full-quality PNGs, and render animation sequences or MP4 video. |
 
 The desktop interface provides eight Inspector tabs, menus (native on macOS), a searchable Command Palette, fullscreen and Zen modes, and persistent preferences. Translations include 29 locales with English fallback.
 
@@ -91,7 +91,7 @@ Position URLs can also be passed without `--url`. Coordinates accept decimal str
 | `Cmd/Ctrl+Shift+J` | Toggle the JS Console. |
 | `Cmd/Ctrl+/` | Show all keyboard shortcuts. |
 | `Cmd/Ctrl+,` | Open Preferences. |
-| `Cmd/Ctrl+O` / `Cmd/Ctrl+S` | Open a file / save a scene snapshot. |
+| `Cmd/Ctrl+O` / `Cmd/Ctrl+S` | Open a file / save the position. |
 | `Cmd/Ctrl+Q` | Quit. |
 
 The floating HUD shows magnification, evaluator mode (`f64` or `PERT`), render timing, iteration count, formula, and palette information, with indicators for auto-zoom and autopilot. Click its chips to open the corresponding Inspector tab or stop automatic navigation. The menus and Command Palette contain further commands without shortcuts, including individual filter toggles, coloring-mode cycling and random palettes.
@@ -109,7 +109,7 @@ Press `J` to see the Julia set for the point under the cursor. While the explore
 
 ## Bookmarks and preferences
 
-On desktop, open Preferences (`Cmd/Ctrl+,`) to see the path to `config.toml`. It stores bookmarks and preferences together. Files you save with **Save Snapshot** live wherever you chose to save them.
+On desktop, open Preferences (`Cmd/Ctrl+,`) to see the path to `config.toml`. It stores bookmarks and preferences together. Files you save with **Save Position** live wherever you chose to save them.
 
 | Platform | Configuration file |
 | --- | --- |
@@ -129,7 +129,7 @@ A `.xaos` file holds either a position or a script. The contents decide how it o
 
 ### Positions
 
-**Save Snapshot** (`Cmd/Ctrl+S`) writes the formula, view, calculation settings, coloring, palette and filters as JSON. Coordinates are text, which keeps all the digits of a deep zoom. Choosing the `.txt` file type writes a plain-text coordinate dump instead, which can't be opened again.
+**Save Position** (`Cmd/Ctrl+S`) writes the formula, view, calculation settings, coloring, palette and filters as JSON. Coordinates are text, which keeps all the digits of a deep zoom. A file name that ends in `.txt` writes a plain-text coordinate dump instead, which can't be opened again.
 
 The file can be edited. The [scene declarations](../types/scene.d.ts) list the settings and their allowed values. Settings you remove keep the value they had before the file was opened, and a mistake gives an error that names the setting. Positions saved as `.xaos.json` by earlier versions no longer open.
 
@@ -137,7 +137,7 @@ Use a saved position when you need an exact copy. A position URL is shorter and 
 
 ### Original XaoS files
 
-Open `.xpf` and `.xaf` files, and PNGs saved by the original XaoS, like any other file. A file with a single picture opens as a position. One that moves, pauses, or shows text or lines becomes a script and plays. **Save Snapshot** saves an opened position as `.xaos`. To save an animation as an editable script, convert it:
+Open `.xpf` and `.xaf` files, and PNGs saved by the original XaoS, like any other file. A file with a single picture opens as a position. One that moves, pauses, or shows text or lines becomes a script and plays. **Save Position** saves an opened position as `.xaos`. To save an animation as an editable script, convert it:
 
 ```bash
 cargo run --release -- convert animation.xaf -o animation.xaos
@@ -175,7 +175,7 @@ await xaos.waitComplete();
 
 Scripts can also change formulas, animate Julia seeds and rotation, and draw captions and lines. The [declarations](../types/xaos.d.ts) describe every call, and an editor such as VS Code can use them to complete and check your code. The [bundled tutorials](../crates/xaos-desktop/assets/tutorials) are longer examples. A script can play one with `await playTutorial("an-introduction-to-fractals/julia-set")`.
 
-Open tutorials from the Help menu. Playback controls pause, restart, seek and change the speed from 0.5× to 4×. The `Export` tab records your own session as a script that starts with all the current settings, so it plays the same whatever was open before.
+Open tutorials from the Help menu. Playback controls pause, restart, seek and change the speed from 0.5× to 4×. The `Render` tab records your own session as a script that starts with all the current settings, so it plays the same whatever was open before.
 
 ## Offline rendering and export
 
@@ -183,7 +183,7 @@ Export renders at the size you choose, independently of the window. It never use
 
 ### From the studio
 
-The `Export` tab sets the resolution, 1×/2×/4× supersampling, PNG channel depth, exact mode, frame rate, resume and optional MP4 encoding. Enable **Show export crop** to preview the captured area. The File menu also offers **Export Image…**, **Export Animation…** and **Save PNG…**, which uses the canvas pixel dimensions.
+**File → Render…** opens the `Render` tab, which sets the resolution, 1×/2×/4× supersampling, PNG channel depth, exact mode, frame rate, resume and optional MP4 encoding. Enable **Show render crop** to preview the captured area. **Render Image…** and **Render Animation…** in that tab use these settings. For a quick picture, **File → Save Image…** uses the size of the canvas and no supersampling.
 
 Exports run in the background with progress and a cancel button. Animation export asks for a script, then an output folder or MP4 file.
 

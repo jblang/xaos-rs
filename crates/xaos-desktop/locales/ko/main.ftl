@@ -61,7 +61,7 @@ cmd-category-help = 도움말
 
 # --- 명령 ---
 cmd-file-open = 열기...
-cmd-file-save-snapshot = 스냅샷 저장...
+cmd-file-save-position = 위치 저장...
 cmd-file-toggle-recording = 녹화 시작 / 중지 (.xaos)
 cmd-file-quit = 종료
 cmd-edit-undo = 실행 취소
@@ -92,7 +92,7 @@ cmd-inspector-tab-color = 색상 탭 표시
 cmd-inspector-tab-effects = 효과 탭 표시
 cmd-inspector-tab-examples = 예제 탭 표시
 cmd-inspector-tab-bookmarks = 북마크 탭 표시
-cmd-inspector-tab-export = 내보내기 탭 표시
+cmd-inspector-tab-render = 렌더링 탭 표시
 cmd-help-shortcuts = 키보드 단축키
 cmd-help-about = xaos-rs 정보
 cmd-tutorial-fractal = 튜토리얼: 전체 이야기
@@ -213,7 +213,7 @@ inspector-tab-color = 색상
 inspector-tab-effects = 효과
 inspector-tab-examples = 예제
 inspector-tab-bookmarks = 북마크
-inspector-tab-export = 내보내기
+inspector-tab-render = 렌더링
 inspector-section-fractal = 공식 및 평면
 inspector-section-position = 위치 및 좌표
 inspector-section-color-basic = 팔레트 및 채색
@@ -469,14 +469,15 @@ scripts-examples-heading = 예제 장면 ({ $count })
 scripts-filter-hint = 제목 또는 작성자로 예제 필터링...
 
 # Offline rendering and export (English fallback)
-cmd-file-export-image = Export Image…
-cmd-file-export-animation = Export Animation…
-cmd-file-save-png = Save PNG…
+cmd-file-render = 렌더링...
+cmd-file-render-image = Render Image...
+cmd-file-render-animation = Render Animation...
+cmd-file-save-image = Save Image...
 export-heading = Offline Rendering
 export-resolution = Resolution
 export-16-bit = 16-bit PNG channels
 export-exact = Exact mode (no periodicity shortcuts)
-export-crop = Show export crop
+export-crop = Show render crop
 export-video = Encode MP4 with ffmpeg
 export-resume = Resume PNG sequence
-export-cancel = Cancel export
+export-cancel = Cancel render

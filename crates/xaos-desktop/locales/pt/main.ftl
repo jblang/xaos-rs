@@ -61,7 +61,7 @@ cmd-category-help = Ajuda
 
 # --- Comandos ---
 cmd-file-open = Abrir...
-cmd-file-save-snapshot = Salvar captura...
+cmd-file-save-position = Salvar posição...
 cmd-file-toggle-recording = Iniciar / Parar gravação (.xaos)
 cmd-file-quit = Sair
 cmd-edit-undo = Desfazer
@@ -92,7 +92,7 @@ cmd-inspector-tab-color = Mostrar aba Cor
 cmd-inspector-tab-effects = Mostrar aba Efeitos
 cmd-inspector-tab-examples = Mostrar aba Exemplos
 cmd-inspector-tab-bookmarks = Mostrar aba Favoritos
-cmd-inspector-tab-export = Mostrar aba Exportação
+cmd-inspector-tab-render = Mostrar aba Renderização
 cmd-help-shortcuts = Atalhos de teclado
 cmd-help-about = Sobre o xaos-rs
 cmd-tutorial-fractal = Tutorial: História completa
@@ -213,7 +213,7 @@ inspector-tab-color = Cor
 inspector-tab-effects = Efeitos
 inspector-tab-examples = Exemplos
 inspector-tab-bookmarks = Favoritos
-inspector-tab-export = Exportação
+inspector-tab-render = Renderização
 inspector-section-fractal = Fórmula e plano
 inspector-section-position = Posição e coordenadas
 inspector-section-color-basic = Paleta e coloração
@@ -469,14 +469,15 @@ scripts-examples-heading = Cenas de exemplo ({ $count })
 scripts-filter-hint = Filtrar exemplos por título ou autor...
 
 # Offline rendering and export (English fallback)
-cmd-file-export-image = Export Image…
-cmd-file-export-animation = Export Animation…
-cmd-file-save-png = Save PNG…
+cmd-file-render = Renderizar...
+cmd-file-render-image = Render Image...
+cmd-file-render-animation = Render Animation...
+cmd-file-save-image = Save Image...
 export-heading = Offline Rendering
 export-resolution = Resolution
 export-16-bit = 16-bit PNG channels
 export-exact = Exact mode (no periodicity shortcuts)
-export-crop = Show export crop
+export-crop = Show render crop
 export-video = Encode MP4 with ffmpeg
 export-resume = Resume PNG sequence
-export-cancel = Cancel export
+export-cancel = Cancel render

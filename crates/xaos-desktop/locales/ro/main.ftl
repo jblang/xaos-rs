@@ -61,7 +61,7 @@ cmd-category-help = Ajutor
 
 # --- Comenzi ---
 cmd-file-open = Deschidere...
-cmd-file-save-snapshot = Salvare instantaneu...
+cmd-file-save-position = Salvare poziție...
 cmd-file-toggle-recording = Pornire / oprire înregistrare (.xaos)
 cmd-file-quit = Ieșire
 cmd-edit-undo = Anulare
@@ -92,7 +92,7 @@ cmd-inspector-tab-color = Afișare filă Culoare
 cmd-inspector-tab-effects = Afișare filă Efecte
 cmd-inspector-tab-examples = Afișare filă Exemple
 cmd-inspector-tab-bookmarks = Afișare filă Marcaje
-cmd-inspector-tab-export = Afișare filă Export
+cmd-inspector-tab-render = Afișare filă Randare
 cmd-help-shortcuts = Comenzi rapide de tastatură
 cmd-help-about = Despre xaos-rs
 cmd-tutorial-fractal = Tutorial: Întreaga poveste
@@ -213,7 +213,7 @@ inspector-tab-color = Culoare
 inspector-tab-effects = Efecte
 inspector-tab-examples = Exemple
 inspector-tab-bookmarks = Marcaje
-inspector-tab-export = Export
+inspector-tab-render = Randare
 inspector-section-fractal = Formulă și plan
 inspector-section-position = Poziție și coordonate
 inspector-section-color-basic = Paletă și colorare
@@ -469,14 +469,15 @@ scripts-examples-heading = Scene exemplu ({ $count })
 scripts-filter-hint = Filtrare exemple după titlu sau autor...
 
 # Offline rendering and export (English fallback)
-cmd-file-export-image = Export Image…
-cmd-file-export-animation = Export Animation…
-cmd-file-save-png = Save PNG…
+cmd-file-render = Randare...
+cmd-file-render-image = Render Image...
+cmd-file-render-animation = Render Animation...
+cmd-file-save-image = Save Image...
 export-heading = Offline Rendering
 export-resolution = Resolution
 export-16-bit = 16-bit PNG channels
 export-exact = Exact mode (no periodicity shortcuts)
-export-crop = Show export crop
+export-crop = Show render crop
 export-video = Encode MP4 with ffmpeg
 export-resume = Resume PNG sequence
-export-cancel = Cancel export
+export-cancel = Cancel render

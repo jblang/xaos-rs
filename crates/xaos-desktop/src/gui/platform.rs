@@ -97,9 +97,9 @@ pub fn save_script_dialog() -> Option<PathBuf> {
 
 /// Opens a native OS save dialog for saving positions or coordinate dumps.
 #[cfg(all(feature = "gui", not(target_arch = "wasm32")))]
-pub fn save_snapshot_dialog() -> Option<PathBuf> {
+pub fn save_position_dialog() -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .set_title("Save Fractal Scene")
+        .set_title("Save Position")
         .set_file_name("position.xaos")
         .add_filter("XaoS Position", &["xaos", "json"])
         .add_filter("Text Coordinates", &["txt"])
@@ -112,4 +112,4 @@ pub fn open_file_dialog() -> Option<PathBuf> { None }
 #[cfg(all(feature = "gui", target_arch = "wasm32"))]
 pub fn save_script_dialog() -> Option<PathBuf> { None }
 #[cfg(all(feature = "gui", target_arch = "wasm32"))]
-pub fn save_snapshot_dialog() -> Option<PathBuf> { None }
+pub fn save_position_dialog() -> Option<PathBuf> { None }
