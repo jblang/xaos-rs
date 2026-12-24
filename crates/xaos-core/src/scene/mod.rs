@@ -19,7 +19,7 @@
 //! Position files: a [scene dictionary](dictionary) as JSON, with exact decimal coordinates down
 //! to `span = 1e-250`. `.xaos` files hold either a position or a script, see [`is_position`].
 
-mod dictionary;
+pub(crate) mod dictionary;
 pub mod json;
 
 pub use json::JsonValue;

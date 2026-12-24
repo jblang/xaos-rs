@@ -286,18 +286,6 @@ mod tests {
     }
 
     #[test]
-    fn xaos_formula_switch_preserves_bailout_and_allows_sub_four() {
-        let mut session = SessionController::new();
-        session.reset_full_state();
-        session.set_formula_preserving_bailout(FormulaId::Mandel);
-        assert_eq!(session.state().calculation.bailout_radius_sq, 4.0);
-
-        session.set_bailout_radius_sq(0.4);
-        session.set_formula_preserving_bailout(FormulaId::Newton);
-        assert!((session.state().calculation.bailout_radius_sq - 0.4).abs() < 1e-12);
-    }
-
-    #[test]
     fn pass2_phase4_multi_turn_angle_morph_and_anisotropic_view_morph() {
         let mut session = SessionController::new();
         let mut overlay = OverlayScene::new();

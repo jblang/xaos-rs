@@ -1161,24 +1161,6 @@ impl SessionController {
         self.set_filters(cfg);
     }
 
-    /// Full XaoS `(initstate)` reset while preserving user navigation preferences.
-    pub fn reset_full_state(&mut self) {
-        let nav = self.state.navigation;
-        let mut next = SessionState {
-            navigation: nav,
-            ..SessionState::default()
-        };
-        next.calculation.manual_max_iterations = Some(170);
-        next.calculation.bailout_radius_sq = 4.0;
-        next.palette.coloring.out_mode = OutColorMode::Iter;
-        next.palette.coloring.in_mode = InColorMode::Zero;
-        next.palette.coloring.out_tcolor = TrueColorMode::Black;
-        next.palette.coloring.in_tcolor = TrueColorMode::Black;
-        next.palette.smooth_coloring = false;
-        next.palette.cycle_speed = 30.0;
-        self.restore_state(next);
-    }
-
     /// Resets view, zoom speed, iteration bias, and palette cycling to defaults.
     pub fn reset_view(&mut self) {
         self.state.viewport = Viewport::for_formula(self.state.formula);
@@ -1204,7 +1186,13 @@ impl SessionController {
         self.dirty.needs_redraw = true;
     }
 
-    fn apply_formula_selection(&mut self, formula: FormulaId, update_bailout: bool) {
+    /// Selects the active fractal formula, resetting viewport and mode.
+    ///
+    /// Updates `bailout_radius_sq` to the formula's default only when in `Smooth` coloring
+    /// mode; other coloring modes (such as `Iter`, `Iter+Real`, etc.) preserve the active
+    /// bailout radius matching original XaoS behavior.
+    pub fn set_formula(&mut self, formula: FormulaId) {
+        let update_bailout = self.state.palette.coloring.out_mode == OutColorMode::Smooth;
         let meta = formula.meta();
         self.state.formula = formula;
         self.state.mode = meta.default_mode();
@@ -1223,22 +1211,6 @@ impl SessionController {
         self.dirty.needs_redraw = true;
         self.history
             .push(format!("Formula: {}", meta.display_name), self.state.clone());
-    }
-
-    /// Selects the active fractal formula, resetting viewport and mode.
-    ///
-    /// Updates `bailout_radius_sq` to the formula's default only when in `Smooth` coloring
-    /// mode; other coloring modes (such as `Iter`, `Iter+Real`, etc.) preserve the active
-    /// bailout radius matching original XaoS behavior.
-    pub fn set_formula(&mut self, formula: FormulaId) {
-        let update_bailout = self.state.palette.coloring.out_mode == OutColorMode::Smooth;
-        self.apply_formula_selection(formula, update_bailout);
-    }
-
-    /// Selects the active fractal formula while preserving `bailout_radius_sq` verbatim
-    /// (matching XaoS `set_formula` for scripted tutorials and animations).
-    pub fn set_formula_preserving_bailout(&mut self, formula: FormulaId) {
-        self.apply_formula_selection(formula, false);
     }
 
     /// Cycles to the next built-in formula in [`FormulaId::ALL`].
@@ -1296,22 +1268,6 @@ impl SessionController {
             };
             self.reset_rotation();
         }
-        self.kinematics.stop();
-        self.auto_zoom = None;
-        self.dirty.invalidate_engine = true;
-        self.dirty.calc_settings_changed = true;
-        self.dirty.needs_redraw = true;
-    }
-
-    /// Switches between Parameter and Julia modes without resetting the viewport or rotation.
-    ///
-    /// Matches XaoS `(julia #t/#f)` scripting semantics so tutorials can zoom in on
-    /// Mandelbrot, switch to Julia at the same viewport, and morph back out smoothly.
-    pub fn set_mode_preserving_viewport(&mut self, mode: FractalMode) {
-        if self.state.mode.same_as(&mode) {
-            return;
-        }
-        self.state.mode = mode;
         self.kinematics.stop();
         self.auto_zoom = None;
         self.dirty.invalidate_engine = true;

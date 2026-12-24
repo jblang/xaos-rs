@@ -68,6 +68,7 @@ mod stub {
         pub fn logs(&self) -> Vec<String> {
             Vec::new()
         }
+        pub fn log(&mut self, _message: String) {}
         pub fn clear_logs(&mut self) {}
         pub fn pause(&mut self) {}
         pub fn resume(&mut self) {}

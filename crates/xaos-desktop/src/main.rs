@@ -60,7 +60,8 @@ fn print_usage() {
   --x <X> --y <Y> [--span <SPAN>] [--zoom]
                                     Named target coordinates (--zoom animates)
   --url <POSITION_URL>              Open a shareable xaos-rs position URL directly
-  <FILE>                            Open a position, script or exported PNG
+  convert <FILE> -o <FILE.xaos>     Convert a XaoS .xpf or .xaf file
+  <FILE>                            Open a position, script, exported PNG or XaoS file
   --scene <FILE> --script <FILE>    Open a position and run a script from there
   eval \"<JS_CODE>\"                  Evaluate JavaScript headlessly and print result
   --speedtest                       Run headless framebuffer/SIMD/perturbation/DP benchmark
@@ -80,13 +81,13 @@ Controls:
     );
 }
 
-/// Opens a position, script or PNG. Its contents decide which of the two results it sets.
+/// Opens a position, script, PNG or XaoS file. Its contents decide which of the two results it sets.
 fn open_file(
     path: &str,
     state: &mut Option<Box<SessionState>>,
     script: &mut Option<(String, String)>,
 ) -> Result<(), String> {
-    match FractalFile::open(Path::new(path), &SessionState::default())? {
+    match FractalFile::open(Path::new(path), &SessionState::default())?.print_warnings() {
         FractalFile::Position(scene) => *state = Some(Box::new(scene.state)),
         FractalFile::Script(source) => *script = Some((path.to_string(), source)),
     }

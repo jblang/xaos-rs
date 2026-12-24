@@ -14,13 +14,13 @@ The maintainer chose the first two. Everything after them is ranked by payoff di
 | Rank | Work | Payoff | Effort | Ratio | Why |
 | --- | --- | --- | --- | --- | --- |
 | 3 | [Bug fixes](loose-ends.md): loose ends 1, 8 and 9 | 3 | 1 | 3.0 | Covers a possible frozen canvas, dead shortcuts and a possible deep-zoom rendering error |
-| 4 | [JavaScript scene format](javascript-scene-format.md#implementation-phases): scene phases 4–6 | 4 | 2 | 2.0 | Saved positions can be pasted into scripts and animated. Settles the file format and API before the browser studio saves files |
+| 4 | [JavaScript scene format](javascript-scene-format.md#implementation-phases): scene phases 5 and 6 | 4 | 2 | 2.0 | Saved positions can be pasted into scripts and animated. Settles the file format and API before the browser studio saves files |
 | 5 | [Minibrot finder](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 1 | 4 | 2 | 2.0 | One click centers the nearest minibrot, which is tedious by hand. Reuses the orbit worker |
 | 6 | [Sharper dynamic resolution](perturbation-and-hidpi-performance.md#phase-4-fractional-15-dynamicres-rejected-approximations-and-new-benchmarks-pending): performance phase 4 | 2 | 1 | 2.0 | Mostly helps the browser, where dynamic resolution starts enabled |
 | 7 | [Other loose ends](loose-ends.md): 3, 4, 5 and 6 | 2 | 1 | 2.0 | Formatting, CI, a manual check and untranslated messages |
 | 8 | [Touch and small screens](mobile-touch-platform.md#implementation-phases): mobile phases 1–3 | 5 | 3 | 1.7 | Makes the finished browser studio usable on phones without an app store |
 | 9 | [External rays](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 2 | 3 | 2 | 1.5 | Strong teaching tool. Draws through the existing overlays |
-| 10 | [XaoS files](javascript-scene-format.md#xaos-files): scene phases 4–6 | 4 | 3 | 1.3 | Opens and saves original XaoS positions and animations, and removes the Python converter |
+| 10 | [XaoS files](javascript-scene-format.md#xaos-files): scene phase 6 | 4 | 3 | 1.3 | Saves positions and animations in the original XaoS format. Opening them is done |
 | 11 | [Embeddable canvas](embeddable-canvas.md#implementation-phases): canvas phases 1–4 | 4 | 3 | 1.3 | Lets any web page show and control XaoS, up to a complete web interface |
 | 12 | [Playground and richer PNGs](webgpu-playground-and-executable-pngs.md#phased-implementation-roadmap): playground phases 1, 2 and 4 | 4 | 3 | 1.3 | Embeds, a live script editor, and scripts and formulas inside PNGs. Scenes in PNGs already work on desktop |
 | 13 | [Fast zoom videos](log-polar-cinema-and-timeline.md#phased-implementation-roadmap): cinema phases 1–2 | 4 | 3 | 1.3 | Reuses samples across frames, so long deep-zoom videos should render much faster |

@@ -79,6 +79,7 @@ pub fn open_file_dialog() -> Option<PathBuf> {
             &[crate::files::OPEN_EXTENSIONS, &["toml", "pal"]].concat(),
         )
         .add_filter("Positions and Scripts", &["xaos", "js", "json"])
+        .add_filter("Original XaoS Files", &["xpf", "xaf"])
         .add_filter("Exported Images", &["png"])
         .add_filter("Palettes", &["toml", "pal"])
         .pick_file()

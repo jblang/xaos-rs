@@ -72,12 +72,12 @@ fn turns_by_itself(state: &SessionState) -> bool {
     state.filters.rotate.enabled && state.filters.rotate.continuous_speed_rad != 0.0
 }
 
-fn dictionary(state: &SessionState) -> JsonValue {
+pub(crate) fn dictionary(state: &SessionState) -> JsonValue {
     SceneFile::from_session_state(state.clone(), SceneMeta::default()).to_value()
 }
 
 /// Everything in `new` that isn't in `old`, leaving out the settings listed in `skip`.
-fn changed_settings(old: &JsonValue, new: &JsonValue, skip: &[(&str, &str)]) -> JsonValue {
+pub(crate) fn changed_settings(old: &JsonValue, new: &JsonValue, skip: &[(&str, &str)]) -> JsonValue {
     let mut changes = Vec::new();
     for (section, value) in new.as_object().unwrap_or_default() {
         let before = old.get(section);
@@ -294,6 +294,6 @@ impl SessionRecorder {
     }
 }
 
-fn seconds(time: f64) -> f64 {
+pub(crate) fn seconds(time: f64) -> f64 {
     (time * 1000.0).round() / 1000.0
 }

@@ -71,7 +71,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.next().is_some() {
         return Err("usage: render_icon [POSITION.xaos]".into());
     }
-    let scene = FractalFile::open_position(input.as_ref().unwrap_or(&bundled))?;
+    let scene = FractalFile::open_position(input.as_ref().unwrap_or(&bundled))?.print_warnings();
     let source_png = encode_png(render_snapshot(&scene, CANVAS_SIZE)?)?;
 
     let snapshot = render_snapshot(&scene, BODY_SIZE)?;

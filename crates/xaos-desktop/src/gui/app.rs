@@ -38,7 +38,7 @@ use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
 
 use crate::tutorials::find_tutorial;
 use crate::commands::{Command, CommandRegistry, KeyCode, Modifiers, Shortcut, UiEffect};
-use crate::files::{FractalFile, OPEN_EXTENSIONS};
+use crate::files::{FractalFile, Opened, OPEN_EXTENSIONS};
 use crate::gui::hud::{self, HudAction};
 use crate::gui::inspector::{self, ScriptUiAction, ScriptUiState};
 use crate::gui::js_console::{show_playback_bar, JsConsoleDrawer, PlaybackAction};
@@ -403,6 +403,25 @@ impl XaosApp {
         self.overlay_scene.push_toast(msg, TOAST_DURATION_SECS);
     }
 
+    /// Lists what an imported file lost in the console, and shows the first of it.
+    fn report_warnings(&mut self, warnings: &[String]) {
+        for warning in warnings {
+            self.script_runtime.log(format!("Warning: {warning}"));
+        }
+        match warnings {
+            [] => {}
+            [only] => self.show_toast(only.clone()),
+            [first, rest @ ..] => {
+                let place = if cfg!(feature = "scripting") {
+                    " in the JavaScript console"
+                } else {
+                    ""
+                };
+                self.show_toast(format!("{first}\n({} more{place})", rest.len()));
+            }
+        }
+    }
+
     fn stop_interactive_zoom_for_playback(&mut self) {
         self.tools.cancel_zoom_box();
         self.session.cancel_auto_zoom();
@@ -669,13 +688,16 @@ impl XaosApp {
         let script = if animation {
             let Some(path) = rfd::FileDialog::new()
                 .set_title("Choose animation script")
-                .add_filter("Script", &["xaos", "js"])
+                .add_filter("Script", crate::files::SCRIPT_EXTENSIONS)
                 .pick_file()
             else {
                 return;
             };
             match FractalFile::open_script(&path) {
-                Ok(source) => Some(source),
+                Ok(Opened { content, warnings }) => {
+                    self.report_warnings(&warnings);
+                    Some(content)
+                }
                 Err(error) => {
                     self.show_toast(format!("Cannot read script: {error}"));
                     return;
@@ -882,10 +904,14 @@ impl XaosApp {
     fn open_fractal_file(&mut self, file: &DroppedFile) {
         let base = self.session.state();
         let opened = match (&file.bytes, &file.path) {
-            (Some(bytes), _) => FractalFile::from_bytes(bytes.clone(), base),
+            (Some(bytes), _) => FractalFile::from_bytes(bytes.clone(), &file.name, base),
             (None, Some(path)) => FractalFile::open(path, base),
             (None, None) => return,
         };
+        let opened = opened.map(|Opened { content, warnings }| {
+            self.report_warnings(&warnings);
+            content
+        });
         match opened {
             Ok(FractalFile::Position(scene)) => {
                 let title = scene.meta.title.unwrap_or_else(|| file.name.clone());

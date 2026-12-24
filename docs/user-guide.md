@@ -125,7 +125,7 @@ In the [browser studio](../crates/xaos-web/README.md#rendering-and-current-limit
 
 ## Positions and scripting
 
-A `.xaos` file holds either a position or a script. The contents decide how it opens, not the name, so `.json` and `.js` files work too. Open them through the file dialog, by drag-and-drop or from the command line. The browser studio opens positions only.
+A `.xaos` file holds either a position or a script. The contents decide how it opens, not the name, so `.json` and `.js` files work too, as do [files of the original XaoS](#original-xaos-files). Open them through the file dialog, by drag-and-drop or from the command line. The browser studio opens positions only.
 
 ### Positions
 
@@ -134,6 +134,19 @@ A `.xaos` file holds either a position or a script. The contents decide how it o
 The file can be edited. The [scene declarations](../types/scene.d.ts) list the settings and their allowed values. Settings you remove keep the value they had before the file was opened, and a mistake gives an error that names the setting. Positions saved as `.xaos.json` by earlier versions no longer open.
 
 Use a saved position when you need an exact copy. A position URL is shorter and omits fine-tuning such as solid guessing, filter seeds and 3D lighting. Neither one stores your navigation preferences.
+
+### Original XaoS files
+
+Open `.xpf` and `.xaf` files from the original XaoS like any other file. A file with a single picture opens as a position. One that moves, pauses, or shows text or lines becomes a script and plays. **Save Snapshot** saves an opened position as `.xaos`. To save an animation as an editable script, convert it:
+
+```bash
+cargo run --release -- convert animation.xaf -o animation.xaos
+```
+
+- **Missing pieces:** commands that can't be used are left out, and the rest still opens. The studio shows the first problem and lists all of them in the JavaScript console. `convert` prints them, with line numbers.
+- **Several files:** `(load "file")` reads only from the folder of the opened file. Texts for `(message key)` come from `en.cat` in that folder, or in a `catalogs` folder inside or beside it. The browser can't read either.
+- **Typed formulas** aren't supported yet. A position that uses one doesn't open, and an animation shows the Mandelbrot set instead.
+- **Small differences:** `edge` and `edge2` can't be on together, black captions appear in white, and saving in the original format isn't possible yet.
 
 ### Scripts
 

@@ -14,7 +14,7 @@ use xaos_core::{
 };
 
 #[derive(Parser)]
-#[command(name = "xaos-rs", about = "Offline fractal rendering")]
+#[command(name = "xaos-rs", about = "Offline fractal rendering and file conversion")]
 struct Cli {
     #[command(subcommand)]
     command: RenderCommand,
@@ -53,6 +53,12 @@ enum RenderCommand {
         video: Option<PathBuf>,
         #[arg(long, default_value = "en-US")]
         locale: String,
+    },
+    /// Convert a XaoS .xpf or .xaf file to a .xaos position or script.
+    Convert {
+        input: PathBuf,
+        #[arg(short = 'o', long)]
+        output: PathBuf,
     },
 }
 #[derive(Args)]
@@ -101,7 +107,7 @@ pub fn run(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<(), Str
             output,
             image,
         } => {
-            let scene = FractalFile::open_position(&scene)?;
+            let scene = FractalFile::open_position(&scene)?.print_warnings();
             export_image(&output, &scene, &image.into(), None, &cancel, &progress)?;
             eprintln!("\nSaved {}", output.display());
         }
@@ -118,12 +124,12 @@ pub fn run(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<(), Str
             locale,
         } => {
             let scene = match scene {
-                Some(path) => FractalFile::open_position(&path)?,
+                Some(path) => FractalFile::open_position(&path)?.print_warnings(),
                 None => {
                     SceneFile::from_session_state(SessionState::default(), SceneMeta::default())
                 }
             };
-            let source = FractalFile::open_script(&script)?;
+            let source = FractalFile::open_script(&script)?.print_warnings();
             let options = AnimExportOptions {
                 image: image.into(),
                 fps,
@@ -142,6 +148,22 @@ pub fn run(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<(), Str
                 report.resumed_frames
             );
         }
+        RenderCommand::Convert { input, output } => {
+            if output
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("xpf") || ext.eq_ignore_ascii_case("xaf"))
+            {
+                return Err("Writing .xpf and .xaf files isn't supported yet".into());
+            }
+            let file = FractalFile::open(&input, &SessionState::default())?.print_warnings();
+            std::fs::write(&output, file.to_text())
+                .map_err(|e| format!("Can't write '{}': {e}", output.display()))?;
+            let kind = match file {
+                FractalFile::Position(_) => "position",
+                FractalFile::Script(_) => "script",
+            };
+            eprintln!("Saved {kind} {}", output.display());
+        }
     }
     Ok(())
 }
@@ -150,7 +172,7 @@ pub fn run(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<(), Str
 pub fn handle_if_requested() {
     if std::env::args()
         .nth(1)
-        .is_some_and(|a| a == "render-image" || a == "render-anim")
+        .is_some_and(|a| ["render-image", "render-anim", "convert"].contains(&a.as_str()))
     {
         let args: Vec<_> = std::env::args_os().collect();
         if args.iter().any(|a| a == "--help" || a == "-h") {

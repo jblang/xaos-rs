@@ -18,7 +18,7 @@ use xaos_desktop::{
 };
 
 fn read_png(path: &std::path::Path) -> SceneFile {
-    FractalFile::open_position(path).unwrap()
+    FractalFile::open_position(path).unwrap().content
 }
 
 fn scene() -> SceneFile {

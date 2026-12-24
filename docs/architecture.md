@@ -136,6 +136,7 @@ Four architectural invariants govern the codebase:
 | [overlay/mod.rs](../crates/xaos-core/src/overlay/mod.rs) | Declarative `OverlayScene`, `OverlayPoint`, `GridOverlay` (`BigFixed` ticks), `ToastQueue`, `StatusTelemetry`, and line and subtitle items. |
 | [overlay/cpu_render.rs](../crates/xaos-core/src/overlay/cpu_render.rs) | Pure-`std` Liang-Barsky clipper and Xiaolin Wu anti-aliased line rasterizer for headless/export overlays. |
 | [scene/mod.rs](../crates/xaos-core/src/scene/mod.rs) | `SceneFile`: positions as JSON, and the check that tells them apart from scripts. |
+| [xaos_files/](../crates/xaos-core/src/xaos_files/mod.rs) | Imports `.xpf` and `.xaf` files. Follows the state of XaoS from one pause to the next and writes the changes as a position or script. Callers supply included files. |
 | [scene/dictionary.rs](../crates/xaos-core/src/scene/dictionary.rs) | Names, limits and merging of the scene settings, for files, PNGs and `xaos.setScene`. |
 | [scene/json.rs](../crates/xaos-core/src/scene/json.rs) | Zero-dependency recursive-descent JSON parser and serializer (`MAX_JSON_DEPTH = 128`). |
 | [scripting/mod.rs](../crates/xaos-core/src/scripting/mod.rs) | Core scripting module exports. |
@@ -187,7 +188,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | [gui/menus.rs](../crates/xaos-desktop/src/gui/menus.rs) | Native macOS menus, the egui menu bar on other platforms, and the Command Palette, all built from the command registry. |
 | [gui/js_console.rs](../crates/xaos-desktop/src/gui/js_console.rs) | Interactive JavaScript REPL console backed by an isolated Boa context. |
 | [gui/prefs_dialog.rs](../crates/xaos-desktop/src/gui/prefs_dialog.rs) | Preferences dialog: navigation, autopilot speed, HUD, grid, messages, theme and locale. |
-| [files.rs](../crates/xaos-desktop/src/files.rs) | Opens positions, scripts and exported PNGs by their contents. |
+| [files.rs](../crates/xaos-desktop/src/files.rs) | Opens positions, scripts, exported PNGs and XaoS files by their contents, and finds the files that an animation includes. |
 | [gui/speedtest.rs](../crates/xaos-desktop/src/gui/speedtest.rs) | Built-in 5-workload `--speedtest` benchmark runner. |
 | [gui/theme.rs](../crates/xaos-desktop/src/gui/theme.rs) | Studio UI color tokens, spacing, and typography styling. |
 | [gui/platform.rs](../crates/xaos-desktop/src/gui/platform.rs) | File dialogs, clipboard and the macOS Dock icon. The browser versions report that these are unavailable. |
@@ -226,10 +227,9 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 
 | Path | Contents |
 | --- | --- |
-| [crates/xaos-desktop/assets/examples/](../crates/xaos-desktop/assets/examples) | 159 bundled `.xaos.json` example scenes converted from XaoS. |
+| [crates/xaos-desktop/assets/examples/](../crates/xaos-desktop/assets/examples) | 159 bundled `.xaos` positions imported from XaoS. |
 | [crates/xaos-desktop/assets/tutorials/](../crates/xaos-desktop/assets/tutorials) | The 29 bundled tutorials, in folders named after the menu, and the parts that several of them play in `shared/`. |
 | [crates/xaos-desktop/locales/](../crates/xaos-desktop/locales) | 29 translation directories: `main.ftl` holds the interface text, and `tutorials.json` maps English tutorial captions to their translations. English has only `main.ftl`. |
-| [tools/convert_xaos_assets.py](../tools/convert_xaos_assets.py) | Lists the bundled examples, with titles and authors from the upstream `XaoS/` files. |
 | [tools/import_xaos_i18n.py](../tools/import_xaos_i18n.py) | Offline importer converting upstream Qt `.ts` translations to Fluent `.ftl` bundles. |
 | [Type declarations](../types/xaos.d.ts) | TypeScript type declarations documenting the embedded `xaos.*` JavaScript API. |
 | [render_icon.rs](../crates/xaos-desktop/examples/render_icon.rs) | Renders the application icon for `./dev icon`. |

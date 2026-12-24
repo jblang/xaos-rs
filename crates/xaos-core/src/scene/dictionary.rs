@@ -33,9 +33,9 @@ use crate::palette::{
 use crate::viewport::Viewport;
 
 /// Pairs each setting's value with its name in the dictionary.
-type Names<T> = &'static [(&'static str, T)];
+pub(crate) type Names<T> = &'static [(&'static str, T)];
 
-const OUTSIDE: Names<OutColorMode> = &[
+pub(crate) const OUTSIDE: Names<OutColorMode> = &[
     ("iter", OutColorMode::Iter),
     ("iter+real", OutColorMode::IterPlusReal),
     ("iter+imag", OutColorMode::IterPlusImag),
@@ -51,7 +51,7 @@ const OUTSIDE: Names<OutColorMode> = &[
     ("distance", OutColorMode::DistanceEst),
 ];
 
-const INSIDE: Names<InColorMode> = &[
+pub(crate) const INSIDE: Names<InColorMode> = &[
     ("zero", InColorMode::Zero),
     ("zmag", InColorMode::ZMag),
     ("decomposition", InColorMode::DecompositionLike),
@@ -66,7 +66,7 @@ const INSIDE: Names<InColorMode> = &[
 ];
 
 /// In the order of the numbers that XaoS uses.
-const TRUE_COLOR: Names<TrueColorMode> = &[
+pub(crate) const TRUE_COLOR: Names<TrueColorMode> = &[
     ("black", TrueColorMode::Black),
     ("product-sine-angle", TrueColorMode::ReImSinReSqAngle),
     ("sines", TrueColorMode::SinReSinImSinSq),
@@ -117,8 +117,8 @@ const ANTIALIAS_MODES: Names<AntialiasMode> = &[
     ("4x4", AntialiasMode::Ssaa4x4),
 ];
 
-const MAX_Z0_OFFSET: f64 = 10.0;
-const MAX_CYCLE_SPEED: f64 = 240.0;
+pub(crate) const MAX_Z0_OFFSET: f64 = 10.0;
+pub(crate) const MAX_CYCLE_SPEED: f64 = 240.0;
 const MAX_PALETTE_SIZE: u32 = 65_536;
 const MAX_GRADIENT_STOPS: usize = 4_096;
 /// Angles and speeds below this count as no rotation.

@@ -781,6 +781,11 @@ impl BoaScriptRuntime {
         self.logs.borrow().clone()
     }
 
+    /// Adds a line to the console.
+    pub fn log(&mut self, message: String) {
+        self.bridge.borrow_mut().push_log(message);
+    }
+
     pub fn clear_logs(&mut self) {
         self.logs.borrow_mut().clear();
     }
