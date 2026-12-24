@@ -185,7 +185,7 @@ xaos.setScene({
   coloring: { outside: "iter+imag" },
   palette: { random: { algorithm: "xaos-1", seed: 1442034059 } },
 });
-await sleep(2);
+await sleep(3);
 
 xaos.setScene({
   julia: { re: -0.76746965570853886306, im: 0.067526146212247640361 },
@@ -194,7 +194,7 @@ xaos.setScene({
   calculation: { maxIterations: 290 },
   palette: { random: { algorithm: "xaos-0", seed: 1231368671 } },
 });
-await sleep(2);
+await sleep(3);
 
 xaos.setScene({
   julia: { re: 0.27541729708396692038, im: -0.0067143955333554104651 },

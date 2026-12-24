@@ -44,7 +44,7 @@ xaos.setScene({
   },
 });
 overlay.showFractal();
-await sleep(2);
+await sleep(3);
 
 for (const scene of [
   {
@@ -170,7 +170,7 @@ for (const scene of [
   },
 ]) {
   xaos.setScene(scene);
-  await sleep(2);
+  await sleep(3);
 }
 
 xaos.setScene({

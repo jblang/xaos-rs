@@ -240,13 +240,13 @@ xaos.setScene({
   rotation: { angle: 0 },
   palette: { random: { algorithm: "xaos-0", seed: 1783717633 } },
 });
-await sleep(2);
+await sleep(3);
 
 xaos.setScene({
   julia: { re: 1.033545721979, im: 0.090070716573 },
   palette: { random: { algorithm: "xaos-0", seed: 997905221 } },
 });
-await sleep(2);
+await sleep(3);
 
 for (const scene of [
   {

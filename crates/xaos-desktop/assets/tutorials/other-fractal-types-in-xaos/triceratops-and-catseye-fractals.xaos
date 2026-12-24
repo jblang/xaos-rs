@@ -104,7 +104,7 @@ xaos.setScene({
   view: { x: 1.542, y: -0.8268, span: 1.328, spanY: 2.391 },
 });
 overlay.setCaption("...and beautiful Julias.");
-await sleep(1.5);
+await sleep(3);
 
 for (const scene of [
   {
@@ -118,7 +118,7 @@ for (const scene of [
   },
 ]) {
   xaos.setScene(scene);
-  await sleep(1.5);
+  await sleep(3);
 }
 
 overlay.clear();

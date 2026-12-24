@@ -138,9 +138,9 @@ xaos.setScene({
   palette: { preset: "xaos" },
   filters: { starfield: true },
 });
-const galaxies = "galaxies,";
-overlay.setCaption(galaxies);
-await sleep(overlay.readingTime(galaxies));
+overlay.setCaption("galaxies,");
+await xaos.waitComplete();
+await sleep(3);
 
 xaos.setScene({
   view: { x: -1.780499, y: -0.00219937, span: 0.00479319 },

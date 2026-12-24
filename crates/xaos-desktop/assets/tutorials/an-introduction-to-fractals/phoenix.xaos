@@ -19,7 +19,7 @@ xaos.setScene({
   view: { x: 0.188267, y: 0.923587, span: 0.0100905 },
   palette: { random: { algorithm: "xaos-0", seed: 1324551901 } },
 });
-await sleep(2);
+await sleep(3);
 
 xaos.setScene({
   view: { x: 0.471443, y: -0.296993, span: 0.0302053 },
@@ -50,7 +50,7 @@ for (const scene of [
   },
 ]) {
   xaos.setScene(scene);
-  await sleep(2);
+  await sleep(3);
 }
 
 xaos.setScene({

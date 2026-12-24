@@ -78,7 +78,7 @@ xaos.setScene({
   coloring: { outside: "iter+real" },
   palette: { random: { algorithm: "xaos-0", seed: 1183407127 } },
 });
-await sleep(2);
+await sleep(3);
 
 for (const scene of [
   {
@@ -125,7 +125,7 @@ for (const scene of [
   },
 ]) {
   xaos.setScene(scene);
-  await sleep(2);
+  await sleep(3);
 }
 
 // ---- The second formula ----

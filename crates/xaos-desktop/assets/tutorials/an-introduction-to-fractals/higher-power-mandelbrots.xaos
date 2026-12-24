@@ -25,7 +25,7 @@ xaos.setScene({
   coloring: { outside: "iter+real" },
   palette: { random: { algorithm: "xaos-0", seed: 590960451 } },
 });
-await sleep(2);
+await sleep(3);
 
 xaos.setScene({
   view: { x: -0.584730623, y: -0.221175898, span: 0.0000322228 },
@@ -40,7 +40,7 @@ xaos.setScene({
   view: { x: 0.41330684, y: -0.64510606, span: 0.000114595 },
   palette: { random: { algorithm: "xaos-0", seed: 1307004302 } },
 });
-await sleep(2);
+await sleep(3);
 
 xaos.setScene({
   view: { x: -0.451065423507224, y: -0.022533000686388, span: 6.95555e-11 },
@@ -61,7 +61,7 @@ xaos.setScene({
 });
 for (const power of [4, 5, 6]) {
   xaos.setScene({ formula: `mandel${power}` });
-  await overlay.showCaption(`z^${power}+c`, { duration: 2 });
+  await overlay.showCaption(`z^${power}+c`, { duration: 3 });
 }
 
 // ---- Julia sets ----
@@ -102,5 +102,5 @@ for (const scene of [
   },
 ]) {
   xaos.setScene(scene);
-  await sleep(2);
+  await sleep(3);
 }

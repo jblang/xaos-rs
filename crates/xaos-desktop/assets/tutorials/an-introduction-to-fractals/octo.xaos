@@ -50,7 +50,7 @@ xaos.setScene({
   palette: { random: { algorithm: "xaos-0", seed: 1272174002 } },
   filters: { motionBlur: false },
 });
-await sleep(2);
+await sleep(3);
 
 xaos.setScene({
   plane: "inv-lambda",

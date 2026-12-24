@@ -15,7 +15,7 @@ await overlay.showCaption(
 
 xaos.setColoring({ outside: "potential" });
 overlay.showFractal();
-await sleep(2);
+await sleep(3);
 
 for (const scene of [
   {
@@ -58,7 +58,7 @@ for (const scene of [
   },
 ]) {
   xaos.setScene(scene);
-  await sleep(2);
+  await sleep(3);
 }
 await sleep(2);
 
@@ -176,7 +176,7 @@ xaos.setScene({
   palette: { preset: "xaos" },
 });
 overlay.showFractal();
-await sleep(2);
+await sleep(3);
 
 for (const scene of [
   {
@@ -205,7 +205,7 @@ for (const scene of [
   },
 ]) {
   xaos.setScene(scene);
-  await sleep(2);
+  await sleep(3);
 }
 await sleep(2);
 

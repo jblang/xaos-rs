@@ -6,9 +6,9 @@
 async function compare(plane, pairs) {
   for (const [scene, view] of pairs) {
     xaos.setScene({ ...scene, plane: "mu" });
-    await sleep(2);
+    await sleep(3);
     xaos.setScene({ plane, view });
-    await sleep(2);
+    await sleep(3);
   }
 }
 
@@ -41,7 +41,7 @@ xaos.setScene({ formula: "mandel9", plane: "mu", view: { x: 0, y: 0, span: 2.5 }
 await overlay.showCaption("The next few images will be\nshown in normal, and then inverted mode\nto let you see what happens");
 
 xaos.setPlane("inv-mu");
-await sleep(0.5);
+await sleep(3);
 
 xaos.setScene({
   julia: { re: 0.073764534884, im: 0.7875 },
@@ -50,7 +50,7 @@ xaos.setScene({
   coloring: { outside: "biomorphs" },
   palette: { random: { algorithm: "xaos-0", seed: 1188637657 } },
 });
-await sleep(2);
+await sleep(3);
 
 xaos.setScene({ plane: "inv-mu", view: { x: -0.01593, y: 0.03685, span: 6.772 } });
 await sleep(3);
@@ -139,7 +139,7 @@ xaos.setScene({
   view: { x: 0, y: 0, span: 2.5 },
   palette: { random: { algorithm: "xaos-0", seed: 665365024 } },
 });
-await sleep(2);
+await sleep(3);
 
 xaos.setScene({
   plane: "inv-mu-plus-quarter",
@@ -192,7 +192,7 @@ xaos.setScene({
   palette: { preset: "xaos" },
 });
 overlay.showFractal();
-await sleep(2);
+await sleep(3);
 
 await compare("lambda", [
   [
@@ -243,7 +243,7 @@ xaos.setScene({
   palette: { preset: "xaos" },
 });
 overlay.showFractal();
-await sleep(2);
+await sleep(3);
 
 await compare("inv-lambda", [
   [
@@ -332,7 +332,7 @@ xaos.setScene({
   view: { x: 0.05963, y: 0.01683, span: 2.246 },
   palette: { random: { algorithm: "xaos-0", seed: 21687438 } },
 });
-await sleep(2);
+await sleep(3);
 
 xaos.setScene({ plane: "inv-lambda-minus-one", view: { x: 0.02863, y: 0.00229, span: 1.644 } });
 await sleep(1);
@@ -361,7 +361,7 @@ xaos.setScene({
   coloring: { outside: "iter+real" },
   palette: { random: { algorithm: "xaos-0", seed: 442412479 } },
 });
-await sleep(2);
+await sleep(3);
 
 xaos.setScene({ plane: "inv-lambda-minus-one", view: { x: 0.02936, y: 0.00578, span: 3.545 } });
 await xaos.waitComplete();
@@ -377,7 +377,7 @@ xaos.setScene({
   coloring: { outside: "biomorphs" },
   palette: { random: { algorithm: "xaos-0", seed: 1478827629 } },
 });
-await sleep(2);
+await sleep(3);
 
 xaos.setScene({
   plane: "inv-lambda-minus-one",

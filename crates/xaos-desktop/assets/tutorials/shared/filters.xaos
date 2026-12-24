@@ -163,7 +163,7 @@ xaos.setScene({
   filters: { emboss: true },
 });
 overlay.showFractal();
-await sleep(2);
+await sleep(3);
 
 for (const scene of [
   { formula: "phoenix", view: { x: 0.21077, y: 0.67294, span: 0.10309 } },
@@ -199,7 +199,7 @@ for (const scene of [
   },
 ]) {
   xaos.setScene(scene);
-  await sleep(2);
+  await sleep(3);
 }
 
 xaos.setFilters({ emboss: false });
