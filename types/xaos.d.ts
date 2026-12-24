@@ -97,11 +97,11 @@ declare global {
      * Shows a caption, waits long enough to read it, then removes it.
      * Use `setCaption` to do something else while it shows.
      */
-    showCaption(text: Text, options?: CaptionOptions): Promise<void>;
+    showCaption(text: LocalizedText, options?: CaptionOptions): Promise<void>;
     /** Replaces the caption at the same position. `null` removes it. */
-    setCaption(text: Text | null, options?: CaptionOptions): void;
+    setCaption(text: LocalizedText | null, options?: CaptionOptions): void;
     /** Seconds needed to read a text in the current language. */
-    readingTime(text: Text, options?: { lettersPerSecond?: number }): number;
+    readingTime(text: LocalizedText, options?: { lettersPerSecond?: number }): number;
 
     addLine(line: Line): LineHandle;
     clearLines(): void;
@@ -113,14 +113,14 @@ declare global {
     showFractal(): void;
     setGrid(enabled: boolean): void;
     /** Shows a short message like those of the studio, for 3 seconds by default. */
-    notify(message: Text, options?: { duration?: number }): void;
+    notify(message: LocalizedText, options?: { duration?: number }): void;
   }
 
   /**
    * Plain text is shown in the current language if the application has a translation of it.
    * Scripts can bring their own, such as `{ en: "Hello", es: "Hola" }`.
    */
-  type Text = string | { en: string; [language: string]: string };
+  type LocalizedText = string | { en: string; [language: string]: string };
 
   interface CaptionOptions {
     position?: "top" | "center" | "bottom";

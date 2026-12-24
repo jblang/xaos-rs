@@ -40,7 +40,7 @@ After merging, bring this branch up to date with `main`. The scene code conflict
 
 ### Next steps
 
-1. **Check what is untested:** compile the declarations with TypeScript, and compare ramps with the original XaoS.
+1. **Check what is untested:** compare ramps with the original XaoS.
 2. **Later:** the script bindings stay in the desktop crate for now. [Phase 1 of the embeddable canvas](embeddable-canvas.md#implementation-phases) moves them.
 
 ## Goal
@@ -262,7 +262,8 @@ Written and approved on 2026-12-23. The declarations are now [xaos.d.ts](../../t
 - **Regression found this way:** nine converted `setPalette({ cycleSpeed })` lines set a speed without starting to cycle, but in the new API a speed starts it. Those lines now also pass `cycleEnabled: undefined`, which selects the old call.
 
 - **Checks:** `check`, `lint`, `web-check`, `web-build`, `smoke` and `docs` pass.
-- **Not tested yet:** recording and replaying in the studio by hand, and compiling the declarations with TypeScript.
+- **Declarations (2026-12-24, TypeScript 7.1.2):** they compile in strict mode, with and without browser types. All 150 declared values that were tried in `setScene` are accepted, the declared methods are the ones the program has, and `getScene` returns what is declared. The type `Text` clashed with the browser type of that name, which editors load by default, so it is now `LocalizedText`. The tutorials aren't fully type-safe: TypeScript reports strings in their tables of settings as too general.
+- **Not tested yet:** recording and replaying in the studio by hand.
 
 #### Differences from the draft
 
