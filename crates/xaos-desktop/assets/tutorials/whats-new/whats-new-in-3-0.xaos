@@ -24,7 +24,7 @@ await overlay.showCaption(
 overlay.setCaption("calculating...", { position: "center" });
 await xaos.waitComplete();
 
-xaos.setCalculation({ maxIterations: 50000 });
+xaos.setCalculation({ maxIterations: 1000000 });
 overlay.showFractal();
 await overlay.showCaption("finished.", { position: "center" });
 

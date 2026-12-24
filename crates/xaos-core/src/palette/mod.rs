@@ -28,6 +28,7 @@ pub mod transfer;
 
 pub use generate::{
     generate_procedural_palette, generate_procedural_palette_with_c256, PaletteAlgorithm,
+    XAOS_LIMITED_ENTRIES,
 };
 pub use io::{
     export_palette_toml, export_xaos_31_stops, parse_palette_auto, parse_palette_toml,
@@ -42,7 +43,7 @@ pub use oklab::{
     rgb_to_oklab, srgb_to_linear, InterpolationSpace,
 };
 pub use transfer::{
-    color_sample, palette_continuous, AuxRowMut, AuxSample, ColoringSpec, InColorMode,
+    color_sample, palette_continuous, palette_entry, palette_position, AuxRowMut, AuxSample, ColoringSpec, InColorMode,
     OutColorMode, SampleAux, TrueColorMode,
 };
 
@@ -214,6 +215,59 @@ mod tests {
             pal.color_of(s0, true, 0.0),
             pal.color_of(s0, true, cycle as f32)
         );
+    }
+
+    #[test]
+    fn default_palette_has_the_size_of_xaos() {
+        let pal = TrueColorPalette::xaos_default();
+        assert_eq!(pal.len(), 65_534);
+        assert!((0..65_527).step_by(101).all(|i| pal.exterior(i) == pal.exterior(i % 248)));
+        // The last segment goes from the olive stop to black, so negative positions are olive.
+        assert_eq!(unpack_rgb(pal.exterior(65_527)), DEFAULT_STOPS[7]);
+        assert_eq!(unpack_rgb(pal.exterior(65_532)), [40, 38, 21]);
+        assert_eq!(export_xaos_31_stops(&pal).lines().nth(1), Some("15 14 29"));
+    }
+
+    #[test]
+    fn limited_palettes_have_256_colors_and_no_blending() {
+        let (_, random) = generate_procedural_palette_with_c256(
+            203,
+            PaletteAlgorithm::Xaos0,
+            InterpolationSpace::Srgb,
+            true,
+        );
+        let default = TrueColorPalette::xaos_default_limited();
+        for pal in [&random, &default] {
+            assert_eq!(pal.len(), 254);
+            assert!(pal.is_stepped());
+            for iter in [0, 7, 252] {
+                let sample = FractalSample { iter, smooth_frac: 0.9 };
+                assert_eq!(pal.color_of(sample, true, 0.0), pal.exterior(iter));
+                assert_eq!(pal.color_of(sample, true, 1.9), pal.exterior(iter + 1));
+            }
+        }
+        // XaoS draws the inside with the first color of the palette.
+        assert_ne!(random.interior(), 0);
+    }
+
+    #[test]
+    fn potential_of_points_that_escape_at_once_matches_xaos() {
+        let pal = TrueColorPalette::xaos_default();
+        let spec = ColoringSpec {
+            out_mode: OutColorMode::Potential,
+            ..ColoringSpec::default()
+        };
+        let color = |z_re, iter| {
+            let aux = AuxSample { z_re, ..AuxSample::default() };
+            let sample = FractalSample::exterior_discrete(iter);
+            color_sample(&pal, sample, Some(aux), &spec, 100, 0.0)
+        };
+        // Division by zero becomes the largest integer, in 1/256 of an entry.
+        let largest = i32::MAX as f64 / 256.0;
+        let position = largest.rem_euclid(pal.cycle_len() as f64) as f32;
+        assert_eq!(color(3.0, 0), palette_continuous(&pal, position, 0.0));
+        // The root of a negative number becomes 0.
+        assert_eq!(color(0.5, 10), pal.exterior(0));
     }
 
     #[test]
@@ -401,7 +455,8 @@ mod tests {
 
         let def = TrueColorPalette::xaos_default();
         assert_eq!(def.interior(), 0x0000_0000);
-        assert_eq!(def.cycle_len(), 248);
+        assert_eq!(def.cycle_len(), 65_533);
+        assert_eq!(def.pattern_len(), 248);
         assert_eq!(def.exterior(247), 0x0000_0000);
 
         // Potential coloring matches XaoS scale factor `sqrt(ln(z2) / iter) * 16.0`.

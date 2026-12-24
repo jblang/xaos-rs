@@ -89,10 +89,12 @@ impl InspectorSection for CalcInspectorSection {
 
         if let Some(manual_val) = session.state().calculation.manual_max_iterations {
             let mut iters = manual_val;
+            // The slider covers the usual range. Larger limits can be typed in.
             let cap = session.state().calculation.max_iterations_cap.max(64);
             if ui
                 .add(
                     Slider::new(&mut iters, 1..=cap)
+                        .clamping(egui::SliderClamping::Never)
                         .logarithmic(true)
                         .text(loc.text_or("calc-max", "Max")),
                 )

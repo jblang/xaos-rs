@@ -378,6 +378,51 @@ fn animation_is_deterministic_deduplicates_and_resumes_after_cancellation() {
 
 #[cfg(feature = "scripting")]
 #[test]
+fn animations_show_the_julia_preview_in_the_top_left_corner() {
+    use xaos_desktop::export::anim::{export_animation, AnimExportOptions};
+    let temp = tempfile::tempdir().unwrap();
+    let options = AnimExportOptions {
+        image: ImageExportOptions {
+            width: 48,
+            height: 32,
+            tile_size: 32,
+            ..options()
+        },
+        fps: 10.0,
+        ..Default::default()
+    };
+    // Mandel3 draws the preview quickly, Newton 4 with the normal renderer.
+    for formula in ["mandel3", "newton4"] {
+        let dir = temp.path().join(formula);
+        let script = format!(
+            "xaos.selectFormula('{formula}'); await sleep(0.3);
+             xaos.setJuliaPreview({{ re: 0.4, im: 0.3 }}); await sleep(0.3);
+             xaos.setJuliaPreview({{ re: -0.5, im: 0.5 }}); await sleep(0.3);
+             xaos.setJuliaPreview(null); await sleep(0.3);"
+        );
+        let cancel = AtomicBool::new(false);
+        export_animation(&dir, &scene(), &script, &options, &cancel, &ignore).unwrap();
+        let frame = |index: u32| {
+            let file = fs::File::open(dir.join(format!("frame{index:04}.png"))).unwrap();
+            let mut reader = png::Decoder::new(std::io::BufReader::new(file)).read_info().unwrap();
+            let mut bytes = vec![0; reader.output_buffer_size().unwrap()];
+            let info = reader.next_frame(&mut bytes).unwrap();
+            assert_eq!((info.width, info.height), (48, 32));
+            let pixel_size = bytes.len() / (48 * 32);
+            bytes.chunks_exact(pixel_size).map(<[u8]>::to_vec).collect::<Vec<_>>()
+        };
+        let [plain, first, second, after] = [1, 4, 7, 10].map(frame);
+        let differs = |a: &[Vec<u8>], b: &[Vec<u8>], in_corner: bool| {
+            (0..48 * 32).any(|i| (i % 48 < 16 && i / 48 < 16) == in_corner && a[i] != b[i])
+        };
+        assert!(differs(&plain, &first, true), "{formula}: the preview is missing");
+        assert!(differs(&first, &second, true), "{formula}: the preview ignores its seed");
+        assert!(!differs(&plain, &first, false) && !differs(&first, &second, false));
+        assert_eq!(plain, after, "{formula}: the preview stays");
+    }
+}
+
+#[test]
 fn resume_rebuilds_pixels_after_blur_is_disabled_and_the_view_changes() {
     use xaos_desktop::export::anim::{export_animation, AnimExportOptions};
     let temp = tempfile::tempdir().unwrap();

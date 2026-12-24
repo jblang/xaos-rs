@@ -505,7 +505,7 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
     }
 
     if let Some(mi) = manual_iter {
-        state.calculation.manual_max_iterations = Some(mi.clamp(1, state.calculation.max_iterations_cap));
+        state.calculation.manual_max_iterations = Some(mi.max(1));
     } else if let Some(im) = iter_mul {
         if im.is_finite() && im > 0.0 {
             state.calculation.iter_multiplier = im.clamp(0.25, 8.0);

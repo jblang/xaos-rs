@@ -45,7 +45,10 @@ use core::f32::consts::TAU;
 use super::lut::{pack_rgb, GradientStop, PaletteSpec, TrueColor, TrueColorPalette};
 use super::oklab::{interpolate_rgb, oklch_to_rgb, InterpolationSpace};
 
-const XAOS_MAX_ENTRIES: usize = 65_536;
+/// Palette size XaoS asks for in true color.
+pub const XAOS_TRUECOLOR_ENTRIES: usize = 65_536;
+/// Palette size of XaoS's palette emulator, the `palette` filter.
+pub const XAOS_LIMITED_ENTRIES: usize = 256;
 const XAOS_MAX_NSEGMENTS: usize = 4_096;
 const MYLONG_MAX: f64 = 0x00ff_ffff as f64;
 
@@ -274,10 +277,6 @@ fn generate_xaos_palette(
     }
 
     let mut pixels: Vec<TrueColor> = Vec::with_capacity(max_entries);
-    if max_entries <= 256 {
-        // Reserve index 0 for interior in XaoS C256 mode.
-        pixels.push(0x0000_0000);
-    }
     let seg_usize = segmentsize as usize;
     for i in 0..setsegments {
         let seg_len = if i == setsegments - 1 {
@@ -324,7 +323,9 @@ fn generate_xaos_palette(
             }
         }
     }
-    let lut = TrueColorPalette::from_raw_colors(pixels).with_xaos_65k_scaling(max_entries >= 32_768);
+    let lut = TrueColorPalette::from_raw_colors(pixels)
+        .with_xaos_65k_scaling(max_entries >= 32_768)
+        .with_steps(max_entries <= XAOS_LIMITED_ENTRIES);
 
     let preview_count = nsegments.min(31);
     let stops = colors[..preview_count]
@@ -394,7 +395,7 @@ pub fn generate_procedural_palette(
     generate_procedural_palette_with_c256(seed, algorithm, interpolation, false)
 }
 
-/// Generates a procedural palette, optionally using XaoS's 255-entry `C256` palette emulator.
+/// Generates a procedural palette, optionally limited to 256 colors like XaoS's palette emulator.
 pub fn generate_procedural_palette_with_c256(
     seed: u32,
     algorithm: PaletteAlgorithm,
@@ -404,11 +405,15 @@ pub fn generate_procedural_palette_with_c256(
     match algorithm {
         PaletteAlgorithm::OklchHarmonic => {
             let spec = generate_oklch_harmonic_spec(seed, interpolation);
-            let lut = spec.build();
+            let lut = if c256 { spec.build_limited() } else { spec.build() };
             (spec, lut)
         }
         PaletteAlgorithm::Xaos0 | PaletteAlgorithm::Xaos1 | PaletteAlgorithm::Xaos2 => {
-            let max_entries = if c256 { 255 } else { XAOS_MAX_ENTRIES };
+            let max_entries = if c256 {
+                XAOS_LIMITED_ENTRIES
+            } else {
+                XAOS_TRUECOLOR_ENTRIES
+            };
             generate_xaos_palette(seed, algorithm, interpolation, max_entries)
         }
     }

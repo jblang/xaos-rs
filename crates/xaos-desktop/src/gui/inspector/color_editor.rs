@@ -109,7 +109,7 @@ impl ColorEditorSection {
 
     fn sample_rgb_at(session: &SessionController, pos: f32) -> [u8; 3] {
         let pal = session.active_palette();
-        let len = pal.cycle_len();
+        let len = pal.pattern_len();
         if len == 0 {
             return [255, 255, 255];
         }
@@ -860,7 +860,7 @@ impl InspectorSection for ColorEditorSection {
         }
 
         ui.add_space(4.0);
-        let cycle_len = session.active_palette().cycle_len() as f32;
+        let pattern_len = session.active_palette().pattern_len() as f32;
         let mut phase = session.state().palette.phase;
         ui.horizontal(|ui| {
             ui.label(loc.text_or("color-phase-offset", "Phase Offset"));
@@ -877,8 +877,9 @@ impl InspectorSection for ColorEditorSection {
                 session.set_palette_phase(0.0);
             }
         });
+        phase = phase.rem_euclid(pattern_len);
         if ui
-            .add(Slider::new(&mut phase, 0.0_f32..=cycle_len))
+            .add(Slider::new(&mut phase, 0.0_f32..=pattern_len))
             .changed()
         {
             session.set_palette_phase(phase);

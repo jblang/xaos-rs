@@ -90,6 +90,8 @@ const CHANGES: &[Change] = &[
     |s| s.calculation.max_iterations_cap = 500_000,
     |s| s.calculation.iter_multiplier = 2.0,
     |s| s.calculation.manual_max_iterations = Some(4096),
+    // More than the automatic limit can be.
+    |s| s.calculation.manual_max_iterations = Some(1_000_000),
     |s| s.calculation.bailout_radius_sq = 0.4,
     |s| s.calculation.use_periodicity = false,
     |s| {
@@ -345,10 +347,6 @@ fn mistakes_name_the_setting() {
         (
             r#"{"calculation": {"maxIterations": 1.5}}"#,
             "calculation.maxIterations",
-        ),
-        (
-            r#"{"calculation": {"maxIterations": 4000000000}}"#,
-            "Raise that as well",
         ),
         (
             r#"{"palette": {"preset": "x", "random": {}}}"#,

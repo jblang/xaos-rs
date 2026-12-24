@@ -84,11 +84,11 @@ declare global {
   }
 
   interface Calculation {
-    /** `null` lets the limit grow with depth. */
+    /** `null` lets the limit grow with depth. A number isn't bound by `automaticIterations`. */
     maxIterations?: number | null;
     /** Scales the automatic limit, from 0.25 to 8. */
     iterationMultiplier?: number;
-    /** Bounds of the automatic limit. `maxIterations` can't be greater than `max` either. */
+    /** Bounds of the automatic limit. */
     automaticIterations?: { min?: number; max?: number };
     /** The orbit escapes when |z|² exceeds this. */
     bailoutSquared?: number;
@@ -139,7 +139,7 @@ declare global {
     phase?: number;
     /** Palette entries per second. 0 stops cycling and negative values reverse it. */
     cycleSpeed?: number;
-    /** Reduces the palette to the 256 colors of the original's `palette` filter. */
+    /** Uses at most 256 colors without blending, like the original's `palette` filter. */
     limitColors?: boolean;
   }
 

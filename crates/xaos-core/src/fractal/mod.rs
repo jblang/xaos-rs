@@ -42,7 +42,7 @@ pub mod symmetry;
 mod tests;
 
 pub use bla::{BlaNode, BlaTable, PerturbFormula, RealBlaNode, RealBlaTable};
-pub use julia_preview::{render_formula_thumbnail, JuliaPreviewRenderer};
+pub use julia_preview::{render_formula_thumbnail, render_julia_disc, JuliaPreviewRenderer};
 pub use kernels::{FormulaEvaluator, KernelParams};
 pub use orbit::{evaluate_bigfixed, evaluate_bigfixed_for_spec, ReferenceOrbit};
 pub use orbit_trace::{trace_orbit, OrbitTrace};

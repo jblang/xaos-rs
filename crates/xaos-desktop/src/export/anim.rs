@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Fixed virtual-clock animation, state deduplication, and atomic checkpoints.
 use super::{
-    check_cancel, overlay::CpuOverlay, png_io, tiled::TiledRenderer, video::VideoPipe,
+    check_cancel, julia_inset, overlay::CpuOverlay, png_io, tiled::TiledRenderer, video::VideoPipe,
     ExportProgress, ImageExportOptions, ProgressUpdate,
 };
 use crate::{i18n::Localizer, scripting::ScriptRuntime};
@@ -117,7 +117,7 @@ pub fn export_animation(
     }
     check_cancel(cancel)?;
     let identity = serde_json::to_string(&(
-        8, // Renderer revision: raise it when frames can change, so that old ones aren't resumed.
+        9, // Renderer revision: raise it when frames can change, so that old ones aren't resumed.
         initial_scene.to_json(),
         source,
         &options.image,
@@ -245,6 +245,8 @@ pub fn export_animation(
     let mut previous_output = 0;
     let mut previous_settled = true;
     let mut pixels = Vec::new();
+    let mut inset = julia_inset::JuliaInset::default();
+    let mut with_inset = Vec::new();
     let mut output = Vec::new();
     for index in 0..limit {
         check_cancel(cancel)?;
@@ -254,7 +256,10 @@ pub fn export_animation(
         let scene =
             SceneFile::from_session_state(session.state().clone(), initial_scene.meta.clone());
         let state_json = scene.to_json();
-        let changed = state_json != previous_state;
+        // The Julia preview isn't part of a saved scene, but it's in the picture.
+        let julia_seed = julia_inset::visible_seed(session.state());
+        let picture = format!("{state_json}{julia_seed:?}");
+        let changed = picture != previous_state;
         let temporal = scene.state.filters.motion_blur.enabled;
         if !temporal {
             blur.reset();
@@ -271,6 +276,20 @@ pub fn export_animation(
                 rendered_state.clone_from(&state_json);
                 report.evaluated_frames += 1;
             }
+            let image = if let Some(seed) = julia_seed {
+                with_inset.clone_from(&pixels);
+                inset.draw(
+                    session.state(),
+                    seed,
+                    session.active_palette(),
+                    &options.image,
+                    &mut with_inset,
+                    cancel,
+                )?;
+                &with_inset
+            } else {
+                &pixels
+            };
             if temporal {
                 blur.config = scene.state.filters.motion_blur;
                 output.resize(pixels.len(), 0);
@@ -286,7 +305,7 @@ pub fn export_animation(
                     blur.apply_image_offline_dt(
                         options.image.width,
                         options.image.height,
-                        &pixels,
+                        image,
                         &mut output,
                         dt,
                         &pool,
@@ -294,9 +313,9 @@ pub fn export_animation(
                 }
             } else {
                 blur.reset();
-                output.clone_from(&pixels);
+                output.clone_from(image);
             }
-            let signature = hash_bytes(format!("{state_json}{overlay:?}").as_bytes());
+            let signature = hash_bytes(format!("{picture}{overlay:?}").as_bytes());
             let dedup = index > 0
                 && index >= resume_index as u64
                 && !changed
@@ -343,7 +362,7 @@ pub fn export_animation(
             previous_output = signature;
             previous_settled = blur.is_settled();
         }
-        previous_state = state_json;
+        previous_state = picture;
         report.frames = index + 1;
         progress.update(ProgressUpdate {
             completed: index + 1,

@@ -309,13 +309,34 @@ Changed captions need all 29 languages. Those translations will be machine-writt
 
 Done on 2026-12-23, ahead of the importer at the maintainer's request. The 29 tutorials have 4,849 lines instead of 25,691. Files are named after the menu, in a folder for each group. They keep their ids, which commands and title translations use.
 
-**Compared with the original:** XaoS rendered each `.xaf` without captions at 240×160 and 4 frames per second, or 25 for the recorded mouse movements. The new scripts were rendered the same way with captions off, and matched to those frames allowing for small differences in time. No frame of `intro`, `dimension`, `escape`, `power`, `newton`, `phoenix`, `pert` and `classic` differs clearly (22 levels RMS). For the others, side-by-side pictures show the same scenes and movements. The differences come from the renderers:
+**Compared with the original:** XaoS rendered each `.xaf` without captions at 240×160 and 4 frames per second, or 25 for the recorded mouse movements. The new scripts were rendered the same way with captions off, and matched to those frames allowing for small differences in time. No frame of `intro`, `dimension`, `escape`, `power`, `newton`, `phoenix`, `pert` and `classic` differs clearly (22 levels RMS). For the others, side-by-side pictures show the same scenes and movements.
 
-- Exports don't draw the Julia preview. This accounts for `barnsley`, `julia` and part of `magnet`.
-- Emboss, stereogram and motion blur look different, as do the limited palette and the `potential` coloring.
-- Color cycling drifts, since XaoS counts frames.
-- The smooth log picture in `outcolor` uses 100,000 iterations in XaoS, but the limit here is 50,000, which changes its colors.
+**Renderer differences, fixed on 2026-12-23:** the comparison showed where the rewrite drew things differently. These now follow XaoS:
+
+- **Emboss, edges, stereogram and motion blur** use XaoS's calculations. Emboss and stereogram ignore the palette, and edges follow the coloring mode.
+- **The limited palette** has 256 entries without blending, also for presets and custom gradients. The inside color is the first color of a random palette.
+- **The default palette** has the full 65,534 entries, which changes the colors of `smooth log` and of negative positions.
+- **`potential`** handles points that escape at once like XaoS on ARM processors.
+- **Manual iteration limits** can be any number, so the smooth log picture uses 100,000 again, and `new30` uses 1,000,000.
+- **Exported animations** show the Julia preview.
+
+| Tutorial | Frames | Clearly different before | After | What remains |
+| --- | --- | --- | --- | --- |
+| `filter` | 573 | 234 | 22 | Moments when the resolution changes |
+| `outcolor` | 1,280 | 96 | 61 | Color cycling, and 35 frames that XaoS draws black |
+| `palette` | 471 | 53 | 47 | Color cycling |
+| `magnet` | 386 | 18 | 13 | `smooth` coloring, see below |
+| `julia` | 622 | 4 | 3 | Timing |
+| `barnsley` | 219 | 6 | 4 | Timing |
+
+`octo`, `other`, `plane` and `mset` have 16, 109, 21 and 1 such frames, about as many as before. The causes are color cycling, and zooms that are a moment apart.
+
+**Differences that remain:**
+
+- Color cycling drifts, since XaoS counts frames and the rewrite uses time. This is intended.
+- `smooth` coloring of `magnet` and `magnet2` gives other colors where points converge. XaoS uses constants meant for escaping points there, which moves the colors by about 3 entries. The fraction stored with each sample can't hold that.
 - `new40` shows a user formula in XaoS, which this branch can't, so it zooms into the Mandelbrot set as before.
+- Emboss combined with edge detection raises only the edges. No tutorial uses this, so it wasn't compared.
 
 **Changed on the way:**
 
@@ -328,7 +349,7 @@ Done on 2026-12-23, ahead of the importer at the maintainer's request. The 29 tu
 - **Koch curves, trees, boxes and the orbit** are calculated. Only the random coastline is a list of points.
 - **`kochCurve` is repeated** in three tutorials, and the box in three others. This keeps every file complete, and is little code.
 
-**Tests:** all 29 play to the end without an error, and every caption they show has all translations.
+**Tests:** new ones cover the palettes, `potential`, emboss, edges, motion blur, iteration limits and the Julia preview. The stereogram is only tested for tiles matching a full picture, and was compared with XaoS above. All 29 tutorials play to the end without an error, and every caption they show has all translations.
 
 ### Tutorial refactoring
 

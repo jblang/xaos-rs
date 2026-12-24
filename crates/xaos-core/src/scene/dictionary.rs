@@ -198,9 +198,8 @@ pub fn encode(state: &SessionState, meta: &SceneMeta) -> JsonValue {
         object(vec![
             (
                 "maxIterations",
-                calc.manual_max_iterations.map_or(JsonValue::Null, |limit| {
-                    number(limit.min(calc.max_iterations_cap) as f64)
-                }),
+                calc.manual_max_iterations
+                    .map_or(JsonValue::Null, |limit| number(limit as f64)),
             ),
             ("iterationMultiplier", number(calc.iter_multiplier)),
             (
@@ -630,14 +629,7 @@ fn merge_calculation(node: &Node, state: &mut SessionState) -> Result<(), String
         calc.manual_max_iterations = if *limit.value == JsonValue::Null {
             None
         } else {
-            let value = limit.integer(1, u32::MAX)?;
-            if value > calc.max_iterations_cap {
-                return Err(limit.error(format!(
-                    "{value} is greater than calculation.automaticIterations.max ({}). Raise that as well",
-                    calc.max_iterations_cap
-                )));
-            }
-            Some(value)
+            Some(limit.integer(1, u32::MAX)?)
         };
     }
     if let Some(multiplier) = entries.get("iterationMultiplier") {

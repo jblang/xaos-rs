@@ -130,7 +130,7 @@ impl CalculationSettings {
     pub fn effective_max_iterations(&self, viewport: &Viewport) -> u32 {
         let cap = self.max_iterations_cap.max(MIN_EFFECTIVE_ITERATIONS);
         if let Some(manual) = self.manual_max_iterations {
-            return manual.clamp(MIN_MANUAL_ITERATIONS, cap);
+            return manual.max(MIN_MANUAL_ITERATIONS);
         }
         let adaptive = viewport.adaptive_max_iterations(self.base_min_iterations, cap);
         ((adaptive as f64) * self.iter_multiplier)
@@ -368,7 +368,11 @@ fn rebuild_palette_from_settings(
     if let Some(ref custom) = palette.custom_spec {
         let mut spec = custom.clone();
         spec.interpolation = palette.interpolation;
-        let lut = spec.build();
+        let lut = if palette.xaos_c256 {
+            spec.build_limited()
+        } else {
+            spec.build()
+        };
         (spec, lut)
     } else if let Some((seed, algo)) = palette.procedural_seed {
         crate::palette::generate_procedural_palette_with_c256(
@@ -381,8 +385,14 @@ fn rebuild_palette_from_settings(
         let specs = TrueColorPalette::preset_specs(palette.interpolation);
         let idx = palette.preset_index % presets.len().max(1);
         let spec = specs[idx].clone();
-        let lut = if palette.interpolation == InterpolationSpace::Srgb {
-            presets[idx].1.clone()
+        let srgb = palette.interpolation == InterpolationSpace::Srgb;
+        let lut = if srgb && palette.xaos_c256 && idx == 0 {
+            TrueColorPalette::xaos_default_limited()
+        } else if srgb {
+            // The other presets have fewer than 256 colors, so a limit only turns off blending.
+            presets[idx].1.clone().with_steps(palette.xaos_c256)
+        } else if palette.xaos_c256 {
+            spec.build_limited()
         } else {
             spec.build()
         };
@@ -1451,14 +1461,9 @@ impl SessionController {
     }
 
     pub fn set_manual_max_iterations(&mut self, iters: Option<u32>) {
-        let cap = self
-            .state
-            .calculation
-            .max_iterations_cap
-            .max(MIN_EFFECTIVE_ITERATIONS);
         let prev = self.effective_max_iterations();
         self.state.calculation.manual_max_iterations =
-            iters.map(|v| v.clamp(MIN_MANUAL_ITERATIONS, cap));
+            iters.map(|v| v.max(MIN_MANUAL_ITERATIONS));
         let next = self.effective_max_iterations();
         self.dirty.iter_biased_down |= next < prev;
         self.dirty.iter_limit_changed |= next != prev;
@@ -1547,37 +1552,8 @@ impl SessionController {
         self.set_palette_preset(prev);
     }
 
-    pub fn set_palette_preset(&mut self, idx: usize) {
-        let wrapped = idx % self.presets.len();
-        self.state.palette.preset_index = wrapped;
-        self.state.palette.procedural_seed = None;
-        self.state.palette.custom_spec = None;
-        let specs = TrueColorPalette::preset_specs(self.state.palette.interpolation);
-        let spec = specs[wrapped].clone();
-        let lut = if self.state.palette.interpolation == InterpolationSpace::Srgb {
-            self.presets[wrapped].1.clone()
-        } else {
-            spec.build()
-        };
-        let cycle_len = lut.cycle_len() as f32;
-        self.active_palette_name = spec.name.clone();
-        self.active_palette_spec = spec;
-        self.active_palette_cache = lut;
-        self.palette_version = self.palette_version.wrapping_add(1);
-        self.state.palette.phase = self.state.palette.phase.rem_euclid(cycle_len);
-        self.dirty.palette_changed = true;
-        self.dirty.phase_changed = true;
-    }
-
-    /// Rebuilds the active palette using `space` interpolation.
-    pub fn set_palette_interpolation(&mut self, space: InterpolationSpace) {
-        if self.state.palette.interpolation == space {
-            return;
-        }
-        self.state.palette.interpolation = space;
-        if let Some(custom) = self.state.palette.custom_spec.as_mut() {
-            custom.interpolation = space;
-        }
+    /// Rebuilds the colors after the palette settings changed.
+    fn rebuild_active_palette(&mut self) {
         let (spec, lut) = rebuild_palette_from_settings(&self.state.palette, &self.presets);
         let cycle_len = lut.cycle_len() as f32;
         self.active_palette_name = spec.name.clone();
@@ -1589,59 +1565,48 @@ impl SessionController {
         self.dirty.phase_changed = true;
     }
 
-    /// Toggles XaoS `C256` 255-entry procedural palette emulation (`(filter 'palette #t/#f)`).
+    pub fn set_palette_preset(&mut self, idx: usize) {
+        let wrapped = idx % self.presets.len();
+        self.state.palette.preset_index = wrapped;
+        self.state.palette.procedural_seed = None;
+        self.state.palette.custom_spec = None;
+        self.rebuild_active_palette();
+    }
+
+    /// Rebuilds the active palette using `space` interpolation.
+    pub fn set_palette_interpolation(&mut self, space: InterpolationSpace) {
+        if self.state.palette.interpolation == space {
+            return;
+        }
+        self.state.palette.interpolation = space;
+        if let Some(custom) = self.state.palette.custom_spec.as_mut() {
+            custom.interpolation = space;
+        }
+        self.rebuild_active_palette();
+    }
+
+    /// Limits the palette to 256 colors without blending, like XaoS's `(filter 'palette #t)`.
     pub fn set_xaos_c256(&mut self, enabled: bool) {
         if self.state.palette.xaos_c256 == enabled {
             return;
         }
         self.state.palette.xaos_c256 = enabled;
-        if self.state.palette.procedural_seed.is_some() {
-            let (spec, lut) = rebuild_palette_from_settings(&self.state.palette, &self.presets);
-            let cycle_len = lut.cycle_len() as f32;
-            self.active_palette_name = spec.name.clone();
-            self.active_palette_spec = spec;
-            self.active_palette_cache = lut;
-            self.palette_version = self.palette_version.wrapping_add(1);
-            self.state.palette.phase = self.state.palette.phase.rem_euclid(cycle_len);
-            self.dirty.palette_changed = true;
-            self.dirty.phase_changed = true;
-        }
+        self.rebuild_active_palette();
     }
 
     /// Generates and activates a deterministic procedural palette.
     pub fn generate_random_palette(&mut self, seed: u32, algorithm: PaletteAlgorithm) {
-        let (spec, lut) = crate::palette::generate_procedural_palette_with_c256(
-            seed,
-            algorithm,
-            self.state.palette.interpolation,
-            self.state.palette.xaos_c256,
-        );
-        let cycle_len = lut.cycle_len() as f32;
         self.state.palette.procedural_seed = Some((seed, algorithm));
         self.state.palette.custom_spec = None;
-        self.active_palette_name = spec.name.clone();
-        self.active_palette_spec = spec;
-        self.active_palette_cache = lut;
-        self.palette_version = self.palette_version.wrapping_add(1);
-        self.state.palette.phase = self.state.palette.phase.rem_euclid(cycle_len);
-        self.dirty.palette_changed = true;
-        self.dirty.phase_changed = true;
+        self.rebuild_active_palette();
     }
 
     /// Activates a custom user-defined or imported [`PaletteSpec`].
     pub fn set_custom_palette(&mut self, spec: PaletteSpec) {
-        let lut = spec.build();
-        let cycle_len = lut.cycle_len() as f32;
         self.state.palette.procedural_seed = None;
         self.state.palette.interpolation = spec.interpolation;
-        self.state.palette.custom_spec = Some(spec.clone());
-        self.active_palette_name = spec.name.clone();
-        self.active_palette_spec = spec;
-        self.active_palette_cache = lut;
-        self.palette_version = self.palette_version.wrapping_add(1);
-        self.state.palette.phase = self.state.palette.phase.rem_euclid(cycle_len);
-        self.dirty.palette_changed = true;
-        self.dirty.phase_changed = true;
+        self.state.palette.custom_spec = Some(spec);
+        self.rebuild_active_palette();
     }
 
     /// Shifts the palette phase by a discrete number of LUT steps (positive or negative).

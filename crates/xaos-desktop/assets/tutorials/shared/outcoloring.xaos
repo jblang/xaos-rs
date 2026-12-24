@@ -233,7 +233,7 @@ xaos.setScene({
   formula: "mandel",
   julia: null,
   view: { x: -0.7796352399, y: -0.1349988879, span: 4.54965e-6 },
-  calculation: { maxIterations: 50000 },
+  calculation: { maxIterations: 100000 },
   palette: { random: { algorithm: "xaos-2", seed: 598488124 } },
 });
 overlay.showFractal();

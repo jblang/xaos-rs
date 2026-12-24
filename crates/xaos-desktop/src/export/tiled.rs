@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! Absolute-coordinate sampling with halo tiles, row strips for SIRDS, and
+//! Absolute-coordinate sampling with halo tiles, full-width row strips for SIRDS, and
 //! full-height column strips for 3D. A reference orbit/BLA is built once per view.
 
 use super::{check_cancel, ImageExportOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use xaos_core::filters::{
-    AntialiasMode, EdgeFilter, EmbossFilter, SampleBufferView, SampleFilter, StarfieldFilter,
-    StereogramFilter, ThreeDFilter,
+    stereogram::depth_cycle, AntialiasMode, EdgeFilter, EmbossFilter, SampleBufferView,
+    SampleFilter, StarfieldFilter, StereogramFilter, ThreeDFilter,
 };
 use xaos_core::fractal::{
     FormulaEvaluator, PerturbFormula, PerturbationEvaluator, PixelEvaluator, ReferenceOrbit,
 };
 use xaos_core::nav::SessionController;
-use xaos_core::palette::{color_sample, FractalSample, TrueColor, TrueColorPalette};
+use xaos_core::palette::{
+    color_sample, palette_entry, AuxSample, FractalSample, SampleAux, TrueColor, TrueColorPalette,
+};
 use xaos_core::scene::SceneFile;
 use xaos_core::viewport::ComplexRect;
 use xaos_core::zoom::{WorkerPool, PERTURBATION_PIXEL_STEP_THRESHOLD};
@@ -26,6 +28,15 @@ pub struct TiledRenderer {
     aa: usize,
     palette: TrueColorPalette,
     pool: WorkerPool,
+    /// The palette entry that stereograms show closest to the viewer.
+    nearest: u32,
+}
+
+/// Escape samples and colors of a rectangle of pixels.
+struct Samples {
+    samples: Vec<FractalSample>,
+    aux: SampleAux,
+    pixels: Vec<TrueColor>,
 }
 
 impl TiledRenderer {
@@ -77,7 +88,7 @@ impl TiledRenderer {
         } else {
             None
         };
-        Ok(Self {
+        let mut renderer = Self {
             scene,
             options: options.clone(),
             rect,
@@ -85,17 +96,45 @@ impl TiledRenderer {
             aa,
             palette: session.active_palette().clone(),
             pool: WorkerPool::new(std::thread::available_parallelism().map_or(1, |n| n.get())),
-        })
+            nearest: 0,
+        };
+        if renderer.scene.state.filters.uses_stereogram() {
+            renderer.nearest = renderer.nearest_entry(cancel)?;
+        }
+        Ok(renderer)
     }
 
-    fn tile(
+    /// Finds the smallest outside palette entry on a coarse grid over the whole picture, because
+    /// bands are drawn before the rest of the picture is known.
+    fn nearest_entry(&self, cancel: &AtomicBool) -> Result<u32, String> {
+        let (width, height) = (self.options.width, self.options.height);
+        let step = width.max(height).div_ceil(256);
+        let grid = self.sample(0, 0, width.div_ceil(step), height.div_ceil(step), step, cancel)?;
+        let state = &self.scene.state;
+        let max_iterations = state.fractal_spec().max_iterations;
+        let nearest = grid.samples.iter().enumerate().map(|(idx, &sample)| {
+            palette_entry(
+                sample,
+                grid.aux.is_active().then(|| grid.aux.get(idx)),
+                &state.palette.coloring,
+                max_iterations,
+                depth_cycle(max_iterations),
+                true,
+            )
+        });
+        Ok(nearest.filter(|&entry| entry != 0).min().unwrap_or(0))
+    }
+
+    /// Calculates `w` by `h` pixels starting at `(x, y)`, taking every `step`th pixel.
+    fn sample(
         &self,
         x: usize,
         y: usize,
         w: usize,
         h: usize,
+        step: usize,
         cancel: &AtomicBool,
-    ) -> Result<Vec<TrueColor>, String> {
+    ) -> Result<Samples, String> {
         check_cancel(cancel)?;
         let state = &self.scene.state;
         let spec = state.fractal_spec();
@@ -146,6 +185,7 @@ impl TiledRenderer {
             };
             (
                 sample,
+                aux,
                 color_sample(
                     &self.palette,
                     sample,
@@ -156,7 +196,7 @@ impl TiledRenderer {
                 ),
             )
         };
-        let mut data = vec![(FractalSample::interior(), 0); w * h];
+        let mut data = vec![(FractalSample::interior(), None::<AuxSample>, 0); w * h];
         self.pool.par_chunks_mut(&mut data, w, |row, dst| {
             if cancel.load(Ordering::Relaxed) {
                 return;
@@ -165,13 +205,14 @@ impl TiledRenderer {
                 for (group, chunk) in dst.chunks_mut(4).enumerate() {
                     let dx = std::array::from_fn(|lane| {
                         -self.rect.half_width
-                            + (x as f64 + (group * 4 + lane) as f64 + 0.5) * step_x
+                            + ((x + (group * 4 + lane) * step) as f64 + 0.5) * step_x
                     });
-                    let dy = [-self.rect.half_height + (y as f64 + row as f64 + 0.5) * step_y; 4];
+                    let dy = [-self.rect.half_height + ((y + row * step) as f64 + 0.5) * step_y; 4];
                     let samples = evaluator.evaluate_4_samples(dx, dy, periodic);
                     for (out, sample) in chunk.iter_mut().zip(samples) {
                         *out = (
                             sample,
+                            None,
                             color_sample(
                                 &self.palette,
                                 sample,
@@ -186,11 +227,11 @@ impl TiledRenderer {
                 return;
             }
             for (col, out) in dst.iter_mut().enumerate() {
-                let gx = x + col;
-                let gy = y + row;
-                let (sample, center) = eval(gx as f64 + 0.5, gy as f64 + 0.5);
+                let gx = x + col * step;
+                let gy = y + row * step;
+                let (sample, aux, center) = eval(gx as f64 + 0.5, gy as f64 + 0.5);
                 if aa == 1 {
-                    *out = (sample, center);
+                    *out = (sample, aux, center);
                     continue;
                 }
                 let mut colors = [0; 16];
@@ -200,32 +241,70 @@ impl TiledRenderer {
                             gx as f64 + (sx as f64 + 0.5) / aa as f64,
                             gy as f64 + (sy as f64 + 0.5) / aa as f64,
                         )
-                        .1;
+                        .2;
                     }
                 }
                 *out = (
                     sample,
+                    aux,
                     xaos_core::filters::antialias::average_linear_rgb(&colors[..aa * aa]),
                 );
             }
         });
         check_cancel(cancel)?;
-        let (samples, mut pixels): (Vec<_>, Vec<_>) = data.into_iter().unzip();
+        let mut aux = SampleAux::default();
+        if coloring.needs_aux() {
+            aux.ensure_len_with_de(data.len(), coloring.needs_dist_est());
+            for (idx, (_, value, _)) in data.iter().enumerate() {
+                aux.set(idx, value.unwrap_or_default());
+            }
+        }
+        let (samples, pixels) = data.into_iter().map(|(s, _, color)| (s, color)).unzip();
+        Ok(Samples {
+            samples,
+            aux,
+            pixels,
+        })
+    }
+
+    fn tile(
+        &self,
+        x: usize,
+        y: usize,
+        w: usize,
+        h: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<TrueColor>, String> {
+        let Samples {
+            samples,
+            aux,
+            mut pixels,
+        } = self.sample(x, y, w, h, 1, cancel)?;
+        let state = &self.scene.state;
         let view = SampleBufferView {
             width: w,
             height: h,
             samples: &samples,
-            aux: None,
-            max_iterations: spec.max_iterations,
-            interior_color: self.palette.interior(),
+            aux: aux.is_active().then_some(&aux),
+            max_iterations: state.fractal_spec().max_iterations,
+            coloring: state.palette.coloring,
+            palette: &self.palette,
+            palette_phase: state.palette.phase,
+            view_size: 2.0 * self.rect.half_width.min(self.rect.half_height),
+            pixel_scale: 1,
         };
         let mut scratch = Vec::new();
         let cfg = state.filters;
-        if cfg.edge.enabled {
-            EdgeFilter(cfg.edge).apply_samples(&view, &mut pixels, &mut scratch, &self.pool);
-        }
         if cfg.emboss.enabled {
-            EmbossFilter(cfg.emboss).apply_samples(&view, &mut pixels, &mut scratch, &self.pool);
+            EmbossFilter(cfg.emboss).apply_with_edges(
+                &view,
+                &cfg.edge,
+                &mut pixels,
+                &mut scratch,
+                &self.pool,
+            );
+        } else if cfg.edge.enabled {
+            EdgeFilter(cfg.edge).apply_samples(&view, &mut pixels, &mut scratch, &self.pool);
         }
         if cfg.starfield.enabled {
             StarfieldFilter(cfg.starfield).apply_samples_at(
@@ -241,13 +320,12 @@ impl TiledRenderer {
             ThreeDFilter(cfg.threed).apply_samples(&view, &mut pixels, &mut scratch, &self.pool);
         }
         if cfg.uses_stereogram() {
-            StereogramFilter(cfg.stereogram).apply_samples_at(
+            StereogramFilter(cfg.stereogram).apply_rows(
                 &view,
                 &mut pixels,
-                &mut scratch,
                 &self.pool,
-                x,
                 y,
+                self.nearest,
             );
         }
         Ok(pixels)
@@ -265,7 +343,11 @@ impl TiledRenderer {
             self.options.tile_size,
         );
         // Two pixels cover successive sample-space stencils, including projection normals.
-        let halo = 2;
+        let halo = if self.scene.state.filters.emboss.enabled {
+            EmbossFilter::HALO
+        } else {
+            2
+        };
         if self.scene.state.filters.threed.enabled {
             // PNG requires rows, while 3D needs columns. Transpose through a temporary
             // disk spool so even 16K projections don't allocate an entire frame.
@@ -303,7 +385,8 @@ impl TiledRenderer {
         }
         for y in (0..height).step_by(size) {
             let bottom = (y + size).min(height);
-            let top = y.saturating_sub(halo);
+            // Stereograms draw rows in pairs, which start at an even row.
+            let top = y.saturating_sub(halo) & !1;
             let padded_bottom = (bottom + halo).min(height);
             let tile_width = if self.scene.state.filters.uses_stereogram() {
                 width

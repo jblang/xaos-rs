@@ -54,7 +54,7 @@ pub fn format_magnification(zoom: f64) -> String {
 /// Samples evenly spaced exterior colors from `palette` for a compact HUD swatch strip.
 pub fn sample_palette_swatch(palette: &TrueColorPalette, steps: usize) -> Vec<Color32> {
     let count = steps.max(2);
-    let cycle = palette.cycle_len().max(1);
+    let cycle = palette.pattern_len().max(1);
     (0..count)
         .map(|i| {
             let idx = (i * (cycle.saturating_sub(1))) / (count - 1);

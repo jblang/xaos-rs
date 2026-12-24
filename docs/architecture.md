@@ -116,11 +116,11 @@ Four architectural invariants govern the codebase:
 | [filters/antialias.rs](../crates/xaos-core/src/filters/antialias.rs) | Contrast and interior-edge detection for `Adaptive`, and linear-RGB averaging. `ZoomEngine` takes the 2×2 or 4×4 subsamples. |
 | [filters/dynamic_res.rs](../crates/xaos-core/src/filters/dynamic_res.rs) | EMA hysteresis divisor controller (`1`/`2`/`4`) and parallel bilinear upscaler with precomputed X weights. |
 | [filters/edge.rs](../crates/xaos-core/src/filters/edge.rs) | Sample-stage `Xaos1`, `Xaos2`, and `Sobel`/Scharr edge detection filters. |
-| [filters/emboss.rs](../crates/xaos-core/src/filters/emboss.rs) | Sample-stage directional log-potential emboss shading. |
+| [filters/emboss.rs](../crates/xaos-core/src/filters/emboss.rs) | Sample-stage gray relief, as in XaoS. |
 | [filters/motion_blur.rs](../crates/xaos-core/src/filters/motion_blur.rs) | Image-stage single-pass fused linear-RGB exponential accumulation buffer. |
 | [filters/rotate.rs](../crates/xaos-core/src/filters/rotate.rs) | `FastBilinear` / Catmull-Rom `FastBicubic` resampling of an overscanned square. `ExactAnalytic` rotation happens in `ZoomEngine` and `PixelEvaluator`. |
 | [filters/starfield.rs](../crates/xaos-core/src/filters/starfield.rs) | Starfield synthesis from a hash of absolute pixel position and seed, weighted by exterior iteration. |
-| [filters/stereogram.rs](../crates/xaos-core/src/filters/stereogram.rs) | SIRDS union-find constraint synthesis running in place right-to-left. |
+| [filters/stereogram.rs](../crates/xaos-core/src/filters/stereogram.rs) | SIRDS synthesis from left to right, two rows at a time, as in XaoS. |
 | [filters/threed.rs](../crates/xaos-core/src/filters/threed.rs) | Heightfield column occlusion and Blinn-Phong shading, using a transposed scratch buffer. |
 
 #### `nav/`, `overlay/`, `scene/`, `scripting/`
@@ -140,7 +140,7 @@ Four architectural invariants govern the codebase:
 | [scene/json.rs](../crates/xaos-core/src/scene/json.rs) | Zero-dependency recursive-descent JSON parser and serializer (`MAX_JSON_DEPTH = 128`). |
 | [scripting/mod.rs](../crates/xaos-core/src/scripting/mod.rs) | Core scripting module exports. |
 | [scripting/clock.rs](../crates/xaos-core/src/scripting/clock.rs) | Deterministic `VirtualClock`, `MorphTrack` arena, `WaitHandle`, and zoom-compensated interpolation. |
-| [scripting/host.rs](../crates/xaos-core/src/scripting/host.rs) | `ScriptHost` trait, `ViewSnapshot` and `SessionScriptHost`. |
+| [scripting/host.rs](../crates/xaos-core/src/scripting/host.rs) | `ScriptHost` trait and `SessionScriptHost`. |
 | [scripting/recorder.rs](../crates/xaos-core/src/scripting/recorder.rs) | Records a session as a script in the public API. |
 
 ### `crates/xaos-desktop/src/`
@@ -167,6 +167,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | [export/png_io.rs](../crates/xaos-desktop/src/export/png_io.rs) | Streams PNGs, encodes scene metadata and reads it back without decoding pixels. |
 | [export/overlay.rs](../crates/xaos-desktop/src/export/overlay.rs) | Composites text, grids, vectors and screen blanking on the CPU. |
 | [export/anim.rs](../crates/xaos-desktop/src/export/anim.rs) | Virtual time, temporal effects, frame reuse, checkpoint validation and replay on resume. |
+| [export/julia_inset.rs](../crates/xaos-desktop/src/export/julia_inset.rs) | Draws the Julia preview of scripts in the top left corner of animation frames. |
 | [export/video.rs](../crates/xaos-desktop/src/export/video.rs) | Pipes RGBA frames to ffmpeg and checks encoder completion. |
 | [Integration tests](../crates/xaos-desktop/tests/export.rs) | Checks metadata, seams, overlays, timing, cancellation and deterministic resume. |
 
@@ -208,7 +209,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | Path | Responsibility |
 | --- | --- |
 | [scripting/mod.rs](../crates/xaos-desktop/src/scripting/mod.rs) | Scripting feature gate and exports. |
-| [scripting/boa_runtime.rs](../crates/xaos-desktop/src/scripting/boa_runtime.rs) | Embedded `boa_engine` ES2023+ runtime, sandbox limits, isolated REPL context, Promise bridge, dry-run duration estimator, and deterministic `seek`. Also holds the older calls that will be removed. |
+| [scripting/boa_runtime.rs](../crates/xaos-desktop/src/scripting/boa_runtime.rs) | Embedded `boa_engine` ES2023+ runtime, sandbox limits, isolated REPL context, Promise bridge, dry-run duration estimator, and deterministic `seek`. |
 | [scripting/boa_runtime/api.rs](../crates/xaos-desktop/src/scripting/boa_runtime/api.rs) | The declared script API: checks arguments, then changes the scene or schedules a morph. |
 | [i18n/mod.rs](../crates/xaos-desktop/src/i18n/mod.rs) | Fluent bundle loader, system locale detection, `en-US` fallback chain, and no-op stub when `i18n` feature is disabled. |
 
@@ -287,9 +288,9 @@ When the active `ColoringSpec` needs only `FractalSample`, `curr_aux` and `prev_
 
 ### Palettes, keyframes and filter buffers
 
-- **`TrueColorPalette`:** `colors: Vec<TrueColor>` (`0x00RRGGBB`, slot `0` = interior, slots `1..=cycle_len` = exterior), `cycle_len: u32`, and precomputed Lemire multiplier `fastmod_m: u64 = (u64::MAX / cycle_len as u64).wrapping_add(1)`. `PaletteSpec` stores editable gradient stops and metadata.
+- **`TrueColorPalette`:** `colors: Vec<TrueColor>` (`0x00RRGGBB`, slot `0` = interior, slots `1..=cycle_len` = exterior), `cycle_len: u32`, and precomputed Lemire multiplier `fastmod_m: u64 = (u64::MAX / cycle_len as u64).wrapping_add(1)`. A `stepped` palette never blends its entries. `pattern_len` is the part to show in previews, because the default palette repeats. `PaletteSpec` stores editable gradient stops and metadata.
 - **`KeyframeCache`:** Bounded FIFO ring capped by **both** `MAX_KEYFRAMES = 8` and `MAX_KEYFRAME_BYTES = 192 MiB`, evicting the oldest snapshots first. The byte cap is soft: a single snapshot larger than the cap is still stored.
-- **`FilterPipeline` & `CoordMapping`:** Separates pre-palette `SampleBufferView` buffers from post-palette `TrueColor` scratch buffers, owns `MotionBlurFilter`'s persistent linear-RGB accumulation buffer, and provides bidirectional `screen ↔ overscan ↔ downsampled ↔ complex` coordinate mapping.
+- **`FilterPipeline` & `CoordMapping`:** Separates pre-palette `SampleBufferView` buffers from post-palette `TrueColor` scratch buffers, owns `MotionBlurFilter`'s persistent accumulation buffer, and provides bidirectional `screen ↔ overscan ↔ downsampled ↔ complex` coordinate mapping.
 
 ### Session state, persistence and declarative overlays
 
@@ -369,7 +370,7 @@ Settled frames compute, extend and retry orbits synchronously, up to 3 attempts.
 [`crates/xaos-core/src/zoom/worker_pool.rs`](../crates/xaos-core/src/zoom/worker_pool.rs) runs work on persistent OS threads plus the calling thread. It starts them on first use and falls back to sequential execution if spawning fails. `ZoomEngine` limits its pool to 16 threads, the Julia preview to 4, and export uses every available core. Each `RenderWorker` owns an engine and a pool, so gallery thumbnails add another set of threads. Don't call the pool from inside one of its own tasks: `submit_lock` is held until the outer job finishes.
 
 - **Scoped zero-allocation dispatch:** `par_for` erases the lifetime of a stack-allocated `&dyn Fn(usize) + Sync` closure into `ActiveJob::task_fn`, serialized by `submit_lock` with `next_idx` wraparound assertions.
-- **Stack base-pointer descriptors:** `par_chunks_mut`, `par_zip_chunks_mut`, `par_chunks_with_scratch_mut` and `par_samples_and_aux_mut` pass single stack-allocated pointer descriptors (zero per-call `Vec` allocation). Bounds are established before any `unsafe` block, from the slice lengths or with checked arithmetic where several buffers are involved.
+- **Stack base-pointer descriptors:** `par_chunks_mut`, `par_zip_chunks_mut` and `par_samples_and_aux_mut` pass single stack-allocated pointer descriptors (zero per-call `Vec` allocation). Bounds are established before any `unsafe` block, from the slice lengths or with checked arithmetic where several buffers are involved.
 - **Dynamic work stealing:** Both workers and the calling thread pull work indices from a single shared `AtomicUsize::fetch_add(1, Ordering::AcqRel)`, balancing variable-cost fractal rows and hybrid P/E-core CPUs.
 - **Wakeup & panic safety:** An RAII `WaitGuard` (64-iteration spin followed by `Condvar::wait`) is constructed *before* publishing `remaining` and calling `work_cv.notify_all()`; the last completing worker locks the job mutex before `done_cv.notify_all()` to prevent missed wakeups. Panics in either workers or the caller are captured with `catch_unwind` and re-raised via `resume_unwind` after joining all active work, leaving the pool reusable. All mutex locks recover from poisoning via `.unwrap_or_else(|e| e.into_inner())`.
 
@@ -407,11 +408,11 @@ Kernels that return orbit state or distance estimates are separate functions, in
 ### Coloring and filter fast paths
 
 - **Division-free Lemire `fast_mod_cycle`:** Replaces hardware integer `% cycle_len` with a single `u128` multiply-shift; `exterior_raw` skips redundant multiplies on pre-wrapped adjacent LUT indices and blends using 8-bit fixed-point weights (`w = (t * 256.0) as u32`, `>> 8`).
-- **Cached sRGB→linear LUT:** `oklab.rs` caches a `OnceLock<[f32; 256]>` decode table shared by perceptual blending, linear-RGB antialiasing, and motion blur. Converting back to sRGB still calls `powf` for each channel.
+- **Cached sRGB→linear LUT:** `oklab.rs` caches a `OnceLock<[f32; 256]>` decode table shared by perceptual blending and linear-RGB antialiasing. Converting back to sRGB still calls `powf` for each channel.
 - **Linear-time gradient LUT build:** `lut.rs` advances a monotonic segment cursor `seg` across sorted stops in $O(\text{lut\_size} + \text{n\_stops})$ time.
 - **Incremental DP `TrueColor` reuse:** While colors stay the same between frames, `ZoomEngine` copies reused `TrueColor` spans alongside samples and resolves only dirty rows/columns. Any palette, phase or coloring change resolves the whole frame, as does distance-estimate coloring. On `discrete_zero_phase` (`OutColorMode::Iter` at phase `0`), it intentionally falls back to sequential parallel `resolve_pixels()` because single-LUT writes beat 4K span-copy bandwidth.
 - **Zero-copy identity filter passthrough:** When no filters are active and `mapping.is_identity_image_stage()` is true, `FilterPipeline::passthrough_if_identity` skips copying `engine.pixels()` through `out_pixels` so RGBA8 packing reads directly from `engine.pixels()`.
-- **Filter fast paths:** Single-pass fused linear-RGB `MotionBlurFilter` (`par_zip_chunks_mut`), in-place right-to-left `StereogramFilter` (`row[x] = row[same[x]]`), precomputed per-column X weights/indices in `DynamicRes`, and automatic skipping of wasted `Antialias`/`Edge`/`Emboss` passes whenever `Stereogram` or `Starfield` overwrite pixels from samples.
+- **Filter fast paths:** Single-pass fused `MotionBlurFilter` (`par_zip_chunks_mut`), precomputed per-column X weights/indices in `DynamicRes`, and automatic skipping of wasted `Antialias`/`Edge`/`Emboss` passes whenever `Stereogram` or `Starfield` overwrite pixels from samples. Emboss and the XaoS edge modes also skip `Antialias`.
 
 ## Scripting runtime and studio UI
 
@@ -465,8 +466,8 @@ The CLI handles `render-image` and `render-anim` before any display starts and r
 `TiledRenderer` builds one reference orbit for the whole image, when needed, and then evaluates tiles in order, with rows running in parallel on a worker pool.
 
 - **Precision** follows the spacing between output subsamples, so a large or supersampled image enters perturbation earlier than the same view on screen. Export returns an error when the view's half-extent is below `1e-12` and the formula or plane has no perturbation support.
-- **Filters** run on each tile. Tiles carry a 2-pixel halo for filters that read neighbors. Starfield and stereogram use absolute coordinates, so their patterns continue across tiles.
-- **Layout** depends on the filter. Normal images use tiles, assembled into bands. Stereograms need full-width rows. The 3D filter needs full-height columns, which are written to a temporary file and read back as rows.
+- **Filters** run on each tile. Tiles carry a 2-pixel halo for filters that read neighbors, or 8 pixels for emboss. Starfield and stereogram use absolute coordinates, so their patterns continue across tiles.
+- **Layout** depends on the filter. Normal images use tiles, assembled into bands. Stereograms need full-width rows, and find the entry closest to the viewer on a coarse grid first. The 3D filter needs full-height columns, which are written to a temporary file and read back as rows.
 - **Antialiasing** averages subsamples in linear RGB. Filters that read samples use the one at the pixel center. A scene's antialiasing filter sets a minimum of 2×2 or 4×4.
 - **Rotation** is evaluated exactly, whatever mode the scene uses.
 
@@ -481,9 +482,10 @@ Each PNG stores its scene as JSON in a compressed `xaos-json` text chunk, with n
 `export_animation` runs the script on the same virtual clock as playback, advancing exactly `1 / fps` per frame:
 
 1. Capture the session as a scene. If it differs from the scene in the pixel buffer, render it.
-2. Apply motion blur for the full frame duration.
-3. Composite overlays and write the frame. If the scene and overlays match the previous frame and blur has settled, copy the previous PNG instead.
-4. Save the checkpoint, then advance the clock, session and script. `waitComplete()` counts a frame as complete only once blur has settled.
+2. Draw the Julia preview if the script shows one. A new seed counts as a changed scene.
+3. Apply motion blur for the full frame duration.
+4. Composite overlays and write the frame. If the scene and overlays match the previous frame and blur has settled, copy the previous PNG instead.
+5. Save the checkpoint, then advance the clock, session and script. `waitComplete()` counts a frame as complete only once blur has settled.
 
 `xaos-render.json` holds a checksum for every finished frame and a hash of everything that affects the output: a renderer revision, the scene, script, image options, frame rate, duration and locale. Resume requires the hash to match, keeps frames up to the first bad checksum, and replays the script from zero. Frames before that point are recalculated only while motion blur is on, because blur depends on earlier pixels. The cached pixels remember which scene they show, so skipped frames can't leave stale content behind.
 
