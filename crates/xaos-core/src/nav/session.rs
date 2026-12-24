@@ -162,6 +162,36 @@ pub struct PaletteSettings {
     pub phase: f32,
 }
 
+impl PaletteSettings {
+    /// Compares settings for undo. While the colors cycle, the phase changes on every frame, so
+    /// it doesn't count as an edit.
+    fn same_snapshot(&self, other: &Self) -> bool {
+        // Naming every field makes the compiler ask about new ones.
+        let Self {
+            preset_index,
+            interpolation,
+            procedural_seed,
+            custom_spec,
+            xaos_c256,
+            smooth_coloring,
+            coloring,
+            cycle_enabled,
+            cycle_speed,
+            phase,
+        } = self;
+        *preset_index == other.preset_index
+            && *interpolation == other.interpolation
+            && *procedural_seed == other.procedural_seed
+            && *custom_spec == other.custom_spec
+            && *xaos_c256 == other.xaos_c256
+            && *smooth_coloring == other.smooth_coloring
+            && *coloring == other.coloring
+            && *cycle_enabled == other.cycle_enabled
+            && *cycle_speed == other.cycle_speed
+            && (*cycle_enabled || *phase == other.phase)
+    }
+}
+
 impl Default for PaletteSettings {
     fn default() -> Self {
         Self {
@@ -266,7 +296,7 @@ impl SessionState {
             && rel_close(self.viewport.span_y, other.viewport.span_y)
             && (self.angle_rad - other.angle_rad).abs() <= 1e-12
             && self.calculation == other.calculation
-            && self.palette == other.palette
+            && self.palette.same_snapshot(&other.palette)
             && self.filters == other.filters
             && self.navigation == other.navigation
     }

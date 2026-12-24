@@ -22,11 +22,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::hash::{BuildHasher, RandomState};
 
 use xaos_core::filters::{AntialiasMode, EdgeMode, FilterId, RotateMode};
 use xaos_core::fractal::{FormulaId, PlaneTransform};
 use xaos_core::nav::{encode_position_url, SessionController};
 use xaos_core::palette::{InterpolationSpace, PaletteAlgorithm};
+use xaos_core::time::Instant;
 
 use crate::gui::InspectorTab;
 use crate::tutorials::tutorials;
@@ -426,6 +428,20 @@ impl Command {
         }
         cmds
     }
+}
+
+/// Picks a seed and one of XaoS's three palette algorithms, like its `randompalette`.
+fn random_xaos_palette() -> (u32, PaletteAlgorithm) {
+    // The hasher's keys are random on desktop. In the browser they aren't, but the time differs.
+    let random = RandomState::new().hash_one(Instant::now());
+    let algorithms = [
+        PaletteAlgorithm::Xaos0,
+        PaletteAlgorithm::Xaos1,
+        PaletteAlgorithm::Xaos2,
+    ];
+    // XaoS's seeds have 31 bits.
+    let seed = (random >> 33) as u32;
+    (seed, algorithms[(random % 3) as usize])
 }
 
 /// Declarative metadata describing a command in menus, Command Palette, and key handling.
@@ -1087,8 +1103,8 @@ impl CommandRegistry {
                 "color.random-palette",
                 Command::RandomPalette,
                 "cmd-color-random-palette",
-                "Generate Random Palette (Oklch)",
-                None,
+                "Generate Random Palette",
+                Some(Shortcut::single(KeyCode::char('P'))),
                 vec![],
                 CommandCategory::Color,
                 None,
@@ -1165,7 +1181,7 @@ impl CommandRegistry {
                 Command::NextPalette,
                 "cmd-color-next-palette",
                 "Next Palette",
-                Some(Shortcut::single(KeyCode::char('P'))),
+                Some(Shortcut::shift(KeyCode::char('P'))),
                 vec![],
                 CommandCategory::Color,
                 None,
@@ -1176,7 +1192,7 @@ impl CommandRegistry {
                 Command::PrevPalette,
                 "cmd-color-prev-palette",
                 "Previous Palette",
-                Some(Shortcut::shift(KeyCode::char('P'))),
+                None,
                 vec![],
                 CommandCategory::Color,
                 None,
@@ -1732,12 +1748,12 @@ impl CommandRegistry {
                 Ok(UiEffect::None)
             }
             Command::RandomPalette => {
-                let next_seed = session
-                    .state()
-                    .palette
-                    .procedural_seed
-                    .map_or(1u32, |(s, _)| s.wrapping_add(1).max(1));
-                session.generate_random_palette(next_seed, PaletteAlgorithm::OklchHarmonic);
+                // Each palette is its own undo step, so one that was passed by can be recovered.
+                session.record_history("Edit");
+                let (seed, algorithm) = random_xaos_palette();
+                session.generate_random_palette(seed, algorithm);
+                session.set_palette_phase(0.0);
+                session.record_history("Random Palette");
                 Ok(UiEffect::None)
             }
             Command::CycleInterpolationSpace => {
@@ -2232,6 +2248,44 @@ mod tests {
     }
 
     #[test]
+    fn each_random_palette_is_one_undo_step() {
+        let reg = CommandRegistry::with_defaults();
+        for cycling in [false, true] {
+            let mut session = SessionController::new();
+            if cycling {
+                reg.dispatch_by_id("color.toggle-cycle", &mut session)
+                    .unwrap();
+                assert!(session.state().palette.cycle_enabled);
+            }
+            let mut phase = 0.0;
+            // Stands in for the frames that cycle the colors between two key presses.
+            let mut cycle = |session: &mut SessionController| {
+                if cycling {
+                    phase += 3.0;
+                    session.set_palette_phase(phase);
+                }
+            };
+            let mut seeds = vec![session.state().palette.procedural_seed];
+            for _ in 0..4 {
+                cycle(&mut session);
+                reg.dispatch_by_id("color.random-palette", &mut session)
+                    .unwrap();
+                seeds.push(session.state().palette.procedural_seed);
+            }
+            for seed in seeds.iter().rev().skip(1) {
+                cycle(&mut session);
+                assert!(session.undo());
+                assert_eq!(session.state().palette.procedural_seed, *seed);
+            }
+            for seed in &seeds[1..] {
+                cycle(&mut session);
+                assert!(session.redo());
+                assert_eq!(session.state().palette.procedural_seed, *seed);
+            }
+        }
+    }
+
+    #[test]
     fn palette_commands_dispatch_and_bind_cleanly() {
         let reg = CommandRegistry::with_defaults();
         let mut session = SessionController::new();
@@ -2255,12 +2309,28 @@ mod tests {
             InterpolationSpace::LinearSrgb
         );
 
-        reg.dispatch_by_id("color.random-palette", &mut session)
-            .unwrap();
-        assert_eq!(
-            session.state().palette.procedural_seed,
-            Some((1, PaletteAlgorithm::OklchHarmonic))
-        );
+        let mut seen = HashSet::new();
+        for _ in 0..50 {
+            session.set_palette_phase(8.0);
+            reg.dispatch_by_id("color.random-palette", &mut session)
+                .unwrap();
+            let palette = &session.state().palette;
+            let (seed, algorithm) = palette.procedural_seed.expect("a random palette");
+            assert_ne!(
+                algorithm,
+                PaletteAlgorithm::OklchHarmonic,
+                "XaoS doesn't have it"
+            );
+            assert_eq!(palette.phase, 0.0);
+            seen.insert((seed, algorithm.id()));
+        }
+        assert!(seen.len() > 45, "only {} different palettes", seen.len());
+        for algorithm in ["xaos-0", "xaos-1", "xaos-2"] {
+            assert!(
+                seen.iter().any(|(_, id)| *id == algorithm),
+                "{algorithm} never came up"
+            );
+        }
 
         let before_otc = session.state().palette.coloring.out_tcolor;
         let before_itc = session.state().palette.coloring.in_tcolor;

@@ -2106,7 +2106,7 @@ mod tests {
         let shift_p = translate_egui_key(egui::Key::P, shift).unwrap();
         assert_eq!(
             reg.lookup_shortcut(shift_p, false).map(|s| s.id.as_str()),
-            Some("color.prev-palette")
+            Some("color.next-palette")
         );
 
         let eq = translate_egui_key(egui::Key::Equals, none).unwrap();

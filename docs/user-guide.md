@@ -71,7 +71,8 @@ Position URLs can also be passed without `--url`. Coordinates accept decimal str
 | `Cmd/Ctrl+Shift+Z` or Shift+`U` | Redo. |
 | `S` | Toggle smooth coloring (off by default). |
 | `C` / Shift+`C` | Toggle / reverse palette cycling. |
-| `P` / Shift+`P` | Next / previous palette preset. |
+| `P` | Generate a random palette with one of XaoS's three algorithms. Undo steps back through them. |
+| Shift+`P` | Next palette preset. |
 | `M` | Switch between the parameter view and a Julia set. |
 | `J` | Toggle the live Julia Explorer. |
 | `O` | Toggle the orbit inspector. |

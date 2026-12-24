@@ -76,7 +76,7 @@ Controls:
   Cmd/Ctrl+Shift+J: JS Console   A: Autopilot        G: Cartesian grid
   V: Hide messages               Z: Interrupt calc   Cmd/Ctrl+,: Preferences
   R: Reset                       D: Dump center coords  S: Smooth   C: Cycle
-  P/Shift+P: Palette             +/-: Iterations        Up/Down: Zoom speed
+  P/Shift+P: Random/next palette +/-: Iterations        Up/Down: Zoom speed
   Space/Esc: Cancel auto-zoom"
     );
 }
