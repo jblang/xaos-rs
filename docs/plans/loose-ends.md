@@ -89,6 +89,8 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 
 **Suggested fix:** Reuse existing keys where they fit, such as `prefs-save-failed-toast`. Add the rest to every locale, because the i18n tests require matching keys. Leave detailed error text in English and translate the sentence around it.
 
+**Also unreviewed:** all 29 translations were written by machine, and no native speaker has read any of them. Ask people who read a language to look over its file in [locales](../../crates/xaos-desktop/locales). Hungarian is a likely first, since a XaoS maintainer reads it. Record each language here once it has been read.
+
 ## 7. Shared links point to upstream's site
 
 `DEFAULT_POSITION_URL_BASE` in [position_url.rs](../../crates/xaos-core/src/nav/position_url.rs) is `https://xaos.app/`, the original XaoS web app. Pasting a link into this studio works. Whether that site understands the parameters is untested, and this project's browser build does not read position URLs yet.

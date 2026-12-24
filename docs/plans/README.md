@@ -44,6 +44,9 @@ Unfinished plans live in this directory. Finished ones move to `complete/` and s
 | Plan | Status | Scope | Depends on |
 | --- | --- | --- | --- |
 | [Loose ends](loose-ends.md) | Open | Small fixes that belong to no feature plan | None |
+| [Repository review and next steps](repository-review-and-next-steps.md) | Open | Review findings, the state of unmerged branches and the order of work the maintainer chose on 2026-12-23 | None |
+| [Mathematics review](mathematics-review.md) | Planned | Questions about the mathematics in the algorithm guide, for a mathematician to review without reading code | None |
+| [Guided code review and Rust learning](guided-code-review-and-rust-learning.md) | Planned | The maintainer builds a working model of each part and learns to read its Rust, going deeper on demand | None |
 | [Perturbation and HiDPI performance](perturbation-and-hidpi-performance.md) | Partially completed | Faster deep zooms on high-resolution displays. Phase 4 is pending | [Performance tuning](complete/performance-tuning.md) |
 | [JavaScript scene format](javascript-scene-format.md) | Partially completed | One scene dictionary for JSON positions and JavaScript animations, a cleaner script API, and XaoS file import | [Scripting](complete/js-scripting-json-scenes-and-tutorials.md), [export](complete/offline-rendering-and-export.md) |
 | [Browser platform](browser-platform.md) | Partially completed | Shared browser studio, WebGL2 display and cooperative rendering. [Workers, scripting and persistence remain](browser-platform.md#remaining-work) | [Desktop studio](complete/desktop-gui-and-i18n.md), [navigation](complete/navigation-autopilot-and-history.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md), [export](complete/offline-rendering-and-export.md) |

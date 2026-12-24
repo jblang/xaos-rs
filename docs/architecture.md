@@ -47,7 +47,7 @@ Four architectural invariants govern the codebase:
 | Path | Responsibility |
 | --- | --- |
 | [lib.rs](../crates/xaos-core/src/lib.rs) | Pure-`std` library root exporting core engine modules. |
-| [bigfixed.rs](../crates/xaos-core/src/bigfixed.rs) | Sign-magnitude arbitrary-precision fixed-point type (`BigFixed`), zero-allocation arithmetic, symmetric squaring, IEEE-754 conversion, base-$10^9$ decimal I/O. |
+| [bigfixed.rs](../crates/xaos-core/src/bigfixed.rs) | Sign-magnitude arbitrary-precision fixed-point type (`BigFixed`), zero-allocation arithmetic, symmetric squaring, IEEE-754 conversion, base-$`10^9`$ decimal I/O. |
 | [viewport.rs](../crates/xaos-core/src/viewport.rs) | `ComplexRect`, `Viewport`, `ZoomKinematics`, precision-preserving relative zoom/pan/auto-zoom, and target parsing. |
 | [btrace.rs](../crates/xaos-core/src/btrace.rs) | Parallel horizontal-stripe queue-based boundary tracing (`render_boundary_trace_parallel`, `trace_stripe`) with center-row seeding and shallow-band guard. |
 
@@ -409,7 +409,7 @@ Kernels that return orbit state or distance estimates are separate functions, in
 
 - **Division-free Lemire `fast_mod_cycle`:** Replaces hardware integer `% cycle_len` with a single `u128` multiply-shift; `exterior_raw` skips redundant multiplies on pre-wrapped adjacent LUT indices and blends using 8-bit fixed-point weights (`w = (t * 256.0) as u32`, `>> 8`).
 - **Cached sRGB→linear LUT:** `oklab.rs` caches a `OnceLock<[f32; 256]>` decode table shared by perceptual blending and linear-RGB antialiasing. Converting back to sRGB still calls `powf` for each channel.
-- **Linear-time gradient LUT build:** `lut.rs` advances a monotonic segment cursor `seg` across sorted stops in $O(\text{lut\_size} + \text{n\_stops})$ time.
+- **Linear-time gradient LUT build:** `lut.rs` advances a monotonic segment cursor `seg` across sorted stops in $`O(\mathrm{lut\_size} + \mathrm{n\_stops})`$ time.
 - **Incremental DP `TrueColor` reuse:** While colors stay the same between frames, `ZoomEngine` copies reused `TrueColor` spans alongside samples and resolves only dirty rows/columns. Any palette, phase or coloring change resolves the whole frame, as does distance-estimate coloring. On `discrete_zero_phase` (`OutColorMode::Iter` at phase `0`), it intentionally falls back to sequential parallel `resolve_pixels()` because single-LUT writes beat 4K span-copy bandwidth.
 - **Zero-copy identity filter passthrough:** When no filters are active and `mapping.is_identity_image_stage()` is true, `FilterPipeline::passthrough_if_identity` skips copying `engine.pixels()` through `out_pixels` so RGBA8 packing reads directly from `engine.pixels()`.
 - **Filter fast paths:** Single-pass fused `MotionBlurFilter` (`par_zip_chunks_mut`), precomputed per-column X weights/indices in `DynamicRes`, and automatic skipping of wasted `Antialias`/`Edge`/`Emboss` passes whenever `Stereogram` or `Starfield` overwrite pixels from samples. Emboss and the XaoS edge modes also skip `Antialias`.

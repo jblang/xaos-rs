@@ -261,7 +261,7 @@ def check_docs():
             if in_display_math:
                 continue
             if line.lstrip().startswith("|"):
-                no_code = re.sub(r"`[^`]*`", "", line)
+                no_code = re.sub(r"\$`[^`]*`\$|`[^`]*`", "", line)
                 for mm in re.finditer(r"(?<!\\)\$([^$\n]+)(?<!\\)\$", no_code):
                     if "|" in mm.group(1):
                         errors.append(f"{rel}:{lineno}: raw | inside table math: {mm.group(1)}")

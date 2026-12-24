@@ -100,7 +100,9 @@ All async script operations (`sleep()`, `morphView()`, `morphJulia()`, `morphAng
 
 - **Interactive controls:** Supports **pause/resume**, **playback speed** (`0.25x`–`4x`), **instant restart**, **cancel**, and **scrub/seek** (implemented by fast-forwarding a fresh `VirtualClock` from `t = 0` with rendering suppressed — sub-millisecond for imperative JS scripts with loops and conditionals).
 - **Logarithmic `morphView` Interpolation:** Linearly interpolating `span` from `2.5` to `1e-12` collapses ~99.9999% of the zoom into the final frame. `morphView` uses exponential span interpolation:
-  $$\text{span}(t) = \text{span}_0 \cdot \left(\frac{\text{span}_1}{\text{span}_0}\right)^{e(t)}$$
+
+  $`\displaystyle \text{span}(t) = \text{span}_0 \cdot \left(\frac{\text{span}_1}{\text{span}_0}\right)^{e(t)}`$
+
   paired with **zoom-compensated `BigFixed` center interpolation** (weighting shift inversely by remaining scale) so the target stays visually steady throughout deep zooms.
 - **Localized Tutorial Subtitles:** Converted XaoS tutorials call Fluent keys (e.g., `overlay.setSubtitle(t("mset.intro"))`) resolved through the [desktop studio plan](desktop-gui-and-i18n.md)'s `i18n` bundle rather than hardcoding English strings.
 - **Deterministic offline rendering:** Headless animation export ([export plan](offline-rendering-and-export.md)) calls `runtime.tick(1.0 / fps)` frame by frame with zero drift or sleep jitter.
