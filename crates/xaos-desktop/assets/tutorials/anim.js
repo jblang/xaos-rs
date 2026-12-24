@@ -1,7 +1,7 @@
 // Converted from XaoS tutorial/anim.xaf
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("XaoS features overview\n\nAnimations and position files", { pos: "bottom", align: "center" });
 await sleep(4.000);

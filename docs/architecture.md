@@ -141,7 +141,7 @@ Four architectural invariants govern the codebase:
 | [scripting/mod.rs](../crates/xaos-core/src/scripting/mod.rs) | Core scripting module exports. |
 | [scripting/clock.rs](../crates/xaos-core/src/scripting/clock.rs) | Deterministic `VirtualClock`, `MorphTrack` arena, `WaitHandle`, and zoom-compensated interpolation. |
 | [scripting/host.rs](../crates/xaos-core/src/scripting/host.rs) | `ScriptHost` trait, `ViewSnapshot` and `SessionScriptHost`. |
-| [scripting/recorder.rs](../crates/xaos-core/src/scripting/recorder.rs) | Interactive session recorder emitting replayable `.js` scripts. |
+| [scripting/recorder.rs](../crates/xaos-core/src/scripting/recorder.rs) | Records a session as a script in the public API. |
 
 ### `crates/xaos-desktop/src/`
 
@@ -207,7 +207,8 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | Path | Responsibility |
 | --- | --- |
 | [scripting/mod.rs](../crates/xaos-desktop/src/scripting/mod.rs) | Scripting feature gate and exports. |
-| [scripting/boa_runtime.rs](../crates/xaos-desktop/src/scripting/boa_runtime.rs) | Embedded `boa_engine` ES2023+ runtime, sandbox limits, isolated REPL context, Promise bridge, dry-run duration estimator, and deterministic `seek`. |
+| [scripting/boa_runtime.rs](../crates/xaos-desktop/src/scripting/boa_runtime.rs) | Embedded `boa_engine` ES2023+ runtime, sandbox limits, isolated REPL context, Promise bridge, dry-run duration estimator, and deterministic `seek`. Also holds the older calls that the bundled tutorials use. |
+| [scripting/boa_runtime/api.rs](../crates/xaos-desktop/src/scripting/boa_runtime/api.rs) | The declared script API: checks arguments, then changes the scene or schedules a morph. |
 | [i18n/mod.rs](../crates/xaos-desktop/src/i18n/mod.rs) | Fluent bundle loader, system locale detection, `en-US` fallback chain, and no-op stub when `i18n` feature is disabled. |
 
 ### `crates/xaos-web/`
@@ -416,17 +417,17 @@ Kernels that return orbit state or distance estimates are separate functions, in
 ### Scripting layers
 
 1. **Runtime-independent core (`crates/xaos-core/src/scripting/`):**
-   - `ScriptHost` trait decouples script commands from concrete state, implemented by `SessionScriptHost` (live app/CLI) and `NoopScriptHost` (fast dry-run duration estimation).
+   - `ScriptHost` trait decouples script commands from concrete state, implemented by `SessionScriptHost` for the live session and for the scratch session of a dry run.
    - `VirtualClock` stores concurrent `MorphTrack` entries (`Sleep`, `ViewMorph`, `JuliaMorph`, `AngleMorph`, `LineMorph`, `WaitComplete`) in an arena, returning `WaitHandle` tokens so animations are frame-rate-independent and scrubbable.
-   - `SessionRecorder` captures interactive session actions into replayable `.js` scripts.
+   - `SessionRecorder` turns the changes between frames into a replayable script: a `setScene` with every setting, then changed settings and morphs.
 2. **Embedded Boa runtime (`crates/xaos-desktop/src/scripting/boa_runtime.rs`):**
    - Runs ES2023+ JavaScript inside `boa_engine` with loop-iteration, recursion, and stack sandbox limits.
    - Maintains isolated contexts and bridges (`script_ctx`/`bridge` for tutorials and scripts vs `repl_ctx`/`repl_bridge` for the interactive JS console).
    - Maps `VirtualClock` `WaitHandle` tokens to Boa `JsPromise` `ResolvingFunctions` so `await` and `Promise.all([...])` work natively.
    - Reports a script that ends in a rejected promise as an error, which Boa itself does not do.
-   - Estimates total tutorial runtime (`estimate_script_duration`) by running against `NoopScriptHost` and jumping directly by `clock.next_event_dt()` (capped at `MAX_DRY_RUN_EVENTS = 20_000`, `MAX_DRY_RUN_DURATION_SECS = 3_600.0`, and a `500 ms` wall-clock cap).
+   - Estimates total tutorial runtime (`estimate_script_duration`) by running against a scratch session and jumping directly by `clock.next_event_dt()` (capped at `MAX_DRY_RUN_EVENTS = 20_000`, `MAX_DRY_RUN_DURATION_SECS = 3_600.0`, and a `500 ms` wall-clock cap).
    - Implements deterministic `seek` by replaying from `t = 0` via `next_event_dt()` jumps capped at `target_secs`.
-   - Declares `setUserFormula`, which rejects calls until the [formula compiler](plans/user-formula-compiler.md) exists.
+   - Setters merge their argument into the current scene with the same code that opens a position, so both accept the same settings and report the same errors.
 
 ### UI registries and localization
 
@@ -544,7 +545,7 @@ Headless builds omit the desktop GUI stack:
 cargo run --release -p xaos-desktop --no-default-features -- --speedtest
 
 # Keep only JavaScript for headless evaluation
-cargo run --release -p xaos-desktop --no-default-features --features scripting -- eval 'JSON.stringify(xaos.getView())'
+cargo run --release -p xaos-desktop --no-default-features --features scripting -- eval 'JSON.stringify(xaos.getScene().view)'
 ```
 
 `./dev check` builds each supported combination. See [Choose checks](development.md#choose-checks).

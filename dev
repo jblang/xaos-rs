@@ -145,7 +145,7 @@ def smoke():
         copy = output / "copy.png"
         frames = output / "frames"
         size = ("--width", "160", "--height", "100")
-        run(*APP, "eval", "JSON.stringify(xaos.getView())")
+        run(*APP, "eval", "JSON.stringify(xaos.getScene().view)")
         scene = assets / "examples/hubicka_minibrot.xaos"
         run(*APP, "render-image", *size, "--scene", str(scene), "-o", str(image))
         run(*APP, "render-image", *size, "--scene", str(image), "-o", str(copy))

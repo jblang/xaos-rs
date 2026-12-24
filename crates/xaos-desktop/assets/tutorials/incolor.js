@@ -1,7 +1,7 @@
 // Converted from XaoS tutorial/incolor.xaf
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("Usually, points inside the set are\ndisplayed using a single solid\ncolor.", { pos: "center", align: "center" });
 await overlay.textSleep();
@@ -124,7 +124,7 @@ await xaos.setColoring({ in: "zmag" });
 await xaos.setPlane("inv-mu");
 await xaos.setView({ x: "0.1426", y: "-0.07279", span: 4.545000000000e+00 });
 await sleep(2.000);
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("Decomposition like\n\nThis works in same way\nas color decomposition\nin outside coloring modes", { pos: "bottom", align: "center" });
 await overlay.textSleep();

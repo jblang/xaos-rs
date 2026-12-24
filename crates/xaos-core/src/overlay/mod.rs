@@ -79,6 +79,8 @@ pub enum OverlayPoint {
     Window { x: f64, y: f64 },
     /// Arbitrary-precision complex-plane coordinates anchored in [`BigFixed`].
     Complex { re: BigFixed, im: BigFixed },
+    /// On the way between two kinds of points, at a fraction of the distance on the screen.
+    Between(Box<(OverlayPoint, OverlayPoint)>, f64),
 }
 
 impl OverlayPoint {
@@ -100,6 +102,12 @@ impl OverlayPoint {
             return None;
         }
         let (u, v) = match self {
+            Self::Between(ends, fraction) => {
+                let from = ends.0.project_rotated(rect, width, height, angle_rad)?;
+                let to = ends.1.project_rotated(rect, width, height, angle_rad)?;
+                let mix = |a: f64, b: f64| a + (b - a) * fraction;
+                return Some((mix(from.0, to.0), mix(from.1, to.1)));
+            }
             Self::Screen { x, y } => (*x, *y),
             Self::Scaled { x, y } => {
                 if !(x.is_finite() && y.is_finite()) || x.abs() > 1e6 || y.abs() > 1e6 {

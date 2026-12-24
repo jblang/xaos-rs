@@ -1,7 +1,7 @@
 // Converted from XaoS tutorial/plane.xaf
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("Usually, the real part of a point\nin the complex plane is mapped to\nthe x coordinate on the screen; the\nimaginary part is mapped to the y\ncoordinate.", { pos: "center", align: "center" });
 await overlay.textSleep();

@@ -30,10 +30,10 @@ use boa_engine::builtins::promise::{PromiseState, ResolvingFunctions};
 use boa_engine::object::builtins::{JsArray, JsPromise};
 use boa_engine::object::{JsObject, ObjectInitializer};
 use boa_engine::property::Attribute;
-use boa_engine::{js_string, Context, JsArgs, JsNativeError, JsResult, JsValue, NativeFunction, Source};
+use boa_engine::{js_string, Context, JsArgs, JsError, JsNativeError, JsResult, JsValue, NativeFunction, Source};
 use xaos_core::bigfixed::BigFixed;
 use xaos_core::filters::{EdgeMode, FilterId};
-use xaos_core::fractal::{FormulaId, FractalMode, PlaneTransform};
+use xaos_core::fractal::{FormulaId, FractalMode};
 use xaos_core::nav::{SessionController, SessionState};
 use xaos_core::overlay::{LineItem, OverlayColor, OverlayPoint, OverlayScene, TextAlignH, TextAlignV, TextItem};
 use xaos_core::palette::{InColorMode, OutColorMode, PaletteAlgorithm, TrueColorMode};
@@ -44,6 +44,8 @@ use xaos_core::scripting::{
 use xaos_core::viewport::Viewport;
 
 use crate::i18n::{translate_caption, Localizer};
+
+mod api;
 
 const MAX_LOG_ENTRIES: usize = 500;
 const LOOP_ITERATION_LIMIT: u64 = 200_000;
@@ -113,7 +115,7 @@ fn estimate_script_duration(source: &str, localizer: &Localizer, offline: bool) 
             return None;
         }
         for handle in completed {
-            let res_opt = bridge.borrow_mut().pending_resolvers.remove(&handle);
+            let res_opt = bridge.borrow_mut().finish_wait(&handle);
             if let Some(resolvers) = res_opt {
                 let _ = resolvers.resolve.call(&JsValue::undefined(), &[], &mut ctx);
             }
@@ -125,12 +127,6 @@ fn estimate_script_duration(source: &str, localizer: &Localizer, offline: bool) 
 }
 
 enum HostOp {
-    SetView {
-        cx: BigFixed,
-        cy: BigFixed,
-        span_x: f64,
-        span_y: f64,
-    },
     SetViewSmooth {
         cx: BigFixed,
         cy: BigFixed,
@@ -138,7 +134,6 @@ enum HostOp {
         span_y: f64,
     },
     SetFormula(FormulaId),
-    SetPlane(PlaneTransform),
     SetJuliaMode(bool),
     SetFastJulia(bool),
     SetParameterMode,
@@ -146,6 +141,7 @@ enum HostOp {
         re: BigFixed,
         im: BigFixed,
     },
+    SetJuliaPreview(Option<(BigFixed, BigFixed)>),
     SetScriptedJuliaSeed {
         re: BigFixed,
         im: BigFixed,
@@ -198,6 +194,8 @@ enum HostOp {
     ClearSubtitle,
     ClearScreen,
     Display,
+    ClearOverlay,
+    HideFractal(bool),
     SetGrid(bool),
     Notify {
         msg: String,
@@ -210,6 +208,10 @@ type I18nLookupFn = Rc<dyn Fn(&str) -> String>;
 struct BridgeState {
     clock: VirtualClock,
     pending_resolvers: HashMap<WaitHandle, ResolvingFunctions>,
+    /// The number of the latest caption at each position.
+    captions: [u64; 3],
+    /// Captions to remove when their time is over, by position and number.
+    caption_ends: HashMap<WaitHandle, (TextAlignV, u64)>,
     queued_ops: Vec<HostOp>,
     cached_viewport: Viewport,
     cached_angle_rad: f64,
@@ -235,6 +237,8 @@ impl BridgeState {
         Self {
             clock: VirtualClock::new(),
             pending_resolvers: HashMap::new(),
+            captions: [0; 3],
+            caption_ends: HashMap::new(),
             queued_ops: Vec::new(),
             cached_viewport: Viewport::mandelbrot_default(),
             cached_angle_rad: 0.0,
@@ -285,6 +289,27 @@ impl BridgeState {
             self.replayed_ops = self.queued_ops.len();
         }
         &self.cached_session_state
+    }
+
+    /// Shows a caption and returns its number. An empty one clears its position.
+    fn show_caption(&mut self, item: TextItem) -> u64 {
+        let latest = &mut self.captions[item.v_align as usize];
+        *latest += 1;
+        let number = *latest;
+        self.queued_ops.push(HostOp::SetSubtitle(item));
+        number
+    }
+
+    /// Ends a wait. The caller then continues the part of the script that waited.
+    fn finish_wait(&mut self, handle: &WaitHandle) -> Option<ResolvingFunctions> {
+        if let Some((position, number)) = self.caption_ends.remove(handle) {
+            if self.captions[position as usize] == number {
+                let mut nothing = TextItem::subtitle("");
+                nothing.v_align = position;
+                self.show_caption(nothing);
+            }
+        }
+        self.pending_resolvers.remove(handle)
     }
 
     fn set_scene(&mut self, scene: SceneFile) {
@@ -345,12 +370,6 @@ impl BridgeState {
         next_line_id: &mut u32,
     ) {
         match op {
-            HostOp::SetView {
-                cx,
-                cy,
-                span_x,
-                span_y,
-            } => host.set_view(cx.clone(), cy.clone(), *span_x, *span_y),
             HostOp::SetViewSmooth {
                 cx,
                 cy,
@@ -358,7 +377,6 @@ impl BridgeState {
                 span_y,
             } => host.set_view_smooth(cx.clone(), cy.clone(), *span_x, *span_y),
             HostOp::SetFormula(id) => host.set_formula(*id),
-            HostOp::SetPlane(p) => host.set_plane(*p),
             HostOp::SetJuliaMode(en) => host.set_julia_mode(*en),
             HostOp::SetFastJulia(en) => host.set_fast_julia(*en),
             HostOp::SetParameterMode => host.set_parameter_mode(),
@@ -443,6 +461,16 @@ impl BridgeState {
             HostOp::ClearSubtitle => host.clear_subtitle(),
             HostOp::ClearScreen => host.clear_screen(),
             HostOp::Display => host.display(),
+            HostOp::ClearOverlay => {
+                host.overlay.clear_lines();
+                host.overlay.clear_subtitles();
+            }
+            HostOp::HideFractal(hidden) => host.overlay.screen_blanked = *hidden,
+            HostOp::SetJuliaPreview(seed) => {
+                host.set_fast_julia(seed.is_some());
+                let seed = seed.as_ref().map(|(re, im)| (re.to_f64(), im.to_f64()));
+                host.session.set_scripted_julia_seed(seed);
+            }
             HostOp::SetGrid(en) => host.set_grid(*en),
             HostOp::Notify { msg, duration_secs } => host.notify(msg.clone(), *duration_secs),
         }
@@ -582,25 +610,6 @@ fn json_to_js(value: &JsonValue, ctx: &mut Context) -> JsResult<JsValue> {
     })
 }
 
-fn parse_easing(val: Option<&JsValue>, ctx: &mut Context) -> EasingKind {
-    let Some(v) = val else {
-        return EasingKind::SmoothInOut;
-    };
-    if v.is_undefined() || v.is_null() {
-        return EasingKind::SmoothInOut;
-    }
-    let s = v
-        .to_string(ctx)
-        .map(|js| js.to_std_string_escaped())
-        .unwrap_or_default();
-    match s.to_ascii_lowercase().as_str() {
-        "linear" => EasingKind::Linear,
-        "cubicinout" | "cubic_in_out" => EasingKind::CubicInOut,
-        "expoinout" | "expo_in_out" => EasingKind::ExpoInOut,
-        _ => EasingKind::SmoothInOut,
-    }
-}
-
 fn parse_hex_color(s: &str) -> OverlayColor {
     let trimmed = s.trim().trim_start_matches('#');
     if trimmed.len() == 6 {
@@ -673,12 +682,6 @@ fn parse_overlay_points(
     }
 }
 
-fn resolved_void(ctx: &mut Context) -> JsResult<JsValue> {
-    let (p, res) = JsPromise::new_pending(ctx);
-    let _ = res.resolve.call(&JsValue::undefined(), &[], ctx);
-    Ok(p.into())
-}
-
 fn rejected_promise(msg: &str, ctx: &mut Context) -> JsResult<JsValue> {
     let (p, res) = JsPromise::new_pending(ctx);
     let err = JsNativeError::error()
@@ -704,93 +707,55 @@ fn extract_rejection_reason(promise: &JsPromise, ctx: &mut Context) -> Option<St
     }
 }
 
+fn lookup_dict_string(
+    obj: &boa_engine::JsObject,
+    key: &str,
+    ctx: &mut Context,
+) -> JsResult<Option<String>> {
+    let v = obj.get(js_string!(key), ctx)?;
+    if v.is_string() {
+        Ok(Some(v.to_string(ctx)?.to_std_string_escaped()))
+    } else {
+        Ok(None)
+    }
+}
+
+fn resolve_localized_text(val: &JsValue, ctx: &mut Context) -> JsResult<String> {
+    if val.is_string() {
+        let text = val.to_string(ctx)?.to_std_string_escaped();
+        return with_bridge(|b| Ok(translate_caption(&b.cached_locale, &text).to_string()));
+    }
+    if let Some(obj) = val.as_object() {
+        let locale = with_bridge(|b| Ok(b.cached_locale.clone()))?;
+        let trimmed = locale.trim().replace('_', "-");
+        let lower = trimmed.to_ascii_lowercase();
+        let primary = lower.split('-').next().unwrap_or("en");
+
+        let mut candidates: Vec<&str> = Vec::with_capacity(5);
+        for cand in [trimmed.as_str(), lower.as_str(), primary, "en", "en-US"] {
+            if !cand.is_empty() && !candidates.contains(&cand) {
+                candidates.push(cand);
+            }
+        }
+        for cand in candidates {
+            if let Some(found) = lookup_dict_string(&obj, cand, ctx)? {
+                return Ok(found);
+            }
+        }
+        for prop_key in obj.own_property_keys(ctx)? {
+            let v = obj.get(prop_key, ctx)?;
+            if v.is_string() {
+                return Ok(v.to_string(ctx)?.to_std_string_escaped());
+            }
+        }
+        return Ok(String::new());
+    }
+    Ok(val.to_string(ctx)?.to_std_string_escaped())
+}
+
 fn make_line_handle(line_id: u32, ctx: &mut Context) -> JsResult<JsValue> {
     let morph_fn = NativeFunction::from_copy_closure_with_captures(
-        |_this, args, id, ctx| {
-            let target = args
-                .get_or_undefined(0)
-                .as_object()
-                .ok_or_else(|| JsNativeError::typ().with_message("morphTo requires an object"))?;
-            let opts = args.get_or_undefined(1).as_object();
-            let duration = if let Some(ref o) = opts {
-                let dv = o.get(js_string!("duration"), ctx)?;
-                if dv.is_undefined() {
-                    1.0
-                } else {
-                    let d = dv.to_number(ctx)?;
-                    if !d.is_finite() || d < 0.0 {
-                        return Err(JsNativeError::range()
-                            .with_message("duration must be a non-negative finite number")
-                            .into());
-                    }
-                    d
-                }
-            } else {
-                1.0
-            };
-            let easing = if let Some(ref o) = opts {
-                let ev = o.get(js_string!("easing"), ctx)?;
-                parse_easing(Some(&ev), ctx)
-            } else {
-                EasingKind::SmoothInOut
-            };
-            let has_coords = !target.get(js_string!("x1"), ctx)?.is_undefined()
-                || !target.get(js_string!("y1"), ctx)?.is_undefined()
-                || !target.get(js_string!("x2"), ctx)?.is_undefined()
-                || !target.get(js_string!("y2"), ctx)?.is_undefined();
-            let end_pts_opt = if has_coords {
-                Some(parse_overlay_points(&target, ctx)?)
-            } else {
-                None
-            };
-            let end_alpha_val = target.get(js_string!("alpha"), ctx)?;
-            let end_alpha_opt = if end_alpha_val.is_undefined() {
-                None
-            } else {
-                let a = end_alpha_val.to_number(ctx)? as f32;
-                Some(if a.is_finite() { a.clamp(0.0, 1.0) } else { 1.0 })
-            };
-
-            if is_repl_bridge()? {
-                return rejected_promise(
-                    "Async clock animations are not supported in the REPL",
-                    ctx,
-                );
-            }
-
-            let (promise, resolvers) = JsPromise::new_pending(ctx);
-            let found = with_bridge(|b| {
-                let Some(cur) = b.cached_lines.get(id).cloned() else {
-                    return Ok(false);
-                };
-                let (end_p0, end_p1) = end_pts_opt
-                    .clone()
-                    .unwrap_or_else(|| (cur.start.clone(), cur.end.clone()));
-                let end_alpha = end_alpha_opt.unwrap_or(cur.alpha);
-                let h = b.clock.schedule_line_morph(
-                    *id,
-                    cur.start.clone(),
-                    cur.end.clone(),
-                    cur.alpha,
-                    end_p0.clone(),
-                    end_p1.clone(),
-                    end_alpha,
-                    duration,
-                    easing,
-                );
-                if let Some(cached) = b.cached_lines.get_mut(id) {
-                    cached.start = end_p0;
-                    cached.end = end_p1;
-                    cached.alpha = end_alpha;
-                }
-                b.pending_resolvers.insert(h, resolvers.clone());
-                Ok(true)
-            })?;
-            if !found {
-                let _ = resolvers.resolve.call(&JsValue::undefined(), &[], ctx);
-            }
-            Ok(promise.into())
-        },
+        |_this, args, id, ctx| api::morph_line(*id, args, ctx),
         line_id,
     );
 
@@ -936,50 +901,6 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
     ctx.register_global_property(js_string!("console"), console_obj, Attribute::READONLY)?;
 
     // xaos.*
-    let set_view = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let obj = args
-            .get_or_undefined(0)
-            .as_object()
-            .ok_or_else(|| JsNativeError::typ().with_message("setView requires an object"))?;
-        let span = obj.get(js_string!("span"), ctx)?.to_number(ctx)?;
-        if !span.is_finite() || span <= 0.0 {
-            return Err(JsNativeError::range()
-                .with_message("setView span must be a positive finite number")
-                .into());
-        }
-        let span_y_val = obj.get(js_string!("spanY"), ctx)?;
-        let span_y = if span_y_val.is_undefined() {
-            span
-        } else {
-            let sy = span_y_val.to_number(ctx)?;
-            if !sy.is_finite() || sy <= 0.0 {
-                return Err(JsNativeError::range()
-                    .with_message("setView spanY must be a positive finite number")
-                    .into());
-            }
-            sy
-        };
-        let frac = BigFixed::required_frac_limbs(span.min(span_y));
-        let cx = parse_bigfixed_arg(&obj.get(js_string!("x"), ctx)?, frac, ctx)?;
-        let cy = parse_bigfixed_arg(&obj.get(js_string!("y"), ctx)?, frac, ctx)?;
-        with_bridge(|b| {
-            b.cached_viewport = Viewport {
-                center_x: cx.clone(),
-                center_y: cy.clone(),
-                span_x: span.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN),
-                span_y: span_y.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN),
-            };
-            b.queued_ops.push(HostOp::SetView {
-                cx,
-                cy,
-                span_x: span,
-                span_y,
-            });
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
     let animate_view = NativeFunction::from_copy_closure(|_this, args, ctx| {
         let obj = args
             .get_or_undefined(0)
@@ -1021,7 +942,7 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             });
             Ok(())
         })?;
-        resolved_void(ctx)
+        Ok(JsValue::undefined())
     });
 
     let get_view = NativeFunction::from_copy_closure(|_this, _args, ctx| {
@@ -1045,83 +966,6 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
         Ok(obj.into())
     });
 
-    let morph_view = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let obj = args
-            .get_or_undefined(0)
-            .as_object()
-            .ok_or_else(|| JsNativeError::typ().with_message("morphView requires a target object"))?;
-        let opts = args.get_or_undefined(1).as_object();
-        let duration = if let Some(ref o) = opts {
-            let dv = o.get(js_string!("duration"), ctx)?;
-            if dv.is_undefined() {
-                2.0
-            } else {
-                let d = dv.to_number(ctx)?;
-                if !d.is_finite() || d < 0.0 {
-                    return Err(JsNativeError::range()
-                        .with_message("morphView duration must be a non-negative finite number")
-                        .into());
-                }
-                d
-            }
-        } else {
-            2.0
-        };
-        let easing = if let Some(ref o) = opts {
-            let ev = o.get(js_string!("easing"), ctx)?;
-            parse_easing(Some(&ev), ctx)
-        } else {
-            EasingKind::SmoothInOut
-        };
-        let span = obj.get(js_string!("span"), ctx)?.to_number(ctx)?;
-        if !span.is_finite() || span <= 0.0 {
-            return Err(JsNativeError::range()
-                .with_message("morphView span must be a positive finite number")
-                .into());
-        }
-        let span_y_val = obj.get(js_string!("spanY"), ctx)?;
-        let span_y = if span_y_val.is_undefined() {
-            span
-        } else {
-            let sy = span_y_val.to_number(ctx)?;
-            if !sy.is_finite() || sy <= 0.0 {
-                return Err(JsNativeError::range()
-                    .with_message("morphView spanY must be a positive finite number")
-                    .into());
-            }
-            sy
-        };
-        let frac = BigFixed::required_frac_limbs(span.min(span_y));
-        let end_x = parse_bigfixed_arg(&obj.get(js_string!("x"), ctx)?, frac, ctx)?;
-        let end_y = parse_bigfixed_arg(&obj.get(js_string!("y"), ctx)?, frac, ctx)?;
-
-        if is_repl_bridge()? {
-            return rejected_promise("morphView() is not supported in the REPL", ctx);
-        }
-        let (promise, resolvers) = JsPromise::new_pending(ctx);
-        with_bridge(|b| {
-            let start = b.cached_viewport.clone();
-            let h = b.clock.schedule_view_morph(
-                &start,
-                end_x.clone(),
-                end_y.clone(),
-                span,
-                span_y,
-                duration,
-                easing,
-            );
-            b.cached_viewport = Viewport {
-                center_x: end_x,
-                center_y: end_y,
-                span_x: span.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN),
-                span_y: span_y.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN),
-            };
-            b.pending_resolvers.insert(h, resolvers);
-            Ok(())
-        })?;
-        Ok(promise.into())
-    });
-
     let set_formula = NativeFunction::from_copy_closure(|_this, args, ctx| {
         let name = args
             .get_or_undefined(0)
@@ -1141,24 +985,10 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             b.queued_ops.push(HostOp::SetFormula(id));
             Ok(())
         })?;
-        resolved_void(ctx)
+        Ok(JsValue::undefined())
     });
 
-    let set_plane = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let name = args
-            .get_or_undefined(0)
-            .to_string(ctx)?
-            .to_std_string_escaped();
-        let plane = PlaneTransform::from_id(&name)
-            .ok_or_else(|| JsNativeError::error().with_message(format!("unknown plane '{name}'")))?;
-        with_bridge(|b| {
-            b.queued_ops.push(HostOp::SetPlane(plane));
-            Ok(())
-        })?;
-        resolved_void(ctx)
-    });
-
-    let set_param_mode = NativeFunction::from_copy_closure(|_this, _args, ctx| {
+    let set_param_mode = NativeFunction::from_copy_closure(|_this, _args, _ctx| {
         with_bridge(|b| {
             if b.cached_is_julia {
                 b.cached_viewport = Viewport::for_formula(b.cached_formula);
@@ -1169,10 +999,10 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             b.queued_ops.push(HostOp::SetParameterMode);
             Ok(())
         })?;
-        resolved_void(ctx)
+        Ok(JsValue::undefined())
     });
 
-    let set_julia_mode = NativeFunction::from_copy_closure(|_this, args, ctx| {
+    let set_julia_mode = NativeFunction::from_copy_closure(|_this, args, _ctx| {
         let enabled = args.get_or_undefined(0).to_boolean();
         with_bridge(|b| {
             let was_julia = b.cached_is_julia;
@@ -1196,16 +1026,16 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             b.queued_ops.push(HostOp::SetJuliaMode(enabled));
             Ok(())
         })?;
-        resolved_void(ctx)
+        Ok(JsValue::undefined())
     });
 
-    let set_fast_julia = NativeFunction::from_copy_closure(|_this, args, ctx| {
+    let set_fast_julia = NativeFunction::from_copy_closure(|_this, args, _ctx| {
         let enabled = args.get_or_undefined(0).to_boolean();
         with_bridge(|b| {
             b.queued_ops.push(HostOp::SetFastJulia(enabled));
             Ok(())
         })?;
-        resolved_void(ctx)
+        Ok(JsValue::undefined())
     });
 
     let set_julia_seed = NativeFunction::from_copy_closure(|_this, args, ctx| {
@@ -1221,7 +1051,7 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             b.queued_ops.push(HostOp::SetJuliaSeed { re, im });
             Ok(())
         })?;
-        resolved_void(ctx)
+        Ok(JsValue::undefined())
     });
 
     let set_julia_preview_seed = NativeFunction::from_copy_closure(|_this, args, ctx| {
@@ -1236,7 +1066,7 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             b.queued_ops.push(HostOp::SetScriptedJuliaSeed { re, im });
             Ok(())
         })?;
-        resolved_void(ctx)
+        Ok(JsValue::undefined())
     });
 
     let set_z0_offset = NativeFunction::from_copy_closure(|_this, args, ctx| {
@@ -1251,56 +1081,7 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             b.queued_ops.push(HostOp::SetZ0Offset { re, im });
             Ok(())
         })?;
-        resolved_void(ctx)
-    });
-
-    let morph_julia = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let obj = args
-            .get_or_undefined(0)
-            .as_object()
-            .ok_or_else(|| JsNativeError::typ().with_message("morphJulia requires { re, im }"))?;
-        let opts = args.get_or_undefined(1).as_object();
-        let duration = if let Some(ref o) = opts {
-            let dv = o.get(js_string!("duration"), ctx)?;
-            if dv.is_undefined() {
-                2.0
-            } else {
-                let d = dv.to_number(ctx)?;
-                if !d.is_finite() || d < 0.0 {
-                    return Err(JsNativeError::range()
-                        .with_message("morphJulia duration must be a non-negative finite number")
-                        .into());
-                }
-                d
-            }
-        } else {
-            2.0
-        };
-        let easing = if let Some(ref o) = opts {
-            let ev = o.get(js_string!("easing"), ctx)?;
-            parse_easing(Some(&ev), ctx)
-        } else {
-            EasingKind::SmoothInOut
-        };
-        let end_re = parse_bigfixed_arg(&obj.get(js_string!("re"), ctx)?, 4, ctx)?;
-        let end_im = parse_bigfixed_arg(&obj.get(js_string!("im"), ctx)?, 4, ctx)?;
-        if is_repl_bridge()? {
-            return rejected_promise("morphJulia() is not supported in the REPL", ctx);
-        }
-        let (promise, resolvers) = JsPromise::new_pending(ctx);
-        with_bridge(|b| {
-            let (sr, si) = b
-                .cached_julia_seed
-                .clone()
-                .unwrap_or_else(|| (BigFixed::zero(4), BigFixed::zero(4)));
-            let h = b
-                .clock
-                .schedule_julia_morph(sr, si, end_re.clone(), end_im.clone(), duration, easing);
-            b.cached_julia_seed = Some((end_re, end_im));
-            b.pending_resolvers.insert(h, resolvers);
-            Ok(())
-        })?;
-        Ok(promise.into())
+        Ok(JsValue::undefined())
     });
 
     let set_angle = NativeFunction::from_copy_closure(|_this, args, ctx| {
@@ -1316,52 +1097,7 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             b.queued_ops.push(HostOp::SetAngleRad(rad));
             Ok(())
         })?;
-        resolved_void(ctx)
-    });
-
-    let morph_angle = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let deg = args.get_or_undefined(0).to_number(ctx)?;
-        if !deg.is_finite() {
-            return Err(JsNativeError::range()
-                .with_message("morphAngle requires a finite angle")
-                .into());
-        }
-        let opts = args.get_or_undefined(1).as_object();
-        let duration = if let Some(ref o) = opts {
-            let dv = o.get(js_string!("duration"), ctx)?;
-            if dv.is_undefined() {
-                1.5
-            } else {
-                let d = dv.to_number(ctx)?;
-                if !d.is_finite() || d < 0.0 {
-                    return Err(JsNativeError::range()
-                        .with_message("morphAngle duration must be a non-negative finite number")
-                        .into());
-                }
-                d
-            }
-        } else {
-            1.5
-        };
-        let easing = if let Some(ref o) = opts {
-            let ev = o.get(js_string!("easing"), ctx)?;
-            parse_easing(Some(&ev), ctx)
-        } else {
-            EasingKind::SmoothInOut
-        };
-        let end_rad = deg.to_radians();
-        if is_repl_bridge()? {
-            return rejected_promise("morphAngle() is not supported in the REPL", ctx);
-        }
-        let (promise, resolvers) = JsPromise::new_pending(ctx);
-        with_bridge(|b| {
-            let start = b.cached_angle_rad;
-            let h = b.clock.schedule_angle_morph(start, end_rad, duration, easing);
-            b.cached_angle_rad = end_rad;
-            b.pending_resolvers.insert(h, resolvers);
-            Ok(())
-        })?;
-        Ok(promise.into())
+        Ok(JsValue::undefined())
     });
 
     let set_auto_rotate = NativeFunction::from_copy_closure(|_this, args, ctx| {
@@ -1382,7 +1118,7 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             b.queued_ops.push(HostOp::SetAutoRotate { enabled, speed_deg });
             Ok(())
         })?;
-        resolved_void(ctx)
+        Ok(JsValue::undefined())
     });
 
     let set_max_iter = NativeFunction::from_copy_closure(|_this, args, ctx| {
@@ -1402,7 +1138,7 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             b.queued_ops.push(HostOp::SetMaxIterations(manual));
             Ok(())
         })?;
-        resolved_void(ctx)
+        Ok(JsValue::undefined())
     });
 
     let set_bailout = NativeFunction::from_copy_closure(|_this, args, ctx| {
@@ -1417,16 +1153,16 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             b.queued_ops.push(HostOp::SetBailout(b_sq));
             Ok(())
         })?;
-        resolved_void(ctx)
+        Ok(JsValue::undefined())
     });
 
-    let set_periodicity = NativeFunction::from_copy_closure(|_this, args, ctx| {
+    let set_periodicity = NativeFunction::from_copy_closure(|_this, args, _ctx| {
         let enabled = args.get_or_undefined(0).to_boolean();
         with_bridge(|b| {
             b.queued_ops.push(HostOp::SetPeriodicity(enabled));
             Ok(())
         })?;
-        resolved_void(ctx)
+        Ok(JsValue::undefined())
     });
 
     let set_solid_guess_range = NativeFunction::from_copy_closure(|_this, args, ctx| {
@@ -1435,7 +1171,7 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             b.queued_ops.push(HostOp::SetSolidGuessRange(r));
             Ok(())
         })?;
-        resolved_void(ctx)
+        Ok(JsValue::undefined())
     });
 
     let set_zoom_center = NativeFunction::from_copy_closure(|_this, args, ctx| {
@@ -1447,7 +1183,7 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             b.clock.set_zoom_center(Some((cx, cy)));
             Ok(())
         })?;
-        resolved_void(ctx)
+        Ok(JsValue::undefined())
     });
 
     let set_continuous_zoom = NativeFunction::from_copy_closure(|_this, args, ctx| {
@@ -1456,7 +1192,7 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             b.clock.set_continuous_zoom(dir);
             Ok(())
         })?;
-        resolved_void(ctx)
+        Ok(JsValue::undefined())
     });
 
     let set_zoom_speed = NativeFunction::from_copy_closure(|_this, args, ctx| {
@@ -1470,7 +1206,7 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             b.clock.set_zoom_speed(mult);
             Ok(())
         })?;
-        resolved_void(ctx)
+        Ok(JsValue::undefined())
     });
 
     let set_coloring = NativeFunction::from_copy_closure(|_this, args, ctx| {
@@ -1518,7 +1254,7 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             });
             Ok(())
         })?;
-        resolved_void(ctx)
+        Ok(JsValue::undefined())
     });
 
     let set_palette = NativeFunction::from_copy_closure(|_this, args, ctx| {
@@ -1583,7 +1319,7 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             });
             Ok(())
         })?;
-        resolved_void(ctx)
+        Ok(JsValue::undefined())
     });
 
     let set_filter = NativeFunction::from_copy_closure(|_this, args, ctx| {
@@ -1620,23 +1356,7 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
                 Ok(())
             })?;
         }
-        resolved_void(ctx)
-    });
-
-    let set_scene = NativeFunction::from_copy_closure(|_this, args, ctx| {
-        let value = js_to_json(args.get_or_undefined(0), 0, ctx)?.unwrap_or(JsonValue::Null);
-        with_bridge(|b| {
-            let scene = SceneFile::from_value_over(&value, b.current_state())
-                .map_err(|problem| JsNativeError::typ().with_message(problem))?;
-            b.set_scene(scene);
-            Ok(JsValue::undefined())
-        })
-    });
-
-    let get_scene = NativeFunction::from_copy_closure(|_this, _args, ctx| {
-        let state = with_bridge(|b| Ok(b.current_state().clone()))?;
-        let scene = SceneFile::from_session_state(state, SceneMeta::default());
-        json_to_js(&scene.to_value(), ctx)
+        Ok(JsValue::undefined())
     });
 
     let wait_complete = NativeFunction::from_copy_closure(|_this, _args, ctx| {
@@ -1656,39 +1376,33 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
         rejected_promise("User formulas are not yet implemented", ctx)
     });
 
-    let reset = NativeFunction::from_copy_closure(|_this, _args, ctx| {
+    // The settings that XaoS starts an animation with.
+    let reset_tutorial = NativeFunction::from_copy_closure(|_this, _args, _ctx| {
         with_bridge(|b| {
             b.cached_viewport = Viewport::mandelbrot_default();
             b.cached_angle_rad = 0.0;
             b.cached_julia_seed = None;
             b.cached_lines.clear();
             b.last_text_chars = 0;
-            b.clock.set_zoom_center(None);
-            b.clock.set_continuous_zoom(0);
-            b.clock.set_zoom_speed(1.0);
+            b.clock.halt_zoom();
             b.queued_ops.push(HostOp::ResetFullState);
             Ok(())
         })?;
-        resolved_void(ctx)
+        Ok(JsValue::undefined())
     });
 
     let xaos_obj = ObjectInitializer::new(&mut ctx)
-        .function(set_view, js_string!("setView"), 1)
         .function(animate_view, js_string!("animateView"), 1)
         .function(get_view, js_string!("getView"), 0)
-        .function(morph_view, js_string!("morphView"), 2)
         .function(set_formula, js_string!("setFormula"), 1)
         .function(set_user_formula, js_string!("setUserFormula"), 1)
-        .function(set_plane, js_string!("setPlane"), 1)
         .function(set_julia_mode, js_string!("setJuliaMode"), 1)
         .function(set_fast_julia, js_string!("setFastJulia"), 1)
         .function(set_param_mode, js_string!("setParameterMode"), 0)
         .function(set_julia_seed, js_string!("setJuliaSeed"), 1)
         .function(set_julia_preview_seed, js_string!("setJuliaPreviewSeed"), 1)
-        .function(morph_julia, js_string!("morphJulia"), 2)
         .function(set_z0_offset, js_string!("setZ0Offset"), 2)
         .function(set_angle, js_string!("setAngle"), 1)
-        .function(morph_angle, js_string!("morphAngle"), 2)
         .function(set_auto_rotate, js_string!("setAutoRotate"), 2)
         .function(set_max_iter, js_string!("setMaxIterations"), 1)
         .function(set_bailout, js_string!("setBailout"), 1)
@@ -1700,12 +1414,10 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
         .function(set_coloring, js_string!("setColoring"), 1)
         .function(set_palette, js_string!("setPalette"), 1)
         .function(set_filter, js_string!("setFilter"), 2)
-        .function(set_scene, js_string!("setScene"), 1)
-        .function(get_scene, js_string!("getScene"), 0)
         .function(wait_complete, js_string!("waitComplete"), 0)
-        .function(reset, js_string!("reset"), 0)
+        .function(reset_tutorial, js_string!("resetTutorial"), 0)
         .build();
-    ctx.register_global_property(js_string!("xaos"), xaos_obj, Attribute::READONLY)?;
+    ctx.register_global_property(js_string!("xaos"), xaos_obj.clone(), Attribute::READONLY)?;
 
     // overlay.*
     let add_line = NativeFunction::from_copy_closure(|_this, args, ctx| {
@@ -1757,52 +1469,6 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             Ok(JsValue::undefined())
         })
     });
-
-    fn lookup_dict_string(
-        obj: &boa_engine::JsObject,
-        key: &str,
-        ctx: &mut Context,
-    ) -> JsResult<Option<String>> {
-        let v = obj.get(js_string!(key), ctx)?;
-        if v.is_string() {
-            Ok(Some(v.to_string(ctx)?.to_std_string_escaped()))
-        } else {
-            Ok(None)
-        }
-    }
-
-    fn resolve_localized_text(val: &JsValue, ctx: &mut Context) -> JsResult<String> {
-        if val.is_string() {
-            let text = val.to_string(ctx)?.to_std_string_escaped();
-            return with_bridge(|b| Ok(translate_caption(&b.cached_locale, &text).to_string()));
-        }
-        if let Some(obj) = val.as_object() {
-            let locale = with_bridge(|b| Ok(b.cached_locale.clone()))?;
-            let trimmed = locale.trim().replace('_', "-");
-            let lower = trimmed.to_ascii_lowercase();
-            let primary = lower.split('-').next().unwrap_or("en");
-
-            let mut candidates: Vec<&str> = Vec::with_capacity(5);
-            for cand in [trimmed.as_str(), lower.as_str(), primary, "en", "en-US"] {
-                if !cand.is_empty() && !candidates.contains(&cand) {
-                    candidates.push(cand);
-                }
-            }
-            for cand in candidates {
-                if let Some(found) = lookup_dict_string(&obj, cand, ctx)? {
-                    return Ok(found);
-                }
-            }
-            for prop_key in obj.own_property_keys(ctx)? {
-                let v = obj.get(prop_key, ctx)?;
-                if v.is_string() {
-                    return Ok(v.to_string(ctx)?.to_std_string_escaped());
-                }
-            }
-            return Ok(String::new());
-        }
-        Ok(val.to_string(ctx)?.to_std_string_escaped())
-    }
 
     let set_subtitle = NativeFunction::from_copy_closure(|_this, args, ctx| {
         let text = resolve_localized_text(args.get_or_undefined(0), ctx)?;
@@ -1950,7 +1616,12 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
         .function(set_grid, js_string!("setGrid"), 1)
         .function(notify, js_string!("notify"), 2)
         .build();
-    ctx.register_global_property(js_string!("overlay"), overlay_obj, Attribute::READONLY)?;
+    ctx.register_global_property(
+        js_string!("overlay"),
+        overlay_obj.clone(),
+        Attribute::READONLY,
+    )?;
+    api::register(&xaos_obj, &overlay_obj, &mut ctx)?;
 
     Ok(ctx)
 }
@@ -2082,6 +1753,7 @@ impl BoaScriptRuntime {
         self.cancel_flag.store(true, Ordering::Release);
         let mut b = self.bridge.borrow_mut();
         b.pending_resolvers.clear();
+        b.caption_ends.clear();
         b.queued_ops.clear();
         b.replayed_ops = 0;
         b.cached_lines.clear();
@@ -2131,6 +1803,7 @@ impl BoaScriptRuntime {
             let mut b = self.bridge.borrow_mut();
             b.clock.reset();
             b.pending_resolvers.clear();
+            b.caption_ends.clear();
             b.queued_ops.clear();
             b.replayed_ops = 0;
             b.cached_lines.clear();
@@ -2297,7 +1970,7 @@ impl BoaScriptRuntime {
         if !completed.is_empty() {
             let _guard = BridgeGuard::enter(&self.bridge);
             for handle in completed {
-                let res_opt = self.bridge.borrow_mut().pending_resolvers.remove(&handle);
+                let res_opt = self.bridge.borrow_mut().finish_wait(&handle);
                 if let Some(resolvers) = res_opt {
                     let _ = resolvers.resolve.call(&JsValue::undefined(), &[], ctx);
                 }
@@ -2323,6 +1996,7 @@ impl BoaScriptRuntime {
                 overlay.push_toast(msg, 5.0);
                 let mut b = self.bridge.borrow_mut();
                 b.pending_resolvers.clear();
+                b.caption_ends.clear();
                 b.clock.reset();
                 self.top_promise = None;
                 self.script_ctx = None;
@@ -2530,6 +2204,24 @@ mod tests {
         assert!((session.viewport().span_x - 1e-20).abs() < 1e-29);
         assert!((session.state().angle_rad.to_degrees() - 25.0).abs() < 1e-2);
         assert_eq!(session.state().palette.preset_index, 2);
+
+        // Played over a session with other settings, the recording ends the same.
+        target.filters.set_threed_enabled(true);
+        let mut rec = SessionRecorder::new();
+        rec.start(&target);
+        target.filters.set_threed_enabled(false);
+        target.palette.coloring.out_tcolor = TrueColorMode::Hsv;
+        target.calculation.iter_multiplier = 2.0;
+        rec.record_snapshot(0.2, &target);
+        let mut session = SessionController::new();
+        session.set_formula(FormulaId::Newton);
+        session.set_julia_seed(BigFixed::from_f64(0.5, 4), BigFixed::from_f64(0.5, 4));
+        session.set_palette_cycling(true);
+        run(&rec.stop(), &mut session).unwrap();
+        let json = |state: &SessionState| {
+            SceneFile::from_session_state(state.clone(), SceneMeta::default()).to_json()
+        };
+        assert_eq!(json(session.state()), json(&target));
     }
 
     #[test]
@@ -3085,5 +2777,157 @@ mod tests {
             let found = SceneFile::from_session_state(session.snapshot(), position.meta.clone());
             assert_eq!(found.to_json(), position.to_json(), "{}", example.id);
         }
+    }
+
+    /// Runs `script` with a `check(found, expected)` function.
+    fn run_checks(script: &str) -> SessionController {
+        let mut session = SessionController::new();
+        let check = r#"
+            const check = (found, expected) => {
+                const [a, b] = [JSON.stringify(found), JSON.stringify(expected)];
+                if (a !== b) throw new Error(`${a} instead of ${b}`);
+            };
+        "#;
+        run(&format!("{check}{script}"), &mut session).unwrap();
+        session
+    }
+
+    #[test]
+    fn setters_take_their_part_of_the_scene() {
+        run_checks(
+            r##"
+            xaos.setPlane("inv-mu");
+            xaos.setZ0Offset({ re: 0.5, im: -0.25 });
+            xaos.setView({ span: 0.5 });
+            xaos.setRotation({ angle: 30 });
+            xaos.setCalculation({ maxIterations: 200, solidGuess: 4 });
+            xaos.setColoring({ outside: "truecolor", outsideTrueColor: "hsv" });
+            xaos.setPalette({ preset: "ocean-fire", cycleSpeed: 20 });
+            check(xaos.setFilters({ motionBlur: { decay: 0.25 }, edge: true }), undefined);
+            const scene = xaos.getScene();
+            check(scene.plane, "inv-mu");
+            check(scene.z0Offset, { re: 0.5, im: -0.25 });
+            check(scene.view, { x: "-0.75", y: "0", span: 0.5 });
+            check(scene.calculation.maxIterations, 200);
+            check(scene.calculation.solidGuess, 4);
+            check(scene.coloring.outsideTrueColor, "hsv");
+            check([scene.palette.preset, scene.palette.cycleSpeed], ["ocean-fire", 20]);
+            check(scene.filters.motionBlur, { decay: 0.25 });
+            check(scene.filters.edge.strength, 1);
+
+            xaos.setJulia({ re: 0.25, im: 0 });
+            check(Number(xaos.getScene().julia.re), 0.25);
+            check(xaos.getScene().view.span, 0.5);
+            xaos.setJulia(null);
+            check(xaos.getScene().julia, null);
+
+            xaos.reset();
+            const first = xaos.getScene();
+            check(first.calculation.maxIterations, null);
+            check(first.filters.edge, false);
+            xaos.setCalculation({ bailoutSquared: 9 });
+            xaos.selectFormula("newton");
+            check(xaos.getScene().formula, "newton");
+            check(xaos.getScene().calculation.bailoutSquared, 4);
+            "##,
+        );
+    }
+
+    #[test]
+    fn new_calls_reject_mistakes() {
+        for (call, expected) in [
+            ("xaos.setView({ span: -1 })", "view.span"),
+            ("xaos.setView({}, { smoth: true })", "options.smoth"),
+            ("xaos.setColoring({ outsid: 'iter' })", "coloring.outsid"),
+            ("xaos.setFilters({ blur: true })", "filters.blur"),
+            ("xaos.setPlane()", "plane"),
+            ("xaos.selectFormula('nope')", "'nope'"),
+            ("xaos.morphView({ span: 1 }, { easing: 'fast' })", "options.easing"),
+            ("xaos.morphView({ span: 1 }, { easing: { rampIn: -1 } })", "options.easing.rampIn"),
+            ("xaos.morphJulia({ re: 0, im: 0 })", "seed to start from"),
+            ("xaos.setJuliaPreview({ re: 0 })", "seed.im"),
+            ("xaos.startZoom({ direction: 'up' })", "in, out"),
+            ("overlay.setCaption('a', { position: 'middle' })", "options.position"),
+            ("overlay.setCaption('a', { color: 'red' })", "options.color"),
+            ("overlay.setCaption(undefined)", "text"),
+            ("overlay.addLine({ from: { x: 0, y: 0 } })", "line.to"),
+            ("overlay.addLine({ from: { x: 0 }, to: { x: 0, y: 0 } })", "point.y"),
+        ] {
+            let error = run(&format!("await {call};"), &mut SessionController::new());
+            let error = error.expect_err(call);
+            assert!(error.contains("TypeError") && error.contains(expected), "{call}: {error}");
+        }
+    }
+
+    #[test]
+    fn captions_leave_when_they_have_been_read_unless_replaced() {
+        let loc = Localizer::for_locale("en-US");
+        let (mut session, mut overlay) = (SessionController::new(), OverlayScene::new());
+        let mut rt = BoaScriptRuntime::new();
+        rt.load_script(
+            "captions",
+            r##"
+            overlay.setCaption("Title", { position: "top" });
+            await overlay.showCaption("0123456789", { color: "#ff8000" });
+            overlay.showCaption("old", { duration: 1 });
+            await sleep(0.5);
+            overlay.setCaption("new");
+            await sleep(1);
+            overlay.setCaption(null);
+            await sleep(1);
+            "##,
+            &mut session,
+            &mut overlay,
+            &loc,
+        )
+        .unwrap();
+        let mut seen: Vec<Vec<String>> = Vec::new();
+        loop {
+            let now: Vec<_> = overlay.subtitles.iter().map(|item| item.text.clone()).collect();
+            if seen.last() != Some(&now) {
+                seen.push(now);
+            }
+            if !rt.tick(0.1, &mut session, &mut overlay, &loc, true) {
+                break;
+            }
+        }
+        let expected = [vec!["Title", "0123456789"], vec!["Title", "old"], vec!["Title", "new"], vec!["Title"]];
+        assert_eq!(seen, expected);
+        assert_eq!(rt.last_error(), None);
+        // 0.5 seconds and 15 letters per second.
+        let length = rt.total_duration_secs().unwrap();
+        assert!((length - (0.5 + 10.0 / 15.0 + 2.5)).abs() < 1e-9, "{length}");
+    }
+
+    #[test]
+    fn zoom_and_rotation_calls_move_the_view() {
+        let session = run_checks(
+            r#"
+            xaos.startZoom({ toward: { re: 0.25, im: 0 }, speed: 2 });
+            await sleep(3);
+            xaos.stopZoom();
+            const { span } = xaos.getScene().view;
+            check(span < 0.3 && span > 0.05, true);
+            await sleep(2);
+            const coasted = xaos.getScene().view.span;
+            check(coasted < span, true);
+            await sleep(1);
+            check(xaos.getScene().view.span, coasted);
+            await xaos.morphRotation(45, { duration: 1, easing: { rampIn: 0.2 } });
+            check(Math.round(xaos.getScene().rotation.angle), 45);
+            xaos.setView({ x: 0 }, { smooth: true });
+            check(xaos.getScene().view.x, "0");
+            "#,
+        );
+        assert!(session.state().filters.rotate.enabled);
+    }
+
+    #[test]
+    fn the_draft_tutorial_runs() {
+        let source = include_str!("../../../../types/draft/julia.xaos");
+        let mut session = SessionController::new();
+        run(source, &mut session).unwrap();
+        assert!(session.state().mode.is_julia());
+        assert_eq!(session.viewport().span_x, 19.1);
     }
 }

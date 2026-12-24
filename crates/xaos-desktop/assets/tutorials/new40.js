@@ -1,7 +1,7 @@
 // Converted from XaoS tutorial/new40.xaf
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("What's new in version 4.0?", { pos: "center", align: "center" });
 await sleep(5.000);
@@ -14,7 +14,7 @@ await overlay.textSleep();
 overlay.clearScreen();
 overlay.setSubtitle("One example is the formula z=z±1/z.\nIt can be entered by typing z+(1/z)*(-1)^n.", { pos: "center", align: "center" });
 await sleep(5.000);
-await xaos.reset();
+await xaos.resetTutorial();
 await xaos.setPalette({ preset: 0, phase: 0.0000 });
 await xaos.setView({ x: "0", y: "0", span: 5.000000000000e+00 });
 // Note: XaoS usrform requires Plan-09 user formula engine (not yet implemented).

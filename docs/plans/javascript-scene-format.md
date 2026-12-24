@@ -13,7 +13,9 @@ Work is on the `javascript-scene-format` branch. The maintainer approved the pla
 
 **Done and tried by the maintainer:** positions are saved and opened in the new format, every entry point uses the same loader, and scripts have `setScene` and `getScene`. See [what is built](#phases-2-and-3-so-far).
 
-**Next:** the remaining calls of the new API and recordings that use them, then import, then export.
+**Built, for the maintainer to try:** the rest of the new API, and recordings that use it. The bundled tutorials still use the old calls.
+
+**Next:** import of XaoS files, then export.
 
 ### Merging the formula branch
 
@@ -34,7 +36,7 @@ After merging, bring this branch up to date with `main`. The scene code conflict
 
 ### Next steps
 
-1. **Finish the API:** add the calls in the [draft declarations](../../types/draft/xaos.d.ts) beside the old ones, then write recordings with them.
+1. **Import:** [phase 4](#implementation-phases).
 2. **Check what is untested:** compile the declarations with TypeScript, and compare ramps with the original XaoS.
 3. **Later:** the script bindings stay in the desktop crate for now. [Phase 1 of the embeddable canvas](embeddable-canvas.md#implementation-phases) moves them.
 
@@ -142,11 +144,11 @@ Much of the current API mirrors original commands so that converted tutorials wo
 5. **Choices are names,** not index numbers.
 6. **Nothing depends on what ran before.**
 
-The [draft declarations](../../types/draft/xaos.d.ts) hold the full proposal. The main changes:
+The [declarations](../../types/xaos.d.ts) describe the result. The main changes from the calls that the bundled tutorials still use:
 
-| Today | Draft | Why |
+| Old | New | Why |
 | --- | --- | --- |
-| `reset()` | `reset()` restores the defaults of a new studio session | It restores XaoS's tutorial defaults today. The importer writes those as ordinary settings, so there is no separate call for them |
+| `resetTutorial()`, formerly `reset()` | `reset()` restores the defaults of a new studio session | The old one restores XaoS's tutorial defaults. The importer writes those as ordinary settings, so there is no separate call for them |
 | `setFormula(id)`, `setUserFormula(expr, { initial })` | `selectFormula(id)` or `selectFormula({ expression, initial })` | One always resets the view and keeps the bailout. The other sometimes does the opposite. Both should use the formula's own defaults |
 | `setFormula("user")` | Removed | Its result depends on the last user formula |
 | `setJuliaMode`, `setParameterMode`, `setJuliaSeed` | `setJulia({ re, im })`, `setJulia(null)` | `setJuliaMode(true)` guesses a seed from the view |
@@ -239,7 +241,7 @@ Each phase updates the documentation it affects.
 
 ### Phase 1 draft
 
-Written on 2026-12-23 and waiting for review: the [declarations](../../types/draft/xaos.d.ts) and the [Julia tutorial](../../types/draft/julia.xaos). Both move or disappear when phase 2 builds the API.
+Written and approved on 2026-12-23. The declarations are now [xaos.d.ts](../../types/xaos.d.ts). The [Julia tutorial](../../types/draft/julia.xaos) replaces the converted one in phase 4, and until then a test runs it.
 
 - **Length:** the tutorial has 214 lines. The converted one has 309 when each caption is in English only, and 897 with all languages.
 - **Same picture:** a temporary adapter ran the draft on today's API. Both versions gave 648 frames at 240×160 and 4 frames per second. 319 were identical, and in the others at most 0.15% of the pixels differed by more than 16 levels.
@@ -253,15 +255,32 @@ Written on 2026-12-23 and waiting for review: the [declarations](../../types/dra
 | Part | Status |
 | --- | --- |
 | Encoder, decoder, merge and detection in `xaos-core` | Built. The format matches the draft, except that `interpolation` belongs only to `palette` and `maxIterations` can't exceed `automaticIterations.max` |
-| `setScene`, `getScene` | Built. The other new calls are missing |
+| New API | Built beside the old calls. The differences from the draft are [below](#differences-from-the-draft) |
 | One loader, Save Snapshot, PNG metadata, resume check | Built |
 | Bundled examples and icon scene | Converted from the old JSON once, ahead of the importer. Centers moved by at most 1.4e-31 of the view's width |
 | Old JSON format, `loadScene`, `toSceneJson` | Removed |
-| Recordings | Saved as `.xaos`, but still written with the old calls |
+| Recordings | Built. A recording starts with every setting, then has only what changed. Movement becomes morphs |
 
 - **Checks (2026-12-23):** `check`, `lint`, `web-check`, `web-build` and `smoke` pass. The maintainer confirmed on desktop that saving, reopening, undo, a pasted position with a morph, and dropping PNGs and tutorials work. In the browser, positions open and scripts are refused with a message.
 - **Dry run:** the pass that finds a script's length now uses a real session, so scripts that read the scene take the same path as during playback. All 29 tutorials keep their length.
 - **Fixed on the way:** after `await xaos.morphView(…)`, `getView` returned the view of the frame before the morph ended.
+
+**Second part (2026-12-23), automated results:**
+
+- **Same tutorials:** the settings, lines and captions of all 29, read every 0.37 seconds, are the same before and after. The one intended difference is in `julia` and `fractal`, where a square now glides into the corner of the screen instead of jumping there.
+- **Recordings:** one that is played over a session with another formula, filter and palette ends with the recorded settings. This fixes the recorder problems [below](#problems-this-fixes).
+- **Easing:** ramps match the original's formula, calculated by hand. They haven't been compared with the running program.
+- **Regression found this way:** nine converted `setPalette({ cycleSpeed })` lines set a speed without starting to cycle, but in the new API a speed starts it. Those lines now also pass `cycleEnabled: undefined`, which selects the old call.
+
+- **Checks:** `check`, `lint`, `web-check`, `web-build`, `smoke` and `docs` pass.
+- **Not tested yet:** recording and replaying in the studio by hand, and compiling the declarations with TypeScript.
+
+#### Differences from the draft
+
+- Points can't be given in pixels. XaoS has no such mode, and the picture would depend on the size of the window.
+- `setJuliaPreview` throws while the main picture is a Julia set, and `morphJulia` throws if there is no seed to start from.
+- A zoom that is coasting after `stopZoom` ends with the script.
+- `reset()` keeps captions and lines. `overlay.clear()` removes them.
 
 ### Tutorial changes
 
@@ -300,11 +319,11 @@ Keep the scripts readable, since they also teach the API. Prefer a few plain lin
 
 ## Problems this fixes
 
-Found by reading the code on 2026-12-23, not yet reproduced:
+Found by reading the code on 2026-12-23. The first three are fixed:
 
-- The [recorder](../../crates/xaos-core/src/scripting/recorder.rs) writes `outTruecolor` and `inTruecolor`, but the runtime reads `outTrueColor` and `inTrueColor`. Recordings lose the true-color choice without an error.
-- Recordings omit custom gradients, palette interpolation, the iteration multiplier and detailed filter settings.
-- Recordings don't turn off filters that are already on during playback.
+- The [recorder](../../crates/xaos-core/src/scripting/recorder.rs) wrote `outTruecolor` and `inTruecolor`, but the runtime reads `outTrueColor` and `inTrueColor`. Recordings lost the true-color choice without an error.
+- Recordings omitted custom gradients, palette interpolation, the iteration multiplier and detailed filter settings.
+- Recordings didn't turn off filters that are already on during playback.
 - Converted tutorials ease morphs that the original runs at constant speed.
 
 ## Testing and verification

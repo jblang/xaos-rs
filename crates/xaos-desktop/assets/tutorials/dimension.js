@@ -1,7 +1,7 @@
 // Converted from XaoS tutorial/dimension.xaf
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("Keys:\n\nS - stop replay\nSpace - skip frame (can take a while)\nLeft/Right - adjust speed of subtitles", { pos: "center", align: "center" });
 await overlay.textSleep();

@@ -1,7 +1,7 @@
 // Converted from XaoS tutorial/julia.xaf
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-await xaos.reset();
+await xaos.resetTutorial();
 await xaos.setSolidGuessRange(65536);
 await xaos.setPalette({ algo: "xaos-1", seed: 1449951317, phase: 0.0000 });
 await xaos.setView({ x: "-0.22311", y: "-0.018983", span: 5.477900000000e-01 });

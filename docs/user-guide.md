@@ -27,7 +27,7 @@ cargo run --release -- --zoom-to -0.7436438870371587 0.13182590420531197 1e-12
 cargo run --release -- --goto -0.7436438870371587 0.13182590420531197 1e-12
 
 # Evaluate JavaScript without opening a window
-cargo run --release -- eval 'JSON.stringify(xaos.getView())'
+cargo run --release -- eval 'JSON.stringify(xaos.getScene().view)'
 ```
 
 ## CLI options
@@ -140,24 +140,27 @@ Use a saved position when you need an exact copy. A position URL is shorter and 
 JavaScript scripts control the same session used by the UI. For example, save this as `tour.xaos` and launch it with `cargo run --release -- tour.xaos`:
 
 ```javascript
-await xaos.reset();
-await xaos.setMaxIterations(null); // Let the iteration limit grow with depth.
+xaos.reset();
+overlay.setCaption("Into Seahorse Valley", { position: "top" });
 await xaos.morphView(
   { x: "-0.7436438870371587", y: "0.13182590420531197", span: 1e-12 },
-  { duration: 8, easing: ease.smoothInOut }
+  { duration: 8, easing: { rampIn: 1, rampOut: 2 } }
 );
+overlay.setCaption(null, { position: "top" });
+xaos.setPalette({ preset: "ocean-fire" });
 await xaos.waitComplete();
 ```
 
-- `xaos.reset()` restores the settings that converted XaoS tutorials expect, not the studio defaults. It fixes the limit at 170 iterations, which turns deep zooms into flat color, so follow it with `setMaxIterations(null)`.
 - `xaos.setScene(settings)` takes the same settings as a saved position, so you can paste a whole file or only a few lines, such as `xaos.setScene({ filters: { edge: true } })`. `xaos.getScene()` returns the current ones.
+- `setPalette`, `setView` and the other setters each take one part of the scene. Settings you leave out keep their value.
+- `xaos.reset()` restores the settings of a new studio session. Without it, a script continues from what is on the screen.
+- `sleep`, the `morph` functions, `showCaption` and `waitComplete` take time, so put `await` before them. They need a running script, so the JS Console and `eval` reject them, along with `startZoom`. All other calls take effect at once.
 - Use strings for coordinates that need more precision than JavaScript numbers provide.
-- Unknown formula and plane names throw an error. Elsewhere than in `setScene`, unknown filter and coloring names are ignored, so check their spelling.
-- `sleep`, the `morph` functions, `waitComplete` and `textSleep` need a running script. The JS Console and `eval` reject them.
+- Misspelled names and impossible values stop the script with an error that names the setting.
 
-Scripts can also change formulas and palettes, animate Julia seeds and rotation, and draw text and line overlays. See the [type declarations](../types/xaos.d.ts) for API declarations and [the bundled tutorials](../crates/xaos-desktop/assets/tutorials) for examples. The declared `setUserFormula` API currently rejects calls because the [formula compiler](plans/user-formula-compiler.md) is planned.
+Scripts can also change formulas, animate Julia seeds and rotation, and draw captions and lines. The [declarations](../types/xaos.d.ts) describe every call, and an editor such as VS Code can use them to complete and check your code. The [Julia tutorial](../types/draft/julia.xaos) is a long example. The [bundled tutorials](../crates/xaos-desktop/assets/tutorials) still use older calls that will be removed.
 
-Open tutorials from the Help menu. Playback controls pause, restart, seek and change the speed from 0.5× to 4×. The `Export` tab records your own session as a script.
+Open tutorials from the Help menu. Playback controls pause, restart, seek and change the speed from 0.5× to 4×. The `Export` tab records your own session as a script that starts with all the current settings, so it plays the same whatever was open before.
 
 ## Offline rendering and export
 

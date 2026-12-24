@@ -1,7 +1,7 @@
 // Converted from XaoS tutorial/truecol.xaf
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("True-color coloring modes", { pos: "center", align: "center" });
 await overlay.textSleep();
@@ -177,5 +177,5 @@ await xaos.setColoring({ outTrueColor: 1 });
 await xaos.setPlane("inv-mu");
 await xaos.setView({ x: "0.46754", y: "0.0010797", span: 1.967700000000e-01, spanY: 2.885900000000e-01 });
 await sleep(4.000);
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.display();

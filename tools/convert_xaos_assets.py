@@ -693,7 +693,7 @@ def convert_tutorial(xaf_path: Path, catalogs: dict[str, dict[str, str]]):
             cur_color = "#ffe182"
             subtitle_color = None
             morph_easing = "ease.smoothInOut"
-            lines.append("await xaos.reset();")
+            lines.append("await xaos.resetTutorial();")
         elif cmd == "formula" and args:
             fn = sym_str(args[0]).lower()
             if fn in FORMULAS:
@@ -817,7 +817,7 @@ def convert_tutorial(xaf_path: Path, catalogs: dict[str, dict[str, str]]):
             lines.append(f"await xaos.setPalette({{ cycleEnabled: {en} }});")
         elif cmd == "cyclingspeed" and args:
             spd = max(-240.0, min(240.0, parse_float(args[0], 18.0)))
-            lines.append(f"await xaos.setPalette({{ cycleSpeed: {spd:.4f} }});")
+            lines.append(f"await xaos.setPalette({{ cycleSpeed: {spd:.4f}, cycleEnabled: undefined }});")
         elif cmd == "filter" and len(args) >= 2:
             fname = sym_str(args[0]).lower()
             en_b = is_truthy(args[1])

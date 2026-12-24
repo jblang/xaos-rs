@@ -1,7 +1,7 @@
 // Converted from XaoS tutorial/other.xaf
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("Autopilot", { pos: "bottom", align: "center" });
 await sleep(4.000);
@@ -234,7 +234,7 @@ await sleep(0.111);
 await xaos.animateView({ x: "-0.59139784876", y: "-0.62224907893", span: 2.030571004200e-07 });
 await xaos.setContinuousZoom(0);
 await xaos.waitComplete();
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("Fast Julia browsing mode", { pos: "bottom", align: "center" });
 await overlay.textSleep();

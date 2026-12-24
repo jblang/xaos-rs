@@ -1,7 +1,7 @@
 // Converted from XaoS tutorial/new30.xaf
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("What's new in version 3.0?", { pos: "center", align: "center" });
 await overlay.textSleep();
@@ -154,7 +154,7 @@ await sleep(1.000);
 await xaos.setFilter("stereogram", false);
 await xaos.waitComplete();
 await sleep(1.000);
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("an emboss filter,", { pos: "bottom", align: "center" });
 await overlay.textSleep();
@@ -204,7 +204,7 @@ await overlay.textSleep();
 overlay.clearScreen();
 overlay.setSubtitle("a true color filter, (creates\ntrue-color images on 8bpp displays).", { pos: "bottom", align: "center" });
 await overlay.textSleep();
-await xaos.reset();
+await xaos.resetTutorial();
 await sleep(2.000);
 overlay.clearScreen();
 await sleep(1.000);
@@ -278,7 +278,7 @@ overlay.setSubtitle("In this mode, the color is calculated\nfrom the angle of th
 await overlay.textSleep();
 overlay.display();
 await xaos.setPalette({ cycleEnabled: true });
-await xaos.setPalette({ cycleSpeed: -30.0000 });
+await xaos.setPalette({ cycleSpeed: -30.0000, cycleEnabled: undefined });
 await xaos.setFilter("rotate", true);
 await xaos.setAutoRotate(true);
 await sleep(8.000);
@@ -932,7 +932,7 @@ await xaos.setColoring({ outTrueColor: 1 });
 await xaos.setPlane("inv-mu");
 await xaos.setView({ x: "0.46754", y: "0.0010797", span: 1.967700000000e-01, spanY: 2.885900000000e-01 });
 await sleep(4.000);
-await xaos.reset();
+await xaos.resetTutorial();
 await sleep(2.000);
 overlay.clearScreen();
 await sleep(1.000);

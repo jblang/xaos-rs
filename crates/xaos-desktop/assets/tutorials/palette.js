@@ -1,11 +1,11 @@
 // Converted from XaoS tutorial/palette.xaf
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("Random palettes", { pos: "bottom", align: "center" });
 await sleep(4.000);
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("XaoS doesn't come with large\nlibrary of predefined palettes\nlike many other programs, but\ngenerates random palettes.", { pos: "bottom", align: "center" });
 await overlay.textSleep();

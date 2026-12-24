@@ -1,7 +1,7 @@
 // Converted from XaoS tutorial/filter.xaf
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("XaoS features overview\n\nfilters", { pos: "bottom", align: "center" });
 await sleep(4.000);
@@ -115,7 +115,7 @@ await sleep(1.000);
 await xaos.setFilter("stereogram", false);
 await xaos.waitComplete();
 await sleep(1.000);
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("an emboss filter,", { pos: "bottom", align: "center" });
 await overlay.textSleep();
@@ -165,5 +165,5 @@ await overlay.textSleep();
 overlay.clearScreen();
 overlay.setSubtitle("a true color filter, (creates\ntrue-color images on 8bpp displays).", { pos: "bottom", align: "center" });
 await overlay.textSleep();
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.display();

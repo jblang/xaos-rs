@@ -1,11 +1,11 @@
 // Converted from XaoS tutorial/trice.xaf
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("Triceratops and Catseye fractals", { pos: "center", align: "center" });
 await sleep(3.000);
-await xaos.reset();
+await xaos.resetTutorial();
 await xaos.setFilter("palette", true);
 await xaos.setPalette({ algo: "xaos-2", seed: 974867599, phase: 3.0000 });
 await xaos.setFormula("mandel");
@@ -32,7 +32,7 @@ await xaos.setView({ x: "-0.5632", y: "-0.00595", span: 2.428000000000e+00 });
 overlay.setSubtitle("with separate areas of one color.", { pos: "bottom", align: "center" });
 await xaos.morphView({ x: "-0.79852004338", y: "0.16597586052", span: 6.512823902400e-07 }, { duration: 6.000, easing: ease.smoothInOut });
 await sleep(2.000);
-await xaos.reset();
+await xaos.resetTutorial();
 await xaos.setFilter("palette", true);
 await xaos.setPalette({ algo: "xaos-0", seed: 1814919022, phase: 0.0000 });
 await xaos.setFormula("trice");
@@ -48,7 +48,7 @@ await sleep(3.000);
 overlay.setSubtitle("made of Triceratops.", { pos: "bottom", align: "center" });
 await xaos.morphView({ x: "0.29560558256862", y: "0.10265658338044", span: 1.259970208950e-10, spanY: 2.268154261414e-10 }, { duration: 6.000, easing: ease.smoothInOut });
 await sleep(3.000);
-await xaos.reset();
+await xaos.resetTutorial();
 await xaos.setFilter("palette", true);
 await xaos.setPalette({ algo: "xaos-1", seed: 1935120149, phase: 0.0000 });
 await xaos.setFormula("catseye");
@@ -59,7 +59,7 @@ await sleep(3.000);
 overlay.setSubtitle("is like an eye of a cat.", { pos: "bottom", align: "center" });
 await xaos.morphView({ x: "0.56456577513", y: "-0.832734519159", span: 1.282411198920e-08, spanY: 2.308526894220e-08 }, { duration: 6.000, easing: ease.smoothInOut });
 await sleep(2.000);
-await xaos.reset();
+await xaos.resetTutorial();
 await xaos.setFilter("palette", true);
 await xaos.setPalette({ algo: "xaos-1", seed: 1935120149, phase: 0.0000 });
 await xaos.setFormula("catseye");

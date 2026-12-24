@@ -1,7 +1,7 @@
 // Converted from XaoS tutorial/fmath.xaf
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("Keys:\n\nS - stop replay\nSpace - skip frame (can take a while)\nLeft/Right - adjust speed of subtitles", { pos: "center", align: "center" });
 await overlay.textSleep();
@@ -4557,7 +4557,7 @@ overlay.setSubtitle("and it is quite popular.", { pos: "center", align: "center"
 await overlay.textSleep();
 overlay.setSubtitle("The Hausdorff Besicovich dimension\nis also often called a \n\"fractal dimension\"", { pos: "center", align: "center", color: "#f5f7fc" });
 await overlay.textSleep();
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("The math behind fractals\n\nchapter 2 - Escape time fractals", { pos: "center", align: "center" });
 await overlay.textSleep();
@@ -5461,14 +5461,14 @@ await xaos.setMaxIterations(30);
 await sleep(0.100);
 await xaos.setMaxIterations(170);
 await sleep(1.000);
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.setSubtitle("XaoS, by default, calculates\n170 iterations.", { pos: "bottom", align: "center" });
 await overlay.textSleep();
 overlay.setSubtitle("In some areas you could zoom for a\nlong time without reaching this limit.", { pos: "bottom", align: "center" });
 await overlay.textSleep();
 await xaos.morphView({ x: "-1.9999999999999676", y: "1.2552775948625695E-14", span: 1.523738817413e-13, spanY: 1.523758250266e-13 }, { duration: 10.000, easing: ease.smoothInOut });
 await xaos.waitComplete();
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.setSubtitle("In other areas you get\ninexact results quite soon.", { pos: "bottom", align: "center" });
 await overlay.textSleep();
 await xaos.morphView({ x: "-1.26634765", y: "-0.0442400569", span: 1.680406370000e-05 }, { duration: 5.000, easing: ease.smoothInOut });
@@ -5478,7 +5478,7 @@ await xaos.waitComplete();
 overlay.setSubtitle("But after increasing the number\nof iterations, you will get lots of new\nand exciting details.", { pos: "bottom", align: "center" });
 await xaos.setMaxIterations(400);
 await overlay.textSleep();
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("Other fractals in XaoS are\ncalculated using different formulae\nand bailout tests, but the method\nis basically the same.", { pos: "bottom", align: "center" });
 await overlay.textSleep();

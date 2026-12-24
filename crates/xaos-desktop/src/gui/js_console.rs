@@ -121,7 +121,7 @@ impl JsConsoleDrawer {
                                 ui.visuals().weak_text_color(),
                                 RichText::new(localizer.text_or(
                                     "console-empty-hint",
-                                    "Try: await xaos.setFormula(\"burningship\")  or  xaos.getView()",
+                                    "Try: xaos.selectFormula(\"burningship\")  or  xaos.getScene().view",
                                 ))
                                 .monospace()
                                 .small(),

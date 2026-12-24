@@ -1,7 +1,7 @@
 // Converted from XaoS tutorial/mset.xaf
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-await xaos.reset();
+await xaos.resetTutorial();
 await xaos.setSolidGuessRange(65536);
 await xaos.setPalette({ preset: 0, phase: 0.0000 });
 await xaos.setFilter("stereogram", false);
@@ -161,7 +161,7 @@ await xaos.setFilter("starfield", false);
 await xaos.setFilter("palette", true);
 await xaos.setPalette({ algo: "xaos-0", seed: 477945530, phase: 0.0000 });
 await xaos.setPeriodicity(true);
-await xaos.setPalette({ cycleSpeed: -17.0000 });
+await xaos.setPalette({ cycleSpeed: -17.0000, cycleEnabled: undefined });
 await xaos.setAngle(0.0000);
 await xaos.setMaxIterations(46);
 await xaos.setColoring({ out: "iter" });

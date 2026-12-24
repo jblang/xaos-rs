@@ -1,7 +1,7 @@
 // Converted from XaoS tutorial/power.xaf
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("An introduction to fractals\n\nChapter 3-Higher power Mandelbrot sets", { pos: "center", align: "center" });
 await sleep(5.000);

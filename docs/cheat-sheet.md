@@ -36,7 +36,7 @@ These examples use bundled files. Replace the input with your own file when read
 ./dev run render-anim --script crates/xaos-desktop/assets/tutorials/intro.js -o frames --fps 30 --duration 2
 
 # Ask the JavaScript runtime for the current view of a fresh session.
-./dev run eval 'JSON.stringify(xaos.getView())'
+./dev run eval 'JSON.stringify(xaos.getScene().view)'
 ```
 
 [Export and MP4 options](user-guide.md#offline-rendering-and-export) · [Scripting](user-guide.md#positions-and-scripting) · [JS API](../types/xaos.d.ts)

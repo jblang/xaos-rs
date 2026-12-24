@@ -1,7 +1,7 @@
 // Converted from XaoS tutorial/outcolor.xaf
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("Out coloring modes", { pos: "center", align: "center" });
 await sleep(3.000);
@@ -13,7 +13,7 @@ await xaos.setColoring({ in: "absdiff" });
 await xaos.setColoring({ outTrueColor: 0 });
 overlay.setSubtitle("The Mandelbrot set is just\nthe boring black lake\nin the middle of screen", { pos: "bottom", align: "center" });
 await overlay.textSleep();
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.display();
 overlay.setSubtitle("The colorful stripes\naround it are the boundaries\nof the set.", { pos: "bottom", align: "center" });
 await overlay.textSleep();
@@ -356,7 +356,7 @@ overlay.setSubtitle("In this mode, the color is calculated\nfrom the angle of th
 await overlay.textSleep();
 overlay.display();
 await xaos.setPalette({ cycleEnabled: true });
-await xaos.setPalette({ cycleSpeed: -30.0000 });
+await xaos.setPalette({ cycleSpeed: -30.0000, cycleEnabled: undefined });
 await xaos.setFilter("rotate", true);
 await xaos.setAutoRotate(true);
 await sleep(8.000);

@@ -1,7 +1,7 @@
 // Converted from XaoS tutorial/octo.xaf
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-await xaos.reset();
+await xaos.resetTutorial();
 overlay.clearScreen();
 overlay.setSubtitle("An introduction to fractals\n\nChapter 7-Octo", { pos: "center", align: "center" });
 await sleep(5.000);
@@ -103,7 +103,7 @@ await xaos.setMaxIterations(170);
 await xaos.setPlane("mu");
 await xaos.setView({ x: "-0.07483202", y: "0.5429194", span: 9.544335000000e-03 });
 await xaos.waitComplete();
-await xaos.setPalette({ cycleSpeed: 47.0000 });
+await xaos.setPalette({ cycleSpeed: 47.0000, cycleEnabled: undefined });
 await xaos.setFilter("palette", true);
 await xaos.setPalette({ cycleEnabled: true });
 overlay.setSubtitle("XaoS is also able\nto generate \"Julia-like\" sets,\nsimilar to those in the Newton set.", { pos: "bottom", align: "center" });
@@ -132,7 +132,7 @@ await xaos.setJuliaMode(true);
 await xaos.setPlane("inv-mu");
 await xaos.setView({ x: "0.05096", y: "-0.2509", span: 3.124000000000e+00 });
 await sleep(2.000);
-await xaos.setPalette({ cycleSpeed: 10.0000 });
+await xaos.setPalette({ cycleSpeed: 10.0000, cycleEnabled: undefined });
 await sleep(1.000);
 await xaos.morphView({ x: "1.08", y: "1.35", span: 2.680000000000e+01 }, { duration: 8.000, easing: ease.smoothInOut });
 await xaos.waitComplete();
