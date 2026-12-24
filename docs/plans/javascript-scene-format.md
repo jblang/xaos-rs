@@ -1,6 +1,6 @@
 # JavaScript scene format
 
-- **Status:** Partially completed (phases 1–4 and 7 are built, phases 5 and 6 remain)
+- **Status:** Partially completed (phase 5 remains, and phase 6 was dropped)
 - **Baseline commit:** `9c24e9c` on the `user-formula-compiler` branch, which the counts and code references describe
 - **XaoS references:** `src/ui-hlp/save.cpp`, `play.cpp`, `menu.cpp`, `uih_initstate` in `ui_helper.cpp`, `src/include/ui_helper.h`, `examples/`, `tutorial/`, `catalogs/`
 - **Dependencies:** [Scripting, scenes and tutorials](complete/js-scripting-json-scenes-and-tutorials.md), [offline rendering and export](complete/offline-rendering-and-export.md)
@@ -17,7 +17,9 @@ Work is on the `javascript-scene-format` branch. The maintainer approved the pla
 
 The old script calls are [removed](#old-calls-removed).
 
-**Next:** export to XaoS files.
+**Dropped:** [export to XaoS files](#phase-6-results).
+
+**Next:** the [text of the animations tutorial](#tutorial-changes).
 
 ### Merging the formula branch
 
@@ -38,7 +40,7 @@ After merging, bring this branch up to date with `main`. The scene code conflict
 
 ### Next steps
 
-1. **Export:** [phase 6](#implementation-phases).
+1. **Tutorial:** [phase 5](#implementation-phases).
 2. **Check what is untested:** compile the declarations with TypeScript, and compare ramps with the original XaoS.
 3. **Later:** the script bindings stay in the desktop crate for now. [Phase 1 of the embeddable canvas](embeddable-canvas.md#implementation-phases) moves them.
 
@@ -185,7 +187,7 @@ Import and export live in a new dependency-free module in `xaos-core`, so deskto
 - **Problems:** unknown commands are listed with their line numbers, and the rest of the file still loads.
 - **Included files:** `(load "file")` reads only from the folder of the opened file, with a depth limit. The browser can't read neighboring files and says so.
 - **Messages:** `(message key)` looks for a catalog beside the file, and otherwise shows the key with a warning.
-- **Command line:** `xaos-rs convert INPUT -o OUTPUT` converts in either direction.
+- **Command line:** `xaos-rs convert INPUT -o OUTPUT` converts to `.xaos`.
 
 In the browser, positions work without a JavaScript engine. Animations need the browser's scripting support.
 
@@ -209,21 +211,7 @@ The converter got these wrong or left them out. The importer handles them:
 
 ### Export
 
-**Positions** are written as one group of commands, as XaoS does.
-
-**Animations** can't be translated from their source, since a script can contain loops and calculations. The exporter runs the script on the virtual clock without drawing and records what it does. Morphs become `morphview`, `morphjulia`, `morphangle` and `morphline` with a `usleep`. Overlapping morphs with different timing become short steps. The result uses the current language and has a time limit for scripts that never end.
-
-Some things have no equivalent in XaoS. The studio lists what a file will lose before saving:
-
-| Setting | In the exported file |
-| --- | --- |
-| Views deeper than XaoS can calculate | Full coordinates, with a warning |
-| Automatic iterations | The number currently in use |
-| Custom gradients and other palettes XaoS lacks | Up to 31 `palettecolors`, which need a recent XaoS |
-| Filter settings and filters XaoS lacks | Left out |
-| Coloring modes XaoS lacks | The closest mode |
-
-The header names the program and XaoS version, so `outcoloring 10` is never ambiguous.
+[Built and removed](#phase-6-results). XaoS files can be opened, but not saved.
 
 ### Bundled files
 
@@ -238,7 +226,7 @@ Each phase updates the documentation it affects.
 3. **Recording, opening and saving:** write recordings in the new API, and use one loader for the file dialog, drag-and-drop, `--scene`, file arguments, both render commands and `./dev icon`. It reads positions, scripts and PNGs, which also closes [loose end 2](loose-ends.md#2-exported-pngs-do-not-open-from-every-command). Save Snapshot writes JSON and recordings write JavaScript, both as `.xaos`. Exported PNGs and the check for resuming a render use the new dictionary.
 4. **XaoS import** ([done](#phase-4-results)): add the importer and `convert`. Convert the bundled files and icon scene to `.xaos`, compare them with the current versions, then remove the Python converter. The old calls and the old JSON format are already gone.
 5. **Tutorial:** rework "Animations and position files" as described below.
-6. **XaoS export:** add position export, then animation export.
+6. **XaoS export** ([dropped](#phase-6-results)): add position export, then animation export.
 7. **Tutorial refactoring:** simplify all the tutorials as described [below](#tutorial-refactoring). [Done](#refactored-tutorials) before phase 4.
 
 ### Phase 1 draft
@@ -300,7 +288,7 @@ The section is in [animations.xaos](../../crates/xaos-desktop/assets/tutorials/s
 - **"Simple command language":** say that animations are JavaScript and positions are the settings inside `setScene`.
 - **"Position files are just one frame animations":** say that a position can be pasted into a script and animated.
 - **"Loaded randomly from the save / load menu":** point to the Examples tab.
-- **"Exchange coordinates with other programs":** mention that XaoS files can be opened and saved.
+- **"Exchange coordinates with other programs":** mention that XaoS files can be opened.
 - **"Command language described in the docs":** point to JavaScript and the user guide.
 
 Changed captions need all 29 languages. Those translations will be machine-written and should be marked as unreviewed.
@@ -331,6 +319,23 @@ Built on 2026-12-23: `xaos_files/` in the core, opening in the file dialog, by d
 **Fixed on the way:** two scenes of `incolor` had other colors than in XaoS. In the `absdiff` inside coloring, XaoS overwrites the real part of the parameter by mistake (`formulas.cpp`, `incolor_output`, case 4). The rewrite had corrected this on purpose, and now does the same as XaoS. None of the 584 frames differ clearly now, down from 25. A flag for exact XaoS behavior was considered and not added, since this was the only such correction.
 
 **Not done:** uneven ramps haven't been compared separately, and `clearline`, `moveview`, `speedup` and `palettecolors` are only covered by tests or by reading XaoS's code, since no bundled file uses more than `speedup`.
+
+### Phase 6 results
+
+Built on 2026-12-23 and removed on 2026-12-24, before it was merged. The maintainer found that exported files came with too many caveats:
+
+- Palettes that XaoS lacks were reduced to 31 colors, and color cycling limited the picture to 256.
+- Automatic iterations became a fixed limit. Filter settings, sizes and transparency were lost.
+- The Burning Ship had to become a typed formula, and easings that XaoS lacks became steps of 0.2 seconds.
+
+The export itself worked. All 159 bundled examples came back the same, except for the last digit of one angle. Of 24 original animations that were imported, exported and rendered by XaoS, 16 had no clearly different frames.
+
+**Kept from this phase:**
+
+- **PNGs saved by XaoS** can be opened. XaoS keeps the position as `.xpf` commands in the `Metadata` text. One saved by XaoS 4.3.8 opened with the right formula and view.
+- **Old coloring numbers:** a caption that mentions an old version of XaoS no longer changes the colors of a newer file.
+
+**Bug in XaoS:** since 4.3.3, saved positions and PNGs lose the outside coloring mode. The `!=` that compares two modes in `src/include/fractal.h` returns `==`, so `outcoloring` is written only when it's the default. The importer can't recover the mode.
 
 ### Refactored tutorials
 
@@ -419,8 +424,6 @@ Found by reading the code on 2026-12-23. The first three are fixed:
 - **Undo and reset:** loading a scene is one step, and `reset()` matches a new session.
 - **Import, before deleting the converter:** all 173 examples give the same state as today's JSON. Each tutorial has the same state at every pause and the same length, except for the listed fixes.
 - **Refactoring:** play each tutorial before and after on the virtual clock and compare the scene, lines and captions at a fixed frame rate. They must match within the rounding of the original coordinates. List intended differences, such as replaced mouse movements, and have the maintainer watch those.
-- **Export:** importing an exported file restores everything XaoS supports.
-- **Original program:** open exported files in XaoS and compare them by eye.
 - **Malformed input:** broken, deeply nested or endlessly including files fail with an error.
 - **Completeness:** changing any setting that affects the image changes the encoded dictionary, so a new setting can't be forgotten.
 - **Old files:** `.xaos.json` scenes and old PNGs are refused with the intended message.

@@ -111,23 +111,22 @@ impl FractalFile {
     ) -> Result<Opened, String> {
         if bytes.starts_with(PNG_SIGNATURE) {
             #[cfg(feature = "export")]
-            return crate::export::png_io::read_scene(std::io::Cursor::new(bytes), base)
-                .map(|scene| Self::Position(Box::new(scene)).into());
+            {
+                use crate::export::png_io::{read_scene, Embedded};
+                return match read_scene(std::io::Cursor::new(bytes))? {
+                    Embedded::Json(json) => SceneFile::from_json_over(&json, base)
+                        .map(|scene| Self::Position(Box::new(scene)).into()),
+                    // An image has no business reading the files next to it.
+                    Embedded::Xaos(text) => {
+                        Self::import(text.as_bytes(), name, &mut NoNeighbors)
+                    }
+                };
+            }
             #[cfg(not(feature = "export"))]
             return Err("This build can't read scenes from PNG images".into());
         }
         if xaos_files::is_xaos_file(&bytes) {
-            let imported = xaos_files::import(&bytes, name, neighbors)
-                .map_err(|e| format!("Can't import this XaoS file: {e}"))?;
-            return Ok(Opened {
-                content: match imported.content {
-                    Content::Position(state) => Self::Position(Box::new(
-                        SceneFile::from_session_state(*state, SceneMeta::default()),
-                    )),
-                    Content::Script(source) => Self::Script(source),
-                },
-                warnings: imported.warnings,
-            });
+            return Self::import(&bytes, name, neighbors);
         }
         let text = String::from_utf8(bytes)
             .map_err(|_| "This isn't a XaoS position or script".to_string())?;
@@ -139,6 +138,20 @@ impl FractalFile {
         } else {
             Ok(Self::Script(text).into())
         }
+    }
+
+    fn import(bytes: &[u8], name: &str, neighbors: &mut dyn Neighbors) -> Result<Opened, String> {
+        let imported = xaos_files::import(bytes, name, neighbors)
+            .map_err(|e| format!("Can't import this XaoS file: {e}"))?;
+        Ok(Opened {
+            content: match imported.content {
+                Content::Position(state) => Self::Position(Box::new(
+                    SceneFile::from_session_state(*state, SceneMeta::default()),
+                )),
+                Content::Script(source) => Self::Script(source),
+            },
+            warnings: imported.warnings,
+        })
     }
 
     /// Opens a position with the settings of a new session as its base, and refuses scripts.

@@ -153,7 +153,7 @@ pub fn run(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<(), Str
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("xpf") || ext.eq_ignore_ascii_case("xaf"))
             {
-                return Err("Writing .xpf and .xaf files isn't supported yet".into());
+                return Err("Can't write .xpf and .xaf files, only open them".into());
             }
             let file = FractalFile::open(&input, &SessionState::default())?.print_warnings();
             std::fs::write(&output, file.to_text())

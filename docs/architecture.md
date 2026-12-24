@@ -163,7 +163,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | Path | Responsibility |
 | --- | --- |
 | [export/mod.rs](../crates/xaos-desktop/src/export/mod.rs) | Image options, validation, progress, cancellation and output format selection. |
-| [export/cli.rs](../crates/xaos-desktop/src/export/cli.rs) | Parses `render-image` and `render-anim` with the `cli` feature before the GUI starts. |
+| [export/cli.rs](../crates/xaos-desktop/src/export/cli.rs) | Parses `render-image`, `render-anim` and `convert` with the `cli` feature before the GUI starts. |
 | [export/tiled.rs](../crates/xaos-desktop/src/export/tiled.rs) | Precision selection, shared reference orbit, halo tiles, filter-specific strips and scanline bands. |
 | [export/png_io.rs](../crates/xaos-desktop/src/export/png_io.rs) | Streams PNGs, encodes scene metadata and reads it back without decoding pixels. |
 | [export/overlay.rs](../crates/xaos-desktop/src/export/overlay.rs) | Composites text, grids, vectors and screen blanking on the CPU. |
@@ -475,7 +475,7 @@ PNG output streams one band at a time, so memory stays bounded for normal images
 
 ### Scene metadata
 
-Each PNG stores its scene as JSON in a compressed `xaos-json` text chunk, with non-ASCII characters escaped because the chunk is Latin-1. Reading stops before the image data and limits the text to 4 MiB, so opening an untrusted PNG never allocates its pixels.
+Each PNG stores its scene as JSON in a compressed `xaos-json` text chunk, with non-ASCII characters escaped because the chunk is Latin-1. PNGs from the original XaoS have `.xpf` commands in a `Metadata` chunk instead, which can be read but isn't written. Reading stops before the image data and limits the text to 4 MiB, so opening an untrusted PNG never allocates its pixels.
 
 ### Animation
 

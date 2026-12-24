@@ -322,6 +322,11 @@ impl Arguments<'_> {
 /// Whether `outcoloring 10` means true color in this file. XaoS 4 gave the number to smooth log.
 fn has_old_color_modes(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
+    // The version is at the top. Further down, a caption may mention another one.
+    let header = text.split_once('(').map_or(text.as_str(), |(header, _)| header);
+    if header.contains("xaos 4.") {
+        return false;
+    }
     if text.contains("xaos 3.") || text.contains("xaos pre-3.") {
         return true;
     }

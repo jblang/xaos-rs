@@ -137,7 +137,7 @@ Use a saved position when you need an exact copy. A position URL is shorter and 
 
 ### Original XaoS files
 
-Open `.xpf` and `.xaf` files from the original XaoS like any other file. A file with a single picture opens as a position. One that moves, pauses, or shows text or lines becomes a script and plays. **Save Snapshot** saves an opened position as `.xaos`. To save an animation as an editable script, convert it:
+Open `.xpf` and `.xaf` files, and PNGs saved by the original XaoS, like any other file. A file with a single picture opens as a position. One that moves, pauses, or shows text or lines becomes a script and plays. **Save Snapshot** saves an opened position as `.xaos`. To save an animation as an editable script, convert it:
 
 ```bash
 cargo run --release -- convert animation.xaf -o animation.xaos
@@ -145,8 +145,10 @@ cargo run --release -- convert animation.xaf -o animation.xaos
 
 - **Missing pieces:** commands that can't be used are left out, and the rest still opens. The studio shows the first problem and lists all of them in the JavaScript console. `convert` prints them, with line numbers.
 - **Several files:** `(load "file")` reads only from the folder of the opened file. Texts for `(message key)` come from `en.cat` in that folder, or in a `catalogs` folder inside or beside it. The browser can't read either.
+- **Outside coloring** is missing from positions and PNGs saved by XaoS 4.3.3 to 4.3.8, so they open with the `iter` mode. XaoS itself loses it too.
 - **Typed formulas** aren't supported yet. A position that uses one doesn't open, and an animation shows the Mandelbrot set instead.
-- **Small differences:** `edge` and `edge2` can't be on together, black captions appear in white, and saving in the original format isn't possible yet.
+- **Small differences:** `edge` and `edge2` can't be on together, and black captions appear in white.
+- **Saving** in the original format isn't possible.
 
 ### Scripts
 

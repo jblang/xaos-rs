@@ -457,3 +457,10 @@ fn old_files_are_latin_1() {
     // The name must not end the comment.
     assert!(script.starts_with("// Converted from x.xaf\n"));
 }
+
+#[test]
+fn a_caption_about_an_old_version_does_not_change_the_colors() {
+    let text = "; Written for XaoS 4.3\n(outcoloring 10) (outtcoloring 1) (text \"XaoS 3.0\")";
+    let (script, _) = script_with(text, &mut Files::default());
+    assert!(script.contains("smoothlog"), "{script}");
+}
