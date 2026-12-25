@@ -246,12 +246,12 @@ mod tests {
             for plane in [PlaneTransform::Mu, PlaneTransform::InvMu] {
                 for angle in [0.0, 0.3] {
                     let spec = spec(user(formula, initial), FractalMode::Parameter);
-                    let evaluator = PixelEvaluator::Standard {
-                        evaluator: FormulaEvaluator::from_spec(&spec, 0.0),
-                        origin_x: 0.0,
-                        origin_y: 0.0,
+                    let evaluator = PixelEvaluator::standard(
+                        FormulaEvaluator::from_spec(&spec, 0.0),
+                        0.0,
+                        0.0,
                         plane,
-                    }
+                    )
                     .rotated(angle);
                     // Row 0 contains the pole of the inverted plane.
                     for (row, len) in (0..12).zip([31, 8, 9, 12, 13, 3].into_iter().cycle()) {
@@ -381,12 +381,12 @@ mod tests {
                 let rect = spec.formula.default_viewport().complex_rect(64, 48);
                 let stats = engine.render_frame(rect.clone(), None);
                 assert!(stats.rows_mirrored > 0, "{formula}");
-                let evaluator = PixelEvaluator::Standard {
-                    evaluator: FormulaEvaluator::from_spec(&spec, 0.0),
-                    origin_x: 0.0,
-                    origin_y: 0.0,
+                let evaluator = PixelEvaluator::standard(
+                    FormulaEvaluator::from_spec(&spec, 0.0),
+                    0.0,
+                    0.0,
                     plane,
-                };
+                );
                 for (i, sample) in engine.samples().iter().enumerate() {
                     let x = -rect.half_width + (i % 64) as f64 * (rect.width() / 64.0);
                     // The lower rows are copies, so they stand for exactly opposite points.

@@ -1735,12 +1735,12 @@ fn phase2_formula_symmetry_btrace_and_pole_parity() {
 
     // 1/mu pole returns exterior_discrete(0) for divergent formulas.
     let inv_spec = FractalSpec::for_formula(FormulaId::Mandel);
-    let inv_eval = PixelEvaluator::Standard {
-        evaluator: FormulaEvaluator::from_spec(&inv_spec, 0.0),
-        origin_x: 0.0,
-        origin_y: 0.0,
-        plane: PlaneTransform::InvMu,
-    };
+    let inv_eval = PixelEvaluator::standard(
+        FormulaEvaluator::from_spec(&inv_spec, 0.0),
+        0.0,
+        0.0,
+        PlaneTransform::InvMu,
+    );
     let pole = inv_eval.evaluate_sample(0.0, 0.0, false);
     assert!(!pole.is_interior());
     assert_eq!(pole.iter, 0);

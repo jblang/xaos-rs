@@ -139,7 +139,7 @@ impl TiledRenderer {
         let state = &self.scene.state;
         let spec = state.fractal_spec();
         let evaluator = if let Some(orbit) = &self.orbit {
-            PixelEvaluator::Perturbation(PerturbationEvaluator::new(
+            PixelEvaluator::perturbation(PerturbationEvaluator::new(
                 orbit,
                 0.0,
                 0.0,
@@ -148,12 +148,12 @@ impl TiledRenderer {
                 None,
             ))
         } else {
-            PixelEvaluator::Standard {
-                evaluator: FormulaEvaluator::from_spec(&spec, 0.0),
-                origin_x: self.rect.origin_x.to_f64(),
-                origin_y: self.rect.origin_y.to_f64(),
-                plane: spec.plane,
-            }
+            PixelEvaluator::standard(
+                FormulaEvaluator::from_spec(&spec, 0.0),
+                self.rect.origin_x.to_f64(),
+                self.rect.origin_y.to_f64(),
+                spec.plane,
+            )
         }
         .rotated(state.angle_rad);
         let coloring = state.palette.coloring;

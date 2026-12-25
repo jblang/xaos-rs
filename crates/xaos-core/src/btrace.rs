@@ -552,14 +552,12 @@ mod tests {
             .map(|y| -rect.half_height + y as f64 * y_step)
             .collect();
 
-        let eval = PixelEvaluator::Standard {
-            evaluator: crate::fractal::FormulaEvaluator::MandelFast(
-                MandelbrotEvaluator::new(config, 0.0),
-            ),
-            origin_x: rect.origin_x.to_f64(),
-            origin_y: rect.origin_y.to_f64(),
-            plane: crate::fractal::PlaneTransform::Mu,
-        };
+        let eval = PixelEvaluator::standard(
+            crate::fractal::FormulaEvaluator::MandelFast(MandelbrotEvaluator::new(config, 0.0)),
+            rect.origin_x.to_f64(),
+            rect.origin_y.to_f64(),
+            crate::fractal::PlaneTransform::Mu,
+        );
 
         let mut btrace_buf = vec![FractalSample::default(); width * height];
         let (evaluated, filled, mirrored, _) = render_boundary_trace_inner(
@@ -630,14 +628,12 @@ mod tests {
             .map(|y| -rect.half_height + y as f64 * y_step)
             .collect();
 
-        let eval = PixelEvaluator::Standard {
-            evaluator: crate::fractal::FormulaEvaluator::MandelFast(
-                MandelbrotEvaluator::new(config, 0.0),
-            ),
-            origin_x: rect.origin_x.to_f64(),
-            origin_y: rect.origin_y.to_f64(),
-            plane: crate::fractal::PlaneTransform::Mu,
-        };
+        let eval = PixelEvaluator::standard(
+            crate::fractal::FormulaEvaluator::MandelFast(MandelbrotEvaluator::new(config, 0.0)),
+            rect.origin_x.to_f64(),
+            rect.origin_y.to_f64(),
+            crate::fractal::PlaneTransform::Mu,
+        );
 
         let pool = WorkerPool::new(4);
         let mut scratch = BtraceScratch::default();

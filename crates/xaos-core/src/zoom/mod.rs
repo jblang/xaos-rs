@@ -2359,7 +2359,7 @@ fn build_pixel_evaluator<'a>(
 ) -> PixelEvaluator<'a> {
     let base = if use_perturbation {
         if let Some(orbit) = orbit {
-            PixelEvaluator::Perturbation(PerturbationEvaluator::new(
+            PixelEvaluator::perturbation(PerturbationEvaluator::new(
                 orbit,
                 ref_dx,
                 ref_dy,
@@ -2368,20 +2368,20 @@ fn build_pixel_evaluator<'a>(
                 exhaustion,
             ))
         } else {
-            PixelEvaluator::Standard {
-                evaluator: FormulaEvaluator::from_spec(spec, periodicity_tolerance),
+            PixelEvaluator::standard(
+                FormulaEvaluator::from_spec(spec, periodicity_tolerance),
                 origin_x,
                 origin_y,
-                plane: spec.plane,
-            }
+                spec.plane,
+            )
         }
     } else {
-        PixelEvaluator::Standard {
-            evaluator: FormulaEvaluator::from_spec(spec, periodicity_tolerance),
+        PixelEvaluator::standard(
+            FormulaEvaluator::from_spec(spec, periodicity_tolerance),
             origin_x,
             origin_y,
-            plane: spec.plane,
-        }
+            spec.plane,
+        )
     };
     if exact_rotation_rad != 0.0 {
         base.rotated(exact_rotation_rad)

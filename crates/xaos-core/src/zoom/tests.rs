@@ -811,12 +811,12 @@ fn parallel_column_pass_ignores_stale_band_boundary_rows() {
         bailout_radius_sq: 4.0,
         use_periodicity: false,
     };
-    let eval = PixelEvaluator::Standard {
-        evaluator: FormulaEvaluator::MandelFast(MandelbrotEvaluator::new(config, 0.0)),
-        origin_x: -0.75,
-        origin_y: 0.0,
-        plane: crate::fractal::PlaneTransform::Mu,
-    };
+    let eval = PixelEvaluator::standard(
+        FormulaEvaluator::MandelFast(MandelbrotEvaluator::new(config, 0.0)),
+        -0.75,
+        0.0,
+        crate::fractal::PlaneTransform::Mu,
+    );
     let pool = WorkerPool::new(4);
     let ctx = RenderPassCtx {
         width,
@@ -2130,12 +2130,12 @@ fn zooms_do_not_depend_on_the_thread_count() {
             let different = pairs.filter(|(a, b)| a.iter != b.iter).count();
             assert_eq!(different, 0, "{formula:?}");
 
-            let evaluator = PixelEvaluator::Standard {
-                evaluator: FormulaEvaluator::from_spec(&spec, 0.0),
-                origin_x: rect.origin_x.to_f64(),
-                origin_y: rect.origin_y.to_f64(),
-                plane: PlaneTransform::Mu,
-            };
+            let evaluator = PixelEvaluator::standard(
+                FormulaEvaluator::from_spec(&spec, 0.0),
+                rect.origin_x.to_f64(),
+                rect.origin_y.to_f64(),
+                PlaneTransform::Mu,
+            );
             // Reused positions are rounded, so points at the edge can differ.
             let same = (0..width * height)
                 .filter(|i| {
