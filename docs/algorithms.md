@@ -709,12 +709,6 @@ The score is $`0.55 H + 2.4\,\text{boundary} + 0.6\sqrt{\text{variance}}`$, mult
 
 To remain jitter-free down to `span = 1e-250` where `f64` tick math collapses, the coordinate grid selects human-readable spacings ($1, 2, 5 \times 10^k$), floors the first visible tick in arbitrary-precision decimal arithmetic (steps of 10 or more use `f64`), and projects each tick into pixel coordinates using cancellation-free high-precision subtraction relative to the viewport origin.
 
-### Headless vector line rasterization
-
-Non-GPU / export overlay rendering pairs two classic algorithms:
-1. **Liang-Barsky parametric clipping** clips segments against `[0, width - 1] × [0, height - 1]` prior to integer conversion, avoiding overflow on extreme off-screen endpoints.
-2. **Xiaolin Wu anti-aliased line drawing** blends fractional-coverage pixel pairs along the major axis onto packed RGB buffers.
-
 ## Virtual-clock animation and view morphing
 
 Interactive tutorials and recorded animations advance on a deterministic virtual timeline rather than wall-clock timers, making playback frame-rate-independent and seeking reproducible.

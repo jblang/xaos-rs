@@ -1,7 +1,7 @@
 # Code reduction in the core crate
 
 - **Date:** 2026-12-25
-- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done except for one decision, tiers 2 and 3 are not started)
+- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done, tiers 2 and 3 are not started)
 - **Baseline commit:** `e34a205` on `main`
 - **Scope:** Code in [xaos-core](../../crates/xaos-core/src/lib.rs) that is dead or written more than once, and one row loop in the desktop export that duplicates it. Most items change no pixel, file format or URL. The ones that do are kept apart: [two experiments](#experiments-that-change-pixels) on deep zoom, and a short list of [small output changes](#small-output-changes-that-need-a-yes) that need the maintainer's yes. The duplicated and dead code of the [engine follow-ups](engine-review-follow-ups.md) moved here on 2026-12-25. New features are out of scope.
 
@@ -38,7 +38,7 @@ Fewer lines are not the goal. The goal is fewer places that must be edited toget
 
 | Tier | What | Why this position | Estimated lines |
 | --- | --- | --- | --- |
-| [1](#tier-1-dead-code) (done, except one decision) | Dead code | No comparison test or benchmark needed, and less code to carry through the later tiers | About 410 removed. Up to 253 more with `cpu_render.rs` |
+| [1](#tier-1-dead-code) (done) | Dead code | No comparison test or benchmark needed, and less code to carry through the later tiers | About 700 removed |
 | [2](#tier-2-code-that-must-change-together) | The deep-zoom loops, the step of each formula, the plain and rotated evaluators, rows and columns | One change to a formula or a loop needs the same edit in two to twelve places today | 3,500 to 3,800, or about 1,100 more with the [generic runner](#the-step-of-each-formula) |
 | [3](#tier-3-when-the-file-is-open-anyway) | Everything else: local repetition, 20 to 80 lines at a time | Each needs its own comparison test, and many a benchmark, which costs more than the item saves on its own. Do one when the file is being changed for another reason | 2,350 |
 | [Experiments](#experiments-that-change-pixels) | Deleting the rescaled deep-zoom loops, and one skip-table design | They change pixels, so they are decisions, not cleanups | Counted in tier 2, plus 600 for the skip tables |
@@ -95,7 +95,7 @@ Check each with `./dev check`, `./dev lint` and `./dev web-check`.
 
 **Held back: the pointer mapping of `CoordMapping`.** `CoordMapping::render_complex_rect` and `screen_to_complex_offset_from_screen_rect`, and `FilterPipeline::fractal_to_screen`, have no caller either, and about 260 more lines of `CoordMapping`'s pointer methods are called only by tests. Don't delete them. They port XaoS's pointer conversion through rotation and pseudo-3D, and the studio should be using them. [Loose end 22](loose-ends.md#22-the-pointer-ignores-the-pseudo-3d-tilt) owns that fix. If the maintainer decides against it there, these lines become dead code and come back to this list.
 
-**Needs a decision: `overlay/cpu_render.rs` (reported, 253 lines).** Only the tests at `overlay/mod.rs` lines 936 and 996 use it. Export draws overlays with tiny-skia in the desktop crate. The [dynamics plan](complex-dynamics-microscope-and-sonification.md) says overlays export through it, which is out of date. The maintainer decides: delete it and correct that line, or keep it as the dependency-free renderer and say in the module header what it is kept for.
+**`overlay/cpu_render.rs` (ran). Deleted 2026-12-25, 253 lines and its tests.** The maintainer decided against keeping a second overlay renderer. Only two tests used it: export draws overlays with tiny-skia in [export/overlay.rs](../../crates/xaos-desktop/src/export/overlay.rs), which also handles the blanked screen. The test that overlays leave the engine and session alone went with it, because the renderer got only a shared reference to the scene and never saw the session, so the compiler already guaranteed what it checked. The architecture guide, the algorithm guide and the dynamics plan no longer mention the file.
 
 **Reported, then confirmed in the source and by a build (ran). Done 2026-12-25, about 220 lines net,** except where noted.
 

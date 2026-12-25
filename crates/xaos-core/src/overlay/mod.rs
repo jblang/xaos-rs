@@ -16,16 +16,12 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Non-destructive declarative overlay scene shared by the GPU desktop shell
-//! (`egui`/`wgpu`) and the pure-`std` CPU rasterizer.
+//! Non-destructive declarative overlay scene shared by the studio, which paints it with `egui`,
+//! and export, which paints it on the CPU. Both painters live in the desktop crate.
 //!
 //! Complex-space coordinates and Cartesian grid ticks are anchored in
 //! [`BigFixed`] and projected relative to `rect.origin` via `sub_to_f64` so
 //! overlays stay rock-steady down to `span = 1e-250`.
-
-pub mod cpu_render;
-
-pub use cpu_render::render_overlay_scene_cpu;
 
 use crate::bigfixed::BigFixed;
 use crate::viewport::ComplexRect;
@@ -808,11 +804,7 @@ impl OverlayScene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fractal::MandelbrotConfig;
-    use crate::nav::SessionController;
-    use crate::palette::TrueColorPalette;
     use crate::viewport::Viewport;
-    use crate::zoom::ZoomEngine;
 
     #[test]
     fn deep_zoom_grid_stays_evenly_spaced_at_1e_250() {
@@ -894,47 +886,6 @@ mod tests {
     }
 
     #[test]
-    fn overlay_toggles_are_nondestructive_to_engine_samples_and_session() {
-        let vp = Viewport::mandelbrot_default();
-        let rect = vp.complex_rect(64, 48);
-        let mut engine = ZoomEngine::new(
-            64,
-            48,
-            MandelbrotConfig {
-                max_iterations: 100,
-                bailout_radius_sq: 256.0,
-                use_periodicity: true,
-            },
-            TrueColorPalette::xaos_default(),
-        );
-        engine.render_frame(rect.clone(), None);
-        let before_samples = engine.samples().to_vec();
-
-        let mut session = SessionController::new();
-        let _ = session.take_dirty_flags();
-
-        let mut scene = OverlayScene::new();
-        scene.toggle_grid();
-        scene.toggle_status();
-        scene.push_toast("Hello overlay", 3.0);
-        scene.add_line(LineItem {
-            id: 1,
-            start: OverlayPoint::Screen { x: 0.1, y: 0.1 },
-            end: OverlayPoint::Screen { x: 0.9, y: 0.9 },
-            color: OverlayColor::rgba(255, 220, 100, 200),
-            width_px: 1.5,
-            alpha: 1.0,
-        });
-
-        let mut fb = engine.pixels().to_vec();
-        render_overlay_scene_cpu(&scene, &rect, 64, 48, &mut fb);
-
-        assert_eq!(engine.samples(), before_samples.as_slice());
-        assert!(!session.dirty_flags().any());
-        assert_ne!(fb, engine.pixels());
-    }
-
-    #[test]
     fn toast_queue_expires_and_respects_hide_messages() {
         let mut scene = OverlayScene::new();
         scene.push_toast("First", 1.0);
@@ -985,10 +936,6 @@ mod tests {
         scene.set_subtitle_slot(clear_mid);
         assert_eq!(scene.subtitles.len(), 2);
         assert!(scene.screen_blanked);
-
-        let mut fb = vec![0x00FF_0000_u32; 8 * 6];
-        render_overlay_scene_cpu(&scene, &rect, 8, 6, &mut fb);
-        assert!(fb.iter().all(|&p| p == 0), "screen_blanked must clear canvas to black");
 
         scene.display();
         assert!(!scene.screen_blanked);

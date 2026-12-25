@@ -155,7 +155,6 @@ The [plan](plans/complete/user-formula-compiler.md) covers native code and faste
 | [nav/position_url.rs](../crates/xaos-core/src/nav/position_url.rs) | Shareable URL encoding/decoding of fractal state and precision coordinates. |
 | [nav/config.rs](../crates/xaos-core/src/nav/config.rs) | `UserConfig` TOML-subset persistence with atomic saves and invalid-file backups, plus `Bookmark` storage. |
 | [overlay/mod.rs](../crates/xaos-core/src/overlay/mod.rs) | Declarative `OverlayScene`, `OverlayPoint`, `GridOverlay` (`BigFixed` ticks), `ToastQueue`, `StatusTelemetry`, and line and subtitle items. |
-| [overlay/cpu_render.rs](../crates/xaos-core/src/overlay/cpu_render.rs) | Pure-`std` Liang-Barsky clipper and Xiaolin Wu anti-aliased line rasterizer for headless/export overlays. |
 | [scene/mod.rs](../crates/xaos-core/src/scene/mod.rs) | `SceneFile`: positions as JSON, and the check that tells them apart from scripts. |
 | [xaos_files/](../crates/xaos-core/src/xaos_files/mod.rs) | Imports `.xpf` and `.xaf` files. Follows the state of XaoS from one pause to the next and writes the changes as a position or script. Callers supply included files. |
 | [scene/dictionary.rs](../crates/xaos-core/src/scene/dictionary.rs) | Names, limits and merging of the scene settings, for files, PNGs and `xaos.setScene`. |
