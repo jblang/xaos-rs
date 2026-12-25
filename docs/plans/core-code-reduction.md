@@ -1,0 +1,331 @@
+# Code reduction in the core crate
+
+- **Date:** 2026-12-25
+- **Status:** Planned (nothing here is started)
+- **Baseline commit:** `e34a205` on `main`
+- **Scope:** Code in [xaos-core](../../crates/xaos-core/src/lib.rs) that is dead or written more than once, and one row loop in the desktop export that duplicates it. Most items change no pixel, file format or URL. The ones that do are kept apart: [two experiments](#experiments-that-change-pixels) on deep zoom, and a short list of [small output changes](#small-output-changes-that-need-a-yes) that need the maintainer's yes. The duplicated and dead code of the [engine follow-ups](engine-review-follow-ups.md) moved here on 2026-12-25. New features are out of scope.
+
+## Contents
+
+- [How to work from this plan](#how-to-work-from-this-plan)
+- [Order of work](#order-of-work)
+- [Where the lines are](#where-the-lines-are)
+- [Comparison tests come first](#comparison-tests-come-first)
+- [Tier 1: dead code](#tier-1-dead-code)
+- [Tier 2: code that must change together](#tier-2-code-that-must-change-together)
+- [Tier 3: when the file is open anyway](#tier-3-when-the-file-is-open-anyway)
+- [Experiments that change pixels](#experiments-that-change-pixels)
+- [What stays](#what-stays)
+- [Checks](#checks)
+
+## How to work from this plan
+
+The rules of the [engine follow-ups](engine-review-follow-ups.md#how-to-work-from-this-plan) apply to every item that touches `fractal/` or `zoom/`: benchmark before and after, drop a cleanup that makes a benchmark slower, keep samples exactly the same, keep `unsafe` in `zoom/worker_pool.rs`, and don't run rustfmt on files whose formatting has drifted. In addition:
+
+- **Compare before changing.** Each item needs a [comparison test](#comparison-tests-come-first) that passes before the old code is removed. If old and new code disagree, the refactor has changed behavior: stop and record the case.
+- **An item that changes output says so.** Only the [experiments](#experiments-that-change-pixels) and the [small output changes](#small-output-changes-that-need-a-yes) may change what a user sees, and each has its own conditions. Every other item must leave samples, files and URLs exactly as they are.
+- **One item per commit.** Reviewing a 2,000-line refactor line by line isn't realistic. A small commit with a passing comparison test is.
+- **Grades:** *ran* means a build, test or benchmark showed it. *Read* means the writer read the code, diffing the copies where there are copies. *Reported* means a reviewing agent read it and nobody has confirmed it since. Confirm a reported item in the source before acting on it.
+- **Don't widen the scope.** A bug found on the way goes to [loose ends](loose-ends.md), not into the same commit.
+- **Record results as they come,** under the item, failures included.
+- **The maintainer is new to Rust.** Explain the Rust in what you write for them, as the [guided review plan](guided-code-review-and-rust-learning.md) does.
+
+Line numbers refer to the baseline commit. Sizes are estimates from reading, not from making the change.
+
+## Order of work
+
+Fewer lines are not the goal. The goal is fewer places that must be edited together, because that is where a change gets made in one copy and forgotten in another. The items are ordered by that, in three tiers:
+
+| Tier | What | Why this position | Estimated lines |
+| --- | --- | --- | --- |
+| [1](#tier-1-dead-code) | Dead code | No comparison test or benchmark needed, and less code to carry through the later tiers | 135 confirmed by a build, up to 430 more once confirmed |
+| [2](#tier-2-code-that-must-change-together) | The deep-zoom loops, the step of each formula, the plain and rotated evaluators, rows and columns | One change to a formula or a loop needs the same edit in two to twelve places today | 3,500 to 3,800, or about 1,100 more with the [generic runner](#the-step-of-each-formula) |
+| [3](#tier-3-when-the-file-is-open-anyway) | Everything else: local repetition, 20 to 80 lines at a time | Each needs its own comparison test, and many a benchmark, which costs more than the item saves on its own. Do one when the file is being changed for another reason | 2,350 |
+| [Experiments](#experiments-that-change-pixels) | Deleting the rescaled deep-zoom loops, and one skip-table design | They change pixels, so they are decisions, not cleanups | Counted in tier 2, plus 600 for the skip tables |
+
+The estimates add up to about 7,000 of the crate's 58,200 lines. Treat the sum as a rough size, not a target: about 135 lines were shown by a build, about 3,000 were read by the writer (mostly deep zoom), and the rest, a little over half, was reported by agents and not confirmed.
+
+## Where the lines are
+
+| Area | Lines, tests included | Removable, estimated | Mostly from |
+| --- | --- | --- | --- |
+| `fractal/` deep zoom of built-in formulas (`perturbation.rs`, `bla.rs`) | 4,582 | 2,800 | One loop written about a dozen times, and a second skip-table design |
+| `fractal/` kernels and the rest, `btrace.rs` | 11,846 | 1,900, or 3,000 with the [generic runner](#the-step-of-each-formula) | Each formula's step restated in the auxiliary kernels and the orbit trace |
+| `zoom/`, `viewport.rs`, `bigfixed.rs` | 11,133 | 1,000 | Retry loops, resolvers and reset blocks written several times |
+| `filters/`, `palette/`, `formula_compiler/` | 12,632 | 650 | Rotation and blur loops written twice, repeated checks in the filters |
+| `nav/`, `scene/`, `xaos_files/`, `scripting/`, `overlay/` | 13,131 | 650 | Dead code, the URL decoder, clock scheduling |
+| Not surveyed: the deep zoom of user formulas (`user_orbit.rs`, `user_jumps.rs`, `orbit.rs`), `formula_compiler/real.rs`, `lib.rs`, `time.rs` | 4,900 | None planned | See [what stays](#what-stays) |
+
+The largest source of copies is the same everywhere: when several independent choices combine (which formula, one point or four, with or without coloring outputs, shallow or deep), a copy was written by hand for each combination. Rust can generate those copies from one function. A *generic* function takes a type or a constant as a parameter, such as `fn trace<const JULIA: bool>`, and the compiler builds a separate, fully specialized version for each value it is called with. This is called *monomorphization*, and it works like C++ templates: the copies still exist in the program, but not in the source, and they cost nothing at run time if the small step functions are inlined. The crate already uses this in `standard.rs` (`start::<L, true>`), in `evaluate_4_samples_general_const` and throughout the deep zoom of user formulas.
+
+Some choices need more than a constant. When the variants keep different data, the tool is a *trait*: a named set of functions that several types each implement in their own way. The loop is written once against the trait, and the compiler again builds one specialized copy per type.
+
+## Comparison tests come first
+
+A refactor is safe when the new code gives exactly the same output as the old code. There are two ways to show that.
+
+- **Old against new (preferred).** In the commit that adds the new function, keep the old one and mark it `#[cfg(test)]`, an attribute that compiles an item only for tests. A test runs both on the same inputs and compares every output bit for bit. The next commit deletes the old function and that test. This works on every platform and needs no stored values.
+- **Stored values.** Record today's output and compare with it later. Use this where the old code can't be kept beside the new, such as whole frames or decoded URLs. It has a limit: `ln`, `sin`, `exp` and `pow` come from the system math library, and Rust documents their last bits as varying between platforms. Every smooth iteration value goes through `ln`, so stored hashes of samples or frames can't be checked in CI on all three systems. Store values only where no such function is involved (iteration counts of polynomial formulas, decoded URLs, palette bytes). Otherwise make the test `#[ignore]` and run it before and after on one machine.
+
+What to compare: for samples, the iteration count and the bits of the smooth fraction. For auxiliary output, also the bits of the last `z` and of the distance estimate. Where a hash is needed, write a small hash function in the test, because the core has no dependencies.
+
+| Test | Method | For | Grade |
+| --- | --- | --- | --- |
+| Every built-in perturbation formula, in parameter and Julia mode, for all three outputs, one point and four. Half-widths `1e-20`, `1e-60`, `1e-100` and `1e-125` for the unscaled loops, and `1e-140`, `1e-200` and `1e-260` (the engine's limit) for the rescaled ones | Old against new | [Deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) | read |
+| `evaluate_sample_with_aux` and its four-lane form for all 32 formulas, both modes, cycle detection on and off: count, smooth fraction, last `z`, distance estimate | Old against new | Items A and L of [the step of each formula](#the-step-of-each-formula) | reported |
+| `evaluate_sample_with_aux` against `evaluate_sample`: count and smooth fraction for all 32 formulas. This is a missing test, not a comparison of old and new: today only the 7 multibrots compare auxiliary four-lane with auxiliary scalar, and nothing compares auxiliary with plain. If it fails on the unchanged code, the difference goes to [loose ends](loose-ends.md) | Two paths of today's code | The decision on item L, which would make the two paths one | reported |
+| The `points`, `escaped` and `converged` output of the orbit trace for all 32 formulas at a few points | Old against new | Item C | reported |
+| Frames over a scripted sequence of zoom, pan, rotation, resize and coloring changes. Builds on `incremental_pixel_resolve_matches_full_resolve_bit_for_bit` | Stored hashes, `#[ignore]` | [Zoom engine](#the-zoom-engine) | reported |
+| `FilterPipeline` output across rotation, dynamic resolution, motion blur, edge, emboss, pseudo-3D and stereogram settings, and palette generation | Old against new for single functions, stored hashes with `#[ignore]` for the pipeline | [Filters and palettes](#filters-palettes-and-the-formula-compiler) | reported |
+| A fixture of old position URLs, including `custom:` and `proc:` palettes | Stored values (the decoded state has no math functions behind it) | [Session and scenes](#session-scenes-files-and-scripts) | reported |
+
+## Tier 1: dead code
+
+Check each with `./dev check`, `./dev lint` and `./dev web-check`.
+
+**Confirmed by a build (ran, about 135 lines).** On 2026-12-25 these 20 public functions and three more (below) were deleted in a scratch worktree. The workspace built with all targets, without default desktop features, and for WebAssembly (`xaos-core` and `xaos-web`). A search of the whole repository for their snake_case and camelCase names found only archived plans. Delete them, and the imports the compiler then reports as unused.
+
+- `ComplexRect::x_min_f64`, `x_max_f64`, `y_min_f64`, `y_max_f64` and `Viewport::pixel_to_complex` in `viewport.rs`
+- `SessionController::set_xaos_c256`, `set_auto_rotate`, `set_edge_filter`, `set_continuous_rotation_speed`, `set_navigation` and `observe_autopilot_samples` in `nav/session.rs`
+- `UserConfig::default_path` in `nav/config.rs`, `VirtualClock::active_track_count` in `scripting/clock.rs`
+- `AxisPlan::mirror_source_opt` and `has_mirror_target` in `zoom/dp.rs`
+- `SampleAux::copy_pixel` and `AuxRowMut::copy_span_from` in `palette/transfer.rs`
+- `FilterPipeline::config_mut` and `DynamicResController::current_divisor` in `filters/`
+- `OverlayColor::to_truecolor` in `overlay/mod.rs`
+
+**Held back: the pointer mapping of `CoordMapping`.** `CoordMapping::render_complex_rect` and `screen_to_complex_offset_from_screen_rect`, and `FilterPipeline::fractal_to_screen`, have no caller either, and about 260 more lines of `CoordMapping`'s pointer methods are called only by tests. Don't delete them. They port XaoS's pointer conversion through rotation and pseudo-3D, and the studio should be using them. [Loose end 22](loose-ends.md#22-the-pointer-ignores-the-pseudo-3d-tilt) owns that fix. If the maintainer decides against it there, these lines become dead code and come back to this list.
+
+**Needs a decision: `overlay/cpu_render.rs` (reported, 253 lines).** Only the tests at `overlay/mod.rs` lines 936 and 996 use it. Export draws overlays with tiny-skia in the desktop crate. The [dynamics plan](complex-dynamics-microscope-and-sonification.md) says overlays export through it, which is out of date. The maintainer decides: delete it and correct that line, or keep it as the dependency-free renderer and say in the module header what it is kept for.
+
+**Reported, to be confirmed the same way.** Delete in a scratch worktree and build as above before deleting for real.
+
+- **Unused metadata (about 100 lines).** `FormulaMeta::is_implemented` is `true` for all 32 formulas and read only by tests. `FormulaMeta::smooth_degree` is read only by a test. `FilterId::shortname`, `display_name` and `from_shortname` (`filters/mod.rs` lines 78 to 114) have no callers. The `id()` methods of the six filter trait implementations are never called. `FormulaMeta.supports_btrace` is already covered by [loose end 9](loose-ends.md#9-settled-retries-trace-formulas-that-boundary-tracing-excludes).
+- **Used only by tests (about 80 lines).** `ZoomEngine::exact_rotation_rad`, `supersample_pixels` and `supersample_pixels_cancellable` (`zoom/mod.rs` lines 347 to 367 and 576 to 579), `render_boundary_trace` (`btrace.rs` lines 501 to 526), `scene::save_scene`, `FilterPipeline::apply_full_frame`, `MotionBlurFilter`'s `apply_image`. Move what tests need into the tests, or mark it `#[cfg(test)]`.
+
+**Unreachable branches (reported).** A build can't confirm these, because the code compiles either way. They rest on an agent's reading of when a branch can run. Before deleting one, put a `panic!` in it and run `./dev test --release` and `./dev bench`. If nothing reaches it, delete it. If something does, that is a finding to record.
+
+- The aux-row `None` branch in `zoom/mod.rs` lines 1606 to 1611.
+- The aux copies in `apply_row_symmetry` and `apply_column_symmetry` (`zoom/transfer.rs` lines 327 to 395), said to run only when aux is off.
+- The no-op `render_buf.truncate` at `filters/mod.rs` line 1156.
+- The `need_recolor` term at `zoom/mod.rs` line 735. This one is plain logic and needs no panic test: `(need_recolor || has_valid_frame) && has_valid_frame` is `has_valid_frame`.
+
+## Tier 2: code that must change together
+
+### The deep-zoom loops of built-in formulas
+
+[perturbation.rs](../../crates/xaos-core/src/fractal/perturbation.rs) is 3,792 lines, 30 of them tests, because it holds the same loop about a dozen times. The loop itself (skip if a skip is valid, add the delta to the reference, test the bailout, re-center, step) is about 90 lines in `trace_unscaled`. Four choices multiply:
+
+| Choice | Options | Where it shows |
+| --- | --- | --- |
+| Formula | `mandel` in parameter mode, written out by hand, or the others | `trace_unscaled` against `trace_general_unscaled` |
+| Depth | unscaled, or rescaled below a half-width of `1e-130` | every `_rescaled` function |
+| Points | one, or four (finishing in pairs) | `trace_*` against `evaluate_4_samples_*` and `finish_2_lanes_*` |
+| Output | count, last `z`, or derivative for distance | `trace_with_aux_*` and `trace_with_de_*` |
+
+A diff of `trace_unscaled` (lines 1232 to 1331) against `trace_general_unscaled` (2282 to 2443) shows four differences: which skip table is searched, the Julia re-centering test, a direct `f64` finish in Julia mode, and the step. The general loops pick the step with a `match formula` on every iteration (`step_delta_unscaled`, line 3561), which is probably why `mandel` has its own copy. `evaluate_4_samples_general_const<FORMULA, IS_JULIA>` (line 1497) already shows the cure.
+
+**Steps (read).** Steps 1 to 3 change no pixel and leave the rescaled loops alone. Step 4 is an experiment with its own conditions.
+
+1. **Write the comparison test,** the first row of [comparison tests](#comparison-tests-come-first), for the unscaled depths.
+2. **One loop for one point,** generic over formula, Julia mode and output. It replaces `trace_unscaled`, `trace_general_unscaled`, `trace_with_aux_unscaled` and `trace_with_de_unscaled` with their cold paths. The output choice keeps different data per variant (nothing, the last `z`, or a derivative), so it is a trait, not a constant. Each generated copy must do the same operations in the same order as the function it replaces.
+3. **One loop for four points.** Fold the hand-written `mandel` group (`evaluate_4_samples_unscaled` and `finish_2_lanes_unscaled`) into `evaluate_4_samples_general_const`. Before starting, look in the history and the [performance plan](perturbation-and-hidpi-performance.md) for a measurement that explains why `mandel` kept its own four-point copy when the generic one already existed. The [architecture guide](../architecture.md) describes the two paths and needs updating afterwards.
+4. **Run the experiment** [Can the rescaled loops go?](#can-the-rescaled-loops-go).
+5. **Finish the rescaled loops** according to its result. If it passed, delete them (about 1,400 lines). If it failed, merge them into the loops of steps 2 and 3. The rescaled loop carries extra data (the scale, and a delta stored relative to it), so this is again a trait with two implementations, "plain delta" and "delta with a scale", and not a flag. Use the comparison test at the rescaled depths.
+
+Result, estimated: steps 2 and 3 remove about 1,100 lines. Step 5 removes another 1,400 if the experiment passed and about 1,100 if not. `perturbation.rs` ends at 1,300 to 1,600 lines.
+
+Speed is the risk: the compiler might not produce code as tight as the hand-inlined `mandel` loop. `#[inline(always)]` on the step functions usually takes care of it. `./dev bench` covers perturbation at `1e-40` and `1e-180`, and `--speedtest-full` covers Burning Ship.
+
+### The step of each formula
+
+`fractal/kernels/`, `orbit_trace.rs` and the rest of `fractal/`. Each of the 32 formulas has its step written up to five times: scalar, four lanes, auxiliary scalar, auxiliary four lanes, and the orbit trace of the overlay.
+
+**Four lanes are worth their code for most formulas, not all (ran).** On 2026-12-25 a throwaway benchmark (not in the repository) timed `evaluate_4_samples` against four calls of `evaluate_sample` through `FormulaEvaluator`, on a 256×192 default view, 1,000 iterations, cycle detection off, best of 5, release build with thin LTO, on the maintainer's Mac. Scalar time divided by four-lane time:
+
+| Formulas | Ratio |
+| --- | --- |
+| Multibrots and Burning Ship | 2.8–3.2 (Mandelbrot 1.6, through `MandelFast`) |
+| Trice, Mlambda, Hornflake | 3.1–3.5 |
+| Magnet, Magnet2, Catseye, Mbar, Spider, Beryl, Koch, Clock | 1.9–2.5 |
+| Barnsley formulas, Newton, Newton4, Carpet, Carpet4 | 1.0–1.5 |
+| Manowar | 0.55 (0.7 ms against 0.4 ms) |
+
+Iteration sums matched for every formula. This is one view at one iteration limit, so the two bottom rows need a second measurement before anything is concluded from them. The result is recorded in the [complexity register](guided-code-review-and-rust-learning.md#complexity-register).
+
+**Steps, in this order:**
+
+1. **Put the benchmark in the repository,** as an ignored test or a `./dev bench` row that prints the table above. Items P, L, D and E all need it, and the throwaway is gone with its session.
+2. **Item P: measure the weak formulas again.** Add a view that is mostly inside the set, one that is mostly outside, a higher iteration limit, and cycle detection on.
+3. **Write the missing test** of auxiliary against plain output (third row of [comparison tests](#comparison-tests-come-first)).
+4. **Decide item L** with the benchmark. L replaces the loops that A copies into, and gives the orbit trace of item C the same steps to call. If L is taken, A disappears into it and C becomes its third user. If not, do A, then C.
+
+| Item | Where | What | Lines | Grade |
+| --- | --- | --- | --- | --- |
+| P | The four-lane runners of Manowar, and of the Barnsley formulas, Newton, Newton4, Carpet and Carpet4 if the second measurement agrees | Where four lanes are no faster than four scalar calls, `evaluate_4_samples` can make four scalar calls and the four-lane runner and its auxiliary copy go. Samples can't change, because single points and groups are already tested to match. For Manowar it would be a speed-up. The maintainer decides what gain justifies a runner for the formulas near 1.0 | Not estimated | ran, one view |
+| L | `classic.rs`, `barnsley.rs`, `newton.rs`, `geometric.rs` four-lane runners | Every non-multibrot four-lane runner has one shape: step all lanes while all are inside, then finish each lane alone. One generic runner over a trait for the orbit state would replace them, and give auxiliary output for free, as `kernels/user.rs` does. The recorded argument for separate auxiliary loops is Argued, not measured. Benchmark each formula. If the missing test of step 3 found a difference between auxiliary and plain output, L must reproduce it or the difference needs a yes | 1,000–1,300 on top of A | reported |
+| A | `kernels/auxiliary.rs` lines 127 to 181, 609 to 1256 and 1480 to 1562 | Only if L is not taken. Every formula's step restated as inline closures for the auxiliary outputs. The originals are `step_*` in `multibrot.rs`, `newton.rs`, `barnsley.rs`, `classic.rs` and `init_*`, `btest_*`, `step_*` in `geometric.rs`. Make those `pub(super)` (visible to sibling modules only) and call them. The auxiliary loops stay separate, as decided in `a244576` and `7578cfe`, so plain renders keep their register use. The `INV_LOG2_*` constants and `POLE_EPS`, `MAGNET_INF_BAILOUT` and the Newton tolerance are duplicated too. One real difference is listed under [small output changes](#small-output-changes-that-need-a-yes) | 600 | reported |
+| C | `orbit_trace.rs` lines 78 to 680 | A fifth copy of all 32 inits and steps, for the orbit overlay. One generic trace loop driven by the kernel functions, or by L's trait. Its differences from the kernels are listed under [small output changes](#small-output-changes-that-need-a-yes) and need a decision first | 400 | reported |
+
+### Plain and rotated evaluators, rows and columns
+
+| Item | Where | What | Lines | Grade |
+| --- | --- | --- | --- | --- |
+| B | `PixelEvaluator` in `fractal/mod.rs`, lines 1020 to 1422 | The plain and the rotated case are written out in five methods, and `Perturbation` and `RotatedPerturbation` likewise. They differ only by one `rotate_xy` before adding the origin. A rotation field and one point-mapping helper, as `user_points` in `groups.rs` (lines 63 to 96) does. Keep the plain case as `None` rather than an identity rotation, because `-dx * 0.0` can flip the sign of zero. One predictable branch per sample: run `./dev bench` | 220–250 | reported. The engine follow-ups estimated 120 |
+| Row and column batches | `RowBatch` in `zoom/rows.rs` (from line 39) and `ColBatch` in `zoom/cols.rs` (from line 54) | The same batch with x and y swapped, apart from visibility. The formula branch had to make identical edits to both. One `LaneBatch<const VERTICAL: bool>`, as `35312eb` did for rows. The hottest loop: run `./dev bench` | 85 | reported |
+
+## Tier 3: when the file is open anyway
+
+None of these is worth a session of its own. Each still needs its comparison test, and a benchmark where the table says so. All are graded reported unless marked.
+
+### Formula kernels and deep zoom, the rest
+
+Do D and E after the decision on item L, which replaces some of the loops they touch.
+
+| Item | Where | What | Lines | Grade |
+| --- | --- | --- | --- | --- |
+| D | 20 places in `multibrot.rs`, `classic.rs` and `auxiliary.rs` | Each loop written twice, with and without the cycle check. A `const PERI: bool` parameter, as `standard.rs` does. `finish_scalar_with_tracker` (`multibrot.rs` lines 160 to 195) folds into it. Benchmark per formula | 120 | reported |
+| E | `classic.rs`, `multibrot.rs`, `barnsley.rs`, `auxiliary.rs`, `kernels/mod.rs` lines 103 to 135 | Hand-unrolled lane arrays: 8 squared-value blocks, 4 previous-size blocks, 16 four-line finish arrays. `array.map(…)` and `std::array::from_fn` do the same operations per lane. Keep the explicit `&& lane0 && lane1 …` loop conditions. Benchmark per formula | 130 | reported |
+| F | `kernels/mod.rs` lines 255 to 292, 306 to 377, 399 to 436 | The `MandelFast` parameter literal three times, and the 32-way family dispatch twice | 50 | reported |
+| H | `btrace.rs` lines 128 to 281 and 330 to 345 | "Evaluate four positions and write sample, state and queue" four times, and a hand-written row loop. Keep the rule of no padding with cycle detection on | 75 | reported |
+| I | `julia_preview.rs` lines 143 to 157 and 363 to 375 | Hand-written row loops that `PixelEvaluator::evaluate_row` provides. Changes output: see [small output changes](#small-output-changes-that-need-a-yes) | 20 | reported |
+| O | `export/tiled.rs` in the desktop crate, lines 200 to 236 | Splits rows into groups by hand and evaluates points past the edge of the tile. `PixelEvaluator::evaluate_row` does this and the engine already uses it. Check first whether its coordinates are computed as `evaluate_row` computes them. If not, it is a small output change like item I | 25 | reported, read in part |
+| J | `plane.rs` lines 152 to 160 | The `Mu` arm of `apply_4` equals the general arm | 10 | reported |
+| M | `fractal/standard.rs` lines 99 to 122 | `evaluate_sample`, `evaluate_4_samples` and `evaluate_8_samples` are three wrappers around one generic function. `UserKernel` exposes the generic one | 15 | read |
+| N | `start` in `fractal/standard.rs`, line 157 | Three special cases for a single lane. Finishing every active lane the same way may remove them | a few | reported |
+| `conformal_leaf` | `bla.rs`, line 88 | The arm lists `Mbar` and `BurningShip`, which never reach it | 1 | reported |
+| `times`, `plus`, `over` | `user_orbit.rs`, lines 593 to 620 | They repeat complex arithmetic that `Lanes::zip` with `Complex::mul` and `Complex::add` offers. They may exist for speed, so check the generated code or benchmark deep zoom of user formulas before replacing them | 30 | read |
+
+### The zoom engine
+
+`zoom/`, `viewport.rs` and `bigfixed.rs`.
+
+| Item | Where in `zoom/` | What | Lines |
+| --- | --- | --- | --- |
+| Retry loops | `mod.rs` lines 1405 to 1635 | `render_btrace_with_retry` and `render_full_aux_with_retry` share the three-attempt loop and differ only in the render body. One function taking the body as a closure | 60 |
+| Coloring resolvers | `mod.rs` lines 789 to 1081 | `resolve_pixels` equals `resolve_row_range_inner(0, height)` apart from its `IterPlus` branches, and `color_one` in `resolve_dirty_lines_inner` is a third copy of the per-pixel dispatch. The two `IterPlus` branches (836 to 910) restate `color_sample` without a recorded measurement: share them only after benchmarking the Aux + DE row. Keep the measured full-resolve fallback for `discrete_zero_phase` | 55, then 65 |
+| Reset blocks | `mod.rs`, `cooperative.rs` | The same 12-line reset in `set_spec`, `set_config` and `invalidate`, and subsets of it in `set_max_iterations` and `resize`. Three flags reset together 9 more times. The keyframe and average epilogue twice (1940 to 1962, 2387 to 2412). The axis-plan reset in `mod.rs` 1809 to 1824 and `cooperative.rs` 94 to 109. Keep each site's exact set of fields | 110 |
+| Aux rows | `mod.rs` 1583 to 1605, `scheduler.rs` 296 to 321 and 388 to 413 | Three copies of the row evaluation with auxiliary output, differing in the column list. Leave `refine.rs` alone | 45 |
+| Span copies | `transfer.rs` lines 113 to 325 | Six copies of the row-span copy. One generic function over the element type. The 4K band thresholds were tuned in `237e99e`: run `./dev bench full` | 60 |
+| Pool checks | `worker_pool.rs` 318 to 382, `serial_pool.rs` 60 to 118 | The same bounds checks and serial loop. One safe function that both call | 50 |
+| Frame setup | `mod.rs`, `cooperative.rs`, `orbit_worker.rs` | The perturbation scale four times, the perturbation test three times, the rotated origin shift twice, `build_pixel_evaluator` building `Standard` twice, a one-caller wrapper | 45 |
+| Orbit jobs | `orbit_worker.rs` lines 199 to 296 | Three `submit_*` methods with the same opening | 50 |
+| Deadlines | `scheduler.rs`, `cols.rs`, `refine.rs` | The same deadline test eight times, and the row-slicing loop of `refine.rs` twice | 35 |
+| Gap fill | `transfer.rs` lines 414 to 470 | One block four times, five auxiliary planes filled by hand | 25 |
+| Viewport | `viewport.rs` lines 301 to 440 | The precision upgrade four times, the scale clamp twice. Precise centers stay exact if the operations and their order stay | 50 |
+| BigFixed signs | `bigfixed.rs` lines 501 to 583 | `sub_into` is `add_into` with the sign flipped, and `sub_to_f64` repeats the sign handling. The reference orbit uses them, so run a deep-zoom benchmark | 30 |
+
+### Filters, palettes and the formula compiler
+
+`formula_compiler/real.rs` is out of scope: it is kept by a measured decision.
+
+| Item | Where | What | Lines |
+| --- | --- | --- | --- |
+| Rotation | `filters/rotate.rs` 185 to 273, `filters/mod.rs` 1203 to 1263 | `rotate_image_bilinear` and `rotate_image_bicubic` differ only in the sampling function. One generic function. Then choose the source and sampler once instead of four calls | 75 |
+| Motion blur | `filters/motion_blur.rs` 131 to 346 | `step_toward_last_src_timed` repeats the second half of `apply_image_timed`, and the accumulator fill appears five times. Keep the fused pass | 80 |
+| Finite values | `edge`, `threed`, `starfield`, `stereogram`, `emboss`, `antialias`, `motion_blur`, `filters/mod.rs` | `if x.is_finite() { x } else { d }` about 20 times. One `finite_or` helper | 60 |
+| Filter preamble | `edge.rs` 86 to 94, `threed.rs` 50 to 58, five length guards | The log-height fallback twice and the length guard five times. Methods on `SampleBufferView` | 20 |
+| Bilinear blend | `rotate.rs` 110 to 130, `dynamic_res.rs` 150 to 171 | The same integer four-tap blend. One function, bit-identical | 18 |
+| Filter traits | `filters/` | `SampleFilter` and `ImageFilter` are used as types only in one test. The pipeline calls the methods directly. Plain methods instead of traits | 40 |
+| Coloring modes | `palette/transfer.rs` | `next()` three times, `from_shortname` twice, `TrueColorMode::index` can be `self as usize`, and the smooth-log formula and reflection test shared by `palette_position` and `color_sample`. Also the "scale channels, round, clamp" step in de-shading, `edge.rs` and `threed.rs` | 55 |
+| Ramps | `palette/lut.rs` 229 to 255 and 456 to 471, `generate.rs` 287 to 326 | Palette ramps built three times. The differences give the same bits | 35 |
+| XaoS palettes | `palette/generate.rs` 134 to 242, `transfer.rs` 669 to 690 | Five random colour draws written out, two branches of algorithm 0 that differ in bounds, and two HSV conversions with one core. Keep the draw order and XaoS's wrapping of bright colors | 43 |
+| Taylor | `formula_compiler/taylor.rs` 856 to 860 and 945 to 949 | One closure twice | 8 |
+| Zero powers (read) | `derivative` in `formula_compiler/ir.rs`, line 318 | The arm `Op::Powi(x, 0) => at(x).1.and(None)` always gives `None`, and lowering never produces a zero power. Write `None`, or remove the arm if the `match` stays complete | 1 |
+| Folding (read) | `Builder::fold` in `formula_compiler/ir.rs`, line 521 | Tests for `Constant`, `Input` and `Random` twice, once before and once inside the `match` | 3 |
+
+### Session, scenes, files and scripts
+
+**No setting table (read by the agent, reported here).** The [complexity register](guided-code-review-and-rust-learning.md#complexity-register) row on `SessionState` suspected each setting is written out everywhere. A trace of three settings found about 9 hand-written places per scene setting in the core: 3 in the scene dictionary, 4 in the URL code, 1 in the XaoS importer and 1 in undo. Recording, XaoS import output and scripting already go through the scene dictionary. What remains is three formats with different contracts: scenes are strict and report errors, URLs are lenient and frozen, and XaoS files follow XaoS. One table could cover only about half the scene keys and would save 50 to 80 lines. Exhaustive destructuring (`let SessionState { a, b, .. } = state;` lists the fields, and removing the `..` makes the compiler reject a missing one) guards against a forgotten field better. `PaletteSettings::same_snapshot` already does it. The register row records this.
+
+| Item | Where | What | Lines |
+| --- | --- | --- | --- |
+| URL decoder | `nav/position_url.rs` 344 to 476 and 672 to 692 | 31 `Option` variables and nine copies of one parse-and-report pattern; the `edge`, `edge1` and `edge2` arms. A key map and one parse helper. The format stays. Changes one detail of output: see [small output changes](#small-output-changes-that-need-a-yes) | 70 |
+| Clock | `scripting/clock.rs` 417 to 715 | Five `schedule_*` functions with the same body, and the progress computation four times. Keep the `Sleep` test as it is | 60 |
+| Session helpers | `nav/session.rs` | "Update the open gesture" 11 times, `set_view` and `set_view_smooth` identical but for one flag, the palette rebuild four times, the all-dirty literal twice (keep its `iter_limit_changed` difference) | 60 |
+| Scene filters | `scene/dictionary.rs` 324 to 409 and 773 to 862 | Encoding and merging mirror each other filter by filter. A row per filter drives both. Key order must stay, so compare re-saved example files byte for byte | 50 |
+| Config | `nav/config.rs` 501 to 640 | The bookmark flush four times, the empty-list handling twice | 25 |
+
+### Helpers written more than once
+
+| Helper | Copies | Lines |
+| --- | --- | --- |
+| `SplitMix64` random numbers | `filters/stereogram.rs`, `starfield.rs`, `palette/generate.rs`, `formula_compiler/math.rs`, `nav/autopilot.rs`, and tests in `nav/position_url.rs` and `scene/tests.rs`. The algorithm is the same, so one crate-private version gives the same numbers | 55 |
+| Hex colours | `palette/io.rs` 38 to 48, `scene/dictionary.rs` 960 to 968, `nav/position_url.rs` 567 to 577, `xaos_files/import.rs` 607 to 613, and one in the desktop crate. Five behaviors. One `hex_rgb` in `palette`, with each caller keeping its own handling of `#`. Two of the copies have the bug of [loose end 20](loose-ends.md#20-a-multi-byte-palette-colour-in-a-url-panics), so fix that first: its fix can be this shared parser. Changes one accepted input: see [small output changes](#small-output-changes-that-need-a-yes) | 20 |
+| TOML strings | `palette/io.rs` 126 to 209, `nav/config.rs` 807 to 900 | Two parsers with different escape rules. Optional, and a [small output change](#small-output-changes-that-need-a-yes) | 50 |
+
+### Tests
+
+Do these last. This plan relies on the tests, so removing one comes after the code it guards has stopped moving. Before deleting a test as covered by another, plant a mistake in the code it guards and see that the remaining test fails.
+
+About 400 lines (reported):
+
+- **`zoom/tests.rs` (150):** 19 coloring literals, 18 configuration literals, one grid comparison twice.
+- **`filters/mod.rs`, `stereogram.rs` (70):** `SampleBufferView` built inline eight times next to a helper that could take sizes.
+- **`fractal/tests.rs` (180):**
+  - `simd_4_pixels_matches_scalar_grid` (lines 34 to 66) is covered by `mandelbrot_groups_detect_cycles_like_single_points` and `single_points_match_groups_at_any_iteration_limit`.
+  - The lane half of `all_32_formulas_marked_implemented_and_simd_matches_scalar` (592 to 648) is covered by `single_points_match_groups_at_any_iteration_limit`. Move its smooth-fraction range check there.
+  - `phase1_deep_zoom_1e200_general_formulas_match_bigfixed` (1593 to 1643) becomes four rows of `perturbation_and_bla_match_bigfixed` (1144 to 1247).
+  - Nine `FractalSpec` literals can use one helper.
+  - Keep `xaos_reference_parity_all_32_formulas`: its closures are independent oracles.
+
+## Experiments that change pixels
+
+These two would remove about 2,000 lines between them, and both change what deep zoom draws. The engine follow-ups' rule that samples must not change doesn't hold for them, so they have conditions of their own.
+
+- **Separately.** Each runs in its own commits, after the refactor it builds on has landed.
+- **Accuracy.** Compare with exact arithmetic on the same views before and after, for every formula the change reaches, in parameter and Julia mode, at each tested depth. Record for both versions how many points have a different iteration count from exact arithmetic and the largest difference in the smooth value. Accept only if no row is worse than the unchanged code.
+- **Speed.** The deep rows of `./dev bench` must not be slower, by the follow-ups' method.
+- **Eyes.** The maintainer looks at a few deep views before and after. Give the build and the URLs.
+- **Record the result here, pass or fail, with the numbers.** A failed experiment is closed with its failing case written down.
+
+### Can the rescaled loops go?
+
+The rescaled functions add up to about 1,400 lines (`evaluate_4_samples_rescaled`, `finish_2_lanes_rescaled`, `trace_rescaled`, `trace_general_rescaled`, `trace_with_aux_rescaled`, `trace_with_de_rescaled`, their cold paths, `step_delta_rescaled` and `diffabs_scaled`). They exist because `|dz|²` underflows near `1e-162`, which breaks the re-centering test `|Z + dz|² < |dz|²`.
+
+The deep zoom of user formulas never rescales and matches exact arithmetic down to `1e-250` (`the_deepest_views_match_exact_arithmetic`, Julia sets included). It compares the larger of the real and imaginary parts instead of squared moduli (`size`, `user_orbit.rs` line 577), and its skip search compares sizes, not squares.
+
+**The experiment (not tried):** give the unscaled loops the same comparisons and run them below `1e-130`. Test against exact arithmetic for every built-in perturbation formula from `1e-130` to `1e-260`, the engine's limit, as the user formula tests do.
+
+- **Which pixels change.** A different comparison re-centers and skips at slightly different steps, which moves the last bits of a result. If the new comparison replaced the old one everywhere, every deep-zoom view would change, from `1e-13` down. To avoid that, make the comparison a constant parameter of the loop: squared moduli above `1e-130`, as today, and sizes below. Then only the views that the rescaled loops draw today change.
+- **What may have to stay.** `rescale_julia_de` handles the size of the distance derivative, not of `dz`.
+- **If it fails,** record the case. The rescaled loops are then merged, not deleted, in [step 5](#the-deep-zoom-loops-of-built-in-formulas).
+
+### One skip-table design
+
+**(Read, about 600 lines, not tried.)** `Jump` in `user_jumps.rs` is `BlaNode` in `bla.rs` with two more terms (`d dz dc` and `e dc²`). Both use the tolerance `1e-7`, the coefficient limit `1e140` and the merge shares 0.98 and 0.019. `JumpTable::find` is the same aligned search as `BlaTable::find_unscaled`. `FoldJump` does what `RealBlaTable` does for `Mbar` and Burning Ship, with derived bounds where `RealBlaTable` has a merge safety of 0.49. Building the built-in tables with `JumpTable` would remove most of `bla.rs`'s table code (lines 119 to 790).
+
+The costs: a jump is 96 bytes instead of 64, there is an extra multiply per skip, and pixels change at every depth, probably toward exact arithmetic. Do this after the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) are merged, when the table lookup sits in one place. This doesn't reopen the decision of 2026-12-23: built-in formulas keep their own steps.
+
+### Small output changes that need a yes
+
+These items are cleanups whose result differs in a detail that someone could observe. Each needs the maintainer's yes before it is done, gets its own commit, and names the change in the commit message.
+
+| Item | What changes |
+| --- | --- |
+| [I](#formula-kernels-and-deep-zoom-the-rest), Julia preview rows | The hand-written loops compute four-lane coordinates as `x0 + k*step` and the tail as `left + x*step`. `evaluate_row` computes them one way, so preview points move by an ulp (the smallest step between two `f64` values) |
+| [O](#formula-kernels-and-deep-zoom-the-rest), export rows | Possibly the same as item I. Check first |
+| [A](#the-step-of-each-formula), `init_sier` | `init_sier` (`geometric.rs` line 45) negates with `if pi < 0.0`, the auxiliary and trace copies use `pi.abs()`. They differ only for `-0.0`. Sharing makes the auxiliary copy follow the kernel |
+| [C](#the-step-of-each-formula), orbit overlay | The trace differs from the kernels in the escape test (`>=` against `!(<)`, only NaN differs), Mbar's `-2.0*zr*zi` against `(zi*zr)*-2.0`, Catseye's repeated check, Newton's test before the step, and how a pole ends the trace. These are overlay positions, not pixels, and sharing makes them agree with the render |
+| [URL decoder](#session-scenes-files-and-scripts) | When a URL has several invalid values, a different one may be reported first |
+| [Hex colours](#helpers-written-more-than-once) | The XaoS importer would stop accepting `+fffff`, which XaoS never writes |
+| [TOML strings](#helpers-written-more-than-once) | Unusual palette files would parse differently |
+
+## What stays
+
+- **The four-lane kernels of the formulas that gain from them:** measured [above](#the-step-of-each-formula).
+- **The deep zoom of user formulas** (`user_orbit.rs`, `user_jumps.rs`): not surveyed for reduction here. Its confidence work is in the [deep zoom confidence plan](user-formula-deep-zoom-confidence.md).
+- **Incremental pixel reuse:** measured at 0.85 ms down to under 0.08 ms per frame at 2560×1600, in the [performance plan](perturbation-and-hidpi-performance.md).
+- **The hand-written step of each built-in formula:** it is where the built-in deep zoom gets its speed.
+- **Separate reference orbits and smooth coloring for the two deep-zoom engines:** the built-in orbit doesn't need the user engine's Taylor coefficients, and `exterior_smooth_degree` and `exterior_smooth_ratio` differ on purpose.
+- **Row tiles and column bands in the scheduler,** and the solid-guess code of rows and columns: their neighbors and seams differ, so merging is a redesign. The complexity register asks for a benchmark of the layouts.
+- **The cooperative reset beside the native one:** different algorithms, and the cooperative one carries the complete-frame guarantee.
+- **The URL format, the XaoS importer and the known-key lists of the scene dictionary:** compatibility and XaoS semantics.
+- **The formula compiler's `match` over every operation:** a merged representation would lose the compiler's check that every operation is handled. The interpreter and the Taylor evaluator share no evaluation logic.
+- **`MandelbrotEvaluator` in `standard.rs`:** it follows XaoS's cycle check, which differs from the kernels'.
+- **`finalize_de_px` beside `distance_in_pixels`:** merging changes distances by an ulp.
+- **`taylor::reciprocal` beside `reciprocal_of`:** different starting values could change the last bits of reference constants.
+- **The `xaos_reference_parity_all_32_formulas` oracles.**
+
+## Checks
+
+For each item, its comparison test and the benchmarks named under it. Before handing a tier-2 section or an experiment back: `./dev check`, `./dev lint`, `./dev test --release`, `./dev bench`, `./dev web-check`, `./dev web-build` and `./dev docs`. Record the results under the item and update the status line.

@@ -5,7 +5,7 @@
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, and 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md).
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), and 20–22 on 2026-12-25 from the [code reduction survey](core-code-reduction.md).
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -28,6 +28,9 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [17](#17-the-julia-explorer-preview-can-freeze-the-interface) | The Julia Explorer preview can freeze the interface | Probable bug | Estimated, not measured |
 | [18](#18-saved-formulas-freeze-the-examples) | Saved formulas freeze the examples | Design | Seen in the maintainer's preferences |
 | [19](#19-the-tiled-export-tests-repeat-their-setup) | The tiled-export tests repeat their setup | Cleanup | Read in code |
+| [20](#20-a-multi-byte-palette-colour-in-a-url-panics) | A multi-byte palette colour in a URL panics | Bug | Reproduced in a test |
+| [21](#21-loading-a-url-resets-the-navigation-preferences) | Loading a URL resets the navigation preferences | Bug | Read in code, not seen in the app |
+| [22](#22-the-pointer-ignores-the-pseudo-3d-tilt) | The pointer ignores the pseudo-3D tilt | Difference from XaoS | Read in code, not seen in the app |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -201,3 +204,28 @@ The first change to the saved formulas writes the whole list, examples included,
 ## 19. The tiled-export tests repeat their setup
 
 Two tests in [tiled.rs](../../crates/xaos-desktop/src/export/tiled.rs) (lines 508 to 598 at `bcad8e7`) repeat about 25 lines of setup. Move it into a shared helper.
+
+## 20. A multi-byte palette colour in a URL panics
+
+`decode_position_url` checks a custom palette's colour with `h.len() != 6`, which counts bytes, and then slices it by bytes (`&h[0..2]` in [position_url.rs](../../crates/xaos-core/src/nav/position_url.rs), line 573 at `e34a205`). A colour like `aé123` is six bytes, so the check passes and the slice cuts `é` in half, which Rust refuses with a panic. A test decoding `?x=0&y=0&span=4&palette=custom:256:a%C3%A9123:` panicked there on 2026-12-25. Pasting such a URL into the studio would crash it. The colour parser in the desktop script runtime (`boa_runtime.rs`) slices the same way.
+
+**Suggested fix:** check the characters (`h.chars().all(|c| c.is_ascii_hexdigit())`) before slicing, or use the shared parser that the [code reduction plan](core-code-reduction.md#helpers-written-more-than-once) proposes. Add the URL above as a test.
+
+## 21. Loading a URL resets the navigation preferences
+
+`NavigationSettings` (left-drag panning, fixed-step zoom and its factor) is part of `SessionState`, and position URLs don't contain it. Pasting a URL or opening a bookmark calls `restore_state_with_history` with a state decoded on top of `SessionState::default()` (`app.rs`, `bookmarks_section.rs` and `view_section.rs` in the desktop crate), so the preferences return to their defaults until the preferences dialog pushes the saved values again. Undo also restores old values of them, because `same_snapshot` compares them. Opening a XaoS file already works around this in `files.rs` (line 156).
+
+**Suggested fix:** move `NavigationSettings` out of `SessionState` into the controller. Preferences are never part of a scene. Then remove the workaround in `files.rs`.
+
+## 22. The pointer ignores the pseudo-3D tilt
+
+With the pseudo-3D filter on, the image is drawn tilted by its elevation, but the studio converts pointer positions as if it weren't: `tools.rs`, `overlays.rs` and `app.rs` in the desktop crate apply only the rotation, with `effective_rotation_rad` about the screen centre. A click, a zoom box or an overlay would then sit on a different point from the one under the pointer. XaoS's 3D filter converts pointer positions through the tilt (`convertup` and `convertdown` in `3d.cpp`), as every XaoS filter does.
+
+The core already has the port. `CoordMapping` in [filters/mod.rs](../../crates/xaos-core/src/filters/mod.rs) describes each frame's buffers, and the filter stages and the render thread use it for that. Its pointer methods are called only by tests: `screen_to_render`, `render_to_screen`, the `screen_to_complex_offset` family, `render_complex_rect`, `FilterPipeline::last_mapping`, `screen_to_fractal` and `fractal_to_screen`, `rotate::screen_to_overscan` and `overscan_to_screen`, and the field `threed_sin_elev` (lines 617 to 763 and 868 to 927, and `rotate.rs` lines 39 to 85, at commit `e34a205`). The [image filter plan](complete/image-filter-pipeline.md) wrote them so that clicks and drags stay exact under rotation and 3D, and the [development guide](../development.md) says to convert coordinates through `CoordMapping`.
+
+**Suggested fix:**
+
+1. Check in the studio, with 3D on and a steep elevation, whether a click zooms toward the point under the pointer.
+2. If it doesn't, write a test of a round trip from screen to complex and back with 3D on.
+3. Route the studio's pointer conversions through the pipeline's mapping. That fixes 3D and removes the studio's own rotation code. `gui/render_thread.rs` lines 296 to 299 in the desktop crate re-implement `render_complex_rect` and should call it.
+4. If the maintainer decides the studio keeps its own conversion, the pointer methods above are dead code, about 285 lines, and go to the [code reduction plan](core-code-reduction.md#tier-1-dead-code).

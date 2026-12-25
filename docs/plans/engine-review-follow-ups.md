@@ -3,7 +3,7 @@
 - **Date:** 2026-12-24
 - **Status:** Planned (nothing here is started)
 - **Baseline commit:** `bcad8e7` on `user-formula-compiler`
-- **Scope:** What the [review of the formula branch](complete/user-formula-compiler.md#review-before-merging) found in the calculation engine: `fractal/`, `zoom/` and the formula compiler. None of it blocks the merge. Some of it is older than the branch and was only noticed now.
+- **Scope:** What the [review of the formula branch](complete/user-formula-compiler.md#review-before-merging) found in the calculation engine: `fractal/`, `zoom/` and the formula compiler. None of it blocks the merge. Some of it is older than the branch and was only noticed now. Its duplicated and dead code moved to the [code reduction plan](core-code-reduction.md) on 2026-12-25.
 
 ## Contents
 
@@ -14,7 +14,6 @@
 - [A placeholder formula in user formula orbits](#a-placeholder-formula-in-user-formula-orbits)
 - [Eight lanes as a stand-in for a property](#eight-lanes-as-a-stand-in-for-a-property)
 - [Fragile spots in user formula orbits](#fragile-spots-in-user-formula-orbits)
-- [Duplicated and dead code](#duplicated-and-dead-code)
 - [Missing tests](#missing-tests)
 - [Stale comments](#stale-comments)
 - [Checks](#checks)
@@ -128,22 +127,6 @@ Neither is a bug today.
 
 - **`compute_for_formula` returns `None` for two reasons (reported).** In [orbit.rs](../../crates/xaos-core/src/fractal/orbit.rs) (line 444), `None` means cancelled or that `UserOrbit::new` could not build the formula. One caller unwraps it (`zoom/orbit_worker.rs`, line 460) and export would report "Render cancelled". Whether a formula has deep zoom is decided in `UserFormula::compile` with differences in both `z` and `c`, while `UserOrbit::new` builds programs with fewer differences. That is safe only while fewer differences can never make `TaylorProgram::build` fail. About 140,000 random frames in the review hit no panic, which supports it. Fix: either return a `Result` that tells the two apart, or add a test that for many formulas, deep zoom reported by `compile` implies that `UserOrbit::new` succeeds in both modes.
 - **A cancelled user formula orbit is left inconsistent (reported).** `UserOrbit::extend` in [user_orbit.rs](../../crates/xaos-core/src/fractal/user_orbit.rs) (lines 240 to 243) sets the length on cancel and leaves `steps`, the cycle and the jump tables stale. Every caller drops a cancelled orbit. Fix: a comment at the return that says so, or clearing the stale parts. Don't rebuild them there.
-
-## Duplicated and dead code
-
-Sizes are rough. Benchmark each one that touches a pixel loop.
-
-| Where | What | Lines saved | Grade |
-| --- | --- | --- | --- |
-| `RowBatch` (`zoom/rows.rs`, lines 39 to 135) and `ColBatch` (`zoom/cols.rs`, lines 53 to 150) | The same batch with x and y swapped. The branch had to make identical edits to both. One generic batch | about 85 | reported |
-| `export/tiled.rs` in the desktop crate (lines 204 to 236) | Splits rows into groups by hand and evaluates points past the edge of the tile. `PixelEvaluator::evaluate_row` does this and the engine already uses it | about 25 | reported, read in part |
-| `evaluate_sample`, `evaluate_4_samples` and `evaluate_8_samples` in `fractal/standard.rs` (lines 99 to 122) | Three wrappers around one generic function. `UserKernel` exposes the generic one | about 15 | read |
-| `start` in `fractal/standard.rs` (line 157) | Three special cases for a single lane. Finishing every active lane the same way may remove them. Look at this after the merge fix has changed the function | a few | reported |
-| `PixelEvaluator` in `fractal/mod.rs` (lines 1101 to 1330, older code) | The plain and the rotated case are written out in five methods. `user_points` in `groups.rs` shows a compact form | about 120 | reported |
-| `conformal_leaf` in `fractal/bla.rs` (line 89) | The arm lists `Mbar` and `BurningShip`, which never reach it | 1 | reported |
-| `times`, `plus` and `over` in `fractal/user_orbit.rs` (lines 593 to 620) | Repeat complex arithmetic that `Lanes::zip` with `Complex::mul` and `Complex::add` offers. They may exist for speed, so check the generated code or benchmark deep zoom of user formulas before replacing them | about 30 | read |
-| `derivative` in `formula_compiler/ir.rs` (line 318) | The arm `Op::Powi(x, 0) => at(x).1.and(None)` always gives `None`, and lowering never produces a zero power. Write `None`, or remove the arm if the `match` stays complete | 1 | read |
-| `Builder::fold` in `formula_compiler/ir.rs` | Tests for `Constant`, `Input` and `Random` twice, once before and once inside the `match` | 3 | read |
 
 ## Missing tests
 
