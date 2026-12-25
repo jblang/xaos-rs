@@ -2219,7 +2219,7 @@ mod tests {
             .unwrap();
         assert_eq!(session.state().formula, FormulaId::Phoenix);
         assert!(session.state().mode.is_julia());
-        assert_eq!(session.state().calculation.bailout_radius_sq, 256.0);
+        assert_eq!(session.state().calculation.bailout_radius_sq, 4.0);
 
         reg.dispatch_by_id("fractal.formula.burningship", &mut session)
             .unwrap();

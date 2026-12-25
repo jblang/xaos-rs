@@ -654,7 +654,7 @@ fn xaos_reference_parity_all_32_formulas() {
     let ref_mandel3 = |cx: f64, cy: f64| -> u32 {
         let (mut zr, mut zi) = (cx, cy);
         let mut rem = max_iter;
-        while zr * zr + zi * zi < 256.0 && rem > 0 {
+        while zr * zr + zi * zi < 4.0 && rem > 0 {
             let rp = zr * zr;
             let ip = zi * zi;
             let nr = zr * (rp - 3.0 * ip) + cx;
@@ -669,7 +669,7 @@ fn xaos_reference_parity_all_32_formulas() {
     let ref_burning_ship = |cx: f64, cy: f64| -> u32 {
         let (mut zr, mut zi) = (cx, cy);
         let mut rem = max_iter;
-        while zr * zr + zi * zi < 256.0 && rem > 0 {
+        while zr * zr + zi * zi < 4.0 && rem > 0 {
             let ar = zr.abs();
             let ai = zi.abs();
             let nr = ar * ar - ai * ai + cx;
@@ -684,7 +684,7 @@ fn xaos_reference_parity_all_32_formulas() {
     let ref_mbar = |cx: f64, cy: f64| -> u32 {
         let (mut zr, mut zi) = (cx, cy);
         let mut rem = max_iter;
-        while zr * zr + zi * zi < 256.0 && rem > 0 {
+        while zr * zr + zi * zi < 4.0 && rem > 0 {
             let nr = zr * zr - zi * zi + cx;
             let ni = -2.0 * zr * zi + cy;
             zr = nr;
@@ -722,7 +722,7 @@ fn xaos_reference_parity_all_32_formulas() {
         let (pr, pi) = (0.56667, -0.5);
         let (mut zpr, mut zpi) = (0.0, 0.0);
         let mut rem = max_iter;
-        while zr * zr + zi * zi < 256.0 && rem > 0 {
+        while zr * zr + zi * zi < 4.0 && rem > 0 {
             let nr = zr * zr - zi * zi + pr + pi * zpr;
             let ni = 2.0 * zr * zi + pi * zpi;
             zpr = zr;

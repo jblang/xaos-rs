@@ -1130,6 +1130,7 @@ fn distance_estimation_accuracy_perturbation_parity_and_deep_zoom() {
     ] {
         let mut spec = FractalSpec::for_formula(id);
         spec.max_iterations = 200;
+        spec.bailout_sq = 256.0;
         let se = FormulaEvaluator::from_spec(&spec, 0.0);
         let cx = BigFixed::from_f64(cx_f, 2);
         let cy = BigFixed::from_f64(cy_f, 2);

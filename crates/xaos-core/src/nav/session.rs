@@ -39,7 +39,8 @@ pub const DEFAULT_MAX_ITER_CAP: u32 = 50_000;
 /// The highest iteration limit from any source. Deep zooms reserve memory for every iteration,
 /// so a link or file with an absurd limit could otherwise exhaust it.
 pub const MAX_ITERATION_LIMIT: u32 = 2_000_000;
-pub const DEFAULT_BAILOUT_RADIUS_SQ: f64 = 256.0;
+/// As in XaoS. Position URLs have their own default.
+pub const DEFAULT_BAILOUT_RADIUS_SQ: f64 = 4.0;
 pub const DEFAULT_PALETTE_CYCLE_SPEED: f32 = 18.0;
 pub const MIN_ITER_MULTIPLIER: f64 = 0.25;
 pub const MAX_ITER_MULTIPLIER: f64 = 8.0;
@@ -1250,8 +1251,8 @@ impl SessionController {
 
     /// Selects the active fractal formula with its own viewport, mode and bailout.
     ///
-    /// XaoS keeps the bailout, but there it starts at 4, which suits every formula. Here it
-    /// starts at 256, where Barnsley 1 is black.
+    /// XaoS keeps the bailout. Older links and scenes often have 256, where Barnsley 1 is black,
+    /// so here every formula starts with its own.
     pub fn set_formula(&mut self, formula: impl Into<Formula>) {
         let formula = formula.into();
         let meta = formula.meta();

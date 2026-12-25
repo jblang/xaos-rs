@@ -28,7 +28,11 @@ use crate::palette::{
 };
 use crate::viewport::Viewport;
 
-use super::{SessionState, DEFAULT_BAILOUT_RADIUS_SQ, MAX_ITERATION_LIMIT};
+use super::{SessionState, MAX_ITERATION_LIMIT};
+
+/// The bailout of a URL that doesn't give one. It was the default of the studio when the first
+/// links were made, and has to stay so that they keep their picture.
+const URL_BAILOUT_RADIUS_SQ: f64 = 256.0;
 
 /// Default base URL for encoded shareable fractal positions.
 pub const DEFAULT_POSITION_URL_BASE: &str = "https://xaos.app/";
@@ -152,7 +156,7 @@ pub fn encode_position_url_with_base(base: &str, state: &SessionState) -> String
     } else if (state.calculation.iter_multiplier - 1.0).abs() > 1e-6 {
         params.push(("itermul", format!("{:.6}", state.calculation.iter_multiplier)));
     }
-    if (state.calculation.bailout_radius_sq - DEFAULT_BAILOUT_RADIUS_SQ).abs() > 1e-9 {
+    if (state.calculation.bailout_radius_sq - URL_BAILOUT_RADIUS_SQ).abs() > 1e-9 {
         params.push(("bailout", format!("{:.8}", state.calculation.bailout_radius_sq)));
     }
     if !state.calculation.use_periodicity {
@@ -549,11 +553,9 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
             state.calculation.iter_multiplier = im.clamp(0.25, 8.0);
         }
     }
-    if let Some(b) = bailout {
-        if b.is_finite() && b >= 0.0 {
-            state.calculation.bailout_radius_sq = b;
-        }
-    }
+    state.calculation.bailout_radius_sq = bailout
+        .filter(|b| b.is_finite() && *b >= 0.0)
+        .unwrap_or(URL_BAILOUT_RADIUS_SQ);
 
     let preset_count = TrueColorPalette::presets().len().max(1);
     if let Some(pal) = palette_str {
@@ -771,7 +773,7 @@ mod tests {
         let fresh = SessionState::default();
         assert!(!fresh.palette.smooth_coloring);
         let url = encode_position_url(&fresh);
-        assert!(!url.contains("out="));
+        assert!(!url.contains("&out="));
         let round_trip = decode_position_url(&url).unwrap();
         assert_eq!(round_trip.palette.coloring, fresh.palette.coloring);
         assert!(!round_trip.palette.smooth_coloring);
@@ -784,6 +786,18 @@ mod tests {
         let round_trip = decode_position_url(&url).unwrap();
         assert_eq!(round_trip.palette.coloring, smooth.palette.coloring);
         assert!(round_trip.palette.smooth_coloring);
+    }
+
+    #[test]
+    fn links_without_a_bailout_keep_the_one_they_were_made_with() {
+        let old = decode_position_url("https://xaos.app/?x=-0.75&y=0&span=2.5").unwrap();
+        assert_eq!(old.calculation.bailout_radius_sq, 256.0);
+        for bailout in [SessionState::default().calculation.bailout_radius_sq, 256.0] {
+            let mut state = SessionState::default();
+            state.calculation.bailout_radius_sq = bailout;
+            let copy = decode_position_url(&encode_position_url(&state)).unwrap();
+            assert_eq!(copy.calculation.bailout_radius_sq, bailout);
+        }
     }
 
     struct SplitMix64(u64);
