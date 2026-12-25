@@ -25,7 +25,7 @@ use std::fmt;
 use std::hash::{BuildHasher, RandomState};
 
 use xaos_core::filters::{AntialiasMode, EdgeMode, FilterId, RotateMode};
-use xaos_core::fractal::{FormulaId, PlaneTransform};
+use xaos_core::fractal::{Formula, FormulaId, PlaneTransform};
 use xaos_core::nav::{encode_position_url, SessionController};
 use xaos_core::palette::{InterpolationSpace, PaletteAlgorithm};
 use xaos_core::time::Instant;
@@ -1438,7 +1438,7 @@ impl CommandRegistry {
             reg.register(item)
                 .expect("built-in command registry must be valid");
         }
-        let user_meta = SessionController::new().user_formula().meta();
+        let user_meta = Formula::default_user().meta();
         let formulas = FormulaId::ALL
             .map(|id| (id.meta(), Command::SetFormula(id)))
             .into_iter()

@@ -102,7 +102,8 @@ impl FormulaInspectorSection {
     ) {
         let mut built = 0usize;
         let mut missing_more = false;
-        let palette = TrueColorPalette::xaos_default();
+        // Built only when a thumbnail is missing, which is rare after the first frames.
+        let mut palette = None;
 
         let formulas = FormulaId::ALL.map(Formula::from).into_iter();
         for formula in formulas.chain([user_formula]) {
@@ -118,7 +119,13 @@ impl FormulaInspectorSection {
                 missing_more = true;
                 break;
             }
-            let pixels = render_formula_thumbnail(&formula, width, height, 64, &palette);
+            let pixels = render_formula_thumbnail(
+                &formula,
+                width,
+                height,
+                64,
+                palette.get_or_insert_with(TrueColorPalette::xaos_default),
+            );
             pack_truecolor_to_rgba(&pixels, &mut self.rgba_scratch);
             let image = egui::ColorImage::from_rgba_unmultiplied(
                 [width, height],

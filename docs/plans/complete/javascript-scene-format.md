@@ -41,7 +41,7 @@ The pull request into `main` lets CI check Linux and Windows.
 
 ### Moved elsewhere
 
-- **Merging the formula branch:** what to resolve and check is in the [formula compiler plan](../user-formula-compiler.md#merging-the-branch).
+- **Merging the formula branch:** what to resolve and check is in the [formula compiler plan](user-formula-compiler.md#merging-the-branch).
 - **Eased motion and the endless zoom:** loose ends [14](../loose-ends.md#14-eased-motion-hasnt-been-compared-with-xaos) and [15](../loose-ends.md#15-the-animations-tutorial-doesnt-show-the-endless-zoom).
 - **Script bindings:** they stay in the desktop crate until [phase 1 of the embeddable canvas](../embeddable-canvas.md#implementation-phases) moves them.
 

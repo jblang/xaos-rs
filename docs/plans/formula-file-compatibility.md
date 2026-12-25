@@ -1,8 +1,8 @@
 # Formula file compatibility
 
-- **Status:** Planned (follows the [user formula compiler](user-formula-compiler.md) and the [browser platform](browser-platform.md); has [open questions](#open-questions))
+- **Status:** Planned (follows the [user formula compiler](complete/user-formula-compiler.md) and the [browser platform](browser-platform.md); has [open questions](#open-questions))
 - **XaoS references:** None (XaoS has only inline formulas)
-- **Dependencies:** [User formula compiler](user-formula-compiler.md) (`FormulaIr`, state and editor), [browser platform](browser-platform.md) (opening files in the browser), [coloring](complete/coloring-modes-and-palette-system.md)
+- **Dependencies:** [User formula compiler](complete/user-formula-compiler.md) (`FormulaIr`, state and editor), [browser platform](browser-platform.md) (opening files in the browser), [coloring](complete/coloring-modes-and-palette-system.md)
 - **Other references:** [Gnofract 4D](https://github.com/fract4d/gnofract4d), whose `fract4d_compiler` reads the same kinds of file
 
 ## Goal

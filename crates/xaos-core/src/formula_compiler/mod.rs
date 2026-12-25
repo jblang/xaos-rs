@@ -24,7 +24,7 @@
 //!
 //! Text becomes tokens ([`lexer`]), a syntax tree ([`parser`]), a typed intermediate
 //! representation ([`ir`]) and finally a program for the interpreter ([`vm`]). The
-//! [plan](../../../../docs/plans/user-formula-compiler.md) describes the language and
+//! [plan](../../../../docs/plans/complete/user-formula-compiler.md) describes the language and
 //! how it differs from upstream.
 
 mod error;
@@ -69,6 +69,8 @@ pub struct UserFormula {
     start: Option<Program>,
     /// `None` if there is no `start`.
     start_ir: Option<FormulaIr>,
+    /// The value of `start` if it is a constant, which saves running it for every group.
+    start_constant: Option<Complex>,
     deep_zoom: bool,
     /// Only polynomials have it.
     slopes: Option<Slopes>,
@@ -107,9 +109,13 @@ impl UserFormula {
         let differences = Differences { z: true, c: true };
         // Zero to a negative power is zero here, which has no useful difference. If orbits
         // begin there, all pixels would have to be computed directly.
-        let begins_at_zero = start_ir.as_ref().is_some_and(|ir| {
-            matches!(ir.values()[ir.result() as usize].op, Op::Constant(c) if c == Complex::ZERO)
+        let start_constant = start_ir.as_ref().and_then(|ir| {
+            let Op::Constant(c) = ir.values()[ir.result() as usize].op else {
+                return None;
+            };
+            Some(c)
         });
+        let begins_at_zero = start_constant == Some(Complex::ZERO);
         let negative_power = |v: &ir::Value| matches!(v.op, Op::Powi(_, power) if power < 0);
         let deep_zoom = !(begins_at_zero && ir.values().iter().any(negative_power))
             && TaylorProgram::new(&ir, differences).is_some()
@@ -125,6 +131,7 @@ impl UserFormula {
             step,
             start,
             start_ir,
+            start_constant,
             deep_zoom,
             slopes,
             start_slopes,
@@ -181,9 +188,10 @@ impl UserFormula {
 
     /// The first value of each orbit, given the default starting value and `c`.
     pub fn start<const L: usize>(&self, default: Lanes<L>, c: Lanes<L>) -> Lanes<L> {
-        match &self.start {
-            Some(program) => program.evaluate(default, default, c, Lanes::ZERO, 0),
-            None => default,
+        match (&self.start, self.start_constant) {
+            (_, Some(value)) => Lanes::splat(value),
+            (Some(program), None) => program.evaluate(default, default, c, Lanes::ZERO, 0),
+            (None, None) => default,
         }
     }
 

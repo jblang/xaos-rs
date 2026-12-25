@@ -18,7 +18,7 @@
 
 //! The active formula: one of the built-in formulas or one written by the user.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::formula_compiler::{FormulaError, UserFormula};
 use crate::viewport::Viewport;
@@ -39,6 +39,17 @@ impl Formula {
     /// Compiles a user formula from its text.
     pub fn user(formula: &str, initial: &str) -> Result<Self, FormulaError> {
         UserFormula::compile(formula, initial).map(|f| Self::User(Arc::new(f)))
+    }
+
+    /// The default user formula, compiled once. Cloning it copies a pointer.
+    pub fn default_user() -> Self {
+        static DEFAULT: OnceLock<Formula> = OnceLock::new();
+        DEFAULT
+            .get_or_init(|| {
+                Self::user(UserFormula::DEFAULT_FORMULA, UserFormula::DEFAULT_INITIAL)
+                    .expect("the default formula compiles")
+            })
+            .clone()
     }
 
     /// Reads a formula stored by name. Missing text of a user formula gets its default.
@@ -270,14 +281,18 @@ mod tests {
     fn user_formula_frame_speed() {
         use std::time::Instant;
         let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
-        for (formula, x, y) in [
+        for (initial, formula, x, y) in [
             ("z^2+c", -0.7436, 0.1318),
             ("z^3+c", 0.4, 0.6),
             (UserFormula::DEFAULT_FORMULA, -1.755, -0.03),
             ("(z^5)+((0.8+0.4i)*(z^4))+z+c", 0.3, 0.4),
             ("sin(z)+c", 0.8, 0.7),
-        ] {
-            let mut spec = spec(user(formula, ""), FractalMode::Parameter);
+        ]
+        .into_iter()
+        // A blank initial value and `0`, the default, take different paths.
+        .flat_map(|(formula, x, y)| [("", formula, x, y), ("0", formula, x, y)])
+        {
+            let mut spec = spec(user(formula, initial), FractalMode::Parameter);
             spec.max_iterations = 500;
             let mut viewport = spec.formula.default_viewport();
             let palette = TrueColorPalette::xaos_default();
@@ -299,7 +314,7 @@ mod tests {
                 zoom += ms(t);
             }
             println!(
-                "{formula:32} full {full:6.2} ms  zoom {:6.2} ms/frame  {} pixels/frame",
+                "{formula:32} {initial:1} full {full:6.2} ms  zoom {:6.2} ms/frame  {} pixels/frame",
                 zoom / 90.0,
                 evaluated / 90
             );
@@ -457,6 +472,26 @@ mod tests {
         session.set_formula(session.user_formula());
         session.next_formula();
         assert_eq!(session.state().formula, FormulaId::Mandel);
+    }
+
+    #[test]
+    fn opening_a_scene_remembers_the_user_formula() {
+        let mut session = SessionController::new();
+        session.set_formula(user("z^3+c", "0"));
+        // The default state has a built-in formula.
+        session.apply_scene("Open", SessionState::default());
+        assert!(session.state().formula.as_user().is_none());
+        assert_eq!(session.user_formula(), user("z^3+c", "0"));
+    }
+
+    #[test]
+    fn the_default_user_formula_is_compiled_once() {
+        let a = SessionController::new().user_formula();
+        let b = SessionController::new().user_formula();
+        let (Formula::User(a), Formula::User(b)) = (a, b) else {
+            panic!("the default is a user formula");
+        };
+        assert!(Arc::ptr_eq(&a, &b));
     }
 
     #[test]

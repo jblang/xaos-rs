@@ -3,7 +3,7 @@
 - **Date:** 2026-12-24
 - **Status:** Planned (nothing here is started)
 - **Baseline commit:** `bcad8e7` on `user-formula-compiler`
-- **Scope:** What the [review of the formula branch](user-formula-compiler.md#review-before-merging) found in the calculation engine: `fractal/`, `zoom/` and the formula compiler. None of it blocks the merge. Some of it is older than the branch and was only noticed now.
+- **Scope:** What the [review of the formula branch](complete/user-formula-compiler.md#review-before-merging) found in the calculation engine: `fractal/`, `zoom/` and the formula compiler. None of it blocks the merge. Some of it is older than the branch and was only noticed now.
 
 ## Contents
 
@@ -21,7 +21,7 @@
 
 ## How to work from this plan
 
-The rules in the [merge fixes](user-formula-compiler.md#how-to-work-on-the-fixes) apply: test first, record every result under its item, don't widen the scope. Each item states its grade: ran, read or reported. Confirm a reported finding in the source before acting on it.
+The rules in the [merge fixes](complete/user-formula-compiler.md#how-to-work-on-the-fixes) apply: test first, record every result under its item, don't widen the scope. Each item states its grade: ran, read or reported. Confirm a reported finding in the source before acting on it.
 
 This plan touches the hottest code in the project, so it has rules of its own:
 
@@ -38,7 +38,7 @@ The items are independent. Line numbers refer to the baseline commit.
 
 **Grade:** ran. Older than the branch: `main` and the branch give the same numbers.
 
-**Problem:** with a squared bailout below 4, a point evaluated alone and the same point in a group of four can get different samples. The [merge fixes](user-formula-compiler.md#fix-mandelbrot-groups-at-low-bailouts) repair the fast Mandelbrot path without auxiliary data. These paths remain:
+**Problem:** with a squared bailout below 4, a point evaluated alone and the same point in a group of four can get different samples. The [merge fixes](complete/user-formula-compiler.md#fix-mandelbrot-groups-at-low-bailouts) repair the fast Mandelbrot path without auxiliary data. These paths remain:
 
 | Formula | Squared bailout | Start offset | Points of 19,200 that differ | With auxiliary data |
 | --- | --- | --- | --- | --- |
@@ -154,7 +154,7 @@ Sizes are rough. Benchmark each one that touches a pixel loop.
 ## Stale comments
 
 - **`fractal/groups.rs`, lines 21 to 23:** says built-in kernels work on four points. The fast Mandelbrot kernel works on eight on aarch64.
-- **`fractal/groups.rs`, line 51:** gives no reason for eight lanes on aarch64 only. The reason is in the [formula plan](user-formula-compiler.md#results). Put one sentence in the code.
+- **`fractal/groups.rs`, line 51:** gives no reason for eight lanes on aarch64 only. The reason is in the [formula plan](complete/user-formula-compiler.md#results). Put one sentence in the code.
 - **`fractal/bla.rs`, lines 319 and 320:** lists two of the five terms that a merge drops. The test beside it allows an error of `1e-7` times the length, so it would not notice the other three. Complete the comment, and consider a tighter test.
 - **`zoom/transfer.rs`, line 171:** the threshold was lowered to a bare `400_000`, while its sibling at line 278 stays at `1_000_000`. Name both constants and say why they differ, or make them equal if a benchmark shows no reason.
 - **`fractal/user_orbit.rs`, line 1183:** `exact_iterations` is described as "slow, for tests", but `evaluate_bigfixed_for_spec` in `orbit.rs` (line 317) calls it, and that function is public. Only tests call it today. Say what is true.
@@ -162,4 +162,4 @@ Sizes are rough. Benchmark each one that touches a pixel loop.
 
 ## Checks
 
-For each item, the tests and measurements named under it. Before handing the plan back: `./dev check`, `./dev lint`, `./dev test --release`, `./dev bench`, `./dev web-check`, `./dev web-build` and `./dev docs`. Give the maintainer the first two [manual checks](user-formula-compiler.md#merging-the-branch) to repeat, because this plan changes how built-in formulas are calculated. Record the results at the end of this file and update the status line.
+For each item, the tests and measurements named under it. Before handing the plan back: `./dev check`, `./dev lint`, `./dev test --release`, `./dev bench`, `./dev web-check`, `./dev web-build` and `./dev docs`. Give the maintainer the first two [manual checks](complete/user-formula-compiler.md#merging-the-branch) to repeat, because this plan changes how built-in formulas are calculated. Record the results at the end of this file and update the status line.

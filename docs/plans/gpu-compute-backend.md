@@ -3,7 +3,7 @@
 - **Status:** Planned (adaptive runtime scheduler with seamless CPU fallback)
 - **XaoS references:** None (new modern capability beyond upstream XaoS)
 - **Dependencies:** [Desktop studio and localization](complete/desktop-gui-and-i18n.md) (`eframe`/`egui_wgpu::RenderState`), [Formula engine and fractal library](complete/formula-engine-and-fractal-library.md) (32 formulas, 7 planes, perturbation/BLA), [Coloring modes and palettes](complete/coloring-modes-and-palette-system.md) (`FractalSample`, `SampleAux`, DE, palette LUTs), [Image filter pipeline](complete/image-filter-pipeline.md) (two-stage filter pipeline)
-- **Direct synergies:** [Offline rendering and export](complete/offline-rendering-and-export.md) (8K/16K tiled still & video export), [User formula compiler](user-formula-compiler.md) (future IR → WGSL backend), [Browser platform](browser-platform.md) (browser WebGPU sharing exact WGSL shaders)
+- **Direct synergies:** [Offline rendering and export](complete/offline-rendering-and-export.md) (8K/16K tiled still & video export), [User formula compiler](complete/user-formula-compiler.md) (future IR → WGSL backend), [Browser platform](browser-platform.md) (browser WebGPU sharing exact WGSL shaders)
 - **Target modules:** `crates/xaos-core` (pure-`std` pod views & parallel BLA builder), `crates/xaos-gpu/` (WGSL shaders, VRAM buffers, `HybridScheduler`), `crates/xaos-desktop/src/gui/` (`RenderBackend` + `egui_wgpu` integration)
 - **Cargo features:** `gpu-compute` on `xaos-desktop` (`xaos-core` remains 100% pure `std`)
 

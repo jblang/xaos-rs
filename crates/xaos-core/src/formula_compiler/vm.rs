@@ -275,13 +275,35 @@ impl Program {
         p: Lanes<L>,
         step: u32,
     ) -> Lanes<L> {
-        let mut m = Machine::<L, 256>::new(self, start, c);
+        // As in `iterate`: clearing 256 registers for every group of points costs more
+        // than evaluating a short initial value.
+        match self.registers {
+            0..=16 => self.evaluate_with::<L, 16>(start, z, c, p, step),
+            17..=64 => self.evaluate_with::<L, 64>(start, z, c, p, step),
+            _ => self.evaluate_with::<L, 256>(start, z, c, p, step),
+        }
+    }
+
+    pub(super) fn evaluate_with<const L: usize, const R: usize>(
+        &self,
+        start: Lanes<L>,
+        z: Lanes<L>,
+        c: Lanes<L>,
+        p: Lanes<L>,
+        step: u32,
+    ) -> Lanes<L> {
+        let mut m = Machine::<L, R>::new(self, start, c);
         m.regs[usize::from(REG_Z)] = z;
         m.regs[usize::from(REG_P)] = p;
         m.set_step(step);
         m.run(&self.setup);
         m.run(&self.body);
-        m.regs[usize::from(self.result)]
+        m.regs[usize::from(self.result) & (R - 1)]
+    }
+
+    #[cfg(test)]
+    pub(super) fn registers(&self) -> usize {
+        self.registers
     }
 
     /// Iterates from `z` until every lane escapes or `max_iterations` is reached.

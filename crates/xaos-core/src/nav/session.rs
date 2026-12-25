@@ -23,7 +23,6 @@ use core::f64::consts::{PI, TAU};
 
 use crate::bigfixed::BigFixed;
 use crate::filters::{FilterConfig, FilterId, RotateMode};
-use crate::formula_compiler::UserFormula;
 use crate::fractal::{Formula, FormulaId, FractalMode, FractalSpec, MandelbrotConfig, PlaneTransform};
 use crate::palette::{
     ColoringSpec, FractalSample, InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm,
@@ -1286,10 +1285,7 @@ impl SessionController {
         if self.state.formula.as_user().is_some() {
             return self.state.formula.clone();
         }
-        self.last_user_formula.clone().unwrap_or_else(|| {
-            Formula::user(UserFormula::DEFAULT_FORMULA, UserFormula::DEFAULT_INITIAL)
-                .expect("the default formula compiles")
-        })
+        self.last_user_formula.clone().unwrap_or_else(Formula::default_user)
     }
 
     /// Replaces the text of the active user formula and keeps the view, mode and all other
@@ -1843,6 +1839,7 @@ impl SessionController {
         let old_limit = self.effective_max_iterations();
         state.palette.preset_index %= self.presets.len();
         self.unwrapped_angle_rad = sync_rotation_fields(&mut state);
+        self.remember_user_formula();
         let old = std::mem::replace(&mut self.state, state);
         let new = &mut self.state;
 

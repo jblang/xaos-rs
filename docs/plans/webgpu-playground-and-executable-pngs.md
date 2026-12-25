@@ -18,7 +18,7 @@ Embed optional, versioned metadata chunks inside standard PNGs (completely invis
 | --- | --- | --- |
 | `xaos.scene` | `zTXt` (compressed) / `iTXt` | Lossless `.xaos.json` scene snapshot (full `BigFixed` decimal coordinates, formula, plane, palette, filters, `max_iterations`). |
 | `xaos.script` | `zTXt` (compressed) / `iTXt` | Optional `.js` animated tour or tutorial script. |
-| `xaos.formula` | `zTXt` (compressed) / `iTXt` | Optional inline source ([formula compiler plan](user-formula-compiler.md)) or file source ([formula file plan](formula-file-compatibility.md)). Once the compiler exists, embedded scenes will already carry inline formulas. |
+| `xaos.formula` | `zTXt` (compressed) / `iTXt` | Optional inline source ([formula compiler plan](complete/user-formula-compiler.md)) or file source ([formula file plan](formula-file-compatibility.md)). Once the compiler exists, embedded scenes will already carry inline formulas. |
 
 ### Security and sandboxing rules
 

@@ -3,7 +3,7 @@
 - **Date:** 2026-12-24
 - **Status:** Planned (nothing here is started)
 - **Baseline commit:** `bcad8e7` on `user-formula-compiler`
-- **Scope:** What the [review of the formula branch](user-formula-compiler.md#review-before-merging) found in the code that carries a user formula through files, links, scripts and the interface. None of it blocks the merge.
+- **Scope:** What the [review of the formula branch](complete/user-formula-compiler.md#review-before-merging) found in the code that carries a user formula through files, links, scripts and the interface. None of it blocks the merge.
 
 ## Contents
 
@@ -17,11 +17,12 @@
 - [Editor details](#editor-details)
 - [Duplicated code](#duplicated-code)
 - [Smaller items](#smaller-items)
+- [Deferred from the formula compiler](#deferred-from-the-formula-compiler)
 - [Checks](#checks)
 
 ## How to work from this plan
 
-The rules in the [merge fixes](user-formula-compiler.md#how-to-work-on-the-fixes) apply here too: test first, record results under each item, don't widen the scope, and leave window testing to the maintainer.
+The rules in the [merge fixes](complete/user-formula-compiler.md#how-to-work-on-the-fixes) apply here too: test first, record results under each item, don't widen the scope, and leave window testing to the maintainer.
 
 Two things differ:
 
@@ -150,6 +151,13 @@ Rough sizes from the second agent.
 - **`Formula::meta` scans the formula on every call.** For a user formula it calls `supports_periodicity` (`formula_compiler/mod.rs`, line 167), which walks the operations three times. The history list, the gallery and the heads-up display call `meta` every frame for a name. Compute the answer once in `UserFormula::compile` and store it, as `mirrors` and `deep_zoom` already are.
 - **The remembered formula is lost on restart.** It isn't in the preferences. See the decisions table.
 - **`selectFormula` in scripts always resets the bailout,** and the studio does so only with smooth coloring. `main` behaves the same for built-in formulas, so this is recorded and not a task.
+
+## Deferred from the formula compiler
+
+The [formula compiler plan](complete/user-formula-compiler.md) was archived with two items open. Neither blocks anything.
+
+- **Wider vectors on x86-64:** [step 6](complete/user-formula-compiler.md#wider-vectors-on-x86-64-step-6) needs an x86-64 machine to measure on.
+- **Native code:** [deferred](complete/user-formula-compiler.md#native-code) on 2026-12-23 because the interpreter is fast enough. The [code generator bakeoff](complete/user-formula-compiler.md#code-generator-bakeoff) records the options if it comes back.
 
 ## Checks
 

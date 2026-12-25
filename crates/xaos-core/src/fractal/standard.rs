@@ -128,14 +128,22 @@ impl MandelbrotEvaluator {
         c_im: [f64; L],
         check_periodicity: bool,
     ) -> [FractalSample; L] {
+        // An orbit can leave a circle of radius below 2 and come back, so the blocks of
+        // steps in `run` would miss escapes. Test every step instead. This path has no
+        // cycle detection, so points inside the set run to the limit.
+        if self.bailout_sq < 4.0 {
+            let max = self.max_iterations;
+            return std::array::from_fn(|lane| {
+                self.finish(c_re[lane], c_im[lane], c_re[lane], c_im[lane], max, max)
+                    .0
+            });
+        }
         let mut active = [true; L];
-        if self.bailout_sq >= 4.0 {
-            for lane in 0..L {
-                active[lane] = !is_in_main_cardioid_or_period2_bulb(c_re[lane], c_im[lane]);
-            }
-            if active == [false; L] {
-                return [FractalSample::interior(); L];
-            }
+        for lane in 0..L {
+            active[lane] = !is_in_main_cardioid_or_period2_bulb(c_re[lane], c_im[lane]);
+        }
+        if active == [false; L] {
+            return [FractalSample::interior(); L];
         }
         if check_periodicity {
             self.start::<L, true>(c_re, c_im, active)

@@ -2115,6 +2115,44 @@ fn single_points_match_groups_at_any_iteration_limit() {
 }
 
 #[test]
+fn mandelbrot_groups_match_single_points_at_low_bailouts() {
+    for (bailout_sq, max_iterations) in [(0.9, 251), (0.9, 200), (2.0, 251), (3.9, 500)] {
+        let eval = MandelbrotEvaluator::new(
+            MandelbrotConfig {
+                max_iterations,
+                bailout_radius_sq: bailout_sq,
+                use_periodicity: true,
+            },
+            1e-4,
+        );
+        for i in 0..2400 {
+            let (column, row) = (i % 20 * 8, i / 20);
+            let x: [f64; 8] =
+                std::array::from_fn(|lane| -2.0 + (column + lane) as f64 * (2.6 / 160.0));
+            let y = -1.2 + row as f64 * 0.02;
+            for check in [false, true] {
+                let one = x.map(|x| eval.evaluate_sample(x, y, check));
+                let eight = eval.evaluate_8_samples(x, [y; 8], check);
+                let four = [0, 4].map(|at| {
+                    eval.evaluate_4_samples(std::array::from_fn(|l| x[at + l]), [y; 4], check)
+                });
+                let ctx = format!("{bailout_sq} {max_iterations} {check} at {x:?}, {y}");
+                assert_eq!(one, eight, "{ctx}");
+                assert_eq!(one[..4], four[0], "{ctx}");
+                assert_eq!(one[4..], four[1], "{ctx}");
+            }
+        }
+    }
+    // -1 starts outside a circle of radius 0.95, then alternates between 0 and -1.
+    let mut spec = FractalSpec::for_formula(FormulaId::Mandel);
+    spec.bailout_sq = 0.9;
+    spec.max_iterations = 251;
+    let eval = FormulaEvaluator::from_spec(&spec, 1e-4);
+    assert!(!eval.evaluate_sample(-1.0, 0.0, false).is_interior());
+    assert!(!eval.evaluate_4_samples([-1.0; 4], [0.0; 4], false)[0].is_interior());
+}
+
+#[test]
 fn mandelbrot_groups_detect_cycles_like_single_points() {
     // Points near the boundary, where cycles take long to settle.
     let step = 3.0 / 400.0;

@@ -747,3 +747,36 @@ fn only_polynomials_have_derivatives() {
         assert_eq!(formula.supports_distance_estimation(), supported);
     }
 }
+
+#[test]
+fn initial_values_give_the_same_bits_with_any_number_of_registers() {
+    // Each distinct constant takes a register, so more terms need more registers.
+    for (terms, registers) in [(2, 0..=16), (10, 17..=64), (40, 65..=256)] {
+        let initial = (1..=terms)
+            .map(|k| format!("sin(c*{})", 1.0 + k as f64 / 100.0))
+            .collect::<Vec<_>>()
+            .join("+");
+        let f = UserFormula::compile("z^2+c", &initial).unwrap_or_else(|e| panic!("{e}"));
+        let program = f.start.as_ref().expect("an initial value");
+        assert!(
+            registers.contains(&program.registers()),
+            "{terms} terms: {}",
+            program.registers()
+        );
+        for ([_, _, re, im, _, _], _) in POINTS {
+            let c = Complex::new(re, im);
+            let expected = program
+                .evaluate_with::<1, 256>(one(re, im), one(re, im), one(re, im), Lanes::ZERO, 0)
+                .get(0);
+            assert_eq!(
+                f.start(one(re, im), one(re, im)).get(0),
+                expected,
+                "{terms}"
+            );
+            let four = f.start::<4>(Lanes::splat(c), Lanes::splat(c));
+            let eight = f.start::<8>(Lanes::splat(c), Lanes::splat(c));
+            assert!((0..4).all(|lane| four.get(lane) == expected), "{terms}");
+            assert!((0..8).all(|lane| eight.get(lane) == expected), "{terms}");
+        }
+    }
+}

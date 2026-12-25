@@ -71,7 +71,7 @@ Four architectural invariants govern the codebase:
 
 #### `formula_compiler/`: user formulas
 
-The [plan](plans/user-formula-compiler.md) covers native code and faster deep zoom, which do not exist yet.
+The [plan](plans/complete/user-formula-compiler.md) covers native code and faster deep zoom, which do not exist yet.
 
 | Path | Responsibility |
 | --- | --- |
