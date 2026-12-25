@@ -196,6 +196,22 @@ impl<'a> PerturbationEvaluator<'a> {
         self.finish_sample(dx_from_origin, dy_from_origin, res)
     }
 
+    /// Added for the comparison: what `evaluate_sample_with_aux` gets before rounding.
+    pub(super) fn end_of_orbit(&self, dx: f64, dy: f64) -> (u32, f64, f64, bool) {
+        let (d_re, d_im) = (dx - self.ref_offset_x, dy - self.ref_offset_y);
+        let (c_re, c_im, at) = if self.orbit.is_julia {
+            (0.0, 0.0, 0)
+        } else {
+            (d_re, d_im, 1)
+        };
+        if self.scale == 1.0 {
+            return self.trace_with_aux_unscaled(c_re, c_im, d_re, d_im, at, 0, false);
+        }
+        let s = 1.0 / self.scale;
+        let (cu_re, cu_im, u_re, u_im) = (c_re * s, c_im * s, d_re * s, d_im * s);
+        self.trace_with_aux_rescaled(c_re, c_im, cu_re, cu_im, u_re, u_im, at, 0, false)
+    }
+
     /// Evaluates one pixel while also returning the final orbit coordinates `(z, c)` for
     /// auxiliary coloring modes. Leaves the standard hot path untouched.
     #[inline]

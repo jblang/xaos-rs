@@ -250,6 +250,14 @@ impl Evaluators<'_> {
                 |e| full(e.trace_iterations(x, y)),
                 |e| full(e.trace_iterations(x, y)),
             );
+            let bits = |v: f64| if v.is_nan() { u64::MAX } else { v.to_bits() };
+            let full = |(iter, re, im, outlived)| (iter, bits(re), bits(im), outlived);
+            self.same(
+                "last z",
+                (x, y),
+                |e| full(e.end_of_orbit(x, y)),
+                |e| full(e.end_of_orbit(x, y)),
+            );
             self.same(
                 "aux",
                 (x, y),
@@ -289,15 +297,17 @@ impl Evaluators<'_> {
     }
 }
 
+fn grid(size: f64) -> Vec<Point> {
+    let at = |i: usize| (i as f64 / (SIDE / 2) as f64 - 1.0) * size;
+    (0..SIDE * SIDE)
+        .map(|i| (at(i % SIDE), at(i / SIDE)))
+        .collect()
+}
+
 fn compare_view(formula: PerturbFormula, julia: bool, center: &Big, mode: &FractalMode, size: f64) {
     // As in the engine, which rescales views below this size.
     let scale = if size < 1e-130 { size } else { 1.0 };
-    let grid: Vec<Point> = (0..SIDE * SIDE)
-        .map(|i| {
-            let at = |i: usize| (i as f64 / (SIDE / 2) as f64 - 1.0) * size;
-            (at(i % SIDE), at(i / SIDE))
-        })
-        .collect();
+    let grid = grid(size);
     let orbit = |offset: Point, iterations| {
         ReferenceOrbit::compute_for_formula(
             formula,
@@ -393,4 +403,143 @@ fn unscaled_loops_match_the_old_ones() {
 #[test]
 fn rescaled_loops_match_the_old_ones() {
     compare_formulas(&[1e-140, 1e-200, 1e-260]);
+}
+
+/// Orbits near a cycle through zero, which come back to their start while they are still very
+/// close to the reference. Then the loops rebase without leaving the rescaled numbers, or go
+/// back to them. The points never escape, so the last `z` after a few steps is what counts.
+#[test]
+fn deep_returns_to_the_start_match_the_old_loops() {
+    let limbs = BigFixed::required_frac_limbs(1e-300);
+    let exact = |v: f64| BigFixed::from_f64(v, limbs);
+    for formula in FORMULAS {
+        // The orbit of zero is `0, c, 0, ...` if `c^(p-1) = -1`.
+        let (re, im) = match formula {
+            PerturbFormula::Mandel3 => (0.0, 1.0),
+            PerturbFormula::Mandel5 | PerturbFormula::Mandel9 => continue,
+            _ => (-1.0, 0.0),
+        };
+        let julia = FractalMode::Julia {
+            seed_re: exact(re),
+            seed_im: exact(im),
+        };
+        for (name, mode, center, size, offset) in [
+            (
+                "parameter",
+                FractalMode::Parameter,
+                (re, im),
+                1e-140,
+                (4e-141, -3e-141),
+            ),
+            // The orbits come back to about `size^2`, so the reference has to be closer still.
+            (
+                "julia",
+                julia.clone(),
+                (0.0, 0.0),
+                1e-140,
+                (-1e-285, -1e-285),
+            ),
+            (
+                "julia, back to rescaled",
+                julia,
+                (0.0, 0.0),
+                1e-66,
+                (-1e-140, -1e-140),
+            ),
+        ] {
+            let (x, y) = (exact(center.0), exact(center.1));
+            let orbit = ReferenceOrbit::compute_for_formula(
+                formula,
+                &mode,
+                &x.add_f64(offset.0),
+                &y.add_f64(offset.1),
+                100,
+                256.0,
+                None,
+            )
+            .unwrap();
+            for iterations in 1..=8 {
+                let evaluators = Evaluators {
+                    label: format!("{formula:?}, {name}, {iterations} iterations"),
+                    orbit: &orbit,
+                    offset,
+                    scale: 1e-140,
+                    iterations,
+                    bailout_sq: 256.0,
+                };
+                evaluators.compare(&grid(size), size / 4.0);
+            }
+        }
+    }
+}
+
+/// Prints how long the old and the new loops take. Run it with
+/// `./dev test --release -p xaos-core --lib loop_times -- --ignored --nocapture`.
+#[test]
+#[ignore = "benchmark"]
+fn loop_times() {
+    println!("ns per point, old and new: one point, last z, distance, four points");
+    for size in [1e-40, 1e-180] {
+        for formula in FORMULAS {
+            let (center, [seed_re, seed_im]) = julia_center(formula);
+            let julia = FractalMode::Julia { seed_re, seed_im };
+            time_view("julia", formula, &center, &julia, size);
+            let center = parameter_center(formula);
+            time_view("parameter", formula, &center, &FractalMode::Parameter, size);
+        }
+        // All points escape in about 23 steps, so this shows the fixed cost of each orbit. It is
+        // the view of `./dev bench full`.
+        let center = big(-1.7620394059546953, -0.02804646179722768);
+        let formula = PerturbFormula::BurningShip;
+        time_view("short", formula, &center, &FractalMode::Parameter, size);
+    }
+}
+
+fn time_view(name: &str, formula: PerturbFormula, center: &Big, mode: &FractalMode, size: f64) {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    /// Nanoseconds per point for `run`, which gets each `step`th point of each row.
+    fn time<T>(step: usize, run: impl Fn(usize, usize) -> T) -> f64 {
+        let start = Instant::now();
+        for y in 0..SIDE {
+            for x in (0..SIDE).step_by(step) {
+                black_box(run(x, y));
+            }
+        }
+        start.elapsed().as_secs_f64() * 1e9 / (SIDE * SIDE) as f64
+    }
+    const SIDE: usize = 32;
+
+    let [x, y] = center;
+    let orbit = ReferenceOrbit::compute_for_formula(formula, mode, x, y, ITERATIONS, 256.0, None);
+    let orbit = orbit.unwrap();
+    let scale = if size < 1e-130 { size } else { 1.0 };
+    let new = PerturbationEvaluator::new(&orbit, 0.0, 0.0, scale, ITERATIONS, 256.0, None);
+    let old = OldEvaluator::new(&orbit, 0.0, 0.0, scale, ITERATIONS, 256.0, None);
+    let at = |i: usize| (i as f64 / (SIDE / 2) as f64 - 0.99) * size;
+    let four = |x: usize| std::array::from_fn(|lane| at(x + lane));
+    // The fastest of many short runs, taken in turns, so that a busy machine or a change of
+    // clock speed doesn't favor either.
+    let mut best = [f64::INFINITY; 8];
+    for _ in 0..40 {
+        let times = [
+            time(1, |x, y| old.evaluate_sample(at(x), at(y))),
+            time(1, |x, y| new.evaluate_sample(at(x), at(y))),
+            time(1, |x, y| old.evaluate_sample_with_aux(at(x), at(y))),
+            time(1, |x, y| new.evaluate_sample_with_aux(at(x), at(y))),
+            time(1, |x, y| old.evaluate_sample_with_de(at(x), at(y), size)),
+            time(1, |x, y| new.evaluate_sample_with_de(at(x), at(y), size)),
+            time(4, |x, y| old.evaluate_4_samples(four(x), [at(y); 4])),
+            time(4, |x, y| new.evaluate_4_samples(four(x), [at(y); 4])),
+        ];
+        for (best, time) in best.iter_mut().zip(times) {
+            *best = best.min(time);
+        }
+    }
+    print!("{size:e} {formula:?} {name}");
+    for [old, new] in best.as_chunks::<2>().0 {
+        print!("  {old:.1} {new:.1} ({:.2})", new / old);
+    }
+    println!();
 }

@@ -37,6 +37,18 @@ pub enum PerturbFormula {
 }
 
 impl PerturbFormula {
+    /// In the order of the numbers from `as u8`.
+    pub const ALL: [Self; 8] = [
+        Self::Mandel,
+        Self::Mandel3,
+        Self::Mandel4,
+        Self::Mandel5,
+        Self::Mandel6,
+        Self::Mandel9,
+        Self::Mbar,
+        Self::BurningShip,
+    ];
+
     #[inline]
     pub const fn from_formula_id(id: FormulaId) -> Option<Self> {
         match id {
@@ -482,6 +494,15 @@ impl RealBlaNode {
         r_z: 0.0,
         r_c: 0.0,
     };
+
+    /// Advances `dz` by this node's steps. Works for `dz / scale` too, with `dc / scale`.
+    #[inline(always)]
+    pub fn skip(&self, dz_re: f64, dz_im: f64, dc_re: f64, dc_im: f64) -> (f64, f64) {
+        (
+            self.a00 * dz_re + self.a01 * dz_im + self.b00 * dc_re + self.b01 * dc_im,
+            self.a10 * dz_re + self.a11 * dz_im + self.b10 * dc_re + self.b11 * dc_im,
+        )
+    }
 }
 
 /// Flat binary tree of 2×2 real Jacobian BLA maps for non-conformal formulas

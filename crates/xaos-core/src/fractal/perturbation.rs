@@ -29,7 +29,7 @@ use std::sync::Mutex;
 
 use crate::palette::{AuxSample, FractalSample};
 
-use super::bla::PerturbFormula;
+use super::bla::{BlaNode, PerturbFormula};
 use super::orbit::ReferenceOrbit;
 
 /// Lock-free-fast-path tracker recording the **deepest** pixel offset that outlived an
@@ -157,6 +157,100 @@ fn rescale_julia_de(dr: &mut f64, di: &mut f64, de_exp2: &mut i32, de_overflow: 
     }
 }
 
+/// Where a loop takes over the orbit of a point.
+#[derive(Clone, Copy)]
+struct Position {
+    /// How far the point's `c` is from the reference's.
+    dc_re: f64,
+    dc_im: f64,
+    /// How far the point's `z` is from the reference's, divided by `scale` in the rescaled loops.
+    dz_re: f64,
+    dz_im: f64,
+    ref_idx: usize,
+    iter: u32,
+    hit_exhausted: bool,
+}
+
+/// The end of an orbit: it escaped, or `iter` is the iteration limit.
+struct End<F> {
+    iter: u32,
+    z_re: f64,
+    z_im: f64,
+    /// `|z|²` if the point escaped, and zero if not. The loop has it already, and calculating it
+    /// again costs about a tenth of a short orbit.
+    z_mag2: f64,
+    /// Whether the point needed more of the reference than there was before it escaped.
+    outlived: bool,
+    follow: F,
+}
+
+/// What a loop follows along the orbit besides `z`. The compiler makes a copy of the loop for
+/// each type, so following nothing, `()`, costs nothing.
+trait Follow: Copy {
+    /// Goes over the steps that `node` skips, from `dz`.
+    fn skip(&mut self, node: &BlaNode, dz_re: f64, dz_im: f64, is_julia: bool);
+    /// Goes over one step from `z`.
+    fn step(&mut self, formula: PerturbFormula, z_re: f64, z_im: f64, is_julia: bool);
+}
+
+impl Follow for () {
+    #[inline(always)]
+    fn skip(&mut self, _: &BlaNode, _: f64, _: f64, _: bool) {}
+    #[inline(always)]
+    fn step(&mut self, _: PerturbFormula, _: f64, _: f64, _: bool) {}
+}
+
+/// How `z` changes with the point, for the distance to the set. Only for conformal formulas.
+#[derive(Clone, Copy)]
+struct Slope {
+    /// The slope divided by `2^exp2`. By the pixel in parameter mode, by the start in Julia sets.
+    re: f64,
+    im: f64,
+    /// What each step adds because `c` changes too: nothing in Julia sets.
+    by_c: f64,
+    overflow: bool,
+    exp2: i32,
+}
+
+impl Slope {
+    #[inline(always)]
+    fn set(&mut self, re: f64, im: f64, is_julia: bool) {
+        if is_julia {
+            (self.re, self.im) = (re, im);
+            rescale_julia_de(
+                &mut self.re,
+                &mut self.im,
+                &mut self.exp2,
+                &mut self.overflow,
+            );
+        } else if re.is_finite() && im.is_finite() && re.abs() < 1e150 && im.abs() < 1e150 {
+            (self.re, self.im) = (re, im);
+        } else {
+            self.overflow = true;
+        }
+    }
+}
+
+impl Follow for Slope {
+    #[inline(always)]
+    fn skip(&mut self, node: &BlaNode, dz_re: f64, dz_im: f64, is_julia: bool) {
+        if !self.overflow {
+            let (a_re, a_im) = node.derivative(dz_re, dz_im);
+            let re = a_re * self.re - a_im * self.im + self.by_c * node.b_re;
+            let im = a_re * self.im + a_im * self.re + self.by_c * node.b_im;
+            self.set(re, im, is_julia);
+        }
+    }
+
+    #[inline(always)]
+    fn step(&mut self, formula: PerturbFormula, z_re: f64, z_im: f64, is_julia: bool) {
+        if !self.overflow {
+            let (re, im) = step_conformal_deriv(formula, z_re, z_im, self.re, self.im, self.by_c);
+            self.set(re, im, is_julia);
+        }
+    }
+}
+
 /// Perturbation-theory Mandelbrot evaluator with Zhuoran rebasing and automatic rescaling
 /// for zooms down to `~1e-250` (far past `f64`'s `~1e-13` precision wall).
 ///
@@ -260,6 +354,75 @@ impl<'a> PerturbationEvaluator<'a> {
         self.finish_sample(dx_from_origin, dy_from_origin, res)
     }
 
+    /// Follows the orbit of one point from its start to its end.
+    #[inline(always)]
+    fn follow<F: Follow>(&self, dx_from_origin: f64, dy_from_origin: f64, follow: F) -> End<F> {
+        let d_re = dx_from_origin - self.ref_offset_x;
+        let d_im = dy_from_origin - self.ref_offset_y;
+        // In a Julia set all points have the same `c`. Otherwise the orbit starts at `c`, which
+        // is the reference's second value.
+        let (dc_re, dc_im, ref_idx) = if self.orbit.is_julia {
+            (0.0, 0.0, 0)
+        } else {
+            (d_re, d_im, 1)
+        };
+        let mut from = Position {
+            dc_re,
+            dc_im,
+            dz_re: d_re,
+            dz_im: d_im,
+            ref_idx,
+            iter: 0,
+            hit_exhausted: false,
+        };
+        if self.scale == 1.0 {
+            return self.follow_unscaled(from, follow);
+        }
+        let inv_s = 1.0 / self.scale;
+        from.dz_re *= inv_s;
+        from.dz_im *= inv_s;
+        self.follow_rescaled(from, follow)
+    }
+
+    /// The end of an orbit with its last `z` in full precision, which the samples round.
+    #[cfg(test)]
+    pub(super) fn end_of_orbit(&self, dx: f64, dy: f64) -> (u32, f64, f64, bool) {
+        let end = self.follow(dx, dy, ());
+        (end.iter, end.z_re, end.z_im, end.outlived)
+    }
+
+    /// The sample of an orbit, with its last `z` and its `c`.
+    #[inline(always)]
+    fn sample_at_end<F>(
+        &self,
+        dx_from_origin: f64,
+        dy_from_origin: f64,
+        end: &End<F>,
+    ) -> (FractalSample, AuxSample) {
+        let sample = self.finish_sample(
+            dx_from_origin,
+            dy_from_origin,
+            (end.iter, end.z_mag2, end.outlived),
+        );
+        let orbit = self.orbit;
+        let (c_re, c_im) = if orbit.is_julia {
+            (orbit.seed_re.to_f64(), orbit.seed_im.to_f64())
+        } else {
+            (
+                orbit.c_re.to_f64() + (dx_from_origin - self.ref_offset_x),
+                orbit.c_im.to_f64() + (dy_from_origin - self.ref_offset_y),
+            )
+        };
+        let aux = AuxSample {
+            z_re: end.z_re as f32,
+            z_im: end.z_im as f32,
+            c_re: c_re as f32,
+            c_im: c_im as f32,
+            dist_est: -1.0,
+        };
+        (sample, aux)
+    }
+
     /// Evaluates one pixel while also returning the final orbit coordinates `(z, c)` for
     /// auxiliary coloring modes. Leaves the standard hot path untouched.
     #[inline]
@@ -271,51 +434,8 @@ impl<'a> PerturbationEvaluator<'a> {
         if let Some(user) = &self.orbit.user {
             return self.user_sample(user, dx_from_origin, dy_from_origin);
         }
-        let d_re = dx_from_origin - self.ref_offset_x;
-        let d_im = dy_from_origin - self.ref_offset_y;
-        let (dc_re, dc_im, ref_idx, c_re, c_im) = if self.orbit.is_julia {
-            (
-                0.0,
-                0.0,
-                0usize,
-                self.orbit.seed_re.to_f64(),
-                self.orbit.seed_im.to_f64(),
-            )
-        } else {
-            (
-                d_re,
-                d_im,
-                1usize,
-                self.orbit.c_re.to_f64() + d_re,
-                self.orbit.c_im.to_f64() + d_im,
-            )
-        };
-        let (iter, z_r, z_i, hit_ex) = if self.scale == 1.0 {
-            self.trace_with_aux_unscaled(dc_re, dc_im, d_re, d_im, ref_idx, 0, false)
-        } else {
-            let inv_s = 1.0 / self.scale;
-            self.trace_with_aux_rescaled(
-                dc_re,
-                dc_im,
-                dc_re * inv_s,
-                dc_im * inv_s,
-                d_re * inv_s,
-                d_im * inv_s,
-                ref_idx,
-                0,
-                false,
-            )
-        };
-        let z_mag2 = z_r * z_r + z_i * z_i;
-        let sample = self.finish_sample(dx_from_origin, dy_from_origin, (iter, z_mag2, hit_ex));
-        let aux = AuxSample {
-            z_re: z_r as f32,
-            z_im: z_i as f32,
-            c_re: c_re as f32,
-            c_im: c_im as f32,
-            dist_est: -1.0,
-        };
-        (sample, aux)
+        let end = self.follow(dx_from_origin, dy_from_origin, ());
+        self.sample_at_end(dx_from_origin, dy_from_origin, &end)
     }
 
     /// Evaluates one pixel with pixel-normalized analytic Distance Estimation (`dist_est`).
@@ -336,63 +456,30 @@ impl<'a> PerturbationEvaluator<'a> {
         if !self.orbit.formula.is_conformal() {
             return self.evaluate_sample_with_aux(dx_from_origin, dy_from_origin);
         }
-        let d_re = dx_from_origin - self.ref_offset_x;
-        let d_im = dy_from_origin - self.ref_offset_y;
-        let (dc_re, dc_im, ref_idx, c_re, c_im) = if self.orbit.is_julia {
-            (
-                0.0,
-                0.0,
-                0usize,
-                self.orbit.seed_re.to_f64(),
-                self.orbit.seed_im.to_f64(),
-            )
-        } else {
-            (
-                d_re,
-                d_im,
-                1usize,
-                self.orbit.c_re.to_f64() + d_re,
-                self.orbit.c_im.to_f64() + d_im,
-            )
-        };
         let step = pixel_step.max(1e-300);
         let is_julia = self.orbit.is_julia;
-        let (init_dr, add_c) = if is_julia { (1.0, 0.0) } else { (step, step) };
-        let (iter, z_r, z_i, hit_ex, dr, di, de_overflow, de_exp2) = if self.scale == 1.0 {
-            self.trace_with_de_unscaled(
-                dc_re, dc_im, d_re, d_im, ref_idx, 0, false, init_dr, 0.0, add_c, false, 0,
-            )
-        } else {
-            let inv_s = 1.0 / self.scale;
-            self.trace_with_de_rescaled(
-                dc_re,
-                dc_im,
-                dc_re * inv_s,
-                dc_im * inv_s,
-                d_re * inv_s,
-                d_im * inv_s,
-                ref_idx,
-                0,
-                false,
-                init_dr,
-                0.0,
-                add_c,
-                false,
-                0,
-            )
+        let (re, by_c) = if is_julia { (1.0, 0.0) } else { (step, step) };
+        let slope = Slope {
+            re,
+            im: 0.0,
+            by_c,
+            overflow: false,
+            exp2: 0,
         };
-        let z_mag2 = z_r * z_r + z_i * z_i;
-        let sample = self.finish_sample(dx_from_origin, dy_from_origin, (iter, z_mag2, hit_ex));
-        let d_px = if sample.is_interior() || de_overflow || !(z_mag2.is_finite() && z_mag2 > 1.0) {
+        let end = self.follow(dx_from_origin, dy_from_origin, slope);
+        let slope = end.follow;
+        let (sample, mut last) = self.sample_at_end(dx_from_origin, dy_from_origin, &end);
+        let z_mag2 = end.z_mag2;
+        last.dist_est = if sample.is_interior() || slope.overflow || !(z_mag2.is_finite() && z_mag2 > 1.0) {
             0.0
         } else {
-            let dz_mag = dr.hypot(di);
+            let dz_mag = slope.re.hypot(slope.im);
             if is_julia {
                 if dz_mag.is_finite() && dz_mag > 0.0 {
                     let log_d = (0.5 * z_mag2.sqrt() * z_mag2.ln()).ln()
                         - dz_mag.ln()
                         - step.ln()
-                        - (de_exp2 as f64) * core::f64::consts::LN_2;
+                        - (slope.exp2 as f64) * core::f64::consts::LN_2;
                     let d = if log_d.is_finite() {
                         log_d.exp()
                     } else if log_d.is_sign_positive() {
@@ -415,16 +502,7 @@ impl<'a> PerturbationEvaluator<'a> {
                 0.0
             }
         };
-        (
-            sample,
-            AuxSample {
-                z_re: z_r as f32,
-                z_im: z_i as f32,
-                c_re: c_re as f32,
-                c_im: c_im as f32,
-                dist_est: d_px,
-            },
-        )
+        (sample, last)
     }
 
     /// Evaluates `(escape_iter_or_max, exhausted_escaped_ref)` for reference-orbit probing.
@@ -443,41 +521,15 @@ impl<'a> PerturbationEvaluator<'a> {
         dx_from_origin: f64,
         dy_from_origin: f64,
     ) -> (u32, f64, bool) {
-        let d_re = dx_from_origin - self.ref_offset_x;
-        let d_im = dy_from_origin - self.ref_offset_y;
-
-        if self.is_mandel_param() {
-            if self.scale == 1.0 {
-                self.trace_unscaled(d_re, d_im, d_re, d_im, 1, 0, false)
-            } else {
-                let inv_s = 1.0 / self.scale;
-                let delta_re = d_re * inv_s;
-                let delta_im = d_im * inv_s;
-                self.trace_rescaled(d_re, d_im, delta_re, delta_im, delta_re, delta_im, 1, 0, false)
-            }
-        } else {
-            let (dc_re, dc_im, ref_idx) = if self.orbit.is_julia {
-                (0.0, 0.0, 0usize)
-            } else {
-                (d_re, d_im, 1usize)
-            };
-            if self.scale == 1.0 {
-                self.trace_general_unscaled(dc_re, dc_im, d_re, d_im, ref_idx, 0, false)
-            } else {
-                let inv_s = 1.0 / self.scale;
-                self.trace_general_rescaled(
-                    dc_re,
-                    dc_im,
-                    dc_re * inv_s,
-                    dc_im * inv_s,
-                    d_re * inv_s,
-                    d_im * inv_s,
-                    ref_idx,
-                    0,
-                    false,
-                )
-            }
+        if self.is_mandel_param() && self.scale != 1.0 {
+            let d_re = dx_from_origin - self.ref_offset_x;
+            let d_im = dy_from_origin - self.ref_offset_y;
+            let inv_s = 1.0 / self.scale;
+            let (u_re, u_im) = (d_re * inv_s, d_im * inv_s);
+            return self.trace_rescaled(d_re, d_im, u_re, u_im, u_re, u_im, 1, 0, false);
         }
+        let end = self.follow(dx_from_origin, dy_from_origin, ());
+        (end.iter, end.z_mag2, end.outlived)
     }
 
     /// Evaluates 4 pixels in lockstep using BLA skipping when valid, returning continuous
@@ -1163,7 +1215,7 @@ impl<'a> PerturbationEvaluator<'a> {
             ];
         }
 
-        let s0 = self.trace_unscaled_cold(
+        let s0 = self.trace_unscaled_cold::<{ PerturbFormula::Mandel as u8 }, false>(
             dc_re[0],
             dc_im[0],
             dz_re[0],
@@ -1172,7 +1224,7 @@ impl<'a> PerturbationEvaluator<'a> {
             iter,
             hit_exhausted,
         );
-        let s1 = self.trace_unscaled_cold(
+        let s1 = self.trace_unscaled_cold::<{ PerturbFormula::Mandel as u8 }, false>(
             dc_re[1],
             dc_im[1],
             dz_re[1],
@@ -1190,7 +1242,7 @@ impl<'a> PerturbationEvaluator<'a> {
     #[allow(clippy::too_many_arguments)]
     #[cold]
     #[inline(never)]
-    fn trace_unscaled_cold(
+    fn trace_unscaled_cold<const FORMULA: u8, const JULIA: bool>(
         &self,
         dc_re: f64,
         dc_im: f64,
@@ -1200,7 +1252,17 @@ impl<'a> PerturbationEvaluator<'a> {
         iter: u32,
         hit_exhausted: bool,
     ) -> (u32, f64, bool) {
-        self.trace_unscaled(dc_re, dc_im, dz_re, dz_im, ref_idx, iter, hit_exhausted)
+        let from = Position {
+            dc_re,
+            dc_im,
+            dz_re,
+            dz_im,
+            ref_idx,
+            iter,
+            hit_exhausted,
+        };
+        let end = self.unscaled_loop::<FORMULA, JULIA, ()>(from, ());
+        (end.iter, end.z_mag2, end.outlived)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1231,40 +1293,112 @@ impl<'a> PerturbationEvaluator<'a> {
         )
     }
 
+    /// The end of one orbit from `dz`: iterations, `|z|²`, and whether it outlived the reference.
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     fn trace_unscaled(
         &self,
         dc_re: f64,
         dc_im: f64,
-        mut dz_re: f64,
-        mut dz_im: f64,
-        mut ref_idx: usize,
-        mut iter: u32,
-        mut hit_exhausted: bool,
+        dz_re: f64,
+        dz_im: f64,
+        ref_idx: usize,
+        iter: u32,
+        hit_exhausted: bool,
     ) -> (u32, f64, bool) {
+        let from = Position {
+            dc_re,
+            dc_im,
+            dz_re,
+            dz_im,
+            ref_idx,
+            iter,
+            hit_exhausted,
+        };
+        let end = self.follow_unscaled(from, ());
+        (end.iter, end.z_mag2, end.outlived)
+    }
+
+    /// Follows one orbit to its end, with `dz` as it is.
+    ///
+    /// Picks the compiled copy of [`Self::unscaled_loop`] for the formula and the mode, so that
+    /// the loop itself doesn't have to look at them in every step.
+    #[inline(always)]
+    fn follow_unscaled<F: Follow>(&self, from: Position, follow: F) -> End<F> {
+        macro_rules! copies {
+            ($($formula:ident)*) => {
+                match (self.orbit.formula, self.orbit.is_julia) {
+                    $(
+                        (PerturbFormula::$formula, false) => {
+                            self.unscaled_loop::<{ PerturbFormula::$formula as u8 }, false, F>(from, follow)
+                        }
+                        (PerturbFormula::$formula, true) => {
+                            self.unscaled_loop::<{ PerturbFormula::$formula as u8 }, true, F>(from, follow)
+                        }
+                    )*
+                }
+            };
+        }
+        copies!(Mandel Mandel3 Mandel4 Mandel5 Mandel6 Mandel9 Mbar BurningShip)
+    }
+
+    fn unscaled_loop<const FORMULA: u8, const JULIA: bool, F: Follow>(
+        &self,
+        from: Position,
+        mut follow: F,
+    ) -> End<F> {
+        let formula = const { PerturbFormula::ALL[FORMULA as usize] };
+        let Position {
+            dc_re,
+            dc_im,
+            mut dz_re,
+            mut dz_im,
+            mut ref_idx,
+            mut iter,
+            mut hit_exhausted,
+        } = from;
         let z_re_im = &self.orbit.z_re_im;
         let ref_max = z_re_im.len().saturating_sub(1);
         let z_slice = &z_re_im[..=ref_max];
         let max_iter = self.max_iterations;
-        let bailout = self.bailout_sq;
         let ref_escaped = self.orbit.escaped;
-        let use_bla = self.use_bla();
-        let bla_max_r_z_sq = if use_bla {
+        let start_ref_idx = usize::from(!JULIA);
+        let conformal = formula.is_conformal();
+        // Zero turns skipping off, because no `|dz|²` is smaller.
+        let max_r_z_sq = if conformal && self.use_bla() {
             self.orbit.bla.max_r_z_sq
+        } else if !conformal && self.use_real_bla() {
+            self.orbit.real_bla.max_r_z_sq
         } else {
             0.0
         };
         let dc_mag = dc_re.hypot(dc_im);
+        let end = |iter, z_re, z_im, z_mag2, hit_exhausted, follow| End {
+            iter,
+            z_re,
+            z_im,
+            z_mag2,
+            outlived: outlived_escaped_ref(ref_escaped, ref_max, iter, hit_exhausted),
+            follow,
+        };
 
         while iter < max_iter {
             let dz_mag2 = dz_re * dz_re + dz_im * dz_im;
-            if dz_mag2 < bla_max_r_z_sq && ref_idx >= 1 {
-                let max_skip = ((max_iter - iter) as usize).min(ref_max.saturating_sub(ref_idx));
-                if let Some((node, skip)) = self
-                    .orbit
-                    .bla
-                    .find_unscaled(ref_idx, max_skip, dz_mag2, dc_mag)
+            if dz_mag2 < max_r_z_sq && ref_idx >= start_ref_idx && ref_idx < ref_max {
+                let max_skip = ((max_iter - iter) as usize).min(ref_max - ref_idx);
+                let orbit = self.orbit;
+                if conformal {
+                    if let Some((node, skip)) =
+                        orbit.bla.find_unscaled(ref_idx, max_skip, dz_mag2, dc_mag)
+                    {
+                        follow.skip(node, dz_re, dz_im, JULIA);
+                        (dz_re, dz_im) = node.skip(dz_re, dz_im, dc_re, dc_im);
+                        ref_idx += skip;
+                        iter += skip as u32;
+                        continue;
+                    }
+                } else if let Some((node, skip)) =
+                    orbit.real_bla.find_unscaled(ref_idx, max_skip, dz_mag2, dc_mag)
                 {
                     (dz_re, dz_im) = node.skip(dz_re, dz_im, dc_re, dc_im);
                     ref_idx += skip;
@@ -1274,61 +1408,216 @@ impl<'a> PerturbationEvaluator<'a> {
             }
 
             let [mut zr, mut zi] = z_slice[ref_idx];
-            let z_r = zr + dz_re;
-            let z_i = zi + dz_im;
-            let z_mag2 = z_r * z_r + z_i * z_i;
-
-            if !(z_mag2 < bailout) {
-                return (
-                    iter,
-                    z_mag2,
-                    outlived_escaped_ref(ref_escaped, ref_max, iter, hit_exhausted),
-                );
+            let z_re = zr + dz_re;
+            let z_im = zi + dz_im;
+            let z_mag2 = z_re * z_re + z_im * z_im;
+            if !(z_mag2 < self.bailout_sq) {
+                return end(iter, z_re, z_im, z_mag2, hit_exhausted, follow);
             }
 
-            if z_mag2 < dz_mag2 || ref_idx == ref_max {
-                if ref_idx == ref_max && ref_escaped {
+            // Zhuoran's rebase: when the point is closer to the start of the reference than to
+            // where the reference is now, go on from the start, so that `|dz|` stays small.
+            let rebased = if JULIA {
+                if ref_idx == ref_max {
+                    return self.finish_directly(formula, z_re, z_im, iter, follow);
+                }
+                let [re, im] = self.orbit.z_minus_z0[ref_idx];
+                let (re, im) = (re + dz_re, im + dz_im);
+                (re * re + im * im < dz_mag2).then_some((re, im))
+            } else {
+                // The reference starts at zero here, so the distance to its start is `z`.
+                (z_mag2 < dz_mag2 || ref_idx == ref_max).then_some((z_re, z_im))
+            };
+            if let Some((re, im)) = rebased {
+                // The point needs more of the reference than there is.
+                if !JULIA && ref_idx == ref_max && ref_escaped {
                     hit_exhausted = true;
                 }
-                // Zhuoran rebase: restart delta from Z_0 = 0 so `|dz|` stays tiny.
-                dz_re = z_r;
-                dz_im = z_i;
-                if self.scale != 1.0
-                    && dz_re.abs().max(dz_im.abs()) < Self::RESCALE_HANDBACK_THRESHOLD
-                {
+                (dz_re, dz_im) = (re, im);
+                ref_idx = 0;
+                if self.scale != 1.0 && re.abs().max(im.abs()) < Self::RESCALE_HANDBACK_THRESHOLD {
                     let inv_s = 1.0 / self.scale;
-                    return self.trace_rescaled(
+                    let from = Position {
                         dc_re,
                         dc_im,
-                        dc_re * inv_s,
-                        dc_im * inv_s,
-                        dz_re * inv_s,
-                        dz_im * inv_s,
-                        0,
+                        dz_re: re * inv_s,
+                        dz_im: im * inv_s,
+                        ref_idx,
                         iter,
                         hit_exhausted,
-                    );
+                    };
+                    return self.follow_rescaled(from, follow);
                 }
-                ref_idx = 0;
-                zr = 0.0;
-                zi = 0.0;
+                [zr, zi] = z_slice[0];
             }
 
-            let tr = 2.0 * zr + dz_re;
-            let ti = 2.0 * zi + dz_im;
-            let next_re = tr * dz_re - ti * dz_im + dc_re;
-            let next_im = tr * dz_im + ti * dz_re + dc_im;
-            dz_re = next_re;
-            dz_im = next_im;
+            follow.step(formula, z_re, z_im, JULIA);
+            (dz_re, dz_im) = step_delta_unscaled(formula, zr, zi, dz_re, dz_im, dc_re, dc_im);
             ref_idx += 1;
             iter += 1;
         }
 
-        (
-            max_iter,
-            0.0,
-            outlived_escaped_ref(ref_escaped, ref_max, max_iter, hit_exhausted),
-        )
+        let [zr, zi] = z_slice[ref_idx.min(ref_max)];
+        end(max_iter, zr + dz_re, zi + dz_im, 0.0, hit_exhausted, follow)
+    }
+
+    /// Goes on from `z` in `f64`, without a reference, when a Julia set's reference has ended.
+    fn finish_directly<F: Follow>(
+        &self,
+        formula: PerturbFormula,
+        mut z_re: f64,
+        mut z_im: f64,
+        mut iter: u32,
+        mut follow: F,
+    ) -> End<F> {
+        let (c_re, c_im) = (self.orbit.seed_re.to_f64(), self.orbit.seed_im.to_f64());
+        let mut z_mag2 = z_re * z_re + z_im * z_im;
+        while iter < self.max_iterations && z_mag2 < self.bailout_sq {
+            follow.step(formula, z_re, z_im, true);
+            (z_re, z_im) = step_direct_f64(formula, z_re, z_im, c_re, c_im);
+            z_mag2 = z_re * z_re + z_im * z_im;
+            iter += 1;
+        }
+        End {
+            iter,
+            z_re,
+            z_im,
+            z_mag2: if iter < self.max_iterations { z_mag2 } else { 0.0 },
+            outlived: self.orbit.escaped,
+            follow,
+        }
+    }
+
+    /// Follows one orbit to its end, with `dz` divided by `scale`: `from.dz` is `u = dz / scale`.
+    ///
+    /// Goes over to [`Self::follow_unscaled`] when `dz` is large enough for its square.
+    fn follow_rescaled<F: Follow>(&self, from: Position, mut follow: F) -> End<F> {
+        let formula = self.orbit.formula;
+        let is_julia = self.orbit.is_julia;
+        let s = self.scale;
+        let inv_s = 1.0 / s;
+        let Position {
+            dc_re,
+            dc_im,
+            dz_re: mut ur,
+            dz_im: mut ui,
+            mut ref_idx,
+            mut iter,
+            mut hit_exhausted,
+        } = from;
+        let (dcr_u, dci_u) = (dc_re * inv_s, dc_im * inv_s);
+        let z_re_im = &self.orbit.z_re_im;
+        let ref_max = z_re_im.len().saturating_sub(1);
+        let z_slice = &z_re_im[..=ref_max];
+        let max_iter = self.max_iterations;
+        let ref_escaped = self.orbit.escaped;
+        let start_ref_idx = usize::from(!is_julia);
+        let conformal = formula.is_conformal();
+        let use_skips = if conformal { self.use_bla() } else { self.use_real_bla() };
+        let transition_u_sq = (Self::UNSCALE_MAG_THRESHOLD * inv_s).powi(2);
+        let too_large = |size: f64| size >= transition_u_sq || !size.is_finite();
+        let unscaled = |dz_re, dz_im, ref_idx, iter, hit_exhausted, follow| {
+            let from = Position {
+                dc_re,
+                dc_im,
+                dz_re,
+                dz_im,
+                ref_idx,
+                iter,
+                hit_exhausted,
+            };
+            self.follow_unscaled(from, follow)
+        };
+        let end = |iter, z_re, z_im, z_mag2, hit_exhausted, follow| End {
+            iter,
+            z_re,
+            z_im,
+            z_mag2,
+            outlived: outlived_escaped_ref(ref_escaped, ref_max, iter, hit_exhausted),
+            follow,
+        };
+
+        if iter < max_iter && too_large(ur * ur + ui * ui) {
+            return unscaled(s * ur, s * ui, ref_idx, iter, hit_exhausted, follow);
+        }
+        let dc_mag = s * fast_hypot(dcr_u, dci_u);
+
+        while iter < max_iter {
+            let u_mag2 = ur * ur + ui * ui;
+            if use_skips && ref_idx >= start_ref_idx && ref_idx < ref_max {
+                let max_skip = ((max_iter - iter) as usize).min(ref_max - ref_idx);
+                let orbit = self.orbit;
+                let skipped = if conformal {
+                    orbit
+                        .bla
+                        .find_rescaled(ref_idx, max_skip, u_mag2, inv_s, dc_mag)
+                        .map(|(node, skip)| {
+                            follow.skip(node, s * ur, s * ui, is_julia);
+                            (node.skip_rescaled(ur, ui, dcr_u, dci_u, s), skip)
+                        })
+                } else {
+                    orbit
+                        .real_bla
+                        .find_rescaled(ref_idx, max_skip, u_mag2, inv_s, dc_mag)
+                        .map(|(node, skip)| (node.skip(ur, ui, dcr_u, dci_u), skip))
+                };
+                if let Some((u, skip)) = skipped {
+                    (ur, ui) = u;
+                    ref_idx += skip;
+                    iter += skip as u32;
+                    if iter < max_iter && too_large(ur * ur + ui * ui) {
+                        return unscaled(s * ur, s * ui, ref_idx, iter, hit_exhausted, follow);
+                    }
+                    continue;
+                }
+            }
+
+            let [mut zr, mut zi] = z_slice[ref_idx];
+            let z_re = zr + s * ur;
+            let z_im = zi + s * ui;
+            let z_mag2 = z_re * z_re + z_im * z_im;
+            if !(z_mag2 < self.bailout_sq) {
+                return end(iter, z_re, z_im, z_mag2, hit_exhausted, follow);
+            }
+
+            if is_julia {
+                if ref_idx == ref_max {
+                    return self.finish_directly(formula, z_re, z_im, iter, follow);
+                }
+                let [re, im] = self.orbit.z_minus_z0[ref_idx];
+                let (re, im) = (re * inv_s + ur, im * inv_s + ui);
+                // No need to look at the size here: it gets smaller.
+                if re * re + im * im < u_mag2 {
+                    (ur, ui) = (re, im);
+                    ref_idx = 0;
+                    [zr, zi] = z_slice[0];
+                }
+            } else {
+                let (re, im) = (z_re * inv_s, z_im * inv_s);
+                if re * re + im * im < u_mag2 || ref_idx == ref_max {
+                    if ref_idx == ref_max && ref_escaped {
+                        hit_exhausted = true;
+                    }
+                    if z_mag2 >= Self::UNSCALE_MAG_THRESHOLD * Self::UNSCALE_MAG_THRESHOLD {
+                        return unscaled(z_re, z_im, 0, iter, hit_exhausted, follow);
+                    }
+                    (ur, ui) = (re, im);
+                    ref_idx = 0;
+                    (zr, zi) = (0.0, 0.0);
+                }
+            }
+
+            follow.step(formula, z_re, z_im, is_julia);
+            (ur, ui) = step_delta_rescaled(formula, zr, zi, ur, ui, dcr_u, dci_u, s);
+            ref_idx += 1;
+            iter += 1;
+            if too_large(ur * ur + ui * ui) {
+                return unscaled(s * ur, s * ui, ref_idx, iter, hit_exhausted, follow);
+            }
+        }
+
+        let [zr, zi] = z_slice[ref_idx.min(ref_max)];
+        end(max_iter, zr + s * ur, zi + s * ui, 0.0, hit_exhausted, follow)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1774,7 +2063,7 @@ impl<'a> PerturbationEvaluator<'a> {
             for lane in 0..4 {
                 let m2 = ur[lane] * ur[lane] + ui[lane] * ui[lane];
                 if !(m2 < transition_u_sq) {
-                    let res = self.trace_general_unscaled(
+                    let res = self.trace_unscaled(
                         dc_re[lane],
                         dc_im[lane],
                         d_re[lane],
@@ -1826,7 +2115,7 @@ impl<'a> PerturbationEvaluator<'a> {
                                     ui[lane] = ni;
                                     let m2 = nr * nr + ni * ni;
                                     if !(m2 < transition_u_sq) {
-                                        let res = self.trace_general_unscaled(
+                                        let res = self.trace_unscaled(
                                             dc_re[lane],
                                             dc_im[lane],
                                             s * nr,
@@ -1866,7 +2155,7 @@ impl<'a> PerturbationEvaluator<'a> {
                                 ui[lane] = ni;
                                 let m2 = nr * nr + ni * ni;
                                 if !(m2 < transition_u_sq) {
-                                    let res = self.trace_general_unscaled_cold(
+                                    let res = self.trace_unscaled_cold::<FORMULA, IS_JULIA>(
                                         dc_re[lane],
                                         dc_im[lane],
                                         s * nr,
@@ -1959,7 +2248,7 @@ impl<'a> PerturbationEvaluator<'a> {
                                     (rr * s) * (rr * s) + (ri * s) * (ri * s)
                                 };
                                 if !(z_m2 < unscale_sq) || !((rr * rr + ri * ri) < transition_u_sq) {
-                                    let res = self.trace_general_unscaled_cold(
+                                    let res = self.trace_unscaled_cold::<FORMULA, IS_JULIA>(
                                         dc_re[lane],
                                         dc_im[lane],
                                         rr * s,
@@ -1991,8 +2280,6 @@ impl<'a> PerturbationEvaluator<'a> {
                                 let res = self.trace_general_rescaled_cold(
                                     dc_re[lane],
                                     dc_im[lane],
-                                    dcr_u[lane],
-                                    dci_u[lane],
                                     ur[lane],
                                     ui[lane],
                                     ref_idx,
@@ -2032,7 +2319,7 @@ impl<'a> PerturbationEvaluator<'a> {
                     ui[lane] = ni;
                     let m2 = nr * nr + ni * ni;
                     if !(m2 < transition_u_sq) {
-                        let res = self.trace_general_unscaled_cold(
+                        let res = self.trace_unscaled_cold::<FORMULA, IS_JULIA>(
                             dc_re[lane],
                             dc_im[lane],
                             s * nr,
@@ -2052,8 +2339,6 @@ impl<'a> PerturbationEvaluator<'a> {
                     let res = self.trace_general_rescaled_cold(
                         dc_re[lane],
                         dc_im[lane],
-                        dcr_u[lane],
-                        dci_u[lane],
                         ur[lane],
                         ui[lane],
                         ref_idx,
@@ -2179,7 +2464,7 @@ impl<'a> PerturbationEvaluator<'a> {
                 } else {
                     for lane in 0..4 {
                         if (rebase_mask & (1 << lane)) != 0 {
-                            let res = self.trace_general_unscaled_cold(
+                            let res = self.trace_unscaled_cold::<FORMULA, IS_JULIA>(
                                 dc_re[lane],
                                 dc_im[lane],
                                 dz_re[lane],
@@ -2223,7 +2508,7 @@ impl<'a> PerturbationEvaluator<'a> {
 
         for lane in 0..4 {
             if (active & (1 << lane)) != 0 {
-                let res = self.trace_general_unscaled_cold(
+                let res = self.trace_unscaled_cold::<FORMULA, IS_JULIA>(
                     dc_re[lane],
                     dc_im[lane],
                     dz_re[lane],
@@ -2241,1253 +2526,29 @@ impl<'a> PerturbationEvaluator<'a> {
     #[allow(clippy::too_many_arguments)]
     #[cold]
     #[inline(never)]
-    fn trace_general_unscaled_cold(
-        &self,
-        dc_re: f64,
-        dc_im: f64,
-        dz_re: f64,
-        dz_im: f64,
-        ref_idx: usize,
-        iter: u32,
-        hit_exhausted: bool,
-    ) -> (u32, f64, bool) {
-        self.trace_general_unscaled(dc_re, dc_im, dz_re, dz_im, ref_idx, iter, hit_exhausted)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    #[cold]
-    #[inline(never)]
     fn trace_general_rescaled_cold(
         &self,
         dc_re: f64,
         dc_im: f64,
-        dcr_u: f64,
-        dci_u: f64,
         ur: f64,
         ui: f64,
         ref_idx: usize,
         iter: u32,
         hit_exhausted: bool,
     ) -> (u32, f64, bool) {
-        self.trace_general_rescaled(
+        let from = Position {
             dc_re,
             dc_im,
-            dcr_u,
-            dci_u,
-            ur,
-            ui,
+            dz_re: ur,
+            dz_im: ui,
             ref_idx,
             iter,
             hit_exhausted,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn trace_general_unscaled(
-        &self,
-        dc_re: f64,
-        dc_im: f64,
-        mut dz_re: f64,
-        mut dz_im: f64,
-        mut ref_idx: usize,
-        mut iter: u32,
-        mut hit_exhausted: bool,
-    ) -> (u32, f64, bool) {
-        let formula = self.orbit.formula;
-        let is_julia = self.orbit.is_julia;
-        let z_re_im = &self.orbit.z_re_im;
-        let ref_max = z_re_im.len().saturating_sub(1);
-        let z_slice = &z_re_im[..=ref_max];
-        let max_iter = self.max_iterations;
-        let bailout = self.bailout_sq;
-        let ref_escaped = self.orbit.escaped;
-        let start_ref_idx = usize::from(!is_julia);
-        let conformal = formula.is_conformal();
-        let use_c_bla = conformal && self.use_bla();
-        let use_r_bla = !conformal && self.use_real_bla();
-        let bla_max_r_z_sq = if use_c_bla {
-            self.orbit.bla.max_r_z_sq
-        } else if use_r_bla {
-            self.orbit.real_bla.max_r_z_sq
-        } else {
-            0.0
         };
-        let dc_mag = dc_re.hypot(dc_im);
-
-        while iter < max_iter {
-            let dz_mag2 = dz_re * dz_re + dz_im * dz_im;
-            if dz_mag2 < bla_max_r_z_sq && ref_idx >= start_ref_idx && ref_idx < ref_max {
-                let max_skip = ((max_iter - iter) as usize).min(ref_max - ref_idx);
-                if use_c_bla {
-                    if let Some((node, skip)) =
-                        self.orbit
-                            .bla
-                            .find_unscaled(ref_idx, max_skip, dz_mag2, dc_mag)
-                    {
-                        let (nr, ni) = node.skip(dz_re, dz_im, dc_re, dc_im);
-                        dz_re = nr;
-                        dz_im = ni;
-                        ref_idx += skip;
-                        iter += skip as u32;
-                        continue;
-                    }
-                } else if let Some((node, skip)) =
-                    self.orbit
-                        .real_bla
-                        .find_unscaled(ref_idx, max_skip, dz_mag2, dc_mag)
-                {
-                    let nr = node.a00 * dz_re + node.a01 * dz_im + node.b00 * dc_re + node.b01 * dc_im;
-                    let ni = node.a10 * dz_re + node.a11 * dz_im + node.b10 * dc_re + node.b11 * dc_im;
-                    dz_re = nr;
-                    dz_im = ni;
-                    ref_idx += skip;
-                    iter += skip as u32;
-                    continue;
-                }
-            }
-
-            let [mut zr, mut zi] = z_slice[ref_idx];
-            let z_r = zr + dz_re;
-            let z_i = zi + dz_im;
-            let z_mag2 = z_r * z_r + z_i * z_i;
-
-            if !(z_mag2 < bailout) {
-                return (
-                    iter,
-                    z_mag2,
-                    outlived_escaped_ref(ref_escaped, ref_max, iter, hit_exhausted),
-                );
-            }
-
-            if is_julia {
-                if ref_idx == ref_max {
-                    // Finish remaining steps directly in f64 from current exact z with fixed seed.
-                    let cr = self.orbit.seed_re.to_f64();
-                    let ci = self.orbit.seed_im.to_f64();
-                    let (mut fr, mut fi) = (z_r, z_i);
-                    while iter < max_iter {
-                        let fm2 = fr * fr + fi * fi;
-                        if !(fm2 < bailout) {
-                            return (iter, fm2, ref_escaped);
-                        }
-                        let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
-                        fr = nr;
-                        fi = ni;
-                        iter += 1;
-                    }
-                    return (max_iter, 0.0, ref_escaped);
-                }
-                let [d0r_b, d0i_b] = self.orbit.z_minus_z0[ref_idx];
-                let d0r = d0r_b + dz_re;
-                let d0i = d0i_b + dz_im;
-                if d0r * d0r + d0i * d0i < dz_mag2 {
-                    dz_re = d0r;
-                    dz_im = d0i;
-                    if self.scale != 1.0
-                        && dz_re.abs().max(dz_im.abs()) < Self::RESCALE_HANDBACK_THRESHOLD
-                    {
-                        let inv_s = 1.0 / self.scale;
-                        return self.trace_general_rescaled(
-                            dc_re,
-                            dc_im,
-                            dc_re * inv_s,
-                            dc_im * inv_s,
-                            dz_re * inv_s,
-                            dz_im * inv_s,
-                            0,
-                            iter,
-                            hit_exhausted,
-                        );
-                    }
-                    ref_idx = 0;
-                    zr = z_slice[0][0];
-                    zi = z_slice[0][1];
-                }
-            } else if z_mag2 < dz_mag2 || ref_idx == ref_max {
-                if ref_idx == ref_max && ref_escaped {
-                    hit_exhausted = true;
-                }
-                dz_re = z_r;
-                dz_im = z_i;
-                if self.scale != 1.0
-                    && dz_re.abs().max(dz_im.abs()) < Self::RESCALE_HANDBACK_THRESHOLD
-                {
-                    let inv_s = 1.0 / self.scale;
-                    return self.trace_general_rescaled(
-                        dc_re,
-                        dc_im,
-                        dc_re * inv_s,
-                        dc_im * inv_s,
-                        dz_re * inv_s,
-                        dz_im * inv_s,
-                        0,
-                        iter,
-                        hit_exhausted,
-                    );
-                }
-                ref_idx = 0;
-                zr = 0.0;
-                zi = 0.0;
-            }
-
-            let (nr, ni) = step_delta_unscaled(formula, zr, zi, dz_re, dz_im, dc_re, dc_im);
-            dz_re = nr;
-            dz_im = ni;
-            ref_idx += 1;
-            iter += 1;
-        }
-
-        (
-            max_iter,
-            0.0,
-            outlived_escaped_ref(ref_escaped, ref_max, max_iter, hit_exhausted),
-        )
+        let end = self.follow_rescaled(from, ());
+        (end.iter, end.z_mag2, end.outlived)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn trace_general_rescaled(
-        &self,
-        dc_re: f64,
-        dc_im: f64,
-        dcr_u: f64,
-        dci_u: f64,
-        mut ur: f64,
-        mut ui: f64,
-        mut ref_idx: usize,
-        mut iter: u32,
-        mut hit_exhausted: bool,
-    ) -> (u32, f64, bool) {
-        let s = self.scale;
-        let inv_s = 1.0 / s;
-        let formula = self.orbit.formula;
-        let is_julia = self.orbit.is_julia;
-        let z_re_im = &self.orbit.z_re_im;
-        let ref_max = z_re_im.len().saturating_sub(1);
-        let z_slice = &z_re_im[..=ref_max];
-        let max_iter = self.max_iterations;
-        let bailout = self.bailout_sq;
-        let ref_escaped = self.orbit.escaped;
-        let start_ref_idx = usize::from(!is_julia);
-        let conformal = formula.is_conformal();
-        let use_c_bla = conformal && self.use_bla();
-        let use_r_bla = !conformal && self.use_real_bla();
-        let transition_u_sq = (Self::UNSCALE_MAG_THRESHOLD * inv_s).powi(2);
-
-        let init_u2 = ur * ur + ui * ui;
-        if iter < max_iter && (init_u2 >= transition_u_sq || !init_u2.is_finite()) {
-            return self.trace_general_unscaled(
-                dc_re,
-                dc_im,
-                s * ur,
-                s * ui,
-                ref_idx,
-                iter,
-                hit_exhausted,
-            );
-        }
-        let dc_mag = s * fast_hypot(dcr_u, dci_u);
-
-        while iter < max_iter {
-            if (use_c_bla || use_r_bla) && ref_idx >= start_ref_idx && ref_idx < ref_max {
-                let max_skip = ((max_iter - iter) as usize).min(ref_max - ref_idx);
-                let u_mag2 = ur * ur + ui * ui;
-                let mut jumped = false;
-                if use_c_bla {
-                    if let Some((node, skip)) =
-                        self.orbit
-                            .bla
-                            .find_rescaled(ref_idx, max_skip, u_mag2, inv_s, dc_mag)
-                    {
-                        let (nr, ni) = node.skip_rescaled(ur, ui, dcr_u, dci_u, s);
-                        ur = nr;
-                        ui = ni;
-                        ref_idx += skip;
-                        iter += skip as u32;
-                        jumped = true;
-                    }
-                } else if let Some((node, skip)) =
-                    self.orbit
-                        .real_bla
-                        .find_rescaled(ref_idx, max_skip, u_mag2, inv_s, dc_mag)
-                {
-                    let nr = node.a00 * ur + node.a01 * ui + node.b00 * dcr_u + node.b01 * dci_u;
-                    let ni = node.a10 * ur + node.a11 * ui + node.b10 * dcr_u + node.b11 * dci_u;
-                    ur = nr;
-                    ui = ni;
-                    ref_idx += skip;
-                    iter += skip as u32;
-                    jumped = true;
-                }
-                if jumped {
-                    let new_u2 = ur * ur + ui * ui;
-                    if iter < max_iter && (new_u2 >= transition_u_sq || !new_u2.is_finite()) {
-                        return self.trace_general_unscaled(
-                            dc_re,
-                            dc_im,
-                            s * ur,
-                            s * ui,
-                            ref_idx,
-                            iter,
-                            hit_exhausted,
-                        );
-                    }
-                    continue;
-                }
-            }
-
-            let [mut zr, mut zi] = z_slice[ref_idx];
-            let dz_r = s * ur;
-            let dz_i = s * ui;
-            let z_r = zr + dz_r;
-            let z_i = zi + dz_i;
-            let z_mag2 = z_r * z_r + z_i * z_i;
-
-            if !(z_mag2 < bailout) {
-                return (
-                    iter,
-                    z_mag2,
-                    outlived_escaped_ref(ref_escaped, ref_max, iter, hit_exhausted),
-                );
-            }
-
-            let u_mag2 = ur * ur + ui * ui;
-            if is_julia {
-                if ref_idx == ref_max {
-                    let cr = self.orbit.seed_re.to_f64();
-                    let ci = self.orbit.seed_im.to_f64();
-                    let (mut fr, mut fi) = (z_r, z_i);
-                    while iter < max_iter {
-                        let fm2 = fr * fr + fi * fi;
-                        if !(fm2 < bailout) {
-                            return (iter, fm2, ref_escaped);
-                        }
-                        let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
-                        fr = nr;
-                        fi = ni;
-                        iter += 1;
-                    }
-                    return (max_iter, 0.0, ref_escaped);
-                }
-                let [d0u_rb, d0u_ib] = self.orbit.z_minus_z0[ref_idx];
-                let d0u_r = d0u_rb * inv_s + ur;
-                let d0u_i = d0u_ib * inv_s + ui;
-                let d0u_mag2 = d0u_r * d0u_r + d0u_i * d0u_i;
-                if d0u_mag2 < u_mag2 {
-                    if d0u_mag2 >= transition_u_sq || !d0u_mag2.is_finite() {
-                        return self.trace_general_unscaled(
-                            dc_re,
-                            dc_im,
-                            d0u_r * s,
-                            d0u_i * s,
-                            0,
-                            iter,
-                            hit_exhausted,
-                        );
-                    }
-                    ur = d0u_r;
-                    ui = d0u_i;
-                    ref_idx = 0;
-                    zr = z_slice[0][0];
-                    zi = z_slice[0][1];
-                }
-            } else {
-                let zu_r = z_r * inv_s;
-                let zu_i = z_i * inv_s;
-                if zu_r * zu_r + zu_i * zu_i < u_mag2 || ref_idx == ref_max {
-                    if ref_idx == ref_max && ref_escaped {
-                        hit_exhausted = true;
-                    }
-                    if z_mag2 >= Self::UNSCALE_MAG_THRESHOLD * Self::UNSCALE_MAG_THRESHOLD
-                        || !z_mag2.is_finite()
-                    {
-                        return self.trace_general_unscaled(
-                            dc_re,
-                            dc_im,
-                            z_r,
-                            z_i,
-                            0,
-                            iter,
-                            hit_exhausted,
-                        );
-                    }
-                    ur = zu_r;
-                    ui = zu_i;
-                    ref_idx = 0;
-                    zr = 0.0;
-                    zi = 0.0;
-                }
-            }
-
-            let (nur, nui) = step_delta_rescaled(formula, zr, zi, ur, ui, dcr_u, dci_u, s);
-            ur = nur;
-            ui = nui;
-            ref_idx += 1;
-            iter += 1;
-
-            let u2 = ur * ur + ui * ui;
-            if u2 >= transition_u_sq || !u2.is_finite() {
-                return self.trace_general_unscaled(
-                    dc_re,
-                    dc_im,
-                    s * ur,
-                    s * ui,
-                    ref_idx,
-                    iter,
-                    hit_exhausted,
-                );
-            }
-        }
-
-        (
-            max_iter,
-            0.0,
-            outlived_escaped_ref(ref_escaped, ref_max, max_iter, hit_exhausted),
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn trace_with_aux_unscaled(
-        &self,
-        dc_re: f64,
-        dc_im: f64,
-        mut dz_re: f64,
-        mut dz_im: f64,
-        mut ref_idx: usize,
-        mut iter: u32,
-        mut hit_exhausted: bool,
-    ) -> (u32, f64, f64, bool) {
-        let formula = self.orbit.formula;
-        let is_julia = self.orbit.is_julia;
-        let z_re_im = &self.orbit.z_re_im;
-        let ref_max = z_re_im.len().saturating_sub(1);
-        let z_slice = &z_re_im[..=ref_max];
-        let max_iter = self.max_iterations;
-        let bailout = self.bailout_sq;
-        let ref_escaped = self.orbit.escaped;
-        let start_ref_idx = usize::from(!is_julia);
-        let conformal = formula.is_conformal();
-        let use_c_bla = conformal && self.use_bla();
-        let use_r_bla = !conformal && self.use_real_bla();
-        let bla_max_r_z_sq = if use_c_bla {
-            self.orbit.bla.max_r_z_sq
-        } else if use_r_bla {
-            self.orbit.real_bla.max_r_z_sq
-        } else {
-            0.0
-        };
-        let dc_mag = dc_re.hypot(dc_im);
-
-        while iter < max_iter {
-            let dz_mag2 = dz_re * dz_re + dz_im * dz_im;
-            if dz_mag2 < bla_max_r_z_sq && ref_idx >= start_ref_idx && ref_idx < ref_max {
-                let max_skip = ((max_iter - iter) as usize).min(ref_max - ref_idx);
-                if use_c_bla {
-                    if let Some((node, skip)) =
-                        self.orbit
-                            .bla
-                            .find_unscaled(ref_idx, max_skip, dz_mag2, dc_mag)
-                    {
-                        let (nr, ni) = node.skip(dz_re, dz_im, dc_re, dc_im);
-                        dz_re = nr;
-                        dz_im = ni;
-                        ref_idx += skip;
-                        iter += skip as u32;
-                        continue;
-                    }
-                } else if let Some((node, skip)) =
-                    self.orbit
-                        .real_bla
-                        .find_unscaled(ref_idx, max_skip, dz_mag2, dc_mag)
-                {
-                    let nr =
-                        node.a00 * dz_re + node.a01 * dz_im + node.b00 * dc_re + node.b01 * dc_im;
-                    let ni =
-                        node.a10 * dz_re + node.a11 * dz_im + node.b10 * dc_re + node.b11 * dc_im;
-                    dz_re = nr;
-                    dz_im = ni;
-                    ref_idx += skip;
-                    iter += skip as u32;
-                    continue;
-                }
-            }
-
-            let [mut zr, mut zi] = z_slice[ref_idx];
-            let z_r = zr + dz_re;
-            let z_i = zi + dz_im;
-            let z_mag2 = z_r * z_r + z_i * z_i;
-
-            if !(z_mag2 < bailout) {
-                return (
-                    iter,
-                    z_r,
-                    z_i,
-                    outlived_escaped_ref(ref_escaped, ref_max, iter, hit_exhausted),
-                );
-            }
-
-            if is_julia {
-                if ref_idx == ref_max {
-                    let cr = self.orbit.seed_re.to_f64();
-                    let ci = self.orbit.seed_im.to_f64();
-                    let (mut fr, mut fi) = (z_r, z_i);
-                    while iter < max_iter {
-                        if !(fr * fr + fi * fi < bailout) {
-                            return (iter, fr, fi, ref_escaped);
-                        }
-                        let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
-                        fr = nr;
-                        fi = ni;
-                        iter += 1;
-                    }
-                    return (max_iter, fr, fi, ref_escaped);
-                }
-                let [d0r_b, d0i_b] = self.orbit.z_minus_z0[ref_idx];
-                let d0r = d0r_b + dz_re;
-                let d0i = d0i_b + dz_im;
-                if d0r * d0r + d0i * d0i < dz_mag2 {
-                    dz_re = d0r;
-                    dz_im = d0i;
-                    if self.scale != 1.0
-                        && dz_re.abs().max(dz_im.abs()) < Self::RESCALE_HANDBACK_THRESHOLD
-                    {
-                        let inv_s = 1.0 / self.scale;
-                        return self.trace_with_aux_rescaled(
-                            dc_re,
-                            dc_im,
-                            dc_re * inv_s,
-                            dc_im * inv_s,
-                            dz_re * inv_s,
-                            dz_im * inv_s,
-                            0,
-                            iter,
-                            hit_exhausted,
-                        );
-                    }
-                    ref_idx = 0;
-                    zr = z_slice[0][0];
-                    zi = z_slice[0][1];
-                }
-            } else if z_mag2 < dz_mag2 || ref_idx == ref_max {
-                if ref_idx == ref_max && ref_escaped {
-                    hit_exhausted = true;
-                }
-                dz_re = z_r;
-                dz_im = z_i;
-                if self.scale != 1.0
-                    && dz_re.abs().max(dz_im.abs()) < Self::RESCALE_HANDBACK_THRESHOLD
-                {
-                    let inv_s = 1.0 / self.scale;
-                    return self.trace_with_aux_rescaled(
-                        dc_re,
-                        dc_im,
-                        dc_re * inv_s,
-                        dc_im * inv_s,
-                        dz_re * inv_s,
-                        dz_im * inv_s,
-                        0,
-                        iter,
-                        hit_exhausted,
-                    );
-                }
-                ref_idx = 0;
-                zr = 0.0;
-                zi = 0.0;
-            }
-
-            let (nr, ni) = step_delta_unscaled(formula, zr, zi, dz_re, dz_im, dc_re, dc_im);
-            dz_re = nr;
-            dz_im = ni;
-            ref_idx += 1;
-            iter += 1;
-        }
-
-        let final_idx = ref_idx.min(ref_max);
-        let z_r = z_slice[final_idx][0] + dz_re;
-        let z_i = z_slice[final_idx][1] + dz_im;
-        (
-            max_iter,
-            z_r,
-            z_i,
-            outlived_escaped_ref(ref_escaped, ref_max, max_iter, hit_exhausted),
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn trace_with_aux_rescaled(
-        &self,
-        dc_re: f64,
-        dc_im: f64,
-        dcr_u: f64,
-        dci_u: f64,
-        mut ur: f64,
-        mut ui: f64,
-        mut ref_idx: usize,
-        mut iter: u32,
-        mut hit_exhausted: bool,
-    ) -> (u32, f64, f64, bool) {
-        let s = self.scale;
-        let inv_s = 1.0 / s;
-        let formula = self.orbit.formula;
-        let is_julia = self.orbit.is_julia;
-        let z_re_im = &self.orbit.z_re_im;
-        let ref_max = z_re_im.len().saturating_sub(1);
-        let z_slice = &z_re_im[..=ref_max];
-        let max_iter = self.max_iterations;
-        let bailout = self.bailout_sq;
-        let ref_escaped = self.orbit.escaped;
-        let start_ref_idx = usize::from(!is_julia);
-        let conformal = formula.is_conformal();
-        let use_c_bla = conformal && self.use_bla();
-        let use_r_bla = !conformal && self.use_real_bla();
-        let transition_u_sq = (Self::UNSCALE_MAG_THRESHOLD * inv_s).powi(2);
-
-        let init_u2 = ur * ur + ui * ui;
-        if iter < max_iter && (init_u2 >= transition_u_sq || !init_u2.is_finite()) {
-            return self.trace_with_aux_unscaled(
-                dc_re,
-                dc_im,
-                s * ur,
-                s * ui,
-                ref_idx,
-                iter,
-                hit_exhausted,
-            );
-        }
-        let dc_mag = s * fast_hypot(dcr_u, dci_u);
-
-        while iter < max_iter {
-            if (use_c_bla || use_r_bla) && ref_idx >= start_ref_idx && ref_idx < ref_max {
-                let max_skip = ((max_iter - iter) as usize).min(ref_max - ref_idx);
-                let u_mag2 = ur * ur + ui * ui;
-                let mut jumped = false;
-                if use_c_bla {
-                    if let Some((node, skip)) =
-                        self.orbit
-                            .bla
-                            .find_rescaled(ref_idx, max_skip, u_mag2, inv_s, dc_mag)
-                    {
-                        let (nr, ni) = node.skip_rescaled(ur, ui, dcr_u, dci_u, s);
-                        ur = nr;
-                        ui = ni;
-                        ref_idx += skip;
-                        iter += skip as u32;
-                        jumped = true;
-                    }
-                } else if let Some((node, skip)) =
-                    self.orbit
-                        .real_bla
-                        .find_rescaled(ref_idx, max_skip, u_mag2, inv_s, dc_mag)
-                {
-                    let nr = node.a00 * ur + node.a01 * ui + node.b00 * dcr_u + node.b01 * dci_u;
-                    let ni = node.a10 * ur + node.a11 * ui + node.b10 * dcr_u + node.b11 * dci_u;
-                    ur = nr;
-                    ui = ni;
-                    ref_idx += skip;
-                    iter += skip as u32;
-                    jumped = true;
-                }
-                if jumped {
-                    let new_u2 = ur * ur + ui * ui;
-                    if iter < max_iter && (new_u2 >= transition_u_sq || !new_u2.is_finite()) {
-                        return self.trace_with_aux_unscaled(
-                            dc_re,
-                            dc_im,
-                            s * ur,
-                            s * ui,
-                            ref_idx,
-                            iter,
-                            hit_exhausted,
-                        );
-                    }
-                    continue;
-                }
-            }
-
-            let [mut zr, mut zi] = z_slice[ref_idx];
-            let dz_r = s * ur;
-            let dz_i = s * ui;
-            let z_r = zr + dz_r;
-            let z_i = zi + dz_i;
-            let z_mag2 = z_r * z_r + z_i * z_i;
-
-            if !(z_mag2 < bailout) {
-                return (
-                    iter,
-                    z_r,
-                    z_i,
-                    outlived_escaped_ref(ref_escaped, ref_max, iter, hit_exhausted),
-                );
-            }
-
-            let u_mag2 = ur * ur + ui * ui;
-            if is_julia {
-                if ref_idx == ref_max {
-                    let cr = self.orbit.seed_re.to_f64();
-                    let ci = self.orbit.seed_im.to_f64();
-                    let (mut fr, mut fi) = (z_r, z_i);
-                    while iter < max_iter {
-                        if !(fr * fr + fi * fi < bailout) {
-                            return (iter, fr, fi, ref_escaped);
-                        }
-                        let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
-                        fr = nr;
-                        fi = ni;
-                        iter += 1;
-                    }
-                    return (max_iter, fr, fi, ref_escaped);
-                }
-                let [d0u_rb, d0u_ib] = self.orbit.z_minus_z0[ref_idx];
-                let d0u_r = d0u_rb * inv_s + ur;
-                let d0u_i = d0u_ib * inv_s + ui;
-                let d0u_mag2 = d0u_r * d0u_r + d0u_i * d0u_i;
-                if d0u_mag2 < u_mag2 {
-                    if d0u_mag2 >= transition_u_sq || !d0u_mag2.is_finite() {
-                        return self.trace_with_aux_unscaled(
-                            dc_re,
-                            dc_im,
-                            d0u_r * s,
-                            d0u_i * s,
-                            0,
-                            iter,
-                            hit_exhausted,
-                        );
-                    }
-                    ur = d0u_r;
-                    ui = d0u_i;
-                    ref_idx = 0;
-                    zr = z_slice[0][0];
-                    zi = z_slice[0][1];
-                }
-            } else {
-                let zu_r = z_r * inv_s;
-                let zu_i = z_i * inv_s;
-                if zu_r * zu_r + zu_i * zu_i < u_mag2 || ref_idx == ref_max {
-                    if ref_idx == ref_max && ref_escaped {
-                        hit_exhausted = true;
-                    }
-                    if z_mag2 >= Self::UNSCALE_MAG_THRESHOLD * Self::UNSCALE_MAG_THRESHOLD
-                        || !z_mag2.is_finite()
-                    {
-                        return self.trace_with_aux_unscaled(
-                            dc_re,
-                            dc_im,
-                            z_r,
-                            z_i,
-                            0,
-                            iter,
-                            hit_exhausted,
-                        );
-                    }
-                    ur = zu_r;
-                    ui = zu_i;
-                    ref_idx = 0;
-                    zr = 0.0;
-                    zi = 0.0;
-                }
-            }
-
-            let (nur, nui) = step_delta_rescaled(formula, zr, zi, ur, ui, dcr_u, dci_u, s);
-            ur = nur;
-            ui = nui;
-            ref_idx += 1;
-            iter += 1;
-
-            let u2 = ur * ur + ui * ui;
-            if u2 >= transition_u_sq || !u2.is_finite() {
-                return self.trace_with_aux_unscaled(
-                    dc_re,
-                    dc_im,
-                    s * ur,
-                    s * ui,
-                    ref_idx,
-                    iter,
-                    hit_exhausted,
-                );
-            }
-        }
-
-        let final_idx = ref_idx.min(ref_max);
-        let z_r = z_slice[final_idx][0] + s * ur;
-        let z_i = z_slice[final_idx][1] + s * ui;
-        (
-            max_iter,
-            z_r,
-            z_i,
-            outlived_escaped_ref(ref_escaped, ref_max, max_iter, hit_exhausted),
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn trace_with_de_unscaled(
-        &self,
-        dc_re: f64,
-        dc_im: f64,
-        mut dz_re: f64,
-        mut dz_im: f64,
-        mut ref_idx: usize,
-        mut iter: u32,
-        mut hit_exhausted: bool,
-        mut dr: f64,
-        mut di: f64,
-        add_c: f64,
-        mut de_overflow: bool,
-        mut de_exp2: i32,
-    ) -> (u32, f64, f64, bool, f64, f64, bool, i32) {
-        let formula = self.orbit.formula;
-        let is_julia = self.orbit.is_julia;
-        let z_re_im = &self.orbit.z_re_im;
-        let ref_max = z_re_im.len().saturating_sub(1);
-        let z_slice = &z_re_im[..=ref_max];
-        let max_iter = self.max_iterations;
-        let bailout = self.bailout_sq;
-        let ref_escaped = self.orbit.escaped;
-        let start_ref_idx = usize::from(!is_julia);
-        let use_c_bla = self.use_bla();
-        let bla_max_r_z_sq = if use_c_bla {
-            self.orbit.bla.max_r_z_sq
-        } else {
-            0.0
-        };
-        let dc_mag = dc_re.hypot(dc_im);
-
-        while iter < max_iter {
-            let dz_mag2 = dz_re * dz_re + dz_im * dz_im;
-            if use_c_bla && dz_mag2 < bla_max_r_z_sq && ref_idx >= start_ref_idx && ref_idx < ref_max
-            {
-                let max_skip = ((max_iter - iter) as usize).min(ref_max - ref_idx);
-                if let Some((node, skip)) =
-                    self.orbit
-                        .bla
-                        .find_unscaled(ref_idx, max_skip, dz_mag2, dc_mag)
-                {
-                    let (nr, ni) = node.skip(dz_re, dz_im, dc_re, dc_im);
-                    if !de_overflow {
-                        let (ar, ai) = node.derivative(dz_re, dz_im);
-                        let ndr = ar * dr - ai * di + add_c * node.b_re;
-                        let ndi = ar * di + ai * dr + add_c * node.b_im;
-                        if is_julia {
-                            dr = ndr;
-                            di = ndi;
-                            rescale_julia_de(&mut dr, &mut di, &mut de_exp2, &mut de_overflow);
-                        } else if ndr.is_finite()
-                            && ndi.is_finite()
-                            && ndr.abs() < 1e150
-                            && ndi.abs() < 1e150
-                        {
-                            dr = ndr;
-                            di = ndi;
-                        } else {
-                            de_overflow = true;
-                        }
-                    }
-                    dz_re = nr;
-                    dz_im = ni;
-                    ref_idx += skip;
-                    iter += skip as u32;
-                    continue;
-                }
-            }
-
-            let [mut zr, mut zi] = z_slice[ref_idx];
-            let z_r = zr + dz_re;
-            let z_i = zi + dz_im;
-            let z_mag2 = z_r * z_r + z_i * z_i;
-
-            if !(z_mag2 < bailout) {
-                return (
-                    iter,
-                    z_r,
-                    z_i,
-                    outlived_escaped_ref(ref_escaped, ref_max, iter, hit_exhausted),
-                    dr,
-                    di,
-                    de_overflow,
-                    de_exp2,
-                );
-            }
-
-            if is_julia {
-                if ref_idx == ref_max {
-                    let cr = self.orbit.seed_re.to_f64();
-                    let ci = self.orbit.seed_im.to_f64();
-                    let (mut fr, mut fi) = (z_r, z_i);
-                    while iter < max_iter {
-                        if !(fr * fr + fi * fi < bailout) {
-                            return (iter, fr, fi, ref_escaped, dr, di, de_overflow, de_exp2);
-                        }
-                        if !de_overflow {
-                            let (ndr, ndi) = step_conformal_deriv(formula, fr, fi, dr, di, 0.0);
-                            dr = ndr;
-                            di = ndi;
-                            rescale_julia_de(&mut dr, &mut di, &mut de_exp2, &mut de_overflow);
-                        }
-                        let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
-                        fr = nr;
-                        fi = ni;
-                        iter += 1;
-                    }
-                    return (max_iter, fr, fi, ref_escaped, dr, di, de_overflow, de_exp2);
-                }
-                let [d0r_b, d0i_b] = self.orbit.z_minus_z0[ref_idx];
-                let d0r = d0r_b + dz_re;
-                let d0i = d0i_b + dz_im;
-                if d0r * d0r + d0i * d0i < dz_mag2 {
-                    dz_re = d0r;
-                    dz_im = d0i;
-                    if self.scale != 1.0
-                        && dz_re.abs().max(dz_im.abs()) < Self::RESCALE_HANDBACK_THRESHOLD
-                    {
-                        let inv_s = 1.0 / self.scale;
-                        return self.trace_with_de_rescaled(
-                            dc_re,
-                            dc_im,
-                            dc_re * inv_s,
-                            dc_im * inv_s,
-                            dz_re * inv_s,
-                            dz_im * inv_s,
-                            0,
-                            iter,
-                            hit_exhausted,
-                            dr,
-                            di,
-                            add_c,
-                            de_overflow,
-                            de_exp2,
-                        );
-                    }
-                    ref_idx = 0;
-                    zr = z_slice[0][0];
-                    zi = z_slice[0][1];
-                }
-            } else if z_mag2 < dz_mag2 || ref_idx == ref_max {
-                if ref_idx == ref_max && ref_escaped {
-                    hit_exhausted = true;
-                }
-                dz_re = z_r;
-                dz_im = z_i;
-                if self.scale != 1.0
-                    && dz_re.abs().max(dz_im.abs()) < Self::RESCALE_HANDBACK_THRESHOLD
-                {
-                    let inv_s = 1.0 / self.scale;
-                    return self.trace_with_de_rescaled(
-                        dc_re,
-                        dc_im,
-                        dc_re * inv_s,
-                        dc_im * inv_s,
-                        dz_re * inv_s,
-                        dz_im * inv_s,
-                        0,
-                        iter,
-                        hit_exhausted,
-                        dr,
-                        di,
-                        add_c,
-                        de_overflow,
-                        de_exp2,
-                    );
-                }
-                ref_idx = 0;
-                zr = 0.0;
-                zi = 0.0;
-            }
-
-            if !de_overflow {
-                let (ndr, ndi) = step_conformal_deriv(formula, z_r, z_i, dr, di, add_c);
-                if is_julia {
-                    dr = ndr;
-                    di = ndi;
-                    rescale_julia_de(&mut dr, &mut di, &mut de_exp2, &mut de_overflow);
-                } else if ndr.is_finite() && ndi.is_finite() && ndr.abs() < 1e150 && ndi.abs() < 1e150 {
-                    dr = ndr;
-                    di = ndi;
-                } else {
-                    de_overflow = true;
-                }
-            }
-
-            let (nr, ni) = step_delta_unscaled(formula, zr, zi, dz_re, dz_im, dc_re, dc_im);
-            dz_re = nr;
-            dz_im = ni;
-            ref_idx += 1;
-            iter += 1;
-        }
-
-        let final_idx = ref_idx.min(ref_max);
-        let z_r = z_slice[final_idx][0] + dz_re;
-        let z_i = z_slice[final_idx][1] + dz_im;
-        (
-            max_iter,
-            z_r,
-            z_i,
-            outlived_escaped_ref(ref_escaped, ref_max, max_iter, hit_exhausted),
-            dr,
-            di,
-            de_overflow,
-            de_exp2,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn trace_with_de_rescaled(
-        &self,
-        dc_re: f64,
-        dc_im: f64,
-        dcr_u: f64,
-        dci_u: f64,
-        mut ur: f64,
-        mut ui: f64,
-        mut ref_idx: usize,
-        mut iter: u32,
-        mut hit_exhausted: bool,
-        mut dr: f64,
-        mut di: f64,
-        add_c: f64,
-        mut de_overflow: bool,
-        mut de_exp2: i32,
-    ) -> (u32, f64, f64, bool, f64, f64, bool, i32) {
-        let s = self.scale;
-        let inv_s = 1.0 / s;
-        let formula = self.orbit.formula;
-        let is_julia = self.orbit.is_julia;
-        let z_re_im = &self.orbit.z_re_im;
-        let ref_max = z_re_im.len().saturating_sub(1);
-        let z_slice = &z_re_im[..=ref_max];
-        let max_iter = self.max_iterations;
-        let bailout = self.bailout_sq;
-        let ref_escaped = self.orbit.escaped;
-        let start_ref_idx = usize::from(!is_julia);
-        let use_c_bla = self.use_bla();
-        let transition_u_sq = (Self::UNSCALE_MAG_THRESHOLD * inv_s).powi(2);
-
-        let init_u2 = ur * ur + ui * ui;
-        if iter < max_iter && (init_u2 >= transition_u_sq || !init_u2.is_finite()) {
-            return self.trace_with_de_unscaled(
-                dc_re,
-                dc_im,
-                s * ur,
-                s * ui,
-                ref_idx,
-                iter,
-                hit_exhausted,
-                dr,
-                di,
-                add_c,
-                de_overflow,
-                de_exp2,
-            );
-        }
-        let dc_mag = s * fast_hypot(dcr_u, dci_u);
-
-        while iter < max_iter {
-            if use_c_bla && ref_idx >= start_ref_idx && ref_idx < ref_max {
-                let max_skip = ((max_iter - iter) as usize).min(ref_max - ref_idx);
-                let u_mag2 = ur * ur + ui * ui;
-                if let Some((node, skip)) =
-                    self.orbit
-                        .bla
-                        .find_rescaled(ref_idx, max_skip, u_mag2, inv_s, dc_mag)
-                {
-                    let (nr, ni) = node.skip_rescaled(ur, ui, dcr_u, dci_u, s);
-                    if !de_overflow {
-                        let (ar, ai) = node.derivative(s * ur, s * ui);
-                        let ndr = ar * dr - ai * di + add_c * node.b_re;
-                        let ndi = ar * di + ai * dr + add_c * node.b_im;
-                        if is_julia {
-                            dr = ndr;
-                            di = ndi;
-                            rescale_julia_de(&mut dr, &mut di, &mut de_exp2, &mut de_overflow);
-                        } else if ndr.is_finite()
-                            && ndi.is_finite()
-                            && ndr.abs() < 1e150
-                            && ndi.abs() < 1e150
-                        {
-                            dr = ndr;
-                            di = ndi;
-                        } else {
-                            de_overflow = true;
-                        }
-                    }
-                    ur = nr;
-                    ui = ni;
-                    ref_idx += skip;
-                    iter += skip as u32;
-                    let new_u2 = ur * ur + ui * ui;
-                    if iter < max_iter && (new_u2 >= transition_u_sq || !new_u2.is_finite()) {
-                        return self.trace_with_de_unscaled(
-                            dc_re,
-                            dc_im,
-                            s * ur,
-                            s * ui,
-                            ref_idx,
-                            iter,
-                            hit_exhausted,
-                            dr,
-                            di,
-                            add_c,
-                            de_overflow,
-                            de_exp2,
-                        );
-                    }
-                    continue;
-                }
-            }
-
-            let [mut zr, mut zi] = z_slice[ref_idx];
-            let dz_r = s * ur;
-            let dz_i = s * ui;
-            let z_r = zr + dz_r;
-            let z_i = zi + dz_i;
-            let z_mag2 = z_r * z_r + z_i * z_i;
-
-            if !(z_mag2 < bailout) {
-                return (
-                    iter,
-                    z_r,
-                    z_i,
-                    outlived_escaped_ref(ref_escaped, ref_max, iter, hit_exhausted),
-                    dr,
-                    di,
-                    de_overflow,
-                    de_exp2,
-                );
-            }
-
-            let u_mag2 = ur * ur + ui * ui;
-            if is_julia {
-                if ref_idx == ref_max {
-                    let cr = self.orbit.seed_re.to_f64();
-                    let ci = self.orbit.seed_im.to_f64();
-                    let (mut fr, mut fi) = (z_r, z_i);
-                    while iter < max_iter {
-                        if !(fr * fr + fi * fi < bailout) {
-                            return (iter, fr, fi, ref_escaped, dr, di, de_overflow, de_exp2);
-                        }
-                        if !de_overflow {
-                            let (ndr, ndi) = step_conformal_deriv(formula, fr, fi, dr, di, 0.0);
-                            dr = ndr;
-                            di = ndi;
-                            rescale_julia_de(&mut dr, &mut di, &mut de_exp2, &mut de_overflow);
-                        }
-                        let (nr, ni) = step_direct_f64(formula, fr, fi, cr, ci);
-                        fr = nr;
-                        fi = ni;
-                        iter += 1;
-                    }
-                    return (max_iter, fr, fi, ref_escaped, dr, di, de_overflow, de_exp2);
-                }
-                let [d0u_rb, d0u_ib] = self.orbit.z_minus_z0[ref_idx];
-                let d0u_r = d0u_rb * inv_s + ur;
-                let d0u_i = d0u_ib * inv_s + ui;
-                let d0u_mag2 = d0u_r * d0u_r + d0u_i * d0u_i;
-                if d0u_mag2 < u_mag2 {
-                    if d0u_mag2 >= transition_u_sq || !d0u_mag2.is_finite() {
-                        return self.trace_with_de_unscaled(
-                            dc_re,
-                            dc_im,
-                            d0u_r * s,
-                            d0u_i * s,
-                            0,
-                            iter,
-                            hit_exhausted,
-                            dr,
-                            di,
-                            add_c,
-                            de_overflow,
-                            de_exp2,
-                        );
-                    }
-                    ur = d0u_r;
-                    ui = d0u_i;
-                    ref_idx = 0;
-                    zr = z_slice[0][0];
-                    zi = z_slice[0][1];
-                }
-            } else {
-                let zu_r = z_r * inv_s;
-                let zu_i = z_i * inv_s;
-                if zu_r * zu_r + zu_i * zu_i < u_mag2 || ref_idx == ref_max {
-                    if ref_idx == ref_max && ref_escaped {
-                        hit_exhausted = true;
-                    }
-                    if z_mag2 >= Self::UNSCALE_MAG_THRESHOLD * Self::UNSCALE_MAG_THRESHOLD
-                        || !z_mag2.is_finite()
-                    {
-                        return self.trace_with_de_unscaled(
-                            dc_re,
-                            dc_im,
-                            z_r,
-                            z_i,
-                            0,
-                            iter,
-                            hit_exhausted,
-                            dr,
-                            di,
-                            add_c,
-                            de_overflow,
-                            de_exp2,
-                        );
-                    }
-                    ur = zu_r;
-                    ui = zu_i;
-                    ref_idx = 0;
-                    zr = 0.0;
-                    zi = 0.0;
-                }
-            }
-
-            if !de_overflow {
-                let (ndr, ndi) = step_conformal_deriv(formula, z_r, z_i, dr, di, add_c);
-                if is_julia {
-                    dr = ndr;
-                    di = ndi;
-                    rescale_julia_de(&mut dr, &mut di, &mut de_exp2, &mut de_overflow);
-                } else if ndr.is_finite() && ndi.is_finite() && ndr.abs() < 1e150 && ndi.abs() < 1e150 {
-                    dr = ndr;
-                    di = ndi;
-                } else {
-                    de_overflow = true;
-                }
-            }
-
-            let (nur, nui) = step_delta_rescaled(formula, zr, zi, ur, ui, dcr_u, dci_u, s);
-            ur = nur;
-            ui = nui;
-            ref_idx += 1;
-            iter += 1;
-
-            let u2 = ur * ur + ui * ui;
-            if u2 >= transition_u_sq || !u2.is_finite() {
-                return self.trace_with_de_unscaled(
-                    dc_re,
-                    dc_im,
-                    s * ur,
-                    s * ui,
-                    ref_idx,
-                    iter,
-                    hit_exhausted,
-                    dr,
-                    di,
-                    add_c,
-                    de_overflow,
-                    de_exp2,
-                );
-            }
-        }
-
-        let final_idx = ref_idx.min(ref_max);
-        let z_r = z_slice[final_idx][0] + s * ur;
-        let z_i = z_slice[final_idx][1] + s * ui;
-        (
-            max_iter,
-            z_r,
-            z_i,
-            outlived_escaped_ref(ref_escaped, ref_max, max_iter, hit_exhausted),
-            dr,
-            di,
-            de_overflow,
-            de_exp2,
-        )
-    }
 }
 
 /// Evaluates `p * z^(p - 1) * d + add_c` for conformal multibrot formulas.
