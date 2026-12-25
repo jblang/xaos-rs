@@ -143,7 +143,7 @@ impl UserFormula {
     }
 
     /// True if perturbation can draw the formula beyond the depth of `f64`. It must be a
-    /// polynomial in `z` and `c`.
+    /// polynomial in `z` and `c`, but can also take real parts and their absolute values.
     pub fn supports_deep_zoom(&self) -> bool {
         self.deep_zoom
     }

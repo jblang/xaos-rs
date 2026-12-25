@@ -5,7 +5,7 @@
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23.
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, item 16 on 2026-12-24.
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -24,6 +24,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [13](#13-stereograms-ignore-the-screens-pixel-density) | Stereograms ignore the screen's pixel density | Difference from XaoS | Read in code |
 | [14](#14-eased-motion-hasnt-been-compared-with-xaos) | Eased motion hasn't been compared with XaoS | Manual check | Automated tests only |
 | [15](#15-the-animations-tutorial-doesnt-show-the-endless-zoom) | The animations tutorial doesn't show the endless zoom | Tutorial | Script exists as an example |
+| [16](#16-burning-ships-skips-are-wrong-next-to-folds) | Burning Ship's skips are wrong next to folds | Bug | Compared with exact arithmetic |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -175,3 +176,11 @@ Imported animations turn the ramps of `smoothmorph` into easing. Nobody has comp
 ## 15. The animations tutorial doesn't show the endless zoom
 
 The [endless zoom](../../crates/xaos-desktop/examples/endless-zoom.xaos) is only an example file. Show it in the [animations tutorial](../../crates/xaos-desktop/assets/tutorials/shared/animations.xaos) once the maintainer is happy with the script.
+
+## 16. Burning Ship's skips are wrong next to folds
+
+**Problem:** In deep views with a fold line running through them, 6–10% of the pixels of the built-in Burning Ship have a wrong iteration count. Without its skip table (`RealBlaTable` in [bla.rs](../../crates/xaos-core/src/fractal/bla.rs)) at most 0.3% are wrong. The table does limit each step to the distance from the fold, so the cause isn't known yet.
+
+**Reproduce it:** Center on `-0.7541437269315902876122299551257835650670824306295501208504980712799`, `-1.1275557478695537190595192960319153828793534687924177099967099753508` with a span of `1e-18` or `2.8e-45`, at most 1,000 iterations and a squared bailout of 100. `exact_iterations` in [user_orbit.rs](../../crates/xaos-core/src/fractal/user_orbit.rs) gives the right counts. The [results](user-formula-compiler.md#results) have the numbers.
+
+**Check:** Compare both with exact arithmetic after a fix, then measure the speed, because tighter limits mean shorter skips.

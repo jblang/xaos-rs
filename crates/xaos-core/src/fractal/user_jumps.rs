@@ -47,7 +47,7 @@ pub struct Jump {
     r_c: f64,
 }
 
-const KEPT: [Term; 5] = [(1, 0), (0, 1), (2, 0), (1, 1), (0, 2)];
+const KEPT: [Term; 5] = [(1, 0, 0), (0, 1, 0), (2, 0, 0), (1, 1, 0), (0, 2, 0)];
 
 fn magnitude(v: Complex) -> f64 {
     v.re.hypot(v.im)
@@ -92,7 +92,7 @@ impl Jump {
         // Stay inside the bailout, and well clear of the critical point at `dz = -a / 2c`.
         // There the slope vanishes and small errors become large.
         let mut r_z = (bailout - z[0].hypot(z[1])).min(0.25 * slope / magnitude(c));
-        for &((j, k), v) in &dropped {
+        for &((j, k, _), v) in &dropped {
             if k == 0 {
                 r_z = r_z.min(root(share * slope / v, j - 1));
             }
@@ -103,7 +103,7 @@ impl Jump {
         if r_c.is_nan() {
             r_c = f64::INFINITY;
         }
-        for &((j, k), v) in &dropped {
+        for &((j, k, _), v) in &dropped {
             let limit = if j > 0 {
                 share * slope / (v * r_z.powi(i32::from(j) - 1))
             } else {
@@ -274,7 +274,15 @@ mod tests {
     use super::*;
 
     /// `z^3 - c z^2 + c^2`, which has every term up to the third degree.
-    const TERMS: [Term; 7] = [(3, 0), (2, 0), (2, 1), (1, 0), (1, 1), (0, 1), (0, 2)];
+    const TERMS: [Term; 7] = [
+        (3, 0, 0),
+        (2, 0, 0),
+        (2, 1, 0),
+        (1, 0, 0),
+        (1, 1, 0),
+        (0, 1, 0),
+        (0, 2, 0),
+    ];
 
     fn real(v: f64) -> Complex {
         Complex::new(v, 0.0)

@@ -3523,7 +3523,7 @@ fn step_conformal_deriv(
 
 /// Cancellation-free `|a + b| - |a|`.
 #[inline(always)]
-fn diffabs(a: f64, b: f64) -> f64 {
+pub(super) fn diffabs(a: f64, b: f64) -> f64 {
     if a >= 0.0 {
         if a + b >= 0.0 {
             b

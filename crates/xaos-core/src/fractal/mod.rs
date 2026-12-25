@@ -950,7 +950,7 @@ impl FractalSpec {
     }
 
     /// Deep-zoom perturbation theory is enabled for `Mandel`, `Mandel3..9`, `Mbar`,
-    /// `BurningShip` and polynomial user formulas in both Parameter and Julia modes on the `Mu` plane without `z0_offset`.
+    /// `BurningShip` and user formulas that can have it, in both Parameter and Julia modes on the `Mu` plane without `z0_offset`.
     #[inline]
     pub fn supports_perturbation(&self) -> bool {
         self.perturb_formula().is_some()

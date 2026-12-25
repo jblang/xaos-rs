@@ -1,6 +1,6 @@
 # User formula compiler
 
-- **Status:** Partially completed (phase 1 and steps 1–5 and 7 of [phase 2](#phase-2-speed) are written, see [results](#results). Native code is deferred, step 6 waits for an x86-64 machine. Steps 1 and 2 of [phase 3](#phase-3-perturbation) are written, step 3 is next)
+- **Status:** Partially completed (phase 1 and steps 1–5 and 7 of [phase 2](#phase-2-speed) are written, see [results](#results). Native code is deferred, step 6 waits for an x86-64 machine. Steps 1 and 2 of [phase 3](#phase-3-perturbation) are written, and step 3 except its skips)
 - **XaoS references:** `XaoS/src/sffe/*`, the SFFE section of `XaoS/src/engine/formulas.cpp`, `uih_sffeset` in `XaoS/src/ui-hlp/ui_helper.cpp`, and the [User Formulas wiki page](https://github.com/xaos-project/XaoS/wiki/User-Formulas)
 - **Dependencies:** [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md)
 - **Follow-up:** [Autodiff perturbation compiler](autodiff-perturbation-compiler.md) holds the detailed design for phase 3. [Formula file compatibility](formula-file-compatibility.md) covers Ultra Fractal and Fractint files
@@ -345,7 +345,7 @@ For step 6, `xaos-rs` has never run on the Intel or AMD machine. Run `./dev doct
 3. **Folds:** Test shifted fold axes in a prototype first, then add `re`, `im` and absolute values with two-by-two skip tables.
 4. **More functions:** Extend `BigFixed` to division and the functions in the last step of the table.
 
-Steps 1 and 2 are done, see [results](#results). Neither needs rescaling to reach `1e-250`. The prototype for step 3 is done and supports precise fold positions.
+Steps 1 and 2 are done, see [results](#results). Neither needs rescaling to reach `1e-250`. Step 3 draws folds correctly but without skips, which come next. An initial value with a fold and `abs` of a complex value have no deep zoom.
 
 **Done when** a typed `z^2+c` and Burning Ship match the built-in versions at `1e-180`, and unsuitable formulas are refused rather than drawn wrongly. Native code for the difference formulas is [autodiff phase 4](autodiff-perturbation-compiler.md#phased-implementation-roadmap).
 
@@ -731,6 +731,21 @@ A Python prototype compared both with exact arithmetic. Each view sits on a fold
 - **Not tested:** skips, Julia mode, `rabs`, folds inside folds, the modulus of a complex value (not planned), and formulas with `re` or `im` but no fold.
 
 **Design that follows:** cut the formula at each `re`, `im` and fold. The value inside each cut is a polynomial in $\delta z$, $\delta c$ and the differences of earlier cuts, with coefficients computed in `BigFixed` as in step 1. The pixel loop evaluates these polynomials in order. Skips need two-by-two real matrices, and a jump must end before a pixel can cross a fold.
+
+**Phase 3, step 3, folds without skips (2026-12-24):** `re`, `im`, `rabs` and `abs` of real values have deep zoom, built as designed above. `TaylorProgram` allows up to eight cuts. Four pixels at once give the same bits as one.
+
+Tests compare nine views on fold lines at 1e-18 and 3e-45 with exact arithmetic. They cover Burning Ship with folds at 0, at 1 and -0.5, and at 0.3 and 0.7, folds of `z^2` and `re(z^2)-0.3`, a fold inside a fold, and `(re(z)-i*im(z))^2+c`, which has no fold. At most one of about 60 pixels per view may differ. Larger grids on one Burning Ship fold line gave:
+
+| 1,024 pixels | Typed | Built-in without skips | Built-in with skips |
+| --- | --- | --- | --- |
+| 1e-18 | 3 wrong | 3 wrong | 76 wrong |
+| 3e-45 | 0 wrong | 0 wrong | 64 wrong |
+
+- **Built-in Burning Ship:** its skips are wrong next to folds, although they have a limit for them. This isn't new and is now [loose end 16](loose-ends.md#16-burning-ships-skips-are-wrong-next-to-folds). Find the cause before copying the limit for typed formulas.
+- **Speed (1600×1000, Apple M3):** at that fold line a typed Burning Ship takes 18 ms per zoomed frame and 360 ms for a full one at 1e-14, against 5 and 78 ms for the built-in one. At 3e-45 it takes 390 ms and 1.1 s, against 185 and 96 ms. Skips should help here.
+- **Polynomials (first version slower):** one loop for formulas with and without cuts slowed `c*z*(1-z)` from 45 to 66 ms per zoomed frame. With a loop of their own, polynomials are as fast as before.
+- **Chaotic comparisons:** with 200 iterations, deep and `f64` pictures of folded formulas differ in 1–2% of the pixels of an escaping view, and in more inside a set. Moving the `f64` picture by 1e-15 changes just as many, so the test uses 50.
+- **Not tested:** Julia sets with folds deeper than `f64`, and views deeper than 3e-45.
 
 ## Merging the branch
 

@@ -21,6 +21,11 @@
 //! Deep zoom follows the difference between a pixel's orbit and a reference orbit:
 //! `dz' = sum of a[i, j] * dz^i * dc^j`. Near a critical point the slope `a[1, 0]` almost
 //! cancels, so every coefficient is computed in [`BigFixed`] and rounded only at the end.
+//!
+//! Real parts, imaginary parts and absolute values aren't polynomials. They cut the formula
+//! into [`Piece`]s: a cut takes a real number from the polynomial before it, and the
+//! difference of that number is one more variable of the polynomials after it. Folds need
+//! this too. Their distance from the reference must not be rounded before it is taken.
 
 use crate::bigfixed::BigFixed;
 
@@ -33,8 +38,53 @@ const MAX_TERMS: usize = 48;
 /// Values stay below this power of two, because `BigFixed` has one integer limb.
 const MAX_INTEGER_BITS: u32 = 60;
 
-/// The powers of `dz` and `dc` in one term.
-pub type Term = (u8, u8);
+/// Most cuts in a formula.
+pub const MAX_CUTS: usize = 8;
+/// Highest power of the difference of a cut.
+const MAX_CUT_DEGREE: u32 = 8;
+
+/// The powers of `dz` and `dc` in one term, and those of the cuts with four bits for each.
+pub type Term = (u8, u8, u32);
+
+/// The power of cut number `cut` in `term`.
+pub fn cut_power(term: Term, cut: usize) -> u32 {
+    term.2 >> (4 * cut) & 15
+}
+
+/// How a cut takes a real number from a complex one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cut {
+    Re,
+    Im,
+    /// The absolute value of the real part.
+    FoldRe,
+    /// The absolute value of the imaginary part.
+    FoldIm,
+}
+
+impl Cut {
+    pub fn is_fold(self) -> bool {
+        matches!(self, Self::FoldRe | Self::FoldIm)
+    }
+
+    /// The part that is taken, before any fold.
+    #[inline(always)]
+    pub fn part<T>(self, re: T, im: T) -> T {
+        match self {
+            Self::Re | Self::FoldRe => re,
+            Self::Im | Self::FoldIm => im,
+        }
+    }
+}
+
+/// A polynomial of the formula.
+#[derive(Clone, Copy, Debug)]
+pub struct Piece<'a> {
+    /// What the next pieces use of it. `None` for the last piece, the result.
+    pub cut: Option<Cut>,
+    /// The first is always the value itself, `(0, 0, 0)`.
+    pub terms: &'a [Term],
+}
 
 /// Which differences to expand in. With neither, only the value itself is computed.
 #[derive(Clone, Copy, Debug)]
@@ -99,6 +149,7 @@ enum Step {
     Add(usize, usize, bool, Vec<u16>, Vec<u16>),
     Neg(usize),
     Mul(usize, usize, Vec<Product>),
+    Cut(Cut, usize),
 }
 
 /// A formula prepared for evaluation with all its derivatives.
@@ -108,18 +159,21 @@ pub struct TaylorProgram {
     terms: Vec<Vec<Term>>,
     /// Value and whether its reciprocal is wanted, by step.
     constants: Vec<(usize, Complex, bool)>,
+    /// The cuts whose differences are variables, with the step that each takes a part of.
+    cuts: Vec<(Cut, usize)>,
     result: usize,
 }
 
 impl TaylorProgram {
-    /// `None` if the formula isn't a polynomial in `z` and `c`, or is too large.
+    /// `None` if the formula doesn't consist of polynomials in `z` and `c`, or is too large.
     pub fn new(ir: &FormulaIr, differences: Differences) -> Option<Self> {
         Self::build(ir, differences, Step::Z)
     }
 
-    /// For an initial value, where `z` stands for the point itself, as `c` does.
+    /// For an initial value, where `z` stands for the point itself, as `c` does. It can't
+    /// have cuts.
     pub fn for_start(ir: &FormulaIr, differences: Differences) -> Option<Self> {
-        Self::build(ir, differences, Step::C)
+        Self::build(ir, differences, Step::C).filter(|p| p.cuts.is_empty())
     }
 
     fn build(ir: &FormulaIr, differences: Differences, z: Step) -> Option<Self> {
@@ -128,10 +182,23 @@ impl TaylorProgram {
             steps: Vec::new(),
             terms: Vec::new(),
             constants: Vec::new(),
+            cuts: Vec::new(),
             result: 0,
         };
-        let mut map: Vec<usize> = Vec::with_capacity(ir.values().len());
+        // `abs(im(z))` is one cut, so its `im` needs none of its own.
+        let folds_im = |a: u32| match ir.values()[a as usize].op {
+            Op::Im(whole) => Some(whole),
+            _ => None,
+        };
+        let mut used = vec![false; ir.values().len()];
+        used[ir.result() as usize] = true;
         for v in ir.values() {
+            if !matches!(v.op, Op::AbsRe(a) if folds_im(a).is_some()) {
+                v.op.operands().for_each(|o| used[o as usize] = true);
+            }
+        }
+        let mut map: Vec<usize> = Vec::with_capacity(ir.values().len());
+        for (v, used) in ir.values().iter().zip(used) {
             let at = |id: u32| map[id as usize];
             let id = match v.op {
                 Op::Constant(c) => p.constant(c, false)?,
@@ -152,6 +219,14 @@ impl TaylorProgram {
                     let reciprocal = p.constant(c, true)?;
                     p.mul(at(a), reciprocal)?
                 }
+                // Nothing refers to this place.
+                Op::Im(_) if !used => usize::MAX,
+                Op::Re(a) => p.cut(Cut::Re, at(a))?,
+                Op::Im(a) => p.cut(Cut::Im, at(a))?,
+                Op::AbsRe(a) => match folds_im(a) {
+                    Some(whole) => p.cut(Cut::FoldIm, at(whole))?,
+                    None => p.cut(Cut::FoldRe, at(a))?,
+                },
                 _ => return None,
             };
             map.push(id);
@@ -177,19 +252,33 @@ impl TaylorProgram {
         if !fits || c.re.is_nan() || c.im.is_nan() {
             return None;
         }
-        let id = self.push(Step::Constant, vec![(0, 0)]);
+        let id = self.push(Step::Constant, vec![(0, 0, 0)]);
         self.constants.push((id, c, reciprocal));
         Some(id)
     }
 
     fn input(&mut self, step: Step, differences: Differences) -> usize {
-        let mut terms = vec![(0, 0)];
+        let mut terms = vec![(0, 0, 0)];
         match step {
-            Step::Z if differences.z => terms.push((1, 0)),
-            Step::C if differences.c => terms.push((0, 1)),
+            Step::Z if differences.z => terms.push((1, 0, 0)),
+            Step::C if differences.c => terms.push((0, 1, 0)),
             _ => {}
         }
         self.push(step, terms)
+    }
+
+    fn cut(&mut self, cut: Cut, a: usize) -> Option<usize> {
+        let mut terms = vec![(0, 0, 0)];
+        // The part of something that never differs is only a value.
+        if self.terms[a].len() > 1 {
+            let i = self.cuts.len();
+            if i == MAX_CUTS {
+                return None;
+            }
+            self.cuts.push((cut, a));
+            terms.push((0, 0, 1 << (4 * i)));
+        }
+        Some(self.push(Step::Cut(cut, a), terms))
     }
 
     fn add(&mut self, a: usize, b: usize, subtract: bool) -> usize {
@@ -217,7 +306,12 @@ impl TaylorProgram {
                 if a == b && j < i {
                     continue;
                 }
-                let t = (ta.0 + tb.0, ta.1 + tb.1);
+                // Checked before adding, because a higher power doesn't fit in its four bits.
+                let cut = |i| cut_power(*ta, i) + cut_power(*tb, i);
+                if (0..MAX_CUTS).any(|i| cut(i) > MAX_CUT_DEGREE) {
+                    return None;
+                }
+                let t = (ta.0 + tb.0, ta.1 + tb.1, ta.2 + tb.2);
                 if usize::from(t.1) > MAX_C_DEGREE {
                     return None;
                 }
@@ -238,9 +332,18 @@ impl TaylorProgram {
         Some(self.push(Step::Mul(a, b, products), terms))
     }
 
-    /// The terms of the result. The first is always the value itself, `(0, 0)`.
-    pub fn result_terms(&self) -> &[Term] {
-        &self.terms[self.result]
+    /// The polynomials, in the order in which they depend on each other. Cut number `i` is
+    /// piece number `i`, and the result comes last.
+    pub fn pieces(&self) -> impl Iterator<Item = Piece<'_>> {
+        self.sources().map(|(cut, step)| Piece {
+            cut,
+            terms: &self.terms[step],
+        })
+    }
+
+    fn sources(&self) -> impl Iterator<Item = (Option<Cut>, usize)> + '_ {
+        let cuts = self.cuts.iter().map(|&(cut, step)| (Some(cut), step));
+        cuts.chain([(None, self.result)])
     }
 }
 
@@ -272,7 +375,7 @@ impl TaylorMachine {
             };
         }
         for (step, r) in program.steps.iter().zip(&mut registers) {
-            if matches!(step, Step::Z | Step::C) && r.len() > 1 {
+            if matches!(step, Step::Z | Step::C | Step::Cut(..)) && r.len() > 1 {
                 r[1] = BigComplex::from_f64(Complex::ONE, frac);
             }
         }
@@ -294,6 +397,15 @@ impl TaylorMachine {
                 Step::Constant => continue,
                 Step::Z => out[0].set(z.0, z.1),
                 Step::C => out[0].set(c.0, c.1),
+                Step::Cut(cut, a) => {
+                    let whole = &before[*a][0];
+                    let part = cut.part(&whole.re, &whole.im);
+                    if cut.is_fold() {
+                        part.abs_into(&mut out[0].re);
+                    } else {
+                        out[0].re.copy_from(part);
+                    }
+                }
                 Step::Neg(a) => {
                     for (o, x) in out.iter_mut().zip(&before[*a]) {
                         o.set(&x.re, &x.im);
@@ -372,12 +484,13 @@ impl TaylorMachine {
         (&v.re, &v.im)
     }
 
-    /// The other coefficients of the last [`Self::run`], in the order of
-    /// [`TaylorProgram::result_terms`] without the first.
-    pub fn coefficients(&self) -> impl Iterator<Item = [f64; 2]> + '_ {
-        self.registers[self.program.result][1..]
-            .iter()
-            .map(|v| [v.re.to_f64(), v.im.to_f64()])
+    /// The coefficients of each piece after the last [`Self::run`], in the order of its
+    /// terms. The first is the value itself.
+    pub fn coefficients(&self) -> impl Iterator<Item = impl Iterator<Item = [f64; 2]> + '_> + '_ {
+        self.program.sources().map(|(_, step)| {
+            let values = self.registers[step].iter();
+            values.map(|v| [v.re.to_f64(), v.im.to_f64()])
+        })
     }
 }
 
