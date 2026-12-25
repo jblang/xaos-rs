@@ -2283,6 +2283,72 @@ fn bla_derivative_matches_a_finite_difference() {
     assert!(checked > 100);
 }
 
+/// Asking for the last `z` or the distance must not change the picture.
+#[test]
+fn auxiliary_output_keeps_the_plain_samples() {
+    let bits = |s: FractalSample| (s.iter, s.smooth_frac.to_bits());
+    let mut failures = Vec::new();
+    for id in FormulaId::ALL {
+        let view = id.meta().default_view;
+        for (julia, cycles) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut spec = FractalSpec::for_formula(id);
+            spec.max_iterations = 300;
+            spec.mode = if julia {
+                FractalMode::Julia {
+                    seed_re: BigFixed::from_f64(0.31, 2),
+                    seed_im: BigFixed::from_f64(-0.24, 2),
+                }
+            } else {
+                FractalMode::Parameter
+            };
+            let ev = FormulaEvaluator::from_spec(&spec, view.span_x / 800.0);
+            // A grid, then the points where formulas divide by zero or change sides.
+            let grid = |i: usize, n: usize| i as f64 / (n - 1) as f64 - 0.5;
+            let mut groups: Vec<([f64; 4], [f64; 4])> = (0..24 * 6)
+                .map(|i| {
+                    let x = std::array::from_fn(|l| {
+                        view.center_x + 1.2 * view.span_x * grid(i % 6 * 4 + l, 24)
+                    });
+                    (x, [view.center_y + 1.2 * view.span_y * grid(i / 6, 24); 4])
+                })
+                .collect();
+            groups.push(([0.0, 1.0, -1.0, 0.5], [0.0; 4]));
+            groups.push(([0.0, 1.0, -1.0, 1e-9], [0.0, 1.0, -1.0, 1e-9]));
+
+            let (mut count, mut smooth, mut example) = (0, 0, String::new());
+            for (x, y) in groups {
+                let four = ev.evaluate_4_samples_with_aux(x, y, cycles);
+                for l in 0..4 {
+                    let plain = ev.evaluate_sample(x[l], y[l], cycles);
+                    for (name, other) in [
+                        ("one", ev.evaluate_sample_with_aux(x[l], y[l], cycles).0),
+                        ("four", four[l].0),
+                        (
+                            "distance",
+                            ev.evaluate_sample_with_de(x[l], y[l], cycles, 0.01).0,
+                        ),
+                    ] {
+                        if bits(other) != bits(plain) {
+                            count += usize::from(other.iter != plain.iter);
+                            smooth += usize::from(other.iter == plain.iter);
+                            if example.is_empty() || other.iter != plain.iter {
+                                example =
+                                    format!("{name} ({}, {}): {plain:?} {other:?}", x[l], y[l]);
+                            }
+                        }
+                    }
+                }
+            }
+            if count + smooth > 0 {
+                failures.push(format!(
+                    "{id:?} julia={julia} cycles={cycles}: {count} counts, {smooth} fractions. {example}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// Prints how many times faster one group of four points is than four single points.
 ///
 /// `./dev cargo test --release -p xaos-core --lib four_lane_speed -- --ignored --nocapture`

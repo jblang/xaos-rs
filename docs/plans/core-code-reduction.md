@@ -1,7 +1,7 @@
 # Code reduction in the core crate
 
 - **Date:** 2026-12-25
-- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. The [rescaled loops](#can-the-rescaled-loops-go) are gone. For the [step of each formula](#the-step-of-each-formula), the benchmark exists and shows that every formula should keep its four-lane code. Tier 3 is not started)
+- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. The [rescaled loops](#can-the-rescaled-loops-go) are gone. For the [step of each formula](#the-step-of-each-formula), the benchmark shows that every formula should keep its four-lane code, and a prototype of one generic loop (item L) looks promising. Tier 3 is not started)
 - **Baseline commit:** `e34a205` on `main`
 - **Scope:** Code in [xaos-core](../../crates/xaos-core/src/lib.rs) that is dead or written more than once, and one row loop in the desktop export that duplicates it. Most items change no pixel, file format or URL. The ones that do are kept apart: [two experiments](#experiments-that-change-pixels) on deep zoom, and a short list of [small output changes](#small-output-changes-that-need-a-yes) that need the maintainer's yes. The duplicated and dead code of the [engine follow-ups](engine-review-follow-ups.md) moved here on 2026-12-25. New features are out of scope.
 
@@ -73,7 +73,7 @@ What to compare: for samples, the iteration count and the bits of the smooth fra
 | --- | --- | --- | --- |
 | Every built-in perturbation formula, in parameter and Julia mode, for all three outputs, one point and four. Half-widths `1e-20`, `1e-60`, `1e-100` and `1e-125` for the unscaled loops, and `1e-140`, `1e-200` and `1e-260` (the engine's limit) for the rescaled ones | Old against new | [Deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) | read |
 | `evaluate_sample_with_aux` and its four-lane form for all 32 formulas, both modes, cycle detection on and off: count, smooth fraction, last `z`, distance estimate | Old against new | Items A and L of [the step of each formula](#the-step-of-each-formula) | reported |
-| `evaluate_sample_with_aux` against `evaluate_sample`: count and smooth fraction for all 32 formulas. This is a missing test, not a comparison of old and new: today only the 7 multibrots compare auxiliary four-lane with auxiliary scalar, and nothing compares auxiliary with plain. If it fails on the unchanged code, the difference goes to [loose ends](loose-ends.md) | Two paths of today's code | The decision on item L, which would make the two paths one | reported |
+| `evaluate_sample_with_aux` against `evaluate_sample`: count and smooth fraction for all 32 formulas. *Done 2026-12-25:* `auxiliary_output_keeps_the_plain_samples`. All 32 formulas agree bit for bit, for one point, four points and distances, in both modes, with and without cycle detection. It caught 8 of 8 mistakes planted in `auxiliary.rs` | Two paths of today's code | The decision on item L, which would make the two paths one | reported |
 | The `points`, `escaped` and `converged` output of the orbit trace for all 32 formulas at a few points | Old against new | Item C | reported |
 | Frames over a scripted sequence of zoom, pan, rotation, resize and coloring changes. Builds on `incremental_pixel_resolve_matches_full_resolve_bit_for_bit` | Stored hashes, `#[ignore]` | [Zoom engine](#the-zoom-engine) | reported |
 | `FilterPipeline` output across rotation, dynamic resolution, motion blur, edge, emboss, pseudo-3D and stereogram settings, and palette generation | Old against new for single functions, stored hashes with `#[ignore]` for the pipeline | [Filters and palettes](#filters-palettes-and-the-formula-compiler) | reported |
@@ -188,8 +188,22 @@ Speed is the risk: the compiler might not produce code as tight as the hand-inli
 
 1. **Put the benchmark in the repository.** *Done 2026-12-25: `four_lane_speed`.* As an ignored test or a `./dev bench` row that prints the table above. Items P, L, D and E all need it, and the throwaway is gone with its session.
 2. **Item P: measure the weak formulas again.** *Done 2026-12-25: every formula keeps its four-lane runner.* Add a view that is mostly inside the set, one that is mostly outside, a higher iteration limit, and cycle detection on.
-3. **Write the missing test** of auxiliary against plain output (third row of [comparison tests](#comparison-tests-come-first)).
+3. **Write the missing test** of auxiliary against plain output (third row of [comparison tests](#comparison-tests-come-first)). *Done 2026-12-25: no differences.*
 4. **Decide item L** with the benchmark. L replaces the loops that A copies into, and gives the orbit trace of item C the same steps to call. If L is taken, A disappears into it and C becomes its third user. If not, do A, then C.
+
+   *Prototype 2026-12-25 (ran, scratch copy):* one loop, generic over the formula and the number of lanes (1 or 4), returning plain or auxiliary output. A formula is a small struct with its state and a trait for start, still going, step and result. The existing `step_*` functions are used unchanged. Output was bit-identical to today's code in the default view. Old time divided by new, so above 1 is faster:
+
+   | Formula | One point | Four points | One, auxiliary | Four, auxiliary |
+   | --- | --- | --- | --- | --- |
+   | Mbar | 1.01 | 0.90 | 1.03 | 2.79 |
+   | Mlambda | 1.01 | 0.94 | 1.00 | 3.30 |
+   | Trice | 1.00 | 0.97 | 1.00 | 3.66 |
+   | Manowar | 1.16 | 0.79 | 1.32 | 1.02 |
+   | Newton | 1.08 | 0.97 | 1.12 | 1.70 |
+
+   - *Failed on the way:* a first version calculated the auxiliary output and dropped it for plain renders, and copied the state before every step. Manowar's single points were 30% slower and Mbar's four points 28%. Building only the wanted output, and copying only for formulas whose step can fail, fixed most of it.
+   - *Still open:* Manowar's and Mbar's plain four points. This was one run of one view. Storing the state as one array per variable, as today's runners do, hasn't been tried.
+   - *Macros aren't needed for the loops.* Generics give the same machine code per formula, with ordinary type checking and error messages. A small macro may still help for the list of formulas that is repeated in every `match`.
 
 | Item | Where | What | Lines | Grade |
 | --- | --- | --- | --- | --- |
