@@ -288,6 +288,30 @@ fn hiding_notifications_preserves_exported_subtitles() {
     );
 }
 
+#[test]
+fn a_blanked_screen_exports_as_black_without_the_grid() {
+    use xaos_desktop::export::overlay::CpuOverlay;
+    let mut overlay = OverlayScene::new();
+    overlay.toggle_grid();
+    let (width, height) = (320, 180);
+    let rect = scene().state.viewport.complex_rect(width, height);
+    let mut compositor = CpuOverlay::new();
+    let mut paint = |overlay: &OverlayScene| {
+        let mut pixels = vec![0x808080; width * height];
+        compositor.paint_band(overlay, &rect, 0.0, width, height, 0, &mut pixels);
+        pixels
+    };
+    let grid = paint(&overlay);
+    assert!(grid.contains(&0x808080) && grid.iter().any(|&pixel| pixel != 0x808080));
+
+    overlay.screen_blanked = true;
+    assert!(paint(&overlay).iter().all(|&pixel| pixel == 0));
+
+    // Captions still show, as they do in tutorials.
+    overlay.set_subtitle("Caption on black");
+    assert!(paint(&overlay).iter().any(|&pixel| pixel != 0));
+}
+
 #[cfg(feature = "scripting")]
 #[test]
 fn animation_is_deterministic_deduplicates_and_resumes_after_cancellation() {
