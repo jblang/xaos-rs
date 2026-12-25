@@ -28,7 +28,7 @@
 //! Declarative symmetry rules driving dynamic-programming row/column mirroring
 //! and boundary-tracing symmetry halving.
 
-use crate::fractal::{FormulaId, FractalMode, FractalSpec};
+use crate::fractal::{Formula, FormulaId, FractalMode, FractalSpec};
 use crate::viewport::ComplexRect;
 
 /// Active mirror and point-reflection symmetries for a given [`FractalSpec`].
@@ -60,8 +60,23 @@ impl SymmetrySpec {
         let zero_z0_im = spec.z0_offset.1 == 0.0;
         let zero_z0 = spec.z0_offset == (0.0, 0.0);
 
+        let formula = match &spec.formula {
+            Formula::BuiltIn(id) => *id,
+            Formula::User(f) => {
+                let seed_is_real = match &spec.mode {
+                    FractalMode::Parameter => true,
+                    FractalMode::Julia { seed_im, .. } => seed_im.is_zero(),
+                };
+                let mirrors = f.mirrors()
+                    && seed_is_real
+                    && zero_z0_im
+                    && spec.plane.preserves_real_axis_symmetry();
+                return if mirrors { Self::REAL_AXIS } else { Self::NONE };
+            }
+        };
+
         match &spec.mode {
-            FractalMode::Parameter => match spec.formula {
+            FractalMode::Parameter => match formula {
                 FormulaId::Mandel
                 | FormulaId::Mandel4
                 | FormulaId::Mandel6
@@ -105,7 +120,7 @@ impl SymmetrySpec {
             FractalMode::Julia { seed_re, seed_im } => {
                 let seed_is_real = seed_im.is_zero();
                 let seed_is_imag = seed_re.is_zero();
-                match spec.formula {
+                match formula {
                     FormulaId::Mandel | FormulaId::Mandel4 | FormulaId::Mandel6 => {
                         let x_axis = (seed_is_real
                             && zero_z0_im

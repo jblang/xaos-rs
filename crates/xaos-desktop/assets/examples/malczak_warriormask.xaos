@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Warriormask",
+    "author": "Malczak",
+    "description": "Converted from XaoS examples/Malczak/warriormask.xpf"
+  },
+  "formula": {
+    "expression": "POWD(SINH(POWD(Z;1.2));2.8)+C-0.2P^2",
+    "initial": ""
+  },
+  "julia": null,
+  "plane": "inv-mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "0.1559",
+    "y": "0.1831",
+    "span": 5.607
+  },
+  "rotation": {
+    "angle": 90.724,
+    "speed": 0,
+    "quality": "exact"
+  },
+  "calculation": {
+    "maxIterations": 20,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "biomorphs",
+    "inside": "sinre2im2",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "random": {
+      "algorithm": "xaos-2",
+      "seed": 456535883
+    },
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": {
+      "mode": "adaptive",
+      "contrastThreshold": 0.08
+    },
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

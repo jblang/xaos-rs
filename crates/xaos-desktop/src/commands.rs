@@ -25,7 +25,7 @@ use std::fmt;
 use std::hash::{BuildHasher, RandomState};
 
 use xaos_core::filters::{AntialiasMode, EdgeMode, FilterId, RotateMode};
-use xaos_core::fractal::{FormulaId, PlaneTransform};
+use xaos_core::fractal::{Formula, FormulaId, PlaneTransform};
 use xaos_core::nav::{encode_position_url, SessionController};
 use xaos_core::palette::{InterpolationSpace, PaletteAlgorithm};
 use xaos_core::time::Instant;
@@ -321,6 +321,8 @@ pub enum Command {
     PrevPalette,
     NextPlane,
     SetFormula(FormulaId),
+    /// Selects the user formula used last, or the default one.
+    SetUserFormula,
     SetPlane(PlaneTransform),
     ToggleJuliaMode,
     ToggleJuliaExplorer,
@@ -417,6 +419,7 @@ impl Command {
         for formula in FormulaId::ALL {
             cmds.push(Self::SetFormula(formula));
         }
+        cmds.push(Self::SetUserFormula);
         for plane in PlaneTransform::ALL {
             cmds.push(Self::SetPlane(plane));
         }
@@ -1435,11 +1438,15 @@ impl CommandRegistry {
             reg.register(item)
                 .expect("built-in command registry must be valid");
         }
-        for formula in FormulaId::ALL {
-            let meta = formula.meta();
+        let user_meta = Formula::default_user().meta();
+        let formulas = FormulaId::ALL
+            .map(|id| (id.meta(), Command::SetFormula(id)))
+            .into_iter()
+            .chain([(user_meta, Command::SetUserFormula)]);
+        for (meta, command) in formulas {
             let item = CommandSpec {
                 id: format!("fractal.formula.{}", meta.shortname),
-                command: Command::SetFormula(formula),
+                command,
                 label_key: format!("cmd-fractal-formula-{}", meta.shortname),
                 default_label: format!("Formula: {}", meta.display_name),
                 shortcut: None,
@@ -1802,6 +1809,10 @@ impl CommandRegistry {
             }
             Command::SetFormula(formula) => {
                 session.set_formula(*formula);
+                Ok(UiEffect::None)
+            }
+            Command::SetUserFormula => {
+                session.set_formula(session.user_formula());
                 Ok(UiEffect::None)
             }
             Command::SetPlane(plane) => {

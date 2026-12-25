@@ -40,6 +40,9 @@ use super::dp::AxisPlan;
 use super::rows::find_symmetric_neighbors;
 use super::{FrameStats, RenderPassCtx};
 
+/// Fewest columns worth sharing between threads.
+const MIN_PARALLEL_COLS: usize = 2;
+
 #[derive(Clone, Copy)]
 pub(super) struct ColSpec {
     col_x: usize,
@@ -47,20 +50,29 @@ pub(super) struct ColSpec {
     right_x: Option<usize>,
 }
 
-/// Small 4-lane vertically coherent stack batcher for a single column stripe.
+/// Small 4- or 8-lane vertically coherent stack batcher for a single column stripe.
 struct ColBatch {
-    local_ci: [usize; 4],
-    dy: [f64; 4],
+    local_ci: [usize; 8],
+    dy: [f64; 8],
     len: usize,
+    /// Points per group: four, or eight if the evaluator prefers it.
+    lanes: usize,
 }
 
 impl ColBatch {
+    /// Whether this point is the last one waiting, so its sample isn't known yet.
     #[inline(always)]
-    fn new() -> Self {
+    fn is_last(&self, local_ci: usize) -> bool {
+        self.len > 0 && self.local_ci[self.len - 1] == local_ci
+    }
+
+    #[inline(always)]
+    fn new(evaluator: &PixelEvaluator<'_>) -> Self {
         Self {
-            local_ci: [0; 4],
-            dy: [0.0; 4],
+            local_ci: [0; 8],
+            dy: [0.0; 8],
             len: 0,
+            lanes: evaluator.lanes(),
         }
     }
 
@@ -73,7 +85,7 @@ impl ColBatch {
         check_peri: bool,
         evaluator: &PixelEvaluator<'_>,
     ) -> usize {
-        if self.len > 0 && self.local_ci[self.len - 1] == target_ci {
+        if self.is_last(target_ci) {
             self.flush(col_out, dx, check_peri, evaluator)
         } else {
             0
@@ -94,7 +106,7 @@ impl ColBatch {
         self.local_ci[self.len] = local_ci;
         self.dy[self.len] = dy;
         self.len += 1;
-        if self.len == 4 {
+        if self.len == self.lanes {
             self.flush(col_out, dx, check_peri, evaluator)
         } else {
             0
@@ -113,17 +125,17 @@ impl ColBatch {
         if n == 0 {
             return 0;
         }
-        if n == 4 {
-            let batch = evaluator.evaluate_4_samples([dx; 4], self.dy, check_peri);
-            for lane in 0..4 {
+        if n > 4 {
+            // Only evaluators with eight lanes get here. A repeated point never changes their results.
+            let pad = self.dy[0];
+            self.dy[n..].fill(pad);
+            let batch = evaluator.evaluate_8_samples([dx; 8], self.dy, check_peri);
+            for lane in 0..n {
                 col_out[self.local_ci[lane]] = batch[lane];
             }
-        } else if n >= 2 && !check_peri {
-            let pad_dy = self.dy[0];
-            for slot in &mut self.dy[n..4] {
-                *slot = pad_dy;
-            }
-            let batch = evaluator.evaluate_4_samples([dx; 4], self.dy, false);
+        } else if n == 4 || (n >= 2 && (!check_peri || self.lanes == 8)) {
+            let four = std::array::from_fn(|lane| self.dy[if lane < n { lane } else { 0 }]);
+            let batch = evaluator.evaluate_4_samples([dx; 4], four, check_peri);
             for lane in 0..n {
                 col_out[self.local_ci[lane]] = batch[lane];
             }
@@ -158,15 +170,31 @@ fn calculate_columns_stripe(
     let mut evaluated = 0usize;
     let mut guessed = 0usize;
     let n_clean = clean_ys.len();
-    let mut batch = ColBatch::new();
-    let mut peri = ColBatch::new();
+    let mut batch = ColBatch::new(evaluator);
+    let mut peri = ColBatch::new(evaluator);
+
+    // The first point of each column can't be guessed. Where the points below it can, it
+    // would be evaluated alone, so group these points across the columns if that is allowed.
+    let is_user_formula = evaluator.is_user_formula();
+    let mut start = band_start;
+    if is_user_formula && band_len > 0 {
+        evaluator.evaluate_row(
+            col_specs.len(),
+            |i| x_coords[col_specs[i].col_x],
+            y_coords[clean_ys[band_start]],
+            use_periodicity,
+            |i, sample| out[i * band_len] = sample,
+        );
+        evaluated += col_specs.len();
+        start += 1;
+    }
 
     for (col_idx, spec) in col_specs.iter().enumerate() {
         let dx = x_coords[spec.col_x];
         let col_out = &mut out[col_idx * band_len..(col_idx + 1) * band_len];
 
         if let (Some(lx), Some(rx)) = (spec.left_x, spec.right_x) {
-            for ci in band_start..band_end {
+            for ci in start..band_end {
                 let local_ci = ci - band_start;
                 let y = clean_ys[ci];
                 let dy = y_coords[y];
@@ -206,6 +234,8 @@ fn calculate_columns_stripe(
                         }
                     }
 
+                    // Repeats matter only inside the set, so test for them next to inside points.
+                    // If the point above is still waiting, don't run its group early to find out.
                     let need_peri = use_periodicity
                         && (p_l.is_interior()
                             || p_r.is_interior()
@@ -213,13 +243,9 @@ fn calculate_columns_stripe(
                             || up[rx].is_interior()
                             || down[lx].is_interior()
                             || down[rx].is_interior()
-                            || {
-                                evaluated +=
-                                    batch.flush_if_last(prev_ci, col_out, dx, false, evaluator);
-                                evaluated +=
-                                    peri.flush_if_last(prev_ci, col_out, dx, true, evaluator);
-                                col_out[prev_ci].is_interior()
-                            });
+                            || (!batch.is_last(prev_ci)
+                                && !peri.is_last(prev_ci)
+                                && col_out[prev_ci].is_interior()));
 
                     if need_peri {
                         evaluated += peri.push(local_ci, dy, col_out, dx, true, evaluator);
@@ -233,7 +259,7 @@ fn calculate_columns_stripe(
                 }
             }
         } else {
-            for ci in band_start..band_end {
+            for ci in start..band_end {
                 let local_ci = ci - band_start;
                 let dy = y_coords[clean_ys[ci]];
                 if use_periodicity {
@@ -296,7 +322,7 @@ pub(super) fn calculate_columns_batch(
     let num_threads = ctx.pool.num_threads();
     let use_parallel = num_threads > 1
         && n_clean >= 128
-        && (specs.len() >= 8 || (!specs.is_empty() && ctx.max_iterations >= 1500));
+        && (specs.len() >= MIN_PARALLEL_COLS || (!specs.is_empty() && ctx.max_iterations >= 1500));
 
     let col_chunk = if deadline.is_some() {
         if ctx.max_iterations >= 1500 {

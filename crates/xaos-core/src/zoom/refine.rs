@@ -114,7 +114,7 @@ pub(super) fn refine_interior_pixels(
 
     let refine_row_indexed = |row: &mut [FractalSample], dy: f64| -> usize {
         let mut evaluated = 0usize;
-        let mut batch = RowBatch::new();
+        let mut batch = RowBatch::new(ctx.evaluator);
         for x in 0..width {
             if row[x].is_interior() {
                 evaluated +=

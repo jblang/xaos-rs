@@ -372,23 +372,15 @@ fn reset(_args: Args, _ctx: &mut Context) -> JsResult<JsValue> {
     show(SceneFile::from_session_state(state, SceneMeta::default()))
 }
 
-fn select_formula(args: Args, _ctx: &mut Context) -> JsResult<JsValue> {
-    let value = args.get_or_undefined(0);
-    if value.is_object() {
-        return Err(type_error(
-            "formula: this version supports only built-in formulas",
-        ));
-    }
-    let name = value
-        .as_string()
-        .ok_or_else(|| type_error("formula: must be the name of a formula"))?
-        .to_std_string_escaped();
-    let formula = FormulaId::from_shortname(&name)
-        .ok_or_else(|| type_error(format!("formula: unknown formula '{name}'")))?;
+fn select_formula(args: Args, ctx: &mut Context) -> JsResult<JsValue> {
+    let formula = merged_section("formula", args.get_or_undefined(0), ctx)?
+        .state
+        .formula;
+    let bailout = formula.meta().default_bailout_sq;
     let state = with_bridge(|b| Ok(b.current_state().clone()))?;
     let mut session = SessionController::with_state(state);
     session.set_formula(formula);
-    session.set_bailout_radius_sq(formula.meta().default_bailout_sq);
+    session.set_bailout_radius_sq(bailout);
     show(SceneFile::from_session_state(
         session.snapshot_with_turns(),
         SceneMeta::default(),

@@ -32,7 +32,7 @@ use boa_engine::object::{JsObject, ObjectInitializer};
 use boa_engine::property::Attribute;
 use boa_engine::{js_string, Context, JsArgs, JsError, JsNativeError, JsResult, JsValue, NativeFunction, Source};
 use xaos_core::bigfixed::BigFixed;
-use xaos_core::fractal::{FormulaId, FractalMode};
+use xaos_core::fractal::FractalMode;
 use xaos_core::nav::{JuliaExplorerMode, SessionController, SessionState};
 use xaos_core::overlay::{LineItem, OverlayColor, OverlayPoint, OverlayScene, TextAlignH, TextAlignV, TextItem};
 use xaos_core::scene::{JsonValue, SceneFile, SceneMeta};
@@ -161,7 +161,6 @@ struct BridgeState {
     queued_ops: Vec<HostOp>,
     cached_viewport: Viewport,
     cached_angle_rad: f64,
-    cached_formula: FormulaId,
     cached_is_julia: bool,
     cached_julia_seed: Option<(BigFixed, BigFixed)>,
     /// The session's settings, including the first `replayed_ops` entries of `queued_ops`.
@@ -185,7 +184,6 @@ impl BridgeState {
             queued_ops: Vec::new(),
             cached_viewport: Viewport::mandelbrot_default(),
             cached_angle_rad: 0.0,
-            cached_formula: FormulaId::Mandel,
             cached_is_julia: false,
             cached_julia_seed: None,
             cached_session_state: SessionState::default(),
@@ -203,7 +201,6 @@ impl BridgeState {
     fn cache_session(&mut self, host: &SessionScriptHost<'_>) {
         self.cached_viewport = host.get_viewport();
         self.cached_angle_rad = host.get_angle_rad();
-        self.cached_formula = host.session.state().formula;
         self.cached_is_julia = host.session.state().mode.is_julia();
         self.cached_julia_seed = host.get_julia_seed();
         self.cached_session_state = host.session.snapshot_with_turns();
@@ -251,7 +248,6 @@ impl BridgeState {
         let state = scene.state;
         self.cached_viewport = state.viewport.clone();
         self.cached_angle_rad = state.angle_rad;
-        self.cached_formula = state.formula;
         self.cached_is_julia = state.mode.is_julia();
         self.cached_julia_seed = match &state.mode {
             FractalMode::Julia { seed_re, seed_im } => Some((seed_re.clone(), seed_im.clone())),
@@ -1007,7 +1003,44 @@ impl BoaScriptRuntime {
 
     /// Advances the virtual clock, resolves completed Promises, runs Boa microtasks,
     /// and drains queued host operations. Returns `true` while the script remains active.
+    ///
+    /// A wait that ends within `dt_secs` hands the rest of the time to what follows it, so a
+    /// script takes equally long at any frame rate.
     pub fn tick(
+        &mut self,
+        dt_secs: f64,
+        session: &mut SessionController,
+        overlay: &mut OverlayScene,
+        localizer: &Localizer,
+        mut render_complete: bool,
+    ) -> bool {
+        /// Keeps a script that never waits from blocking the frame.
+        const MAX_EVENTS_PER_TICK: usize = 256;
+        let mut left = dt_secs;
+        for _ in 0..MAX_EVENTS_PER_TICK {
+            let next = {
+                let b = self.bridge.borrow();
+                if b.clock.is_paused() {
+                    None
+                } else {
+                    b.clock.next_event_dt().map(|dt| dt / b.clock.speed())
+                }
+            };
+            // An event at zero is a wait for rendering or an empty sleep.
+            let Some(step) = next.filter(|&dt| dt > 0.0 && dt < left) else {
+                break;
+            };
+            if !self.advance(step, session, overlay, localizer, render_complete) {
+                return false;
+            }
+            // Rendering hasn't caught up with what the script did since.
+            render_complete = false;
+            left -= step;
+        }
+        self.advance(left, session, overlay, localizer, render_complete)
+    }
+
+    fn advance(
         &mut self,
         dt_secs: f64,
         session: &mut SessionController,
@@ -1174,6 +1207,7 @@ impl BoaScriptRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use xaos_core::fractal::{Formula, FormulaId};
     use xaos_core::nav::SessionState;
     use xaos_core::palette::{OutColorMode, TrueColorMode};
     use xaos_core::scripting::SessionRecorder;
@@ -1243,7 +1277,7 @@ mod tests {
         let mut target = SessionState::default();
         rec.start(&target);
 
-        target.formula = FormulaId::BurningShip;
+        target.formula = FormulaId::BurningShip.into();
         target.viewport = Viewport::at_high_precision(
             BigFixed::from_decimal_str("-1.7499984109937408174900248316", 8).unwrap(),
             BigFixed::from_decimal_str("0.000000123456789", 8).unwrap(),
@@ -1893,6 +1927,55 @@ mod tests {
     }
 
     #[test]
+    fn short_waits_take_equally_long_at_any_frame_rate() {
+        for fps in [10.0, 30.0, 60.0] {
+            let mut session = SessionController::new();
+            let mut overlay = OverlayScene::new();
+            let loc = Localizer::for_locale("en-US");
+            let mut rt = BoaScriptRuntime::new();
+            let script = "for (let i = 0; i < 100; i++) await sleep(0.02);";
+            rt.load_script("waits", script, &mut session, &mut overlay, &loc)
+                .unwrap();
+            let mut frames = 1;
+            while rt.tick(1.0 / fps, &mut session, &mut overlay, &loc, true) {
+                frames += 1;
+            }
+            let time = f64::from(frames) / fps;
+            assert!((time - 2.0).abs() <= 1.01 / fps, "{fps} fps: {time} s");
+        }
+    }
+
+    #[test]
+    fn scripts_can_type_formulas() {
+        let mut session = SessionController::new();
+        run(
+            r#"
+            const check = (found, expected) => {
+                if (found !== expected) throw new Error(`${found} instead of ${expected}`);
+            };
+            xaos.selectFormula({ expression: "z^3+c" });
+            const { formula, view, calculation } = xaos.getScene();
+            check(formula.expression, "z^3+c");
+            check(formula.initial, "0");
+            check(view.span, 5);
+            check(calculation.bailoutSquared, 4);
+
+            // Changing the text alone keeps everything else.
+            xaos.setScene({ view: { span: 1 }, calculation: { bailoutSquared: 9 } });
+            xaos.setScene({ formula: { expression: "z^4+c", initial: "c/2" } });
+            check(xaos.getScene().view.span, 1);
+            check(xaos.getScene().calculation.bailoutSquared, 9);
+            "#,
+            &mut session,
+        )
+        .unwrap();
+        assert_eq!(
+            session.state().formula,
+            Formula::user("z^4+c", "c/2").unwrap()
+        );
+    }
+
+    #[test]
     fn new_calls_reject_mistakes() {
         for (call, expected) in [
             ("xaos.setView({ span: -1 })", "view.span"),
@@ -1902,6 +1985,8 @@ mod tests {
             ("xaos.setPalette({ algo: 'xaos-2', seed: 1 })", "palette.algo"),
             ("xaos.setPlane()", "plane"),
             ("xaos.selectFormula('nope')", "'nope'"),
+            ("xaos.selectFormula({ expression: 'z^^2' })", "formula: "),
+            ("xaos.selectFormula({ initial: '0' })", "formula.expression"),
             ("xaos.morphView({ span: 1 }, { easing: 'fast' })", "options.easing"),
             ("xaos.morphView({ span: 1 }, { easing: { rampIn: -1 } })", "options.easing.rampIn"),
             ("xaos.morphJulia({ re: 0, im: 0 })", "seed to start from"),

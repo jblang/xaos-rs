@@ -216,9 +216,11 @@ pub fn show_telemetry_hud(
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
 
-                    let formula = session.state().formula;
-                    let mut formula_label = if formula == xaos_core::fractal::FormulaId::Mandel {
+                    let formula = &session.state().formula;
+                    let mut formula_label = if *formula == xaos_core::fractal::FormulaId::Mandel {
                         localizer.text_or("ui-formula-mandelbrot", "Mandelbrot")
+                    } else if formula.as_user().is_some() {
+                        localizer.text_or("formula-user-name", "User Formula")
                     } else {
                         formula.meta().display_name.to_string()
                     };

@@ -77,7 +77,7 @@ These are identities and can be checked by a computer algebra system:
 
 A check in any system would be an independent confirmation that shares nothing with the Rust code or its tests.
 
-### 5. Is the coefficient method for typed formulas right, and what are its limits?
+### 5. Is the coefficient method for user formulas right, and what are its limits?
 
 The formula branch gives deep zoom to polynomials that the user types. For each reference step it computes, in high precision, the coefficients of
 

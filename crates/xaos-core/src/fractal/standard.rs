@@ -97,17 +97,11 @@ impl MandelbrotEvaluator {
     /// Evaluates a single complex point `c = c_re + i * c_im` and returns its escape sample.
     #[inline]
     pub fn evaluate_sample(&self, c_re: f64, c_im: f64, check_periodicity: bool) -> FractalSample {
-        if self.bailout_sq >= 4.0 && is_in_main_cardioid_or_period2_bulb(c_re, c_im) {
-            return FractalSample::interior();
-        }
-        if check_periodicity {
-            self.evaluate_with_periodicity(c_re, c_im)
-        } else {
-            self.evaluate_unrolled(c_re, c_im)
-        }
+        self.evaluate([c_re], [c_im], check_periodicity)[0]
     }
 
     /// Evaluates 4 complex points in lockstep, returning continuous [`FractalSample`] values.
+    /// Each sample equals the one from [`Self::evaluate_sample`].
     #[inline]
     pub fn evaluate_4_samples(
         &self,
@@ -115,490 +109,291 @@ impl MandelbrotEvaluator {
         c_im: [f64; 4],
         check_periodicity: bool,
     ) -> [FractalSample; 4] {
-        let interior = FractalSample::interior();
-        let mut inside_mask = [false; 4];
-        let mut all_inside = true;
-        if self.bailout_sq >= 4.0 {
-            for lane in 0..4 {
-                let inside = is_in_main_cardioid_or_period2_bulb(c_re[lane], c_im[lane]);
-                inside_mask[lane] = inside;
-                if !inside {
-                    all_inside = false;
-                }
-            }
-        } else {
-            all_inside = false;
+        self.evaluate(c_re, c_im, check_periodicity)
+    }
+
+    pub fn evaluate_8_samples(
+        &self,
+        c_re: [f64; 8],
+        c_im: [f64; 8],
+        check_periodicity: bool,
+    ) -> [FractalSample; 8] {
+        self.evaluate(c_re, c_im, check_periodicity)
+    }
+
+    #[inline(always)]
+    fn evaluate<const L: usize>(
+        &self,
+        c_re: [f64; L],
+        c_im: [f64; L],
+        check_periodicity: bool,
+    ) -> [FractalSample; L] {
+        // An orbit can leave a circle of radius below 2 and come back, so the blocks of
+        // steps in `run` would miss escapes. Test every step instead. This path has no
+        // cycle detection, so points inside the set run to the limit.
+        if self.bailout_sq < 4.0 {
+            let max = self.max_iterations;
+            return std::array::from_fn(|lane| {
+                self.finish(c_re[lane], c_im[lane], c_re[lane], c_im[lane], max, max)
+                    .0
+            });
         }
-        if all_inside {
-            return [interior; 4];
+        let mut active = [true; L];
+        for lane in 0..L {
+            active[lane] = !is_in_main_cardioid_or_period2_bulb(c_re[lane], c_im[lane]);
         }
-
-        let max_iter = self.max_iterations;
-        let bailout = self.bailout_sq;
-        let mut out = [interior; 4];
-
-        if inside_mask.iter().any(|&b| b) || max_iter < 16 {
-            for lane in 0..4 {
-                if !inside_mask[lane] {
-                    out[lane] = if check_periodicity {
-                        self.evaluate_with_periodicity(c_re[lane], c_im[lane])
-                    } else {
-                        self.evaluate_unrolled(c_re[lane], c_im[lane])
-                    };
-                }
-            }
-            return out;
+        if active == [false; L] {
+            return [FractalSample::interior(); L];
         }
-
-        let mut z_re = c_re;
-        let mut z_im = c_im;
-        let mut re_sq = [
-            c_re[0] * c_re[0],
-            c_re[1] * c_re[1],
-            c_re[2] * c_re[2],
-            c_re[3] * c_re[3],
-        ];
-        let mut im_sq = [
-            c_im[0] * c_im[0],
-            c_im[1] * c_im[1],
-            c_im[2] * c_im[2],
-            c_im[3] * c_im[3],
-        ];
-
         if check_periodicity {
-            let tol = self.periodicity_tolerance;
-            let mut iter_done = 0u32;
-            let mut saved_re = z_re;
-            let mut saved_im = z_im;
-
-            // Initial 8-step prologue before seeding periodicity reference.
-            if iter_done + 8 <= max_iter
-                && (re_sq[0] + im_sq[0] < bailout)
-                && (re_sq[1] + im_sq[1] < bailout)
-                && (re_sq[2] + im_sq[2] < bailout)
-                && (re_sq[3] + im_sq[3] < bailout)
-            {
-                saved_re = z_re;
-                saved_im = z_im;
-                for _ in 0..8 {
-                    for lane in 0..4 {
-                        z_im[lane] = (z_im[lane] * z_re[lane]) * 2.0 + c_im[lane];
-                        z_re[lane] = re_sq[lane] - im_sq[lane] + c_re[lane];
-                        im_sq[lane] = z_im[lane] * z_im[lane];
-                        re_sq[lane] = z_re[lane] * z_re[lane];
-                    }
-                }
-                iter_done += 8;
-            }
-
-            let any_esc_init = !(re_sq[0] + im_sq[0] < bailout)
-                || !(re_sq[1] + im_sq[1] < bailout)
-                || !(re_sq[2] + im_sq[2] < bailout)
-                || !(re_sq[3] + im_sq[3] < bailout);
-            if any_esc_init {
-                if iter_done >= 8 {
-                    iter_done -= 8;
-                    z_re = saved_re;
-                    z_im = saved_im;
-                }
-                for lane in 0..4 {
-                    out[lane] = self.finish_scalar_with_periodicity(
-                        c_re[lane],
-                        c_im[lane],
-                        z_re[lane],
-                        z_im[lane],
-                        max_iter - iter_done,
-                        z_re[lane],
-                        z_im[lane],
-                        7,
-                        10,
-                        false,
-                    );
-                }
-                return out;
-            }
-
-            let mut ref_re = z_re;
-            let mut ref_im = z_im;
-            let mut save_mask: u32 = 7;
-            let mut widen_countdown: u32 = 10;
-            let mut peri_hit = [false; 4];
-
-            while iter_done + 8 <= max_iter {
-                let all_active = (re_sq[0] + im_sq[0] < bailout)
-                    && (re_sq[1] + im_sq[1] < bailout)
-                    && (re_sq[2] + im_sq[2] < bailout)
-                    && (re_sq[3] + im_sq[3] < bailout);
-                if !all_active {
-                    break;
-                }
-                saved_re = z_re;
-                saved_im = z_im;
-                peri_hit = [false; 4];
-
-                for _ in 0..8 {
-                    for lane in 0..4 {
-                        z_im[lane] = (z_im[lane] * z_re[lane]) * 2.0 + c_im[lane];
-                        z_re[lane] = re_sq[lane] - im_sq[lane] + c_re[lane];
-                        im_sq[lane] = z_im[lane] * z_im[lane];
-                        re_sq[lane] = z_re[lane] * z_re[lane];
-                        peri_hit[lane] |= (ref_re[lane] - z_re[lane]).abs() < tol
-                            && (ref_im[lane] - z_im[lane]).abs() < tol;
-                    }
-                }
-                iter_done += 8;
-
-                // Always check bailout BEFORE periodicity so no escaping lane is misclassified.
-                let any_escaped = !(re_sq[0] + im_sq[0] < bailout)
-                    || !(re_sq[1] + im_sq[1] < bailout)
-                    || !(re_sq[2] + im_sq[2] < bailout)
-                    || !(re_sq[3] + im_sq[3] < bailout);
-                if any_escaped {
-                    iter_done -= 8;
-                    z_re = saved_re;
-                    z_im = saved_im;
-                    peri_hit = [false; 4];
-                    break;
-                }
-
-                if peri_hit[0] && peri_hit[1] && peri_hit[2] && peri_hit[3] {
-                    return [interior; 4];
-                }
-                if peri_hit[0] || peri_hit[1] || peri_hit[2] || peri_hit[3] {
-                    break;
-                }
-
-                if ((max_iter - iter_done) & save_mask) == 0 {
-                    ref_re = z_re;
-                    ref_im = z_im;
-                    widen_countdown -= 1;
-                    if widen_countdown == 0 {
-                        save_mask = ((save_mask + 1) << 1) - 1;
-                        widen_countdown = 10;
-                    }
-                }
-            }
-
-            let rem_after = max_iter - iter_done;
-            for lane in 0..4 {
-                out[lane] = if peri_hit[lane] {
-                    interior
-                } else {
-                    self.finish_scalar_with_periodicity(
-                        c_re[lane],
-                        c_im[lane],
-                        z_re[lane],
-                        z_im[lane],
-                        rem_after,
-                        ref_re[lane],
-                        ref_im[lane],
-                        save_mask,
-                        widen_countdown,
-                        true,
-                    )
-                };
-            }
-            return out;
+            self.start::<L, true>(c_re, c_im, active)
+        } else {
+            self.start::<L, false>(c_re, c_im, active)
         }
+    }
 
-        let mut iter_done = 0u32;
-        let mut saved_re = z_re;
-        let mut saved_im = z_im;
-
-        while iter_done + 8 <= max_iter {
-            let all_active = (re_sq[0] + im_sq[0] < bailout)
-                && (re_sq[1] + im_sq[1] < bailout)
-                && (re_sq[2] + im_sq[2] < bailout)
-                && (re_sq[3] + im_sq[3] < bailout);
-            if !all_active {
-                break;
+    /// Runs the first steps, which make the number left a multiple of 8.
+    #[inline]
+    fn start<const L: usize, const CHECK: bool>(
+        &self,
+        c_re: [f64; L],
+        c_im: [f64; L],
+        mut active: [bool; L],
+    ) -> [FractalSample; L] {
+        let max = self.max_iterations;
+        let mut out = [FractalSample::interior(); L];
+        let first = if max <= 16 { max } else { 8 + (max & 7) };
+        let mut orbits = Orbits::new(c_re, c_im);
+        if L > 1 {
+            for _ in 0..first {
+                orbits.step();
             }
-
-            saved_re = z_re;
-            saved_im = z_im;
-
-            for _ in 0..8 {
-                for lane in 0..4 {
-                    z_im[lane] = (z_im[lane] * z_re[lane]) * 2.0 + c_im[lane];
-                    z_re[lane] = re_sq[lane] - im_sq[lane] + c_re[lane];
-                    im_sq[lane] = z_im[lane] * z_im[lane];
-                    re_sq[lane] = z_re[lane] * z_re[lane];
+        }
+        for lane in 0..L {
+            if active[lane] && (L == 1 || !orbits.inside(lane, self.bailout_sq)) {
+                let (sample, end) =
+                    self.finish(c_re[lane], c_im[lane], c_re[lane], c_im[lane], max, first);
+                out[lane] = sample;
+                if L == 1 {
+                    orbits.set(lane, end);
                 }
+                active[lane] = L == 1 && orbits.inside(lane, self.bailout_sq);
             }
-            iter_done += 8;
         }
-
-        let any_escaped = !(re_sq[0] + im_sq[0] < bailout)
-            || !(re_sq[1] + im_sq[1] < bailout)
-            || !(re_sq[2] + im_sq[2] < bailout)
-            || !(re_sq[3] + im_sq[3] < bailout);
-
-        if any_escaped && iter_done >= 8 {
-            iter_done -= 8;
-            z_re = saved_re;
-            z_im = saved_im;
-        }
-
-        for lane in 0..4 {
-            out[lane] = self.finish_scalar_unrolled(
-                c_re[lane],
-                c_im[lane],
-                z_re[lane],
-                z_im[lane],
-                max_iter - iter_done,
-            );
-        }
+        let schedule = Schedule {
+            remaining: max - first,
+            save_mask: 7,
+            widen_countdown: 10,
+        };
+        self.run::<L, CHECK>(
+            orbits,
+            (orbits.z_re, orbits.z_im),
+            schedule,
+            active,
+            &mut out,
+        );
         out
     }
 
+    /// Continues in blocks of 8 steps. A point that escapes repeats its last block one step
+    /// at a time to find where.
     #[inline]
-    fn finish_scalar_unrolled(
+    fn run<const L: usize, const CHECK: bool>(
         &self,
-        c_re: f64,
-        c_im: f64,
-        mut z_re: f64,
-        mut z_im: f64,
-        mut remaining: u32,
-    ) -> FractalSample {
-        let max_iter = self.max_iterations;
-        let bailout = self.bailout_sq;
-        let mut re_sq = z_re * z_re;
-        let mut im_sq = z_im * z_im;
-
-        if remaining >= 16 {
-            let prologue = 8 + (remaining & 7);
-            let rem = run_exact_escape(
-                &mut z_re, &mut z_im, &mut re_sq, &mut im_sq, c_re, c_im, bailout, prologue,
-            );
-            if re_sq + im_sq < bailout {
-                let mut chunks = ((remaining - prologue) & !7) >> 3;
-                let mut saved_re = z_re;
-                let mut saved_im = z_im;
-                while chunks > 0 {
-                    saved_re = z_re;
-                    saved_im = z_im;
-                    for _ in 0..8 {
-                        mandel_step(&mut z_re, &mut z_im, &mut re_sq, &mut im_sq, c_re, c_im);
-                    }
-                    chunks -= 1;
-                    if !(re_sq + im_sq < bailout) {
-                        break;
-                    }
-                }
-                if !(re_sq + im_sq < bailout) {
-                    z_re = saved_re;
-                    z_im = saved_im;
-                    re_sq = z_re * z_re;
-                    im_sq = z_im * z_im;
-                    remaining = run_exact_escape(
-                        &mut z_re,
-                        &mut z_im,
-                        &mut re_sq,
-                        &mut im_sq,
-                        c_re,
-                        c_im,
-                        bailout,
-                        (chunks << 3) + 8,
-                    );
-                } else {
-                    remaining = 0;
-                }
-            } else {
-                remaining = rem + (remaining - prologue);
+        mut orbits: Orbits<L>,
+        mut reference: ([f64; L], [f64; L]),
+        mut schedule: Schedule,
+        mut active: [bool; L],
+        out: &mut [FractalSample; L],
+    ) {
+        debug_assert_eq!(schedule.remaining % 8, 0);
+        let tol = self.periodicity_tolerance;
+        let mut count = active.iter().filter(|&&a| a).count();
+        while schedule.remaining > 0 && count > 0 {
+            if L > 1 && count == 1 {
+                let lane = active.iter().position(|&a| a).unwrap_or(0);
+                let mut sample = [out[lane]];
+                self.run::<1, CHECK>(
+                    orbits.lane(lane),
+                    ([reference.0[lane]], [reference.1[lane]]),
+                    schedule,
+                    [true],
+                    &mut sample,
+                );
+                out[lane] = sample[0];
+                return;
             }
-        } else {
-            remaining = run_exact_escape(
-                &mut z_re, &mut z_im, &mut re_sq, &mut im_sq, c_re, c_im, bailout, remaining,
-            );
-        }
-
-        if remaining == 0 {
-            FractalSample::interior()
-        } else {
-            FractalSample::exterior_smooth_with_log(
-                max_iter - remaining,
-                re_sq + im_sq,
-                self.log_bailout,
-            )
+            let before = (orbits.z_re, orbits.z_im);
+            let mut repeats = [false; L];
+            for _ in 0..8 {
+                orbits.step();
+                if CHECK {
+                    for lane in 0..L {
+                        repeats[lane] |= (reference.0[lane] - orbits.z_re[lane]).abs() < tol
+                            && (reference.1[lane] - orbits.z_im[lane]).abs() < tol;
+                    }
+                }
+            }
+            schedule.remaining -= 8;
+            let mut done = false;
+            for lane in 0..L {
+                done |= active[lane] && (repeats[lane] || !orbits.inside(lane, self.bailout_sq));
+            }
+            if done {
+                for lane in 0..L {
+                    if !active[lane] {
+                        continue;
+                    }
+                    // Escaping comes first, so that no escaping point counts as repeating.
+                    if !orbits.inside(lane, self.bailout_sq) {
+                        out[lane] = self
+                            .finish(
+                                orbits.c_re[lane],
+                                orbits.c_im[lane],
+                                before.0[lane],
+                                before.1[lane],
+                                schedule.remaining + 8,
+                                8,
+                            )
+                            .0;
+                    } else if !repeats[lane] {
+                        continue;
+                    }
+                    active[lane] = false;
+                    count -= 1;
+                }
+            }
+            if CHECK && schedule.saves_reference() {
+                reference = (orbits.z_re, orbits.z_im);
+            }
         }
     }
 
+    /// Runs up to `steps` single steps with `remaining` left before the limit. Returns the
+    /// sample if the orbit ends there, and the last `z`.
     #[inline]
-    fn evaluate_unrolled(&self, c_re: f64, c_im: f64) -> FractalSample {
-        self.finish_scalar_unrolled(c_re, c_im, c_re, c_im, self.max_iterations)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    fn finish_scalar_with_periodicity(
+    fn finish(
         &self,
         c_re: f64,
         c_im: f64,
         mut z_re: f64,
         mut z_im: f64,
         remaining: u32,
-        mut ref_re: f64,
-        mut ref_im: f64,
-        mut save_mask: u32,
-        mut widen_countdown: u32,
-        ref_seeded: bool,
-    ) -> FractalSample {
-        let max_iter = self.max_iterations;
-        let bailout = self.bailout_sq;
-        let tol = self.periodicity_tolerance;
-        let mut re_sq = z_re * z_re;
-        let mut im_sq = z_im * z_im;
-
-        if remaining == 0 {
-            return FractalSample::interior();
-        }
-
-        let rem_final = if !ref_seeded {
-            if remaining <= 16 {
-                run_exact_escape(
-                    &mut z_re, &mut z_im, &mut re_sq, &mut im_sq, c_re, c_im, bailout, remaining,
-                )
-            } else {
-                let prologue = 8 + (remaining & 7);
-                let rem = run_exact_escape(
-                    &mut z_re, &mut z_im, &mut re_sq, &mut im_sq, c_re, c_im, bailout, prologue,
-                );
-                if !(re_sq + im_sq < bailout) {
-                    rem + (remaining - prologue)
-                } else {
-                    ref_re = z_re;
-                    ref_im = z_im;
-                    save_mask = 7;
-                    widen_countdown = 10;
-                    let mut iter = (remaining - prologue) & !7;
-                    let mut saved_re = z_re;
-                    let mut saved_im = z_im;
-                    while iter > 0 {
-                        saved_re = z_re;
-                        saved_im = z_im;
-                        for _ in 0..8 {
-                            mandel_step(&mut z_re, &mut z_im, &mut re_sq, &mut im_sq, c_re, c_im);
-                            if (ref_re - z_re).abs() < tol && (ref_im - z_im).abs() < tol {
-                                return FractalSample::interior();
-                            }
-                        }
-                        iter -= 8;
-                        if (iter & save_mask) == 0 {
-                            ref_re = z_re;
-                            ref_im = z_im;
-                            widen_countdown -= 1;
-                            if widen_countdown == 0 {
-                                save_mask = ((save_mask + 1) << 1) - 1;
-                                widen_countdown = 10;
-                            }
-                        }
-                        if !(re_sq + im_sq < bailout) {
-                            break;
-                        }
-                    }
-                    if !(re_sq + im_sq < bailout) {
-                        z_re = saved_re;
-                        z_im = saved_im;
-                        re_sq = z_re * z_re;
-                        im_sq = z_im * z_im;
-                        run_exact_escape(
-                            &mut z_re,
-                            &mut z_im,
-                            &mut re_sq,
-                            &mut im_sq,
-                            c_re,
-                            c_im,
-                            bailout,
-                            iter + 8,
-                        )
-                    } else {
-                        0
-                    }
-                }
-            }
-        } else if remaining < 8 {
-            run_exact_escape(
-                &mut z_re, &mut z_im, &mut re_sq, &mut im_sq, c_re, c_im, bailout, remaining,
-            )
-        } else {
-            let mut iter = remaining;
-            let mut saved_re = z_re;
-            let mut saved_im = z_im;
-            let mut escaped_chunk = false;
-            while iter >= 8 {
-                saved_re = z_re;
-                saved_im = z_im;
-                for _ in 0..8 {
-                    mandel_step(&mut z_re, &mut z_im, &mut re_sq, &mut im_sq, c_re, c_im);
-                    if (ref_re - z_re).abs() < tol && (ref_im - z_im).abs() < tol {
-                        return FractalSample::interior();
-                    }
-                }
-                iter -= 8;
-                if (iter & save_mask) == 0 {
-                    ref_re = z_re;
-                    ref_im = z_im;
-                    widen_countdown -= 1;
-                    if widen_countdown == 0 {
-                        save_mask = ((save_mask + 1) << 1) - 1;
-                        widen_countdown = 10;
-                    }
-                }
-                if !(re_sq + im_sq < bailout) {
-                    escaped_chunk = true;
-                    break;
-                }
-            }
-            if escaped_chunk {
-                z_re = saved_re;
-                z_im = saved_im;
-                re_sq = z_re * z_re;
-                im_sq = z_im * z_im;
-                run_exact_escape(
-                    &mut z_re,
-                    &mut z_im,
-                    &mut re_sq,
-                    &mut im_sq,
-                    c_re,
-                    c_im,
-                    bailout,
-                    iter + 8,
-                )
-            } else if iter > 0 {
-                run_exact_escape(
-                    &mut z_re, &mut z_im, &mut re_sq, &mut im_sq, c_re, c_im, bailout, iter,
-                )
-            } else {
-                0
-            }
-        };
-
-        if rem_final == 0 {
+        steps: u32,
+    ) -> (FractalSample, (f64, f64)) {
+        let (mut re_sq, mut im_sq) = (z_re * z_re, z_im * z_im);
+        let left = run_exact_escape(
+            &mut z_re,
+            &mut z_im,
+            &mut re_sq,
+            &mut im_sq,
+            c_re,
+            c_im,
+            self.bailout_sq,
+            steps,
+        );
+        let left = left + (remaining - steps);
+        // Escaping in the very last step does not count.
+        let sample = if left == 0 || re_sq + im_sq < self.bailout_sq {
             FractalSample::interior()
         } else {
             FractalSample::exterior_smooth_with_log(
-                max_iter - rem_final,
+                self.max_iterations - left,
                 re_sq + im_sq,
                 self.log_bailout,
             )
+        };
+        (sample, (z_re, z_im))
+    }
+}
+
+/// Orbits that advance together.
+#[derive(Clone, Copy)]
+struct Orbits<const L: usize> {
+    c_re: [f64; L],
+    c_im: [f64; L],
+    z_re: [f64; L],
+    z_im: [f64; L],
+    re_sq: [f64; L],
+    im_sq: [f64; L],
+}
+
+impl<const L: usize> Orbits<L> {
+    #[inline(always)]
+    fn new(c_re: [f64; L], c_im: [f64; L]) -> Self {
+        Self {
+            c_re,
+            c_im,
+            z_re: c_re,
+            z_im: c_im,
+            re_sq: c_re.map(|v| v * v),
+            im_sq: c_im.map(|v| v * v),
         }
     }
 
-    /// Unrolled escape-time loop with XaoS's adaptive periodicity checking (`mand_peri`).
-    #[inline]
-    fn evaluate_with_periodicity(&self, c_re: f64, c_im: f64) -> FractalSample {
-        self.finish_scalar_with_periodicity(
-            c_re,
-            c_im,
-            c_re,
-            c_im,
-            self.max_iterations,
-            c_re,
-            c_im,
-            7,
-            10,
-            false,
-        )
+    #[inline(always)]
+    fn step(&mut self) {
+        for lane in 0..L {
+            mandel_step(
+                &mut self.z_re[lane],
+                &mut self.z_im[lane],
+                &mut self.re_sq[lane],
+                &mut self.im_sq[lane],
+                self.c_re[lane],
+                self.c_im[lane],
+            );
+        }
+    }
+
+    /// False for NaN, which counts as escaped.
+    #[inline(always)]
+    fn inside(&self, lane: usize, bailout_sq: f64) -> bool {
+        self.re_sq[lane] + self.im_sq[lane] < bailout_sq
+    }
+
+    #[inline(always)]
+    fn set(&mut self, lane: usize, (z_re, z_im): (f64, f64)) {
+        self.z_re[lane] = z_re;
+        self.z_im[lane] = z_im;
+        self.re_sq[lane] = z_re * z_re;
+        self.im_sq[lane] = z_im * z_im;
+    }
+
+    #[inline(always)]
+    fn lane(&self, lane: usize) -> Orbits<1> {
+        Orbits {
+            c_re: [self.c_re[lane]],
+            c_im: [self.c_im[lane]],
+            z_re: [self.z_re[lane]],
+            z_im: [self.z_im[lane]],
+            re_sq: [self.re_sq[lane]],
+            im_sq: [self.im_sq[lane]],
+        }
+    }
+}
+
+/// When to save a new reference value for periodicity checking (XaoS's `mand_peri`).
+#[derive(Clone, Copy)]
+struct Schedule {
+    /// Steps left before the limit, always a multiple of 8. Otherwise the mask would never
+    /// match, and an orbit that hasn't settled at first would run to the limit.
+    remaining: u32,
+    save_mask: u32,
+    widen_countdown: u32,
+}
+
+impl Schedule {
+    #[inline(always)]
+    fn saves_reference(&mut self) -> bool {
+        if self.remaining & self.save_mask != 0 {
+            return false;
+        }
+        self.widen_countdown -= 1;
+        if self.widen_countdown == 0 {
+            self.save_mask = ((self.save_mask + 1) << 1) - 1;
+            self.widen_countdown = 10;
+        }
+        true
     }
 }
 

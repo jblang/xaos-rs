@@ -690,10 +690,82 @@ pub static BUNDLED_EXAMPLES: &[BundledAsset] = &[
         content: include_str!("../assets/examples/langston_whisp.xaos"),
     },
     BundledAsset {
+        id: "malczak_alien",
+        title: "Alien",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_alien.xaos"),
+    },
+    BundledAsset {
+        id: "malczak_burnship",
+        title: "Burnship",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_burnship.xaos"),
+    },
+    BundledAsset {
+        id: "malczak_butterfly",
+        title: "Butterfly",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_butterfly.xaos"),
+    },
+    BundledAsset {
+        id: "malczak_circle",
+        title: "Circle",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_circle.xaos"),
+    },
+    BundledAsset {
+        id: "malczak_dark",
+        title: "Dark",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_dark.xaos"),
+    },
+    BundledAsset {
+        id: "malczak_eyes",
+        title: "Eyes",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_eyes.xaos"),
+    },
+    BundledAsset {
+        id: "malczak_heart",
+        title: "Heart",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_heart.xaos"),
+    },
+    BundledAsset {
+        id: "malczak_helloween",
+        title: "Helloween",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_helloween.xaos"),
+    },
+    BundledAsset {
+        id: "malczak_pentafrac",
+        title: "Pentafrac",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_pentafrac.xaos"),
+    },
+    BundledAsset {
+        id: "malczak_skullfrm",
+        title: "Skullfrm",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_skullfrm.xaos"),
+    },
+    BundledAsset {
+        id: "malczak_warriormask",
+        title: "Warriormask",
+        category: "Malczak",
+        content: include_str!("../assets/examples/malczak_warriormask.xaos"),
+    },
+    BundledAsset {
         id: "rezocrypt_cigarettes",
         title: "Cigarettes",
         category: "Rezocrypt",
         content: include_str!("../assets/examples/rezocrypt_cigarettes.xaos"),
+    },
+    BundledAsset {
+        id: "rezocrypt_diamond_eye",
+        title: "Diamond Eye",
+        category: "Rezocrypt",
+        content: include_str!("../assets/examples/rezocrypt_diamond_eye.xaos"),
     },
     BundledAsset {
         id: "rezocrypt_elevators",
@@ -964,6 +1036,18 @@ pub static BUNDLED_EXAMPLES: &[BundledAsset] = &[
         title: "Zsigapro",
         category: "ZsKovacs",
         content: include_str!("../assets/examples/zskovacs_zsigapro.xaos"),
+    },
+    BundledAsset {
+        id: "adammaj1_parjulia1",
+        title: "Parjulia1",
+        category: "adammaj1",
+        content: include_str!("../assets/examples/adammaj1_parjulia1.xaos"),
+    },
+    BundledAsset {
+        id: "adammaj1_parjulia2",
+        title: "Parjulia2",
+        category: "adammaj1",
+        content: include_str!("../assets/examples/adammaj1_parjulia2.xaos"),
     },
 ];
 

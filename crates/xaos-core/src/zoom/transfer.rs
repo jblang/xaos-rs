@@ -168,7 +168,7 @@ pub(super) fn copy_reused_samples(
     }
 
     let total_pixels = width * height;
-    if pool.num_threads() > 1 && total_pixels >= 1_000_000 && height >= 256 {
+    if pool.num_threads() > 1 && total_pixels >= 400_000 && height >= 256 {
         let band_mult = if height >= 1024 { 4 } else { 2 };
         let num_bands = (pool.num_threads() * band_mult).min(height / 32).max(1);
         let rows_per_band = height.div_ceil(num_bands);

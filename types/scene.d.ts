@@ -42,7 +42,6 @@ declare global {
 
   /**
    * A built-in formula, or one in the language of the original XaoS such as `z^2+c`.
-   * This version supports only the built-in ones.
    */
   type Formula = BuiltInFormula | UserFormula;
 

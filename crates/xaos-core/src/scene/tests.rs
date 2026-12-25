@@ -19,7 +19,7 @@
 use super::*;
 use crate::bigfixed::BigFixed;
 use crate::filters::{AntialiasMode, EdgeMode, RotateMode};
-use crate::fractal::{FormulaId, FractalMode, PlaneTransform};
+use crate::fractal::{Formula, FormulaId, FractalMode, PlaneTransform};
 use crate::nav::SessionController;
 use crate::palette::{
     GradientStop, InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm, PaletteSpec,
@@ -62,7 +62,8 @@ type Change = fn(&mut SessionState);
 
 /// One change for every setting that affects the image.
 const CHANGES: &[Change] = &[
-    |s| s.formula = FormulaId::Mandel3,
+    |s| s.formula = FormulaId::Mandel3.into(),
+    |s| s.formula = Formula::user("z^3+c", "").unwrap(),
     |s| {
         s.mode = FractalMode::Julia {
             seed_re: BigFixed::from_decimal_str("-0.75123456789", 4).unwrap(),
@@ -292,7 +293,11 @@ fn a_setting_changes_only_itself() {
     for (scene, change) in [
         (
             r#"{"formula": "mandel"}"#,
-            (|s| s.formula = FormulaId::Mandel) as Change,
+            (|s| s.formula = FormulaId::Mandel.into()) as Change,
+        ),
+        (
+            r#"{"formula": {"expression": "z^2+c"}}"#,
+            |s| s.formula = Formula::user("z^2+c", "0").unwrap(),
         ),
         (r#"{"julia": null}"#, |s| s.mode = FractalMode::Parameter),
         (r#"{"view": {"x": 0.5}}"#, |s| {
@@ -335,10 +340,9 @@ fn mistakes_name_the_setting() {
         (r#"{"colour": 1}"#, "'colour'"),
         (r#"{"version": 2}"#, "version 2"),
         (r#"{"formula": "nope"}"#, "'nope'"),
-        (
-            r#"{"formula": {"iterate": "z^2+c"}}"#,
-            "only built-in formulas",
-        ),
+        (r#"{"formula": {"iterate": "z^2+c"}}"#, "formula.iterate"),
+        (r#"{"formula": {"initial": "0"}}"#, "formula.expression"),
+        (r#"{"formula": {"expression": "z^^2"}}"#, "formula: "),
         (r#"{"julia": {"re": 0}}"#, "julia.im"),
         (r#"{"view": {"span": 0}}"#, "view.span"),
         (r#"{"view": {"x": "abc"}}"#, "view.x"),

@@ -6,13 +6,17 @@ Each entry describes the feature as it works today. Where a later change reshape
 
 ## 2026-12-24
 
+- **User formulas:** type a formula such as `z^3-z+c` and its starting value, as in the original XaoS, and explore it like a built-in one. The editor underlines errors and keeps the last valid image. Scenes, links, recordings, scripts and XaoS files carry the text, and the 14 XaoS examples that use formulas are bundled. See [write your own formula](docs/user-guide.md#write-your-own-formula).
+- **Deep zoom for user formulas:** polynomials, and formulas with folds, division, `exp`, `sin`, `cos`, `sinh` and `cosh`, zoom to spans near `1e-250`. Polynomials also have distance estimation.
+- **Faster deep zoom:** quadratic skips speed up deep zooms of the built-in Mandelbrot set, and smaller zoom passes are shared between threads for every formula.
+- **Fixes:** a tutorial zoom that kept resetting, a flash of the previous image before a new scene, cycle detection that differed between single points and groups, and Mandelbrot images with a bailout below 2 that differed from point to point.
 - **One scene format:** saved positions and scripts share the `.xaos` extension and the same names for every setting. A saved position can be pasted into `xaos.setScene` and animated. The older `.xaos.json` files no longer open.
 - **New script API:** `setScene` and `getScene` cover every setting at once, `reset` restores the studio defaults, and the older calls are gone. Recordings use the new calls. The [declarations](types/xaos.d.ts) describe them.
 - **Files from the original XaoS:** open `.xpf` positions, `.xaf` animations and PNGs saved by XaoS. `./dev run convert` turns them into `.xaos` files.
 - **Closer to XaoS:** filters, palettes, coloring and iteration limits match the original in more cases. `P` generates a random palette.
 - **Tutorials:** rewritten with the new API. The animations tutorial now teaches JavaScript.
 - **Smoother script rotation:** scripts that turn the picture play with fast rotation and finish in the scene's own mode.
-- **Endless zoom:** an [example script](crates/xaos-desktop/examples/endless-zoom.xaos) that calculates its way through copies of the Mandelbrot set.
+- **Endless zoom:** an [example script](crates/xaos-desktop/assets/examples/for_review/endless-zoom.xaos) that calculates its way through copies of the Mandelbrot set.
 - **Menus:** a shorter File menu, and the `Export` tab is now called `Render`.
 
 ## 2026-12-23

@@ -117,3 +117,37 @@ fn bundled_examples_honor_xaos_formula_default_julia_mode_and_seeds() {
         FractalMode::Parameter => panic!("cigarettes (beryl) must default to Julia mode"),
     }
 }
+
+#[test]
+fn bundled_user_formulas_compile_and_draw_something() {
+    use xaos_core::fractal::FormulaEvaluator;
+    let mut found = 0;
+    for example in BUNDLED_EXAMPLES {
+        let state = SceneFile::from_json(example.content).unwrap().state;
+        if state.formula.as_user().is_none() {
+            continue;
+        }
+        found += 1;
+        let mut spec = state.fractal_spec();
+        spec.max_iterations = spec.max_iterations.min(100);
+        let evaluator = FormulaEvaluator::from_spec(&spec, 0.0);
+        let rect = state.viewport.complex_rect(16, 16);
+        let (x, y) = (rect.origin_x.to_f64(), rect.origin_y.to_f64());
+        let mut counts: Vec<u32> = (0..256)
+            .filter_map(|i| {
+                let x = x + rect.half_width * (f64::from(i % 16) / 8.0 - 1.0);
+                let y = y + rect.half_height * (f64::from(i / 16) / 8.0 - 1.0);
+                let (x, y) = spec.plane.apply(x, y)?;
+                Some(evaluator.evaluate_sample(x, y, false).iter)
+            })
+            .collect();
+        counts.sort_unstable();
+        counts.dedup();
+        assert!(
+            counts.len() >= 4,
+            "{} is almost blank: {counts:?}",
+            example.id
+        );
+    }
+    assert_eq!(found, 14);
+}

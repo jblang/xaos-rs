@@ -1946,7 +1946,7 @@ fn cooperative_reset_discards_partial_rows_after_view_or_formula_changes_and_can
     engine.render_frame_cooperative(rect.clone(), Duration::ZERO, None);
     assert_eq!(engine.cooperative_reset.as_ref().unwrap().next_row, 1);
     let mut spec = engine.spec().clone();
-    spec.formula = crate::fractal::FormulaId::Mandel3;
+    spec.formula = crate::fractal::FormulaId::Mandel3.into();
     engine.set_spec(spec);
     assert!(engine.cooperative_reset.is_none());
     let cancel = AtomicBool::new(true);
@@ -2090,4 +2090,62 @@ fn unbudgeted_render_discards_a_partial_cooperative_reset() {
             .render_frame_cooperative(rect, Duration::ZERO, None)
             .incomplete
     );
+}
+
+#[test]
+fn zooms_do_not_depend_on_the_thread_count() {
+    use crate::fractal::{Formula, FormulaId, PixelEvaluator, PlaneTransform};
+    let (width, height) = (240, 200);
+    let user = |text| Formula::user(text, "").unwrap();
+    for formula in [
+        user("z^2+c"),
+        user("(abs(re(z))+i*abs(im(z)))^2+c"),
+        user("sin(z)+c"),
+        FormulaId::Mandel.into(),
+        FormulaId::BurningShip.into(),
+        FormulaId::Magnet.into(),
+        FormulaId::Phoenix.into(),
+    ] {
+        let mut spec = FractalSpec::for_formula(&formula);
+        spec.max_iterations = 100;
+        let mut engines = [1, 8].map(|threads| {
+            let palette = TrueColorPalette::xaos_default();
+            let mut engine = ZoomEngine::with_spec(width, height, spec.clone(), palette);
+            engine.worker_pool = WorkerPool::new(threads);
+            // Guesses depend on how columns are split between threads.
+            engine.set_solid_guess_range(0);
+            engine
+        });
+        let mut viewport = spec.formula.default_viewport();
+        for _ in 0..12 {
+            let rect = viewport.complex_rect(width, height);
+            for engine in &mut engines {
+                engine.render_frame(rect.clone(), None);
+            }
+            let [one, eight] = &engines;
+            if formula.as_user().is_some() {
+                assert!(one.samples() == eight.samples(), "{formula:?}");
+            }
+            let pairs = one.samples().iter().zip(eight.samples());
+            let different = pairs.filter(|(a, b)| a.iter != b.iter).count();
+            assert_eq!(different, 0, "{formula:?}");
+
+            let evaluator = PixelEvaluator::Standard {
+                evaluator: FormulaEvaluator::from_spec(&spec, 0.0),
+                origin_x: rect.origin_x.to_f64(),
+                origin_y: rect.origin_y.to_f64(),
+                plane: PlaneTransform::Mu,
+            };
+            // Reused positions are rounded, so points at the edge can differ.
+            let same = (0..width * height)
+                .filter(|i| {
+                    let (x, y) = (i % width, i / width);
+                    let (dx, dy) = (eight.x_plan.coords[x], eight.y_plan.coords[y]);
+                    evaluator.evaluate_sample(dx, dy, true).iter == eight.samples()[*i].iter
+                })
+                .count();
+            assert!(same * 100 >= width * height * 99, "{formula:?}: {same}");
+            viewport.zoom_toward(0.3, 0.1, 0.97);
+        }
+    }
 }

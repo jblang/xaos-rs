@@ -6,7 +6,7 @@ See the [README](../README.md) for the first launch and basic controls. Run the 
 
 | Area | What you can do |
 | --- | --- |
-| Fractal | Choose among [32 formulas](formulas.md), switch between parameter and Julia views, select a complex-plane transform, and inspect orbits. Use the live Julia Explorer in picture-in-picture or split view. |
+| Fractal | Choose among [32 formulas](formulas.md) or [write your own](#write-your-own-formula), switch between parameter and Julia views, select a complex-plane transform, and inspect orbits. Use the live Julia Explorer in picture-in-picture or split view. |
 | Calculation | Adjust iterations, bailout, periodicity, solid guessing, and perturbation settings; inspect engine telemetry. |
 | Position | Edit coordinates, navigate history, and configure automatic navigation. |
 | Color | Choose coloring modes and palette presets, edit gradient stops, generate seeded palettes, import/export palettes, and animate colors with live cycling. |
@@ -16,6 +16,46 @@ See the [README](../README.md) for the first launch and basic controls. Run the 
 | Render | Record JavaScript sessions, run scripts, render full-quality PNGs, and render animation sequences or MP4 video. |
 
 The desktop interface provides eight Inspector tabs, menus (native on macOS), a searchable Command Palette, fullscreen and Zen modes, and persistent preferences. Translations include 29 locales with English fallback.
+
+## Write your own formula
+
+1. In the `Fractal` tab, choose **User Formula** at the end of the gallery, or run "Formula: User Formula" from the Command Palette.
+2. Edit the two fields. `z =` computes the next `z`, and `z₀ =` is the start of each orbit.
+3. Press Enter or select **Apply**. The view stays where it is, and undo restores the previous formula.
+
+If the text has an error, the editor underlines it and the last valid image stays. The [formula reference](formulas.md#user-formulas) lists the variables, functions and differences from the original XaoS.
+
+Scenes, links and recordings contain the text of the formula. User formulas render more slowly than built-in ones. Formulas made only of `+`, `-`, `*`, positive whole powers and division by constants, such as `z^3-z+c`, zoom as deep as the built-in ones and support distance estimation, but a full deep image can take a second or more. Formulas that also use other division, `exp`, `sin`, `cos`, `sinh`, `cosh`, `re`, `im` or absolute values of real numbers, such as Magnet, `c*sin(z)` or Burning Ship, zoom as deep, often more slowly, and have no distance estimation. All others become blocky beyond a magnification of about 1e13, and the editor says so.
+
+### Formulas to try
+
+| `z =` | `z₀ =` | Common name | What you get |
+| --- | --- | --- | --- |
+| `c*z*(1-z)` | `0.5` | Logistic map | Two mirrored Mandelbrot-like halves |
+| `((z^2+c-1)/(2z+c-2))^2` | `0` | Magnet type 1 | A dark shape surrounded by bubbles |
+| `z^2+c/z` | `1` | McMullen map | Three clusters of nested rings |
+| `z^4+c/z^2` | `1` | McMullen map | Five clusters of nested rings |
+| `c*(z+1/z)` | `1` | | A glowing circle with fine dust inside |
+| `c*cos(z)` | `0` | Cosine map | A chain of shapes along the horizontal axis. Zoom out to see more |
+| `c*sinh(z)` | `1` | Hyperbolic sine map | A vertical star with lacy arms |
+| `c*exp(z)` | `0` | Exponential map | A large disc with rounded bulbs, repeating vertically. Zoom out to see more |
+| `(re(z)-i*im(z))^3+c` | `0` | Cubic multicorn | A four-armed cross. With `^2` it is the Tricorn, or Mandelbar |
+| `z^2+c+p*0.5` | `0` | Phoenix variant | A Mandelbrot-like shape that also depends on the previous `z` |
+
+These look best with **Bailout²** set to `100` in the `Calculation` section. The default of `4` cuts most of them off with a circle, and also hides the outer parts of `c*cos(z)`, `c*sinh(z)` and `c*exp(z)` above. Zoom out until the span is about the number in the last column.
+
+| `z =` | `z₀ =` | Common name | What you get | Span |
+| --- | --- | --- | --- | --- |
+| `c*sin(z)` | `pi_2` | Sine map | A row of touching discs with spires, repeating sideways | 8 |
+| `cos(z)+c` | `0` | | An endless chain of heart and clover shapes | 10 |
+| `c*cosh(z)` | `0` | Hyperbolic cosine map | Two large lobes with branching arms, repeating vertically | 6 |
+| `c*z*exp(-z)` | `1` | Ricker map | Two unequal discs whose arms spread out to the right | 30 |
+| `sin(z)*cos(2*z)+c` | `0.3` | | A chain of many different small shapes under a row of spires | 6 |
+| `z^2+c+0.1*z^-2` | `0.1^0.25` | Perturbed Mandelbrot | A small Mandelbrot facing a crescent of foam | 4 |
+| `z^2*exp(z/(z+3))+c` | `0` | | A swollen Mandelbrot with a smaller one at its tip | 5 |
+| `abs(re(z^2)-0.3)+i*im(z^2)+c` | `0` | Celtic variant | An arrowhead with twigs behind it. Without `-0.3` it is the Celtic Mandelbrot | 5 |
+
+Fractional powers such as `z^2.5+c` also work, with visible seams. Switch any of these to Julia mode, or move the pointer along an edge with the Julia Explorer on.
 
 ## Launch at a location
 
@@ -147,7 +187,7 @@ cargo run --release -- convert animation.xaf -o animation.xaos
 - **Missing pieces:** commands that can't be used are left out, and the rest still opens. The studio shows the first problem and lists all of them in the JavaScript console. `convert` prints them, with line numbers.
 - **Several files:** `(load "file")` reads only from the folder of the opened file. Texts for `(message key)` come from `en.cat` in that folder, or in a `catalogs` folder inside or beside it. The browser can't read either.
 - **Outside coloring** is missing from positions and PNGs saved by XaoS 4.3.3 to 4.3.8, so they open with the `iter` mode. XaoS itself loses it too.
-- **Typed formulas** aren't supported yet. A position that uses one doesn't open, and an animation shows the Mandelbrot set instead.
+- **User formulas** are opened too, with a few [differences from XaoS](formulas.md#user-formulas).
 - **Small differences:** `edge` and `edge2` can't be on together, and black captions appear in white.
 - **Saving** in the original format isn't possible.
 
@@ -174,7 +214,7 @@ await xaos.waitComplete();
 - Use strings for coordinates that need more precision than JavaScript numbers provide.
 - Misspelled names and impossible values stop the script with an error that names the setting.
 
-Scripts can also change formulas, animate Julia seeds and rotation, and draw captions and lines. The [declarations](../types/xaos.d.ts) describe every call, and an editor such as VS Code can use them to complete and check your code. The [endless zoom](../crates/xaos-desktop/examples/endless-zoom.xaos) calculates where to go as it plays, and the [bundled tutorials](../crates/xaos-desktop/assets/tutorials) are longer examples. A script can play one with `await playTutorial("an-introduction-to-fractals/julia-set")`.
+Scripts can also change formulas, animate Julia seeds and rotation, and draw captions and lines. The [declarations](../types/xaos.d.ts) describe every call, and an editor such as VS Code can use them to complete and check your code. The [endless zoom](../crates/xaos-desktop/assets/examples/for_review/endless-zoom.xaos) calculates where to go as it plays, and the [bundled tutorials](../crates/xaos-desktop/assets/tutorials) are longer examples. A script can play one with `await playTutorial("an-introduction-to-fractals/julia-set")`.
 
 Open tutorials from the Help menu. Playback controls pause, restart, seek and change the speed from 0.5× to 4×. The `Render` tab records your own session as a script that starts with all the current settings, so it plays the same whatever was open before.
 

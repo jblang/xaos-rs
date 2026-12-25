@@ -49,7 +49,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::bigfixed::BigFixed;
 use crate::btrace::{render_boundary_trace_parallel, BtraceScratch};
 use crate::fractal::{
-    ExhaustionTracker, FormulaEvaluator, FractalSpec, MandelbrotConfig, PerturbFormula,
+    ExhaustionTracker, FormulaEvaluator, FractalSpec, MandelbrotConfig,
     PerturbationEvaluator, PixelEvaluator, PlaneTransform, ReferenceOrbit,
 };
 use crate::palette::{
@@ -421,7 +421,7 @@ impl ZoomEngine {
         } else {
             1.0
         };
-        let pf = PerturbFormula::from_formula_id(self.spec.formula);
+        let pf = self.spec.perturb_formula();
         let is_julia = self.spec.mode.is_julia();
         let orbit_compatible = use_perturbation
             && pf.is_some()
@@ -431,7 +431,7 @@ impl ZoomEngine {
                 let target_frac = rect.origin_x.frac_limbs().max(rect.origin_y.frac_limbs());
                 let in_range = dx.abs() <= 3.0 * rect.half_width && dy.abs() <= 3.0 * rect.half_height;
                 let good_prec = o.c_re.frac_limbs() >= target_frac;
-                o.formula == pf.unwrap()
+                o.is_for(pf.as_ref().unwrap())
                     && o.is_julia == is_julia
                     && in_range
                     && good_prec
@@ -1296,8 +1296,8 @@ impl ZoomEngine {
         let max_iter = self.spec.max_iterations;
         let target_frac = rect.origin_x.frac_limbs().max(rect.origin_y.frac_limbs());
         let bailout_sq = self.spec.bailout_sq;
-        let pf = PerturbFormula::from_formula_id(self.spec.formula)
-            .unwrap_or(PerturbFormula::Mandel);
+        let pf = self.spec.perturb_formula()
+            .unwrap_or_default();
         let is_julia = self.spec.mode.is_julia();
         let pert_scale = if rect.half_width < RESCALE_SPAN_THRESHOLD {
             rect.half_width.max(1e-260)
@@ -1308,7 +1308,7 @@ impl ZoomEngine {
         if let Some(ref mut orbit) = self.cached_orbit {
             let dx = orbit.c_re.sub_to_f64(&rect.origin_x);
             let dy = orbit.c_im.sub_to_f64(&rect.origin_y);
-            let same_kind = orbit.formula == pf && orbit.is_julia == is_julia;
+            let same_kind = orbit.is_for(&pf) && orbit.is_julia == is_julia;
             let in_range =
                 same_kind && dx.abs() <= 3.0 * rect.half_width && dy.abs() <= 3.0 * rect.half_height;
             let good_prec = orbit.c_re.frac_limbs() >= target_frac;
@@ -1429,8 +1429,8 @@ impl ZoomEngine {
             if recompute_first || attempt > 0 {
                 let new_cx = rect.origin_x.add_f64(cur_dx);
                 let new_cy = rect.origin_y.add_f64(cur_dy);
-                let pf = PerturbFormula::from_formula_id(self.spec.formula)
-                    .unwrap_or(PerturbFormula::Mandel);
+                let pf = self.spec.perturb_formula()
+                    .unwrap_or_default();
                 self.orbit_worker.cancel_in_flight();
                 let Some(deeper) = ReferenceOrbit::compute_for_formula(
                     pf,
@@ -1531,8 +1531,8 @@ impl ZoomEngine {
             if recompute_first || attempt > 0 {
                 let new_cx = rect.origin_x.add_f64(cur_dx);
                 let new_cy = rect.origin_y.add_f64(cur_dy);
-                let pf = PerturbFormula::from_formula_id(self.spec.formula)
-                    .unwrap_or(PerturbFormula::Mandel);
+                let pf = self.spec.perturb_formula()
+                    .unwrap_or_default();
                 self.orbit_worker.cancel_in_flight();
                 let Some(deeper) = ReferenceOrbit::compute_for_formula(
                     pf,
@@ -1593,34 +1593,16 @@ impl ZoomEngine {
                                 aux_row.set(x, a);
                             }
                         } else {
-                            let mut x = 0usize;
-                            while x + 4 <= width {
-                                let out4 = evaluator.evaluate_4_samples_with_aux(
-                                    [
-                                        x_coords[x],
-                                        x_coords[x + 1],
-                                        x_coords[x + 2],
-                                        x_coords[x + 3],
-                                    ],
-                                    [dy, dy, dy, dy],
-                                    use_periodicity,
-                                );
-                                for lane in 0..4 {
-                                    row_out[x + lane] = out4[lane].0;
-                                    aux_row.set(x + lane, out4[lane].1);
-                                }
-                                x += 4;
-                            }
-                            while x < width {
-                                let (s, a) = evaluator.evaluate_sample_with_aux(
-                                    x_coords[x],
-                                    dy,
-                                    use_periodicity,
-                                );
-                                row_out[x] = s;
-                                aux_row.set(x, a);
-                                x += 1;
-                            }
+                            evaluator.evaluate_row_with_aux(
+                                width,
+                                |x| x_coords[x],
+                                dy,
+                                use_periodicity,
+                                |x, (s, a)| {
+                                    row_out[x] = s;
+                                    aux_row.set(x, a);
+                                },
+                            );
                         }
                     } else {
                         for x in 0..width {
@@ -1661,10 +1643,16 @@ impl ZoomEngine {
     ) -> (bool, f64) {
         if !self.spec.use_periodicity
             || !self.spec.meta().has_periodicity
-            || self.spec.mode.is_julia()
             || use_perturbation
             || self.coloring.disables_periodicity()
         {
+            return (false, 0.0);
+        }
+        // User formulas look for exact repetition, which is safe everywhere.
+        if self.spec.formula.as_user().is_some() {
+            return (true, 0.0);
+        }
+        if self.spec.mode.is_julia() {
             return (false, 0.0);
         }
         let pixel_step = rect.pixel_step(width);
@@ -1907,27 +1895,13 @@ impl ZoomEngine {
                             return;
                         }
                         let dy = y_coords[row_idx];
-                        let mut x = 0usize;
-                        while x + 4 <= width {
-                            let dx4 = [
-                                x_coords[x],
-                                x_coords[x + 1],
-                                x_coords[x + 2],
-                                x_coords[x + 3],
-                            ];
-                            let s4 = evaluator.evaluate_4_samples(
-                                dx4,
-                                [dy, dy, dy, dy],
-                                use_periodicity,
-                            );
-                            row_out[x..x + 4].copy_from_slice(&s4);
-                            x += 4;
-                        }
-                        while x < width {
-                            row_out[x] =
-                                evaluator.evaluate_sample(x_coords[x], dy, use_periodicity);
-                            x += 1;
-                        }
+                        evaluator.evaluate_row(
+                            width,
+                            |x| x_coords[x],
+                            dy,
+                            use_periodicity,
+                            |x, s| row_out[x] = s,
+                        );
                     });
                 reset_cancelled = cancelled_flag.load(Ordering::Relaxed);
 
@@ -2311,8 +2285,8 @@ impl ZoomEngine {
                     if !self.orbit_worker.is_in_flight() {
                         let new_cx = rect.origin_x.add_f64(ex_dx);
                         let new_cy = rect.origin_y.add_f64(ex_dy);
-                        let pf = PerturbFormula::from_formula_id(self.spec.formula)
-                            .unwrap_or(PerturbFormula::Mandel);
+                        let pf = self.spec.perturb_formula()
+                            .unwrap_or_default();
                         self.orbit_worker.submit_compute(
                             pf,
                             self.spec.mode.clone(),
@@ -2442,7 +2416,7 @@ impl ZoomEngine {
 #[inline]
 fn build_pixel_evaluator<'a>(
     use_perturbation: bool,
-    spec: &FractalSpec,
+    spec: &'a FractalSpec,
     periodicity_tolerance: f64,
     origin_x: f64,
     origin_y: f64,

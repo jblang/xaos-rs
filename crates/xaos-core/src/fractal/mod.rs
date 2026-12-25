@@ -29,6 +29,8 @@
 //! deep-zoom perturbation theory.
 
 mod bla;
+mod formula;
+mod groups;
 pub mod julia_preview;
 pub mod kernels;
 mod orbit;
@@ -37,14 +39,18 @@ mod perturbation;
 pub mod plane;
 mod standard;
 pub mod symmetry;
+mod user_jumps;
+mod user_orbit;
 
 #[cfg(test)]
 mod tests;
 
 pub use bla::{BlaNode, BlaTable, PerturbFormula, RealBlaNode, RealBlaTable};
+pub use formula::Formula;
 pub use julia_preview::{render_formula_thumbnail, render_julia_disc, JuliaPreviewRenderer};
 pub use kernels::{FormulaEvaluator, KernelParams};
 pub use orbit::{evaluate_bigfixed, evaluate_bigfixed_for_spec, ReferenceOrbit};
+pub use user_orbit::OrbitFormula;
 pub use orbit_trace::{trace_orbit, OrbitTrace};
 pub use perturbation::{ExhaustionTracker, PerturbationEvaluator};
 pub use plane::PlaneTransform;
@@ -63,6 +69,8 @@ pub enum FormulaCategory {
     Barnsley,
     Classic,
     Geometric,
+    /// Written by the user. Holds no built-in formula, so it is not in [`Self::ALL`].
+    User,
 }
 
 impl FormulaCategory {
@@ -81,6 +89,7 @@ impl FormulaCategory {
             Self::Barnsley => "Barnsley",
             Self::Classic => "Classic",
             Self::Geometric => "Geometric / IFS",
+            Self::User => "User",
         }
     }
 }
@@ -199,7 +208,6 @@ impl FormulaId {
 
         match self {
             Self::Mandel => FormulaMeta {
-                id: self,
                 shortname: "mandel",
                 display_name: "Mandelbrot",
                 category: FormulaCategory::Multibrot,
@@ -217,7 +225,6 @@ impl FormulaId {
                 default_seed: (0.0, 0.0),
             },
             Self::Mandel3 => FormulaMeta {
-                id: self,
                 shortname: "mandel3",
                 display_name: "Mandelbrot³",
                 category: FormulaCategory::Multibrot,
@@ -235,7 +242,6 @@ impl FormulaId {
                 default_seed: (0.0, 0.0),
             },
             Self::Mandel4 => FormulaMeta {
-                id: self,
                 shortname: "mandel4",
                 display_name: "Mandelbrot⁴",
                 category: FormulaCategory::Multibrot,
@@ -253,7 +259,6 @@ impl FormulaId {
                 default_seed: (0.0, 0.0),
             },
             Self::Mandel5 => FormulaMeta {
-                id: self,
                 shortname: "mandel5",
                 display_name: "Mandelbrot⁵",
                 category: FormulaCategory::Multibrot,
@@ -271,7 +276,6 @@ impl FormulaId {
                 default_seed: (0.0, 0.0),
             },
             Self::Mandel6 => FormulaMeta {
-                id: self,
                 shortname: "mandel6",
                 display_name: "Mandelbrot⁶",
                 category: FormulaCategory::Multibrot,
@@ -289,7 +293,6 @@ impl FormulaId {
                 default_seed: (0.0, 0.0),
             },
             Self::Mandel9 => FormulaMeta {
-                id: self,
                 shortname: "mandel9",
                 display_name: "Mandelbrot⁹",
                 category: FormulaCategory::Multibrot,
@@ -307,7 +310,6 @@ impl FormulaId {
                 default_seed: (0.0, 0.0),
             },
             Self::BurningShip => FormulaMeta {
-                id: self,
                 shortname: "burningship",
                 display_name: "Burning Ship",
                 category: FormulaCategory::Multibrot,
@@ -325,7 +327,6 @@ impl FormulaId {
                 default_seed: (0.0, 0.0),
             },
             Self::Newton => FormulaMeta {
-                id: self,
                 shortname: "newton",
                 display_name: "Newton (z³ - 1)",
                 category: FormulaCategory::Newton,
@@ -343,7 +344,6 @@ impl FormulaId {
                 default_seed: (1.019950220204832, 0.0),
             },
             Self::Newton4 => FormulaMeta {
-                id: self,
                 shortname: "newton4",
                 display_name: "Newton (z⁴ - 1)",
                 category: FormulaCategory::Newton,
@@ -361,7 +361,6 @@ impl FormulaId {
                 default_seed: (1.019950220204832, 0.0),
             },
             Self::Barnsley => FormulaMeta {
-                id: self,
                 shortname: "barnsley",
                 display_name: "Barnsley 1",
                 category: FormulaCategory::Barnsley,
@@ -379,7 +378,6 @@ impl FormulaId {
                 default_seed: (-0.6, 1.1),
             },
             Self::Barnsley2 => FormulaMeta {
-                id: self,
                 shortname: "barnsley2",
                 display_name: "Barnsley 2",
                 category: FormulaCategory::Barnsley,
@@ -397,7 +395,6 @@ impl FormulaId {
                 default_seed: (-0.6, 1.1),
             },
             Self::Barnsley3 => FormulaMeta {
-                id: self,
                 shortname: "barnsley3",
                 display_name: "Barnsley 3",
                 category: FormulaCategory::Barnsley,
@@ -415,7 +412,6 @@ impl FormulaId {
                 default_seed: (0.0, 0.4),
             },
             Self::Symbarn => FormulaMeta {
-                id: self,
                 shortname: "symbarn",
                 display_name: "Symmetric Barnsley",
                 category: FormulaCategory::Barnsley,
@@ -433,7 +429,6 @@ impl FormulaId {
                 default_seed: (1.3, 1.3),
             },
             Self::Octo => FormulaMeta {
-                id: self,
                 shortname: "octo",
                 display_name: "Octo",
                 category: FormulaCategory::Classic,
@@ -451,7 +446,6 @@ impl FormulaId {
                 default_seed: (0.0, 0.0),
             },
             Self::Phoenix => FormulaMeta {
-                id: self,
                 shortname: "phoenix",
                 display_name: "Phoenix",
                 category: FormulaCategory::Classic,
@@ -469,7 +463,6 @@ impl FormulaId {
                 default_seed: (0.56667, -0.5),
             },
             Self::Magnet => FormulaMeta {
-                id: self,
                 shortname: "magnet",
                 display_name: "Magnet 1",
                 category: FormulaCategory::Classic,
@@ -487,7 +480,6 @@ impl FormulaId {
                 default_seed: (0.0, 0.0),
             },
             Self::Magnet2 => FormulaMeta {
-                id: self,
                 shortname: "magnet2",
                 display_name: "Magnet 2",
                 category: FormulaCategory::Classic,
@@ -505,7 +497,6 @@ impl FormulaId {
                 default_seed: (0.0, 0.0),
             },
             Self::Trice => FormulaMeta {
-                id: self,
                 shortname: "trice",
                 display_name: "Triceratops",
                 category: FormulaCategory::Classic,
@@ -523,7 +514,6 @@ impl FormulaId {
                 default_seed: (0.0, 0.0),
             },
             Self::Catseye => FormulaMeta {
-                id: self,
                 shortname: "catseye",
                 display_name: "Catseye",
                 category: FormulaCategory::Classic,
@@ -541,7 +531,6 @@ impl FormulaId {
                 default_seed: (0.0, 0.0),
             },
             Self::Mbar => FormulaMeta {
-                id: self,
                 shortname: "mbar",
                 display_name: "Mandelbar",
                 category: FormulaCategory::Classic,
@@ -559,7 +548,6 @@ impl FormulaId {
                 default_seed: (0.0, 0.0),
             },
             Self::Mlambda => FormulaMeta {
-                id: self,
                 shortname: "mlambda",
                 display_name: "Lambda",
                 category: FormulaCategory::Classic,
@@ -577,7 +565,6 @@ impl FormulaId {
                 default_seed: (0.5, 0.0),
             },
             Self::Manowar => FormulaMeta {
-                id: self,
                 shortname: "manowar",
                 display_name: "Manowar",
                 category: FormulaCategory::Classic,
@@ -595,7 +582,6 @@ impl FormulaId {
                 default_seed: (0.0, 0.0),
             },
             Self::Spider => FormulaMeta {
-                id: self,
                 shortname: "spider",
                 display_name: "Spider",
                 category: FormulaCategory::Classic,
@@ -613,7 +599,6 @@ impl FormulaId {
                 default_seed: (0.0, 0.0),
             },
             Self::Beryl => FormulaMeta {
-                id: self,
                 shortname: "beryl",
                 display_name: "Beryl",
                 category: FormulaCategory::Classic,
@@ -631,7 +616,6 @@ impl FormulaId {
                 default_seed: (1.0, 0.0),
             },
             Self::Sier => FormulaMeta {
-                id: self,
                 shortname: "sier",
                 display_name: "Sierpinski",
                 category: FormulaCategory::Geometric,
@@ -649,7 +633,6 @@ impl FormulaId {
                 default_seed: (0.5, 0.8660254),
             },
             Self::Goldsier => FormulaMeta {
-                id: self,
                 shortname: "goldsier",
                 display_name: "Golden Sierpinski",
                 category: FormulaCategory::Geometric,
@@ -667,7 +650,6 @@ impl FormulaId {
                 default_seed: (0.5, 0.8660254),
             },
             Self::Carpet => FormulaMeta {
-                id: self,
                 shortname: "carpet",
                 display_name: "Sierpinski Carpet",
                 category: FormulaCategory::Geometric,
@@ -685,7 +667,6 @@ impl FormulaId {
                 default_seed: (1.0, 1.0),
             },
             Self::Carpet4 => FormulaMeta {
-                id: self,
                 shortname: "carpet4",
                 display_name: "Carpet 4",
                 category: FormulaCategory::Geometric,
@@ -703,7 +684,6 @@ impl FormulaId {
                 default_seed: (1.0, 1.0),
             },
             Self::Koch => FormulaMeta {
-                id: self,
                 shortname: "koch",
                 display_name: "Koch Snowflake",
                 category: FormulaCategory::Geometric,
@@ -721,7 +701,6 @@ impl FormulaId {
                 default_seed: (0.0, 0.0),
             },
             Self::Hornflake => FormulaMeta {
-                id: self,
                 shortname: "hornflake",
                 display_name: "Hornflake",
                 category: FormulaCategory::Geometric,
@@ -739,7 +718,6 @@ impl FormulaId {
                 default_seed: (0.0, 0.0),
             },
             Self::Circle7 => FormulaMeta {
-                id: self,
                 shortname: "circle7",
                 display_name: "Circle 7",
                 category: FormulaCategory::Geometric,
@@ -757,7 +735,6 @@ impl FormulaId {
                 default_seed: (0.0, 0.0),
             },
             Self::Clock => FormulaMeta {
-                id: self,
                 shortname: "clock",
                 display_name: "Clock",
                 category: FormulaCategory::Geometric,
@@ -798,10 +775,9 @@ impl DefaultView {
     }
 }
 
-/// Static declarative metadata describing a built-in fractal formula.
+/// Static declarative metadata describing a fractal formula.
 #[derive(Clone, Copy, Debug)]
 pub struct FormulaMeta {
-    pub id: FormulaId,
     pub shortname: &'static str,
     pub display_name: &'static str,
     pub category: FormulaCategory,
@@ -890,7 +866,7 @@ impl Default for MandelbrotConfig {
 /// Immutable per-frame specification describing what fractal to compute.
 #[derive(Clone, Debug)]
 pub struct FractalSpec {
-    pub formula: FormulaId,
+    pub formula: Formula,
     pub mode: FractalMode,
     pub plane: PlaneTransform,
     pub z0_offset: (f64, f64),
@@ -902,7 +878,7 @@ pub struct FractalSpec {
 impl Default for FractalSpec {
     fn default() -> Self {
         Self {
-            formula: FormulaId::Mandel,
+            formula: FormulaId::Mandel.into(),
             mode: FractalMode::Parameter,
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
@@ -916,7 +892,7 @@ impl Default for FractalSpec {
 impl From<MandelbrotConfig> for FractalSpec {
     fn from(cfg: MandelbrotConfig) -> Self {
         Self {
-            formula: FormulaId::Mandel,
+            formula: FormulaId::Mandel.into(),
             mode: FractalMode::Parameter,
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
@@ -929,7 +905,8 @@ impl From<MandelbrotConfig> for FractalSpec {
 
 impl FractalSpec {
     /// Builds a default specification for `formula` using XaoS's default mode and bailout.
-    pub fn for_formula(formula: FormulaId) -> Self {
+    pub fn for_formula(formula: impl Into<Formula>) -> Self {
+        let formula = formula.into();
         let meta = formula.meta();
         Self {
             formula,
@@ -952,7 +929,7 @@ impl FractalSpec {
     }
 
     #[inline]
-    pub const fn meta(&self) -> FormulaMeta {
+    pub fn meta(&self) -> FormulaMeta {
         self.formula.meta()
     }
 
@@ -961,11 +938,22 @@ impl FractalSpec {
         SymmetrySpec::for_spec(self)
     }
 
+    /// How to compute the formula's reference orbit, if it has deep zoom.
+    #[inline]
+    pub fn perturb_formula(&self) -> Option<OrbitFormula> {
+        match &self.formula {
+            Formula::BuiltIn(id) => PerturbFormula::from_formula_id(*id).map(OrbitFormula::BuiltIn),
+            Formula::User(f) => f
+                .supports_deep_zoom()
+                .then(|| OrbitFormula::User(f.clone())),
+        }
+    }
+
     /// Deep-zoom perturbation theory is enabled for `Mandel`, `Mandel3..9`, `Mbar`,
-    /// and `BurningShip` in both Parameter and Julia modes on the `Mu` plane without `z0_offset`.
+    /// `BurningShip` and user formulas that can have it, in both Parameter and Julia modes on the `Mu` plane without `z0_offset`.
     #[inline]
     pub fn supports_perturbation(&self) -> bool {
-        PerturbFormula::from_formula_id(self.formula).is_some()
+        self.perturb_formula().is_some()
             && self.plane == PlaneTransform::Mu
             && self.z0_offset == (0.0, 0.0)
     }
@@ -977,13 +965,15 @@ impl FractalSpec {
         !self.mode.is_julia()
             && self.plane == PlaneTransform::Mu
             && matches!(
-                self.formula,
-                FormulaId::Mandel
-                    | FormulaId::Mandel3
-                    | FormulaId::Mandel4
-                    | FormulaId::Mandel5
-                    | FormulaId::Mandel6
-                    | FormulaId::Mandel9
+                self.formula.built_in(),
+                Some(
+                    FormulaId::Mandel
+                        | FormulaId::Mandel3
+                        | FormulaId::Mandel4
+                        | FormulaId::Mandel5
+                        | FormulaId::Mandel6
+                        | FormulaId::Mandel9
+                )
             )
     }
 
@@ -1004,14 +994,14 @@ impl FractalSpec {
 #[derive(Clone, Copy)]
 pub enum PixelEvaluator<'a> {
     Standard {
-        evaluator: FormulaEvaluator,
+        evaluator: FormulaEvaluator<'a>,
         origin_x: f64,
         origin_y: f64,
         plane: PlaneTransform,
     },
     Perturbation(PerturbationEvaluator<'a>),
     RotatedStandard {
-        evaluator: FormulaEvaluator,
+        evaluator: FormulaEvaluator<'a>,
         origin_x: f64,
         origin_y: f64,
         plane: PlaneTransform,
@@ -1077,7 +1067,7 @@ impl<'a> PixelEvaluator<'a> {
     }
 
     #[inline(always)]
-    fn pole_sample(evaluator: &FormulaEvaluator) -> FractalSample {
+    fn pole_sample(evaluator: &FormulaEvaluator<'_>) -> FractalSample {
         if evaluator.is_convergent() {
             FractalSample::interior()
         } else {
@@ -1276,19 +1266,13 @@ impl<'a> PixelEvaluator<'a> {
                     out
                 }
             }
-            PixelEvaluator::Perturbation(p) => [
-                p.evaluate_sample_with_aux(dx[0], dy[0]),
-                p.evaluate_sample_with_aux(dx[1], dy[1]),
-                p.evaluate_sample_with_aux(dx[2], dy[2]),
-                p.evaluate_sample_with_aux(dx[3], dy[3]),
-            ],
+            PixelEvaluator::Perturbation(p) => p.evaluate_4_samples_with_aux(dx, dy),
             PixelEvaluator::RotatedPerturbation { inner, cos_a, sin_a } => {
-                let mut out = [(FractalSample::interior(), AuxSample::default()); 4];
+                let (mut rdx, mut rdy) = (dx, dy);
                 for lane in 0..4 {
-                    let (rdx, rdy) = Self::rotate_xy(dx[lane], dy[lane], *cos_a, *sin_a);
-                    out[lane] = inner.evaluate_sample_with_aux(rdx, rdy);
+                    (rdx[lane], rdy[lane]) = Self::rotate_xy(dx[lane], dy[lane], *cos_a, *sin_a);
                 }
-                out
+                inner.evaluate_4_samples_with_aux(rdx, rdy)
             }
         }
     }

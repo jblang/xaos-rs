@@ -19,9 +19,10 @@ await overlay.showCaption(
   { position: "center", duration: 5 }
 );
 
-// XaoS shows the user formula z+(1/z)*(-1)^n here, starting at z=z. This application has no
-// user formulas yet, so the zoom shows the Mandelbrot set.
-xaos.setView({ x: 0, y: 0, span: 5 });
+xaos.setScene({
+  formula: { expression: "z+(1/z)*(-1)^n", initial: "z" },
+  view: { x: 0, y: 0, span: 5 },
+});
 overlay.showFractal();
 await sleep(2.96);
 

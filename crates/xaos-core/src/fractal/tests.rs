@@ -405,7 +405,6 @@ fn formula_registry_metadata_is_complete_and_unique() {
     let mut names = HashSet::new();
     for id in FormulaId::ALL {
         let meta = id.meta();
-        assert_eq!(meta.id, id);
         assert!(!meta.shortname.is_empty());
         assert!(!meta.display_name.is_empty());
         assert!(names.insert(meta.shortname), "duplicate shortname {}", meta.shortname);
@@ -441,14 +440,14 @@ fn symmetry_spec_respects_formula_plane_and_z0_offset() {
 
     // Odd multibrot gets real, imaginary, and origin symmetry on Mu.
     spec.z0_offset = (0.0, 0.0);
-    spec.formula = FormulaId::Mandel3;
+    spec.formula = FormulaId::Mandel3.into();
     let m3_sym = spec.symmetry();
     assert_eq!(m3_sym.x_axis, Some(0.0));
     assert_eq!(m3_sym.y_axis, Some(0.0));
     assert_eq!(m3_sym.origin_point, Some((0.0, 0.0)));
 
     // Julia set with nonzero imaginary seed retains origin point reflection on Mu.
-    spec.formula = FormulaId::Mandel;
+    spec.formula = FormulaId::Mandel.into();
     spec.mode = FractalMode::Julia {
         seed_re: BigFixed::from_f64(-0.4, 2),
         seed_im: BigFixed::from_f64(0.6, 2),
@@ -540,7 +539,7 @@ fn zoom_engine_renders_all_seven_planes_without_nan_and_reuses_dp_frames() {
     let palette = TrueColorPalette::xaos_default();
     for plane in PlaneTransform::ALL {
         let spec = FractalSpec {
-            formula: FormulaId::Mandel,
+            formula: FormulaId::Mandel.into(),
             mode: FractalMode::Parameter,
             plane,
             z0_offset: (0.0, 0.0),
@@ -1054,7 +1053,7 @@ fn julia_preview_renderer_renders_caches_and_recolors_cleanly() {
         .render_julia(&mandel_spec, -0.4, 0.6, w, h, 96, &p1, false, 0.0)
         .to_vec();
     let julia_spec = FractalSpec {
-        formula: FormulaId::Mandel,
+        formula: FormulaId::Mandel.into(),
         mode: FractalMode::Julia {
             seed_re: BigFixed::from_f64(-0.4, 2),
             seed_im: BigFixed::from_f64(0.6, 2),
@@ -1175,7 +1174,7 @@ fn perturbation_and_bla_match_bigfixed_for_multibrots_mbar_burningship_and_julia
             },
         };
         let spec = FractalSpec {
-            formula: c.formula,
+            formula: c.formula.into(),
             mode: mode.clone(),
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
@@ -1242,7 +1241,7 @@ fn burning_ship_diffabs_handles_all_sign_combinations_and_fold_axes() {
         let cx = BigFixed::from_f64(cx_f, frac);
         let cy = BigFixed::from_f64(cy_f, frac);
         let spec = FractalSpec {
-            formula: FormulaId::BurningShip,
+            formula: FormulaId::BurningShip.into(),
             mode: FractalMode::Parameter,
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
@@ -1298,7 +1297,7 @@ fn zoom_engine_deep_perturbation_works_for_mandel3_mbar_burningship_and_julia() 
 
     for (formula, mode, cx_f, cy_f) in cases {
         let spec = FractalSpec {
-            formula,
+            formula: formula.into(),
             mode,
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
@@ -1349,7 +1348,7 @@ fn simd_4_aux_and_periodicity_match_scalar_lane_for_lane() {
         for is_julia in [false, true] {
             for check_peri in [false, true] {
                 let spec = FractalSpec {
-                    formula,
+                    formula: formula.into(),
                     mode: if is_julia {
                         FractalMode::Julia {
                             seed_re: BigFixed::from_f64(0.2754172970839669, 4),
@@ -1364,7 +1363,7 @@ fn simd_4_aux_and_periodicity_match_scalar_lane_for_lane() {
                     bailout_sq: 256.0,
                     use_periodicity: check_peri,
                 };
-                let ev = FormulaEvaluator::Kernel(KernelParams::from_spec(&spec, 1e-4));
+                let ev = FormulaEvaluator::Kernel(KernelParams::new(formula, &spec, 1e-4));
                 let s4 = ev.evaluate_4_samples(xs, ys, check_peri);
                 let a4 = ev.evaluate_4_samples_with_aux(xs, ys, check_peri);
                 for lane in 0..4 {
@@ -1386,7 +1385,7 @@ fn zoom_engine_iter_plus_imag_specialized_matches_color_sample() {
     use crate::palette::{color_sample, ColoringSpec, InColorMode, OutColorMode, TrueColorMode};
 
     let spec = FractalSpec {
-        formula: FormulaId::Mandel,
+        formula: FormulaId::Mandel.into(),
         mode: FractalMode::Julia {
             seed_re: BigFixed::from_f64(0.2754172970839669, 4),
             seed_im: BigFixed::from_f64(-0.0067143955333554, 4),
@@ -1498,7 +1497,7 @@ fn phase1_julia_rebase_and_unexhausted_continuation_and_nan_lane() {
         let eval = PerturbationEvaluator::new(&orbit, 0.0, 0.0, scale, 250, 4.0, None);
         let palette = TrueColorPalette::xaos_default();
         let spec = FractalSpec {
-            formula: FormulaId::Mandel,
+            formula: FormulaId::Mandel.into(),
             mode,
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
@@ -1602,7 +1601,7 @@ fn phase1_deep_zoom_1e200_general_formulas_match_bigfixed() {
         let eval_bla = PerturbationEvaluator::new(&orbit_bla, 0.0, 0.0, span, 300, 4.0, None);
         let eval_nobla = PerturbationEvaluator::new(&orbit_nobla, 0.0, 0.0, span, 300, 4.0, None);
         let spec = FractalSpec {
-            formula: fid,
+            formula: fid.into(),
             mode: FractalMode::Parameter,
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
@@ -1687,8 +1686,9 @@ fn phase2_formula_symmetry_btrace_and_pole_parity() {
     assert!(n_ev.evaluate_sample(5.0, 5.0, false).is_interior());
 
     // 1/mu pole returns exterior_discrete(0) for divergent formulas.
+    let inv_spec = FractalSpec::for_formula(FormulaId::Mandel);
     let inv_eval = PixelEvaluator::Standard {
-        evaluator: FormulaEvaluator::from_spec(&FractalSpec::for_formula(FormulaId::Mandel), 0.0),
+        evaluator: FormulaEvaluator::from_spec(&inv_spec, 0.0),
         origin_x: 0.0,
         origin_y: 0.0,
         plane: PlaneTransform::InvMu,
@@ -2077,4 +2077,210 @@ fn mandel_4wide_periodicity_matches_scalar_and_nan_safe() {
             }
         }
     }
+}
+
+#[test]
+fn single_points_match_groups_at_any_iteration_limit() {
+    for id in FormulaId::ALL {
+        for mode in [
+            FractalMode::Parameter,
+            FractalMode::Julia {
+                seed_re: BigFixed::from_f64(-0.12, 2),
+                seed_im: BigFixed::from_f64(0.74, 2),
+            },
+        ] {
+            // Limits that are not multiples of 8 used to break cycle detection in groups.
+            for limit in [7, 16, 17, 248, 250, 251] {
+                let mut spec = FractalSpec::for_formula(id);
+                spec.mode = mode.clone();
+                spec.max_iterations = limit;
+                let eval = FormulaEvaluator::from_spec(&spec, 1e-4);
+                let view = id.meta().default_view;
+                for i in 0..800 {
+                    let (column, row) = (i % 25 * 4, i / 25);
+                    let x = std::array::from_fn(|lane| {
+                        let across = (column + lane) as f64 / 100.0 - 0.5;
+                        view.center_x + view.span_x * across
+                    });
+                    let y = view.center_y + view.span_y * (row as f64 / 32.0 - 0.5);
+                    for check in [false, true] {
+                        let four = eval.evaluate_4_samples(x, [y; 4], check);
+                        let one = x.map(|x| eval.evaluate_sample(x, y, check));
+                        assert_eq!(one, four, "{id:?} {limit} {check} at {x:?}, {y}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn mandelbrot_groups_match_single_points_at_low_bailouts() {
+    for (bailout_sq, max_iterations) in [(0.9, 251), (0.9, 200), (2.0, 251), (3.9, 500)] {
+        let eval = MandelbrotEvaluator::new(
+            MandelbrotConfig {
+                max_iterations,
+                bailout_radius_sq: bailout_sq,
+                use_periodicity: true,
+            },
+            1e-4,
+        );
+        for i in 0..2400 {
+            let (column, row) = (i % 20 * 8, i / 20);
+            let x: [f64; 8] =
+                std::array::from_fn(|lane| -2.0 + (column + lane) as f64 * (2.6 / 160.0));
+            let y = -1.2 + row as f64 * 0.02;
+            for check in [false, true] {
+                let one = x.map(|x| eval.evaluate_sample(x, y, check));
+                let eight = eval.evaluate_8_samples(x, [y; 8], check);
+                let four = [0, 4].map(|at| {
+                    eval.evaluate_4_samples(std::array::from_fn(|l| x[at + l]), [y; 4], check)
+                });
+                let ctx = format!("{bailout_sq} {max_iterations} {check} at {x:?}, {y}");
+                assert_eq!(one, eight, "{ctx}");
+                assert_eq!(one[..4], four[0], "{ctx}");
+                assert_eq!(one[4..], four[1], "{ctx}");
+            }
+        }
+    }
+    // -1 starts outside a circle of radius 0.95, then alternates between 0 and -1.
+    let mut spec = FractalSpec::for_formula(FormulaId::Mandel);
+    spec.bailout_sq = 0.9;
+    spec.max_iterations = 251;
+    let eval = FormulaEvaluator::from_spec(&spec, 1e-4);
+    assert!(!eval.evaluate_sample(-1.0, 0.0, false).is_interior());
+    assert!(!eval.evaluate_4_samples([-1.0; 4], [0.0; 4], false)[0].is_interior());
+}
+
+#[test]
+fn mandelbrot_groups_detect_cycles_like_single_points() {
+    // Points near the boundary, where cycles take long to settle.
+    let step = 3.0 / 400.0;
+    for max_iterations in [248, 250, 1003] {
+        let config = MandelbrotConfig {
+            max_iterations,
+            ..MandelbrotConfig::default()
+        };
+        let eval = MandelbrotEvaluator::new(config, step * 0.1);
+        for i in 0..30_000 {
+            let (column, row) = (i % 100 * 4, i / 100);
+            let x = std::array::from_fn(|lane| -2.25 + (column + lane) as f64 * step);
+            let y = -1.125 + row as f64 * step;
+            let four = eval.evaluate_4_samples(x, [y; 4], true);
+            let one = x.map(|x| eval.evaluate_sample(x, y, true));
+            assert_eq!(one, four, "{max_iterations} at {x:?}, {y}");
+        }
+    }
+}
+
+/// One perturbation step of `z^p + c`, summed term by term so tiny deltas keep their precision.
+fn step_delta(p: u32, z: [f64; 2], d: [f64; 2], dc: [f64; 2]) -> [f64; 2] {
+    let mul = |a: [f64; 2], b: [f64; 2]| [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+    // (Z + d)^p - Z^p by Horner's rule in d, with binomial coefficients.
+    let mut coeff = 1.0;
+    let mut z_pow = [1.0, 0.0];
+    let mut sum = [0.0, 0.0];
+    for k in (1..=p).rev() {
+        sum = mul(sum, d);
+        sum = [sum[0] + coeff * z_pow[0], sum[1] + coeff * z_pow[1]];
+        coeff *= f64::from(k) / f64::from(p - k + 1);
+        z_pow = mul(z_pow, z);
+    }
+    let r = mul(sum, d);
+    [r[0] + dc[0], r[1] + dc[1]]
+}
+
+#[test]
+fn bla_skips_match_single_steps_at_the_edge_of_their_radii() {
+    let frac = BigFixed::required_frac_limbs(1e-30);
+    // Bounded points near the edge of each set, so the reference orbits are long.
+    for (formula, p, c) in [
+        (PerturbFormula::Mandel, 2, (-0.745_158_091_292_372, -0.112_574_942_918_377)),
+        (PerturbFormula::Mandel3, 3, (0.35, 0.1)),
+        (PerturbFormula::Mandel4, 4, (0.4, 0.1)),
+        (PerturbFormula::Mandel5, 5, (0.5, 0.1)),
+        (PerturbFormula::Mandel6, 6, (0.5, 0.1)),
+        (PerturbFormula::Mandel9, 9, (0.6, 0.1)),
+    ] {
+        for is_julia in [false, true] {
+            let point = |v| BigFixed::from_f64(v, frac);
+            let mode = if is_julia {
+                FractalMode::Julia {
+                    seed_re: point(c.0),
+                    seed_im: point(c.1),
+                }
+            } else {
+                FractalMode::Parameter
+            };
+            let (x, y) = if is_julia { (0.1, 0.05) } else { c };
+            let (x, y) = (point(x), point(y));
+            let orbit = ReferenceOrbit::compute_for_formula(formula, &mode, &x, &y, 600, 256.0, None)
+                .unwrap();
+            let label = format!("{formula:?} julia={is_julia}");
+            // Quadratic skips reach much farther than the 4e-7 of linear ones.
+            assert!(orbit.bla.max_r_z > 1e-5, "{label}: {}", orbit.bla.max_r_z);
+
+            let first = usize::from(!is_julia);
+            let ref_max = orbit.z_re_im.len() - 1;
+            let mut checked = 0;
+            for start in first..ref_max {
+                for level in 1..10 {
+                    let len = 1usize << level;
+                    if start + len > ref_max {
+                        break;
+                    }
+                    let Some((node, skip)) = orbit.bla.find_unscaled(start, len, 0.0, 0.0) else {
+                        continue;
+                    };
+                    if skip != len {
+                        continue;
+                    }
+                    for (angle, dc_share) in [(0.3_f64, 0.0), (2.0, 0.99), (4.4, 0.5)] {
+                        let r = 0.99 * node.r_z;
+                        let dc_mag = if is_julia { 0.0 } else { dc_share * node.r_c };
+                        let mut d = [r * angle.cos(), r * angle.sin()];
+                        let dc = [dc_mag * angle.sin(), dc_mag * angle.cos()];
+                        let got = node.skip(d[0], d[1], dc[0], dc[1]);
+                        for z in &orbit.z_re_im[start..start + len] {
+                            d = step_delta(p, *z, d, dc);
+                        }
+                        let error = (got.0 - d[0]).hypot(got.1 - d[1]);
+                        let size = node.a_re.hypot(node.a_im) * r
+                            + node.b_re.hypot(node.b_im) * dc_mag;
+                        assert!(
+                            error <= 1e-7 * len as f64 * size,
+                            "{label}: {len} steps from {start}: {error:e} of {size:e}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+            assert!(checked > 100, "{label}: only {checked} skips");
+        }
+    }
+}
+
+#[test]
+fn bla_derivative_matches_a_finite_difference() {
+    let frac = BigFixed::required_frac_limbs(1e-30);
+    let c = (
+        BigFixed::from_f64(-0.745_158_091_292_372, frac),
+        BigFixed::from_f64(-0.112_574_942_918_377, frac),
+    );
+    let orbit = ReferenceOrbit::compute(&c.0, &c.1, 600, 256.0);
+    let mut checked = 0;
+    for start in 1..500 {
+        let Some((node, _)) = orbit.bla.find_unscaled(start, 64, 0.0, 0.0) else {
+            continue;
+        };
+        let (x, y) = (0.7 * node.r_z, -0.6 * node.r_z);
+        let h = 1e-3 * node.r_z;
+        let (hi, lo) = (node.skip(x + h, y, 0.0, 0.0), node.skip(x - h, y, 0.0, 0.0));
+        let expected = ((hi.0 - lo.0) / (2.0 * h), (hi.1 - lo.1) / (2.0 * h));
+        let got = node.derivative(x, y);
+        let error = (got.0 - expected.0).hypot(got.1 - expected.1);
+        assert!(error <= 1e-9 * got.0.hypot(got.1), "skip from {start}: {error:e}");
+        checked += 1;
+    }
+    assert!(checked > 100);
 }

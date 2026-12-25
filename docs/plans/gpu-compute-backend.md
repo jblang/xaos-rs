@@ -3,7 +3,7 @@
 - **Status:** Planned (adaptive runtime scheduler with seamless CPU fallback)
 - **XaoS references:** None (new modern capability beyond upstream XaoS)
 - **Dependencies:** [Desktop studio and localization](complete/desktop-gui-and-i18n.md) (`eframe`/`egui_wgpu::RenderState`), [Formula engine and fractal library](complete/formula-engine-and-fractal-library.md) (32 formulas, 7 planes, perturbation/BLA), [Coloring modes and palettes](complete/coloring-modes-and-palette-system.md) (`FractalSample`, `SampleAux`, DE, palette LUTs), [Image filter pipeline](complete/image-filter-pipeline.md) (two-stage filter pipeline)
-- **Direct synergies:** [Offline rendering and export](complete/offline-rendering-and-export.md) (8K/16K tiled still & video export), [User formula compiler](user-formula-compiler.md) (future IR → WGSL backend), [Browser platform](browser-platform.md) (browser WebGPU sharing exact WGSL shaders)
+- **Direct synergies:** [Offline rendering and export](complete/offline-rendering-and-export.md) (8K/16K tiled still & video export), [User formula compiler](complete/user-formula-compiler.md) (future IR → WGSL backend), [Browser platform](browser-platform.md) (browser WebGPU sharing exact WGSL shaders)
 - **Target modules:** `crates/xaos-core` (pure-`std` pod views & parallel BLA builder), `crates/xaos-gpu/` (WGSL shaders, VRAM buffers, `HybridScheduler`), `crates/xaos-desktop/src/gui/` (`RenderBackend` + `egui_wgpu` integration)
 - **Cargo features:** `gpu-compute` on `xaos-desktop` (`xaos-core` remains 100% pure `std`)
 
@@ -39,7 +39,7 @@ Every GPU shader runs on **100% of `fp32` ALUs** across Metal, Vulkan, DX12, and
 | **CPU (`xaos-core`)** | Sequential `BigFixed` `ReferenceOrbit` stepping & `extend_cancellable` (`OrbitWorker`) | Wide 64×64→128-bit `MULX`/`UMULH` carry chains at 4+ GHz beat single-thread GPU multi-limb arithmetic by **5×–20×**. |
 | **CPU (`WorkerPool`)** | Parallel `BlaTable` / `RealBlaTable` construction & compact GPU packing | Level-0 leaf derivatives and bottom-up merges finish in `< 0.5 ms` for 100k-iter orbits with zero GPU launch overhead. |
 | **CPU (`xaos-core`)** | 1D separable DP planning (`plan_axis_approximation`, `< 0.05 ms`) & `SymmetrySpec` pairing | Tiny sequential dynamic programs emitting compact `dirty_rows`, `dirty_cols`, and mirror lists (~48 KB at 4K). |
-| **CPU (`WorkerPool`)** | Exact 53-bit `f64` gap `[1e-13, 3e-12)` for non-perturbation formulas & Cranelift JIT formulas | Preserves precision and runs dynamic codegen before WGSL compilation. |
+| **CPU (`WorkerPool`)** | Exact 53-bit `f64` gap `[1e-13, 3e-12)` for non-perturbation formulas & user formulas | Preserves precision and runs dynamic codegen before WGSL compilation. |
 | **GPU (`wgpu`)** | VRAM double-buffered `curr_samples`/`prev_samples` DP gather & symmetry mirror | Keeps **94% DP pixel reuse** in VRAM with **zero per-frame pixel readback**. |
 | **GPU (`wgpu`)** | 2D pixel & subpixel evaluation (`f32`, `df64`, `f32`/`FloatExp32` Perturbation + BLA) | Massive parallelism for 4K/5K Retina (`8.3M–14.7M` px), `Ssaa4x4` (`132M` samples/frame), high iteration depths (`10k–100k`), and analytic rotation. |
 | **GPU (`wgpu`)** | Exhaustion atomic reduction & 4,096-point reference-candidate probe | Scans millions of pixels (or probes a dense 64×64 candidate grid in `< 0.1 ms` vs. CPU's 106-point grid) and returns a **64-byte** async packet guiding CPU `OrbitWorker`. |
@@ -59,7 +59,7 @@ On startup (or lazily on first GPU render), `HybridScheduler` measures:
 
 Routing uses **residency hysteresis**:
 - Small, lightly loaded CPU-resident frames stay on CPU (avoiding dispatch latency; 800×600 DP frames already run at `0.84 ms` on CPU).
-- High-resolution / `Ssaa2x2` / `Ssaa4x4` / high-iteration / GPU-resident sessions stay in VRAM until a hard precision or capability gate forces CPU (e.g., non-perturbation formulas in `[1e-13, 3e-12)` or unported JIT formulas from the formula compiler plan).
+- High-resolution / `Ssaa2x2` / `Ssaa4x4` / high-iteration / GPU-resident sessions stay in VRAM until a hard precision or capability gate forces CPU (e.g., non-perturbation formulas in `[1e-13, 3e-12)` or user formulas from the formula compiler plan).
 
 ### Cooperative heterogeneous tile work-stealing (heavy settled and export frames)
 
@@ -126,7 +126,7 @@ struct FloatExp {
 
 ### Compact `GpuBlaNode` and SIMT divergence adaptations
 
-- **`GpuBlaNode` (32 bytes conformal):** `a_re, a_im, b_re, b_im, r_z_sq, r_z, r_c, _pad` as `f32` (or `FloatExp` radius scale for extreme depths).
+- **`GpuBlaNode` (40 bytes conformal):** `a_re, a_im, b_re, b_im, c_re, c_im, r_z_sq, r_z, r_c, _pad` as `f32` (or `FloatExp` radius scale for extreme depths).
 - **`GpuRealBlaNode` (48 bytes non-conformal):** `a00..a11, b00..b11, r_z_sq, r_z, r_c, _pad` for `Mbar` and `BurningShip`.
 - **Why `btrace` and periodicity are omitted on GPU:** Frontier FIFO queues and diverging cycle-detection branches hurt SIMT warp occupancy more than evaluating 8×8 spatially coherent tiles in lockstep.
 - **Dirty-line dispatch:** Compact `dirty_rows` and `dirty_cols` index lists drive exact GPU workgroups so DP reuse translates straight into skipped GPU compute.

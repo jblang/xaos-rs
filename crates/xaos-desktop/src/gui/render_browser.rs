@@ -133,7 +133,7 @@ mod tests {
             width: 48,
             height: 36,
             viewport: Viewport::mandelbrot_default(),
-            formula: FormulaId::Mandel,
+            formula: FormulaId::Mandel.into(),
             mode: FractalMode::Parameter,
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
@@ -336,7 +336,7 @@ mod tests {
         assert!(worker.state.borrow().continuation_incomplete);
         let mut hard = req.clone();
         hard.generation = 3;
-        hard.formula = FormulaId::Mandel3;
+        hard.formula = FormulaId::Mandel3.into();
         worker.submit(hard);
         assert_eq!(worker.take_latest_frame().unwrap().generation, 3);
         let mut soft = req;

@@ -16,7 +16,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! `Fractal` inspector section: thumbnail-backed 32-formula gallery,
+//! `Fractal` inspector section: thumbnail-backed formula gallery, user formula editor,
 //! Parameter/Julia mode with `BigFixed` seeds, initial `z0_offset`, live
 //! Julia Explorer / Orbit Inspector toggles, and complex plane selector.
 
@@ -28,13 +28,15 @@ use egui::{
 };
 use xaos_core::bigfixed::BigFixed;
 use xaos_core::fractal::{
-    render_formula_thumbnail, FormulaCategory, FormulaId, FractalMode, PlaneTransform,
+    render_formula_thumbnail, Formula, FormulaCategory, FormulaId, FractalMode, PlaneTransform,
 };
 use xaos_core::nav::{JuliaExplorerMode, SessionController};
 use xaos_core::palette::TrueColorPalette;
 
+use super::formula_editor::FormulaEditor;
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
 use crate::gui::render_thread::pack_truecolor_to_rgba;
+use crate::i18n::Localizer;
 
 const THUMB_ASPECT_RATIO: f32 = 4.0 / 3.0;
 const THUMB_WARMUP_PER_FRAME: usize = 1;
@@ -64,7 +66,9 @@ pub fn parse_julia_seed_inputs(re_str: &str, im_str: &str) -> Result<(BigFixed, 
 /// for the `Fractal` Inspector tab.
 #[derive(Default)]
 pub struct FormulaInspectorSection {
-    thumbnails: HashMap<FormulaId, TextureHandle>,
+    /// By short name. A user formula's thumbnail is replaced when its text changes.
+    thumbnails: HashMap<&'static str, (Formula, TextureHandle)>,
+    editor: FormulaEditor,
     rgba_scratch: Vec<u8>,
     selected_category: Option<FormulaCategory>,
     search_query: String,
@@ -75,26 +79,39 @@ pub struct FormulaInspectorSection {
     seed_feedback: Option<(String, bool)>,
 }
 
+/// The name shown in the interface. Names of built-in formulas are not translated.
+fn display_name(formula: &Formula, loc: &Localizer) -> String {
+    let name = formula.meta().display_name;
+    match formula {
+        Formula::BuiltIn(_) => name.to_string(),
+        Formula::User(_) => loc.text_or("formula-user-name", name),
+    }
+}
+
 impl FormulaInspectorSection {
     pub fn new() -> Self {
         Self::default()
     }
 
-    fn warm_thumbnails(&mut self, ctx: &egui::Context, width: usize, height: usize) {
-        if self.thumbnails.len() == FormulaId::ALL.len()
-            && self.thumbnails.values().all(|tex| tex.size() == [width, height])
-        {
-            return;
-        }
+    fn warm_thumbnails(
+        &mut self,
+        ctx: &egui::Context,
+        user_formula: Formula,
+        width: usize,
+        height: usize,
+    ) {
         let mut built = 0usize;
         let mut missing_more = false;
-        let palette = TrueColorPalette::xaos_default();
+        // Built only when a thumbnail is missing, which is rare after the first frames.
+        let mut palette = None;
 
-        for id in FormulaId::ALL {
+        let formulas = FormulaId::ALL.map(Formula::from).into_iter();
+        for formula in formulas.chain([user_formula]) {
+            let name = formula.meta().shortname;
             if self
                 .thumbnails
-                .get(&id)
-                .is_some_and(|tex| tex.size() == [width, height])
+                .get(name)
+                .is_some_and(|(shown, tex)| *shown == formula && tex.size() == [width, height])
             {
                 continue;
             }
@@ -102,18 +119,24 @@ impl FormulaInspectorSection {
                 missing_more = true;
                 break;
             }
-            let pixels = render_formula_thumbnail(id, width, height, 64, &palette);
+            let pixels = render_formula_thumbnail(
+                &formula,
+                width,
+                height,
+                64,
+                palette.get_or_insert_with(TrueColorPalette::xaos_default),
+            );
             pack_truecolor_to_rgba(&pixels, &mut self.rgba_scratch);
             let image = egui::ColorImage::from_rgba_unmultiplied(
                 [width, height],
                 &self.rgba_scratch,
             );
             let tex = ctx.load_texture(
-                format!("formula_thumb_{}", id.shortname()),
+                format!("formula_thumb_{}", name),
                 image,
                 TextureOptions::LINEAR,
             );
-            self.thumbnails.insert(id, tex);
+            self.thumbnails.insert(name, (formula, tex));
             built += 1;
         }
 
@@ -158,14 +181,16 @@ impl InspectorSection for FormulaInspectorSection {
             return;
         };
 
-        let active_formula = session.state().formula;
-        let formula_meta = active_formula.meta();
+        let active_formula = session.state().formula.clone();
 
         ui.heading(loc.text_or("formula-gallery-heading", "Formula Gallery"));
         ui.horizontal(|ui| {
             ui.label(RichText::new(loc.text_or("formula-active", "Active:")).strong());
-            ui.label(formula_meta.display_name);
+            ui.label(display_name(&active_formula, loc));
         });
+        if active_formula.as_user().is_some() {
+            self.editor.show(ui, loc, session);
+        }
         ui.add_space(4.0);
 
         ui.add(
@@ -186,7 +211,7 @@ impl InspectorSection for FormulaInspectorSection {
             {
                 self.selected_category = None;
             }
-            for cat in FormulaCategory::ALL {
+            for cat in FormulaCategory::ALL.into_iter().chain([FormulaCategory::User]) {
                 let short = match cat {
                     FormulaCategory::Geometric => "IFS",
                     other => other.display_name(),
@@ -202,11 +227,13 @@ impl InspectorSection for FormulaInspectorSection {
         ui.add_space(4.0);
 
         let query = self.search_query.trim().to_ascii_lowercase();
-        let filtered: Vec<FormulaId> = FormulaId::ALL
-            .iter()
-            .copied()
-            .filter(|id| {
-                let meta = id.meta();
+        let user_formula = session.user_formula();
+        let filtered: Vec<Formula> = FormulaId::ALL
+            .into_iter()
+            .map(Formula::from)
+            .chain([user_formula.clone()])
+            .filter(|formula| {
+                let meta = formula.meta();
                 if let Some(cat) = self.selected_category {
                     if meta.category != cat {
                         return false;
@@ -216,6 +243,7 @@ impl InspectorSection for FormulaInspectorSection {
                     return true;
                 }
                 meta.display_name.to_ascii_lowercase().contains(&query)
+                    || display_name(formula, loc).to_lowercase().contains(&query)
                     || meta.shortname.contains(&query)
             })
             .collect();
@@ -231,14 +259,14 @@ impl InspectorSection for FormulaInspectorSection {
                     .ceil()
                     .clamp(48.0, 512.0) as usize;
                 let render_h = (render_w as f32 / THUMB_ASPECT_RATIO).round() as usize;
-                self.warm_thumbnails(ui.ctx(), render_w, render_h);
+                self.warm_thumbnails(ui.ctx(), user_formula, render_w, render_h);
                 egui::Grid::new("formula_gallery_grid")
                     .num_columns(2)
                     .spacing(Vec2::new(6.0, 6.0))
                     .show(ui, |ui| {
-                        for (idx, id) in filtered.iter().copied().enumerate() {
-                            let meta = id.meta();
-                            let selected = id == active_formula;
+                        for (idx, formula) in filtered.into_iter().enumerate() {
+                            let name = display_name(&formula, loc);
+                            let selected = session.state().formula == formula;
                             let card_size = Vec2::new(card_w, thumb_size.y + 22.0);
                             let (rect, resp) = ui.allocate_exact_size(card_size, Sense::click());
 
@@ -255,7 +283,7 @@ impl InspectorSection for FormulaInspectorSection {
                             }
 
                             let thumb_rect = egui::Rect::from_min_size(rect.min, thumb_size);
-                            if let Some(tex) = self.thumbnails.get(&id) {
+                            if let Some((_, tex)) = self.thumbnails.get(formula.meta().shortname) {
                                 painter.image(
                                     tex.id(),
                                     thumb_rect,
@@ -273,7 +301,7 @@ impl InspectorSection for FormulaInspectorSection {
                             painter.text(
                                 egui::Pos2::new(rect.center().x, rect.max.y - 9.0),
                                 egui::Align2::CENTER_CENTER,
-                                meta.display_name,
+                                &name,
                                 egui::FontId::proportional(10.5),
                                 if selected {
                                     ui.visuals().selection.stroke.color
@@ -283,10 +311,10 @@ impl InspectorSection for FormulaInspectorSection {
                             );
 
                             let resp = resp
-                                .on_hover_text(meta.display_name)
+                                .on_hover_text(name)
                                 .on_hover_cursor(egui::CursorIcon::PointingHand);
                             if resp.clicked() && !selected {
-                                session.set_formula(id);
+                                session.set_formula(formula);
                             }
                             if idx % 2 == 1 {
                                 ui.end_row();

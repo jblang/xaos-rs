@@ -28,7 +28,8 @@
 //!
 //! Kept separate from the SIMD kernel loops so zero overhead is added to rendering.
 
-use super::{FormulaId, FractalSpec, KernelParams};
+use super::kernels::UserKernel;
+use super::{Formula, FormulaId, FractalSpec, KernelParams};
 
 const POLE_EPS: f64 = 1e-30;
 const NEWTON_CONV_EPS_SQ: f64 = 1e-6;
@@ -54,15 +55,27 @@ pub fn trace_orbit(spec: &FractalSpec, x: f64, y: f64, max_steps: usize) -> Orbi
         };
     };
 
-    let params = KernelParams::from_spec(spec, 0.0);
-    let (mut zr, mut zi, mut pr, mut pi) = params.init_zp(px, py);
     let limit = max_steps.min(spec.max_iterations as usize).min(2048);
+    let formula = match &spec.formula {
+        Formula::BuiltIn(id) => *id,
+        Formula::User(user) => {
+            let (c, points, escaped) = UserKernel::new(user, spec).trace(px, py, limit);
+            return OrbitTrace {
+                points,
+                initial_c: (c.re, c.im),
+                escaped,
+                converged: false,
+            };
+        }
+    };
+    let params = KernelParams::new(formula, spec, 0.0);
+    let (mut zr, mut zi, mut pr, mut pi) = params.init_zp(px, py);
     let bailout = spec.bailout_sq.max(0.0);
 
     // Formula-specific INIT matching XaoS and `kernels/`.
     let (mut aux_r, mut aux_i) = (0.0_f64, 0.0_f64);
     let (mut inre, mut inim) = (0.0_f64, 0.0_f64);
-    match spec.formula {
+    match formula {
         FormulaId::Newton | FormulaId::Newton4 | FormulaId::Octo | FormulaId::Mlambda => {
             core::mem::swap(&mut zr, &mut pr);
             core::mem::swap(&mut zi, &mut pi);
@@ -147,7 +160,7 @@ pub fn trace_orbit(spec: &FractalSpec, x: f64, y: f64, max_steps: usize) -> Orbi
             break;
         }
 
-        match spec.formula {
+        match formula {
             FormulaId::Mandel => {
                 if rp + ip >= bailout {
                     escaped = true;

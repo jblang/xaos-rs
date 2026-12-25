@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Heart",
+    "author": "Malczak",
+    "description": "Converted from XaoS examples/Malczak/heart.xpf"
+  },
+  "formula": {
+    "expression": "RTNI(Z;12;6)(1-Z)+C",
+    "initial": ""
+  },
+  "julia": null,
+  "plane": "mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "0.88195",
+    "y": "-0.012873",
+    "span": 0.36361
+  },
+  "rotation": {
+    "angle": -90.921,
+    "speed": 0,
+    "quality": "exact"
+  },
+  "calculation": {
+    "maxIterations": 100,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "biomorphs",
+    "inside": "sinre2im2",
+    "outsideTrueColor": "black",
+    "insideTrueColor": "black",
+    "distanceShading": false
+  },
+  "palette": {
+    "random": {
+      "algorithm": "xaos-0",
+      "seed": 1400652044
+    },
+    "interpolation": "srgb",
+    "phase": 11,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": {
+      "mode": "adaptive",
+      "contrastThreshold": 0.08
+    },
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

@@ -88,10 +88,10 @@ pub(crate) fn changed_settings(old: &JsonValue, new: &JsonValue, skip: &[(&str, 
         if before == Some(value) || skipped("") {
             continue;
         }
-        // Sections merge when they are applied, except for points, which are always complete.
+        // Sections merge when they are applied, except for these, which are always complete.
         let entries = value
             .as_object()
-            .filter(|_| section != "julia" && section != "z0Offset");
+            .filter(|_| !matches!(section.as_str(), "formula" | "julia" | "z0Offset"));
         let value = match entries {
             Some(entries) => {
                 let changed: Vec<_> = entries

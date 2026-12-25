@@ -23,7 +23,7 @@ use core::f64::consts::{PI, TAU};
 
 use crate::bigfixed::BigFixed;
 use crate::filters::{FilterConfig, FilterId, RotateMode};
-use crate::fractal::{FormulaId, FractalMode, FractalSpec, MandelbrotConfig, PlaneTransform};
+use crate::fractal::{Formula, FormulaId, FractalMode, FractalSpec, MandelbrotConfig, PlaneTransform};
 use crate::palette::{
     ColoringSpec, FractalSample, InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm,
     PaletteSpec, TrueColorMode, TrueColorPalette,
@@ -247,7 +247,7 @@ impl Default for NavigationSettings {
 /// Snapshot of user-facing fractal exploration state.
 #[derive(Clone, Debug)]
 pub struct SessionState {
-    pub formula: FormulaId,
+    pub formula: Formula,
     pub mode: FractalMode,
     pub plane: PlaneTransform,
     pub z0_offset: (f64, f64),
@@ -265,7 +265,7 @@ pub struct SessionState {
 impl Default for SessionState {
     fn default() -> Self {
         Self {
-            formula: FormulaId::Mandel,
+            formula: FormulaId::Mandel.into(),
             mode: FractalMode::Parameter,
             plane: PlaneTransform::Mu,
             z0_offset: (0.0, 0.0),
@@ -309,7 +309,7 @@ impl SessionState {
     /// Builds an immutable [`FractalSpec`] describing this session's active fractal.
     pub fn fractal_spec(&self) -> FractalSpec {
         FractalSpec {
-            formula: self.formula,
+            formula: self.formula.clone(),
             mode: self.mode.clone(),
             plane: self.plane,
             z0_offset: self.z0_offset,
@@ -398,6 +398,8 @@ pub struct SessionController {
     palette_version: u64,
     last_stats: FrameStats,
     last_frame_ms: f64,
+    /// Most recent user formula that is no longer active.
+    last_user_formula: Option<Formula>,
 }
 
 impl Default for SessionController {
@@ -513,6 +515,7 @@ impl SessionController {
             palette_version: 1,
             last_stats: FrameStats::default(),
             last_frame_ms: 0.0,
+            last_user_formula: None,
         }
     }
 
@@ -1131,7 +1134,7 @@ impl SessionController {
                 || dy > self.state.viewport.span_y
                 || target_wider
             {
-                self.state.viewport = Viewport::for_formula(self.state.formula);
+                self.state.viewport = self.state.formula.default_viewport();
                 self.dirty.invalidate_engine = true;
                 self.dirty.needs_redraw = true;
             }
@@ -1248,7 +1251,7 @@ impl SessionController {
 
     /// Resets view, zoom speed, iteration bias, and palette cycling to defaults.
     pub fn reset_view(&mut self) {
-        self.state.viewport = Viewport::for_formula(self.state.formula);
+        self.state.viewport = self.state.formula.default_viewport();
         self.state.scripted_julia_seed = None;
         self.reset_rotation();
         self.kinematics.stop();
@@ -1271,19 +1274,52 @@ impl SessionController {
         self.dirty.needs_redraw = true;
     }
 
+    fn remember_user_formula(&mut self) {
+        if self.state.formula.as_user().is_some() {
+            self.last_user_formula = Some(self.state.formula.clone());
+        }
+    }
+
+    /// The active user formula, or else the last one used, or else the default.
+    pub fn user_formula(&self) -> Formula {
+        if self.state.formula.as_user().is_some() {
+            return self.state.formula.clone();
+        }
+        self.last_user_formula.clone().unwrap_or_else(Formula::default_user)
+    }
+
+    /// Replaces the text of the active user formula and keeps the view, mode and all other
+    /// settings. Returns `false` if no user formula is active.
+    pub fn edit_user_formula(&mut self, formula: Formula) -> bool {
+        if self.state.formula.as_user().is_none() || formula.as_user().is_none() {
+            return false;
+        }
+        if self.state.formula != formula {
+            self.state.formula = formula;
+            self.auto_zoom = None;
+            self.dirty.invalidate_engine = true;
+            self.dirty.calc_settings_changed = true;
+            self.dirty.needs_redraw = true;
+            self.history.push("Edit Formula", self.state.clone());
+        }
+        true
+    }
+
     /// Selects the active fractal formula, resetting viewport and mode.
     ///
     /// Updates `bailout_radius_sq` to the formula's default only when in `Smooth` coloring
     /// mode; other coloring modes (such as `Iter`, `Iter+Real`, etc.) preserve the active
     /// bailout radius matching original XaoS behavior.
-    pub fn set_formula(&mut self, formula: FormulaId) {
+    pub fn set_formula(&mut self, formula: impl Into<Formula>) {
+        let formula = formula.into();
         let update_bailout = self.state.palette.coloring.out_mode == OutColorMode::Smooth;
         let meta = formula.meta();
+        self.remember_user_formula();
+        self.state.viewport = formula.default_viewport();
         self.state.formula = formula;
         self.state.mode = meta.default_mode();
         self.state.z0_offset = (0.0, 0.0);
         self.state.scripted_julia_seed = None;
-        self.state.viewport = Viewport::for_formula(formula);
         self.reset_rotation();
         if update_bailout {
             self.state.calculation.bailout_radius_sq = meta.default_bailout_sq;
@@ -1298,13 +1334,13 @@ impl SessionController {
             .push(format!("Formula: {}", meta.display_name), self.state.clone());
     }
 
-    /// Cycles to the next built-in formula in [`FormulaId::ALL`].
+    /// Cycles to the next built-in formula in [`FormulaId::ALL`], starting over after a
+    /// user formula.
     pub fn next_formula(&mut self) {
         let cur = FormulaId::ALL
             .iter()
-            .position(|&f| f == self.state.formula)
-            .unwrap_or(0);
-        let next = FormulaId::ALL[(cur + 1) % FormulaId::ALL.len()];
+            .position(|&f| self.state.formula == f);
+        let next = FormulaId::ALL[cur.map_or(0, |i| (i + 1) % FormulaId::ALL.len())];
         self.set_formula(next);
     }
 
@@ -1349,7 +1385,7 @@ impl SessionController {
                     span_y: 3.2,
                 }
             } else {
-                Viewport::for_formula(self.state.formula)
+                self.state.formula.default_viewport()
             };
             self.reset_rotation();
         }
@@ -1774,6 +1810,7 @@ impl SessionController {
         self.active_palette_spec = spec;
         self.active_palette_cache = lut;
         self.palette_version = self.palette_version.wrapping_add(1);
+        self.remember_user_formula();
         self.state = state;
         self.kinematics.stop();
         self.auto_zoom = None;
@@ -1802,6 +1839,7 @@ impl SessionController {
         let old_limit = self.effective_max_iterations();
         state.palette.preset_index %= self.presets.len();
         self.unwrapped_angle_rad = sync_rotation_fields(&mut state);
+        self.remember_user_formula();
         let old = std::mem::replace(&mut self.state, state);
         let new = &mut self.state;
 
@@ -1871,7 +1909,7 @@ impl SessionController {
 
         if self.dirty.calc_settings_changed {
             let mut spec = engine.spec().clone();
-            spec.formula = self.state.formula;
+            spec.formula = self.state.formula.clone();
             spec.mode = self.state.mode.clone();
             spec.plane = self.state.plane;
             spec.z0_offset = self.state.z0_offset;

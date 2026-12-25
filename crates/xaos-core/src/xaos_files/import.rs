@@ -32,7 +32,8 @@ use super::script::{self, Duration, Morph, MorphTarget, Step};
 use super::{decode, Content, Imported, Neighbors};
 use crate::bigfixed::BigFixed;
 use crate::filters::{EdgeMode, RotateMode};
-use crate::fractal::{FormulaId, FractalMode, PlaneTransform};
+use crate::formula_compiler::UserFormula;
+use crate::fractal::{Formula, FractalMode, PlaneTransform};
 use crate::nav::{SessionState, MAX_ITERATION_LIMIT};
 use crate::palette::{
     InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm, PaletteSpec, TrueColorMode,
@@ -69,8 +70,6 @@ const HARMLESS: &[&str] = &[
     "ministatus",
     "cartesiangrid",
     "inhibittextoutput",
-    "usrform",
-    "usrformInit",
 ];
 
 type Point = (BigFixed, BigFixed);
@@ -172,7 +171,8 @@ struct Importer<'a> {
     ramps: Ramps,
     next: Destinations,
     next_line_id: usize,
-    user_formula: bool,
+    /// The text and the initial value that `(formula 'user)` uses.
+    user_formula: (String, String),
 
     // ---- What the script has shown ----
     shown: SessionState,
@@ -421,7 +421,8 @@ impl<'a> Importer<'a> {
             ramps: Ramps::default(),
             next: Destinations::default(),
             next_line_id: 1,
-            user_formula: false,
+            // XaoS leaves the initial value out of files when it is empty.
+            user_formula: (UserFormula::DEFAULT_FORMULA.into(), String::new()),
             shown: SessionState::default(),
             shown_preview: None,
             shown_zoom: None,
@@ -504,6 +505,10 @@ impl<'a> Importer<'a> {
             // ---- The fractal ----
             "initstate" => self.initialize(),
             "formula" => self.set_formula(args.text(0)?)?,
+            "usrform" => self.set_user_formula(args.text(0)?.into(), self.user_formula.1.clone())?,
+            "usrformInit" => {
+                self.set_user_formula(self.user_formula.0.clone(), args.text(0)?.into())?;
+            }
             "plane" => {
                 let number = args.integer(0)?;
                 state.plane = *usize::try_from(number)
@@ -811,14 +816,12 @@ impl<'a> Importer<'a> {
     /// Resets the view, mode, seed and rotation, but keeps the bailout. XaoS only resets the
     /// perturbation if both of its parts are set.
     fn set_formula(&mut self, name: &str) -> Result<(), String> {
-        self.user_formula = name == "user";
-        let formula = FormulaId::from_shortname(name)
-            .or(self.user_formula.then_some(FormulaId::Mandel))
-            .ok_or_else(|| format!("unknown formula '{name}'"))?;
+        let (text, initial) = &self.user_formula;
+        let formula = Formula::from_stored(name, Some(text), Some(initial))?;
         let meta = formula.meta();
         let state = &mut self.state;
+        state.viewport = formula.default_viewport();
         state.formula = formula;
-        state.viewport = Viewport::for_formula(formula);
         state.angle_rad = 0.0;
         if state.z0_offset.0 != 0.0 && state.z0_offset.1 != 0.0 {
             state.z0_offset = (0.0, 0.0);
@@ -832,12 +835,20 @@ impl<'a> Importer<'a> {
         self.set.view = true;
         self.set.angle = true;
         self.smooth = false;
-        if self.user_formula {
-            return Err(
-                "typed formulas aren't supported yet, so this shows the Mandelbrot set".into(),
-            );
-        }
         Ok(())
+    }
+
+    /// Changes the text of the user formula and selects it. The view stays if a user formula is
+    /// already active. Text with a mistake changes nothing.
+    fn set_user_formula(&mut self, text: String, initial: String) -> Result<(), String> {
+        let formula = Formula::user(&text, &initial).map_err(|problem| problem.to_string())?;
+        self.user_formula = (text, initial);
+        if self.state.formula.as_user().is_some() {
+            self.state.formula = formula;
+            Ok(())
+        } else {
+            self.set_formula(Formula::USER_SHORTNAME)
+        }
     }
 
     fn set_palette(
@@ -1319,11 +1330,6 @@ impl<'a> Importer<'a> {
             .count()
             <= 1;
         if is_position {
-            if self.user_formula {
-                return Err(
-                    "it uses a typed formula, which this version doesn't support yet".into(),
-                );
-            }
             // Whole turns only matter to a movement.
             let half_turn = std::f64::consts::PI;
             if self.state.angle_rad.abs() > half_turn {

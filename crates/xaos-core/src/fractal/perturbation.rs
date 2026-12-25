@@ -88,7 +88,7 @@ impl Default for ExhaustionTracker {
 }
 
 #[inline(always)]
-fn outlived_escaped_ref(ref_escaped: bool, ref_max: usize, iter: u32, hit_exhausted: bool) -> bool {
+pub(super) fn outlived_escaped_ref(ref_escaped: bool, ref_max: usize, iter: u32, hit_exhausted: bool) -> bool {
     if hit_exhausted {
         return true;
     }
@@ -197,7 +197,9 @@ impl<'a> PerturbationEvaluator<'a> {
             scale == 1.0 || (scale.is_finite() && scale >= 1e-260),
             "PerturbationEvaluator scale {scale:e} out of safe range (expected 1.0 or >= 1e-260)"
         );
-        let bailout_sq = bailout_sq.max(4.0);
+        // User formulas keep a bailout below 4, as they do in `f64`.
+        let least = if orbit.user.is_some() { 0.0 } else { 4.0 };
+        let bailout_sq = bailout_sq.max(least);
         Self {
             orbit,
             ref_offset_x,
@@ -251,6 +253,9 @@ impl<'a> PerturbationEvaluator<'a> {
 
     #[inline]
     pub fn evaluate_sample(&self, dx_from_origin: f64, dy_from_origin: f64) -> FractalSample {
+        if let Some(user) = &self.orbit.user {
+            return self.user_sample(user, dx_from_origin, dy_from_origin).0;
+        }
         let res = self.trace_iterations(dx_from_origin, dy_from_origin);
         self.finish_sample(dx_from_origin, dy_from_origin, res)
     }
@@ -263,6 +268,9 @@ impl<'a> PerturbationEvaluator<'a> {
         dx_from_origin: f64,
         dy_from_origin: f64,
     ) -> (FractalSample, AuxSample) {
+        if let Some(user) = &self.orbit.user {
+            return self.user_sample(user, dx_from_origin, dy_from_origin);
+        }
         let d_re = dx_from_origin - self.ref_offset_x;
         let d_im = dy_from_origin - self.ref_offset_y;
         let (dc_re, dc_im, ref_idx, c_re, c_im) = if self.orbit.is_julia {
@@ -322,6 +330,9 @@ impl<'a> PerturbationEvaluator<'a> {
         dy_from_origin: f64,
         pixel_step: f64,
     ) -> (FractalSample, AuxSample) {
+        if let Some(user) = &self.orbit.user {
+            return self.user_sample_with_distance(user, dx_from_origin, dy_from_origin, pixel_step);
+        }
         if !self.orbit.formula.is_conformal() {
             return self.evaluate_sample_with_aux(dx_from_origin, dy_from_origin);
         }
@@ -419,6 +430,9 @@ impl<'a> PerturbationEvaluator<'a> {
     /// Evaluates `(escape_iter_or_max, exhausted_escaped_ref)` for reference-orbit probing.
     #[inline]
     pub fn evaluate_iterations(&self, dx_from_origin: f64, dy_from_origin: f64) -> (u32, bool) {
+        if let Some(user) = &self.orbit.user {
+            return self.user_iterations(user, dx_from_origin, dy_from_origin);
+        }
         let (iter, _, exhausted) = self.trace_iterations(dx_from_origin, dy_from_origin);
         (iter, exhausted)
     }
@@ -466,6 +480,9 @@ impl<'a> PerturbationEvaluator<'a> {
     /// [`FractalSample`] values.
     #[inline]
     pub fn evaluate_4_samples(&self, dx: [f64; 4], dy: [f64; 4]) -> [FractalSample; 4] {
+        if let Some(user) = &self.orbit.user {
+            return self.user_samples(user, dx, dy).map(|(sample, _)| sample);
+        }
         if !self.is_mandel_param() {
             return self.evaluate_4_samples_general(dx, dy);
         }
@@ -474,6 +491,18 @@ impl<'a> PerturbationEvaluator<'a> {
         } else {
             self.evaluate_4_samples_unscaled(dx, dy)
         }
+    }
+
+    /// The same with the end of each orbit.
+    pub fn evaluate_4_samples_with_aux(
+        &self,
+        dx: [f64; 4],
+        dy: [f64; 4],
+    ) -> [(FractalSample, AuxSample); 4] {
+        if let Some(user) = &self.orbit.user {
+            return self.user_samples(user, dx, dy);
+        }
+        std::array::from_fn(|lane| self.evaluate_sample_with_aux(dx[lane], dy[lane]))
     }
 
     #[inline(never)]
@@ -559,17 +588,14 @@ impl<'a> PerturbationEvaluator<'a> {
                     .bla
                     .find_rescaled(ref_idx, max_skip, max_u2, inv_s, dc_mag_max)
                 {
-                    let ar = node.a_re;
-                    let ai = node.a_im;
-                    let br = node.b_re;
-                    let bi = node.b_im;
                     for lane in 0..4 {
-                        let ur = u_re[lane];
-                        let ui = u_im[lane];
-                        u_re[lane] =
-                            ar * ur - ai * ui + br * delta_re[lane] - bi * delta_im[lane];
-                        u_im[lane] =
-                            ar * ui + ai * ur + br * delta_im[lane] + bi * delta_re[lane];
+                        (u_re[lane], u_im[lane]) = node.skip_rescaled(
+                            u_re[lane],
+                            u_im[lane],
+                            delta_re[lane],
+                            delta_im[lane],
+                            s,
+                        );
                     }
                     ref_idx += skip;
                     iter += skip as u32;
@@ -752,17 +778,14 @@ impl<'a> PerturbationEvaluator<'a> {
                     .bla
                     .find_rescaled(ref_idx, max_skip, max_u2, inv_s, dc_mag_max)
                 {
-                    let ar = node.a_re;
-                    let ai = node.a_im;
-                    let br = node.b_re;
-                    let bi = node.b_im;
                     for lane in 0..2 {
-                        let ur = u_re[lane];
-                        let ui = u_im[lane];
-                        u_re[lane] =
-                            ar * ur - ai * ui + br * delta_re[lane] - bi * delta_im[lane];
-                        u_im[lane] =
-                            ar * ui + ai * ur + br * delta_im[lane] + bi * delta_re[lane];
+                        (u_re[lane], u_im[lane]) = node.skip_rescaled(
+                            u_re[lane],
+                            u_im[lane],
+                            delta_re[lane],
+                            delta_im[lane],
+                            s,
+                        );
                     }
                     ref_idx += skip;
                     iter += skip as u32;
@@ -923,15 +946,9 @@ impl<'a> PerturbationEvaluator<'a> {
                     .bla
                     .find_unscaled(ref_idx, max_skip, max_dz2, dc_mag_max)
                 {
-                    let ar = node.a_re;
-                    let ai = node.a_im;
-                    let br = node.b_re;
-                    let bi = node.b_im;
                     for lane in 0..4 {
-                        let dr = dz_re[lane];
-                        let di = dz_im[lane];
-                        dz_re[lane] = ar * dr - ai * di + br * dc_re[lane] - bi * dc_im[lane];
-                        dz_im[lane] = ar * di + ai * dr + br * dc_im[lane] + bi * dc_re[lane];
+                        (dz_re[lane], dz_im[lane]) =
+                            node.skip(dz_re[lane], dz_im[lane], dc_re[lane], dc_im[lane]);
                     }
                     ref_idx += skip;
                     iter += skip as u32;
@@ -1072,15 +1089,9 @@ impl<'a> PerturbationEvaluator<'a> {
                     .bla
                     .find_unscaled(ref_idx, max_skip, max_dz2, dc_mag_max)
                 {
-                    let ar = node.a_re;
-                    let ai = node.a_im;
-                    let br = node.b_re;
-                    let bi = node.b_im;
                     for lane in 0..2 {
-                        let dr = dz_re[lane];
-                        let di = dz_im[lane];
-                        dz_re[lane] = ar * dr - ai * di + br * dc_re[lane] - bi * dc_im[lane];
-                        dz_im[lane] = ar * di + ai * dr + br * dc_im[lane] + bi * dc_re[lane];
+                        (dz_re[lane], dz_im[lane]) =
+                            node.skip(dz_re[lane], dz_im[lane], dc_re[lane], dc_im[lane]);
                     }
                     ref_idx += skip;
                     iter += skip as u32;
@@ -1251,14 +1262,7 @@ impl<'a> PerturbationEvaluator<'a> {
                     .bla
                     .find_unscaled(ref_idx, max_skip, dz_mag2, dc_mag)
                 {
-                    let next_re = node.a_re * dz_re - node.a_im * dz_im + node.b_re * dc_re
-                        - node.b_im * dc_im;
-                    let next_im = node.a_re * dz_im
-                        + node.a_im * dz_re
-                        + node.b_re * dc_im
-                        + node.b_im * dc_re;
-                    dz_re = next_re;
-                    dz_im = next_im;
+                    (dz_re, dz_im) = node.skip(dz_re, dz_im, dc_re, dc_im);
                     ref_idx += skip;
                     iter += skip as u32;
                     continue;
@@ -1372,14 +1376,7 @@ impl<'a> PerturbationEvaluator<'a> {
                     .bla
                     .find_rescaled(ref_idx, max_skip, u_mag2, inv_s, dc_mag)
                 {
-                    let next_u_re = node.a_re * u_re - node.a_im * u_im + node.b_re * delta_re
-                        - node.b_im * delta_im;
-                    let next_u_im = node.a_re * u_im
-                        + node.a_im * u_re
-                        + node.b_re * delta_im
-                        + node.b_im * delta_re;
-                    u_re = next_u_re;
-                    u_im = next_u_im;
+                    (u_re, u_im) = node.skip_rescaled(u_re, u_im, delta_re, delta_im, s);
                     ref_idx += skip;
                     iter += skip as u32;
                     let new_u_mag2 = u_re * u_re + u_im * u_im;
@@ -1814,13 +1811,13 @@ impl<'a> PerturbationEvaluator<'a> {
                                     if (active & (1 << lane)) == 0 {
                                         continue;
                                     }
-                                    let nr = node.a_re * ur[lane] - node.a_im * ui[lane]
-                                        + node.b_re * dcr_u[lane]
-                                        - node.b_im * dci_u[lane];
-                                    let ni = node.a_re * ui[lane]
-                                        + node.a_im * ur[lane]
-                                        + node.b_re * dci_u[lane]
-                                        + node.b_im * dcr_u[lane];
+                                    let (nr, ni) = node.skip_rescaled(
+                                        ur[lane],
+                                        ui[lane],
+                                        dcr_u[lane],
+                                        dci_u[lane],
+                                        s,
+                                    );
                                     ur[lane] = nr;
                                     ui[lane] = ni;
                                     let m2 = nr * nr + ni * ni;
@@ -2091,15 +2088,8 @@ impl<'a> PerturbationEvaluator<'a> {
                             if (active & (1 << lane)) == 0 {
                                 continue;
                             }
-                            let dr = dz_re[lane];
-                            let di = dz_im[lane];
-                            dz_re[lane] = node.a_re * dr - node.a_im * di
-                                + node.b_re * dc_re[lane]
-                                - node.b_im * dc_im[lane];
-                            dz_im[lane] = node.a_re * di
-                                + node.a_im * dr
-                                + node.b_re * dc_im[lane]
-                                + node.b_im * dc_re[lane];
+                            (dz_re[lane], dz_im[lane]) =
+                                node.skip(dz_re[lane], dz_im[lane], dc_re[lane], dc_im[lane]);
                         }
                         ref_idx += skip;
                         iter += skip as u32;
@@ -2330,12 +2320,7 @@ impl<'a> PerturbationEvaluator<'a> {
                             .bla
                             .find_unscaled(ref_idx, max_skip, dz_mag2, dc_mag)
                     {
-                        let nr = node.a_re * dz_re - node.a_im * dz_im + node.b_re * dc_re
-                            - node.b_im * dc_im;
-                        let ni = node.a_re * dz_im
-                            + node.a_im * dz_re
-                            + node.b_re * dc_im
-                            + node.b_im * dc_re;
+                        let (nr, ni) = node.skip(dz_re, dz_im, dc_re, dc_im);
                         dz_re = nr;
                         dz_im = ni;
                         ref_idx += skip;
@@ -2509,12 +2494,7 @@ impl<'a> PerturbationEvaluator<'a> {
                             .bla
                             .find_rescaled(ref_idx, max_skip, u_mag2, inv_s, dc_mag)
                     {
-                        let nr = node.a_re * ur - node.a_im * ui + node.b_re * dcr_u
-                            - node.b_im * dci_u;
-                        let ni = node.a_re * ui
-                            + node.a_im * ur
-                            + node.b_re * dci_u
-                            + node.b_im * dcr_u;
+                        let (nr, ni) = node.skip_rescaled(ur, ui, dcr_u, dci_u, s);
                         ur = nr;
                         ui = ni;
                         ref_idx += skip;
@@ -2703,12 +2683,7 @@ impl<'a> PerturbationEvaluator<'a> {
                             .bla
                             .find_unscaled(ref_idx, max_skip, dz_mag2, dc_mag)
                     {
-                        let nr = node.a_re * dz_re - node.a_im * dz_im + node.b_re * dc_re
-                            - node.b_im * dc_im;
-                        let ni = node.a_re * dz_im
-                            + node.a_im * dz_re
-                            + node.b_re * dc_im
-                            + node.b_im * dc_re;
+                        let (nr, ni) = node.skip(dz_re, dz_im, dc_re, dc_im);
                         dz_re = nr;
                         dz_im = ni;
                         ref_idx += skip;
@@ -2887,12 +2862,7 @@ impl<'a> PerturbationEvaluator<'a> {
                             .bla
                             .find_rescaled(ref_idx, max_skip, u_mag2, inv_s, dc_mag)
                     {
-                        let nr = node.a_re * ur - node.a_im * ui + node.b_re * dcr_u
-                            - node.b_im * dci_u;
-                        let ni = node.a_re * ui
-                            + node.a_im * ur
-                            + node.b_re * dci_u
-                            + node.b_im * dcr_u;
+                        let (nr, ni) = node.skip_rescaled(ur, ui, dcr_u, dci_u, s);
                         ur = nr;
                         ui = ni;
                         ref_idx += skip;
@@ -3086,15 +3056,11 @@ impl<'a> PerturbationEvaluator<'a> {
                         .bla
                         .find_unscaled(ref_idx, max_skip, dz_mag2, dc_mag)
                 {
-                    let nr = node.a_re * dz_re - node.a_im * dz_im + node.b_re * dc_re
-                        - node.b_im * dc_im;
-                    let ni = node.a_re * dz_im
-                        + node.a_im * dz_re
-                        + node.b_re * dc_im
-                        + node.b_im * dc_re;
+                    let (nr, ni) = node.skip(dz_re, dz_im, dc_re, dc_im);
                     if !de_overflow {
-                        let ndr = node.a_re * dr - node.a_im * di + add_c * node.b_re;
-                        let ndi = node.a_re * di + node.a_im * dr + add_c * node.b_im;
+                        let (ar, ai) = node.derivative(dz_re, dz_im);
+                        let ndr = ar * dr - ai * di + add_c * node.b_re;
+                        let ndi = ar * di + ai * dr + add_c * node.b_im;
                         if is_julia {
                             dr = ndr;
                             di = ndi;
@@ -3317,15 +3283,11 @@ impl<'a> PerturbationEvaluator<'a> {
                         .bla
                         .find_rescaled(ref_idx, max_skip, u_mag2, inv_s, dc_mag)
                 {
-                    let nr = node.a_re * ur - node.a_im * ui + node.b_re * dcr_u
-                        - node.b_im * dci_u;
-                    let ni = node.a_re * ui
-                        + node.a_im * ur
-                        + node.b_re * dci_u
-                        + node.b_im * dcr_u;
+                    let (nr, ni) = node.skip_rescaled(ur, ui, dcr_u, dci_u, s);
                     if !de_overflow {
-                        let ndr = node.a_re * dr - node.a_im * di + add_c * node.b_re;
-                        let ndi = node.a_re * di + node.a_im * dr + add_c * node.b_im;
+                        let (ar, ai) = node.derivative(s * ur, s * ui);
+                        let ndr = ar * dr - ai * di + add_c * node.b_re;
+                        let ndi = ar * di + ai * dr + add_c * node.b_im;
                         if is_julia {
                             dr = ndr;
                             di = ndi;
@@ -3561,7 +3523,7 @@ fn step_conformal_deriv(
 
 /// Cancellation-free `|a + b| - |a|`.
 #[inline(always)]
-fn diffabs(a: f64, b: f64) -> f64 {
+pub(super) fn diffabs(a: f64, b: f64) -> f64 {
     if a >= 0.0 {
         if a + b >= 0.0 {
             b

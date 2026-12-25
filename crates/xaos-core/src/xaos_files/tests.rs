@@ -415,13 +415,40 @@ fn damaged_files_are_errors() {
         ("(initstate) stray", "expected a command, but found 's'"),
         ("()", "no name"),
         ("; nothing", "no commands"),
-        ("(formula 'user) (usrform \"z^2+c\")", "typed formula"),
     ] {
         let error = error(text);
         assert!(error.contains(expected), "{text}: {error}");
     }
     let long = format!("(text \"{}\")", "x".repeat(2000));
     assert!(error(&long).contains("too long"));
+}
+
+#[test]
+fn user_formulas_are_imported() {
+    let text = |state: &SessionState| {
+        let user = state.formula.as_user().expect("not a user formula");
+        (user.formula().to_string(), user.initial().to_string())
+    };
+    // The text can follow the formula and the view, and the view stays.
+    let state = position("(formula 'user) (view 1 2 3 3) (usrform \"z^3+c\") (usrformInit \"c/2\")");
+    assert_eq!(text(&state), ("z^3+c".into(), "c/2".into()));
+    assert_eq!(state.viewport.span_x, 3.0);
+    // The text alone selects the formula. XaoS leaves an empty initial value out.
+    let state = position("(formula 'newton) (usrform \"z^3+c\")");
+    assert_eq!(text(&state), ("z^3+c".into(), String::new()));
+    assert_eq!(state.viewport.span_x, 5.0);
+    // A mistake keeps the text from before.
+    let source = "(usrform \"z^3+c\")\n(usrform \"z^^2\")";
+    let imported = import(source.as_bytes(), "x", &mut NoNeighbors).unwrap();
+    assert!(
+        imported.warnings[0].starts_with("line 2: usrform: "),
+        "{:?}",
+        imported.warnings
+    );
+    let Content::Position(state) = imported.content else {
+        panic!("not a position");
+    };
+    assert_eq!(text(&state).0, "z^3+c");
 }
 
 #[test]

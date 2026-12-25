@@ -141,9 +141,9 @@ fn is_zoom_control_command(cmd: &Command) -> bool {
     )
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct JuliaPreviewCacheKey {
-    formula: xaos_core::fractal::FormulaId,
+    formula: xaos_core::fractal::Formula,
     plane: xaos_core::fractal::PlaneTransform,
     z0_re_bits: u64,
     z0_im_bits: u64,
@@ -1376,7 +1376,7 @@ impl XaosApp {
                     let preview_dim = if split_rect_opt.is_some() { 256 } else { 224 };
                     let spec = self.session.state().fractal_spec();
                     let cache_key = JuliaPreviewCacheKey {
-                        formula: spec.formula,
+                        formula: spec.formula.clone(),
                         plane: spec.plane,
                         z0_re_bits: spec.z0_offset.0.to_bits(),
                         z0_im_bits: spec.z0_offset.1.to_bits(),
@@ -1390,7 +1390,7 @@ impl XaosApp {
                         phase_bits: self.session.state().palette.phase.to_bits(),
                     };
                     let tex_id = match self.julia_texture.as_ref() {
-                        Some(tex) if self.julia_cache_key == Some(cache_key) => tex.id(),
+                        Some(tex) if self.julia_cache_key.as_ref() == Some(&cache_key) => tex.id(),
                         _ => {
                         let pixels = self.julia_renderer.render_julia(
                             &spec,
@@ -1915,7 +1915,7 @@ impl XaosApp {
             width: fb_size.0.max(1),
             height: fb_size.1.max(1),
             viewport: state.viewport.clone(),
-            formula: state.formula,
+            formula: state.formula.clone(),
             mode: state.mode.clone(),
             plane: state.plane,
             z0_offset: state.z0_offset,

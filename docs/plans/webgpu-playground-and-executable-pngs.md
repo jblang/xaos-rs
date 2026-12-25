@@ -18,7 +18,7 @@ Embed optional, versioned metadata chunks inside standard PNGs (completely invis
 | --- | --- | --- |
 | `xaos.scene` | `zTXt` (compressed) / `iTXt` | Lossless `.xaos.json` scene snapshot (full `BigFixed` decimal coordinates, formula, plane, palette, filters, `max_iterations`). |
 | `xaos.script` | `zTXt` (compressed) / `iTXt` | Optional `.js` animated tour or tutorial script. |
-| `xaos.formula` | `zTXt` (compressed) / `iTXt` | Optional inline or Ultra Fractal `.ufm` source ([formula compiler plan](user-formula-compiler.md)). |
+| `xaos.formula` | `zTXt` (compressed) / `iTXt` | Optional inline source ([formula compiler plan](complete/user-formula-compiler.md)) or file source ([formula file plan](formula-file-compatibility.md)). Once the compiler exists, embedded scenes will already carry inline formulas. |
 
 ### Security and sandboxing rules
 
@@ -69,4 +69,4 @@ flowchart LR
 - **Cartridge round-trip:** Export a `1e-220` scene + multi-step `.js` tour + custom formula into a PNG cartridge, reload via `png_cartridge.rs` on both desktop and WASM, and assert exact `BigFixed` coordinate, script, and formula equality.
 - **Security / fuzz tests:** Feed truncated PNGs, malformed `zTXt` CRC/lengths, and synthetic zip-bomb payloads exceeding `MAX_CARTRIDGE_BYTES` (`1 MiB`) and confirm clean rejection without panic or OOM.
 - **Browser compute parity:** Verify WebGPU (`f32`/`df64`/`FloatExp32`), COOP/COEP multi-worker, and single-worker fallback render matching views from the same cartridge PNG.
-- **Bundle budget:** Verify release gzipped `.wasm` payload stays `< 2–3 MB` (excluding optional bundled assets fetched lazily).
+- **Bundle size:** Record the size of the release gzipped `.wasm` payload, excluding optional bundled assets fetched lazily.

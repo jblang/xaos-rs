@@ -24,7 +24,8 @@
 use super::{JsonValue, SceneMeta, SCENE_VERSION};
 use crate::bigfixed::BigFixed;
 use crate::filters::{AntialiasMode, EdgeMode, FilterConfig, RotateMode};
-use crate::fractal::{FormulaId, FractalMode, PlaneTransform};
+use crate::formula_compiler::UserFormula;
+use crate::fractal::{Formula, FormulaId, FractalMode, PlaneTransform};
 use crate::nav::{
     JuliaExplorerMode, SessionState, MAX_ITERATION_LIMIT, MAX_ITER_MULTIPLIER, MIN_ITER_MULTIPLIER,
 };
@@ -145,7 +146,16 @@ pub fn encode(state: &SessionState, meta: &SceneMeta) -> JsonValue {
         root.push(("meta", object(meta)));
     }
 
-    root.push(("formula", text(state.formula.meta().shortname)));
+    root.push((
+        "formula",
+        match state.formula.as_user() {
+            None => text(state.formula.meta().shortname),
+            Some(user) => object(vec![
+                ("expression", text(user.formula())),
+                ("initial", text(user.initial())),
+            ]),
+        },
+    ));
     root.push((
         "julia",
         match &state.mode {
@@ -485,12 +495,7 @@ pub fn merge(scene: &JsonValue, base: &SessionState) -> Result<(SceneMeta, Sessi
         meta.description = read("description")?;
     }
     if let Some(node) = fields.get("formula") {
-        if matches!(node.value, JsonValue::Object(_)) {
-            return Err(node.error("this version supports only built-in formulas"));
-        }
-        let name = node.string()?;
-        state.formula = FormulaId::from_shortname(name)
-            .ok_or_else(|| node.error(format!("unknown formula '{name}'")))?;
+        state.formula = decode_formula(&node)?;
     }
     if let Some(node) = fields.get("julia") {
         state.mode = if *node.value == JsonValue::Null {
@@ -552,6 +557,23 @@ pub fn merge(scene: &JsonValue, base: &SessionState) -> Result<(SceneMeta, Sessi
         merge_filters(&node, &mut state.filters)?;
     }
     Ok((meta, state))
+}
+
+/// Reads the name of a built-in formula or the text of a user formula.
+fn decode_formula(node: &Node) -> Result<Formula, String> {
+    if !matches!(node.value, JsonValue::Object(_)) {
+        let name = node.string()?;
+        return FormulaId::from_shortname(name)
+            .map(Formula::BuiltIn)
+            .ok_or_else(|| node.error(format!("unknown formula '{name}'")));
+    }
+    let entries = node.fields(&["expression", "initial"])?;
+    let expression = entries.require("expression")?.string()?;
+    let initial = match entries.get("initial") {
+        Some(initial) => initial.string()?,
+        None => UserFormula::DEFAULT_INITIAL,
+    };
+    Formula::user(expression, initial).map_err(|problem| node.error(problem))
 }
 
 fn merge_view(node: &Node, view: &mut Viewport) -> Result<(), String> {

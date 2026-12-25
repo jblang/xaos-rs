@@ -17,7 +17,7 @@
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
 //! Bilinear Approximation (BLA) binary trees for multi-step perturbation iteration skipping:
-//! - [`BlaTable`]: conformal complex maps (`Mandel`, `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`)
+//! - [`BlaTable`]: conformal complex maps with a quadratic term (`Mandel`, `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`)
 //! - [`RealBlaTable`]: non-conformal 2×2 real Jacobian maps (`Mbar`, `BurningShip` with fold-axis guards)
 
 use super::FormulaId;
@@ -70,70 +70,67 @@ impl PerturbFormula {
     }
 }
 
-/// Computes complex derivative `f'(Z) = p * Z^(p-1)` and conservative relative validity scale.
+/// Computes `f'(Z)`, `f''(Z) / 2` and the relative cubic error `K` of `f(Z) = Z^p`: for
+/// `|dz| <= |Z|`, terms past `dz^2` stay below `K * (|dz| / |Z|)^2` of the linear term.
 #[inline(always)]
-fn conformal_deriv_and_scale(formula: PerturbFormula, zr: f64, zi: f64) -> (f64, f64, f64) {
+fn conformal_leaf(formula: PerturbFormula, z: [f64; 2]) -> ([f64; 2], [f64; 2], f64) {
+    let scaled = |k: f64, v: [f64; 2]| [k * v[0], k * v[1]];
+    let from_power = |p: f64, z_pm2: [f64; 2], k: f64| {
+        (
+            scaled(p, cmul(z_pm2, z)),
+            scaled(0.5 * p * (p - 1.0), z_pm2),
+            k,
+        )
+    };
+    let z2 = cmul(z, z);
+    // K = (2^p - 1 - p - p(p - 1)/2) / p, the binomial coefficients past dz^2.
     match formula {
-        PerturbFormula::Mandel => (2.0 * zr, 2.0 * zi, 2.0),
-        PerturbFormula::Mandel3 => {
-            let z2r = zr * zr - zi * zi;
-            let z2i = 2.0 * zr * zi;
-            (3.0 * z2r, 3.0 * z2i, 3.0 / 4.0)
+        PerturbFormula::Mandel | PerturbFormula::Mbar | PerturbFormula::BurningShip => {
+            ([2.0 * z[0], 2.0 * z[1]], [1.0, 0.0], 0.0)
         }
-        PerturbFormula::Mandel4 => {
-            let zr2 = zr * zr;
-            let zi2 = zi * zi;
-            let z3r = zr * (zr2 - 3.0 * zi2);
-            let z3i = zi * (3.0 * zr2 - zi2);
-            (4.0 * z3r, 4.0 * z3i, 4.0 / 11.0)
-        }
-        PerturbFormula::Mandel5 => {
-            let zr2 = zr * zr;
-            let zi2 = zi * zi;
-            let z4r = zr2 * zr2 - 6.0 * zr2 * zi2 + zi2 * zi2;
-            let z4i = 4.0 * zr * zi * (zr2 - zi2);
-            (5.0 * z4r, 5.0 * z4i, 5.0 / 26.0)
-        }
-        PerturbFormula::Mandel6 => {
-            let zr2 = zr * zr;
-            let zi2 = zi * zi;
-            let z2r = zr2 - zi2;
-            let z2i = 2.0 * zr * zi;
-            let z3r = zr * (zr2 - 3.0 * zi2);
-            let z3i = zi * (3.0 * zr2 - zi2);
-            let z5r = z2r * z3r - z2i * z3i;
-            let z5i = z2r * z3i + z2i * z3r;
-            (6.0 * z5r, 6.0 * z5i, 6.0 / 57.0)
-        }
+        PerturbFormula::Mandel3 => from_power(3.0, z, 1.0 / 3.0),
+        PerturbFormula::Mandel4 => from_power(4.0, z2, 5.0 / 4.0),
+        PerturbFormula::Mandel5 => from_power(5.0, cmul(z2, z), 16.0 / 5.0),
+        PerturbFormula::Mandel6 => from_power(6.0, cmul(z2, z2), 42.0 / 6.0),
         PerturbFormula::Mandel9 => {
-            let zr2 = zr * zr;
-            let zi2 = zi * zi;
-            let z2r = zr2 - zi2;
-            let z2i = 2.0 * zr * zi;
-            let z4r = z2r * z2r - z2i * z2i;
-            let z4i = 2.0 * z2r * z2i;
-            let z8r = z4r * z4r - z4i * z4i;
-            let z8i = 2.0 * z4r * z4i;
-            (9.0 * z8r, 9.0 * z8i, 9.0 / 502.0)
+            let z4 = cmul(z2, z2);
+            from_power(9.0, cmul(cmul(z4, z2), z), 466.0 / 9.0)
         }
-        PerturbFormula::Mbar | PerturbFormula::BurningShip => (2.0 * zr, 2.0 * zi, 2.0),
     }
+}
+
+#[inline(always)]
+fn cmul(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+    [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
+}
+
+#[inline(always)]
+fn cadd(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+    [a[0] + b[0], a[1] + b[1]]
+}
+
+#[inline(always)]
+fn cabs(a: [f64; 2]) -> f64 {
+    super::perturbation::fast_hypot(a[0], a[1])
 }
 
 /// Maximum binary-tree levels stored inline in [`BlaTable`] / [`RealBlaTable`]
 /// (supports up to `2^24 = 16.7M` reference-orbit steps with zero heap indirection).
 pub const MAX_BLA_LEVELS: usize = 24;
 
-/// Single Bilinear Approximation (BLA) node representing a linearized multi-step jump
-/// `dz_{n + skip} ≈ A * dz_n + B * dc` over a contiguous segment of a reference orbit.
+/// One multi-step jump `dz_{n + skip} ≈ A * dz_n + C * dz_n^2 + B * dc` over a contiguous
+/// segment of a reference orbit. The quadratic term keeps the jump valid for a much larger
+/// `|dz|` than a linear one at the same tolerance.
 ///
-/// Packed to 48 bytes (`6 × f64`); unscaled probes compute `r_z * r_z` inline.
+/// 64 bytes (`8 × f64`); unscaled probes compute `r_z * r_z` inline.
 #[derive(Clone, Copy, Debug)]
 pub struct BlaNode {
     pub a_re: f64,
     pub a_im: f64,
     pub b_re: f64,
     pub b_im: f64,
+    pub c_re: f64,
+    pub c_im: f64,
     /// Linear `|dz|` validity radius (`0.0` if invalid; squared inline for unscaled probes).
     pub r_z: f64,
     /// Linear `|dc|` validity radius (`0.0` if invalid).
@@ -146,9 +143,46 @@ impl BlaNode {
         a_im: 0.0,
         b_re: 0.0,
         b_im: 0.0,
+        c_re: 0.0,
+        c_im: 0.0,
         r_z: 0.0,
         r_c: 0.0,
     };
+
+    /// Advances `dz` by this node's steps.
+    #[inline(always)]
+    pub fn skip(&self, dz_re: f64, dz_im: f64, dc_re: f64, dc_im: f64) -> (f64, f64) {
+        self.skip_rescaled(dz_re, dz_im, dc_re, dc_im, 1.0)
+    }
+
+    /// How this node's end point changes with `dz`: `A + 2 * C * dz`.
+    #[inline(always)]
+    pub fn derivative(&self, dz_re: f64, dz_im: f64) -> (f64, f64) {
+        (
+            self.a_re + 2.0 * (self.c_re * dz_re - self.c_im * dz_im),
+            self.a_im + 2.0 * (self.c_re * dz_im + self.c_im * dz_re),
+        )
+    }
+
+    /// Advances `u = dz / scale` by this node's steps, where `delta = dc / scale`.
+    #[inline(always)]
+    pub fn skip_rescaled(
+        &self,
+        u_re: f64,
+        u_im: f64,
+        delta_re: f64,
+        delta_im: f64,
+        scale: f64,
+    ) -> (f64, f64) {
+        let dr = scale * u_re;
+        let di = scale * u_im;
+        let ar = self.a_re + (self.c_re * dr - self.c_im * di);
+        let ai = self.a_im + (self.c_re * di + self.c_im * dr);
+        (
+            ar * u_re - ai * u_im + (self.b_re * delta_re - self.b_im * delta_im),
+            ar * u_im + ai * u_re + (self.b_re * delta_im + self.b_im * delta_re),
+        )
+    }
 }
 
 /// Flat binary tree of Bilinear Approximation (BLA) maps built over a conformal [`ReferenceOrbit`].
@@ -185,7 +219,10 @@ impl Default for BlaTable {
 impl BlaTable {
     const BLA_EPS: f64 = 1e-7;
     const BLA_MAX_COEFF: f64 = 1e140;
-    const BLA_MERGE_SAFETY: f64 = 0.49;
+    /// Shares of the second node's `r_z` that the first may use up through `dz` and `dc`. They
+    /// must sum to less than one. `dc` needs little, because it is tiny next to its radius.
+    const BLA_MERGE_SAFETY_Z: f64 = 0.98;
+    const BLA_MERGE_SAFETY_C: f64 = 0.019;
 
     /// Builds a standard Mandelbrot parameter-space BLA table in `O(N)` time.
     pub fn build(z_re_im: &[[f64; 2]], bailout_sq: f64) -> Self {
@@ -207,26 +244,26 @@ impl BlaTable {
         }
 
         let bailout_r = bailout_sq.max(4.0).sqrt();
-        let b_re_init = if is_julia { 0.0 } else { 1.0 };
+        let b_re = if is_julia { 0.0 } else { 1.0 };
 
         let mut prev = Vec::with_capacity(num_leaves);
-        for m in 0..num_leaves {
-            let n = m + base_idx;
-            let [zr, zi] = z_re_im[n];
-            let z_mag = (zr * zr + zi * zi).sqrt();
-            let (a_re, a_im, r_scale) = conformal_deriv_and_scale(formula, zr, zi);
-            let r_z = if z_mag < bailout_r && a_re.is_finite() && a_im.is_finite() {
-                (Self::BLA_EPS * r_scale * z_mag)
-                    .min(bailout_r - z_mag)
-                    .max(0.0)
+        for &z in &z_re_im[base_idx..base_idx + num_leaves] {
+            let z_mag = cabs(z);
+            let (a, c, cubic) = conformal_leaf(formula, z);
+            let r_z = if z_mag < bailout_r && a[0].is_finite() && a[1].is_finite() {
+                // Half of |Z| rules out a rebase inside the step.
+                let r_rel = (Self::BLA_EPS / cubic).sqrt().min(0.5);
+                (r_rel * z_mag).min(bailout_r - z_mag).max(0.0)
             } else {
                 0.0
             };
             prev.push(BlaNode {
-                a_re,
-                a_im,
-                b_re: b_re_init,
+                a_re: a[0],
+                a_im: a[1],
+                b_re,
                 b_im: 0.0,
+                c_re: c[0],
+                c_im: c[1],
                 r_z,
                 r_c: f64::INFINITY,
             });
@@ -239,11 +276,6 @@ impl BlaTable {
         let mut max_r_z = 0.0_f64;
         let mut next = Vec::with_capacity(num_leaves / 2);
 
-        let merge_safety = if is_julia {
-            0.98
-        } else {
-            Self::BLA_MERGE_SAFETY
-        };
         while prev.len() >= 2 && num_levels < MAX_BLA_LEVELS {
             let next_len = prev.len() / 2;
             let offset = nodes.len();
@@ -262,34 +294,37 @@ impl BlaTable {
                     continue;
                 }
 
-                let a_re = y.a_re * x.a_re - y.a_im * x.a_im;
-                let a_im = y.a_re * x.a_im + y.a_im * x.a_re;
-                let b_re = y.a_re * x.b_re - y.a_im * x.b_im + y.b_re;
-                let b_im = y.a_re * x.b_im + y.a_im * x.b_re + y.b_im;
+                let (xa, xb, xc) = ([x.a_re, x.a_im], [x.b_re, x.b_im], [x.c_re, x.c_im]);
+                let (ya, yb, yc) = ([y.a_re, y.a_im], [y.b_re, y.b_im], [y.c_re, y.c_im]);
+                let a = cmul(ya, xa);
+                let b = cadd(cmul(ya, xb), yb);
+                let c = cadd(cmul(ya, xc), cmul(yc, cmul(xa, xa)));
 
-                if !a_re.is_finite()
-                    || !a_im.is_finite()
-                    || !b_re.is_finite()
-                    || !b_im.is_finite()
-                    || a_re.abs().max(a_im.abs()) > Self::BLA_MAX_COEFF
-                    || b_re.abs().max(b_im.abs()) > Self::BLA_MAX_COEFF
-                {
+                // `C` grows like the square of `A`, so it needs no limit beyond being finite.
+                let in_range = |v: [f64; 2]| {
+                    v[0].abs() <= Self::BLA_MAX_COEFF && v[1].abs() <= Self::BLA_MAX_COEFF
+                };
+                if !(in_range(a) && in_range(b) && c[0].is_finite() && c[1].is_finite()) {
                     next.push(BlaNode::INVALID);
                     continue;
                 }
 
-                let ax_mag = super::perturbation::fast_hypot(x.a_re, x.a_im);
-                let r_z = if ax_mag > 0.0 {
-                    x.r_z.min((merge_safety * y.r_z) / ax_mag)
-                } else {
-                    0.0
-                };
+                // The largest |dz| that `x` surely maps into its share of `y`'s radius:
+                // |A_x| r + |C_x| r^2 = target.
+                let (xa_mag, xb_mag, xc_mag) = (cabs(xa), cabs(xb), cabs(xc));
+                let (ya_mag, yc_mag) = (cabs(ya), cabs(yc));
+                let target = Self::BLA_MERGE_SAFETY_Z * y.r_z;
+                let reach =
+                    2.0 * target / (xa_mag + (xa_mag * xa_mag + 4.0 * xc_mag * target).sqrt());
+                // Merging drops 2 C_y A_x C_x dz^3 and 2 C_y A_x B_x dz dc, which must stay
+                // below `BLA_EPS` of the linear term A_y A_x dz.
+                let tolerance = 0.25 * Self::BLA_EPS * ya_mag / yc_mag;
+                let r_z = x.r_z.min(reach).min(tolerance.sqrt() / xc_mag.sqrt());
                 let mut r_c = x.r_c.min(y.r_c);
-                if !is_julia {
-                    let bx_mag = super::perturbation::fast_hypot(x.b_re, x.b_im);
-                    if bx_mag > 0.0 {
-                        r_c = r_c.min((merge_safety * y.r_z) / bx_mag);
-                    }
+                if xb_mag > 0.0 {
+                    r_c = r_c
+                        .min(Self::BLA_MERGE_SAFETY_C * y.r_z / xb_mag)
+                        .min(tolerance / xb_mag);
                 }
 
                 if !(r_z.is_finite() && r_z > 0.0 && r_c > 0.0) {
@@ -306,10 +341,12 @@ impl BlaTable {
                 }
                 any_valid = true;
                 next.push(BlaNode {
-                    a_re,
-                    a_im,
-                    b_re,
-                    b_im,
+                    a_re: a[0],
+                    a_im: a[1],
+                    b_re: b[0],
+                    b_im: b[1],
+                    c_re: c[0],
+                    c_im: c[1],
                     r_z,
                     r_c,
                 });

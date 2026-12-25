@@ -208,6 +208,15 @@ The standard workloads render at 800×600. Reading the results:
 
 Investigate slower or noisy rows together with image parity, allocations and CPU load. The [first](plans/complete/performance-tuning.md) and [second](plans/perturbation-and-hidpi-performance.md) tuning reports hold earlier baselines and decisions.
 
+### Noise that looks like a regression
+
+These have each looked like a slowdown of 4–40% and turned out to be noise or code layout. Rule them out before changing code to win the time back.
+
+- **The four-lane throughput row times one short loop once per run.** On an M3 the first run after a build or an idle spell is often 1,300–1,500 Miter/s and later ones about 2,200, for the same code. `./dev bench` can land three slow runs in a row for one version and three fast ones for the other. Run the binary five or more times per build and compare the steady runs, not the first.
+- **Code layout moves time around.** Adding a branch that never runs to `MandelbrotEvaluator::evaluate` made one scratch frame timing 4% slower, while a direct loop over the same evaluator showed no change. Moving the code into a separate function or marking it `#[cold]` didn't change that, and the speedtest's continuous zoom, run six times per build in three alternating rounds, showed no difference (0.58–0.64 ms per frame for both). Treat a shift under about 5% that appears with code that doesn't run as layout, unless a second, independent measurement agrees.
+- **Throttling and other load.** Sustained runs heat the machine, and low-power mode or a second benchmark running at the same time slows everything. Never run two timings at once. Alternate old and new builds (old, new, old, new) rather than running all of one first, and take the best or the median of several runs.
+- **Build the comparison to isolate the change.** Copy the old and new versions of one file into the same scratch checkout and swap them, so that nothing else differs. Record the commands and every figure, including the ones that showed nothing.
+
 ## Generated files
 
 - **Icon:** `./dev icon "path/to/saved.xaos"` renders both sizes, then replaces the bundled scene and PNGs. `./dev icon` alone regenerates them from the bundled scene. Check the 1024×1024 square and the padded transparent version, then rebuild the desktop binary.

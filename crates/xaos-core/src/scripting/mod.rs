@@ -234,8 +234,8 @@ mod tests {
         }
         steps.push((1.0, &|_| {}));
         steps.push((0.0, &|s| {
-            s.formula = FormulaId::BurningShip;
-            s.viewport = Viewport::for_formula(s.formula);
+            s.formula = FormulaId::BurningShip.into();
+            s.viewport = s.formula.default_viewport();
         }));
         let script = recorded(&steps);
         assert_eq!(script.matches("morphView").count(), 1, "{script}");

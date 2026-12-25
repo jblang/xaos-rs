@@ -9,7 +9,6 @@ use xaos_core::fractal::{render_julia_disc, FractalMode};
 use xaos_core::nav::{JuliaExplorerMode, SessionState};
 use xaos_core::palette::TrueColorPalette;
 use xaos_core::scene::{SceneFile, SceneMeta};
-use xaos_core::viewport::Viewport;
 
 /// A square in the top left corner, half as large as the shorter side of the picture.
 #[derive(Default)]
@@ -44,13 +43,13 @@ impl JuliaInset {
             seed_re: BigFixed::from_f64(seed.0, 2),
             seed_im: BigFixed::from_f64(seed.1, 2),
         };
-        inset.viewport = Viewport::for_formula(state.formula);
+        inset.viewport = state.formula.default_viewport();
         inset.angle_rad = 0.0;
         inset.filters = FilterConfig::default();
         let scene = SceneFile::from_session_state(inset, SceneMeta::default());
         let key = scene.to_json();
         if self.key.as_ref() != Some(&key) {
-            let disc = render_julia_disc(state.formula, seed, size, palette, state.palette.phase);
+            let disc = render_julia_disc(&state.formula, seed, size, palette, state.palette.phase);
             self.pixels = match disc {
                 Some(pixels) => pixels,
                 None => {

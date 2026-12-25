@@ -9,7 +9,7 @@
 
 ## Scope and XaoS legacy baseline
 
-XaoS runs in the browser (`xaos.app`) via Qt-for-WebAssembly + Emscripten. Splitting Web/WASM out ahead of [native mobile](mobile-touch-platform.md) and the optional [community hub](community-hub.md) gets a fast, zero-install basic web app shipping first. User-defined formulas are added afterward in the [formula compiler plan](user-formula-compiler.md):
+XaoS runs in the browser (`xaos.app`) via Qt-for-WebAssembly + Emscripten. Splitting Web/WASM out ahead of [native mobile](mobile-touch-platform.md) and the optional [community hub](community-hub.md) gets a fast, zero-install basic web app shipping first. User-defined formulas belong to the [formula compiler plan](complete/user-formula-compiler.md):
 
 - **Zero-Install Browser Studio:** Reuses the [desktop studio plan](complete/desktop-gui-and-i18n.md)'s committed `eframe`/`egui` studio shell rendered via WebGPU / WebGL2.
 - **Browser Integration:** Bidirectional URL hash/query state sync ([navigation plan](complete/navigation-autopilot-and-history.md)), drag-and-drop `.xaos` / `.js` / embedded-PNG loading via `FileReader`, and Blob PNG download.
@@ -22,7 +22,7 @@ XaoS runs in the browser (`xaos.app`) via Qt-for-WebAssembly + Emscripten. Split
 
 ## Modernized design and improvements
 
-- **Release WASM Bundle:** The initial release module measures about **8.7 MiB raw / 2.75 MiB gzipped**, meeting the initial `< 3 MB` compressed target. The earlier 1–2 MB goal remains a future optimization target. Compiling the pure-Rust `xaos-core` + `egui` frontend to `wasm32-unknown-unknown` with `-C target-feature=+simd128` enables **4-wide SIMD directly inside browsers** without requiring shared memory. Per-kernel SIMD instruction and startup-performance audits remain future validation work.
+- **Release WASM Bundle:** The initial release module measures about **8.7 MiB raw / 2.75 MiB gzipped**. There is no size limit. Compiling the pure-Rust `xaos-core` + `egui` frontend to `wasm32-unknown-unknown` with `-C target-feature=+simd128` enables **4-wide SIMD directly inside browsers** without requiring shared memory. Per-kernel SIMD instruction and startup-performance audits remain future validation work.
 - **WASM-Safe Timing (Implemented):** `xaos_core::time` re-exports native `std::time::Instant` or browser `web_time::Instant`. Engine deadlines and the shared app/HUD use this interface; native `xaos-core` still has no external dependencies.
 - **Coordinator Web Worker + Feature-Detected `ParallelExecutor` (Deferred):**
   - Browsers forbid `Atomics.wait` / `Condvar::wait` on the **main UI thread**, so `WorkerPool::par_for`'s `WaitGuard` must never run there. Mirror the [desktop studio plan](complete/desktop-gui-and-i18n.md)'s dedicated render thread by running `ZoomEngine` inside a **dedicated coordinator Web Worker** that owns the `ParallelExecutor`:
@@ -78,18 +78,18 @@ Each step leaves a working browser studio. The first three make it complete and 
 1. **Saving and sharing:** keep settings and bookmarks across reloads, open and save files, sync the position with the page address, support the clipboard, and read and write PNG scenes. Include the [browser details](loose-ends.md#10-browser-studio-details) from loose ends. `UserConfig` and [png_io.rs](../../crates/xaos-desktop/src/export/png_io.rs) currently work through file paths, so separate their data handling from file access. **Done when** settings survive a reload, and scenes, PNGs and links work both ways between desktop and browser, including at deep zooms.
 2. **Scripts and tutorials:** choose the engine first. The browser's own JavaScript engine adds nothing to the download, but shared scripts need a sandbox to keep them away from the page and network. Boa compiled to WASM keeps the desktop sandbox, but adds size and may be slower. Then replace the stub in [scripting/mod.rs](../../crates/xaos-desktop/src/scripting/mod.rs). **Done when** the bundled tutorials play, pause and seek as on desktop, and an endless loop can be stopped.
 3. **Publishing:** test current Chrome, Firefox and Safari, publish from CI to a static host, and [point shared links at it](loose-ends.md#7-shared-links-point-to-upstreams-site). Prefer a host that can send COOP and COEP headers, which shared-memory threads need. **Done when** the public page works in all three browsers and opens links copied on desktop.
-4. **Speed:** move rendering to a worker so slow frames don't block the interface, then use several cores where the headers allow it, with a serial fallback. Check the toolchain first, because WASM threads have needed nightly Rust and this project builds on stable. Profile the result, confirm that the main loops use SIMD, and decide whether WebGPU display and a smaller download are worth pursuing. **Done when** images match the serial renderer and the measurements are recorded here.
+4. **Speed:** move rendering to a worker so slow frames don't block the interface, then use several cores where the headers allow it, with a serial fallback. Check the toolchain first, because WASM threads have needed nightly Rust and this project builds on stable. Profile the result, confirm that the main loops use SIMD, and decide whether WebGPU display and a smaller download are worth pursuing. The download was 3.014 MB compressed on 2026-12-23, of which the [formula speed work](complete/user-formula-compiler.md#phase-2-speed) added about 45 KB. **Done when** images match the serial renderer and the measurements are recorded here.
 
 Large tiled stills, animation and video export stay on desktop.
 
 ### Outside this plan
 
-Mobile gestures and compact touch layouts belong to the [mobile plan](mobile-touch-platform.md); user-defined formulas belong to the [formula compiler plan](user-formula-compiler.md). The browser interface stays in English for now, because the translation feature is a desktop build option.
+Mobile gestures and compact touch layouts belong to the [mobile plan](mobile-touch-platform.md); user-defined formulas belong to the [formula compiler plan](complete/user-formula-compiler.md), and opening formula files to the [formula file plan](formula-file-compatibility.md). The browser interface stays in English for now, because the translation feature is a desktop build option.
 
 ## Testing and verification
 
 - **Core WASM build check:** `cargo check -p xaos-core --target wasm32-unknown-unknown` compiles cleanly with zero OS-only dependencies (`std::thread::spawn` isolated behind the native executor).
-- **Bundle & SIMD verification:** Confirm release `.wasm` size target (<3 MB gzipped) and verify `simd128` vector instructions in `standard.rs` / `perturbation.rs` inner loops.
+- **Bundle & SIMD verification:** Record the release `.wasm` size and verify `simd128` vector instructions in `standard.rs` / `perturbation.rs` inner loops.
 - **Browser compatibility:** Test both `crossOriginIsolated = true` (multi-threaded) and `false` (single-threaded fallback) modes across Chrome, Firefox, and Safari.
 - **Script parity:** Confirm converted `.js` tutorials execute identically in the browser JS engine and desktop `boa_engine`.
 

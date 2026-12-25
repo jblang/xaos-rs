@@ -58,18 +58,39 @@ Four architectural invariants govern the codebase:
 | [fractal/mod.rs](../crates/xaos-core/src/fractal/mod.rs) | `FractalSpec`, `FormulaMeta` and the 32-formula catalog, perturbation and boundary-tracing eligibility, and `PixelEvaluator`. |
 | [fractal/standard.rs](../crates/xaos-core/src/fractal/standard.rs) | Fast-path `MandelbrotEvaluator` with analytical cardioid/bulb checks, 8×-unrolled rollback, adaptive periodicity, and 4-wide lockstep batching. |
 | [fractal/plane.rs](../crates/xaos-core/src/fractal/plane.rs) | 7 conformal `PlaneTransform` mappings using Smith's overflow-safe complex reciprocal and pole classification. |
-| [fractal/symmetry.rs](../crates/xaos-core/src/fractal/symmetry.rs) | `SymmetrySpec::for_spec` declaring exact reflection axes and point symmetry across all 32 formulas, 7 planes, `z0_offset`, and Julia seeds. |
+| [fractal/groups.rs](../crates/xaos-core/src/fractal/groups.rs) | Row evaluation in groups of four points, or eight for user formulas made only of arithmetic. |
+| [fractal/symmetry.rs](../crates/xaos-core/src/fractal/symmetry.rs) | `SymmetrySpec::for_spec` declaring exact reflection axes and point symmetry across all 32 formulas, qualifying user formulas, 7 planes, `z0_offset`, and Julia seeds. |
 | [fractal/orbit.rs](../crates/xaos-core/src/fractal/orbit.rs) | `ReferenceOrbit`, live `BigFixed` endpoint for in-place extension, Julia `z_minus_z0` arrays, and the `BigFixedComplexScratch` and `ComplexOps` temporaries. |
+| [fractal/user_orbit.rs](../crates/xaos-core/src/fractal/user_orbit.rs) | `OrbitFormula`, and the reference orbit and pixel loop of user formulas. |
+| [fractal/user_jumps.rs](../crates/xaos-core/src/fractal/user_jumps.rs) | `JumpTable`, which skips steps in that loop, with `Jump`s for polynomials and `FoldJump`s for formulas with cuts. |
 | [fractal/perturbation.rs](../crates/xaos-core/src/fractal/perturbation.rs) | `PerturbationEvaluator` for 8 formulas (Parameter & Julia), Zhuoran rebasing, bidirectional rescaling, multi-lane loops, auxiliary and analytic DE versions, and `ExhaustionTracker`. |
 | [fractal/bla.rs](../crates/xaos-core/src/fractal/bla.rs) | Conformal `BlaTable` ($\mathbb{C}$) and non-conformal `RealBlaTable` ($\mathbb{R}^{2\times 2}$) flat level-indexed binary trees and query logic. |
 | [fractal/orbit_trace.rs](../crates/xaos-core/src/fractal/orbit_trace.rs) | Interactive single-point orbit tracer backing the live orbit overlay. |
 | [fractal/julia_preview.rs](../crates/xaos-core/src/fractal/julia_preview.rs) | `JuliaPreviewRenderer` generating live Julia-set thumbnails (with `origin_point` symmetry reuse). |
 | [fractal/tests.rs](../crates/xaos-core/src/fractal/tests.rs) | Unit and parity tests (scalar vs 4-wide SIMD, deep-zoom `BigFixed` reference comparisons, BLA validity, symmetry). |
 
+#### `formula_compiler/`: user formulas
+
+The [plan](plans/complete/user-formula-compiler.md) covers native code and faster deep zoom, which do not exist yet.
+
+| Path | Responsibility |
+| --- | --- |
+| [formula_compiler/mod.rs](../crates/xaos-core/src/formula_compiler/mod.rs) | `UserFormula`, which compiles and runs a formula and its initial value, and the input limits. |
+| [formula_compiler/lexer.rs](../crates/xaos-core/src/formula_compiler/lexer.rs), [parser.rs](../crates/xaos-core/src/formula_compiler/parser.rs) | Tokens with source positions, and a Pratt parser that builds a flat syntax tree. |
+| [formula_compiler/lower.rs](../crates/xaos-core/src/formula_compiler/lower.rs) | Name and argument checks, and translation into `FormulaIr`. |
+| [formula_compiler/ir.rs](../crates/xaos-core/src/formula_compiler/ir.rs) | `FormulaIr`: typed operations in static single assignment form, with constant folding, sharing of repeated values, and fusing of operation pairs for the interpreter. |
+| [formula_compiler/math.rs](../crates/xaos-core/src/formula_compiler/math.rs) | The only definition of each complex operation, shared by folding and evaluation. The browser build switches to faster versions of most functions. |
+| [formula_compiler/real.rs](../crates/xaos-core/src/formula_compiler/real.rs) | Vectorized `exp`, `ln`, sine, cosine, hyperbolic functions and arctangent for the browser build. |
+| [formula_compiler/vm.rs](../crates/xaos-core/src/formula_compiler/vm.rs) | Register interpreter for one point, four or eight, without allocation during evaluation. |
+| [formula_compiler/taylor.rs](../crates/xaos-core/src/formula_compiler/taylor.rs) | `TaylorProgram`, which computes a formula and its expansion coefficients in `BigFixed` for deep zoom, cut into polynomials at each quotient, function, real part and fold. |
+| [formula_compiler/error.rs](../crates/xaos-core/src/formula_compiler/error.rs) | Errors with a kind and a source range. |
+
 #### `fractal/kernels/`: formula kernel families
 
 | Path | Responsibility |
 | --- | --- |
+| [formula.rs](../crates/xaos-core/src/fractal/formula.rs) | `Formula`, which is a built-in `FormulaId` or a shared `UserFormula`, with its metadata. |
+| [kernels/user.rs](../crates/xaos-core/src/fractal/kernels/user.rs) | `UserKernel`, which gives user formulas the interfaces of the built-in kernels. |
 | [kernels/mod.rs](../crates/xaos-core/src/fractal/kernels/mod.rs) | `FormulaEvaluator` static dispatch, `KernelParams` and `PeriodTracker`. |
 | [kernels/multibrot.rs](../crates/xaos-core/src/fractal/kernels/multibrot.rs) | `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `BurningShip`. Each family file has its own scalar and four-lane runners. |
 | [kernels/classic.rs](../crates/xaos-core/src/fractal/kernels/classic.rs) | `Mbar`, `Mlambda`, `Trice`, `Manowar`, `Spider`, `Phoenix`, `Octo`, `Beryl`, `Catseye`, `Magnet`, `Magnet2`. |
@@ -195,6 +216,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | [gui/inspector/mod.rs](../crates/xaos-desktop/src/gui/inspector/mod.rs) | Inspector panel host registering the built-in sections. The browser omits Export. |
 | [gui/inspector/view_section.rs](../crates/xaos-desktop/src/gui/inspector/view_section.rs) | Coordinates, span, zoom, rotation, and viewport controls. |
 | [gui/inspector/formula_section.rs](../crates/xaos-desktop/src/gui/inspector/formula_section.rs) | Formula selector, Parameter/Julia mode, plane transform, and `z0_offset`. |
+| [gui/inspector/formula_editor.rs](../crates/xaos-desktop/src/gui/inspector/formula_editor.rs) | Text fields for the active user formula, with underlined and translated errors. |
 | [gui/inspector/calc_section.rs](../crates/xaos-desktop/src/gui/inspector/calc_section.rs) | Iteration limits, bailout, periodicity, solid guessing, forced perturbation, telemetry and recalculation. |
 | [gui/inspector/color_editor.rs](../crates/xaos-desktop/src/gui/inspector/color_editor.rs) | Palette presets, procedural generators, gradient stop editor, cycling, `.pal`/`.toml` I/O, coloring modes. |
 | [gui/inspector/effects_stack.rs](../crates/xaos-desktop/src/gui/inspector/effects_stack.rs) | All filter controls, including rotation, antialiasing and dynamic resolution. |
@@ -227,7 +249,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 
 | Path | Contents |
 | --- | --- |
-| [crates/xaos-desktop/assets/examples/](../crates/xaos-desktop/assets/examples) | 159 bundled `.xaos` positions imported from XaoS. |
+| [crates/xaos-desktop/assets/examples/](../crates/xaos-desktop/assets/examples) | 173 bundled `.xaos` positions imported from XaoS. |
 | [crates/xaos-desktop/assets/tutorials/](../crates/xaos-desktop/assets/tutorials) | The 29 bundled tutorials, in folders named after the menu, and the parts that several of them play in `shared/`. |
 | [crates/xaos-desktop/locales/](../crates/xaos-desktop/locales) | 29 translation directories: `main.ftl` holds the interface text, and `tutorials.json` maps English tutorial captions to their translations. English has only `main.ftl`. |
 | [tools/import_xaos_i18n.py](../tools/import_xaos_i18n.py) | Offline importer converting upstream Qt `.ts` translations to Fluent `.ftl` bundles. |
@@ -282,7 +304,7 @@ When the active `ColoringSpec` needs only `FractalSample`, `curr_aux` and `prev_
 - **`ComplexRect` & `Viewport`:** Anchor origin/center in `BigFixed` and store half-extents/spans in `f64` across `[1e-250, 1e4]`.
 - **`ReferenceOrbit`:** Holds interleaved `f64` orbit pairs (`z_re_im: Vec<[f64; 2]>`), precomputed Julia cancellation-free pairs (`z_minus_z0: Vec<[f64; 2]>`), and the live `BigFixed` state `(last_zr, last_zi)` so `extend_cancellable` appends iterations without restarting from $n = 0$. Background extension works on a copy and swaps it in when done. Each extension call allocates one `BigFixedComplexScratch`, which holds four complex registers (`w1..w4`) and the `ComplexOps` temporaries.
 - **`BlaTable` & `RealBlaTable`:** Flat `nodes: Vec<Node>` binary trees with inline level descriptors (`levels: [(u32, u32); MAX_BLA_LEVELS]`, `MAX_BLA_LEVELS = 24`, `num_levels: u8` — covering up to $2^{24}$ orbit steps with zero heap indirection per level) plus top-level `max_r_z_sq: f64` and `max_r_z: f64` fast-reject bounds:
-  - **`BlaNode` (48 bytes, 6 `f64`s):** `a_re`, `a_im`, `b_re`, `b_im`, `r_z`, `r_c` (conformal $\mathbb{C}$ map; unscaled probes compute `r_z * r_z` inline).
+  - **`BlaNode` (64 bytes, 8 `f64`s):** `a_re`, `a_im`, `b_re`, `b_im`, `c_re`, `c_im`, `r_z`, `r_c` (conformal $\mathbb{C}$ map; unscaled probes compute `r_z * r_z` inline).
   - **`RealBlaNode` (88 bytes, 11 `f64`s):** `a00..a11`, `b00..b11`, `r_z_sq`, `r_z`, `r_c` (non-conformal $\mathbb{R}^{2\times 2}$ map for `Mbar` and `BurningShip`).
 - **`ExhaustionTracker`:** Lock-free atomic fast path (`best_iter: AtomicU32`, `hit: AtomicBool`) guarding a mutex-protected deepest exhausted pixel offset `(dx, dy)` so non-exhausted pixels never contend on a lock.
 
@@ -392,7 +414,7 @@ Kernels that return orbit state or distance estimates are separate functions, in
 ### Cache locality and memory bandwidth
 
 - **Compact DP structures:** 8-byte `DpNode` ring pool (`size * 5`) and flag-separated SoA `AxisPlan` minimize cache misses during per-axis planning.
-- **Dirty-gap-bridging `CopySpan`s:** `transfer.rs` merges adjacent clean X spans across dirty holes that Step 3 will overwrite, cutting `copy_from_slice` calls; copying parallelizes across row bands when `width * height >= 1_000_000 && height >= 256`.
+- **Dirty-gap-bridging `CopySpan`s:** `transfer.rs` merges adjacent clean X spans across dirty holes that Step 3 will overwrite, cutting `copy_from_slice` calls; copying parallelizes across row bands when `width * height >= 400_000 && height >= 256` (a million for pixels copied beside auxiliary data).
 - **Dual stack batch queues (`RowBatch`, `ColBatch`):** Separate non-periodic (`batch`) and periodic (`peri`) 4-lane stack buffers defer evaluation via `flush_if_last`, flushing only when a solid-guess or periodicity check actually reads the preceding pixel.
 - **Horizontal row tiling:** When a pass has fewer rows than threads (or fewer than three times as many at high iteration counts) and `clean_xs.len() >= 256`, `scheduler.rs` splits each row into 2–4 horizontal tiles (`compute_row_samples_tile_into`) to keep all cores saturated.
 - **Private column-major band buffers (`cols.rs`):** Writing vertical columns directly into a row-major framebuffer causes cache-line thrashing and false sharing. `calculate_columns_batch` partitions `clean_ys` into `(num_threads * 4).min(n_clean / 16).max(num_threads)` horizontal bands; each worker fills a private column-major buffer (`col_idx * band_len + local_ci`) and the main thread scatters back after the parallel barrier.
@@ -430,6 +452,7 @@ Kernels that return orbit state or distance estimates are separate functions, in
    - Estimates total tutorial runtime (`estimate_script_duration`) by running against a scratch session and jumping directly by `clock.next_event_dt()` (capped at `MAX_DRY_RUN_EVENTS = 20_000`, `MAX_DRY_RUN_DURATION_SECS = 3_600.0`, and a `500 ms` wall-clock cap).
    - Implements deterministic `seek` by replaying from `t = 0` via `next_event_dt()` jumps capped at `target_secs`.
    - Setters merge their argument into the current scene with the same code that opens a position, so both accept the same settings and report the same errors.
+   - `selectFormula` and the `formula` setting take a name or the text of a user formula, which is compiled at once. Invalid text throws.
 
 ### UI registries and localization
 
@@ -515,6 +538,7 @@ For mathematical/algorithmic constants and precision thresholds, see [thresholds
 | `MAX_KEYFRAMES` / `MAX_KEYFRAME_BYTES` | `8` / `192 MiB` | `zoom/keyframe.rs` | Dual count and memory ceiling on zoom-out keyframe ring. |
 | `HistoryStack` max snapshots | `256` | `nav/history.rs` | Bounded `Arc`-backed undo/redo history depth. |
 | `MAX_JSON_DEPTH` | `128` | `scene/json.rs` | Recursive-descent JSON nesting guard. |
+| `MAX_SOURCE_LEN` / `MAX_NESTING` / `MAX_OPERATIONS` | `1024` bytes / `64` / `256` | `formula_compiler/mod.rs` | Size of each user formula expression. |
 | `MAX_TOASTS` | `6` | `overlay/mod.rs` | Maximum simultaneous expiring toast notifications. |
 | `MAX_GRID_LINES_PER_AXIS` | `64` | `overlay/mod.rs` | Pathological draw guard for Cartesian grid overlay. |
 | `MAX_DRY_RUN_EVENTS` | `20_000` | `scripting/boa_runtime.rs` | Event cap for script duration estimator. |

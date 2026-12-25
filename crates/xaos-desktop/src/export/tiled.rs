@@ -10,7 +10,7 @@ use xaos_core::filters::{
     SampleFilter, StarfieldFilter, StereogramFilter, ThreeDFilter,
 };
 use xaos_core::fractal::{
-    FormulaEvaluator, PerturbFormula, PerturbationEvaluator, PixelEvaluator, ReferenceOrbit,
+    FormulaEvaluator, PerturbationEvaluator, PixelEvaluator, ReferenceOrbit,
 };
 use xaos_core::nav::SessionController;
 use xaos_core::palette::{
@@ -75,7 +75,7 @@ impl TiledRenderer {
         let orbit = if use_perturbation {
             Some(
                 ReferenceOrbit::compute_for_formula(
-                    PerturbFormula::from_formula_id(spec.formula).unwrap(),
+                    spec.perturb_formula().unwrap(),
                     &spec.mode,
                     &rect.origin_x,
                     &rect.origin_y,
@@ -202,13 +202,22 @@ impl TiledRenderer {
                 return;
             }
             if aa == 1 && !coloring.needs_aux() {
-                for (group, chunk) in dst.chunks_mut(4).enumerate() {
-                    let dx = std::array::from_fn(|lane| {
+                let lanes = evaluator.lanes();
+                let dy = -self.rect.half_height + ((y + row * step) as f64 + 0.5) * step_y;
+                for (group, chunk) in dst.chunks_mut(lanes).enumerate() {
+                    let dx = |lane| {
                         -self.rect.half_width
-                            + ((x + (group * 4 + lane) * step) as f64 + 0.5) * step_x
-                    });
-                    let dy = [-self.rect.half_height + ((y + row * step) as f64 + 0.5) * step_y; 4];
-                    let samples = evaluator.evaluate_4_samples(dx, dy, periodic);
+                            + ((x + (group * lanes + lane) * step) as f64 + 0.5) * step_x
+                    };
+                    let mut samples = [FractalSample::interior(); 8];
+                    if lanes == 8 {
+                        let dx = std::array::from_fn(dx);
+                        samples = evaluator.evaluate_8_samples(dx, [dy; 8], periodic);
+                    } else {
+                        let dx = std::array::from_fn(dx);
+                        samples[..4]
+                            .copy_from_slice(&evaluator.evaluate_4_samples(dx, [dy; 4], periodic));
+                    }
                     for (out, sample) in chunk.iter_mut().zip(samples) {
                         *out = (
                             sample,
@@ -425,9 +434,11 @@ mod tests {
     use super::*;
     use xaos_core::{
         bigfixed::BigFixed,
+        fractal::Formula,
         nav::{CalculationSettings, SessionState},
         scene::SceneMeta,
         viewport::Viewport,
+        zoom::ZoomEngine,
     };
 
     fn precision_scene(span: f64) -> SceneFile {
@@ -491,5 +502,98 @@ mod tests {
             .unwrap()
             .orbit
             .is_some());
+    }
+
+    #[test]
+    fn a_scene_file_with_a_user_formula_exports_what_the_engine_renders() {
+        let mut state = SessionState {
+            formula: Formula::user("z^2+c*(1+rand(0.25))", "c/2").unwrap(),
+            ..SessionState::default()
+        };
+        // Powers of two keep the sample coordinates exact.
+        state.viewport = Viewport {
+            span_x: 4.0,
+            span_y: 4.0,
+            ..state.formula.default_viewport()
+        };
+        let json = SceneFile::from_session_state(state, SceneMeta::default()).to_json();
+        let scene = SceneFile::from_json(&json).unwrap();
+
+        let options = ImageExportOptions {
+            width: 32,
+            height: 32,
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let renderer = TiledRenderer::new(&scene, &options, &cancel).unwrap();
+        let exported = renderer.tile(0, 0, 32, 32, &cancel).unwrap();
+
+        let mut session = SessionController::with_state(scene.state.clone());
+        let spec = scene.state.fractal_spec();
+        let mut engine = ZoomEngine::with_spec(32, 32, spec, session.active_palette().clone());
+        session.sync_to_engine(&mut engine, true);
+        engine.set_solid_guess_range(1);
+        // An export samples pixel centers and the engine samples their corners.
+        let mut rect = scene.state.viewport.complex_rect(32, 32);
+        let half = rect.width() / 64.0;
+        rect.origin_x = BigFixed::from_f64(half, 2);
+        rect.origin_y = BigFixed::from_f64(half, 2);
+        engine.render_frame(rect, None);
+        assert!(exported.iter().any(|&p| p != exported[0]));
+        let differing: Vec<_> = (0..32 * 32)
+            .filter(|&i| exported[i] != engine.pixels()[i])
+            .map(|i| (i % 32, i / 32, engine.samples()[i]))
+            .collect();
+        assert!(differing.is_empty(), "{} {differing:?}", differing.len());
+    }
+
+    #[test]
+    fn a_deep_user_formula_exports_what_the_engine_renders() {
+        let deep_scene = |formula: &str| {
+            let state = SessionState {
+                formula: Formula::user(formula, "1").unwrap(),
+                viewport: Viewport::at_high_precision(
+                    BigFixed::from_f64(0.0, 4),
+                    BigFixed::from_f64(1.0, 4),
+                    2f64.powi(-70),
+                ),
+                calculation: CalculationSettings {
+                    manual_max_iterations: Some(500),
+                    ..Default::default()
+                },
+                ..SessionState::default()
+            };
+            SceneFile::from_session_state(state, SceneMeta::default())
+        };
+        let options = ImageExportOptions {
+            width: 32,
+            height: 32,
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        assert!(TiledRenderer::new(&deep_scene("tan(z-1)^2+c+1"), &options, &cancel).is_err());
+
+        let scene = deep_scene("(z-1)^2+c+1");
+        let renderer = TiledRenderer::new(&scene, &options, &cancel).unwrap();
+        let exported = renderer.tile(0, 0, 32, 32, &cancel).unwrap();
+
+        let mut session = SessionController::with_state(scene.state.clone());
+        let spec = scene.state.fractal_spec();
+        let mut engine = ZoomEngine::with_spec(32, 32, spec, session.active_palette().clone());
+        session.sync_to_engine(&mut engine, true);
+        engine.set_solid_guess_range(1);
+        // An export samples pixel centers and the engine samples their corners.
+        let mut rect = scene.state.viewport.complex_rect(32, 32);
+        rect.origin_x = rect.origin_x.add_f64(rect.width() / 64.0);
+        rect.origin_y = rect.origin_y.add_f64(rect.height() / 64.0);
+        assert!(engine.render_frame(rect, None).used_perturbation);
+        assert!(exported.iter().any(|&p| p != exported[0]));
+        // The two use different reference orbits, so colors can round differently.
+        let close = |a: TrueColor, b: TrueColor| {
+            let (a, b) = (a.to_le_bytes(), b.to_le_bytes());
+            a.iter().zip(b).all(|(&a, b)| a.abs_diff(b) <= 1)
+        };
+        let same = (0..32 * 32).filter(|&i| close(exported[i], engine.pixels()[i])).count();
+        assert!(same >= 1014, "{same} of 1024");
     }
 }

@@ -64,7 +64,7 @@ flowchart TD
 
 Given `pixel_step = width_complex / width_pixels`:
 
-- **Perturbation eligibility:** Supported for 8 polynomial/folded formulas (`Mandel`, `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `Mbar`, `BurningShip`) in both Parameter and Julia modes on the untransformed `mu` plane with zero initial-value offset ($z_0 = 0$ in Parameter mode).
+- **Perturbation eligibility:** Supported for 8 polynomial/folded formulas (`Mandel`, `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `Mbar`, `BurningShip`) and for user formulas made of polynomials, quotients, `exp`, `sin`, `cos`, `sinh`, `cosh`, real parts and folds, in both Parameter and Julia modes on the untransformed `mu` plane with zero initial-value offset ($z_0 = 0$ in Parameter mode).
 - **Standard `f64` regime** (`pixel_step >= 1e-13`, unless forced or unsupported): Keeps roughly 225 ULPs/pixel of mantissa margin for $|c| \le 2$.
 - **Unscaled perturbation regime** (`pixel_step < 1e-13` and `half_width >= 1e-130`): Evaluates `f64` deltas $\delta z, \delta c$ around a high-precision reference orbit; periodicity checking is disabled.
 - **Rescaled perturbation regime** (`half_width < 1e-130`, down to span `1e-250`): Tracks scaled deltas $u = \delta z / s$ with $`s = \max(\mathrm{half\_width}, 10^{-260})`$ to avoid `f64` underflow.
@@ -137,6 +137,7 @@ Backtracking from the final minimum node classifies every slot as reused or fres
 2. **Generalized symmetry pairing:** Every formula/plane combination declares exact reflection axes (`x_axis`, `y_axis`) and point symmetry (`origin_point`), taking `z0_offset` and Julia seed parity into account:
    - Even-degree Multibrots (`Mandel`, `Mandel4`, `Mandel6`) have origin point symmetry in Julia mode on reflection-preserving planes, and real-axis reflection when the seed is real.
    - Odd-degree Multibrots (`Mandel3`, `Mandel5`, `Mandel9`) have origin point symmetry **only** when the seed is exactly zero, real-axis symmetry for real seeds, and imaginary-axis symmetry for purely imaginary seeds on reflection-preserving planes.
+   - [User formulas](formulas.md#user-formulas) have real-axis symmetry when `FormulaIr::mirrors` can prove it.
    - Whenever a symmetry axis lies inside the viewport, each dirty slot looks for a partner near $2 \cdot \text{axis} - c$, within 2 slots and 2 pixel steps. It copies a clean partner instead of iterating. If both are dirty, one is computed and the other mirrors it. Mirroring must preserve strict coordinate monotonicity (gap $> \text{step} \cdot 10^{-3}$).
    - Axis mirroring is disabled when auxiliary final-$`z`$ channels (which are signed) or non-zero exact rotation are active. Julia preview thumbnails also exploit `origin_point` symmetry to compute half the grid.
 
@@ -171,7 +172,7 @@ If all 7 counts match:
 - **Interior:** copied directly.
 - **Exterior:** retains the shared `iter` and linearly averages the two adjacent orthogonal `smooth_frac` values: $0.5 \cdot (s_1 + s_2)$.
 
-**Periodicity gating:** When periodicity checking is eligible, it runs for a pixel *only* if at least one of those 7 neighbors is interior. Exterior pixels surrounded purely by exterior neighbors skip cycle detection entirely.
+**Periodicity gating:** When periodicity checking is eligible, it runs for a pixel *only* if at least one of those 7 neighbors is known to be interior. A neighbor still waiting in a group of points counts as unknown, because evaluating it early would break up the group. Exterior pixels surrounded purely by exterior neighbors skip cycle detection entirely.
 
 **Auxiliary channels:** When exact final orbit state `(z, c)` or analytic DE is active, `guess_range` is forced to `0` so every newly computed pixel carries exact channel data.
 
@@ -281,6 +282,8 @@ To detect attracting interior cycles in $O(1)$ space, the iterator compares $(z_
 
 so short cycles are caught early and long cycles incur minimal overhead.
 
+The fast Mandelbrot kernel works in blocks of 8 steps and counts the steps that are left. Its prologue takes `8 + max_iterations % 8` steps, because the mask only ever matches if the number left is a multiple of 8. One generic routine handles single points and groups of four, so both give identical samples.
+
 ### Formula families
 
 See the [formula reference](formulas.md) for full equations, initialization rules, and external references for every formula.
@@ -323,6 +326,7 @@ dz_{n+1} = p\, z_n^{p-1}\, dz_n + \mathrm{add\_c}
 d = \frac{0.5\,|z|\,\ln|z|^2}{|dz| \cdot \Delta_{\text{px}}}
 ```
 
+- **Polynomial user formulas:** `FormulaIr::derivative` derives $f_z$ and $f_c$ from the formula, and each step computes $dz' = f_z\,dz + f_c\,dc$. The initial value has derivatives too. Deep zoom takes the slopes from the coefficients of each step or jump instead. Both start from one pixel, in Julia mode as well. The estimate assumes that $z$ grows like $z^p$, so formulas whose highest power has a factor, such as `c*z*(1-z)`, need a large bailout to be accurate.
 - On non-`mu` planes, $\Delta_{\text{px}}$ is multiplied by the central finite-difference plane Jacobian $`\|P(c + \varepsilon) - P(c - \varepsilon)\| / (2\varepsilon)`$.
 - In deep perturbation, derivatives step directly against the reconstructed iterate $(Z_n + \delta z_n)$. Parameter mode starts from $`dz_0 = \mathrm{add\_c} = \Delta_{\text{px}}`$ and omits the final division, which gives the same result without a tiny divisor.
 - When a derivative component passes $10^{150}$, the distance is reported as 0. Julia perturbation instead rescales by powers of $2^{512}$ and tracks the exponent.
@@ -410,6 +414,38 @@ Higher-degree Multibrots (`Mandel3..6`, `Mandel9`) expand $(Z_n + \delta z_n)^p 
 \mathrm{diffabs}(a, b) = |a + b| - |a|
 ```
 
+Polynomial user formulas use coefficients computed for each reference step, up to the full degree of the formula:
+
+$$\delta z_{n+1} = \sum_{j+k>0} a_{jk}\,\delta z_n^j\,\delta c^k$$
+
+`TaylorProgram` computes every $a_{jk}$ in `BigFixed` and rounds it only at the end. Deriving a difference rule for each operation in `f64` instead gives wrong pixels near critical points away from zero, as in `c*z*(1-z)`. Their [jumps](#jumps-for-polynomial-user-formulas) are built from the same coefficients. Deltas stay unscaled at any depth, because their sizes are compared without squaring them.
+
+Each `re`, `im` and absolute value of a real number cuts the formula. The value $W$ inside a cut is a polynomial like the one above, and its difference $\delta w$ gives the difference of the cut:
+
+$$\delta u = \mathrm{Re}(\delta w) \quad\text{or, for a fold,}\quad \delta u = \mathrm{diffabs}(\mathrm{Re}\,W,\ \mathrm{Re}\,\delta w)$$
+
+Imaginary parts work the same way. The polynomials after the cut have $\delta u$ as one more variable. $W$ is computed in `BigFixed` and rounded only at the end. Taking it from a rounded $Z_n$, as in `abs(re(z)-1)`, puts pixels on the wrong side of the fold. [Jumps past folds](#jumps-past-folds) skip steps of formulas with cuts.
+
+A quotient $Q = N / D$ is a cut too, with a complex difference:
+
+$$\delta q = \frac{\delta N - Q\,\delta D}{D + \delta D}$$
+
+Its numerator is a polynomial whose terms nearly cancel close to a critical point, so `TaylorProgram` combines the coefficients of $N$ and $Q\,D$ in `BigFixed`.
+
+Slopes can also cancel between a quotient and the rest of the formula, as in `z+1/z` near 1. When a quotient is combined with another value that shares $z$ or $c$ with it, only a remainder becomes the variable:
+
+$$\delta q = P + r, \qquad P = \frac{\delta N - Q\,\delta D}{D}, \qquad r = -\frac{P\,\delta D}{D + \delta D}$$
+
+$P$ is a polynomial whose coefficients join those of the other values in `BigFixed`, and $r$ has no linear part. Reciprocals use Newton's method. The reference orbit ends where a denominator is zero or a quotient is too large.
+
+Functions work the same way. With $\delta w$ for the difference of the operand $W$, each difference has a polynomial part, combined in `BigFixed`, and new variables without a linear part:
+
+$$\delta \exp(W) = E\,(\delta w + r), \qquad r = e^{\delta w} - 1 - \delta w$$
+
+$$\delta \sin(W) = C\,(\delta w + s) - S\,k, \qquad \delta \cos(W) = -S\,(\delta w + s) - C\,k, \qquad s = \sin \delta w - \delta w, \qquad k = 1 - \cos \delta w$$
+
+Here $E$, $S$ and $C$ are the exponential, sine and cosine of $W$. The pixel loop takes $r$, $s$ and $k$ from short series if $\delta w$ is small, so that they keep their digits. `sinh` and `cosh` are the sine and cosine of $iW$. `BigFixed` values use the power series after halving the operand many times, and then square or double the result as often. The reference orbit ends where a value would be above $2^{59}$ or an angle above $10^6$.
+
 ### Zhuoran rebasing and Julia-mode cancellation avoidance
 
 When the delta outweighs the true iterate, relative error explodes (producing classic perturbation "glitches"). Zhuoran rebasing avoids secondary reference orbits by resetting back to `ref_idx = 0`:
@@ -438,19 +474,19 @@ u_{n+1,i} = 2 (Z_{n,r} u_{n,i} + Z_{n,i} u_{n,r} + s u_{n,r} u_{n,i}) + \Delta_i
 
 ### Conformal and non-conformal bilinear approximation (BLA)
 
-Over any segment of $2^L$ iterations where $|\delta z_n|$ remains small relative to $|Z_n|$, a binary tree of linear maps skips $2^L$ steps at once (aligned at $`m = \mathrm{ref\_idx} - 1`$ in Parameter mode, which skips $Z_0 = 0$, and at $`m = \mathrm{ref\_idx}`$ in Julia mode):
+Over any segment of $2^L$ iterations where $|\delta z_n|$ remains small relative to $|Z_n|$, a binary tree of low-degree maps skips $2^L$ steps at once (aligned at $`m = \mathrm{ref\_idx} - 1`$ in Parameter mode, which skips $Z_0 = 0$, and at $`m = \mathrm{ref\_idx}`$ in Julia mode):
 
 - **Conformal BLA (`Mandel`, `Mandel3..6`, `Mandel9`):**
 
-  $`\displaystyle \delta z_{n + 2^L} \approx A\,\delta z_n + B\,\delta c, \qquad A, B \in \mathbb{C}`$
+  $`\displaystyle \delta z_{n + 2^L} \approx A\,\delta z_n + C\,\delta z_n^2 + B\,\delta c, \qquad A, B, C \in \mathbb{C}`$
 
-  Leaves use linearization tolerance `BLA_EPS = 1e-7` with $`r_{\text{lin}} = \varepsilon\, k_p\, |Z_n|`$, where $k_p$ depends on the degree ($2$ for degree 2, falling to $9/502$ for degree 9), $A = f'(Z_n)$, $B = 1$ (Parameter) or $0$ (Julia), $r_z = \max(0, \min(r_{\text{lin}}, \sqrt{R_{\text{bail}}^2} - |Z_n|))$, and $r_c = \infty$. Bottom-up merges ($O(N)$ total) compose:
+  The quadratic term isn't part of classic BLA. At the same tolerance `BLA_EPS = 1e-7` ($\varepsilon$), it raises the largest usable $|\delta z|$ from about `4e-7` to above `1e-5`, so far fewer steps are taken one at a time. Leaves use $A = f'(Z_n)$, $C = f''(Z_n) / 2$ and $B = 1$ (Parameter) or $0$ (Julia). Their radius is $r_z = \max(0, \min(|Z_n| \min(\tfrac{1}{2}, \sqrt{\varepsilon / K_p}), \sqrt{R_{\text{bail}}^2} - |Z_n|))$ with $r_c = \infty$. $K_p$ bounds the terms past $\delta z^2$. It is $0$ for degree 2, where the leaf is exact, and grows to $466/9$ for degree 9. Bottom-up merges ($O(N)$ total) compose:
 
-  $`\displaystyle A = A_Y A_X, \qquad B = A_Y B_X + B_Y`$
+  $`\displaystyle A = A_Y A_X, \qquad B = A_Y B_X + B_Y, \qquad C = A_Y C_X + C_Y A_X^2`$
 
-  $`\displaystyle r_z = \min\!\left(r_{z,X},\ \frac{\text{safety} \cdot r_{z,Y}}{|A_X|}\right), \qquad r_c = \min\!\left(r_{c,X},\ r_{c,Y},\ \frac{\text{safety} \cdot r_{z,Y}}{|B_X|}\right)`$
+  $`\displaystyle r_z = \min\!\left(r_{z,X},\ r_{\text{reach}},\ \sqrt{\frac{\varepsilon\,|A_Y|}{4\,|C_Y|\,|C_X|}}\right), \qquad r_c = \min\!\left(r_{c,X},\ r_{c,Y},\ \frac{0.019\, r_{z,Y}}{|B_X|},\ \frac{\varepsilon\,|A_Y|}{4\,|C_Y|\,|B_X|}\right)`$
 
-  with `safety = 0.49` (Parameter) and **`0.98` (Julia**, where $B = 0$ doubles usable radius per merge). Merged coefficients are capped by `BLA_MAX_COEFF = 1e140`.
+  where $r_{\text{reach}}$ solves $|A_X|\, r + |C_X|\, r^2 = 0.98\, r_{z,Y}$. The terms with $\varepsilon$ bound what a merge drops. The shares `0.98` and `0.019` keep the first half's result inside the second half's radius. Merged $A$ and $B$ are capped by `BLA_MAX_COEFF = 1e140`. $C$ grows like $A^2$ and only has to stay finite. Distance estimates carry the derivative through a skip as $A + 2C\,\delta z$.
 - **Non-conformal real BLA (`Mbar`, `BurningShip`):**
 
   $`\displaystyle \begin{pmatrix} \delta x' \\ \delta y' \end{pmatrix} \approx A \begin{pmatrix} \delta x \\ \delta y \end{pmatrix} + B \begin{pmatrix} \delta c_x \\ \delta c_y \end{pmatrix}, \qquad A, B \in \mathbb{R}^{2\times 2}`$
@@ -464,7 +500,7 @@ flowchart TD
     Entry -->|"No"| Resc["Rescaled state (u = dz / s, delta = dc / s)"]
 
     Unsc --> BlaU{"Valid BLA skip?"}
-    BlaU -->|"Yes"| JumpU["Apply A*dz + B*dc, advance 2^L steps"]
+    BlaU -->|"Yes"| JumpU["Apply A*dz + C*dz^2 + B*dc, advance 2^L steps"]
     JumpU --> Unsc
     BlaU -->|"No"| EscU{"!(|Z + dz|^2 < bailout)?"}
     EscU -->|"Yes"| Done["Return escape sample"]
@@ -477,7 +513,7 @@ flowchart TD
     StepU --> Unsc
 
     Resc --> BlaR{"Valid rescaled BLA skip?"}
-    BlaR -->|"Yes"| JumpR["Apply A*u + B*delta, advance 2^L steps"]
+    BlaR -->|"Yes"| JumpR["Apply A*u + C*s*u^2 + B*delta, advance 2^L steps"]
     JumpR --> HandOff{"|u * s| >= 1e-110 or non-finite?"}
     BlaR -->|"No"| EscR{"!(|Z + s*u|^2 < bailout)?"}
     EscR -->|"Yes"| Done
@@ -489,6 +525,49 @@ flowchart TD
     HandOff -->|"Yes"| Unsc
     HandOff -->|"No"| Resc
 ```
+
+### Jumps for polynomial user formulas
+
+`JumpTable` skips steps of polynomial user formulas without cuts. Its jumps keep every term up to the second degree:
+
+$$\delta z' = a\,\delta z + b\,\delta c + c\,\delta z^2 + d\,\delta z\,\delta c + e\,\delta c^2$$
+
+The $\delta c$ terms cover formulas that don't simply add $c$, and keep jumps valid at shallow depths, where a table without them is no faster than single steps. Each step and merge may leave out a relative $10^{-7}$, the same as `BLA_EPS`.
+
+- **One step:** $\delta z$ must stay inside the bailout, below $|a| / 4|c|$, and small enough for the terms past the second degree. The slope vanishes at $\delta z = -a / 2c$, so the second limit keeps clear of the critical point.
+- **Merge:** as in the table above, the first half must end inside the radius of the second. Each third-degree term that the merge drops has a limit of its own.
+- **Colors:** a jump that would end on an escaped value is taken in single steps, because smooth coloring needs the value before it.
+- **Bailout:** a pixel with a smaller bailout than the table takes every step.
+- **Four pixels at once:** single steps run in four lanes, each with its own place in the reference orbit. A lane that can jump, re-center or end is handled alone, and then all lanes take the next step together.
+
+### Jumps past folds
+
+Formulas with cuts use linear jumps with real $2 \times 2$ matrices, as `RealBlaTable` does for the built-in Burning Ship:
+
+$$\delta z' = A\,\delta z + B\,\delta c$$
+
+Each step bounds the size of every cut's difference and of the terms that the matrices leave out. The radius is the largest one that meets all of these limits:
+
+- **Error:** the omitted terms stay below a relative $10^{-7}$, measured against the direction in which $A$ stretches $\delta z$ least. A step whose $A$ flattens a direction has no jump.
+- **Folds:** the value inside each fold can't change sign.
+- **Poles:** a denominator changes by at most half of its size.
+- **Functions:** the operand changes by at most 1/2, so $r$, $s$ and $k$ have simple bounds.
+- **Bailout:** the pixel stays inside.
+
+Joining two jumps multiplies the matrices, which adds no error, so only the radii shrink.
+
+### Cycles in deep views
+
+Deep views of user formulas leave out the rest of an orbit that surely repeats, as `f64` views do. Comparing $z$ isn't enough, because $\delta z$ can still grow while $z$ keeps its rounded value. Two things prove a cycle:
+
+- **Along the reference:** the end of a reference orbit repeats if its values and coefficients return after a fixed number of steps. If $\delta z$ is also the same after a multiple of that number, so is everything later.
+- **Returns to the start:** a pixel that re-centers with the same $\delta z$ as at an earlier return takes the same steps again.
+
+Whole cycles are then skipped, so the last value and the colors stay the same.
+
+### Pixels that outlive the reference
+
+When the reference escapes first, a pixel goes on from the start of the reference. For user formulas that changes it no more than a tiny move does. The frame is only drawn again with another reference if a pixel never escapes, or runs at least four times as long. In chaotic views some pixels always run a little longer, whichever reference is used.
 
 ### Reference orbit selection and exhaustion criterion
 
@@ -676,12 +755,14 @@ For operational capacity limits (frame budget, thread count, keyframe bytes, JSO
 | `FIXED_POINT_SCALE` | `64` | 1/64-pixel quantization for axis DP. |
 | `MAX_REUSE_OFFSET` | `2` px | Maximum line shift before fresh calculation (`FRESH_CALC_COST = 128²`). |
 | `DEFAULT_SOLID_GUESS_RANGE` | `3` | Symmetric clean-neighbor search radius for solid guessing. |
+| `MIN_PARALLEL_ROWS` / `MIN_PARALLEL_COLS` | `4` / `2` | Fewest new rows or columns in one pass that are shared between threads. Above 1,500 iterations, one is enough. |
 | `PERTURBATION_PIXEL_STEP_THRESHOLD` | `1e-13` | Switch from standard `f64` evaluation to perturbation theory. |
 | `RESCALE_SPAN_THRESHOLD` | `1e-130` | Switch to rescaled perturbation ($u = \delta z / s$). |
 | `UNSCALE_MAG_THRESHOLD` | `1e-110` | Promote from rescaled back to unscaled perturbation. |
 | `RESCALE_HANDBACK_THRESHOLD` | `1e-130` | Hysteresis handback to rescaled space after near-zero rebase. |
-| `BLA_EPS` | `1e-7` | Linearization tolerance for BLA leaf validity radii. |
-| `BLA_MERGE_SAFETY` | `0.49` / `0.98` | Radius shrink factor on BLA merge (Parameter / Julia). |
+| `BLA_EPS` | `1e-7` | Relative error allowed per BLA leaf or merge. |
+| `BLA_MERGE_SAFETY_Z` / `BLA_MERGE_SAFETY_C` | `0.98` / `0.019` | Shares of the second node's radius that $\delta z$ and $\delta c$ may use on a conformal BLA merge. |
+| `RealBlaTable::BLA_MERGE_SAFETY` | `0.49` | The same for `Mbar` and `BurningShip`, for each of $\delta z$ and $\delta c$. |
 | `BLA_MAX_COEFF` | `1e140` | Upper bound on merged BLA coefficients. |
 | `POLE_EPS` | `1e-30` | Denominator pole guard (`Catseye`, `Newton`, `Magnet`). |
 | `CONVERGENCE_EPS_SQ` | `1e-6` | Squared root-convergence threshold for `Newton`/`Newton4`. |

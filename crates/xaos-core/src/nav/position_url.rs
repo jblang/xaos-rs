@@ -20,7 +20,7 @@
 //! precision down to `span = 1e-250`.
 
 use crate::bigfixed::BigFixed;
-use crate::fractal::{FormulaId, FractalMode, PlaneTransform};
+use crate::fractal::{Formula, FractalMode, PlaneTransform};
 use crate::palette::{
     InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm, TrueColorMode,
     TrueColorPalette,
@@ -114,6 +114,10 @@ pub fn encode_position_url_with_base(base: &str, state: &SessionState) -> String
 
     let mut params: Vec<(&str, String)> = Vec::with_capacity(16);
     params.push(("formula", state.formula.meta().shortname.to_string()));
+    if let Some(user) = state.formula.as_user() {
+        params.push(("expr", user.formula().to_string()));
+        params.push(("init", user.initial().to_string()));
+    }
 
     if let FractalMode::Julia { seed_re, seed_im } = &state.mode {
         let jdigits = digits
@@ -298,6 +302,8 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
     let mut span_str: Option<String> = None;
     let mut spany_str: Option<String> = None;
     let mut formula_str: Option<String> = None;
+    let mut expr_str: Option<String> = None;
+    let mut init_str: Option<String> = None;
     let mut mode_str: Option<String> = None;
     let mut jre_str: Option<String> = None;
     let mut jim_str: Option<String> = None;
@@ -336,6 +342,8 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
             "span" => span_str = Some(v),
             "spany" => spany_str = Some(v),
             "formula" => formula_str = Some(v),
+            "expr" => expr_str = Some(v),
+            "init" => init_str = Some(v),
             "mode" => mode_str = Some(v),
             "jre" => jre_str = Some(v),
             "jim" => jim_str = Some(v),
@@ -460,8 +468,7 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
     };
 
     if let Some(fs) = formula_str {
-        state.formula = FormulaId::from_shortname(&fs)
-            .ok_or_else(|| format!("unknown formula '{fs}'"))?;
+        state.formula = Formula::from_stored(&fs, expr_str.as_deref(), init_str.as_deref())?;
     }
 
     if let Some(ms) = mode_str {
@@ -723,6 +730,7 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fractal::FormulaId;
 
     #[test]
     fn position_urls_default_to_discrete_colors_and_preserve_explicit_smooth() {
@@ -798,7 +806,7 @@ mod tests {
             span_x: span,
             span_y: span * 0.75,
         };
-        orig.formula = FormulaId::Mandel3;
+        orig.formula = FormulaId::Mandel3.into();
         orig.plane = PlaneTransform::InvMu;
         orig.mode = FractalMode::Julia {
             seed_re: BigFixed::from_decimal_str("-0.7512345678901234", 4).unwrap(),
@@ -871,7 +879,7 @@ mod tests {
                     span_x: span,
                     span_y: span,
                 },
-                formula: FormulaId::ALL[(rng.next_u64() as usize) % FormulaId::ALL.len()],
+                formula: FormulaId::ALL[(rng.next_u64() as usize) % FormulaId::ALL.len()].into(),
                 plane: PlaneTransform::ALL[(rng.next_u64() as usize) % PlaneTransform::ALL.len()],
                 angle_rad: ((rng.next_f64() * 360.0) - 180.0).to_radians(),
                 ..SessionState::default()

@@ -5,7 +5,7 @@
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit.
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23.
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -19,6 +19,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [8](#8-some-shortcuts-dont-reach-the-studio) | Some shortcuts don't reach the studio | Probable bug | Read in studio and egui code, not reproduced |
 | [9](#9-settled-retries-trace-formulas-that-boundary-tracing-excludes) | Settled retries trace formulas that boundary tracing excludes | Possible bug | Read in code, no bad image seen |
 | [10](#10-browser-studio-details) | Browser studio details | Bugs | Read in code |
+| [11](#11-the-new40-tutorials-zoom-keeps-resetting) | The `new40` tutorial's zoom keeps resetting | Bug | Fixed 2026-12-23 |
 | [12](#12-tutorial-translations-bury-the-scripts) | Tutorial translations bury the scripts | Cleanup | Fixed 2026-12-23 |
 | [13](#13-stereograms-ignore-the-screens-pixel-density) | Stereograms ignore the screen's pixel density | Difference from XaoS | Read in code |
 | [14](#14-eased-motion-hasnt-been-compared-with-xaos) | Eased motion hasn't been compared with XaoS | Manual check | Automated tests only |
@@ -126,6 +127,31 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 - [xaos-web](../../crates/xaos-web/src/lib.rs) enables dynamic resolution only in the starting state. Loading an example or bookmark turns it off and makes navigation slower. Consider treating it as a browser preference.
 - Check whether `Cmd/Ctrl+R` reloads the page, and whether `Cmd/Ctrl+1` to `8` switch browser tabs instead of Inspector tabs.
 
+## 11. The `new40` tutorial's zoom keeps resetting
+
+**Problem:** In "What's new in version 4.0?", the zoom looks broken and keeps getting reset instead of moving smoothly inward. The maintainer saw this while testing user formulas.
+
+**Cause (found 2026-12-23):** The user formula isn't involved.
+
+- The recorded views shrink by a factor of $e^{0.486t}$, which is the original's top zoom speed (2.4% per 1/20 s). The script clock zooms at $e^{1.4t}$, about three times too fast, so each recorded view jumps back out.
+- The original speeds up over 0.33 s and coasts to a stop over 0.67 s. The recording shows both. The script clock does neither.
+- Each `sleep` ends on a frame boundary and loses the rest of the frame. The tutorial has hundreds of 20 ms sleeps, so the zoom runs ahead of the recording. The original carries the leftover time into the next sleep.
+- The converter reads the original's `speedup` step size (`0.0018`) as a multiplier and clamps it to `0.05`. `anim`, `new30` and `features` therefore zoom at a twentieth of normal speed.
+
+**Fix (2026-12-23):** The script clock uses the original's speed, speed-up and coasting. A tick hands leftover time to the next command, so scripts take equally long at any frame rate. The converter derives the zoom speed from `maxstep`. In a simulated run at 30, 60 and 120 fps, no recorded view jumps outward. The largest correction is 2–4% inward, in the zoom's first second. `new40_zoom_keeps_pace_with_its_recorded_views` covers it.
+
+**Flashes of old pictures (fixed 2026-12-23):** Lifting a black screen didn't wait for the first frame of the new scene, so the picture from before showed briefly. The maintainer saw this in `new40` and `anim`. `CanvasReveal` in `gui/app.rs` now keeps the screen black until that frame is drawn. In the script of `anim`, every change to an unrelated picture follows a black card, except one deliberate jump near the end. The maintainer replayed both and the flashes are gone.
+
+**Still open:**
+
+- The maintainer confirmed on 2026-12-23 that the zoom in `new40` is smooth and that `anim` and `other` look right. `features` and `new30` use `setContinuousZoom` too, but many minutes in, and haven't been watched.
+- **Last keyframes of `new40` (checked 2026-12-23):** they are right in the app. The maintainer saw the zoom end in a solid olive area, and XaoS 4.3.8 renders the last three recorded views as one solid olive color too. In exact arithmetic the centers escape after 50 steps.
+- **Black headless renders (explained 2026-12-23):** `render-anim` drew these views almost entirely black because the test scripts didn't call `xaos.reset()`, as the tutorial does. `setUserFormula` kept the current squared bailout, which is 256 for a new session and 4 after a reset. Orbits of this formula grow so slowly that few pass 256. With the reset, `render-anim` shows the same detail as the original. `setUserFormula` now sets 4 when it replaces a built-in formula, and recordings always write the bailout of a user formula.
+
+**Done when:** The zooms look smooth in the app and the black keyframes are explained.
+
+**After the merge with `main` (2026-12-24):** the script calls named here are gone. The rewritten tutorials use `startZoom`, which has the same speed and coasting as the fix above, and the 4.0 tutorial morphs through the recorded views instead. The test went with the old tutorial.
+
 ## 12. Tutorial translations bury the scripts
 
 **Problem:** Each tutorial caption is a dictionary of 29 languages inside the script, so most of a tutorial is translations. `julia.js` has 897 lines, or 309 with English only. The same captions are also repeated: the tutorials have 791, but only 377 different texts.
@@ -148,4 +174,4 @@ Imported animations turn the ramps of `smoothmorph` into easing. Nobody has comp
 
 ## 15. The animations tutorial doesn't show the endless zoom
 
-The [endless zoom](../../crates/xaos-desktop/examples/endless-zoom.xaos) is only an example file. Show it in the [animations tutorial](../../crates/xaos-desktop/assets/tutorials/shared/animations.xaos) once the maintainer is happy with the script.
+The [endless zoom](../../crates/xaos-desktop/assets/examples/for_review/endless-zoom.xaos) is only an example file. Show it in the [animations tutorial](../../crates/xaos-desktop/assets/tutorials/shared/animations.xaos) once the maintainer is happy with the script.

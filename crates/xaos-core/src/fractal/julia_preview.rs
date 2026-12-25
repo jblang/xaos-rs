@@ -24,11 +24,11 @@ use crate::palette::{FractalSample, TrueColor, TrueColorPalette};
 use crate::viewport::Viewport;
 use crate::zoom::WorkerPool;
 
-use super::{FormulaEvaluator, FormulaId, FractalMode, FractalSpec, PixelEvaluator, PlaneTransform};
+use super::{Formula, FormulaEvaluator, FractalMode, FractalSpec, PixelEvaluator, PlaneTransform};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct PreviewKey {
-    formula: FormulaId,
+    formula: Formula,
     seed_re_bits: u64,
     seed_im_bits: u64,
     plane: PlaneTransform,
@@ -71,7 +71,7 @@ impl ColorKey {
 
 /// Renders a thumbnail with the formula's default view/mode and discrete iteration colors.
 pub fn render_formula_thumbnail(
-    formula: FormulaId,
+    formula: impl Into<Formula>,
     width: usize,
     height: usize,
     max_iterations: u32,
@@ -85,7 +85,7 @@ pub fn render_formula_thumbnail(
     spec.max_iterations = max_iterations.max(16);
     spec.use_periodicity = false;
 
-    let rect = Viewport::for_formula(formula).complex_rect(width, height);
+    let rect = spec.formula.default_viewport().complex_rect(width, height);
     let evaluator = FormulaEvaluator::from_spec(&spec, 0.0);
     let origin_x = rect.origin_x.to_f64();
     let origin_y = rect.origin_y.to_f64();
@@ -119,17 +119,18 @@ pub fn render_formula_thumbnail(
 
 /// Draws the small Julia set of XaoS's fast Julia mode, `size` pixels wide and high.
 ///
-/// Returns `None` for formulas without XaoS's fast algorithm, where the original calculates the
+/// Returns `None` for user formulas and others without XaoS's fast algorithm, where the original calculates the
 /// preview like any other picture. The fast one covers |z| < 2, leaves the plane and the bailout
 /// setting out, and always colors by iteration. Points outside the disc get the first color.
 pub fn render_julia_disc(
-    formula: FormulaId,
+    formula: &Formula,
     (seed_re, seed_im): (f64, f64),
     size: usize,
     palette: &TrueColorPalette,
     phase: f32,
 ) -> Option<Vec<TrueColor>> {
-    use FormulaId::*;
+    use crate::fractal::FormulaId::*;
+    let formula = formula.built_in()?;
     if !matches!(
         formula,
         Mandel
@@ -239,7 +240,7 @@ impl JuliaPreviewRenderer {
         let bailout_sq = base_spec.bailout_sq.max(0.0);
         let max_iter = max_iterations.clamp(32, 256);
         let sample_key = PreviewKey {
-            formula: base_spec.formula,
+            formula: base_spec.formula.clone(),
             seed_re_bits: seed_re.to_bits(),
             seed_im_bits: seed_im.to_bits(),
             plane: base_spec.plane,
@@ -250,7 +251,7 @@ impl JuliaPreviewRenderer {
         };
         let color_key = ColorKey::from_palette(palette, smooth, palette_phase);
 
-        let needs_samples = self.last_sample_key != Some(sample_key)
+        let needs_samples = self.last_sample_key.as_ref() != Some(&sample_key)
             || self.samples.len() != width * height;
         let needs_color = needs_samples
             || self.last_color_key != Some(color_key)
@@ -258,7 +259,7 @@ impl JuliaPreviewRenderer {
 
         if needs_samples {
             let spec = FractalSpec {
-                formula: base_spec.formula,
+                formula: base_spec.formula.clone(),
                 mode: FractalMode::Julia {
                     seed_re: BigFixed::from_f64(seed_re, 2),
                     seed_im: BigFixed::from_f64(seed_im, 2),
@@ -271,7 +272,7 @@ impl JuliaPreviewRenderer {
             };
 
             let vp = if base_spec.formula.meta().default_is_julia {
-                Viewport::for_formula(base_spec.formula)
+                base_spec.formula.default_viewport()
             } else {
                 Viewport {
                     center_x: BigFixed::zero(2),
