@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Band of Foam",
+    "description": "A band of foam between smooth rings"
+  },
+  "formula": {
+    "expression": "z^2+c+0.1*z^-2",
+    "initial": "0.5623413251903491"
+  },
+  "julia": null,
+  "plane": "mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "0.0925607257270714719125825483304141213142288006867646867547",
+    "y": "-0.1313937157439285029910008453110904510841260681817965436931",
+    "span": 1.2e-50
+  },
+  "rotation": {
+    "angle": 0,
+    "speed": 0,
+    "quality": "bilinear"
+  },
+  "calculation": {
+    "maxIterations": 2500,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 100,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter",
+    "inside": "zero",
+    "outsideTrueColor": "product-sine-angle",
+    "insideTrueColor": "product-sine-angle",
+    "distanceShading": false
+  },
+  "palette": {
+    "preset": "xaos",
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

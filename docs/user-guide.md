@@ -42,6 +42,19 @@ Scenes, links and recordings contain the text of the formula. User formulas rend
 | `(re(z)-i*im(z))^3+c` | `0` | Cubic multicorn | A four-armed cross. With `^2` it is the Tricorn, or Mandelbar |
 | `z^2+c+p*0.5` | `0` | Phoenix variant | A Mandelbrot-like shape that also depends on the previous `z` |
 
+These look best with **Bailout²** set to `100` in the `Calculation` section. The default of `4` cuts most of them off with a circle, and also hides the outer parts of `c*cos(z)`, `c*sinh(z)` and `c*exp(z)` above. Zoom out until the span is about the number in the last column.
+
+| `z =` | `z₀ =` | Common name | What you get | Span |
+| --- | --- | --- | --- | --- |
+| `c*sin(z)` | `pi_2` | Sine map | A row of touching discs with spires, repeating sideways | 8 |
+| `cos(z)+c` | `0` | | An endless chain of heart and clover shapes | 10 |
+| `c*cosh(z)` | `0` | Hyperbolic cosine map | Two large lobes with branching arms, repeating vertically | 6 |
+| `c*z*exp(-z)` | `1` | Ricker map | Two unequal discs whose arms spread out to the right | 30 |
+| `sin(z)*cos(2*z)+c` | `0.3` | | A chain of many different small shapes under a row of spires | 6 |
+| `z^2+c+0.1*z^-2` | `0.1^0.25` | Perturbed Mandelbrot | A small Mandelbrot facing a crescent of foam | 4 |
+| `z^2*exp(z/(z+3))+c` | `0` | | A swollen Mandelbrot with a smaller one at its tip | 5 |
+| `abs(re(z^2)-0.3)+i*im(z^2)+c` | `0` | Celtic variant | An arrowhead with twigs behind it. Without `-0.3` it is the Celtic Mandelbrot | 5 |
+
 Fractional powers such as `z^2.5+c` also work, with visible seams. Switch any of these to Julia mode, or move the pointer along an edge with the Julia Explorer on.
 
 ## Launch at a location
@@ -201,7 +214,7 @@ await xaos.waitComplete();
 - Use strings for coordinates that need more precision than JavaScript numbers provide.
 - Misspelled names and impossible values stop the script with an error that names the setting.
 
-Scripts can also change formulas, animate Julia seeds and rotation, and draw captions and lines. The [declarations](../types/xaos.d.ts) describe every call, and an editor such as VS Code can use them to complete and check your code. The [endless zoom](../crates/xaos-desktop/examples/endless-zoom.xaos) calculates where to go as it plays, and the [bundled tutorials](../crates/xaos-desktop/assets/tutorials) are longer examples. A script can play one with `await playTutorial("an-introduction-to-fractals/julia-set")`.
+Scripts can also change formulas, animate Julia seeds and rotation, and draw captions and lines. The [declarations](../types/xaos.d.ts) describe every call, and an editor such as VS Code can use them to complete and check your code. The [endless zoom](../crates/xaos-desktop/assets/examples/for_review/endless-zoom.xaos) calculates where to go as it plays, and the [bundled tutorials](../crates/xaos-desktop/assets/tutorials) are longer examples. A script can play one with `await playTutorial("an-introduction-to-fractals/julia-set")`.
 
 Open tutorials from the Help menu. Playback controls pause, restart, seek and change the speed from 0.5× to 4×. The `Render` tab records your own session as a script that starts with all the current settings, so it plays the same whatever was open before.
 

@@ -174,4 +174,4 @@ Imported animations turn the ramps of `smoothmorph` into easing. Nobody has comp
 
 ## 15. The animations tutorial doesn't show the endless zoom
 
-The [endless zoom](../../crates/xaos-desktop/examples/endless-zoom.xaos) is only an example file. Show it in the [animations tutorial](../../crates/xaos-desktop/assets/tutorials/shared/animations.xaos) once the maintainer is happy with the script.
+The [endless zoom](../../crates/xaos-desktop/assets/examples/for_review/endless-zoom.xaos) is only an example file. Show it in the [animations tutorial](../../crates/xaos-desktop/assets/tutorials/shared/animations.xaos) once the maintainer is happy with the script.
