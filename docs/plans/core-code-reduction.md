@@ -1,7 +1,7 @@
 # Code reduction in the core crate
 
 - **Date:** 2026-12-25
-- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. Tier 3 is not started)
+- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. The experiment on the [rescaled loops](#can-the-rescaled-loops-go) passed and waits for a yes. Tier 3 is not started)
 - **Baseline commit:** `e34a205` on `main`
 - **Scope:** Code in [xaos-core](../../crates/xaos-core/src/lib.rs) that is dead or written more than once, and one row loop in the desktop export that duplicates it. Most items change no pixel, file format or URL. The ones that do are kept apart: [two experiments](#experiments-that-change-pixels) on deep zoom, and a short list of [small output changes](#small-output-changes-that-need-a-yes) that need the maintainer's yes. The duplicated and dead code of the [engine follow-ups](engine-review-follow-ups.md) moved here on 2026-12-25. New features are out of scope.
 
@@ -314,6 +314,18 @@ The deep zoom of user formulas never rescales and matches exact arithmetic down 
 - **Which pixels change.** A different comparison re-centers and skips at slightly different steps, which moves the last bits of a result. If the new comparison replaced the old one everywhere, every deep-zoom view would change, from `1e-13` down. To avoid that, make the comparison a constant parameter of the loop: squared moduli above `1e-130`, as today, and sizes below. Then only the views that the rescaled loops draw today change.
 - **What may have to stay.** `rescale_julia_de` handles the size of the distance derivative, not of `dz`.
 - **If it fails,** record the case. The rescaled loops are then merged, not deleted, in [step 5](#the-deep-zoom-loops-of-built-in-formulas).
+
+**Result 2026-12-25 (ran in a scratch copy, not in the repository yet): they can go.** Deleting them changes pixels below `1e-130`, so it needs a yes.
+
+- **Another comparison than planned.** The loops keep squared moduli and multiply both sides by `2^490` first. A power of two adds no rounding, so the comparisons decide as before, and numbers from `1e-300` to `1e6` stay in range. A constant parameter turns this on below `1e-130` only.
+- **Above `1e-130` nothing changes:** the comparison test passes bit for bit.
+- **Counts against exact arithmetic:** all eight formulas, with Julia sets, at six sizes from `1e-131` to `1e-259`, with two references each. None of about 19,200 comparisons was wrong, in the old loops or the new. Pixels whose count changes when they move by a millionth of their size were left out.
+- **How pixels change:** about 6% of the samples differ from today's, by up to 2e-5 iterations. Two pixels moved more, by 0.55 and 0.77, both of the kind left out above. Today each point leaves the group of four early and picks its own skips. Now the group stays together, as it does above `1e-130`.
+- **Dense views change more.** The views above are simple. Six more fall toward tiny copies of the set near `1e-180`: three in `mandel`, two in Burning Ship and one in `mbar`. In banded pictures of 320x200 they change up to 3.7% of the pixels (Burning Ship) and 1.2% (`mandel`, seahorse valley). These are points where skips already cost accuracy. Against single steps without skips, on 4,096 points for each of 30 views below `1e-130`, the new loops get at most as many counts wrong as the old ones in 29 (Burning Ship at `7e-182`: 132, before 205) and two more in one (6, before 4). At `1e-60`, where nothing changes, Burning Ship has 240 wrong.
+- **Error of the skips,** against the same loop without skips, about 23,000 points for each size: a little smaller than today. At `1e-180`, 48 points are off by more than 1e-5 iterations (today 53), at `1e-259` 77 (today 83).
+- **Speed at `1e-180`:** four points take 25% less time on average and one point 8% less. The exception is a Burning Ship view where all points escape in about 23 steps: 16% more for four points. Whole frames are level, and "Rescaled 4-wide (1e-180)" goes from 64.6 to 88.8 Mpix/s. The frames were measured before the last change to the one-point loop, so measure them again.
+- **Failed on the way:** without the code that handed points back to the rescaled loop, one Burning Ship point took 42% longer, at `1e-40` too. Marking the rebase as cold didn't help. Giving the rebase its own step and `continue` did.
+- **Lines:** `perturbation.rs` goes from 2,857 to about 1,600.
 
 ### One skip-table design
 
