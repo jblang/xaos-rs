@@ -31,9 +31,8 @@
 //! `trice`, `catseye`, `mbar`, `mlambda`, `manowar`, `spider`, `beryl`) matching
 //! `XaoS/src/engine/formulas.cpp` with pole guards and smooth escape/convergence coloring.
 
-use crate::palette::{AuxSample, FractalSample};
+use crate::palette::FractalSample;
 
-use super::auxiliary::pack_aux;
 use super::lanes::{is_pole, Orbit, Step};
 use super::KernelParams;
 
@@ -95,8 +94,28 @@ impl Step for Trice {
 }
 
 // ---------------------------------------------------------------------------
-// Formulas with a memory: spider, phoenix, octo, beryl
+// Formulas with a memory: manowar, spider, phoenix, octo, beryl
 // ---------------------------------------------------------------------------
+
+/// Remembers the previous `z`, and starts with the first one.
+#[derive(Clone, Copy)]
+pub(super) struct Manowar;
+
+impl Step for Manowar {
+    #[inline(always)]
+    fn memory([zr, zi, _, _]: [f64; 4]) -> [f64; 3] {
+        [zr, zi, 0.0]
+    }
+
+    #[inline(always)]
+    fn next(o: &mut Orbit<Self>) -> Option<(f64, f64)> {
+        let [mr, mi, _] = o.memory;
+        let zi = (o.zi * o.zr) * 2.0 + o.pi + mi;
+        let zr = o.rp - o.ip + o.pr + mr;
+        o.memory = [o.zr, o.zi, 0.0];
+        Some((zr, zi))
+    }
+}
 
 /// Remembers a parameter that moves toward `z`.
 #[derive(Clone, Copy)]
@@ -196,174 +215,6 @@ impl Step for Beryl {
     fn escaped(_o: &Orbit<Self>, _p: &KernelParams, steps: u32) -> FractalSample {
         FractalSample::exterior_discrete(steps)
     }
-}
-
-// ---------------------------------------------------------------------------
-// Manowar (its orbits are so short that four points were 15% slower in the shared loop)
-// ---------------------------------------------------------------------------
-
-#[inline(always)]
-fn step_manowar(
-    zr: &mut f64,
-    zi: &mut f64,
-    rp: &mut f64,
-    ip: &mut f64,
-    z1r: &mut f64,
-    z1i: &mut f64,
-    pr: f64,
-    pi: f64,
-) {
-    let zr2 = *zr;
-    let zi2 = *zi;
-    *zi = (*zi * *zr) * 2.0 + pi + *z1i;
-    *zr = *rp - *ip + pr + *z1r;
-    *z1r = zr2;
-    *z1i = zi2;
-    *rp = *zr * *zr;
-    *ip = *zi * *zi;
-}
-
-/// Finishes one orbit and also returns its last `z`.
-#[inline(always)]
-fn finish_manowar(
-    p: &KernelParams,
-    mut zr: f64,
-    mut zi: f64,
-    mut rp: f64,
-    mut ip: f64,
-    mut z1r: f64,
-    mut z1i: f64,
-    mut prev_mag: f64,
-    pr: f64,
-    pi: f64,
-    mut rem: u32,
-) -> (FractalSample, f64, f64) {
-    while rp + ip < p.bailout_sq && rem > 0 {
-        prev_mag = rp + ip;
-        step_manowar(
-            &mut zr, &mut zi, &mut rp, &mut ip, &mut z1r, &mut z1i, pr, pi,
-        );
-        rem -= 1;
-    }
-    let sample = if rem == 0 {
-        FractalSample::interior()
-    } else {
-        FractalSample::exterior_smooth_ratio(
-            p.max_iterations - rem,
-            prev_mag,
-            rp + ip,
-            p.bailout_sq,
-        )
-    };
-    (sample, zr, zi)
-}
-
-#[inline]
-pub(super) fn eval_manowar(p: &KernelParams, x: f64, y: f64) -> FractalSample {
-    let (zr, zi, pr, pi) = p.init_zp(x, y);
-    let (rp, ip) = (zr * zr, zi * zi);
-    finish_manowar(p, zr, zi, rp, ip, zr, zi, rp + ip, pr, pi, p.max_iterations).0
-}
-
-#[inline]
-pub(super) fn eval_manowar_aux(p: &KernelParams, x: f64, y: f64) -> (FractalSample, AuxSample) {
-    let (zr, zi, pr, pi) = p.init_zp(x, y);
-    let (rp, ip) = (zr * zr, zi * zi);
-    let (sample, zr, zi) =
-        finish_manowar(p, zr, zi, rp, ip, zr, zi, rp + ip, pr, pi, p.max_iterations);
-    (sample, pack_aux(zr, zi, pr, pi))
-}
-
-#[inline]
-pub(super) fn eval_manowar_4(p: &KernelParams, x: [f64; 4], y: [f64; 4]) -> [FractalSample; 4] {
-    let (mut zr, mut zi, pr, pi) = p.init_zp_4(x, y);
-    let (mut z1r, mut z1i) = (zr, zi);
-    let mut rp = [zr[0] * zr[0], zr[1] * zr[1], zr[2] * zr[2], zr[3] * zr[3]];
-    let mut ip = [zi[0] * zi[0], zi[1] * zi[1], zi[2] * zi[2], zi[3] * zi[3]];
-    let mut prev_mag = [rp[0] + ip[0], rp[1] + ip[1], rp[2] + ip[2], rp[3] + ip[3]];
-    let bailout = p.bailout_sq;
-    let mut rem = p.max_iterations;
-
-    while rem > 0
-        && rp[0] + ip[0] < bailout
-        && rp[1] + ip[1] < bailout
-        && rp[2] + ip[2] < bailout
-        && rp[3] + ip[3] < bailout
-    {
-        for lane in 0..4 {
-            prev_mag[lane] = rp[lane] + ip[lane];
-            step_manowar(
-                &mut zr[lane],
-                &mut zi[lane],
-                &mut rp[lane],
-                &mut ip[lane],
-                &mut z1r[lane],
-                &mut z1i[lane],
-                pr[lane],
-                pi[lane],
-            );
-        }
-        rem -= 1;
-    }
-
-    [
-        finish_manowar(
-            p,
-            zr[0],
-            zi[0],
-            rp[0],
-            ip[0],
-            z1r[0],
-            z1i[0],
-            prev_mag[0],
-            pr[0],
-            pi[0],
-            rem,
-        )
-        .0,
-        finish_manowar(
-            p,
-            zr[1],
-            zi[1],
-            rp[1],
-            ip[1],
-            z1r[1],
-            z1i[1],
-            prev_mag[1],
-            pr[1],
-            pi[1],
-            rem,
-        )
-        .0,
-        finish_manowar(
-            p,
-            zr[2],
-            zi[2],
-            rp[2],
-            ip[2],
-            z1r[2],
-            z1i[2],
-            prev_mag[2],
-            pr[2],
-            pi[2],
-            rem,
-        )
-        .0,
-        finish_manowar(
-            p,
-            zr[3],
-            zi[3],
-            rp[3],
-            ip[3],
-            z1r[3],
-            z1i[3],
-            prev_mag[3],
-            pr[3],
-            pi[3],
-            rem,
-        )
-        .0,
-    ]
 }
 
 // ---------------------------------------------------------------------------

@@ -35,7 +35,6 @@
 use crate::palette::{AuxSample, FractalSample};
 
 use super::super::standard::is_in_main_cardioid_or_period2_bulb;
-use super::classic::eval_manowar_aux;
 use super::{lanes, shared_formula, FormulaId, KernelParams, PeriodTracker};
 
 const INV_LOG2_3: f64 = 0.630_929_753_571_457_5;
@@ -392,7 +391,6 @@ pub fn eval_scalar_with_aux(
             *rp = *zr * *zr;
             *ip = *zi * *zi;
         }),
-        FormulaId::Manowar => eval_manowar_aux(p, x, y),
         id => shared_formula!(id, F => lanes::samples_with_aux::<F, 1>(p, [x], [y], use_peri)[0]),
     }
 }
@@ -694,7 +692,6 @@ pub fn eval_4_with_aux(
             *rp = *zr * *zr;
             *ip = *zi * *zi;
         }),
-        FormulaId::Manowar => std::array::from_fn(|lane| eval_manowar_aux(p, x[lane], y[lane])),
         id => shared_formula!(id, F => lanes::samples_with_aux::<F, 4>(p, x, y, use_peri)),
     }
 }

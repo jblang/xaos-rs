@@ -52,7 +52,7 @@ macro_rules! shared_formula {
     ($id:expr, $F:ident => $run:expr) => {
         $crate::fractal::kernels::shared_formula!(@list $id, $F => $run;
             barnsley: Barnsley Barnsley2 Barnsley3 Symbarn;
-            classic: Beryl Catseye Magnet Magnet2 Mbar Mlambda Octo Phoenix Spider Trice;
+            classic: Beryl Catseye Magnet Magnet2 Manowar Mbar Mlambda Octo Phoenix Spider Trice;
             geometric: Carpet Carpet4 Circle7 Clock Goldsier Hornflake Koch Sier;
             newton: Newton Newton4;
         )
@@ -69,8 +69,7 @@ macro_rules! shared_formula {
             | FormulaId::Mandel5
             | FormulaId::Mandel6
             | FormulaId::Mandel9
-            | FormulaId::BurningShip
-            | FormulaId::Manowar => unreachable!("has a loop of its own"),
+            | FormulaId::BurningShip => unreachable!("has a loop of its own"),
         }
     };
 }
@@ -292,7 +291,6 @@ impl<'a> FormulaEvaluator<'a> {
                     | FormulaId::Mandel6
                     | FormulaId::Mandel9
                     | FormulaId::BurningShip => multibrot::eval_scalar(p, x, y, use_peri),
-                    FormulaId::Manowar => classic::eval_manowar(p, x, y),
                     id => shared_formula!(id, F => lanes::samples::<F, 1>(p, [x], [y], use_peri)[0]),
                 }
             }
@@ -410,7 +408,6 @@ impl<'a> FormulaEvaluator<'a> {
                     | FormulaId::Mandel6
                     | FormulaId::Mandel9
                     | FormulaId::BurningShip => multibrot::eval_4(p, x, y, use_peri),
-                    FormulaId::Manowar => classic::eval_manowar_4(p, x, y),
                     id => shared_formula!(id, F => lanes::samples::<F, 4>(p, x, y, use_peri)),
                 }
             }
