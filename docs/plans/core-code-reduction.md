@@ -1,7 +1,7 @@
 # Code reduction in the core crate
 
 - **Date:** 2026-12-25
-- **Status:** Planned (nothing here is started)
+- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done except for one decision, tiers 2 and 3 are not started)
 - **Baseline commit:** `e34a205` on `main`
 - **Scope:** Code in [xaos-core](../../crates/xaos-core/src/lib.rs) that is dead or written more than once, and one row loop in the desktop export that duplicates it. Most items change no pixel, file format or URL. The ones that do are kept apart: [two experiments](#experiments-that-change-pixels) on deep zoom, and a short list of [small output changes](#small-output-changes-that-need-a-yes) that need the maintainer's yes. The duplicated and dead code of the [engine follow-ups](engine-review-follow-ups.md) moved here on 2026-12-25. New features are out of scope.
 
@@ -38,7 +38,7 @@ Fewer lines are not the goal. The goal is fewer places that must be edited toget
 
 | Tier | What | Why this position | Estimated lines |
 | --- | --- | --- | --- |
-| [1](#tier-1-dead-code) | Dead code | No comparison test or benchmark needed, and less code to carry through the later tiers | 135 confirmed by a build, up to 430 more once confirmed |
+| [1](#tier-1-dead-code) (done, except one decision) | Dead code | No comparison test or benchmark needed, and less code to carry through the later tiers | About 410 removed. Up to 253 more with `cpu_render.rs` |
 | [2](#tier-2-code-that-must-change-together) | The deep-zoom loops, the step of each formula, the plain and rotated evaluators, rows and columns | One change to a formula or a loop needs the same edit in two to twelve places today | 3,500 to 3,800, or about 1,100 more with the [generic runner](#the-step-of-each-formula) |
 | [3](#tier-3-when-the-file-is-open-anyway) | Everything else: local repetition, 20 to 80 lines at a time | Each needs its own comparison test, and many a benchmark, which costs more than the item saves on its own. Do one when the file is being changed for another reason | 2,350 |
 | [Experiments](#experiments-that-change-pixels) | Deleting the rescaled deep-zoom loops, and one skip-table design | They change pixels, so they are decisions, not cleanups | Counted in tier 2, plus 600 for the skip tables |
@@ -83,7 +83,7 @@ What to compare: for samples, the iteration count and the bits of the smooth fra
 
 Check each with `./dev check`, `./dev lint` and `./dev web-check`.
 
-**Confirmed by a build (ran, about 135 lines).** On 2026-12-25 these 20 public functions and three more (below) were deleted in a scratch worktree. The workspace built with all targets, without default desktop features, and for WebAssembly (`xaos-core` and `xaos-web`). A search of the whole repository for their snake_case and camelCase names found only archived plans. Delete them, and the imports the compiler then reports as unused.
+**Confirmed by a build (ran). Done 2026-12-25, 149 lines net.** On 2026-12-25 these 20 public functions and three more (below) were deleted in a scratch worktree. The workspace built with all targets, without default desktop features, and for WebAssembly (`xaos-core` and `xaos-web`). A search of the whole repository for their snake_case and camelCase names found only archived plans. Delete them, and the imports the compiler then reports as unused.
 
 - `ComplexRect::x_min_f64`, `x_max_f64`, `y_min_f64`, `y_max_f64` and `Viewport::pixel_to_complex` in `viewport.rs`
 - `SessionController::set_xaos_c256`, `set_auto_rotate`, `set_edge_filter`, `set_continuous_rotation_speed`, `set_navigation` and `observe_autopilot_samples` in `nav/session.rs`
@@ -97,17 +97,27 @@ Check each with `./dev check`, `./dev lint` and `./dev web-check`.
 
 **Needs a decision: `overlay/cpu_render.rs` (reported, 253 lines).** Only the tests at `overlay/mod.rs` lines 936 and 996 use it. Export draws overlays with tiny-skia in the desktop crate. The [dynamics plan](complex-dynamics-microscope-and-sonification.md) says overlays export through it, which is out of date. The maintainer decides: delete it and correct that line, or keep it as the dependency-free renderer and say in the module header what it is kept for.
 
-**Reported, to be confirmed the same way.** Delete in a scratch worktree and build as above before deleting for real.
+**Reported, then confirmed in the source and by a build (ran). Done 2026-12-25, about 220 lines net,** except where noted.
 
 - **Unused metadata (about 100 lines).** `FormulaMeta::is_implemented` is `true` for all 32 formulas and read only by tests. `FormulaMeta::smooth_degree` is read only by a test. `FilterId::shortname`, `display_name` and `from_shortname` (`filters/mod.rs` lines 78 to 114) have no callers. The `id()` methods of the six filter trait implementations are never called. `FormulaMeta.supports_btrace` is already covered by [loose end 9](loose-ends.md#9-settled-retries-trace-formulas-that-boundary-tracing-excludes).
 - **Used only by tests (about 80 lines).** `ZoomEngine::exact_rotation_rad`, `supersample_pixels` and `supersample_pixels_cancellable` (`zoom/mod.rs` lines 347 to 367 and 576 to 579), `render_boundary_trace` (`btrace.rs` lines 501 to 526), `scene::save_scene`, `FilterPipeline::apply_full_frame`, `MotionBlurFilter`'s `apply_image`. Move what tests need into the tests, or mark it `#[cfg(test)]`.
+  - *Result:* the tests now call the functions that the program uses, so nothing needed `#[cfg(test)]`. `exact_rotation_rad()` had no caller at all.
+  - *Not done:* `apply_image` is a required function of the `ImageFilter` trait, so it goes when the trait goes, with "Filter traits" in [tier 3](#filters-palettes-and-the-formula-compiler).
 
-**Unreachable branches (reported).** A build can't confirm these, because the code compiles either way. They rest on an agent's reading of when a branch can run. Before deleting one, put a `panic!` in it and run `./dev test --release` and `./dev bench`. If nothing reaches it, delete it. If something does, that is a finding to record.
+**Unreachable branches (ran). Done 2026-12-25, 39 lines net.** A build can't confirm these, because the code compiles either way. They rest on an agent's reading of when a branch can run. Before deleting one, put a `panic!` in it and run `./dev test --release` and `./dev bench`. If nothing reaches it, delete it. If something does, that is a finding to record.
 
 - The aux-row `None` branch in `zoom/mod.rs` lines 1606 to 1611.
 - The aux copies in `apply_row_symmetry` and `apply_column_symmetry` (`zoom/transfer.rs` lines 327 to 395), said to run only when aux is off.
 - The no-op `render_buf.truncate` at `filters/mod.rs` line 1156.
 - The `need_recolor` term at `zoom/mod.rs` line 735. This one is plain logic and needs no panic test: `(need_recolor || has_valid_frame) && has_valid_frame` is `has_valid_frame`.
+
+Results:
+
+- **Panic test:** with a `panic!` in the first three, `./dev test --release` and `./dev bench` reached none of them. The benchmark that ran was the short one, which has no auxiliary coloring, so the tests carry that evidence.
+- **Why they can't run:** `render_frame` allocates the auxiliary buffers before the full auxiliary pass. It turns symmetry off whenever auxiliary coloring is on. `apply_sample_stage` gets a slice (a borrowed view of fixed length), so it can't change the length of `render_buf`.
+- **What guards it now:** the full auxiliary pass stops with a message if its buffers are missing, and a `debug_assert!` (checked in debug builds only) before the mirroring replaces the two inside the symmetry functions.
+- **Checks for all of tier 1:** `./dev check`, `./dev lint`, `./dev web-check` and `./dev test --release` pass after each of the three groups.
+- **Speed:** `--speedtest-full`, 20 alternating runs each of the baseline and the finished tier on the maintainer's Mac. Every median is within 3% of the baseline, in both directions, and within the baseline's own spread. 4K zoom took 9.21 ms against 9.27, Aux + DE Mandelbrot 2.00 ms against 2.01.
 
 ## Tier 2: code that must change together
 
@@ -134,7 +144,7 @@ A diff of `trace_unscaled` (lines 1232 to 1331) against `trace_general_unscaled`
 
 Result, estimated: steps 2 and 3 remove about 1,100 lines. Step 5 removes another 1,400 if the experiment passed and about 1,100 if not. `perturbation.rs` ends at 1,300 to 1,600 lines.
 
-Speed is the risk: the compiler might not produce code as tight as the hand-inlined `mandel` loop. `#[inline(always)]` on the step functions usually takes care of it. `./dev bench` covers perturbation at `1e-40` and `1e-180`, and `--speedtest-full` covers Burning Ship.
+Speed is the risk: the compiler might not produce code as tight as the hand-inlined `mandel` loop. `#[inline(always)]` on the step functions usually takes care of it. `./dev bench` covers perturbation at `1e-40` only. `./dev bench full` adds `1e-180` and Burning Ship, so use that one here.
 
 ### The step of each formula
 

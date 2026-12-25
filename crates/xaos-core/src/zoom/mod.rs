@@ -670,7 +670,6 @@ impl ZoomEngine {
 
         let n = self.width * self.height;
         let mut need_reset = false;
-        let mut need_recolor = false;
 
         if !old.needs_aux() && coloring.needs_aux() {
             self.curr_aux.ensure_len_with_de(n, coloring.needs_dist_est());
@@ -681,7 +680,6 @@ impl ZoomEngine {
             self.curr_aux.deallocate();
             self.prev_aux.deallocate();
             self.keyframes.clear();
-            need_recolor = true;
         } else if !old.needs_dist_est() && coloring.needs_dist_est() {
             self.curr_aux.ensure_len_with_de(n, true);
             self.prev_aux.ensure_len_with_de(n, true);
@@ -691,7 +689,6 @@ impl ZoomEngine {
             self.curr_aux.deallocate_dist_est();
             self.prev_aux.deallocate_dist_est();
             self.keyframes.clear();
-            need_recolor = true;
         }
 
         if coloring.needs_aux() && !old.disables_periodicity() && coloring.disables_periodicity() {
@@ -707,11 +704,7 @@ impl ZoomEngine {
             self.has_valid_frame = false;
             self.pending_iter_increase = false;
             self.refine_next_row = 0;
-        } else if !defer_resolve
-            && (need_recolor || self.has_valid_frame)
-            && self.has_valid_frame
-            && !self.needs_full_reset
-        {
+        } else if !defer_resolve && self.has_valid_frame && !self.needs_full_reset {
             self.resolve_pixels();
         } else {
             self.pixels_dirty = true;
@@ -1555,35 +1548,30 @@ impl ZoomEngine {
                         return;
                     }
                     let dy = y_coords[row_idx];
-                    if let Some(mut aux_row) = aux_row_opt {
-                        if need_de {
-                            for x in 0..width {
-                                let (s, a) = evaluator.evaluate_sample_with_de(
-                                    x_coords[x],
-                                    dy,
-                                    use_periodicity,
-                                    pixel_step,
-                                );
-                                row_out[x] = s;
-                                aux_row.set(x, a);
-                            }
-                        } else {
-                            evaluator.evaluate_row_with_aux(
-                                width,
-                                |x| x_coords[x],
+                    let mut aux_row =
+                        aux_row_opt.expect("the full aux pass needs active aux buffers");
+                    if need_de {
+                        for x in 0..width {
+                            let (s, a) = evaluator.evaluate_sample_with_de(
+                                x_coords[x],
                                 dy,
                                 use_periodicity,
-                                |x, (s, a)| {
-                                    row_out[x] = s;
-                                    aux_row.set(x, a);
-                                },
+                                pixel_step,
                             );
+                            row_out[x] = s;
+                            aux_row.set(x, a);
                         }
                     } else {
-                        for x in 0..width {
-                            row_out[x] =
-                                evaluator.evaluate_sample(x_coords[x], dy, use_periodicity);
-                        }
+                        evaluator.evaluate_row_with_aux(
+                            width,
+                            |x| x_coords[x],
+                            dy,
+                            use_periodicity,
+                            |x, (s, a)| {
+                                row_out[x] = s;
+                                aux_row.set(x, a);
+                            },
+                        );
                     }
                 },
             );
@@ -2174,11 +2162,12 @@ impl ZoomEngine {
         }
 
         // === STEP 4: SYMMETRY MIRRORING ===
+        // Mirroring copies no aux data, because active aux coloring turns symmetry off above.
+        debug_assert!(!aux_active || (mirrored_rows == 0 && mirrored_cols == 0));
         if mirrored_rows > 0 {
             apply_row_symmetry(
                 width,
                 &mut self.curr_samples,
-                &mut self.curr_aux,
                 incremental_pixels.then_some(self.curr_pixels.as_mut_slice()),
                 &mut self.y_plan,
             );
@@ -2188,7 +2177,6 @@ impl ZoomEngine {
                 width,
                 height,
                 &mut self.curr_samples,
-                &mut self.curr_aux,
                 incremental_pixels.then_some(self.curr_pixels.as_mut_slice()),
                 &mut self.x_plan,
             );

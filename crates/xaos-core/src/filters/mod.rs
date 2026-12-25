@@ -1097,7 +1097,6 @@ impl FilterPipeline {
         let mut render_buf = core::mem::take(&mut self.render_buf);
         self.apply_sample_stage(&view, &mut render_buf, pool);
         self.apply_image_stage(mapping, &render_buf, out_pixels, pool);
-        render_buf.truncate(r_len);
         self.render_buf = render_buf;
 
         if self.config.motion_blur.enabled {
