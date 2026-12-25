@@ -526,10 +526,12 @@ fn large_exp_rest<const L: usize>(w: Lanes<L>) -> Lanes<L> {
         if are_small(Lanes::<1>::splat(w)) {
             return exp_rest(Lanes::<1>::splat(w)).get(0);
         }
-        let ((sin, cos), (half, _)) = (w.im.sin_cos(), (0.5 * w.im).sin_cos());
+        // `e^x - 1`, and sine and cosine of `y / 2`.
+        let (more, (sin, cos)) = (w.re.exp_m1(), (0.5 * w.im).sin_cos());
+        let less = 2.0 * sin * sin;
         Complex::new(
-            w.re.exp_m1() * cos - 2.0 * half * half - w.re,
-            w.re.exp() * sin - w.im,
+            more - more * less - less - w.re,
+            (more + 1.0) * (2.0 * sin * cos) - w.im,
         )
     })
 }

@@ -1,6 +1,6 @@
 # User formula compiler
 
-- **Status:** Partially completed (phase 1 and steps 1–5 and 7 of [phase 2](#phase-2-speed) are written, see [results](#results). Native code is deferred, step 6 waits for an x86-64 machine. Steps 1–3 of [phase 3](#phase-3-perturbation) are written, and division from step 4)
+- **Status:** Partially completed (phase 1 and steps 1–5 and 7 of [phase 2](#phase-2-speed) are written, see [results](#results). Native code is deferred, step 6 waits for an x86-64 machine. All steps of [phase 3](#phase-3-perturbation) are written)
 - **XaoS references:** `XaoS/src/sffe/*`, the SFFE section of `XaoS/src/engine/formulas.cpp`, `uih_sffeset` in `XaoS/src/ui-hlp/ui_helper.cpp`, and the [User Formulas wiki page](https://github.com/xaos-project/XaoS/wiki/User-Formulas)
 - **Dependencies:** [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md)
 - **Follow-up:** [Autodiff perturbation compiler](autodiff-perturbation-compiler.md) holds the detailed design for phase 3. [Formula file compatibility](formula-file-compatibility.md) covers Ultra Fractal and Fractint files
@@ -803,6 +803,23 @@ Tests compare nine views on fold lines at 1e-18 and 3e-45 with exact arithmetic.
 - **Outliving is harmless:** with references that most pixels outlive, all stable pixels of five formulas still match exact arithmetic. This may also remove the long stall noted in step 3, which wasn't tried again.
 - **Other times:** `c*exp(z)` at 5e-51 and `z^2+sinh(c*z)/4+c` at 7e-21 took 17–23 ms per zoomed frame and 0.7–0.9 s for a full one. Division and folds didn't get slower beyond the noise.
 - **Fast zooms fall behind:** the maintainer tried a script that zooms into `c*sin(z)`, `cos(z)+c` and `c*exp(z)` in 30 seconds each, and the picture couldn't keep up. A simulation of the app at 1600×1000 showed about 50 fps, but no frame was finished in its 20 ms from 1e-6 on, so already in `f64`. `c*sin(z)` got 35,000 new pixels per frame there and 23,000 in deep views. These views were chosen for their longest orbits, a hard case. At 1e20 in 75 seconds `c*sin(z)` finished nearly every frame down to 1e-9, where the simulation ended. At 1e50 in 90 seconds `c*exp(z)` did so down to 1e-10, and then left 34–40% unfinished down to 1e-20. The maintainer ran a script at those speeds, to 1e-20 and 1e-25: acceptable, but it still falls somewhat behind.
+- **Profile of the slower script:** shares of the busy time, from a simulation of the app at 1600×1000:
+
+  | Stage | Functions | Loop around them |
+  | --- | --- | --- |
+  | `c*sin(z)` in `f64`, 1e-5 to 1e-7 | 80% | 9% |
+  | `c*exp(z)` in `f64`, 1e-5 to 1e-10 | 71% | 12% |
+  | `c*sin(z)` in deep views, 1e-17 to 1e-19 | 27% | 63% |
+  | `c*exp(z)` in deep views, 1e-18 to 1e-23 | 27% | 61% |
+
+- **What the profile got wrong:** timing single steps showed that the functions take about 60% of a step of a distant pixel, 34 of 56 ns for `sin` and 40 of 62 ns for `exp`, with four pixels at once. The profile had counted part of that as the loop.
+- **Kept:** the correction for `exp` makes two library calls instead of four. It takes 29 ns instead of 40, and frames of `c*exp(z)` about 10% less time.
+- **Tried without enough gain, removed:**
+  - Leaving out terms with $\delta c$ once $\delta z$ is far larger. `c*exp(z)` gained 10%, `c*sin(z)` nothing, and `c*z*(1-z)` took 40–100% longer, because groups of four often mix near and far pixels.
+  - Using the whole difference of a function as one variable where slopes can't cancel, which saves two terms. Frames got 2–3% faster.
+  - Taking `sinh` and `cosh` from one `expm1`. A step with `sin` took 61 ns instead of 56.
+- **Checked by hand:** after the `exp` change the maintainer said the zoom looks better.
+- **What is left:** the library calls are close to the limit for these formulas on the CPU. Keeping up in such views needs fewer pixels, as with dynamic resolution, or the GPU.
 - **Tried without gain:** evaluating the functions of distant pixels with the compiler's own four-lane versions made deep frames 20–50% slower than the system library of an Apple M3. It was removed. It may still help in the browser, where that library is slower.
 - **Precision that is left out:** where the first and second derivative both vanish, as in `cos(z)+z^2/2` at 0, the second-order terms cancel in `f64` and cost digits. Not tested.
 
