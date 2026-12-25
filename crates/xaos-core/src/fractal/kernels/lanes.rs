@@ -33,6 +33,7 @@ use std::marker::PhantomData;
 
 use crate::palette::{AuxSample, FractalSample};
 
+use super::super::orbit_trace::{End, OrbitTrace};
 use super::{auxiliary::pack_aux, KernelParams, PeriodTracker};
 
 /// What is particular to a formula. The defaults suit `z = f(z, p)` with a bailout on `|z|`.
@@ -84,6 +85,12 @@ pub(super) trait Step: Copy {
     /// Returns the next `z` and updates the memory, or returns `None` at a pole and changes
     /// nothing.
     fn next(o: &mut Orbit<Self>) -> Option<(f64, f64)>;
+
+    /// Whether an orbit that takes no further step came to rest, and didn't escape.
+    #[inline(always)]
+    fn has_converged(_o: &Orbit<Self>, _p: &KernelParams) -> bool {
+        false
+    }
 
     /// The sample of an orbit that left after `steps` steps.
     #[inline(always)]
@@ -229,6 +236,37 @@ pub(super) fn samples_with_aux<F: Step, const N: usize>(
         let (zr, zi) = F::last_z(orbit, p);
         (sample, pack_aux(zr, zi, orbit.pr, orbit.pi))
     })
+}
+
+/// Records the orbit of one point. It ends where the renderer ends it, except that this doesn't
+/// look for cycles.
+pub(super) fn trace<F: Step>(p: &KernelParams, x: f64, y: f64, max_steps: usize) -> OrbitTrace {
+    let mut orbit = Orbit::<F>::start(p, x, y);
+    let max_steps = if F::is_defined(&orbit) { max_steps } else { 0 };
+    let mut steps = 0;
+    OrbitTrace::record(
+        (orbit.pr, orbit.pi),
+        (orbit.zr, orbit.zi),
+        max_steps,
+        || {
+            if !F::is_inside(&orbit, p) {
+                return Err(if F::has_converged(&orbit, p) {
+                    End::Converged
+                } else {
+                    End::Escaped
+                });
+            }
+            if !orbit.step() {
+                return Err(if F::failed(p, steps).is_interior() {
+                    End::Inside
+                } else {
+                    End::Escaped
+                });
+            }
+            steps += 1;
+            Ok((orbit.zr, orbit.zi))
+        },
+    )
 }
 
 /// Steps all points together until the first one leaves, then finishes each alone.

@@ -30,6 +30,7 @@
 
 use crate::palette::FractalSample;
 
+use super::super::orbit_trace::{End, OrbitTrace};
 use super::{FormulaId, KernelParams, PeriodTracker};
 
 const INV_LOG2_3: f64 = 0.630_929_753_571_457_5; // 1.0 / log2(3.0)
@@ -424,6 +425,42 @@ where
         finish_scalar(p, zr[2], zi[2], rp[2], ip[2], pr[2], pi[2], rem, inv_log2_degree, false, step),
         finish_scalar(p, zr[3], zi[3], rp[3], ip[3], pr[3], pi[3], rem, inv_log2_degree, false, step),
     ]
+}
+
+type StepFn = fn(&mut f64, &mut f64, &mut f64, &mut f64, f64, f64);
+
+/// The step of a formula in this file, or `None` for the others.
+pub(super) fn step_of(formula: FormulaId) -> Option<StepFn> {
+    Some(match formula {
+        FormulaId::Mandel => step_mandel2,
+        FormulaId::Mandel3 => step_mandel3,
+        FormulaId::Mandel4 => step_mandel4,
+        FormulaId::Mandel5 => step_mandel5,
+        FormulaId::Mandel6 => step_mandel6,
+        FormulaId::Mandel9 => step_mandel9,
+        FormulaId::BurningShip => step_burning_ship,
+        _ => return None,
+    })
+}
+
+/// Records the orbit of one point.
+pub(super) fn trace(
+    p: &KernelParams,
+    x: f64,
+    y: f64,
+    max_steps: usize,
+    step: StepFn,
+) -> OrbitTrace {
+    let (mut zr, mut zi, pr, pi) = p.init_zp(x, y);
+    let (mut rp, mut ip) = (zr * zr, zi * zi);
+    OrbitTrace::record((pr, pi), (zr, zi), max_steps, || {
+        if rp + ip < p.bailout_sq {
+            step(&mut zr, &mut zi, &mut rp, &mut ip, pr, pi);
+            Ok((zr, zi))
+        } else {
+            Err(End::Escaped)
+        }
+    })
 }
 
 #[inline]

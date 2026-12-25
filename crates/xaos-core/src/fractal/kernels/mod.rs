@@ -44,6 +44,7 @@ use crate::palette::{AuxSample, FractalSample};
 pub(super) use user::distance_in_pixels;
 pub use user::UserKernel;
 
+use super::orbit_trace::OrbitTrace;
 use super::{Formula, FormulaId, FractalMode, FractalSpec, MandelbrotEvaluator};
 
 /// Evaluates `$run` with `$F` as the type of the formula `$id` in the shared loop (`lanes.rs`).
@@ -163,6 +164,14 @@ impl KernelParams {
             )
         }
     }
+}
+
+/// Records the orbit of one point, for the orbit overlay.
+pub(super) fn trace(p: &KernelParams, x: f64, y: f64, max_steps: usize) -> OrbitTrace {
+    if let Some(step) = multibrot::step_of(p.formula) {
+        return multibrot::trace(p, x, y, max_steps, step);
+    }
+    shared_formula!(p.formula, F => lanes::trace::<F>(p, x, y, max_steps))
 }
 
 /// Adaptive XaoS-style periodicity detector used by formulas with `has_periodicity`.

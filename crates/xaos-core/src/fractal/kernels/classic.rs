@@ -314,6 +314,11 @@ macro_rules! escapes_or_converges {
             Self::is_inside(o, p)
         }
 
+        #[inline(always)]
+        fn has_converged(o: &Orbit<Self>, p: &KernelParams) -> bool {
+            distance_to_one(o) <= convergence_limit(p)
+        }
+
         /// Points that escape are counted down from the limit, as in XaoS.
         #[inline(always)]
         fn escaped(o: &Orbit<Self>, p: &KernelParams, steps: u32) -> FractalSample {

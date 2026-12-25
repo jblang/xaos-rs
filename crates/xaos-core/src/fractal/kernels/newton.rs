@@ -61,6 +61,11 @@ macro_rules! converges {
         }
 
         #[inline(always)]
+        fn has_converged(o: &Orbit<Self>, _p: &KernelParams) -> bool {
+            Self::mag(o) <= CONVERGENCE_EPS_SQ
+        }
+
+        #[inline(always)]
         fn escaped(o: &Orbit<Self>, _p: &KernelParams, steps: u32) -> FractalSample {
             let mag = Self::mag(o);
             if !mag.is_finite() {

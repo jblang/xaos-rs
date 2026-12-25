@@ -1139,6 +1139,45 @@ fn orbit_trace_produces_valid_orbits_for_all_32_formulas_and_planes() {
 }
 
 #[test]
+fn orbit_traces_end_where_the_renderer_ends_them() {
+    for id in FormulaId::ALL {
+        let dv = id.meta().default_view;
+        let mut left = 0;
+        for julia in [false, true] {
+            let mut spec = FractalSpec::for_formula(id);
+            spec.max_iterations = 100;
+            if julia {
+                spec.mode = FractalMode::Julia {
+                    seed_re: BigFixed::from_f64(0.37, 4),
+                    seed_im: BigFixed::from_f64(0.21, 4),
+                };
+            }
+            let evaluator = FormulaEvaluator::from_spec(&spec, 0.0);
+            let grid = |i: i32| f64::from(i) / 20.0 - 0.5;
+            let points = (0..=20).flat_map(|i| (0..=20).map(move |j| (grid(i), grid(j))));
+            for (u, v) in points {
+                let (x, y) = (dv.center_x + u * dv.span_x, dv.center_y + v * dv.span_y);
+                let sample = evaluator.evaluate_sample(x, y, false);
+                let trace = trace_orbit(&spec, x, y, 100);
+                let steps = trace.points.len() as u32 - 1;
+                let label = format!("{id:?} julia={julia} ({x}, {y})");
+                assert_eq!(sample.is_interior(), !(trace.escaped || trace.converged), "{label}");
+                if sample.is_interior() {
+                    continue;
+                }
+                left += 1;
+                // The Magnet formulas count points that escape down from the limit.
+                let counts_down =
+                    matches!(id, FormulaId::Magnet | FormulaId::Magnet2) && trace.escaped;
+                let expected = if counts_down { 100 - steps - 1 } else { steps };
+                assert_eq!(sample.iter, expected, "{label}");
+            }
+        }
+        assert!(left > 0, "{id:?} has no point that leaves");
+    }
+}
+
+#[test]
 fn perturbation_and_bla_match_bigfixed_for_multibrots_mbar_burningship_and_julia() {
     let palette = TrueColorPalette::xaos_default();
 

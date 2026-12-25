@@ -1,7 +1,7 @@
 # Code reduction in the core crate
 
 - **Date:** 2026-12-25
-- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. The [rescaled loops](#can-the-rescaled-loops-go) are gone. For the [step of each formula](#the-step-of-each-formula), every formula keeps its four-lane code, and one shared loop (item L) now runs 25 of the 32 formulas. The multibrots and Burning Ship keep their own loops. The orbit trace (item C), and rows and columns, are next. Tier 3 is not started)
+- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. The [rescaled loops](#can-the-rescaled-loops-go) are gone. For the [step of each formula](#the-step-of-each-formula), every formula keeps its four-lane code, and one shared loop (item L) now runs 25 of the 32 formulas. The multibrots and Burning Ship keep their own loops. The orbit trace (item C) takes its steps from the kernels. Rows and columns are next. Tier 3 is not started)
 - **Baseline commit:** `e34a205` on `main`
 - **Scope:** Code in [xaos-core](../../crates/xaos-core/src/lib.rs) that is dead or written more than once, and one row loop in the desktop export that duplicates it. Most items change no pixel, file format or URL. The ones that do are kept apart: [two experiments](#experiments-that-change-pixels) on deep zoom, and a short list of [small output changes](#small-output-changes-that-need-a-yes) that need the maintainer's yes. The duplicated and dead code of the [engine follow-ups](engine-review-follow-ups.md) moved here on 2026-12-25. New features are out of scope.
 
@@ -16,6 +16,7 @@
 - [Tier 3: when the file is open anyway](#tier-3-when-the-file-is-open-anyway)
 - [Experiments that change pixels](#experiments-that-change-pixels)
 - [To investigate after the consolidation](#to-investigate-after-the-consolidation)
+- [Reorganize the files after the consolidation](#reorganize-the-files-after-the-consolidation)
 - [What stays](#what-stays)
 - [Checks](#checks)
 
@@ -75,7 +76,7 @@ What to compare: for samples, the iteration count and the bits of the smooth fra
 | Every built-in perturbation formula, in parameter and Julia mode, for all three outputs, one point and four. Half-widths `1e-20`, `1e-60`, `1e-100` and `1e-125` for the unscaled loops, and `1e-140`, `1e-200` and `1e-260` (the engine's limit) for the rescaled ones | Old against new | [Deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) | read |
 | `evaluate_sample_with_aux` and its four-lane form for all 32 formulas, both modes, cycle detection on and off: count, smooth fraction, last `z`, distance estimate | Old against new | Items A and L of [the step of each formula](#the-step-of-each-formula) | reported |
 | `evaluate_sample_with_aux` against `evaluate_sample`: count and smooth fraction for all 32 formulas. *Done 2026-12-25:* `auxiliary_output_keeps_the_plain_samples`. All 32 formulas agree bit for bit, for one point, four points and distances, in both modes, with and without cycle detection. It caught 8 of 8 mistakes planted in `auxiliary.rs` | Two paths of today's code | The decision on item L, which would make the two paths one | reported |
-| The `points`, `escaped` and `converged` output of the orbit trace for all 32 formulas at a few points | Old against new | Item C | reported |
+| The `points`, `escaped` and `converged` output of the orbit trace for all 32 formulas at a few points. *Done 2026-12-25:* results under [the step of each formula](#the-step-of-each-formula). `orbit_traces_end_where_the_renderer_ends_them` stays | Old against new | Item C | reported |
 | Frames over a scripted sequence of zoom, pan, rotation, resize and coloring changes. Builds on `incremental_pixel_resolve_matches_full_resolve_bit_for_bit` | Stored hashes, `#[ignore]` | [Zoom engine](#the-zoom-engine) | reported |
 | `FilterPipeline` output across rotation, dynamic resolution, motion blur, edge, emboss, pseudo-3D and stereogram settings, and palette generation | Old against new for single functions, stored hashes with `#[ignore]` for the pipeline | [Filters and palettes](#filters-palettes-and-the-formula-compiler) | reported |
 | A fixture of old position URLs, including `custom:` and `proc:` palettes | Stored values (the decoded state has no math functions behind it) | [Session and scenes](#session-scenes-files-and-scripts) | reported |
@@ -234,12 +235,19 @@ Speed is the risk: the compiler might not produce code as tight as the hand-inli
    - *Where the shared loop loses:* its own loop wrote the finishing of each point out four times. The shared loop finishes the points in a loop that the compiler doesn't unroll, so the orbits pass through the stack and the four points share one copy of each branch. Which of the two costs more wasn't separated.
    - *Tried and dropped: finishing written out when `N` is 4.* Manowar was then 9% faster than its own loop (44.0 against 48.4 ns for a group, as one array per variable). Over all formulas the result was mixed. Four points got faster for Clock (0.84 to 0.93 of the old speed), Sier (0.88 to 0.94), Circle7 (0.96 to 1.02), Symbarn in Julia mode (0.91 to 1.03), Phoenix (1.11 to 1.22) and Magnet (1.03 to 1.12). They got slower for Newton (0.97 to 0.77, Julia mode 0.96 to 0.69) and Magnet2 (1.16 to 1.09), and auxiliary output lost part of its gain (Spider 2.64 to 1.86, Phoenix 3.43 to 2.53). It would need a second switch per formula beside `BY_VARIABLE`, for about 2 ns per group in the fastest formulas, and its effect depends on the compiler's choices. Not worth it.
 
+   *Orbit trace (item C) 2026-12-25 (ran):* `trace_orbit` takes its steps, and the tests that end an orbit, from the kernels. `orbit_trace.rs` went from 697 lines to 113, and the kernels gained 94.
+   - *Old against new:* 14,920 traces for each of the 32 formulas, on a grid over the default view plus special starts, in both modes, with bailouts 4 and 256. Every trace on the grid had the same points bit for bit, so the expected shifts for Mbar and Newton don't occur. One difference can be reached in the studio: a Catseye Julia orbit that starts at 0, which is a pole, now reports "escaped" instead of "bounded", as the renderer draws it. The others need a start of 1e60 or more: Beryl, Koch and Hornflake end at another step there, and Newton, Newton4 and Catseye report "bounded" instead of "escaped". The old tracer is gone.
+   - *New test:* `orbit_traces_end_where_the_renderer_ends_them` compares the end and the number of steps with the rendered sample for all 32 formulas in both modes.
+   - *Whole app* (`--speedtest-full`, 30 alternating runs, both builds made the same way): the five rows looked at (four-lane Mandelbrot, two perturbation, two auxiliary) are within 0.7%. The computer was busy during part of it, so single runs varied a lot. The 25 shared formulas weren't timed again; their render loop is unchanged.
+   - *Manual observation:* the maintainer played the `doubling-descent` zoom at 2x and reported that it runs great. That covers rendering, not the overlay.
+   - *Not checked by hand:* the overlay in the studio.
+
 | Item | Where | What | Lines | Grade |
 | --- | --- | --- | --- | --- |
 | P (dropped) | The four-lane runners of the formulas that gained least | Nothing to remove. The second measurement found a gain for all of them, see above | 0 | ran |
 | L (done) | `classic.rs`, `barnsley.rs`, `newton.rs`, `geometric.rs` four-lane runners | Every non-multibrot four-lane runner has one shape: step all lanes while all are inside, then finish each lane alone. One generic runner over a trait for the orbit state would replace them, and give auxiliary output for free, as `kernels/user.rs` does. The recorded argument for separate auxiliary loops is Argued, not measured. Benchmark each formula. If the missing test of step 3 found a difference between auxiliary and plain output, L must reproduce it or the difference needs a yes | 1,488 removed together with A | ran |
 | A (done as part of L, except the multibrots and Burning Ship) | `kernels/auxiliary.rs` lines 127 to 181, 609 to 1256 and 1480 to 1562 | Only if L is not taken. Every formula's step restated as inline closures for the auxiliary outputs. The originals are `step_*` in `multibrot.rs`, `newton.rs`, `barnsley.rs`, `classic.rs` and `init_*`, `btest_*`, `step_*` in `geometric.rs`. Make those `pub(super)` (visible to sibling modules only) and call them. The auxiliary loops stay separate, as decided in `a244576` and `7578cfe`, so plain renders keep their register use. The `INV_LOG2_*` constants and `POLE_EPS`, `MAGNET_INF_BAILOUT` and the Newton tolerance are duplicated too. One real difference is listed under [small output changes](#small-output-changes-that-need-a-yes) | 600 | reported |
-| C | `orbit_trace.rs` lines 78 to 680 | A fifth copy of all 32 inits and steps, for the orbit overlay. One generic trace loop driven by the kernel functions, or by L's trait. Its differences from the kernels are listed under [small output changes](#small-output-changes-that-need-a-yes) and need a decision first | 400 | reported |
+| C (done) | `orbit_trace.rs` lines 78 to 680 | A fifth copy of all 32 inits and steps, for the orbit overlay. One generic trace loop driven by the kernel functions, or by L's trait. Its differences from the kernels are listed under [small output changes](#small-output-changes-that-need-a-yes) and need a decision first | 400 | reported |
 
 ### Plain and rotated evaluators, rows and columns
 
@@ -394,7 +402,7 @@ These items are cleanups whose result differs in a detail that someone could obs
 | [I](#formula-kernels-and-deep-zoom-the-rest), Julia preview rows | The hand-written loops compute four-lane coordinates as `x0 + k*step` and the tail as `left + x*step`. `evaluate_row` computes them one way, so preview points move by an ulp (the smallest step between two `f64` values) |
 | [O](#formula-kernels-and-deep-zoom-the-rest), export rows | Possibly the same as item I. Check first |
 | [A](#the-step-of-each-formula), `init_sier` | `init_sier` (`geometric.rs` line 45) negates with `if pi < 0.0`, the auxiliary and trace copies use `pi.abs()`. They differ only for `-0.0`. Sharing makes the auxiliary copy follow the kernel |
-| [C](#the-step-of-each-formula), orbit overlay | The trace differs from the kernels in the escape test (`>=` against `!(<)`, only NaN differs), Mbar's `-2.0*zr*zi` against `(zi*zr)*-2.0`, Catseye's repeated check, Newton's test before the step, and how a pole ends the trace. These are overlay positions, not pixels, and sharing makes them agree with the render |
+| [C](#the-step-of-each-formula), orbit overlay | *Done 2026-12-25 with the maintainer's yes.* Only extreme starts and poles can end differently, and they now follow the render. The other differences listed here before changed no point |
 | [URL decoder](#session-scenes-files-and-scripts) | When a URL has several invalid values, a different one may be reported first |
 | [Hex colours](#helpers-written-more-than-once) | The XaoS importer would stop accepting `+fffff`, which XaoS never writes |
 | [TOML strings](#helpers-written-more-than-once) | Unusual palette files would parse differently |
@@ -412,6 +420,20 @@ The work on the [shared loop](#the-step-of-each-formula) suggested these on 2026
 | 5 | Magnet's colors when the iteration limit rises | See [loose end 23](loose-ends.md#23-magnets-colors-depend-on-the-iteration-limit) | Whether it shows in the studio |
 
 Not proposed: moving the multibrots and Burning Ship into the shared loop. Their loops are tuned by hand and tied to cycle detection and distance estimation, and the shared loop already costs the fastest formulas 1 to 3 ns per group.
+
+## Reorganize the files after the consolidation
+
+The maintainer asked for this list on 2026-12-25. It is the last step, because files still shrink until then. Each move gets a commit of its own that changes no logic, and updates the paths in the [architecture](../architecture.md) and in the open plans. In order of value:
+
+| # | Change in `fractal/` | Why |
+| --- | --- | --- |
+| 1 | Move `orbit.rs`, `perturbation.rs`, `bla.rs`, `user_orbit.rs`, `user_jumps.rs` and `deep_zoom_tests.rs` to `deep/`, and rename `orbit.rs` to `reference_orbit.rs` | `orbit.rs` and `user_orbit.rs` hold reference orbits for deep zoom, but sit beside `orbit_trace.rs`, which is the overlay |
+| 2 | Dissolve `kernels/auxiliary.rs` into `multibrot.rs`. Merge repeated logic and constants first, in a separate commit, then look at the size of the result | The 25 shared formulas only pass through it. The rest is for the multibrots and Burning Ship |
+| 3 | Rename `kernels/lanes.rs` to `shared_loop.rs` | It holds the `Step` trait and the loop for one point or four, and is the first file to read when adding a formula |
+| 4 | Move the table of built-in formulas from `mod.rs` to a file of its own, such as `builtin.rs` | Names, default views and bailouts are hard to find in 1,358 lines |
+| 5 | Split `tests.rs` by topic: kernels, deep zoom, planes and symmetry | It has about 2,500 lines. The least urgent |
+
+The formula files (`classic.rs`, `barnsley.rs`, `newton.rs`, `geometric.rs`) stay as they are, and one file per formula isn't proposed, because most formulas take 10 to 30 lines. `zoom/` and the desktop crate weren't looked at for this.
 
 ## What stays
 
