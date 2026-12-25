@@ -387,11 +387,6 @@ impl VirtualClock {
             .any(|t| matches!(t.track, MorphTrack::AngleMorph { .. }))
     }
 
-    #[inline]
-    pub fn active_track_count(&self) -> usize {
-        self.tracks.len()
-    }
-
     /// Returns the time remaining until the next scheduled track completes,
     /// or `None` when no tracks are active. `WaitComplete` reports `0.0`.
     pub fn next_event_dt(&self) -> Option<f64> {

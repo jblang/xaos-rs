@@ -51,11 +51,6 @@ impl DynamicResController {
     }
 
     #[inline]
-    pub const fn current_divisor(&self) -> usize {
-        self.current_div
-    }
-
-    #[inline]
     pub fn reset(&mut self) {
         self.current_div = 1;
         self.fast_streak = 0;

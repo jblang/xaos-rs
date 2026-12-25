@@ -55,26 +55,6 @@ impl ComplexRect {
         self.width() / width.max(1) as f64
     }
 
-    #[inline(always)]
-    pub fn x_min_f64(&self) -> f64 {
-        self.origin_x.to_f64() - self.half_width
-    }
-
-    #[inline(always)]
-    pub fn x_max_f64(&self) -> f64 {
-        self.origin_x.to_f64() + self.half_width
-    }
-
-    #[inline(always)]
-    pub fn y_min_f64(&self) -> f64 {
-        self.origin_y.to_f64() - self.half_height
-    }
-
-    #[inline(always)]
-    pub fn y_max_f64(&self) -> f64 {
-        self.origin_y.to_f64() + self.half_height
-    }
-
     /// Convenience constructor from `f64` bounds (for shallow views and tests).
     pub fn from_f64_bounds(x_min: f64, x_max: f64, y_min: f64, y_max: f64) -> Self {
         let half_width = (x_max - x_min) * 0.5;
@@ -278,12 +258,6 @@ impl Viewport {
         let dx = -rect.half_width + px * (rect.width() / w);
         let dy = -rect.half_height + py * (rect.height() / h);
         (dx, dy)
-    }
-
-    /// Maps window pixel coordinates `(px, py)` to absolute `f64` complex coordinates.
-    pub fn pixel_to_complex(&self, px: f64, py: f64, width: usize, height: usize) -> (f64, f64) {
-        let (dx, dy) = self.pixel_offset(px, py, width, height);
-        (self.center_x.to_f64() + dx, self.center_y.to_f64() + dy)
     }
 
     /// Scales the viewport around relative offset `(focus_dx, focus_dy)` from the current

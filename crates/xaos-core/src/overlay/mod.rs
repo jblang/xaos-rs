@@ -28,7 +28,6 @@ pub mod cpu_render;
 pub use cpu_render::render_overlay_scene_cpu;
 
 use crate::bigfixed::BigFixed;
-use crate::palette::TrueColor;
 use crate::viewport::ComplexRect;
 
 /// Maximum number of simultaneous toast notifications retained in [`ToastQueue`].
@@ -60,11 +59,6 @@ impl OverlayColor {
     #[inline]
     pub const fn with_alpha(self, a: u8) -> Self {
         Self { a, ..self }
-    }
-
-    #[inline]
-    pub const fn to_truecolor(self) -> TrueColor {
-        ((self.r as u32) << 16) | ((self.g as u32) << 8) | (self.b as u32)
     }
 }
 

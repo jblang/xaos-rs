@@ -870,11 +870,6 @@ impl FilterPipeline {
         &self.config
     }
 
-    #[inline]
-    pub fn config_mut(&mut self) -> &mut FilterConfig {
-        &mut self.config
-    }
-
     pub fn set_config(&mut self, mut config: FilterConfig) {
         if config.threed.enabled {
             config.stereogram.enabled = false;

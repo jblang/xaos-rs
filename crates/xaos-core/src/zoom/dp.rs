@@ -134,21 +134,6 @@ impl AxisPlan {
     pub fn is_empty(&self) -> bool {
         self.coords.is_empty()
     }
-
-    #[inline(always)]
-    pub fn mirror_source_opt(&self, idx: usize) -> Option<usize> {
-        let v = self.mirror_source[idx];
-        if v == NONE_SLOT {
-            None
-        } else {
-            Some(v as usize)
-        }
-    }
-
-    #[inline(always)]
-    pub fn has_mirror_target(&self, idx: usize) -> bool {
-        self.mirror_target[idx] != NONE_SLOT
-    }
 }
 
 #[derive(Default)]

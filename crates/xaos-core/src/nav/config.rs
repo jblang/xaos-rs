@@ -393,11 +393,6 @@ impl UserConfig {
         ]
     }
 
-    /// Resolves the platform-standard path for `config.toml`.
-    pub fn default_path() -> Option<PathBuf> {
-        default_config_path()
-    }
-
     /// Serializes this configuration to clean TOML.
     pub fn to_toml(&self) -> String {
         let mut out = String::new();

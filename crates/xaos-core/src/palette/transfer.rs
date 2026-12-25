@@ -188,17 +188,6 @@ impl SampleAux {
     }
 
     #[inline(always)]
-    pub fn copy_pixel(&mut self, dst: usize, src: usize) {
-        self.z_re[dst] = self.z_re[src];
-        self.z_im[dst] = self.z_im[src];
-        self.c_re[dst] = self.c_re[src];
-        self.c_im[dst] = self.c_im[src];
-        if !self.dist_est.is_empty() {
-            self.dist_est[dst] = self.dist_est[src];
-        }
-    }
-
-    #[inline(always)]
     pub fn copy_within_row(&mut self, src_start: usize, dst_start: usize, len: usize) {
         let src_end = src_start + len;
         self.z_re.copy_within(src_start..src_end, dst_start);
@@ -248,11 +237,6 @@ impl<'a> AuxRowMut<'a> {
         if let Some(ref mut de) = self.dist_est {
             de[x] = aux.dist_est;
         }
-    }
-
-    #[inline(always)]
-    pub fn copy_span_from(&mut self, dst_x: usize, src: &SampleAux, src_idx: usize, len: usize) {
-        self.copy_span_from_scaled(dst_x, src, src_idx, len, 1.0);
     }
 
     #[inline(always)]

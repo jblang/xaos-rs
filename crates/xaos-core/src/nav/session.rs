@@ -25,7 +25,7 @@ use crate::bigfixed::BigFixed;
 use crate::filters::{FilterConfig, FilterId, RotateMode};
 use crate::fractal::{Formula, FormulaId, FractalMode, FractalSpec, MandelbrotConfig, PlaneTransform};
 use crate::palette::{
-    ColoringSpec, FractalSample, InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm,
+    ColoringSpec, InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm,
     PaletteSpec, TrueColorMode, TrueColorPalette,
 };
 use crate::viewport::{Viewport, ZoomKinematics, ZoomTarget};
@@ -944,19 +944,6 @@ impl SessionController {
         }
     }
 
-    pub fn set_continuous_rotation_speed(&mut self, speed_rad: f64) {
-        if speed_rad.is_finite() {
-            self.state.filters.rotate.continuous_speed_rad = speed_rad.clamp(-TAU, TAU);
-            if speed_rad.abs() > 1e-6 {
-                self.state.filters.rotate.enabled = true;
-            }
-            self.dirty.needs_redraw = true;
-            if self.history.is_gesture_open() {
-                self.history.update_gesture(self.state.clone());
-            }
-        }
-    }
-
     pub fn set_left_drag_pan(&mut self, enabled: bool) {
         self.state.navigation.left_drag_pan = enabled;
     }
@@ -1065,20 +1052,6 @@ impl SessionController {
 
     pub fn set_autopilot_speed(&mut self, speed: f64) {
         self.autopilot.set_zoom_speed(speed);
-    }
-
-    pub fn set_navigation(&mut self, nav: NavigationSettings) {
-        self.state.navigation = nav;
-    }
-
-    pub fn observe_autopilot_samples(
-        &mut self,
-        width: usize,
-        height: usize,
-        samples: &[FractalSample],
-    ) {
-        self.autopilot
-            .observe_samples(width, height, samples, self.state.viewport.span_x);
     }
 
     pub fn observe_autopilot_score(
@@ -1217,36 +1190,6 @@ impl SessionController {
         self.state.filters.rotate.angle_rad = 0.0;
         self.state.filters.rotate.enabled = false;
         self.state.filters.rotate.continuous_speed_rad = 0.0;
-    }
-
-    /// Updates continuous scripted rotation (XaoS `autorotate` / `rotationspeed`).
-    pub fn set_auto_rotate(&mut self, enabled: bool, speed_deg_per_sec: Option<f64>) {
-        let mut cfg = self.state.filters;
-        if enabled {
-            cfg.rotate.enabled = true;
-            cfg.rotate.mode = RotateMode::FastBilinear;
-            if let Some(deg) = speed_deg_per_sec {
-                if deg.is_finite() {
-                    cfg.rotate.continuous_speed_rad = deg.to_radians();
-                }
-            } else if cfg.rotate.continuous_speed_rad.abs() < 1e-9 {
-                cfg.rotate.continuous_speed_rad = 10.0_f64.to_radians();
-            }
-        } else {
-            cfg.rotate.continuous_speed_rad = 0.0;
-            cfg.rotate.enabled = self.state.angle_rad.abs() > 1e-9;
-        }
-        self.set_filters(cfg);
-    }
-
-    /// Updates the edge-detection filter enable flag and optional mode (`Xaos1` vs `Xaos2`).
-    pub fn set_edge_filter(&mut self, enabled: bool, mode: Option<crate::filters::EdgeMode>) {
-        let mut cfg = self.state.filters;
-        cfg.edge.enabled = enabled;
-        if let Some(m) = mode {
-            cfg.edge.mode = m;
-        }
-        self.set_filters(cfg);
     }
 
     /// Resets view, zoom speed, iteration bias, and palette cycling to defaults.
@@ -1686,15 +1629,6 @@ impl SessionController {
         if let Some(custom) = self.state.palette.custom_spec.as_mut() {
             custom.interpolation = space;
         }
-        self.rebuild_active_palette();
-    }
-
-    /// Limits the palette to 256 colors without blending, like XaoS's `(filter 'palette #t)`.
-    pub fn set_xaos_c256(&mut self, enabled: bool) {
-        if self.state.palette.xaos_c256 == enabled {
-            return;
-        }
-        self.state.palette.xaos_c256 = enabled;
         self.rebuild_active_palette();
     }
 
