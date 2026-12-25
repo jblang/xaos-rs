@@ -74,44 +74,6 @@ impl FilterId {
         Self::Rotate,
         Self::DynamicRes,
     ];
-
-    #[inline]
-    pub const fn shortname(self) -> &'static str {
-        match self {
-            Self::Edge => "edge",
-            Self::Emboss => "emboss",
-            Self::ThreeD => "3d",
-            Self::Stereogram => "stereogram",
-            Self::Starfield => "starfield",
-            Self::Antialias => "antialias",
-            Self::MotionBlur => "blur",
-            Self::Rotate => "rotate",
-            Self::DynamicRes => "dynres",
-        }
-    }
-
-    #[inline]
-    pub const fn display_name(self) -> &'static str {
-        match self {
-            Self::Edge => "Edge Detection",
-            Self::Emboss => "Emboss",
-            Self::ThreeD => "Pseudo-3D",
-            Self::Stereogram => "SIRDS Stereogram",
-            Self::Starfield => "Starfield",
-            Self::Antialias => "Antialiasing",
-            Self::MotionBlur => "Motion Blur",
-            Self::Rotate => "Rotation",
-            Self::DynamicRes => "Dynamic Resolution",
-        }
-    }
-
-    pub fn from_shortname(name: &str) -> Option<Self> {
-        let lower = name.trim().to_ascii_lowercase();
-        Self::ALL
-            .iter()
-            .copied()
-            .find(|id| id.shortname() == lower)
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -522,7 +484,6 @@ impl<'a> SampleBufferView<'a> {
 
 /// Stage-1 filter operating directly on continuous [`FractalSample`] values before/during shading.
 pub trait SampleFilter: Send + Sync {
-    fn id(&self) -> FilterId;
     fn apply_samples(
         &self,
         src: &SampleBufferView<'_>,
@@ -534,7 +495,6 @@ pub trait SampleFilter: Send + Sync {
 
 /// Stage-2 filter operating on packed `0x00RRGGBB` truecolor framebuffers after `resolve_pixels`.
 pub trait ImageFilter: Send {
-    fn id(&self) -> FilterId;
     fn apply_image(
         &mut self,
         width: usize,
@@ -1015,19 +975,8 @@ impl FilterPipeline {
     /// 2. Sample-space filters (`Edge`, `Emboss`, `Starfield`, `ThreeD`/`Stereogram`)
     /// 3. Geometric image stage (`Rotate` bilinear/bicubic + `DynamicRes` upscale)
     /// 4. Temporal `MotionBlur`
-    pub fn apply_full_frame(
-        &mut self,
-        engine: &ZoomEngine,
-        rect: &ComplexRect,
-        interactive: bool,
-        mapping: CoordMapping,
-        out_pixels: &mut [TrueColor],
-    ) -> AntialiasStats {
-        self.apply_full_frame_dt(engine, rect, interactive, mapping, 1.0 / 30.0, out_pixels)
-    }
-
-    /// Executes the full two-stage filter pipeline with explicit elapsed `dt_secs`
-    /// for time-based temporal motion blur convergence.
+    ///
+    /// `dt_secs` is the time since the last frame. It sets how far motion blur converges.
     pub fn apply_full_frame_dt(
         &mut self,
         engine: &ZoomEngine,
@@ -1493,7 +1442,7 @@ mod tests {
         r_bi.half_height *= m.base_render_height as f64 / h as f64;
         let _ = e_bi.render_frame(r_bi.clone(), None);
         let mut out_bi = vec![0u32; w * h];
-        pipe.apply_full_frame(&e_bi, &r_bi, false, m, &mut out_bi);
+        pipe.apply_full_frame_dt(&e_bi, &r_bi, false, m, 1.0 / 30.0, &mut out_bi);
 
         let rect = vp.complex_rect(w, h);
         let mut e_ex = ZoomEngine::new(w, h, cfg, pal);
@@ -1754,11 +1703,11 @@ mod tests {
         let mut pipe = FilterPipeline::new();
         let id_map = pipe.prepare_mapping(w, h, false, 0.0);
         let mut out = vec![0u32; w * h];
-        let _ = pipe.apply_full_frame(&engine, &rect, false, id_map, &mut out);
+        let _ = pipe.apply_full_frame_dt(&engine, &rect, false, id_map, 1.0 / 30.0, &mut out);
         assert_eq!(out, engine.pixels());
 
         let mut aa_buf = vec![0u32; w * h];
-        let aa_stats = engine.supersample_pixels(
+        let aa_stats = engine.supersample_pixels_with_mask(
             &rect,
             &AntialiasConfig {
                 enabled: true,
@@ -1766,6 +1715,8 @@ mod tests {
                 contrast_threshold: 0.12,
             },
             &mut aa_buf,
+            &mut Vec::new(),
+            None,
         );
         assert!(
             aa_stats.coverage_percent() > 0.0 && aa_stats.coverage_percent() < 40.0,
@@ -1774,7 +1725,7 @@ mod tests {
         );
 
         let mut ssaa4 = vec![0u32; w * h];
-        let st4 = engine.supersample_pixels(
+        let st4 = engine.supersample_pixels_with_mask(
             &rect,
             &AntialiasConfig {
                 enabled: true,
@@ -1782,6 +1733,8 @@ mod tests {
                 contrast_threshold: 0.08,
             },
             &mut ssaa4,
+            &mut Vec::new(),
+            None,
         );
         assert_eq!(st4.pixels_supersampled, w * h);
         assert!(ssaa4.iter().all(|&c| c <= 0x00FF_FFFF));
@@ -1800,7 +1753,7 @@ mod tests {
         rot_rect.half_width *= rot_map.base_render_width as f64 / w as f64;
         rot_rect.half_height *= rot_map.base_render_height as f64 / h as f64;
         let _ = engine.render_frame(rot_rect.clone(), None);
-        let _ = pipe.apply_full_frame(&engine, &rot_rect, false, rot_map, &mut out);
+        let _ = pipe.apply_full_frame_dt(&engine, &rot_rect, false, rot_map, 1.0 / 30.0, &mut out);
         assert!(out.iter().all(|&c| c <= 0x00FF_FFFF));
         assert!(out.iter().any(|&c| c != 0));
     }
@@ -1823,7 +1776,7 @@ mod tests {
         let _ = engine.render_frame(rect.clone(), None);
         let cancel = std::sync::atomic::AtomicBool::new(true);
         let mut out = vec![0u32; 64 * 64];
-        let stats = engine.supersample_pixels_cancellable(
+        let stats = engine.supersample_pixels_with_mask(
             &rect,
             &AntialiasConfig {
                 enabled: true,
@@ -1831,6 +1784,7 @@ mod tests {
                 contrast_threshold: 0.08,
             },
             &mut out,
+            &mut Vec::new(),
             Some(&cancel),
         );
         assert_eq!(stats.pixels_supersampled, 0);

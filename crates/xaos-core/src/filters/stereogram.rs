@@ -29,7 +29,7 @@
 use crate::palette::{pack_rgb, TrueColor};
 use crate::zoom::WorkerPool;
 
-use super::{FilterId, SampleBufferView, SampleFilter, StereogramConfig};
+use super::{SampleBufferView, SampleFilter, StereogramConfig};
 
 pub struct StereogramFilter(pub StereogramConfig);
 
@@ -54,10 +54,6 @@ impl SplitMix64 {
 }
 
 impl SampleFilter for StereogramFilter {
-    fn id(&self) -> FilterId {
-        FilterId::Stereogram
-    }
-
     fn apply_samples(
         &self,
         src: &SampleBufferView<'_>,

@@ -26,7 +26,7 @@
 use crate::palette::{pack_rgb, TrueColor};
 use crate::zoom::WorkerPool;
 
-use super::{compute_log_height_plane, FilterId, SampleBufferView, SampleFilter, ThreeDConfig};
+use super::{compute_log_height_plane, SampleBufferView, SampleFilter, ThreeDConfig};
 
 pub struct ThreeDFilter(pub ThreeDConfig);
 
@@ -178,10 +178,6 @@ impl ThreeDFilter {
 }
 
 impl SampleFilter for ThreeDFilter {
-    fn id(&self) -> FilterId {
-        FilterId::ThreeD
-    }
-
     fn apply_samples(
         &self,
         src: &SampleBufferView<'_>,

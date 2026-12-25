@@ -414,7 +414,6 @@ fn formula_registry_metadata_is_complete_and_unique() {
     }
 
     let mandel = FormulaId::Mandel.meta();
-    assert!(mandel.is_implemented);
     assert_eq!(mandel.default_view.center_x, -0.75);
     assert_eq!(mandel.default_view.center_y, 0.0);
     assert_eq!(mandel.default_view.span_x, 2.5);
@@ -589,10 +588,9 @@ fn zoom_engine_renders_all_seven_planes_without_nan_and_reuses_dp_frames() {
 }
 
 #[test]
-fn all_32_formulas_marked_implemented_and_simd_matches_scalar() {
+fn simd_matches_scalar_for_all_32_formulas() {
     for id in FormulaId::ALL {
         let meta = id.meta();
-        assert!(meta.is_implemented, "{id:?} must be marked implemented");
 
         let mut spec = FractalSpec::for_formula(id);
         spec.max_iterations = 120;
@@ -1691,9 +1689,6 @@ fn phase2_formula_symmetry_btrace_and_pole_parity() {
         cat_peri.evaluate_sample(2.01, 0.01, true).is_interior(),
         cat_noperi.evaluate_sample(2.01, 0.01, false).is_interior()
     );
-
-    // Mlambda smooth_degree is None (uses exterior_smooth_ratio).
-    assert_eq!(FormulaId::Mlambda.meta().smooth_degree, None);
 
     // Newton last-iter check: non-converged point at rem == 0 returns interior.
     let mut n_spec = FractalSpec::for_formula(FormulaId::Newton);

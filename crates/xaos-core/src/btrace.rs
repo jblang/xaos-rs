@@ -494,39 +494,8 @@ fn render_boundary_trace_inner(
     (evaluated, filled, mirrored_rows, false)
 }
 
-/// Renders the entire `width x height` frame using boundary tracing into `samples`.
-///
-/// Returns `(pixels_evaluated, pixels_filled, rows_mirrored)`.
-#[allow(clippy::too_many_arguments)]
-pub fn render_boundary_trace(
-    width: usize,
-    height: usize,
-    x_offsets: &[f64],
-    y_offsets: &[f64],
-    symmetric_y: bool,
-    evaluator: &PixelEvaluator<'_>,
-    use_periodicity: bool,
-    samples: &mut [FractalSample],
-) -> (usize, usize, usize) {
-    let mut scratch = BtraceScratch::default();
-    let (ev, fi, mi, _) = render_boundary_trace_inner(
-        width,
-        height,
-        x_offsets,
-        y_offsets,
-        symmetric_y,
-        evaluator,
-        use_periodicity,
-        samples,
-        &mut scratch,
-        None,
-        None,
-    );
-    (ev, fi, mi)
-}
-
-/// Parallel striped variant of [`render_boundary_trace`] backed by `pool` with cooperative
-/// cancellation and reusable scratch slabs.
+/// Renders the entire `width x height` frame into `samples` by boundary tracing, in parallel
+/// stripes on `pool`, with cooperative cancellation and reusable scratch slabs.
 ///
 /// Returns `(pixels_evaluated, pixels_filled, rows_mirrored, cancelled)`.
 #[allow(clippy::too_many_arguments)]
@@ -593,7 +562,7 @@ mod tests {
         };
 
         let mut btrace_buf = vec![FractalSample::default(); width * height];
-        let (evaluated, filled, mirrored) = render_boundary_trace(
+        let (evaluated, filled, mirrored, _) = render_boundary_trace_inner(
             width,
             height,
             &x_offsets,
@@ -602,6 +571,9 @@ mod tests {
             &eval,
             false,
             &mut btrace_buf,
+            &mut BtraceScratch::default(),
+            None,
+            None,
         );
 
         assert!(

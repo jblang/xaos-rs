@@ -398,14 +398,7 @@ fn saved_files_keep_their_description() {
         author: Some("Tester".to_string()),
         description: Some("žluťoučký\nkůň".to_string()),
     };
-    let path = std::env::temp_dir().join(format!("xaos-rs-scene-{}.xaos", std::process::id()));
-    save_scene(
-        &path,
-        &SceneFile::from_session_state(everything_changed(), meta.clone()),
-    )
-    .unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    std::fs::remove_file(&path).unwrap();
+    let text = SceneFile::from_session_state(everything_changed(), meta.clone()).to_json();
     assert!(is_position(&text));
     assert_eq!(SceneFile::from_json(&text).unwrap().meta, meta);
 }

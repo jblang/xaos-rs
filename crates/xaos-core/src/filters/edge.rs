@@ -27,7 +27,7 @@
 use crate::palette::{pack_rgb, TrueColor};
 use crate::zoom::WorkerPool;
 
-use super::{compute_log_height_plane, EdgeConfig, EdgeMode, FilterId, SampleBufferView, SampleFilter};
+use super::{compute_log_height_plane, EdgeConfig, EdgeMode, SampleBufferView, SampleFilter};
 
 pub struct EdgeFilter(pub EdgeConfig);
 
@@ -155,10 +155,6 @@ impl EdgeFilter {
 }
 
 impl SampleFilter for EdgeFilter {
-    fn id(&self) -> FilterId {
-        FilterId::Edge
-    }
-
     fn apply_samples(
         &self,
         src: &SampleBufferView<'_>,

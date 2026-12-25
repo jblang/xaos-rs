@@ -27,7 +27,7 @@
 use crate::palette::{pack_rgb, unpack_rgb, TrueColor};
 use crate::zoom::WorkerPool;
 
-use super::{FilterId, ImageFilter, MotionBlurConfig};
+use super::{ImageFilter, MotionBlurConfig};
 
 /// The channels as stored, without converting them to linear light, because XaoS blends them so.
 #[inline(always)]
@@ -347,10 +347,6 @@ impl MotionBlurFilter {
 }
 
 impl ImageFilter for MotionBlurFilter {
-    fn id(&self) -> FilterId {
-        FilterId::MotionBlur
-    }
-
     fn reset(&mut self) {
         self.initialized = false;
         self.last_src.clear();

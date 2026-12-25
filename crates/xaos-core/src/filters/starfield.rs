@@ -29,7 +29,7 @@
 use crate::palette::{pack_rgb, TrueColor};
 use crate::zoom::WorkerPool;
 
-use super::{FilterId, SampleBufferView, SampleFilter, StarfieldConfig};
+use super::{SampleBufferView, SampleFilter, StarfieldConfig};
 
 /// Exact 16-entry `mkstarfieldpalette` LUT from `XaoS/src/util/palette.cpp`:
 /// odd indices are `(i*4, i*4, i*16)` (blue tint), even indices are `(i*16, i*16, i*16)` (white/gray),
@@ -64,10 +64,6 @@ fn splitmix64(mut z: u64) -> u64 {
 }
 
 impl SampleFilter for StarfieldFilter {
-    fn id(&self) -> FilterId {
-        FilterId::Starfield
-    }
-
     fn apply_samples(
         &self,
         src: &SampleBufferView<'_>,

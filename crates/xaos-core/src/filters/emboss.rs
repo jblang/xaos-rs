@@ -26,7 +26,7 @@ use crate::palette::{pack_rgb, TrueColor};
 use crate::zoom::WorkerPool;
 
 use super::edge::is_xaos_edge;
-use super::{EdgeConfig, EdgeMode, EmbossConfig, FilterId, SampleBufferView, SampleFilter};
+use super::{EdgeConfig, EdgeMode, EmbossConfig, SampleBufferView, SampleFilter};
 
 /// XaoS draws the fractal with a palette of 8 entries, so there are 7 outside heights.
 const HEIGHTS: u32 = 7;
@@ -128,10 +128,6 @@ impl EmbossFilter {
 }
 
 impl SampleFilter for EmbossFilter {
-    fn id(&self) -> FilterId {
-        FilterId::Emboss
-    }
-
     fn apply_samples(
         &self,
         src: &SampleBufferView<'_>,

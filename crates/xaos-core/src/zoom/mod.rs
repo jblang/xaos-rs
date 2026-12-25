@@ -344,30 +344,10 @@ impl ZoomEngine {
     /// Supersamples high-contrast boundary pixels (`Adaptive`) or the full frame
     /// (`Ssaa2x2` / `Ssaa4x4`) in linear RGB using the engine's active formula,
     /// perturbation orbit, exact rotation, palette, and coloring specification.
-    pub fn supersample_pixels(
-        &self,
-        rect: &ComplexRect,
-        config: &crate::filters::AntialiasConfig,
-        out_pixels: &mut [TrueColor],
-    ) -> crate::filters::AntialiasStats {
-        self.supersample_pixels_cancellable(rect, config, out_pixels, None)
-    }
-
-    /// Like [`Self::supersample_pixels`], checking `cancel` cooperatively so shutdown
-    /// and hard invalidations abort promptly instead of blocking across full-frame SSAA.
-    pub fn supersample_pixels_cancellable(
-        &self,
-        rect: &ComplexRect,
-        config: &crate::filters::AntialiasConfig,
-        out_pixels: &mut [TrueColor],
-        cancel: Option<&AtomicBool>,
-    ) -> crate::filters::AntialiasStats {
-        let mut mask = Vec::new();
-        self.supersample_pixels_with_mask(rect, config, out_pixels, &mut mask, cancel)
-    }
-
-    /// Like [`Self::supersample_pixels_cancellable`], reusing `mask_buf` for the Adaptive AA
-    /// edge mask across frames.
+    ///
+    /// `mask_buf` holds the `Adaptive` edge mask and is reused across frames. `cancel` is checked
+    /// cooperatively, so shutdown and hard invalidations abort promptly instead of blocking
+    /// across full-frame SSAA.
     pub fn supersample_pixels_with_mask(
         &self,
         rect: &ComplexRect,
@@ -571,11 +551,6 @@ impl ZoomEngine {
             pixels_supersampled,
             total_pixels: len,
         }
-    }
-
-    #[inline(always)]
-    pub fn exact_rotation_rad(&self) -> f64 {
-        self.exact_rotation_rad
     }
 
     /// Sets exact analytic rotation (in radians) applied inside [`PixelEvaluator`] before

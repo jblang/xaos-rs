@@ -263,7 +263,7 @@ About 400 lines (reported):
 - **`filters/mod.rs`, `stereogram.rs` (70):** `SampleBufferView` built inline eight times next to a helper that could take sizes.
 - **`fractal/tests.rs` (180):**
   - `simd_4_pixels_matches_scalar_grid` (lines 34 to 66) is covered by `mandelbrot_groups_detect_cycles_like_single_points` and `single_points_match_groups_at_any_iteration_limit`.
-  - The lane half of `all_32_formulas_marked_implemented_and_simd_matches_scalar` (592 to 648) is covered by `single_points_match_groups_at_any_iteration_limit`. Move its smooth-fraction range check there.
+  - The lane half of `simd_matches_scalar_for_all_32_formulas` (592 to 648) is covered by `single_points_match_groups_at_any_iteration_limit`. Move its smooth-fraction range check there.
   - `phase1_deep_zoom_1e200_general_formulas_match_bigfixed` (1593 to 1643) becomes four rows of `perturbation_and_bla_match_bigfixed` (1144 to 1247).
   - Nine `FractalSpec` literals can use one helper.
   - Keep `xaos_reference_parity_all_32_formulas`: its closures are independent oracles.
