@@ -571,7 +571,7 @@ mod tests {
             ..Default::default()
         };
         let cancel = AtomicBool::new(false);
-        assert!(TiledRenderer::new(&deep_scene("sin(z-1)^2+c+1"), &options, &cancel).is_err());
+        assert!(TiledRenderer::new(&deep_scene("tan(z-1)^2+c+1"), &options, &cancel).is_err());
 
         let scene = deep_scene("(z-1)^2+c+1");
         let renderer = TiledRenderer::new(&scene, &options, &cancel).unwrap();

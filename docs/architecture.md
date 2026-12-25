@@ -82,7 +82,7 @@ The [plan](plans/user-formula-compiler.md) covers native code and faster deep zo
 | [formula_compiler/math.rs](../crates/xaos-core/src/formula_compiler/math.rs) | The only definition of each complex operation, shared by folding and evaluation. The browser build switches to faster versions of most functions. |
 | [formula_compiler/real.rs](../crates/xaos-core/src/formula_compiler/real.rs) | Vectorized `exp`, `ln`, sine, cosine, hyperbolic functions and arctangent for the browser build. |
 | [formula_compiler/vm.rs](../crates/xaos-core/src/formula_compiler/vm.rs) | Register interpreter for one point, four or eight, without allocation during evaluation. |
-| [formula_compiler/taylor.rs](../crates/xaos-core/src/formula_compiler/taylor.rs) | `TaylorProgram`, which computes a formula and its expansion coefficients in `BigFixed` for deep zoom, cut into polynomials at each quotient, real part and fold. |
+| [formula_compiler/taylor.rs](../crates/xaos-core/src/formula_compiler/taylor.rs) | `TaylorProgram`, which computes a formula and its expansion coefficients in `BigFixed` for deep zoom, cut into polynomials at each quotient, function, real part and fold. |
 | [formula_compiler/error.rs](../crates/xaos-core/src/formula_compiler/error.rs) | Errors with a kind and a source range. |
 
 #### `fractal/kernels/`: formula kernel families

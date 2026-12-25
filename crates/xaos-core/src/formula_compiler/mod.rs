@@ -41,6 +41,7 @@ mod vm;
 
 pub use error::{FormulaError, FormulaErrorKind, FormulaField};
 pub use math::Complex;
+pub(crate) use math::{exp_rest, sin_cos_rests};
 pub(crate) use vm::limited;
 pub use vm::{Lanes, OrbitEnd};
 
@@ -150,8 +151,8 @@ impl UserFormula {
     }
 
     /// True if perturbation can draw the formula beyond the depth of `f64`. It must be a
-    /// polynomial in `z` and `c`, but can also take real parts and their absolute values, and
-    /// divide.
+    /// polynomial in `z` and `c`, but can also take real parts and their absolute values,
+    /// divide, and use `exp`, `sin`, `cos`, `sinh` and `cosh`.
     pub fn supports_deep_zoom(&self) -> bool {
         self.deep_zoom
     }

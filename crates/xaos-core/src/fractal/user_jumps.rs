@@ -263,7 +263,7 @@ struct Bounds {
     /// What a linear map leaves out.
     dropped: f64,
     /// The largest share of its distance that a pixel moves toward a fold. For a pole, half
-    /// of the distance.
+    /// of the distance. For the operand of a function, its difference.
     toward_fold: f64,
 }
 
@@ -372,7 +372,7 @@ impl FoldJump {
                     continue;
                 }
                 // It has no linear part.
-                Cut::QuotientRest(_) => continue,
+                Cut::QuotientRest(_) | Cut::ExpRest | Cut::SinRest | Cut::CosRest => continue,
                 _ => {}
             }
             let inner = cut.part(re, im);
@@ -439,6 +439,17 @@ impl FoldJump {
                 } else {
                     (rest, rest)
                 };
+            }
+            // Bounds for differences up to 1/2.
+            let rest = match cut {
+                Cut::ExpRest => Some(0.83 * size * size),
+                Cut::SinRest => Some(0.19 * size * size * size),
+                Cut::CosRest => Some(0.57 * size * size),
+                _ => None,
+            };
+            if let Some(rest) = rest {
+                toward_fold = toward_fold.max(size);
+                (size, dropped) = (rest, rest);
             }
             if cut.is_fold() {
                 toward_fold = toward_fold.max(size / cut.part(re, im).abs());

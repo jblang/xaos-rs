@@ -345,7 +345,7 @@ For step 6, `xaos-rs` has never run on the Intel or AMD machine. Run `./dev doct
 3. **Folds:** Test shifted fold axes in a prototype first, then add `re`, `im` and absolute values with two-by-two skip tables.
 4. **More functions:** Extend `BigFixed` to division and the functions in the last step of the table.
 
-Steps 1–3 and the division of step 4 are done, see [results](#results). `exp`, `sin`, `cos`, `sinh` and `cosh` are next. Neither needs rescaling to reach `1e-250`. An initial value with a fold or a denominator that varies, and `abs` of a complex value have no deep zoom.
+All four steps are done, see [results](#results). Neither needs rescaling to reach `1e-250`. An initial value with a fold or a denominator that varies, and `abs` of a complex value have no deep zoom.
 
 **Done when** a typed `z^2+c` and Burning Ship match the built-in versions at `1e-180`, and unsuitable formulas are refused rather than drawn wrongly. Native code for the difference formulas is [autodiff phase 4](autodiff-perturbation-compiler.md#phased-implementation-roadmap).
 
@@ -793,6 +793,18 @@ Tests compare nine views on fold lines at 1e-18 and 3e-45 with exact arithmetic.
 - **Refused:** a negative power with an initial value of 0, because zero to a negative power is defined as zero, and more than eight cuts. A division counts as two.
 - **Still at `f64` depth:** Newton's method. Its orbits converge, but typed formulas only test for escape.
 - **Not tested:** Julia sets with division deeper than `f64`. Distance estimation doesn't cover division yet.
+
+**Phase 3, step 4, functions (2026-12-24):** `exp`, `sin`, `cos`, `sinh` and `cosh` work in deep views. Each splits its difference into a polynomial part, combined in high precision, and remainders without a linear part, as division does. `sinh` and `cosh` are the sine and cosine of $iW$.
+
+- **Accuracy:** ten views of ten formulas at 7e-21 and 5e-51 match exact arithmetic. One step near a critical point keeps a relative error below 1e-14 for eight formulas in $z$ and three in $c$. The high-precision functions match 60 digits from Python's `decimal` module.
+- **Known limit:** in a view of `z^2+exp(-1/z)*c`, 1 of 64 pixels was wrong, even without skips. Its orbit comes within about 1e-19 of the pole, where the angle of $z$ decides between zero and infinity. A difference to a distant reference can't resolve that in `f64`. Each step before was accurate to 1e-13.
+- **High-precision speed:** the first version, with complex series, took 19 s for the comparison with exact arithmetic. Real series, with sine and cosine calculated together, took 2.6 s.
+- **Needless redraws (all typed formulas):** `sin` and `cos` views first took 1.8 and 6.5 s per zoomed frame at 1600×1000. A frame was drawn up to three times, because any pixel that reached the end of an escaping reference asked for another one, and in chaotic views some pixel always does. No longer asking for that reason alone changed nothing, because a few pixels still ran a quarter longer than the reference. Now only a pixel that never escapes, or one that runs four times as long, asks. Zoomed frames take 35 and 119 ms, and those of the typed Burning Ship at 3e-45 take 13 ms instead of 308.
+- **Outliving is harmless:** with references that most pixels outlive, all stable pixels of five formulas still match exact arithmetic. This may also remove the long stall noted in step 3, which wasn't tried again.
+- **Other times:** `c*exp(z)` at 5e-51 and `z^2+sinh(c*z)/4+c` at 7e-21 took 17–23 ms per zoomed frame and 0.7–0.9 s for a full one. Division and folds didn't get slower beyond the noise.
+- **Fast zooms fall behind:** the maintainer tried a script that zooms into `c*sin(z)`, `cos(z)+c` and `c*exp(z)` in 30 seconds each, and the picture couldn't keep up. A simulation of the app at 1600×1000 showed about 50 fps, but no frame was finished in its 20 ms from 1e-6 on, so already in `f64`. `c*sin(z)` got 35,000 new pixels per frame there and 23,000 in deep views. These views were chosen for their longest orbits, a hard case. At 1e20 in 75 seconds `c*sin(z)` finished nearly every frame down to 1e-9, where the simulation ended. At 1e50 in 90 seconds `c*exp(z)` did so down to 1e-10, and then left 34–40% unfinished down to 1e-20. The maintainer ran a script at those speeds, to 1e-20 and 1e-25: acceptable, but it still falls somewhat behind.
+- **Tried without gain:** evaluating the functions of distant pixels with the compiler's own four-lane versions made deep frames 20–50% slower than the system library of an Apple M3. It was removed. It may still help in the browser, where that library is slower.
+- **Precision that is left out:** where the first and second derivative both vanish, as in `cos(z)+z^2/2` at 0, the second-order terms cancel in `f64` and cost digits. Not tested.
 
 ## Merging the branch
 

@@ -770,6 +770,28 @@ impl BigFixed {
         self.normalize_sign();
     }
 
+    /// Divides `self` by a small number in place, and rounds toward zero.
+    pub fn div_small_in_place(&mut self, divisor: u64) {
+        let mut rest = 0u128;
+        for limb in self.limbs.iter_mut().rev() {
+            let part = rest << 64 | u128::from(*limb);
+            *limb = (part / u128::from(divisor)) as u64;
+            rest = part % u128::from(divisor);
+        }
+        self.normalize_sign();
+    }
+
+    /// Divides `self` by `2^bits` in place, and rounds toward zero.
+    pub fn shr_in_place(&mut self, bits: u32) {
+        let (whole, bits) = ((bits / 64) as usize, bits % 64);
+        for i in 0..self.limbs.len() {
+            let at = |i: usize| self.limbs.get(i).copied().unwrap_or(0);
+            let (low, high) = (at(i + whole), at(i + whole + 1));
+            self.limbs[i] = ((u128::from(high) << 64 | u128::from(low)) >> bits) as u64;
+        }
+        self.normalize_sign();
+    }
+
     #[inline(always)]
     fn normalize_sign(&mut self) {
         if self.limbs.iter().all(|&w| w == 0) {
@@ -1073,7 +1095,13 @@ mod tests {
 
         // to_f64 precision at f = 17..=20 including subnormals around 2^-1024
         for f in 17..=20 {
-            for &v in &[1e-100, 1e-250, 2.0_f64.powi(-1024), f64::MIN_POSITIVE, 1e-315] {
+            for &v in &[
+                1e-100,
+                1e-250,
+                2.0_f64.powi(-1024),
+                f64::MIN_POSITIVE,
+                1e-315,
+            ] {
                 let bf = BigFixed::from_f64(v, f);
                 let rt = bf.to_f64();
                 let rel_err = if v > 0.0 { ((rt - v) / v).abs() } else { 0.0 };
@@ -1196,7 +1224,10 @@ mod tests {
             a.square_into(&mut got_sq);
             a.mul_into(&a, &mut got_aa);
             assert_eq!(got_sq.neg, got_aa.neg, "sq vs aa sign mismatch at f={f}");
-            assert_eq!(got_sq.limbs, got_aa.limbs, "sq vs aa limb mismatch at f={f}");
+            assert_eq!(
+                got_sq.limbs, got_aa.limbs,
+                "sq vs aa limb mismatch at f={f}"
+            );
             let exp_sq = ref_mul(&a, &a, f);
             assert_within_1ulp(&got_sq, &exp_sq, f, "sq");
 

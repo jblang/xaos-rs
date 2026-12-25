@@ -64,7 +64,7 @@ flowchart TD
 
 Given `pixel_step = width_complex / width_pixels`:
 
-- **Perturbation eligibility:** Supported for 8 polynomial/folded formulas (`Mandel`, `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `Mbar`, `BurningShip`) and for user formulas made of polynomials, quotients, real parts and folds, in both Parameter and Julia modes on the untransformed `mu` plane with zero initial-value offset ($z_0 = 0$ in Parameter mode).
+- **Perturbation eligibility:** Supported for 8 polynomial/folded formulas (`Mandel`, `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `Mbar`, `BurningShip`) and for user formulas made of polynomials, quotients, `exp`, `sin`, `cos`, `sinh`, `cosh`, real parts and folds, in both Parameter and Julia modes on the untransformed `mu` plane with zero initial-value offset ($z_0 = 0$ in Parameter mode).
 - **Standard `f64` regime** (`pixel_step >= 1e-13`, unless forced or unsupported): Keeps roughly 225 ULPs/pixel of mantissa margin for $|c| \le 2$.
 - **Unscaled perturbation regime** (`pixel_step < 1e-13` and `half_width >= 1e-130`): Evaluates `f64` deltas $\delta z, \delta c$ around a high-precision reference orbit; periodicity checking is disabled.
 - **Rescaled perturbation regime** (`half_width < 1e-130`, down to span `1e-250`): Tracks scaled deltas $u = \delta z / s$ with $`s = \max(\mathrm{half\_width}, 10^{-260})`$ to avoid `f64` underflow.
@@ -438,6 +438,14 @@ $$\delta q = P + r, \qquad P = \frac{\delta N - Q\,\delta D}{D}, \qquad r = -\fr
 
 $P$ is a polynomial whose coefficients join those of the other values in `BigFixed`, and $r$ has no linear part. Reciprocals use Newton's method. The reference orbit ends where a denominator is zero or a quotient is too large.
 
+Functions work the same way. With $\delta w$ for the difference of the operand $W$, each difference has a polynomial part, combined in `BigFixed`, and new variables without a linear part:
+
+$$\delta \exp(W) = E\,(\delta w + r), \qquad r = e^{\delta w} - 1 - \delta w$$
+
+$$\delta \sin(W) = C\,(\delta w + s) - S\,k, \qquad \delta \cos(W) = -S\,(\delta w + s) - C\,k, \qquad s = \sin \delta w - \delta w, \qquad k = 1 - \cos \delta w$$
+
+Here $E$, $S$ and $C$ are the exponential, sine and cosine of $W$. The pixel loop takes $r$, $s$ and $k$ from short series if $\delta w$ is small, so that they keep their digits. `sinh` and `cosh` are the sine and cosine of $iW$. `BigFixed` values use the power series after halving the operand many times, and then square or double the result as often. The reference orbit ends where a value would be above $2^{59}$ or an angle above $10^6$.
+
 ### Zhuoran rebasing and Julia-mode cancellation avoidance
 
 When the delta outweighs the true iterate, relative error explodes (producing classic perturbation "glitches"). Zhuoran rebasing avoids secondary reference orbits by resetting back to `ref_idx = 0`:
@@ -543,6 +551,7 @@ Each step bounds the size of every cut's difference and of the terms that the ma
 - **Error:** the omitted terms stay below a relative $10^{-7}$, measured against the direction in which $A$ stretches $\delta z$ least. A step whose $A$ flattens a direction has no jump.
 - **Folds:** the value inside each fold can't change sign.
 - **Poles:** a denominator changes by at most half of its size.
+- **Functions:** the operand changes by at most 1/2, so $r$, $s$ and $k$ have simple bounds.
 - **Bailout:** the pixel stays inside.
 
 Joining two jumps multiplies the matrices, which adds no error, so only the radii shrink.
@@ -555,6 +564,10 @@ Deep views of typed formulas leave out the rest of an orbit that surely repeats,
 - **Returns to the start:** a pixel that re-centers with the same $\delta z$ as at an earlier return takes the same steps again.
 
 Whole cycles are then skipped, so the last value and the colors stay the same.
+
+### Pixels that outlive the reference
+
+When the reference escapes first, a pixel goes on from the start of the reference. For typed formulas that changes it no more than a tiny move does. The frame is only drawn again with another reference if a pixel never escapes, or runs at least four times as long. In chaotic views some pixels always run a little longer, whichever reference is used.
 
 ### Reference orbit selection and exhaustion criterion
 

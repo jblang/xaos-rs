@@ -489,6 +489,94 @@ fn system_call(function: Function, z: Complex) -> Complex {
     }
 }
 
+/// Below this size the series of [`exp_rest`] and [`sin_cos_rests`] are exact to the last
+/// digits.
+const SERIES_LIMIT: f64 = 1.0 / 64.0;
+
+#[inline(always)]
+fn are_small<const L: usize>(w: Lanes<L>) -> bool {
+    // Not a number isn't small.
+    (0..L).all(|i| w.re[i].abs() < SERIES_LIMIT && w.im[i].abs() < SERIES_LIMIT)
+}
+
+/// `1 + k0 w (1 + k1 w (1 + ...))`.
+#[inline(always)]
+fn series<const L: usize>(w: Lanes<L>, factors: &[f64]) -> Lanes<L> {
+    let mut sum = Lanes::splat(Complex::ONE);
+    for &k in factors.iter().rev() {
+        sum = sum.zip(w, |sum, w| Complex::ONE.add(sum.mul(w).scale(k)));
+    }
+    sum
+}
+
+/// `e^w - 1 - w`, which keeps its digits near zero.
+#[inline(always)]
+pub(crate) fn exp_rest<const L: usize>(w: Lanes<L>) -> Lanes<L> {
+    if !are_small(w) {
+        return large_exp_rest(w);
+    }
+    let sum = series(w, &[1.0 / 3.0, 0.25, 0.2, 1.0 / 6.0, 1.0 / 7.0, 0.125]);
+    w.zip(sum, |w, sum| w.square().scale(0.5).mul(sum))
+}
+
+/// Each lane gives the same result as on its own.
+#[inline(never)]
+fn large_exp_rest<const L: usize>(w: Lanes<L>) -> Lanes<L> {
+    w.map(|w| {
+        if are_small(Lanes::<1>::splat(w)) {
+            return exp_rest(Lanes::<1>::splat(w)).get(0);
+        }
+        let ((sin, cos), (half, _)) = (w.im.sin_cos(), (0.5 * w.im).sin_cos());
+        Complex::new(
+            w.re.exp_m1() * cos - 2.0 * half * half - w.re,
+            w.re.exp() * sin - w.im,
+        )
+    })
+}
+
+/// `sin(w) - w` and `1 - cos(w)`, which keep their digits near zero.
+#[inline(always)]
+pub(crate) fn sin_cos_rests<const L: usize>(w: Lanes<L>) -> [Lanes<L>; 2] {
+    if !are_small(w) {
+        return large_sin_cos_rests(w);
+    }
+    let square = w.map(Complex::square);
+    let sin = series(square, &[-1.0 / 20.0, -1.0 / 42.0, -1.0 / 72.0]);
+    let cos = series(
+        square,
+        &[-1.0 / 12.0, -1.0 / 30.0, -1.0 / 56.0, -1.0 / 90.0],
+    );
+    let cube = w.zip(square, |w, square| w.mul(square).scale(-1.0 / 6.0));
+    [
+        cube.zip(sin, Complex::mul),
+        square.zip(cos, |square, cos| square.scale(0.5).mul(cos)),
+    ]
+}
+
+#[inline(never)]
+fn large_sin_cos_rests<const L: usize>(w: Lanes<L>) -> [Lanes<L>; 2] {
+    let mut out = [Lanes::ZERO; 2];
+    for lane in 0..L {
+        let w = w.get(lane);
+        let rests = if are_small(Lanes::<1>::splat(w)) {
+            sin_cos_rests(Lanes::<1>::splat(w)).map(|v| v.get(0))
+        } else {
+            let half = w.scale(0.5);
+            let ((sin, cos), sinh) = (half.re.sin_cos(), half.im.sinh());
+            let cosh = half.im.cosh();
+            let (s, c) = (
+                Complex::new(sin * cosh, cos * sinh),
+                Complex::new(cos * cosh, -(sin * sinh)),
+            );
+            [s.mul(c).scale(2.0).sub(w), s.square().scale(2.0)]
+        };
+        for (out, v) in out.iter_mut().zip(rests) {
+            out.set(lane, v);
+        }
+    }
+    out
+}
+
 /// Not inlined, so that each interpreter variant shares one copy.
 #[inline(never)]
 fn fast_pow<const L: usize>(a: Lanes<L>, b: Lanes<L>) -> Lanes<L> {
@@ -571,6 +659,42 @@ mod tests {
         Function::Atan,
         Function::Acot,
     ];
+
+    #[test]
+    fn small_differences_of_functions_keep_their_digits() {
+        // The whole series, which is accurate up to about 1.
+        let sum = |w: Complex, first: u32, every: usize, signs: bool| {
+            let mut term = Complex::ONE;
+            (1..first).for_each(|n| term = term.mul(w).scale(1.0 / f64::from(n)));
+            let mut terms = Vec::new();
+            for n in first..first + 30 {
+                term = term.mul(w).scale(1.0 / f64::from(n));
+                terms.push(term);
+            }
+            let terms = terms.iter().step_by(every).enumerate().rev();
+            terms.fold(Complex::ZERO, |sum, (i, t)| {
+                sum.add(t.scale(if signs && i % 2 == 1 { -1.0 } else { 1.0 }))
+            })
+        };
+        for size in [1e-30, 1e-9, 1e-3, 0.0156, 0.0157, 0.1, 1.0] {
+            for turn in 0..12 {
+                let (sin, cos) = f64::from(turn).sin_cos();
+                let w = Complex::new(size * cos, size * sin);
+                let [s, c] = sin_cos_rests(Lanes::<1>::splat(w)).map(|v| v.get(0));
+                for (got, expected) in [
+                    (exp_rest(Lanes::<1>::splat(w)).get(0), sum(w, 2, 1, false)),
+                    (s, sum(w, 3, 2, true).neg()),
+                    (c, sum(w, 2, 2, true)),
+                ] {
+                    let error = got.sub(expected).norm_sqr().sqrt();
+                    // Close to the limit of the series, subtracting `w` costs a few digits.
+                    let allowed = if size < 0.0157 { 1e-15 } else { 1e-11 };
+                    let relative = error / expected.norm_sqr().sqrt();
+                    assert!(relative < allowed, "{size} {turn}: {relative:e}");
+                }
+            }
+        }
+    }
 
     /// Every combination of parts, four at a time.
     fn points() -> impl Iterator<Item = Lanes<4>> {

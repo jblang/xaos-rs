@@ -29,13 +29,13 @@ use crate::bigfixed::BigFixed;
 use crate::formula_compiler::taylor::{
     Cut, Differences, TaylorMachine, TaylorProgram, Term, MAX_CUTS, MAX_C_DEGREE,
 };
-use crate::formula_compiler::{limited, Complex, Lanes, UserFormula};
+use crate::formula_compiler::{exp_rest, limited, sin_cos_rests, Complex, Lanes, UserFormula};
 use crate::palette::{AuxSample, FractalSample};
 
 use super::bla::PerturbFormula;
 use super::kernels::distance_in_pixels;
 use super::orbit::ReferenceOrbit;
-use super::perturbation::{diffabs, outlived_escaped_ref, PerturbationEvaluator};
+use super::perturbation::{diffabs, PerturbationEvaluator};
 use super::user_jumps::{FoldJump, JumpTable};
 
 /// A formula that can have a reference orbit.
@@ -465,6 +465,10 @@ impl UserOrbit {
         let powers = &constants.powers;
         if CUTS != NO_CUTS {
             for (i, piece) in before.iter().enumerate() {
+                if CUTS == ANY_CUTS && piece.cut == Some(Cut::CosRest) {
+                    // Calculated together with the sine.
+                    continue;
+                }
                 let v = if piece.is_dz {
                     dz
                 } else {
@@ -476,6 +480,14 @@ impl UserOrbit {
                     _ if CUTS == REAL_CUTS => {}
                     Cut::Denominator => {
                         cuts[i] = v;
+                        continue;
+                    }
+                    Cut::ExpRest => {
+                        cuts[i] = exp_rest(v);
+                        continue;
+                    }
+                    Cut::SinRest => {
+                        [cuts[i], cuts[i + 1]] = sin_cos_rests(v);
                         continue;
                     }
                     Cut::Quotient(d) | Cut::QuotientRest(d) => {
@@ -627,7 +639,6 @@ struct Pixel {
     iterations: u32,
     /// `|z|²` one step earlier, once there was one.
     previous: Option<f64>,
-    hit_end: bool,
     slope: Complex,
     /// Difference of the point from that of the reference.
     d: Complex,
@@ -691,7 +702,6 @@ impl PerturbationEvaluator<'_> {
             at: 0,
             iterations: 0,
             previous: None,
-            hit_end: false,
             slope: Complex::real(pixel_step),
             d,
             powers: [Complex::ZERO; MAX_C_DEGREE + 1],
@@ -741,14 +751,14 @@ impl PerturbationEvaluator<'_> {
             // Not a number counts as escaped.
             let inside = norm_sqr < self.bailout_sq;
             if pixel.iterations >= self.max_iterations || !inside {
-                let hit_end = pixel.hit_end;
                 return Err(PixelEnd {
                     iterations: pixel.iterations,
                     z,
                     norm_sqr,
                     previous_norm_sqr: pixel.previous.unwrap_or(norm_sqr),
-                    outlived: !user.truncated
-                        && outlived_escaped_ref(orbit.escaped, last, pixel.iterations, hit_end),
+                    outlived: orbit.escaped
+                        && !user.truncated
+                        && self.needs_longer_reference(last, pixel.iterations),
                     slope: pixel.slope,
                 });
             }
@@ -757,7 +767,6 @@ impl PerturbationEvaluator<'_> {
             let [re, im] = orbit.z_minus_z0[pixel.at];
             let from_start = Complex::new(re + pixel.dz.re, im + pixel.dz.im);
             if pixel.at == last || size(from_start) < size(pixel.dz) {
-                pixel.hit_end |= pixel.at == last && orbit.escaped;
                 pixel.dz = from_start;
                 pixel.at = 0;
                 pixel.check_at = user.cycle.map_or(usize::MAX, |cycle| cycle.start);
@@ -853,6 +862,20 @@ impl PerturbationEvaluator<'_> {
         pixel.checked_dz = on_time.then_some(pixel.dz);
         pixel.check_at = start + (pixel.at + 1 - start).next_multiple_of(between);
         false
+    }
+
+    /// Whether a pixel is worth drawing the frame again with another reference, after this one
+    /// escaped. Going on from the start of the reference changes a pixel no more than a tiny
+    /// move does, so this is only about speed. In chaotic views some pixels always outlive
+    /// the reference, whichever it is. A pixel that never escapes makes one that lasts.
+    fn needs_longer_reference(&self, last: usize, iterations: u32) -> bool {
+        let last = last as u32;
+        let factor = if iterations >= self.max_iterations {
+            1
+        } else {
+            4
+        };
+        iterations >= last.saturating_add(32).saturating_mul(factor)
     }
 
     /// No jump works for a difference of this size or more.
@@ -1182,7 +1205,10 @@ pub(super) fn exact_iterations(
         if !inside {
             return Some(step);
         }
-        machine.run((&z.0, &z.1), c).then_some(())?;
+        if !machine.run((&z.0, &z.1), c) {
+            // Such large values escape.
+            return Some(step + 1);
+        }
         z.0.copy_from(machine.value().0);
         z.1.copy_from(machine.value().1);
     }
@@ -1295,9 +1321,10 @@ mod tests {
             wrong += usize::from(steps.evaluate_iterations(dx, dy).0 != expected);
             // In chaotic spots, one move alone can lead to the same count by chance.
             let moves = [1e-3, -1e-3, 1e-6, -1e-6];
-            if moves.iter().all(|m| exact(dx + step * m, dy) == expected) {
-                wrong += usize::from(jumps.evaluate_iterations(dx, dy).0 != expected);
-            }
+            wrong += usize::from(
+                jumps.evaluate_iterations(dx, dy).0 != expected
+                    && moves.iter().all(|m| exact(dx + step * m, dy) == expected),
+            );
         }
         (wrong, compared, kinds.len())
     }
@@ -1595,6 +1622,222 @@ mod tests {
     }
 
     #[test]
+    fn functions_match_exact_arithmetic() {
+        // The view of `cos(z)+c` has a tiny copy.
+        let views = [
+            (
+                "c*z*exp(-z)",
+                "1",
+                [
+                    "-0.3886334553472117322925239950309775",
+                    "1.5956031660962412115579543435940054",
+                ],
+                6.8e-21,
+            ),
+            (
+                "z^2*exp(z/(z+3))+c",
+                "0",
+                [
+                    "0.351670630468151438912059869622964",
+                    "0.0655503920291480654389802395461633",
+                ],
+                6.8e-21,
+            ),
+            (
+                "z^2+exp(c/(z-3))/2",
+                "0.1",
+                [
+                    "0.0282039841323097493170774585849226598541744969597356024774807543",
+                    "-1.1840903880385648238913381493913214951307658621747503448500336567",
+                ],
+                5.3e-51,
+            ),
+            (
+                "z^2+cos(z)/z+c",
+                "1",
+                [
+                    "-0.8626714529311381689120555535965301",
+                    "0.0934009792540221057274000222484012",
+                ],
+                6.8e-21,
+            ),
+            (
+                "cos(z)+c",
+                "0",
+                [
+                    "-1.5602856743912817150659543689484634",
+                    "0.7246391531538766955044169548587552",
+                ],
+                6.8e-21,
+            ),
+            (
+                "sin(z)*cos(2*z)+c",
+                "0.3",
+                [
+                    "-0.6574348102923929398219665072166755",
+                    "0.2410147538743789554007350376273169",
+                ],
+                6.8e-21,
+            ),
+            (
+                "z^2+sinh(c*z)/4+c",
+                "0.1",
+                [
+                    "0.3848664351220860308368258298298125",
+                    "0.2964196267680968707134523944473959",
+                ],
+                6.8e-21,
+            ),
+            (
+                "c*exp(z)",
+                "0",
+                [
+                    "1.405599534059824851595613802636303866604255796765900896661038713",
+                    "-1.1114843292877404892474371660457878741532370758034734124850859808",
+                ],
+                5.3e-51,
+            ),
+            (
+                "c*sin(z)",
+                "1.5707963267948966",
+                [
+                    "-0.6280257808894172066938481457231813747165077252626163921690022584",
+                    "0.9121663060034997656613016742145987817008064469314035149280901322",
+                ],
+                5.3e-51,
+            ),
+            (
+                "c*cosh(z)",
+                "0",
+                [
+                    "1.08721166571444748261211394693987889244768220426155807306381653",
+                    "0.4584168266669139226535389854936262226011145406226521280975568214",
+                ],
+                5.3e-51,
+            ),
+        ];
+        std::thread::scope(|scope| {
+            for (formula, initial, center, span) in views {
+                scope.spawn(move || {
+                    let (wrong, compared, kinds) =
+                        compare(formula, initial, None, center, span, 800, 100.0);
+                    assert_eq!(wrong, 0, "{formula} at {span:e}");
+                    assert!(compared > 60 && kinds > 5, "{formula}: {compared} {kinds}");
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn pixels_can_outlive_the_reference() {
+        // Pixels that reach the end of a reference which escapes go on from its start.
+        let views = [
+            (
+                "c*z*(1-z)",
+                "0.5",
+                [
+                    "1.163144056485146381033885417371740620219474581009907167369500758",
+                    "0.632263487372720213218857864178541520342377546646009650650734719",
+                ],
+                1.7e-25,
+            ),
+            (
+                "z^2+c+0.1*z^-2",
+                "0.5623413251903491",
+                [
+                    "-1.2980485334703047577857660445397847144955326701901901920447655",
+                    "0.25631275845440982091446695995069220299335519289088894148711212",
+                ],
+                1.4e-20,
+            ),
+            (
+                "cos(z)+c",
+                "0",
+                [
+                    "-1.5602856743912817150659543689484634",
+                    "0.7246391531538766955044169548587552",
+                ],
+                6.8e-21,
+            ),
+            (
+                "c*exp(z)",
+                "0",
+                [
+                    "1.405599534059824851595613802636303866604255796765900896661038713",
+                    "-1.1114843292877404892474371660457878741532370758034734124850859808",
+                ],
+                5.3e-51,
+            ),
+            (
+                "c*sin(z)",
+                "1.5707963267948966",
+                [
+                    "-0.8848455053714435334067940630592479",
+                    "-0.6157910280047346716636889663851595",
+                ],
+                6.8e-21,
+            ),
+        ];
+        const SIDE: usize = 8;
+        const MAX: u32 = 3000;
+        std::thread::scope(|scope| {
+            for (text, initial, center, span) in views {
+                scope.spawn(move || {
+                    let formula = compile(text, initial);
+                    let frac = BigFixed::required_frac_limbs(span);
+                    let [x, y] = center.map(|t| BigFixed::from_decimal_str(t, frac).unwrap());
+                    let step = span / SIDE as f64;
+                    let exact = |dx: f64, dy: f64| {
+                        exact_iterations(
+                            &formula,
+                            None,
+                            (&x.add_f64(dx), &y.add_f64(dy)),
+                            MAX,
+                            100.0,
+                        )
+                        .unwrap()
+                    };
+                    let mut grid: Vec<(f64, f64, u32)> = (0..SIDE * SIDE)
+                        .map(|i| {
+                            let at =
+                                |k: usize, part: f64| (k as f64 - SIDE as f64 / 2.0 + part) * step;
+                            let (dx, dy) = (at(i % SIDE, 0.37), at(i / SIDE, 0.41));
+                            (dx, dy, exact(dx, dy))
+                        })
+                        .collect();
+                    grid.sort_by_key(|p| p.2);
+                    // Most pixels stay inside longer than this one.
+                    let (rx, ry, count) = grid[8];
+                    let orbit = ReferenceOrbit::compute_for_formula(
+                        OrbitFormula::User(formula.clone()),
+                        &FractalMode::Parameter,
+                        &x.add_f64(rx),
+                        &y.add_f64(ry),
+                        MAX,
+                        100.0,
+                        None,
+                    )
+                    .unwrap();
+                    let pixels = PerturbationEvaluator::new(&orbit, rx, ry, 1.0, MAX, 100.0, None);
+                    let (mut wrong, mut longer) = (0, 0);
+                    for &(dx, dy, expected) in &grid {
+                        if expected > count {
+                            longer += 1;
+                            let moves = [1e-3, -1e-3, 1e-6, -1e-6];
+                            wrong += usize::from(
+                                pixels.evaluate_iterations(dx, dy).0 != expected
+                                    && moves.iter().all(|m| exact(dx + step * m, dy) == expected),
+                            );
+                        }
+                    }
+                    assert_eq!(wrong, 0, "{text}: {wrong} of {longer}");
+                    assert!(longer > 15, "{text}: {longer}");
+                });
+            }
+        });
+    }
+
+    #[test]
     fn stopping_on_cycles_does_not_change_pixels() {
         let magnet = "((z^2+c-1)/(2z+c-2))^2";
         // The reference settles on one value, on a cycle of three, or escapes. In the last
@@ -1658,6 +1901,14 @@ mod tests {
             ("z^2/2+8/z+c", [2.0, 0.0]),
             ("(z^2+3)/(z+1)+c", [1.0, 0.0]),
             ("1/z+1/(2-z)+c", [1.0, 0.0]),
+            ("exp(z)-z+c", [0.0, 0.0]),
+            ("c*z*exp(-z)", [1.0, 0.0]),
+            ("c*exp(1/z+z)", [1.0, 0.0]),
+            ("cos(z)+c", [0.0, 0.0]),
+            ("z-sin(z)+c", [0.0, 0.0]),
+            ("cosh(z)*c", [0.0, 0.0]),
+            ("(sinh(z)-z)*c", [0.0, 0.0]),
+            ("sin(z)^2+c*cos(z)^2", [0.0, 0.0]),
             (
                 "z^2+(1/z^2)*(z-c)*z^-1*(z+c)-z^2/z-1/z^2*z+c+2*z+(z-1)^2",
                 [1.0, 0.0],
@@ -1713,7 +1964,14 @@ mod tests {
     #[test]
     fn steps_near_critical_parameters_keep_their_digits() {
         // The slope of `c + 1 / c` is zero at 1.
-        for text in ["z^2+c+1/c", "z^2+(c^2+1)/c", "z^2+c*(1+c^-2)"] {
+        for text in [
+            "z^2+c+1/c",
+            "z^2+(c^2+1)/c",
+            "z^2+c*(1+c^-2)",
+            "z^2+c*exp(-c)",
+            "z^2+cos(c-1)",
+            "z*cosh(c-1)",
+        ] {
             let formula = compile(text, "0.5");
             for near in [1e-6, 1e-12, 1e-18] {
                 let real = |v: f64| BigFixed::from_f64(v, 6);
@@ -1767,6 +2025,8 @@ mod tests {
             ("abs(im(z^2)*re(c))+z^2+c", "0", Some([-0.4, 0.3])),
             ("z^2/(z+2)+c/(z-3)+c*z", "1", None),
             ("z^2+c/z+abs(re(1/z))/9", "", Some([-0.4, 0.3])),
+            ("z^2+exp(z)*c+sin(z*c)/3", "", None),
+            ("cosh(z)+c+abs(re(cos(z)))/9", "0", Some([-0.4, 0.3])),
         ] {
             let real = |v| BigFixed::from_f64(v, 4);
             let mode = match seed {
@@ -1825,6 +2085,9 @@ mod tests {
             ("z^2/(z+2)+c/(z-3)+c*z", "1", [0.3, 0.2]),
             ("0.3*z^2/(z^2+3)^2+rabs(1/(z-4))+c/9", "1", [0.3, 0.2]),
             ("re(z)^3/2+rabs(c*z)+0.3*z*im(c*z)+c^2", "c", [-0.3, 0.4]),
+            ("c*exp(z)+exp(c*z)/3", "0.2", [0.2, 0.3]),
+            ("sin(z)*cos(2*z)/2+c", "0.3", [0.2, 0.3]),
+            ("sinh(c*z)/2+rabs(cosh(z))/3+c", "0.3", [0.2, 0.3]),
         ] {
             let [x, y] = center.map(|v| BigFixed::from_f64(v, 4));
             let orbit = ReferenceOrbit::compute_for_formula(
@@ -1932,11 +2195,16 @@ mod tests {
             ("z^-2+c", ""),
             ("z^2+c/(c+1)", "0"),
             ("re(z)^8+im(z)^8+c", "0"),
+            ("sin(z)+c", "0"),
+            ("exp(-1/z)*c+z^2", "1"),
+            // Sine and cosine of the same value share their cuts.
+            ("sin(z)*cos(z)+exp(z)+cosh(z)*sinh(z)+cos(c)+sin(c)+c", "0"),
         ] {
             assert!(compile(formula, initial).supports_deep_zoom(), "{formula}");
         }
         for (formula, initial) in [
-            ("sin(z)+c", "0"),
+            ("tan(z)+c", "0"),
+            ("sin(z)+sin(2*z)+sin(3*z)+sin(4*z)+sin(5*z)+c", "0"),
             ("z^-2+c", "0"),
             ("z^2+c", "1/c"),
             ("1/z+1/(z+1)+1/(z+2)+1/(z+3)+1/(z+4)+c", "0"),
@@ -2199,6 +2467,9 @@ mod tests {
             ("((z^2+c-1)/(2z+c-2))^2", "0", false, 50),
             ("z^2+c/z", "1", false, 50),
             ("z^2+c/z", "1", true, 50),
+            ("c*exp(z)", "0", false, 50),
+            ("c*sin(z)", "1.5707963267948966", false, 50),
+            ("cosh(z)+c", "0", true, 50),
         ] {
             let mut spec = FractalSpec::for_formula(Formula::user(formula, initial).unwrap());
             spec.max_iterations = max;

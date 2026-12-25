@@ -41,7 +41,7 @@ pub struct FormulaEditor {
     error: Option<FormulaError>,
 }
 
-const NO_DEEP_ZOOM: &str = "This formula turns blocky past 1e13×. Only formulas made of +, −, ×, ÷, re, im, abs of real numbers and whole powers zoom deeper.";
+const NO_DEEP_ZOOM: &str = "This formula turns blocky past 1e13×. Only formulas made of +, −, ×, ÷, exp, sin, cos, sinh, cosh, re, im, abs of real numbers and whole powers zoom deeper.";
 
 impl FormulaEditor {
     /// Shows the editor. Call it only while a user formula is active.

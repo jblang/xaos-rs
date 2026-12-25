@@ -31,10 +31,15 @@
 //! combined in high precision, its difference is exactly `P / (D + dD)`. If other parts of
 //! the formula could cancel its slope, as in `z + 1 / z`, that isn't enough. Then `P / D`
 //! joins their polynomial, and only the rest, `-(P / D) dD / (D + dD)`, is a new variable.
+//!
+//! Functions work the same way. With `w` for the difference of the operand, the difference of
+//! `E = exp(W)` is `E (w + r)`, where only `r = exp(w) - 1 - w` is a new variable. Likewise
+//! `sin(W + w) = S + C (w + s) - S k` and `cos(W + w) = C - S (w + s) - C k`, with the new
+//! variables `s = sin(w) - w` and `k = 1 - cos(w)`.
 
-use crate::bigfixed::BigFixed;
+use crate::bigfixed::{BigFixed, MAX_FRAC_LIMBS};
 
-use super::ir::{FormulaIr, Input, Op};
+use super::ir::{FormulaIr, Function, Input, Op};
 use super::math::Complex;
 
 /// Highest power of `dc`, and most terms of any value. Larger formulas have no deep zoom.
@@ -42,6 +47,9 @@ pub const MAX_C_DEGREE: usize = 8;
 const MAX_TERMS: usize = 48;
 /// Values stay below this power of two, because `BigFixed` has one integer limb.
 const MAX_INTEGER_BITS: u32 = 60;
+
+/// `sin` and `cos` of larger numbers aren't computed, because they would lose digits.
+const LARGEST_ANGLE: f64 = 1e6;
 
 /// Most cuts in a formula.
 pub const MAX_CUTS: usize = 8;
@@ -71,6 +79,12 @@ pub enum Cut {
     Quotient(u8),
     /// `-p d / (D + d)`, with the denominator of this number.
     QuotientRest(u8),
+    /// `exp(w) - 1 - w`.
+    ExpRest,
+    /// `sin(w) - w`. Always comes right before the `CosRest` of the same polynomial.
+    SinRest,
+    /// `1 - cos(w)`.
+    CosRest,
 }
 
 impl Cut {
@@ -157,7 +171,7 @@ struct Product {
 
 #[derive(Clone, Debug)]
 enum Step {
-    /// Filled once, when the registers are created.
+    /// Filled once, when the registers are created, or by the next step.
     Constant,
     Z,
     C,
@@ -170,6 +184,22 @@ enum Step {
     Quotient(usize, usize),
     /// Zero, with the difference of a cut.
     Variable,
+    /// Without the value.
+    Difference(usize),
+    /// Only the value.
+    Exp(usize),
+    /// The value of the cosine, and that of the sine in the register before. The operand is
+    /// multiplied by `i` if the second field is set.
+    SinCos(usize, bool),
+}
+
+/// The registers that `sin` and `cos` of one operand share.
+#[derive(Clone, Copy, Debug)]
+struct Angle {
+    sin: usize,
+    cos: usize,
+    /// `sin(w)` and `1 - cos(w)` for the difference `w`. `None` if there is none.
+    change: Option<[usize; 2]>,
 }
 
 /// A formula prepared for evaluation with all its derivatives.
@@ -218,6 +248,8 @@ impl TaylorProgram {
             }
         }
         let can_cancel = slopes_that_can_cancel(&ir);
+        // By operand, and whether it is multiplied by `i`.
+        let mut angles: Vec<((usize, bool), Angle)> = Vec::new();
         let mut map: Vec<usize> = Vec::with_capacity(ir.values().len());
         for (id, (v, used)) in ir.values().iter().zip(used).enumerate() {
             let whole = !can_cancel[id];
@@ -254,6 +286,32 @@ impl TaylorProgram {
                     Some(whole) => p.cut(Cut::FoldIm, at(whole))?,
                     None => p.cut(Cut::FoldRe, at(a))?,
                 },
+                Op::Call(Function::Exp, a) => p.exp(at(a))?,
+                Op::Call(
+                    f @ (Function::Sin | Function::Cos | Function::Sinh | Function::Cosh),
+                    a,
+                ) => {
+                    // `cosh(w) = cos(i w)`, and `sinh(w) = -i sin(i w)`.
+                    let turned = matches!(f, Function::Sinh | Function::Cosh);
+                    let key = (at(a), turned);
+                    let angle = match angles.iter().find(|(k, _)| *k == key) {
+                        Some((_, angle)) => *angle,
+                        None => {
+                            let angle = p.angle(key.0, turned)?;
+                            angles.push((key, angle));
+                            angle
+                        }
+                    };
+                    match f {
+                        Function::Sin => p.sin(angle)?,
+                        Function::Sinh => {
+                            let sin = p.sin(angle)?;
+                            let turn_back = p.constant(Complex::new(0.0, -1.0), false)?;
+                            p.mul(turn_back, sin)?
+                        }
+                        _ => p.cos(angle)?,
+                    }
+                }
                 _ => return None,
             };
             map.push(id);
@@ -341,6 +399,63 @@ impl TaylorProgram {
         let rest = self.variable(Cut::QuotientRest(denominator), polynomial)?;
         let polynomial = self.add(value, polynomial, false);
         Some(self.add(polynomial, rest, false))
+    }
+
+    fn exp(&mut self, a: usize) -> Option<usize> {
+        let value = self.push(Step::Exp(a), vec![(0, 0, 0)]);
+        if self.terms[a].len() == 1 {
+            return Some(value);
+        }
+        let rest = self.variable(Cut::ExpRest, a)?;
+        let change = self.with_difference(a, rest);
+        let change = self.mul(value, change)?;
+        Some(self.add(value, change, false))
+    }
+
+    /// The difference of `a` plus `rest`.
+    fn with_difference(&mut self, a: usize, rest: usize) -> usize {
+        let terms = self.terms[a].clone();
+        let difference = self.push(Step::Difference(a), terms);
+        self.add(difference, rest, false)
+    }
+
+    /// `turned` multiplies the operand by `i`.
+    fn angle(&mut self, a: usize, turned: bool) -> Option<Angle> {
+        let sin = self.push(Step::Constant, vec![(0, 0, 0)]);
+        let cos = self.push(Step::SinCos(a, turned), vec![(0, 0, 0)]);
+        let mut change = None;
+        if self.terms[a].len() > 1 {
+            let w = if turned {
+                let i = self.constant(Complex::new(0.0, 1.0), false)?;
+                self.mul(i, a)?
+            } else {
+                a
+            };
+            let sin_rest = self.variable(Cut::SinRest, w)?;
+            let cos_rest = self.variable(Cut::CosRest, w)?;
+            change = Some([self.with_difference(w, sin_rest), cos_rest]);
+        }
+        Some(Angle { sin, cos, change })
+    }
+
+    fn sin(&mut self, angle: Angle) -> Option<usize> {
+        let Some([sin, less_cos]) = angle.change else {
+            return Some(angle.sin);
+        };
+        let by_cos = self.mul(angle.cos, sin)?;
+        let by_sin = self.mul(angle.sin, less_cos)?;
+        let change = self.add(by_cos, by_sin, true);
+        Some(self.add(angle.sin, change, false))
+    }
+
+    fn cos(&mut self, angle: Angle) -> Option<usize> {
+        let Some([sin, less_cos]) = angle.change else {
+            return Some(angle.cos);
+        };
+        let by_sin = self.mul(angle.sin, sin)?;
+        let by_cos = self.mul(angle.cos, less_cos)?;
+        let change = self.add(by_sin, by_cos, false);
+        Some(self.add(angle.cos, change, true))
     }
 
     fn add(&mut self, a: usize, b: usize, subtract: bool) -> usize {
@@ -488,6 +603,22 @@ impl TaylorMachine {
                         None => return false,
                     }
                 }
+                Step::Difference(a) => {
+                    for (o, x) in out.iter_mut().zip(&before[*a]).skip(1) {
+                        o.set(&x.re, &x.im);
+                    }
+                }
+                Step::Exp(a) => match exp(&before[*a][0]) {
+                    Some(value) => out[0] = value,
+                    None => return false,
+                },
+                Step::SinCos(a, turned) => match sin_cos(&before[*a][0], *turned) {
+                    Some([sin, cos]) => {
+                        before[id - 1][0] = sin;
+                        out[0] = cos;
+                    }
+                    None => return false,
+                },
                 Step::Cut(cut, a) => {
                     let whole = &before[*a][0];
                     let part = cut.part(&whole.re, &whole.im);
@@ -644,6 +775,118 @@ fn reciprocal(v: &BigComplex) -> Option<BigComplex> {
     Some(out)
 }
 
+/// `None` if a part could be too large.
+fn exp(v: &BigComplex) -> Option<BigComplex> {
+    let frac = v.re.frac_limbs();
+    let size = real_exp(&v.re)?;
+    let [sin, cos] = real_sin_cos(&v.im)?;
+    let mut out = BigComplex::zero(frac);
+    size.mul_into(&cos, &mut out.re);
+    size.mul_into(&sin, &mut out.im);
+    Some(out)
+}
+
+/// The sine and cosine of `v`, or of `i v` if `turned`. `None` if a part could be too large.
+fn sin_cos(v: &BigComplex, turned: bool) -> Option<[BigComplex; 2]> {
+    let frac = v.re.frac_limbs();
+    let (x, y) = if turned {
+        (&v.im.neg(), &v.re)
+    } else {
+        (&v.re, &v.im)
+    };
+    let [sin, cos] = real_sin_cos(x)?;
+    let [up, down] = [real_exp(y)?, real_exp(&y.neg())?];
+    let (mut cosh, mut sinh) = (up.add(&down), up.sub(&down));
+    cosh.shr_in_place(1);
+    sinh.shr_in_place(1);
+    let product = |a: &BigFixed, b: &BigFixed| {
+        let mut out = BigFixed::zero(frac);
+        a.mul_into(b, &mut out);
+        out
+    };
+    Some([
+        BigComplex {
+            re: product(&sin, &cosh),
+            im: product(&cos, &sinh),
+        },
+        BigComplex {
+            re: product(&cos, &cosh),
+            im: product(&sin, &sinh).neg(),
+        },
+    ])
+}
+
+/// `x / 2^halvings` with one more limb, and `halvings`. That makes the series below short, and
+/// the limb makes up for the digits that doubling the result loses.
+fn halved(x: &BigFixed) -> (BigFixed, u32) {
+    let own = (x.frac_limbs() + 1).min(MAX_FRAC_LIMBS);
+    let halvings = x.integer_bits() + 10 + own as u32;
+    let mut x = x.with_precision(own);
+    x.shr_in_place(halvings);
+    (x, halvings)
+}
+
+/// `None` if it could be too large. Has one more limb than `x`.
+fn real_exp(x: &BigFixed) -> Option<BigFixed> {
+    let value = x.to_f64();
+    if value > f64::from(MAX_INTEGER_BITS - 1) * std::f64::consts::LN_2 {
+        return None;
+    }
+    if value < -45.0 * (x.frac_limbs() + 2) as f64 {
+        return Some(BigFixed::zero(x.frac_limbs()));
+    }
+    let (x, halvings) = halved(x);
+    let mut sum = BigFixed::from_f64(1.0, x.frac_limbs());
+    let (mut term, mut scratch) = (sum.clone(), sum.clone());
+    for n in 1.. {
+        term.mul_into(&x, &mut scratch);
+        std::mem::swap(&mut term, &mut scratch);
+        term.div_small_in_place(n);
+        if term.is_zero() {
+            break;
+        }
+        add_to(&mut sum, &term, false, &mut scratch);
+    }
+    for _ in 0..halvings {
+        sum.square_into(&mut scratch);
+        std::mem::swap(&mut sum, &mut scratch);
+    }
+    Some(sum)
+}
+
+/// `None` for large angles. Both have one more limb than `x`.
+fn real_sin_cos(x: &BigFixed) -> Option<[BigFixed; 2]> {
+    let size = x.to_f64().abs();
+    if size > LARGEST_ANGLE {
+        return None;
+    }
+    let (x, halvings) = halved(x);
+    let mut cos = BigFixed::from_f64(1.0, x.frac_limbs());
+    let mut sin = BigFixed::zero(x.frac_limbs());
+    let (mut term, mut scratch) = (cos.clone(), cos.clone());
+    for n in 1.. {
+        term.mul_into(&x, &mut scratch);
+        std::mem::swap(&mut term, &mut scratch);
+        term.div_small_in_place(n);
+        if term.is_zero() {
+            break;
+        }
+        let sum = if n % 2 == 1 { &mut sin } else { &mut cos };
+        add_to(sum, &term, n % 4 >= 2, &mut scratch);
+    }
+    let mut squares = [scratch.clone(), scratch.clone()];
+    for _ in 0..halvings {
+        // `sin(2x) = 2 sin(x) cos(x)`, and `cos(2x) = cos(x)^2 - sin(x)^2`.
+        cos.square_into(&mut squares[0]);
+        sin.square_into(&mut squares[1]);
+        sin.mul_into(&cos, &mut scratch);
+        std::mem::swap(&mut sin, &mut scratch);
+        sin.shl1_in_place();
+        squares[0].sub_into(&squares[1], &mut cos);
+    }
+    Some([sin, cos])
+}
+
 /// `1 / c` to full precision, for `c` within the limits of [`TaylorProgram::constant`].
 fn reciprocal_of(c: Complex, frac: usize) -> BigComplex {
     // Divide out a power of two, so that the larger part is between 1 and 2.
@@ -665,5 +908,114 @@ fn reciprocal_of(c: Complex, frac: usize) -> BigComplex {
     BigComplex {
         re: multiply(&scaled.re, &factor),
         im: multiply(&scaled.im, &factor).neg(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The value of `formula` at `z`.
+    fn value(formula: &str, [re, im]: [&str; 2], frac: usize) -> Option<[BigFixed; 2]> {
+        let formula = super::super::UserFormula::compile(formula, "").unwrap();
+        let only = Differences { z: false, c: false };
+        let program = TaylorProgram::new(formula.ir(), only).unwrap();
+        let mut machine = TaylorMachine::new(program, frac);
+        let [x, y] = [re, im].map(|v| BigFixed::from_decimal_str(v, frac).unwrap());
+        let ok = machine.run((&x, &y), (&x, &y));
+        ok.then(|| [machine.value().0.clone(), machine.value().1.clone()])
+    }
+
+    #[test]
+    fn functions_have_all_their_digits() {
+        // Calculated with Python's `decimal` module.
+        let expected = [
+            (
+                "exp(z)",
+                ["0.7", "-1.3"],
+                [
+                    "0.538676490387943896030238571800498396832536574614083670380650",
+                    "-1.940367904689211760466639805477777038279082807969887324571841",
+                ],
+            ),
+            (
+                "sin(z)",
+                ["0.7", "-1.3"],
+                [
+                    "1.269697807204874490056466381216608868141356471038569867706681",
+                    "-1.298994538184444780818052286313721690439655333899712566754099",
+                ],
+            ),
+            (
+                "cos(z)",
+                ["0.7", "-1.3"],
+                [
+                    "1.507438350873142486480634606554600499607364155136683794434397",
+                    "1.094128005797761809498606614307043295551250044292759786787022",
+                ],
+            ),
+            (
+                "sinh(z)",
+                ["0.7", "-1.3"],
+                [
+                    "0.202920251655778483565136552438489578045662683928740210505048",
+                    "-1.209428369457653913081592894974554436499634838200976655574556",
+                ],
+            ),
+            (
+                "cosh(z)",
+                ["0.7", "-1.3"],
+                [
+                    "0.335756238732165412465102019362008818786873890685343459875602",
+                    "-0.730939535231557847385046910503222601779447969768910668997285",
+                ],
+            ),
+            (
+                "exp(z)",
+                ["-30.25", "12.5"],
+                [
+                    "0.000000000000072716785619371667969714060624154875295877705735",
+                    "-0.000000000000004833356894068254943866952656761516760305349055",
+                ],
+            ),
+            (
+                "sin(z)",
+                ["-30.25", "12.5"],
+                [
+                    "123321.604100825447675293464463617749066835803705147071251707594305",
+                    "52848.905349974693414114385903466979967239327503160428073084783195",
+                ],
+            ),
+            (
+                "cosh(z)",
+                ["-30.25", "12.5"],
+                [
+                    "6845746806955.323742634670759578301413661623114206119939231154540228290005",
+                    "455024754499.443506250603569536836441810106688406983378473665678053465789",
+                ],
+            ),
+        ];
+        for (formula, at, digits) in expected {
+            for frac in [3, 5, 20] {
+                let got = value(formula, at, frac).unwrap();
+                for (got, digits) in got.iter().zip(digits) {
+                    let expected = BigFixed::from_decimal_str(digits, 5).unwrap();
+                    let error = got.sub_to_f64(&expected).abs();
+                    let size = expected.to_f64().abs().max(1.0);
+                    // The digits end at 1e-60.
+                    let allowed = 1e-60 + size * 2f64.powi(16 - 64 * frac as i32);
+                    assert!(error < allowed, "{formula} with {frac}: {error:e}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn functions_refuse_what_does_not_fit() {
+        assert!(value("exp(z)", ["42", "0"], 4).is_none());
+        assert!(value("cosh(z)", ["-42", "0"], 4).is_none());
+        assert!(value("sin(z)", ["0", "42"], 4).is_none());
+        assert!(value("sin(z)", ["1e7", "0"], 4).is_none());
+        assert!(value("exp(z)", ["-1e9", "3"], 4).unwrap()[0].is_zero());
     }
 }
