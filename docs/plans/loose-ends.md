@@ -146,7 +146,7 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 
 - The maintainer confirmed on 2026-12-23 that the zoom in `new40` is smooth and that `anim` and `other` look right. `features` and `new30` use `setContinuousZoom` too, but many minutes in, and haven't been watched.
 - **Last keyframes of `new40` (checked 2026-12-23):** they are right in the app. The maintainer saw the zoom end in a solid olive area, and XaoS 4.3.8 renders the last three recorded views as one solid olive color too. In exact arithmetic the centers escape after 50 steps.
-- **Black headless renders (explained 2026-12-23):** `render-anim` drew these views almost entirely black because the test scripts didn't call `xaos.reset()`, as the tutorial does. `setUserFormula` kept the current squared bailout, which is 256 for a new session and 4 after a reset. Orbits of this formula grow so slowly that few pass 256. With the reset, `render-anim` shows the same detail as the original. `setUserFormula` now sets 4 when it replaces a built-in formula, and recordings always write the bailout of a typed formula.
+- **Black headless renders (explained 2026-12-23):** `render-anim` drew these views almost entirely black because the test scripts didn't call `xaos.reset()`, as the tutorial does. `setUserFormula` kept the current squared bailout, which is 256 for a new session and 4 after a reset. Orbits of this formula grow so slowly that few pass 256. With the reset, `render-anim` shows the same detail as the original. `setUserFormula` now sets 4 when it replaces a built-in formula, and recordings always write the bailout of a user formula.
 
 **Done when:** The zooms look smooth in the app and the black keyframes are explained.
 

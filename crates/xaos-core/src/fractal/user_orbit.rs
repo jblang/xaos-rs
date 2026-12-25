@@ -2335,9 +2335,9 @@ mod tests {
     }
 
     #[test]
-    fn a_typed_burning_ship_matches_the_built_in_one() {
+    fn a_user_formula_burning_ship_matches_the_built_in_one() {
         // Without an initial value, as the built-in formula.
-        let typed = OrbitFormula::User(compile("(abs(re(z))+i*abs(im(z)))^2+c", ""));
+        let by_user = OrbitFormula::User(compile("(abs(re(z))+i*abs(im(z)))^2+c", ""));
         let x = "-0.7541437269315902876122299551257835650670824306295501208504980712799";
         let y = "-1.1275557478695537190595192960319153828793534687924177099967099753508";
         for span in [1e-14, 1e-30, 2.8e-45] {
@@ -2349,22 +2349,26 @@ mod tests {
                 ReferenceOrbit::compute_for_formula(formula, &mode, &x, &y, 1000, 100.0, None)
                     .unwrap()
             };
-            let (mut typed, mut built_in) = (
-                orbit(typed.clone()),
+            let (mut by_user, mut built_in) = (
+                orbit(by_user.clone()),
                 orbit(PerturbFormula::BurningShip.into()),
             );
             // The view is so chaotic that the small errors of skips change some counts.
-            typed.user.as_mut().unwrap().fold_jumps = Default::default();
+            by_user.user.as_mut().unwrap().fold_jumps = Default::default();
             built_in.real_bla = Default::default();
-            let [typed, built_in] = [&typed, &built_in].map(|orbit| {
+            let [by_user, built_in] = [&by_user, &built_in].map(|orbit| {
                 let pixels = PerturbationEvaluator::new(orbit, 0.0, 0.0, 1.0, 1000, 100.0, None);
                 let at = |k: i32| (f64::from(k) - 15.7) / 32.0 * span;
                 (0..1024)
                     .map(|i| pixels.evaluate_iterations(at(i % 32), at(i / 32)).0)
                     .collect::<Vec<_>>()
             });
-            assert!(typed.iter().any(|&i| i != typed[0]), "{span:e}");
-            let same = typed.iter().zip(&built_in).filter(|(a, b)| a == b).count();
+            assert!(by_user.iter().any(|&i| i != by_user[0]), "{span:e}");
+            let same = by_user
+                .iter()
+                .zip(&built_in)
+                .filter(|(a, b)| a == b)
+                .count();
             assert!(same >= 1014, "{span:e}: {same}");
         }
     }
@@ -2585,11 +2589,11 @@ mod tests {
                 let frac = BigFixed::required_frac_limbs(span);
                 let at = |v| BigFixed::from_f64(v, frac);
                 let viewport = Viewport::at_high_precision(at(x), at(y), span);
-                let typed = spec(Formula::user(text, "0").unwrap());
-                let typed = distances(&typed, &viewport, force);
+                let by_user = spec(Formula::user(text, "0").unwrap());
+                let by_user = distances(&by_user, &viewport, force);
                 let built_in = distances(&spec(id.into()), &viewport, force);
                 let name = format!("{text} at {span:e}, Julia {julia}, deep {force}");
-                assert_close(&typed, &built_in, 1e-2, &name);
+                assert_close(&by_user, &built_in, 1e-2, &name);
             }
         }
     }

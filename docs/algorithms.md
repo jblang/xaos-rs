@@ -326,7 +326,7 @@ dz_{n+1} = p\, z_n^{p-1}\, dz_n + \mathrm{add\_c}
 d = \frac{0.5\,|z|\,\ln|z|^2}{|dz| \cdot \Delta_{\text{px}}}
 ```
 
-- **Typed polynomials:** `FormulaIr::derivative` derives $f_z$ and $f_c$ from the formula, and each step computes $dz' = f_z\,dz + f_c\,dc$. The initial value has derivatives too. Deep zoom takes the slopes from the coefficients of each step or jump instead. Both start from one pixel, in Julia mode as well. The estimate assumes that $z$ grows like $z^p$, so formulas whose highest power has a factor, such as `c*z*(1-z)`, need a large bailout to be accurate.
+- **Polynomial user formulas:** `FormulaIr::derivative` derives $f_z$ and $f_c$ from the formula, and each step computes $dz' = f_z\,dz + f_c\,dc$. The initial value has derivatives too. Deep zoom takes the slopes from the coefficients of each step or jump instead. Both start from one pixel, in Julia mode as well. The estimate assumes that $z$ grows like $z^p$, so formulas whose highest power has a factor, such as `c*z*(1-z)`, need a large bailout to be accurate.
 - On non-`mu` planes, $\Delta_{\text{px}}$ is multiplied by the central finite-difference plane Jacobian $`\|P(c + \varepsilon) - P(c - \varepsilon)\| / (2\varepsilon)`$.
 - In deep perturbation, derivatives step directly against the reconstructed iterate $(Z_n + \delta z_n)$. Parameter mode starts from $`dz_0 = \mathrm{add\_c} = \Delta_{\text{px}}`$ and omits the final division, which gives the same result without a tiny divisor.
 - When a derivative component passes $10^{150}$, the distance is reported as 0. Julia perturbation instead rescales by powers of $2^{512}$ and tracks the exponent.
@@ -418,7 +418,7 @@ Polynomial user formulas use coefficients computed for each reference step, up t
 
 $$\delta z_{n+1} = \sum_{j+k>0} a_{jk}\,\delta z_n^j\,\delta c^k$$
 
-`TaylorProgram` computes every $a_{jk}$ in `BigFixed` and rounds it only at the end. Deriving a difference rule for each operation in `f64` instead gives wrong pixels near critical points away from zero, as in `c*z*(1-z)`. Their [jumps](#jumps-for-typed-polynomials) are built from the same coefficients. Deltas stay unscaled at any depth, because their sizes are compared without squaring them.
+`TaylorProgram` computes every $a_{jk}$ in `BigFixed` and rounds it only at the end. Deriving a difference rule for each operation in `f64` instead gives wrong pixels near critical points away from zero, as in `c*z*(1-z)`. Their [jumps](#jumps-for-polynomial-user-formulas) are built from the same coefficients. Deltas stay unscaled at any depth, because their sizes are compared without squaring them.
 
 Each `re`, `im` and absolute value of a real number cuts the formula. The value $W$ inside a cut is a polynomial like the one above, and its difference $\delta w$ gives the difference of the cut:
 
@@ -526,7 +526,7 @@ flowchart TD
     HandOff -->|"No"| Resc
 ```
 
-### Jumps for typed polynomials
+### Jumps for polynomial user formulas
 
 `JumpTable` skips steps of polynomial user formulas without cuts. Its jumps keep every term up to the second degree:
 
@@ -558,7 +558,7 @@ Joining two jumps multiplies the matrices, which adds no error, so only the radi
 
 ### Cycles in deep views
 
-Deep views of typed formulas leave out the rest of an orbit that surely repeats, as `f64` views do. Comparing $z$ isn't enough, because $\delta z$ can still grow while $z$ keeps its rounded value. Two things prove a cycle:
+Deep views of user formulas leave out the rest of an orbit that surely repeats, as `f64` views do. Comparing $z$ isn't enough, because $\delta z$ can still grow while $z$ keeps its rounded value. Two things prove a cycle:
 
 - **Along the reference:** the end of a reference orbit repeats if its values and coefficients return after a fixed number of steps. If $\delta z$ is also the same after a multiple of that number, so is everything later.
 - **Returns to the start:** a pixel that re-centers with the same $\delta z$ as at an earlier return takes the same steps again.
@@ -567,7 +567,7 @@ Whole cycles are then skipped, so the last value and the colors stay the same.
 
 ### Pixels that outlive the reference
 
-When the reference escapes first, a pixel goes on from the start of the reference. For typed formulas that changes it no more than a tiny move does. The frame is only drawn again with another reference if a pixel never escapes, or runs at least four times as long. In chaotic views some pixels always run a little longer, whichever reference is used.
+When the reference escapes first, a pixel goes on from the start of the reference. For user formulas that changes it no more than a tiny move does. The frame is only drawn again with another reference if a pixel never escapes, or runs at least four times as long. In chaotic views some pixels always run a little longer, whichever reference is used.
 
 ### Reference orbit selection and exhaustion criterion
 

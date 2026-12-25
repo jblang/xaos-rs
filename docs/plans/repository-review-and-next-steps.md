@@ -61,12 +61,12 @@ Read on 2026-12-23. Checks recorded in a branch's plan were not rerun for this r
 
 | Branch | Ahead of `main` | Contains | State |
 | --- | --- | --- | --- |
-| `user-formula-compiler` | 21 commits | Parser and interpreter for typed formulas, studio and script support, speed work, deep zoom for typed polynomials | Its plan records `check`, `lint` and `web-check` passing on `d487396`. Manual checks remain |
+| `user-formula-compiler` | 21 commits | Parser and interpreter for user formulas, studio and script support, speed work, deep zoom for polynomial user formulas | Its plan records `check`, `lint` and `web-check` passing on `d487396`. Manual checks remain |
 | `javascript-scene-format` | 3 commits | Plans for a single scene dictionary, XaoS file support and the embeddable canvas, with a draft API and one converted tutorial. No application code | Phase 1 draft waits for the maintainer's review. Phase 2 is on hold until the formula branch merges |
 | `fix-docs-math` | Nothing new | Math that GitHub doesn't render, fixed in 14 documents | Merged into `main` as `f841ecf` after this review, then deleted |
 | `context-capture` | Nothing new | The same content as `main` at `6c8e7a5` | Deleted on 2026-12-23 after confirming its files matched `main` |
 
-The manual checks before merging the formula branch are listed in the [formula compiler plan](user-formula-compiler.md#merging-the-branch). They cover a deep zoom, ordinary zooming in four formulas, a typed formula through undo, save and link, and the same in the browser.
+The manual checks before merging the formula branch are listed in the [formula compiler plan](user-formula-compiler.md#merging-the-branch). They cover a deep zoom, ordinary zooming in four formulas, a user formula through undo, save and link, and the same in the browser.
 
 Merging will conflict in two places:
 
@@ -87,14 +87,14 @@ What supports that:
 - **The new modules explain themselves.** Each opens with a plain statement of what it does and why.
 - **Bad input is handled.** The original parser's crashes were a known problem. Here source length, nesting and operation count are limited, and a test feeds random text to the compiler. The branch adds no `unsafe` code.
 - **It found bugs in existing code.** The built-in Mandelbrot gave different results alone and in groups of four, which the parity test on `main` had missed. Fixing it cut one test view from 88.9 ms to 5.3 ms.
-- **It settles two of the [open findings](#open-findings).** Typed formulas are compared with exact arithmetic at `1e-250`. The built-in skips were measured against exact arithmetic for the first time.
+- **It settles two of the [open findings](#open-findings).** User formulas are compared with exact arithmetic at `1e-250`. The built-in skips were measured against exact arithmetic for the first time.
 
 What to know before merging:
 
-- **It changes much more than user formulas.** The branch rewrites the built-in Mandelbrot loop, the skip tables, perturbation and how zoom passes are shared between threads. A regression would show in ordinary zooming of built-in formulas, so manual checks 1 and 2 matter as much as the typed-formula one.
-- **The built-in skips are measurably inexact.** Against exact arithmetic, `mandel` was wrong in 133 to 302 of 5,760 pixels at spans from `1e-11` to `1e-30`, and the typed formula in at most 1. The plan judges the error too small to see. That is a fair call, and it is now a measured one.
-- **There is now a second deep-zoom pixel loop.** `user_orbit.rs` handles typed polynomials beside `perturbation.rs` for the built-in ones. It is slower and more accurate. Whether one could serve both is a question for the [complexity register](guided-code-review-and-rust-learning.md#complexity-register), not for this merge.
-- **Typed deep zoom is slow until skips exist.** At `1e-15` the plan records 359 ms per zoom frame against 18.8 ms for the built-in formula. The maintainer tried it and called it usable.
+- **It changes much more than user formulas.** The branch rewrites the built-in Mandelbrot loop, the skip tables, perturbation and how zoom passes are shared between threads. A regression would show in ordinary zooming of built-in formulas, so manual checks 1 and 2 matter as much as the user formula one.
+- **The built-in skips are measurably inexact.** Against exact arithmetic, `mandel` was wrong in 133 to 302 of 5,760 pixels at spans from `1e-11` to `1e-30`, and the user formula in at most 1. The plan judges the error too small to see. That is a fair call, and it is now a measured one.
+- **There is now a second deep-zoom pixel loop.** `user_orbit.rs` handles polynomial user formulas beside `perturbation.rs` for the built-in ones. It is slower and more accurate. Whether one could serve both is a question for the [complexity register](guided-code-review-and-rust-learning.md#complexity-register), not for this merge.
+- **Deep zoom for user formulas is slow until skips exist.** At `1e-15` the plan records 359 ms per zoom frame against 18.8 ms for the built-in formula. The maintainer tried it and called it usable.
 - **Two things are unmeasured:** speed on x86-64, where the branch has never run, and speed in the browser.
 
 ## Review of the scene format branch
@@ -154,7 +154,7 @@ These came from the review and are recorded nowhere else. "Not found" means a se
 
 | Finding | Evidence | Where it gets settled |
 | --- | --- | --- |
-| The `1e-250` depth limit has no render test for built-in formulas | Tests in `fractal/tests.rs` compare with exact arithmetic at `1e-200`. Nothing deeper was found on `main`. The formula branch tests typed formulas at `1e-250` | The perturbation walkthrough in the guided review |
+| The `1e-250` depth limit has no render test for built-in formulas | Tests in `fractal/tests.rs` compare with exact arithmetic at `1e-200`. Nothing deeper was found on `main`. The formula branch tests user formulas at `1e-250` | The perturbation walkthrough in the guided review |
 | No test compares the export renderer with the interactive engine on one scene | Not found. Export has its own evaluation path | A new test, when export is reviewed |
 | No test compares images with the original XaoS | Not found on `main`. The formula branch records one manual comparison with XaoS 4.3.8 | Decide whether "parity" should be tested or reworded |
 | The worker pool has not run under a tool that detects undefined behavior | No record of Miri or a similar tool | The worker pool walkthrough in the guided review |

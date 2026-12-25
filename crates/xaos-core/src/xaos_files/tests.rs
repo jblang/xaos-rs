@@ -424,7 +424,7 @@ fn damaged_files_are_errors() {
 }
 
 #[test]
-fn typed_formulas_are_imported() {
+fn user_formulas_are_imported() {
     let text = |state: &SessionState| {
         let user = state.formula.as_user().expect("not a user formula");
         (user.formula().to_string(), user.initial().to_string())

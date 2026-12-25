@@ -1,6 +1,6 @@
 # User formula compiler
 
-- **Status:** Partially completed (phase 1 and steps 1–5 and 7 of [phase 2](#phase-2-speed) are written, see [results](#results). Native code is deferred, step 6 waits for an x86-64 machine. All steps of [phase 3](#phase-3-perturbation) are written)
+- **Status:** Partially completed (phase 1 and steps 1–5 and 7 of [phase 2](#phase-2-speed) are written, see [results](#results). Native code is deferred, step 6 waits for an x86-64 machine. All steps of [phase 3](#phase-3-perturbation) are written. The [fixes from the review](#review-before-merging) remain before the merge)
 - **XaoS references:** `XaoS/src/sffe/*`, the SFFE section of `XaoS/src/engine/formulas.cpp`, `uih_sffeset` in `XaoS/src/ui-hlp/ui_helper.cpp`, and the [User Formulas wiki page](https://github.com/xaos-project/XaoS/wiki/User-Formulas)
 - **Dependencies:** [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md)
 - **Follow-up:** [Autodiff perturbation compiler](autodiff-perturbation-compiler.md) holds the detailed design for phase 3. [Formula file compatibility](formula-file-compatibility.md) covers Ultra Fractal and Fractint files
@@ -164,7 +164,7 @@ The image mirrors when conjugating `z`, `c` and `p` conjugates the result. Call 
 | Logarithms, roots, other powers, inverse functions | Never in the first version. They have branch cuts, where the sign of a zero decides the result, and the interpreter clears that sign on real values |
 | `rand` | Never |
 
-- **Conditions:** The formula and the initial value must both be mirrored. The plane, `z0_offset` and Julia seed must meet the conditions that the built-in rule sets for `mandel`. A typed `z^2+c` must get the same symmetry across the real axis as `mandel` in every mode and plane.
+- **Conditions:** The formula and the initial value must both be mirrored. The plane, `z0_offset` and Julia seed must meet the conditions that the built-in rule sets for `mandel`. The user formula `z^2+c` must get the same symmetry across the real axis as `mandel` in every mode and plane.
 - **Where:** Decide it once in `UserFormula::compile` and read it in `SymmetrySpec::for_spec`.
 - **Check:** For random formulas that qualify, the orbits from a point and from its conjugate must have the same length and conjugate final values. Compare numbers and not bits, because zeros can differ in sign. Include every allowed function, since this relies on the system library being exactly odd or even. Test a frame across the real axis the way the existing symmetry tests do for built-in formulas. `z^2+c+i`, the default Burning Ship formula, `im(z)^2+c` and `log(z)+c` must be refused.
 - **Measure:** A full redraw of `z^2+c` in the default view, which contains the real axis. The zoom targets in `user_formula_frame_speed` are off the axis, so zooming there should not change.
@@ -298,7 +298,7 @@ Add a `User` variant to `FormulaEvaluator`, borrowing either the interpreter pro
 | Periodicity checks | Only for formulas that don't use `n`, `p` or `rand`, since those can revisit a `z` without repeating. They wait for `z` to repeat exactly, so they never change the image and also work in Julia mode |
 | Distance estimation and deep zoom | From phase 3, for formulas that qualify |
 
-The four-lane escape test must treat `NaN` as escaped, because typed formulas produce it easily.
+The four-lane escape test must treat `NaN` as escaped, because user formulas produce it easily.
 
 ## Implementation phases
 
@@ -347,7 +347,7 @@ For step 6, `xaos-rs` has never run on the Intel or AMD machine. Run `./dev doct
 
 All four steps are done, see [results](#results). Neither needs rescaling to reach `1e-250`. An initial value with a fold or a denominator that varies, and `abs` of a complex value have no deep zoom.
 
-**Done when** a typed `z^2+c` and Burning Ship match the built-in versions at `1e-180`, and unsuitable formulas are refused rather than drawn wrongly. Native code for the difference formulas is [autodiff phase 4](autodiff-perturbation-compiler.md#phased-implementation-roadmap).
+**Done when** the user formulas for `z^2+c` and Burning Ship match the built-in versions at `1e-180`, and unsuitable formulas are refused rather than drawn wrongly. Native code for the difference formulas is [autodiff phase 4](autodiff-perturbation-compiler.md#phased-implementation-roadmap).
 
 ## Testing and verification
 
@@ -527,7 +527,7 @@ Full redraws gain only while the view is centered on the axis. Zoom frames gain 
 
 **Zooming in as deep as `f64` allows (2026-12-23):** Mean frame times on an M3 at 1600×1000 with 8 threads, 5% zoom per frame, no frame budget and the adaptive iteration limit starting at 1,000. The target is `-0.74515809129`, `-0.11257494291`, the same as for [deep zooms](perturbation-and-hidpi-performance.md#quadratic-skips-2026-12-23). Both formulas evaluate the same points below a span of 1e-3.
 
-| Span | Built-in `mandel` | Typed `z^2+c` |
+| Span | Built-in `mandel` | User formula `z^2+c` |
 | --- | --- | --- |
 | 1 to 4 | 1.9 ms | 3.8 ms |
 | 0.1 to 1 | 2.0 ms | 6.3 ms |
@@ -562,7 +562,7 @@ Changes to the interpreter's loop, tried on this zoom and on three other formula
 | 1.7e-10–9e-10 | 16.6 | 6.9 | 5.5 |
 
 Views with many inside points weren't slower either (before and after, eight lanes for `mandel`): the period-3 minibrot's edge at span 5e-4–0.02 went from 7.1 to 4.2 ms, `mandel3` from 2.8 to 2.5, `magnet` from 2.7 to 2.4, and `phoenix` stayed at 11. The number of inside points per frame changed by at most three in 1.6 million, because fewer points get the built-in repeat test, which has a tolerance.
-- **Typed formulas test for repeats only next to inside points, too.** They used to test every point. Pictures are identical, because only exact repeats count. Average ms per frame, three runs:
+- **User formulas test for repeats only next to inside points, too.** They used to test every point. Pictures are identical, because only exact repeats count. Average ms per frame, three runs:
 
 | View | Before | After |
 |---|---|---|
@@ -571,7 +571,7 @@ Views with many inside points weren't slower either (before and after, eight lan
 | `z^2+c`, zoom at span 1.7e-10–9e-10 | 15.6 | 11.0 |
 | `z^2+c`, period-3 minibrot's edge | 9.2 | 8.0 |
 | `z^3+c`, whole set | 3.0 | 2.8 |
-| Burning Ship, typed | 8.8 | 8.0 |
+| Burning Ship, user formula | 8.8 | 8.0 |
 | `sin(z)+c` | 1.1 | 1.1 |
 
 The final code over the whole zoom, average ms per frame over three runs:
@@ -587,9 +587,9 @@ The final code over the whole zoom, average ms per frame over three runs:
 
 Both changes are kept. `mandel` uses eight lanes only on ARM: x86-64 without AVX-512 has 16 vector registers instead of 32, and it hasn't been measured there.
 
-**Not planned:** running a built-in's own code when a typed formula is the same. It would bring the built-in's speed and deep zoom to formulas such as `z^2+c`, but the maintainer decided on 2026-12-23 that typed formulas are fast enough without it.
+**Not planned:** running a built-in's own code when a user formula is the same. It would bring the built-in's speed and deep zoom to formulas such as `z^2+c`, but the maintainer decided on 2026-12-23 that user formulas are fast enough without it.
 
-**Phase 3, step 1 (2026-12-23):** Typed polynomials have deep zoom. `TaylorProgram` in `formula_compiler/taylor.rs` computes the value and coefficients of each step in `BigFixed`, and `fractal/user_orbit.rs` holds the reference orbit and the pixel loop. Formulas outside the limits (degree 8 in $c$, 48 coefficients, constants below $2^{60}$) stay in `f64`. If the reference overflows, pixels continue in `f64`. The editor shows a note for formulas without deep zoom.
+**Phase 3, step 1 (2026-12-23):** Polynomial user formulas have deep zoom. `TaylorProgram` in `formula_compiler/taylor.rs` computes the value and coefficients of each step in `BigFixed`, and `fractal/user_orbit.rs` holds the reference orbit and the pixel loop. Formulas outside the limits (degree 8 in $c$, 48 coefficients, constants below $2^{60}$) stay in `f64`. If the reference overflows, pixels continue in `f64`. The editor shows a note for formulas without deep zoom.
 
 Accuracy, compared with exact arithmetic without the pixels whose count changes when they move by $10^{-12}$ of a pixel:
 
@@ -599,7 +599,7 @@ Accuracy, compared with exact arithmetic without the pixels whose count changes 
 
 Speed at `-0.74515809…`, `-0.11257494…` without skips, on an M3 at 1600×1000 with 8 threads. Zoom is the average of 8 frames:
 
-| Span | `mandel` zoom / full frame, ms | Typed `z^2+c` zoom / full frame, ms |
+| Span | `mandel` zoom / full frame, ms | User formula `z^2+c` zoom / full frame, ms |
 | --- | --- | --- |
 | 1e-11 | 9.9 / 183 | 69.5 / 1,123 |
 | 1e-15 | 18.8 / 272 | 359 / 4,550 |
@@ -608,13 +608,13 @@ Speed at `-0.74515809…`, `-0.11257494…` without skips, on an M3 at 1600×100
 | 1e-30 | 11.4 / 171 | 605 / 10,349 |
 | 1e-37 | 1.1 / 3 | 37.9 / 18,925 |
 
-The typed formula was slower but more accurate there. See [accuracy of the built-in skips](perturbation-and-hidpi-performance.md#accuracy-of-the-skips).
+The user formula was slower but more accurate there. See [accuracy of the built-in skips](perturbation-and-hidpi-performance.md#accuracy-of-the-skips).
 
 Cost follows the iterations per pixel, not the depth. One 1600×1000 image took 0.3 s for `z^2+c` around `c = i` at 1e-40, 1.8 s for `z^3+z^2+c` at 6e-24, and 5.0 s for the location above at 1e-15.
 
-**Checked by hand (2026-12-23):** The maintainer opened deep typed views on desktop. The location above at 1e-15 works but lags. Overall, zooming falls short of 60 and sometimes 30 frames per second, but is usable.
+**Checked by hand (2026-12-23):** The maintainer opened deep views of user formulas on desktop. The location above at 1e-15 works but lags. Overall, zooming falls short of 60 and sometimes 30 frames per second, but is usable.
 
-**Phase 3, step 2, skips (2026-12-24):** Typed polynomials now skip iterations. `fractal/user_jumps.rs` joins the coefficients of 2, 4, 8 and more steps into jumps:
+**Phase 3, step 2, skips (2026-12-24):** Polynomial user formulas now skip iterations. `fractal/user_jumps.rs` joins the coefficients of 2, 4, 8 and more steps into jumps:
 
 $$\delta' = a\,\delta z + b\,\delta c + c\,\delta z^2 + d\,\delta z\,\delta c + e\,\delta c^2$$
 
@@ -653,17 +653,17 @@ Experiments:
 - **Searching from the shortest jump up (no gain):** within 3% of searching from the longest down, so the simpler search stayed.
 - **What remains:** in `z^2+c` a pixel takes about 390 single steps and 20–80 jumps. In 95% of those single steps the pixel is too far from the reference for any jump, so better tables won't help. Faster single steps would.
 
-**Phase 3, step 2, distance estimation (2026-12-24):** It works for every typed formula that has deep zoom, in `f64` and in deep views. The formula and its initial value are differentiated by $z$ and $c$ in the intermediate representation. Deep views use the coefficients and jumps.
+**Phase 3, step 2, distance estimation (2026-12-24):** It works for every user formula that has deep zoom, in `f64` and in deep views. The formula and its initial value are differentiated by $z$ and $c$ in the intermediate representation. Deep views use the coefficients and jumps.
 
 - Distances of `z^2+c` and `z^3+c` are within 1% of the built-in formulas on 16×16 grids, with and without deep zoom, for a Julia set, and for `z^2+c` at 1e-40.
 - Deep and `f64` distances agree within 0.1% for `c*z*(1-z)`, `z^2+c` starting at `c^2/2`, and `z^3-z+c^2-c`.
 - At a critical point the slope is zero and there is no estimate. Rounding can turn the 0 of the built-in formulas into the largest distance for such a pixel.
 
-**Checked by hand (2026-12-24):** On desktop, the maintainer zoomed built-in Mandelbrot at 60 frames per second in `f64` and in deep views. Typed formulas reach 60 in `f64` and drop below it in deep views. There were no speckles. With distance estimation, `z^2+c` had the same shapes as the built-in formula but its colors were shifted. The cause is the initial value `0`, not the distance: such an orbit takes one step more than the built-in one, which starts at `c`. Of 75,000 outside points, every count was one higher with `0` and equal with an empty initial value. The distances were identical in both cases.
+**Checked by hand (2026-12-24):** On desktop, the maintainer zoomed built-in Mandelbrot at 60 frames per second in `f64` and in deep views. User formulas reach 60 in `f64` and drop below it in deep views. There were no speckles. With distance estimation, `z^2+c` had the same shapes as the built-in formula but its colors were shifted. The cause is the initial value `0`, not the distance: such an orbit takes one step more than the built-in one, which starts at `c`. Of 75,000 outside points, every count was one higher with `0` and equal with an empty initial value. The distances were identical in both cases.
 
 Formulas with functions keep the fallback colors. The usual estimate assumes polynomial growth, so it wouldn't be a distance for `sin(z)`.
 
-**Phase 3, faster single steps (2026-12-24):** Deep views of typed formulas follow four pixels at once. Unlike the loop for `mandel`, each pixel has its own place in the reference orbit, so the four never have to split up. The work between single steps, such as jumps and re-centering, still happens for one pixel at a time. All results have the same bits as before. The table still uses the jump tolerance of $10^{-12}$. Average ms per zoomed frame and ms for a full frame, measured one after the other in the same session:
+**Phase 3, faster single steps (2026-12-24):** Deep views of user formulas follow four pixels at once. Unlike the loop for `mandel`, each pixel has its own place in the reference orbit, so the four never have to split up. The work between single steps, such as jumps and re-centering, still happens for one pixel at a time. All results have the same bits as before. The table still uses the jump tolerance of $10^{-12}$. Average ms per zoomed frame and ms for a full frame, measured one after the other in the same session:
 
 | Formula and span | Before | After | `mandel` |
 | --- | --- | --- | --- |
@@ -736,13 +736,13 @@ A Python prototype compared both with exact arithmetic. Each view sits on a fold
 
 Tests compare nine views on fold lines at 1e-18 and 3e-45 with exact arithmetic. They cover Burning Ship with folds at 0, at 1 and -0.5, and at 0.3 and 0.7, folds of `z^2` and `re(z^2)-0.3`, a fold inside a fold, and `(re(z)-i*im(z))^2+c`, which has no fold. At most one of about 60 pixels per view may differ. Larger grids on one Burning Ship fold line gave:
 
-| 1,024 pixels | Typed | Built-in without skips | Built-in with skips |
+| 1,024 pixels | User formula | Built-in without skips | Built-in with skips |
 | --- | --- | --- | --- |
 | 1e-18 | 3 wrong | 3 wrong | 76 wrong |
 | 3e-45 | 0 wrong | 0 wrong | 64 wrong |
 
 - **Built-in Burning Ship (not a bug):** the 76 and 64 pixels first looked like skips that cross a fold. They aren't. In a step-by-step trace, no skip crossed a fold and each stayed within its relative limit of 1e-7. All of these pixels also change their count when they move by 1e-5 of their size. Of the others, none is wrong in four views, with or without skips. The view is chaotic and magnifies small errors, so skips must be compared only on pixels that survive a small move. Limiting a skip to the distance from the fold is enough.
-- **Speed (1600×1000, Apple M3):** at that fold line a typed Burning Ship takes 18 ms per zoomed frame and 360 ms for a full one at 1e-14, against 5 and 78 ms for the built-in one. At 3e-45 it takes 390 ms and 1.1 s, against 185 and 96 ms. Skips came later, see below.
+- **Speed (1600×1000, Apple M3):** at that fold line Burning Ship as a user formula takes 18 ms per zoomed frame and 360 ms for a full one at 1e-14, against 5 and 78 ms for the built-in one. At 3e-45 it takes 390 ms and 1.1 s, against 185 and 96 ms. Skips came later, see below.
 - **Polynomials (first version slower):** one loop for formulas with and without cuts slowed `c*z*(1-z)` from 45 to 66 ms per zoomed frame. With a loop of their own, polynomials are as fast as before.
 - **Chaotic comparisons:** with 200 iterations, deep and `f64` pictures of folded formulas differ in 1–2% of the pixels of an escaping view, and in more inside a set. Moving the `f64` picture by 1e-15 changes just as many, so the test uses 50.
 - **Not tested:** views deeper than 3e-45. Julia sets were tested later, down to 5e-51.
@@ -764,7 +764,7 @@ Tests compare nine views on fold lines at 1e-18 and 3e-45 with exact arithmetic.
 - **Not tried:** jumps with second-degree terms. They could only save the few steps in which $\delta z$ grows from about $10^{-7}$ to $10^{-4}$. In these views most of the remaining steps come later, when no jump is possible.
 - **Not tested:** x86-64 speed.
 
-**Phase 3, step 3, faster single steps with folds (2026-12-24):** Coefficients that are the same at every step are now found once for each orbit. They aren't loaded again for each pixel, and those of plain powers of $\delta c$ are summed once per pixel. One function serves one pixel and four, so their results can't differ. Milliseconds per zoomed frame of a typed Burning Ship at 1600×1000 on an Apple M3, the best of six alternating runs:
+**Phase 3, step 3, faster single steps with folds (2026-12-24):** Coefficients that are the same at every step are now found once for each orbit. They aren't loaded again for each pixel, and those of plain powers of $\delta c$ are summed once per pixel. One function serves one pixel and four, so their results can't differ. Milliseconds per zoomed frame of Burning Ship as a user formula at 1600×1000 on an Apple M3, the best of six alternating runs:
 
 | Depth | Before | Now |
 | --- | --- | --- |
@@ -791,7 +791,7 @@ Tests compare nine views on fold lines at 1e-18 and 3e-45 with exact arithmetic.
 - **Wrong measurement:** a first timing of 1 and 21 ms for Magnet used a squared bailout of 4, where this view is blank.
 - **Folds:** checking for complex cuts in one shared loop slowed them by 12%. With a loop of their own they first measured 3–6% slower than before division. Two later runs of three views gave 8–25%, with both forms of the quotient.
 - **Refused:** a negative power with an initial value of 0, because zero to a negative power is defined as zero, and more than eight cuts. A division counts as two.
-- **Still at `f64` depth:** Newton's method. Its orbits converge, but typed formulas only test for escape.
+- **Still at `f64` depth:** Newton's method. Its orbits converge, but user formulas only test for escape.
 - **Not covered yet:** distance estimation of formulas with division.
 
 **Phase 3, step 4, functions (2026-12-24):** `exp`, `sin`, `cos`, `sinh` and `cosh` work in deep views. Each splits its difference into a polynomial part, combined in high precision, and remainders without a linear part, as division does. `sinh` and `cosh` are the sine and cosine of $iW$.
@@ -799,7 +799,7 @@ Tests compare nine views on fold lines at 1e-18 and 3e-45 with exact arithmetic.
 - **Accuracy:** ten views of ten formulas at 7e-21 and 5e-51 match exact arithmetic. One step near a critical point keeps a relative error below 1e-14 for eight formulas in $z$ and three in $c$. The high-precision functions match 60 digits from Python's `decimal` module.
 - **Known limit:** in a view of `z^2+exp(-1/z)*c`, 1 of 64 pixels was wrong, even without skips. Its orbit comes within about 1e-19 of the pole, where the angle of $z$ decides between zero and infinity. A difference to a distant reference can't resolve that in `f64`. Each step before was accurate to 1e-13.
 - **High-precision speed:** the first version, with complex series, took 19 s for the comparison with exact arithmetic. Real series, with sine and cosine calculated together, took 2.6 s.
-- **Needless redraws (all typed formulas):** `sin` and `cos` views first took 1.8 and 6.5 s per zoomed frame at 1600×1000. A frame was drawn up to three times, because any pixel that reached the end of an escaping reference asked for another one, and in chaotic views some pixel always does. No longer asking for that reason alone changed nothing, because a few pixels still ran a quarter longer than the reference. Now only a pixel that never escapes, or one that runs four times as long, asks. Zoomed frames take 35 and 119 ms, and those of the typed Burning Ship at 3e-45 take 13 ms instead of 308.
+- **Needless redraws (all user formulas):** `sin` and `cos` views first took 1.8 and 6.5 s per zoomed frame at 1600×1000. A frame was drawn up to three times, because any pixel that reached the end of an escaping reference asked for another one, and in chaotic views some pixel always does. No longer asking for that reason alone changed nothing, because a few pixels still ran a quarter longer than the reference. Now only a pixel that never escapes, or one that runs four times as long, asks. Zoomed frames take 35 and 119 ms, and those of Burning Ship as a user formula at 3e-45 take 13 ms instead of 308.
 - **Outliving is harmless:** with references that most pixels outlive, all stable pixels of five formulas still match exact arithmetic. This may also remove the long stall noted in step 3, which wasn't tried again.
 - **Other times:** `c*exp(z)` at 5e-51 and `z^2+sinh(c*z)/4+c` at 7e-21 took 17–23 ms per zoomed frame and 0.7–0.9 s for a full one. Division and folds didn't get slower beyond the noise.
 - **Fast zooms fall behind:** the maintainer tried a script that zooms into `c*sin(z)`, `cos(z)+c` and `c*exp(z)` in 30 seconds each, and the picture couldn't keep up. A simulation of the app at 1600×1000 showed about 50 fps, but no frame was finished in its 20 ms from 1e-6 on, so already in `f64`. `c*sin(z)` got 35,000 new pixels per frame there and 23,000 in deep views. These views were chosen for their longest orbits, a hard case. At 1e20 in 75 seconds `c*sin(z)` finished nearly every frame down to 1e-9, where the simulation ended. At 1e50 in 90 seconds `c*exp(z)` did so down to 1e-10, and then left 34–40% unfinished down to 1e-20. The maintainer ran a script at those speeds, to 1e-20 and 1e-25: acceptable, but it still falls somewhat behind.
@@ -830,16 +830,314 @@ Tests compare nine views on fold lines at 1e-18 and 3e-45 with exact arithmetic.
 On 2026-12-24 the branch took in the new [scene format](complete/javascript-scene-format.md) and script API.
 
 - **Kept from this branch:** every fractal, skip table, zoom and threading file, unchanged. `main` hadn't touched them.
-- **Typed formulas in the new format:** scenes, scripts, recordings, links and PNGs hold their text. The XaoS importer reads `usrform` and `usrformInit`. An animation can now include one, as `iter.xaf` does.
-- **Examples:** the 14 with typed formulas were imported again from their `.xpf` files. Their settings match the earlier conversion. The 4.0 tutorial shows its formula again.
+- **User formulas in the new format:** scenes, scripts, recordings, links and PNGs hold their text. The XaoS importer reads `usrform` and `usrformInit`. An animation can now include one, as `iter.xaf` does.
+- **Examples:** the 14 with user formulas were imported again from their `.xpf` files. Their settings match the earlier conversion. The 4.0 tutorial shows its formula again.
 - **Script timing:** a wait that ends inside a frame passes the rest of the frame on, so scripts take equally long at any frame rate. `main` lacked this, so it was carried over.
 
-These manual checks remain before the branch goes into `main`. Start with `./dev run --zoom-to -0.7451580912923720817985245806515183082177268321 -0.1125749429183770344951578017081572097495400151 5e-38`.
+The branch merges after the four fixes from the [review](#review-before-merging) and the [manual checks](#manual-checks-before-merging).
+
+### Review before merging
+
+The review is the baseline for the fixes below: commit `bcad8e7` (`Add example places for user formulas to review`). Everything else it found is in three [follow-up plans](#follow-up-plans-from-the-review).
+
+The review ran on 2026-12-24 at `bcad8e7`. The branch has 33 commits and changes 66 Rust files, adding 12,520 lines and removing 1,235.
+
+| Part | How it was reviewed |
+| --- | --- |
+| `formula_compiler/`, `fractal/user_orbit.rs`, `fractal/user_jumps.rs`, `fractal/formula.rs`, `fractal/kernels/user.rs`, `fractal/groups.rs` | Read in full by the reviewer, about 8,000 lines |
+| Changes to `zoom/`, `fractal/standard.rs`, `bla.rs`, `perturbation.rs`, `orbit.rs`, `bigfixed.rs` | Read by a second agent that was given the code and not the reviewer's opinion |
+| Session, scenes, links, import, scripting, the editor, export and the render thread | Read by a third agent, briefed the same way |
+
+Every finding here and in the three follow-up plans carries one of these grades:
+
+- **Ran:** the reviewer executed code that shows it.
+- **Read:** the reviewer traced it in the source.
+- **Reported:** one of the two other agents reported it and the reviewer did not check it. Confirm these before acting on them.
+
+What was run:
+
+- **Random formulas:** about 160,000 generated formulas went through compiling, iteration in `f64` and small frames at spans of `3`, `1e-3`, `1e-20` and `1e-40`, in parameter and Julia mode, with overflow checks and debug assertions on. None panicked. For each formula that compiled, one point evaluated alone ended on the same bits as the same point in a group of eight.
+- **Tests:** `./dev test user_orbit` passed, 22 tests.
+
+What was not covered: the docs, the plans, the example files, x86-64, the browser build, and any window. The four [manual checks](#manual-checks-before-merging) are still the maintainer's.
+
+Checked and found sound:
+
+- **Compiler structure:** the lexer, parser, typed representation, lowering and interpreter are small modules with one job each. Source length, nesting and operation count are limited, and errors carry positions. The branch adds no `unsafe` code and no dependency.
+- **Round trips (reported):** both texts of a user formula survive scenes, links, undo, recording, XaoS import and export, including newlines, quotes, `%`, `&`, `#`, `+` and non-ASCII text. A failed compile never leaves the session half-changed.
+- **Padding (reported):** filling up the last group of a row or column with a repeated point does not change a built-in Mandelbrot sample at the default bailout.
+- **Orbit extension (reported):** `UserOrbit::extend` rebuilds its tables on every call, but it is called once per increase of the iteration limit, and those increases are at least 25% each. The total work stays within about five times the final length.
+- **Quadratic BLA skips (reported):** the leaf and merge formulas in `fractal/bla.rs` and their call sites in `perturbation.rs` are correct.
+- **Declarations (reported):** `types/xaos.d.ts` and `types/scene.d.ts` match what the script runtime accepts and returns. All 29 locale files have the same 18 new keys.
+
+### Verdict of the review
+
+The branch can merge after the four fixes below and the maintainer's manual checks. The compiler is well structured and robust against bad input. The concerns that remain after the fixes are tracked in the follow-up plans and none of them blocks the merge:
+
+- **Deep zoom for user formulas can't be verified by reading.** `taylor.rs`, `user_orbit.rs` and `user_jumps.rs` are about 3,000 lines of dense numerical code, and several error bounds are bare constants. Its correctness rests on its tests.
+- **Those tests are expensive:** 296 of the core suite's 348 test-seconds in a debug build.
+- **There are two deep-zoom engines,** one written by hand for the built-in formulas and one general.
+- **Built-in formulas have weaknesses the branch didn't cause,** such as single points and groups disagreeing at low bailouts in the general kernels.
+
+### How to work on the fixes
+
+These fixes are written to be handed to an agent that did not do the review.
+
+- **Branch:** work on `user-formula-compiler`. Start with `git status --short --branch`. Leave alone any untracked or changed file you didn't create, such as images and positions the maintainer saved while testing. Never stage or delete them.
+- **Order:** the four fixes are independent. Do them in the order below, one commit each, and commit only when the maintainer asks.
+- **Test first:** each fix names a test. Write it, run it and see it fail for the stated reason before changing the code. If it passes before the fix, stop and report that, because the finding is then wrong or already fixed.
+- **Line numbers** refer to the baseline commit. Find the code by the function name if they have moved.
+- **Formatting:** check touched files with `rustup run stable rustfmt --edition 2021 --config skip_children=true --check FILE`. Don't reformat files whose formatting has drifted. Of the files this plan touches, that applies to `fractal/tests.rs` and `nav/session.rs`: match the surrounding style by hand there.
+- **Record results here:** under each fix in this section, add a dated line with the commit, the test result and any measurement, including results that disappoint. The maintainer wants every experiment recorded as soon as its result is known.
+- **Don't widen the scope.** Anything else you notice goes into one of the [follow-up plans](#follow-up-plans-from-the-review).
+- **The maintainer tests windows personally.** Give a command and steps, and don't claim a GUI behavior you only inferred from code.
+
+### Fix: Mandelbrot groups at low bailouts
+
+**Grade:** ran.
+
+**Problem:** for the built-in Mandelbrot set with a squared bailout below 4, a point evaluated alone and the same point evaluated in a group of four can get different samples. The project requires them to be equal, because rows and columns mix both ways and a difference shows as speckles. `main` has the problem too, and the branch made it about three times worse and added a new kind of error.
+
+**Evidence:** a grid of 19,200 points (`x` from -2 in steps of 2.6/160, `y` from -1.2 in steps of 0.02), `evaluate_sample` against `evaluate_4_samples` on `FormulaEvaluator`, periodicity off:
+
+| Squared bailout | Iterations | Points that differ on `main` | On the branch |
+| --- | --- | --- | --- |
+| 0.9 | 251 | 370 | 1,273 |
+| 0.9 | 200 | 334 | 638 |
+| 2.0 | 251 | 44 | 114 |
+| 3.9 | 500 | 0 | 1 |
+| 4.0 | 251 | 0 | 0 |
+| 16.0 | 251 | 0 | 0 |
+
+The new kind of error: with squared bailout 0.9 and 251 iterations, `c = -1` alone escapes at step 0, because `|c|² = 1`. In a group on the branch it is drawn as inside the set. On `main` both gave step 0.
+
+**Cause:** `MandelbrotEvaluator` in [standard.rs](../../crates/xaos-core/src/fractal/standard.rs) steps in blocks and tests for escape only at the end of a block. That is exact when the bailout radius is at least 2, because an orbit of `z² + c` that leaves that circle never returns. Below 2 it can leave and come back inside a block. The orbit of `c = -1` alternates between -1 and 0, so it is outside a radius of 0.95 at every other step and inside at the end of every block. In `start` (line 157) the branch made groups take their first steps without a test, where a single point tests each of them.
+
+**Fix:** in `MandelbrotEvaluator::evaluate` (line 125), test every step when the bailout is low. This was tried in a scratch copy and brought every row of the table to 0:
+
+```rust
+        // An orbit can leave a circle of radius below 2 and come back, so the blocks of
+        // steps below would miss escapes. Test every step instead. This path has no
+        // cycle detection, so points inside the set run to the limit.
+        if self.bailout_sq < 4.0 {
+            let max = self.max_iterations;
+            return std::array::from_fn(|lane| {
+                self.finish(c_re[lane], c_im[lane], c_re[lane], c_im[lane], max, max).0
+            });
+        }
+```
+
+Put it at the top of the function. The test `if self.bailout_sq >= 4.0` that follows is then always true, so remove the condition and keep its body. Correct the doc comment of `evaluate_4_samples` (line 104) if it needs it.
+
+Sending low bailouts to the general kernel instead does not work. See [ideas that were tried and dropped](#ideas-that-were-tried-and-dropped).
+
+**Test to add** in [fractal/tests.rs](../../crates/xaos-core/src/fractal/tests.rs), next to `single_points_match_groups_at_any_iteration_limit`:
+
+```rust
+#[test]
+fn mandelbrot_groups_match_single_points_at_low_bailouts() {
+    for (bailout_sq, max_iterations) in [(0.9, 251), (0.9, 200), (2.0, 251), (3.9, 500)] {
+        let mut spec = FractalSpec::for_formula(FormulaId::Mandel);
+        spec.bailout_sq = bailout_sq;
+        spec.max_iterations = max_iterations;
+        let eval = FormulaEvaluator::from_spec(&spec, 1e-4);
+        for i in 0..4800 {
+            let (column, row) = (i % 40 * 4, i / 40);
+            let x = std::array::from_fn(|lane| -2.0 + (column + lane) as f64 * (2.6 / 160.0));
+            let y = -1.2 + row as f64 * 0.02;
+            for check in [false, true] {
+                let four = eval.evaluate_4_samples(x, [y; 4], check);
+                let one = x.map(|x| eval.evaluate_sample(x, y, check));
+                assert_eq!(one, four, "{bailout_sq} {max_iterations} {check} at {x:?}, {y}");
+            }
+        }
+    }
+    // -1 starts outside a circle of radius 0.95, then alternates between 0 and -1.
+    let mut spec = FractalSpec::for_formula(FormulaId::Mandel);
+    spec.bailout_sq = 0.9;
+    spec.max_iterations = 251;
+    let eval = FormulaEvaluator::from_spec(&spec, 1e-4);
+    assert!(!eval.evaluate_sample(-1.0, 0.0, false).is_interior());
+    assert!(!eval.evaluate_4_samples([-1.0; 4], [0.0; 4], false)[0].is_interior());
+}
+```
+
+Also compare eight lanes: call `MandelbrotEvaluator::evaluate_8_samples` directly with eight of the grid points and compare each with `evaluate_sample`. Nothing tests that path against single points today.
+
+**Done when:**
+
+- The new test fails before the fix and passes after it.
+- `./dev test --release` passes.
+- `./dev bench` shows no change in the four-lane Mandelbrot throughput and the continuous zoom, because the default bailout takes the old path. Record both runs.
+- A frame time at squared bailout 0.9 is recorded before and after, since inside points now run to the limit. A slower frame is acceptable here. A much slower one should be reported to the maintainer.
+
+**Left for later:** the general kernels and the Mandelbrot path with auxiliary data have the same weakness on `main` and on the branch. That is in the [engine follow-ups](engine-review-follow-ups.md#low-bailouts-in-the-general-kernels).
+
+### Fix: opening a scene forgets the user formula
+
+**Grade:** read.
+
+**Problem:** the session remembers the last user formula, so that the User card in the formula gallery brings it back after a built-in formula was used. Opening a scene or an example skips that step.
+
+**Steps to see it** (inferred from code, not tried in a window): `./dev run`, type `z^3+c` as a formula and apply it, open any bundled example that uses a built-in formula, then click the User card. Expected `z^3+c`. The code gives the default formula, or an older remembered one. Undo still recovers the text.
+
+**Cause:** in [session.rs](../../crates/xaos-core/src/nav/session.rs), `remember_user_formula` (line 1278) is called by `set_formula` (line 1321) and `restore_state` (line 1817). `apply_scene` (line 1842) replaces the state without calling it. `apply_scene` is the path for opening examples and scene files and for every `setScene` call from a script.
+
+**Fix:** call `self.remember_user_formula();` in `apply_scene` before the line `let old = std::mem::replace(&mut self.state, state);`. The function reads `self.state.formula`, so it must run while the old state is still there.
+
+**Test to add** in the tests of [fractal/formula.rs](../../crates/xaos-core/src/fractal/formula.rs), next to `editing_a_user_formula_keeps_the_view_and_is_one_undo_step`, using that module's `user` helper:
+
+```rust
+#[test]
+fn opening_a_scene_remembers_the_user_formula() {
+    let mut session = SessionController::new();
+    session.set_formula(user("z^3+c", "0"));
+    // The default state has a built-in formula.
+    session.apply_scene("Open", SessionState::default());
+    assert!(session.state().formula.as_user().is_none());
+    assert_eq!(session.user_formula(), user("z^3+c", "0"));
+}
+```
+
+**Done when:** the test fails before the fix and passes after it, and `./dev test formula` passes. Give the maintainer the steps above to try in the window.
+
+**Not part of this fix:** the remembered formula is not saved in the preferences, so it is lost when the app closes. That may be intended. It is listed in the [user formula follow-ups](user-formula-follow-ups.md#smaller-items).
+
+### Fix: the initial value clears 256 registers
+
+**Grade:** ran.
+
+**Problem:** a user formula with an initial value draws shallow views several times slower than the same formula without one. The default initial value is `0`, so this is the common case.
+
+**Evidence:** full frames at 800×600 of the default view, 200 iterations, solid guessing off, best of 12 runs alternating between the cases, release build on the maintainer's Mac:
+
+| Formula | Initial value | Before | With the fix below |
+| --- | --- | --- | --- |
+| `z^2+c` | blank | 1.52 ms | 1.49 ms |
+| `z^2+c` | `0` | 6.92 ms | 1.92 ms |
+| `z^2+c` | `c/2` | 6.76 ms | 1.97 ms |
+| `z^3+c` | blank | 1.74 ms | 1.71 ms |
+| `z^3+c` | `0` | 6.90 ms | 2.18 ms |
+
+**Cause:** `UserKernel::start` evaluates the initial value once for every group of pixels through `Program::evaluate` in [vm.rs](../../crates/xaos-core/src/formula_compiler/vm.rs) (near line 280). That function always builds a `Machine` with 256 registers and clears them: 32 KB for eight lanes. `Program::iterate` already picks 16, 64 or 256 registers from what the program needs. The existing benchmark `user_formula_frame_speed` passes a blank initial value, which is why this went unseen.
+
+**Fix:** make `evaluate` choose the register count as `iterate` does. This is the change that was measured:
+
+```rust
+    pub fn evaluate<const L: usize>(
+        &self,
+        start: Lanes<L>,
+        z: Lanes<L>,
+        c: Lanes<L>,
+        p: Lanes<L>,
+        step: u32,
+    ) -> Lanes<L> {
+        match self.registers {
+            0..=16 => self.evaluate_with::<L, 16>(start, z, c, p, step),
+            17..=64 => self.evaluate_with::<L, 64>(start, z, c, p, step),
+            _ => self.evaluate_with::<L, 256>(start, z, c, p, step),
+        }
+    }
+
+    fn evaluate_with<const L: usize, const R: usize>(
+        &self,
+        start: Lanes<L>,
+        z: Lanes<L>,
+        c: Lanes<L>,
+        p: Lanes<L>,
+        step: u32,
+    ) -> Lanes<L> {
+        let mut m = Machine::<L, R>::new(self, start, c);
+        m.regs[usize::from(REG_Z)] = z;
+        m.regs[usize::from(REG_P)] = p;
+        m.set_step(step);
+        m.run(&self.setup);
+        m.run(&self.body);
+        m.regs[usize::from(self.result) & (R - 1)]
+    }
+```
+
+The three ranges now appear in `iterate`, `iterate_with_slope` and `evaluate`. Leave that as it is unless a shared helper turns out shorter and no slower.
+
+**Optional second step, measure before keeping it:** about 0.4 ms of the gap remains. When the initial value is a constant, as `0` is, the result could be computed once in `UserFormula::compile` and `UserFormula::start` could return it without running a program. Keep it only if the frame time drops and the code stays small. Record the result either way.
+
+**Tests to add:**
+
+- **Correctness**, in [formula_compiler/tests.rs](../../crates/xaos-core/src/formula_compiler/tests.rs): an initial value must give the same bits whatever register count it gets. Build three initial expressions that need at most 16, between 17 and 64, and more than 64 registers. Each distinct constant takes a register, so `sin(c*1.01)+sin(c*1.02)+…` with 2, 20 and 70 terms does it, within the limits of 1,024 bytes and 256 operations. For each, compare `UserFormula::start` at a few points with one lane, four and eight, and against the same expression evaluated as a formula by `UserFormula::step`. Check that the three expressions really land in the three ranges, for example by asserting on a `#[cfg(test)]` accessor for the register count.
+- **Speed:** extend the ignored benchmark `user_formula_frame_speed` in [fractal/formula.rs](../../crates/xaos-core/src/fractal/formula.rs) (line 270) to run each formula with initial `0` as well as blank, so the next slowdown of this kind is seen.
+
+**Done when:** the correctness test passes, the benchmark is run before and after on an idle machine and both results are recorded here, and `./dev test formula` passes. Add the measurement to the [results](#results) of the formula plan too.
+
+### Fix: the formula gallery works every frame
+
+**Grade:** read.
+
+**Problem:** while the Fractal tab of the Inspector is open, two pieces of work run on every frame although their results never change:
+
+- **A palette of 65,536 colors is built.** `warm_thumbnails` in [formula_section.rs](../../crates/xaos-desktop/src/gui/inspector/formula_section.rs) (line 96) calls `TrueColorPalette::xaos_default()` at its top. `main` returned early when every thumbnail existed, and the branch removed that return because the thumbnail of a user formula can change.
+- **The default formula is compiled.** `SessionController::user_formula` in [session.rs](../../crates/xaos-core/src/nav/session.rs) (line 1285) compiles `UserFormula::DEFAULT_FORMULA` whenever no user formula is active or remembered, which is the normal state of a new session. The gallery calls it every frame (line 223 of `formula_section.rs`).
+
+**Fix:**
+
+1. In `warm_thumbnails`, build the palette only when a thumbnail is missing. Declare `let mut palette = None;` and use `palette.get_or_insert_with(TrueColorPalette::xaos_default)` where `render_formula_thumbnail` is called.
+2. Add `Formula::default_user()` to [fractal/formula.rs](../../crates/xaos-core/src/fractal/formula.rs). It returns a clone of a formula compiled once and kept in a `static` `std::sync::OnceLock<Formula>`. Cloning a `Formula` copies an `Arc`, not the program. The core must stay free of dependencies, and `OnceLock` is in the standard library and works in the browser build.
+3. Use it in `SessionController::user_formula`, and in [commands.rs](../../crates/xaos-desktop/src/commands.rs) (line 1441), which builds a whole `SessionController` to read two names of the default formula.
+
+**Test to add** in the tests of `fractal/formula.rs`: two calls of `SessionController::new().user_formula()` return formulas that share one allocation.
+
+```rust
+#[test]
+fn the_default_user_formula_is_compiled_once() {
+    let (a, b) = (SessionController::new().user_formula(), SessionController::new().user_formula());
+    let (Formula::User(a), Formula::User(b)) = (a, b) else {
+        panic!("the default is a user formula");
+    };
+    assert!(Arc::ptr_eq(&a, &b));
+}
+```
+
+The palette change has no natural unit test. Read the function after the change and confirm the palette is built only on the path that renders a thumbnail.
+
+**Done when:** the test passes, `./dev check`, `./dev lint`, `./dev web-check` and `./dev web-build` pass, and the maintainer has these steps: `./dev run`, open the Fractal tab, check that every thumbnail appears, type a formula and apply it, and check that the User card's thumbnail changes.
+
+### Checks after the fixes
+
+Run these after the last fix and record the results here:
+
+- `./dev check` and `./dev lint`
+- `./dev test --release` and `./dev bench`, because `standard.rs` and the interpreter changed
+- `./dev web-check` and `./dev web-build`, because shared interface code changed
+- `./dev docs`, because this plan gains results
+
+Then update the status line at the top of this plan.
+
+### Manual checks before merging
+
+These checks are the maintainer's, after the fixes and before the branch goes into `main`. Start with `./dev run --zoom-to -0.7451580912923720817985245806515183082177268321 -0.1125749429183770344951578017081572097495400151 5e-38`.
 
 1. **Deep zoom:** let the command finish, then zoom in and out and rotate. Look for blocks, seams, speckles, wrong colors and slow stretches.
 2. **Ordinary zoom:** try Mandelbrot, Burning Ship, Newton and a Julia set. Pan and resize.
-3. **Typed formula:** enter `z^3-z+c`, undo and redo, save and reopen the scene, and open its copied link. Play the 4.0 tutorial.
-4. **Browser:** run `./dev web`, open <http://127.0.0.1:8080>, repeat step 2, then enter a typed formula, undo and redo. To test loading, drop a scene saved on desktop onto the canvas.
+3. **User formula:** enter `z^3-z+c`, undo and redo, save and reopen the scene, and open its copied link. Play the 4.0 tutorial.
+4. **Browser:** run `./dev web`, open <http://127.0.0.1:8080>, repeat step 2, then enter a user formula, undo and redo. To test loading, drop a scene saved on desktop onto the canvas.
+
+### What the merge should know
+
+The branch mixes the user formula feature with changes to the built-in formulas: how zoom passes are shared between threads, quadratic BLA skips, the cycle-detection fix and the black canvas before a new scene. A regression from those would show in ordinary zooming of built-in formulas and would be hard to trace to one commit in a branch this size. Manual checks 1 and 2 of the [manual checks](#manual-checks-before-merging) cover it, so don't skip them because user formulas look right.
+
+### Ideas that were tried and dropped
+
+- **Ignoring finished lanes in the interpreter's escape test.** Once one lane of a group escapes, the interpreter in `vm.rs` takes its slower per-lane path on every later iteration. Counting a finished lane as inside (`inside &= (norm[lane] < bailout_sq) | !active[lane]`) gave no gain: five user formulas at 800×600 and 500 iterations measured 28.9, 51.5, 34.5, 11.4 and 5.2 ms before and 29.9, 53.4, 33.7, 11.7 and 5.2 ms after, within noise or slightly worse. Dropped.
+- **Sending low Mandelbrot bailouts to the general kernel.** Choosing `FormulaEvaluator::Kernel` when the squared bailout is below 4 still left 438 of 19,200 points different at 0.9, because the general kernel has the same weakness. Dropped in favor of the per-step path above.
+
+### Follow-up plans from the review
+
+None of these blocks the merge.
+
+| Plan | Holds |
+| --- | --- |
+| [User formula follow-ups](user-formula-follow-ups.md) | Imported files and links that carry a bad or missing formula, error messages, thumbnails on the interface thread, translations and editor details |
+| [Engine follow-ups](engine-review-follow-ups.md) | Low bailouts in the general kernels, cycle detection in batches, copies and rebuilds of skip tables, duplicated code and stale comments |
+| [Confidence in deep zoom for user formulas](user-formula-deep-zoom-confidence.md) | The cost of the tests, the unexplained error bounds, wider automatic checks and the question of one deep-zoom engine or two |
 
 ## Outside this plan
 

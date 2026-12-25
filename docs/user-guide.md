@@ -187,7 +187,7 @@ cargo run --release -- convert animation.xaf -o animation.xaos
 - **Missing pieces:** commands that can't be used are left out, and the rest still opens. The studio shows the first problem and lists all of them in the JavaScript console. `convert` prints them, with line numbers.
 - **Several files:** `(load "file")` reads only from the folder of the opened file. Texts for `(message key)` come from `en.cat` in that folder, or in a `catalogs` folder inside or beside it. The browser can't read either.
 - **Outside coloring** is missing from positions and PNGs saved by XaoS 4.3.3 to 4.3.8, so they open with the `iter` mode. XaoS itself loses it too.
-- **Typed formulas** are opened too, with a few [differences from XaoS](formulas.md#user-formulas).
+- **User formulas** are opened too, with a few [differences from XaoS](formulas.md#user-formulas).
 - **Small differences:** `edge` and `edge2` can't be on together, and black captions appear in white.
 - **Saving** in the original format isn't possible.
 

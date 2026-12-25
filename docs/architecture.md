@@ -452,7 +452,7 @@ Kernels that return orbit state or distance estimates are separate functions, in
    - Estimates total tutorial runtime (`estimate_script_duration`) by running against a scratch session and jumping directly by `clock.next_event_dt()` (capped at `MAX_DRY_RUN_EVENTS = 20_000`, `MAX_DRY_RUN_DURATION_SECS = 3_600.0`, and a `500 ms` wall-clock cap).
    - Implements deterministic `seek` by replaying from `t = 0` via `next_event_dt()` jumps capped at `target_secs`.
    - Setters merge their argument into the current scene with the same code that opens a position, so both accept the same settings and report the same errors.
-   - `selectFormula` and the `formula` setting take a name or the text of a typed formula, which is compiled at once. Invalid text throws.
+   - `selectFormula` and the `formula` setting take a name or the text of a user formula, which is compiled at once. Invalid text throws.
 
 ### UI registries and localization
 
