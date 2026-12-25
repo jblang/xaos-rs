@@ -16,7 +16,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Deep zoom for user formulas made of polynomials, real parts and folds.
+//! Deep zoom for user formulas made of polynomials, quotients, real parts and folds.
 //!
 //! The reference orbit stores, for each step, the coefficients that
 //! [`TaylorProgram`] computes in high precision. Each pixel then follows its difference
@@ -106,6 +106,8 @@ struct StepPiece {
     constant: Vec<(u8, Complex)>,
     /// The polynomial is `dz` itself.
     is_dz: bool,
+    /// One bit for each cut whose difference is complex.
+    complex_cuts: u32,
 }
 
 /// The part of a [`ReferenceOrbit`] that only user formulas have.
@@ -136,6 +138,8 @@ pub struct UserOrbit {
     /// The orbit ended because a value was too large for `BigFixed`. A longer reference
     /// can't be found then, so pixels don't ask for one.
     truncated: bool,
+    /// Where the reference begins to repeat itself, if it does.
+    cycle: Option<Cycle>,
 }
 
 impl UserOrbit {
@@ -203,6 +207,7 @@ impl UserOrbit {
             start,
             start_overflowed,
             truncated: false,
+            cycle: None,
         })
     }
 
@@ -258,6 +263,9 @@ impl UserOrbit {
         }
         orbit.max_iterations = target;
         user.steps = prepare_steps(&user.pieces, &user.coefficients, user.stride);
+        user.cycle = (!orbit.escaped)
+            .then(|| find_cycle(&orbit.z_re_im, &user.coefficients, user.stride))
+            .flatten();
         // As for built-in formulas, the first step of a parameter orbit usually leaves a
         // critical point, so no jump contains it.
         let base = usize::from(!orbit.is_julia);
@@ -284,6 +292,33 @@ impl UserOrbit {
     }
 }
 
+/// The end of a reference orbit that settles on a few values. All values and coefficients
+/// from `start` on return after `period` steps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Cycle {
+    start: usize,
+    period: usize,
+}
+
+/// Longest period that is looked for, and the least steps between two looks at a pixel.
+const LONGEST_CYCLE: usize = 1000;
+const STEPS_BETWEEN_CHECKS: usize = 32;
+
+fn find_cycle(z_re_im: &[[f64; 2]], coefficients: &[[f64; 2]], stride: usize) -> Option<Cycle> {
+    // The last value has no step, and so no coefficients.
+    let steps = z_re_im.len() - 1;
+    let same = |a: usize, b: usize| {
+        let of = |i: usize| &coefficients[i * stride..][..stride];
+        z_re_im[a] == z_re_im[b] && of(a) == of(b)
+    };
+    let last = steps.checked_sub(1)?;
+    let period = (1..=LONGEST_CYCLE.min(last)).find(|p| same(last, last - p))?;
+    let repeats = (period..=last).rev();
+    let start = last + 1 - period - repeats.take_while(|&i| same(i, i - period)).count();
+    // A short stretch isn't worth it.
+    (steps - start > 2 * period + 2 * STEPS_BETWEEN_CHECKS).then_some(Cycle { start, period })
+}
+
 /// Sorts out which coefficients are the same at every step.
 fn prepare_steps(pieces: &[Piece], coefficients: &[[f64; 2]], stride: usize) -> Vec<StepPiece> {
     let fixed = |place: usize| {
@@ -293,6 +328,10 @@ fn prepare_steps(pieces: &[Piece], coefficients: &[[f64; 2]], stride: usize) -> 
         let same = |v: &[f64; 2]| v[0] == re && v[1] == im;
         values.all(same).then_some(Complex::new(re, im))
     };
+    let mut complex_cuts = 0;
+    for (i, piece) in pieces.iter().enumerate() {
+        complex_cuts |= u32::from(piece.cut.is_some_and(|cut| !cut.is_real())) << i;
+    }
     let mut place = 0;
     let mut prepare = |piece: &Piece| {
         let value = place;
@@ -318,6 +357,7 @@ fn prepare_steps(pieces: &[Piece], coefficients: &[[f64; 2]], stride: usize) -> 
             terms,
             constant,
             is_dz,
+            complex_cuts,
         }
     };
     pieces.iter().map(&mut prepare).collect()
@@ -351,21 +391,26 @@ impl<const L: usize> PixelConstants<L> {
     }
 }
 
+/// What the pixel loop is compiled for: formulas without cuts, with real cuts only, or with
+/// any. The first is the fastest.
+const NO_CUTS: u8 = 0;
+const REAL_CUTS: u8 = 1;
+const ANY_CUTS: u8 = 2;
+
 /// Evaluates a polynomial for `L` pixels, each with its own `coefficients`. `cuts` has the
-/// differences of the cuts, and `constant` is added. Without `CUTS` there are none, which is
-/// faster.
+/// differences of the cuts, and `constant` is added.
 #[inline(always)]
-fn polynomial<const L: usize, const CUTS: bool>(
-    terms: &[StepTerm],
+fn polynomial<const L: usize, const CUTS: u8>(
+    piece: &StepPiece,
     coefficients: &[&[[f64; 2]]; L],
     dz: Lanes<L>,
     powers: &[Lanes<L>],
-    cuts: &[[f64; L]; MAX_CUTS],
+    cuts: &[Lanes<L>; MAX_CUTS],
     constant: Lanes<L>,
 ) -> Lanes<L> {
     let mut sum = Lanes::ZERO;
-    let mut degree = terms.first().map_or(0, |t| t.powers.0);
-    for term in terms {
+    let mut degree = piece.terms.first().map_or(0, |t| t.powers.0);
+    for term in &piece.terms {
         let (z_power, c_power, mut cut_powers) = term.powers;
         while degree > z_power {
             sum = times(sum, dz);
@@ -382,14 +427,18 @@ fn polynomial<const L: usize, const CUTS: bool>(
         if c_power > 0 {
             k = times(k, powers[usize::from(c_power)]);
         }
-        if CUTS {
+        if CUTS != NO_CUTS {
             while cut_powers > 0 {
                 let i = cut_powers.trailing_zeros() / 4;
                 cut_powers -= 1 << (4 * i);
                 let cut = &cuts[i as usize];
+                if CUTS == ANY_CUTS && piece.complex_cuts >> i & 1 == 1 {
+                    k = times(k, *cut);
+                    continue;
+                }
                 for lane in 0..L {
-                    k.re[lane] *= cut[lane];
-                    k.im[lane] *= cut[lane];
+                    k.re[lane] *= cut.re[lane];
+                    k.im[lane] *= cut.re[lane];
                 }
             }
         }
@@ -404,25 +453,49 @@ fn polynomial<const L: usize, const CUTS: bool>(
 impl UserOrbit {
     /// The differences of `L` pixels after one step, each from its own place in the orbit.
     #[inline(always)]
-    fn next<const L: usize, const CUTS: bool>(
+    fn next<const L: usize, const CUTS: u8>(
         &self,
         at: [usize; L],
         dz: Lanes<L>,
         constants: &PixelConstants<L>,
     ) -> Lanes<L> {
         let own = at.map(|at| &self.coefficients[at * self.stride..][..self.stride]);
-        let mut cuts = [[0.0; L]; MAX_CUTS];
+        let mut cuts = [Lanes::ZERO; MAX_CUTS];
         let (result, before) = self.steps.split_last().expect("there is always a result");
         let powers = &constants.powers;
-        if CUTS {
+        if CUTS != NO_CUTS {
             for (i, piece) in before.iter().enumerate() {
                 let v = if piece.is_dz {
                     dz
                 } else {
                     let constant = constants.sums[i];
-                    polynomial::<L, true>(&piece.terms, &own, dz, powers, &cuts, constant)
+                    polynomial::<L, CUTS>(piece, &own, dz, powers, &cuts, constant)
                 };
                 let cut = piece.cut.expect("only the result has no cut");
+                match cut {
+                    _ if CUTS == REAL_CUTS => {}
+                    Cut::Denominator => {
+                        cuts[i] = v;
+                        continue;
+                    }
+                    Cut::Quotient(d) | Cut::QuotientRest(d) => {
+                        let d = usize::from(d);
+                        let mut whole = cuts[d];
+                        for lane in 0..L {
+                            let [re, im] = own[lane][self.steps[d].value];
+                            whole.re[lane] += re;
+                            whole.im[lane] += im;
+                        }
+                        cuts[i] = if matches!(cut, Cut::Quotient(_)) {
+                            over(v, whole)
+                        } else {
+                            let share = over(cuts[d], whole);
+                            times(v, share).map(|v| Complex::new(-v.re, -v.im))
+                        };
+                        continue;
+                    }
+                    _ => {}
+                }
                 let mut v = cut.part(v.re, v.im);
                 if cut.is_fold() {
                     for lane in 0..L {
@@ -430,11 +503,11 @@ impl UserOrbit {
                         v[lane] = diffabs(cut.part(re, im), v[lane]);
                     }
                 }
-                cuts[i] = v;
+                cuts[i].re = v;
             }
         }
         let constant = constants.sums[before.len()];
-        polynomial::<L, CUTS>(&result.terms, &own, dz, powers, &cuts, constant)
+        polynomial::<L, CUTS>(result, &own, dz, powers, &cuts, constant)
     }
 
     /// How the result of one step changes when `dz` and `dc` change by the two slopes.
@@ -524,6 +597,18 @@ fn plus<const L: usize>(a: Lanes<L>, b: Lanes<L>) -> Lanes<L> {
     out
 }
 
+#[inline(always)]
+fn over<const L: usize>(a: Lanes<L>, b: Lanes<L>) -> Lanes<L> {
+    let mut out = Lanes::ZERO;
+    for lane in 0..L {
+        // Denominators in a reference orbit are far from the limits of `f64`.
+        let k = 1.0 / (b.re[lane] * b.re[lane] + b.im[lane] * b.im[lane]);
+        out.re[lane] = (a.re[lane] * b.re[lane] + a.im[lane] * b.im[lane]) * k;
+        out.im[lane] = (a.im[lane] * b.re[lane] - a.re[lane] * b.im[lane]) * k;
+    }
+    out
+}
+
 /// [`size`] of each lane.
 #[inline(always)]
 fn sizes(v: Lanes<4>) -> [f64; 4] {
@@ -549,6 +634,14 @@ struct Pixel {
     /// `powers[j]` is `dc^j`.
     powers: [Complex; MAX_C_DEGREE + 1],
     dc_size: f64,
+    /// Where to look next whether the pixel repeats along with the reference, and its
+    /// difference when it was last looked at.
+    check_at: usize,
+    checked_dz: Option<Complex>,
+    /// The difference after an earlier return to the start of the reference, the iterations
+    /// until then, and how many more returns to compare with it.
+    returned: (Complex, u32, u32),
+    returns: u32,
 }
 
 impl PerturbationEvaluator<'_> {
@@ -603,6 +696,10 @@ impl PerturbationEvaluator<'_> {
             d,
             powers: [Complex::ZERO; MAX_C_DEGREE + 1],
             dc_size: 0.0,
+            check_at: user.cycle.map_or(usize::MAX, |cycle| cycle.start),
+            checked_dz: None,
+            returned: (Complex::real(f64::NAN), 0, 1),
+            returns: 0,
         };
         pixel.powers[0] = Complex::ONE;
         if self.orbit.is_julia {
@@ -663,6 +760,11 @@ impl PerturbationEvaluator<'_> {
                 pixel.hit_end |= pixel.at == last && orbit.escaped;
                 pixel.dz = from_start;
                 pixel.at = 0;
+                pixel.check_at = user.cycle.map_or(usize::MAX, |cycle| cycle.start);
+                pixel.checked_dz = None;
+                if self.returned_before(pixel) {
+                    continue;
+                }
                 if last == 0 {
                     // There are no steps to follow. Only a formula with huge values gets here.
                     return Err(self.finish_user_directly::<SLOPE>(
@@ -674,6 +776,9 @@ impl PerturbationEvaluator<'_> {
                         [pixel.slope, self.slope_c(pixel_step)],
                     ));
                 }
+            }
+            if pixel.at >= pixel.check_at && self.repeats(user, pixel) {
+                continue;
             }
             let bound = size(pixel.dz) * std::f64::consts::SQRT_2;
             if bound >= largest_dz {
@@ -707,6 +812,49 @@ impl PerturbationEvaluator<'_> {
         }
     }
 
+    /// Leaves out all whole cycles of `period` steps that fit into the remaining iterations.
+    /// Returns whether there were any.
+    fn skip_cycles(&self, pixel: &mut Pixel, period: u32) -> bool {
+        let left = self.max_iterations - pixel.iterations;
+        pixel.iterations += left - left % period;
+        left >= period
+    }
+
+    /// Looks for a pixel that comes back to the start of the reference with a difference it
+    /// had there before. Everything after that repeats, so it never escapes.
+    #[cold]
+    fn returned_before(&self, pixel: &mut Pixel) -> bool {
+        let (dz, iterations, compare) = pixel.returned;
+        if pixel.dz == dz {
+            return self.skip_cycles(pixel, pixel.iterations - iterations);
+        }
+        // Compare with a later return after 1, 2, 4 and more of them, to find any cycle.
+        pixel.returns += 1;
+        if pixel.returns == compare {
+            pixel.returned = (pixel.dz, pixel.iterations, 2 * compare);
+            pixel.returns = 0;
+        }
+        false
+    }
+
+    /// Looks for a pixel whose difference repeats along with a settled reference.
+    #[cold]
+    fn repeats(&self, user: &UserOrbit, pixel: &mut Pixel) -> bool {
+        let Some(Cycle { start, period }) = user.cycle else {
+            return false;
+        };
+        let between = STEPS_BETWEEN_CHECKS.next_multiple_of(period);
+        // A jump can miss the place.
+        let on_time = pixel.at == pixel.check_at;
+        if on_time && pixel.checked_dz == Some(pixel.dz) {
+            pixel.check_at = usize::MAX;
+            return self.skip_cycles(pixel, between as u32);
+        }
+        pixel.checked_dz = on_time.then_some(pixel.dz);
+        pixel.check_at = start + (pixel.at + 1 - start).next_multiple_of(between);
+        false
+    }
+
     /// No jump works for a difference of this size or more.
     #[inline(always)]
     fn largest_jump(&self, user: &UserOrbit) -> f64 {
@@ -736,9 +884,9 @@ impl PerturbationEvaluator<'_> {
             let (dz, powers) = (pixel.dz, &pixel.powers);
             let from = Lanes::splat(dz);
             let next = if has_cuts {
-                user.next::<1, true>([pixel.at], from, &constants)
+                user.next::<1, ANY_CUTS>([pixel.at], from, &constants)
             } else {
-                user.next::<1, false>([pixel.at], from, &constants)
+                user.next::<1, NO_CUTS>([pixel.at], from, &constants)
             };
             if SLOPE {
                 let step = &user.coefficients[pixel.at * count..][..count];
@@ -758,16 +906,18 @@ impl PerturbationEvaluator<'_> {
             return std::array::from_fn(|i| self.trace_user::<false>(user, dx[i], dy[i], 0.0));
         }
         if user.simple.is_some() {
-            self.trace_4::<true, false>(user, dx, dy)
+            self.trace_4::<true, NO_CUTS>(user, dx, dy)
+        } else if user.steps.iter().any(|piece| piece.complex_cuts != 0) {
+            self.trace_4::<false, ANY_CUTS>(user, dx, dy)
         } else if user.pieces.len() > 1 {
-            self.trace_4::<false, true>(user, dx, dy)
+            self.trace_4::<false, REAL_CUTS>(user, dx, dy)
         } else {
-            self.trace_4::<false, false>(user, dx, dy)
+            self.trace_4::<false, NO_CUTS>(user, dx, dy)
         }
     }
 
     #[inline(never)]
-    fn trace_4<const SIMPLE: bool, const CUTS: bool>(
+    fn trace_4<const SIMPLE: bool, const CUTS: u8>(
         &self,
         user: &UserOrbit,
         dx: [f64; 4],
@@ -844,7 +994,8 @@ impl PerturbationEvaluator<'_> {
                                 settled[lane] = round;
                                 // At least one step, because it isn't at an end.
                                 let left = self.max_iterations - p.iterations;
-                                due[lane] = round + left.min((last - p.at) as u32);
+                                let steps = (last - p.at).min(p.check_at - p.at);
+                                due[lane] = round + left.min(steps as u32);
                             }
                             Err(end) => {
                                 ends[lane] = Some(end);
@@ -1067,7 +1218,8 @@ mod tests {
     /// differ, how many were compared and how many different counts there were.
     ///
     /// Single steps must be right except where the count changes when a pixel moves by a
-    /// trillionth of its size. Jumps leave out more, so for them it moves by a thousandth.
+    /// trillionth of its size. Jumps leave out more, so for them it moves by a
+    /// thousandth and a millionth in both directions.
     fn compare(
         formula: &str,
         initial: &str,
@@ -1141,7 +1293,9 @@ mod tests {
             }
             compared += 1;
             wrong += usize::from(steps.evaluate_iterations(dx, dy).0 != expected);
-            if exact(dx + step * 1e-3, dy) == expected {
+            // In chaotic spots, one move alone can lead to the same count by chance.
+            let moves = [1e-3, -1e-3, 1e-6, -1e-6];
+            if moves.iter().all(|m| exact(dx + step * m, dy) == expected) {
                 wrong += usize::from(jumps.evaluate_iterations(dx, dy).0 != expected);
             }
         }
@@ -1352,11 +1506,267 @@ mod tests {
     }
 
     #[test]
+    fn quotients_match_exact_arithmetic() {
+        // The first view has a tiny copy, whose orbits pass a critical point away from zero.
+        let views = [
+            (
+                "((z^2+c-1)/(2z+c-2))^2",
+                "0",
+                [
+                    "2.36863722964452930958349748261598075987082391868782497207954826709750",
+                    "0.83638371485568341359515602057392674978113358480734437474420675139250",
+                ],
+                1.4e-20,
+            ),
+            (
+                "z^2+c/z",
+                "1",
+                [
+                    "-0.4024843404320199015554760272547770669250931636676344163265109388925",
+                    "-0.0791709310236369530835924818081887731086305999773310944111488606444",
+                ],
+                1.4e-20,
+            ),
+            (
+                "z^2+c/z",
+                "1",
+                [
+                    "-0.5463869601256951623208407009235748427156902273519776517237042662454",
+                    "0.24003295867583467466097702797417982500454120182179590482257618767401",
+                ],
+                1.2e-50,
+            ),
+            (
+                "z^2+c+0.1*z^-2",
+                "0.5623413251903491",
+                [
+                    "-1.2980485334703047577857660445397847144955326701901901920447655278809",
+                    "0.25631275845440982091446695995069220299335519289088894148711212079185",
+                ],
+                1.4e-20,
+            ),
+            (
+                "z^2+c+0.1*z^-2",
+                "0.5623413251903491",
+                [
+                    "0.09256072572707147191258254833041412131422880068676468675467612528786",
+                    "-0.1313937157439285029910008453110904510841260681817965436930527325983",
+                ],
+                1.2e-50,
+            ),
+            (
+                "z^2+abs(re(c/z))+c",
+                "1",
+                [
+                    "-1.5786903997016313720952610182272522573930141502094006041326707483518",
+                    "-0.0000000000000000000022479684474240311827241877014391115927200321099",
+                ],
+                1.4e-20,
+            ),
+            (
+                "z^2/(z+2)+c/(z-3)+c*z",
+                "1",
+                [
+                    "-1.0082433798514903853654577350311612189481284198732348960875310361597",
+                    "-1.0057837165330476635832401001433212704705628191292912633938415721877",
+                ],
+                1.4e-20,
+            ),
+            (
+                "z^2/(z+2)+c/(z-3)+c*z",
+                "1",
+                [
+                    "-1.8589153790090926645650076062787251993544941983723276536808750278025",
+                    "0.62819496761876568619418295497370951200239845319121504944696229969617",
+                ],
+                1.2e-50,
+            ),
+        ];
+        std::thread::scope(|scope| {
+            for (formula, initial, center, span) in views {
+                scope.spawn(move || {
+                    let (wrong, compared, kinds) =
+                        compare(formula, initial, None, center, span, 1500, 100.0);
+                    assert_eq!(wrong, 0, "{formula} at {span:e}");
+                    assert!(compared > 60 && kinds > 5, "{formula}: {compared} {kinds}");
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn stopping_on_cycles_does_not_change_pixels() {
+        let magnet = "((z^2+c-1)/(2z+c-2))^2";
+        // The reference settles on one value, on a cycle of three, or escapes. In the last
+        // case, pixels keep returning to the start of the reference.
+        for (formula, initial, center, span, reference, period) in [
+            (magnet, "0", [1.3, 0.2], 2.0, [0.0, 0.0], Some(1)),
+            ("z^2+c", "0", [-0.1226, 0.7449], 0.5, [0.0, 0.0], Some(3)),
+            ("z^2+c", "0", [-0.5, 0.0], 3.0, [0.4, 0.6], None),
+        ] {
+            const MAX: u32 = 601;
+            let formula = compile(formula, initial);
+            let [x, y] = center.map(|v| BigFixed::from_f64(v, 4));
+            let [rx, ry] = reference;
+            let orbit = ReferenceOrbit::compute_for_formula(
+                OrbitFormula::User(formula.clone()),
+                &FractalMode::Parameter,
+                &x.add_f64(rx),
+                &y.add_f64(ry),
+                MAX,
+                100.0,
+                None,
+            )
+            .unwrap();
+            let user = orbit.user.as_ref().unwrap();
+            assert_eq!(user.cycle.map(|cycle| cycle.period), period);
+            let pixels = PerturbationEvaluator::new(&orbit, rx, ry, 1.0, MAX, 100.0, None);
+            let at = |k: i32| (f64::from(k) - 7.63) / 16.0 * span;
+            let (mut inside, mut stable) = (0, 0);
+            for row in 0..16 {
+                let exact = |dx: f64| {
+                    let point = (&x.add_f64(dx), &y.add_f64(at(row)));
+                    exact_iterations(&formula, None, point, MAX, 100.0).unwrap()
+                };
+                for first in [0, 4, 8, 12] {
+                    let dx: [f64; 4] = std::array::from_fn(|lane| at(first + lane as i32));
+                    let ends = pixels.trace_user_4(user, dx, [at(row); 4]);
+                    for (lane, end) in ends.iter().enumerate() {
+                        let one = pixels.trace_user::<false>(user, dx[lane], at(row), 0.0);
+                        assert_eq!(end.iterations, one.iterations);
+                        assert_eq!([end.z.re, end.z.im], [one.z.re, one.z.im]);
+                        let expected = exact(dx[lane]);
+                        if exact(dx[lane] + 1e-9) == expected {
+                            assert_eq!(end.iterations, expected);
+                            stable += 1;
+                            inside += usize::from(expected == MAX);
+                        }
+                    }
+                }
+            }
+            assert!(stable > 240 && inside > 30, "{stable} {inside}");
+        }
+    }
+
+    #[test]
+    fn steps_near_critical_points_keep_their_digits() {
+        // The slope is zero at the given point, often because parts of the formula cancel.
+        for (formula, critical) in [
+            ("c*z*(1-z)", [0.5, 0.0]),
+            ("((z^2+c-1)/(2z+c-2))^2", [1.0, 0.0]),
+            ("c*(z+1/z)", [1.0, 0.0]),
+            ("z^2/2+8/z+c", [2.0, 0.0]),
+            ("(z^2+3)/(z+1)+c", [1.0, 0.0]),
+            ("1/z+1/(2-z)+c", [1.0, 0.0]),
+            (
+                "z^2+(1/z^2)*(z-c)*z^-1*(z+c)-z^2/z-1/z^2*z+c+2*z+(z-1)^2",
+                [1.0, 0.0],
+            ),
+        ] {
+            let formula = compile(formula, "");
+            let real = |v: f64| BigFixed::from_f64(v, 6);
+            let (c_re, c_im) = (real(0.3), real(0.4));
+            for near in [1e-6, 1e-12, 1e-18] {
+                let x = real(critical[0]).add_f64(near);
+                let y = real(critical[1]).add_f64(near * 0.7);
+                let mode = FractalMode::Julia {
+                    seed_re: c_re.clone(),
+                    seed_im: c_im.clone(),
+                };
+                let orbit = ReferenceOrbit::compute_for_formula(
+                    OrbitFormula::User(formula.clone()),
+                    &mode,
+                    &x,
+                    &y,
+                    1,
+                    1e6,
+                    None,
+                )
+                .unwrap();
+                let user = orbit.user.as_ref().unwrap();
+                let value = |x: &BigFixed, y: &BigFixed| {
+                    let only = Differences { z: false, c: false };
+                    let program = TaylorProgram::new(formula.ir(), only).unwrap();
+                    let mut machine = TaylorMachine::new(program, 6);
+                    assert!(machine.run((x, y), (&c_re, &c_im)));
+                    (machine.value().0.clone(), machine.value().1.clone())
+                };
+                let dz = Complex::new(near * 3e-4, near * -5e-4);
+                let mut powers = [Complex::ZERO; MAX_C_DEGREE + 1];
+                powers[0] = Complex::ONE;
+                let constants = PixelConstants::new(&user.steps, [&powers]);
+                let next = user.next::<1, ANY_CUTS>([0], Lanes::splat(dz), &constants);
+                let (before, after) = (value(&x, &y), value(&x.add_f64(dz.re), &y.add_f64(dz.im)));
+                let exact =
+                    Complex::new(after.0.sub_to_f64(&before.0), after.1.sub_to_f64(&before.1));
+                let error = size(Complex::new(next.re[0] - exact.re, next.im[0] - exact.im));
+                assert!(
+                    error < 1e-14 * size(exact),
+                    "{} at {near:e}: {:e}",
+                    formula.formula(),
+                    error / size(exact)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn steps_near_critical_parameters_keep_their_digits() {
+        // The slope of `c + 1 / c` is zero at 1.
+        for text in ["z^2+c+1/c", "z^2+(c^2+1)/c", "z^2+c*(1+c^-2)"] {
+            let formula = compile(text, "0.5");
+            for near in [1e-6, 1e-12, 1e-18] {
+                let real = |v: f64| BigFixed::from_f64(v, 6);
+                let (z, zero) = (real(0.5), real(0.0));
+                let (x, y) = (real(1.0).add_f64(near), real(near * 0.7));
+                let orbit = ReferenceOrbit::compute_for_formula(
+                    OrbitFormula::User(formula.clone()),
+                    &FractalMode::Parameter,
+                    &x,
+                    &y,
+                    1,
+                    1e6,
+                    None,
+                )
+                .unwrap();
+                let user = orbit.user.as_ref().unwrap();
+                let value = |x: &BigFixed, y: &BigFixed| {
+                    let only = Differences { z: false, c: false };
+                    let program = TaylorProgram::new(formula.ir(), only).unwrap();
+                    let mut machine = TaylorMachine::new(program, 6);
+                    assert!(machine.run((&z, &zero), (x, y)));
+                    (machine.value().0.clone(), machine.value().1.clone())
+                };
+                let dc = Complex::new(near * 3e-4, near * -5e-4);
+                let mut powers = [Complex::ONE; MAX_C_DEGREE + 1];
+                for k in 1..powers.len() {
+                    let p = powers[k - 1];
+                    powers[k] =
+                        Complex::new(p.re * dc.re - p.im * dc.im, p.re * dc.im + p.im * dc.re);
+                }
+                let constants = PixelConstants::new(&user.steps, [&powers]);
+                let next = user.next::<1, ANY_CUTS>([0], Lanes::ZERO, &constants);
+                let (before, after) = (value(&x, &y), value(&x.add_f64(dc.re), &y.add_f64(dc.im)));
+                let exact =
+                    Complex::new(after.0.sub_to_f64(&before.0), after.1.sub_to_f64(&before.1));
+                let error = size(Complex::new(next.re[0] - exact.re, next.im[0] - exact.im));
+                assert!(
+                    error < 1e-14 * size(exact),
+                    "{text} at {near:e}: {:e}",
+                    error / size(exact)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn four_pixels_with_folds_match_one() {
         for (formula, initial, seed) in [
             ("(abs(re(z)-1)+i*abs(im(z)+0.5))^2+c", "1-0.5*i", None),
             ("abs(re(z^2)-0.3)*z+rabs(c*i)*re(z)^2+c", "", None),
             ("abs(im(z^2)*re(c))+z^2+c", "0", Some([-0.4, 0.3])),
+            ("z^2/(z+2)+c/(z-3)+c*z", "1", None),
+            ("z^2+c/z+abs(re(1/z))/9", "", Some([-0.4, 0.3])),
         ] {
             let real = |v| BigFixed::from_f64(v, 4);
             let mode = match seed {
@@ -1412,6 +1822,8 @@ mod tests {
             ),
             // Not every direction of `dz` grows equally here.
             ("abs(re(z^2)-0.3)+0.6*i*im(z^2)+c", "0", [-0.6, 0.1]),
+            ("z^2/(z+2)+c/(z-3)+c*z", "1", [0.3, 0.2]),
+            ("0.3*z^2/(z^2+3)^2+rabs(1/(z-4))+c/9", "1", [0.3, 0.2]),
             ("re(z)^3/2+rabs(c*z)+0.3*z*im(c*z)+c^2", "c", [-0.3, 0.4]),
         ] {
             let [x, y] = center.map(|v| BigFixed::from_f64(v, 4));
@@ -1446,7 +1858,7 @@ mod tests {
                         let constants = PixelConstants::new(&user.steps, [&powers]);
                         let exact = (at..at + steps)
                             .fold(Lanes::splat(dz), |dz, k| {
-                                user.next::<1, true>([k], dz, &constants)
+                                user.next::<1, ANY_CUTS>([k], dz, &constants)
                             })
                             .get(0);
                         // The largest change that `dz` and `dc` could cause. Each step may
@@ -1514,14 +1926,20 @@ mod tests {
             ("c*z*(1-z)", "0.5"),
             ("(abs(re(z))+i*abs(im(z)))^2+c", "0"),
             ("re(z)*im(z)+rabs(z*c)+c", "0"),
+            ("((z^2+c-1)/(2z+c-2))^2", "0"),
+            ("z^2+c/z", "1"),
+            ("z^-2+c", "1"),
+            ("z^-2+c", ""),
+            ("z^2+c/(c+1)", "0"),
             ("re(z)^8+im(z)^8+c", "0"),
         ] {
             assert!(compile(formula, initial).supports_deep_zoom(), "{formula}");
         }
         for (formula, initial) in [
             ("sin(z)+c", "0"),
-            ("z^2+c/z", "0"),
             ("z^-2+c", "0"),
+            ("z^2+c", "1/c"),
+            ("1/z+1/(z+1)+1/(z+2)+1/(z+3)+1/(z+4)+c", "0"),
             ("z^2.5+c", "0"),
             ("z^2+c+p", "0"),
             ("z^2+c+n", "0"),
@@ -1778,6 +2196,9 @@ mod tests {
             // Longer orbits are too chaotic: the smallest change of the view changes them too.
             ("(abs(re(z)-1)+i*abs(im(z)+0.5))^2+c", "1-0.5*i", false, 50),
             ("abs(re(z^2)-0.3)+i*im(z^2)+c", "0", true, 50),
+            ("((z^2+c-1)/(2z+c-2))^2", "0", false, 50),
+            ("z^2+c/z", "1", false, 50),
+            ("z^2+c/z", "1", true, 50),
         ] {
             let mut spec = FractalSpec::for_formula(Formula::user(formula, initial).unwrap());
             spec.max_iterations = max;

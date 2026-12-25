@@ -23,9 +23,9 @@
 //! shallow depths and in formulas that don't simply add `c`.
 //!
 //! Formulas with cuts use [`FoldJump`]s, which are linear maps of the real and imaginary
-//! parts, and end before a pixel can cross a fold.
+//! parts, and end before a pixel can cross a fold or come near a pole.
 
-use crate::formula_compiler::taylor::{cut_power, Term, MAX_CUTS};
+use crate::formula_compiler::taylor::{cut_power, Cut, Term, MAX_CUTS};
 use crate::formula_compiler::Complex;
 
 use super::bla::MAX_BLA_LEVELS;
@@ -237,6 +237,11 @@ fn sum(a: Matrix, b: Matrix) -> Matrix {
     std::array::from_fn(|i| [a[i][0] + b[i][0], a[i][1] + b[i][1]])
 }
 
+/// Multiplication by a complex number.
+fn turn(v: Complex) -> Matrix {
+    [[v.re, -v.im], [v.im, v.re]]
+}
+
 /// The most and the least that a matrix stretches a vector.
 fn stretch([[p, q], [r, s]]: Matrix) -> [f64; 2] {
     let a = 0.5 * (p + s).hypot(r - q);
@@ -257,7 +262,8 @@ pub struct FoldJump {
 struct Bounds {
     /// What a linear map leaves out.
     dropped: f64,
-    /// The largest share of its distance that a pixel moves toward a fold.
+    /// The largest share of its distance that a pixel moves toward a fold. For a pole, half
+    /// of the distance.
     toward_fold: f64,
 }
 
@@ -328,7 +334,8 @@ impl FoldJump {
     /// The matrices for `dz` and `dc`. `None` if the reference lies on a fold.
     fn linear(pieces: &[Piece], mut coefficients: &[[f64; 2]]) -> Option<[Matrix; 2]> {
         // For each cut, how it changes with the parts of `dz` and `dc`.
-        let mut cuts = [[[0.0; 2]; 2]; MAX_CUTS];
+        let mut cuts = [[[[0.0; 2]; 2]; 2]; MAX_CUTS];
+        let mut values = [Complex::ZERO; MAX_CUTS];
         for (i, piece) in pieces.iter().enumerate() {
             let value = piece.cut.map(|_| coefficients[0]);
             let (own, rest) =
@@ -337,12 +344,12 @@ impl FoldJump {
             let mut maps = [[[0.0; 2]; 2]; 2];
             for (&term, &[re, im]) in piece.terms.iter().zip(own) {
                 match term {
-                    (1, 0, 0) => maps[0] = sum(maps[0], [[re, -im], [im, re]]),
-                    (0, 1, 0) => maps[1] = sum(maps[1], [[re, -im], [im, re]]),
+                    (1, 0, 0) => maps[0] = sum(maps[0], turn(Complex::new(re, im))),
+                    (0, 1, 0) => maps[1] = sum(maps[1], turn(Complex::new(re, im))),
                     (0, 0, powers) if powers.count_ones() == 1 && powers & 0x1111_1111 != 0 => {
                         let cut = cuts[powers.trailing_zeros() as usize / 4];
-                        for (map, [x, y]) in maps.iter_mut().zip(cut) {
-                            *map = sum(*map, [[re * x, re * y], [im * x, im * y]]);
+                        for (map, of_cut) in maps.iter_mut().zip(cut) {
+                            *map = sum(*map, product(turn(Complex::new(re, im)), of_cut));
                         }
                     }
                     _ => {}
@@ -351,6 +358,23 @@ impl FoldJump {
             let (Some(cut), Some([re, im])) = (piece.cut, value) else {
                 return Some(maps);
             };
+            values[i] = Complex::new(re, im);
+            match cut {
+                Cut::Denominator => {
+                    cuts[i] = maps;
+                    continue;
+                }
+                Cut::Quotient(d) => {
+                    let v = values[usize::from(d)];
+                    let k = 1.0 / v.norm_sqr();
+                    let divide = turn(Complex::new(v.re * k, -v.im * k));
+                    cuts[i] = maps.map(|m| product(divide, m));
+                    continue;
+                }
+                // It has no linear part.
+                Cut::QuotientRest(_) => continue,
+                _ => {}
+            }
             let inner = cut.part(re, im);
             if cut.is_fold() && inner == 0.0 {
                 return None;
@@ -360,7 +384,7 @@ impl FoldJump {
             } else {
                 1.0
             };
-            cuts[i] = maps.map(|[x, y]| cut.part(x, y).map(|v| sign * v));
+            cuts[i] = maps.map(|[x, y]| [cut.part(x, y).map(|v| sign * v), [0.0; 2]]);
         }
         None
     }
@@ -368,6 +392,7 @@ impl FoldJump {
     fn bounds(pieces: &[Piece], mut coefficients: &[[f64; 2]], r_z: f64, r_c: f64) -> Bounds {
         // For each cut, the size of its difference and of what the linear map leaves out.
         let mut cuts = [[0.0_f64; 2]; MAX_CUTS];
+        let mut values = [0.0_f64; MAX_CUTS];
         let mut toward_fold = 0.0_f64;
         for (i, piece) in pieces.iter().enumerate() {
             let value = piece.cut.map(|_| coefficients[0]);
@@ -402,6 +427,19 @@ impl FoldJump {
                     toward_fold,
                 };
             };
+            values[i] = re.hypot(im);
+            if let Cut::Quotient(d) | Cut::QuotientRest(d) = cut {
+                // The pixel's denominator is at least half as large as that of the reference.
+                let d = usize::from(d);
+                let (inverse, change) = (1.0 / values[d], cuts[d][0]);
+                toward_fold = toward_fold.max(2.0 * change * inverse);
+                let rest = 2.0 * size * change * inverse;
+                (size, dropped) = if matches!(cut, Cut::Quotient(_)) {
+                    (2.0 * size * inverse, (dropped + rest) * inverse)
+                } else {
+                    (rest, rest)
+                };
+            }
             if cut.is_fold() {
                 toward_fold = toward_fold.max(size / cut.part(re, im).abs());
             }

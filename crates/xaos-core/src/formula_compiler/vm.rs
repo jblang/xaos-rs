@@ -60,7 +60,7 @@ impl<const L: usize> Lanes<L> {
     }
 
     #[inline(always)]
-    pub(super) fn map(self, f: impl Fn(Complex) -> Complex) -> Self {
+    pub fn map(self, f: impl Fn(Complex) -> Complex) -> Self {
         let mut out = Self::ZERO;
         for lane in 0..L {
             out.set(lane, f(self.get(lane)));

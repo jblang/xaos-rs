@@ -26,6 +26,11 @@
 //! into [`Piece`]s: a cut takes a real number from the polynomial before it, and the
 //! difference of that number is one more variable of the polynomials after it. Folds need
 //! this too. Their distance from the reference must not be rounded before it is taken.
+//!
+//! A quotient `Q = N / D` is a cut as well. With `P = dN - Q dD`, whose coefficients are
+//! combined in high precision, its difference is exactly `P / (D + dD)`. If other parts of
+//! the formula could cancel its slope, as in `z + 1 / z`, that isn't enough. Then `P / D`
+//! joins their polynomial, and only the rest, `-(P / D) dD / (D + dD)`, is a new variable.
 
 use crate::bigfixed::BigFixed;
 
@@ -51,7 +56,7 @@ pub fn cut_power(term: Term, cut: usize) -> u32 {
     term.2 >> (4 * cut) & 15
 }
 
-/// How a cut takes a real number from a complex one.
+/// How a cut turns the difference of a polynomial into a new variable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cut {
     Re,
@@ -60,6 +65,12 @@ pub enum Cut {
     FoldRe,
     /// The absolute value of the imaginary part.
     FoldIm,
+    /// The difference of a denominator, as it is.
+    Denominator,
+    /// Divided by the denominator with this number.
+    Quotient(u8),
+    /// `-p d / (D + d)`, with the denominator of this number.
+    QuotientRest(u8),
 }
 
 impl Cut {
@@ -67,12 +78,17 @@ impl Cut {
         matches!(self, Self::FoldRe | Self::FoldIm)
     }
 
-    /// The part that is taken, before any fold.
+    /// True if the new variable is a real number.
+    pub fn is_real(self) -> bool {
+        matches!(self, Self::Re | Self::Im | Self::FoldRe | Self::FoldIm)
+    }
+
+    /// The part that is taken, before any fold. Only for real cuts.
     #[inline(always)]
     pub fn part<T>(self, re: T, im: T) -> T {
         match self {
-            Self::Re | Self::FoldRe => re,
             Self::Im | Self::FoldIm => im,
+            _ => re,
         }
     }
 }
@@ -150,6 +166,10 @@ enum Step {
     Neg(usize),
     Mul(usize, usize, Vec<Product>),
     Cut(Cut, usize),
+    /// Only the value of a quotient.
+    Quotient(usize, usize),
+    /// Zero, with the difference of a cut.
+    Variable,
 }
 
 /// A formula prepared for evaluation with all its derivatives.
@@ -165,7 +185,7 @@ pub struct TaylorProgram {
 }
 
 impl TaylorProgram {
-    /// `None` if the formula doesn't consist of polynomials in `z` and `c`, or is too large.
+    /// `None` if the formula can't be cut into polynomials in `z` and `c`, or is too large.
     pub fn new(ir: &FormulaIr, differences: Differences) -> Option<Self> {
         Self::build(ir, differences, Step::Z)
     }
@@ -197,8 +217,10 @@ impl TaylorProgram {
                 v.op.operands().for_each(|o| used[o as usize] = true);
             }
         }
+        let can_cancel = slopes_that_can_cancel(&ir);
         let mut map: Vec<usize> = Vec::with_capacity(ir.values().len());
-        for (v, used) in ir.values().iter().zip(used) {
+        for (id, (v, used)) in ir.values().iter().zip(used).enumerate() {
+            let whole = !can_cancel[id];
             let at = |id: u32| map[id as usize];
             let id = match v.op {
                 Op::Constant(c) => p.constant(c, false)?,
@@ -213,11 +235,16 @@ impl TaylorProgram {
                 Op::Mul(a, b) => p.mul(at(a), at(b))?,
                 Op::Square(a) => p.mul(at(a), at(a))?,
                 Op::Div(a, b) => {
-                    let Op::Constant(c) = ir.values()[b as usize].op else {
-                        return None;
-                    };
-                    let reciprocal = p.constant(c, true)?;
-                    p.mul(at(a), reciprocal)?
+                    if let Op::Constant(c) = ir.values()[b as usize].op {
+                        let reciprocal = p.constant(c, true)?;
+                        p.mul(at(a), reciprocal)?
+                    } else {
+                        p.div(at(a), at(b), whole)?
+                    }
+                }
+                Op::PowerReciprocal(a) => {
+                    let one = p.constant(Complex::ONE, false)?;
+                    p.div(one, at(a), whole)?
                 }
                 // Nothing refers to this place.
                 Op::Im(_) if !used => usize::MAX,
@@ -271,14 +298,49 @@ impl TaylorProgram {
         let mut terms = vec![(0, 0, 0)];
         // The part of something that never differs is only a value.
         if self.terms[a].len() > 1 {
-            let i = self.cuts.len();
-            if i == MAX_CUTS {
-                return None;
-            }
-            self.cuts.push((cut, a));
+            let i = self.add_cut(cut, a)?;
             terms.push((0, 0, 1 << (4 * i)));
         }
         Some(self.push(Step::Cut(cut, a), terms))
+    }
+
+    fn add_cut(&mut self, cut: Cut, a: usize) -> Option<usize> {
+        let i = self.cuts.len();
+        (i < MAX_CUTS).then(|| self.cuts.push((cut, a)))?;
+        Some(i)
+    }
+
+    /// A cut whose variable is its whole difference, or only a `rest`.
+    fn variable(&mut self, cut: Cut, a: usize) -> Option<usize> {
+        let i = self.add_cut(cut, a)?;
+        Some(self.push(Step::Variable, vec![(0, 0, 0), (0, 0, 1 << (4 * i))]))
+    }
+
+    fn div(&mut self, a: usize, b: usize, whole: bool) -> Option<usize> {
+        if self.terms[b].len() == 1 {
+            // The denominator is the same for all pixels.
+            let one = self.constant(Complex::ONE, false)?;
+            let reciprocal = self.push(Step::Quotient(one, b), vec![(0, 0, 0)]);
+            return self.mul(a, reciprocal);
+        }
+        let value = self.push(Step::Quotient(a, b), vec![(0, 0, 0)]);
+        let product = self.mul(value, b)?;
+        let numerator = self.add(a, product, true);
+        let denominator = match self.cuts.iter().position(|&c| c == (Cut::Denominator, b)) {
+            Some(i) => i,
+            None => self.add_cut(Cut::Denominator, b)?,
+        };
+        let denominator = denominator as u8;
+        if whole {
+            let difference = self.variable(Cut::Quotient(denominator), numerator)?;
+            return Some(self.add(value, difference, false));
+        }
+        let one = self.constant(Complex::ONE, false)?;
+        let reciprocal = self.push(Step::Quotient(one, b), vec![(0, 0, 0)]);
+        let polynomial = self.mul(numerator, reciprocal)?;
+        let rest = self.variable(Cut::QuotientRest(denominator), polynomial)?;
+        let polynomial = self.add(value, polynomial, false);
+        Some(self.add(polynomial, rest, false))
     }
 
     fn add(&mut self, a: usize, b: usize, subtract: bool) -> usize {
@@ -347,6 +409,25 @@ impl TaylorProgram {
     }
 }
 
+/// For each value, whether it is combined with another one, and both depend on `z`, or both
+/// on `c`. Then their slopes can cancel.
+fn slopes_that_can_cancel(ir: &FormulaIr) -> Vec<bool> {
+    let varies = [Input::Z, Input::C].map(|input| ir.depending_on(&[input]));
+    let mut out = vec![false; ir.values().len()];
+    for (id, v) in ir.values().iter().enumerate().rev() {
+        let combines = match v.op {
+            Op::Add(a, b) | Op::Sub(a, b) | Op::Mul(a, b) | Op::Div(a, b) => {
+                varies.iter().any(|v| v[a as usize] && v[b as usize])
+            }
+            _ => false,
+        };
+        for o in v.op.operands() {
+            out[o as usize] |= combines || out[id];
+        }
+    }
+    out
+}
+
 fn index_of(terms: &[Term], t: Term) -> u16 {
     terms.iter().position(|&x| x == t).expect("term was added") as u16
 }
@@ -375,7 +456,7 @@ impl TaylorMachine {
             };
         }
         for (step, r) in program.steps.iter().zip(&mut registers) {
-            if matches!(step, Step::Z | Step::C | Step::Cut(..)) && r.len() > 1 {
+            if matches!(step, Step::Z | Step::C | Step::Cut(..) | Step::Variable) && r.len() > 1 {
                 r[1] = BigComplex::from_f64(Complex::ONE, frac);
             }
         }
@@ -394,9 +475,19 @@ impl TaylorMachine {
             let (before, rest) = self.registers.split_at_mut(id);
             let out = &mut rest[0];
             match step {
-                Step::Constant => continue,
+                Step::Constant | Step::Variable => continue,
                 Step::Z => out[0].set(z.0, z.1),
                 Step::C => out[0].set(c.0, c.1),
+                Step::Quotient(a, b) => {
+                    let Some(reciprocal) = reciprocal(&before[*b][0]) else {
+                        return false;
+                    };
+                    let numerator = &before[*a][0];
+                    match product(numerator, &reciprocal) {
+                        Some(value) => out[0] = value,
+                        None => return false,
+                    }
+                }
                 Step::Cut(cut, a) => {
                     let whole = &before[*a][0];
                     let part = cut.part(&whole.re, &whole.im);
@@ -505,6 +596,52 @@ fn add_to(target: &mut BigFixed, x: &BigFixed, subtract: bool, scratch: &mut Big
         target.add_into(x, scratch);
     }
     std::mem::swap(target, scratch);
+}
+
+/// `None` if a part could be too large.
+fn product(a: &BigComplex, b: &BigComplex) -> Option<BigComplex> {
+    let frac = b.re.frac_limbs();
+    let [mut p, mut q] = [BigFixed::zero(frac), BigFixed::zero(frac)];
+    let mut combine = |x: [&BigFixed; 4], subtract: bool| {
+        x[0].mul_into(x[1], &mut p);
+        x[2].mul_into(x[3], &mut q);
+        let fits = |v: &BigFixed| v.integer_bits() <= MAX_INTEGER_BITS;
+        (fits(&p) && fits(&q)).then(|| if subtract { p.sub(&q) } else { p.add(&q) })
+    };
+    Some(BigComplex {
+        re: combine([&a.re, &b.re, &a.im, &b.im], true)?,
+        im: combine([&a.re, &b.im, &a.im, &b.re], false)?,
+    })
+}
+
+/// `None` for zero, or if the result would be too large.
+fn reciprocal(v: &BigComplex) -> Option<BigComplex> {
+    let frac = v.re.frac_limbs();
+    let near = Complex::ONE.div(Complex::new(v.re.to_f64(), v.im.to_f64()));
+    let limit = f64::from(MAX_INTEGER_BITS - 1).exp2();
+    // Not a number doesn't fit either.
+    if !(near.re.abs() < limit && near.im.abs() < limit) {
+        return None;
+    }
+    let mut out = BigComplex::from_f64(near, frac);
+    let one = BigFixed::from_f64(1.0, frac);
+    // Newton's method doubles the correct digits each time. Large results need up to one
+    // more limb of them.
+    let mut bits = 48;
+    while bits < 64 * (frac + 1) {
+        let near_one = product(v, &out)?;
+        let error = BigComplex {
+            re: one.sub(&near_one.re),
+            im: near_one.im.neg(),
+        };
+        let change = product(&out, &error)?;
+        out = BigComplex {
+            re: out.re.add(&change.re),
+            im: out.im.add(&change.im),
+        };
+        bits *= 2;
+    }
+    Some(out)
 }
 
 /// `1 / c` to full precision, for `c` within the limits of [`TaylorProgram::constant`].

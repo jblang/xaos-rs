@@ -64,7 +64,7 @@ flowchart TD
 
 Given `pixel_step = width_complex / width_pixels`:
 
-- **Perturbation eligibility:** Supported for 8 polynomial/folded formulas (`Mandel`, `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `Mbar`, `BurningShip`) and for user formulas made of polynomials, real parts and folds, in both Parameter and Julia modes on the untransformed `mu` plane with zero initial-value offset ($z_0 = 0$ in Parameter mode).
+- **Perturbation eligibility:** Supported for 8 polynomial/folded formulas (`Mandel`, `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `Mbar`, `BurningShip`) and for user formulas made of polynomials, quotients, real parts and folds, in both Parameter and Julia modes on the untransformed `mu` plane with zero initial-value offset ($z_0 = 0$ in Parameter mode).
 - **Standard `f64` regime** (`pixel_step >= 1e-13`, unless forced or unsupported): Keeps roughly 225 ULPs/pixel of mantissa margin for $|c| \le 2$.
 - **Unscaled perturbation regime** (`pixel_step < 1e-13` and `half_width >= 1e-130`): Evaluates `f64` deltas $\delta z, \delta c$ around a high-precision reference orbit; periodicity checking is disabled.
 - **Rescaled perturbation regime** (`half_width < 1e-130`, down to span `1e-250`): Tracks scaled deltas $u = \delta z / s$ with $`s = \max(\mathrm{half\_width}, 10^{-260})`$ to avoid `f64` underflow.
@@ -426,6 +426,18 @@ $$\delta u = \mathrm{Re}(\delta w) \quad\text{or, for a fold,}\quad \delta u = \
 
 Imaginary parts work the same way. The polynomials after the cut have $\delta u$ as one more variable. $W$ is computed in `BigFixed` and rounded only at the end. Taking it from a rounded $Z_n$, as in `abs(re(z)-1)`, puts pixels on the wrong side of the fold. [Jumps past folds](#jumps-past-folds) skip steps of formulas with cuts.
 
+A quotient $Q = N / D$ is a cut too, with a complex difference:
+
+$$\delta q = \frac{\delta N - Q\,\delta D}{D + \delta D}$$
+
+Its numerator is a polynomial whose terms nearly cancel close to a critical point, so `TaylorProgram` combines the coefficients of $N$ and $Q\,D$ in `BigFixed`.
+
+Slopes can also cancel between a quotient and the rest of the formula, as in `z+1/z` near 1. When a quotient is combined with another value that shares $z$ or $c$ with it, only a remainder becomes the variable:
+
+$$\delta q = P + r, \qquad P = \frac{\delta N - Q\,\delta D}{D}, \qquad r = -\frac{P\,\delta D}{D + \delta D}$$
+
+$P$ is a polynomial whose coefficients join those of the other values in `BigFixed`, and $r$ has no linear part. Reciprocals use Newton's method. The reference orbit ends where a denominator is zero or a quotient is too large.
+
 ### Zhuoran rebasing and Julia-mode cancellation avoidance
 
 When the delta outweighs the true iterate, relative error explodes (producing classic perturbation "glitches"). Zhuoran rebasing avoids secondary reference orbits by resetting back to `ref_idx = 0`:
@@ -530,9 +542,19 @@ Each step bounds the size of every cut's difference and of the terms that the ma
 
 - **Error:** the omitted terms stay below a relative $10^{-7}$, measured against the direction in which $A$ stretches $\delta z$ least. A step whose $A$ flattens a direction has no jump.
 - **Folds:** the value inside each fold can't change sign.
+- **Poles:** a denominator changes by at most half of its size.
 - **Bailout:** the pixel stays inside.
 
 Joining two jumps multiplies the matrices, which adds no error, so only the radii shrink.
+
+### Cycles in deep views
+
+Deep views of typed formulas leave out the rest of an orbit that surely repeats, as `f64` views do. Comparing $z$ isn't enough, because $\delta z$ can still grow while $z$ keeps its rounded value. Two things prove a cycle:
+
+- **Along the reference:** the end of a reference orbit repeats if its values and coefficients return after a fixed number of steps. If $\delta z$ is also the same after a multiple of that number, so is everything later.
+- **Returns to the start:** a pixel that re-centers with the same $\delta z$ as at an earlier return takes the same steps again.
+
+Whole cycles are then skipped, so the last value and the colors stay the same.
 
 ### Reference orbit selection and exhaustion criterion
 

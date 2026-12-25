@@ -1,6 +1,6 @@
 # User formula compiler
 
-- **Status:** Partially completed (phase 1 and steps 1–5 and 7 of [phase 2](#phase-2-speed) are written, see [results](#results). Native code is deferred, step 6 waits for an x86-64 machine. Steps 1–3 of [phase 3](#phase-3-perturbation) are written, step 4 is next)
+- **Status:** Partially completed (phase 1 and steps 1–5 and 7 of [phase 2](#phase-2-speed) are written, see [results](#results). Native code is deferred, step 6 waits for an x86-64 machine. Steps 1–3 of [phase 3](#phase-3-perturbation) are written, and division from step 4)
 - **XaoS references:** `XaoS/src/sffe/*`, the SFFE section of `XaoS/src/engine/formulas.cpp`, `uih_sffeset` in `XaoS/src/ui-hlp/ui_helper.cpp`, and the [User Formulas wiki page](https://github.com/xaos-project/XaoS/wiki/User-Formulas)
 - **Dependencies:** [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md)
 - **Follow-up:** [Autodiff perturbation compiler](autodiff-perturbation-compiler.md) holds the detailed design for phase 3. [Formula file compatibility](formula-file-compatibility.md) covers Ultra Fractal and Fractint files
@@ -345,7 +345,7 @@ For step 6, `xaos-rs` has never run on the Intel or AMD machine. Run `./dev doct
 3. **Folds:** Test shifted fold axes in a prototype first, then add `re`, `im` and absolute values with two-by-two skip tables.
 4. **More functions:** Extend `BigFixed` to division and the functions in the last step of the table.
 
-Steps 1–3 are done, see [results](#results). Neither needs rescaling to reach `1e-250`. An initial value with a fold and `abs` of a complex value have no deep zoom.
+Steps 1–3 and the division of step 4 are done, see [results](#results). `exp`, `sin`, `cos`, `sinh` and `cosh` are next. Neither needs rescaling to reach `1e-250`. An initial value with a fold or a denominator that varies, and `abs` of a complex value have no deep zoom.
 
 **Done when** a typed `z^2+c` and Burning Ship match the built-in versions at `1e-180`, and unsuitable formulas are refused rather than drawn wrongly. Native code for the difference formulas is [autodiff phase 4](autodiff-perturbation-compiler.md#phased-implementation-roadmap).
 
@@ -780,6 +780,19 @@ Tests compare nine views on fold lines at 1e-18 and 3e-45 with exact arithmetic.
 - **One long stall:** at 2560×1600 one frame at 1e-25 took 2.4 s and the next 0.6 s, when pixels outlived the reference orbit and the picture was drawn again with a longer one. Not seen at 1600×1000, and not yet checked in the app, which computes reference orbits in the background.
 - **Tried without gain:** multiplying the differences of the cuts with each other before the coefficient. It was removed.
 - **Measuring:** Low Power Mode doubled all times and was turned off during a run. Alternate the versions and take the best of several runs.
+
+**Phase 3, step 4, division (2026-12-24):** Formulas can divide by any value and use negative integer powers in deep views. A quotient is one more kind of cut, with the exact difference $(\delta N - Q\,\delta D) / (D + \delta D)$. The plan expected endless series that need a direct calculation for large differences. This form needs neither.
+
+- **Accuracy:** eight views of five formulas at 1e-20 and 1e-50 match exact arithmetic, among them a tiny copy in `((z^2+c-1)/(2z+c-2))^2`, `z^2+c/z`, `z^2+c+0.1*z^-2`, two denominators, and a fold of a quotient.
+- **Wrong near some critical points (fixed before the commit):** the first version made the whole difference of a quotient a variable, rounded to `f64`. Where its slope cancels with that of another part, digits were lost. One step of `c*(z+1/z)` near $z = 1$ had a relative error of 8e-11, 9e-5 and 1 at distances of 1e-6, 1e-12 and 1e-18. None of the eight views showed it. Now the linear part joins the polynomial in high precision and only a remainder is a variable. A test keeps the error below 1e-14 for seven formulas near critical points in $z$ and three in $c$. Quotients that aren't combined with anything sharing their input, as in Magnet, keep the cheaper form. Times didn't change beyond the noise.
+- **Magnet, larger grids:** without skips, none of 576 pixels were wrong at 1e-20 and at 1e-18. With skips, 6 and 5 were, all with counts that also change when they move by a millionth of their size. The test compares skips only where the count survives moves of a thousandth and a millionth in both directions, because one move alone missed such pixels.
+- **Speed at 1600×1000, Apple M3, squared bailout 100:** `z^2+c/z` at 1e-30 takes 2 ms per zoomed frame and 97 ms for a full one, `z^2+c+0.1*z^-2` 15 and 340 ms.
+- **Magnet (first version slow):** the tiny copy at 1e-20 took 122 ms per zoomed frame and 4.8 s for a full one, with 2,000 iterations, and the maintainer saw the zoom fall far behind, without errors. Its inside settles on the fixed value 1, where the slope vanishes, so no step there has a jump. Stopping early on [cycles](../algorithms.md#cycles-in-deep-views) brought it to 10.5 ms and 0.31 s. Other formulas were 1–6% slower in the same comparison.
+- **Wrong measurement:** a first timing of 1 and 21 ms for Magnet used a squared bailout of 4, where this view is blank.
+- **Folds:** checking for complex cuts in one shared loop slowed them by 12%. With a loop of their own they first measured 3–6% slower than before division. Two later runs of three views gave 8–25%, with both forms of the quotient.
+- **Refused:** a negative power with an initial value of 0, because zero to a negative power is defined as zero, and more than eight cuts. A division counts as two.
+- **Still at `f64` depth:** Newton's method. Its orbits converge, but typed formulas only test for escape.
+- **Not tested:** Julia sets with division deeper than `f64`. Distance estimation doesn't cover division yet.
 
 ## Merging the branch
 

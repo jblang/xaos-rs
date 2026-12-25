@@ -44,7 +44,7 @@ pub use math::Complex;
 pub(crate) use vm::limited;
 pub use vm::{Lanes, OrbitEnd};
 
-use ir::{FormulaIr, Input};
+use ir::{FormulaIr, Input, Op};
 use taylor::{Differences, TaylorProgram};
 use vm::{Program, Slopes};
 
@@ -104,7 +104,14 @@ impl UserFormula {
             (Some(start_ir), Some(program))
         };
         let differences = Differences { z: true, c: true };
-        let deep_zoom = TaylorProgram::new(&ir, differences).is_some()
+        // Zero to a negative power is zero here, which has no useful difference. If orbits
+        // begin there, all pixels would have to be computed directly.
+        let begins_at_zero = start_ir.as_ref().is_some_and(|ir| {
+            matches!(ir.values()[ir.result() as usize].op, Op::Constant(c) if c == Complex::ZERO)
+        });
+        let negative_power = |v: &ir::Value| matches!(v.op, Op::Powi(_, power) if power < 0);
+        let deep_zoom = !(begins_at_zero && ir.values().iter().any(negative_power))
+            && TaylorProgram::new(&ir, differences).is_some()
             && start_ir
                 .as_ref()
                 .is_none_or(|ir| TaylorProgram::for_start(ir, differences).is_some());
@@ -143,7 +150,8 @@ impl UserFormula {
     }
 
     /// True if perturbation can draw the formula beyond the depth of `f64`. It must be a
-    /// polynomial in `z` and `c`, but can also take real parts and their absolute values.
+    /// polynomial in `z` and `c`, but can also take real parts and their absolute values, and
+    /// divide.
     pub fn supports_deep_zoom(&self) -> bool {
         self.deep_zoom
     }
