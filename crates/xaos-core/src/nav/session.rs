@@ -1314,15 +1314,43 @@ impl SessionController {
         let formula = formula.into();
         let update_bailout = self.state.palette.coloring.out_mode == OutColorMode::Smooth;
         let meta = formula.meta();
+        let viewport = formula.default_viewport();
+        let label = format!("Formula: {}", meta.display_name);
+        let bailout_sq = update_bailout.then_some(meta.default_bailout_sq);
+        self.switch_formula(formula, viewport, meta.default_mode(), bailout_sq, label);
+    }
+
+    /// Selects `formula` with the view, mode and bailout it was saved with, as a built-in
+    /// formula brings its own, and otherwise like [`Self::set_formula`]. One undo step, named
+    /// `label`.
+    pub fn set_formula_at(
+        &mut self,
+        label: impl Into<String>,
+        formula: Formula,
+        viewport: Viewport,
+        mode: FractalMode,
+        bailout_sq: f64,
+    ) {
+        self.switch_formula(formula, viewport, mode, Some(bailout_sq), label.into());
+    }
+
+    fn switch_formula(
+        &mut self,
+        formula: Formula,
+        viewport: Viewport,
+        mode: FractalMode,
+        bailout_sq: Option<f64>,
+        label: String,
+    ) {
         self.remember_user_formula();
-        self.state.viewport = formula.default_viewport();
+        self.state.viewport = viewport;
         self.state.formula = formula;
-        self.state.mode = meta.default_mode();
+        self.state.mode = mode;
         self.state.z0_offset = (0.0, 0.0);
         self.state.scripted_julia_seed = None;
         self.reset_rotation();
-        if update_bailout {
-            self.state.calculation.bailout_radius_sq = meta.default_bailout_sq;
+        if let Some(bailout_sq) = bailout_sq.filter(|b| b.is_finite()) {
+            self.state.calculation.bailout_radius_sq = bailout_sq.max(MIN_BAILOUT_RADIUS_SQ);
         }
         self.kinematics.stop();
         self.auto_zoom = None;
@@ -1330,8 +1358,7 @@ impl SessionController {
         self.dirty.invalidate_engine = true;
         self.dirty.calc_settings_changed = true;
         self.dirty.needs_redraw = true;
-        self.history
-            .push(format!("Formula: {}", meta.display_name), self.state.clone());
+        self.history.push(label, self.state.clone());
     }
 
     /// Cycles to the next built-in formula in [`FormulaId::ALL`], starting over after a

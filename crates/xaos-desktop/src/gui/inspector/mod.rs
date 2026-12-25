@@ -31,6 +31,7 @@ pub mod export_crop;
 mod formula_editor;
 pub mod formula_section;
 pub mod history_section;
+pub mod saved_formulas;
 mod scene_gallery;
 pub mod view_section;
 
@@ -42,6 +43,7 @@ pub use examples_section::ExamplesInspectorSection;
 pub use export_section::{ExportInspectorSection, ScriptUiAction, ScriptUiState};
 pub use formula_section::FormulaInspectorSection;
 pub use history_section::HistoryInspectorSection;
+pub use saved_formulas::{SavedFormulas, SavedFormulasPersistFn};
 pub use view_section::ViewInspectorSection;
 
 use std::sync::{Arc, Mutex};
@@ -68,21 +70,30 @@ pub fn register_default_sections_with_bookmarks(
         registry,
         bookmarks,
         persist_cb,
+        SavedFormulas::default(),
         Arc::new(Mutex::new(ScriptUiState::default())),
     )
 }
 
-/// Registers all built-in Inspector sections with shared bookmarks and scripting UI state.
+/// Registers all built-in Inspector sections with shared bookmarks, saved formulas and
+/// scripting UI state.
 pub fn register_default_sections_with_state(
     registry: &mut InspectorRegistry,
     bookmarks: Arc<Mutex<Vec<Bookmark>>>,
     persist_cb: Option<BookmarkPersistFn>,
+    saved_formulas: SavedFormulas,
     script_ui: Arc<Mutex<ScriptUiState>>,
 ) -> Result<(), RegistryError> {
-    registry.register_section(Box::new(FormulaInspectorSection::new()))?;
+    registry.register_section(Box::new(FormulaInspectorSection::new(
+        saved_formulas.clone(),
+    )))?;
     registry.register_section(Box::new(ViewInspectorSection::new()))?;
-    registry.register_section(Box::new(HistoryInspectorSection))?;
-    registry.register_section(Box::new(BookmarksInspectorSection::new(bookmarks, persist_cb)))?;
+    registry.register_section(Box::new(HistoryInspectorSection::new(
+        saved_formulas.clone(),
+    )))?;
+    registry.register_section(Box::new(
+        BookmarksInspectorSection::new(bookmarks, persist_cb).with_saved_formulas(saved_formulas),
+    ))?;
     registry.register_section(Box::new(ColorEditorSection::new()))?;
     registry.register_section(Box::new(EffectsStackSection::new()))?;
     registry.register_section(Box::new(CalcInspectorSection::new()))?;

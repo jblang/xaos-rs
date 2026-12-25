@@ -22,7 +22,9 @@ use std::ops::Range;
 
 use egui::text::{LayoutJob, LayoutSection};
 use egui::{Color32, FontSelection, Key, RichText, Stroke, TextEdit, TextFormat, Ui};
-use xaos_core::formula_compiler::{FormulaError, FormulaErrorKind, FormulaField};
+use xaos_core::formula_compiler::{
+    FormulaError, FormulaErrorKind, FormulaField, UserFormula, DEEP_ZOOM_FUNCTIONS, MAX_SOURCE_LEN,
+};
 use xaos_core::fractal::Formula;
 use xaos_core::nav::SessionController;
 
@@ -41,7 +43,7 @@ pub struct FormulaEditor {
     error: Option<FormulaError>,
 }
 
-const NO_DEEP_ZOOM: &str = "This formula turns blocky past 1e13×. Only formulas made of +, −, ×, ÷, exp, sin, cos, sinh, cosh, re, im, abs of real numbers and whole powers zoom deeper.";
+const NO_DEEP_ZOOM: &str = "This formula turns blocky past 1e13×. Only formulas made of +, −, ×, ÷, { $functions }, abs of real numbers and whole powers zoom deeper.";
 
 impl FormulaEditor {
     /// Shows the editor. Call it only while a user formula is active.
@@ -86,6 +88,7 @@ impl FormulaEditor {
                             .id_salt(("user_formula", label))
                             .font(egui::TextStyle::Monospace)
                             .desired_width(f32::INFINITY)
+                            .char_limit(MAX_SOURCE_LEN)
                             .layouter(&mut layouter),
                     )
                     .on_hover_text(loc.text_or(help_key, help));
@@ -95,9 +98,16 @@ impl FormulaEditor {
                 apply |= response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             });
         }
-        apply |= ui
-            .small_button(loc.text_or("formula-user-apply", "Apply"))
-            .clicked();
+        let active = session.state().formula.as_user();
+        let applied = active.is_some_and(|user| self.matches(user));
+        ui.horizontal(|ui| {
+            apply |= ui
+                .small_button(loc.text_or("formula-user-apply", "Apply"))
+                .clicked();
+            if !applied {
+                ui.weak(loc.text_or("formula-user-not-applied", "Not applied"));
+            }
+        });
         if apply {
             self.apply(session);
         }
@@ -106,7 +116,13 @@ impl FormulaEditor {
         }
         let active = session.state().formula.as_user();
         if active.is_some_and(|user| !user.supports_deep_zoom()) {
-            ui.weak(loc.text_or("formula-user-no-deep-zoom", NO_DEEP_ZOOM));
+            let functions = DEEP_ZOOM_FUNCTIONS.join(", ");
+            let hint = loc.text_args(
+                "formula-user-no-deep-zoom",
+                NO_DEEP_ZOOM,
+                &[("functions", &functions)],
+            );
+            ui.weak(hint);
         }
     }
 
@@ -123,7 +139,22 @@ impl FormulaEditor {
         }
     }
 
+    /// True if the drafts show `user`, apart from spaces at either end.
+    fn matches(&self, user: &UserFormula) -> bool {
+        self.formula.trim() == user.formula().trim() && self.initial.trim() == user.initial().trim()
+    }
+
     fn apply(&mut self, session: &mut SessionController) {
+        // Applying the same text with other spaces would only add an undo step.
+        if session
+            .state()
+            .formula
+            .as_user()
+            .is_some_and(|user| self.matches(user))
+        {
+            self.error = None;
+            return;
+        }
         match Formula::user(self.formula.trim(), self.initial.trim()) {
             Ok(formula) => {
                 session.edit_user_formula(formula);
@@ -202,21 +233,22 @@ fn error_text(loc: &Localizer, kind: &FormulaErrorKind) -> String {
         None => message,
     };
     match kind {
-        Kind::TooLong | Kind::TooDeep | Kind::TooComplex => loc.text_or(
-            "formula-error-complex",
-            "The formula is too long or too complex.",
+        Kind::Empty => loc.text_or("formula-error-empty", "The formula is empty."),
+        Kind::TooLong => loc.text_or("formula-error-too-long", "The formula is too long."),
+        Kind::TooDeep => loc.text_or(
+            "formula-error-too-deep",
+            "The formula has too many nested parentheses.",
         ),
-        Kind::Empty | Kind::UnexpectedEnd => {
-            loc.text_or("formula-error-end", "The formula is incomplete.")
-        }
+        Kind::TooComplex => loc.text_or("formula-error-too-complex", "The formula is too complex."),
+        Kind::UnexpectedEnd => loc.text_or("formula-error-end", "The formula is incomplete."),
         Kind::UnexpectedCharacter(c) => loc.text_args(
             "formula-error-token",
-            "Unexpected: { $token }",
+            "Unexpected '{ $token }'.",
             &[("token", &c.to_string())],
         ),
         Kind::UnexpectedToken(token) => loc.text_args(
             "formula-error-token",
-            "Unexpected: { $token }",
+            "Unexpected '{ $token }'.",
             &[("token", token)],
         ),
         Kind::AdjacentNumbers => loc.text_or(
@@ -226,7 +258,7 @@ fn error_text(loc: &Localizer, kind: &FormulaErrorKind) -> String {
         Kind::DoubledOperator(c) => suggest(
             loc.text_args(
                 "formula-error-operator",
-                "Invalid operator: { $token }",
+                "Doubled operator '{ $token }'.",
                 &[("token", &format!("{c}{c}"))],
             ),
             (*c == '*').then_some("^"),
@@ -241,7 +273,7 @@ fn error_text(loc: &Localizer, kind: &FormulaErrorKind) -> String {
         Kind::UnknownVariable { name, suggestion } => suggest(
             loc.text_args(
                 "formula-error-variable",
-                "Unknown variable: { $name }",
+                "Unknown variable '{ $name }'.",
                 &[("name", name)],
             ),
             *suggestion,
@@ -249,10 +281,14 @@ fn error_text(loc: &Localizer, kind: &FormulaErrorKind) -> String {
         Kind::UnknownFunction { name, suggestion } => {
             suggest(unknown_function(loc, name), *suggestion)
         }
-        Kind::UnsupportedFunction(name) => unknown_function(loc, name),
+        Kind::UnsupportedFunction(name) => loc.text_args(
+            "formula-error-unsupported",
+            "Function '{ $name }' is not supported.",
+            &[("name", name)],
+        ),
         Kind::MissingArguments(name) => loc.text_args(
             "formula-error-arguments",
-            "This function needs arguments in parentheses: { $name }",
+            "'{ $name }' needs arguments in parentheses.",
             &[("name", name)],
         ),
         Kind::WrongArgumentCount {
@@ -261,7 +297,7 @@ fn error_text(loc: &Localizer, kind: &FormulaErrorKind) -> String {
             found,
         } => loc.text_args(
             "formula-error-count",
-            "Wrong number of arguments for { $name }: { $found } instead of { $expected }",
+            "Wrong number of arguments for '{ $name }': { $found } instead of { $expected }.",
             &[
                 ("name", name),
                 ("found", &found.to_string()),
@@ -274,7 +310,7 @@ fn error_text(loc: &Localizer, kind: &FormulaErrorKind) -> String {
 fn unknown_function(loc: &Localizer, name: &str) -> String {
     loc.text_args(
         "formula-error-function",
-        "Unknown function: { $name }",
+        "Unknown function '{ $name }'.",
         &[("name", name)],
     )
 }
@@ -367,19 +403,84 @@ mod tests {
         }
     }
 
+    /// One text for each kind of error.
+    fn mistakes() -> Vec<String> {
+        let texts = [
+            "", "(z", "z z z^", "3 4", "z**2", "z^^2", "{1}", "foo+z", "foo(z)", "sine(z)", "sin",
+            "sin(z,z)", "z $ c", "z*/c", "floor(z)", "z+(",
+        ];
+        let mut texts: Vec<String> = texts.map(String::from).to_vec();
+        texts.push("z+".repeat(MAX_SOURCE_LEN));
+        texts.push(format!("{}z{}", "(".repeat(70), ")".repeat(70)));
+        texts.push(format!("z{}", "+z".repeat(300)));
+        texts
+    }
+
     #[test]
     fn every_error_has_a_message_in_every_locale() {
-        let texts = [
-            "", "((((", "z z z^", "3 4", "z**2", "z^^2", "(z", "{1}", "foo+z", "foo(z)", "sine(z)",
-            "sin", "sin(z,z)", "z $ c", "z*/c",
-        ];
+        let mistakes = mistakes();
         for info in crate::i18n::SUPPORTED_LOCALES {
             let loc = Localizer::for_locale(info.code);
-            for text in texts {
+            for text in &mistakes {
                 let error = Formula::user(text, "0").unwrap_err();
                 let message = error_text(&loc, &error.kind);
-                assert!(!message.is_empty() && !message.contains(['{', '$']) || text.contains('$'));
+                // `$` is the unexpected character in one of the texts.
+                assert!(
+                    !message.is_empty() && (!message.contains(['{', '$']) || text.contains('$')),
+                    "{}: {text:?} gives {message:?}",
+                    info.code
+                );
             }
         }
+    }
+
+    #[test]
+    fn the_english_messages_match_the_core() {
+        use std::mem::discriminant;
+        let loc = Localizer::for_locale("en-US");
+        let mut kinds = Vec::new();
+        for text in mistakes() {
+            let kind = Formula::user(&text, "0").unwrap_err().kind;
+            kinds.push(discriminant(&kind));
+            // The core and the editor word a suggestion differently.
+            let suggests = matches!(
+                &kind,
+                FormulaErrorKind::DoubledOperator('*')
+                    | FormulaErrorKind::UnknownVariable {
+                        suggestion: Some(_),
+                        ..
+                    }
+                    | FormulaErrorKind::UnknownFunction {
+                        suggestion: Some(_),
+                        ..
+                    }
+            );
+            if suggests {
+                continue;
+            }
+            let core = kind.to_string();
+            let mut first = core.chars();
+            let sentence: String = first.next().unwrap().to_uppercase().chain(first).collect();
+            assert_eq!(error_text(&loc, &kind), format!("{sentence}."), "{text:?}");
+        }
+        // Every kind of error in `FormulaErrorKind` is among the texts.
+        kinds.sort_by_key(|kind| format!("{kind:?}"));
+        kinds.dedup();
+        assert_eq!(kinds.len(), 16);
+    }
+
+    #[test]
+    fn applying_the_same_text_with_other_spaces_changes_nothing() {
+        let mut session = SessionController::new();
+        session.set_formula(Formula::user(" z^2+c", "0").unwrap());
+        let mut editor = FormulaEditor::default();
+        let ctx = egui::Context::default();
+        frame(&ctx, &mut editor, &mut session, vec![]);
+        let before = session.snapshot();
+        editor.apply(&mut session);
+        assert!(session.state().same_snapshot(&before));
+        assert!(editor.matches(session.state().formula.as_user().unwrap()));
+        editor.formula = "z^3+c".into();
+        assert!(!editor.matches(session.state().formula.as_user().unwrap()));
     }
 }

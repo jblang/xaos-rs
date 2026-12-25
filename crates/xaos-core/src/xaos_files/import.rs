@@ -58,6 +58,10 @@ const LINE_WHITE: &str = "#f5f7fc";
 const LINE_BLACK: &str = "#101218";
 const RED: &str = "#ff7070";
 
+/// Commands whose failure refuses the file. A user formula that doesn't compile would leave
+/// another formula in its place.
+const REFUSED_ON_ERROR: &[&str] = &["usrform", "usrformInit"];
+
 /// Commands that only control the program, or that don't change the picture.
 const HARMLESS: &[&str] = &[
     "fastmode",
@@ -318,6 +322,13 @@ impl Arguments<'_> {
     }
 }
 
+/// The user formula and its initial value at the start and after `(initstate)`. XaoS parses
+/// the default formula again there. Its source also sets the initial value to `0`, but files
+/// saved by XaoS 4.3 without `usrformInit` only draw as intended with a blank one.
+fn initial_user_formula() -> (String, String) {
+    (UserFormula::DEFAULT_FORMULA.into(), String::new())
+}
+
 /// Whether `outcoloring 10` means true color in this file. XaoS 4 gave the number to smooth log.
 fn has_old_color_modes(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
@@ -421,8 +432,7 @@ impl<'a> Importer<'a> {
             ramps: Ramps::default(),
             next: Destinations::default(),
             next_line_id: 1,
-            // XaoS leaves the initial value out of files when it is empty.
-            user_formula: (UserFormula::DEFAULT_FORMULA.into(), String::new()),
+            user_formula: initial_user_formula(),
             shown: SessionState::default(),
             shown_preview: None,
             shown_zoom: None,
@@ -470,6 +480,13 @@ impl<'a> Importer<'a> {
                 self.execute(&command.name, &arguments, old_modes)
             };
             if let Err(problem) = result {
+                // Another formula would be a different picture, so the file is refused.
+                if REFUSED_ON_ERROR.contains(&command.name.as_str()) {
+                    return Err(place(format!(
+                        "line {}: {}: {problem}",
+                        command.line, command.name
+                    )));
+                }
                 self.warnings.push(place(format!(
                     "line {}: {}: {problem}",
                     command.line, command.name
@@ -810,14 +827,19 @@ impl<'a> Importer<'a> {
         self.hidden = false;
         self.set.phase = true;
         self.extra_shift = 0.0;
+        self.user_formula = initial_user_formula();
         let _ = self.set_formula("mandel");
     }
 
     /// Resets the view, mode, seed and rotation, but keeps the bailout. XaoS only resets the
     /// perturbation if both of its parts are set.
     fn set_formula(&mut self, name: &str) -> Result<(), String> {
-        let (text, initial) = &self.user_formula;
-        let formula = Formula::from_stored(name, Some(text), Some(initial))?;
+        let formula = if name.trim().eq_ignore_ascii_case(Formula::USER_SHORTNAME) {
+            let (text, initial) = &self.user_formula;
+            Formula::from_text(text, Some(initial)).map_err(|(_, problem)| problem)?
+        } else {
+            Formula::built_in_named(name)?
+        };
         let meta = formula.meta();
         let state = &mut self.state;
         state.viewport = formula.default_viewport();
@@ -841,7 +863,7 @@ impl<'a> Importer<'a> {
     /// Changes the text of the user formula and selects it. The view stays if a user formula is
     /// already active. Text with a mistake changes nothing.
     fn set_user_formula(&mut self, text: String, initial: String) -> Result<(), String> {
-        let formula = Formula::user(&text, &initial).map_err(|problem| problem.to_string())?;
+        let formula = Formula::from_text(&text, Some(&initial)).map_err(|(_, problem)| problem)?;
         self.user_formula = (text, initial);
         if self.state.formula.as_user().is_some() {
             self.state.formula = formula;

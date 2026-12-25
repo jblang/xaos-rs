@@ -5,7 +5,7 @@
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23.
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, and 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md).
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -24,6 +24,10 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [13](#13-stereograms-ignore-the-screens-pixel-density) | Stereograms ignore the screen's pixel density | Difference from XaoS | Read in code |
 | [14](#14-eased-motion-hasnt-been-compared-with-xaos) | Eased motion hasn't been compared with XaoS | Manual check | Automated tests only |
 | [15](#15-the-animations-tutorial-doesnt-show-the-endless-zoom) | The animations tutorial doesn't show the endless zoom | Tutorial | Script exists as an example |
+| [16](#16-parjulia-needs-a-decision-on-its-initial-value) | Parjulia needs a decision on its initial value | Product decision | Rendered both ways |
+| [17](#17-the-julia-explorer-preview-can-freeze-the-interface) | The Julia Explorer preview can freeze the interface | Probable bug | Estimated, not measured |
+| [18](#18-saved-formulas-freeze-the-examples) | Saved formulas freeze the examples | Design | Seen in the maintainer's preferences |
+| [19](#19-the-tiled-export-tests-repeat-their-setup) | The tiled-export tests repeat their setup | Cleanup | Read in code |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -175,3 +179,25 @@ Imported animations turn the ramps of `smoothmorph` into easing. Nobody has comp
 ## 15. The animations tutorial doesn't show the endless zoom
 
 The [endless zoom](../../crates/xaos-desktop/assets/examples/for_review/endless-zoom.xaos) is only an example file. Show it in the [animations tutorial](../../crates/xaos-desktop/assets/tutorials/shared/animations.xaos) once the maintainer is happy with the script.
+
+## 16. Parjulia needs a decision on its initial value
+
+`adammaj1/parjulia1.xpf` and `parjulia2.xpf` set `usrform` without `usrformInit`. Current XaoS resets the initial value to `0` on `(initstate)`, which draws these files all black, because their formula has no `c` and 0 is a fixed point. A blank initial value draws the intended picture, and the files were probably saved by XaoS 4.3 when the default was blank. The importer keeps the formula's text after `(initstate)`, and the Parjulia example has a blank initial value. See the [results](complete/user-formula-follow-ups.md#imported-xaos-files).
+
+**To decide:** blank or `0`, then make the importer and the example follow it.
+
+## 17. The Julia Explorer preview can freeze the interface
+
+The preview in [app.rs](../../crates/xaos-desktop/src/gui/app.rs) (`render_julia`, near line 1408) is drawn live: while the seed follows the mouse, each movement draws a new 256×256 image at 128 iterations, and the interface thread waits for it. The slowest user formula took 254–299 ms for a 300×225 gallery thumbnail at 64 iterations on one thread, so a rough estimate is 100–150 ms per mouse movement with 4 threads and about 0.5 s in the browser. Not measured. Built-in formulas are fast enough. The gallery's fix, drawing a few rows per frame, doesn't suit a preview that follows the mouse.
+
+**Suggested fix:** measure first with `slowest_user_thumbnail`'s formula. If it's slow, draw a coarse image while the mouse moves and the full one when it stops, or lower the size or iterations after a slow image.
+
+## 18. Saved formulas freeze the examples
+
+The first change to the saved formulas writes the whole list, examples included, to `config.toml`, and from then on that copy replaces the examples. Later fixes to the examples never reach it. On 2026-12-25 the maintainer's preferences held the examples in sffe's style, written before the rewrite, and they were removed by hand. Bookmarks work the same way.
+
+**Suggested fix:** save only the user's changes (their formulas, renames and deletions) and always take the examples from the app. A smaller alternative replaces, on load, any entry whose text is an older example's.
+
+## 19. The tiled-export tests repeat their setup
+
+Two tests in [tiled.rs](../../crates/xaos-desktop/src/export/tiled.rs) (lines 508 to 598 at `bcad8e7`) repeat about 25 lines of setup. Move it into a shared helper.

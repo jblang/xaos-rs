@@ -24,8 +24,8 @@
 use super::{JsonValue, SceneMeta, SCENE_VERSION};
 use crate::bigfixed::BigFixed;
 use crate::filters::{AntialiasMode, EdgeMode, FilterConfig, RotateMode};
-use crate::formula_compiler::UserFormula;
-use crate::fractal::{Formula, FormulaId, FractalMode, PlaneTransform};
+use crate::formula_compiler::FormulaField;
+use crate::fractal::{Formula, FractalMode, PlaneTransform};
 use crate::nav::{
     JuliaExplorerMode, SessionState, MAX_ITERATION_LIMIT, MAX_ITER_MULTIPLIER, MIN_ITER_MULTIPLIER,
 };
@@ -562,18 +562,18 @@ pub fn merge(scene: &JsonValue, base: &SessionState) -> Result<(SceneMeta, Sessi
 /// Reads the name of a built-in formula or the text of a user formula.
 fn decode_formula(node: &Node) -> Result<Formula, String> {
     if !matches!(node.value, JsonValue::Object(_)) {
-        let name = node.string()?;
-        return FormulaId::from_shortname(name)
-            .map(Formula::BuiltIn)
-            .ok_or_else(|| node.error(format!("unknown formula '{name}'")));
+        return Formula::built_in_named(node.string()?).map_err(|problem| node.error(problem));
     }
     let entries = node.fields(&["expression", "initial"])?;
-    let expression = entries.require("expression")?.string()?;
-    let initial = match entries.get("initial") {
-        Some(initial) => initial.string()?,
-        None => UserFormula::DEFAULT_INITIAL,
-    };
-    Formula::user(expression, initial).map_err(|problem| node.error(problem))
+    let expression = entries.require("expression")?;
+    let initial = entries.get("initial");
+    let initial_text = initial.as_ref().map(Node::string).transpose()?;
+    Formula::from_text(expression.string()?, initial_text).map_err(|(field, problem)| {
+        match (field, &initial) {
+            (FormulaField::Initial, Some(initial)) => initial.error(problem),
+            _ => expression.error(problem),
+        }
+    })
 }
 
 fn merge_view(node: &Node, view: &mut Viewport) -> Result<(), String> {

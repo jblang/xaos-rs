@@ -20,7 +20,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use crate::formula_compiler::{FormulaError, UserFormula};
+use crate::formula_compiler::{FormulaError, FormulaField, UserFormula};
 use crate::viewport::Viewport;
 
 use super::{DefaultView, FormulaCategory, FormulaId, FormulaMeta};
@@ -52,21 +52,28 @@ impl Formula {
             .clone()
     }
 
-    /// Reads a formula stored by name. Missing text of a user formula gets its default.
-    pub fn from_stored(
-        name: &str,
-        expression: Option<&str>,
-        initial: Option<&str>,
-    ) -> Result<Self, String> {
-        if name.trim().eq_ignore_ascii_case(Self::USER_SHORTNAME) {
-            let expression = expression.unwrap_or(UserFormula::DEFAULT_FORMULA);
-            let initial = initial.unwrap_or(UserFormula::DEFAULT_INITIAL);
-            return Self::user(expression, initial)
-                .map_err(|e| format!("invalid user formula: {e}"));
-        }
+    /// A built-in formula by its short name. The user formula has no name here: it is stored
+    /// by its text, with [`Formula::from_text`].
+    pub fn built_in_named(name: &str) -> Result<Self, String> {
         FormulaId::from_shortname(name)
             .map(Self::BuiltIn)
             .ok_or_else(|| format!("unknown formula '{name}'"))
+    }
+
+    /// Compiles the stored text of a user formula. A missing initial value means `0`, as in
+    /// XaoS. The error says which of the two texts failed, and where.
+    pub fn from_text(
+        expression: &str,
+        initial: Option<&str>,
+    ) -> Result<Self, (FormulaField, String)> {
+        let initial = initial.unwrap_or(UserFormula::DEFAULT_INITIAL);
+        Self::user(expression, initial).map_err(|problem| {
+            let text = match problem.field {
+                FormulaField::Formula => expression,
+                FormulaField::Initial => initial,
+            };
+            (problem.field, problem.describe(text))
+        })
     }
 
     #[inline]
@@ -434,12 +441,82 @@ mod tests {
             assert!(!link.contains([' ', '+', '^']), "{link}");
             assert_eq!(decode_position_url(&link).unwrap().formula, state.formula);
         }
-        let default = Formula::from_stored("USER", None, None).unwrap();
-        let text = default.as_user().unwrap();
-        assert_eq!(text.formula(), UserFormula::DEFAULT_FORMULA);
-        assert_eq!(text.initial(), UserFormula::DEFAULT_INITIAL);
-        assert!(Formula::from_stored("user", Some("z^^2"), None).is_err());
-        assert!(Formula::from_stored("nonsense", Some("z^2"), None).is_err());
+    }
+
+    #[test]
+    fn links_and_scenes_follow_one_rule_for_user_formulas() {
+        let link = |query: &str| decode_position_url(&format!("?x=0&y=0&span=4&{query}"));
+        let error = |query: &str| link(query).unwrap_err();
+        // A missing initial value means `0`, as in XaoS.
+        let formula = link("formula=user&expr=z%5E3%2Bc").unwrap().formula;
+        assert_eq!(formula, user("z^3+c", UserFormula::DEFAULT_INITIAL));
+        // The text is needed, and only a user formula takes it.
+        assert!(error("formula=USER").contains("'expr'"));
+        assert!(error("expr=z%5E3%2Bc").contains("'expr' is only for formula=user"));
+        assert!(error("formula=mandel&init=1").contains("'init' is only for formula=user"));
+        assert!(error("formula=nonsense").contains("unknown formula 'nonsense'"));
+        // A plain `+` is a space in links, so it must be written `%2B`. Unwritten, the space
+        // multiplies.
+        let formula = link("formula=user&expr=z^2+c").unwrap().formula;
+        assert_eq!(formula.as_user().unwrap().formula(), "z^2 c");
+        // The error names the text that failed, and where.
+        let problem = error("formula=user&expr=z%5E2%2Bc&init=c%2F");
+        assert_eq!(
+            problem,
+            "invalid user formula in 'init': the formula is incomplete, at character 3"
+        );
+        // Scenes say the same about their own fields.
+        let scene = |formula: &str| {
+            SceneFile::from_json(&format!("{{\"version\": 1, \"formula\": {formula}}}"))
+        };
+        let problem = scene(r#"{"expression": "z^2+c", "initial": "c/"}"#).unwrap_err();
+        assert!(problem.starts_with("formula.initial: "), "{problem}");
+        assert!(problem.ends_with("at character 3"), "{problem}");
+        let problem = scene(r#"{"expression": "z^2+#"}"#).unwrap_err();
+        assert!(problem.starts_with("formula.expression: "), "{problem}");
+        assert!(problem.ends_with("at character 5"), "{problem}");
+        assert!(scene(r#""user""#).is_err());
+    }
+
+    #[test]
+    fn a_saved_formula_brings_its_view_mode_and_bailout_in_one_undo_step() {
+        use crate::nav::SavedFormula;
+        let mut session = SessionController::new();
+        let before = session.snapshot();
+        let saved = &SavedFormula::examples()[0];
+        session.set_formula_at(
+            "Formula: McMullen rings",
+            saved.formula().unwrap(),
+            saved.viewport(),
+            saved.mode(),
+            100.0,
+        );
+        let state = session.state();
+        assert!(saved.shows(state.formula.as_user().unwrap()));
+        assert_eq!(state.viewport.span_x, saved.span);
+        assert_eq!(state.calculation.bailout_radius_sq, 100.0);
+        assert_eq!(
+            session.history().entries().last().unwrap().label,
+            "Formula: McMullen rings"
+        );
+        assert!(session.undo());
+        assert!(session.state().same_snapshot(&before));
+        // A formula saved in Julia mode comes back in Julia mode with its seed.
+        let eyes = SavedFormula::examples()
+            .into_iter()
+            .find(|e| e.name == "Eyes")
+            .unwrap();
+        session.set_formula_at(
+            "Formula: Eyes",
+            eyes.formula().unwrap(),
+            eyes.viewport(),
+            eyes.mode(),
+            4.0,
+        );
+        let FractalMode::Julia { seed_re, .. } = &session.state().mode else {
+            panic!("not a Julia set");
+        };
+        assert!((seed_re.to_f64() + 0.9428044311298911).abs() < 1e-15);
     }
 
     #[test]

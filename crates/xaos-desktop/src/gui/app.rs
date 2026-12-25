@@ -29,7 +29,7 @@ use xaos_core::bigfixed::BigFixed;
 use xaos_core::fractal::{FractalMode, JuliaPreviewRenderer};
 use xaos_core::nav::{
     decode_position_url, looks_like_position_url, AutopilotPhase, Bookmark, JuliaExplorerMode,
-    SessionController, SessionDirtyFlags, SessionState, UserConfig,
+    SavedFormula, SessionController, SessionDirtyFlags, SessionState, UserConfig,
 };
 use xaos_core::overlay::{OverlayScene, StatusMode, StatusTelemetry};
 use xaos_core::scene::{SceneFile, SceneMeta};
@@ -187,6 +187,7 @@ pub struct XaosApp {
     script_ui_state: Arc<Mutex<ScriptUiState>>,
     user_config: UserConfig,
     bookmarks: Arc<Mutex<Vec<Bookmark>>>,
+    saved_formulas: inspector::SavedFormulas,
     last_hover_complex: Option<(BigFixed, BigFixed)>,
     last_fb_size: (usize, usize),
     request_gen: u64,
@@ -290,12 +291,22 @@ impl XaosApp {
             save_config(&cfg)
         });
 
+        let save_formulas: inspector::SavedFormulasPersistFn =
+            Arc::new(move |items: &[SavedFormula]| {
+                let mut cfg = UserConfig::load_default();
+                cfg.formulas = items.to_vec();
+                save_config(&cfg)
+            });
+        let saved_formulas =
+            inspector::SavedFormulas::new(user_config.formulas.clone(), Some(save_formulas));
+
         let script_ui_state = Arc::new(Mutex::new(ScriptUiState::default()));
         let mut inspector_registry = InspectorRegistry::new();
         inspector::register_default_sections_with_state(
             &mut inspector_registry,
             Arc::clone(&bookmarks),
             Some(persist_cb),
+            saved_formulas.clone(),
             Arc::clone(&script_ui_state),
         )
         .expect("default inspector sections must register cleanly");
@@ -385,6 +396,7 @@ impl XaosApp {
             script_ui_state,
             user_config,
             bookmarks,
+            saved_formulas,
             last_hover_complex: None,
             last_fb_size: (0, 0),
             request_gen: 0,
@@ -1130,6 +1142,7 @@ impl XaosApp {
                                         if let Ok(bm) = self.bookmarks.lock() {
                                             self.user_config.bookmarks = bm.clone();
                                         }
+                                        self.user_config.formulas = self.saved_formulas.snapshot();
                                         self.user_config.theme =
                                             self.theme.label().to_ascii_lowercase();
                                         if let Err(error) = save_config(&self.user_config) {
@@ -1163,6 +1176,8 @@ impl XaosApp {
                                             if let Ok(bm) = self.bookmarks.lock() {
                                                 self.user_config.bookmarks = bm.clone();
                                             }
+                                            self.user_config.formulas =
+                                                self.saved_formulas.snapshot();
                                             self.user_config.locale = loc.code.to_string();
                                             if let Err(error) = save_config(&self.user_config) {
                                                 self.overlay_scene.push_toast(
@@ -1486,7 +1501,9 @@ impl XaosApp {
                             AutopilotPhase::BackingOut => "Backing Out",
                         };
                         og.telemetry = StatusTelemetry {
-                            formula: self.session.state().formula.meta().display_name.to_string(),
+                            formula: self
+                                .saved_formulas
+                                .formula_name(&self.session.state().formula),
                             mode: if self.session.state().mode.is_julia() {
                                 "Julia".to_string()
                             } else {
@@ -1722,8 +1739,13 @@ impl XaosApp {
 
                 // Floating clickable Telemetry HUD Pill.
                 if !self.zen_mode && self.hud_visible {
-                    hud_action =
-                        hud::show_telemetry_hud(ctx, rect, &self.session, &self.localizer);
+                    hud_action = hud::show_telemetry_hud(
+                        ctx,
+                        rect,
+                        &self.session,
+                        &self.localizer,
+                        &self.saved_formulas,
+                    );
                 }
 
                 // Auto-fading Zen Mode restore hint.
@@ -1802,6 +1824,7 @@ impl XaosApp {
         if let Ok(bm) = self.bookmarks.lock() {
             self.user_config.bookmarks = bm.clone();
         }
+        self.user_config.formulas = self.saved_formulas.snapshot();
         let prefs_out = prefs_dialog::show_preferences_dialog(
             ctx,
             &mut self.show_preferences,

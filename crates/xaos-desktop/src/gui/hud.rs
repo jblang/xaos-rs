@@ -19,6 +19,7 @@
 //! Floating translucent Telemetry HUD pill with clickable chips, Zen Mode
 //! restore hint, and transient status toast overlay.
 
+use crate::gui::inspector::SavedFormulas;
 use xaos_core::time::Instant;
 
 use egui::{
@@ -164,6 +165,7 @@ pub fn show_telemetry_hud(
     canvas_rect: Rect,
     session: &SessionController,
     localizer: &Localizer,
+    saved_formulas: &SavedFormulas,
 ) -> Option<HudAction> {
     let stats = session.last_stats();
     let zoom_label = format_magnification(session.viewport().zoom_factor());
@@ -219,10 +221,8 @@ pub fn show_telemetry_hud(
                     let formula = &session.state().formula;
                     let mut formula_label = if *formula == xaos_core::fractal::FormulaId::Mandel {
                         localizer.text_or("ui-formula-mandelbrot", "Mandelbrot")
-                    } else if formula.as_user().is_some() {
-                        localizer.text_or("formula-user-name", "User Formula")
                     } else {
-                        formula.meta().display_name.to_string()
+                        saved_formulas.formula_name(formula)
                     };
                     if session.state().mode.is_julia() {
                         formula_label.push_str(" [Julia]");

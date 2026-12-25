@@ -19,11 +19,17 @@ The desktop interface provides eight Inspector tabs, menus (native on macOS), a 
 
 ## Write your own formula
 
-1. In the `Fractal` tab, choose **User Formula** at the end of the gallery, or run "Formula: User Formula" from the Command Palette.
+1. In the `Fractal` tab, choose a card under **User formulas** in the gallery, or run "Formula: User Formula" from the Command Palette.
 2. Edit the two fields. `z =` computes the next `z`, and `z₀ =` is the start of each orbit.
-3. Press Enter or select **Apply**. The view stays where it is, and undo restores the previous formula.
+3. Press Enter or select **Apply**. The view stays where it is, and undo restores the previous formula. "Not applied" beside the button means the fields differ from the formula on screen.
 
-If the text has an error, the editor underlines it and the last valid image stays. The [formula reference](formulas.md#user-formulas) lists the variables, functions and differences from the original XaoS.
+If the text has an error, the editor underlines it and the last valid image stays.
+
+### Save a formula
+
+Type a name beside **Save** and select it. Like a built-in formula, a saved one has its own view, bailout and mode: the gallery keeps the current ones, with the seed in Julia mode, and choosing the card brings them back. Saving a formula that is already saved updates them. Right-click a card to rename or delete it. The studio, the history and new bookmarks call a saved formula by its name, and an unsaved one by its text.
+
+The gallery starts with the formulas in the tables below, except the two that are built in, and with those of the example files that come with XaoS. **Restore examples** brings back the ones you deleted. Saved formulas are kept in the preferences on the desktop. The browser forgets them when the page closes. The [formula reference](formulas.md#user-formulas) lists the variables, functions and differences from the original XaoS.
 
 Scenes, links and recordings contain the text of the formula. User formulas render more slowly than built-in ones. Formulas made only of `+`, `-`, `*`, positive whole powers and division by constants, such as `z^3-z+c`, zoom as deep as the built-in ones and support distance estimation, but a full deep image can take a second or more. Formulas that also use other division, `exp`, `sin`, `cos`, `sinh`, `cosh`, `re`, `im` or absolute values of real numbers, such as Magnet, `c*sin(z)` or Burning Ship, zoom as deep, often more slowly, and have no distance estimation. All others become blocky beyond a magnification of about 1e13, and the editor says so.
 
@@ -31,8 +37,8 @@ Scenes, links and recordings contain the text of the formula. User formulas rend
 
 | `z =` | `z₀ =` | Common name | What you get |
 | --- | --- | --- | --- |
-| `c*z*(1-z)` | `0.5` | Logistic map | Two mirrored Mandelbrot-like halves |
-| `((z^2+c-1)/(2z+c-2))^2` | `0` | Magnet type 1 | A dark shape surrounded by bubbles |
+| `c*z*(1-z)` | `0.5` | Logistic map | Two mirrored Mandelbrot-like halves. Built in as Lambda |
+| `((z^2+c-1)/(2z+c-2))^2` | `0` | Magnet type 1 | A dark shape surrounded by bubbles. Built in as Magnet 1 |
 | `z^2+c/z` | `1` | McMullen map | Three clusters of nested rings |
 | `z^4+c/z^2` | `1` | McMullen map | Five clusters of nested rings |
 | `c*(z+1/z)` | `1` | | A glowing circle with fine dust inside |
@@ -86,7 +92,7 @@ cargo run --release -- eval 'JSON.stringify(xaos.getScene().view)'
 | `render-image`, `render-anim` | Render without a window. See [offline rendering](#offline-rendering-and-export). |
 | `-h`, `--help` | Show usage help. |
 
-Position URLs can also be passed without `--url`. Coordinates accept decimal strings so deep-zoom targets retain their precision.
+Position URLs can also be passed without `--url`. Coordinates accept decimal strings so deep-zoom targets retain their precision. A user formula is written `formula=user&expr=…&init=…`, and `init` may be left out for `0`. In a URL typed by hand, write `+` as `%2B`: a plain `+` means a space, and `z^2+c` would become `z^2 c`, which multiplies.
 
 ## Interactive controls
 
@@ -187,7 +193,7 @@ cargo run --release -- convert animation.xaf -o animation.xaos
 - **Missing pieces:** commands that can't be used are left out, and the rest still opens. The studio shows the first problem and lists all of them in the JavaScript console. `convert` prints them, with line numbers.
 - **Several files:** `(load "file")` reads only from the folder of the opened file. Texts for `(message key)` come from `en.cat` in that folder, or in a `catalogs` folder inside or beside it. The browser can't read either.
 - **Outside coloring** is missing from positions and PNGs saved by XaoS 4.3.3 to 4.3.8, so they open with the `iter` mode. XaoS itself loses it too.
-- **User formulas** are opened too, with a few [differences from XaoS](formulas.md#user-formulas).
+- **User formulas** are opened too, with a few [differences from XaoS](formulas.md#user-formulas). A file whose formula doesn't compile isn't opened, since another formula would show a different picture.
 - **Small differences:** `edge` and `edge2` can't be on together, and black captions appear in white.
 - **Saving** in the original format isn't possible.
 

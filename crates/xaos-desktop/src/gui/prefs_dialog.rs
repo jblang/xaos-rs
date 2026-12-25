@@ -245,9 +245,9 @@ pub fn show_preferences_dialog(
                     .button(localizer.text_or("prefs-reset", "Reset Defaults"))
                     .clicked()
                 {
-                    let keep_bookmarks = config.bookmarks.clone();
                     let defaults = UserConfig {
-                        bookmarks: keep_bookmarks,
+                        bookmarks: config.bookmarks.clone(),
+                        formulas: config.formulas.clone(),
                         ..UserConfig::default()
                     };
                     *config = defaults;

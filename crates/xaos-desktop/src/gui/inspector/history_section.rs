@@ -21,11 +21,21 @@
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Sense, Stroke, Vec2};
 use xaos_core::nav::SessionController;
 
+use super::saved_formulas::SavedFormulas;
 use crate::gui::hud::format_magnification;
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
 
+/// The undo history. A user formula is named by its saved entry or else by its text.
 #[derive(Default)]
-pub struct HistoryInspectorSection;
+pub struct HistoryInspectorSection {
+    saved: SavedFormulas,
+}
+
+impl HistoryInspectorSection {
+    pub fn new(saved: SavedFormulas) -> Self {
+        Self { saved }
+    }
+}
 
 impl InspectorSection for HistoryInspectorSection {
     fn id(&self) -> &'static str {
@@ -103,7 +113,7 @@ impl InspectorSection for HistoryInspectorSection {
                 (
                     idx,
                     e.label.clone(),
-                    e.state.formula.meta().display_name.to_string(),
+                    self.saved.formula_name(&e.state.formula),
                     e.state.viewport.zoom_factor(),
                     idx == cursor,
                 )

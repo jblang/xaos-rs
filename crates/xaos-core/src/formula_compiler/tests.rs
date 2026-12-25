@@ -780,3 +780,64 @@ fn initial_values_give_the_same_bits_with_any_number_of_registers() {
         }
     }
 }
+
+#[test]
+fn the_named_deep_zoom_functions_are_the_ones_that_zoom_deep() {
+    // Messages name these as whole powers, division and the absolute value of a real number.
+    let described_otherwise = ["sqr", "inv", "rabs"];
+    for (name, arguments) in super::lower::functions() {
+        if arguments != 1 {
+            continue;
+        }
+        let formula = UserFormula::compile(&format!("z^2+c+0.001*{name}(z)"), "0").unwrap();
+        let named = DEEP_ZOOM_FUNCTIONS.contains(&name) || described_otherwise.contains(&name);
+        assert_eq!(formula.supports_deep_zoom(), named, "{name}");
+    }
+}
+
+/// The slowest thumbnail the limits allow: as many different `sin` terms as fit, small enough that orbits
+/// stay bounded, so many pixels run all 64 iterations.
+/// `./dev test --release slowest_user_thumbnail -- --ignored --nocapture`
+#[test]
+#[ignore = "measures speed"]
+fn slowest_user_thumbnail() {
+    use crate::fractal::{render_formula_thumbnail, Formula};
+    use crate::palette::TrueColorPalette;
+    use std::time::Instant;
+    let text = |n: usize| {
+        let terms: Vec<String> = (1..=n).map(|k| format!("sin(z+{k})")).collect();
+        format!("z^2+c+0.001*({})", terms.join("+"))
+    };
+    // The most terms within the limit on operations.
+    let text = (1..=100)
+        .map(text)
+        .take_while(|text| Formula::user(text, "0").is_ok())
+        .last()
+        .unwrap();
+    let formula = Formula::user(&text, "0").unwrap();
+    let operations = formula.as_user().unwrap().ir().values().len();
+    let palette = TrueColorPalette::xaos_default();
+    for _ in 0..3 {
+        let time = Instant::now();
+        let pixels = render_formula_thumbnail(formula.clone(), 300, 225, 64, &palette);
+        let ms = time.elapsed().as_secs_f64() * 1000.0;
+        println!("{} bytes, {operations} operations: {ms:.0} ms", text.len());
+        assert_eq!(pixels.len(), 300 * 225);
+    }
+    // The gallery draws a row at a time within 8 ms a frame, so the slowest row of the
+    // largest thumbnail bounds the time a frame spends on thumbnails.
+    let mut spec = crate::fractal::FractalSpec::for_formula(formula.clone());
+    spec.max_iterations = 64;
+    let viewport = formula.default_viewport();
+    let mut job = crate::fractal::ThumbnailJob::new(spec, &viewport, 512, 384);
+    let mut slowest = 0.0f64;
+    loop {
+        let time = Instant::now();
+        let done = job.draw_rows(1, &palette);
+        slowest = slowest.max(time.elapsed().as_secs_f64() * 1000.0);
+        if done {
+            break;
+        }
+    }
+    println!("slowest row of 512×384: {slowest:.1} ms");
+}

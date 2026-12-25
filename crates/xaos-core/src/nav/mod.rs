@@ -26,7 +26,7 @@ pub mod position_url;
 pub mod session;
 
 pub use autopilot::{score_sample_grid, Autopilot, AutopilotConfig, AutopilotPhase, AutopilotTileScore};
-pub use config::{default_config_path, Bookmark, UserConfig};
+pub use config::{default_config_path, Bookmark, SavedFormula, UserConfig};
 pub use history::{HistoryEntry, HistoryStack, MAX_HISTORY_ENTRIES};
 pub use position_url::{
     decode_position_url, encode_position_url, encode_position_url_with_base,

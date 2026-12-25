@@ -47,7 +47,9 @@ mod tests;
 
 pub use bla::{BlaNode, BlaTable, PerturbFormula, RealBlaNode, RealBlaTable};
 pub use formula::Formula;
-pub use julia_preview::{render_formula_thumbnail, render_julia_disc, JuliaPreviewRenderer};
+pub use julia_preview::{
+    render_formula_thumbnail, render_julia_disc, JuliaPreviewRenderer, ThumbnailJob,
+};
 pub use kernels::{FormulaEvaluator, KernelParams};
 pub use orbit::{evaluate_bigfixed, evaluate_bigfixed_for_spec, ReferenceOrbit};
 pub use user_orbit::OrbitFormula;

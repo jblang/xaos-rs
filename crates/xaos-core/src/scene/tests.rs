@@ -342,7 +342,14 @@ fn mistakes_name_the_setting() {
         (r#"{"formula": "nope"}"#, "'nope'"),
         (r#"{"formula": {"iterate": "z^2+c"}}"#, "formula.iterate"),
         (r#"{"formula": {"initial": "0"}}"#, "formula.expression"),
-        (r#"{"formula": {"expression": "z^^2"}}"#, "formula: "),
+        (
+            r#"{"formula": {"expression": "z^^2"}}"#,
+            "formula.expression: ",
+        ),
+        (
+            r#"{"formula": {"expression": "z", "initial": "("}}"#,
+            "formula.initial: ",
+        ),
         (r#"{"julia": {"re": 0}}"#, "julia.im"),
         (r#"{"view": {"span": 0}}"#, "view.span"),
         (r#"{"view": {"x": "abc"}}"#, "view.x"),

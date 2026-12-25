@@ -40,6 +40,7 @@ mod tests;
 mod vm;
 
 pub use error::{FormulaError, FormulaErrorKind, FormulaField};
+pub use lower::DEEP_ZOOM_FUNCTIONS;
 pub use math::Complex;
 pub(crate) use math::{exp_rest, sin_cos_rests};
 pub(crate) use vm::limited;
@@ -77,6 +78,7 @@ pub struct UserFormula {
     /// The same for `start`.
     start_slopes: Option<Slopes>,
     mirrors: bool,
+    periodicity: bool,
 }
 
 impl PartialEq for UserFormula {
@@ -124,6 +126,7 @@ impl UserFormula {
                 .is_none_or(|ir| TaylorProgram::for_start(ir, differences).is_some());
         let slopes = deep_zoom.then(|| slopes(&ir)).flatten();
         let start_slopes = start_ir.as_ref().and_then(self::slopes);
+        let periodicity = !(ir.reads(Input::P) || ir.reads(Input::N) || ir.is_random());
         Ok(Self {
             formula: formula.to_string(),
             initial: initial.to_string(),
@@ -136,6 +139,7 @@ impl UserFormula {
             slopes,
             start_slopes,
             mirrors,
+            periodicity,
         })
     }
 
@@ -172,7 +176,7 @@ impl UserFormula {
 
     /// True if returning to an earlier `z` means that the orbit repeats.
     pub fn supports_periodicity(&self) -> bool {
-        !(self.ir.reads(Input::P) || self.ir.reads(Input::N) || self.ir.is_random())
+        self.periodicity
     }
 
     /// True if conjugating the point, `c` and the default starting value conjugates the

@@ -1852,6 +1852,10 @@ mod tests {
             ("undefined", "must be an object"),
             ("(() => { const a = {}; a.view = a; return a; })()", "too deeply"),
             ("{ palette: { gradient: { stops: new Array(4e9) } } }", "too long"),
+            (
+                "{ formula: { expression: 'z^2+c', initial: 'c/' } }",
+                "formula.initial: the formula is incomplete, at character 3",
+            ),
         ] {
             let mut session = SessionController::new();
             let before = session.snapshot();
@@ -1985,7 +1989,10 @@ mod tests {
             ("xaos.setPalette({ algo: 'xaos-2', seed: 1 })", "palette.algo"),
             ("xaos.setPlane()", "plane"),
             ("xaos.selectFormula('nope')", "'nope'"),
-            ("xaos.selectFormula({ expression: 'z^^2' })", "formula: "),
+            (
+                "xaos.selectFormula({ expression: 'z^^2' })",
+                "formula.expression: ",
+            ),
             ("xaos.selectFormula({ initial: '0' })", "formula.expression"),
             ("xaos.morphView({ span: 1 }, { easing: 'fast' })", "options.easing"),
             ("xaos.morphView({ span: 1 }, { easing: { rampIn: -1 } })", "options.easing.rampIn"),

@@ -84,6 +84,24 @@ impl FormulaError {
     }
 }
 
+impl FormulaError {
+    /// The message, with the place in `text` where the problem is when the kind of problem
+    /// doesn't concern the whole text. `text` is the expression the error came from.
+    pub fn describe(&self, text: &str) -> String {
+        use FormulaErrorKind::*;
+        let whole = matches!(
+            self.kind,
+            Empty | TooLong | TooDeep | TooComplex | UnbalancedParentheses
+        );
+        match text.get(..self.span.start) {
+            Some(before) if !whole => {
+                format!("{}, at character {}", self.kind, before.chars().count() + 1)
+            }
+            _ => self.kind.to_string(),
+        }
+    }
+}
+
 impl fmt::Display for FormulaErrorKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -91,14 +109,14 @@ impl fmt::Display for FormulaErrorKind {
             Self::TooLong => write!(f, "the formula is too long"),
             Self::TooDeep => write!(f, "the formula has too many nested parentheses"),
             Self::TooComplex => write!(f, "the formula is too complex"),
-            Self::UnexpectedCharacter(c) => write!(f, "unexpected character '{c}'"),
+            Self::UnexpectedCharacter(c) => write!(f, "unexpected '{c}'"),
             Self::UnexpectedEnd => write!(f, "the formula is incomplete"),
             Self::UnexpectedToken(t) => write!(f, "unexpected '{t}'"),
-            Self::AdjacentNumbers => write!(f, "missing operator between numbers"),
+            Self::AdjacentNumbers => write!(f, "an operator is missing between two numbers"),
             Self::DoubledOperator('*') => write!(f, "'**' is not an operator, use '^' for powers"),
             Self::DoubledOperator(c) => write!(f, "doubled operator '{c}{c}'"),
             Self::UnbalancedParentheses => write!(f, "unbalanced parentheses"),
-            Self::InvalidPair => write!(f, "expected two numbers, as in {{3,2}}"),
+            Self::InvalidPair => write!(f, "a complex number needs two numbers, as in [3;2]"),
             Self::UnknownVariable { name, suggestion } => {
                 write!(f, "unknown variable '{name}'")?;
                 write_suggestion(f, *suggestion)
@@ -113,7 +131,10 @@ impl fmt::Display for FormulaErrorKind {
                 name,
                 expected,
                 found,
-            } => write!(f, "'{name}' takes {expected} argument(s), found {found}"),
+            } => write!(
+                f,
+                "wrong number of arguments for '{name}': {found} instead of {expected}"
+            ),
         }
     }
 }

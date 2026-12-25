@@ -20,6 +20,7 @@
 //! precision down to `span = 1e-250`.
 
 use crate::bigfixed::BigFixed;
+use crate::formula_compiler::FormulaField;
 use crate::fractal::{Formula, FractalMode, PlaneTransform};
 use crate::palette::{
     InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm, TrueColorMode,
@@ -289,6 +290,34 @@ fn extract_query(input: &str) -> &str {
     }
 }
 
+/// Reads `formula`, `expr` and `init`. Scenes follow the same rule: a user formula needs its
+/// text, a built-in formula takes none, and a missing initial value means `0`.
+fn decode_formula(
+    name: Option<&str>,
+    expression: Option<&str>,
+    initial: Option<&str>,
+) -> Result<Formula, String> {
+    let is_user =
+        name.is_some_and(|name| name.trim().eq_ignore_ascii_case(Formula::USER_SHORTNAME));
+    if !is_user {
+        if let Some(key) = [(expression, "expr"), (initial, "init")]
+            .iter()
+            .find_map(|(value, key)| value.map(|_| key))
+        {
+            return Err(format!("'{key}' is only for formula=user"));
+        }
+        return name.map_or(Ok(Formula::default()), Formula::built_in_named);
+    }
+    let expression = expression.ok_or("formula=user needs the formula in 'expr'")?;
+    Formula::from_text(expression, initial).map_err(|(field, problem)| {
+        let key = match field {
+            FormulaField::Formula => "expr",
+            FormulaField::Initial => "init",
+        };
+        format!("invalid user formula in '{key}': {problem}")
+    })
+}
+
 /// Decodes a position URL or bare query string into a [`SessionState`],
 /// preserving arbitrary-precision [`BigFixed`] coordinates down to `1e-250`.
 pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
@@ -467,9 +496,11 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
         ..SessionState::default()
     };
 
-    if let Some(fs) = formula_str {
-        state.formula = Formula::from_stored(&fs, expr_str.as_deref(), init_str.as_deref())?;
-    }
+    state.formula = decode_formula(
+        formula_str.as_deref(),
+        expr_str.as_deref(),
+        init_str.as_deref(),
+    )?;
 
     if let Some(ms) = mode_str {
         if ms.eq_ignore_ascii_case("julia") {

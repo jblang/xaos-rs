@@ -16,13 +16,16 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Pure-`std` persistent TOML user configuration and curated starter bookmarks.
+//! Pure-`std` persistent TOML user configuration, curated starter bookmarks and saved user
+//! formulas.
 
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use crate::bigfixed::BigFixed;
+use crate::formula_compiler::UserFormula;
+use crate::fractal::{Formula, FractalMode};
 use crate::viewport::Viewport;
 
 use super::position_url::encode_position_url;
@@ -35,6 +38,270 @@ pub struct Bookmark {
     pub url: String,
     pub formula_label: String,
     pub zoom_label: String,
+}
+
+/// A user formula saved in the gallery. Like a built-in formula, it has a view, a bailout and a
+/// mode, with a seed in Julia mode, that selecting it brings.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedFormula {
+    pub name: String,
+    pub expression: String,
+    pub initial: String,
+    /// Decimal coordinates of the center, which keep their precision.
+    pub x: String,
+    pub y: String,
+    /// The width and height of the view.
+    pub span: f64,
+    pub span_y: f64,
+    pub bailout_sq: f64,
+    /// The seed, as decimals, in Julia mode.
+    pub julia: Option<(String, String)>,
+}
+
+/// Name, formula, initial value, center and span of each example. They come from the "Formulas
+/// to try" tables in the user guide, without the logistic map and Magnet type 1, which are the
+/// built-in Lambda and Magnet 1.
+const EXAMPLE_FORMULAS: [(&str, &str, &str, &str, f64); 16] = [
+    ("McMullen rings", "z^2+c/z", "1", "0", 4.0),
+    ("Five ring clusters", "z^4+c/z^2", "1", "0", 3.0),
+    ("Glowing circle", "c*(z+1/z)", "1", "0", 5.0),
+    ("Cosine map", "c*cos(z)", "0", "0", 12.0),
+    ("Hyperbolic sine map", "c*sinh(z)", "1", "0", 8.0),
+    ("Exponential map", "c*exp(z)", "0", "1", 10.0),
+    ("Cubic multicorn", "(re(z)-i*im(z))^3+c", "0", "0", 4.0),
+    ("Phoenix variant", "z^2+c+p*0.5", "0", "0", 4.0),
+    ("Sine map", "c*sin(z)", "pi_2", "0", 8.0),
+    ("Hearts and clovers", "cos(z)+c", "0", "0", 10.0),
+    ("Hyperbolic cosine map", "c*cosh(z)", "0", "0", 6.0),
+    ("Ricker map", "c*z*exp(-z)", "1", "9", 22.0),
+    ("Spires", "sin(z)*cos(2*z)+c", "0.3", "0", 6.0),
+    (
+        "Perturbed Mandelbrot",
+        "z^2+c+0.1*z^-2",
+        "0.1^0.25",
+        "0",
+        4.0,
+    ),
+    ("Swollen Mandelbrot", "z^2*exp(z/(z+3))+c", "0", "0", 5.0),
+    (
+        "Celtic variant",
+        "abs(re(z^2)-0.3)+i*im(z^2)+c",
+        "0",
+        "0",
+        5.0,
+    ),
+];
+
+/// The formulas of the example files that come with XaoS, with their names, views and bailouts²
+/// as the importer reads them. The text is rewritten in the usual style, without capitals,
+/// implicit products, `powd` or `logn`, and draws the same pixels. Each formula appears once:
+/// `dark.xpf` and `skullfrm.xpf` share one, named Skull here with the view of `dark.xpf`,
+/// `parjulia2.xpf` repeats `parjulia1.xpf`, and `burnship.xpf` is the built-in Burning Ship.
+/// Rotations, planes, palettes and filters are left out, as for built-in formulas.
+/// Julia seeds of the examples in Julia mode, by name.
+const EXAMPLE_JULIA_SEEDS: [(&str, &str, &str); 1] = [(
+    "Eyes",
+    "-0.94280443112989110202",
+    "-0.004527757333355704461",
+)];
+
+const XAOS_EXAMPLE_FORMULAS: [(&str, &str, &str, &str, &str, f64, f64); 11] = [
+    ("Alien", "c*z*log(z)", "", "0.537", "0.1449", 4.178, 20.0),
+    (
+        "Butterfly",
+        "z^2+c",
+        "sin(re(c))-i*im(c)",
+        "-1.747608",
+        "-0.00004104505",
+        0.009723883,
+        4.0,
+    ),
+    (
+        "Circle",
+        "log(z^2)/log(5)+c",
+        "",
+        "-0.3714",
+        "0.01315",
+        1.778,
+        4.0,
+    ),
+    (
+        "Skull",
+        "cosh(z^3+c)*sinh(z^1.2)+c",
+        "",
+        "0.1534",
+        "-0.007112",
+        2.195,
+        4.0,
+    ),
+    ("Eyes", "exp(z)+c", "", "-0.2878", "-0.1179", 2.066, 4.0),
+    (
+        "Heart",
+        "rtni(z,12,6)*(1-z)+c",
+        "",
+        "0.88195",
+        "-0.012873",
+        0.36361,
+        4.0,
+    ),
+    (
+        "Helloween",
+        "sinh(z^1.2)^2.8+c",
+        "",
+        "0.1559",
+        "0.1831",
+        5.607,
+        4.0,
+    ),
+    (
+        "Pentafrac",
+        "i*log10(z^6)^3+c",
+        "",
+        "0.1072",
+        "0.02068",
+        3.225,
+        4.0,
+    ),
+    (
+        "Warriormask",
+        "sinh(z^1.2)^2.8+c-0.2*p^2",
+        "",
+        "0.1559",
+        "0.1831",
+        5.607,
+        4.0,
+    ),
+    (
+        "Parjulia",
+        "z^5+(0.8+0.4i)*z^4+z",
+        "",
+        "-0.05729",
+        "0.02013",
+        4.104,
+        4.0,
+    ),
+    (
+        "Diamond Eye",
+        "(abs(re(z))+(3-2i)*abs(im(z)))^2+c",
+        "0",
+        "-0.12908788196911104191723412503416",
+        "-0.00213666807011380893770784952223",
+        3.81628588915695,
+        4.0,
+    ),
+];
+
+impl SavedFormula {
+    /// The examples that ship with the app: those from the user guide, centered on the real
+    /// axis and shown with a bailout² of 100, which the default of 4 would cut off, then those
+    /// from the example files of XaoS.
+    pub fn examples() -> Vec<Self> {
+        let guide = EXAMPLE_FORMULAS
+            .iter()
+            .map(|&(name, expression, initial, x, span)| {
+                (name, expression, initial, x, "0", span, 100.0)
+            });
+        guide
+            .chain(XAOS_EXAMPLE_FORMULAS.iter().copied())
+            .map(|(name, expression, initial, x, y, span, bailout_sq)| Self {
+                name: name.to_string(),
+                expression: expression.to_string(),
+                initial: initial.to_string(),
+                x: x.to_string(),
+                y: y.to_string(),
+                span,
+                span_y: span,
+                bailout_sq,
+                julia: EXAMPLE_JULIA_SEEDS
+                    .iter()
+                    .find(|(example, ..)| *example == name)
+                    .map(|(_, re, im)| (re.to_string(), im.to_string())),
+            })
+            .collect()
+    }
+
+    /// Saves the user formula of `state` with its view, bailout and mode. Returns `None` for a
+    /// built-in formula.
+    pub fn from_state(name: &str, state: &SessionState) -> Option<Self> {
+        let user = state.formula.as_user()?;
+        let (x, y) = state.viewport.format_center_coords();
+        // A 64-bit limb holds a little more than 19 decimal digits, as in scenes.
+        let decimal = |value: &BigFixed| value.to_decimal_string(value.frac_limbs() * 19);
+        let julia = match &state.mode {
+            FractalMode::Julia { seed_re, seed_im } => Some((decimal(seed_re), decimal(seed_im))),
+            FractalMode::Parameter => None,
+        };
+        Some(Self {
+            name: name.to_string(),
+            expression: user.formula().to_string(),
+            initial: user.initial().to_string(),
+            x,
+            y,
+            span: state.viewport.span_x,
+            span_y: state.viewport.span_y,
+            bailout_sq: state.calculation.bailout_radius_sq,
+            julia,
+        })
+    }
+
+    pub fn formula(&self) -> Result<Formula, String> {
+        Formula::from_text(&self.expression, Some(&self.initial)).map_err(|(_, problem)| problem)
+    }
+
+    /// The view, with the precision its coordinates need.
+    pub fn viewport(&self) -> Viewport {
+        let span_x = self.span.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
+        let span_y = self.span_y.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
+        let limbs = BigFixed::required_frac_limbs_for_decimal(&self.x)
+            .max(BigFixed::required_frac_limbs_for_decimal(&self.y))
+            .max(BigFixed::required_frac_limbs(span_x.min(span_y)));
+        Viewport {
+            center_x: decimal(&self.x, limbs),
+            center_y: decimal(&self.y, limbs),
+            span_x,
+            span_y,
+        }
+    }
+
+    /// Parameter mode, or Julia mode with the seed.
+    pub fn mode(&self) -> FractalMode {
+        match &self.julia {
+            None => FractalMode::Parameter,
+            Some((re, im)) => {
+                let limbs = BigFixed::required_frac_limbs_for_decimal(re)
+                    .max(BigFixed::required_frac_limbs_for_decimal(im))
+                    .max(2);
+                FractalMode::Julia {
+                    seed_re: decimal(re, limbs),
+                    seed_im: decimal(im, limbs),
+                }
+            }
+        }
+    }
+
+    /// True if `user` has this text and initial value.
+    pub fn shows(&self, user: &UserFormula) -> bool {
+        self.expression == user.formula() && self.initial == user.initial()
+    }
+
+    /// Adds the examples that `saved` lacks, by text, at the end. Returns how many it added.
+    pub fn restore_examples(saved: &mut Vec<Self>) -> usize {
+        let before = saved.len();
+        for example in Self::examples() {
+            let present = saved
+                .iter()
+                .any(|s| s.expression == example.expression && s.initial == example.initial);
+            if !present {
+                saved.push(example);
+            }
+        }
+        saved.len() - before
+    }
+}
+
+/// A decimal read with `limbs` fractional limbs, or zero if it isn't one.
+fn decimal(text: &str, limbs: usize) -> BigFixed {
+    BigFixed::from_decimal_str(text, limbs).unwrap_or_else(|_| BigFixed::zero(limbs))
 }
 
 /// Persistent studio user configuration stored at [`default_config_path`].
@@ -50,6 +317,7 @@ pub struct UserConfig {
     pub show_grid: bool,
     pub hide_messages: bool,
     pub bookmarks: Vec<Bookmark>,
+    pub formulas: Vec<SavedFormula>,
 }
 
 impl Default for UserConfig {
@@ -65,6 +333,7 @@ impl Default for UserConfig {
             show_grid: false,
             hide_messages: false,
             bookmarks: Self::default_bookmarks(),
+            formulas: SavedFormula::examples(),
         }
     }
 }
@@ -156,6 +425,10 @@ impl UserConfig {
         out.push_str(&format!("show_hud = {}\n", self.show_hud));
         out.push_str(&format!("show_grid = {}\n", self.show_grid));
         out.push_str(&format!("hide_messages = {}\n", self.hide_messages));
+        // Before the tables, where it would belong to the last one.
+        if self.formulas.is_empty() {
+            out.push_str("formulas = []\n");
+        }
 
         if self.bookmarks.is_empty() {
             out.push_str("\nbookmarks = []\n");
@@ -174,6 +447,26 @@ impl UserConfig {
                 ));
             }
         }
+
+        for formula in &self.formulas {
+            out.push_str("\n[[formulas]]\n");
+            for (key, value) in [
+                ("name", &formula.name),
+                ("expression", &formula.expression),
+                ("initial", &formula.initial),
+                ("x", &formula.x),
+                ("y", &formula.y),
+            ] {
+                out.push_str(&format!("{key} = \"{}\"\n", escape_toml(value)));
+            }
+            out.push_str(&format!("span = {:e}\n", formula.span));
+            out.push_str(&format!("span_y = {:e}\n", formula.span_y));
+            out.push_str(&format!("bailout_sq = {}\n", formula.bailout_sq));
+            if let Some((re, im)) = &formula.julia {
+                out.push_str(&format!("julia_re = \"{}\"\n", escape_toml(re)));
+                out.push_str(&format!("julia_im = \"{}\"\n", escape_toml(im)));
+            }
+        }
         out
     }
 
@@ -183,13 +476,51 @@ impl UserConfig {
         let mut saw_bookmarks = false;
         let mut section = String::new();
         let mut current_bm: Option<Bookmark> = None;
+        let mut saw_formulas = false;
+        let mut current_formula: Option<SavedFormula> = None;
+        let finish_formula = |formula: Option<SavedFormula>, cfg: &mut Self| {
+            if let Some(mut formula) = formula.filter(|f| !f.name.is_empty() && f.formula().is_ok())
+            {
+                // Without a height, the view is square.
+                if formula.span_y.is_nan() {
+                    formula.span_y = formula.span;
+                }
+                cfg.formulas.push(formula);
+            }
+        };
 
         for (lineno, raw_line) in text.lines().enumerate() {
             let line = strip_toml_comment(raw_line).trim();
             if line.is_empty() {
                 continue;
             }
+            if line == "[[formulas]]" {
+                finish_formula(current_formula.take(), &mut cfg);
+                if let Some(bm) = current_bm.take() {
+                    if !bm.name.is_empty() && !bm.url.is_empty() {
+                        cfg.bookmarks.push(bm);
+                    }
+                }
+                if !saw_formulas {
+                    cfg.formulas.clear();
+                    saw_formulas = true;
+                }
+                current_formula = Some(SavedFormula {
+                    name: String::new(),
+                    expression: String::new(),
+                    initial: String::new(),
+                    x: "0".to_string(),
+                    y: "0".to_string(),
+                    span: 5.0,
+                    span_y: f64::NAN,
+                    bailout_sq: 4.0,
+                    julia: None,
+                });
+                section = "formulas".to_string();
+                continue;
+            }
             if line == "[[bookmarks]]" {
+                finish_formula(current_formula.take(), &mut cfg);
                 if let Some(bm) = current_bm.take() {
                     if !bm.name.is_empty() && !bm.url.is_empty() {
                         cfg.bookmarks.push(bm);
@@ -209,6 +540,7 @@ impl UserConfig {
                 continue;
             }
             if line.starts_with('[') && line.ends_with(']') {
+                finish_formula(current_formula.take(), &mut cfg);
                 if let Some(bm) = current_bm.take() {
                     if !bm.name.is_empty() && !bm.url.is_empty() {
                         cfg.bookmarks.push(bm);
@@ -228,6 +560,10 @@ impl UserConfig {
                     if key == "bookmarks" && val.replace(' ', "") == "[]" {
                         cfg.bookmarks.clear();
                         saw_bookmarks = true;
+                    }
+                    if key == "formulas" && val.replace(' ', "") == "[]" {
+                        cfg.formulas.clear();
+                        saw_formulas = true;
                     }
                 }
                 "navigation" => match key {
@@ -253,6 +589,10 @@ impl UserConfig {
                         cfg.bookmarks.clear();
                         saw_bookmarks = true;
                     }
+                    "formulas" if val.replace(' ', "") == "[]" => {
+                        cfg.formulas.clear();
+                        saw_formulas = true;
+                    }
                     _ => {}
                 },
                 "bookmarks" => {
@@ -266,6 +606,31 @@ impl UserConfig {
                         }
                     }
                 }
+                "formulas" => {
+                    if let Some(formula) = current_formula.as_mut() {
+                        match key {
+                            "name" => formula.name = parse_string(val, lineno)?,
+                            "expression" => formula.expression = parse_string(val, lineno)?,
+                            "initial" => formula.initial = parse_string(val, lineno)?,
+                            "x" => formula.x = parse_string(val, lineno)?,
+                            "y" => formula.y = parse_string(val, lineno)?,
+                            "span" => formula.span = parse_f64(val, lineno)?,
+                            "span_y" => formula.span_y = parse_f64(val, lineno)?,
+                            "julia_re" => {
+                                let re = parse_string(val, lineno)?;
+                                let im = formula.julia.take().map(|(_, im)| im);
+                                formula.julia = Some((re, im.unwrap_or_else(|| "0".into())));
+                            }
+                            "julia_im" => {
+                                let im = parse_string(val, lineno)?;
+                                let re = formula.julia.take().map(|(re, _)| re);
+                                formula.julia = Some((re.unwrap_or_else(|| "0".into()), im));
+                            }
+                            "bailout_sq" => formula.bailout_sq = parse_f64(val, lineno)?,
+                            _ => {}
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -275,6 +640,7 @@ impl UserConfig {
                 cfg.bookmarks.push(bm);
             }
         }
+        finish_formula(current_formula.take(), &mut cfg);
 
         Ok(cfg)
     }
@@ -723,5 +1089,79 @@ mod tests {
         let toml = cfg.to_toml();
         let rt = UserConfig::from_toml(&toml).expect("control char round-trip");
         assert_eq!(rt.bookmarks[0].name, "Ctrl\u{0007}End\u{007F}!");
+    }
+
+    #[test]
+    fn saved_formulas_round_trip_and_start_with_the_examples() {
+        // A file from before saved formulas gets the examples.
+        let old = UserConfig::from_toml("[ui]\ntheme = \"dark\"\n").unwrap();
+        assert_eq!(old.formulas, SavedFormula::examples());
+        let mut cfg = UserConfig::default();
+        let mut state = SessionState {
+            formula: Formula::user("z^3+c", "c/2").unwrap(),
+            ..SessionState::default()
+        };
+        state.viewport.center_x =
+            BigFixed::from_decimal_str("-0.12345678901234567890123", 3).unwrap();
+        state.viewport.span_x = 1e-20;
+        state.viewport.span_y = 1e-20;
+        state.calculation.bailout_radius_sq = 64.0;
+        state.viewport.span_y = 2e-20;
+        state.mode = FractalMode::Julia {
+            seed_re: BigFixed::from_decimal_str("-0.12345678901234567890123", 3).unwrap(),
+            seed_im: BigFixed::from_decimal_str("0.5", 3).unwrap(),
+        };
+        let saved = SavedFormula::from_state("My \"cubic\"", &state).unwrap();
+        assert_eq!(saved.viewport().span_y, 2e-20);
+        let FractalMode::Julia { seed_re, .. } = saved.mode() else {
+            panic!("not a Julia set");
+        };
+        assert_eq!(seed_re.to_decimal_string(23), "-0.12345678901234567890123");
+        assert!(saved.shows(state.formula.as_user().unwrap()));
+        assert_eq!(
+            saved.viewport().format_center_coords(),
+            state.viewport.format_center_coords()
+        );
+        cfg.formulas = vec![saved];
+        assert_eq!(UserConfig::from_toml(&cfg.to_toml()).unwrap(), cfg);
+        // Deleting them all stays deleted.
+        cfg.formulas.clear();
+        assert!(UserConfig::from_toml(&cfg.to_toml())
+            .unwrap()
+            .formulas
+            .is_empty());
+        // An entry from before heights and seeds has a square view in Parameter mode.
+        let old = "[[formulas]]\nname = \"x\"\nexpression = \"z^3+c\"\nspan = 3\n";
+        let old = &UserConfig::from_toml(old).unwrap().formulas[0];
+        assert_eq!((old.span_y, &old.julia), (3.0, &None));
+        // An entry that doesn't compile is dropped.
+        let bad = "[[formulas]]\nname = \"x\"\nexpression = \"z^^2\"\n";
+        assert!(UserConfig::from_toml(bad).unwrap().formulas.is_empty());
+        assert_eq!(
+            SavedFormula::from_state("x", &SessionState::default()),
+            None
+        );
+    }
+
+    #[test]
+    fn the_examples_compile_and_come_back_when_restored() {
+        let mut saved = SavedFormula::examples();
+        assert_eq!(saved.len(), 27);
+        for example in &saved {
+            example
+                .formula()
+                .unwrap_or_else(|e| panic!("{}: {e}", example.name));
+        }
+        // Each formula appears once.
+        let mut texts: Vec<_> = saved.iter().map(|e| (&e.expression, &e.initial)).collect();
+        texts.sort();
+        texts.dedup();
+        assert_eq!(texts.len(), saved.len());
+        let first = saved.remove(0);
+        saved[0].name = "Renamed".into();
+        assert_eq!(SavedFormula::restore_examples(&mut saved), 1);
+        assert_eq!(saved.last(), Some(&first));
+        assert_eq!(saved[0].name, "Renamed");
+        assert_eq!(SavedFormula::restore_examples(&mut saved), 0);
     }
 }

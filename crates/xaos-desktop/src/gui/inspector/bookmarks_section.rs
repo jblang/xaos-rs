@@ -25,6 +25,7 @@ use xaos_core::nav::{
     decode_position_url, encode_position_url, Bookmark, SessionController, UserConfig,
 };
 
+use super::saved_formulas::SavedFormulas;
 use super::scene_gallery::{gallery_layout, thumbnail_card, SceneThumbnails};
 use crate::gui::hud::format_magnification;
 use crate::gui::platform;
@@ -42,6 +43,7 @@ pub struct BookmarksInspectorSection {
     feedback: Option<(String, bool)>,
     persist_cb: Option<BookmarkPersistFn>,
     thumbnails: SceneThumbnails,
+    saved_formulas: SavedFormulas,
 }
 
 impl BookmarksInspectorSection {
@@ -55,7 +57,14 @@ impl BookmarksInspectorSection {
             feedback: None,
             persist_cb,
             thumbnails: SceneThumbnails::default(),
+            saved_formulas: SavedFormulas::default(),
         }
+    }
+
+    /// Names user formulas in new bookmarks after their saved entries.
+    pub fn with_saved_formulas(mut self, saved_formulas: SavedFormulas) -> Self {
+        self.saved_formulas = saved_formulas;
+        self
     }
 
     pub fn new_default() -> Self {
@@ -115,7 +124,7 @@ impl InspectorSection for BookmarksInspectorSection {
             );
             if ui.button(loc.text_or("bookmarks-save", "+ Save")).clicked() {
                 let raw_name = self.bookmark_name_draft.trim();
-                let formula_label = session.state().formula.meta().display_name.to_string();
+                let formula_label = self.saved_formulas.formula_name(&session.state().formula);
                 let zoom_label = format_magnification(session.viewport().zoom_factor());
                 let name = if raw_name.is_empty() {
                     format!("{formula_label} {zoom_label}")

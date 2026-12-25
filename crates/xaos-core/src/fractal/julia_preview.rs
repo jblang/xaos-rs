@@ -77,44 +77,97 @@ pub fn render_formula_thumbnail(
     max_iterations: u32,
     palette: &TrueColorPalette,
 ) -> Vec<TrueColor> {
-    if width == 0 || height == 0 {
-        return Vec::new();
-    }
-
+    let formula = formula.into();
+    let viewport = formula.default_viewport();
     let mut spec = FractalSpec::for_formula(formula);
-    spec.max_iterations = max_iterations.max(16);
-    spec.use_periodicity = false;
+    spec.max_iterations = max_iterations;
+    let mut job = ThumbnailJob::new(spec, &viewport, width, height);
+    job.draw_rows(height, palette);
+    job.into_pixels()
+}
 
-    let rect = spec.formula.default_viewport().complex_rect(width, height);
-    let evaluator = FormulaEvaluator::from_spec(&spec, 0.0);
-    let origin_x = rect.origin_x.to_f64();
-    let origin_y = rect.origin_y.to_f64();
-    let step_x = rect.width() / width as f64;
-    let step_y = rect.height() / height as f64;
+/// A thumbnail drawn some rows at a time, so that a slow user formula can be spread over
+/// several frames of the interface.
+pub struct ThumbnailJob {
+    spec: FractalSpec,
+    left: f64,
+    top: f64,
+    step_x: f64,
+    step_y: f64,
+    width: usize,
+    height: usize,
+    next_row: usize,
+    pixels: Vec<TrueColor>,
+}
 
-    let mut pixels = vec![0; width * height];
-    for y in 0..height {
-        let cy = origin_y - rect.half_height + y as f64 * step_y;
-        let row = &mut pixels[y * width..(y + 1) * width];
-        let mut x = 0usize;
-        while x + 4 <= width {
-            let x0 = origin_x - rect.half_width + x as f64 * step_x;
-            let cx4 = [x0, x0 + step_x, x0 + 2.0 * step_x, x0 + 3.0 * step_x];
-            let s4 = evaluator.evaluate_4_samples(cx4, [cy; 4], false);
-            for lane in 0..4 {
-                row[x + lane] = palette.color_of_prewrapped(s4[lane], false, 0.0);
-            }
-            x += 4;
-        }
-        while x < width {
-            let cx = origin_x - rect.half_width + x as f64 * step_x;
-            let s = evaluator.evaluate_sample(cx, cy, false);
-            row[x] = palette.color_of_prewrapped(s, false, 0.0);
-            x += 1;
+impl ThumbnailJob {
+    /// Prepares a thumbnail of `spec` at `viewport` in discrete iteration colors, without
+    /// periodicity checks.
+    pub fn new(mut spec: FractalSpec, viewport: &Viewport, width: usize, height: usize) -> Self {
+        spec.max_iterations = spec.max_iterations.max(16);
+        spec.use_periodicity = false;
+        let rect = viewport.complex_rect(width, height);
+        Self {
+            left: rect.origin_x.to_f64() - rect.half_width,
+            top: rect.origin_y.to_f64() - rect.half_height,
+            step_x: rect.width() / width.max(1) as f64,
+            step_y: rect.height() / height.max(1) as f64,
+            spec,
+            width,
+            height,
+            next_row: 0,
+            pixels: vec![0; width * height],
         }
     }
 
-    pixels
+    pub fn is_done(&self) -> bool {
+        self.width == 0 || self.next_row >= self.height
+    }
+
+    pub fn size(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+
+    /// Draws up to `rows` more rows. Returns true when the thumbnail is complete.
+    pub fn draw_rows(&mut self, rows: usize, palette: &TrueColorPalette) -> bool {
+        if self.is_done() {
+            return true;
+        }
+        let evaluator = FormulaEvaluator::from_spec(&self.spec, 0.0);
+        let (width, step_x) = (self.width, self.step_x);
+        let end = self.height.min(self.next_row + rows.max(1));
+        for y in self.next_row..end {
+            let cy = self.top + y as f64 * self.step_y;
+            let row = &mut self.pixels[y * width..(y + 1) * width];
+            let mut x = 0usize;
+            while x + 4 <= width {
+                let x0 = self.left + x as f64 * step_x;
+                let cx4 = [x0, x0 + step_x, x0 + 2.0 * step_x, x0 + 3.0 * step_x];
+                let s4 = evaluator.evaluate_4_samples(cx4, [cy; 4], false);
+                for lane in 0..4 {
+                    row[x + lane] = palette.color_of_prewrapped(s4[lane], false, 0.0);
+                }
+                x += 4;
+            }
+            while x < width {
+                let cx = self.left + x as f64 * step_x;
+                let s = evaluator.evaluate_sample(cx, cy, false);
+                row[x] = palette.color_of_prewrapped(s, false, 0.0);
+                x += 1;
+            }
+        }
+        self.next_row = end;
+        self.is_done()
+    }
+
+    /// The pixels, row by row. Rows not drawn yet are 0.
+    pub fn pixels(&self) -> &[TrueColor] {
+        &self.pixels
+    }
+
+    pub fn into_pixels(self) -> Vec<TrueColor> {
+        self.pixels
+    }
 }
 
 /// Draws the small Julia set of XaoS's fast Julia mode, `size` pixels wide and high.

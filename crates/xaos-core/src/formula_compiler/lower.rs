@@ -105,8 +105,23 @@ const FUNCTIONS: [(&str, usize, Builtin); 32] = [
     ("ln", 1, Builtin::Unary(Function::Ln)),
 ];
 
+/// The functions that keep a formula able to zoom deep, for messages. `sqr`, `inv` and `rabs`
+/// also do, but messages name them as whole powers, division and the absolute value of a real
+/// number. A test checks this list against [`UserFormula::supports_deep_zoom`].
+///
+/// [`UserFormula::supports_deep_zoom`]: super::UserFormula::supports_deep_zoom
+pub const DEEP_ZOOM_FUNCTIONS: [&str; 7] = ["exp", "sin", "cos", "sinh", "cosh", "re", "im"];
+
 /// Names XaoS accepts but that never worked there.
 const UNSUPPORTED: [&str; 7] = ["atan2", "ceil", "deg", "floor", "rad", "sign", "trunc"];
+
+/// The name and number of arguments of each function.
+#[cfg(test)]
+pub(super) fn functions() -> impl Iterator<Item = (&'static str, usize)> {
+    FUNCTIONS
+        .iter()
+        .map(|(name, arguments, _)| (*name, *arguments))
+}
 
 /// True for variables and constants, which multiply when a parenthesis follows.
 pub(super) fn is_value_name(name: &str) -> bool {

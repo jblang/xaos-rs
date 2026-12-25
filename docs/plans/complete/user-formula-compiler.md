@@ -1013,7 +1013,7 @@ fn opening_a_scene_remembers_the_user_formula() {
 
 **Done (2026-12-24):** the test failed before the fix, with the default formula in place of `z^3+c`, and passes after it. `./dev test formula::tests` passes, 11 tests. Not yet tried in a window.
 
-**Not part of this fix:** the remembered formula is not saved in the preferences, so it is lost when the app closes. That may be intended. It is listed in the [user formula follow-ups](../user-formula-follow-ups.md#smaller-items).
+**Not part of this fix:** the remembered formula is not saved in the preferences, so it is lost when the app closes. That may be intended. It is listed in the [user formula follow-ups](user-formula-follow-ups.md#smaller-items).
 
 ### Fix: the initial value clears 256 registers
 
@@ -1163,7 +1163,7 @@ None of these blocks the merge.
 
 | Plan | Holds |
 | --- | --- |
-| [User formula follow-ups](../user-formula-follow-ups.md) | Imported files and links that carry a bad or missing formula, error messages, thumbnails on the interface thread, translations and editor details |
+| [User formula follow-ups](user-formula-follow-ups.md) | Imported files and links that carry a bad or missing formula, error messages, thumbnails on the interface thread, translations and editor details |
 | [Engine follow-ups](../engine-review-follow-ups.md) | Low bailouts in the general kernels, cycle detection in batches, copies and rebuilds of skip tables, duplicated code and stale comments |
 | [Confidence in deep zoom for user formulas](../user-formula-deep-zoom-confidence.md) | The cost of the tests, the unexplained error bounds, wider automatic checks and the question of one deep-zoom engine or two |
 

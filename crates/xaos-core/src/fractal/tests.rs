@@ -1002,6 +1002,22 @@ fn formula_thumbnail_renders_non_uniform_images_for_all_32_formulas() {
 }
 
 #[test]
+fn a_thumbnail_drawn_in_slices_equals_one_drawn_at_once() {
+    let palette = TrueColorPalette::xaos_default();
+    let formula = Formula::user("c*sin(z)", "pi_2").unwrap();
+    let whole = render_formula_thumbnail(formula.clone(), 37, 23, 64, &palette);
+    let mut spec = FractalSpec::for_formula(formula.clone());
+    spec.max_iterations = 64;
+    let mut job = ThumbnailJob::new(spec, &formula.default_viewport(), 37, 23);
+    let mut calls = 0;
+    while !job.draw_rows(5, &palette) {
+        calls += 1;
+    }
+    assert_eq!(calls, 4);
+    assert_eq!(job.into_pixels(), whole);
+}
+
+#[test]
 fn julia_preview_renderer_renders_caches_and_recolors_cleanly() {
     use crate::viewport::Viewport;
     use std::collections::HashSet;

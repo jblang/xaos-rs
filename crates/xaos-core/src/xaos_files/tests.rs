@@ -18,6 +18,7 @@
 
 use super::*;
 use crate::filters::EdgeMode;
+use crate::formula_compiler::UserFormula;
 use crate::fractal::{FormulaId, PlaneTransform};
 use crate::palette::{OutColorMode, PaletteAlgorithm};
 use std::collections::HashMap;
@@ -437,18 +438,19 @@ fn user_formulas_are_imported() {
     let state = position("(formula 'newton) (usrform \"z^3+c\")");
     assert_eq!(text(&state), ("z^3+c".into(), String::new()));
     assert_eq!(state.viewport.span_x, 5.0);
-    // A mistake keeps the text from before.
+    // A mistake refuses the file, since another formula would be a different picture.
     let source = "(usrform \"z^3+c\")\n(usrform \"z^^2\")";
-    let imported = import(source.as_bytes(), "x", &mut NoNeighbors).unwrap();
-    assert!(
-        imported.warnings[0].starts_with("line 2: usrform: "),
-        "{:?}",
-        imported.warnings
+    let error = import(source.as_bytes(), "x", &mut NoNeighbors).unwrap_err();
+    assert!(error.starts_with("line 2: usrform: "), "{error}");
+    let source = "(usrform \"z^3+c\")\n(usrformInit \"c/\")";
+    let error = import(source.as_bytes(), "x", &mut NoNeighbors).unwrap_err();
+    assert!(error.starts_with("line 2: usrformInit: "), "{error}");
+    // `(initstate)` brings back the default text, as in XaoS.
+    let state = position("(usrform \"z^3+c\") (initstate) (formula 'user)");
+    assert_eq!(
+        text(&state),
+        (UserFormula::DEFAULT_FORMULA.into(), String::new())
     );
-    let Content::Position(state) = imported.content else {
-        panic!("not a position");
-    };
-    assert_eq!(text(&state).0, "z^3+c");
 }
 
 #[test]
