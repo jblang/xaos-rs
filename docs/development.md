@@ -177,7 +177,7 @@ What the main tasks cover:
 - `lint` runs strict Clippy on the workspace and the optional formats. `web-check` does the same for WASM and for the GUI built with only the `gui` feature.
 - `smoke` uses the release CLI in a temporary folder to evaluate JavaScript, round-trip a PNG scene and restore a missing animation frame.
 
-Both `check` and `lint` should pass. One zoom timing benchmark is ignored on purpose. Run it with `./dev test --release benchmark_800x600 -- --ignored --nocapture`.
+Both `check` and `lint` should pass. Benchmarks are ignored on purpose. One times zooming. Run that one with `./dev test --release benchmark_800x600 -- --ignored --nocapture`. Another compares four-lane with single-point speed for each formula: `./dev cargo test --release -p xaos-core --lib four_lane_speed -- --ignored --nocapture`.
 
 Unit tests sit next to the code they cover. The largest suites are [fractal/tests.rs](../crates/xaos-core/src/fractal/tests.rs), for lane parity, `BigFixed` references and BLA, and [zoom/tests.rs](../crates/xaos-core/src/zoom/tests.rs), for sample reuse and scheduling. Export has [integration tests](../crates/xaos-desktop/tests/export.rs). Prefer fixed inputs and ready-made results over sleeps.
 

@@ -2282,3 +2282,142 @@ fn bla_derivative_matches_a_finite_difference() {
     }
     assert!(checked > 100);
 }
+
+/// Prints how many times faster one group of four points is than four single points.
+///
+/// `./dev cargo test --release -p xaos-core --lib four_lane_speed -- --ignored --nocapture`
+#[test]
+#[ignore = "measures speed"]
+fn four_lane_speed() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    /// Groups of neighbors, `columns` to the full width, from `rows` rows of a view.
+    fn groups(v: DefaultView, columns: usize, rows: usize) -> Vec<([f64; 4], [f64; 4])> {
+        let at = |i: usize, n: usize| (i as f64 + 0.5) / n as f64 - 0.5;
+        (0..rows * columns / 4)
+            .map(|i| {
+                let (row, first) = (i / (columns / 4), i % (columns / 4) * 4);
+                let x = std::array::from_fn(|l| v.center_x + v.span_x * at(first + l, columns));
+                (x, [v.center_y + v.span_y * at(row, rows); 4])
+            })
+            .collect()
+    }
+
+    /// Time of four single points divided by the time of one group. Best of several runs.
+    fn ratio(
+        ev: &FormulaEvaluator,
+        points: &[([f64; 4], [f64; 4])],
+        cycles: bool,
+        aux: bool,
+    ) -> f64 {
+        let mut best = [f64::MAX; 2];
+        for _ in 0..5 {
+            for (four, best) in best.iter_mut().enumerate() {
+                let start = Instant::now();
+                for &(x, y) in points {
+                    let (x, y) = (black_box(x), black_box(y));
+                    match (four == 1, aux) {
+                        (true, false) => _ = black_box(ev.evaluate_4_samples(x, y, cycles)),
+                        (true, true) => _ = black_box(ev.evaluate_4_samples_with_aux(x, y, cycles)),
+                        (false, false) => {
+                            _ = black_box(std::array::from_fn::<_, 4, _>(|l| {
+                                ev.evaluate_sample(x[l], y[l], cycles)
+                            }))
+                        }
+                        (false, true) => {
+                            _ = black_box(std::array::from_fn::<_, 4, _>(|l| {
+                                ev.evaluate_sample_with_aux(x[l], y[l], cycles)
+                            }))
+                        }
+                    }
+                }
+                *best = best.min(start.elapsed().as_secs_f64());
+            }
+        }
+        best[0] / best[1]
+    }
+
+    println!("whole: default view. out: 3 times as wide. edge, in: the tile, 1/16 as wide, where");
+    println!(
+        "neighbors differ most, and with most points at the limit (share in %). 1,000 iterations,"
+    );
+    println!("or 10,000 for edge10k. cycle: whole with cycle detection. aux: with the last z.");
+    println!(
+        "{:12}{:>7}{:>7}{:>7}{:>7}{:>5}{:>9}{:>7} |{:>10}{:>7}{:>7}{:>7}",
+        "", "whole", "out", "edge", "in", "%", "edge10k", "cycle", "aux whole", "out", "edge", "in"
+    );
+    for id in FormulaId::ALL {
+        let mut spec = FractalSpec::for_formula(id);
+        spec.max_iterations = 1000;
+        let whole = id.meta().default_view;
+        let ev = FormulaEvaluator::from_spec(&spec, whole.span_x / 800.0);
+
+        let (mut edge, mut inside) = ((-1.0, whole), (-1.0, whole));
+        for tile in 0..256 {
+            let at = |i: i32| (f64::from(i) + 0.5) / 16.0 - 0.5;
+            let view = DefaultView {
+                center_x: whole.center_x + whole.span_x * at(tile % 16),
+                center_y: whole.center_y + whole.span_y * at(tile / 16),
+                span_x: whole.span_x / 16.0,
+                span_y: whole.span_y / 16.0,
+            };
+            let (mut wasted, mut full) = (0.0, 0.0);
+            for (x, y) in groups(view, 800, 4).into_iter().step_by(13) {
+                let steps = ev.evaluate_4_samples(x, y, false).map(|s| {
+                    full += f64::from(s.is_interior());
+                    if s.is_interior() {
+                        1000.0
+                    } else {
+                        f64::from(s.iter)
+                    }
+                });
+                wasted += 4.0 * steps.into_iter().fold(0.0, f64::max) - steps.iter().sum::<f64>();
+            }
+            if wasted > edge.0 {
+                edge = (wasted, view);
+            }
+            if full > inside.0 {
+                inside = (full, view);
+            }
+        }
+
+        let out = DefaultView {
+            span_x: whole.span_x * 3.0,
+            span_y: whole.span_y * 3.0,
+            ..whole
+        };
+        let [whole, out, edge, inside] = [whole, out, edge.1, inside.1].map(|v| groups(v, 800, 12));
+        let full = inside
+            .iter()
+            .flat_map(|&(x, y)| ev.evaluate_4_samples(x, y, false))
+            .filter(|s| s.is_interior())
+            .count();
+        let mut deep = spec.clone();
+        deep.max_iterations = 10_000;
+        let deep = FormulaEvaluator::from_spec(&deep, 0.0);
+        let plain = [&whole, &out, &edge, &inside].map(|v| ratio(&ev, v, false, false));
+        let aux = [&whole, &out, &edge, &inside].map(|v| ratio(&ev, v, false, true));
+        let edge10k = ratio(&deep, &edge, false, false);
+        let cycle = if id.meta().has_periodicity {
+            format!("{:.2}", ratio(&ev, &whole, true, false))
+        } else {
+            "-".into()
+        };
+        println!(
+            "{:12}{:7.2}{:7.2}{:7.2}{:7.2}{:5.0}{:9.2}{:>7} |{:10.2}{:7.2}{:7.2}{:7.2}",
+            id.shortname(),
+            plain[0],
+            plain[1],
+            plain[2],
+            plain[3],
+            full as f64 / 96.0,
+            edge10k,
+            cycle,
+            aux[0],
+            aux[1],
+            aux[2],
+            aux[3]
+        );
+    }
+}

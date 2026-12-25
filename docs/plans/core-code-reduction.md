@@ -1,7 +1,7 @@
 # Code reduction in the core crate
 
 - **Date:** 2026-12-25
-- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. The [rescaled loops](#can-the-rescaled-loops-go) are gone. Tier 3 is not started)
+- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. The [rescaled loops](#can-the-rescaled-loops-go) are gone. For the [step of each formula](#the-step-of-each-formula), the benchmark exists and shows that every formula should keep its four-lane code. Tier 3 is not started)
 - **Baseline commit:** `e34a205` on `main`
 - **Scope:** Code in [xaos-core](../../crates/xaos-core/src/lib.rs) that is dead or written more than once, and one row loop in the desktop export that duplicates it. Most items change no pixel, file format or URL. The ones that do are kept apart: [two experiments](#experiments-that-change-pixels) on deep zoom, and a short list of [small output changes](#small-output-changes-that-need-a-yes) that need the maintainer's yes. The duplicated and dead code of the [engine follow-ups](engine-review-follow-ups.md) moved here on 2026-12-25. New features are out of scope.
 
@@ -165,28 +165,35 @@ Speed is the risk: the compiler might not produce code as tight as the hand-inli
 
 `fractal/kernels/`, `orbit_trace.rs` and the rest of `fractal/`. Each of the 32 formulas has its step written up to five times: scalar, four lanes, auxiliary scalar, auxiliary four lanes, and the orbit trace of the overlay.
 
-**Four lanes are worth their code for most formulas, not all (ran).** On 2026-12-25 a throwaway benchmark (not in the repository) timed `evaluate_4_samples` against four calls of `evaluate_sample` through `FormulaEvaluator`, on a 256×192 default view, 1,000 iterations, cycle detection off, best of 5, release build with thin LTO, on the maintainer's Mac. Scalar time divided by four-lane time:
+**Four lanes are worth their code for every formula (ran 2026-12-25).** `four_lane_speed` in `fractal/tests.rs` divides the time of four single points by the time of one group of four. It is an ignored test, takes about 50 s, and ran on the maintainer's Mac. The default view, a view three times as wide, the tile where neighbors differ most, and the tile with most points at the iteration limit, at 1,000 iterations without cycle detection:
 
-| Formulas | Ratio |
-| --- | --- |
-| Multibrots and Burning Ship | 2.8–3.2 (Mandelbrot 1.6, through `MandelFast`) |
-| Trice, Mlambda, Hornflake | 3.1–3.5 |
-| Magnet, Magnet2, Catseye, Mbar, Spider, Beryl, Koch, Clock | 1.9–2.5 |
-| Barnsley formulas, Newton, Newton4, Carpet, Carpet4 | 1.0–1.5 |
-| Manowar | 0.55 (0.7 ms against 0.4 ms) |
+| Formulas | Default view | Range over the four views |
+| --- | --- | --- |
+| Multibrots and Burning Ship | 3.2–3.6 (Mandelbrot 2.4, through `MandelFast`) | 2.3–3.9 (Mandelbrot 1.0–3.7) |
+| Trice, Mlambda, Hornflake, Mbar | 3.1–3.7 | 1.8–3.7 |
+| Magnet, Magnet2, Catseye, Spider, Beryl, Koch | 2.0–2.6 | 1.9–3.0 |
+| Newton, Newton4, Barnsley formulas, Octo, Phoenix | 1.5–1.9 | 1.2–3.4 |
+| Sier, Goldsier, Carpet4, Circle7, Clock | 1.3–2.0 | 1.1–2.5 |
+| Manowar | 1.3 | 1.2–1.9 |
+| Carpet | 1.2–1.3 | 0.9–1.5 |
 
-Iteration sums matched for every formula. This is one view at one iteration limit, so the two bottom rows need a second measurement before anything is concluded from them. The result is recorded in the [complexity register](guided-code-review-and-rust-learning.md#complexity-register).
+- **More iterations:** 10,000 instead of 1,000 in the tile where neighbors differ most changes little (Octo 2.5 to 1.6 is the largest drop).
+- **Cycle detection:** formulas that use it, apart from the multibrots, Burning Ship and Mbar (1.2–1.6), finish each point alone, so the ratio is 1.0. Julia mode and the colorings that switch cycle detection off still use the lanes.
+- **Whole frames agree.** In a scratch copy, the renderer drew 1600×1200 frames with and without the four-lane code. Without it, Manowar took 23% longer, Carpet 5%, and the Newton, Newton4, Barnsley, Octo, Phoenix, Sier, Goldsier, Carpet4, Circle7 and Clock frames 17% to 79%. While zooming the difference was 0% to 51%.
+- **An earlier result was wrong.** A throwaway benchmark had Manowar at 0.55 and the Barnsley, Newton and Carpet formulas at 1.0–1.5. Repeating its view (256×192, 1,000 iterations) gives 1.29 for Manowar. The throwaway is gone, so the cause isn't known.
+- **Noise:** two runs differ by up to 12% per figure, and by more for Sier, Goldsier, Carpet and Carpet4, whose points take very few steps.
+- **Auxiliary output has no lanes outside the multibrots and Burning Ship.** `eval_4_with_aux` makes four single calls for the other 25 formulas, so their ratio is about 1.0. The recipe of item L would give them lanes, so colorings that need the last `z` could get faster too.
 
 **Steps, in this order:**
 
-1. **Put the benchmark in the repository,** as an ignored test or a `./dev bench` row that prints the table above. Items P, L, D and E all need it, and the throwaway is gone with its session.
-2. **Item P: measure the weak formulas again.** Add a view that is mostly inside the set, one that is mostly outside, a higher iteration limit, and cycle detection on.
+1. **Put the benchmark in the repository.** *Done 2026-12-25: `four_lane_speed`.* As an ignored test or a `./dev bench` row that prints the table above. Items P, L, D and E all need it, and the throwaway is gone with its session.
+2. **Item P: measure the weak formulas again.** *Done 2026-12-25: every formula keeps its four-lane runner.* Add a view that is mostly inside the set, one that is mostly outside, a higher iteration limit, and cycle detection on.
 3. **Write the missing test** of auxiliary against plain output (third row of [comparison tests](#comparison-tests-come-first)).
 4. **Decide item L** with the benchmark. L replaces the loops that A copies into, and gives the orbit trace of item C the same steps to call. If L is taken, A disappears into it and C becomes its third user. If not, do A, then C.
 
 | Item | Where | What | Lines | Grade |
 | --- | --- | --- | --- | --- |
-| P | The four-lane runners of Manowar, and of the Barnsley formulas, Newton, Newton4, Carpet and Carpet4 if the second measurement agrees | Where four lanes are no faster than four scalar calls, `evaluate_4_samples` can make four scalar calls and the four-lane runner and its auxiliary copy go. Samples can't change, because single points and groups are already tested to match. For Manowar it would be a speed-up. The maintainer decides what gain justifies a runner for the formulas near 1.0 | Not estimated | ran, one view |
+| P (dropped) | The four-lane runners of the formulas that gained least | Nothing to remove. The second measurement found a gain for all of them, see above | 0 | ran |
 | L | `classic.rs`, `barnsley.rs`, `newton.rs`, `geometric.rs` four-lane runners | Every non-multibrot four-lane runner has one shape: step all lanes while all are inside, then finish each lane alone. One generic runner over a trait for the orbit state would replace them, and give auxiliary output for free, as `kernels/user.rs` does. The recorded argument for separate auxiliary loops is Argued, not measured. Benchmark each formula. If the missing test of step 3 found a difference between auxiliary and plain output, L must reproduce it or the difference needs a yes | 1,000–1,300 on top of A | reported |
 | A | `kernels/auxiliary.rs` lines 127 to 181, 609 to 1256 and 1480 to 1562 | Only if L is not taken. Every formula's step restated as inline closures for the auxiliary outputs. The originals are `step_*` in `multibrot.rs`, `newton.rs`, `barnsley.rs`, `classic.rs` and `init_*`, `btest_*`, `step_*` in `geometric.rs`. Make those `pub(super)` (visible to sibling modules only) and call them. The auxiliary loops stay separate, as decided in `a244576` and `7578cfe`, so plain renders keep their register use. The `INV_LOG2_*` constants and `POLE_EPS`, `MAGNET_INF_BAILOUT` and the Newton tolerance are duplicated too. One real difference is listed under [small output changes](#small-output-changes-that-need-a-yes) | 600 | reported |
 | C | `orbit_trace.rs` lines 78 to 680 | A fifth copy of all 32 inits and steps, for the orbit overlay. One generic trace loop driven by the kernel functions, or by L's trait. Its differences from the kernels are listed under [small output changes](#small-output-changes-that-need-a-yes) and need a decision first | 400 | reported |
