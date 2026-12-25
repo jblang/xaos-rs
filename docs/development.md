@@ -54,7 +54,7 @@ A field that changes the mapping between screen and complex plane, such as rotat
 
 - Every formula has scalar, four-lane and auxiliary versions. They must return the same iteration counts.
 - In lane loops, write escape tests as `!(r2 < bailout)` so `NaN` counts as escaped. Use a `NaN`-propagating maximum when combining lanes.
-- Perturbation switches between unscaled and rescaled arithmetic in both directions. Carry the loop state across each switch, including `hit_exhausted`, `de_overflow` and `de_exp2`.
+- Perturbation hands points from four lanes to two and to one. Carry the loop state along, including `hit_exhausted`.
 - Don't relax `PERTURBATION_PIXEL_STEP_THRESHOLD` or the BLA validity radii for speed. Read the [rejected approximations](plans/perturbation-and-hidpi-performance.md#evaluated-and-intentionally-rejected-approximations) first.
 - Coloring that needs orbit data must opt in to `SampleAux`. Default coloring must not allocate it.
 
@@ -194,7 +194,7 @@ Run the same release workloads on the same idle machine before and after a chang
 | Perturbation and BLA at `1e-40` | Both |
 | Continuous zoom, with reuse and solid-guess percentages | Both |
 | 4K zoom and 4K packing | `full` |
-| Rescaled perturbation at `1e-180`, and Burning Ship perturbation | `full` |
+| Perturbation at `1e-180`, and Burning Ship perturbation | `full` |
 | Auxiliary data with distance estimation, and the filter stack | `full` |
 | `BigFixed` orbit throughput at `1e-220` | `full` |
 

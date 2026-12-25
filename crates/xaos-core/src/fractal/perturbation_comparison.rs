@@ -26,12 +26,14 @@
 use std::collections::HashSet;
 
 use crate::bigfixed::BigFixed;
+use crate::formula_compiler::UserFormula;
 use crate::palette::{AuxSample, FractalSample};
 
 use super::bla::PerturbFormula;
 use super::orbit::ReferenceOrbit;
 use super::perturbation::{ExhaustionTracker, PerturbationEvaluator};
 use super::perturbation_before::PerturbationEvaluator as OldEvaluator;
+use super::user_orbit::exact_iterations;
 use super::FractalMode;
 
 const FORMULAS: [PerturbFormula; 8] = [
@@ -400,16 +402,88 @@ fn unscaled_loops_match_the_old_ones() {
     compare_formulas(&[1e-12, 1e-20, 1e-60, 1e-100, 1e-125]);
 }
 
+/// The number of steps until each point escapes, below the size where squares may underflow.
 #[test]
-fn rescaled_loops_match_the_old_ones() {
-    compare_formulas(&[1e-140, 1e-200, 1e-260]);
+fn the_deepest_views_match_exact_arithmetic() {
+    std::thread::scope(|scope| {
+        for formula in FORMULAS {
+            for julia in [false, true] {
+                scope.spawn(move || {
+                    for size in [1e-131, 1e-180, 1e-259] {
+                        compare_with_exact(formula, julia, size);
+                    }
+                });
+            }
+        }
+    });
+}
+
+fn compare_with_exact(formula: PerturbFormula, julia: bool, size: f64) {
+    const SIDE: usize = 8;
+    let text = match formula {
+        PerturbFormula::Mbar => "(re(z)-i*im(z))^2+c".to_string(),
+        PerturbFormula::BurningShip => "(abs(re(z))+i*abs(im(z)))^2+c".to_string(),
+        _ => format!("z^{}+c", power(formula)),
+    };
+    let user = UserFormula::compile(&text, "").unwrap();
+    let (center, seed) = if julia {
+        let (center, seed) = julia_center(formula);
+        (center, Some(seed))
+    } else {
+        (parameter_center(formula), None)
+    };
+    let mode = match seed.clone() {
+        Some([seed_re, seed_im]) => FractalMode::Julia { seed_re, seed_im },
+        None => FractalMode::Parameter,
+    };
+    let exact = |x: f64, y: f64| {
+        let point = (&center[0].add_f64(x), &center[1].add_f64(y));
+        let seed = seed.as_ref().map(|[re, im]| (re, im));
+        exact_iterations(&user, seed, point, ITERATIONS, 256.0).unwrap()
+    };
+    let step = 2.0 * size / SIDE as f64;
+    let at = |i: usize, part: f64| (i as f64 - SIDE as f64 / 2.0 + part) * step;
+    let points: Vec<Point> = (0..SIDE * SIDE)
+        .map(|i| (at(i % SIDE, 0.37), at(i / SIDE, 0.41)))
+        .collect();
+    let counts: Vec<u32> = points.iter().map(|&(x, y)| exact(x, y)).collect();
+    assert!(counts.iter().collect::<HashSet<_>>().len() >= 3);
+
+    let (x, y) = (&center[0], &center[1]);
+    let orbit = ReferenceOrbit::compute_for_formula(formula, &mode, x, y, ITERATIONS, 256.0, None);
+    let orbit = orbit.unwrap();
+    let new = PerturbationEvaluator::new(&orbit, 0.0, 0.0, size, ITERATIONS, 256.0, None);
+    // Interior samples have a count of their own.
+    let count = |s: FractalSample| if s.is_interior() { ITERATIONS } else { s.iter };
+    for (points, exact_counts) in points
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(counts.as_chunks::<4>().0)
+    {
+        let four = new.evaluate_4_samples(points.map(|p| p.0), points.map(|p| p.1));
+        for (lane, &(x, y)) in points.iter().enumerate() {
+            for got in [new.evaluate_sample(x, y), four[lane]].map(count) {
+                // Skips leave out so little that it only matters where the count is about to change.
+                let close = [(1e-6, 0.0), (-1e-6, 0.0), (0.0, 1e-6), (0.0, -1e-6)];
+                assert!(
+                    got == exact_counts[lane]
+                        || close
+                            .iter()
+                            .any(|m| exact(x + step * m.0, y + step * m.1) == got),
+                    "{formula:?}, julia {julia}, {size:e} at {x:e}, {y:e}: {got} steps, not {}",
+                    exact_counts[lane]
+                );
+            }
+        }
+    }
 }
 
 /// Orbits near a cycle through zero, which come back to their start while they are still very
-/// close to the reference. Then the loops rebase without leaving the rescaled numbers, or go
-/// back to them. The points never escape, so the last `z` after a few steps is what counts.
+/// close to the reference, so that both sides of the comparison for a rebase are tiny. The
+/// points never escape, so the last `z` after a few steps is what counts.
 #[test]
-fn deep_returns_to_the_start_match_the_old_loops() {
+fn deep_returns_to_the_start_match_exact_arithmetic() {
     let limbs = BigFixed::required_frac_limbs(1e-300);
     let exact = |v: f64| BigFixed::from_f64(v, limbs);
     for formula in FORMULAS {
@@ -423,29 +497,11 @@ fn deep_returns_to_the_start_match_the_old_loops() {
             seed_re: exact(re),
             seed_im: exact(im),
         };
-        for (name, mode, center, size, offset) in [
-            (
-                "parameter",
-                FractalMode::Parameter,
-                (re, im),
-                1e-140,
-                (4e-141, -3e-141),
-            ),
+        for (mode, center, size, offset) in [
+            (FractalMode::Parameter, (re, im), 1e-140, (4e-141, -3e-141)),
             // The orbits come back to about `size^2`, so the reference has to be closer still.
-            (
-                "julia",
-                julia.clone(),
-                (0.0, 0.0),
-                1e-140,
-                (-1e-285, -1e-285),
-            ),
-            (
-                "julia, back to rescaled",
-                julia,
-                (0.0, 0.0),
-                1e-66,
-                (-1e-140, -1e-140),
-            ),
+            (julia.clone(), (0.0, 0.0), 1e-140, (-1e-285, -1e-285)),
+            (julia, (0.0, 0.0), 1e-66, (-1e-140, -1e-140)),
         ] {
             let (x, y) = (exact(center.0), exact(center.1));
             let orbit = ReferenceOrbit::compute_for_formula(
@@ -458,16 +514,41 @@ fn deep_returns_to_the_start_match_the_old_loops() {
                 None,
             )
             .unwrap();
-            for iterations in 1..=8 {
-                let evaluators = Evaluators {
-                    label: format!("{formula:?}, {name}, {iterations} iterations"),
-                    orbit: &orbit,
-                    offset,
-                    scale: 1e-140,
-                    iterations,
-                    bailout_sq: 256.0,
+            // Left when a point close to zero is the difference of two distances like this one.
+            let rounding = 1e-13 * offset.0.hypot(offset.1);
+            for (dx, dy) in grid(size) {
+                let start = [x.add_f64(dx), y.add_f64(dy)];
+                let c = match mode {
+                    FractalMode::Parameter => start.clone(),
+                    _ => [exact(re), exact(im)],
                 };
-                evaluators.compare(&grid(size), size / 4.0);
+                let mut z = start;
+                for iterations in 1..=8 {
+                    let mut folded = z.clone();
+                    match formula {
+                        PerturbFormula::Mbar => folded[1].neg_in_place(),
+                        PerturbFormula::BurningShip => {
+                            for (v, out) in z.iter().zip(&mut folded) {
+                                v.abs_into(out);
+                            }
+                        }
+                        _ => {}
+                    }
+                    let image = pow(&folded, power(formula));
+                    z = [image[0].add(&c[0]), image[1].add(&c[1])];
+                    let (offset_x, offset_y) = offset;
+                    let new = PerturbationEvaluator::new(
+                        &orbit, offset_x, offset_y, 1e-140, iterations, 256.0, None,
+                    );
+                    let (_, z_re, z_im, _) = new.end_of_orbit(dx, dy);
+                    let (want_re, want_im) = (z[0].to_f64(), z[1].to_f64());
+                    let error = (z_re - want_re).hypot(z_im - want_im);
+                    assert!(
+                        error <= 1e-7 * want_re.hypot(want_im) + rounding,
+                        "{formula:?}, {size:e}, {iterations} iterations at {dx:e}, {dy:e}: \
+                         {z_re:e}, {z_im:e}, not {want_re:e}, {want_im:e}"
+                    );
+                }
             }
         }
     }
