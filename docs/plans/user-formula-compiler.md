@@ -257,7 +257,7 @@ A prototype compared both methods with exact arithmetic on grids of 144 pixels a
 Other findings:
 
 - **Starting value:** Starts that aren't a critical point, such as 0.2, 0.3 and `c`, had no wrong pixels in detailed views down to 1e-40. Those tests used the rules. Re-centering uses the exact difference between each reference value and the first one, as Julia mode does now.
-- **Not tested:** folds whose axis isn't at zero, such as `abs(re(z)-1)`, may have the same problem. Views deeper than 3e-59, skips and Julia mode weren't tested either.
+- **Not tested:** folds whose axis isn't at zero, such as `abs(re(z)-1)`, may have the same problem. They do, see the step 3 prototype in the [results](#results). Views deeper than 3e-59, skips and Julia mode weren't tested either.
 - **Constants:** The reference orbit uses the `f64` value of each constant, so the picture doesn't shift where deep zoom begins.
 - **Range:** `BigFixed` has one 64-bit integer limb. Check the size of every intermediate value, not only of `z`, and continue in `f64` before it overflows.
 - **Bailout:** Built-in perturbation raises squared bailouts below 4 to 4. User formulas must keep the chosen value.
@@ -345,7 +345,7 @@ For step 6, `xaos-rs` has never run on the Intel or AMD machine. Run `./dev doct
 3. **Folds:** Test shifted fold axes in a prototype first, then add `re`, `im` and absolute values with two-by-two skip tables.
 4. **More functions:** Extend `BigFixed` to division and the functions in the last step of the table.
 
-Steps 1 and 2 are done, see [results](#results). Neither needs rescaling to reach `1e-250`.
+Steps 1 and 2 are done, see [results](#results). Neither needs rescaling to reach `1e-250`. The prototype for step 3 is done and supports precise fold positions.
 
 **Done when** a typed `z^2+c` and Burning Ship match the built-in versions at `1e-180`, and unsuitable formulas are refused rather than drawn wrongly. Native code for the difference formulas is [autodiff phase 4](autodiff-perturbation-compiler.md#phased-implementation-roadmap).
 
@@ -711,6 +711,26 @@ Experiments:
   Every changed count was off by one, except one pixel at $10^{-3}$ in `c*z*(1-z)` that switched between inside and outside.
 
 At 1e-15 about 40% of the time now goes to jumps, which are taken one after another, and the rest to single steps. `mandel` is still 2–3 times faster in zoomed frames.
+
+**Phase 3, step 3, fold prototype (2026-12-24):** Folds away from zero do have the problem that critical points had, and the same cure works. A fold needs $|W + \delta w| - |W|$, where $W$ is the value inside `abs` for the reference. If $W$ comes from an already rounded $Z$, as in `re(z)-0.3`, its error of about $10^{-17}$ is far larger than the pixels of a deep view, so pixels end up on the wrong side of the fold. If $W$ is computed in `BigFixed` and rounded at the end, they don't.
+
+A Python prototype compared both with exact arithmetic. Each view sits on a fold line of one of the first 12 steps, so the fold runs through the picture while pixel differences are still tiny. Pixels whose count changes when they move by $10^{-9}$ of a pixel were left out. Spans are about 1e-18 and 1e-30:
+
+| Formula | Views | Pixels | Wrong with rounded $W$ | Wrong with precise $W$ |
+| --- | --- | --- | --- | --- |
+| Burning Ship, folds at 0 | 120 | 10,258 | 3 | 3 |
+| Burning Ship, folds at 1 and -0.5 | 91 | 7,687 | 5,162 | 3 |
+| Burning Ship, folds at 0.3 and 0.7 | 91 | 7,720 | 5,289 | 2 |
+| Folded real part of `z^2` | 283 | 26,952 | 15,902 | 4 |
+| Folded real and imaginary part of `z^2` | 80 | 7,010 | 2,245 | 2 |
+| Fold of `re(z^2)-0.3` | 421 | 40,689 | 26,947 | 4 |
+| Fold of `re(z)+0.3` only | 3 | 300 | 40 | 0 |
+
+- **Remaining errors:** with precise $W$, 18 of 100,616 pixels were wrong, at the same rate as Burning Ship with folds at zero, where rounding $W$ does no harm.
+- **First version (inconclusive):** views chosen by walking toward the slowest escaping sample were mostly too chaotic to judge, and no orbit came closer than about 1e-8 to a fold. One view had 63 wrong pixels with both methods, because $|z|^2$ ended at the bailout to within rounding for all of them.
+- **Not tested:** skips, Julia mode, `rabs`, folds inside folds, the modulus of a complex value (not planned), and formulas with `re` or `im` but no fold.
+
+**Design that follows:** cut the formula at each `re`, `im` and fold. The value inside each cut is a polynomial in $\delta z$, $\delta c$ and the differences of earlier cuts, with coefficients computed in `BigFixed` as in step 1. The pixel loop evaluates these polynomials in order. Skips need two-by-two real matrices, and a jump must end before a pixel can cross a fold.
 
 ## Merging the branch
 
