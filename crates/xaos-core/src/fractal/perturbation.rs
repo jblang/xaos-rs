@@ -481,7 +481,7 @@ impl<'a> PerturbationEvaluator<'a> {
     #[inline]
     pub fn evaluate_4_samples(&self, dx: [f64; 4], dy: [f64; 4]) -> [FractalSample; 4] {
         if let Some(user) = &self.orbit.user {
-            return std::array::from_fn(|lane| self.user_sample(user, dx[lane], dy[lane]).0);
+            return self.user_samples(user, dx, dy).map(|(sample, _)| sample);
         }
         if !self.is_mandel_param() {
             return self.evaluate_4_samples_general(dx, dy);
@@ -491,6 +491,18 @@ impl<'a> PerturbationEvaluator<'a> {
         } else {
             self.evaluate_4_samples_unscaled(dx, dy)
         }
+    }
+
+    /// The same with the end of each orbit.
+    pub fn evaluate_4_samples_with_aux(
+        &self,
+        dx: [f64; 4],
+        dy: [f64; 4],
+    ) -> [(FractalSample, AuxSample); 4] {
+        if let Some(user) = &self.orbit.user {
+            return self.user_samples(user, dx, dy);
+        }
+        std::array::from_fn(|lane| self.evaluate_sample_with_aux(dx[lane], dy[lane]))
     }
 
     #[inline(never)]

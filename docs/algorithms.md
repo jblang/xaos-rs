@@ -506,12 +506,13 @@ flowchart TD
 
 $$\delta z' = a\,\delta z + b\,\delta c + c\,\delta z^2 + d\,\delta z\,\delta c + e\,\delta c^2$$
 
-The $\delta c$ terms cover formulas that don't simply add $c$, and keep jumps valid at shallow depths, where a table without them is no faster than single steps. Each half of a merge may leave out a relative $10^{-12}$, much less than `BLA_EPS`.
+The $\delta c$ terms cover formulas that don't simply add $c$, and keep jumps valid at shallow depths, where a table without them is no faster than single steps. Each step and merge may leave out a relative $10^{-7}$, the same as `BLA_EPS`.
 
 - **One step:** $\delta z$ must stay inside the bailout, below $|a| / 4|c|$, and small enough for the terms past the second degree. The slope vanishes at $\delta z = -a / 2c$, so the second limit keeps clear of the critical point.
 - **Merge:** as in the table above, the first half must end inside the radius of the second. Each third-degree term that the merge drops has a limit of its own.
 - **Colors:** a jump that would end on an escaped value is taken in single steps, because smooth coloring needs the value before it.
 - **Bailout:** a pixel with a smaller bailout than the table takes every step.
+- **Four pixels at once:** single steps run in four lanes, each with its own place in the reference orbit. A lane that can jump, re-center or end is handled alone, and then all lanes take the next step together.
 
 ### Reference orbit selection and exhaustion criterion
 

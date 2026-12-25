@@ -618,7 +618,7 @@ Cost follows the iterations per pixel, not the depth. One 1600×1000 image took 
 
 $$\delta' = a\,\delta z + b\,\delta c + c\,\delta z^2 + d\,\delta z\,\delta c + e\,\delta c^2$$
 
-Each jump leaves out at most a relative $10^{-12}$. Built-in formulas keep their own table and its $10^{-7}$. A jump that would land on an escaped value is taken in single steps, because smooth coloring needs the value before it. Sizes are compared without squaring them, so nothing underflows at 1e-250 and no rescaling is needed.
+Each jump leaves out at most a relative $10^{-12}$, later raised to $10^{-7}$. Built-in formulas keep their own table and its $10^{-7}$. A jump that would land on an escaped value is taken in single steps, because smooth coloring needs the value before it. Sizes are compared without squaring them, so nothing underflows at 1e-250 and no rescaling is needed.
 
 Average ms per zoomed frame and ms for a full frame, at 1600×1000 on an M3 with 8 threads. Zoom rates differ from the step 1 table, so compare only within this one:
 
@@ -662,6 +662,55 @@ Experiments:
 **Checked by hand (2026-12-24):** On desktop, the maintainer zoomed built-in Mandelbrot at 60 frames per second in `f64` and in deep views. Typed formulas reach 60 in `f64` and drop below it in deep views. There were no speckles. With distance estimation, `z^2+c` had the same shapes as the built-in formula but its colors were shifted. The cause is the initial value `0`, not the distance: such an orbit takes one step more than the built-in one, which starts at `c`. Of 75,000 outside points, every count was one higher with `0` and equal with an empty initial value. The distances were identical in both cases.
 
 Formulas with functions keep the fallback colors. The usual estimate assumes polynomial growth, so it wouldn't be a distance for `sin(z)`.
+
+**Phase 3, faster single steps (2026-12-24):** Deep views of typed formulas follow four pixels at once. Unlike the loop for `mandel`, each pixel has its own place in the reference orbit, so the four never have to split up. The work between single steps, such as jumps and re-centering, still happens for one pixel at a time. All results have the same bits as before. The table still uses the jump tolerance of $10^{-12}$. Average ms per zoomed frame and ms for a full frame, measured one after the other in the same session:
+
+| Formula and span | Before | After | `mandel` |
+| --- | --- | --- | --- |
+| `z^2+c`, 1e-11 | 38 / 986 | 16 / 372 | 6.6 / 364 |
+| `z^2+c`, 1e-15 | 62 / 1,216 | 30 / 578 | 9.6 / 277 |
+| `z^2+c`, 1e-20 | 28 / 789 | 13 / 310 | 6.0 / 149 |
+| `z^2+c`, 1e-37 | 61 / 1,138 | 33 / 630 | 10.8 / 336 |
+| `c*z*(1-z)`, 3.4e-59 | 80 / 1,331 | 56 / 951 | – |
+| `z^3+z^2+c`, 2.7e-24 | 22 / 405 | 15 / 265 | – |
+
+Experiments:
+
+- **Vector code:** the first version compiled to separate calculations for each pixel. Splitting the loop into small ones per operation, with one round counter for all four pixels, gained another 7–18%.
+- **Special path for `dz' = dz^2 + a dz + l dc` (kept):** takes 21–26% less time than the general loop for `z^2+c`. A path that also allowed a factor on `dz^2` gained less, and hardly any formula would need it, so it was dropped.
+- **Compact jump limits (no gain):** keeping the limits of all jumps from one step together, apart from the jumps, changed times by less than 9%, mostly for the worse.
+- **Search without branches (rejected):** comparing eight limits at once was 1.2–1.5 times slower. Each jump depends on the one before, and branch prediction hides that wait.
+- **Tolerance:** $10^{-9}$ would save another 6–22% of the zoom time, but 131–460 of 16,000 samples would change instead of 2–31. **The maintainer chose $10^{-7}$ on 2026-12-24**, as in built-in formulas, which saves 9–34%. The measurements below led to that. The accuracy tests now require exact counts from single steps, and from jumps wherever moving a pixel by 0.001 of its size doesn't change the count.
+- **What a looser tolerance looks like:** the pictures look the same. 800×600 views were compared with $10^{-12}$, including pixels that any rounding changes. The changed pixels are in areas that already look like noise, where neighbors have unrelated colors. Smooth areas and outlines didn't change visibly. Moving the view by 0.001 pixel changes about three times as many pixels as $10^{-7}$ does:
+
+| View | $10^{-9}$ | $10^{-7}$ | Moved by 0.001 pixel |
+| --- | --- | --- | --- |
+| `z^2+c`, 1e-15 | 1.3% | 4.1% | 12.7% |
+| `c*z*(1-z)`, 3.4e-59 | 5.6% | 11.8% | 33.7% |
+- **Even looser tolerances (little gain):** changed pixels in the same two views, and ms per zoomed frame:
+
+| Tolerance | Changed, `z^2+c` / `c*z*(1-z)` | `z^2+c`, 1e-11 | 1e-15 | 1e-37 | `c*z*(1-z)`, 3.4e-59 |
+| --- | --- | --- | --- | --- | --- |
+| $10^{-12}$ | – | 15.1 | 29.2 | 32.4 | 55.8 |
+| $10^{-7}$ | 4.1% / 11.8% | 12.0 | 20.4 | 23.9 | 49.2 |
+| $10^{-6}$ | 6.4% / 16.5% | 11.5 | 18.1 | 22.7 | 49.7 |
+| $10^{-5}$ | 7.7% / 22.3% | 10.9 | 17.3 | 21.7 | 48.4 |
+| $10^{-4}$ | 11.5% / 29.9% | 10.6 | 16.8 | 21.2 | 46.1 |
+| $10^{-3}$ | 18.2% / 40.2% | 10.4 | 17.2 | 21.2 | 45.5 |
+
+  The maintainer tried them on desktop on 2026-12-24 and saw no problems even at $10^{-3}$.
+- **Smooth areas:** 28 views at 640×400 were checked: the 14 test locations, and 30 times wider around each. Only pixels whose neighbors differ by at most one iteration in the strict image were compared, because errors would stand out there. "Shift" is the largest change of the smooth iteration count.
+
+| Tolerance | Views with a changed count | Most changed pixels in one view | Largest shift |
+| --- | --- | --- | --- |
+| $10^{-7}$ | 0 of 28 | 0 | 0.00002 |
+| $10^{-5}$ | 12 of 28 | 7 | 0.002 |
+| $10^{-4}$ | 24 of 28 | 36 | 0.01 |
+| $10^{-3}$ | 25 of 28 | 386 of 129,029 | 0.1 |
+
+  Every changed count was off by one, except one pixel at $10^{-3}$ in `c*z*(1-z)` that switched between inside and outside.
+
+At 1e-15 about 40% of the time now goes to jumps, which are taken one after another, and the rest to single steps. `mandel` is still 2–3 times faster in zoomed frames.
 
 ## Merging the branch
 

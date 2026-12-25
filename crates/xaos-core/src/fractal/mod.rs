@@ -1266,19 +1266,13 @@ impl<'a> PixelEvaluator<'a> {
                     out
                 }
             }
-            PixelEvaluator::Perturbation(p) => [
-                p.evaluate_sample_with_aux(dx[0], dy[0]),
-                p.evaluate_sample_with_aux(dx[1], dy[1]),
-                p.evaluate_sample_with_aux(dx[2], dy[2]),
-                p.evaluate_sample_with_aux(dx[3], dy[3]),
-            ],
+            PixelEvaluator::Perturbation(p) => p.evaluate_4_samples_with_aux(dx, dy),
             PixelEvaluator::RotatedPerturbation { inner, cos_a, sin_a } => {
-                let mut out = [(FractalSample::interior(), AuxSample::default()); 4];
+                let (mut rdx, mut rdy) = (dx, dy);
                 for lane in 0..4 {
-                    let (rdx, rdy) = Self::rotate_xy(dx[lane], dy[lane], *cos_a, *sin_a);
-                    out[lane] = inner.evaluate_sample_with_aux(rdx, rdy);
+                    (rdx[lane], rdy[lane]) = Self::rotate_xy(dx[lane], dy[lane], *cos_a, *sin_a);
                 }
-                out
+                inner.evaluate_4_samples_with_aux(rdx, rdy)
             }
         }
     }

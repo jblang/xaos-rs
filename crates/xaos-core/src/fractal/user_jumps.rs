@@ -27,9 +27,9 @@ use crate::formula_compiler::Complex;
 
 use super::bla::MAX_BLA_LEVELS;
 
-/// Largest relative size of what a jump leaves out. Stricter than for built-in formulas,
-/// because the second-degree terms make it cheap.
-const TOLERANCE: f64 = 1e-12;
+/// Largest relative size of what a jump leaves out, as for built-in formulas. Looser values
+/// change pixels in smooth areas and save little time.
+const TOLERANCE: f64 = 1e-7;
 const LARGEST_COEFFICIENT: f64 = 1e140;
 /// Shares of the second half's radius that the first half may use up through `dz` and `dc`.
 const SHARE_Z: f64 = 0.98;
