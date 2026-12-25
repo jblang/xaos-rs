@@ -1,7 +1,7 @@
 # Code reduction in the core crate
 
 - **Date:** 2026-12-25
-- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. The [rescaled loops](#can-the-rescaled-loops-go) are gone. For the [step of each formula](#the-step-of-each-formula), every formula keeps its four-lane code, and one shared loop (item L) now runs 25 of the 32 formulas. The multibrots and Burning Ship keep their own loops. The orbit trace (item C) takes its steps from the kernels. Rows and columns are next. Tier 3 is not started)
+- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. The [rescaled loops](#can-the-rescaled-loops-go) are gone. For the [step of each formula](#the-step-of-each-formula), every formula keeps its four-lane code, and one shared loop (item L) now runs 25 of the 32 formulas. The multibrots and Burning Ship keep their own loops. The orbit trace (item C) takes its steps from the kernels. The [plain and rotated evaluators, and the row and column batches](#plain-and-rotated-evaluators-rows-and-columns) are merged. Tier 3 is not started)
 - **Baseline commit:** `e34a205` on `main`
 - **Scope:** Code in [xaos-core](../../crates/xaos-core/src/lib.rs) that is dead or written more than once, and one row loop in the desktop export that duplicates it. Most items change no pixel, file format or URL. The ones that do are kept apart: [two experiments](#experiments-that-change-pixels) on deep zoom, and a short list of [small output changes](#small-output-changes-that-need-a-yes) that need the maintainer's yes. The duplicated and dead code of the [engine follow-ups](engine-review-follow-ups.md) moved here on 2026-12-25. New features are out of scope.
 
@@ -240,7 +240,7 @@ Speed is the risk: the compiler might not produce code as tight as the hand-inli
    - *New test:* `orbit_traces_end_where_the_renderer_ends_them` compares the end and the number of steps with the rendered sample for all 32 formulas in both modes.
    - *Whole app* (`--speedtest-full`, 30 alternating runs, both builds made the same way): the five rows looked at (four-lane Mandelbrot, two perturbation, two auxiliary) are within 0.7%. The computer was busy during part of it, so single runs varied a lot. The 25 shared formulas weren't timed again; their render loop is unchanged.
    - *Manual observation:* the maintainer played the `doubling-descent` zoom at 2x and reported that it runs great. That covers rendering, not the overlay.
-   - *Not checked by hand:* the overlay in the studio.
+   - *Manual observation, overlay:* the maintainer traced orbits around the unzoomed Mandelbrot set in the studio, and it looks like it works. They then tried other formulas, not listed one by one, and it seemed to work on every one.
 
 | Item | Where | What | Lines | Grade |
 | --- | --- | --- | --- | --- |
@@ -253,8 +253,20 @@ Speed is the risk: the compiler might not produce code as tight as the hand-inli
 
 | Item | Where | What | Lines | Grade |
 | --- | --- | --- | --- | --- |
-| B | `PixelEvaluator` in `fractal/mod.rs`, lines 1020 to 1422 | The plain and the rotated case are written out in five methods, and `Perturbation` and `RotatedPerturbation` likewise. They differ only by one `rotate_xy` before adding the origin. A rotation field and one point-mapping helper, as `user_points` in `groups.rs` (lines 63 to 96) does. Keep the plain case as `None` rather than an identity rotation, because `-dx * 0.0` can flip the sign of zero. One predictable branch per sample: run `./dev bench` | 220–250 | reported. The engine follow-ups estimated 120 |
-| Row and column batches | `RowBatch` in `zoom/rows.rs` (from line 39) and `ColBatch` in `zoom/cols.rs` (from line 54) | The same batch with x and y swapped, apart from visibility. The formula branch had to make identical edits to both. One `LaneBatch<const VERTICAL: bool>`, as `35312eb` did for rows. The hottest loop: run `./dev bench` | 85 | reported |
+| B (done) | `PixelEvaluator` in `fractal/mod.rs`, lines 1020 to 1422 | The plain and the rotated case are written out in five methods, and `Perturbation` and `RotatedPerturbation` likewise. They differ only by one `rotate_xy` before adding the origin. A rotation field and one point-mapping helper, as `user_points` in `groups.rs` (lines 63 to 96) does. Keep the plain case as `None` rather than an identity rotation, because `-dx * 0.0` can flip the sign of zero. One predictable branch per sample: run `./dev bench` | 220–250 | reported. The engine follow-ups estimated 120 |
+| Row and column batches (done) | `RowBatch` in `zoom/rows.rs` (from line 39) and `ColBatch` in `zoom/cols.rs` (from line 54) | The same batch with x and y swapped, apart from visibility. The formula branch had to make identical edits to both. One `LaneBatch<const VERTICAL: bool>`, as `35312eb` did for rows. The hottest loop: run `./dev bench` | 85 | reported |
+
+*Item B 2026-12-25 (ran):* `PixelEvaluator` is a struct with a formula in `f64` or a perturbation evaluator, and an optional rotation. One function maps offsets to points for groups of any size, and one deals with the poles of a plane. `fractal/mod.rs` and `groups.rs` have 223 lines less.
+- *Same results:* 6,966,816 samples were bit-identical with the evaluator before: all 32 formulas and two user formulas, 7 planes, both modes, four rotations (one of them composed), for one, four and eight points, plain, auxiliary and distance, with and without cycle detection, poles, infinities and NaN included. Three deep views too.
+- *Speed of single calls* (old time divided by new, 5 cases, two runs): one point 1.01 to 1.12, four points 0.95 to 1.03, eight points 0.99 to 1.05, four with auxiliary output 0.99 to 1.00. The slowest is Manowar with four points, 0.7 ns per point.
+- *Slower first:* groups of four took up to 11% longer. Keeping the samples in a variable to look for poles copies them, so the normal plane returns them directly. Rotating into the same variables that an upright view uses cost some more, so `rotate_group` calls the evaluation from both cases. Leaving out the check for poles alone changed nothing.
+
+*Row and column batches 2026-12-25 (ran):* `LaneBatch<const VERTICAL: bool>` in `rows.rs` replaces both, 85 lines less.
+
+*Both items together, against the commit before them:*
+- *Same frames:* the zoom engine drew 90 frames of zooming and panning in each of 12 cases: upright and turned views, `1/mu`, Manowar, Newton, Magnet, Sier, two user formulas and two deep zooms. The samples of all 1,080 frames had equal hashes. `render-anim` can't test this, because it doesn't use the row and column code.
+- *Speed:* the same sequences take between 0.0% less and 0.3% more time (40 alternating runs). In `--speedtest-full` (20 alternating runs on a busy computer) the medians differ by up to 5.4%, for Burning Ship, whose best times are equal.
+- *Not checked by hand:* rotated views in the studio.
 
 ## Tier 3: when the file is open anyway
 

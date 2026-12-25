@@ -111,13 +111,13 @@ Which points get detection now also depends on how full the batches are, so on t
 
 **Grade:** reported.
 
-**Where:** `RowBatch::flush` in [zoom/rows.rs](../../crates/xaos-core/src/zoom/rows.rs) (line 120) and `ColBatch::flush` in [zoom/cols.rs](../../crates/xaos-core/src/zoom/cols.rs) (line 136).
+**Where:** `LaneBatch::flush` in [zoom/rows.rs](../../crates/xaos-core/src/zoom/rows.rs), which rows and columns share.
 
 A partly filled batch may be padded with a repeated point only if a sample doesn't depend on the other points in its group. The code tests `self.lanes == 8` for that. It is true today for the two kernels with eight lanes, and it would break without a warning for a future kernel that has eight lanes and lacks the property.
 
 The property also holds for the fast Mandelbrot kernel with four lanes, which is what x86-64 uses. There, two or three points with cycle detection are evaluated one at a time although they could share a group.
 
-**Fix:** add a method to `PixelEvaluator` next to `lanes` and `is_user_formula` in [groups.rs](../../crates/xaos-core/src/fractal/groups.rs) that states the property by name, and use it in both `flush` functions. Then measure whether padding helps the fast Mandelbrot kernel with four lanes. On the maintainer's Mac that needs the lane count forced to four for the measurement.
+**Fix:** add a method to `PixelEvaluator` next to `lanes` and `is_user_formula` in [groups.rs](../../crates/xaos-core/src/fractal/groups.rs) that states the property by name, and use it in `flush`. Then measure whether padding helps the fast Mandelbrot kernel with four lanes. On the maintainer's Mac that needs the lane count forced to four for the measurement.
 
 **Done when:** samples are unchanged, and the measurement for four lanes is recorded.
 

@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::palette::{FractalSample, SampleAux};
 
-use super::rows::RowBatch;
+use super::rows::LaneBatch;
 use super::{FrameStats, RenderPassCtx};
 
 /// Re-evaluates currently-interior samples in-place starting at `start_row`, stopping
@@ -114,7 +114,7 @@ pub(super) fn refine_interior_pixels(
 
     let refine_row_indexed = |row: &mut [FractalSample], dy: f64| -> usize {
         let mut evaluated = 0usize;
-        let mut batch = RowBatch::new(ctx.evaluator);
+        let mut batch = LaneBatch::<false>::new(ctx.evaluator);
         for x in 0..width {
             if row[x].is_interior() {
                 evaluated +=
