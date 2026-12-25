@@ -1880,11 +1880,9 @@ fn cooperative_reset_yields_and_matches_complete_samples_and_auxiliary_coloring(
             false,
             complete.spec(),
             tolerance,
-            rect.origin_x.to_f64(),
-            rect.origin_y.to_f64(),
+            &rect,
             None,
-            0.0,
-            0.0,
+            (0.0, 0.0),
             None,
             0.13,
         );

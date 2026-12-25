@@ -23,6 +23,8 @@ use crate::bigfixed::BigFixed;
 use crate::palette::{FractalSample, SampleAux};
 use crate::viewport::ComplexRect;
 
+use super::origin_shift;
+
 /// Maximum number of zoom-in snapshots retained for instant zoom-out pixel reuse.
 const MAX_KEYFRAMES: usize = 8;
 /// Soft byte budget across cached keyframes (caps 4K + aux memory usage).
@@ -114,17 +116,8 @@ impl KeyframeCache {
             if !(0.90..=1.10).contains(&ratio) {
                 continue;
             }
-            let raw_dx = kf.origin_x.sub_to_f64(&rect.origin_x);
-            let raw_dy = kf.origin_y.sub_to_f64(&rect.origin_y);
-            let (rot_dx, rot_dy) = if exact_rotation_rad != 0.0 {
-                let (sin_a, cos_a) = exact_rotation_rad.sin_cos();
-                (
-                    raw_dx * cos_a - raw_dy * sin_a,
-                    raw_dx * sin_a + raw_dy * cos_a,
-                )
-            } else {
-                (raw_dx, raw_dy)
-            };
+            let (rot_dx, rot_dy) =
+                origin_shift(&kf.origin_x, &kf.origin_y, rect, exact_rotation_rad);
             let dx = rot_dx.abs();
             let dy = rot_dy.abs();
             if dx > 0.25 * rect.half_width || dy > 0.25 * rect.half_height {

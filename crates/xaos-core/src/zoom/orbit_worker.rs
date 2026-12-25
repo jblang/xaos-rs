@@ -96,7 +96,7 @@ fn run_job(job: OrbitJob) -> Option<(u64, ReferenceOrbit)> {
             if cancel.load(Ordering::Relaxed) {
                 return None;
             }
-            let (orbit, _, _) = compute_best_reference_orbit_cancellable(
+            let (orbit, _, _) = compute_best_reference_orbit(
                 formula,
                 &mode,
                 &rect,
@@ -430,30 +430,10 @@ mod browser {
 pub(super) use browser::OrbitWorker;
 
 /// Computes a reference orbit covering `rect`. If the center escapes, scans a full 9x9 grid
-/// to find the globally deepest point and refines with a local 5x5 pass.
-pub(super) fn compute_best_reference_orbit(
-    formula: OrbitFormula,
-    mode: &FractalMode,
-    rect: &ComplexRect,
-    max_iter: u32,
-    bailout_sq: f64,
-    rotation_rad: f64,
-) -> (ReferenceOrbit, f64, f64) {
-    compute_best_reference_orbit_cancellable(
-        formula,
-        mode,
-        rect,
-        max_iter,
-        bailout_sq,
-        rotation_rad,
-        None,
-    )
-    .unwrap()
-}
-
-/// Cancellable variant of [`compute_best_reference_orbit`] for background worker execution.
+/// to find the globally deepest point and refines with a local 5x5 pass. Returns `None` only if
+/// it was cancelled.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn compute_best_reference_orbit_cancellable(
+pub(super) fn compute_best_reference_orbit(
     formula: OrbitFormula,
     mode: &FractalMode,
     rect: &ComplexRect,

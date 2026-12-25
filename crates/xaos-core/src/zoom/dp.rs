@@ -125,6 +125,18 @@ impl AxisPlan {
         self.mirror_target.resize(size, NONE_SLOT);
     }
 
+    /// Spaces the coordinates evenly, with nothing left to calculate or to mirror.
+    pub(super) fn start_over(&mut self, first: f64, step: f64) {
+        for (i, coord) in self.coords.iter_mut().enumerate() {
+            *coord = first + i as f64 * step;
+            self.source_index[i] = i;
+        }
+        self.needs_calc.fill(false);
+        self.needs_pixels.fill(false);
+        self.mirror_source.fill(NONE_SLOT);
+        self.mirror_target.fill(NONE_SLOT);
+    }
+
     #[inline(always)]
     pub fn len(&self) -> usize {
         self.coords.len()

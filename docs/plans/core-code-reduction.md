@@ -1,7 +1,7 @@
 # Code reduction in the core crate
 
 - **Date:** 2026-12-25
-- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. The [rescaled loops](#can-the-rescaled-loops-go) are gone. For the [step of each formula](#the-step-of-each-formula), every formula keeps its four-lane code, and one shared loop (item L) now runs 25 of the 32 formulas. The multibrots and Burning Ship keep their own loops. The orbit trace (item C) takes its steps from the kernels. The [plain and rotated evaluators, and the row and column batches](#plain-and-rotated-evaluators-rows-and-columns) are merged. Tier 3 is not started)
+- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. The [rescaled loops](#can-the-rescaled-loops-go) are gone. For the [step of each formula](#the-step-of-each-formula), every formula keeps its four-lane code, and one shared loop (item L) now runs 25 of the 32 formulas. The multibrots and Burning Ship keep their own loops. The orbit trace (item C) takes its steps from the kernels. The [plain and rotated evaluators, and the row and column batches](#plain-and-rotated-evaluators-rows-and-columns) are merged. [Tier 3](#tier-3-when-the-file-is-open-anyway) has begun with the frame setup of the zoom engine)
 - **Baseline commit:** `e34a205` on `main`
 - **Scope:** Code in [xaos-core](../../crates/xaos-core/src/lib.rs) that is dead or written more than once, and one row loop in the desktop export that duplicates it. Most items change no pixel, file format or URL. The ones that do are kept apart: [two experiments](#experiments-that-change-pixels) on deep zoom, and a short list of [small output changes](#small-output-changes-that-need-a-yes) that need the maintainer's yes. The duplicated and dead code of the [engine follow-ups](engine-review-follow-ups.md) moved here on 2026-12-25. New features are out of scope.
 
@@ -264,7 +264,7 @@ Speed is the risk: the compiler might not produce code as tight as the hand-inli
 *Row and column batches 2026-12-25 (ran):* `LaneBatch<const VERTICAL: bool>` in `rows.rs` replaces both, 85 lines less.
 
 *Both items together, against the commit before them:*
-- *Same frames:* the zoom engine drew 90 frames of zooming and panning in each of 12 cases: upright and turned views, `1/mu`, Manowar, Newton, Magnet, Sier, two user formulas and two deep zooms. The samples of all 1,080 frames had equal hashes. `render-anim` can't test this, because it doesn't use the row and column code.
+- *Same frames:* the zoom engine drew 90 frames of zooming and panning in each of 12 cases: upright and turned views, `1/mu`, Manowar, Newton, Magnet, Sier, two user formulas and two deep zooms. The samples of all 1,080 frames had equal hashes. The first two deep views were nearly flat, so they were replaced by views with detail at every depth (24 and 52 different iteration counts), again with equal hashes. `render-anim` can't test this, because it doesn't use the row and column code.
 - *Speed:* the same sequences take between 0.0% less and 0.3% more time (40 alternating runs). In `--speedtest-full` (20 alternating runs on a busy computer) the medians differ by up to 5.4%, for Burning Ship, whose best times are equal.
 - *Not checked by hand:* rotated views in the studio.
 
@@ -298,16 +298,20 @@ Do D and E after the decision on item L, which replaces some of the loops they t
 | --- | --- | --- | --- |
 | Retry loops | `mod.rs` lines 1405 to 1635 | `render_btrace_with_retry` and `render_full_aux_with_retry` share the three-attempt loop and differ only in the render body. One function taking the body as a closure | 60 |
 | Coloring resolvers | `mod.rs` lines 789 to 1081 | `resolve_pixels` equals `resolve_row_range_inner(0, height)` apart from its `IterPlus` branches, and `color_one` in `resolve_dirty_lines_inner` is a third copy of the per-pixel dispatch. The two `IterPlus` branches (836 to 910) restate `color_sample` without a recorded measurement: share them only after benchmarking the Aux + DE row. Keep the measured full-resolve fallback for `discrete_zero_phase` | 55, then 65 |
-| Reset blocks | `mod.rs`, `cooperative.rs` | The same 12-line reset in `set_spec`, `set_config` and `invalidate`, and subsets of it in `set_max_iterations` and `resize`. Three flags reset together 9 more times. The keyframe and average epilogue twice (1940 to 1962, 2387 to 2412). The axis-plan reset in `mod.rs` 1809 to 1824 and `cooperative.rs` 94 to 109. Keep each site's exact set of fields | 110 |
+| Reset blocks | `mod.rs`, `cooperative.rs` | The same 12-line reset in `set_spec`, `set_config` and `invalidate`, and subsets of it in `set_max_iterations` and `resize`. Three flags reset together 9 more times. The keyframe and average epilogue twice (1940 to 1962, 2387 to 2412). The axis-plan reset in `mod.rs` 1809 to 1824 and `cooperative.rs` 94 to 109 (done with the frame setup). Keep each site's exact set of fields | 110 |
 | Aux rows | `mod.rs` 1583 to 1605, `scheduler.rs` 296 to 321 and 388 to 413 | Three copies of the row evaluation with auxiliary output, differing in the column list. Leave `refine.rs` alone | 45 |
 | Span copies | `transfer.rs` lines 113 to 325 | Six copies of the row-span copy. One generic function over the element type. The 4K band thresholds were tuned in `237e99e`: run `./dev bench full` | 60 |
 | Pool checks | `worker_pool.rs` 318 to 382, `serial_pool.rs` 60 to 118 | The same bounds checks and serial loop. One safe function that both call | 50 |
-| Frame setup | `mod.rs`, `cooperative.rs`, `orbit_worker.rs` | The perturbation scale four times, the perturbation test three times, the rotated origin shift twice, `build_pixel_evaluator` building `Standard` twice, a one-caller wrapper | 45 |
+| Frame setup (done) | `mod.rs`, `cooperative.rs`, `orbit_worker.rs` | The perturbation scale four times, the perturbation test three times, the rotated origin shift twice, `build_pixel_evaluator` building `Standard` twice, a one-caller wrapper | 45 |
 | Orbit jobs | `orbit_worker.rs` lines 199 to 296 | Three `submit_*` methods with the same opening | 50 |
 | Deadlines | `scheduler.rs`, `cols.rs`, `refine.rs` | The same deadline test eight times, and the row-slicing loop of `refine.rs` twice | 35 |
 | Gap fill | `transfer.rs` lines 414 to 470 | One block four times, five auxiliary planes filled by hand | 25 |
 | Viewport | `viewport.rs` lines 301 to 440 | The precision upgrade four times, the scale clamp twice. Precise centers stay exact if the operations and their order stay | 50 |
 | BigFixed signs | `bigfixed.rs` lines 501 to 583 | `sub_into` is `add_into` with the sign flipped, and `sub_to_f64` repeats the sign handling. The reference orbit uses them, so run a deep-zoom benchmark | 30 |
+
+*Frame setup 2026-12-25 (ran):* `uses_perturbation`, `origin_shift` (three uses, one of them in `keyframe.rs`) and `AxisPlan::start_over` replace the copies, `build_pixel_evaluator` takes the view and builds the `f64` case once, and the wrapper around the search for a reference orbit is gone. 67 lines less. `effective_periodicity` keeps its own rotation, because it adds in a different order. The desktop exporter keeps its own test for perturbation, because it depends on the export settings.
+- *Same frames:* the 12 zoom sequences of the item above, and 6 more with jumps back to a saved keyframe, antialiasing in both modes, distance coloring and the sliced reset that the browser uses, had equal hashes of samples, and of pixels in the 6 new ones.
+- *Speed:* the 18 sequences are within 0.6% (20 or 10 alternating runs).
 
 ### Filters, palettes and the formula compiler
 

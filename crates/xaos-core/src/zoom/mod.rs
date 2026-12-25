@@ -389,8 +389,7 @@ impl ZoomEngine {
         }
 
         let pixel_step = rect.pixel_step(width);
-        let use_perturbation = self.spec.supports_perturbation()
-            && (self.force_perturbation || pixel_step < PERTURBATION_PIXEL_STEP_THRESHOLD);
+        let use_perturbation = self.uses_perturbation(rect);
         let (use_periodicity, periodicity_tolerance) =
             self.effective_periodicity(rect, width, height, use_perturbation);
         let pf = self.spec.perturb_formula();
@@ -423,11 +422,9 @@ impl ZoomEngine {
             orbit_compatible,
             &self.spec,
             periodicity_tolerance,
-            rect.origin_x.to_f64(),
-            rect.origin_y.to_f64(),
+            rect,
             self.cached_orbit.as_ref(),
-            ref_dx,
-            ref_dy,
+            (ref_dx, ref_dy),
             None,
             self.exact_rotation_rad,
         );
@@ -447,14 +444,12 @@ impl ZoomEngine {
             && self.prev_x_offsets.len() == width
             && self.prev_y_offsets.len() == height;
         let (shift_x, shift_y) = if use_prev_offsets {
-            let ox = self.prev_origin_x.sub_to_f64(&rect.origin_x);
-            let oy = self.prev_origin_y.sub_to_f64(&rect.origin_y);
-            if self.exact_rotation_rad != 0.0 {
-                let (sin_a, cos_a) = self.exact_rotation_rad.sin_cos();
-                (ox * cos_a - oy * sin_a, ox * sin_a + oy * cos_a)
-            } else {
-                (ox, oy)
-            }
+            origin_shift(
+                &self.prev_origin_x,
+                &self.prev_origin_y,
+                rect,
+                self.exact_rotation_rad,
+            )
         } else {
             (0.0, 0.0)
         };
@@ -1326,7 +1321,9 @@ impl ZoomEngine {
             max_iter,
             bailout_sq,
             self.exact_rotation_rad,
-        );
+            None,
+        )
+        .expect("nothing cancels this");
         self.cached_orbit = Some(best_orbit);
         if self.prev_ref_exhausted || self.prev_orbit_degraded {
             if interactive {
@@ -1367,8 +1364,6 @@ impl ZoomEngine {
         cancel: Option<&AtomicBool>,
         stats: &mut FrameStats,
     ) -> (usize, usize, usize, bool) {
-        let origin_x_f64 = rect.origin_x.to_f64();
-        let origin_y_f64 = rect.origin_y.to_f64();
         let mut cur_dx = start_dx;
         let mut cur_dy = start_dy;
         let mut total_eval = 0usize;
@@ -1406,11 +1401,9 @@ impl ZoomEngine {
                 use_perturbation,
                 &self.spec,
                 periodicity_tolerance,
-                origin_x_f64,
-                origin_y_f64,
+                rect,
                 self.cached_orbit.as_ref(),
-                cur_dx,
-                cur_dy,
+                (cur_dx, cur_dy),
                 exhaustion_opt,
                 self.exact_rotation_rad,
             );
@@ -1465,8 +1458,6 @@ impl ZoomEngine {
         cancel: Option<&AtomicBool>,
         stats: &mut FrameStats,
     ) -> (usize, bool) {
-        let origin_x_f64 = rect.origin_x.to_f64();
-        let origin_y_f64 = rect.origin_y.to_f64();
         let width = self.width;
         let height = self.height;
         let mut cur_dx = start_dx;
@@ -1506,11 +1497,9 @@ impl ZoomEngine {
                 use_perturbation,
                 &self.spec,
                 periodicity_tolerance,
-                origin_x_f64,
-                origin_y_f64,
+                rect,
                 self.cached_orbit.as_ref(),
-                cur_dx,
-                cur_dy,
+                (cur_dx, cur_dy),
                 exhaustion_opt,
                 self.exact_rotation_rad,
             );
@@ -1575,6 +1564,13 @@ impl ZoomEngine {
         }
 
         (total_eval, was_cancelled)
+    }
+
+    /// Whether a view is too deep for `f64`, or perturbation was asked for.
+    fn uses_perturbation(&self, rect: &ComplexRect) -> bool {
+        self.spec.supports_perturbation()
+            && (self.force_perturbation
+                || rect.pixel_step(self.width) < PERTURBATION_PIXEL_STEP_THRESHOLD)
     }
 
     fn effective_periodicity(
@@ -1685,8 +1681,7 @@ impl ZoomEngine {
         }
 
         let pixel_step = rect.pixel_step(width);
-        let use_perturbation = self.spec.supports_perturbation()
-            && (self.force_perturbation || pixel_step < PERTURBATION_PIXEL_STEP_THRESHOLD);
+        let use_perturbation = self.uses_perturbation(&rect);
         let (use_periodicity, periodicity_tolerance) =
             self.effective_periodicity(&rect, width, height, use_perturbation);
 
@@ -1721,7 +1716,6 @@ impl ZoomEngine {
         // Declarative geometric symmetry rules from FractalSpec.
         // Disabled whenever auxiliary coloring or exact analytic rotation is active because
         // signed `(z_re, z_im)` and rotated axes break axis-aligned symmetry mirroring.
-        let origin_x_f64 = rect.origin_x.to_f64();
         let sym = self.spec.symmetry();
         let sym_disabled = aux_active || self.exact_rotation_rad != 0.0;
         let x_sym_offset = if sym_disabled {
@@ -1742,24 +1736,10 @@ impl ZoomEngine {
 
         // === FAST FULL-FRAME RESET (BOUNDARY TRACE OR PARALLEL 4-WIDE SIMD) ===
         if self.needs_full_reset {
-            let x_step = rect.width() / width as f64;
-            let y_step = rect.height() / height as f64;
-            for x in 0..width {
-                self.x_plan.coords[x] = -rect.half_width + x as f64 * x_step;
-                self.x_plan.source_index[x] = x;
-                self.x_plan.needs_calc[x] = false;
-                self.x_plan.needs_pixels[x] = false;
-                self.x_plan.mirror_source[x] = NONE_SLOT;
-                self.x_plan.mirror_target[x] = NONE_SLOT;
-            }
-            for y in 0..height {
-                self.y_plan.coords[y] = -rect.half_height + y as f64 * y_step;
-                self.y_plan.source_index[y] = y;
-                self.y_plan.needs_calc[y] = false;
-                self.y_plan.needs_pixels[y] = false;
-                self.y_plan.mirror_source[y] = NONE_SLOT;
-                self.y_plan.mirror_target[y] = NONE_SLOT;
-            }
+            self.x_plan
+                .start_over(-rect.half_width, rect.width() / width as f64);
+            self.y_plan
+                .start_over(-rect.half_height, rect.height() / height as f64);
 
             let reset_cancelled;
             if aux_active {
@@ -1803,16 +1783,13 @@ impl ZoomEngine {
                 stats.used_btrace = true;
                 reset_cancelled = cxl;
             } else {
-                let origin_y_f64 = rect.origin_y.to_f64();
                 let evaluator = build_pixel_evaluator(
                     use_perturbation,
                     &self.spec,
                     periodicity_tolerance,
-                    origin_x_f64,
-                    origin_y_f64,
+                    &rect,
                     self.cached_orbit.as_ref(),
-                    ref_dx,
-                    ref_dy,
+                    (ref_dx, ref_dy),
                     None,
                     self.exact_rotation_rad,
                 );
@@ -1919,17 +1896,12 @@ impl ZoomEngine {
 
         // Express previous frame coordinates relative to the new frame's exact origin
         // (rotated into screen axes when exact analytic rotation is active).
-        let origin_shift_x = self.prev_origin_x.sub_to_f64(&rect.origin_x);
-        let origin_shift_y = self.prev_origin_y.sub_to_f64(&rect.origin_y);
-        let (shift_x, shift_y) = if self.exact_rotation_rad != 0.0 {
-            let (sin_a, cos_a) = self.exact_rotation_rad.sin_cos();
-            (
-                origin_shift_x * cos_a - origin_shift_y * sin_a,
-                origin_shift_x * sin_a + origin_shift_y * cos_a,
-            )
-        } else {
-            (origin_shift_x, origin_shift_y)
-        };
+        let (shift_x, shift_y) = origin_shift(
+            &self.prev_origin_x,
+            &self.prev_origin_y,
+            &rect,
+            self.exact_rotation_rad,
+        );
         for (dst, &src) in self
             .shifted_x_offsets
             .iter_mut()
@@ -2056,16 +2028,13 @@ impl ZoomEngine {
             None
         };
 
-        let origin_y_f64 = rect.origin_y.to_f64();
         let evaluator = build_pixel_evaluator(
             use_perturbation,
             &self.spec,
             periodicity_tolerance,
-            origin_x_f64,
-            origin_y_f64,
+            &rect,
             self.cached_orbit.as_ref(),
-            ref_dx,
-            ref_dy,
+            (ref_dx, ref_dy),
             exhaustion_opt,
             self.exact_rotation_rad,
         );
@@ -2343,45 +2312,46 @@ impl ZoomEngine {
     }
 }
 
+/// How far an older origin lies from that of `rect`, along the axes of the screen.
+fn origin_shift(x: &BigFixed, y: &BigFixed, rect: &ComplexRect, rotation_rad: f64) -> (f64, f64) {
+    let (dx, dy) = (x.sub_to_f64(&rect.origin_x), y.sub_to_f64(&rect.origin_y));
+    if rotation_rad == 0.0 {
+        return (dx, dy);
+    }
+    let (sin_a, cos_a) = rotation_rad.sin_cos();
+    (dx * cos_a - dy * sin_a, dx * sin_a + dy * cos_a)
+}
+
+/// Uses `orbit`, which lies at `orbit_offset` from the center of `rect`, only for perturbation.
 #[allow(clippy::too_many_arguments)]
 #[inline]
 fn build_pixel_evaluator<'a>(
     use_perturbation: bool,
     spec: &'a FractalSpec,
     periodicity_tolerance: f64,
-    origin_x: f64,
-    origin_y: f64,
+    rect: &ComplexRect,
     orbit: Option<&'a ReferenceOrbit>,
-    ref_dx: f64,
-    ref_dy: f64,
+    orbit_offset: (f64, f64),
     exhaustion: Option<&'a ExhaustionTracker>,
     exact_rotation_rad: f64,
 ) -> PixelEvaluator<'a> {
-    let base = if use_perturbation {
-        if let Some(orbit) = orbit {
+    let base = match orbit {
+        Some(orbit) if use_perturbation => {
             PixelEvaluator::perturbation(PerturbationEvaluator::new(
                 orbit,
-                ref_dx,
-                ref_dy,
+                orbit_offset.0,
+                orbit_offset.1,
                 spec.max_iterations,
                 spec.bailout_sq,
                 exhaustion,
             ))
-        } else {
-            PixelEvaluator::standard(
-                FormulaEvaluator::from_spec(spec, periodicity_tolerance),
-                origin_x,
-                origin_y,
-                spec.plane,
-            )
         }
-    } else {
-        PixelEvaluator::standard(
+        _ => PixelEvaluator::standard(
             FormulaEvaluator::from_spec(spec, periodicity_tolerance),
-            origin_x,
-            origin_y,
+            rect.origin_x.to_f64(),
+            rect.origin_y.to_f64(),
             spec.plane,
-        )
+        ),
     };
     if exact_rotation_rad != 0.0 {
         base.rotated(exact_rotation_rad)

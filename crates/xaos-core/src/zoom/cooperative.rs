@@ -8,10 +8,7 @@ use crate::palette::FractalSample;
 use crate::time::{Duration, Instant};
 use crate::viewport::ComplexRect;
 
-use super::{
-    build_pixel_evaluator, refine_interior_pixels, FrameStats, RenderPassCtx, ZoomEngine,
-    NONE_SLOT, PERTURBATION_PIXEL_STEP_THRESHOLD,
-};
+use super::{build_pixel_evaluator, refine_interior_pixels, FrameStats, RenderPassCtx, ZoomEngine};
 
 /// One reset pass owns its reference orbit until all rows have been evaluated.
 pub(super) struct ResetProgress {
@@ -60,8 +57,7 @@ impl ZoomEngine {
                 .ensure_len_with_de(width * height, self.coloring.needs_dist_est());
         }
         let pixel_step = rect.pixel_step(width);
-        let use_perturbation = self.spec.supports_perturbation()
-            && (self.force_perturbation || pixel_step < PERTURBATION_PIXEL_STEP_THRESHOLD);
+        let use_perturbation = self.uses_perturbation(&rect);
         let (use_periodicity, tolerance) =
             self.effective_periodicity(&rect, width, height, use_perturbation);
         let mut progress = self.cooperative_reset.take().filter(|previous| {
@@ -89,24 +85,10 @@ impl ZoomEngine {
         };
         if progress.is_none() {
             self.curr_samples.fill(FractalSample::interior());
-            let x_step = rect.width() / width as f64;
-            let y_step = rect.height() / height as f64;
-            for x in 0..width {
-                self.x_plan.coords[x] = -rect.half_width + x as f64 * x_step;
-                self.x_plan.source_index[x] = x;
-                self.x_plan.needs_calc[x] = false;
-                self.x_plan.needs_pixels[x] = false;
-                self.x_plan.mirror_source[x] = NONE_SLOT;
-                self.x_plan.mirror_target[x] = NONE_SLOT;
-            }
-            for y in 0..height {
-                self.y_plan.coords[y] = -rect.half_height + y as f64 * y_step;
-                self.y_plan.source_index[y] = y;
-                self.y_plan.needs_calc[y] = false;
-                self.y_plan.needs_pixels[y] = false;
-                self.y_plan.mirror_source[y] = NONE_SLOT;
-                self.y_plan.mirror_target[y] = NONE_SLOT;
-            }
+            self.x_plan
+                .start_over(-rect.half_width, rect.width() / width as f64);
+            self.y_plan
+                .start_over(-rect.half_height, rect.height() / height as f64);
             progress = Some(ResetProgress {
                 rect: rect.clone(),
                 next_row: 0,
@@ -119,11 +101,9 @@ impl ZoomEngine {
             use_perturbation,
             &self.spec,
             tolerance,
-            rect.origin_x.to_f64(),
-            rect.origin_y.to_f64(),
+            &rect,
             self.cached_orbit.as_ref(),
-            ref_dx,
-            ref_dy,
+            (ref_dx, ref_dy),
             use_perturbation.then_some(&progress.exhaustion),
             self.exact_rotation_rad,
         );
