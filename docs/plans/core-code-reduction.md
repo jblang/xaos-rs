@@ -1,7 +1,7 @@
 # Code reduction in the core crate
 
 - **Date:** 2026-12-25
-- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists and the loops for one point are merged. Tier 3 is not started)
+- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. Tier 3 is not started)
 - **Baseline commit:** `e34a205` on `main`
 - **Scope:** Code in [xaos-core](../../crates/xaos-core/src/lib.rs) that is dead or written more than once, and one row loop in the desktop export that duplicates it. Most items change no pixel, file format or URL. The ones that do are kept apart: [two experiments](#experiments-that-change-pixels) on deep zoom, and a short list of [small output changes](#small-output-changes-that-need-a-yes) that need the maintainer's yes. The duplicated and dead code of the [engine follow-ups](engine-review-follow-ups.md) moved here on 2026-12-25. New features are out of scope.
 
@@ -150,10 +150,14 @@ A diff of `trace_unscaled` (lines 1232 to 1331) against `trace_general_unscaled`
    - *Speed, whole frames* (`--speedtest-full`, 20 alternating runs): every deep row within 3% or faster, Burning Ship 2.67 ms against 2.65.
    - *What was slower first:* a version that returned only `z` and calculated `|z|²` from it again made that Burning Ship frame 9% slower. Its points escape after about 23 steps, so the fixed cost of an orbit counts. Marking the loop `#[inline]` or `#[inline(always)]` slowed other rows by up to 28%, so it has no such mark.
 3. **One loop for four points.** Fold the hand-written `mandel` group (`evaluate_4_samples_unscaled` and `finish_2_lanes_unscaled`) into `evaluate_4_samples_general_const`. Before starting, look in the history and the [performance plan](perturbation-and-hidpi-performance.md) for a measurement that explains why `mandel` kept its own four-point copy when the generic one already existed. The [architecture guide](../architecture.md) describes the two paths and needs updating afterwards.
+   - *Result 2026-12-25 (ran): dropped.* Sending `mandel` through `evaluate_4_samples_general_const` at 1e-40 makes four points 71% slower in `loop_times`, and the whole "Perturbation+BLA (1e-40)" frame 6.7% slower (medians of 20 runs, 0.90 to 0.96 ms).
+   - *It also changes samples.* The comparison test fails: the iteration counts of the group it reports agree, but the low bits of the smooth part differ. The two loops round `2z + dz` differently, and they split a group at different moments, which changes the later skips.
+   - *Why `mandel` has its own copy:* its loop tracked lanes with a bitmask too in `237e99e`. `7c64aa0` replaced that because the mask spilled registers in every step ([root cause](perturbation-and-hidpi-performance.md#root-cause-evidence-in-arm64-codegen)).
+   - *Not tried:* one function generic over the number of lanes for `evaluate_4_samples_unscaled` and `finish_2_lanes_unscaled`, which do the same operations in the same order; and moving the other formulas onto that design, which can change samples and needs a yes.
 4. **Run the experiment** [Can the rescaled loops go?](#can-the-rescaled-loops-go).
-5. **Finish the rescaled loops** according to its result. If it passed, delete them (about 1,400 lines). If it failed, merge them into the loops of steps 2 and 3. The rescaled loop carries extra data (the scale, and a delta stored relative to it), so this is again a trait with two implementations, "plain delta" and "delta with a scale", and not a flag. Use the comparison test at the rescaled depths.
+5. **Finish the rescaled loops** according to its result. If it passed, delete them (about 1,400 lines). If it failed, merge them into the loops of step 2 where that costs no speed; `mandel`'s four-point loops stay separate, see step 3. The rescaled loop carries extra data (the scale, and a delta stored relative to it), so this is again a trait with two implementations, "plain delta" and "delta with a scale", and not a flag. Use the comparison test at the rescaled depths.
 
-Result, estimated: steps 2 and 3 remove about 1,100 lines. Step 5 removes another 1,400 if the experiment passed and about 1,100 if not. `perturbation.rs` ends at 1,300 to 1,600 lines.
+Result: step 2 removed 939 lines from `perturbation.rs` (2,857 left), and step 3 none. The rest was estimated before step 2, which already merged part of the rescaled loops, so expect less: step 5 removes another 1,400 if the experiment passed and about 1,100 if not. `perturbation.rs` ends at 1,300 to 1,600 lines.
 
 Speed is the risk: the compiler might not produce code as tight as the hand-inlined `mandel` loop. `#[inline(always)]` on the step functions usually takes care of it. `./dev bench` covers perturbation at `1e-40` only. `./dev bench full` adds `1e-180` and Burning Ship, so use that one here.
 
