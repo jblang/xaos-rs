@@ -266,8 +266,6 @@ pub struct PerturbationEvaluator<'a> {
     pub orbit: &'a ReferenceOrbit,
     pub ref_offset_x: f64,
     pub ref_offset_y: f64,
-    /// Not used any more: the loops work at any size.
-    pub scale: f64,
     pub max_iterations: u32,
     pub bailout_sq: f64,
     pub log_bailout: f64,
@@ -281,15 +279,10 @@ impl<'a> PerturbationEvaluator<'a> {
         orbit: &'a ReferenceOrbit,
         ref_offset_x: f64,
         ref_offset_y: f64,
-        scale: f64,
         max_iterations: u32,
         bailout_sq: f64,
         exhaustion: Option<&'a ExhaustionTracker>,
     ) -> Self {
-        assert!(
-            scale == 1.0 || (scale.is_finite() && scale >= 1e-260),
-            "PerturbationEvaluator scale {scale:e} out of safe range (expected 1.0 or >= 1e-260)"
-        );
         // User formulas keep a bailout below 4, as they do in `f64`.
         let least = if orbit.user.is_some() { 0.0 } else { 4.0 };
         let bailout_sq = bailout_sq.max(least);
@@ -297,7 +290,6 @@ impl<'a> PerturbationEvaluator<'a> {
             orbit,
             ref_offset_x,
             ref_offset_y,
-            scale,
             max_iterations,
             bailout_sq,
             log_bailout: FractalSample::log_bailout(bailout_sq),

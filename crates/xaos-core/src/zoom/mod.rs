@@ -40,7 +40,7 @@
 //! - Queue-based boundary tracing on full-screen initial/reset frames
 //! - Zoom-out border-first ordering and a zoom-out keyframe snapshot cache
 //! - Zero-copy identity fast path when the viewport has not moved
-//! - Arbitrary-precision perturbation theory with Zhuoran rebasing, rescaling, BLA skipping,
+//! - Arbitrary-precision perturbation theory with Zhuoran rebasing, BLA skipping,
 //!   and a background reference-orbit worker
 
 use crate::time::{Duration, Instant};
@@ -96,9 +96,6 @@ pub const DEFAULT_SOLID_GUESS_RANGE: usize = 3;
 /// `1e-13` keeps 4-wide `f64` SIMD active 100x deeper while retaining ~225 ULPs/pixel of
 /// safety margin at `|c| <= 2`.
 pub const PERTURBATION_PIXEL_STEP_THRESHOLD: f64 = 1e-13;
-
-/// Switch perturbation theory from unscaled `dz` to rescaled `u = dz / scale` below this span.
-const RESCALE_SPAN_THRESHOLD: f64 = 1e-130;
 
 /// Lightweight immutable per-pass rendering parameters shared across row, column, scheduler,
 /// and interior-refinement helpers.
@@ -396,11 +393,6 @@ impl ZoomEngine {
             && (self.force_perturbation || pixel_step < PERTURBATION_PIXEL_STEP_THRESHOLD);
         let (use_periodicity, periodicity_tolerance) =
             self.effective_periodicity(rect, width, height, use_perturbation);
-        let pert_scale = if rect.half_width < RESCALE_SPAN_THRESHOLD {
-            rect.half_width.max(1e-260)
-        } else {
-            1.0
-        };
         let pf = self.spec.perturb_formula();
         let is_julia = self.spec.mode.is_julia();
         let orbit_compatible = use_perturbation
@@ -436,7 +428,6 @@ impl ZoomEngine {
             self.cached_orbit.as_ref(),
             ref_dx,
             ref_dy,
-            pert_scale,
             None,
             self.exact_rotation_rad,
         );
@@ -1267,11 +1258,6 @@ impl ZoomEngine {
         let pf = self.spec.perturb_formula()
             .unwrap_or_default();
         let is_julia = self.spec.mode.is_julia();
-        let pert_scale = if rect.half_width < RESCALE_SPAN_THRESHOLD {
-            rect.half_width.max(1e-260)
-        } else {
-            1.0
-        };
 
         if let Some(ref mut orbit) = self.cached_orbit {
             let dx = orbit.c_re.sub_to_f64(&rect.origin_x);
@@ -1307,7 +1293,6 @@ impl ZoomEngine {
                             rect.clone(),
                             max_iter,
                             bailout_sq,
-                            pert_scale,
                             self.exact_rotation_rad,
                         );
                     }
@@ -1340,7 +1325,6 @@ impl ZoomEngine {
             rect,
             max_iter,
             bailout_sq,
-            pert_scale,
             self.exact_rotation_rad,
         );
         self.cached_orbit = Some(best_orbit);
@@ -1377,7 +1361,6 @@ impl ZoomEngine {
         use_periodicity: bool,
         periodicity_tolerance: f64,
         exact_center_y: bool,
-        pert_scale: f64,
         start_dx: f64,
         start_dy: f64,
         recompute_first: bool,
@@ -1428,7 +1411,6 @@ impl ZoomEngine {
                 self.cached_orbit.as_ref(),
                 cur_dx,
                 cur_dy,
-                pert_scale,
                 exhaustion_opt,
                 self.exact_rotation_rad,
             );
@@ -1477,7 +1459,6 @@ impl ZoomEngine {
         use_perturbation: bool,
         use_periodicity: bool,
         periodicity_tolerance: f64,
-        pert_scale: f64,
         start_dx: f64,
         start_dy: f64,
         recompute_first: bool,
@@ -1530,7 +1511,6 @@ impl ZoomEngine {
                 self.cached_orbit.as_ref(),
                 cur_dx,
                 cur_dy,
-                pert_scale,
                 exhaustion_opt,
                 self.exact_rotation_rad,
             );
@@ -1738,12 +1718,6 @@ impl ZoomEngine {
             self.needs_settled_reset = false;
         }
 
-        let pert_scale = if rect.half_width < RESCALE_SPAN_THRESHOLD {
-            rect.half_width.max(1e-260)
-        } else {
-            1.0
-        };
-
         // Declarative geometric symmetry rules from FractalSpec.
         // Disabled whenever auxiliary coloring or exact analytic rotation is active because
         // signed `(z_re, z_im)` and rotated axes break axis-aligned symmetry mirroring.
@@ -1794,7 +1768,6 @@ impl ZoomEngine {
                     use_perturbation,
                     use_periodicity,
                     periodicity_tolerance,
-                    pert_scale,
                     ref_dx,
                     ref_dy,
                     false,
@@ -1815,7 +1788,6 @@ impl ZoomEngine {
                     use_periodicity,
                     periodicity_tolerance,
                     exact_center_y,
-                    pert_scale,
                     ref_dx,
                     ref_dy,
                     false,
@@ -1841,7 +1813,6 @@ impl ZoomEngine {
                     self.cached_orbit.as_ref(),
                     ref_dx,
                     ref_dy,
-                    pert_scale,
                     None,
                     self.exact_rotation_rad,
                 );
@@ -2095,7 +2066,6 @@ impl ZoomEngine {
             self.cached_orbit.as_ref(),
             ref_dx,
             ref_dy,
-            pert_scale,
             exhaustion_opt,
             self.exact_rotation_rad,
         );
@@ -2272,7 +2242,6 @@ impl ZoomEngine {
                             true,
                             false,
                             0.0,
-                            pert_scale,
                             ex_dx,
                             ex_dy,
                             true,
@@ -2295,7 +2264,6 @@ impl ZoomEngine {
                             false,
                             0.0,
                             exact_center_y,
-                            pert_scale,
                             ex_dx,
                             ex_dy,
                             true,
@@ -2386,7 +2354,6 @@ fn build_pixel_evaluator<'a>(
     orbit: Option<&'a ReferenceOrbit>,
     ref_dx: f64,
     ref_dy: f64,
-    pert_scale: f64,
     exhaustion: Option<&'a ExhaustionTracker>,
     exact_rotation_rad: f64,
 ) -> PixelEvaluator<'a> {
@@ -2396,7 +2363,6 @@ fn build_pixel_evaluator<'a>(
                 orbit,
                 ref_dx,
                 ref_dy,
-                pert_scale,
                 spec.max_iterations,
                 spec.bailout_sq,
                 exhaustion,

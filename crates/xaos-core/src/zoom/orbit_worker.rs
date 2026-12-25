@@ -43,7 +43,6 @@ enum OrbitJob {
         rect: Box<ComplexRect>,
         max_iterations: u32,
         bailout_sq: f64,
-        pert_scale: f64,
         rotation_rad: f64,
         cancel: Arc<AtomicBool>,
     },
@@ -91,7 +90,6 @@ fn run_job(job: OrbitJob) -> Option<(u64, ReferenceOrbit)> {
             rect,
             max_iterations,
             bailout_sq,
-            pert_scale,
             rotation_rad,
             cancel,
         } => {
@@ -104,7 +102,6 @@ fn run_job(job: OrbitJob) -> Option<(u64, ReferenceOrbit)> {
                 &rect,
                 max_iterations,
                 bailout_sq,
-                pert_scale,
                 rotation_rad,
                 Some(&cancel),
             )?;
@@ -238,7 +235,6 @@ mod native {
             rect: ComplexRect,
             max_iterations: u32,
             bailout_sq: f64,
-            pert_scale: f64,
             rotation_rad: f64,
         ) {
             self.ensure_started();
@@ -255,7 +251,6 @@ mod native {
                         rect: Box::new(rect),
                         max_iterations,
                         bailout_sq,
-                        pert_scale,
                         rotation_rad,
                         cancel: Arc::clone(&cancel),
                     })
@@ -402,7 +397,6 @@ mod browser {
             rect: ComplexRect,
             max_iterations: u32,
             bailout_sq: f64,
-            pert_scale: f64,
             rotation_rad: f64,
         ) {
             self.pending = Some(OrbitJob::ComputeBest {
@@ -412,7 +406,6 @@ mod browser {
                 rect: Box::new(rect),
                 max_iterations,
                 bailout_sq,
-                pert_scale,
                 rotation_rad,
                 cancel: Arc::new(AtomicBool::new(false)),
             });
@@ -444,7 +437,6 @@ pub(super) fn compute_best_reference_orbit(
     rect: &ComplexRect,
     max_iter: u32,
     bailout_sq: f64,
-    pert_scale: f64,
     rotation_rad: f64,
 ) -> (ReferenceOrbit, f64, f64) {
     compute_best_reference_orbit_cancellable(
@@ -453,7 +445,6 @@ pub(super) fn compute_best_reference_orbit(
         rect,
         max_iter,
         bailout_sq,
-        pert_scale,
         rotation_rad,
         None,
     )
@@ -468,7 +459,6 @@ pub(super) fn compute_best_reference_orbit_cancellable(
     rect: &ComplexRect,
     max_iter: u32,
     bailout_sq: f64,
-    pert_scale: f64,
     rotation_rad: f64,
     cancel: Option<&AtomicBool>,
 ) -> Option<(ReferenceOrbit, f64, f64)> {
@@ -499,7 +489,7 @@ pub(super) fn compute_best_reference_orbit_cancellable(
                 return false;
             }
             let eval = PerturbationEvaluator::new(
-                best_orbit, *best_dx, *best_dy, pert_scale, max_iter, bailout_sq, None,
+                best_orbit, *best_dx, *best_dy, max_iter, bailout_sq, None,
             );
             let mut best_score: Option<(bool, u32, f64, f64, f64)> = None;
             let denom = (grid_n - 1) as f64;

@@ -143,11 +143,6 @@ impl TiledRenderer {
                 orbit,
                 0.0,
                 0.0,
-                if self.rect.half_width < 1e-130 {
-                    self.rect.half_width.max(1e-260)
-                } else {
-                    1.0
-                },
                 spec.max_iterations,
                 spec.bailout_sq,
                 None,

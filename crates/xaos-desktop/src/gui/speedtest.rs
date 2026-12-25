@@ -353,12 +353,12 @@ fn run_speedtest_full_with_dims(
     let rescaled_pert_fps = rescaled_frames as f64 / secs_180;
     drop(eng_180);
 
-    // Direct 4-wide rescaled PerturbationEvaluator throughput (interior orbit at scale 1e-180).
+    // Direct 4-wide PerturbationEvaluator throughput (interior orbit at 1e-180).
     let interior_x = BigFixed::from_decimal_str("-0.251234567890123456789", frac_180).unwrap();
     let interior_y = BigFixed::from_decimal_str("0.123456789012345678901", frac_180).unwrap();
     let rescaled_orbit = ReferenceOrbit::compute(&interior_x, &interior_y, 2000, 256.0);
     let rescaled_eval =
-        PerturbationEvaluator::new(&rescaled_orbit, 0.0, 0.0, 1e-180, 2000, 256.0, None);
+        PerturbationEvaluator::new(&rescaled_orbit, 0.0, 0.0, 2000, 256.0, None);
     let t_r4 = Instant::now();
     let mut r4_acc = 0u64;
     for b in 0..rescaled_batches {

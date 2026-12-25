@@ -209,7 +209,6 @@ impl Evaluators<'_> {
             self.orbit,
             self.offset.0,
             self.offset.1,
-            self.scale,
             self.iterations,
             self.bailout_sq,
             Some(&trackers[0]),
@@ -452,7 +451,7 @@ fn compare_with_exact(formula: PerturbFormula, julia: bool, size: f64) {
     let (x, y) = (&center[0], &center[1]);
     let orbit = ReferenceOrbit::compute_for_formula(formula, &mode, x, y, ITERATIONS, 256.0, None);
     let orbit = orbit.unwrap();
-    let new = PerturbationEvaluator::new(&orbit, 0.0, 0.0, size, ITERATIONS, 256.0, None);
+    let new = PerturbationEvaluator::new(&orbit, 0.0, 0.0, ITERATIONS, 256.0, None);
     // Interior samples have a count of their own.
     let count = |s: FractalSample| if s.is_interior() { ITERATIONS } else { s.iter };
     for (points, exact_counts) in points
@@ -538,7 +537,7 @@ fn deep_returns_to_the_start_match_exact_arithmetic() {
                     z = [image[0].add(&c[0]), image[1].add(&c[1])];
                     let (offset_x, offset_y) = offset;
                     let new = PerturbationEvaluator::new(
-                        &orbit, offset_x, offset_y, 1e-140, iterations, 256.0, None,
+                        &orbit, offset_x, offset_y, iterations, 256.0, None,
                     );
                     let (_, z_re, z_im, _) = new.end_of_orbit(dx, dy);
                     let (want_re, want_im) = (z[0].to_f64(), z[1].to_f64());
@@ -596,7 +595,7 @@ fn time_view(name: &str, formula: PerturbFormula, center: &Big, mode: &FractalMo
     let orbit = ReferenceOrbit::compute_for_formula(formula, mode, x, y, ITERATIONS, 256.0, None);
     let orbit = orbit.unwrap();
     let scale = if size < 1e-130 { size } else { 1.0 };
-    let new = PerturbationEvaluator::new(&orbit, 0.0, 0.0, scale, ITERATIONS, 256.0, None);
+    let new = PerturbationEvaluator::new(&orbit, 0.0, 0.0, ITERATIONS, 256.0, None);
     let old = OldEvaluator::new(&orbit, 0.0, 0.0, scale, ITERATIONS, 256.0, None);
     let at = |i: usize| (i as f64 / (SIDE / 2) as f64 - 0.99) * size;
     let four = |x: usize| std::array::from_fn(|lane| at(x + lane));

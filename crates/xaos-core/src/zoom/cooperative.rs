@@ -10,7 +10,7 @@ use crate::viewport::ComplexRect;
 
 use super::{
     build_pixel_evaluator, refine_interior_pixels, FrameStats, RenderPassCtx, ZoomEngine,
-    NONE_SLOT, PERTURBATION_PIXEL_STEP_THRESHOLD, RESCALE_SPAN_THRESHOLD,
+    NONE_SLOT, PERTURBATION_PIXEL_STEP_THRESHOLD,
 };
 
 /// One reset pass owns its reference orbit until all rows have been evaluated.
@@ -115,11 +115,6 @@ impl ZoomEngine {
         }
         let mut progress = progress.unwrap();
         let start_row = progress.next_row;
-        let pert_scale = if rect.half_width < RESCALE_SPAN_THRESHOLD {
-            rect.half_width.max(1e-260)
-        } else {
-            1.0
-        };
         let evaluator = build_pixel_evaluator(
             use_perturbation,
             &self.spec,
@@ -129,7 +124,6 @@ impl ZoomEngine {
             self.cached_orbit.as_ref(),
             ref_dx,
             ref_dy,
-            pert_scale,
             use_perturbation.then_some(&progress.exhaustion),
             self.exact_rotation_rad,
         );

@@ -1055,7 +1055,7 @@ fn all_32_formulas_aux_eval_matches_scalar_iter_counts_and_perturbation_aux() {
         None,
     )
     .unwrap();
-    let pe = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 1.0, 200, 256.0, None);
+    let pe = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 200, 256.0, None);
     let se = FormulaEvaluator::MandelFast(MandelbrotEvaluator::new(
         MandelbrotConfig {
             max_iterations: 200,
@@ -1143,7 +1143,7 @@ fn distance_estimation_accuracy_perturbation_parity_and_deep_zoom() {
             None,
         )
         .unwrap();
-        let pe = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 1.0, 200, 256.0, None);
+        let pe = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 200, 256.0, None);
         for (dx, dy) in [(0.35, 0.22), (0.95, 0.5), (-0.15, 0.08)] {
             let (ps, pa) = pe.evaluate_sample_with_de(dx, dy, pixel_step);
             let (ss, sa) = se.evaluate_sample_with_de(cx_f + dx, cy_f + dy, false, pixel_step);
@@ -1179,7 +1179,7 @@ fn distance_estimation_accuracy_perturbation_parity_and_deep_zoom() {
         None,
     )
     .unwrap();
-    let deep_pe = PerturbationEvaluator::new(&deep_orbit, 0.0, 0.0, 1.0, 11_763, 256.0, None);
+    let deep_pe = PerturbationEvaluator::new(&deep_orbit, 0.0, 0.0, 11_763, 256.0, None);
     let mut saw_positive = false;
     let mut saw_exterior = false;
     let mut samples_seen = Vec::new();
@@ -1884,7 +1884,6 @@ fn cooperative_reset_yields_and_matches_complete_samples_and_auxiliary_coloring(
             None,
             0.0,
             0.0,
-            1.0,
             None,
             0.13,
         );

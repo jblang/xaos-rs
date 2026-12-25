@@ -126,14 +126,14 @@ fn perturbation_matches_standard_f64_with_and_without_rebase() {
 
     // 1) Long-lived reference orbit at center.
     let good_orbit = ReferenceOrbit::compute(&origin_x, &origin_y, max_iter, 4.0);
-    let pert = PerturbationEvaluator::new(&good_orbit, 0.0, 0.0, 1.0, max_iter, 4.0, None);
+    let pert = PerturbationEvaluator::new(&good_orbit, 0.0, 0.0, max_iter, 4.0, None);
 
     // 2) Intentionally early-escaping reference orbit to stress Zhuoran rebasing.
     let bad_x = origin_x.add_f64(0.5 * span);
     let bad_y = origin_y.add_f64(0.5 * span);
     let bad_orbit = ReferenceOrbit::compute(&bad_x, &bad_y, max_iter, 4.0);
     let pert_rebase =
-        PerturbationEvaluator::new(&bad_orbit, 0.5 * span, 0.5 * span, 1.0, max_iter, 4.0, None);
+        PerturbationEvaluator::new(&bad_orbit, 0.5 * span, 0.5 * span, max_iter, 4.0, None);
 
     for iy in -8..=8 {
         let dy = iy as f64 * (span / 16.0);
@@ -171,15 +171,15 @@ fn deep_perturbation_at_1e50_and_1e200_produces_detail() {
     let cx_base = -0.7436438870371587;
     let cy_base = 0.13182590420531197;
 
-    for (span, scale, max_iter) in [
-        (1e-50_f64, 1.0_f64, 1200u32),
-        (1e-200_f64, 1e-200_f64, 1500u32),
+    for (span, max_iter) in [
+        (1e-50_f64, 1200u32),
+        (1e-200_f64, 1500u32),
     ] {
         let frac = BigFixed::required_frac_limbs(span);
         let cx = BigFixed::from_f64(cx_base, frac);
         let cy = BigFixed::from_f64(cy_base, frac);
         let orbit = ReferenceOrbit::compute(&cx, &cy, max_iter, 4.0);
-        let pert = PerturbationEvaluator::new(&orbit, 0.0, 0.0, scale, max_iter, 4.0, None);
+        let pert = PerturbationEvaluator::new(&orbit, 0.0, 0.0, max_iter, 4.0, None);
 
         let mut distinct = std::collections::HashSet::new();
         for iy in -4..=4 {
@@ -214,11 +214,11 @@ fn bla_matches_bigfixed_ground_truth_across_depths() {
     let cx_base = -0.7436438870371587;
     let cy_base = 0.13182590420531197;
 
-    for (span, scale, max_iter) in [
-        (5e-13_f64, 1.0_f64, 1500u32),
-        (1e-25_f64, 1.0_f64, 4000u32),
-        (1e-50_f64, 1.0_f64, 6000u32),
-        (1e-160_f64, 1e-160_f64, 3500u32),
+    for (span, max_iter) in [
+        (5e-13_f64, 1500u32),
+        (1e-25_f64, 4000u32),
+        (1e-50_f64, 6000u32),
+        (1e-160_f64, 3500u32),
     ] {
         let frac = BigFixed::required_frac_limbs(span);
         let cx = BigFixed::from_f64(cx_base, frac);
@@ -230,7 +230,7 @@ fn bla_matches_bigfixed_ground_truth_across_depths() {
             orbit.bla.num_levels()
         );
 
-        let pert = PerturbationEvaluator::new(&orbit, 0.0, 0.0, scale, max_iter, 4.0, None);
+        let pert = PerturbationEvaluator::new(&orbit, 0.0, 0.0, max_iter, 4.0, None);
 
         let mut mismatches = 0usize;
         for iy in -2..=2 {
@@ -292,9 +292,9 @@ fn bla_matches_non_bla_perturbation_near_minibrot_and_escaped_ref() {
         let ex_bla = ExhaustionTracker::new();
         let ex_nobla = ExhaustionTracker::new();
         let eval_bla =
-            PerturbationEvaluator::new(orbit_bla, 0.0, 0.0, 1.0, max_iter, 4.0, Some(&ex_bla));
+            PerturbationEvaluator::new(orbit_bla, 0.0, 0.0, max_iter, 4.0, Some(&ex_bla));
         let eval_nobla =
-            PerturbationEvaluator::new(orbit_nobla, 0.0, 0.0, 1.0, max_iter, 4.0, Some(&ex_nobla));
+            PerturbationEvaluator::new(orbit_nobla, 0.0, 0.0, max_iter, 4.0, Some(&ex_nobla));
 
         for iy in -4..=4 {
             let dy = iy as f64 * (span / 8.0);
@@ -349,7 +349,7 @@ fn bla_and_partial_rebase_match_bigfixed_on_period3_needle() {
             "expected BLA tree with >= 4 levels at span={span:e}"
         );
 
-        let pert = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 1.0, max_iter, 256.0, None);
+        let pert = PerturbationEvaluator::new(&orbit, 0.0, 0.0, max_iter, 256.0, None);
         let step = span / 4.0;
         let mut mismatches = 0usize;
 
@@ -1149,30 +1149,29 @@ fn perturbation_and_bla_match_bigfixed_for_multibrots_mbar_burningship_and_julia
         cx: f64,
         cy: f64,
         span: f64,
-        scale: f64,
         max_iter: u32,
         bailout_sq: f64,
     }
 
     let cases = [
         // Multibrots (conformal BLA)
-        Case { label: "mandel3-1e25", formula: FormulaId::Mandel3, mode_julia: None, cx: -0.5, cy: 0.45, span: 1e-25, scale: 1.0, max_iter: 400, bailout_sq: 256.0 },
-        Case { label: "mandel3-1e160", formula: FormulaId::Mandel3, mode_julia: None, cx: -0.5, cy: 0.45, span: 1e-160, scale: 1e-160, max_iter: 400, bailout_sq: 256.0 },
-        Case { label: "mandel4-1e22", formula: FormulaId::Mandel4, mode_julia: None, cx: 0.4, cy: 0.55, span: 1e-22, scale: 1.0, max_iter: 350, bailout_sq: 256.0 },
-        Case { label: "mandel5-1e22", formula: FormulaId::Mandel5, mode_julia: None, cx: 0.35, cy: 0.55, span: 1e-22, scale: 1.0, max_iter: 350, bailout_sq: 256.0 },
-        Case { label: "mandel6-1e22", formula: FormulaId::Mandel6, mode_julia: None, cx: 0.4, cy: 0.5, span: 1e-22, scale: 1.0, max_iter: 350, bailout_sq: 256.0 },
-        Case { label: "mandel9-1e22", formula: FormulaId::Mandel9, mode_julia: None, cx: 0.5, cy: 0.4, span: 1e-22, scale: 1.0, max_iter: 350, bailout_sq: 256.0 },
+        Case { label: "mandel3-1e25", formula: FormulaId::Mandel3, mode_julia: None, cx: -0.5, cy: 0.45, span: 1e-25, max_iter: 400, bailout_sq: 256.0 },
+        Case { label: "mandel3-1e160", formula: FormulaId::Mandel3, mode_julia: None, cx: -0.5, cy: 0.45, span: 1e-160, max_iter: 400, bailout_sq: 256.0 },
+        Case { label: "mandel4-1e22", formula: FormulaId::Mandel4, mode_julia: None, cx: 0.4, cy: 0.55, span: 1e-22, max_iter: 350, bailout_sq: 256.0 },
+        Case { label: "mandel5-1e22", formula: FormulaId::Mandel5, mode_julia: None, cx: 0.35, cy: 0.55, span: 1e-22, max_iter: 350, bailout_sq: 256.0 },
+        Case { label: "mandel6-1e22", formula: FormulaId::Mandel6, mode_julia: None, cx: 0.4, cy: 0.5, span: 1e-22, max_iter: 350, bailout_sq: 256.0 },
+        Case { label: "mandel9-1e22", formula: FormulaId::Mandel9, mode_julia: None, cx: 0.5, cy: 0.4, span: 1e-22, max_iter: 350, bailout_sq: 256.0 },
         // Non-conformal real Jacobian BLA
-        Case { label: "mbar-1e25", formula: FormulaId::Mbar, mode_julia: None, cx: -0.75, cy: 0.2, span: 1e-25, scale: 1.0, max_iter: 400, bailout_sq: 256.0 },
-        Case { label: "mbar-1e160", formula: FormulaId::Mbar, mode_julia: None, cx: -0.75, cy: 0.2, span: 1e-160, scale: 1e-160, max_iter: 400, bailout_sq: 256.0 },
-        Case { label: "burningship-1e25", formula: FormulaId::BurningShip, mode_julia: None, cx: -1.755, cy: -0.025, span: 1e-25, scale: 1.0, max_iter: 400, bailout_sq: 256.0 },
-        Case { label: "burningship-1e160", formula: FormulaId::BurningShip, mode_julia: None, cx: -1.755, cy: -0.025, span: 1e-160, scale: 1e-160, max_iter: 400, bailout_sq: 256.0 },
+        Case { label: "mbar-1e25", formula: FormulaId::Mbar, mode_julia: None, cx: -0.75, cy: 0.2, span: 1e-25, max_iter: 400, bailout_sq: 256.0 },
+        Case { label: "mbar-1e160", formula: FormulaId::Mbar, mode_julia: None, cx: -0.75, cy: 0.2, span: 1e-160, max_iter: 400, bailout_sq: 256.0 },
+        Case { label: "burningship-1e25", formula: FormulaId::BurningShip, mode_julia: None, cx: -1.755, cy: -0.025, span: 1e-25, max_iter: 400, bailout_sq: 256.0 },
+        Case { label: "burningship-1e160", formula: FormulaId::BurningShip, mode_julia: None, cx: -1.755, cy: -0.025, span: 1e-160, max_iter: 400, bailout_sq: 256.0 },
         // Deep Julia sets (dc = 0)
-        Case { label: "julia-mandel-1e25", formula: FormulaId::Mandel, mode_julia: Some((-0.7, 0.27015)), cx: 0.1, cy: 0.2, span: 1e-25, scale: 1.0, max_iter: 400, bailout_sq: 256.0 },
-        Case { label: "julia-mandel-1e160", formula: FormulaId::Mandel, mode_julia: Some((-0.7, 0.27015)), cx: 0.1, cy: 0.2, span: 1e-160, scale: 1e-160, max_iter: 400, bailout_sq: 256.0 },
-        Case { label: "julia-mandel3-1e25", formula: FormulaId::Mandel3, mode_julia: Some((-0.4, 0.5)), cx: 0.15, cy: 0.15, span: 1e-25, scale: 1.0, max_iter: 350, bailout_sq: 256.0 },
-        Case { label: "julia-mbar-1e25", formula: FormulaId::Mbar, mode_julia: Some((-0.5, 0.4)), cx: 0.1, cy: 0.1, span: 1e-25, scale: 1.0, max_iter: 350, bailout_sq: 256.0 },
-        Case { label: "julia-burningship-1e25", formula: FormulaId::BurningShip, mode_julia: Some((-0.6, -0.5)), cx: 0.1, cy: -0.1, span: 1e-25, scale: 1.0, max_iter: 350, bailout_sq: 256.0 },
+        Case { label: "julia-mandel-1e25", formula: FormulaId::Mandel, mode_julia: Some((-0.7, 0.27015)), cx: 0.1, cy: 0.2, span: 1e-25, max_iter: 400, bailout_sq: 256.0 },
+        Case { label: "julia-mandel-1e160", formula: FormulaId::Mandel, mode_julia: Some((-0.7, 0.27015)), cx: 0.1, cy: 0.2, span: 1e-160, max_iter: 400, bailout_sq: 256.0 },
+        Case { label: "julia-mandel3-1e25", formula: FormulaId::Mandel3, mode_julia: Some((-0.4, 0.5)), cx: 0.15, cy: 0.15, span: 1e-25, max_iter: 350, bailout_sq: 256.0 },
+        Case { label: "julia-mbar-1e25", formula: FormulaId::Mbar, mode_julia: Some((-0.5, 0.4)), cx: 0.1, cy: 0.1, span: 1e-25, max_iter: 350, bailout_sq: 256.0 },
+        Case { label: "julia-burningship-1e25", formula: FormulaId::BurningShip, mode_julia: Some((-0.6, -0.5)), cx: 0.1, cy: -0.1, span: 1e-25, max_iter: 350, bailout_sq: 256.0 },
     ];
 
     for c in cases {
@@ -1215,8 +1214,8 @@ fn perturbation_and_bla_match_bigfixed_for_multibrots_mbar_burningship_and_julia
             );
         }
 
-        let eval_bla = PerturbationEvaluator::new(&orbit_bla, 0.0, 0.0, c.scale, c.max_iter, c.bailout_sq, None);
-        let eval_nobla = PerturbationEvaluator::new(&orbit_nobla, 0.0, 0.0, c.scale, c.max_iter, c.bailout_sq, None);
+        let eval_bla = PerturbationEvaluator::new(&orbit_bla, 0.0, 0.0, c.max_iter, c.bailout_sq, None);
+        let eval_nobla = PerturbationEvaluator::new(&orbit_nobla, 0.0, 0.0, c.max_iter, c.bailout_sq, None);
 
         let step = c.span / 4.0;
         let mut mismatches = 0usize;
@@ -1273,7 +1272,7 @@ fn burning_ship_diffabs_handles_all_sign_combinations_and_fold_axes() {
             None,
         )
         .unwrap();
-        let pert = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 1.0, max_iter, 256.0, None);
+        let pert = PerturbationEvaluator::new(&orbit, 0.0, 0.0, max_iter, 256.0, None);
         for iy in -2..=2 {
             let dy = iy as f64 * (span * 0.4);
             let py = cy.add_f64(dy);
@@ -1507,8 +1506,7 @@ fn phase1_julia_rebase_and_unexhausted_continuation_and_nan_lane() {
             None,
         )
         .unwrap();
-        let scale = if span < 1e-130 { span } else { 1.0 };
-        let eval = PerturbationEvaluator::new(&orbit, 0.0, 0.0, scale, 250, 4.0, None);
+        let eval = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 250, 4.0, None);
         let palette = TrueColorPalette::xaos_default();
         let spec = FractalSpec {
             formula: FormulaId::Mandel.into(),
@@ -1547,7 +1545,7 @@ fn phase1_julia_rebase_and_unexhausted_continuation_and_nan_lane() {
         None,
     )
     .unwrap();
-    let eval = PerturbationEvaluator::new(&short_orbit, 0.0, 0.0, 1.0, 120, 4.0, None);
+    let eval = PerturbationEvaluator::new(&short_orbit, 0.0, 0.0, 120, 4.0, None);
     let s = eval.evaluate_sample(0.6, 0.0);
     assert!(!s.is_interior(), "expected escaping Julia pixel beyond short unescaped orbit");
 
@@ -1555,7 +1553,7 @@ fn phase1_julia_rebase_and_unexhausted_continuation_and_nan_lane() {
     let c_re = BigFixed::from_f64(-0.75, 4);
     let c_im = BigFixed::from_f64(0.0, 4);
     let orbit = ReferenceOrbit::compute(&c_re, &c_im, 100, 4.0);
-    let eval = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 1.0, 100, 4.0, None);
+    let eval = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 100, 4.0, None);
     let out = eval.evaluate_4_samples([f64::NAN, 0.0, 1e-6, -1e-6], [0.0, 0.0, 0.0, 0.0]);
     assert!(out[0].is_interior() || out[0].iter <= 100);
     assert!(out[1].is_interior());
@@ -1612,8 +1610,8 @@ fn phase1_deep_zoom_1e200_general_formulas_match_bigfixed() {
         )
         .unwrap();
         let orbit_nobla = orbit_bla.clone_without_bla();
-        let eval_bla = PerturbationEvaluator::new(&orbit_bla, 0.0, 0.0, span, 300, 4.0, None);
-        let eval_nobla = PerturbationEvaluator::new(&orbit_nobla, 0.0, 0.0, span, 300, 4.0, None);
+        let eval_bla = PerturbationEvaluator::new(&orbit_bla, 0.0, 0.0, 300, 4.0, None);
+        let eval_nobla = PerturbationEvaluator::new(&orbit_nobla, 0.0, 0.0, 300, 4.0, None);
         let spec = FractalSpec {
             formula: fid.into(),
             mode: FractalMode::Parameter,
@@ -1754,24 +1752,14 @@ fn pass2_phase1_orbit_extend_landing_and_mandel9_overflow() {
 
 #[test]
 fn pass2_phase1_deep_de_and_julia_mandel9_de_stay_valid() {
-    // 1. Deep-zoom DE across escaped reference ref_max & unscaled/rescaled boundary matches scalar.
+    // 1. Deep-zoom DE across the end of an escaped reference has the count of a plain sample.
     let cx = BigFixed::from_decimal_str("-0.75", 10).unwrap();
     let cy = BigFixed::from_decimal_str("0.1", 10).unwrap();
     let orbit = ReferenceOrbit::compute(&cx, &cy, 80, 256.0);
-    let eval_scaled = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 1e-150, 80, 256.0, None);
-    let eval_unscaled = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 1.0, 80, 256.0, None);
-    let (s1, a1) = eval_scaled.evaluate_sample_with_de(1e-150, 2e-150, 1e-152);
-    let (s2, a2) = eval_unscaled.evaluate_sample_with_de(1e-150, 2e-150, 1e-152);
-    assert_eq!(s1.iter, s2.iter);
-    if !s1.is_interior() && a1.dist_est > 0.0 && a2.dist_est > 0.0 {
-        let ratio = (a1.dist_est as f64) / (a2.dist_est as f64);
-        assert!(
-            ratio > 0.5 && ratio < 2.0,
-            "rescaled vs unscaled DE diverged: scaled={}, unscaled={}",
-            a1.dist_est,
-            a2.dist_est
-        );
-    }
+    let eval = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 80, 256.0, None);
+    let (sample, aux) = eval.evaluate_sample_with_de(1e-150, 2e-150, 1e-152);
+    assert_eq!(sample.iter, eval.evaluate_sample(1e-150, 2e-150).iter);
+    assert!(aux.dist_est.is_finite() && aux.dist_est >= 0.0);
 
     // 2. Deep Mandel9 Julia DE at span = 1e-220 stays finite and non-zero for an escaping pixel
     //    starting near (but not exactly on) the critical point z = 0.
@@ -1790,7 +1778,7 @@ fn pass2_phase1_deep_de_and_julia_mandel9_de_stay_valid() {
         None,
     )
     .unwrap();
-    let j_eval = PerturbationEvaluator::new(&j_orbit, 0.0, 0.0, 1e-220, 200, 256.0, None);
+    let j_eval = PerturbationEvaluator::new(&j_orbit, 0.0, 0.0, 200, 256.0, None);
     let (js, ja) = j_eval.evaluate_sample_with_de(1e-220, 0.0, 1e-222);
     assert!(!js.is_interior(), "expected Mandel9 Julia pixel to escape");
     assert!(
@@ -1805,7 +1793,7 @@ fn pass2_phase1_evaluate_4_samples_nan_lane_matches_scalar() {
     let cx = BigFixed::from_f64(-0.75, 4);
     let cy = BigFixed::from_f64(0.1, 4);
     let orbit = ReferenceOrbit::compute(&cx, &cy, 64, 4.0);
-    let eval = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 1.0, 64, 4.0, None);
+    let eval = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 64, 4.0, None);
     for nan_lane in 0..4 {
         let mut dx = [0.01_f64; 4];
         dx[nan_lane] = f64::NAN;
@@ -1917,8 +1905,7 @@ fn pass2_phase5_evaluate_4_samples_general_const_matches_scalar() {
                     pf, &mode, &cx, &cy, 150, 256.0, None,
                 )
                 .unwrap();
-                let scale = if span < 1e-130 { span } else { 1.0 };
-                let eval = PerturbationEvaluator::new(&orbit, 0.0, 0.0, scale, 150, 256.0, None);
+                let eval = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 150, 256.0, None);
                 let dx = [-span, -0.3 * span, 0.0, 0.7 * span];
                 let dy = [0.2 * span, -0.4 * span, 0.0, 0.5 * span];
                 let out4 = eval.evaluate_4_samples(dx, dy);
@@ -1948,7 +1935,7 @@ fn pass2_phase5_evaluate_4_samples_general_const_matches_scalar() {
 }
 
 #[test]
-fn rescaled_4wide_matches_scalar_mixed_packets_and_nan_lanes() {
+fn deep_4wide_matches_scalar_mixed_packets_and_nan_lanes() {
     let span = 1e-180;
     let frac = BigFixed::required_frac_limbs(span);
     let cx = BigFixed::from_decimal_str(
@@ -1963,11 +1950,11 @@ fn rescaled_4wide_matches_scalar_mixed_packets_and_nan_lanes() {
     .unwrap();
 
     // Test Mandel with an early-escaping reference orbit to stress mixed escaping,
-    // rebasing, unscaled promotion, and interior lanes.
+    // rebasing, and interior lanes.
     let esc_x = cx.add_f64(1e-100);
     let esc_y = cy.add_f64(1e-100);
     let orbit = ReferenceOrbit::compute(&esc_x, &esc_y, 800, 256.0);
-    let eval = PerturbationEvaluator::new(&orbit, 0.0, 0.0, span, 800, 256.0, None);
+    let eval = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 800, 256.0, None);
     let packets: [([f64; 4], [f64; 4]); 3] = [
         (
             [-1e-180, 0.0, 1e-100, 1e-180],
@@ -1986,22 +1973,22 @@ fn rescaled_4wide_matches_scalar_mixed_packets_and_nan_lanes() {
         let got = eval.evaluate_4_samples(dx, dy);
         for lane in 0..4 {
             let exp = eval.evaluate_sample(dx[lane], dy[lane]);
-            assert_eq!(got[lane].iter, exp.iter, "mixed rescaled iter mismatch lane={lane}");
+            assert_eq!(got[lane].iter, exp.iter, "mixed deep iter mismatch lane={lane}");
             if !exp.is_interior() {
                 assert!((got[lane].smooth_frac - exp.smooth_frac).abs() < 1e-5);
             }
         }
     }
 
-    // NaN propagation in each lane at scale = 1e-180.
+    // NaN propagation in each lane at 1e-180.
     let deep_orbit = ReferenceOrbit::compute(&cx, &cy, 300, 256.0);
-    let deep_eval = PerturbationEvaluator::new(&deep_orbit, 0.0, 0.0, span, 300, 256.0, None);
+    let deep_eval = PerturbationEvaluator::new(&deep_orbit, 0.0, 0.0, 300, 256.0, None);
     for nan_lane in 0..4 {
         let mut dx = [0.0, 1e-181, -1e-181, 2e-181];
         let dy = [0.0, 0.0, 1e-181, -1e-181];
         dx[nan_lane] = f64::NAN;
         let got = deep_eval.evaluate_4_samples(dx, dy);
-        assert_eq!(got[nan_lane].iter, 0, "NaN in rescaled lane {nan_lane} must escape at iter 0");
+        assert_eq!(got[nan_lane].iter, 0, "NaN in deep lane {nan_lane} must escape at iter 0");
         for lane in 0..4 {
             if lane != nan_lane {
                 let exp = deep_eval.evaluate_sample(dx[lane], dy[lane]);
@@ -2036,7 +2023,7 @@ fn rescaled_4wide_matches_scalar_mixed_packets_and_nan_lanes() {
         let rx = BigFixed::from_f64(rx_f, frac);
         let ry = BigFixed::from_f64(ry_f, frac);
         let orb = ReferenceOrbit::compute_for_formula(pf, &mode, &rx, &ry, 300, 256.0, None).unwrap();
-        let ev = PerturbationEvaluator::new(&orb, 0.0, 0.0, span, 300, 256.0, None);
+        let ev = PerturbationEvaluator::new(&orb, 0.0, 0.0, 300, 256.0, None);
         let dx = [-1e-180, 0.0, 1e-100, 2e-180];
         let dy = [0.5e-180, -0.5e-180, 0.0, 1e-180];
         let got = ev.evaluate_4_samples(dx, dy);

@@ -325,7 +325,8 @@ The deep zoom of user formulas never rescales and matches exact arithmetic down 
 - **Speed at `1e-180`:** four points take 30% less time on average and one point 9% less. The exception is a Burning Ship view where all points escape in about 23 steps: 10% more for four points. "Rescaled 4-wide (1e-180)" goes from 63 to 85 Mpix/s. Whole frames are level.
 - **Failed on the way:** without the code that handed points back to the rescaled loop, one Burning Ship point took 42% longer, at `1e-40` too. Marking the rebase as cold didn't help. Giving the rebase its own step and `continue` did.
 - **Lines:** `perturbation.rs` went from 2,857 to 1,546.
-- **Left over:** the engine still passes a `scale` that nothing uses, and `bla.rs` keeps `find_rescaled` for the frozen copy of the old loops. Both go next, with the copy.
+- **The view scale is gone too:** the engine, the orbit worker and the exporter passed a `scale` that nothing used any more.
+- **Left over:** `bla.rs` keeps `find_rescaled` for the frozen copy of the old loops. Both go next.
 
 ### One skip-table design
 
