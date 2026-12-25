@@ -104,25 +104,25 @@ IDs match the `shortname` strings accepted by saved positions and `xaos.selectFo
 
 | ID | Display Name | Category | Default Mode (Seed) | Default $R^2$ | Perturb + BLA | Analytic DE | `btrace` | Periodicity | Smooth Mode |
 | --- | --- | --- | --- | --- | :---: | :---: | :---: | :---: | --- |
-| `mandel` | Mandelbrot | Multibrot | Param | `256` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $2$ |
-| `mandel3` | Mandelbrot³ | Multibrot | Param | `256` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $3$ |
-| `mandel4` | Mandelbrot⁴ | Multibrot | Param | `256` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $4$ |
-| `mandel5` | Mandelbrot⁵ | Multibrot | Param | `256` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $5$ |
-| `mandel6` | Mandelbrot⁶ | Multibrot | Param | `256` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $6$ |
-| `mandel9` | Mandelbrot⁹ | Multibrot | Param | `256` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $9$ |
-| `burningship` | Burning Ship | Multibrot | Param | `256` | Yes ($\mathbb{R}^{2\times 2}$) | No | No | Yes | Degree $2$ |
+| `mandel` | Mandelbrot | Multibrot | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $2$ |
+| `mandel3` | Mandelbrot³ | Multibrot | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $3$ |
+| `mandel4` | Mandelbrot⁴ | Multibrot | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $4$ |
+| `mandel5` | Mandelbrot⁵ | Multibrot | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $5$ |
+| `mandel6` | Mandelbrot⁶ | Multibrot | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $6$ |
+| `mandel9` | Mandelbrot⁹ | Multibrot | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $9$ |
+| `burningship` | Burning Ship | Multibrot | Param | `4` | Yes ($\mathbb{R}^{2\times 2}$) | No | No | Yes | Degree $2$ |
 | `newton` | Newton ($z^3 - 1$) | Newton | Param | `4` | No | No | No | No | Log-ratio |
 | `newton4` | Newton ($z^4 - 1$) | Newton | Param | `4` | No | No | No | No | Log-ratio |
 | `barnsley` | Barnsley 1 | Barnsley | Julia ($-0.6 + 1.1i$) | `4` | No | No | No | No | Log-ratio |
 | `barnsley2` | Barnsley 2 | Barnsley | Julia ($-0.6 + 1.1i$) | `4` | No | No | No | No | Log-ratio |
 | `barnsley3` | Barnsley 3 | Barnsley | Julia ($0.4i$) | `4` | No | No | No | No | Log-ratio |
 | `symbarn` | Symmetric Barnsley | Barnsley | Julia ($1.3 + 1.3i$) | `4` (scaled) | No | No | No | No | Log-ratio |
-| `mbar` | Mandelbar | Classic | Param | `256` | Yes ($\mathbb{R}^{2\times 2}$) | No | No | Yes | Degree $2$ |
+| `mbar` | Mandelbar | Classic | Param | `4` | Yes ($\mathbb{R}^{2\times 2}$) | No | No | Yes | Degree $2$ |
 | `mlambda` | Lambda | Classic | Julia ($0.5$) | `4` | No | No | No | No | Log-ratio |
-| `phoenix` | Phoenix | Classic | Julia ($0.56667 - 0.5i$) | `256` | No | No | No | Yes | Log-ratio |
-| `manowar` | Manowar | Classic | Param | `256` | No | No | No | No | Log-ratio |
-| `spider` | Spider | Classic | Param | `256` | No | No | No | No | Log-ratio |
-| `octo` | Octo | Classic | Param | `256` | No | No | No | No | Log-ratio |
+| `phoenix` | Phoenix | Classic | Julia ($0.56667 - 0.5i$) | `4` | No | No | No | Yes | Log-ratio |
+| `manowar` | Manowar | Classic | Param | `4` | No | No | No | No | Log-ratio |
+| `spider` | Spider | Classic | Param | `4` | No | No | No | No | Log-ratio |
+| `octo` | Octo | Classic | Param | `4` | No | No | No | No | Log-ratio |
 | `trice` | Triceratops | Classic | Param | `4` | No | No | No | Yes | Log-ratio |
 | `catseye` | Catseye | Classic | Param | `4` | No | No | No | Yes | Log-ratio |
 | `magnet` | Magnet 1 | Classic | Param | `4` | No | No | No | Yes | Log-ratio |
