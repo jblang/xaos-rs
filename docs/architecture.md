@@ -92,8 +92,8 @@ The [plan](plans/complete/user-formula-compiler.md) covers native code and faste
 | [formula.rs](../crates/xaos-core/src/fractal/formula.rs) | `Formula`, which is a built-in `FormulaId` or a shared `UserFormula`, with its metadata. |
 | [kernels/user.rs](../crates/xaos-core/src/fractal/kernels/user.rs) | `UserKernel`, which gives user formulas the interfaces of the built-in kernels. |
 | [kernels/mod.rs](../crates/xaos-core/src/fractal/kernels/mod.rs) | `FormulaEvaluator` static dispatch, `KernelParams` and `PeriodTracker`. |
-| [kernels/lanes.rs](../crates/xaos-core/src/fractal/kernels/lanes.rs) | One loop, generic over the formula, the number of points and the output, used by `Mbar`, `Mlambda` and `Trice`. |
-| [kernels/multibrot.rs](../crates/xaos-core/src/fractal/kernels/multibrot.rs) | `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `BurningShip`. Each family file has its own scalar and four-lane runners for formulas that don't use `lanes.rs`. |
+| [kernels/lanes.rs](../crates/xaos-core/src/fractal/kernels/lanes.rs) | One loop, generic over the formula, the number of points and the output, used by every formula except the multibrots, `BurningShip` and `Manowar`. A formula implements the `Step` trait. |
+| [kernels/multibrot.rs](../crates/xaos-core/src/fractal/kernels/multibrot.rs) | `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `BurningShip`. They have their own loops for one and four points. |
 | [kernels/classic.rs](../crates/xaos-core/src/fractal/kernels/classic.rs) | `Mbar`, `Mlambda`, `Trice`, `Manowar`, `Spider`, `Phoenix`, `Octo`, `Beryl`, `Catseye`, `Magnet`, `Magnet2`. |
 | [kernels/barnsley.rs](../crates/xaos-core/src/fractal/kernels/barnsley.rs) | `Barnsley`, `Barnsley2`, `Barnsley3`, `Symbarn`. |
 | [kernels/newton.rs](../crates/xaos-core/src/fractal/kernels/newton.rs) | Convergent root finders `Newton`, `Newton4`. |

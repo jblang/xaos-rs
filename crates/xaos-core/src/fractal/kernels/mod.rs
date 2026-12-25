@@ -46,6 +46,36 @@ pub use user::UserKernel;
 
 use super::{Formula, FormulaId, FractalMode, FractalSpec, MandelbrotEvaluator};
 
+/// Evaluates `$run` with `$F` as the type of the formula `$id` in the shared loop (`lanes.rs`).
+/// This is the only list of those formulas.
+macro_rules! shared_formula {
+    ($id:expr, $F:ident => $run:expr) => {
+        $crate::fractal::kernels::shared_formula!(@list $id, $F => $run;
+            barnsley: Barnsley Barnsley2 Barnsley3 Symbarn;
+            classic: Beryl Catseye Magnet Magnet2 Mbar Mlambda Octo Phoenix Spider Trice;
+            geometric: Carpet Carpet4 Circle7 Clock Goldsier Hornflake Koch Sier;
+            newton: Newton Newton4;
+        )
+    };
+    (@list $id:expr, $F:ident => $run:expr; $($family:ident: $($name:ident)+;)+) => {
+        match $id {
+            $($(FormulaId::$name => {
+                type $F = $crate::fractal::kernels::$family::$name;
+                $run
+            })+)+
+            FormulaId::Mandel
+            | FormulaId::Mandel3
+            | FormulaId::Mandel4
+            | FormulaId::Mandel5
+            | FormulaId::Mandel6
+            | FormulaId::Mandel9
+            | FormulaId::BurningShip
+            | FormulaId::Manowar => unreachable!("has a loop of its own"),
+        }
+    };
+}
+use shared_formula;
+
 /// Immutable parameters shared across scalar and 4-wide formula kernel loops.
 #[derive(Clone, Copy, Debug)]
 pub struct KernelParams {
@@ -262,34 +292,8 @@ impl<'a> FormulaEvaluator<'a> {
                     | FormulaId::Mandel6
                     | FormulaId::Mandel9
                     | FormulaId::BurningShip => multibrot::eval_scalar(p, x, y, use_peri),
-                    // Newton
-                    FormulaId::Newton | FormulaId::Newton4 => newton::eval_scalar(p, x, y),
-                    // Barnsley
-                    FormulaId::Barnsley
-                    | FormulaId::Barnsley2
-                    | FormulaId::Barnsley3
-                    | FormulaId::Symbarn => barnsley::eval_scalar(p, x, y),
-                    // Classic / Rational
-                    FormulaId::Octo
-                    | FormulaId::Phoenix
-                    | FormulaId::Magnet
-                    | FormulaId::Magnet2
-                    | FormulaId::Trice
-                    | FormulaId::Catseye
-                    | FormulaId::Mbar
-                    | FormulaId::Mlambda
-                    | FormulaId::Manowar
-                    | FormulaId::Spider
-                    | FormulaId::Beryl => classic::eval_scalar(p, x, y, use_peri),
-                    // Geometric / IFS
-                    FormulaId::Sier
-                    | FormulaId::Goldsier
-                    | FormulaId::Carpet
-                    | FormulaId::Carpet4
-                    | FormulaId::Koch
-                    | FormulaId::Hornflake
-                    | FormulaId::Circle7
-                    | FormulaId::Clock => geometric::eval_scalar(p, x, y),
+                    FormulaId::Manowar => classic::eval_manowar(p, x, y),
+                    id => shared_formula!(id, F => lanes::samples::<F, 1>(p, [x], [y], use_peri)[0]),
                 }
             }
         }
@@ -406,34 +410,8 @@ impl<'a> FormulaEvaluator<'a> {
                     | FormulaId::Mandel6
                     | FormulaId::Mandel9
                     | FormulaId::BurningShip => multibrot::eval_4(p, x, y, use_peri),
-                    // Newton
-                    FormulaId::Newton | FormulaId::Newton4 => newton::eval_4(p, x, y),
-                    // Barnsley
-                    FormulaId::Barnsley
-                    | FormulaId::Barnsley2
-                    | FormulaId::Barnsley3
-                    | FormulaId::Symbarn => barnsley::eval_4(p, x, y),
-                    // Classic / Rational
-                    FormulaId::Octo
-                    | FormulaId::Phoenix
-                    | FormulaId::Magnet
-                    | FormulaId::Magnet2
-                    | FormulaId::Trice
-                    | FormulaId::Catseye
-                    | FormulaId::Mbar
-                    | FormulaId::Mlambda
-                    | FormulaId::Manowar
-                    | FormulaId::Spider
-                    | FormulaId::Beryl => classic::eval_4(p, x, y, use_peri),
-                    // Geometric / IFS
-                    FormulaId::Sier
-                    | FormulaId::Goldsier
-                    | FormulaId::Carpet
-                    | FormulaId::Carpet4
-                    | FormulaId::Koch
-                    | FormulaId::Hornflake
-                    | FormulaId::Circle7
-                    | FormulaId::Clock => geometric::eval_4(p, x, y),
+                    FormulaId::Manowar => classic::eval_manowar_4(p, x, y),
+                    id => shared_formula!(id, F => lanes::samples::<F, 4>(p, x, y, use_peri)),
                 }
             }
         }

@@ -24,7 +24,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! One loop for one point or several, shared by the formulas that implement [`Orbit`].
+//! One loop for one point or several, shared by the formulas that implement [`Step`].
 //!
 //! The compiler makes a separate copy of [`run`] for each formula, number of points and kind of
 //! output, so a formula is written once and nothing is chosen inside the loop.
@@ -35,180 +35,312 @@ use crate::palette::{AuxSample, FractalSample};
 
 use super::{auxiliary::pack_aux, KernelParams, PeriodTracker};
 
-/// The orbit of one point.
-pub(super) trait Orbit: Copy {
-    fn start(p: &KernelParams, x: f64, y: f64) -> Self;
-    /// Whether the orbit takes another step.
-    fn is_inside(&self, p: &KernelParams) -> bool;
-    fn step(&mut self);
-    /// The sample of an orbit that left after `steps` steps.
-    fn escaped(&self, p: &KernelParams, steps: u32) -> FractalSample;
-    /// The current `z`, then the parameter.
-    fn point(&self) -> [f64; 4];
-}
-
-/// Evaluates `N` points.
-#[inline(always)]
-pub(super) fn samples<O: Orbit, const N: usize>(
-    p: &KernelParams,
-    x: [f64; N],
-    y: [f64; N],
-    use_peri: bool,
-) -> [FractalSample; N] {
-    run::<O, N, _>(p, x, y, use_peri, |sample, _| sample)
-}
-
-/// Evaluates `N` points and also returns where their orbits ended.
-#[inline(always)]
-pub(super) fn samples_with_aux<O: Orbit, const N: usize>(
-    p: &KernelParams,
-    x: [f64; N],
-    y: [f64; N],
-    use_peri: bool,
-) -> [(FractalSample, AuxSample); N] {
-    run::<O, N, _>(p, x, y, use_peri, |sample, orbit| {
-        let [zr, zi, pr, pi] = orbit.point();
-        (sample, pack_aux(zr, zi, pr, pi))
-    })
-}
-
-/// Steps all points together until the first one leaves, then finishes each alone.
-#[inline(always)]
-fn run<O: Orbit, const N: usize, R: Copy + Default>(
-    p: &KernelParams,
-    x: [f64; N],
-    y: [f64; N],
-    use_peri: bool,
-    result: impl Fn(FractalSample, &O) -> R + Copy,
-) -> [R; N] {
-    // Loops, because `map` and `from_fn` aren't inlined here, and passing each orbit through
-    // memory is slower.
-    let mut out = [R::default(); N];
-    if N == 1 || use_peri {
-        // Cycle detection has to look at each orbit alone.
-        for lane in 0..N {
-            let orbit = O::start(p, x[lane], y[lane]);
-            out[lane] = finish(p, orbit, p.max_iterations, use_peri, result);
-        }
-        return out;
-    }
-    let mut orbits: [O; N] = std::array::from_fn(|lane| O::start(p, x[lane], y[lane]));
-    let mut rem = p.max_iterations;
-    while rem > 0 && orbits.iter().all(|orbit| orbit.is_inside(p)) {
-        for orbit in &mut orbits {
-            orbit.step();
-        }
-        rem -= 1;
-    }
-    for lane in 0..N {
-        out[lane] = finish(p, orbits[lane], rem, false, result);
-    }
-    out
-}
-
-#[inline(always)]
-fn finish<O: Orbit, R>(
-    p: &KernelParams,
-    mut orbit: O,
-    mut rem: u32,
-    use_peri: bool,
-    result: impl Fn(FractalSample, &O) -> R,
-) -> R {
-    if use_peri {
-        let [zr, zi, ..] = orbit.point();
-        let mut tracker = PeriodTracker::new(zr, zi, p.periodicity_tolerance);
-        while orbit.is_inside(p) && rem > 0 {
-            orbit.step();
-            rem -= 1;
-            let [zr, zi, ..] = orbit.point();
-            if tracker.check_and_update(zr, zi) {
-                return result(FractalSample::interior(), &orbit);
-            }
-        }
-    } else {
-        while orbit.is_inside(p) && rem > 0 {
-            orbit.step();
-            rem -= 1;
-        }
-    }
-    let sample = if rem == 0 {
-        FractalSample::interior()
-    } else {
-        orbit.escaped(p, p.max_iterations - rem)
-    };
-    result(sample, &orbit)
-}
-
-/// A formula whose next `z` depends only on `z` and the parameter.
+/// What is particular to a formula. The defaults suit `z = f(z, p)` with a bailout on `|z|`.
 pub(super) trait Step: Copy {
-    /// Starts at the parameter and uses the starting `z` as the parameter, as XaoS does.
-    const SWAPS_START: bool = false;
-    /// Smooths by `log(log|z|)`, as for `z^2 + c`, and not by the ratio of the last two sizes.
-    const SMOOTHS_BY_LOG: bool = false;
-    /// The next `z`.
-    fn next(orbit: &Simple<Self>) -> (f64, f64);
+    /// Keeps four orbits as one array per variable, and not as an array of orbits. Which one is
+    /// faster depends on how the compiler pairs the numbers, so it has to be measured.
+    const BY_VARIABLE: bool = false;
+    /// Whether the formula uses the squares in the orbit or [`mag`](Self::mag).
+    const HAS_SIZE: bool = true;
+    /// Whether [`next`](Self::next) can return `None`.
+    const CAN_FAIL: bool = false;
+
+    /// The first `z` and parameter `[zr, zi, pr, pi]`, from those that XaoS passes to a formula.
+    #[inline(always)]
+    fn start(point: [f64; 4]) -> [f64; 4] {
+        point
+    }
+
+    /// The first value of [`Orbit::memory`].
+    #[inline(always)]
+    fn memory(_start: [f64; 4]) -> [f64; 3] {
+        [0.0; 3]
+    }
+
+    /// Points where this is false count as inside without a single step.
+    #[inline(always)]
+    fn is_defined(_o: &Orbit<Self>) -> bool {
+        true
+    }
+
+    /// The size that is compared with the bailout and used for smoothing.
+    #[inline(always)]
+    fn mag(o: &Orbit<Self>) -> f64 {
+        o.rp + o.ip
+    }
+
+    /// Whether the orbit takes another step.
+    #[inline(always)]
+    fn is_inside(o: &Orbit<Self>, p: &KernelParams) -> bool {
+        Self::mag(o) < p.bailout_sq
+    }
+
+    /// Whether cycle detection looks at the `z` after a step.
+    #[inline(always)]
+    fn can_repeat(_o: &Orbit<Self>, _p: &KernelParams) -> bool {
+        true
+    }
+
+    /// Returns the next `z` and updates the memory, or returns `None` at a pole and changes
+    /// nothing.
+    fn next(o: &mut Orbit<Self>) -> Option<(f64, f64)>;
+
+    /// The sample of an orbit that left after `steps` steps.
+    #[inline(always)]
+    fn escaped(o: &Orbit<Self>, p: &KernelParams, steps: u32) -> FractalSample {
+        FractalSample::exterior_smooth_ratio(steps, o.prev_mag, Self::mag(o), p.bailout_sq)
+    }
+
+    /// The sample of an orbit that reached a pole after `steps` steps.
+    #[inline(always)]
+    fn failed(_p: &KernelParams, _steps: u32) -> FractalSample {
+        FractalSample::interior()
+    }
+
+    /// The last `z` as colorings see it.
+    #[inline(always)]
+    fn last_z(o: &Orbit<Self>, _p: &KernelParams) -> (f64, f64) {
+        (o.zr, o.zi)
+    }
 }
 
-/// The [`Orbit`] of a formula that implements [`Step`].
+/// Whether `1 / value` is out of reach.
+#[inline(always)]
+pub(super) fn is_pole(value: f64) -> bool {
+    value <= 1e-30 || !value.is_finite()
+}
+
+/// The orbit of one point. The compiler drops what a formula doesn't use.
 #[derive(Clone, Copy)]
-pub(super) struct Simple<F> {
+pub(super) struct Orbit<F> {
     pub zr: f64,
     pub zi: f64,
     /// `zr` squared.
     pub rp: f64,
     /// `zi` squared.
     pub ip: f64,
-    prev_mag: f64,
+    /// [`Step::mag`] before the last step.
+    pub prev_mag: f64,
     pub pr: f64,
     pub pi: f64,
+    /// What the formula keeps besides `z` and the parameter, if anything.
+    pub memory: [f64; 3],
     formula: PhantomData<F>,
 }
 
-impl<F: Step> Orbit for Simple<F> {
+impl<F: Step> Orbit<F> {
     #[inline(always)]
     fn start(p: &KernelParams, x: f64, y: f64) -> Self {
-        let (mut zr, mut zi, mut pr, mut pi) = p.init_zp(x, y);
-        if F::SWAPS_START {
-            (zr, zi, pr, pi) = (pr, pi, zr, zi);
+        let (zr, zi, pr, pi) = p.init_zp(x, y);
+        let start = F::start([zr, zi, pr, pi]);
+        let [zr, zi, pr, pi] = start;
+        let mut orbit = Self {
+            zr,
+            zi,
+            rp: zr * zr,
+            ip: zi * zi,
+            prev_mag: 0.0,
+            pr,
+            pi,
+            memory: F::memory(start),
+            formula: PhantomData,
+        };
+        if F::HAS_SIZE {
+            orbit.prev_mag = F::mag(&orbit);
         }
-        let (rp, ip) = (zr * zr, zi * zi);
-        Self {
+        orbit
+    }
+
+    /// Takes a step, or returns false at a pole.
+    #[inline(always)]
+    fn step(&mut self) -> bool {
+        let mag = if F::HAS_SIZE { F::mag(self) } else { 0.0 };
+        let Some((zr, zi)) = F::next(self) else {
+            return false;
+        };
+        self.prev_mag = mag;
+        (self.zr, self.zi) = (zr, zi);
+        if F::HAS_SIZE {
+            self.rp = zr * zr;
+            self.ip = zi * zi;
+        }
+        true
+    }
+}
+
+const WORDS: usize = 10;
+
+/// `N` orbits, with one array for each number of their state. An array of orbits is slower for
+/// some formulas, because the compiler then pairs `z.re` with `z.im` and not point with point.
+#[derive(Clone, Copy)]
+struct Group<const N: usize>([[f64; N]; WORDS]);
+
+impl<const N: usize> Group<N> {
+    #[inline(always)]
+    fn get<F: Step>(&self, lane: usize) -> Orbit<F> {
+        let mut words = [0.0; WORDS];
+        for (word, lanes) in words.iter_mut().zip(&self.0) {
+            *word = lanes[lane];
+        }
+        let [zr, zi, rp, ip, prev_mag, pr, pi, a, b, c] = words;
+        Orbit {
             zr,
             zi,
             rp,
             ip,
-            prev_mag: rp + ip,
+            prev_mag,
             pr,
             pi,
+            memory: [a, b, c],
             formula: PhantomData,
         }
     }
 
     #[inline(always)]
-    fn is_inside(&self, p: &KernelParams) -> bool {
-        self.rp + self.ip < p.bailout_sq
-    }
-
-    #[inline(always)]
-    fn step(&mut self) {
-        self.prev_mag = self.rp + self.ip;
-        (self.zr, self.zi) = F::next(self);
-        self.rp = self.zr * self.zr;
-        self.ip = self.zi * self.zi;
-    }
-
-    #[inline(always)]
-    fn escaped(&self, p: &KernelParams, steps: u32) -> FractalSample {
-        let mag = self.rp + self.ip;
-        if F::SMOOTHS_BY_LOG {
-            FractalSample::exterior_smooth_with_log(steps, mag, p.log_bailout)
-        } else {
-            FractalSample::exterior_smooth_ratio(steps, self.prev_mag, mag, p.bailout_sq)
+    fn set<F: Step>(&mut self, lane: usize, o: Orbit<F>) {
+        let [a, b, c] = o.memory;
+        let words = [o.zr, o.zi, o.rp, o.ip, o.prev_mag, o.pr, o.pi, a, b, c];
+        for (lanes, word) in self.0.iter_mut().zip(words) {
+            lanes[lane] = word;
         }
     }
+}
 
-    #[inline(always)]
-    fn point(&self) -> [f64; 4] {
-        [self.zr, self.zi, self.pr, self.pi]
+/// Evaluates `N` points.
+#[inline]
+pub(super) fn samples<F: Step, const N: usize>(
+    p: &KernelParams,
+    x: [f64; N],
+    y: [f64; N],
+    use_peri: bool,
+) -> [FractalSample; N] {
+    run::<F, N, _>(p, x, y, use_peri, |sample, _| sample)
+}
+
+/// Evaluates `N` points and also returns where their orbits ended.
+#[inline]
+pub(super) fn samples_with_aux<F: Step, const N: usize>(
+    p: &KernelParams,
+    x: [f64; N],
+    y: [f64; N],
+    use_peri: bool,
+) -> [(FractalSample, AuxSample); N] {
+    run::<F, N, _>(p, x, y, use_peri, |sample, orbit| {
+        let (zr, zi) = F::last_z(orbit, p);
+        (sample, pack_aux(zr, zi, orbit.pr, orbit.pi))
+    })
+}
+
+/// Steps all points together until the first one leaves, then finishes each alone.
+#[inline(always)]
+fn run<F: Step, const N: usize, R: Copy + Default>(
+    p: &KernelParams,
+    x: [f64; N],
+    y: [f64; N],
+    use_peri: bool,
+    result: impl Fn(FractalSample, &Orbit<F>) -> R + Copy,
+) -> [R; N] {
+    // Loops with an index, because `map`, `from_fn` and `into_iter` pass each orbit through memory,
+    // which is slower.
+    let mut out = [R::default(); N];
+    // Cycle detection has to look at each orbit alone.
+    if N > 1 && !use_peri {
+        let mut orbits: [Orbit<F>; N] =
+            std::array::from_fn(|lane| Orbit::start(p, x[lane], y[lane]));
+        if orbits.iter().all(F::is_defined) {
+            let mut rem = p.max_iterations;
+            if F::BY_VARIABLE {
+                let mut group = Group([[0.0; N]; WORDS]);
+                for (lane, orbit) in orbits.iter().enumerate() {
+                    group.set(lane, *orbit);
+                }
+                while rem > 0
+                    && (0..N).fold(true, |all, lane| all & F::is_inside(&group.get(lane), p))
+                {
+                    let mut next = group;
+                    let mut ok = true;
+                    for lane in 0..N {
+                        let mut orbit: Orbit<F> = group.get(lane);
+                        ok &= orbit.step();
+                        next.set(lane, orbit);
+                    }
+                    if F::CAN_FAIL && !ok {
+                        break;
+                    }
+                    group = next;
+                    rem -= 1;
+                }
+                for (lane, out) in out.iter_mut().enumerate() {
+                    *out = finish(p, group.get(lane), rem, false, result);
+                }
+                return out;
+            }
+            while rem > 0 && orbits.iter().all(|orbit| F::is_inside(orbit, p)) {
+                if F::CAN_FAIL {
+                    let mut next = orbits;
+                    let mut ok = true;
+                    for orbit in &mut next {
+                        ok &= orbit.step();
+                    }
+                    if !ok {
+                        break;
+                    }
+                    orbits = next;
+                } else {
+                    for orbit in &mut orbits {
+                        orbit.step();
+                    }
+                }
+                rem -= 1;
+            }
+            for lane in 0..N {
+                out[lane] = finish(p, orbits[lane], rem, false, result);
+            }
+            return out;
+        }
     }
+    for lane in 0..N {
+        let orbit = Orbit::start(p, x[lane], y[lane]);
+        out[lane] = if F::is_defined(&orbit) {
+            finish(p, orbit, p.max_iterations, use_peri, result)
+        } else {
+            result(FractalSample::interior(), &orbit)
+        };
+    }
+    out
+}
+
+#[inline(always)]
+fn finish<F: Step, R>(
+    p: &KernelParams,
+    mut orbit: Orbit<F>,
+    mut rem: u32,
+    use_peri: bool,
+    result: impl Fn(FractalSample, &Orbit<F>) -> R,
+) -> R {
+    if use_peri {
+        let mut tracker = PeriodTracker::new(orbit.zr, orbit.zi, p.periodicity_tolerance);
+        while F::is_inside(&orbit, p) && rem > 0 {
+            if !orbit.step() {
+                return result(F::failed(p, p.max_iterations - rem), &orbit);
+            }
+            rem -= 1;
+            if F::can_repeat(&orbit, p) && tracker.check_and_update(orbit.zr, orbit.zi) {
+                return result(FractalSample::interior(), &orbit);
+            }
+        }
+    } else {
+        while F::is_inside(&orbit, p) && rem > 0 {
+            if !orbit.step() {
+                return result(F::failed(p, p.max_iterations - rem), &orbit);
+            }
+            rem -= 1;
+        }
+    }
+    let sample = if rem == 0 {
+        FractalSample::interior()
+    } else {
+        F::escaped(&orbit, p, p.max_iterations - rem)
+    };
+    result(sample, &orbit)
 }

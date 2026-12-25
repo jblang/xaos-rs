@@ -29,59 +29,109 @@
 
 use crate::palette::FractalSample;
 
-use super::{FormulaId, KernelParams};
+use super::lanes::{Orbit, Step};
+use super::KernelParams;
+
+/// These formulas have no size to smooth by.
+macro_rules! counts_steps {
+    () => {
+        const HAS_SIZE: bool = false;
+
+        #[inline(always)]
+        fn escaped(_o: &Orbit<Self>, _p: &KernelParams, steps: u32) -> FractalSample {
+            FractalSample::exterior_discrete(steps)
+        }
+    };
+}
+
+// Steps with branches change `o` in place. With local variables the compiler turns the branches
+// into selections and calculates every case, which is slower for all but `Carpet`.
 
 // ---------------------------------------------------------------------------
 // Sierpinski & Golden Sierpinski
 // ---------------------------------------------------------------------------
 
 #[inline(always)]
-fn init_sier(mut zr: f64, mut zi: f64, mut pr: f64, mut pi: f64) -> (f64, f64, f64, f64) {
+fn start_sier([mut zr, mut zi, mut pr, mut pi]: [f64; 4]) -> [f64; 4] {
     if zr == pr && zi == pi {
         pr = 0.5;
         pi = 0.866_025_4;
     }
-    if pi < 0.0 {
-        pi = -pi;
-    }
+    pi = pi.abs();
     if (pi * zr - pr * zi) < 0.0 || zi < 0.0 {
         zr = 2.0 * pr + 2.0;
         zi = 2.0 * pi;
     }
-    (zr, zi, pr, pi)
+    [zr, zi, pr, pi]
 }
 
 #[inline(always)]
-fn btest_sier(zr: f64, zi: f64, pr: f64, pi: f64) -> bool {
-    (pi * zr + (1.0 - pr) * zi) < pi
+fn is_in_triangle<F>(o: &Orbit<F>) -> bool {
+    (o.pi * o.zr + (1.0 - o.pr) * o.zi) < o.pi
 }
 
-#[inline(always)]
-fn step_sier(zr: &mut f64, zi: &mut f64, pr: f64, pi: f64) {
-    *zr *= 2.0;
-    *zi *= 2.0;
-    if (pi * *zr - pr * *zi) > pi {
-        *zr -= 1.0;
+#[derive(Clone, Copy)]
+pub(super) struct Sier;
+
+impl Step for Sier {
+    counts_steps!();
+
+    #[inline(always)]
+    fn start([zr, zi, pr, pi]: [f64; 4]) -> [f64; 4] {
+        start_sier([zr, zi, pr, pi])
     }
-    if *zi > pi {
-        *zi -= pi;
-        *zr -= pr;
+
+    #[inline(always)]
+    fn is_inside(o: &Orbit<Self>, _p: &KernelParams) -> bool {
+        is_in_triangle(o)
+    }
+
+    #[inline(always)]
+    fn next(o: &mut Orbit<Self>) -> Option<(f64, f64)> {
+        o.zr *= 2.0;
+        o.zi *= 2.0;
+        if (o.pi * o.zr - o.pr * o.zi) > o.pi {
+            o.zr -= 1.0;
+        }
+        if o.zi > o.pi {
+            o.zi -= o.pi;
+            o.zr -= o.pr;
+        }
+        Some((o.zr, o.zi))
     }
 }
 
-#[inline(always)]
-fn step_goldsier(zr: &mut f64, zi: &mut f64, pr: f64, pi: f64) {
-    #[allow(clippy::approx_constant)] // XaoS 7-digit literal for exact parity
-    const PHI: f64 = 1.618_033_9;
-    const INV_PHI: f64 = 0.618_033_9;
-    *zr *= PHI;
-    *zi *= PHI;
-    if (pi * *zr - pr * *zi) > pi * INV_PHI {
-        *zr -= INV_PHI;
+#[derive(Clone, Copy)]
+pub(super) struct Goldsier;
+
+impl Step for Goldsier {
+    counts_steps!();
+
+    #[inline(always)]
+    fn start([zr, zi, pr, pi]: [f64; 4]) -> [f64; 4] {
+        start_sier([zr, zi, pr, pi])
     }
-    if *zi > pi * INV_PHI {
-        *zi -= pi * INV_PHI;
-        *zr -= pr * INV_PHI;
+
+    #[inline(always)]
+    fn is_inside(o: &Orbit<Self>, _p: &KernelParams) -> bool {
+        is_in_triangle(o)
+    }
+
+    #[inline(always)]
+    fn next(o: &mut Orbit<Self>) -> Option<(f64, f64)> {
+        #[allow(clippy::approx_constant)] // XaoS 7-digit literal for exact parity
+        const PHI: f64 = 1.618_033_9;
+        const INV_PHI: f64 = 0.618_033_9;
+        o.zr *= PHI;
+        o.zi *= PHI;
+        if (o.pi * o.zr - o.pr * o.zi) > o.pi * INV_PHI {
+            o.zr -= INV_PHI;
+        }
+        if o.zi > o.pi * INV_PHI {
+            o.zi -= o.pi * INV_PHI;
+            o.zr -= o.pr * INV_PHI;
+        }
+        Some((o.zr, o.zi))
     }
 }
 
@@ -90,13 +140,7 @@ fn step_goldsier(zr: &mut f64, zi: &mut f64, pr: f64, pi: f64) {
 // ---------------------------------------------------------------------------
 
 #[inline(always)]
-fn init_carpet(
-    mut zr: f64,
-    mut zi: f64,
-    mut pr: f64,
-    mut pi: f64,
-    frac: f64,
-) -> (f64, f64, f64, f64) {
+fn start_carpet([mut zr, mut zi, mut pr, mut pi]: [f64; 4], frac: f64) -> [f64; 4] {
     if zr == pr && zi == pi {
         pr = 1.0;
         pi = 1.0;
@@ -107,52 +151,77 @@ fn init_carpet(
         zr = pr * frac;
         zi = pi * frac;
     }
-    (zr, zi, pr, pi)
+    [zr, zi, pr, pi]
 }
 
-#[inline(always)]
-fn btest_carpet(zr: f64, zi: f64, pr: f64, pi: f64) -> bool {
-    zr < pr / 3.0 || zr > 2.0 * pr / 3.0 || zi < pi / 3.0 || zi > 2.0 * pi / 3.0
-}
+#[derive(Clone, Copy)]
+pub(super) struct Carpet;
 
-#[inline(always)]
-fn step_carpet(zr: &mut f64, zi: &mut f64, pr: f64, pi: f64) {
-    *zr *= 3.0;
-    *zi *= 3.0;
-    if *zr > 2.0 * pr {
-        *zr -= 2.0 * pr;
-    } else if *zr > pr {
-        *zr -= pr;
+impl Step for Carpet {
+    counts_steps!();
+
+    #[inline(always)]
+    fn start([zr, zi, pr, pi]: [f64; 4]) -> [f64; 4] {
+        start_carpet([zr, zi, pr, pi], 0.5)
     }
-    if *zi > 2.0 * pi {
-        *zi -= 2.0 * pi;
-    } else if *zi > pi {
-        *zi -= pi;
+
+    #[inline(always)]
+    fn is_inside(o: &Orbit<Self>, _p: &KernelParams) -> bool {
+        o.zr < o.pr / 3.0 || o.zr > 2.0 * o.pr / 3.0 || o.zi < o.pi / 3.0 || o.zi > 2.0 * o.pi / 3.0
+    }
+
+    #[inline(always)]
+    fn next(o: &mut Orbit<Self>) -> Option<(f64, f64)> {
+        let (mut zr, mut zi) = (o.zr * 3.0, o.zi * 3.0);
+        if zr > 2.0 * o.pr {
+            zr -= 2.0 * o.pr;
+        } else if zr > o.pr {
+            zr -= o.pr;
+        }
+        if zi > 2.0 * o.pi {
+            zi -= 2.0 * o.pi;
+        } else if zi > o.pi {
+            zi -= o.pi;
+        }
+        Some((zr, zi))
     }
 }
 
+/// Moves `z` back by 3, 2 or 1 times `size`. The loop keeps the branches, which are easy to predict
+/// here; a chain of `if`s becomes selections and takes twice as long.
 #[inline(always)]
-fn btest_carpet4(zr: f64, zi: f64, pr: f64, pi: f64) -> bool {
-    zr < pr * 0.25 || zr > pr * 0.75 || zi < pi * 0.25 || zi > pi * 0.75
+fn wrap4(z: &mut f64, size: f64) {
+    for part in [3.0, 2.0, 1.0] {
+        if *z > part * size {
+            *z -= part * size;
+            break;
+        }
+    }
 }
 
-#[inline(always)]
-fn step_carpet4(zr: &mut f64, zi: &mut f64, pr: f64, pi: f64) {
-    *zr *= 4.0;
-    *zi *= 4.0;
-    if *zr > 3.0 * pr {
-        *zr -= 3.0 * pr;
-    } else if *zr > 2.0 * pr {
-        *zr -= 2.0 * pr;
-    } else if *zr > pr {
-        *zr -= pr;
+#[derive(Clone, Copy)]
+pub(super) struct Carpet4;
+
+impl Step for Carpet4 {
+    counts_steps!();
+
+    #[inline(always)]
+    fn start([zr, zi, pr, pi]: [f64; 4]) -> [f64; 4] {
+        start_carpet([zr, zi, pr, pi], 0.25)
     }
-    if *zi > 3.0 * pi {
-        *zi -= 3.0 * pi;
-    } else if *zi > 2.0 * pi {
-        *zi -= 2.0 * pi;
-    } else if *zi > pi {
-        *zi -= pi;
+
+    #[inline(always)]
+    fn is_inside(o: &Orbit<Self>, _p: &KernelParams) -> bool {
+        o.zr < o.pr * 0.25 || o.zr > o.pr * 0.75 || o.zi < o.pi * 0.25 || o.zi > o.pi * 0.75
+    }
+
+    #[inline(always)]
+    fn next(o: &mut Orbit<Self>) -> Option<(f64, f64)> {
+        o.zr *= 4.0;
+        o.zi *= 4.0;
+        wrap4(&mut o.zr, o.pr);
+        wrap4(&mut o.zi, o.pi);
+        Some((o.zr, o.zi))
     }
 }
 
@@ -160,38 +229,46 @@ fn step_carpet4(zr: &mut f64, zi: &mut f64, pr: f64, pi: f64) {
 // Koch Snowflake
 // ---------------------------------------------------------------------------
 
-#[inline(always)]
-fn btest_koch(zr: f64, zi: f64, _pr: f64, _pi: f64) -> bool {
-    const SQRT3_2: f64 = 0.866_025_403_8;
-    let a = 1.5 * zr + SQRT3_2 * zi;
-    let b = SQRT3_2 * zi - 1.5 * zr;
-    (a > SQRT3_2 || b > SQRT3_2 || zi < -0.5) && (a < -SQRT3_2 || b < -SQRT3_2 || zi > 0.5)
-}
+#[derive(Clone, Copy)]
+pub(super) struct Koch;
 
-#[inline(always)]
-fn step_koch(zr: &mut f64, zi: &mut f64, _pr: f64, _pi: f64) {
-    const INV_SQRT3: f64 = 0.288_675_134_6;
-    const SQRT3: f64 = 1.732_050_808;
-    *zr *= 3.0;
-    *zi *= 3.0;
-    if (INV_SQRT3 * *zi - 0.5 * *zr) > 0.0 {
-        if (INV_SQRT3 * *zi + 0.5 * *zr) > 0.0 {
-            *zi -= 2.0;
-        } else if *zi > 0.0 {
-            *zr += SQRT3;
-            *zi -= 1.0;
+impl Step for Koch {
+    counts_steps!();
+
+    #[inline(always)]
+    fn is_inside(o: &Orbit<Self>, _p: &KernelParams) -> bool {
+        const SQRT3_2: f64 = 0.866_025_403_8;
+        let a = 1.5 * o.zr + SQRT3_2 * o.zi;
+        let b = SQRT3_2 * o.zi - 1.5 * o.zr;
+        (a > SQRT3_2 || b > SQRT3_2 || o.zi < -0.5) && (a < -SQRT3_2 || b < -SQRT3_2 || o.zi > 0.5)
+    }
+
+    #[inline(always)]
+    fn next(o: &mut Orbit<Self>) -> Option<(f64, f64)> {
+        const INV_SQRT3: f64 = 0.288_675_134_6;
+        const SQRT3: f64 = 1.732_050_808;
+        o.zr *= 3.0;
+        o.zi *= 3.0;
+        if (INV_SQRT3 * o.zi - 0.5 * o.zr) > 0.0 {
+            if (INV_SQRT3 * o.zi + 0.5 * o.zr) > 0.0 {
+                o.zi -= 2.0;
+            } else if o.zi > 0.0 {
+                o.zr += SQRT3;
+                o.zi -= 1.0;
+            } else {
+                o.zr += SQRT3;
+                o.zi += 1.0;
+            }
+        } else if (INV_SQRT3 * o.zi + 0.5 * o.zr) < 0.0 {
+            o.zi += 2.0;
+        } else if o.zi > 0.0 {
+            o.zr -= SQRT3;
+            o.zi -= 1.0;
         } else {
-            *zr += SQRT3;
-            *zi += 1.0;
+            o.zr -= SQRT3;
+            o.zi += 1.0;
         }
-    } else if (INV_SQRT3 * *zi + 0.5 * *zr) < 0.0 {
-        *zi += 2.0;
-    } else if *zi > 0.0 {
-        *zr -= SQRT3;
-        *zi -= 1.0;
-    } else {
-        *zr -= SQRT3;
-        *zi += 1.0;
+        Some((o.zr, o.zi))
     }
 }
 
@@ -199,265 +276,123 @@ fn step_koch(zr: &mut f64, zi: &mut f64, _pr: f64, _pi: f64) {
 // Spidron Hornflake
 // ---------------------------------------------------------------------------
 
-#[inline(always)]
-fn btest_hornflake(zr: f64, zi: f64, _pr: f64, _pi: f64) -> bool {
-    !(zr < 0.0 && zi > 0.0 && (-zr + 1.732_050_808 * zi) < 1.732_050_808)
-}
+#[derive(Clone, Copy)]
+pub(super) struct Hornflake;
 
-#[inline(always)]
-fn step_hornflake(zr: &mut f64, zi: &mut f64, _pr: f64, _pi: f64) {
-    let z1 = 1.5 * *zr - 0.866 + 0.866 * *zi;
-    *zi = -1.5 + 1.5 * *zi - 0.866 * *zr;
-    *zr = z1;
+impl Step for Hornflake {
+    counts_steps!();
+
+    #[inline(always)]
+    fn start([_, _, pr, pi]: [f64; 4]) -> [f64; 4] {
+        [pr, pi.abs(), pr, pi.abs()]
+    }
+
+    #[inline(always)]
+    fn is_inside(o: &Orbit<Self>, _p: &KernelParams) -> bool {
+        !(o.zr < 0.0 && o.zi > 0.0 && (-o.zr + 1.732_050_808 * o.zi) < 1.732_050_808)
+    }
+
+    #[inline(always)]
+    fn next(o: &mut Orbit<Self>) -> Option<(f64, f64)> {
+        Some((
+            1.5 * o.zr - 0.866 + 0.866 * o.zi,
+            -1.5 + 1.5 * o.zi - 0.866 * o.zr,
+        ))
+    }
 }
 
 // ---------------------------------------------------------------------------
-// Circle 7 (sequential `if`s verbatim from XaoS)
+// Circle 7 & Clock
 // ---------------------------------------------------------------------------
 
+/// Triples `z`. Then, for each circle in turn that `z` is in, measures `z` from its center. The
+/// order is that of the `if`s in XaoS, and a move can lead into a later circle.
 #[inline(always)]
-fn btest_circle7(zr: f64, zi: f64, _pr: f64, _pi: f64) -> bool {
-    zr * zr + zi * zi < 1.0
-}
-
-#[inline(always)]
-fn step_circle7(zr: &mut f64, zi: &mut f64, _pr: f64, _pi: f64) {
-    const SQRT3: f64 = 1.732_050_8;
+fn enter_circles<const N: usize>(
+    zr: &mut f64,
+    zi: &mut f64,
+    radius_sq: f64,
+    centers: [(f64, f64); N],
+) {
     *zr *= 3.0;
     *zi *= 3.0;
-    if (*zi - 2.0) * (*zi - 2.0) + *zr * *zr < 1.0 {
-        *zi -= 2.0;
-    }
-    if (*zi + 2.0) * (*zi + 2.0) + *zr * *zr < 1.0 {
-        *zi += 2.0;
-    }
-    if (*zi - 1.0) * (*zi - 1.0) + (*zr - SQRT3) * (*zr - SQRT3) < 1.0 {
-        *zi -= 1.0;
-        *zr -= SQRT3;
-    }
-    if (*zi + 1.0) * (*zi + 1.0) + (*zr - SQRT3) * (*zr - SQRT3) < 1.0 {
-        *zi += 1.0;
-        *zr -= SQRT3;
-    }
-    if (*zi - 1.0) * (*zi - 1.0) + (*zr + SQRT3) * (*zr + SQRT3) < 1.0 {
-        *zi -= 1.0;
-        *zr += SQRT3;
-    }
-    if (*zi + 1.0) * (*zi + 1.0) + (*zr + SQRT3) * (*zr + SQRT3) < 1.0 {
-        *zi += 1.0;
-        *zr += SQRT3;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Clock (sequential `if`s verbatim from XaoS)
-// ---------------------------------------------------------------------------
-
-#[inline(always)]
-fn btest_clock(zr: f64, zi: f64, _pr: f64, _pi: f64) -> bool {
-    zr * zr + zi * zi < 0.694_444_444_444_444_5
-}
-
-#[inline(always)]
-fn step_clock(zr: &mut f64, zi: &mut f64, _pr: f64, _pi: f64) {
-    const RD: f64 = 0.25;
-    const SQRT3: f64 = 1.732_050_807_568_877_2;
-    *zr *= 3.0;
-    *zi *= 3.0;
-    if (*zi + 2.0) * (*zi + 2.0) + *zr * *zr < RD {
-        *zi += 2.0;
-    }
-    if (*zi + SQRT3) * (*zi + SQRT3) + (*zr + 1.0) * (*zr + 1.0) < RD {
-        *zi += SQRT3;
-        *zr += 1.0;
-    }
-    if (*zi + 1.0) * (*zi + 1.0) + (*zr + SQRT3) * (*zr + SQRT3) < RD {
-        *zi += 1.0;
-        *zr += SQRT3;
-    }
-    if (*zr + 2.0) * (*zr + 2.0) + *zi * *zi < RD {
-        *zr += 2.0;
-    }
-    if (*zi - 1.0) * (*zi - 1.0) + (*zr + SQRT3) * (*zr + SQRT3) < RD {
-        *zi -= 1.0;
-        *zr += SQRT3;
-    }
-    if (*zi - SQRT3) * (*zi - SQRT3) + (*zr + 1.0) * (*zr + 1.0) < RD {
-        *zi -= SQRT3;
-        *zr += 1.0;
-    }
-    if (*zi - 2.0) * (*zi - 2.0) + *zr * *zr < RD {
-        *zi -= 2.0;
-    }
-    if (*zi - SQRT3) * (*zi - SQRT3) + (*zr - 1.0) * (*zr - 1.0) < RD {
-        *zi -= SQRT3;
-        *zr -= 1.0;
-    }
-    if (*zi - 1.0) * (*zi - 1.0) + (*zr - SQRT3) * (*zr - SQRT3) < RD {
-        *zi -= 1.0;
-        *zr -= SQRT3;
-    }
-    if (*zr - 2.0) * (*zr - 2.0) + *zi * *zi < RD {
-        *zr -= 2.0;
-    }
-    if (*zi + 1.0) * (*zi + 1.0) + (*zr - SQRT3) * (*zr - SQRT3) < RD {
-        *zi += 1.0;
-        *zr -= SQRT3;
-    }
-    if (*zi + SQRT3) * (*zi + SQRT3) + (*zr - 1.0) * (*zr - 1.0) < RD {
-        *zi += SQRT3;
-        *zr -= 1.0;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Generic scalar & 4-wide lockstep runners
-// ---------------------------------------------------------------------------
-
-#[inline(always)]
-#[allow(clippy::too_many_arguments)]
-fn finish_geo<B, S>(
-    max_iter: u32,
-    mut zr: f64,
-    mut zi: f64,
-    pr: f64,
-    pi: f64,
-    mut rem: u32,
-    btest: B,
-    step: S,
-) -> FractalSample
-where
-    B: Fn(f64, f64, f64, f64) -> bool,
-    S: Fn(&mut f64, &mut f64, f64, f64),
-{
-    while btest(zr, zi, pr, pi) && rem > 0 {
-        step(&mut zr, &mut zi, pr, pi);
-        rem -= 1;
-    }
-    if rem == 0 {
-        FractalSample::interior()
-    } else {
-        FractalSample::exterior_discrete(max_iter - rem)
-    }
-}
-
-#[inline(always)]
-fn run_geo_4<I, B, S>(
-    p: &KernelParams,
-    x: [f64; 4],
-    y: [f64; 4],
-    init: I,
-    btest: B,
-    step: S,
-) -> [FractalSample; 4]
-where
-    I: Fn(f64, f64, f64, f64) -> (f64, f64, f64, f64) + Copy,
-    B: Fn(f64, f64, f64, f64) -> bool + Copy,
-    S: Fn(&mut f64, &mut f64, f64, f64) + Copy,
-{
-    let (z0r, z0i, p0r, p0i) = p.init_zp_4(x, y);
-    let mut zr = [0.0_f64; 4];
-    let mut zi = [0.0_f64; 4];
-    let mut pr = [0.0_f64; 4];
-    let mut pi = [0.0_f64; 4];
-    for lane in 0..4 {
-        let (a, b, c, d) = init(z0r[lane], z0i[lane], p0r[lane], p0i[lane]);
-        zr[lane] = a;
-        zi[lane] = b;
-        pr[lane] = c;
-        pi[lane] = d;
-    }
-
-    let mut rem = p.max_iterations;
-    while rem > 0
-        && btest(zr[0], zi[0], pr[0], pi[0])
-        && btest(zr[1], zi[1], pr[1], pi[1])
-        && btest(zr[2], zi[2], pr[2], pi[2])
-        && btest(zr[3], zi[3], pr[3], pi[3])
-    {
-        for lane in 0..4 {
-            step(&mut zr[lane], &mut zi[lane], pr[lane], pi[lane]);
+    for (re, im) in centers {
+        if (*zi - im) * (*zi - im) + (*zr - re) * (*zr - re) < radius_sq {
+            *zr -= re;
+            *zi -= im;
         }
-        rem -= 1;
-    }
-
-    [
-        finish_geo(p.max_iterations, zr[0], zi[0], pr[0], pi[0], rem, btest, step),
-        finish_geo(p.max_iterations, zr[1], zi[1], pr[1], pi[1], rem, btest, step),
-        finish_geo(p.max_iterations, zr[2], zi[2], pr[2], pi[2], rem, btest, step),
-        finish_geo(p.max_iterations, zr[3], zi[3], pr[3], pi[3], rem, btest, step),
-    ]
-}
-
-#[inline(always)]
-fn identity_init(zr: f64, zi: f64, pr: f64, pi: f64) -> (f64, f64, f64, f64) {
-    (zr, zi, pr, pi)
-}
-
-#[inline(always)]
-fn init_carpet3(zr: f64, zi: f64, pr: f64, pi: f64) -> (f64, f64, f64, f64) {
-    init_carpet(zr, zi, pr, pi, 0.5)
-}
-
-#[inline(always)]
-fn init_carpet4_fn(zr: f64, zi: f64, pr: f64, pi: f64) -> (f64, f64, f64, f64) {
-    init_carpet(zr, zi, pr, pi, 0.25)
-}
-
-#[inline(always)]
-fn init_hornflake(_zr: f64, _zi: f64, pr: f64, pi: f64) -> (f64, f64, f64, f64) {
-    let api = pi.abs();
-    (pr, api, pr, api)
-}
-
-#[inline]
-pub fn eval_scalar(p: &KernelParams, x: f64, y: f64) -> FractalSample {
-    let (zr, zi, pr, pi) = p.init_zp(x, y);
-    match p.formula {
-        FormulaId::Sier => {
-            let (a, b, c, d) = init_sier(zr, zi, pr, pi);
-            finish_geo(p.max_iterations, a, b, c, d, p.max_iterations, btest_sier, step_sier)
-        }
-        FormulaId::Goldsier => {
-            let (a, b, c, d) = init_sier(zr, zi, pr, pi);
-            finish_geo(p.max_iterations, a, b, c, d, p.max_iterations, btest_sier, step_goldsier)
-        }
-        FormulaId::Carpet => {
-            let (a, b, c, d) = init_carpet3(zr, zi, pr, pi);
-            finish_geo(p.max_iterations, a, b, c, d, p.max_iterations, btest_carpet, step_carpet)
-        }
-        FormulaId::Carpet4 => {
-            let (a, b, c, d) = init_carpet4_fn(zr, zi, pr, pi);
-            finish_geo(p.max_iterations, a, b, c, d, p.max_iterations, btest_carpet4, step_carpet4)
-        }
-        FormulaId::Koch => {
-            finish_geo(p.max_iterations, zr, zi, pr, pi, p.max_iterations, btest_koch, step_koch)
-        }
-        FormulaId::Hornflake => {
-            let (a, b, c, d) = init_hornflake(zr, zi, pr, pi);
-            finish_geo(p.max_iterations, a, b, c, d, p.max_iterations, btest_hornflake, step_hornflake)
-        }
-        FormulaId::Circle7 => {
-            finish_geo(p.max_iterations, zr, zi, pr, pi, p.max_iterations, btest_circle7, step_circle7)
-        }
-        FormulaId::Clock => {
-            finish_geo(p.max_iterations, zr, zi, pr, pi, p.max_iterations, btest_clock, step_clock)
-        }
-        _ => FractalSample::interior(),
     }
 }
 
-#[inline]
-pub fn eval_4(p: &KernelParams, x: [f64; 4], y: [f64; 4]) -> [FractalSample; 4] {
-    match p.formula {
-        FormulaId::Sier => run_geo_4(p, x, y, init_sier, btest_sier, step_sier),
-        FormulaId::Goldsier => run_geo_4(p, x, y, init_sier, btest_sier, step_goldsier),
-        FormulaId::Carpet => run_geo_4(p, x, y, init_carpet3, btest_carpet, step_carpet),
-        FormulaId::Carpet4 => run_geo_4(p, x, y, init_carpet4_fn, btest_carpet4, step_carpet4),
-        FormulaId::Koch => run_geo_4(p, x, y, identity_init, btest_koch, step_koch),
-        FormulaId::Hornflake => run_geo_4(p, x, y, init_hornflake, btest_hornflake, step_hornflake),
-        FormulaId::Circle7 => run_geo_4(p, x, y, identity_init, btest_circle7, step_circle7),
-        FormulaId::Clock => run_geo_4(p, x, y, identity_init, btest_clock, step_clock),
-        _ => [FractalSample::interior(); 4],
+// The two steps are functions of their own because many points leave at once. Those points would
+// otherwise pay for the registers that the step needs.
+
+#[inline(never)]
+fn step_circle7(zr: &mut f64, zi: &mut f64) {
+    const A: f64 = 1.732_050_8;
+    let centers = [
+        (0.0, 2.0),
+        (0.0, -2.0),
+        (A, 1.0),
+        (A, -1.0),
+        (-A, 1.0),
+        (-A, -1.0),
+    ];
+    enter_circles(zr, zi, 1.0, centers);
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Circle7;
+
+impl Step for Circle7 {
+    counts_steps!();
+
+    #[inline(always)]
+    fn is_inside(o: &Orbit<Self>, _p: &KernelParams) -> bool {
+        o.zr * o.zr + o.zi * o.zi < 1.0
+    }
+
+    #[inline(always)]
+    fn next(o: &mut Orbit<Self>) -> Option<(f64, f64)> {
+        step_circle7(&mut o.zr, &mut o.zi);
+        Some((o.zr, o.zi))
+    }
+}
+
+#[inline(never)]
+fn step_clock(zr: &mut f64, zi: &mut f64) {
+    const A: f64 = 1.732_050_807_568_877_2;
+    let centers = [
+        (0.0, -2.0),
+        (-1.0, -A),
+        (-A, -1.0),
+        (-2.0, 0.0),
+        (-A, 1.0),
+        (-1.0, A),
+        (0.0, 2.0),
+        (1.0, A),
+        (A, 1.0),
+        (2.0, 0.0),
+        (A, -1.0),
+        (1.0, -A),
+    ];
+    enter_circles(zr, zi, 0.25, centers);
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Clock;
+
+impl Step for Clock {
+    counts_steps!();
+
+    #[inline(always)]
+    fn is_inside(o: &Orbit<Self>, _p: &KernelParams) -> bool {
+        o.zr * o.zr + o.zi * o.zi < 0.694_444_444_444_444_5
+    }
+
+    #[inline(always)]
+    fn next(o: &mut Orbit<Self>) -> Option<(f64, f64)> {
+        step_clock(&mut o.zr, &mut o.zi);
+        Some((o.zr, o.zi))
     }
 }
