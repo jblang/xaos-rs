@@ -326,7 +326,8 @@ The deep zoom of user formulas never rescales and matches exact arithmetic down 
 - **Failed on the way:** without the code that handed points back to the rescaled loop, one Burning Ship point took 42% longer, at `1e-40` too. Marking the rebase as cold didn't help. Giving the rebase its own step and `continue` did.
 - **Lines:** `perturbation.rs` went from 2,857 to 1,546.
 - **The view scale is gone too:** the engine, the orbit worker and the exporter passed a `scale` that nothing used any more.
-- **Left over:** `bla.rs` keeps `find_rescaled` for the frozen copy of the old loops. Both go next.
+- **The frozen copy is gone,** with the comparison test, its benchmark `loop_times` and `find_rescaled` in `bla.rs`. The checks against exact arithmetic are now in `deep_zoom_tests.rs`. The copy is still in git at `4dabd6a`.
+- **Failed on the way:** removing the unused `max_r_z` field from the skip tables made whole frames at `1e-180` about 7% slower (3,012 to 2,809 fps) and at `1e-40` about 2%. The field only affected where the tables sat in memory. Aligning both tables to 64 bytes got the speed back without the field (3,055 fps).
 
 ### One skip-table design
 

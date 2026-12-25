@@ -16,8 +16,7 @@
 // the Free Software Foundation; either version 2 of the License, or
 // (at your option) any later version.
 
-//! Compares the deep-zoom loops of `perturbation.rs` with the frozen copy of the old ones in
-//! `perturbation_before.rs`. Every result must be the same to the last bit.
+//! Checks deep zooms against exact arithmetic, below the size where squares underflow `f64`.
 //!
 //! A flat view would pass with almost any loop, so each view is centered on a point that has
 //! detail around it at every depth: one whose orbit lands exactly on a cycle that repels its
@@ -27,12 +26,11 @@ use std::collections::HashSet;
 
 use crate::bigfixed::BigFixed;
 use crate::formula_compiler::UserFormula;
-use crate::palette::{AuxSample, FractalSample};
+use crate::palette::FractalSample;
 
 use super::bla::PerturbFormula;
 use super::orbit::ReferenceOrbit;
-use super::perturbation::{ExhaustionTracker, PerturbationEvaluator};
-use super::perturbation_before::PerturbationEvaluator as OldEvaluator;
+use super::perturbation::PerturbationEvaluator;
 use super::user_orbit::exact_iterations;
 use super::FractalMode;
 
@@ -159,246 +157,11 @@ fn julia_center(formula: PerturbFormula) -> (Big, Big) {
     (z, seed)
 }
 
-/// Bits to compare. The sign and payload of a NaN aren't a result.
-fn bits(v: f32) -> u32 {
-    if v.is_nan() {
-        u32::MAX
-    } else {
-        v.to_bits()
-    }
-}
-
-fn sample_bits(s: FractalSample) -> [u32; 2] {
-    [s.iter, bits(s.smooth_frac)]
-}
-
-fn aux_bits((s, a): (FractalSample, AuxSample)) -> [u32; 7] {
-    let [iter, frac] = sample_bits(s);
-    [
-        iter,
-        frac,
-        bits(a.z_re),
-        bits(a.z_im),
-        bits(a.c_re),
-        bits(a.c_im),
-        bits(a.dist_est),
-    ]
-}
-
-struct Evaluators<'a> {
-    label: String,
-    orbit: &'a ReferenceOrbit,
-    offset: Point,
-    scale: f64,
-    iterations: u32,
-    bailout_sq: f64,
-}
-
-impl Evaluators<'_> {
-    /// Runs `new` and `old` with a tracker each, and compares what they return and the point
-    /// that each tracker saw outlive the reference.
-    fn same<T: PartialEq + std::fmt::Debug>(
-        &self,
-        what: &str,
-        at: impl std::fmt::Debug,
-        new: impl Fn(&PerturbationEvaluator) -> T,
-        old: impl Fn(&OldEvaluator) -> T,
-    ) -> T {
-        let trackers = [ExhaustionTracker::new(), ExhaustionTracker::new()];
-        let new = new(&PerturbationEvaluator::new(
-            self.orbit,
-            self.offset.0,
-            self.offset.1,
-            self.iterations,
-            self.bailout_sq,
-            Some(&trackers[0]),
-        ));
-        let old = old(&OldEvaluator::new(
-            self.orbit,
-            self.offset.0,
-            self.offset.1,
-            self.scale,
-            self.iterations,
-            self.bailout_sq,
-            Some(&trackers[1]),
-        ));
-        assert_eq!(new, old, "{what} of {} at {at:?}, new and old", self.label);
-        let [new_hit, old_hit] = trackers.map(|t| t.take());
-        assert_eq!(
-            new_hit, old_hit,
-            "tracker, {what} of {} at {at:?}",
-            self.label
-        );
-        new
-    }
-
-    /// Compares all outputs at `points` and returns how many iteration counts there are.
-    fn compare(&self, points: &[Point], pixel_step: f64) -> usize {
-        let mut counts = HashSet::new();
-        for &(x, y) in points {
-            let sample = self.same(
-                "sample",
-                (x, y),
-                |e| sample_bits(e.evaluate_sample(x, y)),
-                |e| sample_bits(e.evaluate_sample(x, y)),
-            );
-            counts.insert(sample[0]);
-            // The end of the orbit in full precision. The samples keep only an `f32` of it.
-            let full = |(iter, size, outlived): (u32, f64, bool)| (iter, size.to_bits(), outlived);
-            self.same(
-                "orbit",
-                (x, y),
-                |e| full(e.trace_iterations(x, y)),
-                |e| full(e.trace_iterations(x, y)),
-            );
-            let bits = |v: f64| if v.is_nan() { u64::MAX } else { v.to_bits() };
-            let full = |(iter, re, im, outlived)| (iter, bits(re), bits(im), outlived);
-            self.same(
-                "last z",
-                (x, y),
-                |e| full(e.end_of_orbit(x, y)),
-                |e| full(e.end_of_orbit(x, y)),
-            );
-            self.same(
-                "aux",
-                (x, y),
-                |e| aux_bits(e.evaluate_sample_with_aux(x, y)),
-                |e| aux_bits(e.evaluate_sample_with_aux(x, y)),
-            );
-            self.same(
-                "distance",
-                (x, y),
-                |e| aux_bits(e.evaluate_sample_with_de(x, y, pixel_step)),
-                |e| aux_bits(e.evaluate_sample_with_de(x, y, pixel_step)),
-            );
-        }
-        // Neighbors, which mostly stay together, and points from all over the view, which don't.
-        // The last groups have a lane that isn't a number.
-        let n = points.len();
-        let group = |start: usize, stride: usize| {
-            std::array::from_fn::<Point, 4, _>(|lane| points[(start + lane * stride) % n])
-        };
-        let mut groups: Vec<_> = (0..n).step_by(4).map(|at| group(at, 1)).collect();
-        groups.extend((0..n).step_by(3).map(|at| group(at, 13)));
-        groups.extend((0..4).map(|lane| {
-            let mut points = group(lane * 5, 9);
-            points[lane].0 = f64::NAN;
-            points
-        }));
-        for points in groups {
-            let (dx, dy) = (points.map(|p| p.0), points.map(|p| p.1));
-            self.same(
-                "group",
-                points,
-                |e| e.evaluate_4_samples(dx, dy).map(sample_bits),
-                |e| e.evaluate_4_samples(dx, dy).map(sample_bits),
-            );
-        }
-        counts.len()
-    }
-}
-
 fn grid(size: f64) -> Vec<Point> {
     let at = |i: usize| (i as f64 / (SIDE / 2) as f64 - 1.0) * size;
     (0..SIDE * SIDE)
         .map(|i| (at(i % SIDE), at(i / SIDE)))
         .collect()
-}
-
-fn compare_view(formula: PerturbFormula, julia: bool, center: &Big, mode: &FractalMode, size: f64) {
-    // As in the engine, which rescales views below this size.
-    let scale = if size < 1e-130 { size } else { 1.0 };
-    let grid = grid(size);
-    let orbit = |offset: Point, iterations| {
-        ReferenceOrbit::compute_for_formula(
-            formula,
-            mode,
-            &center[0].add_f64(offset.0),
-            &center[1].add_f64(offset.1),
-            iterations,
-            256.0,
-            None,
-        )
-        .unwrap()
-    };
-    let here = (0.0, 0.0);
-    // One reference that stays inside, one that escapes like the points around it, and the same
-    // one stopped just before it escapes, which is too short for most points.
-    let inside = orbit(here, ITERATIONS);
-    let (beside, escaping) = [(0.4, -0.3), (-0.4, 0.3), (0.3, 0.4), (-0.3, -0.4)]
-        .map(|(x, y)| (x * size, y * size))
-        .into_iter()
-        .map(|offset| (offset, orbit(offset, ITERATIONS)))
-        .find(|(_, orbit)| orbit.escaped)
-        .unwrap_or_else(|| panic!("{formula:?}, julia {julia}, {size:e}: nothing escapes"));
-    let short = orbit(beside, escaping.len() as u32 - 6);
-    assert!(!short.escaped);
-    // This one ends while the points are still next to it, so the views have no detail.
-    let very_short = orbit(here, 20);
-    // Points close enough to the escaping reference to stay with it until it ends, and a few
-    // exactly on it, whose distance to it never grows out of the rescaled range.
-    let mut close: Vec<Point> = grid
-        .iter()
-        .map(|p| (beside.0 + p.0 * 1e-3, beside.1 + p.1 * 1e-3))
-        .collect();
-    close[..SIDE].fill(beside);
-    for (name, orbit, offset, iterations, bailout_sq) in [
-        ("inside", &inside, here, ITERATIONS, 256.0),
-        // The tables were made for a larger bailout, so this one never skips.
-        ("inside, no skips", &inside, here, ITERATIONS, 100.0),
-        ("inside, few iterations", &inside, here, 97, 256.0),
-        ("escaping", &escaping, beside, ITERATIONS, 256.0),
-        // With a larger bailout, points next to the reference outlive it by a step or two.
-        ("escaping, close", &escaping, beside, ITERATIONS, 1e6),
-        ("short", &short, beside, ITERATIONS, 256.0),
-        ("very short", &very_short, here, ITERATIONS, 256.0),
-    ] {
-        let evaluators = Evaluators {
-            label: format!("{formula:?}, julia {julia}, {size:e}, {name} reference"),
-            orbit,
-            offset,
-            scale,
-            iterations,
-            bailout_sq,
-        };
-        let points = if name == "escaping, close" {
-            &close
-        } else {
-            &grid
-        };
-        let counts = evaluators.compare(points, size / 4.0);
-        let flat = ["inside, few iterations", "escaping, close", "very short"].contains(&name);
-        assert!(
-            flat || counts >= 3,
-            "{}: only {counts} iteration counts",
-            evaluators.label
-        );
-    }
-}
-
-fn compare_formulas(sizes: &[f64]) {
-    std::thread::scope(|scope| {
-        for formula in FORMULAS {
-            for julia in [false, true] {
-                scope.spawn(move || {
-                    let (center, mode) = if julia {
-                        let (center, [seed_re, seed_im]) = julia_center(formula);
-                        (center, FractalMode::Julia { seed_re, seed_im })
-                    } else {
-                        (parameter_center(formula), FractalMode::Parameter)
-                    };
-                    for &size in sizes {
-                        compare_view(formula, julia, &center, &mode, size);
-                    }
-                });
-            }
-        }
-    });
-}
-
-#[test]
-fn unscaled_loops_match_the_old_ones() {
-    compare_formulas(&[1e-12, 1e-20, 1e-60, 1e-100, 1e-125]);
 }
 
 /// The number of steps until each point escapes, below the size where squares may underflow.
@@ -551,75 +314,4 @@ fn deep_returns_to_the_start_match_exact_arithmetic() {
             }
         }
     }
-}
-
-/// Prints how long the old and the new loops take. Run it with
-/// `./dev test --release -p xaos-core --lib loop_times -- --ignored --nocapture`.
-#[test]
-#[ignore = "benchmark"]
-fn loop_times() {
-    println!("ns per point, old and new: one point, last z, distance, four points");
-    for size in [1e-40, 1e-180] {
-        for formula in FORMULAS {
-            let (center, [seed_re, seed_im]) = julia_center(formula);
-            let julia = FractalMode::Julia { seed_re, seed_im };
-            time_view("julia", formula, &center, &julia, size);
-            let center = parameter_center(formula);
-            time_view("parameter", formula, &center, &FractalMode::Parameter, size);
-        }
-        // All points escape in about 23 steps, so this shows the fixed cost of each orbit. It is
-        // the view of `./dev bench full`.
-        let center = big(-1.7620394059546953, -0.02804646179722768);
-        let formula = PerturbFormula::BurningShip;
-        time_view("short", formula, &center, &FractalMode::Parameter, size);
-    }
-}
-
-fn time_view(name: &str, formula: PerturbFormula, center: &Big, mode: &FractalMode, size: f64) {
-    use std::hint::black_box;
-    use std::time::Instant;
-
-    /// Nanoseconds per point for `run`, which gets each `step`th point of each row.
-    fn time<T>(step: usize, run: impl Fn(usize, usize) -> T) -> f64 {
-        let start = Instant::now();
-        for y in 0..SIDE {
-            for x in (0..SIDE).step_by(step) {
-                black_box(run(x, y));
-            }
-        }
-        start.elapsed().as_secs_f64() * 1e9 / (SIDE * SIDE) as f64
-    }
-    const SIDE: usize = 32;
-
-    let [x, y] = center;
-    let orbit = ReferenceOrbit::compute_for_formula(formula, mode, x, y, ITERATIONS, 256.0, None);
-    let orbit = orbit.unwrap();
-    let scale = if size < 1e-130 { size } else { 1.0 };
-    let new = PerturbationEvaluator::new(&orbit, 0.0, 0.0, ITERATIONS, 256.0, None);
-    let old = OldEvaluator::new(&orbit, 0.0, 0.0, scale, ITERATIONS, 256.0, None);
-    let at = |i: usize| (i as f64 / (SIDE / 2) as f64 - 0.99) * size;
-    let four = |x: usize| std::array::from_fn(|lane| at(x + lane));
-    // The fastest of many short runs, taken in turns, so that a busy machine or a change of
-    // clock speed doesn't favor either.
-    let mut best = [f64::INFINITY; 8];
-    for _ in 0..40 {
-        let times = [
-            time(1, |x, y| old.evaluate_sample(at(x), at(y))),
-            time(1, |x, y| new.evaluate_sample(at(x), at(y))),
-            time(1, |x, y| old.evaluate_sample_with_aux(at(x), at(y))),
-            time(1, |x, y| new.evaluate_sample_with_aux(at(x), at(y))),
-            time(1, |x, y| old.evaluate_sample_with_de(at(x), at(y), size)),
-            time(1, |x, y| new.evaluate_sample_with_de(at(x), at(y), size)),
-            time(4, |x, y| old.evaluate_4_samples(four(x), [at(y); 4])),
-            time(4, |x, y| new.evaluate_4_samples(four(x), [at(y); 4])),
-        ];
-        for (best, time) in best.iter_mut().zip(times) {
-            *best = best.min(time);
-        }
-    }
-    print!("{size:e} {formula:?} {name}");
-    for [old, new] in best.as_chunks::<2>().0 {
-        print!("  {old:.1} {new:.1} ({:.2})", new / old);
-    }
-    println!();
 }

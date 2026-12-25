@@ -134,7 +134,7 @@ pub const MAX_BLA_LEVELS: usize = 24;
 /// segment of a reference orbit. The quadratic term keeps the jump valid for a much larger
 /// `|dz|` than a linear one at the same tolerance.
 ///
-/// 64 bytes (`8 × f64`); unscaled probes compute `r_z * r_z` inline.
+/// 64 bytes (`8 × f64`); probes compute `r_z * r_z` inline.
 #[derive(Clone, Copy, Debug)]
 pub struct BlaNode {
     pub a_re: f64,
@@ -143,7 +143,7 @@ pub struct BlaNode {
     pub b_im: f64,
     pub c_re: f64,
     pub c_im: f64,
-    /// Linear `|dz|` validity radius (`0.0` if invalid; squared inline for unscaled probes).
+    /// Linear `|dz|` validity radius (`0.0` if invalid; squared inline by probes).
     pub r_z: f64,
     /// Linear `|dc|` validity radius (`0.0` if invalid).
     pub r_c: f64,
@@ -164,7 +164,12 @@ impl BlaNode {
     /// Advances `dz` by this node's steps.
     #[inline(always)]
     pub fn skip(&self, dz_re: f64, dz_im: f64, dc_re: f64, dc_im: f64) -> (f64, f64) {
-        self.skip_rescaled(dz_re, dz_im, dc_re, dc_im, 1.0)
+        let ar = self.a_re + (self.c_re * dz_re - self.c_im * dz_im);
+        let ai = self.a_im + (self.c_re * dz_im + self.c_im * dz_re);
+        (
+            ar * dz_re - ai * dz_im + (self.b_re * dc_re - self.b_im * dc_im),
+            ar * dz_im + ai * dz_re + (self.b_re * dc_im + self.b_im * dc_re),
+        )
     }
 
     /// How this node's end point changes with `dz`: `A + 2 * C * dz`.
@@ -175,26 +180,6 @@ impl BlaNode {
             self.a_im + 2.0 * (self.c_re * dz_im + self.c_im * dz_re),
         )
     }
-
-    /// Advances `u = dz / scale` by this node's steps, where `delta = dc / scale`.
-    #[inline(always)]
-    pub fn skip_rescaled(
-        &self,
-        u_re: f64,
-        u_im: f64,
-        delta_re: f64,
-        delta_im: f64,
-        scale: f64,
-    ) -> (f64, f64) {
-        let dr = scale * u_re;
-        let di = scale * u_im;
-        let ar = self.a_re + (self.c_re * dr - self.c_im * di);
-        let ai = self.a_im + (self.c_re * di + self.c_im * dr);
-        (
-            ar * u_re - ai * u_im + (self.b_re * delta_re - self.b_im * delta_im),
-            ar * u_im + ai * u_re + (self.b_re * delta_im + self.b_im * delta_re),
-        )
-    }
 }
 
 /// Flat binary tree of Bilinear Approximation (BLA) maps built over a conformal [`ReferenceOrbit`].
@@ -203,6 +188,8 @@ impl BlaNode {
 /// level-0 leaves skip `Z_0 = 0`, aligning `ref_idx = 1` (and post-rebase landing) to every
 /// power-of-2 skip level. For Julia mode (`base_idx = 0`), `Z_0` is the reference pixel itself.
 #[derive(Clone, Debug)]
+// Every probe reads this. At the default alignment, whole frames at `1e-180` were about 7% slower.
+#[repr(align(64))]
 pub struct BlaTable {
     nodes: Vec<BlaNode>,
     /// `levels[lvl - 1]` stores `(offset, len)` in `nodes` for `skip_len = 1 << lvl`.
@@ -211,8 +198,6 @@ pub struct BlaTable {
     base_idx: usize,
     /// Maximum `r_z_sq` across all valid merged nodes for a single-compare fast-reject.
     pub max_r_z_sq: f64,
-    /// Maximum linear `r_z` across all valid merged nodes for rescaled fast-reject.
-    pub max_r_z: f64,
 }
 
 impl Default for BlaTable {
@@ -223,7 +208,6 @@ impl Default for BlaTable {
             num_levels: 0,
             base_idx: 0,
             max_r_z_sq: 0.0,
-            max_r_z: 0.0,
         }
     }
 }
@@ -285,7 +269,6 @@ impl BlaTable {
         let mut levels = [(0u32, 0u32); MAX_BLA_LEVELS];
         let mut num_levels = 0usize;
         let mut max_r_z_sq = 0.0_f64;
-        let mut max_r_z = 0.0_f64;
         let mut next = Vec::with_capacity(num_leaves / 2);
 
         while prev.len() >= 2 && num_levels < MAX_BLA_LEVELS {
@@ -348,9 +331,6 @@ impl BlaTable {
                 if r_z_sq > max_r_z_sq {
                     max_r_z_sq = r_z_sq;
                 }
-                if r_z > max_r_z {
-                    max_r_z = r_z;
-                }
                 any_valid = true;
                 next.push(BlaNode {
                     a_re: a[0],
@@ -380,7 +360,6 @@ impl BlaTable {
             num_levels: num_levels as u8,
             base_idx,
             max_r_z_sq,
-            max_r_z,
         }
     }
 
@@ -408,7 +387,7 @@ impl BlaTable {
         Some((m, align_lvl.min(max_skip_lvl)))
     }
 
-    /// Finds the largest valid BLA skip at `ref_idx` (<= `max_skip`) for unscaled perturbation.
+    /// Finds the largest valid BLA skip at `ref_idx` (<= `max_skip`).
     #[inline(always)]
     pub fn find_unscaled(
         &self,
@@ -426,35 +405,6 @@ impl BlaTable {
                 let rz_sq = node.r_z * node.r_z;
                 if dz_mag2 < rz_sq && dc_mag < node.r_c {
                     return Some((node, 1usize << lvl));
-                }
-            }
-            lvl -= 1;
-        }
-        None
-    }
-
-    /// Finds the largest valid BLA skip at `ref_idx` (<= `max_skip`) for rescaled perturbation
-    /// where `dz = u * scale` and `inv_s = 1.0 / scale`.
-    #[inline(always)]
-    pub fn find_rescaled(
-        &self,
-        ref_idx: usize,
-        max_skip: usize,
-        u_mag2: f64,
-        inv_s: f64,
-        dc_mag: f64,
-    ) -> Option<(&BlaNode, usize)> {
-        let (m, mut lvl) = self.max_aligned_level(ref_idx, max_skip)?;
-        while lvl >= 1 {
-            let idx = m >> lvl;
-            let (offset, len) = self.levels[lvl - 1];
-            if idx < len as usize {
-                let node = &self.nodes[offset as usize + idx];
-                if node.r_z > 0.0 && dc_mag < node.r_c {
-                    let rz_u = node.r_z * inv_s;
-                    if u_mag2 < rz_u * rz_u {
-                        return Some((node, 1usize << lvl));
-                    }
                 }
             }
             lvl -= 1;
@@ -495,7 +445,7 @@ impl RealBlaNode {
         r_c: 0.0,
     };
 
-    /// Advances `dz` by this node's steps. Works for `dz / scale` too, with `dc / scale`.
+    /// Advances `dz` by this node's steps.
     #[inline(always)]
     pub fn skip(&self, dz_re: f64, dz_im: f64, dc_re: f64, dc_im: f64) -> (f64, f64) {
         (
@@ -508,13 +458,14 @@ impl RealBlaNode {
 /// Flat binary tree of 2×2 real Jacobian BLA maps for non-conformal formulas
 /// (`Mbar` and fold-guarded `BurningShip`).
 #[derive(Clone, Debug)]
+// Aligned like `BlaTable`.
+#[repr(align(64))]
 pub struct RealBlaTable {
     nodes: Vec<RealBlaNode>,
     levels: [(u32, u32); MAX_BLA_LEVELS],
     num_levels: u8,
     base_idx: usize,
     pub max_r_z_sq: f64,
-    pub max_r_z: f64,
 }
 
 impl Default for RealBlaTable {
@@ -525,7 +476,6 @@ impl Default for RealBlaTable {
             num_levels: 0,
             base_idx: 0,
             max_r_z_sq: 0.0,
-            max_r_z: 0.0,
         }
     }
 }
@@ -608,7 +558,6 @@ impl RealBlaTable {
         let mut levels = [(0u32, 0u32); MAX_BLA_LEVELS];
         let mut num_levels = 0usize;
         let mut max_r_z_sq = 0.0_f64;
-        let mut max_r_z = 0.0_f64;
         let mut next = Vec::with_capacity(num_leaves / 2);
 
         while prev.len() >= 2 && num_levels < MAX_BLA_LEVELS {
@@ -696,9 +645,6 @@ impl RealBlaTable {
                 if r_z_sq > max_r_z_sq {
                     max_r_z_sq = r_z_sq;
                 }
-                if r_z > max_r_z {
-                    max_r_z = r_z;
-                }
                 any_valid = true;
                 next.push(RealBlaNode {
                     a00,
@@ -731,7 +677,6 @@ impl RealBlaTable {
             num_levels: num_levels as u8,
             base_idx,
             max_r_z_sq,
-            max_r_z,
         }
     }
 
@@ -775,33 +720,6 @@ impl RealBlaTable {
                 let node = &self.nodes[offset as usize + idx];
                 if dz_mag2 < node.r_z_sq && dc_mag < node.r_c {
                     return Some((node, 1usize << lvl));
-                }
-            }
-            lvl -= 1;
-        }
-        None
-    }
-
-    #[inline(always)]
-    pub fn find_rescaled(
-        &self,
-        ref_idx: usize,
-        max_skip: usize,
-        u_mag2: f64,
-        inv_s: f64,
-        dc_mag: f64,
-    ) -> Option<(&RealBlaNode, usize)> {
-        let (m, mut lvl) = self.max_aligned_level(ref_idx, max_skip)?;
-        while lvl >= 1 {
-            let idx = m >> lvl;
-            let (offset, len) = self.levels[lvl - 1];
-            if idx < len as usize {
-                let node = &self.nodes[offset as usize + idx];
-                if node.r_z > 0.0 && dc_mag < node.r_c {
-                    let rz_u = node.r_z * inv_s;
-                    if u_mag2 < rz_u * rz_u {
-                        return Some((node, 1usize << lvl));
-                    }
                 }
             }
             lvl -= 1;

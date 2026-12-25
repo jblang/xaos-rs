@@ -2216,7 +2216,7 @@ fn bla_skips_match_single_steps_at_the_edge_of_their_radii() {
                 .unwrap();
             let label = format!("{formula:?} julia={is_julia}");
             // Quadratic skips reach much farther than the 4e-7 of linear ones.
-            assert!(orbit.bla.max_r_z > 1e-5, "{label}: {}", orbit.bla.max_r_z);
+            assert!(orbit.bla.max_r_z_sq > 1e-10, "{label}: {}", orbit.bla.max_r_z_sq);
 
             let first = usize::from(!is_julia);
             let ref_max = orbit.z_re_im.len() - 1;
