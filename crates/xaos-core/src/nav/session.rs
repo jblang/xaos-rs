@@ -1248,18 +1248,16 @@ impl SessionController {
         true
     }
 
-    /// Selects the active fractal formula, resetting viewport and mode.
+    /// Selects the active fractal formula with its own viewport, mode and bailout.
     ///
-    /// Updates `bailout_radius_sq` to the formula's default only when in `Smooth` coloring
-    /// mode; other coloring modes (such as `Iter`, `Iter+Real`, etc.) preserve the active
-    /// bailout radius matching original XaoS behavior.
+    /// XaoS keeps the bailout, but there it starts at 4, which suits every formula. Here it
+    /// starts at 256, where Barnsley 1 is black.
     pub fn set_formula(&mut self, formula: impl Into<Formula>) {
         let formula = formula.into();
-        let update_bailout = self.state.palette.coloring.out_mode == OutColorMode::Smooth;
         let meta = formula.meta();
         let viewport = formula.default_viewport();
         let label = format!("Formula: {}", meta.display_name);
-        let bailout_sq = update_bailout.then_some(meta.default_bailout_sq);
+        let bailout_sq = Some(meta.default_bailout_sq);
         self.switch_formula(formula, viewport, meta.default_mode(), bailout_sq, label);
     }
 

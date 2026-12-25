@@ -376,11 +376,9 @@ fn select_formula(args: Args, ctx: &mut Context) -> JsResult<JsValue> {
     let formula = merged_section("formula", args.get_or_undefined(0), ctx)?
         .state
         .formula;
-    let bailout = formula.meta().default_bailout_sq;
     let state = with_bridge(|b| Ok(b.current_state().clone()))?;
     let mut session = SessionController::with_state(state);
     session.set_formula(formula);
-    session.set_bailout_radius_sq(bailout);
     show(SceneFile::from_session_state(
         session.snapshot_with_turns(),
         SceneMeta::default(),

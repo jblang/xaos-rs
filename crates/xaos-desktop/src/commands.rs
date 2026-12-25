@@ -2228,6 +2228,24 @@ mod tests {
     }
 
     #[test]
+    fn set_formula_command_loads_the_bailout_in_every_coloring() {
+        let reg = CommandRegistry::with_defaults();
+        for smooth in [false, true] {
+            let mut session = SessionController::new();
+            session.set_smooth_coloring(smooth);
+            for formula in FormulaId::ALL {
+                reg.dispatch(&Command::SetFormula(formula), &mut session)
+                    .unwrap();
+                assert_eq!(
+                    session.state().calculation.bailout_radius_sq,
+                    formula.meta().default_bailout_sq,
+                    "{formula:?} smooth={smooth}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn julia_and_orbit_commands_dispatch_and_bind_cleanly() {
         let reg = CommandRegistry::with_defaults();
         let mut session = SessionController::new();
