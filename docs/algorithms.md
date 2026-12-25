@@ -424,7 +424,7 @@ Each `re`, `im` and absolute value of a real number cuts the formula. The value 
 
 $$\delta u = \mathrm{Re}(\delta w) \quad\text{or, for a fold,}\quad \delta u = \mathrm{diffabs}(\mathrm{Re}\,W,\ \mathrm{Re}\,\delta w)$$
 
-Imaginary parts work the same way. The polynomials after the cut have $\delta u$ as one more variable. $W$ is computed in `BigFixed` and rounded only at the end. Taking it from a rounded $Z_n$, as in `abs(re(z)-1)`, puts pixels on the wrong side of the fold. Formulas with cuts have no jumps.
+Imaginary parts work the same way. The polynomials after the cut have $\delta u$ as one more variable. $W$ is computed in `BigFixed` and rounded only at the end. Taking it from a rounded $Z_n$, as in `abs(re(z)-1)`, puts pixels on the wrong side of the fold. [Jumps past folds](#jumps-past-folds) skip steps of formulas with cuts.
 
 ### Zhuoran rebasing and Julia-mode cancellation avoidance
 
@@ -519,6 +519,20 @@ The $\delta c$ terms cover formulas that don't simply add $c$, and keep jumps va
 - **Colors:** a jump that would end on an escaped value is taken in single steps, because smooth coloring needs the value before it.
 - **Bailout:** a pixel with a smaller bailout than the table takes every step.
 - **Four pixels at once:** single steps run in four lanes, each with its own place in the reference orbit. A lane that can jump, re-center or end is handled alone, and then all lanes take the next step together.
+
+### Jumps past folds
+
+Formulas with cuts use linear jumps with real $2 \times 2$ matrices, as `RealBlaTable` does for the built-in Burning Ship:
+
+$$\delta z' = A\,\delta z + B\,\delta c$$
+
+Each step bounds the size of every cut's difference and of the terms that the matrices leave out. The radius is the largest one that meets all of these limits:
+
+- **Error:** the omitted terms stay below a relative $10^{-7}$, measured against the direction in which $A$ stretches $\delta z$ least. A step whose $A$ flattens a direction has no jump.
+- **Folds:** the value inside each fold can't change sign.
+- **Bailout:** the pixel stays inside.
+
+Joining two jumps multiplies the matrices, which adds no error, so only the radii shrink.
 
 ### Reference orbit selection and exhaustion criterion
 

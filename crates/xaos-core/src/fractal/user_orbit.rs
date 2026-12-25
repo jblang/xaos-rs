@@ -36,7 +36,7 @@ use super::bla::PerturbFormula;
 use super::kernels::distance_in_pixels;
 use super::orbit::ReferenceOrbit;
 use super::perturbation::{diffabs, outlived_escaped_ref, PerturbationEvaluator};
-use super::user_jumps::JumpTable;
+use super::user_jumps::{FoldJump, JumpTable};
 
 /// A formula that can have a reference orbit.
 #[derive(Clone, Debug)]
@@ -74,11 +74,11 @@ fn simple_quadratic(terms: &[Term], coefficients: &[[f64; 2]]) -> Option<Complex
 
 /// A polynomial of the formula, as the pixel loop uses it.
 #[derive(Clone, Debug)]
-struct Piece {
+pub(super) struct Piece {
     /// What the next pieces use of the result. `None` for the last piece.
-    cut: Option<Cut>,
+    pub cut: Option<Cut>,
     /// The powers of each coefficient, with the highest power of `dz` first.
-    terms: Vec<Term>,
+    pub terms: Vec<Term>,
     /// For each of `terms`, its place among the coefficients of the machine.
     order: Vec<usize>,
 }
@@ -98,6 +98,8 @@ pub struct UserOrbit {
     coefficients: Vec<[f64; 2]>,
     stride: usize,
     pub jumps: JumpTable,
+    /// Used instead of `jumps` if the formula has cuts.
+    pub fold_jumps: JumpTable<FoldJump>,
     /// The result of [`simple_quadratic`].
     simple: Option<Complex>,
     /// How the first value changes with powers of `dc`, from the first power on.
@@ -168,6 +170,7 @@ impl UserOrbit {
             coefficients: Vec::new(),
             stride,
             jumps: JumpTable::default(),
+            fold_jumps: JumpTable::default(),
             simple: None,
             start,
             start_overflowed,
@@ -226,14 +229,21 @@ impl UserOrbit {
                 .push([next.0.sub_to_f64(&user.z0.0), next.1.sub_to_f64(&user.z0.1)]);
         }
         orbit.max_iterations = target;
-        // Jumps can't cross a fold, and don't exist yet for formulas with cuts.
-        let [result] = &user.pieces[..] else {
-            return true;
-        };
-        user.simple = simple_quadratic(&result.terms, &user.coefficients);
         // As for built-in formulas, the first step of a parameter orbit usually leaves a
         // critical point, so no jump contains it.
         let base = usize::from(!orbit.is_julia);
+        let [result] = &user.pieces[..] else {
+            user.fold_jumps = JumpTable::with_folds(
+                &orbit.z_re_im,
+                bailout_sq,
+                &user.pieces,
+                &user.coefficients,
+                user.stride,
+                base,
+            );
+            return true;
+        };
+        user.simple = simple_quadratic(&result.terms, &user.coefficients);
         user.jumps = JumpTable::new(
             &orbit.z_re_im,
             bailout_sq,
@@ -627,19 +637,24 @@ impl PerturbationEvaluator<'_> {
                 return Ok(norm_sqr);
             }
             let limit = (last - pixel.at).min((self.max_iterations - pixel.iterations) as usize);
-            let found = user.jumps.find(pixel.at, limit, bound, pixel.dc_size);
-            let Some((jump, steps)) = found else {
-                return Ok(norm_sqr);
-            };
             let dc = pixel.powers[1];
-            let next = jump.apply(pixel.dz, dc);
+            let (at, dc_size) = (pixel.at, pixel.dc_size);
+            // Only one of the tables has jumps.
+            let by_fold = user.fold_jumps.find(at, limit, bound, dc_size);
+            let jump = user.jumps.find(at, limit, bound, dc_size);
+            let (next, steps) = match (jump, by_fold) {
+                (Some((jump, steps)), _) => (jump.apply(pixel.dz, dc), steps),
+                (_, Some((jump, steps))) => (jump.apply(pixel.dz, dc), steps),
+                _ => return Ok(norm_sqr),
+            };
             let [re, im] = orbit.z_re_im[pixel.at + steps];
             // Colors need the last value inside, so don't jump to an escape.
             let inside = Complex::new(re + next.re, im + next.im).norm_sqr() < self.bailout_sq;
             if !inside {
                 return Ok(norm_sqr);
             }
-            if SLOPE {
+            // Formulas with folds have no slope.
+            if let (true, Some((jump, _))) = (SLOPE, jump) {
                 let slope_c = self.slope_c(pixel_step);
                 pixel.slope = limited(jump.slope(pixel.dz, dc, pixel.slope, slope_c));
             }
@@ -654,7 +669,7 @@ impl PerturbationEvaluator<'_> {
     fn largest_jump(&self, user: &UserOrbit) -> f64 {
         // A table made for a larger bailout could jump over an escape.
         if self.bailout_sq >= self.orbit.bailout_sq {
-            user.jumps.largest_dz
+            user.jumps.largest_dz.max(user.fold_jumps.largest_dz)
         } else {
             0.0
         }
@@ -1055,8 +1070,13 @@ mod tests {
         )
         .unwrap();
         let scale = if span < 1e-130 { span } else { 1.0 };
+        let user = orbit.user.as_ref().unwrap();
+        let largest = user.jumps.largest_dz.max(user.fold_jumps.largest_dz);
+        assert!(span > 1e-10 || largest > span, "{formula:?} has no jumps");
         let mut without_jumps = orbit.clone();
-        without_jumps.user.as_mut().unwrap().jumps = JumpTable::default();
+        let user = without_jumps.user.as_mut().unwrap();
+        user.jumps = JumpTable::default();
+        user.fold_jumps = JumpTable::default();
         let [jumps, steps] = [&orbit, &without_jumps].map(|orbit| {
             PerturbationEvaluator::new(orbit, rx, ry, scale, max_iterations, bailout_sq, None)
         });
@@ -1308,8 +1328,10 @@ mod tests {
             let user = orbit.user.as_ref().unwrap();
             let evaluator = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 1.0, 300, 16.0, None);
             let mut counts = std::collections::BTreeSet::new();
-            for i in 0..256 {
-                let at = |k: i32| (f64::from(k) - 15.63) / 16.0;
+            // In the small view most pixels jump, each lane from its own place.
+            for i in 0..512 {
+                let size = if i < 256 { 1.0 } else { 1e-11 };
+                let at = |k: i32| (f64::from(k % 32) - 15.63) / 16.0 * size;
                 let dx = std::array::from_fn(|lane| at(i % 8 * 4 + lane as i32));
                 let dy = [at(i / 8); 4];
                 let ends = evaluator.trace_user_4(user, dx, dy);
@@ -1328,6 +1350,71 @@ mod tests {
     }
 
     #[test]
+    fn jumps_past_folds_stay_accurate_up_to_their_limits() {
+        use super::super::user_jumps::Link;
+        for (formula, initial, center) in [
+            ("(abs(re(z))+i*abs(im(z)))^2+c", "0", [-0.5, -0.3]),
+            (
+                "(abs(re(z)-1)+i*abs(im(z)+0.5))^2+c",
+                "1-0.5*i",
+                [0.5, -0.8],
+            ),
+            // Not every direction of `dz` grows equally here.
+            ("abs(re(z^2)-0.3)+0.6*i*im(z^2)+c", "0", [-0.6, 0.1]),
+            ("re(z)^3/2+rabs(c*z)+0.3*z*im(c*z)+c^2", "c", [-0.3, 0.4]),
+        ] {
+            let [x, y] = center.map(|v| BigFixed::from_f64(v, 4));
+            let orbit = ReferenceOrbit::compute_for_formula(
+                OrbitFormula::User(compile(formula, initial)),
+                &FractalMode::Parameter,
+                &x,
+                &y,
+                200,
+                100.0,
+                None,
+            )
+            .unwrap();
+            let user = orbit.user.as_ref().unwrap();
+            let last = orbit.z_re_im.len() - 1;
+            let mut tested = 0;
+            for at in 0..last {
+                for level in 1..8 {
+                    let found = user.fold_jumps.find(at, 1 << level, 0.0, 0.0);
+                    let Some((jump, steps)) = found.filter(|f| f.1 == 1 << level) else {
+                        continue;
+                    };
+                    let [r_z, r_c] = jump.radii();
+                    for turn in 0..8 {
+                        let (sin, cos) = f64::from(turn).sin_cos();
+                        let dz = Complex::new(0.99 * r_z * cos, 0.99 * r_z * sin);
+                        let dc = Complex::new(0.99 * r_c * sin, 0.99 * r_c * cos);
+                        let mut powers = [Complex::ONE; MAX_C_DEGREE + 1];
+                        for j in 1..=MAX_C_DEGREE {
+                            powers[j] = powers[j - 1].mul(dc);
+                        }
+                        let exact = (at..at + steps).fold(dz, |dz, k| user.next(k, dz, &powers));
+                        // The largest change that `dz` and `dc` could cause. Each step may
+                        // add its own error.
+                        let [one, i] = [Complex::ONE, Complex::new(0.0, 1.0)];
+                        let by_z = [one, i].map(|v| size(jump.apply(v, Complex::ZERO)));
+                        let by_c = [one, i].map(|v| size(jump.apply(Complex::ZERO, v)));
+                        let change = r_z * (by_z[0] + by_z[1]) + r_c * (by_c[0] + by_c[1]);
+                        let allowed = 4.0 * steps as f64 * 1e-7 * change;
+                        let jumped = jump.apply(dz, dc);
+                        let error = size(Complex::new(jumped.re - exact.re, jumped.im - exact.im));
+                        assert!(
+                            error <= allowed,
+                            "{formula}, {steps} from {at}: {error:e} {allowed:e}"
+                        );
+                        tested += 1;
+                    }
+                }
+            }
+            assert!(tested > 50, "{formula}: {tested}");
+        }
+    }
+
+    #[test]
     fn a_typed_burning_ship_matches_the_built_in_one() {
         // Without an initial value, as the built-in formula.
         let typed = OrbitFormula::User(compile("(abs(re(z))+i*abs(im(z)))^2+c", ""));
@@ -1342,10 +1429,14 @@ mod tests {
                 ReferenceOrbit::compute_for_formula(formula, &mode, &x, &y, 1000, 100.0, None)
                     .unwrap()
             };
-            let mut built_in = orbit(PerturbFormula::BurningShip.into());
-            // Its skips are wrong for some pixels next to a fold.
+            let (mut typed, mut built_in) = (
+                orbit(typed.clone()),
+                orbit(PerturbFormula::BurningShip.into()),
+            );
+            // The view is so chaotic that the small errors of skips change some counts.
+            typed.user.as_mut().unwrap().fold_jumps = Default::default();
             built_in.real_bla = Default::default();
-            let [typed, built_in] = [&orbit(typed.clone()), &built_in].map(|orbit| {
+            let [typed, built_in] = [&typed, &built_in].map(|orbit| {
                 let pixels = PerturbationEvaluator::new(orbit, 0.0, 0.0, 1.0, 1000, 100.0, None);
                 let at = |k: i32| (f64::from(k) - 15.7) / 32.0 * span;
                 (0..1024)

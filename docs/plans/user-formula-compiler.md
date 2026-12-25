@@ -1,6 +1,6 @@
 # User formula compiler
 
-- **Status:** Partially completed (phase 1 and steps 1–5 and 7 of [phase 2](#phase-2-speed) are written, see [results](#results). Native code is deferred, step 6 waits for an x86-64 machine. Steps 1 and 2 of [phase 3](#phase-3-perturbation) are written, and step 3 except its skips)
+- **Status:** Partially completed (phase 1 and steps 1–5 and 7 of [phase 2](#phase-2-speed) are written, see [results](#results). Native code is deferred, step 6 waits for an x86-64 machine. Steps 1–3 of [phase 3](#phase-3-perturbation) are written, step 4 is next)
 - **XaoS references:** `XaoS/src/sffe/*`, the SFFE section of `XaoS/src/engine/formulas.cpp`, `uih_sffeset` in `XaoS/src/ui-hlp/ui_helper.cpp`, and the [User Formulas wiki page](https://github.com/xaos-project/XaoS/wiki/User-Formulas)
 - **Dependencies:** [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md)
 - **Follow-up:** [Autodiff perturbation compiler](autodiff-perturbation-compiler.md) holds the detailed design for phase 3. [Formula file compatibility](formula-file-compatibility.md) covers Ultra Fractal and Fractint files
@@ -345,7 +345,7 @@ For step 6, `xaos-rs` has never run on the Intel or AMD machine. Run `./dev doct
 3. **Folds:** Test shifted fold axes in a prototype first, then add `re`, `im` and absolute values with two-by-two skip tables.
 4. **More functions:** Extend `BigFixed` to division and the functions in the last step of the table.
 
-Steps 1 and 2 are done, see [results](#results). Neither needs rescaling to reach `1e-250`. Step 3 draws folds correctly but without skips, which come next. An initial value with a fold and `abs` of a complex value have no deep zoom.
+Steps 1–3 are done, see [results](#results). Neither needs rescaling to reach `1e-250`. An initial value with a fold and `abs` of a complex value have no deep zoom.
 
 **Done when** a typed `z^2+c` and Burning Ship match the built-in versions at `1e-180`, and unsuitable formulas are refused rather than drawn wrongly. Native code for the difference formulas is [autodiff phase 4](autodiff-perturbation-compiler.md#phased-implementation-roadmap).
 
@@ -741,11 +741,28 @@ Tests compare nine views on fold lines at 1e-18 and 3e-45 with exact arithmetic.
 | 1e-18 | 3 wrong | 3 wrong | 76 wrong |
 | 3e-45 | 0 wrong | 0 wrong | 64 wrong |
 
-- **Built-in Burning Ship:** its skips are wrong next to folds, although they have a limit for them. This isn't new and is now [loose end 16](loose-ends.md#16-burning-ships-skips-are-wrong-next-to-folds). Find the cause before copying the limit for typed formulas.
-- **Speed (1600×1000, Apple M3):** at that fold line a typed Burning Ship takes 18 ms per zoomed frame and 360 ms for a full one at 1e-14, against 5 and 78 ms for the built-in one. At 3e-45 it takes 390 ms and 1.1 s, against 185 and 96 ms. Skips should help here.
+- **Built-in Burning Ship (not a bug):** the 76 and 64 pixels first looked like skips that cross a fold. They aren't. In a step-by-step trace, no skip crossed a fold and each stayed within its relative limit of 1e-7. All of these pixels also change their count when they move by 1e-5 of their size. Of the others, none is wrong in four views, with or without skips. The view is chaotic and magnifies small errors, so skips must be compared only on pixels that survive a small move. Limiting a skip to the distance from the fold is enough.
+- **Speed (1600×1000, Apple M3):** at that fold line a typed Burning Ship takes 18 ms per zoomed frame and 360 ms for a full one at 1e-14, against 5 and 78 ms for the built-in one. At 3e-45 it takes 390 ms and 1.1 s, against 185 and 96 ms. Skips came later, see below.
 - **Polynomials (first version slower):** one loop for formulas with and without cuts slowed `c*z*(1-z)` from 45 to 66 ms per zoomed frame. With a loop of their own, polynomials are as fast as before.
 - **Chaotic comparisons:** with 200 iterations, deep and `f64` pictures of folded formulas differ in 1–2% of the pixels of an escaping view, and in more inside a set. Moving the `f64` picture by 1e-15 changes just as many, so the test uses 50.
 - **Not tested:** Julia sets with folds deeper than `f64`, and views deeper than 3e-45.
+
+**Phase 3, step 3, skips past folds (2026-12-24):** Formulas with cuts skip steps with [linear jumps](../algorithms.md#jumps-past-folds) (`FoldJump` in `fractal/user_jumps.rs`). Milliseconds at 1600×1000 on an Apple M3:
+
+| View | Full image before | Full image now | Built-in, full |
+| --- | --- | --- | --- |
+| Burning Ship at 1e-14 | 344 | 268 | 77 |
+| Burning Ship at 3e-45 | 1015 | 325 | 95 |
+| `abs(re(z^2))+i*im(z^2)+c` at 3e-45 | 715 | 181 | none |
+
+- **Zooming:** a zoomed frame of Burning Ship takes 14 ms at 1e-14 (17 before), and of the last formula 18 ms (65 before).
+- **Whole zoom:** from 1e-10 to 1e-30 a typed Burning Ship takes 19–28 ms per frame at the speed of a 60-second zoom, against 7–10 ms for the built-in one. The maintainer saw just over 40 fps for most of it, and no defects.
+- **Where the time goes:** about two thirds goes to evaluating the polynomials of single steps. Multiplying $\delta c$ by its coefficient, which is always 1 here, takes 23%, and loading coefficients for each lane about 30%. Many coefficients are the same at every step, so they need neither. Not done yet.
+- **Accuracy:** jumps used at 99% of their limits stay within the allowed error for four formulas. The views on fold lines still match exact arithmetic, leaving out pixels whose count changes when they move by a thousandth of their size. Four pixels at once give the same bits as one.
+- **Slow frames at 3e-45:** the first five zoomed frames take 0.3–1.1 s, then each takes 15 ms. Pixels outlive the reference orbit, so the engine draws again with a longer one. The built-in Burning Ship averages 184 ms over the same eight frames. Not changed.
+- **Long orbits:** computing 50,000 steps of an orbit inside the set and its jumps takes 69 ms, against 24 ms for `z^2+c` and 66 ms for `z^3+z^2+c`.
+- **Not tried:** jumps with second-degree terms. They could only save the few steps in which $\delta z$ grows from about $10^{-7}$ to $10^{-4}$. In these views most of the remaining steps come later, when no jump is possible.
+- **Not tested:** x86-64 speed, and Julia sets with folds deeper than `f64`.
 
 ## Merging the branch
 

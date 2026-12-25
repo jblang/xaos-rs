@@ -16,16 +16,20 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Jumps over many steps of a polynomial user formula at once.
+//! Jumps over many steps of a user formula at once.
 //!
 //! Like [`BlaTable`](super::BlaTable), but built from the coefficients of each step, and with
 //! all terms up to the second degree. Keeping `dz * dc` and `dc^2` lets jumps stay valid at
 //! shallow depths and in formulas that don't simply add `c`.
+//!
+//! Formulas with cuts use [`FoldJump`]s, which are linear maps of the real and imaginary
+//! parts, and end before a pixel can cross a fold.
 
-use crate::formula_compiler::taylor::Term;
+use crate::formula_compiler::taylor::{cut_power, Term, MAX_CUTS};
 use crate::formula_compiler::Complex;
 
 use super::bla::MAX_BLA_LEVELS;
+use super::user_orbit::Piece;
 
 /// Largest relative size of what a jump leaves out, as for built-in formulas. Looser values
 /// change pixels in smooth areas and save little time.
@@ -59,6 +63,14 @@ fn root(v: f64, n: u8) -> f64 {
         2 => v.sqrt(),
         n => v.powf(1.0 / f64::from(n)),
     }
+}
+
+/// What a [`JumpTable`] is made of.
+pub trait Link: Copy {
+    /// `x` and then `y`. Its radius is zero if there is no such jump.
+    fn join(x: &Self, y: &Self) -> Self;
+    /// Limits for `dz` and `dc`.
+    fn radii(&self) -> [f64; 2];
 }
 
 impl Jump {
@@ -124,7 +136,6 @@ impl Jump {
         }
     }
 
-    /// `x` and then `y`.
     fn join(x: &Self, y: &Self) -> Self {
         if x.r_z <= 0.0 || y.r_z <= 0.0 {
             return Self::INVALID;
@@ -204,15 +215,259 @@ impl Jump {
     }
 }
 
+impl Link for Jump {
+    fn join(x: &Self, y: &Self) -> Self {
+        Self::join(x, y)
+    }
+
+    #[inline(always)]
+    fn radii(&self) -> [f64; 2] {
+        [self.r_z, self.r_c]
+    }
+}
+
+/// A real matrix of two rows.
+type Matrix = [[f64; 2]; 2];
+
+fn product(a: Matrix, b: Matrix) -> Matrix {
+    a.map(|[p, q]| [p * b[0][0] + q * b[1][0], p * b[0][1] + q * b[1][1]])
+}
+
+fn sum(a: Matrix, b: Matrix) -> Matrix {
+    std::array::from_fn(|i| [a[i][0] + b[i][0], a[i][1] + b[i][1]])
+}
+
+/// The most and the least that a matrix stretches a vector.
+fn stretch([[p, q], [r, s]]: Matrix) -> [f64; 2] {
+    let a = 0.5 * (p + s).hypot(r - q);
+    let b = 0.5 * (p - s).hypot(r + q);
+    [a + b, (a - b).abs()]
+}
+
+/// `dz' = A dz + B dc` with real matrices, for `dz` below `r_z` and `dc` below `r_c`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FoldJump {
+    a: Matrix,
+    b: Matrix,
+    r_z: f64,
+    r_c: f64,
+}
+
+/// Upper limits for one step, for differences up to certain sizes.
+struct Bounds {
+    /// What a linear map leaves out.
+    dropped: f64,
+    /// The largest share of its distance that a pixel moves toward a fold.
+    toward_fold: f64,
+}
+
+/// The largest `x` up to `most` where `over(x)` isn't above 1. It must be a polynomial with
+/// positive coefficients and without a constant term.
+fn largest(most: f64, over: impl Fn(f64) -> f64) -> f64 {
+    let first = over(most);
+    if first <= 1.0 {
+        return most;
+    }
+    // Such a polynomial shrinks at least as much as `x` does, so this is always valid.
+    let mut x = most / first;
+    // Higher powers shrink faster, which leaves room to grow.
+    for _ in 0..4 {
+        let wider = (x / over(x).sqrt()).min(most);
+        if !(wider > x && over(wider) <= 1.0) {
+            break;
+        }
+        x = wider;
+    }
+    x
+}
+
+impl FoldJump {
+    const INVALID: Self = Self {
+        a: [[0.0; 2]; 2],
+        b: [[0.0; 2]; 2],
+        r_z: 0.0,
+        r_c: 0.0,
+    };
+
+    /// One step from the reference value `z`. `coefficients` holds those of all `pieces`.
+    fn step(z: [f64; 2], bailout: f64, pieces: &[Piece], coefficients: &[[f64; 2]]) -> Self {
+        let Some([a, b]) = Self::linear(pieces, coefficients) else {
+            return Self::INVALID;
+        };
+        let (least_a, least_b) = (stretch(a)[1], stretch(b)[1]);
+        let bounds = |r_z, r_c| Self::bounds(pieces, coefficients, r_z, r_c);
+        let inside = bailout - z[0].hypot(z[1]);
+        if !(least_a > 0.0 && least_a.is_finite() && inside > 0.0) {
+            return Self::INVALID;
+        }
+        // Half of the error and of the distance to a fold is for `dz` alone.
+        let r_z = largest(inside, |r| {
+            let now = bounds(r, 0.0);
+            (now.dropped / (0.5 * TOLERANCE * least_a * r)).max(2.0 * now.toward_fold)
+        });
+        let from_z = bounds(r_z, 0.0).dropped;
+        // Views aren't larger than this.
+        let r_c = largest(4.0, |r| {
+            let (both, alone) = (bounds(r_z, r), bounds(0.0, r).dropped);
+            let mixed = (both.dropped - from_z - alone) / (0.5 * TOLERANCE * least_a * r_z);
+            let alone = if alone > 0.0 {
+                alone / (TOLERANCE * least_b * r)
+            } else {
+                0.0
+            };
+            // What `dz` alone uses doesn't shrink with `dc`, and may be all of its half.
+            let toward_fold = 2.0 * (both.toward_fold - bounds(r_z, 0.0).toward_fold);
+            mixed.max(alone).max(toward_fold)
+        });
+        if !(r_z > 0.0 && r_c > 0.0) {
+            return Self::INVALID;
+        }
+        Self { a, b, r_z, r_c }
+    }
+
+    /// The matrices for `dz` and `dc`. `None` if the reference lies on a fold.
+    fn linear(pieces: &[Piece], mut coefficients: &[[f64; 2]]) -> Option<[Matrix; 2]> {
+        // For each cut, how it changes with the parts of `dz` and `dc`.
+        let mut cuts = [[[0.0; 2]; 2]; MAX_CUTS];
+        for (i, piece) in pieces.iter().enumerate() {
+            let value = piece.cut.map(|_| coefficients[0]);
+            let (own, rest) =
+                coefficients[usize::from(value.is_some())..].split_at(piece.terms.len());
+            coefficients = rest;
+            let mut maps = [[[0.0; 2]; 2]; 2];
+            for (&term, &[re, im]) in piece.terms.iter().zip(own) {
+                match term {
+                    (1, 0, 0) => maps[0] = sum(maps[0], [[re, -im], [im, re]]),
+                    (0, 1, 0) => maps[1] = sum(maps[1], [[re, -im], [im, re]]),
+                    (0, 0, powers) if powers.count_ones() == 1 && powers & 0x1111_1111 != 0 => {
+                        let cut = cuts[powers.trailing_zeros() as usize / 4];
+                        for (map, [x, y]) in maps.iter_mut().zip(cut) {
+                            *map = sum(*map, [[re * x, re * y], [im * x, im * y]]);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let (Some(cut), Some([re, im])) = (piece.cut, value) else {
+                return Some(maps);
+            };
+            let inner = cut.part(re, im);
+            if cut.is_fold() && inner == 0.0 {
+                return None;
+            }
+            let sign = if cut.is_fold() && inner < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
+            cuts[i] = maps.map(|[x, y]| cut.part(x, y).map(|v| sign * v));
+        }
+        None
+    }
+
+    fn bounds(pieces: &[Piece], mut coefficients: &[[f64; 2]], r_z: f64, r_c: f64) -> Bounds {
+        // For each cut, the size of its difference and of what the linear map leaves out.
+        let mut cuts = [[0.0_f64; 2]; MAX_CUTS];
+        let mut toward_fold = 0.0_f64;
+        for (i, piece) in pieces.iter().enumerate() {
+            let value = piece.cut.map(|_| coefficients[0]);
+            let (own, rest) =
+                coefficients[usize::from(value.is_some())..].split_at(piece.terms.len());
+            coefficients = rest;
+            let (mut size, mut dropped) = (0.0, 0.0);
+            for (&term, &[re, im]) in piece.terms.iter().zip(own) {
+                let (mut v, mut degree) = (re.hypot(im), u32::from(term.0) + u32::from(term.1));
+                v *= r_z.powi(i32::from(term.0)) * r_c.powi(i32::from(term.1));
+                let factor = v;
+                let mut last = 0;
+                for (c, cut) in cuts.iter().enumerate().take(i) {
+                    let power = cut_power(term, c);
+                    if power > 0 {
+                        v *= cut[0].powi(power as i32);
+                        degree += power;
+                        last = c;
+                    }
+                }
+                size += v;
+                // A cut on its own only passes on what it left out itself.
+                dropped += match degree {
+                    1 if term.2 > 0 => factor * cuts[last][1],
+                    1 => 0.0,
+                    _ => v,
+                };
+            }
+            let (Some(cut), Some([re, im])) = (piece.cut, value) else {
+                return Bounds {
+                    dropped,
+                    toward_fold,
+                };
+            };
+            if cut.is_fold() {
+                toward_fold = toward_fold.max(size / cut.part(re, im).abs());
+            }
+            cuts[i] = [size, dropped];
+        }
+        unreachable!("the last piece has no cut")
+    }
+
+    #[inline(always)]
+    pub fn apply(&self, dz: Complex, dc: Complex) -> Complex {
+        let part = |i: usize| {
+            let ([ax, ay], [bx, by]) = (self.a[i], self.b[i]);
+            ax * dz.re + ay * dz.im + (bx * dc.re + by * dc.im)
+        };
+        Complex::new(part(0), part(1))
+    }
+}
+
+impl Link for FoldJump {
+    fn join(x: &Self, y: &Self) -> Self {
+        if x.r_z <= 0.0 || y.r_z <= 0.0 {
+            return Self::INVALID;
+        }
+        let a = product(y.a, x.a);
+        let b = sum(product(y.a, x.b), y.b);
+        let small = |m: Matrix| {
+            let mut entries = m.iter().flatten();
+            entries.all(|v| v.abs() <= LARGEST_COEFFICIENT)
+        };
+        if !(small(a) && small(b)) {
+            return Self::INVALID;
+        }
+        let r_z = x.r_z.min(SHARE_Z * y.r_z / stretch(x.a)[0]);
+        // Without `dc` in `x`, a division by zero sets no limit.
+        let r_c = x.r_c.min(y.r_c).min(SHARE_C * y.r_z / stretch(x.b)[0]);
+        if !(r_z > 0.0 && r_c > 0.0) {
+            return Self::INVALID;
+        }
+        Self { a, b, r_z, r_c }
+    }
+
+    #[inline(always)]
+    fn radii(&self) -> [f64; 2] {
+        [self.r_z, self.r_c]
+    }
+}
+
 /// Jumps of 2, 4, 8 and more steps, each starting at a multiple of its length.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct JumpTable {
+#[derive(Clone, Debug, PartialEq)]
+pub struct JumpTable<J = Jump> {
     /// `levels[l]` holds the jumps of `2 << l` steps.
-    levels: Vec<Vec<Jump>>,
+    levels: Vec<Vec<J>>,
     /// The step where counting starts.
     base: usize,
     /// No jump is valid for a larger `dz`.
     pub largest_dz: f64,
+}
+
+impl<J> Default for JumpTable<J> {
+    fn default() -> Self {
+        Self {
+            levels: Vec::new(),
+            base: 0,
+            largest_dz: 0.0,
+        }
+    }
 }
 
 impl JumpTable {
@@ -229,22 +484,47 @@ impl JumpTable {
         let steps = z_re_im
             .iter()
             .zip(coefficients.chunks_exact(terms.len().max(1)));
-        let mut previous: Vec<Jump> = steps
+        let steps = steps
             .skip(base)
-            .map(|(&z, step)| Jump::step(z, bailout, terms, step))
-            .collect();
+            .map(|(&z, step)| Jump::step(z, bailout, terms, step));
+        Self::join_all(steps.collect(), base)
+    }
+}
+
+impl JumpTable<FoldJump> {
+    /// For a formula with cuts, which has `stride` of the `coefficients` for each step.
+    pub(super) fn with_folds(
+        z_re_im: &[[f64; 2]],
+        bailout_sq: f64,
+        pieces: &[Piece],
+        coefficients: &[[f64; 2]],
+        stride: usize,
+        base: usize,
+    ) -> Self {
+        let bailout = bailout_sq.sqrt();
+        let steps = z_re_im.iter().zip(coefficients.chunks_exact(stride));
+        let steps = steps
+            .skip(base)
+            .map(|(&z, step)| FoldJump::step(z, bailout, pieces, step));
+        Self::join_all(steps.collect(), base)
+    }
+}
+
+impl<J: Link> JumpTable<J> {
+    /// `previous` holds the single steps from `base` on.
+    fn join_all(mut previous: Vec<J>, base: usize) -> Self {
         let mut table = Self {
             base,
             ..Self::default()
         };
         while previous.len() > 1 && table.levels.len() < MAX_BLA_LEVELS {
-            let level: Vec<Jump> = previous
+            let level: Vec<J> = previous
                 .as_chunks::<2>()
                 .0
                 .iter()
-                .map(|[x, y]| Jump::join(x, y))
+                .map(|[x, y]| J::join(x, y))
                 .collect();
-            let largest = level.iter().map(|jump| jump.r_z).fold(0.0, f64::max);
+            let largest = level.iter().map(|jump| jump.radii()[0]).fold(0.0, f64::max);
             if largest <= 0.0 {
                 break;
             }
@@ -257,14 +537,15 @@ impl JumpTable {
 
     /// The longest valid jump from step `at`, up to `limit` steps, and its length.
     #[inline(always)]
-    pub fn find(&self, at: usize, limit: usize, dz: f64, dc: f64) -> Option<(&Jump, usize)> {
+    pub fn find(&self, at: usize, limit: usize, dz: f64, dc: f64) -> Option<(&J, usize)> {
         let from = at.checked_sub(self.base)?;
         // Zero is a multiple of every length.
         let aligned = (from.trailing_zeros() as usize).min(self.levels.len());
         let top = aligned.min(limit.checked_ilog2()? as usize);
         (1..=top).rev().find_map(|l| {
             let jump = self.levels[l - 1].get(from >> l)?;
-            (dz < jump.r_z && dc < jump.r_c).then_some((jump, 1 << l))
+            let [r_z, r_c] = jump.radii();
+            (dz < r_z && dc < r_c).then_some((jump, 1 << l))
         })
     }
 }
