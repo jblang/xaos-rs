@@ -438,7 +438,11 @@ impl<'a> PerturbationEvaluator<'a> {
     }
 
     #[inline]
-    fn trace_iterations(&self, dx_from_origin: f64, dy_from_origin: f64) -> (u32, f64, bool) {
+    pub(super) fn trace_iterations(
+        &self,
+        dx_from_origin: f64,
+        dy_from_origin: f64,
+    ) -> (u32, f64, bool) {
         let d_re = dx_from_origin - self.ref_offset_x;
         let d_im = dy_from_origin - self.ref_offset_y;
 

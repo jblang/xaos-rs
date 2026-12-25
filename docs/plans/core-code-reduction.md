@@ -1,7 +1,7 @@
 # Code reduction in the core crate
 
 - **Date:** 2026-12-25
-- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done, tiers 2 and 3 are not started)
+- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, and no loop is merged yet. Tier 3 is not started)
 - **Baseline commit:** `e34a205` on `main`
 - **Scope:** Code in [xaos-core](../../crates/xaos-core/src/lib.rs) that is dead or written more than once, and one row loop in the desktop export that duplicates it. Most items change no pixel, file format or URL. The ones that do are kept apart: [two experiments](#experiments-that-change-pixels) on deep zoom, and a short list of [small output changes](#small-output-changes-that-need-a-yes) that need the maintainer's yes. The duplicated and dead code of the [engine follow-ups](engine-review-follow-ups.md) moved here on 2026-12-25. New features are out of scope.
 
@@ -136,7 +136,11 @@ A diff of `trace_unscaled` (lines 1232 to 1331) against `trace_general_unscaled`
 
 **Steps (read).** Steps 1 to 3 change no pixel and leave the rescaled loops alone. Step 4 is an experiment with its own conditions.
 
-1. **Write the comparison test,** the first row of [comparison tests](#comparison-tests-come-first), for the unscaled depths.
+1. **Write the comparison test,** the first row of [comparison tests](#comparison-tests-come-first), for the unscaled depths. *Done 2026-12-25 (ran), for the rescaled depths too:* `perturbation_comparison.rs`, against `perturbation_before.rs`, a frozen copy of the old evaluator that only tests compile. Delete both after step 5.
+   - *Views:* 16 (8 formulas, parameter and Julia mode) at 8 sizes from `1e-12` to `1e-260`, each centered on a point whose orbit lands on a repelling cycle, so that there is detail at any depth. References that stay inside, that escape, and that are too short, with and without skips.
+   - *Does it notice mistakes?* 130 faults were planted one at a time in a scratch copy, in every loop: a wrong count, index or flag, or a value off by 1e-5. It caught 129. The last one can't change a result: `evaluate_4_samples_rescaled` sets `hit_exhausted` at the end of an escaped reference, and `finish_2_lanes_rescaled` then sets it again.
+   - *Limit:* only the size of the last `z` of single points is compared in full `f64`. Everything else is compared as the `f32` that samples store, so a change in the last bits of an `f64` can go unnoticed there.
+   - *Time:* about 1.5 s in a debug build.
 2. **One loop for one point,** generic over formula, Julia mode and output. It replaces `trace_unscaled`, `trace_general_unscaled`, `trace_with_aux_unscaled` and `trace_with_de_unscaled` with their cold paths. The output choice keeps different data per variant (nothing, the last `z`, or a derivative), so it is a trait, not a constant. Each generated copy must do the same operations in the same order as the function it replaces.
 3. **One loop for four points.** Fold the hand-written `mandel` group (`evaluate_4_samples_unscaled` and `finish_2_lanes_unscaled`) into `evaluate_4_samples_general_const`. Before starting, look in the history and the [performance plan](perturbation-and-hidpi-performance.md) for a measurement that explains why `mandel` kept its own four-point copy when the generic one already existed. The [architecture guide](../architecture.md) describes the two paths and needs updating afterwards.
 4. **Run the experiment** [Can the rescaled loops go?](#can-the-rescaled-loops-go).

@@ -36,6 +36,10 @@ pub mod kernels;
 mod orbit;
 pub mod orbit_trace;
 mod perturbation;
+#[cfg(test)]
+mod perturbation_before;
+#[cfg(test)]
+mod perturbation_comparison;
 pub mod plane;
 mod standard;
 pub mod symmetry;
