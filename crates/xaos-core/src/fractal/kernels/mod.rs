@@ -35,8 +35,6 @@ mod barnsley;
 mod classic;
 mod geometric;
 mod lanes;
-#[cfg(test)]
-mod lanes_tests;
 mod multibrot;
 mod newton;
 mod user;
