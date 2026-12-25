@@ -31,6 +31,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [20](#20-a-multi-byte-palette-colour-in-a-url-panics) | A multi-byte palette colour in a URL panics | Bug | Reproduced in a test |
 | [21](#21-loading-a-url-resets-the-navigation-preferences) | Loading a URL resets the navigation preferences | Bug | Read in code, not seen in the app |
 | [22](#22-the-pointer-ignores-the-pseudo-3d-tilt) | The pointer ignores the pseudo-3D tilt | Difference from XaoS | Read in code, not seen in the app |
+| [23](#23-magnets-colors-depend-on-the-iteration-limit) | Magnet's colors depend on the iteration limit | Possible bug | Thumbnail seen by the maintainer, zoom read in code |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -229,3 +230,15 @@ The core already has the port. `CoordMapping` in [filters/mod.rs](../../crates/x
 2. If it doesn't, write a test of a round trip from screen to complex and back with 3D on.
 3. Route the studio's pointer conversions through the pipeline's mapping. That fixes 3D and removes the studio's own rotation code. `gui/render_thread.rs` lines 296 to 299 in the desktop crate re-implement `render_complex_rect` and should call it.
 4. If the maintainer decides the studio keeps its own conversion, the pointer methods above are dead code, about 285 lines, and go to the [code reduction plan](core-code-reduction.md#tier-1-dead-code).
+
+## 23. Magnet's colors depend on the iteration limit
+
+`Magnet` and `Magnet2` number the points that escape to infinity down from the limit: `max_iterations - steps - 1`, in `escapes_or_converges!` in [kernels/classic.rs](../../crates/xaos-core/src/fractal/kernels/classic.rs). XaoS does the same with `iter = maxiter - iter + 1`. So every escaping area changes its palette colors when the limit changes. Renders of the default view at 100, 200 and 1,000 iterations on 2026-12-25 had dark green, olive and blue-violet discs.
+
+- **Thumbnails (seen by the maintainer 2026-12-25):** the gallery draws them with 64 iterations, so the two Magnet cards don't match the picture they select, which uses 1,000. The maintainer decided against a special case for them.
+- **Zooming (read in code, not seen):** the automatic limit rises with depth, and `update_max_iterations_smooth` keeps the pixels on screen with the count they have. Escaping areas could then change color or show two colors side by side. XaoS has a fixed limit, 1,000 by default, so it doesn't have the problem.
+
+**Suggested fix:**
+
+1. Select Magnet 1, zoom into the edge of one of the discs on the right with automatic iterations, and watch for color jumps or patches.
+2. If they show, recalculate the frame when the limit changes for these two formulas, or give them a fixed limit as in XaoS.

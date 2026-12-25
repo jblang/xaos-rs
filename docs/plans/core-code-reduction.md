@@ -15,6 +15,7 @@
 - [Tier 2: code that must change together](#tier-2-code-that-must-change-together)
 - [Tier 3: when the file is open anyway](#tier-3-when-the-file-is-open-anyway)
 - [Experiments that change pixels](#experiments-that-change-pixels)
+- [To investigate after the consolidation](#to-investigate-after-the-consolidation)
 - [What stays](#what-stays)
 - [Checks](#checks)
 
@@ -397,6 +398,20 @@ These items are cleanups whose result differs in a detail that someone could obs
 | [URL decoder](#session-scenes-files-and-scripts) | When a URL has several invalid values, a different one may be reported first |
 | [Hex colours](#helpers-written-more-than-once) | The XaoS importer would stop accepting `+fffff`, which XaoS never writes |
 | [TOML strings](#helpers-written-more-than-once) | Unusual palette files would parse differently |
+
+## To investigate after the consolidation
+
+The work on the [shared loop](#the-step-of-each-formula) suggested these on 2026-12-25. None is verified, and none removes code, so they wait until tiers 2 and 3 are done. Each needs its own measurement or decision before any work.
+
+| # | Idea | Why | Check first |
+| --- | --- | --- | --- |
+| 1 | A permanent test of kernel output: stored checksums of the samples of every formula, for one and four points, plain and auxiliary, in both modes | The bit-for-bit comparison with the old kernels went away with them. The next change to `kernels/lanes.rs` has nothing to compare with | Whether the checksums are the same on every platform that CI builds. Floating-point results can differ where the compiler contracts a multiply and an add |
+| 2 | A standing benchmark for the 25 formulas of the shared loop: rows in `--speedtest-full`, or `shared_loop_speed` kept as an ignored test | `--speedtest-full` draws none of them, and `four_lane_speed` compares four points with one, not today with yesterday. A slowdown would go unnoticed | Which three or four formulas stand for the rest. Candidates: Newton (can fail), Magnet (two exits), Clock (short orbits), Spider (one array per variable) |
+| 3 | Skip the smooth fraction when the coloring doesn't use it, with a constant parameter on the loop, as XaoS has `SCALC` beside `CALC` | For formulas with short orbits, the two logarithms and two divisions of each point cost more than the iteration: most of Manowar's 48 ns for a group of four. It may be the largest gain left for the fast formulas | Whether the fraction really goes unused. Solid guessing and gap filling interpolate `smooth_frac`, and switching to smooth coloring would then need a recalculation |
+| 4 | XaoS's smoothing for the Mandelbrot family and Burning Ship: interpolate between the last two sizes of `z`, as `exterior_smooth_ratio` does for the other formulas | With the bailout of 4 that became the default on 2026-12-25, `exterior_smooth_degree` leaves a visible edge at the cutoff circle. It was hidden at 256 | It changes pixels, the kernels, deep zoom and distance estimation, so it is a decision. [What stays](#what-stays) records that the two functions differ on purpose: find out why first |
+| 5 | Magnet's colors when the iteration limit rises | See [loose end 23](loose-ends.md#23-magnets-colors-depend-on-the-iteration-limit) | Whether it shows in the studio |
+
+Not proposed: moving the multibrots and Burning Ship into the shared loop. Their loops are tuned by hand and tied to cycle detection and distance estimation, and the shared loop already costs the fastest formulas 1 to 3 ns per group.
 
 ## What stays
 
