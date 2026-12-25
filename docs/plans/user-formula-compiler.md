@@ -745,7 +745,7 @@ Tests compare nine views on fold lines at 1e-18 and 3e-45 with exact arithmetic.
 - **Speed (1600×1000, Apple M3):** at that fold line a typed Burning Ship takes 18 ms per zoomed frame and 360 ms for a full one at 1e-14, against 5 and 78 ms for the built-in one. At 3e-45 it takes 390 ms and 1.1 s, against 185 and 96 ms. Skips came later, see below.
 - **Polynomials (first version slower):** one loop for formulas with and without cuts slowed `c*z*(1-z)` from 45 to 66 ms per zoomed frame. With a loop of their own, polynomials are as fast as before.
 - **Chaotic comparisons:** with 200 iterations, deep and `f64` pictures of folded formulas differ in 1–2% of the pixels of an escaping view, and in more inside a set. Moving the `f64` picture by 1e-15 changes just as many, so the test uses 50.
-- **Not tested:** Julia sets with folds deeper than `f64`, and views deeper than 3e-45.
+- **Not tested:** views deeper than 3e-45. Julia sets were tested later, down to 5e-51.
 
 **Phase 3, step 3, skips past folds (2026-12-24):** Formulas with cuts skip steps with [linear jumps](../algorithms.md#jumps-past-folds) (`FoldJump` in `fractal/user_jumps.rs`). Milliseconds at 1600×1000 on an Apple M3:
 
@@ -762,7 +762,7 @@ Tests compare nine views on fold lines at 1e-18 and 3e-45 with exact arithmetic.
 - **Slow frames at 3e-45:** the first five zoomed frames take 0.3–1.1 s, then each takes 15 ms. Pixels outlive the reference orbit, so the engine draws again with a longer one. The built-in Burning Ship averages 184 ms over the same eight frames. Not changed.
 - **Long orbits:** computing 50,000 steps of an orbit inside the set and its jumps takes 69 ms, against 24 ms for `z^2+c` and 66 ms for `z^3+z^2+c`.
 - **Not tried:** jumps with second-degree terms. They could only save the few steps in which $\delta z$ grows from about $10^{-7}$ to $10^{-4}$. In these views most of the remaining steps come later, when no jump is possible.
-- **Not tested:** x86-64 speed, and Julia sets with folds deeper than `f64`.
+- **Not tested:** x86-64 speed.
 
 **Phase 3, step 3, faster single steps with folds (2026-12-24):** Coefficients that are the same at every step are now found once for each orbit. They aren't loaded again for each pixel, and those of plain powers of $\delta c$ are summed once per pixel. One function serves one pixel and four, so their results can't differ. Milliseconds per zoomed frame of a typed Burning Ship at 1600×1000 on an Apple M3, the best of six alternating runs:
 
@@ -792,7 +792,7 @@ Tests compare nine views on fold lines at 1e-18 and 3e-45 with exact arithmetic.
 - **Folds:** checking for complex cuts in one shared loop slowed them by 12%. With a loop of their own they first measured 3–6% slower than before division. Two later runs of three views gave 8–25%, with both forms of the quotient.
 - **Refused:** a negative power with an initial value of 0, because zero to a negative power is defined as zero, and more than eight cuts. A division counts as two.
 - **Still at `f64` depth:** Newton's method. Its orbits converge, but typed formulas only test for escape.
-- **Not tested:** Julia sets with division deeper than `f64`. Distance estimation doesn't cover division yet.
+- **Not covered yet:** distance estimation of formulas with division.
 
 **Phase 3, step 4, functions (2026-12-24):** `exp`, `sin`, `cos`, `sinh` and `cosh` work in deep views. Each splits its difference into a polynomial part, combined in high precision, and remainders without a linear part, as division does. `sinh` and `cosh` are the sine and cosine of $iW$.
 
@@ -822,6 +822,8 @@ Tests compare nine views on fold lines at 1e-18 and 3e-45 with exact arithmetic.
 - **What is left:** the library calls are close to the limit for these formulas on the CPU. Keeping up in such views needs fewer pixels, as with dynamic resolution, or the GPU.
 - **Tried without gain:** evaluating the functions of distant pixels with the compiler's own four-lane versions made deep frames 20–50% slower than the system library of an Apple M3. It was removed. It may still help in the browser, where that library is slower.
 - **Precision that is left out:** where the first and second derivative both vanish, as in `cos(z)+z^2/2` at 0, the second-order terms cancel in `f64` and cost digits. Not tested.
+
+**Deep Julia sets (2026-12-24):** 19 views of ten formulas with folds, division and functions at 7e-21 and 5e-51 match exact arithmetic, with and without skips. In the Magnet view a pixel first seemed wrong with skips. Its count changes when it moves by a ten-millionth of its size, which is what skips may leave out, so the test now tries that move too. No Magnet view without such pixels was found, and none at 5e-51.
 
 ## Merging the branch
 
