@@ -756,13 +756,30 @@ Tests compare nine views on fold lines at 1e-18 and 3e-45 with exact arithmetic.
 | `abs(re(z^2))+i*im(z^2)+c` at 3e-45 | 715 | 181 | none |
 
 - **Zooming:** a zoomed frame of Burning Ship takes 14 ms at 1e-14 (17 before), and of the last formula 18 ms (65 before).
-- **Whole zoom:** from 1e-10 to 1e-30 a typed Burning Ship takes 19–28 ms per frame at the speed of a 60-second zoom, against 7–10 ms for the built-in one. The maintainer saw just over 40 fps for most of it, and no defects.
-- **Where the time goes:** about two thirds goes to evaluating the polynomials of single steps. Multiplying $\delta c$ by its coefficient, which is always 1 here, takes 23%, and loading coefficients for each lane about 30%. Many coefficients are the same at every step, so they need neither. Not done yet.
+- **Whole zoom:** the maintainer saw just over 40 fps for most of a 60-second zoom from the whole set to 1e-30, and no defects. The Mac was probably in Low Power Mode, which makes these frames take about twice as long.
+- **Where the time went:** about two thirds went to evaluating the polynomials of single steps. Multiplying $\delta c$ by its coefficient, which is always 1 here, took 23%, and loading coefficients for each lane about 30%.
 - **Accuracy:** jumps used at 99% of their limits stay within the allowed error for four formulas. The views on fold lines still match exact arithmetic, leaving out pixels whose count changes when they move by a thousandth of their size. Four pixels at once give the same bits as one.
 - **Slow frames at 3e-45:** the first five zoomed frames take 0.3–1.1 s, then each takes 15 ms. Pixels outlive the reference orbit, so the engine draws again with a longer one. The built-in Burning Ship averages 184 ms over the same eight frames. Not changed.
 - **Long orbits:** computing 50,000 steps of an orbit inside the set and its jumps takes 69 ms, against 24 ms for `z^2+c` and 66 ms for `z^3+z^2+c`.
 - **Not tried:** jumps with second-degree terms. They could only save the few steps in which $\delta z$ grows from about $10^{-7}$ to $10^{-4}$. In these views most of the remaining steps come later, when no jump is possible.
 - **Not tested:** x86-64 speed, and Julia sets with folds deeper than `f64`.
+
+**Phase 3, step 3, faster single steps with folds (2026-12-24):** Coefficients that are the same at every step are now found once for each orbit. They aren't loaded again for each pixel, and those of plain powers of $\delta c$ are summed once per pixel. One function serves one pixel and four, so their results can't differ. Milliseconds per zoomed frame of a typed Burning Ship at 1600×1000 on an Apple M3, the best of six alternating runs:
+
+| Depth | Before | Now |
+| --- | --- | --- |
+| 1e-10 | 9.7 | 6.4 |
+| 1e-14 | 9.5 | 6.3 |
+| 1e-18 | 12.4 | 8.2 |
+| 1e-24 | 11.7 | 7.5 |
+| 1e-30 | 12.6 | 8.1 |
+
+- **Built-in Burning Ship:** takes 4–5 ms, from one run.
+- **Other formulas:** `abs(re(z^2))+i*im(z^2)+c` went from 19 to 15 ms. `z^2+c`, `z^3+z^2+c` and `c*z*(1-z)` are unchanged within the noise.
+- **Large windows:** the maintainer sees dips below 60 fps with Low Power Mode off. In a simulated 60-second zoom at 1600×1000, 7 of 3,600 frames took longer than 16.7 ms. At 2560×1600, a full Retina window, 1,826 did: frames take 15–21 ms (medians) beyond 1e-8.
+- **One long stall:** at 2560×1600 one frame at 1e-25 took 2.4 s and the next 0.6 s, when pixels outlived the reference orbit and the picture was drawn again with a longer one. Not seen at 1600×1000, and not yet checked in the app, which computes reference orbits in the background.
+- **Tried without gain:** multiplying the differences of the cuts with each other before the coefficient. It was removed.
+- **Measuring:** Low Power Mode doubled all times and was turned off during a run. Alternate the versions and take the best of several runs.
 
 ## Merging the branch
 

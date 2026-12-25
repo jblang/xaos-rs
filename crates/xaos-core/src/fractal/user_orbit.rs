@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use crate::bigfixed::BigFixed;
 use crate::formula_compiler::taylor::{
-    cut_power, Cut, Differences, TaylorMachine, TaylorProgram, Term, MAX_CUTS, MAX_C_DEGREE,
+    Cut, Differences, TaylorMachine, TaylorProgram, Term, MAX_CUTS, MAX_C_DEGREE,
 };
 use crate::formula_compiler::{limited, Complex, Lanes, UserFormula};
 use crate::palette::{AuxSample, FractalSample};
@@ -83,6 +83,31 @@ pub(super) struct Piece {
     order: Vec<usize>,
 }
 
+/// A term of a polynomial in the pixel loop.
+#[derive(Clone, Copy, Debug)]
+struct StepTerm {
+    powers: Term,
+    /// The place of the coefficient among those of a step.
+    place: usize,
+    /// The coefficient, if it is the same at every step.
+    fixed: Option<Complex>,
+}
+
+/// A [`Piece`], prepared for the pixel loop. Many coefficients never change, such as that of
+/// a `c` that is only added.
+#[derive(Clone, Debug)]
+struct StepPiece {
+    cut: Option<Cut>,
+    /// The place of the value inside the cut.
+    value: usize,
+    /// All that depend on `dz`, on cuts or on the step, with the highest power of `dz` first.
+    terms: Vec<StepTerm>,
+    /// Powers of `dc` with fixed coefficients. Their sum is calculated once for each pixel.
+    constant: Vec<(u8, Complex)>,
+    /// The polynomial is `dz` itself.
+    is_dz: bool,
+}
+
 /// The part of a [`ReferenceOrbit`] that only user formulas have.
 #[derive(Clone, Debug)]
 pub struct UserOrbit {
@@ -97,6 +122,8 @@ pub struct UserOrbit {
     /// then one for each of its terms.
     coefficients: Vec<[f64; 2]>,
     stride: usize,
+    /// `pieces` for the pixel loop.
+    steps: Vec<StepPiece>,
     pub jumps: JumpTable,
     /// Used instead of `jumps` if the formula has cuts.
     pub fold_jumps: JumpTable<FoldJump>,
@@ -169,6 +196,7 @@ impl UserOrbit {
             pieces,
             coefficients: Vec::new(),
             stride,
+            steps: Vec::new(),
             jumps: JumpTable::default(),
             fold_jumps: JumpTable::default(),
             simple: None,
@@ -229,6 +257,7 @@ impl UserOrbit {
                 .push([next.0.sub_to_f64(&user.z0.0), next.1.sub_to_f64(&user.z0.1)]);
         }
         orbit.max_iterations = target;
+        user.steps = prepare_steps(&user.pieces, &user.coefficients, user.stride);
         // As for built-in formulas, the first step of a parameter orbit usually leaves a
         // critical point, so no jump contains it.
         let base = usize::from(!orbit.is_julia);
@@ -255,77 +284,112 @@ impl UserOrbit {
     }
 }
 
-/// Evaluates a polynomial without a constant term. `powers[j]` is `dc^j`, and `cuts` has
-/// the differences of the cuts. Without `CUTS` there are none, which is faster.
-#[inline(always)]
-fn polynomial<const CUTS: bool>(
-    terms: &[Term],
-    coefficients: &[[f64; 2]],
-    dz: Complex,
-    powers: &[Complex],
-    cuts: &[f64; MAX_CUTS],
-) -> Complex {
-    let mut sum = Complex::ZERO;
-    let mut degree = terms.first().map_or(0, |t| t.0);
-    for (&term, &[re, im]) in terms.iter().zip(coefficients) {
-        while degree > term.0 {
-            sum = sum.mul(dz);
-            degree -= 1;
-        }
-        let mut k = Complex::new(re, im);
-        if term.1 > 0 {
-            k = k.mul(powers[usize::from(term.1)]);
-        }
-        if CUTS && term.2 > 0 {
-            for (i, &cut) in cuts.iter().enumerate() {
-                for _ in 0..cut_power(term, i) {
-                    k = Complex::new(k.re * cut, k.im * cut);
-                }
+/// Sorts out which coefficients are the same at every step.
+fn prepare_steps(pieces: &[Piece], coefficients: &[[f64; 2]], stride: usize) -> Vec<StepPiece> {
+    let fixed = |place: usize| {
+        let mut values = coefficients.iter().skip(place).step_by(stride);
+        let &[re, im] = values.next()?;
+        // Not a number is never equal.
+        let same = |v: &[f64; 2]| v[0] == re && v[1] == im;
+        values.all(same).then_some(Complex::new(re, im))
+    };
+    let mut place = 0;
+    let mut prepare = |piece: &Piece| {
+        let value = place;
+        place += usize::from(piece.cut.is_some());
+        let (mut terms, mut constant) = (Vec::new(), Vec::new());
+        for &powers in &piece.terms {
+            match (powers, fixed(place)) {
+                ((0, power, 0), Some(by)) => constant.push((power, by)),
+                (_, fixed) => terms.push(StepTerm {
+                    powers,
+                    place,
+                    fixed,
+                }),
             }
+            place += 1;
         }
-        sum = sum.add(k);
-    }
-    for _ in 0..degree {
-        sum = sum.mul(dz);
-    }
-    sum
+        let is_dz = constant.is_empty()
+            && matches!(terms[..], [StepTerm { powers: (1, 0, 0), fixed: Some(by), .. }]
+                if by == Complex::ONE);
+        StepPiece {
+            cut: piece.cut,
+            value,
+            terms,
+            constant,
+            is_dz,
+        }
+    };
+    pieces.iter().map(&mut prepare).collect()
 }
 
-/// [`polynomial`] for four pixels, each with its own coefficients.
+/// What stays the same for `L` pixels while they follow the reference.
+struct PixelConstants<const L: usize> {
+    /// `powers[j]` is `dc^j`.
+    powers: [Lanes<L>; MAX_C_DEGREE + 1],
+    /// The sum of [`StepPiece::constant`] for each piece.
+    sums: [Lanes<L>; MAX_CUTS + 1],
+}
+
+impl<const L: usize> PixelConstants<L> {
+    fn new(steps: &[StepPiece], powers_of: [&[Complex; MAX_C_DEGREE + 1]; L]) -> Self {
+        let mut powers = [Lanes::ZERO; MAX_C_DEGREE + 1];
+        let mut sums = [Lanes::ZERO; MAX_CUTS + 1];
+        for (lane, own) in powers_of.iter().enumerate() {
+            for (power, &v) in powers.iter_mut().zip(*own) {
+                power.set(lane, v);
+            }
+            for (sum, piece) in sums.iter_mut().zip(steps) {
+                let terms = piece.constant.iter();
+                let total = terms.fold(Complex::ZERO, |total, &(power, by)| {
+                    total.add(by.mul(own[usize::from(power)]))
+                });
+                sum.set(lane, total);
+            }
+        }
+        Self { powers, sums }
+    }
+}
+
+/// Evaluates a polynomial for `L` pixels, each with its own `coefficients`. `cuts` has the
+/// differences of the cuts, and `constant` is added. Without `CUTS` there are none, which is
+/// faster.
 #[inline(always)]
-fn polynomial_4<const CUTS: bool>(
-    terms: &[Term],
-    coefficients: [&[[f64; 2]]; 4],
-    dz: Lanes<4>,
-    pixels: &[Pixel; 4],
-    cuts: &[[f64; 4]; MAX_CUTS],
-) -> Lanes<4> {
-    let coefficients = coefficients.map(|k| &k[..terms.len()]);
+fn polynomial<const L: usize, const CUTS: bool>(
+    terms: &[StepTerm],
+    coefficients: &[&[[f64; 2]]; L],
+    dz: Lanes<L>,
+    powers: &[Lanes<L>],
+    cuts: &[[f64; L]; MAX_CUTS],
+    constant: Lanes<L>,
+) -> Lanes<L> {
     let mut sum = Lanes::ZERO;
-    let mut degree = terms.first().map_or(0, |t| t.0);
-    for (i, &term) in terms.iter().enumerate() {
-        while degree > term.0 {
+    let mut degree = terms.first().map_or(0, |t| t.powers.0);
+    for term in terms {
+        let (z_power, c_power, mut cut_powers) = term.powers;
+        while degree > z_power {
             sum = times(sum, dz);
             degree -= 1;
         }
         let mut k = Lanes::ZERO;
-        for lane in 0..4 {
-            [k.re[lane], k.im[lane]] = coefficients[lane][i];
-        }
-        if term.1 > 0 {
-            let mut power = Lanes::ZERO;
-            for (lane, p) in pixels.iter().enumerate() {
-                power.set(lane, p.powers[usize::from(term.1)]);
+        if let Some(by) = term.fixed {
+            k = Lanes::splat(by);
+        } else {
+            for lane in 0..L {
+                [k.re[lane], k.im[lane]] = coefficients[lane][term.place];
             }
-            k = times(k, power);
         }
-        if CUTS && term.2 > 0 {
-            for (i, cut) in cuts.iter().enumerate() {
-                for _ in 0..cut_power(term, i) {
-                    for lane in 0..4 {
-                        k.re[lane] *= cut[lane];
-                        k.im[lane] *= cut[lane];
-                    }
+        if c_power > 0 {
+            k = times(k, powers[usize::from(c_power)]);
+        }
+        if CUTS {
+            while cut_powers > 0 {
+                let i = cut_powers.trailing_zeros() / 4;
+                cut_powers -= 1 << (4 * i);
+                let cut = &cuts[i as usize];
+                for lane in 0..L {
+                    k.re[lane] *= cut[lane];
+                    k.im[lane] *= cut[lane];
                 }
             }
         }
@@ -334,64 +398,43 @@ fn polynomial_4<const CUTS: bool>(
     for _ in 0..degree {
         sum = times(sum, dz);
     }
-    sum
+    plus(sum, constant)
 }
 
 impl UserOrbit {
-    /// The difference after one step.
+    /// The differences of `L` pixels after one step, each from its own place in the orbit.
     #[inline(always)]
-    fn next(&self, at: usize, dz: Complex, powers: &[Complex]) -> Complex {
-        let mut rest = &self.coefficients[at * self.stride..][..self.stride];
-        let mut cuts = [0.0; MAX_CUTS];
-        let (result, before) = self.pieces.split_last().expect("there is always a result");
-        if before.is_empty() {
-            return polynomial::<false>(&result.terms, rest, dz, powers, &cuts);
-        }
-        for (piece, difference) in before.iter().zip(0..) {
-            let (value, k) = rest.split_first().expect("each cut has a value");
-            let v = polynomial::<true>(&piece.terms, k, dz, powers, &cuts);
-            rest = &k[piece.terms.len()..];
-            let cut = piece.cut.expect("only the result has no cut");
-            let v = cut.part(v.re, v.im);
-            cuts[difference] = if cut.is_fold() {
-                diffabs(cut.part(value[0], value[1]), v)
-            } else {
-                v
-            };
-        }
-        polynomial::<true>(&result.terms, rest, dz, powers, &cuts)
-    }
-
-    /// [`Self::next`] for four pixels.
-    #[inline(always)]
-    fn next_4<const CUTS: bool>(
+    fn next<const L: usize, const CUTS: bool>(
         &self,
-        at: [usize; 4],
-        dz: Lanes<4>,
-        pixels: &[Pixel; 4],
-    ) -> Lanes<4> {
-        let mut rest = at.map(|at| &self.coefficients[at * self.stride..][..self.stride]);
-        let mut cuts = [[0.0; 4]; MAX_CUTS];
-        let (result, before) = self.pieces.split_last().expect("there is always a result");
-        if !CUTS {
-            return polynomial_4::<false>(&result.terms, rest, dz, pixels, &cuts);
-        }
-        for (piece, difference) in before.iter().zip(0..) {
-            let k = rest.map(|rest| &rest[1..]);
-            let v = polynomial_4::<true>(&piece.terms, k, dz, pixels, &cuts);
-            let cut = piece.cut.expect("only the result has no cut");
-            let v = cut.part(v.re, v.im);
-            for lane in 0..4 {
-                let [re, im] = rest[lane][0];
-                cuts[difference][lane] = if cut.is_fold() {
-                    diffabs(cut.part(re, im), v[lane])
+        at: [usize; L],
+        dz: Lanes<L>,
+        constants: &PixelConstants<L>,
+    ) -> Lanes<L> {
+        let own = at.map(|at| &self.coefficients[at * self.stride..][..self.stride]);
+        let mut cuts = [[0.0; L]; MAX_CUTS];
+        let (result, before) = self.steps.split_last().expect("there is always a result");
+        let powers = &constants.powers;
+        if CUTS {
+            for (i, piece) in before.iter().enumerate() {
+                let v = if piece.is_dz {
+                    dz
                 } else {
-                    v[lane]
+                    let constant = constants.sums[i];
+                    polynomial::<L, true>(&piece.terms, &own, dz, powers, &cuts, constant)
                 };
+                let cut = piece.cut.expect("only the result has no cut");
+                let mut v = cut.part(v.re, v.im);
+                if cut.is_fold() {
+                    for lane in 0..L {
+                        let [re, im] = own[lane][piece.value];
+                        v[lane] = diffabs(cut.part(re, im), v[lane]);
+                    }
+                }
+                cuts[i] = v;
             }
-            rest = k.map(|k| &k[piece.terms.len()..]);
         }
-        polynomial_4::<true>(&result.terms, rest, dz, pixels, &cuts)
+        let constant = constants.sums[before.len()];
+        polynomial::<L, CUTS>(&result.terms, &own, dz, powers, &cuts, constant)
     }
 
     /// How the result of one step changes when `dz` and `dc` change by the two slopes.
@@ -462,9 +505,9 @@ fn larger(a: f64, b: f64) -> f64 {
 }
 
 #[inline(always)]
-fn times(a: Lanes<4>, b: Lanes<4>) -> Lanes<4> {
+fn times<const L: usize>(a: Lanes<L>, b: Lanes<L>) -> Lanes<L> {
     let mut out = Lanes::ZERO;
-    for lane in 0..4 {
+    for lane in 0..L {
         out.re[lane] = a.re[lane] * b.re[lane] - a.im[lane] * b.im[lane];
         out.im[lane] = a.re[lane] * b.im[lane] + a.im[lane] * b.re[lane];
     }
@@ -472,9 +515,9 @@ fn times(a: Lanes<4>, b: Lanes<4>) -> Lanes<4> {
 }
 
 #[inline(always)]
-fn plus(a: Lanes<4>, b: Lanes<4>) -> Lanes<4> {
+fn plus<const L: usize>(a: Lanes<L>, b: Lanes<L>) -> Lanes<L> {
     let mut out = Lanes::ZERO;
-    for lane in 0..4 {
+    for lane in 0..L {
         out.re[lane] = a.re[lane] + b.re[lane];
         out.im[lane] = a.im[lane] + b.im[lane];
     }
@@ -683,19 +726,26 @@ impl PerturbationEvaluator<'_> {
         pixel_step: f64,
     ) -> PixelEnd {
         let count = user.stride;
+        let constants = PixelConstants::new(&user.steps, [&pixel.powers]);
+        let has_cuts = user.pieces.len() > 1;
         loop {
             let norm_sqr = match self.settle::<SLOPE>(user, &mut pixel, pixel_step) {
                 Ok(norm_sqr) => norm_sqr,
                 Err(end) => return end,
             };
             let (dz, powers) = (pixel.dz, &pixel.powers);
-            let next = user.next(pixel.at, dz, powers);
+            let from = Lanes::splat(dz);
+            let next = if has_cuts {
+                user.next::<1, true>([pixel.at], from, &constants)
+            } else {
+                user.next::<1, false>([pixel.at], from, &constants)
+            };
             if SLOPE {
                 let step = &user.coefficients[pixel.at * count..][..count];
                 let slope_c = self.slope_c(pixel_step);
                 pixel.slope = limited(user.step_slope(step, dz, powers, pixel.slope, slope_c));
             }
-            pixel.dz = next;
+            pixel.dz = next.get(0);
             pixel.previous = Some(norm_sqr);
             pixel.at += 1;
             pixel.iterations += 1;
@@ -741,6 +791,7 @@ impl PerturbationEvaluator<'_> {
                 offset.set(lane, by_c.mul(p.powers[1]));
             }
         }
+        let constants = PixelConstants::new(&user.steps, pixels.each_ref().map(|p| &p.powers));
         let mut at = [0usize; 4];
         let mut previous = [f64::NAN; 4];
         // All lanes take a step in each round. This is where each was last settled, and
@@ -818,7 +869,7 @@ impl PerturbationEvaluator<'_> {
                 }
                 plus(times(plus(dz, slope), dz), offset)
             } else {
-                user.next_4::<CUTS>(at, dz, &pixels)
+                user.next::<4, CUTS>(at, dz, &constants)
             };
             dz = next;
             for lane in 0..4 {
@@ -1392,7 +1443,12 @@ mod tests {
                         for j in 1..=MAX_C_DEGREE {
                             powers[j] = powers[j - 1].mul(dc);
                         }
-                        let exact = (at..at + steps).fold(dz, |dz, k| user.next(k, dz, &powers));
+                        let constants = PixelConstants::new(&user.steps, [&powers]);
+                        let exact = (at..at + steps)
+                            .fold(Lanes::splat(dz), |dz, k| {
+                                user.next::<1, true>([k], dz, &constants)
+                            })
+                            .get(0);
                         // The largest change that `dz` and `dc` could cause. Each step may
                         // add its own error.
                         let [one, i] = [Complex::ONE, Complex::new(0.0, 1.0)];
