@@ -34,6 +34,9 @@ mod auxiliary; // `aux` is a reserved file name on Windows.
 mod barnsley;
 mod classic;
 mod geometric;
+mod lanes;
+#[cfg(test)]
+mod lanes_tests;
 mod multibrot;
 mod newton;
 mod user;

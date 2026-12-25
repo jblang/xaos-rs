@@ -26,14 +26,17 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Scalar aux-returning formula evaluator for all 32 built-in formulas.
+//! Aux-returning formula evaluator for all 32 built-in formulas.
 //!
-//! Kept completely separate from the 4-wide SIMD kernel loops so default rendering
-//! (when `ColoringSpec::needs_aux()` is false) pays zero overhead.
+//! Formulas that use the shared loop in `lanes.rs` have no code of their own here. The loops of
+//! the others are separate from the plain ones, so default rendering (when
+//! `ColoringSpec::needs_aux()` is false) pays nothing for them.
 
 use crate::palette::{AuxSample, FractalSample};
 
 use super::super::standard::is_in_main_cardioid_or_period2_bulb;
+use super::classic::{Mbar, Mlambda, Trice};
+use super::lanes::{self, Simple};
 use super::{FormulaId, KernelParams, PeriodTracker};
 
 const POLE_EPS: f64 = 1e-30;
@@ -47,7 +50,7 @@ const INV_LOG2_6: f64 = 0.386_852_807_234_541_63;
 const INV_LOG2_9: f64 = 0.315_464_876_785_728_77;
 
 #[inline(always)]
-fn pack_aux(zr: f64, zi: f64, pr: f64, pi: f64) -> AuxSample {
+pub(super) fn pack_aux(zr: f64, zi: f64, pr: f64, pi: f64) -> AuxSample {
     AuxSample {
         z_re: zr as f32,
         z_im: zi as f32,
@@ -314,58 +317,6 @@ where
             p.log_bailout,
             inv_log2_degree,
         )
-    };
-    (sample, pack_aux(zr, zi, pr, pi))
-}
-
-#[inline]
-fn eval_simple_aux<F>(
-    p: &KernelParams,
-    x: f64,
-    y: f64,
-    swap_zp: bool,
-    use_peri: bool,
-    degree2_smooth: bool,
-    step: F,
-) -> (FractalSample, AuxSample)
-where
-    F: Fn(&mut f64, &mut f64, &mut f64, &mut f64, f64, f64),
-{
-    let (mut zr, mut zi, mut pr, mut pi) = p.init_zp(x, y);
-    if swap_zp {
-        core::mem::swap(&mut zr, &mut pr);
-        core::mem::swap(&mut zi, &mut pi);
-    }
-    let mut rp = zr * zr;
-    let mut ip = zi * zi;
-    let mut prev_mag = rp + ip;
-    let bailout = p.bailout_sq;
-    let mut rem = p.max_iterations;
-
-    if use_peri {
-        let mut tracker = PeriodTracker::new(zr, zi, p.periodicity_tolerance);
-        while rp + ip < bailout && rem > 0 {
-            prev_mag = rp + ip;
-            step(&mut zr, &mut zi, &mut rp, &mut ip, pr, pi);
-            rem -= 1;
-            if tracker.check_and_update(zr, zi) {
-                return (FractalSample::interior(), pack_aux(zr, zi, pr, pi));
-            }
-        }
-    } else {
-        while rp + ip < bailout && rem > 0 {
-            prev_mag = rp + ip;
-            step(&mut zr, &mut zi, &mut rp, &mut ip, pr, pi);
-            rem -= 1;
-        }
-    }
-
-    let sample = if rem == 0 {
-        FractalSample::interior()
-    } else if degree2_smooth {
-        FractalSample::exterior_smooth_with_log(p.max_iterations - rem, rp + ip, p.log_bailout)
-    } else {
-        FractalSample::exterior_smooth_ratio(p.max_iterations - rem, prev_mag, rp + ip, bailout)
     };
     (sample, pack_aux(zr, zi, pr, pi))
 }
@@ -759,27 +710,9 @@ pub fn eval_scalar_with_aux(
             *rp = *zr * *zr;
             *ip = *zi * *zi;
         }),
-        FormulaId::Mbar => eval_simple_aux(p, x, y, false, use_peri, true, |zr, zi, rp, ip, pr, pi| {
-            *zi = (*zi * *zr) * -2.0 + pi;
-            *zr = *rp - *ip + pr;
-            *rp = *zr * *zr;
-            *ip = *zi * *zi;
-        }),
-        FormulaId::Mlambda => eval_simple_aux(p, x, y, true, use_peri, false, |zr, zi, rp, ip, pr, pi| {
-            let a = *ip - *rp + *zr;
-            let b = *zi - 2.0 * *zr * *zi;
-            *zr = a * pr - b * pi;
-            *zi = a * pi + b * pr;
-            *rp = *zr * *zr;
-            *ip = *zi * *zi;
-        }),
-        FormulaId::Trice => eval_simple_aux(p, x, y, false, use_peri, false, |zr, zi, rp, ip, pr, pi| {
-            let nz = *zr * *zi + 0.5 * *zi + pi;
-            *zr = 0.5 * (*rp - *ip + *zr) + pr;
-            *zi = nz;
-            *rp = *zr * *zr;
-            *ip = *zi * *zi;
-        }),
+        FormulaId::Mbar => lanes::samples_with_aux::<Simple<Mbar>, 1>(p, [x], [y], use_peri)[0],
+        FormulaId::Mlambda => lanes::samples_with_aux::<Simple<Mlambda>, 1>(p, [x], [y], use_peri)[0],
+        FormulaId::Trice => lanes::samples_with_aux::<Simple<Trice>, 1>(p, [x], [y], use_peri)[0],
         FormulaId::Catseye => {
             let (mut zr, mut zi, pr, pi) = p.init_zp(x, y);
             let pmag2 = pr * pr + pi * pi;
@@ -1552,6 +1485,9 @@ pub fn eval_4_with_aux(
             *rp = *zr * *zr;
             *ip = *zi * *zi;
         }),
+        FormulaId::Mbar => lanes::samples_with_aux::<Simple<Mbar>, 4>(p, x, y, use_peri),
+        FormulaId::Mlambda => lanes::samples_with_aux::<Simple<Mlambda>, 4>(p, x, y, use_peri),
+        FormulaId::Trice => lanes::samples_with_aux::<Simple<Trice>, 4>(p, x, y, use_peri),
         _ => [
             eval_scalar_with_aux(p, x[0], y[0], check_periodicity),
             eval_scalar_with_aux(p, x[1], y[1], check_periodicity),

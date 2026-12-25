@@ -33,169 +33,53 @@
 
 use crate::palette::FractalSample;
 
+use super::lanes::{self, Simple, Step};
 use super::{FormulaId, KernelParams, PeriodTracker};
 
 const POLE_EPS: f64 = 1e-30;
 const MAGNET_INF_BAILOUT: f64 = 100.0 * 100.0;
 
 // ---------------------------------------------------------------------------
-// Generic simple (zr, zi, rp, ip) formulas: mbar, mlambda, trice
+// One-state formulas: mbar, mlambda, trice
 // ---------------------------------------------------------------------------
 
-#[inline(always)]
-fn step_mbar(zr: &mut f64, zi: &mut f64, rp: &mut f64, ip: &mut f64, pr: f64, pi: f64) {
-    *zi = (*zi * *zr) * -2.0 + pi;
-    *zr = *rp - *ip + pr;
-    *rp = *zr * *zr;
-    *ip = *zi * *zi;
-}
+#[derive(Clone, Copy)]
+pub(super) struct Mbar;
 
-#[inline(always)]
-fn step_mlambda(zr: &mut f64, zi: &mut f64, rp: &mut f64, ip: &mut f64, pr: f64, pi: f64) {
-    let a = *ip - *rp + *zr;
-    let b = *zi - 2.0 * *zr * *zi;
-    *zr = a * pr - b * pi;
-    *zi = a * pi + b * pr;
-    *rp = *zr * *zr;
-    *ip = *zi * *zi;
-}
+impl Step for Mbar {
+    const SMOOTHS_BY_LOG: bool = true;
 
-#[inline(always)]
-fn step_trice(zr: &mut f64, zi: &mut f64, rp: &mut f64, ip: &mut f64, pr: f64, pi: f64) {
-    let nz = *zr * *zi + 0.5 * *zi + pi;
-    *zr = 0.5 * (*rp - *ip + *zr) + pr;
-    *zi = nz;
-    *rp = *zr * *zr;
-    *ip = *zi * *zi;
-}
-
-#[inline(always)]
-fn finish_simple<F>(
-    p: &KernelParams,
-    mut zr: f64,
-    mut zi: f64,
-    mut rp: f64,
-    mut ip: f64,
-    mut prev_mag: f64,
-    pr: f64,
-    pi: f64,
-    mut rem: u32,
-    use_peri: bool,
-    degree2_smooth: bool,
-    step: F,
-) -> FractalSample
-where
-    F: Fn(&mut f64, &mut f64, &mut f64, &mut f64, f64, f64),
-{
-    let bailout = p.bailout_sq;
-    if use_peri {
-        let mut tracker = PeriodTracker::new(zr, zi, p.periodicity_tolerance);
-        while rp + ip < bailout && rem > 0 {
-            prev_mag = rp + ip;
-            step(&mut zr, &mut zi, &mut rp, &mut ip, pr, pi);
-            rem -= 1;
-            if tracker.check_and_update(zr, zi) {
-                return FractalSample::interior();
-            }
-        }
-    } else {
-        while rp + ip < bailout && rem > 0 {
-            prev_mag = rp + ip;
-            step(&mut zr, &mut zi, &mut rp, &mut ip, pr, pi);
-            rem -= 1;
-        }
-    }
-    if rem == 0 {
-        FractalSample::interior()
-    } else if degree2_smooth {
-        FractalSample::exterior_smooth_with_log(p.max_iterations - rem, rp + ip, p.log_bailout)
-    } else {
-        FractalSample::exterior_smooth_ratio(p.max_iterations - rem, prev_mag, rp + ip, bailout)
+    #[inline(always)]
+    fn next(o: &Simple<Self>) -> (f64, f64) {
+        (o.rp - o.ip + o.pr, (o.zi * o.zr) * -2.0 + o.pi)
     }
 }
 
-#[inline(always)]
-fn run_simple_4<F>(
-    p: &KernelParams,
-    x: [f64; 4],
-    y: [f64; 4],
-    swap_zp: bool,
-    use_peri: bool,
-    degree2_smooth: bool,
-    step: F,
-) -> [FractalSample; 4]
-where
-    F: Fn(&mut f64, &mut f64, &mut f64, &mut f64, f64, f64) + Copy,
-{
-    if use_peri {
-        let mut out = [FractalSample::interior(); 4];
-        for lane in 0..4 {
-            let (mut zr, mut zi, mut pr, mut pi) = p.init_zp(x[lane], y[lane]);
-            if swap_zp {
-                core::mem::swap(&mut zr, &mut pr);
-                core::mem::swap(&mut zi, &mut pi);
-            }
-            let rp = zr * zr;
-            let ip = zi * zi;
-            out[lane] = finish_simple(
-                p, zr, zi, rp, ip, rp + ip, pr, pi, p.max_iterations, true, degree2_smooth, step,
-            );
-        }
-        return out;
-    }
+#[derive(Clone, Copy)]
+pub(super) struct Mlambda;
 
-    let (mut zr, mut zi, mut pr, mut pi) = p.init_zp_4(x, y);
-    if swap_zp {
-        core::mem::swap(&mut zr, &mut pr);
-        core::mem::swap(&mut zi, &mut pi);
-    }
-    let mut rp = [
-        zr[0] * zr[0],
-        zr[1] * zr[1],
-        zr[2] * zr[2],
-        zr[3] * zr[3],
-    ];
-    let mut ip = [
-        zi[0] * zi[0],
-        zi[1] * zi[1],
-        zi[2] * zi[2],
-        zi[3] * zi[3],
-    ];
-    let mut prev_mag = [
-        rp[0] + ip[0],
-        rp[1] + ip[1],
-        rp[2] + ip[2],
-        rp[3] + ip[3],
-    ];
-    let bailout = p.bailout_sq;
-    let mut rem = p.max_iterations;
+impl Step for Mlambda {
+    const SWAPS_START: bool = true;
 
-    while rem > 0
-        && rp[0] + ip[0] < bailout
-        && rp[1] + ip[1] < bailout
-        && rp[2] + ip[2] < bailout
-        && rp[3] + ip[3] < bailout
-    {
-        for lane in 0..4 {
-            prev_mag[lane] = rp[lane] + ip[lane];
-            step(
-                &mut zr[lane],
-                &mut zi[lane],
-                &mut rp[lane],
-                &mut ip[lane],
-                pr[lane],
-                pi[lane],
-            );
-        }
-        rem -= 1;
+    #[inline(always)]
+    fn next(o: &Simple<Self>) -> (f64, f64) {
+        let a = o.ip - o.rp + o.zr;
+        let b = o.zi - 2.0 * o.zr * o.zi;
+        (a * o.pr - b * o.pi, a * o.pi + b * o.pr)
     }
+}
 
-    [
-        finish_simple(p, zr[0], zi[0], rp[0], ip[0], prev_mag[0], pr[0], pi[0], rem, false, degree2_smooth, step),
-        finish_simple(p, zr[1], zi[1], rp[1], ip[1], prev_mag[1], pr[1], pi[1], rem, false, degree2_smooth, step),
-        finish_simple(p, zr[2], zi[2], rp[2], ip[2], prev_mag[2], pr[2], pi[2], rem, false, degree2_smooth, step),
-        finish_simple(p, zr[3], zi[3], rp[3], ip[3], prev_mag[3], pr[3], pi[3], rem, false, degree2_smooth, step),
-    ]
+#[derive(Clone, Copy)]
+pub(super) struct Trice;
+
+impl Step for Trice {
+    #[inline(always)]
+    fn next(o: &Simple<Self>) -> (f64, f64) {
+        (
+            0.5 * (o.rp - o.ip + o.zr) + o.pr,
+            o.zr * o.zi + 0.5 * o.zi + o.pi,
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1002,24 +886,9 @@ fn eval_beryl_4(p: &KernelParams, x: [f64; 4], y: [f64; 4], use_peri: bool) -> [
 #[inline]
 pub fn eval_scalar(p: &KernelParams, x: f64, y: f64, use_peri: bool) -> FractalSample {
     match p.formula {
-        FormulaId::Mbar => {
-            let (zr, zi, pr, pi) = p.init_zp(x, y);
-            let rp = zr * zr;
-            let ip = zi * zi;
-            finish_simple(p, zr, zi, rp, ip, rp + ip, pr, pi, p.max_iterations, use_peri, true, step_mbar)
-        }
-        FormulaId::Mlambda => {
-            let (pr, pi, zr, zi) = p.init_zp(x, y);
-            let rp = zr * zr;
-            let ip = zi * zi;
-            finish_simple(p, zr, zi, rp, ip, rp + ip, pr, pi, p.max_iterations, use_peri, false, step_mlambda)
-        }
-        FormulaId::Trice => {
-            let (zr, zi, pr, pi) = p.init_zp(x, y);
-            let rp = zr * zr;
-            let ip = zi * zi;
-            finish_simple(p, zr, zi, rp, ip, rp + ip, pr, pi, p.max_iterations, use_peri, false, step_trice)
-        }
+        FormulaId::Mbar => lanes::samples::<Simple<Mbar>, 1>(p, [x], [y], use_peri)[0],
+        FormulaId::Mlambda => lanes::samples::<Simple<Mlambda>, 1>(p, [x], [y], use_peri)[0],
+        FormulaId::Trice => lanes::samples::<Simple<Trice>, 1>(p, [x], [y], use_peri)[0],
         FormulaId::Catseye => eval_catseye_scalar(p, x, y, use_peri),
         FormulaId::Manowar => {
             let (zr, zi, pr, pi) = p.init_zp(x, y);
@@ -1074,9 +943,9 @@ pub fn eval_scalar(p: &KernelParams, x: f64, y: f64, use_peri: bool) -> FractalS
 #[inline]
 pub fn eval_4(p: &KernelParams, x: [f64; 4], y: [f64; 4], use_peri: bool) -> [FractalSample; 4] {
     match p.formula {
-        FormulaId::Mbar => run_simple_4(p, x, y, false, use_peri, true, step_mbar),
-        FormulaId::Mlambda => run_simple_4(p, x, y, true, use_peri, false, step_mlambda),
-        FormulaId::Trice => run_simple_4(p, x, y, false, use_peri, false, step_trice),
+        FormulaId::Mbar => lanes::samples::<Simple<Mbar>, 4>(p, x, y, use_peri),
+        FormulaId::Mlambda => lanes::samples::<Simple<Mlambda>, 4>(p, x, y, use_peri),
+        FormulaId::Trice => lanes::samples::<Simple<Trice>, 4>(p, x, y, use_peri),
         FormulaId::Catseye => eval_catseye_4(p, x, y, use_peri),
         FormulaId::Manowar => run_pair_4(p, x, y, 0, false, step_manowar),
         FormulaId::Spider => run_pair_4(p, x, y, 1, false, step_spider),
