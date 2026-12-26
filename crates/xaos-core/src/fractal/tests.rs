@@ -2322,6 +2322,27 @@ fn bla_derivative_matches_a_finite_difference() {
     assert!(checked > 100);
 }
 
+/// With a bailout below 4 an orbit can leave and come back, so a loop that only looks after
+/// every few steps misses it.
+#[test]
+fn four_points_match_one_with_low_bailouts() {
+    for id in FormulaId::ALL {
+        for (bailout, cycles) in [(0.5, false), (0.5, true), (1.5, false), (1.5, true)] {
+            let mut spec = FractalSpec::for_formula(id);
+            spec.bailout_sq = bailout;
+            spec.max_iterations = 300;
+            let ev = FormulaEvaluator::from_spec(&spec, 1e-9);
+            for i in 0..50 * 25 {
+                let x = std::array::from_fn(|l| (i % 25 * 4 + l) as f64 * 0.04 - 2.0);
+                let y = [(i / 25) as f64 * 0.08 - 1.97; 4];
+                let four = ev.evaluate_4_samples(x, y, cycles);
+                let one = x.map(|x| ev.evaluate_sample(x, y[0], cycles));
+                assert_eq!(four, one, "{id:?} bailout {bailout} at {x:?}, {y:?}");
+            }
+        }
+    }
+}
+
 /// Asking for the last `z` or the distance must not change the picture.
 #[test]
 fn auxiliary_output_keeps_the_plain_samples() {

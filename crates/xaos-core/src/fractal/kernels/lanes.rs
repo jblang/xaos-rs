@@ -34,7 +34,7 @@ use std::marker::PhantomData;
 use crate::palette::{AuxSample, FractalSample};
 
 use super::super::orbit_trace::{End, OrbitTrace};
-use super::{auxiliary::pack_aux, KernelParams, PeriodTracker};
+use super::{pack_aux, KernelParams, PeriodTracker};
 
 /// What is particular to a formula. The defaults suit `z = f(z, p)` with a bailout on `|z|`.
 pub(super) trait Step: Copy {
@@ -356,23 +356,17 @@ fn finish<F: Step, R>(
     use_peri: bool,
     result: impl Fn(FractalSample, &Orbit<F>) -> R,
 ) -> R {
-    if use_peri {
-        let mut tracker = PeriodTracker::new(orbit.zr, orbit.zi, p.periodicity_tolerance);
-        while F::is_inside(&orbit, p) && rem > 0 {
-            if !orbit.step() {
-                return result(F::failed(p, p.max_iterations - rem), &orbit);
-            }
-            rem -= 1;
-            if F::can_repeat(&orbit, p) && tracker.check_and_update(orbit.zr, orbit.zi) {
-                return result(FractalSample::interior(), &orbit);
-            }
+    let mut tracker = PeriodTracker::new([orbit.zr], [orbit.zi], p.periodicity_tolerance);
+    while F::is_inside(&orbit, p) && rem > 0 {
+        if !orbit.step() {
+            return result(F::failed(p, p.max_iterations - rem), &orbit);
         }
-    } else {
-        while F::is_inside(&orbit, p) && rem > 0 {
-            if !orbit.step() {
-                return result(F::failed(p, p.max_iterations - rem), &orbit);
-            }
-            rem -= 1;
+        rem -= 1;
+        if use_peri
+            && F::can_repeat(&orbit, p)
+            && tracker.check_and_update([orbit.zr], [orbit.zi])[0]
+        {
+            return result(FractalSample::interior(), &orbit);
         }
     }
     let sample = if rem == 0 {

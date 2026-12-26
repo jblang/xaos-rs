@@ -30,7 +30,6 @@
 //! Zero-dyn-dispatch formula kernels implementing all 31 built-in XaoS formulas
 //! plus bonus `BurningShip`, each with scalar and 4-wide lockstep SIMD loops.
 
-mod auxiliary; // `aux` is a reserved file name on Windows.
 mod barnsley;
 mod classic;
 mod geometric;
@@ -48,20 +47,21 @@ use super::orbit_trace::OrbitTrace;
 use super::{Formula, FormulaId, FractalMode, FractalSpec, MandelbrotEvaluator};
 
 /// Evaluates `$run` with `$F` as the type of the formula `$id` in the shared loop (`lanes.rs`).
-/// This is the only list of those formulas.
+/// The formulas with loops of their own (`multibrot.rs`) run `$own` instead. This is the only list of
+/// both.
 macro_rules! shared_formula {
-    ($id:expr, $F:ident => $run:expr) => {
-        $crate::fractal::kernels::shared_formula!(@list $id, $F => $run;
+    ($id:expr, $F:ident => $run:expr, own => $own:expr) => {
+        shared_formula!(@list $id, $F => $run, $own;
             barnsley: Barnsley Barnsley2 Barnsley3 Symbarn;
             classic: Beryl Catseye Magnet Magnet2 Manowar Mbar Mlambda Octo Phoenix Spider Trice;
             geometric: Carpet Carpet4 Circle7 Clock Goldsier Hornflake Koch Sier;
             newton: Newton Newton4;
         )
     };
-    (@list $id:expr, $F:ident => $run:expr; $($family:ident: $($name:ident)+;)+) => {
+    (@list $id:expr, $F:ident => $run:expr, $own:expr; $($family:ident: $($name:ident)+;)+) => {
         match $id {
             $($(FormulaId::$name => {
-                type $F = $crate::fractal::kernels::$family::$name;
+                type $F = $family::$name;
                 $run
             })+)+
             FormulaId::Mandel
@@ -70,11 +70,21 @@ macro_rules! shared_formula {
             | FormulaId::Mandel5
             | FormulaId::Mandel6
             | FormulaId::Mandel9
-            | FormulaId::BurningShip => unreachable!("has a loop of its own"),
+            | FormulaId::BurningShip => $own,
         }
     };
 }
-use shared_formula;
+
+#[inline(always)]
+pub(super) fn pack_aux(zr: f64, zi: f64, pr: f64, pi: f64) -> AuxSample {
+    AuxSample {
+        z_re: zr as f32,
+        z_im: zi as f32,
+        c_re: pr as f32,
+        c_im: pi as f32,
+        dist_est: -1.0,
+    }
+}
 
 /// Immutable parameters shared across scalar and 4-wide formula kernel loops.
 #[derive(Clone, Copy, Debug)]
@@ -117,6 +127,13 @@ impl KernelParams {
         }
     }
 
+    #[inline(always)]
+    fn uses_periodicity(&self, check_periodicity: bool) -> bool {
+        check_periodicity
+            && self.periodicity_tolerance > 0.0
+            && self.formula.meta().has_periodicity
+    }
+
     /// Initializes `(zre, zim, pre, pim)` matching `XaoS/src/engine/calculate.h`.
     #[inline(always)]
     pub fn init_zp(&self, x: f64, y: f64) -> (f64, f64, f64, f64) {
@@ -147,18 +164,8 @@ impl KernelParams {
             )
         } else {
             (
-                [
-                    x[0] + self.z0_offset_re,
-                    x[1] + self.z0_offset_re,
-                    x[2] + self.z0_offset_re,
-                    x[3] + self.z0_offset_re,
-                ],
-                [
-                    y[0] + self.z0_offset_im,
-                    y[1] + self.z0_offset_im,
-                    y[2] + self.z0_offset_im,
-                    y[3] + self.z0_offset_im,
-                ],
+                x.map(|x| x + self.z0_offset_re),
+                y.map(|y| y + self.z0_offset_im),
                 x,
                 y,
             )
@@ -166,28 +173,46 @@ impl KernelParams {
     }
 }
 
-/// Records the orbit of one point, for the orbit overlay.
-pub(super) fn trace(p: &KernelParams, x: f64, y: f64, max_steps: usize) -> OrbitTrace {
-    if let Some(step) = multibrot::step_of(p.formula) {
-        return multibrot::trace(p, x, y, max_steps, step);
+impl From<&MandelbrotEvaluator> for KernelParams {
+    fn from(ev: &MandelbrotEvaluator) -> Self {
+        Self {
+            formula: FormulaId::Mandel,
+            is_julia: false,
+            seed_re: 0.0,
+            seed_im: 0.0,
+            z0_offset_re: 0.0,
+            z0_offset_im: 0.0,
+            start_zero: false,
+            max_iterations: ev.max_iterations,
+            bailout_sq: ev.bailout_sq,
+            log_bailout: ev.log_bailout,
+            periodicity_tolerance: ev.periodicity_tolerance,
+        }
     }
-    shared_formula!(p.formula, F => lanes::trace::<F>(p, x, y, max_steps))
 }
 
-/// Adaptive XaoS-style periodicity detector used by formulas with `has_periodicity`.
+/// Records the orbit of one point, for the orbit overlay.
+pub(super) fn trace(p: &KernelParams, x: f64, y: f64, max_steps: usize) -> OrbitTrace {
+    shared_formula!(p.formula,
+        F => lanes::trace::<F>(p, x, y, max_steps),
+        own => multibrot::trace(p, x, y, max_steps))
+}
+
+/// Adaptive XaoS-style periodicity detector used by formulas with `has_periodicity`, for `L`
+/// orbits that step together.
 #[derive(Clone, Copy)]
-pub(super) struct PeriodTracker {
-    ref_re: f64,
-    ref_im: f64,
+pub(super) struct PeriodTracker<const L: usize = 1> {
+    ref_re: [f64; L],
+    ref_im: [f64; L],
     tol: f64,
     step_count: u32,
     save_mask: u32,
     widen_countdown: u32,
 }
 
-impl PeriodTracker {
+impl<const L: usize> PeriodTracker<L> {
     #[inline(always)]
-    pub fn new(z_re: f64, z_im: f64, tol: f64) -> Self {
+    pub fn new(z_re: [f64; L], z_im: [f64; L], tol: f64) -> Self {
         Self {
             ref_re: z_re,
             ref_im: z_im,
@@ -198,39 +223,35 @@ impl PeriodTracker {
         }
     }
 
+    /// The tracker of one orbit, which goes on alone.
     #[inline(always)]
-    pub(super) fn from_state(
-        ref_re: f64,
-        ref_im: f64,
-        tol: f64,
-        step_count: u32,
-        save_mask: u32,
-        widen_countdown: u32,
-    ) -> Self {
-        Self {
-            ref_re,
-            ref_im,
-            tol,
-            step_count,
-            save_mask,
-            widen_countdown,
+    fn lane(&self, lane: usize) -> PeriodTracker {
+        PeriodTracker {
+            ref_re: [self.ref_re[lane]],
+            ref_im: [self.ref_im[lane]],
+            tol: self.tol,
+            step_count: self.step_count,
+            save_mask: self.save_mask,
+            widen_countdown: self.widen_countdown,
         }
     }
 
-    /// Returns `true` when `(z_re, z_im)` matches the saved reference point within `tol`.
+    /// Returns `true` where `(z_re, z_im)` matches the saved reference point within `tol`.
     /// Defers periodicity detection until after XaoS's 8-iteration prologue (`docalc.h:318-334`).
     #[inline(always)]
-    pub fn check_and_update(&mut self, z_re: f64, z_im: f64) -> bool {
+    pub fn check_and_update(&mut self, z_re: [f64; L], z_im: [f64; L]) -> [bool; L] {
+        let mut repeats = [false; L];
         self.step_count += 1;
         if self.step_count < 8 {
             if self.step_count == 7 {
                 self.ref_re = z_re;
                 self.ref_im = z_im;
             }
-            return false;
+            return repeats;
         }
-        if (self.ref_re - z_re).abs() < self.tol && (self.ref_im - z_im).abs() < self.tol {
-            return true;
+        for lane in 0..L {
+            repeats[lane] = (self.ref_re[lane] - z_re[lane]).abs() < self.tol
+                && (self.ref_im[lane] - z_im[lane]).abs() < self.tol;
         }
         if (self.step_count & self.save_mask) == 0 {
             self.ref_re = z_re;
@@ -241,7 +262,7 @@ impl PeriodTracker {
                 self.widen_countdown = 10;
             }
         }
-        false
+        repeats
     }
 }
 
@@ -288,109 +309,11 @@ impl<'a> FormulaEvaluator<'a> {
             Self::MandelFast(ev) => ev.evaluate_sample(x, y, check_periodicity),
             Self::User(k) => k.evaluate([x], [y], check_periodicity)[0],
             Self::Kernel(p) => {
-                let use_peri = check_periodicity
-                    && p.periodicity_tolerance > 0.0
-                    && p.formula.meta().has_periodicity;
-                match p.formula {
-                    // Multibrot + Burning Ship
-                    FormulaId::Mandel
-                    | FormulaId::Mandel3
-                    | FormulaId::Mandel4
-                    | FormulaId::Mandel5
-                    | FormulaId::Mandel6
-                    | FormulaId::Mandel9
-                    | FormulaId::BurningShip => multibrot::eval_scalar(p, x, y, use_peri),
-                    id => shared_formula!(id, F => lanes::samples::<F, 1>(p, [x], [y], use_peri)[0]),
-                }
+                let use_peri = p.uses_periodicity(check_periodicity);
+                shared_formula!(p.formula,
+                    F => lanes::samples::<F, 1>(p, [x], [y], use_peri)[0],
+                    own => multibrot::sample(p, x, y, use_peri))
             }
-        }
-    }
-
-    #[inline]
-    pub fn evaluate_sample_with_aux(
-        &self,
-        x: f64,
-        y: f64,
-        check_periodicity: bool,
-    ) -> (FractalSample, AuxSample) {
-        match self {
-            Self::MandelFast(ev) => {
-                let p = KernelParams {
-                    formula: FormulaId::Mandel,
-                    is_julia: false,
-                    seed_re: 0.0,
-                    seed_im: 0.0,
-                    z0_offset_re: 0.0,
-                    z0_offset_im: 0.0,
-                    start_zero: false,
-                    max_iterations: ev.max_iterations,
-                    bailout_sq: ev.bailout_sq,
-                    log_bailout: ev.log_bailout,
-                    periodicity_tolerance: ev.periodicity_tolerance,
-                };
-                auxiliary::eval_scalar_with_aux(&p, x, y, check_periodicity)
-            }
-            Self::Kernel(p) => auxiliary::eval_scalar_with_aux(p, x, y, check_periodicity),
-            Self::User(k) => k.evaluate_with_aux([x], [y], check_periodicity)[0],
-        }
-    }
-
-    #[inline]
-    pub fn evaluate_4_samples_with_aux(
-        &self,
-        x: [f64; 4],
-        y: [f64; 4],
-        check_periodicity: bool,
-    ) -> [(FractalSample, AuxSample); 4] {
-        match self {
-            Self::MandelFast(ev) => {
-                let p = KernelParams {
-                    formula: FormulaId::Mandel,
-                    is_julia: false,
-                    seed_re: 0.0,
-                    seed_im: 0.0,
-                    z0_offset_re: 0.0,
-                    z0_offset_im: 0.0,
-                    start_zero: false,
-                    max_iterations: ev.max_iterations,
-                    bailout_sq: ev.bailout_sq,
-                    log_bailout: ev.log_bailout,
-                    periodicity_tolerance: ev.periodicity_tolerance,
-                };
-                auxiliary::eval_4_with_aux(&p, x, y, check_periodicity)
-            }
-            Self::Kernel(p) => auxiliary::eval_4_with_aux(p, x, y, check_periodicity),
-            Self::User(k) => k.evaluate_with_aux(x, y, check_periodicity),
-        }
-    }
-
-    #[inline]
-    pub fn evaluate_sample_with_de(
-        &self,
-        x: f64,
-        y: f64,
-        check_periodicity: bool,
-        pixel_step: f64,
-    ) -> (FractalSample, AuxSample) {
-        match self {
-            Self::MandelFast(ev) => {
-                let p = KernelParams {
-                    formula: FormulaId::Mandel,
-                    is_julia: false,
-                    seed_re: 0.0,
-                    seed_im: 0.0,
-                    z0_offset_re: 0.0,
-                    z0_offset_im: 0.0,
-                    start_zero: false,
-                    max_iterations: ev.max_iterations,
-                    bailout_sq: ev.bailout_sq,
-                    log_bailout: ev.log_bailout,
-                    periodicity_tolerance: ev.periodicity_tolerance,
-                };
-                auxiliary::eval_scalar_with_de(&p, x, y, check_periodicity, pixel_step)
-            }
-            Self::Kernel(p) => auxiliary::eval_scalar_with_de(p, x, y, check_periodicity, pixel_step),
-            Self::User(k) => k.evaluate_with_distance(x, y, check_periodicity, pixel_step),
         }
     }
 
@@ -405,21 +328,71 @@ impl<'a> FormulaEvaluator<'a> {
             Self::MandelFast(ev) => ev.evaluate_4_samples(x, y, check_periodicity),
             Self::User(k) => k.evaluate(x, y, check_periodicity),
             Self::Kernel(p) => {
-                let use_peri = check_periodicity
-                    && p.periodicity_tolerance > 0.0
-                    && p.formula.meta().has_periodicity;
-                match p.formula {
-                    // Multibrot + Burning Ship
-                    FormulaId::Mandel
-                    | FormulaId::Mandel3
-                    | FormulaId::Mandel4
-                    | FormulaId::Mandel5
-                    | FormulaId::Mandel6
-                    | FormulaId::Mandel9
-                    | FormulaId::BurningShip => multibrot::eval_4(p, x, y, use_peri),
-                    id => shared_formula!(id, F => lanes::samples::<F, 4>(p, x, y, use_peri)),
-                }
+                let use_peri = p.uses_periodicity(check_periodicity);
+                shared_formula!(p.formula,
+                    F => lanes::samples::<F, 4>(p, x, y, use_peri),
+                    own => multibrot::samples_4(p, x, y, use_peri))
             }
         }
+    }
+
+    pub fn evaluate_sample_with_aux(
+        &self,
+        x: f64,
+        y: f64,
+        check_periodicity: bool,
+    ) -> (FractalSample, AuxSample) {
+        let p = match self {
+            Self::MandelFast(ev) => &KernelParams::from(ev),
+            Self::Kernel(p) => p,
+            Self::User(k) => return k.evaluate_with_aux([x], [y], check_periodicity)[0],
+        };
+        let use_peri = p.uses_periodicity(check_periodicity);
+        shared_formula!(p.formula,
+            F => lanes::samples_with_aux::<F, 1>(p, [x], [y], use_peri)[0],
+            own => multibrot::sample_with_aux(p, x, y, use_peri))
+    }
+
+    pub fn evaluate_4_samples_with_aux(
+        &self,
+        x: [f64; 4],
+        y: [f64; 4],
+        check_periodicity: bool,
+    ) -> [(FractalSample, AuxSample); 4] {
+        let p = match self {
+            Self::MandelFast(ev) => &KernelParams::from(ev),
+            Self::Kernel(p) => p,
+            Self::User(k) => return k.evaluate_with_aux(x, y, check_periodicity),
+        };
+        let use_peri = p.uses_periodicity(check_periodicity);
+        shared_formula!(p.formula,
+            F => lanes::samples_with_aux::<F, 4>(p, x, y, use_peri),
+            own => multibrot::samples_4_with_aux(p, x, y, use_peri))
+    }
+
+    /// With the distance to the set in pixels, for the powers of `z` and user formulas. For the
+    /// others `dist_est` is -1.
+    pub fn evaluate_sample_with_de(
+        &self,
+        x: f64,
+        y: f64,
+        check_periodicity: bool,
+        pixel_step: f64,
+    ) -> (FractalSample, AuxSample) {
+        let p = match self {
+            Self::MandelFast(ev) => &KernelParams::from(ev),
+            Self::Kernel(p) => p,
+            Self::User(k) => {
+                return k.evaluate_with_distance(x, y, check_periodicity, pixel_step)
+            }
+        };
+        let use_peri = p.uses_periodicity(check_periodicity);
+        shared_formula!(p.formula,
+            F => lanes::samples_with_aux::<F, 1>(p, [x], [y], use_peri)[0],
+            own => if p.formula == FormulaId::BurningShip {
+                multibrot::sample_with_aux(p, x, y, use_peri)
+            } else {
+                multibrot::sample_with_de(p, x, y, use_peri, pixel_step)
+            })
     }
 }

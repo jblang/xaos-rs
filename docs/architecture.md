@@ -98,7 +98,6 @@ The [plan](plans/complete/user-formula-compiler.md) covers native code and faste
 | [kernels/barnsley.rs](../crates/xaos-core/src/fractal/kernels/barnsley.rs) | `Barnsley`, `Barnsley2`, `Barnsley3`, `Symbarn`. |
 | [kernels/newton.rs](../crates/xaos-core/src/fractal/kernels/newton.rs) | Convergent root finders `Newton`, `Newton4`. |
 | [kernels/geometric.rs](../crates/xaos-core/src/fractal/kernels/geometric.rs) | Geometric / IFS trap formulas `Sier`, `Goldsier`, `Carpet`, `Carpet4`, `Koch`, `Hornflake`, `Circle7`, `Clock`. |
-| [kernels/auxiliary.rs](../crates/xaos-core/src/fractal/kernels/auxiliary.rs) | Kernels that also return the final orbit state for all 32 formulas, and standard-precision analytic DE for `Mandel` and `Mandel3`–`9`. |
 
 #### `zoom/`: dynamic programming, scheduling and workers
 
@@ -410,7 +409,7 @@ Settled frames compute, extend and retry orbits synchronously, up to 3 attempts.
 
 ### Split kernels and buffers
 
-Kernels that return orbit state or distance estimates are separate functions, in [`kernels/auxiliary.rs`](../crates/xaos-core/src/fractal/kernels/auxiliary.rs) and [`perturbation.rs`](../crates/xaos-core/src/fractal/perturbation.rs). Default coloring modes never allocate `SampleAux` and carry no extra live registers in iteration loops. Auxiliary modes pay more than the extra data: they disable solid guessing, boundary tracing, symmetry and interleaved scheduling. Distance estimation runs one pixel at a time, and formulas without an analytic derivative report `dist_est = -1`.
+Kernels that return orbit state or distance estimates are separate functions, in [`kernels/lanes.rs`](../crates/xaos-core/src/fractal/kernels/lanes.rs), [`kernels/multibrot.rs`](../crates/xaos-core/src/fractal/kernels/multibrot.rs) and [`perturbation.rs`](../crates/xaos-core/src/fractal/perturbation.rs). Default coloring modes never allocate `SampleAux` and carry no extra live registers in iteration loops. Auxiliary modes pay more than the extra data: they disable solid guessing, boundary tracing, symmetry and interleaved scheduling. Distance estimation runs one pixel at a time, and formulas without an analytic derivative report `dist_est = -1`.
 
 ### Cache locality and memory bandwidth
 
