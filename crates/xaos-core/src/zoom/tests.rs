@@ -20,6 +20,7 @@ use super::dp::*;
 use super::transfer::*;
 use super::*;
 use crate::fractal::MandelbrotEvaluator;
+use crate::palette::InColorMode;
 use crate::viewport::Viewport;
 
 fn brute_force_optimal_cost(old_coords: &[f64], new_begin: f64, new_end: f64) -> u64 {
