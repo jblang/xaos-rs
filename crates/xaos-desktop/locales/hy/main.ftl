@@ -258,6 +258,7 @@ toast-autopilot-stopped = Ավտոպիլոտը կանգնեցված է
 toast-script-stopped = Սկրիպտը դադարեցված է
 toast-julia-adopted = Կիրառվել է Julia սերմ ({ $re }, { $im })
 toast-reached-target = Նպատակին հասել է ({ $zoom })
+toast-render-failed = Նկարումը ձախողվեց՝ { $error }
 hud-tooltip-zoom = Բացել «Դիրք» ներդիրը (մեծացում)
 hud-tooltip-engine = Բացել «Հաշվարկ» ներդիրը (ճշգրտության շարժիչ)
 hud-tooltip-perf = Բացել «Հաշվարկ» ներդիրը (կադրի ժամանակ)

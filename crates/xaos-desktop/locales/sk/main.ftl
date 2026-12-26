@@ -258,6 +258,7 @@ toast-autopilot-stopped = Autopilot zastavený
 toast-script-stopped = Skript zastavený
 toast-julia-adopted = Použité semeno Julia ({ $re }, { $im })
 toast-reached-target = Dosiahnutý cieľ ({ $zoom })
+toast-render-failed = Vykreslenie zlyhalo: { $error }
 hud-tooltip-zoom = Otvoriť kartu Poloha (zväčšenie)
 hud-tooltip-engine = Otvoriť kartu Výpočet (presnostné jadro)
 hud-tooltip-perf = Otvoriť kartu Výpočet (čas vykreslenia)

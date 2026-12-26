@@ -258,6 +258,7 @@ toast-autopilot-stopped = Piloto automático detenido
 toast-script-stopped = Script detenido
 toast-julia-adopted = Semilla de Julia adoptada ({ $re }, { $im })
 toast-reached-target = Objetivo alcanzado ({ $zoom })
+toast-render-failed = Error al dibujar: { $error }
 hud-tooltip-zoom = Abrir pestaña Posición (aumento)
 hud-tooltip-engine = Abrir pestaña Cálculo (motor de precisión)
 hud-tooltip-perf = Abrir pestaña Cálculo (tiempo de renderizado)

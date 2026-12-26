@@ -258,6 +258,7 @@ toast-autopilot-stopped = ऑटोपायलट बंद किया गय
 toast-script-stopped = स्क्रिप्ट रोकी गई
 toast-julia-adopted = जूलिया सीड अपनाया गया ({ $re }, { $im })
 toast-reached-target = लक्ष्य प्राप्त ({ $zoom })
+toast-render-failed = चित्र बनाना विफल: { $error }
 hud-tooltip-zoom = स्थिति टैब खोलें (आवर्धन)
 hud-tooltip-engine = गणना टैब खोलें (परिशुद्धता इंजन)
 hud-tooltip-perf = गणना टैब खोलें (रेंडर समय)

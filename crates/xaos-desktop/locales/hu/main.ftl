@@ -258,6 +258,7 @@ toast-autopilot-stopped = Robotpilóta leállítva
 toast-script-stopped = Szkript leállítva
 toast-julia-adopted = Julia-mag átvéve ({ $re }, { $im })
 toast-reached-target = Cél elérve ({ $zoom })
+toast-render-failed = A rajzolás sikertelen: { $error }
 hud-tooltip-zoom = Pozíció lap megnyitása (nagyítás)
 hud-tooltip-engine = Számítás lap megnyitása (számítási motor)
 hud-tooltip-perf = Számítás lap megnyitása (renderelési idő)

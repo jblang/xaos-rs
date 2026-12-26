@@ -373,6 +373,8 @@ These steps describe desktop rendering. [Differences in the browser](#browser-di
 7. **Publish & recycle buffers.** The worker swaps the latest `CompletedFrame` into the mailbox and calls `egui::Context::request_repaint`. The UI uploads the texture, updates HUD telemetry and autopilot state, and returns the previous buffer through `recycle_rgba` to avoid per-frame allocations.
 8. **Schedule settled continuation.** If a pass was interactive, incomplete, downsampled, or has pending orbit, interior-refinement, or motion-blur work, the worker schedules another pass. Any new `RenderRequest` supersedes it, and an interrupted frame is not continued. Unbudgeted settled passes wait for `INTERACTIVE_SETTLE_DELAY` (`45 ms`) of input idle so continuous zoom does not stall, while incomplete interactive refinements stay budgeted.
 
+The worker catches a panic during a frame, replaces its `RenderState` and reports the frame as ended with an `error`, which the studio shows as a message. It doesn't repeat that frame.
+
 ### Browser differences
 
 - `take_latest_frame` renders synchronously, once per animation frame, under a `12 ms` budget.

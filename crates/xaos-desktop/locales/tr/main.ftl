@@ -258,6 +258,7 @@ toast-autopilot-stopped = Otopilot durduruldu
 toast-script-stopped = Betik durduruldu
 toast-julia-adopted = Julia tohumu uygulandı ({ $re }, { $im })
 toast-reached-target = Hedefe ulaşıldı ({ $zoom })
+toast-render-failed = Çizim başarısız: { $error }
 hud-tooltip-zoom = Konum sekmesini aç (büyütme)
 hud-tooltip-engine = Hesaplama sekmesini aç (hassasiyet motoru)
 hud-tooltip-perf = Hesaplama sekmesini aç (işleme süresi)

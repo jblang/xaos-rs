@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Native render-thread scheduling.
 use super::*;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
@@ -134,13 +135,14 @@ fn worker_loop(
 ) {
     let mut renderer = RenderState::new(init_w, init_h);
     let mut continue_req: Option<(RenderRequest, Duration)> = None;
+    let mut starting_over = false;
 
     loop {
         if shutdown.load(Ordering::Acquire) {
             break;
         }
 
-        let req = {
+        let mut req = {
             let (lock, cvar) = &*pending;
             let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
             loop {
@@ -178,11 +180,32 @@ fn worker_loop(
             .unwrap_or_else(|e| e.into_inner())
             .take()
             .unwrap_or_default();
+        req.invalidate |= std::mem::take(&mut starting_over);
         let budget = req.interactive.then_some(INTERACTIVE_FRAME_BUDGET);
+        let rendered = catch_unwind(AssertUnwindSafe(|| {
+            renderer.render(&req, budget, &cancel_flag, rgba, false)
+        }));
         let RenderedFrame {
             mut frame,
             needs_immediate_refine,
-        } = renderer.render(&req, budget, &cancel_flag, rgba, false);
+        } = match rendered {
+            Ok(rendered) => rendered,
+            Err(panic) => {
+                // The buffers may be half written, so start with new ones. Report the frame as
+                // ended without repeating it, because it would probably panic again.
+                renderer = RenderState::new(req.width.max(1), req.height.max(1));
+                starting_over = true;
+                let error = panic
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| panic.downcast_ref::<&str>().copied())
+                    .unwrap_or("unknown error");
+                let failed = CompletedFrame::interrupted(&req, Some(error.to_string()));
+                *completed.lock().unwrap_or_else(|e| e.into_inner()) = Some(failed);
+                on_frame_ready();
+                continue;
+            }
+        };
         let stats = frame.stats;
         if frame.interrupted {
             let (lock, _) = &*pending;

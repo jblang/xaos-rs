@@ -258,6 +258,7 @@ toast-autopilot-stopped = 자동 조종이 중지되었습니다
 toast-script-stopped = 스크립트가 중지되었습니다
 toast-julia-adopted = 줄리아 시드 적용됨 ({ $re }, { $im })
 toast-reached-target = 목표에 도달함 ({ $zoom })
+toast-render-failed = 그리기 실패: { $error }
 hud-tooltip-zoom = 위치 탭 열기 (배율)
 hud-tooltip-engine = 계산 탭 열기 (정밀도 엔진)
 hud-tooltip-perf = 계산 탭 열기 (렌더링 시간)

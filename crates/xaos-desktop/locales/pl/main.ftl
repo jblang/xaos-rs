@@ -258,6 +258,7 @@ toast-autopilot-stopped = Zatrzymano autopilota
 toast-script-stopped = Zatrzymano skrypt
 toast-julia-adopted = Zastosowano ziarno Julii ({ $re }, { $im })
 toast-reached-target = Osiągnięto cel ({ $zoom })
+toast-render-failed = Rysowanie nie powiodło się: { $error }
 hud-tooltip-zoom = Otwórz kartę Pozycja (powiększenie)
 hud-tooltip-engine = Otwórz kartę Obliczenia (silnik precyzji)
 hud-tooltip-perf = Otwórz kartę Obliczenia (czas renderowania)

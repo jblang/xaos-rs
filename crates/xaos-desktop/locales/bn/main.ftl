@@ -258,6 +258,7 @@ toast-autopilot-stopped = অটোপাইলট বন্ধ হয়েছ�
 toast-script-stopped = স্ক্রিপ্ট বন্ধ হয়েছে
 toast-julia-adopted = Julia বীজ গ্রহণ করা হয়েছে ({ $re }, { $im })
 toast-reached-target = লক্ষ্যে পৌঁছেছে ({ $zoom })
+toast-render-failed = আঁকা ব্যর্থ হয়েছে: { $error }
 hud-tooltip-zoom = অবস্থান ট্যাব খুলুন (বিবর্ধন)
 hud-tooltip-engine = গণনা ট্যাব খুলুন (নির্ভুলতা ইঞ্জিন)
 hud-tooltip-perf = গণনা ট্যাব খুলুন (রেন্ডার সময়)

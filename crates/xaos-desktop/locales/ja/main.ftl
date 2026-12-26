@@ -258,6 +258,7 @@ toast-autopilot-stopped = オートパイロットを停止しました
 toast-script-stopped = スクリプトを停止しました
 toast-julia-adopted = ジュリアシードを適用しました ({ $re }, { $im })
 toast-reached-target = 目標に到達しました ({ $zoom })
+toast-render-failed = 描画に失敗しました：{ $error }
 hud-tooltip-zoom = 位置タブを開く（倍率）
 hud-tooltip-engine = 計算タブを開く（精度エンジン）
 hud-tooltip-perf = 計算タブを開く（描画時間）

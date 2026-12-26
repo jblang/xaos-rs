@@ -71,7 +71,9 @@ impl SceneThumbnails {
         };
         if let Some((key, generation)) = &self.pending {
             if frame.generation == *generation {
-                if !frame.rgba.is_empty() {
+                if let Some(error) = &frame.error {
+                    self.textures.insert(key.clone(), Err(error.clone()));
+                } else if !frame.rgba.is_empty() {
                     let image = egui::ColorImage::from_rgba_unmultiplied(
                         [frame.width, frame.height],
                         &frame.rgba,

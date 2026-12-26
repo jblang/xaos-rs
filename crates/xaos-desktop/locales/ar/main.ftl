@@ -258,6 +258,7 @@ toast-autopilot-stopped = توقّف الطيار الآلي
 toast-script-stopped = توقّف البرنامج النصي
 toast-julia-adopted = اعتُمدت بذرة Julia ({ $re }, { $im })
 toast-reached-target = تم الوصول إلى الهدف ({ $zoom })
+toast-render-failed = فشل الرسم: { $error }
 hud-tooltip-zoom = فتح تبويب الموضع (التكبير)
 hud-tooltip-engine = فتح تبويب الحساب (محرّك الدقة)
 hud-tooltip-perf = فتح تبويب الحساب (زمن التصيير)

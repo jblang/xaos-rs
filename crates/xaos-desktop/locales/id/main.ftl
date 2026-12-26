@@ -258,6 +258,7 @@ toast-autopilot-stopped = Autopilot dihentikan
 toast-script-stopped = Skrip dihentikan
 toast-julia-adopted = Benih Julia diadopsi ({ $re }, { $im })
 toast-reached-target = Target tercapai ({ $zoom })
+toast-render-failed = Gagal menggambar: { $error }
 hud-tooltip-zoom = Buka tab Posisi (pembesaran)
 hud-tooltip-engine = Buka tab Perhitungan (mesin presisi)
 hud-tooltip-perf = Buka tab Perhitungan (waktu render)

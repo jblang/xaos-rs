@@ -258,6 +258,7 @@ toast-autopilot-stopped = Autopilot gestopt
 toast-script-stopped = Script gestopt
 toast-julia-adopted = Julia-zaad overgenomen ({ $re }, { $im })
 toast-reached-target = Doel bereikt ({ $zoom })
+toast-render-failed = Tekenen mislukt: { $error }
 hud-tooltip-zoom = Tabblad Positie openen (vergroting)
 hud-tooltip-engine = Tabblad Berekening openen (precisie-engine)
 hud-tooltip-perf = Tabblad Berekening openen (rendertijd)

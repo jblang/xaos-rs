@@ -258,6 +258,7 @@ toast-autopilot-stopped = Autopilot stoppad
 toast-script-stopped = Skript stoppat
 toast-julia-adopted = Julia-frö använt ({ $re }, { $im })
 toast-reached-target = Mål nått ({ $zoom })
+toast-render-failed = Kunde inte rita: { $error }
 hud-tooltip-zoom = Öppna fliken Position (förstoring)
 hud-tooltip-engine = Öppna fliken Beräkning (precisionsmotor)
 hud-tooltip-perf = Öppna fliken Beräkning (renderingstid)

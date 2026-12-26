@@ -258,6 +258,7 @@ toast-autopilot-stopped = הטייס האוטומטי נעצר
 toast-script-stopped = הסקריפט נעצר
 toast-julia-adopted = אומץ זרע יוליה ({ $re }, { $im })
 toast-reached-target = הושג היעד ({ $zoom })
+toast-render-failed = הציור נכשל: { $error }
 hud-tooltip-zoom = פתח לשונית מיקום (הגדלה)
 hud-tooltip-engine = פתח לשונית חישוב (מנוע דיוק)
 hud-tooltip-perf = פתח לשונית חישוב (זמן רינדור)

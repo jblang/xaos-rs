@@ -258,6 +258,7 @@ toast-autopilot-stopped = Autopilot gestoppt
 toast-script-stopped = Skript gestoppt
 toast-julia-adopted = Julia-Anfangswert übernommen ({ $re }, { $im })
 toast-reached-target = Ziel erreicht ({ $zoom })
+toast-render-failed = Zeichnen fehlgeschlagen: { $error }
 hud-tooltip-zoom = Tab „Position“ öffnen (Vergrößerung)
 hud-tooltip-engine = Tab „Berechnung“ öffnen (Präzisions-Engine)
 hud-tooltip-perf = Tab „Berechnung“ öffnen (Renderzeit)

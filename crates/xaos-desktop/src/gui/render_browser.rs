@@ -72,18 +72,7 @@ impl RenderWorker {
     pub fn take_latest_frame(&self) -> Option<CompletedFrame> {
         let mut state = self.state.borrow_mut();
         if let Some(request) = state.interrupted.take() {
-            return Some(CompletedFrame {
-                generation: request.generation,
-                width: request.width,
-                height: request.height,
-                rgba: Vec::new(),
-                stats: FrameStats::default(),
-                frame_ms: 0.0,
-                has_pending_work: false,
-                calculation_pending: false,
-                interrupted: true,
-                autopilot_score: None,
-            });
+            return Some(CompletedFrame::interrupted(&request, None));
         }
         // Finish a time-sliced frame before accepting another soft camera update.
         // The latest camera request remains coalesced in `pending` meanwhile.

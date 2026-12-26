@@ -192,6 +192,8 @@ pub struct XaosApp {
     last_fb_size: (usize, usize),
     request_gen: u64,
     last_completed_gen: u64,
+    /// The latest frame panicked. Zooming on would otherwise repeat the message at every step.
+    render_failed: bool,
     canvas_reveal: CanvasReveal,
     last_frame_has_pending_work: bool,
     last_frame_calculating: bool,
@@ -401,6 +403,7 @@ impl XaosApp {
             last_fb_size: (0, 0),
             request_gen: 0,
             last_completed_gen: 0,
+            render_failed: false,
             canvas_reveal: CanvasReveal::default(),
             last_frame_has_pending_work: false,
             last_frame_calculating: false,
@@ -969,6 +972,14 @@ impl XaosApp {
             self.last_completed_gen = self.last_completed_gen.max(frame.generation);
             self.last_frame_has_pending_work = frame.has_pending_work;
             self.last_frame_calculating = frame.calculation_pending;
+            let failed_before = std::mem::replace(&mut self.render_failed, frame.error.is_some());
+            if let (Some(error), false) = (&frame.error, failed_before) {
+                self.show_toast(self.localizer.text_args(
+                    "toast-render-failed",
+                    "Drawing failed: { $error }",
+                    &[("error", error.as_str())],
+                ));
+            }
             if frame.interrupted {
                 // No picture is coming, so don't keep the canvas black for it.
                 self.canvas_reveal.frame_shown(frame.generation);

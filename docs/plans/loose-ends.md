@@ -9,7 +9,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
-| [1](#1-render-thread-panics-leave-a-frozen-canvas) | Render-thread panics leave a frozen canvas | Probable bug | Read in code, not reproduced |
+| [1](#1-render-thread-panics-leave-a-frozen-canvas) | Render-thread panics leave a frozen canvas | Bug | Fixed 2026-12-26 |
 | [2](#2-exported-pngs-do-not-open-from-every-command) | Exported PNGs do not open from every command | Bug | Fixed 2026-12-23 |
 | [3](#3-startup-config-notice-has-not-been-seen-in-the-app) | Startup config notice has not been seen in the app | Manual check | Automated tests only |
 | [4](#4-ci-follow-ups) | CI follow-ups | Tooling | macOS jobs never ran |
@@ -37,6 +37,8 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [26](#26-the-browser-studio-hasnt-been-tried-since-the-code-reduction) | The browser studio hasn't been tried since the code reduction | Manual check | Builds and automated checks only |
 
 ## 1. Render-thread panics leave a frozen canvas
+
+**Fixed 2026-12-26.** The worker catches the panic, starts over with new buffers and reports the frame as ended, with the error. The studio shows "Drawing failed" with the panic message, once until a frame succeeds, and a thumbnail that fails shows it as its tooltip. The failed frame isn't repeated by itself. `a_panicking_frame_is_reported_and_the_next_one_is_drawn` covers the worker. Without the fix it waits for its frame until it times out. Nobody has seen the message in the window, because no input is known to cause a panic. The browser build can't catch panics, so it doesn't have this protection.
 
 **Problem:** The [native render worker](../../crates/xaos-desktop/src/gui/render_native.rs) calls `renderer.render` (line 185) without catching panics, and nothing checks whether the thread is alive. `WorkerPool` re-raises panics from its tasks on the calling thread, so a panic in any calculation should end the render thread.
 

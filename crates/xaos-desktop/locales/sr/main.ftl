@@ -258,6 +258,7 @@ toast-autopilot-stopped = Аутопилот заустављен
 toast-script-stopped = Скрипта заустављена
 toast-julia-adopted = Примењено Julia семе ({ $re }, { $im })
 toast-reached-target = Циљ достигнут ({ $zoom })
+toast-render-failed = Цртање није успело: { $error }
 hud-tooltip-zoom = Отвори картицу Положај (увећање)
 hud-tooltip-engine = Отвори картицу Прорачун (мотор прецизности)
 hud-tooltip-perf = Отвори картицу Прорачун (време рендера)

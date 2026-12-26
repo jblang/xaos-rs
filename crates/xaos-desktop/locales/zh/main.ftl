@@ -258,6 +258,7 @@ toast-autopilot-stopped = 自动演示已停止
 toast-script-stopped = 脚本已停止
 toast-julia-adopted = 已采用朱利亚种子 ({ $re }, { $im })
 toast-reached-target = 已到达目标 ({ $zoom })
+toast-render-failed = 绘制失败：{ $error }
 hud-tooltip-zoom = 打开位置选项卡（放大倍率）
 hud-tooltip-engine = 打开计算选项卡（精度引擎）
 hud-tooltip-perf = 打开计算选项卡（渲染耗时）

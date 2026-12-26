@@ -98,7 +98,32 @@ pub struct CompletedFrame {
     pub calculation_pending: bool,
     pub interrupted: bool,
     pub autopilot_score: Option<(Option<AutopilotTileScore>, f64)>,
+    /// Set if the calculation panicked. The frame is then also `interrupted`.
+    pub error: Option<String>,
 }
+
+impl CompletedFrame {
+    /// Ends `request` without a picture.
+    fn interrupted(request: &RenderRequest, error: Option<String>) -> Self {
+        Self {
+            generation: request.generation,
+            width: request.width,
+            height: request.height,
+            rgba: Vec::new(),
+            stats: FrameStats::default(),
+            frame_ms: 0.0,
+            has_pending_work: false,
+            calculation_pending: false,
+            interrupted: true,
+            autopilot_score: None,
+            error,
+        }
+    }
+}
+
+/// A test request with this generation panics in the middle of its frame.
+#[cfg(test)]
+const PANICKING_GENERATION: u64 = u64::MAX;
 
 /// Converts packed `0x00RRGGBB` truecolor pixels into unmultiplied RGBA8 bytes.
 #[inline]
@@ -310,6 +335,8 @@ impl RenderState {
             self.engine
                 .render_frame_cancellable(rect.clone(), budget, Some(cancel_flag))
         };
+        #[cfg(test)]
+        assert_ne!(req.generation, PANICKING_GENERATION, "test panic");
         let mut was_cancelled = cancel_flag.load(Ordering::Acquire);
         if cooperative && !self.engine.has_valid_frame() && !was_cancelled {
             // Keep the previously uploaded texture visible. Image filters must not
@@ -333,6 +360,7 @@ impl RenderState {
                     calculation_pending: true,
                     interrupted: false,
                     autopilot_score: None,
+                    error: None,
                 },
             };
         }
@@ -378,6 +406,7 @@ impl RenderState {
                     calculation_pending: false,
                     interrupted: true,
                     autopilot_score: None,
+                    error: None,
                 },
             };
         }
@@ -426,6 +455,7 @@ impl RenderState {
             calculation_pending: stats.incomplete || engine_pending,
             interrupted: false,
             autopilot_score,
+            error: None,
         };
 
         RenderedFrame {
@@ -527,6 +557,64 @@ mod tests {
         assert!(hits.load(Ordering::Relaxed) >= 1);
         worker.recycle_rgba(frame.rgba);
         drop(worker);
+    }
+
+    #[test]
+    fn a_panicking_frame_is_reported_and_the_next_one_is_drawn() {
+        let request = |generation, invalidate| RenderRequest {
+            generation,
+            width: 64,
+            height: 48,
+            viewport: Viewport::mandelbrot_default(),
+            formula: FormulaId::Mandel.into(),
+            mode: FractalMode::Parameter,
+            plane: PlaneTransform::Mu,
+            z0_offset: (0.0, 0.0),
+            calculation: CalculationSettings::default(),
+            palette_version: 1,
+            palette: TrueColorPalette::xaos_default(),
+            coloring: ColoringSpec::default(),
+            smooth_coloring: true,
+            palette_phase: 0.0,
+            filters: FilterConfig::default(),
+            invalidate,
+            iter_biased_down: false,
+            iter_limit_changed: false,
+            interactive: false,
+            autopilot_enabled: false,
+        };
+        let wait_for = |worker: &RenderWorker, generation| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                match worker.take_latest_frame() {
+                    Some(f) if f.generation == generation && !f.has_pending_work => return f,
+                    _ => assert!(Instant::now() < deadline, "no frame {generation}"),
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+        };
+        let fresh = RenderWorker::spawn(64, 48, Arc::new(|| {}));
+        fresh.submit(request(1, true));
+        let expected = wait_for(&fresh, 1);
+        assert_eq!(expected.error, None);
+
+        let worker = RenderWorker::spawn(64, 48, Arc::new(|| {}));
+        worker.submit(request(1, true));
+        wait_for(&worker, 1);
+        worker.submit(request(PANICKING_GENERATION, false));
+        let failed = wait_for(&worker, PANICKING_GENERATION);
+        assert!(failed.interrupted && failed.rgba.is_empty());
+        assert!(failed.error.unwrap().contains("test panic"));
+
+        // The worker doesn't repeat the frame that failed.
+        thread::sleep(Duration::from_millis(100));
+        assert!(worker.take_latest_frame().is_none());
+
+        worker.submit(request(2, false));
+        let next = wait_for(&worker, 2);
+        assert_eq!(next.error, None);
+        assert_eq!(next.stats.max_iterations, expected.stats.max_iterations);
+        assert!(next.rgba == expected.rgba);
     }
 
     #[test]

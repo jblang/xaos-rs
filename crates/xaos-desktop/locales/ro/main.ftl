@@ -258,6 +258,7 @@ toast-autopilot-stopped = Pilot automat oprit
 toast-script-stopped = Script oprit
 toast-julia-adopted = Sămânță Julia adoptată ({ $re }, { $im })
 toast-reached-target = Țintă atinsă ({ $zoom })
+toast-render-failed = Desenarea a eșuat: { $error }
 hud-tooltip-zoom = Deschide fila Poziție (mărire)
 hud-tooltip-engine = Deschide fila Calcul (motor de precizie)
 hud-tooltip-perf = Deschide fila Calcul (timp de randare)

@@ -258,6 +258,7 @@ toast-autopilot-stopped = Автопилот остановлен
 toast-script-stopped = Скрипт остановлен
 toast-julia-adopted = Применено зерно Julia ({ $re }, { $im })
 toast-reached-target = Цель достигнута ({ $zoom })
+toast-render-failed = Ошибка рисования: { $error }
 hud-tooltip-zoom = Открыть вкладку «Положение» (увеличение)
 hud-tooltip-engine = Открыть вкладку «Вычисления» (движок точности)
 hud-tooltip-perf = Открыть вкладку «Вычисления» (время кадра)

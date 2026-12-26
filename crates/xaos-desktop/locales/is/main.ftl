@@ -258,6 +258,7 @@ toast-autopilot-stopped = Sjálfvirk stilling stöðvuð
 toast-script-stopped = Skrifta stöðvuð
 toast-julia-adopted = Júlíu-fræ notað ({ $re }, { $im })
 toast-reached-target = Markmiði náð ({ $zoom })
+toast-render-failed = Teikning mistókst: { $error }
 hud-tooltip-zoom = Opna flipann Staða (stækkun)
 hud-tooltip-engine = Opna flipann Útreikningur (nákvæmnisvél)
 hud-tooltip-perf = Opna flipann Útreikningur (teiknitími)

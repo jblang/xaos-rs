@@ -258,6 +258,7 @@ toast-autopilot-stopped = Đã dừng tự lái
 toast-script-stopped = Đã dừng tập lệnh
 toast-julia-adopted = Đã áp dụng hạt giống Julia ({ $re }, { $im })
 toast-reached-target = Đã đạt mục tiêu ({ $zoom })
+toast-render-failed = Vẽ thất bại: { $error }
 hud-tooltip-zoom = Mở thẻ Vị trí (độ phóng đại)
 hud-tooltip-engine = Mở thẻ Tính toán (bộ máy độ chính xác)
 hud-tooltip-perf = Mở thẻ Tính toán (thời gian kết xuất)
