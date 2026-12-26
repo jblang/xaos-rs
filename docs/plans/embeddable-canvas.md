@@ -3,7 +3,7 @@
 - **Status:** Partially completed (Boa has its own crate. The [headless crate](#headless-crate) comes next)
 - **XaoS references:** None. The original has no embedding API
 - **Dependencies:** [JavaScript scene format](complete/javascript-scene-format.md) (the API and scene dictionary), [browser platform](browser-platform.md) (cooperative rendering on WASM)
-- **Target modules:** `crates/xaos-core/src/{scripting,render}/`, `crates/xaos-boa/` (becomes `xaos-headless`), `crates/xaos-desktop/` (becomes `xaos-gui`), `crates/xaos-web/`, new `crates/xaos-canvas/`
+- **Target modules:** `crates/xaos-core/src/{scripting,render}/`, `crates/xaos-boa/` (becomes `xaos-headless`), `crates/xaos-desktop/` (becomes `xaos-gui`), `crates/xaos-web/`, new `crates/xaos-cli/` and `crates/xaos-canvas/`
 
 ## Goal
 
@@ -59,8 +59,9 @@ Read on 2026-12-23, and updated on 2026-12-25 when the script runtime moved to `
 ```mermaid
 flowchart TD
     Player["Player in xaos-core: session, clock, overlays, commands, renderer"]
-    Player --> Headless["xaos-headless: Boa scripts, export, command line"]
+    Player --> Headless["xaos-headless: library for Boa scripts and export"]
     Player --> Canvas["xaos-canvas: native JavaScript bindings for the web"]
+    Headless --> Cli["xaos-cli: command line program"]
     Headless --> Gui["xaos-gui: studio"]
     Canvas --> Pages["Web pages and custom interfaces"]
     Gui --> Web["xaos-web: studio in the browser"]
@@ -79,40 +80,49 @@ flowchart TD
 
 ## Headless crate
 
-The maintainer decided on 2026-12-26 to turn `xaos-boa` into `xaos-headless`, which holds everything a XaoS process needs to render from the command line, and to rename `xaos-desktop` to `xaos-gui`. This replaces the earlier aim of a script crate that depends only on Boa.
+The maintainer decided on 2026-12-26 to turn `xaos-boa` into `xaos-headless`, a library with everything a XaoS process needs to render without a window. The command line becomes a program of its own, and `xaos-desktop` is renamed to `xaos-gui`. This replaces the earlier aim of a script crate that depends only on Boa.
 
 | Crate | Holds | Outside dependencies |
 | --- | --- | --- |
 | `xaos-core` | Engine, session, scenes, script clock | None on native targets, as now |
-| `xaos-headless` | Boa scripts, image and animation export, command line, file loading, translations, tutorials, bundled examples, speed test | Boa, PNG and other formats, caption drawing, translations, `clap` |
+| `xaos-headless` | A library: Boa scripts, image and animation export, file loading, translations, tutorials, bundled examples, speed test | Boa, PNG and other formats, caption drawing, translations |
+| `xaos-cli` | The command line program: options, help, progress and printed results | `clap` |
 | `xaos-gui` | Studio, commands, menus, windows, clipboard, icons | Interface toolkits: `egui`, `eframe`, `muda`, `rfd`, `arboard`, `objc2` |
 | `xaos-web` | Start of the browser studio | `eframe` and the browser bindings |
 
-`xaos-gui` depends on `xaos-headless`, never the reverse. `xaos-headless` must not bring in a window or interface toolkit, which `./dev check` will verify in place of today's rule for `xaos-boa`.
+`xaos-gui` and `xaos-cli` both depend on `xaos-headless`, and not on each other. `./dev check` will verify that neither `xaos-headless` nor `xaos-cli` brings in a window or interface toolkit, in place of today's rule for `xaos-boa`, and that `clap` stays out of the library.
 
 **What is tangled today**, read in code on 2026-12-26. Most modules only need to move. These need a change:
 
 - **Translations:** `install_fallback_fonts` in [i18n/mod.rs](../../crates/xaos-desktop/src/i18n/mod.rs) uses `egui`, and one test uses `InspectorTab`. Both go to `xaos-gui`. The rest moves, because exported captions are translated.
 - **Commands:** [commands.rs](../../crates/xaos-desktop/src/commands.rs) refers to the Inspector's tabs, so it stays in `xaos-gui`.
 - **Speed test:** [speedtest.rs](../../crates/xaos-desktop/src/gui/speedtest.rs) needs only the pixel packing from [render_thread.rs](../../crates/xaos-desktop/src/gui/render_thread.rs). Both functions move with it.
-- **Command line:** [main.rs](../../crates/xaos-desktop/src/main.rs) mixes parsing, headless commands and opening the window. The first two move.
+- **Command line:** [main.rs](../../crates/xaos-desktop/src/main.rs) mixes parsing, headless commands and opening the window, and [export/cli.rs](../../crates/xaos-desktop/src/export/cli.rs) holds the rest. The headless commands move to `xaos-cli`. The options that open the studio stay.
 - **Scripts:** `Resources` exists because the script crate couldn't see translations and tutorials. Once they share a crate, call them directly and remove it.
 
-**Choices to confirm before starting**, with the suggested answer:
+**Two programs**, each with its own options:
 
-- **Programs:** `xaos-rs` stays the one that opens the studio, and keeps every command line option by calling `xaos-headless`. A second program, `xaos-headless`, has the same options without the studio, for servers and for computers without a display. With two programs, plain `cargo run` from the repository root needs `default-members` to keep opening the studio.
-- **Browser build:** `xaos-gui` still needs translations, tutorials and file loading there, so `xaos-web` uses `xaos-headless` with Boa, export and the command line turned off as Cargo features. Boa must not appear in `cargo tree` for the browser, which `./dev web-check` can verify.
+| Program | Options |
+| --- | --- |
+| `xaos-rs`, from `xaos-gui` | Opens the studio, with a file, `--scene`, `--script`, `--url`, `--goto`, `--zoom-to`, `--x`, `--y`, `--span` or `--zoom` |
+| `xaos-cli` | `render-image`, `render-anim`, `convert`, `eval`, and the speed test |
+
+- **This changes existing commands:** `xaos-rs render-image` becomes `xaos-cli render-image`, and so on. There are no releases yet, so the studio needs no compatibility layer. Update the user guide and the cheat sheet.
+- **Task runner:** `./dev run` keeps opening the studio, and a new `./dev cli` runs the command line program. `./dev smoke` and `./dev bench` use the new program.
+- **Plain `cargo run`** from the repository root needs `default-members` to keep opening the studio.
+
+**Browser build:** `xaos-gui` still needs translations, tutorials and file loading there, so `xaos-web` uses `xaos-headless` with the Cargo features for Boa and export turned off. Boa must not appear in `cargo tree` for the browser, which `./dev web-check` can verify.
 
 **Steps**, each a commit that passes `./dev check`, `lint`, `smoke` and `web-check`:
 
 1. Rename `xaos-desktop` to `xaos-gui`, with no other change, so that Git follows the files.
 2. Rename `xaos-boa` to `xaos-headless` and put the runtime in its `scripting` module.
 3. Move the other modules, locales, tutorials, examples and export tests, and separate the tangled parts above.
-4. Add the headless program and the new dependency check. Update CI, `AGENTS.md`, the guides and the [dependencies page](../dependencies.md).
+4. Add `xaos-cli`, move the headless commands there, and add the new dependency checks. Update `./dev`, CI, `AGENTS.md`, the guides and the [dependencies page](../dependencies.md).
 
 Fix links in completed plans, because `./dev docs` checks them, but leave their text as a record.
 
-**Done when** `xaos-headless` renders an image and an animation on Linux without a display, its dependency tree has no interface toolkit, the studio and browser studio work as before, and the browser download has not grown.
+**Done when** `xaos-cli` renders an image and an animation on Linux without a display, its dependency tree has no interface toolkit, the studio and browser studio work as before, and the browser download has not grown.
 
 ## What a complete interface needs
 
@@ -135,7 +145,7 @@ Settings, bookmarks and translations stay with the page. It can save scenes wher
 
 ## Implementation phases
 
-1. **Separate the bindings:** first the [headless crate](#headless-crate). Then move the render worker and script commands to the core and build the player. Nothing changes for users except the new headless program. **Done when** the studio, browser studio and export use the player, and the studio crate contains no code that defines script calls.
+1. **Separate the bindings:** first the [headless crate](#headless-crate). Then move the render worker and script commands to the core and build the player. Nothing changes for users except the separate command line program. **Done when** the studio, browser studio and export use the player, and the studio crate contains no code that defines script calls.
 2. **Canvas package:** add `xaos-canvas` with `createXaos`, the script API, resizing, mouse and touch input, and `dispose`. **Done when** a plain HTML page shows two independent canvases and plays the Julia tutorial.
 3. **Interface support:** add events, catalogs, undo, files and the other calls listed above. **Done when** a small example with its own formula menu, palette picker, undo and PNG download needs no Rust changes.
 4. **Package and documentation:** a TypeScript package that works with common bundlers and from a plain `<script type="module">`, a reference page and examples. **Done when** a new project can install and use it by following the documentation.
