@@ -119,12 +119,6 @@ impl SampleAux {
             * size_of::<f32>()
     }
 
-    /// Ensures the active planes (`z_re`, `z_im`, `c_re`, `c_im`) have exact length `len`,
-    /// keeping `dist_est` strictly unallocated (`0` bytes).
-    pub fn ensure_len(&mut self, len: usize) {
-        self.ensure_len_with_de(len, false);
-    }
-
     /// Ensures active planes have length `len`, allocating `dist_est` only when `need_de` is true.
     pub fn ensure_len_with_de(&mut self, len: usize, need_de: bool) {
         if self.z_re.len() != len {

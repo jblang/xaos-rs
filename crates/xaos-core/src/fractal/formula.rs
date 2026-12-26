@@ -545,8 +545,6 @@ mod tests {
         session.set_formula(FormulaId::Newton);
         assert_eq!(session.user_formula(), user("z^3+c", "0"));
         session.set_formula(session.user_formula());
-        session.next_formula();
-        assert_eq!(session.state().formula, FormulaId::Mandel);
     }
 
     #[test]

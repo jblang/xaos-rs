@@ -622,11 +622,6 @@ impl UserConfig {
         Ok(cfg)
     }
 
-    pub fn load_from_path(path: &Path) -> Result<Self, String> {
-        let text = fs::read_to_string(path).map_err(|e| format!("failed to read config: {e}"))?;
-        Self::from_toml(&text)
-    }
-
     /// Loads `path`, returning defaults plus the reason when an existing file is unusable.
     /// A missing file is normal and carries no error.
     pub fn load_or_default(path: &Path) -> (Self, Option<String>) {
@@ -919,12 +914,13 @@ mod tests {
             std::env::temp_dir().join(format!("xaos_rs_config_test_{}.toml", std::process::id()));
         let cfg = UserConfig::default();
         cfg.save_to_path(&tmp).expect("saves temp config");
-        let loaded = UserConfig::load_from_path(&tmp).expect("loads temp config");
+        let (loaded, error) = UserConfig::load_or_default(&tmp);
+        assert_eq!(error, None);
         assert_eq!(loaded.bookmarks.len(), 4);
         assert_eq!(loaded.theme, "dark");
 
         fs::write(&tmp, "not valid toml line without equals").unwrap();
-        assert!(UserConfig::load_from_path(&tmp).is_err());
+        assert!(UserConfig::load_or_default(&tmp).1.is_some());
         let _ = fs::remove_file(&tmp);
     }
 
@@ -975,7 +971,7 @@ mod tests {
         assert!(error.unwrap().contains("expected bool"));
 
         loaded.save_to_path(&path).unwrap();
-        assert_eq!(UserConfig::load_from_path(&path).unwrap(), loaded);
+        assert_eq!(UserConfig::load_or_default(&path), (loaded.clone(), None));
         assert_eq!(
             fs::read_to_string(dir.0.join("config.toml.invalid")).unwrap(),
             broken
@@ -996,7 +992,7 @@ mod tests {
 
         // Replacing a valid file leaves neither another backup nor a temporary file.
         mine.save_to_path(&path).unwrap();
-        assert_eq!(UserConfig::load_from_path(&path).unwrap(), mine);
+        assert_eq!(UserConfig::load_or_default(&path), (mine, None));
         assert_eq!(
             dir.file_names(),
             [
@@ -1037,7 +1033,7 @@ mod tests {
             .unwrap()
             .file_type()
             .is_symlink());
-        assert_eq!(UserConfig::load_from_path(&real).unwrap(), cfg);
+        assert_eq!(UserConfig::load_or_default(&real), (cfg, None));
         assert_eq!(
             fs::metadata(&real).unwrap().permissions().mode() & 0o777,
             0o600

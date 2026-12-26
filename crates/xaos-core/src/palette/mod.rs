@@ -104,12 +104,6 @@ impl FractalSample {
         }
     }
 
-    /// Computes a normalized fractional escape count using continuous potential smoothing.
-    #[inline(always)]
-    pub fn exterior_smooth(iter: u32, z_mag2: f64, bailout_sq: f64) -> Self {
-        Self::exterior_smooth_with_log(iter, z_mag2, Self::log_bailout(bailout_sq))
-    }
-
     /// Computes a normalized fractional escape count for degree-`p` multibrot formulas
     /// using precomputed `log_bailout` and `inv_log2_degree = 1.0 / log2(p)`.
     #[inline(always)]
@@ -507,7 +501,7 @@ mod tests {
         let samples = [
             FractalSample::interior(),
             FractalSample::exterior_discrete(0),
-            FractalSample::exterior_smooth(15, 300.0, 256.0),
+            FractalSample::exterior_smooth_with_log(15, 300.0, FractalSample::log_bailout(256.0)),
             FractalSample {
                 iter: 999,
                 smooth_frac: 0.999,

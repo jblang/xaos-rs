@@ -51,11 +51,6 @@ impl OverlayColor {
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b, a: 255 }
     }
-
-    #[inline]
-    pub const fn with_alpha(self, a: u8) -> Self {
-        Self { a, ..self }
-    }
 }
 
 /// Coordinate space of a vector overlay vertex.

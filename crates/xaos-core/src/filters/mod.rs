@@ -1946,7 +1946,7 @@ mod tests {
         // Equal iterations, with the orbit above the axis on the right half.
         let samples = vec![FractalSample::exterior_discrete(5); w * h];
         let mut aux = SampleAux::new();
-        aux.ensure_len(w * h);
+        aux.ensure_len_with_de(w * h, false);
         for (idx, z_im) in aux.z_im.iter_mut().enumerate() {
             *z_im = if idx % w < 4 { -3.0 } else { 3.0 };
         }

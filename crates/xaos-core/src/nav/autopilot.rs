@@ -297,27 +297,6 @@ impl Autopilot {
         }
     }
 
-    /// Evaluates the latest rendered `FractalSample` grid and updates steering/phase.
-    pub fn observe_samples(
-        &mut self,
-        width: usize,
-        height: usize,
-        samples: &[FractalSample],
-        current_span: f64,
-    ) {
-        if !self.config.enabled {
-            return;
-        }
-        let (best_opt, max_score) = score_sample_grid(
-            width,
-            height,
-            samples,
-            self.config.grid_cols,
-            self.config.grid_rows,
-        );
-        self.observe_tile_score(best_opt, max_score, current_span);
-    }
-
     /// Updates autopilot steering/phase from a precomputed [`score_sample_grid`] result.
     pub fn observe_tile_score(
         &mut self,
@@ -375,19 +354,8 @@ impl Autopilot {
         }
     }
 
-    /// Advances `viewport` smoothly toward the steered target (or backs out).
-    pub fn step_viewport(
-        &mut self,
-        viewport: &mut Viewport,
-        width: usize,
-        height: usize,
-        dt_secs: f64,
-    ) -> bool {
-        self.step_viewport_rotated(viewport, width, height, dt_secs, 0.0)
-    }
-
-    /// Like [`Self::step_viewport`], rotating the steered screen target offset by `angle_rad`
-    /// when exact analytic rotation is active.
+    /// Advances `viewport` smoothly toward the steered target (or backs out). `angle_rad` rotates
+    /// the target when exact analytic rotation is active.
     pub fn step_viewport_rotated(
         &mut self,
         viewport: &mut Viewport,
@@ -441,6 +409,12 @@ impl Autopilot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn observe(ap: &mut Autopilot, w: usize, h: usize, samples: &[FractalSample], span: f64) {
+        let (cols, rows) = (ap.config().grid_cols, ap.config().grid_rows);
+        let (best, max_score) = score_sample_grid(w, h, samples, cols, rows);
+        ap.observe_tile_score(best, max_score, span);
+    }
     use crate::fractal::MandelbrotConfig;
     use crate::palette::TrueColorPalette;
     use crate::zoom::ZoomEngine;
@@ -469,8 +443,8 @@ mod tests {
         for _ in 0..500 {
             let rect = vp.complex_rect(w, h);
             let _ = engine.render_frame(rect, None);
-            ap.observe_samples(w, h, engine.samples(), vp.span_x);
-            let _ = ap.step_viewport(&mut vp, w, h, 1.0 / 60.0);
+            observe(&mut ap, w, h, engine.samples(), vp.span_x);
+            let _ = ap.step_viewport_rotated(&mut vp, w, h, 1.0 / 60.0, 0.0);
             assert!(vp.span_x.is_finite() && vp.span_x > 0.0);
             assert!(vp.center_x.to_f64().is_finite() && vp.center_y.to_f64().is_finite());
             if vp.span_x < min_span {
@@ -490,14 +464,14 @@ mod tests {
         let mut ap = Autopilot::new();
         ap.set_enabled(true);
         for _ in 0..6 {
-            ap.observe_samples(w, h, &solid, 1e-5);
+            observe(&mut ap, w, h, &solid, 1e-5);
         }
         assert_eq!(ap.phase(), AutopilotPhase::BackingOut);
 
         let mut vp = Viewport::mandelbrot_default();
         vp.span_x = 1e-5;
         vp.span_y = 1e-5;
-        ap.step_viewport(&mut vp, w, h, 1.0 / 30.0);
+        ap.step_viewport_rotated(&mut vp, w, h, 1.0 / 30.0, 0.0);
         assert!(vp.span_x > 1e-5);
 
         let mut engine = ZoomEngine::new(

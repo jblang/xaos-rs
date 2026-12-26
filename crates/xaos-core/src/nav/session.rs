@@ -1294,16 +1294,6 @@ impl SessionController {
         self.history.push(label, self.state.clone());
     }
 
-    /// Cycles to the next built-in formula in [`FormulaId::ALL`], starting over after a
-    /// user formula.
-    pub fn next_formula(&mut self) {
-        let cur = FormulaId::ALL
-            .iter()
-            .position(|&f| self.state.formula == f);
-        let next = FormulaId::ALL[cur.map_or(0, |i| (i + 1) % FormulaId::ALL.len())];
-        self.set_formula(next);
-    }
-
     /// Selects the active complex plane transform and schedules a full recalculation.
     pub fn set_plane(&mut self, plane: PlaneTransform) {
         if self.state.plane != plane {

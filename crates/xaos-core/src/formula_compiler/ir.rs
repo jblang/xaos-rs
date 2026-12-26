@@ -215,19 +215,6 @@ impl FormulaIr {
         depends
     }
 
-    /// True if the expression is complex-differentiable in `z`, `c` and `p` wherever its
-    /// functions are.
-    pub fn is_holomorphic(&self) -> bool {
-        let depends = self.depending_on(&[Input::Z, Input::C, Input::P]);
-        self.values.iter().zip(depends).all(|(v, depends)| {
-            !(depends
-                && matches!(
-                    v.op,
-                    Op::Re(_) | Op::Im(_) | Op::Abs(_) | Op::AbsRe(_) | Op::Random(..)
-                ))
-        })
-    }
-
     /// True if conjugating `z`, `c` and `p` conjugates the result exactly, apart from the
     /// signs of zeros. The image then mirrors across the real axis.
     ///

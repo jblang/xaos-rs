@@ -496,7 +496,7 @@ mod tests {
         let pool = WorkerPool::new(4);
         let mut samples = vec![FractalSample::interior(); 16];
         let mut aux = SampleAux::default();
-        aux.ensure_len(16);
+        aux.ensure_len_with_de(16, false);
         aux.z_re.truncate(8);
         pool.par_samples_and_aux_mut(&mut samples, &mut aux, 0, 4, 4, |_y, _s, _a| {});
     }
