@@ -161,7 +161,7 @@ The decision of 2026-12-23 stands: built-in formulas keep their own steps.
 - **Row tails for a built-in formula (reported).** Nothing checks `evaluate_row` with lengths that leave 1 to 7 points over for a built-in kernel.
 - **The eight-lane Mandelbrot path runs only on aarch64 (reported).** `PixelEvaluator::lanes` returns 8 for it only there (`groups.rs`, line 51), so a test run on x86-64 never reaches it through the engine. Call `MandelbrotEvaluator::evaluate_8_samples` directly in a test so every platform checks it.
 
-- **Cancelling a render (read, from the code reduction).** No test cancels between two attempts of `render_full_with_retry` or in the middle of a frame, and then checks that the next frame is right. The code reduction rewrote the retry loop and the resets around it, and only read these paths.
+- **Cancelling a render.** *Done 2026-12-26, no bugs found.* `a_frame_cancelled_between_orbit_attempts_leaves_nothing_behind` cancels before an attempt of `render_full_with_retry`, in resets and settled retries, with and without auxiliary data, and compares the next frame with exact arithmetic. `a_frame_cancelled_midway_leaves_nothing_behind` cancels from another thread at different moments and compares the next frame with that of a new engine.
 
 ## Stale comments
 

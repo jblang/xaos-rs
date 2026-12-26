@@ -227,6 +227,9 @@ pub struct ZoomEngine {
     force_perturbation: bool,
     exact_rotation_rad: f64,
     pixel_generation: u64,
+    /// Lets a test cancel just before this attempt of `render_full_with_retry`.
+    #[cfg(test)]
+    cancel_before_attempt: Option<usize>,
 }
 
 impl ZoomEngine {
@@ -304,6 +307,8 @@ impl ZoomEngine {
             force_perturbation: false,
             exact_rotation_rad: 0.0,
             pixel_generation: 0,
+            #[cfg(test)]
+            cancel_before_attempt: None,
         }
     }
 
@@ -1094,6 +1099,12 @@ impl ZoomEngine {
         let mut pass = FullPass::default();
 
         for attempt in 0..3 {
+            #[cfg(test)]
+            if self.cancel_before_attempt == Some(attempt) {
+                cancel
+                    .expect("the test passes a flag")
+                    .store(true, Ordering::Relaxed);
+            }
             if recompute_first || attempt > 0 {
                 self.orbit_worker.cancel_in_flight();
                 let Some(deeper) = ReferenceOrbit::compute_for_formula(

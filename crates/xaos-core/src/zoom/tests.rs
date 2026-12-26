@@ -2099,3 +2099,115 @@ fn settled_retries_do_not_trace_formulas_with_islands() {
         assert_eq!(lost, 0, "{x} {y}: pixels were filled over");
     }
 }
+
+/// Cancels before each attempt that a deep frame makes to find a long enough orbit.
+#[test]
+fn a_frame_cancelled_between_orbit_attempts_leaves_nothing_behind() {
+    let (w, h) = (84usize, 63usize);
+    let span = 4.668987e-13_f64;
+    let center = |s: &str| BigFixed::from_decimal_str(s, 4).unwrap();
+    let mut view = Viewport::at_high_precision(
+        center("-1.156961128768182253413"),
+        center("-0.302246083762273795121"),
+        span,
+    );
+    let first = view.complex_rect(w, h);
+    view.zoom_toward_offset(0.0, 0.0, 0.9);
+    let second = view.complex_rect(w, h);
+    let shallow = ReferenceOrbit::compute(&first.origin_x, &first.origin_y, 3048, 4.0);
+    assert!(shallow.escaped);
+
+    for out_mode in [OutColorMode::Iter, OutColorMode::Potential] {
+        for (reset, attempt) in [(true, 1), (false, 0), (false, 1)] {
+            let palette = TrueColorPalette::xaos_default();
+            let mut engine = ZoomEngine::new(w, h, mandelbrot(3048, 4.0, false), palette);
+            engine.set_solid_guess_range(0);
+            engine.set_coloring(coloring(out_mode, InColorMode::Zero));
+            engine.render_frame(first.clone(), None);
+            // Its first attempt now runs out of orbit, whatever the first frame found.
+            engine.cached_orbit = Some(shallow.clone());
+            if reset {
+                engine.drop_frame();
+            }
+
+            let cancel = AtomicBool::new(false);
+            engine.cancel_before_attempt = Some(attempt);
+            let stats = engine.render_frame_cancellable(second.clone(), None, Some(&cancel));
+            let case = format!("{out_mode:?}, reset {reset}, attempt {attempt}");
+            assert!(cancel.load(Ordering::Relaxed), "{case}: no such attempt");
+            assert!(stats.incomplete && !engine.has_valid_frame(), "{case}");
+
+            engine.cancel_before_attempt = None;
+            let stats = engine.render_frame_cancellable(second.clone(), None, None);
+            assert!(!stats.incomplete, "{case}");
+            // Only recolors the samples, for the comparison with exact iteration counts.
+            engine.set_coloring(coloring(OutColorMode::Iter, InColorMode::Zero));
+            assert_eq!(exact_mismatches(&engine, &second, 7, 4), 0, "{case}");
+        }
+    }
+}
+
+/// Another thread cancels at different moments of the frame. The next frame must be the same as
+/// that of an engine that never saw the cancelled one.
+#[test]
+fn a_frame_cancelled_midway_leaves_nothing_behind() {
+    let (w, h) = (96usize, 72usize);
+    let engine_for = |id: FormulaId, out_mode| {
+        let mut spec = FractalSpec::for_formula(id);
+        spec.max_iterations = 3_000;
+        spec.use_periodicity = false;
+        let mut engine = ZoomEngine::with_spec(w, h, spec, TrueColorPalette::xaos_default());
+        engine.set_solid_guess_range(0);
+        engine.set_coloring(coloring(out_mode, InColorMode::Zero));
+        engine
+    };
+    let first = ComplexRect::from_f64_bounds(-2.0, 0.5, -1.0, 0.9);
+    let second = ComplexRect::from_f64_bounds(-1.7, 0.3, -0.8, 0.7);
+
+    // Traced, calculated in rows, and with auxiliary data.
+    for (id, out_mode) in [
+        (FormulaId::Mandel, OutColorMode::Iter),
+        (FormulaId::BurningShip, OutColorMode::Iter),
+        (FormulaId::Mandel, OutColorMode::Potential),
+    ] {
+        let mut fresh = engine_for(id, out_mode);
+        let started = Instant::now();
+        fresh.render_frame(second.clone(), None);
+        let frame_time = started.elapsed();
+
+        for reset in [true, false] {
+            let give_up = Instant::now() + Duration::from_secs(20);
+            let mut hits = 0;
+            let mut tries = 0u32;
+            while hits < 3 {
+                assert!(
+                    Instant::now() < give_up,
+                    "{id:?}, reset {reset}: never cancelled midway"
+                );
+                let mut engine = engine_for(id, out_mode);
+                if !reset {
+                    engine.render_frame(first.clone(), None);
+                }
+                let cancel = AtomicBool::new(false);
+                let delay = frame_time * (tries % 8) / 8;
+                tries += 1;
+                let stats = std::thread::scope(|scope| {
+                    scope.spawn(|| {
+                        std::thread::sleep(delay);
+                        cancel.store(true, Ordering::Relaxed);
+                    });
+                    engine.render_frame_cancellable(second.clone(), None, Some(&cancel))
+                });
+                // If the flag was set before the start, the engine keeps the old frame and reuses it.
+                let midway = stats.pixels_evaluated > 0 || !(reset || engine.has_valid_frame());
+                if !stats.incomplete || !midway {
+                    continue;
+                }
+                hits += 1;
+                engine.render_frame(second.clone(), None);
+                assert!(engine.samples() == fresh.samples(), "{id:?}, reset {reset}");
+                assert!(engine.pixels() == fresh.pixels(), "{id:?}, reset {reset}");
+            }
+        }
+    }
+}
