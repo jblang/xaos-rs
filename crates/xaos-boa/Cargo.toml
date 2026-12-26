@@ -1,0 +1,11 @@
+[package]
+name = "xaos-boa"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Sandboxed JavaScript runtime for xaos-rs scripts"
+
+# Keep this list to the core and Boa. The application passes in anything else as `Resources`.
+[dependencies]
+xaos-core = { path = "../xaos-core" }
+boa_engine = "0.21"

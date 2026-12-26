@@ -18,7 +18,7 @@ default = ["gui", "clipboard", "i18n", "scripting", "export", "cli"]
 gui = ["dep:eframe", "dep:egui", "dep:muda", "dep:rfd", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
 clipboard = ["dep:arboard"]
 i18n = ["dep:fluent-bundle", "dep:unic-langid", "dep:sys-locale"]
-scripting = ["dep:boa_engine"]
+scripting = ["dep:xaos-boa"]
 export = ["dep:png", "dep:tempfile", "dep:serde", "dep:serde_json", "overlay-cpu"]
 overlay-cpu = ["dep:tiny-skia", "dep:cosmic-text"]
 hdr = ["export", "dep:exr"]
@@ -27,11 +27,11 @@ cli = ["export", "dep:clap"]
 
 [dependencies]
 xaos-core = { path = "../xaos-core" }
+xaos-boa = { path = "../xaos-boa", optional = true }
 egui = { version = "0.31", optional = true }
 fluent-bundle = { version = "0.16", optional = true }
 unic-langid = { version = "0.9", optional = true }
 sys-locale = { version = "0.3", optional = true }
-boa_engine = { version = "0.21", optional = true }
 png = { version = "0.18", optional = true }
 tempfile = { version = "3", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }

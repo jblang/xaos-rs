@@ -49,7 +49,7 @@ use crate::gui::overlays::{
 };
 use crate::gui::platform;
 use crate::gui::prefs_dialog;
-use crate::scripting::ScriptRuntime;
+use crate::scripting::{new_runtime, ScriptRuntime};
 use crate::gui::registry::{
     CanvasOverlayContext, CanvasRect, DropOutcome, DropRegistry, DroppedFile, InspectorRegistry,
     InspectorTab, InspectorUiContext, OverlayRegistry,
@@ -351,7 +351,7 @@ impl XaosApp {
             .register_handler(Box::new(crate::gui::inspector::PaletteDropHandler))
             .expect("palette drop handler must register cleanly");
 
-        let mut script_runtime = ScriptRuntime::new();
+        let mut script_runtime = new_runtime();
         if let Some((title, src)) = initial_script {
             session.cancel_auto_zoom();
             session.set_autopilot(false);
@@ -360,7 +360,7 @@ impl XaosApp {
                 src,
                 &mut session,
                 &mut overlay_scene,
-                &localizer,
+                localizer.active_locale(),
             ) {
                 overlay_scene.push_toast(format!("Script error: {e}"), TOAST_DURATION_SECS);
             } else {
@@ -642,7 +642,7 @@ impl XaosApp {
                         tutorial.script,
                         &mut self.session,
                         &mut self.overlay_scene,
-                        &self.localizer,
+                        self.localizer.active_locale(),
                     ) {
                         Ok(()) => self.show_toast(format!("Tutorial: {title}")),
                         Err(e) => self.show_toast(format!("Tutorial error: {e}")),
@@ -870,7 +870,7 @@ impl XaosApp {
                             src,
                             &mut self.session,
                             &mut self.overlay_scene,
-                            &self.localizer,
+                            self.localizer.active_locale(),
                         ) {
                             Ok(()) => self.show_toast("Playing recorded session"),
                             Err(e) => self.show_toast(format!("Playback error: {e}")),
@@ -946,7 +946,7 @@ impl XaosApp {
                     source,
                     &mut self.session,
                     &mut self.overlay_scene,
-                    &self.localizer,
+                    self.localizer.active_locale(),
                 ) {
                     Ok(()) => self.show_toast(format!("Running '{}'", file.name)),
                     Err(e) => self.show_toast(format!("Script error: {e}")),
@@ -2053,7 +2053,7 @@ impl eframe::App for XaosApp {
                     &code,
                     &mut self.session,
                     &mut self.overlay_scene,
-                    &self.localizer,
+                    self.localizer.active_locale(),
                 );
             }
         }
@@ -2080,7 +2080,7 @@ impl eframe::App for XaosApp {
                         if let Err(e) = self.script_runtime.restart(
                             &mut self.session,
                             &mut self.overlay_scene,
-                            &self.localizer,
+                            self.localizer.active_locale(),
                         ) {
                             self.show_toast(e);
                         }
@@ -2091,7 +2091,7 @@ impl eframe::App for XaosApp {
                             t,
                             &mut self.session,
                             &mut self.overlay_scene,
-                            &self.localizer,
+                            self.localizer.active_locale(),
                         ) {
                             self.show_toast(e);
                         }
@@ -2122,7 +2122,7 @@ impl eframe::App for XaosApp {
             dt,
             &mut self.session,
             &mut self.overlay_scene,
-            &self.localizer,
+            self.localizer.active_locale(),
             render_complete,
         );
         if was_running && !script_active {

@@ -311,7 +311,8 @@ fn play_tutorial(args: Args, ctx: &mut Context) -> JsResult<JsValue> {
     }
     let path = args.get_or_undefined(0).to_string(ctx)?;
     let path = path.to_std_string_escaped();
-    let Some(script) = crate::tutorials::find_script(&path) else {
+    let find_script = with_bridge(|b| Ok(b.resources.find_script))?;
+    let Some(script) = find_script(&path) else {
         return Err(type_error(format!("There is no tutorial \"{path}\"")));
     };
     ctx.eval(Source::from_bytes(as_async_call(script).as_bytes()))

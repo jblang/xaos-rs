@@ -27,7 +27,7 @@ use xaos_desktop::gui::speedtest::{
     SpeedtestConfig,
 };
 use xaos_desktop::i18n::Localizer;
-use xaos_desktop::scripting::ScriptRuntime;
+use xaos_desktop::scripting::new_runtime;
 
 #[cfg(feature = "gui")]
 use xaos_desktop::gui::XaosApp;
@@ -238,11 +238,11 @@ fn parse_cli_args() -> Result<CliAction, String> {
 }
 
 fn run_headless_eval(code: &str) -> Result<(), String> {
-    let mut rt = ScriptRuntime::new();
+    let mut rt = new_runtime();
     let mut session = SessionController::new();
     let mut overlay = OverlayScene::new();
-    let loc = Localizer::for_locale("en-US");
-    let result = rt.eval_repl(code, &mut session, &mut overlay, &loc)?;
+    let loc = Localizer::for_locale("en-US").active_locale();
+    let result = rt.eval_repl(code, &mut session, &mut overlay, loc)?;
     for line in rt.logs() {
         if !line.starts_with('>') && !line.starts_with("<-") {
             println!("{line}");

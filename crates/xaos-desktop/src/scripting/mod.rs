@@ -16,31 +16,42 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Desktop JavaScript scripting runtime (`boa_engine` behind `scripting` feature).
+//! Connects the [`xaos_boa`] JavaScript runtime to the translations and tutorials of the studio.
+//! Without the `scripting` feature, a stand-in reports that scripts can't run.
 
 #[cfg(feature = "scripting")]
-pub mod boa_runtime;
+pub use xaos_boa::BoaScriptRuntime as ScriptRuntime;
 
 #[cfg(feature = "scripting")]
-pub use boa_runtime::BoaScriptRuntime as ScriptRuntime;
+const RESOURCES: xaos_boa::Resources = xaos_boa::Resources {
+    translate: crate::i18n::translate_caption,
+    find_script: crate::tutorials::find_script,
+};
+
+/// A runtime for the studio and the command line.
+#[cfg(feature = "scripting")]
+pub fn new_runtime() -> ScriptRuntime {
+    ScriptRuntime::new(RESOURCES)
+}
+
+/// A runtime whose random numbers and dates are the same for every render.
+#[cfg(feature = "scripting")]
+pub fn offline_runtime() -> ScriptRuntime {
+    ScriptRuntime::for_offline(RESOURCES)
+}
+
+#[cfg(all(test, feature = "scripting"))]
+mod tests;
 
 #[cfg(not(feature = "scripting"))]
 mod stub {
     use xaos_core::nav::SessionController;
     use xaos_core::overlay::OverlayScene;
 
-    use crate::i18n::Localizer;
-
     #[derive(Default)]
     pub struct ScriptRuntime;
 
     impl ScriptRuntime {
-        pub fn new() -> Self {
-            Self
-        }
-        pub fn for_offline() -> Self {
-            Self
-        }
         pub fn is_running(&self) -> bool {
             false
         }
@@ -84,7 +95,7 @@ mod stub {
             _source: impl Into<String>,
             _session: &mut SessionController,
             _overlay: &mut OverlayScene,
-            _localizer: &Localizer,
+            _locale: &str,
         ) -> Result<(), String> {
             Err("this version can open positions but not run scripts".to_string())
         }
@@ -92,7 +103,7 @@ mod stub {
             &mut self,
             _session: &mut SessionController,
             _overlay: &mut OverlayScene,
-            _localizer: &Localizer,
+            _locale: &str,
         ) -> Result<(), String> {
             Err("this version can open positions but not run scripts".to_string())
         }
@@ -101,7 +112,7 @@ mod stub {
             _target_secs: f64,
             _session: &mut SessionController,
             _overlay: &mut OverlayScene,
-            _localizer: &Localizer,
+            _locale: &str,
         ) -> Result<(), String> {
             Err("this version can open positions but not run scripts".to_string())
         }
@@ -110,7 +121,7 @@ mod stub {
             _dt_secs: f64,
             _session: &mut SessionController,
             _overlay: &mut OverlayScene,
-            _localizer: &Localizer,
+            _locale: &str,
             _render_complete: bool,
         ) -> bool {
             false
@@ -120,7 +131,7 @@ mod stub {
             _code: &str,
             _session: &mut SessionController,
             _overlay: &mut OverlayScene,
-            _localizer: &Localizer,
+            _locale: &str,
         ) -> Result<String, String> {
             Err("this version can open positions but not run scripts".to_string())
         }
@@ -129,3 +140,13 @@ mod stub {
 
 #[cfg(not(feature = "scripting"))]
 pub use stub::ScriptRuntime;
+
+#[cfg(not(feature = "scripting"))]
+pub fn new_runtime() -> ScriptRuntime {
+    ScriptRuntime
+}
+
+#[cfg(not(feature = "scripting"))]
+pub fn offline_runtime() -> ScriptRuntime {
+    ScriptRuntime
+}

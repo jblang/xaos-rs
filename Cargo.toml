@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/xaos-boa",
     "crates/xaos-core",
     "crates/xaos-desktop",
     "crates/xaos-web",
