@@ -422,6 +422,12 @@ About 400 lines (reported):
 *Done 2026-12-25 (ran):* 480 lines less before formatting. Three tests are gone, and one helper each builds the configurations, colorings, filter views and formula settings.
 - *Planted mistakes:* five, in a copy of the crate, and the remaining tests found each: a wrong lane in the Mandelbrot kernel and in Magnet, a smooth fraction of 1, and a wrong lane below `1e-190` in both deep-zoom loops.
 
+### Tier 3 as a whole
+
+*Speed 2026-12-25 (ran):* `--speedtest-full` before and after all of tier 3, medians of 6 alternating runs on battery. No row is more than 1.1% slower. Burning Ship at `1e-40` is 4.5% faster, the stereogram 3%, and antialiasing with motion blur 11%.
+
+*Checks (ran):* `./dev check`, `lint`, `web-check`, `web-build` and the release tests pass. The studio and the browser haven't been tried by hand since the span copies.
+
 ## Experiments that change pixels
 
 These two would remove about 2,000 lines between them, and both change what deep zoom draws. The engine follow-ups' rule that samples must not change doesn't hold for them, so they have conditions of their own.
