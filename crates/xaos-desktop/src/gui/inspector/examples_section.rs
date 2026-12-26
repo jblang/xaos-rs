@@ -156,15 +156,16 @@ mod tests {
         ctx: &egui::Context,
         gallery: &mut ExamplesInspectorSection,
         session: &mut SessionController,
-    ) -> egui::FullOutput {
+    ) -> Vec<(egui::TextureId, egui::epaint::ImageDelta)> {
         let localizer = Localizer::for_locale("en-US");
-        ctx.run(
+        crate::gui::test_frame(
+            ctx,
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 480.0))),
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         let mut inspector =
                             InspectorUiContext::with_egui(InspectorTab::Examples, &localizer, ui);
@@ -195,15 +196,13 @@ mod tests {
             let deadline = Instant::now() + Duration::from_secs(10);
             let mut pixels = Vec::new();
             loop {
-                let output = show_gallery(&ctx, &mut gallery, &mut session);
+                let changed = show_gallery(&ctx, &mut gallery, &mut session);
                 if let Some(texture) = gallery.thumbnails.texture(id) {
-                    for (texture_id, delta) in output.textures_delta.set {
+                    for (texture_id, delta) in changed {
                         if texture_id == texture.id() {
-                            let egui::ImageData::Color(image) = delta.image else {
-                                panic!("scene preview must be a color image");
-                            };
-                            assert_eq!(image.size, [THUMB_W, THUMB_H]);
-                            pixels = image.pixels.clone();
+                            let egui::ImageData::Color(image) = &delta.image;
+                            assert_eq!(image.resolution(), [THUMB_W, THUMB_H]);
+                            pixels = image.pixels().to_vec();
                         }
                     }
                     if !gallery.thumbnails.is_pending() {
@@ -219,8 +218,6 @@ mod tests {
             let texture_id = gallery.thumbnails.texture(id).unwrap().id();
             let cached_frame = show_gallery(&ctx, &mut gallery, &mut session);
             assert!(cached_frame
-                .textures_delta
-                .set
                 .iter()
                 .all(|(id, _)| *id != texture_id));
             assert!(!gallery.thumbnails.is_pending());

@@ -14,7 +14,7 @@ The maintainer chose the first three and their order. Everything after them is r
 
 | Rank | Work | Payoff | Effort | Ratio | Why |
 | --- | --- | --- | --- | --- | --- |
-| 4 | [Supply chain](supply-chain-and-dependencies.md#implementation-phases): supply chain phases 1–4 | 3 | 1 | 3.0 | Reports problems in outside crates by itself, and frees Linux builds from GTK with a few lines |
+| 4 | [Supply chain](supply-chain-and-dependencies.md#implementation-phases): supply chain phases 1, 3 and 4 | 3 | 1 | 3.0 | Reports problems in outside crates by itself. Dropping GTK and upgrading `egui` are done but need checks by hand |
 | 5 | [Minibrot finder](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 1 | 4 | 2 | 2.0 | One click centers the nearest minibrot, which is tedious by hand. Reuses the orbit worker |
 | 6 | [Sharper dynamic resolution](perturbation-and-hidpi-performance.md#phase-4-fractional-15-dynamicres-rejected-approximations-and-new-benchmarks-pending): performance phase 4 | 2 | 1 | 2.0 | Mostly helps the browser, where dynamic resolution starts enabled |
 | 7 | [Other loose ends](loose-ends.md): 3–6, 13–15 and 21–24 | 2 | 1 | 2.0 | Formatting, CI, manual checks, untranslated messages, a tutorial addition, palette files and small differences from XaoS |
@@ -44,7 +44,7 @@ Unfinished plans live in this directory. Finished ones move to `complete/` and s
 | --- | --- | --- | --- |
 | [Loose ends](loose-ends.md) | Open | Small fixes that belong to no feature plan | None |
 | [Repository review and next steps](repository-review-and-next-steps.md) | Open | Open review findings and the order of work the maintainer chose on 2026-12-23 | None |
-| [Supply chain and dependencies](supply-chain-and-dependencies.md) | Planned | Automatic checks for problems in outside crates, dependencies to drop and a routine for updates | None |
+| [Supply chain and dependencies](supply-chain-and-dependencies.md) | Partially completed | Automatic checks for problems in outside crates, dependencies to drop, the `egui` upgrade and a routine for updates | None |
 | [Mathematics review](mathematics-review.md) | Planned | Questions about the mathematics in the algorithm guide, for a mathematician to review without reading code | None |
 | [Guided code review and Rust learning](guided-code-review-and-rust-learning.md) | Planned | The maintainer builds a working model of each part and learns to read its Rust, going deeper on demand | None |
 | [Perturbation and HiDPI performance](perturbation-and-hidpi-performance.md) | Partially completed | Faster deep zooms on high-resolution displays. Phase 4 is pending | [Performance tuning](complete/performance-tuning.md) |

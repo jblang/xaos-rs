@@ -158,7 +158,7 @@ impl Thumbnails {
         let missing = |textures: &HashMap<String, TextureHandle>, card: &Card| {
             textures
                 .get(&card.key)
-                .is_none_or(|tex| tex.size() != [width, height])
+                .is_none_or(|tex| tex.resolution() != [width, height])
         };
         let wanted = |key: &str, job: &ThumbnailJob| {
             job.size() == (width, height) && cards.iter().any(|card| card.key == key)
@@ -437,7 +437,10 @@ impl FormulaInspectorSection {
         saved: &SavedFormula,
     ) {
         let mut change: Option<Option<String>> = None;
-        resp.context_menu(|ui| {
+        // By default, any click closes a menu, including one in the name field.
+        let menu = egui::Popup::context_menu(resp)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        menu.show(|ui| {
             if self.rename.as_ref().is_none_or(|(i, _)| *i != index) {
                 self.rename = Some((index, saved.name.clone()));
             }
@@ -446,12 +449,12 @@ impl FormulaInspectorSection {
                 let entered = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if ui.button(loc.text_or("formula-rename", "Rename")).clicked() || entered {
                     change = Some(Some(draft.trim().to_string()));
-                    ui.close_menu();
+                    ui.close();
                 }
             }
             if ui.button(loc.text_or("formula-delete", "Delete")).clicked() {
                 change = Some(None);
-                ui.close_menu();
+                ui.close();
             }
         });
         let expected = saved.clone();
@@ -888,6 +891,48 @@ impl InspectorSection for FormulaInspectorSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clicking_the_name_field_keeps_the_rename_menu_open() {
+        let ctx = egui::Context::default();
+        let localizer = Localizer::for_locale("en-US");
+        let mut section = FormulaInspectorSection::new(SavedFormulas::default());
+        let saved = SavedFormula::examples().remove(0);
+        let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0));
+        let card = egui::Rect::from_min_size(egui::pos2(20.0, 20.0), egui::vec2(100.0, 40.0));
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(area),
+                events,
+                ..Default::default()
+            };
+            let mut open = false;
+            crate::gui::test_frame(&ctx, input, |ui| {
+                let card = ui.interact(card, egui::Id::unique("card"), Sense::click());
+                section.saved_card_menu(&card, &localizer, 0, &saved);
+                open = card.context_menu_opened();
+            });
+            open
+        };
+        let mut click = |pos, button| {
+            let press = |pressed| egui::Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![egui::Event::PointerMoved(pos)]);
+            frame(vec![press(true)]);
+            frame(vec![press(false)]);
+            frame(vec![])
+        };
+        let corner = egui::pos2(60.0, 40.0);
+        assert!(click(corner, egui::PointerButton::Secondary));
+        let name_field = corner + egui::vec2(40.0, 16.0);
+        assert!(click(name_field, egui::PointerButton::Primary));
+        assert!(ctx.egui_wants_keyboard_input());
+        assert!(!click(egui::pos2(390.0, 290.0), egui::PointerButton::Primary));
+    }
 
     #[test]
     fn parse_julia_seed_inputs_handles_high_precision_and_errors() {

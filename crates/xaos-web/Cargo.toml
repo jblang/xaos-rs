@@ -11,7 +11,7 @@ crate-type = ["cdylib", "rlib"]
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 xaos-desktop = { path = "../xaos-desktop", default-features = false, features = ["gui"] }
 xaos-core = { path = "../xaos-core" }
-eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Window", "Document", "HtmlCanvasElement", "HtmlElement"] }

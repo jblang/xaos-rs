@@ -30,6 +30,28 @@ use xaos_core::viewport::Viewport;
 
 use crate::gui::registry::CanvasOverlayContext;
 
+/// How far the wheel or trackpad moved vertically since the last frame, in points.
+///
+/// `egui` itself only offers an amount smoothed over several frames, which keeps moving after the
+/// wheel stops.
+fn raw_scroll_y(input: &egui::InputState, line_height: f32) -> f32 {
+    let mut total = 0.0;
+    for event in &input.events {
+        if let egui::Event::MouseWheel { unit, delta, modifiers, .. } = event {
+            // With Shift held, the wheel scrolls sideways.
+            if !modifiers.shift {
+                total += delta.y
+                    * match unit {
+                        egui::MouseWheelUnit::Point => 1.0,
+                        egui::MouseWheelUnit::Line => line_height,
+                        egui::MouseWheelUnit::Page => input.content_rect().height(),
+                    };
+            }
+        }
+    }
+    total
+}
+
 /// Current drag gesture on an active [`ZoomBoxState`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ZoomBoxDrag {
@@ -260,6 +282,7 @@ impl CanvasTools {
             }
         }
 
+        let line_height = ctx.options(|o| o.input_options.line_scroll_speed);
         let (pointer_pos, modifiers, primary_pressed, primary_down, secondary_pressed, secondary_down, middle_pressed, middle_down, delta, scroll_y) =
             ctx.input(|i| {
                 (
@@ -272,7 +295,7 @@ impl CanvasTools {
                     i.pointer.button_pressed(PointerButton::Middle),
                     i.pointer.button_down(PointerButton::Middle),
                     i.pointer.delta(),
-                    i.raw_scroll_delta.y,
+                    raw_scroll_y(i, line_height),
                 )
             });
 
@@ -283,7 +306,7 @@ impl CanvasTools {
         // Commit zoom box with Enter when no text field has keyboard focus.
         let mut commit_box = false;
         if self.zoom_box.is_some()
-            && !ctx.wants_keyboard_input()
+            && !ctx.egui_wants_keyboard_input()
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter))
         {
             commit_box = true;
@@ -759,16 +782,40 @@ mod tests {
                 ],
                 ..Default::default()
             };
-            let _ = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    let response = ui.interact(rect, egui::Id::new("julia_lock_canvas"), egui::Sense::click_and_drag());
-                    let result = tools.handle_input(ctx, rect, &response, &overlay_ctx, &mut session, 0.016, false, true, false);
+            crate::gui::test_frame(&ctx, input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let response = ui.interact(rect, egui::Id::unique("julia_lock_canvas"), egui::Sense::click_and_drag());
+                    let result = tools.handle_input(&ctx, rect, &response, &overlay_ctx, &mut session, 0.016, false, true, false);
                     assert!(!result.moved);
                     assert!(!tools.is_animating());
                 });
             });
         }
         assert_eq!(session.format_coordinates_compact(), before);
+    }
+
+    #[test]
+    fn a_wheel_notch_scrolls_once_in_full() {
+        let ctx = egui::Context::default();
+        let scrolled = |events| {
+            let mut total = 0.0;
+            let input = egui::RawInput { events, ..Default::default() };
+            crate::gui::test_frame(&ctx, input, |ui| total = ui.input(|i| raw_scroll_y(i, 40.0)));
+            total
+        };
+        let wheel = |unit, y, modifiers| egui::Event::MouseWheel {
+            unit,
+            delta: Vec2::new(0.0, y),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers,
+        };
+        let (line, point) = (egui::MouseWheelUnit::Line, egui::MouseWheelUnit::Point);
+        let none = egui::Modifiers::NONE;
+        assert_eq!(scrolled(vec![wheel(line, -1.0, none), wheel(point, 3.0, none)]), -37.0);
+        // Nothing is left over for later frames, and Shift scrolls sideways.
+        assert_eq!(scrolled(vec![]), 0.0);
+        assert_eq!(scrolled(vec![wheel(line, 1.0, egui::Modifiers::SHIFT)]), 0.0);
     }
 
     #[test]
@@ -797,9 +844,9 @@ mod tests {
             "en-US",
         );
         let mut resp_opt = None;
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                resp_opt = Some(ui.interact(rect, egui::Id::new("test_canvas"), egui::Sense::click_and_drag()));
+        crate::gui::test_frame(&ctx, egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                resp_opt = Some(ui.interact(rect, egui::Id::unique("test_canvas"), egui::Sense::click_and_drag()));
             });
         });
         let response = resp_opt.expect("response");

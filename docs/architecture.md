@@ -561,7 +561,7 @@ The following features belong to `xaos-desktop`. Native `xaos-core` uses only `s
 
 | Feature | Default | Enables |
 | --- | --- | --- |
-| `gui` | Yes | `eframe`/`egui` with `wgpu`, `muda` native menus on macOS, and `rfd` file dialogs. |
+| `gui` | Yes | `eframe`/`egui` with `wgpu` and AccessKit for screen readers, `muda` native menus on macOS, and `rfd` file dialogs. |
 | `clipboard` | Yes | `arboard` clipboard integration. |
 | `i18n` | Yes | `fluent-bundle`, `unic-langid`, and `sys-locale`. |
 | `scripting` | Yes | The JavaScript runtime in `xaos-boa`. |

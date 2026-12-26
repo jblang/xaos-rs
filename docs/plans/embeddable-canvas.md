@@ -110,7 +110,20 @@ Settings, bookmarks and translations stay with the page. It can save scenes wher
 
 - **License:** the project is GPL-2.0-or-later. A page that bundles the package may have to follow the same terms, which would limit who can use it. Code from the original XaoS can't be relicensed by this project alone. State the terms clearly before publishing.
 - **Publishing:** the package name, and whether it goes to npm or only to GitHub releases.
-- **The browser studio's future:** a web interface could eventually replace the `egui` studio in the browser, with a smaller download and normal text, menus and accessibility. It would also be a second interface to maintain. Decide after phase 3, when the example shows how much work it is.
+- **One interface for desktop and browser:** see [below](#one-interface).
+
+### One interface
+
+The maintainer decided on 2026-12-26 not to maintain two interfaces. Either `egui` stays for both desktop and browser, or a web interface replaces it in both, shown on desktop by [Tauri](https://tauri.app/). `egui` stays until that is investigated.
+
+- **For a web interface:** a smaller download, and normal text, menus and accessibility, including right-to-left languages.
+- **For `egui`:** it exists and works, and the desktop has no web view between the engine and the screen.
+
+**Investigate after phase 3**, when the example shows how much work a web interface is. The maintainer's condition is that Tauri is no slower than `egui`. A full frame of 2560×1600 pixels is 16 MB, so 60 frames per second means moving about 1 GB per second into the web view. Before any interface work, build a prototype that only shows the zooming picture, and compare it with the studio:
+
+1. **Ways to show the picture:** send frames to a canvas in the web view, or draw them with `wgpu` in the window behind a transparent web view. The engine stays native in both. Running it as WebAssembly in the web view would give up native speed.
+2. **Measure in release builds, at the same view and window size:** frames per second, frame time including the slowest frames, delay from input to picture, processor use and memory.
+3. **Every platform:** Tauri uses the system's web view, which is a different browser engine on macOS, Windows and Linux. A good result on one says little about the others.
 
 ## Testing and verification
 

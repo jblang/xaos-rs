@@ -118,7 +118,9 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 
 **By hand (2026-12-26):** the maintainer was asked to try Shift+`=` and Cmd+Shift+C and Cmd+Shift+V on macOS, and reported that the tests worked well.
 
-Nobody has tried Ctrl+Shift+C and Ctrl+Shift+V on Linux or Windows. `egui-winit` sends no paste event for an empty clipboard, so Ctrl+Shift+V then does nothing.
+Nobody has tried Ctrl+Shift+C and Ctrl+Shift+V on Linux or Windows.
+
+**Update (2026-12-26):** `egui-winit` 0.38 sends both as ordinary key presses, so the studio no longer converts clipboard events. The code for that is gone, and the test now sends keys.
 
 **Problem:** [app.rs](../../crates/xaos-desktop/src/gui/app.rs) dispatches shortcuts from egui key events, and two kinds don't arrive as expected:
 

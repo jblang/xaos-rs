@@ -256,7 +256,7 @@ impl MenuBarController {
     /// (and hidden during Zen Mode).
     pub fn show_fallback_menu_bar(
         &self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         commands: &CommandRegistry,
         localizer: &Localizer,
         zen_mode: bool,
@@ -265,8 +265,8 @@ impl MenuBarController {
             return None;
         }
         let mut triggered = None;
-        egui::TopBottomPanel::top("studio_fallback_menu").show(ctx, |ui| {
-            egui::menu::bar(ui, |ui| {
+        egui::Panel::top("studio_fallback_menu").show(ui, |ui| {
+            egui::MenuBar::new().ui(ui, |ui| {
                 for group in MenuBarGroup::ALL {
                     let group_key = format!("menu-{}", group.label().to_ascii_lowercase());
                     let group_label = localizer.text_or(&group_key, group.label());
@@ -291,7 +291,7 @@ impl MenuBarController {
                                                         triggered = Some(Command::PlayTutorial(
                                                             id.to_string(),
                                                         ));
-                                                        ui.close_menu();
+                                                        ui.close();
                                                     }
                                                 }
                                             }
@@ -310,7 +310,7 @@ impl MenuBarController {
                             let btn = egui::Button::new(label).shortcut_text(shortcut);
                             if ui.add(btn).clicked() {
                                 triggered = Some(spec.command.clone());
-                                ui.close_menu();
+                                ui.close();
                             }
                         }
                     });

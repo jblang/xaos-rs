@@ -15,7 +15,7 @@ Already have Rust and a checkout? Run `cargo run --release` from the repository 
 
 ### First desktop launch
 
-Install [Git](https://git-scm.com/downloads) and [stable Rust with rustup](https://rustup.rs/). Rust includes Cargo, the build tool. You also need a native compiler and linker. See the [Rust installation guide](https://doc.rust-lang.org/book/ch01-01-installation.html).
+Install [Git](https://git-scm.com/downloads) and [stable Rust with rustup](https://rustup.rs/), version 1.95 or newer. Rust includes Cargo, the build tool. You also need a native compiler and linker. See the [Rust installation guide](https://doc.rust-lang.org/book/ch01-01-installation.html).
 
 | Platform | Desktop build prerequisites |
 | --- | --- |

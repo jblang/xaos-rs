@@ -113,7 +113,7 @@ Start with a similar feature and follow it through the [module map](architecture
 
 1. Trace `ToggleGrid` through [commands.rs](../crates/xaos-desktop/src/commands.rs). Add a `Command`, register its ID, label key and shortcut in `with_defaults`, and check `all_builtin` and `with_browser_defaults`. The browser inherits commands unless explicitly excluded.
 2. Dispatch session changes through `SessionController`. Handle UI-only work via `UiEffect` in [app.rs](../crates/xaos-desktop/src/gui/app.rs).
-3. Avoid Cmd/Ctrl+C, X and V with any extra modifier. egui turns them into clipboard events before the studio sees a key press.
+3. Avoid plain Cmd/Ctrl+C, X and V, which egui turns into clipboard events before the studio sees a key press. With Shift they arrive as keys, but `pressed_keys` ignores C and V while a text field has the focus.
 4. Run `./dev test commands::tests` and `./dev test i18n`. Verify menu, palette and shortcut behavior, including while typing. Update the [controls](user-guide.md#interactive-controls).
 
 ### Add interface text or a locale
