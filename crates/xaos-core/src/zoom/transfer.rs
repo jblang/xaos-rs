@@ -111,207 +111,86 @@ pub(super) fn build_horizontal_copy_spans(x_plan: &AxisPlan, spans: &mut Vec<Cop
     });
 }
 
+/// Copies what the last frame has of the rows from `first_row` on, which `rows` starts with.
+fn copy_rows<T: Copy>(
+    width: usize,
+    prev: &[T],
+    rows: &mut [T],
+    first_row: usize,
+    y_plan: &AxisPlan,
+    spans: &[CopySpan],
+) {
+    for (y, row) in (first_row..).zip(rows.chunks_exact_mut(width)) {
+        if y_plan.needs_pixels[y] {
+            continue;
+        }
+        let prev_row = &prev[y_plan.source_index[y] * width..][..width];
+        for span in spans {
+            row[span.dst_start..span.dst_start + span.len]
+                .copy_from_slice(&prev_row[span.src_start..span.src_start + span.len]);
+        }
+    }
+}
+
+/// Copies what the last frame has of samples or pixels.
+pub(super) fn copy_reused<T: Copy + Send + Sync>(
+    width: usize,
+    prev: &[T],
+    curr: &mut [T],
+    y_plan: &AxisPlan,
+    spans: &[CopySpan],
+    pool: &WorkerPool,
+) {
+    let height = y_plan.len();
+    if pool.num_threads() > 1 && width * height >= 400_000 && height >= 256 {
+        let bands_per_thread = if height >= 1024 { 4 } else { 2 };
+        let bands = (pool.num_threads() * bands_per_thread).min(height / 32);
+        let rows = height.div_ceil(bands);
+        pool.par_chunks_mut(curr, rows * width, |i, band| {
+            copy_rows(width, prev, band, i * rows, y_plan, spans);
+        });
+    } else {
+        copy_rows(width, prev, curr, 0, y_plan, spans);
+    }
+}
+
+/// Like [`copy_reused`], for samples with auxiliary data. Distances grow by `de_scale`, because
+/// they are measured in pixels.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn copy_reused_samples(
+pub(super) fn copy_reused_with_aux(
     width: usize,
     prev_samples: &[FractalSample],
     curr_samples: &mut [FractalSample],
     prev_aux: &SampleAux,
     curr_aux: &mut SampleAux,
-    prev_pixels: Option<&[u32]>,
-    curr_pixels: Option<&mut [u32]>,
     de_scale: f32,
     y_plan: &AxisPlan,
     spans: &[CopySpan],
     pool: &WorkerPool,
 ) {
-    if spans.is_empty() {
-        return;
-    }
-
-    let height = y_plan.len();
-    let aux_active = curr_aux.is_active() && prev_aux.is_active();
-    if aux_active {
-        let y_dirty = &y_plan.needs_pixels;
-        let y_src = &y_plan.source_index;
-        pool.par_samples_and_aux_mut(
-            curr_samples,
-            curr_aux,
-            0,
-            height,
-            width,
-            |dst_y, dst_row, aux_row_opt| {
-                if y_dirty[dst_y] {
-                    return;
-                }
-                let src_off = y_src[dst_y] * width;
-                let src_row = &prev_samples[src_off..src_off + width];
-                if let Some(mut aux_row) = aux_row_opt {
-                    for span in spans {
-                        dst_row[span.dst_start..span.dst_start + span.len]
-                            .copy_from_slice(&src_row[span.src_start..span.src_start + span.len]);
-                        aux_row.copy_span_from_scaled(
-                            span.dst_start,
-                            prev_aux,
-                            src_off + span.src_start,
-                            span.len,
-                            de_scale,
-                        );
-                    }
-                }
-            },
-        );
-        if let (Some(prev_px), Some(curr_px)) = (prev_pixels, curr_pixels) {
-            copy_reused_pixels_only(width, height, prev_px, curr_px, y_plan, spans, pool);
-        }
-        return;
-    }
-
-    let total_pixels = width * height;
-    if pool.num_threads() > 1 && total_pixels >= 400_000 && height >= 256 {
-        let band_mult = if height >= 1024 { 4 } else { 2 };
-        let num_bands = (pool.num_threads() * band_mult).min(height / 32).max(1);
-        let rows_per_band = height.div_ceil(num_bands);
-        let band_len = rows_per_band * width;
-        let y_dirty = &y_plan.needs_pixels;
-        let y_src = &y_plan.source_index;
-
-        if let (Some(prev_px), Some(curr_px)) = (prev_pixels, curr_pixels) {
-            pool.par_zip_chunks_mut(
-                curr_samples,
-                curr_px,
-                band_len,
-                |band_idx, dst_band, dst_px_band| {
-                    let y_start = band_idx * rows_per_band;
-                    for (local_y, (dst_row, dst_px_row)) in dst_band
-                        .chunks_exact_mut(width)
-                        .zip(dst_px_band.chunks_exact_mut(width))
-                        .enumerate()
-                    {
-                        let dst_y = y_start + local_y;
-                        if y_dirty[dst_y] {
-                            continue;
-                        }
-                        let src_off = y_src[dst_y] * width;
-                        let src_row = &prev_samples[src_off..src_off + width];
-                        let src_px_row = &prev_px[src_off..src_off + width];
-                        for span in spans {
-                            let s0 = span.src_start;
-                            let s1 = s0 + span.len;
-                            let d0 = span.dst_start;
-                            let d1 = d0 + span.len;
-                            dst_row[d0..d1].copy_from_slice(&src_row[s0..s1]);
-                            dst_px_row[d0..d1].copy_from_slice(&src_px_row[s0..s1]);
-                        }
-                    }
-                },
-            );
-            return;
-        }
-
-        pool.par_chunks_mut(curr_samples, band_len, |band_idx, dst_band| {
-            let y_start = band_idx * rows_per_band;
-            for (local_y, dst_row) in dst_band.chunks_exact_mut(width).enumerate() {
-                let dst_y = y_start + local_y;
-                if y_dirty[dst_y] {
-                    continue;
-                }
-                let src_off = y_src[dst_y] * width;
-                let src_row = &prev_samples[src_off..src_off + width];
-                for span in spans {
-                    dst_row[span.dst_start..span.dst_start + span.len]
-                        .copy_from_slice(&src_row[span.src_start..span.src_start + span.len]);
-                }
+    pool.par_samples_and_aux_mut(
+        curr_samples,
+        curr_aux,
+        0,
+        y_plan.len(),
+        width,
+        |y, row, aux_row| {
+            if y_plan.needs_pixels[y] {
+                return;
             }
-        });
-        return;
-    }
-
-    if let (Some(prev_px), Some(curr_px)) = (prev_pixels, curr_pixels) {
-        for dst_y in 0..height {
-            if y_plan.needs_pixels[dst_y] {
-                continue;
-            }
-            let src_off = y_plan.source_index[dst_y] * width;
-            let dst_off = dst_y * width;
-            let src_row = &prev_samples[src_off..src_off + width];
-            let dst_row = &mut curr_samples[dst_off..dst_off + width];
-            let src_px_row = &prev_px[src_off..src_off + width];
-            let dst_px_row = &mut curr_px[dst_off..dst_off + width];
+            copy_rows(width, prev_samples, row, y, y_plan, spans);
+            let mut aux_row = aux_row.expect("only called with active auxiliary data");
             for span in spans {
-                let s0 = span.src_start;
-                let s1 = s0 + span.len;
-                let d0 = span.dst_start;
-                let d1 = d0 + span.len;
-                dst_row[d0..d1].copy_from_slice(&src_row[s0..s1]);
-                dst_px_row[d0..d1].copy_from_slice(&src_px_row[s0..s1]);
+                aux_row.copy_span_from_scaled(
+                    span.dst_start,
+                    prev_aux,
+                    y_plan.source_index[y] * width + span.src_start,
+                    span.len,
+                    de_scale,
+                );
             }
-        }
-        return;
-    }
-
-    for dst_y in 0..height {
-        if y_plan.needs_pixels[dst_y] {
-            continue;
-        }
-        let src_off = y_plan.source_index[dst_y] * width;
-        let dst_off = dst_y * width;
-        let src_row = &prev_samples[src_off..src_off + width];
-        let dst_row = &mut curr_samples[dst_off..dst_off + width];
-        for span in spans {
-            dst_row[span.dst_start..span.dst_start + span.len]
-                .copy_from_slice(&src_row[span.src_start..span.src_start + span.len]);
-        }
-    }
-}
-
-fn copy_reused_pixels_only(
-    width: usize,
-    height: usize,
-    prev_px: &[u32],
-    curr_px: &mut [u32],
-    y_plan: &AxisPlan,
-    spans: &[CopySpan],
-    pool: &WorkerPool,
-) {
-    let total_pixels = width * height;
-    if pool.num_threads() > 1 && total_pixels >= 1_000_000 && height >= 256 {
-        let band_mult = if height >= 1024 { 4 } else { 2 };
-        let num_bands = (pool.num_threads() * band_mult).min(height / 32).max(1);
-        let rows_per_band = height.div_ceil(num_bands);
-        let band_len = rows_per_band * width;
-        let y_dirty = &y_plan.needs_pixels;
-        let y_src = &y_plan.source_index;
-        pool.par_chunks_mut(curr_px, band_len, |band_idx, dst_band| {
-            let y_start = band_idx * rows_per_band;
-            for (local_y, dst_row) in dst_band.chunks_exact_mut(width).enumerate() {
-                let dst_y = y_start + local_y;
-                if y_dirty[dst_y] {
-                    continue;
-                }
-                let src_off = y_src[dst_y] * width;
-                let src_row = &prev_px[src_off..src_off + width];
-                for span in spans {
-                    dst_row[span.dst_start..span.dst_start + span.len]
-                        .copy_from_slice(&src_row[span.src_start..span.src_start + span.len]);
-                }
-            }
-        });
-    } else {
-        for dst_y in 0..height {
-            if y_plan.needs_pixels[dst_y] {
-                continue;
-            }
-            let src_off = y_plan.source_index[dst_y] * width;
-            let dst_off = dst_y * width;
-            let src_row = &prev_px[src_off..src_off + width];
-            let dst_row = &mut curr_px[dst_off..dst_off + width];
-            for span in spans {
-                dst_row[span.dst_start..span.dst_start + span.len]
-                    .copy_from_slice(&src_row[span.src_start..span.src_start + span.len]);
-            }
-        }
-    }
+        },
+    );
 }
 
 pub(super) fn apply_row_symmetry(

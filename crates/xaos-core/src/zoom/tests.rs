@@ -236,21 +236,7 @@ fn copy_spans_match_naive_pixel_copy() {
 
     let pool = WorkerPool::new(1);
     let mut fast = vec![FractalSample::interior(); width * height];
-    let empty_aux = SampleAux::new();
-    let mut dst_empty_aux = SampleAux::new();
-    copy_reused_samples(
-        width,
-        &prev,
-        &mut fast,
-        &empty_aux,
-        &mut dst_empty_aux,
-        None,
-        None,
-        1.0,
-        &y_plan,
-        &spans,
-        &pool,
-    );
+    copy_reused(width, &prev, &mut fast, &y_plan, &spans, &pool);
 
     for y in 0..height {
         if y_plan.needs_pixels[y] {

@@ -87,8 +87,8 @@ use refine::refine_interior_pixels;
 use rows::calculate_aux_rows;
 use scheduler::{calculate_interleaved, SchedulerScratch};
 use transfer::{
-    apply_column_symmetry, apply_row_symmetry, build_horizontal_copy_spans, copy_reused_samples,
-    fill_uncalculated_gaps, CopySpan, GapFillSpan,
+    apply_column_symmetry, apply_row_symmetry, build_horizontal_copy_spans, copy_reused,
+    copy_reused_with_aux, fill_uncalculated_gaps, CopySpan, GapFillSpan,
 };
 pub use worker_pool::WorkerPool;
 
@@ -1559,19 +1559,38 @@ impl ZoomEngine {
         } else {
             1.0
         };
-        copy_reused_samples(
-            width,
-            &self.prev_samples,
-            &mut self.curr_samples,
-            &self.prev_aux,
-            &mut self.curr_aux,
-            incremental_pixels.then_some(self.prev_pixels.as_slice()),
-            incremental_pixels.then_some(self.curr_pixels.as_mut_slice()),
-            de_scale,
-            &self.y_plan,
-            &self.copy_spans,
-            &self.worker_pool,
-        );
+        if self.curr_aux.is_active() && self.prev_aux.is_active() {
+            copy_reused_with_aux(
+                width,
+                &self.prev_samples,
+                &mut self.curr_samples,
+                &self.prev_aux,
+                &mut self.curr_aux,
+                de_scale,
+                &self.y_plan,
+                &self.copy_spans,
+                &self.worker_pool,
+            );
+        } else {
+            copy_reused(
+                width,
+                &self.prev_samples,
+                &mut self.curr_samples,
+                &self.y_plan,
+                &self.copy_spans,
+                &self.worker_pool,
+            );
+        }
+        if incremental_pixels {
+            copy_reused(
+                width,
+                &self.prev_pixels,
+                &mut self.curr_pixels,
+                &self.y_plan,
+                &self.copy_spans,
+                &self.worker_pool,
+            );
+        }
 
         // === STEP 3: EVALUATE NEW ROWS & COLUMNS (SIMD + MULTITHREADED) ===
         let orbit_escaped = self.cached_orbit.as_ref().is_some_and(|o| o.escaped);
