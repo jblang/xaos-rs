@@ -5,7 +5,7 @@
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), and 20–22 on 2026-12-25 from the [code reduction survey](core-code-reduction.md).
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), and 20–24 on 2026-12-25 from the [code reduction](core-code-reduction.md).
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -32,6 +32,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [21](#21-loading-a-url-resets-the-navigation-preferences) | Loading a URL resets the navigation preferences | Bug | Read in code, not seen in the app |
 | [22](#22-the-pointer-ignores-the-pseudo-3d-tilt) | The pointer ignores the pseudo-3D tilt | Difference from XaoS | Read in code, not seen in the app |
 | [23](#23-magnets-colors-depend-on-the-iteration-limit) | Magnet's colors depend on the iteration limit | Possible bug | Thumbnail seen by the maintainer, zoom read in code |
+| [24](#24-palette-files-of-xaos-gimp-and-fractint-dont-load) | Palette files of XaoS, GIMP and Fractint don't load | Missing format | XaoS's format tried and rejected |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -244,3 +245,11 @@ The core already has the port. `CoordMapping` in [filters/mod.rs](../../crates/x
 
 1. Select Magnet 1, zoom into the edge of one of the discs on the right with automatic iterations, and watch for color jumps or patches.
 2. If they show, recalculate the frame when the limit changes for these two formulas, or give them a fixed limit as in XaoS.
+
+## 24. Palette files of XaoS, GIMP and Fractint don't load
+
+XaoS saves palettes as GIMP palettes (`.gpl`, `uih_savegpl` in `menu.cpp`): four header lines, then 31 lines with a color and a name such as `color_0`. `parse_palette_auto` in [palette/io.rs](../../crates/xaos-core/src/palette/io.rs) rejects a file with that header (`line 1: expected 3 RGB components, got 'GIMP Palette'`, ran on 2026-12-25), and the names after the colors would fail too. The Load dialog offers only `.toml` and `.pal`. The bare list of colors that our code and docs call a XaoS format isn't one that XaoS reads or writes.
+
+The maintainer wants `.gpl` and Fractint's `.map` files supported.
+
+**Suggested fix:** read `.gpl` with any number of colors, skipping the header and the names, and treat XaoS's 31 colors as now, with the first for the inside. Write `.gpl` as XaoS does, which expects exactly 36 lines when reading. For `.map`, look up the format first: a list of colors, one per line, with text after them. Offer both in the dialogs and for files dropped on the canvas, and correct the wording about `.pal`.

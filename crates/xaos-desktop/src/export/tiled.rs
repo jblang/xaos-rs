@@ -166,6 +166,16 @@ impl TiledRenderer {
             .palette
             .phase
             .rem_euclid(self.palette.cycle_len() as f32);
+        let color = |sample, aux| {
+            color_sample(
+                &self.palette,
+                sample,
+                aux,
+                &coloring,
+                spec.max_iterations,
+                phase,
+            )
+        };
         let eval = |gx: f64, gy: f64| {
             let dx = -self.rect.half_width + gx * step_x;
             let dy = -self.rect.half_height + gy * step_y;
@@ -178,18 +188,7 @@ impl TiledRenderer {
             } else {
                 (evaluator.evaluate_sample(dx, dy, periodic), None)
             };
-            (
-                sample,
-                aux,
-                color_sample(
-                    &self.palette,
-                    sample,
-                    aux,
-                    &coloring,
-                    spec.max_iterations,
-                    phase,
-                ),
-            )
+            (sample, aux, color(sample, aux))
         };
         let mut data = vec![(FractalSample::interior(), None::<AuxSample>, 0); w * h];
         self.pool.par_chunks_mut(&mut data, w, |row, dst| {
@@ -197,37 +196,14 @@ impl TiledRenderer {
                 return;
             }
             if aa == 1 && !coloring.needs_aux() {
-                let lanes = evaluator.lanes();
                 let dy = -self.rect.half_height + ((y + row * step) as f64 + 0.5) * step_y;
-                for (group, chunk) in dst.chunks_mut(lanes).enumerate() {
-                    let dx = |lane| {
-                        -self.rect.half_width
-                            + ((x + (group * lanes + lane) * step) as f64 + 0.5) * step_x
-                    };
-                    let mut samples = [FractalSample::interior(); 8];
-                    if lanes == 8 {
-                        let dx = std::array::from_fn(dx);
-                        samples = evaluator.evaluate_8_samples(dx, [dy; 8], periodic);
-                    } else {
-                        let dx = std::array::from_fn(dx);
-                        samples[..4]
-                            .copy_from_slice(&evaluator.evaluate_4_samples(dx, [dy; 4], periodic));
-                    }
-                    for (out, sample) in chunk.iter_mut().zip(samples) {
-                        *out = (
-                            sample,
-                            None,
-                            color_sample(
-                                &self.palette,
-                                sample,
-                                None,
-                                &coloring,
-                                spec.max_iterations,
-                                phase,
-                            ),
-                        );
-                    }
-                }
+                evaluator.evaluate_row(
+                    dst.len(),
+                    |col| -self.rect.half_width + ((x + col * step) as f64 + 0.5) * step_x,
+                    dy,
+                    periodic,
+                    |col, sample| dst[col] = (sample, None, color(sample, None)),
+                );
                 return;
             }
             for (col, out) in dst.iter_mut().enumerate() {

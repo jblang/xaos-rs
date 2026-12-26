@@ -1,7 +1,7 @@
 # Code reduction in the core crate
 
 - **Date:** 2026-12-25
-- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. The [rescaled loops](#can-the-rescaled-loops-go) are gone. For the [step of each formula](#the-step-of-each-formula), every formula keeps its four-lane code, and one shared loop (item L) now runs 25 of the 32 formulas. The multibrots and Burning Ship keep their own loops. The orbit trace (item C) takes its steps from the kernels. The [plain and rotated evaluators, and the row and column batches](#plain-and-rotated-evaluators-rows-and-columns) are merged. [Tier 3](#tier-3-when-the-file-is-open-anyway) is done, except for the items that [need a yes](#small-output-changes-that-need-a-yes). Next: the [file moves](#reorganize-the-files-after-the-consolidation))
+- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. The [rescaled loops](#can-the-rescaled-loops-go) are gone. For the [step of each formula](#the-step-of-each-formula), every formula keeps its four-lane code, and one shared loop (item L) now runs 25 of the 32 formulas. The multibrots and Burning Ship keep their own loops. The orbit trace (item C) takes its steps from the kernels. The [plain and rotated evaluators, and the row and column batches](#plain-and-rotated-evaluators-rows-and-columns) are merged. [Tier 3](#tier-3-when-the-file-is-open-anyway) is done. Next: the [file moves](#reorganize-the-files-after-the-consolidation))
 - **Baseline commit:** `e34a205` on `main`
 - **Scope:** Code in [xaos-core](../../crates/xaos-core/src/lib.rs) that is dead or written more than once, and one row loop in the desktop export that duplicates it. Most items change no pixel, file format or URL. The ones that do are kept apart: [two experiments](#experiments-that-change-pixels) on deep zoom, and a short list of [small output changes](#small-output-changes-that-need-a-yes) that need the maintainer's yes. The duplicated and dead code of the [engine follow-ups](engine-review-follow-ups.md) moved here on 2026-12-25. New features are out of scope.
 
@@ -283,8 +283,8 @@ Do D and E after the decision on item L, which replaces some of the loops they t
 | E (done) | `classic.rs`, `multibrot.rs`, `barnsley.rs`, `auxiliary.rs`, `kernels/mod.rs` lines 103 to 135 | Hand-unrolled lane arrays: 8 squared-value blocks, 4 previous-size blocks, 16 four-line finish arrays. `array.map(…)` and `std::array::from_fn` do the same operations per lane. Keep the explicit `&& lane0 && lane1 …` loop conditions. Benchmark per formula | 130 | reported |
 | F (done) | `kernels/mod.rs` lines 255 to 292, 306 to 377, 399 to 436 | The `MandelFast` parameter literal three times, and the 32-way family dispatch twice | 50 | reported |
 | H (done) | `btrace.rs` lines 128 to 281 and 330 to 345 | "Evaluate four positions and write sample, state and queue" four times, and a hand-written row loop. Keep the rule of no padding with cycle detection on | 75 | reported |
-| I (needs a yes) | `julia_preview.rs` lines 143 to 157 and 363 to 375 | Hand-written row loops that `PixelEvaluator::evaluate_row` provides. Changes output: see [small output changes](#small-output-changes-that-need-a-yes) | 20 | reported |
-| O (needs a yes) | `export/tiled.rs` in the desktop crate, lines 200 to 236 | Splits rows into groups by hand and evaluates points past the edge of the tile. `PixelEvaluator::evaluate_row` does this and the engine already uses it. Check first whether its coordinates are computed as `evaluate_row` computes them. If not, it is a small output change like item I | 25 | reported, read in part |
+| I (dropped) | `julia_preview.rs` lines 143 to 157 and 363 to 375 | Hand-written row loops that `PixelEvaluator::evaluate_row` provides. Changes output: see [small output changes](#small-output-changes-that-need-a-yes) | 20 | reported |
+| O (done) | `export/tiled.rs` in the desktop crate, lines 200 to 236 | Splits rows into groups by hand and evaluates points past the edge of the tile. `PixelEvaluator::evaluate_row` does this and the engine already uses it. Check first whether its coordinates are computed as `evaluate_row` computes them. If not, it is a small output change like item I | 25 | reported, read in part |
 | J (done) | `plane.rs` lines 152 to 160 | The `Mu` arm of `apply_4` equals the general arm | 10 | reported |
 | M (kept) | `fractal/standard.rs` lines 99 to 122 | `evaluate_sample`, `evaluate_4_samples` and `evaluate_8_samples` are three wrappers around one generic function. `UserKernel` exposes the generic one | 15 | read |
 | N (dropped) | `start` in `fractal/standard.rs`, line 157 | Three special cases for a single lane. Finishing every active lane the same way may remove them | a few | reported |
@@ -298,6 +298,8 @@ Do D and E after the decision on item L, which replaces some of the loops they t
 - *Failed on the way:* blocks that save the state and go back were 10 to 17% slower for auxiliary output with cycle detection. Blocks that are taken back changed samples.
 
 *Boundary tracing (H) 2026-12-25 (ran):* the type `Stripe` holds one stripe's data and has one method for "evaluate four and queue". 186 lines less. 16 sets of frames were equal, 280 of whose 1,120 frames were traced. Speed within 3%. The count of evaluated points is 2 higher in a frame with an axis row, because both of its ends count twice.
+
+*Export rows (O) 2026-12-25 (ran):* `TiledRenderer` uses `evaluate_row`, with the same coordinates as before. 24 lines less. Of 57 scenes exported at three sizes, 56 gave equal files. In a view at `1e-250` 2 of 563,000 pixels differ, one of them clearly, in the last columns of a tile: a point that used to share its group with points past the edge is now calculated alone, and picks other skips.
 
 *Not done:*
 - *M:* about 40 places call the three wrappers by name, and the names say more than a constant parameter would.
@@ -401,7 +403,7 @@ Do D and E after the decision on item L, which replaces some of the loops they t
 | --- | --- | --- |
 | `SplitMix64` random numbers (done) | `filters/stereogram.rs`, `starfield.rs`, `palette/generate.rs`, `formula_compiler/math.rs`, `nav/autopilot.rs`, and tests in `nav/position_url.rs` and `scene/tests.rs`. The algorithm is the same, so one crate-private version gives the same numbers | 55 |
 | Hex colours (done) | `palette/io.rs` 38 to 48, `scene/dictionary.rs` 960 to 968, `nav/position_url.rs` 567 to 577, `xaos_files/import.rs` 607 to 613, and one in the desktop crate. Five behaviors. One `hex_rgb` in `palette`, with each caller keeping its own handling of `#`. Two of the copies have the bug of [loose end 20](loose-ends.md#20-a-multi-byte-palette-colour-in-a-url-panics), so fix that first: its fix can be this shared parser. Changes one accepted input: see [small output changes](#small-output-changes-that-need-a-yes) | 20 |
-| TOML strings (needs a yes) | `palette/io.rs` 126 to 209, `nav/config.rs` 807 to 900 | Two parsers with different escape rules. Optional, and a [small output change](#small-output-changes-that-need-a-yes) | 50 |
+| TOML strings (dropped) | `palette/io.rs` 126 to 209, `nav/config.rs` 807 to 900 | Two parsers with different escape rules. Optional, and a [small output change](#small-output-changes-that-need-a-yes) | 50 |
 
 ### Tests
 
@@ -477,7 +479,7 @@ The costs: a jump is 96 bytes instead of 64, there is an extra multiply per skip
 
 ### Small output changes that need a yes
 
-These items are cleanups whose result differs in a detail that someone could observe. Each needs the maintainer's yes before it is done, gets its own commit, and names the change in the commit message.
+These items are cleanups whose result differs in a detail that someone could observe. *Decided by the maintainer 2026-12-25:* the export rows are done. The Julia preview, the key map of the URL decoder, the stricter XaoS importer and the TOML strings are dropped, because each saves little and changes something.
 
 | Item | What changes |
 | --- | --- |
