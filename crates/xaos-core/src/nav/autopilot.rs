@@ -347,12 +347,8 @@ impl Autopilot {
                     self.phase = AutopilotPhase::HuntingZoomIn;
                     self.low_entropy_frames = 0;
                     if let Some(best) = best_opt {
-                        let jitter_x =
-                            (f64::from(self.rng.next_f32()) - 0.5)
-                                * 0.04;
-                        let jitter_y =
-                            (f64::from(self.rng.next_f32()) - 0.5)
-                                * 0.04;
+                        let jitter_x = (f64::from(self.rng.next_f32()) - 0.5) * 0.04;
+                        let jitter_y = (f64::from(self.rng.next_f32()) - 0.5) * 0.04;
                         self.target_norm = (
                             (best.norm_x + jitter_x).clamp(0.1, 0.9),
                             (best.norm_y + jitter_y).clamp(0.1, 0.9),

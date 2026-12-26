@@ -19,7 +19,9 @@
 //! Pure-`std` import/export for XaoS 31-stop RGB palettes and human-readable TOML
 //! gradient specifications.
 
-use super::lut::{hex_rgb, unpack_rgb, GradientStop, PaletteSpec, TrueColorPalette, DEFAULT_SEGMENT_SIZE};
+use super::lut::{
+    hex_rgb, unpack_rgb, GradientStop, PaletteSpec, TrueColorPalette, DEFAULT_SEGMENT_SIZE,
+};
 use super::oklab::InterpolationSpace;
 
 /// Exports `palette` as 31 lines of `R G B` triples (line 0 = interior, lines 1..31 = exterior).

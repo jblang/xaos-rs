@@ -267,7 +267,13 @@ impl TrueColorPalette {
         colors.push(0x0000_0000);
 
         for i in 0..stop_count {
-            push_ramp(&mut colors, stops[i], stops[(i + 1) % stop_count], seg, space);
+            push_ramp(
+                &mut colors,
+                stops[i],
+                stops[(i + 1) % stop_count],
+                seg,
+                space,
+            );
         }
 
         // Ensure interior color is strictly black regardless of rounding, and guarantee

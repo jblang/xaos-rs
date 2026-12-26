@@ -478,8 +478,9 @@ fn json_to_js(value: &JsonValue, ctx: &mut Context) -> JsResult<JsValue> {
 const DEFAULT_LINE_COLOR: OverlayColor = OverlayColor::rgba(245, 247, 252, 235);
 
 fn parse_hex_color(s: &str) -> OverlayColor {
-    hex_rgb(s.trim().trim_start_matches('#'))
-        .map_or(DEFAULT_LINE_COLOR, |[r, g, b]| OverlayColor::rgba(r, g, b, 235))
+    hex_rgb(s.trim().trim_start_matches('#')).map_or(DEFAULT_LINE_COLOR, |[r, g, b]| {
+        OverlayColor::rgba(r, g, b, 235)
+    })
 }
 
 fn rejected_promise(msg: &str, ctx: &mut Context) -> JsResult<JsValue> {

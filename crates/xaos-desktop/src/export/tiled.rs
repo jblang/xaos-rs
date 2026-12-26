@@ -311,15 +311,16 @@ impl TiledRenderer {
             EdgeFilter(cfg.edge).apply_samples(&view, None, &mut pixels, &mut scratch, &self.pool);
         }
         if cfg.starfield.enabled {
-            StarfieldFilter(cfg.starfield).apply_samples(
-                &view,
-                &mut pixels,
-                &self.pool,
-                (x, y),
-            );
+            StarfieldFilter(cfg.starfield).apply_samples(&view, &mut pixels, &self.pool, (x, y));
         }
         if cfg.threed.enabled {
-            ThreeDFilter(cfg.threed).apply_samples(&view, None, &mut pixels, &mut scratch, &self.pool);
+            ThreeDFilter(cfg.threed).apply_samples(
+                &view,
+                None,
+                &mut pixels,
+                &mut scratch,
+                &self.pool,
+            );
         }
         if cfg.uses_stereogram() {
             StereogramFilter(cfg.stereogram).apply_rows(

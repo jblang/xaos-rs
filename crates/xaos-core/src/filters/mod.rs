@@ -433,10 +433,12 @@ impl<'a> SampleBufferView<'a> {
         pool: &WorkerPool,
     ) -> &'b [f32] {
         let len = self.width * self.height;
-        given.filter(|heights| heights.len() >= len).unwrap_or_else(|| {
-            compute_log_height_plane(self, own, pool);
-            own
-        })
+        given
+            .filter(|heights| heights.len() >= len)
+            .unwrap_or_else(|| {
+                compute_log_height_plane(self, own, pool);
+                own
+            })
     }
 
     #[inline(always)]
@@ -1310,21 +1312,69 @@ mod tests {
         let mut dst4 = vec![0u32; w * h];
 
         // Identity angle is exact.
-        rotate::rotate_image(RotateMode::FastBilinear, &src, (w, h), &mut dst1, (w, h), 0.0, &pool1);
+        rotate::rotate_image(
+            RotateMode::FastBilinear,
+            &src,
+            (w, h),
+            &mut dst1,
+            (w, h),
+            0.0,
+            &pool1,
+        );
         assert_eq!(dst1, src);
 
-        rotate::rotate_image(RotateMode::FastBicubic, &src, (w, h), &mut dst1, (w, h), 0.0, &pool1);
+        rotate::rotate_image(
+            RotateMode::FastBicubic,
+            &src,
+            (w, h),
+            &mut dst1,
+            (w, h),
+            0.0,
+            &pool1,
+        );
         assert_eq!(dst1, src);
 
         // 180-degree rotation maps top-left red to bottom-right and is thread-deterministic.
-        rotate::rotate_image(RotateMode::FastBilinear, &src, (w, h), &mut dst1, (w, h), PI, &pool1);
-        rotate::rotate_image(RotateMode::FastBilinear, &src, (w, h), &mut dst4, (w, h), PI, &pool4);
+        rotate::rotate_image(
+            RotateMode::FastBilinear,
+            &src,
+            (w, h),
+            &mut dst1,
+            (w, h),
+            PI,
+            &pool1,
+        );
+        rotate::rotate_image(
+            RotateMode::FastBilinear,
+            &src,
+            (w, h),
+            &mut dst4,
+            (w, h),
+            PI,
+            &pool4,
+        );
         assert_eq!(dst1, dst4);
         assert_eq!(dst1[(h - 8) * w + (w - 8)], pack_rgb(255, 0, 0));
         assert_eq!(dst1[8 * w + 8], pack_rgb(255, 255, 0));
 
-        rotate::rotate_image(RotateMode::FastBicubic, &src, (w, h), &mut dst1, (w, h), PI * 0.5, &pool1);
-        rotate::rotate_image(RotateMode::FastBicubic, &src, (w, h), &mut dst4, (w, h), PI * 0.5, &pool4);
+        rotate::rotate_image(
+            RotateMode::FastBicubic,
+            &src,
+            (w, h),
+            &mut dst1,
+            (w, h),
+            PI * 0.5,
+            &pool1,
+        );
+        rotate::rotate_image(
+            RotateMode::FastBicubic,
+            &src,
+            (w, h),
+            &mut dst4,
+            (w, h),
+            PI * 0.5,
+            &pool4,
+        );
         assert_eq!(dst1, dst4);
         assert!(dst1.iter().all(|&p| p <= 0x00FF_FFFF));
     }
@@ -1876,7 +1926,13 @@ mod tests {
             enabled: true,
             ..EmbossConfig::default()
         })
-        .apply_with_edges(&view, &EdgeConfig::default(), &mut pixels, &mut Vec::new(), &WorkerPool::new(2));
+        .apply_with_edges(
+            &view,
+            &EdgeConfig::default(),
+            &mut pixels,
+            &mut Vec::new(),
+            &WorkerPool::new(2),
+        );
         for (y, row) in pixels.chunks_exact(w).enumerate() {
             let level = if (4..8).contains(&y) { 96 } else { 128 };
             assert!(row.iter().all(|&c| c == pack_rgb(level, level, level)), "row {y}");
@@ -1902,7 +1958,13 @@ mod tests {
                 mode: EdgeMode::Xaos1,
                 strength: 1.0,
             })
-            .apply_samples(&view, None, &mut pixels, &mut Vec::new(), &WorkerPool::new(1));
+            .apply_samples(
+                &view,
+                None,
+                &mut pixels,
+                &mut Vec::new(),
+                &WorkerPool::new(1),
+            );
             pixels[3 * w..4 * w].to_vec()
         };
         assert_eq!(edges(OutColorMode::Iter), [palette.interior(); 8]);

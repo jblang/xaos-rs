@@ -181,7 +181,15 @@ fn run_1<const PERI: bool>(
 ) -> End {
     let (zr, zi, pr, pi) = p.init_zp(x, y);
     let tracker = PeriodTracker::new([zr], [zi], p.periodicity_tolerance);
-    finish::<PERI>(p, (zr, zi), (pr, pi), p.max_iterations, tracker, inv_log2, step)
+    finish::<PERI>(
+        p,
+        (zr, zi),
+        (pr, pi),
+        p.max_iterations,
+        tracker,
+        inv_log2,
+        step,
+    )
 }
 
 /// Runs four orbits together until one leaves or repeats, then finishes each one alone.

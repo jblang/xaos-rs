@@ -21,7 +21,12 @@ use crate::bigfixed::BigFixed;
 use crate::palette::TrueColorPalette;
 
 /// The plane and start value of the formula's definition, without cycle detection.
-fn exact_spec(formula: FormulaId, mode: FractalMode, bailout_sq: f64, max_iterations: u32) -> FractalSpec {
+fn exact_spec(
+    formula: FormulaId,
+    mode: FractalMode,
+    bailout_sq: f64,
+    max_iterations: u32,
+) -> FractalSpec {
     FractalSpec {
         formula: formula.into(),
         mode,
@@ -1124,10 +1129,46 @@ fn perturbation_and_bla_match_bigfixed_for_multibrots_mbar_burningship_and_julia
         Case { label: "burningship-1e25", formula: FormulaId::BurningShip, mode_julia: None, cx: -1.755, cy: -0.025, span: 1e-25, max_iter: 400, bailout_sq: 256.0 },
         Case { label: "burningship-1e160", formula: FormulaId::BurningShip, mode_julia: None, cx: -1.755, cy: -0.025, span: 1e-160, max_iter: 400, bailout_sq: 256.0 },
         // The smallest bailout
-        Case { label: "mandel-1e200", formula: FormulaId::Mandel, mode_julia: None, cx: -0.7436438870371587, cy: 0.131825904205312, span: 1e-200, max_iter: 300, bailout_sq: 4.0 },
-        Case { label: "mandel3-1e200", formula: FormulaId::Mandel3, mode_julia: None, cx: 0.25, cy: 0.2, span: 1e-200, max_iter: 300, bailout_sq: 4.0 },
-        Case { label: "mbar-1e200", formula: FormulaId::Mbar, mode_julia: None, cx: -0.5, cy: 0.2, span: 1e-200, max_iter: 300, bailout_sq: 4.0 },
-        Case { label: "burningship-1e200", formula: FormulaId::BurningShip, mode_julia: None, cx: -1.75, cy: -0.02, span: 1e-200, max_iter: 300, bailout_sq: 4.0 },
+        Case {
+            label: "mandel-1e200",
+            formula: FormulaId::Mandel,
+            mode_julia: None,
+            cx: -0.7436438870371587,
+            cy: 0.131825904205312,
+            span: 1e-200,
+            max_iter: 300,
+            bailout_sq: 4.0,
+        },
+        Case {
+            label: "mandel3-1e200",
+            formula: FormulaId::Mandel3,
+            mode_julia: None,
+            cx: 0.25,
+            cy: 0.2,
+            span: 1e-200,
+            max_iter: 300,
+            bailout_sq: 4.0,
+        },
+        Case {
+            label: "mbar-1e200",
+            formula: FormulaId::Mbar,
+            mode_julia: None,
+            cx: -0.5,
+            cy: 0.2,
+            span: 1e-200,
+            max_iter: 300,
+            bailout_sq: 4.0,
+        },
+        Case {
+            label: "burningship-1e200",
+            formula: FormulaId::BurningShip,
+            mode_julia: None,
+            cx: -1.75,
+            cy: -0.02,
+            span: 1e-200,
+            max_iter: 300,
+            bailout_sq: 4.0,
+        },
         // Deep Julia sets (dc = 0)
         Case { label: "julia-mandel-1e25", formula: FormulaId::Mandel, mode_julia: Some((-0.7, 0.27015)), cx: 0.1, cy: 0.2, span: 1e-25, max_iter: 400, bailout_sq: 256.0 },
         Case { label: "julia-mandel-1e160", formula: FormulaId::Mandel, mode_julia: Some((-0.7, 0.27015)), cx: 0.1, cy: 0.2, span: 1e-160, max_iter: 400, bailout_sq: 256.0 },
@@ -1207,7 +1248,12 @@ fn burning_ship_diffabs_handles_all_sign_combinations_and_fold_axes() {
     for (cx_f, cy_f) in [(0.0, 0.0), (1e-7, -1e-7), (-1e-7, 1e-7), (-0.5, 0.0), (0.0, -0.5)] {
         let cx = BigFixed::from_f64(cx_f, frac);
         let cy = BigFixed::from_f64(cy_f, frac);
-        let spec = exact_spec(FormulaId::BurningShip, FractalMode::Parameter, 256.0, max_iter);
+        let spec = exact_spec(
+            FormulaId::BurningShip,
+            FractalMode::Parameter,
+            256.0,
+            max_iter,
+        );
         let orbit = ReferenceOrbit::compute_for_formula(
             PerturbFormula::BurningShip,
             &FractalMode::Parameter,

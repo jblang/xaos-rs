@@ -166,7 +166,13 @@ impl MotionBlurFilter {
     }
 
     /// Moves the blurred picture toward the last source. `changed` means that it is new.
-    fn advance(&mut self, dst: &mut [TrueColor], changed: bool, time: FrameTime, pool: &WorkerPool) {
+    fn advance(
+        &mut self,
+        dst: &mut [TrueColor],
+        changed: bool,
+        time: FrameTime,
+        pool: &WorkerPool,
+    ) {
         let decay = finite_or(self.config.decay, 0.0).clamp(0.0, 0.95);
         if decay <= 1e-4 {
             return self.settle(dst, pool);

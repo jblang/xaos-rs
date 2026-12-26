@@ -56,8 +56,7 @@ impl ThreeDFilter {
             .to_radians();
         let sin_e = elev.sin();
         let cos_e = elev.cos();
-        let height_scale =
-            finite_or(self.0.height_scale, 0.35).clamp(0.0, 1.5) * h as f32 * cos_e;
+        let height_scale = finite_or(self.0.height_scale, 0.35).clamp(0.0, 1.5) * h as f32 * cos_e;
         let az = finite_or(self.0.light_azimuth_deg, 35.0).to_radians();
         let lx = az.cos() * 0.7;
         let ly = az.sin() * 0.7;

@@ -129,9 +129,7 @@ impl KernelParams {
 
     #[inline(always)]
     fn uses_periodicity(&self, check_periodicity: bool) -> bool {
-        check_periodicity
-            && self.periodicity_tolerance > 0.0
-            && self.formula.meta().has_periodicity
+        check_periodicity && self.periodicity_tolerance > 0.0 && self.formula.meta().has_periodicity
     }
 
     /// Initializes `(zre, zim, pre, pim)` matching `XaoS/src/engine/calculate.h`.
@@ -382,17 +380,15 @@ impl<'a> FormulaEvaluator<'a> {
         let p = match self {
             Self::MandelFast(ev) => &KernelParams::from(ev),
             Self::Kernel(p) => p,
-            Self::User(k) => {
-                return k.evaluate_with_distance(x, y, check_periodicity, pixel_step)
-            }
+            Self::User(k) => return k.evaluate_with_distance(x, y, check_periodicity, pixel_step),
         };
         let use_peri = p.uses_periodicity(check_periodicity);
         shared_formula!(p.formula,
-            F => lanes::samples_with_aux::<F, 1>(p, [x], [y], use_peri)[0],
-            own => if p.formula == FormulaId::BurningShip {
-                multibrot::sample_with_aux(p, x, y, use_peri)
-            } else {
-                multibrot::sample_with_de(p, x, y, use_peri, pixel_step)
-            })
+        F => lanes::samples_with_aux::<F, 1>(p, [x], [y], use_peri)[0],
+        own => if p.formula == FormulaId::BurningShip {
+            multibrot::sample_with_aux(p, x, y, use_peri)
+        } else {
+            multibrot::sample_with_de(p, x, y, use_peri, pixel_step)
+        })
     }
 }

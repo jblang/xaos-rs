@@ -95,12 +95,24 @@ fn plan_cost(old_coords: &[f64], plan: &AxisPlan, new_begin: f64, new_end: f64) 
     total
 }
 
-fn mandelbrot(max_iterations: u32, bailout_radius_sq: f64, use_periodicity: bool) -> MandelbrotConfig {
-    MandelbrotConfig { max_iterations, bailout_radius_sq, use_periodicity }
+fn mandelbrot(
+    max_iterations: u32,
+    bailout_radius_sq: f64,
+    use_periodicity: bool,
+) -> MandelbrotConfig {
+    MandelbrotConfig {
+        max_iterations,
+        bailout_radius_sq,
+        use_periodicity,
+    }
 }
 
 fn coloring(out_mode: OutColorMode, in_mode: InColorMode) -> ColoringSpec {
-    ColoringSpec { out_mode, in_mode, ..ColoringSpec::default() }
+    ColoringSpec {
+        out_mode,
+        in_mode,
+        ..ColoringSpec::default()
+    }
 }
 
 #[test]
@@ -336,12 +348,7 @@ fn adaptive_solid_guessing_uses_exact_pixels_when_fast() {
 #[test]
 fn perturbation_engine_renders_deep_zoom_1e40_and_1e160() {
     let palette = TrueColorPalette::xaos_default();
-    let mut engine = ZoomEngine::new(
-        120,
-        90,
-        mandelbrot(1500, 4.0, false),
-        palette,
-    );
+    let mut engine = ZoomEngine::new(120, 90, mandelbrot(1500, 4.0, false), palette);
 
     let cx_base = -0.7436438870371587;
     let cy_base = 0.13182590420531197;
@@ -593,10 +600,7 @@ fn smooth_max_iterations_increase_preserves_reuse_and_refines_interior() {
     // Verify pixels resolved in the frame match direct evaluation at max_iterations = 300
     // and that at least some previously-interior pixels newly escaped.
     let eval_60 = MandelbrotEvaluator::new(initial_config, 0.0);
-    let eval_300 = MandelbrotEvaluator::new(
-        mandelbrot(300, 4.0, false),
-        0.0,
-    );
+    let eval_300 = MandelbrotEvaluator::new(mandelbrot(300, 4.0, false), 0.0);
     let origin_x = rect1.origin_x.to_f64();
     let origin_y = rect1.origin_y.to_f64();
     let mut newly_escaped = 0usize;
@@ -695,12 +699,7 @@ fn continuous_zoom_to_1e35x_matches_bigfixed_ground_truth() {
     let target_x_str = -0.7436438870371587_f64;
     let target_y_str = 0.13182590420531197_f64;
     let mut vp = Viewport::mandelbrot_default();
-    let mut engine = ZoomEngine::new(
-        width,
-        height,
-        mandelbrot(1000, 4.0, true),
-        palette.clone(),
-    );
+    let mut engine = ZoomEngine::new(width, height, mandelbrot(1000, 4.0, true), palette.clone());
 
     let mut checked_1e30 = false;
     while vp.zoom_factor() < 1e35 {
@@ -883,14 +882,20 @@ fn coloring_switches_recolor_instantly_without_recomputation_and_dp_zoom_reuses_
     let _ = engine.render_frame(r0.clone(), None);
     let px_potential = engine.pixels().to_vec();
 
-    engine.set_coloring(coloring(OutColorMode::BinaryDecomposition, InColorMode::Zero));
+    engine.set_coloring(coloring(
+        OutColorMode::BinaryDecomposition,
+        InColorMode::Zero,
+    ));
     let st_bin = engine.render_frame(r0.clone(), None);
     let px_binary = engine.pixels().to_vec();
     assert!(st_bin.zero_copy, "expected zero-copy recolor frame");
     assert_eq!(st_bin.pixels_evaluated, 0);
     assert_ne!(px_potential, px_binary);
 
-    engine.set_coloring(coloring(OutColorMode::ColorDecomposition, InColorMode::Zero));
+    engine.set_coloring(coloring(
+        OutColorMode::ColorDecomposition,
+        InColorMode::Zero,
+    ));
     let st_dec = engine.render_frame(r0.clone(), None);
     assert!(st_dec.zero_copy);
     assert_eq!(st_dec.pixels_evaluated, 0);
@@ -960,10 +965,8 @@ fn all_32_formulas_aux_eval_matches_scalar_iter_counts_and_perturbation_aux() {
     )
     .unwrap();
     let pe = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 200, 256.0, None);
-    let se = FormulaEvaluator::MandelFast(MandelbrotEvaluator::new(
-        mandelbrot(200, 256.0, false),
-        0.0,
-    ));
+    let se =
+        FormulaEvaluator::MandelFast(MandelbrotEvaluator::new(mandelbrot(200, 256.0, false), 0.0));
     for (dx, dy) in [(0.1, -0.05), (0.35, 0.22), (-0.12, 0.04)] {
         let (ps, pa) = pe.evaluate_sample_with_aux(dx, dy);
         let (ss, sa) = se.evaluate_sample_with_aux(-0.75 + dx, 0.1 + dy, false);

@@ -474,7 +474,9 @@ impl UserConfig {
         let mut saw_formulas = false;
         let mut current_formula: Option<SavedFormula> = None;
         // Entries without a name or with an unusable formula are dropped.
-        let finish_entry = |bm: &mut Option<Bookmark>, f: &mut Option<SavedFormula>, cfg: &mut Self| {
+        let finish_entry = |bm: &mut Option<Bookmark>,
+                            f: &mut Option<SavedFormula>,
+                            cfg: &mut Self| {
             let bookmark = bm.take();
             cfg.bookmarks
                 .extend(bookmark.filter(|bm| !bm.name.is_empty() && !bm.url.is_empty()));

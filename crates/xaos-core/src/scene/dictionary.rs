@@ -30,8 +30,8 @@ use crate::nav::{
     JuliaExplorerMode, SessionState, MAX_ITERATION_LIMIT, MAX_ITER_MULTIPLIER, MIN_ITER_MULTIPLIER,
 };
 use crate::palette::{
-    hex_rgb, GradientStop, InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm, PaletteSpec,
-    TrueColorMode,
+    hex_rgb, GradientStop, InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm,
+    PaletteSpec, TrueColorMode,
 };
 use crate::viewport::Viewport;
 

@@ -174,9 +174,25 @@ pub fn rotate_image(
     pool: &WorkerPool,
 ) {
     if mode == RotateMode::FastBicubic {
-        rotate_with(sample_bicubic, src, src_size, dst, dst_size, angle_rad, pool);
+        rotate_with(
+            sample_bicubic,
+            src,
+            src_size,
+            dst,
+            dst_size,
+            angle_rad,
+            pool,
+        );
     } else {
-        rotate_with(sample_bilinear, src, src_size, dst, dst_size, angle_rad, pool);
+        rotate_with(
+            sample_bilinear,
+            src,
+            src_size,
+            dst,
+            dst_size,
+            angle_rad,
+            pool,
+        );
     }
 }
 

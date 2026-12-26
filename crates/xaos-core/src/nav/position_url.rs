@@ -654,7 +654,10 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
                 }
                 "sirds" => {
                     state.filters.set_stereogram_enabled(true);
-                    read_number(parts.next(), &mut state.filters.stereogram.eye_separation_px);
+                    read_number(
+                        parts.next(),
+                        &mut state.filters.stereogram.eye_separation_px,
+                    );
                     read_number(parts.next(), &mut state.filters.stereogram.depth_scale);
                 }
                 "starfield" => {
@@ -702,9 +705,10 @@ mod tests {
 
     #[test]
     fn a_multi_byte_palette_color_is_ignored() {
-        let state =
-            decode_position_url("?x=0&y=0&span=4&palette=custom:256:a%C3%A9123:0@a%C3%A9123,0.5@00ff00")
-                .unwrap();
+        let state = decode_position_url(
+            "?x=0&y=0&span=4&palette=custom:256:a%C3%A9123:0@a%C3%A9123,0.5@00ff00",
+        )
+        .unwrap();
         let spec = state.palette.custom_spec.unwrap();
         assert_eq!(spec.interior_rgb, [0, 0, 0]);
         assert_eq!(spec.stops.len(), 1);

@@ -113,9 +113,8 @@ impl StereogramFilter {
         let seed_base = (self.0.seed as u64).wrapping_mul(0xA24B_AED4_963E_E407);
 
         pool.par_chunks_mut(&mut pixels[..len], w, |y, row| {
-            let mut rng = SplitMix64(
-                seed_base ^ ((y + origin_y) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
-            );
+            let mut rng =
+                SplitMix64(seed_base ^ ((y + origin_y) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
             // Dots are 2 pixels wide. Both rows of a pair show the same depth.
             let samples = (y & !1) * w;
             let mut last_entry = u32::MAX;
