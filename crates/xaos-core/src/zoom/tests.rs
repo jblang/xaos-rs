@@ -328,21 +328,25 @@ fn smooth_coloring_and_live_palette_recolor_require_zero_recomputation() {
 }
 
 #[test]
-fn adaptive_solid_guessing_uses_exact_pixels_when_fast() {
-    let width = 120;
-    let height = 90;
-    let mut engine = ZoomEngine::new(
-        width,
-        height,
-        MandelbrotConfig::default(),
-        TrueColorPalette::xaos_default(),
-    );
+fn adaptive_solid_guessing_follows_the_average_frame_time() {
+    let (width, height) = (120, 90);
+    let palette = TrueColorPalette::xaos_default();
+    let mut engine = ZoomEngine::new(width, height, MandelbrotConfig::default(), palette);
+    let full_range = engine.solid_guess_range();
+    assert!(full_range > 1);
     let mut vp = Viewport::mandelbrot_default();
-    let _ = engine.render_frame(vp.complex_rect(width, height), None);
-    vp.zoom_toward(-0.743643887037151, 0.13182590420533, 0.96);
-    let s1 = engine.render_frame(vp.complex_rect(width, height), None);
-    assert_eq!(s1.effective_guess_range, 0);
-    assert_eq!(s1.pixels_solid_guessed, 0);
+    engine.render_frame(vp.complex_rect(width, height), None);
+
+    // Measured times would depend on the speed of the computer.
+    for (average_ms, range) in [(1.0, 0), (8.0, 1), (20.0, full_range)] {
+        engine.ema_frame_ms = average_ms;
+        vp.zoom_toward(-0.743643887037151, 0.13182590420533, 0.96);
+        let stats = engine.render_frame(vp.complex_rect(width, height), None);
+        assert_eq!(stats.effective_guess_range, range, "{average_ms} ms");
+        if range == 0 {
+            assert_eq!(stats.pixels_solid_guessed, 0);
+        }
+    }
 }
 
 #[test]

@@ -1,7 +1,7 @@
 # Loose ends
 
 - **Date:** 2026-12-22
-- **Status:** Open (2, 12 and 20 are done)
+- **Status:** Open (2, 11, 12, 20 and 25 are done)
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
@@ -33,7 +33,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [22](#22-the-pointer-ignores-the-pseudo-3d-tilt) | The pointer ignores the pseudo-3D tilt | Difference from XaoS | Read in code, not seen in the app |
 | [23](#23-magnets-colors-depend-on-the-iteration-limit) | Magnet's colors depend on the iteration limit | Possible bug | Thumbnail seen by the maintainer, zoom read in code |
 | [24](#24-palette-files-of-xaos-gimp-and-fractint-dont-load) | Palette files of XaoS, GIMP and Fractint don't load | Missing format | XaoS's format tried and rejected |
-| [25](#25-a-test-depends-on-the-speed-of-the-computer) | A test depends on the speed of the computer | Tooling | Failed twice, passed in 300 repeats |
+| [25](#25-a-test-depends-on-the-speed-of-the-computer) | A test depends on the speed of the computer | Tooling | Fixed 2026-12-25 |
 | [26](#26-the-browser-studio-hasnt-been-tried-since-the-code-reduction) | The browser studio hasn't been tried since the code reduction | Manual check | Builds and automated checks only |
 
 ## 1. Render-thread panics leave a frozen canvas
@@ -258,9 +258,9 @@ The maintainer wants `.gpl` and Fractint's `.map` files supported.
 
 ## 25. A test depends on the speed of the computer
 
-`adaptive_solid_guessing_uses_exact_pixels_when_fast` in [zoom/tests.rs](../../crates/xaos-core/src/zoom/tests.rs) expects its first frame to take less than 5 ms, because `ZoomEngine` switches to guessing pixels above that. On 2026-12-25 it failed once while four other builds and test runs used the computer, and once alone, in the first run after another command. In 150 runs each of the current code and the code before the later part of the [code reduction](complete/core-code-reduction.md) it never failed, so nothing became slower. It may fail on a busy CI machine.
+**Fixed 2026-12-25:** the test sets the average frame time instead of measuring it, and now covers all three ranges of guessing. It is called `adaptive_solid_guessing_follows_the_average_frame_time`.
 
-**Suggested fix:** set the average frame time in the test instead of measuring it.
+`adaptive_solid_guessing_uses_exact_pixels_when_fast` in [zoom/tests.rs](../../crates/xaos-core/src/zoom/tests.rs) expected its first frame to take less than 5 ms, because `ZoomEngine` switches to guessing pixels above that. On 2026-12-25 it failed once while four other builds and test runs used the computer, and once alone, in the first run after another command. In 150 runs each of the current code and the code before the later part of the [code reduction](complete/core-code-reduction.md) it never failed, so nothing became slower. It then failed on Linux in the CI run of the pull request.
 
 ## 26. The browser studio hasn't been tried since the code reduction
 
