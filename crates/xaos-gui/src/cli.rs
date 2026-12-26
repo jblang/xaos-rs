@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Export subcommands coexist with the existing interactive CLI.
-use super::{
-    anim::{export_animation, AnimExportOptions},
-    export_image, ImageExportOptions, ProgressUpdate,
-};
-use crate::files::FractalFile;
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -12,6 +7,11 @@ use xaos_core::{
     nav::SessionState,
     scene::{SceneFile, SceneMeta},
 };
+use xaos_headless::export::{
+    anim::{export_animation, AnimExportOptions},
+    export_image, ImageExportOptions, ProgressUpdate,
+};
+use xaos_headless::files::FractalFile;
 
 #[derive(Parser)]
 #[command(name = "xaos-rs", about = "Offline fractal rendering and file conversion")]

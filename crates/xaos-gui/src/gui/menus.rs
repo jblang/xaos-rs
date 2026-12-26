@@ -28,8 +28,8 @@ use muda::accelerator::{Accelerator, Code, Modifiers as MudaMods};
 use crate::commands::{Command, CommandRegistry, MenuBarGroup};
 #[cfg(target_os = "macos")]
 use crate::commands::{KeyCode, Shortcut};
-use crate::i18n::Localizer;
-use crate::tutorials::{Tutorial, TutorialMenuEntry, TUTORIAL_MENU_GROUPS};
+use xaos_headless::i18n::Localizer;
+use xaos_headless::tutorials::{Tutorial, TutorialMenuEntry, TUTORIAL_MENU_GROUPS};
 
 /// Converts a [`Shortcut`] to a native `muda` accelerator.
 ///

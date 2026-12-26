@@ -4,7 +4,7 @@ use super::{
     check_cancel, julia_inset, overlay::CpuOverlay, png_io, tiled::TiledRenderer, video::VideoPipe,
     ExportProgress, ImageExportOptions, ProgressUpdate,
 };
-use crate::{i18n::Localizer, scripting::offline_runtime};
+use crate::{i18n::Localizer, scripting::ScriptRuntime};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{Read, Write};
@@ -208,7 +208,7 @@ pub fn export_animation(
     } else {
         None
     };
-    let mut runtime = offline_runtime();
+    let mut runtime = ScriptRuntime::for_offline();
     let mut session = SessionController::with_state(initial_scene.state.clone());
     let mut overlay = OverlayScene::new();
     let locale = Localizer::for_locale(&options.locale).active_locale();

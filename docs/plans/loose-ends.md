@@ -66,13 +66,13 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | `render-image --scene` | Yes |
 | `--scene` ([main.rs](../../crates/xaos-gui/src/main.rs), line 136) | No, fails with a UTF-8 error |
 | Bare file argument (`main.rs`, line 156) | No, only `.xaos.json` and `.js` |
-| `render-anim --scene` ([cli.rs](../../crates/xaos-gui/src/export/cli.rs), line 127) | No, uses the JSON loader |
+| `render-anim --scene` ([cli.rs](../../crates/xaos-gui/src/cli.rs), line 127) | No, uses the JSON loader |
 
 **Suggested fix:** Move the extension check from `render-image` into one shared loader and use it everywhere. PNG reading needs the `export` feature, so builds without it should give a clear error. Update the CLI help and [user guide](../user-guide.md#offline-rendering-and-export).
 
 **Done when:** A test loads the same scene from JSON and PNG through the shared loader, and `./dev smoke` still passes.
 
-**Fix (2026-12-23):** Every entry point uses [files.rs](../../crates/xaos-gui/src/files.rs), which goes by the contents of the file. `./dev smoke` opens an exported PNG with both render commands.
+**Fix (2026-12-23):** Every entry point uses [files.rs](../../crates/xaos-headless/src/files.rs), which goes by the contents of the file. `./dev smoke` opens an exported PNG with both render commands.
 
 ## 3. Startup config notice has not been seen in the app
 
@@ -107,7 +107,7 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 
 **Suggested fix:** Reuse existing keys where they fit, such as `prefs-save-failed-toast`. Add the rest to every locale, because the i18n tests require matching keys. Leave detailed error text in English and translate the sentence around it.
 
-**Also unreviewed:** all 29 translations were written by machine, and no native speaker has read any of them. Ask people who read a language to look over its file in [locales](../../crates/xaos-gui/locales). Hungarian is a likely first, since a XaoS maintainer reads it. Record each language here once it has been read.
+**Also unreviewed:** all 29 translations were written by machine, and no native speaker has read any of them. Ask people who read a language to look over its file in [locales](../../crates/xaos-headless/locales). Hungarian is a likely first, since a XaoS maintainer reads it. Record each language here once it has been read.
 
 ## 7. Shared links point to upstream's site
 
@@ -199,7 +199,7 @@ Imported animations turn the ramps of `smoothmorph` into easing. Nobody has comp
 
 ## 15. The animations tutorial doesn't show the endless zoom
 
-The [endless zoom](../../crates/xaos-gui/assets/examples/for_review/endless-zoom.xaos) is only an example file. Show it in the [animations tutorial](../../crates/xaos-gui/assets/tutorials/shared/animations.xaos) once the maintainer is happy with the script.
+The [endless zoom](../../crates/xaos-headless/assets/examples/for_review/endless-zoom.xaos) is only an example file. Show it in the [animations tutorial](../../crates/xaos-headless/assets/tutorials/shared/animations.xaos) once the maintainer is happy with the script.
 
 ## 16. Parjulia needs a decision on its initial value
 
@@ -221,7 +221,7 @@ The first change to the saved formulas writes the whole list, examples included,
 
 ## 19. The tiled-export tests repeat their setup
 
-Two tests in [tiled.rs](../../crates/xaos-gui/src/export/tiled.rs) (lines 508 to 598 at `bcad8e7`) repeat about 25 lines of setup. Move it into a shared helper.
+Two tests in [tiled.rs](../../crates/xaos-headless/src/export/tiled.rs) (lines 508 to 598 at `bcad8e7`) repeat about 25 lines of setup. Move it into a shared helper.
 
 ## 20. A multi-byte palette colour in a URL panics
 

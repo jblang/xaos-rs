@@ -24,7 +24,7 @@ use egui::{
     RichText, ScrollArea, Stroke, TextEdit,
 };
 
-use crate::i18n::Localizer;
+use xaos_headless::i18n::Localizer;
 
 /// Action emitted by [`show_playback_bar`].
 #[derive(Clone, Copy, Debug, PartialEq)]

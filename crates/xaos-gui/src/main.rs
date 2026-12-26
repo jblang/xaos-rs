@@ -21,13 +21,13 @@ use std::path::Path;
 use xaos_core::nav::{decode_position_url, looks_like_position_url, SessionController, SessionState};
 use xaos_core::overlay::OverlayScene;
 use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
-use xaos_gui::files::FractalFile;
-use xaos_gui::gui::speedtest::{
+use xaos_headless::files::FractalFile;
+use xaos_headless::speedtest::{
     print_full_speedtest_report, print_speedtest_report, run_speedtest, run_speedtest_full,
     SpeedtestConfig,
 };
-use xaos_gui::i18n::Localizer;
-use xaos_gui::scripting::new_runtime;
+use xaos_headless::i18n::Localizer;
+use xaos_headless::scripting::ScriptRuntime;
 
 #[cfg(feature = "gui")]
 use xaos_gui::gui::XaosApp;
@@ -96,7 +96,7 @@ fn open_file(
 
 fn parse_cli_args() -> Result<CliAction, String> {
     #[cfg(feature = "cli")]
-    xaos_gui::export::cli::handle_if_requested();
+    xaos_gui::cli::handle_if_requested();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
         return Ok(CliAction::RunGui {
@@ -238,7 +238,7 @@ fn parse_cli_args() -> Result<CliAction, String> {
 }
 
 fn run_headless_eval(code: &str) -> Result<(), String> {
-    let mut rt = new_runtime();
+    let mut rt = ScriptRuntime::new();
     let mut session = SessionController::new();
     let mut overlay = OverlayScene::new();
     let loc = Localizer::for_locale("en-US").active_locale();

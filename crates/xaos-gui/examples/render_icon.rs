@@ -15,9 +15,9 @@ use std::sync::atomic::AtomicBool;
 
 use eframe::icon_data::IconDataExt;
 use xaos_core::scene::SceneFile;
-use xaos_gui::export::{tiled::TiledRenderer, ImageExportOptions};
-use xaos_gui::files::FractalFile;
-use xaos_gui::gui::render_thread::pack_truecolor_to_rgba;
+use xaos_headless::export::{tiled::TiledRenderer, ImageExportOptions};
+use xaos_headless::files::FractalFile;
+use xaos_headless::rgba::pack_truecolor_to_rgba;
 
 const CANVAS_SIZE: usize = 1024;
 const BODY_SIZE: usize = 824;

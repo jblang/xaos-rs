@@ -79,10 +79,10 @@ On desktop, open **Help → Tutorials** for a guided introduction. The `Render` 
 
 ```bash
 # Open a bundled scene
-cargo run --release -- crates/xaos-gui/assets/examples/hubicka_minibrot.xaos
+cargo run --release -- crates/xaos-headless/assets/examples/hubicka_minibrot.xaos
 
 # Play the introductory tutorial
-cargo run --release -- crates/xaos-gui/assets/tutorials/an-introduction-to-fractals/introduction.xaos
+cargo run --release -- crates/xaos-headless/assets/tutorials/an-introduction-to-fractals/introduction.xaos
 
 # Show command-line options
 cargo run --release -- --help

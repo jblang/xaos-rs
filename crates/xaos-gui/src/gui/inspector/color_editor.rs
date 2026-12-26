@@ -39,7 +39,7 @@ use crate::gui::hud::sample_palette_swatch;
 use crate::gui::registry::{
     DropHandler, DropOutcome, DroppedFile, InspectorSection, InspectorTab, InspectorUiContext,
 };
-use crate::i18n::Localizer;
+use xaos_headless::i18n::Localizer;
 
 /// Drag-and-drop handler importing `.pal` and `.toml` palette files directly into the session.
 pub struct PaletteDropHandler;

@@ -13,7 +13,7 @@ use xaos_core::{
     scene::{SceneFile, SceneMeta},
     viewport::Viewport,
 };
-use xaos_gui::{
+use xaos_headless::{
     export::{export_image, png_io, tiled::TiledRenderer, ImageExportOptions, ProgressUpdate},
     files::FractalFile,
 };
@@ -168,7 +168,7 @@ fn cancellation_preserves_existing_output_and_removes_partial_png() {
 #[test]
 fn unicode_overlay_bands_equal_full_compositing() {
     use xaos_core::overlay::{LineItem, OverlayColor, OverlayPoint};
-    use xaos_gui::export::overlay::CpuOverlay;
+    use xaos_headless::export::overlay::CpuOverlay;
     let mut overlay = OverlayScene::new();
     overlay.set_subtitle("Fractal 🌀 日本語");
     overlay.add_line(LineItem {
@@ -211,7 +211,7 @@ fn unicode_overlay_bands_equal_full_compositing() {
 #[test]
 fn exported_subtitles_scale_with_resolution_and_have_a_fading_dark_panel() {
     use xaos_core::overlay::{TextAlignV, TextItem};
-    use xaos_gui::export::overlay::CpuOverlay;
+    use xaos_headless::export::overlay::CpuOverlay;
 
     let mut overlay = OverlayScene::new();
     let mut subtitle = TextItem::subtitle("Readable captions");
@@ -262,7 +262,7 @@ fn exported_subtitles_scale_with_resolution_and_have_a_fading_dark_panel() {
 
 #[test]
 fn hiding_notifications_preserves_exported_subtitles() {
-    use xaos_gui::export::overlay::CpuOverlay;
+    use xaos_headless::export::overlay::CpuOverlay;
     let mut overlay = OverlayScene::new();
     overlay.set_subtitle("Visible tutorial caption");
     let (width, height) = (320, 180);
@@ -290,7 +290,7 @@ fn hiding_notifications_preserves_exported_subtitles() {
 
 #[test]
 fn a_blanked_screen_exports_as_black_without_the_grid() {
-    use xaos_gui::export::overlay::CpuOverlay;
+    use xaos_headless::export::overlay::CpuOverlay;
     let mut overlay = OverlayScene::new();
     overlay.toggle_grid();
     let (width, height) = (320, 180);
@@ -315,7 +315,7 @@ fn a_blanked_screen_exports_as_black_without_the_grid() {
 #[cfg(feature = "scripting")]
 #[test]
 fn animation_is_deterministic_deduplicates_and_resumes_after_cancellation() {
-    use xaos_gui::export::anim::{export_animation, AnimExportOptions};
+    use xaos_headless::export::anim::{export_animation, AnimExportOptions};
     let temp = tempfile::tempdir().unwrap();
     let first = temp.path().join("first");
     let resumed = temp.path().join("resumed");
@@ -404,7 +404,7 @@ fn animation_is_deterministic_deduplicates_and_resumes_after_cancellation() {
 #[cfg(feature = "scripting")]
 #[test]
 fn animations_show_the_julia_preview_in_the_top_left_corner() {
-    use xaos_gui::export::anim::{export_animation, AnimExportOptions};
+    use xaos_headless::export::anim::{export_animation, AnimExportOptions};
     let temp = tempfile::tempdir().unwrap();
     let options = AnimExportOptions {
         image: ImageExportOptions {
@@ -449,7 +449,7 @@ fn animations_show_the_julia_preview_in_the_top_left_corner() {
 
 #[test]
 fn resume_rebuilds_pixels_after_blur_is_disabled_and_the_view_changes() {
-    use xaos_gui::export::anim::{export_animation, AnimExportOptions};
+    use xaos_headless::export::anim::{export_animation, AnimExportOptions};
     let temp = tempfile::tempdir().unwrap();
     let first = temp.path().join("first");
     let resumed = temp.path().join("resumed");
@@ -504,7 +504,7 @@ fn resume_rebuilds_pixels_after_blur_is_disabled_and_the_view_changes() {
 #[cfg(feature = "scripting")]
 #[test]
 fn low_fps_movies_use_full_virtual_time_for_motion_blur() {
-    use xaos_gui::export::anim::{export_animation, AnimExportOptions};
+    use xaos_headless::export::anim::{export_animation, AnimExportOptions};
     let temp = tempfile::tempdir().unwrap();
     let source = "xaos.setFilters({motionBlur:true}); await sleep(0.1); xaos.setView({x:'0.3',y:'0.6',span:0.12}); await xaos.waitComplete();";
     let cancel = AtomicBool::new(false);
@@ -536,10 +536,10 @@ fn low_fps_movies_use_full_virtual_time_for_motion_blur() {
 #[cfg(feature = "scripting")]
 #[test]
 fn mset_iteration_steps_wait_for_motion_blur_at_movie_frame_rates() {
-    use xaos_gui::export::anim::{export_animation, AnimExportOptions};
+    use xaos_headless::export::anim::{export_animation, AnimExportOptions};
     let temp = tempfile::tempdir().unwrap();
     // Exercise the real opening, ending after its first six iteration steps.
-    let tutorial = xaos_gui::tutorials::find_tutorial("mset").unwrap();
+    let tutorial = xaos_headless::tutorials::find_tutorial("mset").unwrap();
     let steps = "[2, 3, 4, 5, 6, 8, 10, 12, 14, 20, 30, 200]";
     let (opening, _) = tutorial
         .script
@@ -584,7 +584,7 @@ fn mset_iteration_steps_wait_for_motion_blur_at_movie_frame_rates() {
 #[cfg(feature = "scripting")]
 #[test]
 fn waiting_for_the_picture_ends_while_colors_cycle_under_motion_blur() {
-    use xaos_gui::export::anim::{export_animation, AnimExportOptions};
+    use xaos_headless::export::anim::{export_animation, AnimExportOptions};
     let temp = tempfile::tempdir().unwrap();
     let options = AnimExportOptions {
         image: ImageExportOptions {
@@ -611,7 +611,7 @@ fn waiting_for_the_picture_ends_while_colors_cycle_under_motion_blur() {
 #[cfg(feature = "scripting")]
 #[test]
 fn temporal_resume_matches_uninterrupted_render_and_dedup_waits_for_convergence() {
-    use xaos_gui::export::anim::{export_animation, AnimExportOptions};
+    use xaos_headless::export::anim::{export_animation, AnimExportOptions};
     let temp = tempfile::tempdir().unwrap();
     let mut scene = scene();
     scene.state.filters.motion_blur.enabled = true;

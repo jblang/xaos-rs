@@ -220,7 +220,7 @@ await xaos.waitComplete();
 - Use strings for coordinates that need more precision than JavaScript numbers provide.
 - Misspelled names and impossible values stop the script with an error that names the setting.
 
-Scripts can also change formulas, animate Julia seeds and rotation, and draw captions and lines. The [declarations](../types/xaos.d.ts) describe every call, and an editor such as VS Code can use them to complete and check your code. The [endless zoom](../crates/xaos-gui/assets/examples/for_review/endless-zoom.xaos) calculates where to go as it plays, and the [bundled tutorials](../crates/xaos-gui/assets/tutorials) are longer examples. A script can play one with `await playTutorial("an-introduction-to-fractals/julia-set")`.
+Scripts can also change formulas, animate Julia seeds and rotation, and draw captions and lines. The [declarations](../types/xaos.d.ts) describe every call, and an editor such as VS Code can use them to complete and check your code. The [endless zoom](../crates/xaos-headless/assets/examples/for_review/endless-zoom.xaos) calculates where to go as it plays, and the [bundled tutorials](../crates/xaos-headless/assets/tutorials) are longer examples. A script can play one with `await playTutorial("an-introduction-to-fractals/julia-set")`.
 
 Open tutorials from the Help menu. Playback controls pause, restart, seek and change the speed from 0.5× to 4×. The `Render` tab records your own session as a script that starts with all the current settings, so it plays the same whatever was open before.
 

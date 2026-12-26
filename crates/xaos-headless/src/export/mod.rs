@@ -2,8 +2,6 @@
 //! Full-quality, display-independent image and deterministic animation export.
 
 pub mod anim;
-#[cfg(feature = "cli")]
-pub mod cli;
 pub mod julia_inset;
 pub mod overlay;
 pub mod png_io;

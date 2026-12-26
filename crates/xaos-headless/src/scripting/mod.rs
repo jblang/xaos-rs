@@ -16,10 +16,18 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! The script runtime. Browser builds leave out Boa.
+//! The script runtime. Without the `scripting` feature, and in browsers, a stand-in with the same
+//! functions reports that scripts can't run.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
 mod boa;
+#[cfg(all(feature = "scripting", not(target_arch = "wasm32")))]
+pub use boa::BoaScriptRuntime as ScriptRuntime;
 
-#[cfg(not(target_arch = "wasm32"))]
-pub use boa::{BoaScriptRuntime, Resources};
+#[cfg(not(all(feature = "scripting", not(target_arch = "wasm32"))))]
+mod stub;
+#[cfg(not(all(feature = "scripting", not(target_arch = "wasm32"))))]
+pub use stub::ScriptRuntime;
+
+#[cfg(all(test, feature = "scripting", feature = "i18n"))]
+mod tests;

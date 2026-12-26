@@ -3,11 +3,30 @@ name = "xaos-headless"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Scripts, export and files for xaos-rs without a window"
+description = "Scripts, export, files and translations for xaos-rs without a window"
+
+[features]
+default = ["i18n", "scripting", "export"]
+i18n = ["dep:fluent-bundle", "dep:unic-langid", "dep:sys-locale"]
+scripting = ["dep:boa_engine"]
+export = ["dep:png", "dep:tempfile", "dep:serde", "dep:serde_json", "dep:tiny-skia", "dep:cosmic-text"]
+hdr = ["export", "dep:exr"]
+extra-formats = ["export", "dep:image"]
 
 [dependencies]
 xaos-core = { path = "../xaos-core" }
+fluent-bundle = { version = "0.16", optional = true }
+unic-langid = { version = "0.9", optional = true }
+sys-locale = { version = "0.3", optional = true }
+png = { version = "0.18", optional = true }
+tempfile = { version = "3", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"], optional = true }
+cosmic-text = { version = "0.15", optional = true }
+exr = { version = "1", optional = true }
+image = { version = "0.25", default-features = false, features = ["webp"], optional = true }
 
 # Boa would add about 1.6 MB to the compressed browser download.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-boa_engine = { version = "0.21", default-features = false }
+boa_engine = { version = "0.21", default-features = false, optional = true }

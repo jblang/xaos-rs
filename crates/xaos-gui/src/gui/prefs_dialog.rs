@@ -24,9 +24,9 @@ use xaos_core::nav::{default_config_path, SessionController, UserConfig};
 use xaos_core::overlay::OverlayScene;
 
 use crate::gui::theme::{apply_studio_theme, StudioTheme};
-use crate::i18n::Localizer;
+use xaos_headless::i18n::Localizer;
 #[cfg(feature = "i18n")]
-use crate::i18n::SUPPORTED_LOCALES;
+use xaos_headless::i18n::SUPPORTED_LOCALES;
 
 /// Outcome flags emitted by [`show_preferences_dialog`].
 #[derive(Clone, Debug, Default)]

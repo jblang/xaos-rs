@@ -58,7 +58,7 @@ pub struct ScriptUiState {
 #[cfg(feature = "export")]
 #[derive(Clone, Debug)]
 pub struct OfflineExportUi {
-    pub image: crate::export::ImageExportOptions,
+    pub image: xaos_headless::export::ImageExportOptions,
     pub fps: f64,
     pub video: bool,
     pub resume: bool,

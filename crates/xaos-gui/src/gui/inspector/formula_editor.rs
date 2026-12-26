@@ -28,7 +28,7 @@ use xaos_core::formula_compiler::{
 use xaos_core::fractal::Formula;
 use xaos_core::nav::SessionController;
 
-use crate::i18n::Localizer;
+use xaos_headless::i18n::Localizer;
 
 const ERROR_COLOR: Color32 = Color32::from_rgb(255, 130, 120);
 
@@ -416,7 +416,7 @@ mod tests {
     #[test]
     fn every_error_has_a_message_in_every_locale() {
         let mistakes = mistakes();
-        for info in crate::i18n::SUPPORTED_LOCALES {
+        for info in xaos_headless::i18n::SUPPORTED_LOCALES {
             let loc = Localizer::for_locale(info.code);
             for text in &mistakes {
                 let error = Formula::user(text, "0").unwrap_err();

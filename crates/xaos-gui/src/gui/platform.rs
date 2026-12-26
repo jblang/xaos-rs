@@ -76,7 +76,7 @@ pub fn open_file_dialog() -> Option<PathBuf> {
         .set_title("Open Fractal File")
         .add_filter(
             "XaoS Files",
-            &[crate::files::OPEN_EXTENSIONS, &["toml", "pal"]].concat(),
+            &[xaos_headless::files::OPEN_EXTENSIONS, &["toml", "pal"]].concat(),
         )
         .add_filter("Positions and Scripts", &["xaos", "js", "json"])
         .add_filter("Original XaoS Files", &["xpf", "xaf"])

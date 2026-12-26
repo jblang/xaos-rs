@@ -16,6 +16,15 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Everything xaos-rs needs to run without a window.
+//! Everything xaos-rs needs to run without a window: scripts, export, files, translations,
+//! tutorials, bundled scenes and the speed test.
 
+pub mod bundled_assets;
+#[cfg(feature = "export")]
+pub mod export;
+pub mod files;
+pub mod i18n;
+pub mod rgba;
 pub mod scripting;
+pub mod speedtest;
+pub mod tutorials;

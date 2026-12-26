@@ -37,8 +37,8 @@ use xaos_core::time::{Duration, Instant};
 use super::formula_editor::FormulaEditor;
 use super::saved_formulas::SavedFormulas;
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
-use crate::gui::render_thread::pack_truecolor_to_rgba;
-use crate::i18n::Localizer;
+use xaos_headless::rgba::pack_truecolor_to_rgba;
+use xaos_headless::i18n::Localizer;
 
 const THUMB_ASPECT_RATIO: f32 = 4.0 / 3.0;
 const THUMB_ITERATIONS: u32 = 64;

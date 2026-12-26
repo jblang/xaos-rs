@@ -30,7 +30,7 @@ use super::scene_gallery::{gallery_layout, thumbnail_card, SceneThumbnails};
 use crate::gui::hud::format_magnification;
 use crate::gui::platform;
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
-use crate::i18n::Localizer;
+use xaos_headless::i18n::Localizer;
 
 /// Callback invoked whenever the bookmarks list changes so the host shell can persist `config.toml`.
 /// An error means the change lasts only for this session and is shown to the user.

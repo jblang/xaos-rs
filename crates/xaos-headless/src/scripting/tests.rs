@@ -24,12 +24,12 @@ use xaos_core::overlay::OverlayScene;
 use xaos_core::palette::OutColorMode;
 use xaos_core::scene::SceneFile;
 
-use super::new_runtime;
+use super::ScriptRuntime;
 use crate::i18n::Localizer;
 
 #[test]
 fn the_introduction_has_a_length_and_can_seek() {
-    let mut rt = new_runtime();
+    let mut rt = ScriptRuntime::new();
     let mut session = SessionController::new();
     let mut overlay = OverlayScene::new();
     let loc = Localizer::for_locale("en-US").active_locale();
@@ -49,7 +49,7 @@ fn the_introduction_has_a_length_and_can_seek() {
 
 #[test]
 fn mset_scene_after_nat7_keeps_bailout_four_and_iter_plus_real() {
-    let mut rt = new_runtime();
+    let mut rt = ScriptRuntime::new();
     let mut session = SessionController::new();
     let mut overlay = OverlayScene::new();
     let loc = Localizer::for_locale("en-US").active_locale();
@@ -84,7 +84,7 @@ fn mset_scene_after_nat7_keeps_bailout_four_and_iter_plus_real() {
 
 #[test]
 fn captions_follow_the_language() {
-    let mut rt = new_runtime();
+    let mut rt = ScriptRuntime::new();
     let mut session = SessionController::new();
     let mut overlay = OverlayScene::new();
     let en_loc = Localizer::for_locale("en-US").active_locale();
@@ -109,7 +109,7 @@ fn play_to_end(name: &str, script: &str) -> std::collections::BTreeSet<String> {
     let loc = Localizer::for_locale("en-US").active_locale();
     let mut session = SessionController::new();
     let mut overlay = OverlayScene::new();
-    let mut rt = new_runtime();
+    let mut rt = ScriptRuntime::new();
     rt.load_script(name, script, &mut session, &mut overlay, loc)
         .unwrap_or_else(|problem| panic!("{name}: {problem}"));
     let mut captions = std::collections::BTreeSet::new();
@@ -172,7 +172,7 @@ fn tutorials_play_to_the_end_with_captions_in_every_language() {
         "ar", "bn", "he", "hi", "hy", "id", "is", "ja", "ko", "nl", "pl", "sk", "sr", "sv", "tr",
         "uk", "vi", "zh", "zh-TW",
     ] {
-        let mut rt = new_runtime();
+        let mut rt = ScriptRuntime::new();
         let mut session = SessionController::new();
         let mut overlay = OverlayScene::new();
         let loc = Localizer::for_locale(code).active_locale();
@@ -186,7 +186,7 @@ fn tutorials_play_to_the_end_with_captions_in_every_language() {
     }
 
     // Verify Traditional Chinese resolves distinctly from Simplified Chinese.
-    let mut rt = new_runtime();
+    let mut rt = ScriptRuntime::new();
     let mut session = SessionController::new();
     let mut overlay_zh = OverlayScene::new();
     let mut overlay_tw = OverlayScene::new();
@@ -250,7 +250,7 @@ fn playlists_have_a_length_and_can_seek() {
     let loc = Localizer::for_locale("en-US").active_locale();
     let mut session = SessionController::new();
     let mut overlay = OverlayScene::new();
-    let mut rt = new_runtime();
+    let mut rt = ScriptRuntime::new();
     let list = crate::tutorials::find_tutorial("fmath").unwrap();
     rt.load_script(list.title, list.script, &mut session, &mut overlay, loc)
         .unwrap();
@@ -266,7 +266,7 @@ fn playlists_have_a_length_and_can_seek() {
 fn run(script: &str, session: &mut SessionController) -> Result<(), String> {
     let loc = "en-US";
     let mut overlay = OverlayScene::new();
-    let mut rt = new_runtime();
+    let mut rt = ScriptRuntime::new();
     rt.load_script("test", script, session, &mut overlay, loc)?;
     while rt.tick(0.05, session, &mut overlay, loc, true) {}
     rt.last_error()

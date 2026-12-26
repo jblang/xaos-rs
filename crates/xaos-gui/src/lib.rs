@@ -16,14 +16,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Desktop frontend library crate exposing commands, i18n, and studio UI registries.
+//! The studio: commands, menus, windows and controls. `xaos-headless` does what needs no window.
 
-pub mod bundled_assets;
+#[cfg(feature = "cli")]
+pub mod cli;
 pub mod commands;
-#[cfg(feature = "export")]
-pub mod export;
-pub mod files;
 pub mod gui;
-pub mod i18n;
-pub mod scripting;
-pub mod tutorials;

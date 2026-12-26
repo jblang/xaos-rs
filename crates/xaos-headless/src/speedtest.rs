@@ -35,7 +35,7 @@ use xaos_core::palette::{ColoringSpec, OutColorMode, TrueColorPalette};
 use xaos_core::viewport::Viewport;
 use xaos_core::zoom::ZoomEngine;
 
-use crate::gui::render_thread::{pack_truecolor_to_rgba, pack_truecolor_to_rgba_parallel};
+use crate::rgba::{pack_truecolor_to_rgba, pack_truecolor_to_rgba_parallel};
 
 /// Configuration parameters for [`run_speedtest`].
 #[derive(Clone, Copy, Debug)]

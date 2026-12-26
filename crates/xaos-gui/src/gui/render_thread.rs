@@ -31,6 +31,7 @@ use xaos_core::nav::{score_sample_grid, AutopilotTileScore, CalculationSettings}
 use xaos_core::palette::{ColoringSpec, TrueColor, TrueColorPalette};
 use xaos_core::viewport::Viewport;
 use xaos_core::zoom::{FrameStats, ZoomEngine};
+use xaos_headless::rgba::pack_truecolor_to_rgba_parallel;
 
 /// Immutable UI snapshot submitted to the platform-selected [`RenderWorker`].
 #[derive(Clone, Debug)]
@@ -124,52 +125,6 @@ impl CompletedFrame {
 /// A test request with this generation panics in the middle of its frame.
 #[cfg(test)]
 const PANICKING_GENERATION: u64 = u64::MAX;
-
-/// Converts packed `0x00RRGGBB` truecolor pixels into unmultiplied RGBA8 bytes.
-#[inline]
-fn pack_truecolor_slice(pixels: &[TrueColor], out: &mut [u8]) {
-    debug_assert_eq!(out.len(), pixels.len() * 4);
-    let (src_chunks, src_rem) = pixels.as_chunks::<8>();
-    let (dst_chunks, dst_rem) = out.as_chunks_mut::<32>();
-    for (src, dst) in src_chunks.iter().zip(dst_chunks.iter_mut()) {
-        for (i, &px) in src.iter().enumerate() {
-            let bytes = ((px << 8) | 0xFF).to_be_bytes();
-            let off = i * 4;
-            dst[off..off + 4].copy_from_slice(&bytes);
-        }
-    }
-    for (&px, dst) in src_rem.iter().zip(dst_rem.as_chunks_mut::<4>().0.iter_mut()) {
-        *dst = ((px << 8) | 0xFF).to_be_bytes();
-    }
-}
-
-/// Converts packed `0x00RRGGBB` truecolor pixels into unmultiplied RGBA8 bytes.
-pub fn pack_truecolor_to_rgba(pixels: &[TrueColor], out: &mut Vec<u8>) {
-    let needed = pixels.len().saturating_mul(4);
-    out.resize(needed, 255);
-    pack_truecolor_slice(pixels, &mut out[..needed]);
-}
-
-/// Parallel variant of [`pack_truecolor_to_rgba`] used for HiDPI/4K+ framebuffers.
-pub fn pack_truecolor_to_rgba_parallel(
-    pixels: &[TrueColor],
-    out: &mut Vec<u8>,
-    pool: &xaos_core::zoom::WorkerPool,
-) {
-    if pool.num_threads() <= 1 || pixels.len() < 1_000_000 {
-        pack_truecolor_to_rgba(pixels, out);
-        return;
-    }
-    let needed = pixels.len().saturating_mul(4);
-    out.resize(needed, 255);
-    let num_chunks = (pool.num_threads() * 2).max(1);
-    let chunk_pixels = pixels.len().div_ceil(num_chunks).next_multiple_of(8);
-    pool.par_chunks_mut(&mut out[..needed], chunk_pixels * 4, |chunk_idx, dst| {
-        let start = chunk_idx * chunk_pixels;
-        let count = dst.len() / 4;
-        pack_truecolor_slice(&pixels[start..start + count], dst);
-    });
-}
 
 /// Persistent render state shared by native threads and browser animation frames.
 pub(super) struct RenderState {
@@ -482,17 +437,6 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
     use std::thread;
-
-    #[test]
-    fn pack_truecolor_to_rgba_preserves_rgb_and_opaque_alpha() {
-        let pixels = [0x0012_3456, 0x00AB_CDEF, 0x0000_0000];
-        let mut rgba = Vec::new();
-        pack_truecolor_to_rgba(&pixels, &mut rgba);
-        assert_eq!(
-            rgba,
-            vec![0x12, 0x34, 0x56, 0xFF, 0xAB, 0xCD, 0xEF, 0xFF, 0x00, 0x00, 0x00, 0xFF]
-        );
-    }
 
     #[test]
     fn render_worker_renders_frame_coalesces_requests_and_shuts_down_cleanly() {
@@ -923,29 +867,6 @@ mod tests {
             });
             drop(worker);
         }
-    }
-
-    #[test]
-    fn pack_truecolor_parallel_matches_scalar_and_handles_tail() {
-        let len = 1_000_005;
-        let pixels: Vec<TrueColor> = (0..len)
-            .map(|i| (((i * 37) & 0xFF) << 16 | ((i * 91) & 0xFF) << 8 | ((i * 13) & 0xFF)) as u32)
-            .collect();
-        let mut seq = Vec::new();
-        let mut par = Vec::new();
-        pack_truecolor_to_rgba(&pixels, &mut seq);
-        let engine = ZoomEngine::new(
-            16,
-            16,
-            CalculationSettings::default().to_mandelbrot_config(&Viewport::mandelbrot_default()),
-            TrueColorPalette::xaos_default(),
-        );
-        pack_truecolor_to_rgba_parallel(&pixels, &mut par, engine.worker_pool());
-        assert_eq!(seq, par);
-        assert_eq!(&seq[..4], &[0, 0, 0, 255]);
-        let mut tail_seq = Vec::new();
-        pack_truecolor_to_rgba(&pixels[..11], &mut tail_seq);
-        assert_eq!(tail_seq, seq[..44]);
     }
 
     #[test]

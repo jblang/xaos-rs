@@ -226,7 +226,7 @@ Recorded here so future tuning passes do not re-investigate dead ends:
 
 ### New `--speedtest-full` regression guardrails
 
-**File:** `crates/xaos-gui/src/gui/speedtest.rs`
+**File:** `crates/xaos-headless/src/speedtest.rs`
 
 Add two workloads to `--speedtest-full` (leaving default `--speedtest` fast and directly comparable to `7ede824` / `aba4e24`):
 

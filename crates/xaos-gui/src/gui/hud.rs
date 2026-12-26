@@ -30,7 +30,7 @@ use xaos_core::nav::SessionController;
 use xaos_core::palette::TrueColorPalette;
 
 use crate::gui::registry::InspectorTab;
-use crate::i18n::Localizer;
+use xaos_headless::i18n::Localizer;
 
 /// Action emitted when the user clicks a chip on the floating Telemetry HUD pill.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

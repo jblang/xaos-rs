@@ -31,7 +31,7 @@ use xaos_core::palette::{InterpolationSpace, PaletteAlgorithm};
 use xaos_core::time::Instant;
 
 use crate::gui::InspectorTab;
-use crate::tutorials::tutorials;
+use xaos_headless::tutorials::tutorials;
 
 const SPEED_STEP_FACTOR: f64 = 1.25;
 const ITER_STEP_FACTOR: f64 = 1.25;
@@ -1612,7 +1612,7 @@ impl CommandRegistry {
     pub fn search_localized(
         &self,
         query: &str,
-        localizer: &crate::i18n::Localizer,
+        localizer: &xaos_headless::i18n::Localizer,
     ) -> Vec<&CommandSpec> {
         let q = query.trim().to_lowercase();
         if q.is_empty() {
@@ -2413,8 +2413,8 @@ mod tests {
     #[test]
     fn pass2_phase4_search_localized_matches_translated_and_english_labels() {
         let reg = CommandRegistry::with_defaults();
-        let ja = crate::i18n::Localizer::for_locale("ja");
-        let es = crate::i18n::Localizer::for_locale("es");
+        let ja = xaos_headless::i18n::Localizer::for_locale("ja");
+        let es = xaos_headless::i18n::Localizer::for_locale("es");
         let spec = reg.specs().iter().find(|s| s.id == "view.reset").unwrap();
         let ja_label = ja.text_or(&spec.label_key, &spec.default_label);
         let hits_ja = reg.search_localized(&ja_label, &ja);
@@ -2453,6 +2453,58 @@ mod browser_command_tests {
                     spec.id
                 );
             }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "i18n"))]
+mod translation_tests {
+    use super::{CommandRegistry, MenuBarGroup};
+    use crate::gui::registry::InspectorTab;
+    use xaos_headless::i18n::Localizer;
+
+    #[test]
+    fn all_command_and_tab_keys_resolve_in_english() {
+        let loc = Localizer::for_locale("en-US");
+        let reg = CommandRegistry::with_defaults();
+
+        for spec in reg.specs() {
+            assert!(
+                loc.has_key_in_english(&spec.label_key),
+                "missing en-US key '{}' for command '{}'",
+                spec.label_key,
+                spec.id
+            );
+        }
+        for tab in InspectorTab::ALL {
+            assert!(
+                loc.has_key_in_english(tab.title_key()),
+                "missing en-US key '{}' for tab {:?}",
+                tab.title_key(),
+                tab
+            );
+        }
+        for group in MenuBarGroup::ALL {
+            let key = format!("menu-{}", group.label().to_ascii_lowercase());
+            assert!(
+                loc.has_key_in_english(&key),
+                "missing en-US key '{key}' for menu group {group:?}"
+            );
+        }
+        for key in [
+            "inspector-section-fractal",
+            "inspector-section-position",
+            "inspector-section-color-basic",
+            "inspector-section-calc-quality",
+            "ui-inspector",
+            "ui-zen-hint",
+            "ui-drop-hint",
+            "ui-formula-mandelbrot",
+            "ui-command-palette",
+            "ui-about-title",
+            "ui-shortcuts-title",
+        ] {
+            assert!(loc.has_key_in_english(key), "missing en-US UI key '{key}'");
         }
     }
 }

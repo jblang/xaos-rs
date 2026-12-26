@@ -38,9 +38,9 @@ use xaos_core::scene::{SceneFile, SceneMeta};
 use xaos_core::scripting::SessionRecorder;
 use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
 
-use crate::tutorials::find_tutorial;
+use xaos_headless::tutorials::find_tutorial;
 use crate::commands::{Command, CommandRegistry, KeyCode, Modifiers, Shortcut, UiEffect};
-use crate::files::{FractalFile, Opened, OPEN_EXTENSIONS};
+use xaos_headless::files::{FractalFile, Opened, OPEN_EXTENSIONS};
 use crate::gui::hud::{self, HudAction};
 use crate::gui::inspector::{self, ScriptUiAction, ScriptUiState};
 use crate::gui::js_console::{show_playback_bar, JsConsoleDrawer, PlaybackAction};
@@ -51,17 +51,19 @@ use crate::gui::overlays::{
 };
 use crate::gui::platform;
 use crate::gui::prefs_dialog;
-use crate::scripting::{new_runtime, ScriptRuntime};
+use xaos_headless::scripting::ScriptRuntime;
 use crate::gui::registry::{
     CanvasOverlayContext, CanvasRect, DropOutcome, DropRegistry, DroppedFile, InspectorRegistry,
     InspectorTab, InspectorUiContext, OverlayRegistry,
 };
-use crate::gui::render_thread::{pack_truecolor_to_rgba, PlaybackRotation, RenderRequest, RenderWorker};
+use crate::gui::render_thread::{PlaybackRotation, RenderRequest, RenderWorker};
+use xaos_headless::rgba::pack_truecolor_to_rgba;
 use crate::gui::theme::{apply_studio_theme, StudioTheme};
 use crate::gui::tools::CanvasTools;
-use crate::i18n::{install_fallback_fonts, Localizer};
+use crate::gui::fonts::install_fallback_fonts;
+use xaos_headless::i18n::Localizer;
 #[cfg(feature = "i18n")]
-use crate::i18n::SUPPORTED_LOCALES;
+use xaos_headless::i18n::SUPPORTED_LOCALES;
 
 const ZEN_HINT_DURATION: Duration = Duration::from_millis(2500);
 const TOAST_DURATION_SECS: f32 = 3.0;
@@ -389,7 +391,7 @@ impl XaosApp {
             .register_handler(Box::new(crate::gui::inspector::PaletteDropHandler))
             .expect("palette drop handler must register cleanly");
 
-        let mut script_runtime = new_runtime();
+        let mut script_runtime = ScriptRuntime::new();
         if let Some((title, src)) = initial_script {
             session.cancel_auto_zoom();
             session.set_autopilot(false);
@@ -723,7 +725,7 @@ impl XaosApp {
 
     #[cfg(feature = "export")]
     fn start_offline_export(&mut self, ctx: &egui::Context, animation: bool, quick: bool) {
-        use crate::export::{
+        use xaos_headless::export::{
             anim::{export_animation, AnimExportOptions},
             export_image, ProgressUpdate,
         };
@@ -750,7 +752,7 @@ impl XaosApp {
         let script = if animation {
             let Some(path) = rfd::FileDialog::new()
                 .set_title("Choose animation script")
-                .add_filter("Script", crate::files::SCRIPT_EXTENSIONS)
+                .add_filter("Script", xaos_headless::files::SCRIPT_EXTENSIONS)
                 .pick_file()
             else {
                 return;

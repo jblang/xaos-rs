@@ -46,7 +46,7 @@ c_{k+1} = c_k - \frac{F_p(c_k)}{F_p'(c_k)}
 ### External parameter rays and equipotential contours (`external_rays.rs`)
 
 - Traces rational external rays $\theta = p / q$ (with repeating binary angle notation, e.g., $`1/3 = 0.\overline{01}_2`$, $`1/7 = 0.\overline{001}_2`$) inward from large radius $R_{\text{start}}$ toward their landing point using the Böttcher coordinate $\Phi_c(z)$ and Newton refinement.
-- Emits equipotential contour polylines and ray curves as `OverlayPoint::Complex` primitives backed by `BigFixed` — so overlays stay razor-sharp during zooming and export cleanly through [export/overlay.rs](../../crates/xaos-gui/src/export/overlay.rs).
+- Emits equipotential contour polylines and ray curves as `OverlayPoint::Complex` primitives backed by `BigFixed` — so overlays stay razor-sharp during zooming and export cleanly through [export/overlay.rs](../../crates/xaos-headless/src/export/overlay.rs).
 - Educational presets: highlight the period-2 bulb cusp ($1/2$), period-3 bulb root ($1/3, 2/3$), tip ($1/2$ landing at $c = -2$), and classic Misiurewicz points ($c = i$).
 
 ### Pure-`std` orbit sonification engine (`sonify.rs` + opt-in `cpal` / WebAudio)

@@ -19,9 +19,6 @@
 //! Sandboxed `boa_engine` (ES2023+) runtime bound to [`VirtualClock`] and
 //! [`ScriptHost`] with deterministic Promises, loop/recursion/stack limits, and
 //! `AtomicBool` cancellation.
-//!
-//! The application passes what else scripts need, such as translations and bundled tutorials, as
-//! [`Resources`].
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -45,6 +42,8 @@ use xaos_core::scripting::{
 };
 use xaos_core::viewport::Viewport;
 
+use crate::i18n::translate_caption;
+
 mod api;
 
 const MAX_LOG_ENTRIES: usize = 500;
@@ -59,28 +58,6 @@ const MAX_DRY_RUN_DURATION_SECS: f64 = 3600.0;
 /// The longest tutorial takes about 50 ms, but far more in a debug build among other tests.
 const MAX_DRY_RUN_MILLIS: u64 = if cfg!(debug_assertions) { 20_000 } else { 500 };
 
-/// What scripts can use from the application that runs them.
-#[derive(Clone, Copy)]
-pub struct Resources {
-    /// Translates an English caption to a locale, or returns it unchanged.
-    pub translate: for<'a> fn(locale: &str, english: &'a str) -> &'a str,
-    /// Finds the script that `playTutorial` names.
-    pub find_script: fn(path: &str) -> Option<&'static str>,
-}
-
-/// No translations and no tutorials.
-impl Default for Resources {
-    fn default() -> Self {
-        fn untranslated<'a>(_locale: &str, english: &'a str) -> &'a str {
-            english
-        }
-        Self {
-            translate: untranslated,
-            find_script: |_| None,
-        }
-    }
-}
-
 /// Scripts run as the body of an async function, so that they can use `await` anywhere.
 fn as_async_call(source: &str) -> String {
     format!("(async () => {{\n{source}\n}})();")
@@ -90,13 +67,11 @@ fn as_async_call(source: &str) -> String {
 /// Returns `None` for open-ended/infinite scripts, errors, or scripts exceeding the event/time cap.
 fn estimate_script_duration(
     source: &str,
-    resources: Resources,
     locale: &str,
     offline: bool,
 ) -> Option<f64> {
     let cancel_flag = Arc::new(AtomicBool::new(false));
     let bridge = Rc::new(RefCell::new(BridgeState::new(
-        resources,
         cancel_flag,
         Rc::new(RefCell::new(Vec::new())),
         false,
@@ -182,7 +157,6 @@ enum HostOp {
 }
 
 struct BridgeState {
-    resources: Resources,
     clock: VirtualClock,
     pending_resolvers: HashMap<WaitHandle, ResolvingFunctions>,
     /// The number of the latest caption at each position.
@@ -207,13 +181,11 @@ struct BridgeState {
 
 impl BridgeState {
     fn new(
-        resources: Resources,
         cancel_flag: Arc<AtomicBool>,
         logs: Rc<RefCell<Vec<String>>>,
         is_repl: bool,
     ) -> Self {
         Self {
-            resources,
             clock: VirtualClock::new(),
             pending_resolvers: HashMap::new(),
             captions: [0; 3],
@@ -592,7 +564,7 @@ fn lookup_dict_string(
 fn localized_text(val: &JsValue, ctx: &mut Context) -> JsResult<String> {
     if val.is_string() {
         let text = val.to_string(ctx)?.to_std_string_escaped();
-        return with_bridge(|b| Ok((b.resources.translate)(&b.cached_locale, &text).to_string()));
+        return with_bridge(|b| Ok(translate_caption(&b.cached_locale, &text).to_string()));
     }
     if let Some(obj) = val.as_object().filter(|obj| !obj.is_callable()) {
         let locale = with_bridge(|b| Ok(b.cached_locale.clone()))?;
@@ -738,7 +710,6 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
 /// Sandboxed `boa_engine` script runner supporting async/await virtual-clock
 /// animations, live REPL evaluation, pause/resume, speed control, and seeking.
 pub struct BoaScriptRuntime {
-    resources: Resources,
     script_ctx: Option<Context>,
     repl_ctx: Context,
     bridge: Rc<RefCell<BridgeState>>,
@@ -756,27 +727,24 @@ pub struct BoaScriptRuntime {
 
 impl Default for BoaScriptRuntime {
     fn default() -> Self {
-        Self::new(Resources::default())
+        Self::new()
     }
 }
 
 impl BoaScriptRuntime {
-    pub fn new(resources: Resources) -> Self {
+    pub fn new() -> Self {
         let cancel_flag = Arc::new(AtomicBool::new(false));
         let logs = Rc::new(RefCell::new(Vec::new()));
         let repl_ctx = build_sandboxed_context().expect("sandboxed Boa REPL context must build");
         Self {
-            resources,
             script_ctx: None,
             repl_ctx,
             bridge: Rc::new(RefCell::new(BridgeState::new(
-                resources,
                 Arc::clone(&cancel_flag),
                 Rc::clone(&logs),
                 false,
             ))),
             repl_bridge: Rc::new(RefCell::new(BridgeState::new(
-                resources,
                 Arc::clone(&cancel_flag),
                 Rc::clone(&logs),
                 true,
@@ -794,8 +762,8 @@ impl BoaScriptRuntime {
     }
 
     /// Uses seeded randomness and virtual Date time for repeatable offline renders.
-    pub fn for_offline(resources: Resources) -> Self {
-        Self { offline: true, ..Self::new(resources) }
+    pub fn for_offline() -> Self {
+        Self { offline: true, ..Self::new() }
     }
 
     #[inline]
@@ -989,7 +957,7 @@ impl BoaScriptRuntime {
         };
         if recompute_duration {
             self.total_duration_secs = if has_work {
-                estimate_script_duration(&src_s, self.resources, locale, self.offline)
+                estimate_script_duration(&src_s, locale, self.offline)
             } else {
                 Some(0.0)
             };
@@ -1417,27 +1385,22 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "i18n")]
     fn boa_localized_subtitles_and_line_morph() {
-        let mut rt = BoaScriptRuntime::new(Resources {
-            translate: |locale, english| match (locale, english) {
-                ("es", "Hello") => "Hola",
-                _ => english,
-            },
-            ..Resources::default()
-        });
+        let mut rt = BoaScriptRuntime::default();
         let mut session = SessionController::new();
         let mut overlay = OverlayScene::new();
         let loc = "es";
 
         let script = r#"
-            overlay.setCaption("Hello");
+            overlay.setCaption("The end.");
             const ln = overlay.addLine({ from: { x: 0.1, y: 0.1 }, to: { x: 0.3, y: 0.3 }, alpha: 1.0 });
             await ln.morphTo({ from: { x: 0.5, y: 0.5 }, to: { x: 0.9, y: 0.9 }, alpha: 0.0 }, { duration: 1.0, easing: "linear" });
         "#;
         rt.load_script("sub_line", script, &mut session, &mut overlay, loc)
             .expect("loads");
         assert_eq!(overlay.subtitles.len(), 1);
-        assert_eq!(overlay.subtitles[0].text, "Hola");
+        assert_eq!(overlay.subtitles[0].text, "Fin");
         assert_eq!(overlay.lines.len(), 1);
         assert_eq!(overlay.lines[0].color, parse_hex_color("#f5f7fc"), "white by default");
 
@@ -2062,24 +2025,5 @@ mod tests {
             rt.tick(1.0, &mut session, &mut overlay, loc, true);
             assert_eq!(session.state().julia_explorer_mode, JuliaExplorerMode::Off);
         }
-    }
-
-    #[test]
-    fn play_tutorial_runs_scripts_from_the_application() {
-        let mut session = SessionController::new();
-        let mut overlay = OverlayScene::new();
-        let mut rt = BoaScriptRuntime::new(Resources {
-            find_script: |path| (path == "part").then_some("await sleep(1); xaos.setPlane('mu');"),
-            ..Resources::default()
-        });
-        let script = "await playTutorial('part'); console.log(xaos.getScene().plane);";
-        rt.load_script("list", script, &mut session, &mut overlay, "en-US")
-            .unwrap();
-        assert_eq!(rt.total_duration_secs(), Some(1.0));
-        rt.tick(1.0, &mut session, &mut overlay, "en-US", true);
-        assert_eq!(rt.logs(), ["mu"]);
-
-        let problem = run("await playTutorial('part');", &mut session).unwrap_err();
-        assert!(problem.contains("There is no tutorial \"part\""), "{problem}");
     }
 }

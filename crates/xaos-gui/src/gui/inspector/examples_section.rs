@@ -26,7 +26,7 @@ use xaos_core::scene::SceneFile;
 
 use super::export_section::{ScriptUiAction, ScriptUiState};
 use super::scene_gallery::{gallery_layout, thumbnail_card, SceneThumbnails};
-use crate::bundled_assets::BUNDLED_EXAMPLES;
+use xaos_headless::bundled_assets::BUNDLED_EXAMPLES;
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
 
 /// Inspector section for browsing and loading bundled positions.
@@ -149,7 +149,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::super::scene_gallery::{THUMB_H, THUMB_W};
-    use crate::i18n::Localizer;
+    use xaos_headless::i18n::Localizer;
     use egui::{Pos2, Rect};
 
     fn show_gallery(

@@ -94,10 +94,10 @@ The maintainer decided on 2026-12-26 to turn `xaos-boa` into `xaos-headless`, a 
 
 **What is tangled today**, read in code on 2026-12-26. Most modules only need to move. These need a change:
 
-- **Translations:** `install_fallback_fonts` in [i18n/mod.rs](../../crates/xaos-gui/src/i18n/mod.rs) uses `egui`, and one test uses `InspectorTab`. Both go to `xaos-gui`. The rest moves, because exported captions are translated.
+- **Translations:** `install_fallback_fonts` in [i18n/mod.rs](../../crates/xaos-headless/src/i18n/mod.rs) uses `egui`, and one test uses `InspectorTab`. Both go to `xaos-gui`. The rest moves, because exported captions are translated.
 - **Commands:** [commands.rs](../../crates/xaos-gui/src/commands.rs) refers to the Inspector's tabs, so it stays in `xaos-gui`.
-- **Speed test:** [speedtest.rs](../../crates/xaos-gui/src/gui/speedtest.rs) needs only the pixel packing from [render_thread.rs](../../crates/xaos-gui/src/gui/render_thread.rs). Both functions move with it.
-- **Command line:** [main.rs](../../crates/xaos-gui/src/main.rs) mixes parsing, headless commands and opening the window, and [export/cli.rs](../../crates/xaos-gui/src/export/cli.rs) holds the rest. The headless commands move to `xaos-cli`. The options that open the studio stay.
+- **Speed test:** [speedtest.rs](../../crates/xaos-headless/src/speedtest.rs) needs only the pixel packing from [render_thread.rs](../../crates/xaos-gui/src/gui/render_thread.rs). Both functions move with it.
+- **Command line:** [main.rs](../../crates/xaos-gui/src/main.rs) mixes parsing, headless commands and opening the window, and [export/cli.rs](../../crates/xaos-gui/src/cli.rs) holds the rest. The headless commands move to `xaos-cli`. The options that open the studio stay.
 - **Scripts:** `Resources` exists because the script crate couldn't see translations and tutorials. Once they share a crate, call them directly and remove it.
 
 **Two programs**, each with its own options:
@@ -113,7 +113,7 @@ The maintainer decided on 2026-12-26 to turn `xaos-boa` into `xaos-headless`, a 
 
 **Browser build:** `xaos-gui` still needs translations, tutorials and file loading there, so `xaos-web` uses `xaos-headless` with the Cargo features for Boa and export turned off. Boa must not appear in `cargo tree` for the browser, which `./dev web-check` can verify.
 
-**Script engine:** `xaos-gui` uses one type, `ScriptRuntime`, and doesn't know which engine is behind it. That is already so on desktop, where [scripting/mod.rs](../../crates/xaos-gui/src/scripting/mod.rs) offers Boa or a stand-in with the same functions.
+**Script engine:** `xaos-gui` uses one type, `ScriptRuntime`, and doesn't know which engine is behind it. That is already so on desktop, where [scripting/mod.rs](../../crates/xaos-headless/src/scripting/mod.rs) offers Boa or a stand-in with the same functions.
 
 | Build | Engine |
 | --- | --- |

@@ -22,7 +22,7 @@ use std::path::PathBuf;
 
 use xaos_core::nav::SessionController;
 
-use crate::i18n::Localizer;
+use xaos_headless::i18n::Localizer;
 
 /// Task-oriented tabs inside the collapsible Inspector sidebar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

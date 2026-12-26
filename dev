@@ -45,7 +45,9 @@ WEB = ROOT / "crates/xaos-web"
 DIST = ROOT / "target/web-dist"
 WASM = "wasm32-unknown-unknown"
 # Optional formats are off by default, so workspace-wide commands skip them.
-EXTRA_FORMATS = ("-p", "xaos-gui", "--features", "hdr,extra-formats")
+EXTRA_FORMATS = ("-p", "xaos-headless", "--features", "hdr,extra-formats")
+# Windows, dialogs and the clipboard belong to the studio, and options to the command line.
+NOT_HEADLESS = {"arboard", "clap", "eframe", "egui", "muda", "objc2", "rfd", "wgpu", "winit"}
 APP = ("cargo", "run", "--locked", "--release", "--quiet", "-p", "xaos-gui", "--")
 
 
@@ -56,6 +58,13 @@ def run(*args, cwd=ROOT, capture=False):
     print("+", shlex.join(args), flush=True)
     return subprocess.run(args, cwd=cwd, check=True, text=True,
                           stdout=subprocess.PIPE if capture else None).stdout
+
+
+def dependencies(package, *target):
+    """Names of the crates a package needs, for this computer unless a target is given."""
+    tree = run("cargo", "tree", "--locked", "-p", package, "--all-features", *target,
+               "--edges", "normal,build", "--prefix", "none", capture=True)
+    return {line.split()[0] for line in tree.splitlines() if line}
 
 
 def use_stable():
@@ -141,7 +150,7 @@ def serve(port="8080"):
 
 
 def smoke():
-    assets = ROOT / "crates/xaos-gui/assets"
+    assets = ROOT / "crates/xaos-headless/assets"
     with tempfile.TemporaryDirectory() as directory:
         output = Path(directory)
         image = output / "scene.png"
@@ -325,15 +334,15 @@ def main(args):
         if task == "check":
             check_docs()
             run("cargo", "check", "--locked", "--workspace", "--all-targets")
-            for features in ([], ["--features", "gui"], ["--features", "cli,scripting"]):
-                run("cargo", "check", "--locked", "-p", "xaos-gui", "--no-default-features", *features)
-            deps = run("cargo", "tree", "--locked", "-p", "xaos-core", "--depth", "1", capture=True)
-            if len(deps.splitlines()) != 1:
-                sys.exit("Unexpected native core dependencies:\n" + deps)
-            deps = run("cargo", "tree", "--locked", "-p", "xaos-headless", "--depth", "1",
-                       "--prefix", "none", capture=True)
-            if {line.split()[0] for line in deps.splitlines()} != {"xaos-headless", "xaos-core", "boa_engine"}:
-                sys.exit("Unexpected script runtime dependencies:\n" + deps)
+            for package, features in (("xaos-gui", ""), ("xaos-gui", "gui"),
+                                      ("xaos-gui", "cli,scripting"), ("xaos-headless", ""),
+                                      ("xaos-headless", "export"), ("xaos-headless", "scripting")):
+                run("cargo", "check", "--locked", "-p", package, "--no-default-features",
+                    "--features", features)
+            if dependencies("xaos-core") != {"xaos-core"}:
+                sys.exit("xaos-core must not have native dependencies")
+            if found := dependencies("xaos-headless", "--target", "all") & NOT_HEADLESS:
+                sys.exit(f"xaos-headless must not depend on {', '.join(sorted(found))}")
         run("cargo", "test", "--locked", "--workspace", *rest)
         if task == "check":
             run("cargo", "test", "--locked", *EXTRA_FORMATS, "--test", "export")
