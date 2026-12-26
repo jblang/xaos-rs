@@ -101,7 +101,7 @@ A worker alone isn't enough, because it could still use the network and the site
 - **Seeking and the time estimate:** the worker replays the script by itself and sends only the resulting scene.
 - **Endless loops:** terminate a worker that doesn't answer in time. Memory use can't be limited this way.
 - **Repeatable replays:** replace `Date`, `Math.random` and timers in the worker with versions that follow the virtual clock.
-- **To settle:** which change wins when the user moves the view while a script runs.
+- **The script controls the view while it runs**, as on [desktop](../user-guide.md#interactive-controls). The studio blocks view changes, apart from the gaps in [loose end 27](loose-ends.md#27-some-controls-still-move-the-view-while-a-script-runs), so the worker's copy of the scene can't disagree with it about the view. Settings that stay available, such as palettes, are sent to the worker.
 
 **Prototype first:** play, pause and seek one bundled tutorial in current Chrome, Firefox and Safari. Then stop an endless loop, and confirm that a script fails to use the network and storage. The least certain part is starting a worker from an anonymous frame in Safari.
 
