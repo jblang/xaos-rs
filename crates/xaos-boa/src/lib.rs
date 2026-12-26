@@ -19,6 +19,9 @@
 //! Sandboxed `boa_engine` (ES2023+) runtime bound to [`VirtualClock`] and
 //! [`ScriptHost`] with deterministic Promises, loop/recursion/stack limits, and
 //! `AtomicBool` cancellation.
+//!
+//! This crate depends only on `xaos-core` and Boa. The application passes what else scripts need,
+//! such as translations and bundled tutorials, as [`Resources`].
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -42,8 +45,6 @@ use xaos_core::scripting::{
 };
 use xaos_core::viewport::Viewport;
 
-use crate::i18n::{translate_caption, Localizer};
-
 mod api;
 
 const MAX_LOG_ENTRIES: usize = 500;
@@ -56,7 +57,29 @@ const MAX_DATA_ENTRIES: u64 = 4096;
 const MAX_DRY_RUN_EVENTS: usize = 20_000;
 const MAX_DRY_RUN_DURATION_SECS: f64 = 3600.0;
 /// The longest tutorial takes about 50 ms, but far more in a debug build among other tests.
-const MAX_DRY_RUN_MILLIS: u64 = if cfg!(test) { 20_000 } else { 500 };
+const MAX_DRY_RUN_MILLIS: u64 = if cfg!(debug_assertions) { 20_000 } else { 500 };
+
+/// What scripts can use from the application that runs them.
+#[derive(Clone, Copy)]
+pub struct Resources {
+    /// Translates an English caption to a locale, or returns it unchanged.
+    pub translate: for<'a> fn(locale: &str, english: &'a str) -> &'a str,
+    /// Finds the script that `playTutorial` names.
+    pub find_script: fn(path: &str) -> Option<&'static str>,
+}
+
+/// No translations and no tutorials.
+impl Default for Resources {
+    fn default() -> Self {
+        fn untranslated<'a>(_locale: &str, english: &'a str) -> &'a str {
+            english
+        }
+        Self {
+            translate: untranslated,
+            find_script: |_| None,
+        }
+    }
+}
 
 /// Scripts run as the body of an async function, so that they can use `await` anywhere.
 fn as_async_call(source: &str) -> String {
@@ -65,14 +88,20 @@ fn as_async_call(source: &str) -> String {
 
 /// Fast event-driven dry-run computing the exact virtual-clock duration of a finite script.
 /// Returns `None` for open-ended/infinite scripts, errors, or scripts exceeding the event/time cap.
-fn estimate_script_duration(source: &str, localizer: &Localizer, offline: bool) -> Option<f64> {
+fn estimate_script_duration(
+    source: &str,
+    resources: Resources,
+    locale: &str,
+    offline: bool,
+) -> Option<f64> {
     let cancel_flag = Arc::new(AtomicBool::new(false));
     let bridge = Rc::new(RefCell::new(BridgeState::new(
+        resources,
         cancel_flag,
         Rc::new(RefCell::new(Vec::new())),
         false,
     )));
-    bridge.borrow_mut().cached_locale = localizer.active_locale().to_string();
+    bridge.borrow_mut().cached_locale = locale.to_string();
 
     let mut ctx = build_sandboxed_context_with_clock(offline.then(|| Rc::clone(&bridge))).ok()?;
     let wrapped = as_async_call(source);
@@ -153,6 +182,7 @@ enum HostOp {
 }
 
 struct BridgeState {
+    resources: Resources,
     clock: VirtualClock,
     pending_resolvers: HashMap<WaitHandle, ResolvingFunctions>,
     /// The number of the latest caption at each position.
@@ -176,8 +206,14 @@ struct BridgeState {
 }
 
 impl BridgeState {
-    fn new(cancel_flag: Arc<AtomicBool>, logs: Rc<RefCell<Vec<String>>>, is_repl: bool) -> Self {
+    fn new(
+        resources: Resources,
+        cancel_flag: Arc<AtomicBool>,
+        logs: Rc<RefCell<Vec<String>>>,
+        is_repl: bool,
+    ) -> Self {
         Self {
+            resources,
             clock: VirtualClock::new(),
             pending_resolvers: HashMap::new(),
             captions: [0; 3],
@@ -268,7 +304,7 @@ impl BridgeState {
         self.replayed_ops = self.queued_ops.len();
     }
 
-    fn sync_from_host(&mut self, host: &SessionScriptHost<'_>, localizer: &Localizer) {
+    fn sync_from_host(&mut self, host: &SessionScriptHost<'_>, locale: &str) {
         self.cache_session(host);
         self.cached_lines.clear();
         let mut max_id = 0u32;
@@ -279,9 +315,8 @@ impl BridgeState {
         if max_id >= self.next_line_id {
             self.next_line_id = max_id.saturating_add(1);
         }
-        let code = localizer.active_locale();
-        if self.cached_locale != code {
-            self.cached_locale = code.to_string();
+        if self.cached_locale != locale {
+            self.cached_locale = locale.to_string();
         }
     }
 
@@ -525,7 +560,7 @@ fn lookup_dict_string(
 fn localized_text(val: &JsValue, ctx: &mut Context) -> JsResult<String> {
     if val.is_string() {
         let text = val.to_string(ctx)?.to_std_string_escaped();
-        return with_bridge(|b| Ok(translate_caption(&b.cached_locale, &text).to_string()));
+        return with_bridge(|b| Ok((b.resources.translate)(&b.cached_locale, &text).to_string()));
     }
     if let Some(obj) = val.as_object().filter(|obj| !obj.is_callable()) {
         let locale = with_bridge(|b| Ok(b.cached_locale.clone()))?;
@@ -675,6 +710,7 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
 /// Sandboxed `boa_engine` script runner supporting async/await virtual-clock
 /// animations, live REPL evaluation, pause/resume, speed control, and seeking.
 pub struct BoaScriptRuntime {
+    resources: Resources,
     script_ctx: Option<Context>,
     repl_ctx: Context,
     bridge: Rc<RefCell<BridgeState>>,
@@ -692,24 +728,27 @@ pub struct BoaScriptRuntime {
 
 impl Default for BoaScriptRuntime {
     fn default() -> Self {
-        Self::new()
+        Self::new(Resources::default())
     }
 }
 
 impl BoaScriptRuntime {
-    pub fn new() -> Self {
+    pub fn new(resources: Resources) -> Self {
         let cancel_flag = Arc::new(AtomicBool::new(false));
         let logs = Rc::new(RefCell::new(Vec::new()));
         let repl_ctx = build_sandboxed_context().expect("sandboxed Boa REPL context must build");
         Self {
+            resources,
             script_ctx: None,
             repl_ctx,
             bridge: Rc::new(RefCell::new(BridgeState::new(
+                resources,
                 Arc::clone(&cancel_flag),
                 Rc::clone(&logs),
                 false,
             ))),
             repl_bridge: Rc::new(RefCell::new(BridgeState::new(
+                resources,
                 Arc::clone(&cancel_flag),
                 Rc::clone(&logs),
                 true,
@@ -727,8 +766,8 @@ impl BoaScriptRuntime {
     }
 
     /// Uses seeded randomness and virtual Date time for repeatable offline renders.
-    pub fn for_offline() -> Self {
-        Self { offline: true, ..Self::new() }
+    pub fn for_offline(resources: Resources) -> Self {
+        Self { offline: true, ..Self::new(resources) }
     }
 
     #[inline]
@@ -776,6 +815,11 @@ impl BoaScriptRuntime {
 
     pub fn logs(&self) -> Vec<String> {
         self.logs.borrow().clone()
+    }
+
+    /// Seconds of script time until the next wait or morph ends, or `None` without one.
+    pub fn next_event_dt(&self) -> Option<f64> {
+        self.bridge.borrow().clock.next_event_dt()
     }
 
     /// Adds a line to the console.
@@ -829,10 +873,10 @@ impl BoaScriptRuntime {
         source: impl Into<String>,
         session: &mut SessionController,
         overlay: &mut OverlayScene,
-        localizer: &Localizer,
+        locale: &str,
     ) -> Result<(), String> {
         self.initial_state = Some(session.snapshot());
-        self.load_script_inner(title, source, session, overlay, localizer, true)
+        self.load_script_inner(title, source, session, overlay, locale, true)
     }
 
     fn load_script_inner(
@@ -841,7 +885,7 @@ impl BoaScriptRuntime {
         source: impl Into<String>,
         session: &mut SessionController,
         overlay: &mut OverlayScene,
-        localizer: &Localizer,
+        locale: &str,
         recompute_duration: bool,
     ) -> Result<(), String> {
         let title_s = title.into();
@@ -864,7 +908,7 @@ impl BoaScriptRuntime {
             // Turns from before the script aren't its business.
             session.forget_turns();
             let host = SessionScriptHost::new(session, overlay);
-            b.sync_from_host(&host, localizer);
+            b.sync_from_host(&host, locale);
         }
 
         let wrapped = as_async_call(&src_s);
@@ -917,7 +961,7 @@ impl BoaScriptRuntime {
         };
         if recompute_duration {
             self.total_duration_secs = if has_work {
-                estimate_script_duration(&src_s, localizer, self.offline)
+                estimate_script_duration(&src_s, self.resources, locale, self.offline)
             } else {
                 Some(0.0)
             };
@@ -934,7 +978,7 @@ impl BoaScriptRuntime {
         &mut self,
         session: &mut SessionController,
         overlay: &mut OverlayScene,
-        localizer: &Localizer,
+        locale: &str,
     ) -> Result<(), String> {
         let Some((title, src)) = self.active_script.clone() else {
             return Ok(());
@@ -942,7 +986,7 @@ impl BoaScriptRuntime {
         if let Some(ref st) = self.initial_state {
             session.restore_state(st.clone());
         }
-        self.load_script_inner(title, src, session, overlay, localizer, false)
+        self.load_script_inner(title, src, session, overlay, locale, false)
     }
 
     /// Deterministic fast-forward event-driven seek from `t = 0` to `target_secs`.
@@ -951,12 +995,12 @@ impl BoaScriptRuntime {
         target_secs: f64,
         session: &mut SessionController,
         overlay: &mut OverlayScene,
-        localizer: &Localizer,
+        locale: &str,
     ) -> Result<(), String> {
         let target = target_secs.max(0.0);
         let speed = self.speed();
         let paused = self.is_paused();
-        self.restart(session, overlay, localizer)?;
+        self.restart(session, overlay, locale)?;
         self.set_speed(1.0);
         let mut zero_dt_streak = 0usize;
         for _ in 0..MAX_DRY_RUN_EVENTS {
@@ -983,7 +1027,7 @@ impl BoaScriptRuntime {
             if step > 0.0 {
                 session.advance_continuous_effects(step);
             }
-            if !self.tick(step, session, overlay, localizer, true) {
+            if !self.tick(step, session, overlay, locale, true) {
                 break;
             }
         }
@@ -1004,7 +1048,7 @@ impl BoaScriptRuntime {
         dt_secs: f64,
         session: &mut SessionController,
         overlay: &mut OverlayScene,
-        localizer: &Localizer,
+        locale: &str,
         mut render_complete: bool,
     ) -> bool {
         /// Keeps a script that never waits from blocking the frame.
@@ -1023,14 +1067,14 @@ impl BoaScriptRuntime {
             let Some(step) = next.filter(|&dt| dt > 0.0 && dt < left) else {
                 break;
             };
-            if !self.advance(step, session, overlay, localizer, render_complete) {
+            if !self.advance(step, session, overlay, locale, render_complete) {
                 return false;
             }
             // Rendering hasn't caught up with what the script did since.
             render_complete = false;
             left -= step;
         }
-        self.advance(left, session, overlay, localizer, render_complete)
+        self.advance(left, session, overlay, locale, render_complete)
     }
 
     fn advance(
@@ -1038,7 +1082,7 @@ impl BoaScriptRuntime {
         dt_secs: f64,
         session: &mut SessionController,
         overlay: &mut OverlayScene,
-        localizer: &Localizer,
+        locale: &str,
         render_complete: bool,
     ) -> bool {
         if !self.running {
@@ -1054,7 +1098,7 @@ impl BoaScriptRuntime {
             let mut host = SessionScriptHost::new(session, overlay);
             // Continuing the script has to see where this step's morphs ended.
             let completed = b.clock.tick(dt_secs, &mut host, render_complete);
-            b.sync_from_host(&host, localizer);
+            b.sync_from_host(&host, locale);
             completed
         };
 
@@ -1114,13 +1158,13 @@ impl BoaScriptRuntime {
         code: &str,
         session: &mut SessionController,
         overlay: &mut OverlayScene,
-        localizer: &Localizer,
+        locale: &str,
     ) -> Result<String, String> {
         self.cancel_flag.store(false, Ordering::Release);
         {
             let mut b = self.repl_bridge.borrow_mut();
             let host = SessionScriptHost::new(session, overlay);
-            b.sync_from_host(&host, localizer);
+            b.sync_from_host(&host, locale);
             b.push_log(format!("> {code}"));
         }
 
@@ -1202,15 +1246,15 @@ mod tests {
     use super::*;
     use xaos_core::fractal::{Formula, FormulaId};
     use xaos_core::nav::SessionState;
-    use xaos_core::palette::{OutColorMode, TrueColorMode};
+    use xaos_core::palette::TrueColorMode;
     use xaos_core::scripting::SessionRecorder;
 
     #[test]
     fn boa_async_morph_view_pause_speed_and_determinism() {
-        let mut rt = BoaScriptRuntime::new();
+        let mut rt = BoaScriptRuntime::default();
         let mut session = SessionController::new();
         let mut overlay = OverlayScene::new();
-        let loc = Localizer::for_locale("en-US");
+        let loc = "en-US";
 
         let script = r#"
             xaos.selectFormula("mandel");
@@ -1222,24 +1266,24 @@ mod tests {
             console.log("morph done");
         "#;
 
-        rt.load_script("morph_test", script, &mut session, &mut overlay, &loc)
+        rt.load_script("morph_test", script, &mut session, &mut overlay, loc)
             .expect("script loads");
         assert!(rt.is_running());
 
         for _ in 0..120 {
-            assert!(rt.tick(1.0 / 60.0, &mut session, &mut overlay, &loc, true));
+            assert!(rt.tick(1.0 / 60.0, &mut session, &mut overlay, loc, true));
         }
         let expected_mid = 2.0_f64 * (1e-12_f64 / 2.0_f64).sqrt();
         assert!((session.viewport().span_x - expected_mid).abs() / expected_mid < 1e-6);
 
         rt.pause();
         let frozen = session.viewport().span_x;
-        rt.tick(1.0, &mut session, &mut overlay, &loc, true);
+        rt.tick(1.0, &mut session, &mut overlay, loc, true);
         assert_eq!(session.viewport().span_x, frozen);
 
         rt.resume();
         rt.set_speed(2.0);
-        let still_running = rt.tick(1.0, &mut session, &mut overlay, &loc, true);
+        let still_running = rt.tick(1.0, &mut session, &mut overlay, loc, true);
         assert!(!still_running);
         assert!((session.viewport().span_x - 1e-12).abs() < 1e-22);
         assert!(rt.logs().iter().any(|l| l.contains("morph done")));
@@ -1247,19 +1291,19 @@ mod tests {
 
     #[test]
     fn boa_sandbox_blocks_infinite_loop_and_host_io() {
-        let mut rt = BoaScriptRuntime::new();
+        let mut rt = BoaScriptRuntime::default();
         let mut session = SessionController::new();
         let mut overlay = OverlayScene::new();
-        let loc = Localizer::for_locale("en-US");
+        let loc = "en-US";
 
-        let err = rt.eval_repl("while (true) {}", &mut session, &mut overlay, &loc);
+        let err = rt.eval_repl("while (true) {}", &mut session, &mut overlay, loc);
         assert!(err.is_err(), "infinite loop must be aborted by runtime limit");
 
         let no_fs = rt.eval_repl(
             "typeof require === 'undefined' && typeof process === 'undefined' && typeof Deno === 'undefined'",
             &mut session,
             &mut overlay,
-            &loc,
+            loc,
         );
         assert_eq!(no_fs.as_deref(), Ok("true"));
     }
@@ -1281,14 +1325,14 @@ mod tests {
         rec.record_snapshot(1.0, &target, false);
         let js = rec.stop();
 
-        let mut rt = BoaScriptRuntime::new();
+        let mut rt = BoaScriptRuntime::default();
         let mut session = SessionController::new();
         let mut overlay = OverlayScene::new();
-        let loc = Localizer::for_locale("en-US");
-        rt.load_script("recorded", &js, &mut session, &mut overlay, &loc)
+        let loc = "en-US";
+        rt.load_script("recorded", &js, &mut session, &mut overlay, loc)
             .expect("recorded JS loads");
         for _ in 0..300 {
-            if !rt.tick(1.0 / 30.0, &mut session, &mut overlay, &loc, true) {
+            if !rt.tick(1.0 / 30.0, &mut session, &mut overlay, loc, true) {
                 break;
             }
         }
@@ -1319,36 +1363,42 @@ mod tests {
 
     #[test]
     fn boa_localized_subtitles_and_line_morph() {
-        let mut rt = BoaScriptRuntime::new();
+        let mut rt = BoaScriptRuntime::new(Resources {
+            translate: |locale, english| match (locale, english) {
+                ("es", "Hello") => "Hola",
+                _ => english,
+            },
+            ..Resources::default()
+        });
         let mut session = SessionController::new();
         let mut overlay = OverlayScene::new();
-        let loc = Localizer::for_locale("es");
+        let loc = "es";
 
         let script = r#"
-            overlay.setCaption("Undoubtedly the most famous fractal is..");
+            overlay.setCaption("Hello");
             const ln = overlay.addLine({ from: { x: 0.1, y: 0.1 }, to: { x: 0.3, y: 0.3 }, alpha: 1.0 });
             await ln.morphTo({ from: { x: 0.5, y: 0.5 }, to: { x: 0.9, y: 0.9 }, alpha: 0.0 }, { duration: 1.0, easing: "linear" });
         "#;
-        rt.load_script("sub_line", script, &mut session, &mut overlay, &loc)
+        rt.load_script("sub_line", script, &mut session, &mut overlay, loc)
             .expect("loads");
         assert_eq!(overlay.subtitles.len(), 1);
-        assert_eq!(overlay.subtitles[0].text, "Sin lugar a dudas el fractal\nmás famoso es...");
+        assert_eq!(overlay.subtitles[0].text, "Hola");
         assert_eq!(overlay.lines.len(), 1);
         assert_eq!(overlay.lines[0].color, parse_hex_color("#f5f7fc"), "white by default");
 
-        rt.tick(0.5, &mut session, &mut overlay, &loc, true);
+        rt.tick(0.5, &mut session, &mut overlay, loc, true);
         assert!((overlay.lines[0].alpha - 0.5).abs() < 1e-4);
-        rt.tick(0.5, &mut session, &mut overlay, &loc, true);
+        rt.tick(0.5, &mut session, &mut overlay, loc, true);
         assert!(!rt.is_running());
         assert!((overlay.lines[0].alpha - 0.0).abs() < 1e-4);
     }
 
     #[test]
     fn boa_screen_blanking_low_iters_wait_complete_parallel_morph_and_caption() {
-        let mut rt = BoaScriptRuntime::new();
+        let mut rt = BoaScriptRuntime::default();
         let mut session = SessionController::new();
         let mut overlay = OverlayScene::new();
-        let loc = Localizer::for_locale("en-US");
+        let loc = "en-US";
 
         let script = r#"
             overlay.hideFractal();
@@ -1367,24 +1417,24 @@ mod tests {
             await overlay.showCaption("123456789012345", { position: "center" });
         "#;
 
-        rt.load_script("parity", script, &mut session, &mut overlay, &loc)
+        rt.load_script("parity", script, &mut session, &mut overlay, loc)
             .expect("loads");
         assert!(overlay.screen_blanked);
         assert_eq!(session.effective_max_iterations(), 7);
 
         // waitComplete must stay blocked while render_complete is false.
-        assert!(rt.tick(0.2, &mut session, &mut overlay, &loc, false));
+        assert!(rt.tick(0.2, &mut session, &mut overlay, loc, false));
         assert!(overlay.screen_blanked);
         assert_eq!(session.effective_max_iterations(), 7);
 
         // Once render completes, script advances past waitComplete and starts parallel morph.
-        assert!(rt.tick(0.1, &mut session, &mut overlay, &loc, true));
+        assert!(rt.tick(0.1, &mut session, &mut overlay, loc, true));
         assert!(!overlay.screen_blanked);
         assert_eq!(session.effective_max_iterations(), 14);
         assert_eq!(overlay.lines.len(), 2);
 
         // At t = 0.5s into parallel morph, both lines are halfway simultaneously.
-        assert!(rt.tick(0.5, &mut session, &mut overlay, &loc, true));
+        assert!(rt.tick(0.5, &mut session, &mut overlay, loc, true));
         match (&overlay.lines[0].start, &overlay.lines[1].start) {
             (OverlayPoint::Scaled { y: y0, .. }, OverlayPoint::Scaled { y: y1, .. }) => {
                 assert!((y0 - 0.25).abs() < 1e-4, "expected line a y=0.25, got {y0}");
@@ -1394,44 +1444,44 @@ mod tests {
         }
 
         // Complete the morph -> shows the caption for 0.5 + 15 / 15 = 1.5s.
-        assert!(rt.tick(0.5, &mut session, &mut overlay, &loc, true));
-        assert!(rt.tick(1.0, &mut session, &mut overlay, &loc, true));
-        assert!(!rt.tick(0.5, &mut session, &mut overlay, &loc, true));
+        assert!(rt.tick(0.5, &mut session, &mut overlay, loc, true));
+        assert!(rt.tick(1.0, &mut session, &mut overlay, loc, true));
+        assert!(!rt.tick(0.5, &mut session, &mut overlay, loc, true));
     }
 
     #[test]
     fn boa_julia_mode_preserves_viewport_and_reports_animating_view() {
-        let mut rt = BoaScriptRuntime::new();
+        let mut rt = BoaScriptRuntime::default();
         let mut session = SessionController::new();
         let mut overlay = OverlayScene::new();
-        let loc = Localizer::for_locale("en-US");
+        let loc = "en-US";
 
         let script = r#"
             xaos.setView({ x: "-0.563733", y: "-0.642253", span: 0.0193372 });
             xaos.setJulia({ re: "-0.563733", im: "-0.642253" });
             await xaos.morphView({ x: "0", y: "0", span: 2.5 }, { duration: 2.0, easing: "linear" });
         "#;
-        rt.load_script("julia_preserve", script, &mut session, &mut overlay, &loc)
+        rt.load_script("julia_preserve", script, &mut session, &mut overlay, loc)
             .expect("loads");
         assert!(session.state().mode.is_julia());
         assert!((session.viewport().span_x - 0.0193372).abs() < 1e-7);
         assert!(rt.is_animating_view(), "must report animating during morphView");
 
-        rt.tick(1.0, &mut session, &mut overlay, &loc, true);
+        rt.tick(1.0, &mut session, &mut overlay, loc, true);
         assert!(rt.is_animating_view());
         assert!(session.viewport().span_x > 0.05 && session.viewport().span_x < 2.0);
 
-        assert!(!rt.tick(1.0, &mut session, &mut overlay, &loc, true));
+        assert!(!rt.tick(1.0, &mut session, &mut overlay, loc, true));
         assert!(!rt.is_animating_view());
         assert!((session.viewport().span_x - 2.5).abs() < 1e-6);
     }
 
     #[test]
     fn boa_total_duration_and_event_driven_seek() {
-        let mut rt = BoaScriptRuntime::new();
+        let mut rt = BoaScriptRuntime::default();
         let mut session = SessionController::new();
         let mut overlay = OverlayScene::new();
-        let loc = Localizer::for_locale("en-US");
+        let loc = "en-US";
 
         // 2.0 + max(1.5, 3.0) + (0.5 + 15/15) = 6.5s
         let finite_script = r#"
@@ -1442,67 +1492,21 @@ mod tests {
             ]);
             await overlay.showCaption("123456789012345");
         "#;
-        rt.load_script("dur_test", finite_script, &mut session, &mut overlay, &loc)
+        rt.load_script("dur_test", finite_script, &mut session, &mut overlay, loc)
             .expect("loads");
         let dur = rt.total_duration_secs().expect("finite duration");
         assert!((dur - 6.5).abs() < 1e-6, "expected 6.5s, got {dur}");
 
         // Seek to exact midpoint of the morph (t = 2.75s -> halfway through 1.5s morph).
-        rt.seek(2.75, &mut session, &mut overlay, &loc)
+        rt.seek(2.75, &mut session, &mut overlay, loc)
             .expect("seek succeeds");
         assert!((rt.elapsed_secs() - 2.75).abs() < 1e-6);
 
         // Open-ended loop must report None duration.
         let inf_script = "while (true) { await sleep(1.0); }";
-        rt.load_script("inf_test", inf_script, &mut session, &mut overlay, &loc)
+        rt.load_script("inf_test", inf_script, &mut session, &mut overlay, loc)
             .expect("loads");
         assert_eq!(rt.total_duration_secs(), None);
-
-        // Bundled intro tutorial must report a finite positive duration and seek cleanly.
-        let intro = crate::tutorials::find_tutorial("intro").expect("intro");
-        rt.load_script(intro.title, intro.script, &mut session, &mut overlay, &loc)
-            .expect("intro loads");
-        let intro_dur = rt.total_duration_secs().expect("intro has finite duration");
-        assert!(intro_dur > 30.0, "expected intro duration > 30s, got {intro_dur}");
-        let mid = intro_dur * 0.5;
-        rt.seek(mid, &mut session, &mut overlay, &loc)
-            .expect("intro seek succeeds");
-        assert!((rt.elapsed_secs() - mid).abs() < 1e-6);
-    }
-
-    #[test]
-    fn mset_scene_after_nat7_keeps_bailout_four_and_iter_plus_real() {
-        let mut rt = BoaScriptRuntime::new();
-        let mut session = SessionController::new();
-        let mut overlay = OverlayScene::new();
-        let loc = Localizer::for_locale("en-US");
-
-        let mset = crate::tutorials::find_tutorial("mset").expect("mset");
-        rt.load_script(mset.title, mset.script, &mut session, &mut overlay, &loc)
-            .expect("mset loads");
-        // Advance through the tutorial looking for the exact scene right after cat-nat7
-        // (view centered at 0.294490997, -0.0163372737 with max_iter = 144).
-        let mut saw_scene = false;
-        for _ in 0..400 {
-            rt.tick(0.5, &mut session, &mut overlay, &loc, true);
-            let st = session.state();
-            if st.calculation.manual_max_iterations == Some(144)
-                && (st.viewport.center_x.to_f64() - 0.294490997).abs() < 1e-6
-            {
-                assert_eq!(
-                    st.calculation.bailout_radius_sq, 4.0,
-                    "mset 1:51 scene must keep bailout=4.0"
-                );
-                assert_eq!(
-                    st.palette.coloring.out_mode,
-                    OutColorMode::IterPlusReal,
-                    "mset 1:51 scene must use iter+real"
-                );
-                saw_scene = true;
-                break;
-            }
-        }
-        assert!(saw_scene, "did not reach the mset scene after cat-nat7");
     }
 
     #[test]
@@ -1513,168 +1517,59 @@ mod tests {
         let dict_script = r#"
             overlay.setCaption({ en: "Hello", es: "Hola" });
         "#;
-        let en_loc = Localizer::for_locale("en-US");
-        let es_loc = Localizer::for_locale("es");
-        let tr_loc = Localizer::for_locale("tr");
+        let en_loc = "en-US";
+        let es_loc = "es";
+        let tr_loc = "tr";
 
-        let mut rt = BoaScriptRuntime::new();
-        rt.load_script("dict_en", dict_script, &mut session, &mut overlay, &en_loc)
+        let mut rt = BoaScriptRuntime::default();
+        rt.load_script("dict_en", dict_script, &mut session, &mut overlay, en_loc)
             .expect("en loads");
         assert_eq!(overlay.subtitles[0].text, "Hello");
 
-        rt.load_script("dict_es", dict_script, &mut session, &mut overlay, &es_loc)
+        rt.load_script("dict_es", dict_script, &mut session, &mut overlay, es_loc)
             .expect("es loads");
         assert_eq!(overlay.subtitles[0].text, "Hola");
 
-        rt.load_script("dict_tr", dict_script, &mut session, &mut overlay, &tr_loc)
+        rt.load_script("dict_tr", dict_script, &mut session, &mut overlay, tr_loc)
             .expect("tr loads");
         assert_eq!(overlay.subtitles[0].text, "Hello");
 
         let exact_script = r#"
             overlay.setCaption({ "en-US": "US", en: "Generic" });
         "#;
-        rt.load_script("exact_en_us", exact_script, &mut session, &mut overlay, &en_loc)
+        rt.load_script("exact_en_us", exact_script, &mut session, &mut overlay, en_loc)
             .expect("exact en-US loads");
         assert_eq!(overlay.subtitles[0].text, "US");
 
         let no_en_script = r#"
             overlay.setCaption({ hu: "Szia" });
         "#;
-        rt.load_script("no_en", no_en_script, &mut session, &mut overlay, &en_loc)
+        rt.load_script("no_en", no_en_script, &mut session, &mut overlay, en_loc)
             .expect("no-en dict loads");
         assert_eq!(overlay.subtitles[0].text, "Szia");
 
         let sleep_script = r#"
             await overlay.showCaption({ en: "Hi", es: "Hola mucho gusto amigo" });
         "#;
-        rt.load_script("sleep_en", sleep_script, &mut session, &mut overlay, &en_loc)
+        rt.load_script("sleep_en", sleep_script, &mut session, &mut overlay, en_loc)
             .expect("sleep en loads");
         let en_dur = rt.total_duration_secs().expect("en finite duration");
 
-        rt.load_script("sleep_es", sleep_script, &mut session, &mut overlay, &es_loc)
+        rt.load_script("sleep_es", sleep_script, &mut session, &mut overlay, es_loc)
             .expect("sleep es loads");
         let es_dur = rt.total_duration_secs().expect("es finite duration");
         assert!(
             es_dur > en_dur,
             "expected longer duration in es ({es_dur}) than en ({en_dur})"
         );
-
-        let mset = crate::tutorials::find_tutorial("mset").expect("mset");
-        rt.load_script(mset.title, mset.script, &mut session, &mut overlay, &en_loc)
-            .expect("mset loads in en-US");
-        assert_eq!(
-            overlay.subtitles[0].text,
-            "Undoubtedly the most famous fractal is.."
-        );
-        rt.load_script(mset.title, mset.script, &mut session, &mut overlay, &es_loc)
-            .expect("mset loads in es");
-        assert_eq!(
-            overlay.subtitles[0].text,
-            "Sin lugar a dudas el fractal\nmás famoso es..."
-        );
-    }
-
-    /// Plays a script to its end, pausing wherever it waits. Returns the captions it showed.
-    fn play_to_end(name: &str, script: &str) -> std::collections::BTreeSet<String> {
-        let loc = Localizer::for_locale("en-US");
-        let mut session = SessionController::new();
-        let mut overlay = OverlayScene::new();
-        let mut rt = BoaScriptRuntime::new();
-        rt.load_script(name, script, &mut session, &mut overlay, &loc)
-            .unwrap_or_else(|problem| panic!("{name}: {problem}"));
-        let mut captions = std::collections::BTreeSet::new();
-        loop {
-            captions.extend(overlay.subtitles.iter().map(|caption| caption.text.clone()));
-            let step = rt.bridge.borrow().clock.next_event_dt().unwrap_or(0.0);
-            if !rt.tick(step, &mut session, &mut overlay, &loc, true) {
-                break;
-            }
-        }
-        assert_eq!(rt.last_error(), None, "{name}");
-        captions
-    }
-
-    #[test]
-    fn tutorials_play_to_the_end_with_captions_in_every_language() {
-        use crate::i18n::{captions_for, SUPPORTED_LOCALES};
-        use std::collections::BTreeSet;
-
-        // Formulas and command listings read the same in every language.
-        let is_code = |text: &str| {
-            text.is_empty()
-                || text.starts_with("z=")
-                || text.starts_with("\nxaos.")
-                || (text.starts_with("z^") && !text.contains(' '))
-        };
-        let players: Vec<_> = crate::tutorials::tutorials()
-            .map(|tutorial| {
-                std::thread::spawn(|| play_to_end(tutorial.path, tutorial.script))
-            })
-            .collect();
-        let mut captions = BTreeSet::new();
-        for player in players {
-            captions.extend(player.join().unwrap());
-        }
-        captions.retain(|text| !is_code(text));
-        assert!(captions.len() > 350, "only {} captions found", captions.len());
-
-        for info in SUPPORTED_LOCALES.iter().filter(|info| info.code != "en-US") {
-            let translated: BTreeSet<_> = captions_for(info.code).keys().cloned().collect();
-            let missing: Vec<_> = captions.difference(&translated).collect();
-            assert!(missing.is_empty(), "{} lacks captions: {missing:?}", info.code);
-            let unused: Vec<_> = translated.difference(&captions).collect();
-            assert!(unused.is_empty(), "{} has unused captions: {unused:?}", info.code);
-        }
-
-        let mset = crate::tutorials::find_tutorial("mset").expect("mset");
-        let en_text = "Undoubtedly the most famous fractal is..";
-        for code in [
-            "ar", "bn", "he", "hi", "hy", "id", "is", "ja", "ko", "nl", "pl", "sk", "sr", "sv",
-            "tr", "uk", "vi", "zh", "zh-TW",
-        ] {
-            let mut rt = BoaScriptRuntime::new();
-            let mut session = SessionController::new();
-            let mut overlay = OverlayScene::new();
-            let loc = Localizer::for_locale(code);
-            rt.load_script(mset.title, mset.script, &mut session, &mut overlay, &loc)
-                .unwrap_or_else(|e| panic!("mset failed in {code}: {e}"));
-            assert_eq!(overlay.subtitles.len(), 1);
-            assert_ne!(
-                overlay.subtitles[0].text, en_text,
-                "mset first subtitle stayed English in locale {code}"
-            );
-        }
-
-        // Verify Traditional Chinese resolves distinctly from Simplified Chinese.
-        let mut rt = BoaScriptRuntime::new();
-        let mut session = SessionController::new();
-        let mut overlay_zh = OverlayScene::new();
-        let mut overlay_tw = OverlayScene::new();
-        rt.load_script(
-            mset.title,
-            mset.script,
-            &mut session,
-            &mut overlay_zh,
-            &Localizer::for_locale("zh"),
-        )
-        .expect("mset loads in zh");
-        rt.load_script(
-            mset.title,
-            mset.script,
-            &mut session,
-            &mut overlay_tw,
-            &Localizer::for_locale("zh-TW"),
-        )
-        .expect("mset loads in zh-TW");
-        assert_ne!(overlay_zh.subtitles[0].text, overlay_tw.subtitles[0].text);
     }
 
     #[test]
     fn boa_repl_isolated_from_script_and_async_errors_reported() {
-        let mut rt = BoaScriptRuntime::new();
+        let mut rt = BoaScriptRuntime::default();
         let mut session = SessionController::new();
         let mut overlay = OverlayScene::new();
-        let loc = Localizer::for_locale("en-US");
+        let loc = "en-US";
 
         // Async script throw on startup returns Err and populates last_error.
         let err = rt.load_script(
@@ -1682,7 +1577,7 @@ mod tests {
             "throw new Error('startup boom');",
             &mut session,
             &mut overlay,
-            &loc,
+            loc,
         );
         assert!(err.is_err());
         assert!(rt.last_error().is_some_and(|e| e.contains("startup boom")));
@@ -1693,18 +1588,18 @@ mod tests {
             "await sleep(0.2); throw new Error('later boom');",
             &mut session,
             &mut overlay,
-            &loc,
+            loc,
         )
         .expect("loads before deferred throw");
         assert!(rt.is_running());
 
         // REPL await sleep(0.1) while script is active must not corrupt/leak into script bridge.
-        let repl_res = rt.eval_repl("await sleep(0.1)", &mut session, &mut overlay, &loc);
+        let repl_res = rt.eval_repl("await sleep(0.1)", &mut session, &mut overlay, loc);
         assert!(repl_res.is_err());
         assert!(rt.is_running());
 
         // Advance active script to the deferred throw.
-        let still = rt.tick(0.25, &mut session, &mut overlay, &loc, true);
+        let still = rt.tick(0.25, &mut session, &mut overlay, loc, true);
         assert!(!still);
         assert!(rt.last_error().is_some_and(|e| e.contains("later boom")));
 
@@ -1714,10 +1609,10 @@ mod tests {
             "const l = overlay.addLine({ from: { x: 0.2, y: 0.3 }, to: { x: 0.8, y: 0.7 } }); await l.morphTo({ alpha: 0 }, { duration: 0.2 });",
             &mut session,
             &mut overlay,
-            &loc,
+            loc,
         )
         .expect("loads partial morph");
-        rt.tick(0.2, &mut session, &mut overlay, &loc, true);
+        rt.tick(0.2, &mut session, &mut overlay, loc, true);
         assert_eq!(overlay.lines.len(), 1);
         assert!((overlay.lines[0].alpha).abs() < 1e-5);
         match (&overlay.lines[0].start, &overlay.lines[0].end) {
@@ -1737,8 +1632,8 @@ mod tests {
         let mut session = SessionController::new();
         session.set_palette_preset(2);
         let mut overlay = OverlayScene::new();
-        let loc = Localizer::for_locale("en-US");
-        let mut rt = BoaScriptRuntime::new();
+        let loc = "en-US";
+        let mut rt = BoaScriptRuntime::default();
 
         rt.load_script(
             "intraturn-and-seek",
@@ -1752,24 +1647,24 @@ mod tests {
             "#,
             &mut session,
             &mut overlay,
-            &loc,
+            loc,
         )
         .expect("loads script");
         assert!(session.state().palette.xaos_c256);
         assert!(session.state().palette.cycle_enabled);
         let p0 = session.state().palette.phase;
 
-        rt.seek(1.5, &mut session, &mut overlay, &loc).expect("seeks cleanly");
+        rt.seek(1.5, &mut session, &mut overlay, loc).expect("seeks cleanly");
         assert!(session.state().palette.xaos_c256);
         assert_ne!(session.state().palette.phase, p0, "seek must advance palette cycling");
     }
 
     fn run(script: &str, session: &mut SessionController) -> Result<(), String> {
-        let loc = Localizer::for_locale("en-US");
+        let loc = "en-US";
         let mut overlay = OverlayScene::new();
-        let mut rt = BoaScriptRuntime::new();
-        rt.load_script("test", script, session, &mut overlay, &loc)?;
-        while rt.tick(0.05, session, &mut overlay, &loc, true) {}
+        let mut rt = BoaScriptRuntime::default();
+        rt.load_script("test", script, session, &mut overlay, loc)?;
+        while rt.tick(0.05, session, &mut overlay, loc, true) {}
         rt.last_error().map_or(Ok(()), |problem| Err(problem.to_string()))
     }
 
@@ -1858,17 +1753,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_saved_position_gives_the_same_state_in_a_script() {
-        let mut session = SessionController::new();
-        for example in crate::bundled_assets::BUNDLED_EXAMPLES.iter().step_by(20) {
-            let position = SceneFile::from_json(example.content).unwrap();
-            run(&format!("xaos.setScene({});", example.content), &mut session).unwrap();
-            let found = SceneFile::from_session_state(session.snapshot(), position.meta.clone());
-            assert_eq!(found.to_json(), position.to_json(), "{}", example.id);
-        }
-    }
-
     /// Runs `script` with a `check(found, expected)` function.
     fn run_checks(script: &str) -> SessionController {
         let mut session = SessionController::new();
@@ -1928,13 +1812,13 @@ mod tests {
         for fps in [10.0, 30.0, 60.0] {
             let mut session = SessionController::new();
             let mut overlay = OverlayScene::new();
-            let loc = Localizer::for_locale("en-US");
-            let mut rt = BoaScriptRuntime::new();
+            let loc = "en-US";
+            let mut rt = BoaScriptRuntime::default();
             let script = "for (let i = 0; i < 100; i++) await sleep(0.02);";
-            rt.load_script("waits", script, &mut session, &mut overlay, &loc)
+            rt.load_script("waits", script, &mut session, &mut overlay, loc)
                 .unwrap();
             let mut frames = 1;
-            while rt.tick(1.0 / fps, &mut session, &mut overlay, &loc, true) {
+            while rt.tick(1.0 / fps, &mut session, &mut overlay, loc, true) {
                 frames += 1;
             }
             let time = f64::from(frames) / fps;
@@ -2007,9 +1891,9 @@ mod tests {
 
     #[test]
     fn captions_leave_when_they_have_been_read_unless_replaced() {
-        let loc = Localizer::for_locale("en-US");
+        let loc = "en-US";
         let (mut session, mut overlay) = (SessionController::new(), OverlayScene::new());
-        let mut rt = BoaScriptRuntime::new();
+        let mut rt = BoaScriptRuntime::default();
         rt.load_script(
             "captions",
             r##"
@@ -2024,7 +1908,7 @@ mod tests {
             "##,
             &mut session,
             &mut overlay,
-            &loc,
+            loc,
         )
         .unwrap();
         let mut seen: Vec<Vec<String>> = Vec::new();
@@ -2033,7 +1917,7 @@ mod tests {
             if seen.last() != Some(&now) {
                 seen.push(now);
             }
-            if !rt.tick(0.1, &mut session, &mut overlay, &loc, true) {
+            if !rt.tick(0.1, &mut session, &mut overlay, loc, true) {
                 break;
             }
         }
@@ -2069,49 +1953,15 @@ mod tests {
     }
 
     #[test]
-    fn a_script_can_play_a_tutorial() {
-        let mut session = SessionController::new();
-        run(
-            r#"
-            await playTutorial("shared/incoloring");
-            if (xaos.getScene().coloring.inside !== "sinre2im2") throw new Error("too early");
-            xaos.setPlane("lambda");
-            "#,
-            &mut session,
-        )
-        .unwrap();
-        assert_eq!(session.state().plane, xaos_core::fractal::PlaneTransform::Lambda);
-
-        let problem = run("await playTutorial('missing');", &mut session).unwrap_err();
-        assert!(problem.contains("There is no tutorial \"missing\""), "{problem}");
-    }
-
-    #[test]
-    fn playlists_have_a_length_and_can_seek() {
-        let loc = Localizer::for_locale("en-US");
-        let mut session = SessionController::new();
-        let mut overlay = OverlayScene::new();
-        let mut rt = BoaScriptRuntime::new();
-        let list = crate::tutorials::find_tutorial("fmath").unwrap();
-        rt.load_script(list.title, list.script, &mut session, &mut overlay, &loc)
-            .unwrap();
-        let length = rt.total_duration_secs().unwrap();
-        rt.seek(length - 1.0, &mut session, &mut overlay, &loc)
-            .unwrap();
-        assert!((rt.elapsed_secs() - (length - 1.0)).abs() < 1e-6);
-        assert!(overlay.subtitles[0].text.starts_with("So many calculations"));
-    }
-
-    #[test]
     fn rotations_turn_as_far_as_in_xaos() {
-        let loc = Localizer::for_locale("en-US");
+        let loc = "en-US";
         // The start angle, the target and the angle halfway there.
         for (start, end, halfway) in [
             (200.0, 230.0, 215.0),
             (-170.0, 170.0, 0.0),
             (0.0, 720.0, 360.0),
         ] {
-            let mut rt = BoaScriptRuntime::new();
+            let mut rt = BoaScriptRuntime::default();
             let mut session = SessionController::new();
             let mut overlay = OverlayScene::new();
             let script = format!(
@@ -2122,11 +1972,11 @@ mod tests {
                  console.log(Math.round(xaos.getScene().rotation.angle));
                  await xaos.morphRotation({end} + 10, {{ duration: 1, easing: 'linear' }});"
             );
-            rt.load_script("turn", script, &mut session, &mut overlay, &loc)
+            rt.load_script("turn", script, &mut session, &mut overlay, loc)
                 .unwrap();
-            rt.tick(1.0, &mut session, &mut overlay, &loc, true);
+            rt.tick(1.0, &mut session, &mut overlay, loc, true);
             let mut angle_after = |dt| {
-                rt.tick(dt, &mut session, &mut overlay, &loc, true);
+                rt.tick(dt, &mut session, &mut overlay, loc, true);
                 session.unwrapped_angle_rad().to_degrees()
             };
             assert!(
@@ -2140,22 +1990,41 @@ mod tests {
 
     #[test]
     fn a_preview_ends_when_a_script_switches_to_a_julia_set() {
-        let mut rt = BoaScriptRuntime::new();
+        let mut rt = BoaScriptRuntime::default();
         let mut session = SessionController::new();
         let mut overlay = OverlayScene::new();
-        let loc = Localizer::for_locale("en-US");
+        let loc = "en-US";
         let script = "xaos.setJuliaPreview({ re: 0, im: 1 });
             await sleep(1);
             xaos.setScene({ julia: { re: 0, im: 1 } });
             await sleep(1);
             xaos.setScene({ julia: null });
             await sleep(1);";
-        rt.load_script("preview", script, &mut session, &mut overlay, &loc)
+        rt.load_script("preview", script, &mut session, &mut overlay, loc)
             .unwrap();
         assert_eq!(session.state().julia_explorer_mode, JuliaExplorerMode::Pip);
         for _ in 0..2 {
-            rt.tick(1.0, &mut session, &mut overlay, &loc, true);
+            rt.tick(1.0, &mut session, &mut overlay, loc, true);
             assert_eq!(session.state().julia_explorer_mode, JuliaExplorerMode::Off);
         }
+    }
+
+    #[test]
+    fn play_tutorial_runs_scripts_from_the_application() {
+        let mut session = SessionController::new();
+        let mut overlay = OverlayScene::new();
+        let mut rt = BoaScriptRuntime::new(Resources {
+            find_script: |path| (path == "part").then_some("await sleep(1); xaos.setPlane('mu');"),
+            ..Resources::default()
+        });
+        let script = "await playTutorial('part'); console.log(xaos.getScene().plane);";
+        rt.load_script("list", script, &mut session, &mut overlay, "en-US")
+            .unwrap();
+        assert_eq!(rt.total_duration_secs(), Some(1.0));
+        rt.tick(1.0, &mut session, &mut overlay, "en-US", true);
+        assert_eq!(rt.logs(), ["mu"]);
+
+        let problem = run("await playTutorial('part');", &mut session).unwrap_err();
+        assert!(problem.contains("There is no tutorial \"part\""), "{problem}");
     }
 }

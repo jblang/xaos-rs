@@ -1,9 +1,9 @@
 # Embeddable canvas
 
-- **Status:** Planned
+- **Status:** Partially completed (Boa has its own crate)
 - **XaoS references:** None. The original has no embedding API
 - **Dependencies:** [JavaScript scene format](complete/javascript-scene-format.md) (the API and scene dictionary), [browser platform](browser-platform.md) (cooperative rendering on WASM)
-- **Target modules:** `crates/xaos-core/src/{scripting,render}/`, new `crates/xaos-boa/` and `crates/xaos-canvas/`
+- **Target modules:** `crates/xaos-core/src/{scripting,render}/`, `crates/xaos-boa/`, new `crates/xaos-canvas/`
 
 ## Goal
 
@@ -40,14 +40,14 @@ These are the same calls as in scripts. A tutorial's code also runs in a page af
 
 ## Where the code is now
 
-Read on 2026-12-23:
+Read on 2026-12-23, and updated on 2026-12-25 when the script runtime moved to `xaos-boa`:
 
 | Part | Location | Tied to |
 | --- | --- | --- |
 | Clock, recorder and `ScriptHost` | [xaos-core/scripting](../../crates/xaos-core/src/scripting) | Nothing |
 | Render requests, frames and workers | [render_thread.rs](../../crates/xaos-desktop/src/gui/render_thread.rs) and its native and browser versions | Nothing, but they are in the desktop crate's GUI folder |
-| Queued commands and cached script state | `HostOp` and `BridgeState` in [boa_runtime.rs](../../crates/xaos-desktop/src/scripting/boa_runtime.rs) | Boa only through the list of waiting promises. Also uses the desktop translations |
-| Reading arguments and defining calls | The rest of the same file | Boa |
+| Queued commands and cached script state | `HostOp` and `BridgeState` in [xaos-boa](../../crates/xaos-boa/src/lib.rs) | Boa only through the list of waiting promises |
+| Reading arguments and defining calls | The rest of the same crate | Boa |
 | Turning session state into render requests | [app.rs](../../crates/xaos-desktop/src/gui/app.rs) | The studio application |
 | Mouse gestures | [tools.rs](../../crates/xaos-desktop/src/gui/tools.rs) | `egui` |
 
@@ -102,7 +102,9 @@ Settings, bookmarks and translations stay with the page. It can save scenes wher
 3. **Interface support:** add events, catalogs, undo, files and the other calls listed above. **Done when** a small example with its own formula menu, palette picker, undo and PNG download needs no Rust changes.
 4. **Package and documentation:** a TypeScript package that works with common bundlers and from a plain `<script type="module">`, a reference page and examples. **Done when** a new project can install and use it by following the documentation.
 
-**Phase 1 waits until the [scene format](complete/javascript-scene-format.md#implementation-phases) has replaced the old script calls.** It was planned together with that work, which now goes first in the desktop crate to keep each change smaller.
+**Done from phase 1 on 2026-12-25:** Boa and the script API moved to `xaos-boa`, which depends only on `xaos-core` and Boa. The application passes in translations and tutorials as functions. The player, the commands and the render worker have not moved, so `xaos-boa` still queues its own commands and applies them to the session.
+
+**Phase 1 waited until the [scene format](complete/javascript-scene-format.md#implementation-phases) had replaced the old script calls**, which is done.
 
 ## To decide
 

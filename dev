@@ -325,6 +325,10 @@ def main(args):
             deps = run("cargo", "tree", "--locked", "-p", "xaos-core", "--depth", "1", capture=True)
             if len(deps.splitlines()) != 1:
                 sys.exit("Unexpected native core dependencies:\n" + deps)
+            deps = run("cargo", "tree", "--locked", "-p", "xaos-boa", "--depth", "1",
+                       "--prefix", "none", capture=True)
+            if {line.split()[0] for line in deps.splitlines()} != {"xaos-boa", "xaos-core", "boa_engine"}:
+                sys.exit("Unexpected script runtime dependencies:\n" + deps)
         run("cargo", "test", "--locked", "--workspace", *rest)
         if task == "check":
             run("cargo", "test", "--locked", *EXTRA_FORMATS, "--test", "export")

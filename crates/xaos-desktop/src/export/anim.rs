@@ -4,7 +4,7 @@ use super::{
     check_cancel, julia_inset, overlay::CpuOverlay, png_io, tiled::TiledRenderer, video::VideoPipe,
     ExportProgress, ImageExportOptions, ProgressUpdate,
 };
-use crate::{i18n::Localizer, scripting::ScriptRuntime};
+use crate::{i18n::Localizer, scripting::offline_runtime};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{Read, Write};
@@ -208,16 +208,16 @@ pub fn export_animation(
     } else {
         None
     };
-    let mut runtime = ScriptRuntime::for_offline();
+    let mut runtime = offline_runtime();
     let mut session = SessionController::with_state(initial_scene.state.clone());
     let mut overlay = OverlayScene::new();
-    let localizer = Localizer::for_locale(&options.locale);
+    let locale = Localizer::for_locale(&options.locale).active_locale();
     runtime.load_script(
         "Offline export",
         source,
         &mut session,
         &mut overlay,
-        &localizer,
+        locale,
     )?;
     let mut report = AnimExportReport {
         resumed_frames: resume_index as u64,
@@ -385,7 +385,7 @@ pub fn export_animation(
             // mset.js use waitComplete to pace each iteration transition.
             // Cycling and continuous rotation never let the blur settle, so don't wait for it.
             let render_complete = !temporal || blur.is_settled() || session.effects_running();
-            runtime.tick(dt, &mut session, &mut overlay, &localizer, render_complete);
+            runtime.tick(dt, &mut session, &mut overlay, locale, render_complete);
         }
     }
     check_cancel(cancel)?;
