@@ -7,6 +7,7 @@ Each entry describes the feature as it works today. Where a later change reshape
 ## 2026-12-26
 
 - **JavaScript console:** objects and lists appear as JSON instead of `[object Object]`, in results and in `console.log`.
+- **Easier Linux builds:** GTK 3 and libxdo are no longer needed.
 
 ## 2026-12-24
 

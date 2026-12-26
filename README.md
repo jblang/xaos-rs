@@ -15,12 +15,12 @@ Already have Rust and a checkout? Run `cargo run --release` from the repository 
 
 ### First desktop launch
 
-Install [Git](https://git-scm.com/downloads) and [stable Rust with rustup](https://rustup.rs/). Rust includes Cargo, the build tool. You also need a native compiler and linker. See the [Rust installation guide](https://doc.rust-lang.org/book/ch01-01-installation.html) and the [Linux menu dependencies](https://docs.rs/crate/muda/0.17.2).
+Install [Git](https://git-scm.com/downloads) and [stable Rust with rustup](https://rustup.rs/). Rust includes Cargo, the build tool. You also need a native compiler and linker. See the [Rust installation guide](https://doc.rust-lang.org/book/ch01-01-installation.html).
 
 | Platform | Desktop build prerequisites |
 | --- | --- |
 | macOS | Run `xcode-select --install` if you don't have the Command Line Tools. |
-| Debian / Ubuntu | Run `sudo apt install build-essential pkg-config libgtk-3-dev libxdo-dev`. On other Linux distributions install the equivalent compiler, pkg-config, GTK 3 and libxdo development packages. |
+| Debian / Ubuntu | Run `sudo apt install build-essential pkg-config`. On other Linux distributions install the equivalent compiler and pkg-config. |
 | Windows | Follow rustup's prompts to install the Visual Studio C++ build tools and Windows SDK. |
 
 Open a new terminal and check that both version commands work. If you already have the source, open its folder and skip the clone and `cd` steps.
