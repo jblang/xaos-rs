@@ -24,6 +24,7 @@
 //! or depth-limited regions.
 
 use crate::palette::FractalSample;
+use crate::random::SplitMix64;
 use crate::viewport::Viewport;
 
 /// Current autopilot navigation state.
@@ -74,15 +75,6 @@ pub struct AutopilotTileScore {
     pub boundary_density: f64,
     pub smooth_variance: f64,
     pub score: f64,
-}
-
-#[inline]
-fn splitmix64(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
 }
 
 /// Scores every coarse tile in `samples` using escape-iteration Shannon entropy,
@@ -229,7 +221,7 @@ pub struct Autopilot {
     target_norm: (f64, f64),
     low_entropy_frames: u32,
     backout_frames: u32,
-    rng: u64,
+    rng: SplitMix64,
 }
 
 impl Default for Autopilot {
@@ -245,7 +237,7 @@ impl Autopilot {
 
     pub fn with_config(config: AutopilotConfig) -> Self {
         Self {
-            rng: config.seed.max(1),
+            rng: SplitMix64(config.seed.max(1)),
             config,
             phase: AutopilotPhase::Idle,
             target_norm: (0.5, 0.5),
@@ -356,10 +348,10 @@ impl Autopilot {
                     self.low_entropy_frames = 0;
                     if let Some(best) = best_opt {
                         let jitter_x =
-                            ((splitmix64(&mut self.rng) >> 40) as f64 / (1u64 << 24) as f64 - 0.5)
+                            (f64::from(self.rng.next_f32()) - 0.5)
                                 * 0.04;
                         let jitter_y =
-                            ((splitmix64(&mut self.rng) >> 40) as f64 / (1u64 << 24) as f64 - 0.5)
+                            (f64::from(self.rng.next_f32()) - 0.5)
                                 * 0.04;
                         self.target_norm = (
                             (best.norm_x + jitter_x).clamp(0.1, 0.9),

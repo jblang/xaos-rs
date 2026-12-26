@@ -27,6 +27,9 @@ use core::f64::consts::TAU;
 use crate::palette::{pack_rgb, TrueColor};
 use crate::zoom::WorkerPool;
 
+use super::dynamic_res::blend_4;
+use super::RotateMode;
+
 /// Even-aligned overscanned square dimension guaranteeing corner coverage at any angle.
 #[inline]
 pub fn overscan_size(width: usize, height: usize) -> usize {
@@ -97,8 +100,6 @@ fn sample_bilinear(src: &[TrueColor], src_w: usize, src_h: usize, fx: f64, fy: f
 
     let tx = ((cx - x0 as f64) * 256.0) as u32;
     let ty = ((cy - y0 as f64) * 256.0) as u32;
-    let ix = 256 - tx;
-    let iy = 256 - ty;
 
     let row0 = y0 * src_w;
     let row1 = y1 * src_w;
@@ -107,27 +108,7 @@ fn sample_bilinear(src: &[TrueColor], src_w: usize, src_h: usize, fx: f64, fy: f
     let c01 = src[row1 + x0];
     let c11 = src[row1 + x1];
 
-    let w00 = ix * iy;
-    let w10 = tx * iy;
-    let w01 = ix * ty;
-    let w11 = tx * ty;
-
-    let r = ((((c00 >> 16) & 0xFF) * w00
-        + ((c10 >> 16) & 0xFF) * w10
-        + ((c01 >> 16) & 0xFF) * w01
-        + ((c11 >> 16) & 0xFF) * w11)
-        >> 16) as u8;
-    let g = ((((c00 >> 8) & 0xFF) * w00
-        + ((c10 >> 8) & 0xFF) * w10
-        + ((c01 >> 8) & 0xFF) * w01
-        + ((c11 >> 8) & 0xFF) * w11)
-        >> 16) as u8;
-    let b = (((c00 & 0xFF) * w00
-        + (c10 & 0xFF) * w10
-        + (c01 & 0xFF) * w01
-        + (c11 & 0xFF) * w11)
-        >> 16) as u8;
-    pack_rgb(r, g, b)
+    blend_4([c00, c10, c01, c11], tx, ty)
 }
 
 #[inline(always)]
@@ -182,60 +163,29 @@ fn sample_bicubic(src: &[TrueColor], src_w: usize, src_h: usize, fx: f64, fy: f6
     )
 }
 
-/// Rotates `src` (`src_w × src_h`) into `dst` (`dst_w × dst_h`) using bilinear resampling.
-#[allow(clippy::too_many_arguments)]
-pub fn rotate_image_bilinear(
-    src_w: usize,
-    src_h: usize,
+/// Rotates `src` into `dst`. Both sizes are width and height.
+pub fn rotate_image(
+    mode: RotateMode,
     src: &[TrueColor],
-    dst_w: usize,
-    dst_h: usize,
+    src_size: (usize, usize),
     dst: &mut [TrueColor],
+    dst_size: (usize, usize),
     angle_rad: f64,
     pool: &WorkerPool,
 ) {
-    let (src_len, dst_len) = match (src_w.checked_mul(src_h), dst_w.checked_mul(dst_h)) {
-        (Some(sl), Some(dl)) if sl > 0 && dl > 0 && src.len() >= sl && dst.len() >= dl => (sl, dl),
-        _ => return,
-    };
-    let wrapped = if angle_rad.is_finite() {
-        angle_rad.rem_euclid(TAU)
+    if mode == RotateMode::FastBicubic {
+        rotate_with(sample_bicubic, src, src_size, dst, dst_size, angle_rad, pool);
     } else {
-        0.0
-    };
-    if (wrapped < 1e-9 || (TAU - wrapped) < 1e-9) && src_w == dst_w && src_h == dst_h {
-        dst[..dst_len].copy_from_slice(&src[..src_len]);
-        return;
+        rotate_with(sample_bilinear, src, src_size, dst, dst_size, angle_rad, pool);
     }
-
-    let (sin_a, cos_a) = wrapped.sin_cos();
-    let dcx = dst_w as f64 * 0.5;
-    let dcy = dst_h as f64 * 0.5;
-    let scx = src_w as f64 * 0.5;
-    let scy = src_h as f64 * 0.5;
-
-    pool.par_chunks_mut(&mut dst[..dst_len], dst_w, |y, row| {
-        let dy = y as f64 + 0.5 - dcy;
-        let dx0 = 0.5 - dcx;
-        let mut rx = scx + dx0 * cos_a + dy * sin_a - 0.5;
-        let mut ry = scy - dx0 * sin_a + dy * cos_a - 0.5;
-        for out in row.iter_mut() {
-            *out = sample_bilinear(&src[..src_len], src_w, src_h, rx, ry);
-            rx += cos_a;
-            ry -= sin_a;
-        }
-    });
 }
 
-/// Rotates `src` (`src_w × src_h`) into `dst` (`dst_w × dst_h`) using 4×4 Catmull-Rom bicubic resampling.
-#[allow(clippy::too_many_arguments)]
-pub fn rotate_image_bicubic(
-    src_w: usize,
-    src_h: usize,
+fn rotate_with(
+    sample: impl Fn(&[TrueColor], usize, usize, f64, f64) -> TrueColor + Sync,
     src: &[TrueColor],
-    dst_w: usize,
-    dst_h: usize,
+    (src_w, src_h): (usize, usize),
     dst: &mut [TrueColor],
+    (dst_w, dst_h): (usize, usize),
     angle_rad: f64,
     pool: &WorkerPool,
 ) {
@@ -265,7 +215,7 @@ pub fn rotate_image_bicubic(
         let mut rx = scx + dx0 * cos_a + dy * sin_a - 0.5;
         let mut ry = scy - dx0 * sin_a + dy * cos_a - 0.5;
         for out in row.iter_mut() {
-            *out = sample_bicubic(&src[..src_len], src_w, src_h, rx, ry);
+            *out = sample(&src[..src_len], src_w, src_h, rx, ry);
             rx += cos_a;
             ry -= sin_a;
         }

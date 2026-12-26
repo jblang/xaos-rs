@@ -34,8 +34,9 @@ pub use io::{
     export_palette_toml, export_xaos_31_stops, parse_palette_auto, parse_palette_toml,
     parse_xaos_palette,
 };
+pub(crate) use lut::scale_channels;
 pub use lut::{
-    pack_rgb, unpack_rgb, GradientStop, PaletteSpec, TrueColor, TrueColorPalette,
+    hex_rgb, pack_rgb, unpack_rgb, GradientStop, PaletteSpec, TrueColor, TrueColorPalette,
     DEFAULT_SEGMENT_SIZE, DEFAULT_STOPS,
 };
 pub use oklab::{

@@ -97,9 +97,7 @@ fn conformal_leaf(formula: PerturbFormula, z: [f64; 2]) -> ([f64; 2], [f64; 2], 
     let z2 = cmul(z, z);
     // K = (2^p - 1 - p - p(p - 1)/2) / p, the binomial coefficients past dz^2.
     match formula {
-        PerturbFormula::Mandel | PerturbFormula::Mbar | PerturbFormula::BurningShip => {
-            ([2.0 * z[0], 2.0 * z[1]], [1.0, 0.0], 0.0)
-        }
+        PerturbFormula::Mandel => ([2.0 * z[0], 2.0 * z[1]], [1.0, 0.0], 0.0),
         PerturbFormula::Mandel3 => from_power(3.0, z, 1.0 / 3.0),
         PerturbFormula::Mandel4 => from_power(4.0, z2, 5.0 / 4.0),
         PerturbFormula::Mandel5 => from_power(5.0, cmul(z2, z), 16.0 / 5.0),
@@ -107,6 +105,9 @@ fn conformal_leaf(formula: PerturbFormula, z: [f64; 2]) -> ([f64; 2], [f64; 2], 
         PerturbFormula::Mandel9 => {
             let z4 = cmul(z2, z2);
             from_power(9.0, cmul(cmul(z4, z2), z), 466.0 / 9.0)
+        }
+        PerturbFormula::Mbar | PerturbFormula::BurningShip => {
+            unreachable!("not conformal")
         }
     }
 }

@@ -101,6 +101,19 @@ pub fn render_dimensions(screen_w: usize, screen_h: usize, divisor: usize) -> (u
     )
 }
 
+/// Blends the colors at the top left, top right, bottom left and bottom right. `tx` and `ty` are
+/// the distances from the top left, in 1/256.
+#[inline(always)]
+pub(super) fn blend_4(corners: [TrueColor; 4], tx: u32, ty: u32) -> TrueColor {
+    let (ix, iy) = (256 - tx, 256 - ty);
+    let weights = [ix * iy, tx * iy, ix * ty, tx * ty];
+    let channel = |shift: u32| {
+        let part = |i: usize| ((corners[i] >> shift) & 0xFF) * weights[i];
+        ((part(0) + part(1) + part(2) + part(3)) >> 16) as u8
+    };
+    pack_rgb(channel(16), channel(8), channel(0))
+}
+
 /// Upscales `src` (`src_w × src_h`) to `dst` (`dst_w × dst_h`) via parallel bilinear filtering.
 pub fn upscale_bilinear(
     src_w: usize,
@@ -126,13 +139,13 @@ pub fn upscale_bilinear(
     let max_y = (src_h - 1) as f64;
 
     // Precompute X column sampling parameters once instead of `dst_h` times per column.
-    let x_table: Vec<(usize, usize, u32, u32)> = (0..dst_w)
+    let x_table: Vec<(usize, usize, u32)> = (0..dst_w)
         .map(|x| {
             let sx = ((x as f64 + 0.5) * scale_x - 0.5).clamp(0.0, max_x);
             let x0 = sx as usize;
             let x1 = (x0 + 1).min(src_w - 1);
             let tx = ((sx - x0 as f64) * 256.0) as u32;
-            (x0, x1, tx, 256 - tx)
+            (x0, x1, tx)
         })
         .collect();
 
@@ -141,37 +154,15 @@ pub fn upscale_bilinear(
         let y0 = sy as usize;
         let y1 = (y0 + 1).min(src_h - 1);
         let ty = ((sy - y0 as f64) * 256.0) as u32;
-        let iy = 256 - ty;
         let row0 = &src[y0 * src_w..][..src_w];
         let row1 = &src[y1 * src_w..][..src_w];
 
-        for (out, &(x0, x1, tx, ix)) in row.iter_mut().zip(x_table.iter()) {
-
+        for (out, &(x0, x1, tx)) in row.iter_mut().zip(x_table.iter()) {
             let c00 = row0[x0];
             let c10 = row0[x1];
             let c01 = row1[x0];
             let c11 = row1[x1];
-            let w00 = ix * iy;
-            let w10 = tx * iy;
-            let w01 = ix * ty;
-            let w11 = tx * ty;
-
-            let r = ((((c00 >> 16) & 0xFF) * w00
-                + ((c10 >> 16) & 0xFF) * w10
-                + ((c01 >> 16) & 0xFF) * w01
-                + ((c11 >> 16) & 0xFF) * w11)
-                >> 16) as u8;
-            let g = ((((c00 >> 8) & 0xFF) * w00
-                + ((c10 >> 8) & 0xFF) * w10
-                + ((c01 >> 8) & 0xFF) * w01
-                + ((c11 >> 8) & 0xFF) * w11)
-                >> 16) as u8;
-            let b = (((c00 & 0xFF) * w00
-                + (c10 & 0xFF) * w10
-                + (c01 & 0xFF) * w01
-                + (c11 & 0xFF) * w11)
-                >> 16) as u8;
-            *out = pack_rgb(r, g, b);
+            *out = blend_4([c00, c10, c01, c11], tx, ty);
         }
     });
 }

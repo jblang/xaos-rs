@@ -35,6 +35,7 @@ use xaos_core::bigfixed::BigFixed;
 use xaos_core::fractal::FractalMode;
 use xaos_core::nav::{JuliaExplorerMode, SessionController, SessionState};
 use xaos_core::overlay::{LineItem, OverlayColor, OverlayPoint, OverlayScene, TextAlignH, TextAlignV, TextItem};
+use xaos_core::palette::hex_rgb;
 use xaos_core::scene::{JsonValue, SceneFile, SceneMeta};
 use xaos_core::scripting::{
     EasingKind, ScriptHost, SessionScriptHost, VirtualClock, WaitHandle,
@@ -477,17 +478,8 @@ fn json_to_js(value: &JsonValue, ctx: &mut Context) -> JsResult<JsValue> {
 const DEFAULT_LINE_COLOR: OverlayColor = OverlayColor::rgba(245, 247, 252, 235);
 
 fn parse_hex_color(s: &str) -> OverlayColor {
-    let trimmed = s.trim().trim_start_matches('#');
-    if trimmed.len() == 6 {
-        if let (Ok(r), Ok(g), Ok(b)) = (
-            u8::from_str_radix(&trimmed[0..2], 16),
-            u8::from_str_radix(&trimmed[2..4], 16),
-            u8::from_str_radix(&trimmed[4..6], 16),
-        ) {
-            return OverlayColor::rgba(r, g, b, 235);
-        }
-    }
-    DEFAULT_LINE_COLOR
+    hex_rgb(s.trim().trim_start_matches('#'))
+        .map_or(DEFAULT_LINE_COLOR, |[r, g, b]| OverlayColor::rgba(r, g, b, 235))
 }
 
 fn rejected_promise(msg: &str, ctx: &mut Context) -> JsResult<JsValue> {

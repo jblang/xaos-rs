@@ -235,7 +235,7 @@ struct Rng(u64);
 
 impl Rng {
     fn below(&mut self, n: usize) -> usize {
-        self.0 = math::mix(self.0);
+        self.0 = crate::random::mix(self.0);
         (self.0 % n as u64) as usize
     }
 

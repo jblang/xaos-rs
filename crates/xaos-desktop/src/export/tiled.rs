@@ -7,7 +7,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use xaos_core::filters::{
     stereogram::depth_cycle, AntialiasMode, EdgeFilter, EmbossFilter, SampleBufferView,
-    SampleFilter, StarfieldFilter, StereogramFilter, ThreeDFilter,
+    StarfieldFilter, StereogramFilter, ThreeDFilter,
 };
 use xaos_core::fractal::{
     FormulaEvaluator, PerturbationEvaluator, PixelEvaluator, ReferenceOrbit,
@@ -308,20 +308,18 @@ impl TiledRenderer {
                 &self.pool,
             );
         } else if cfg.edge.enabled {
-            EdgeFilter(cfg.edge).apply_samples(&view, &mut pixels, &mut scratch, &self.pool);
+            EdgeFilter(cfg.edge).apply_samples(&view, None, &mut pixels, &mut scratch, &self.pool);
         }
         if cfg.starfield.enabled {
-            StarfieldFilter(cfg.starfield).apply_samples_at(
+            StarfieldFilter(cfg.starfield).apply_samples(
                 &view,
                 &mut pixels,
-                &mut scratch,
                 &self.pool,
-                x,
-                y,
+                (x, y),
             );
         }
         if cfg.threed.enabled {
-            ThreeDFilter(cfg.threed).apply_samples(&view, &mut pixels, &mut scratch, &self.pool);
+            ThreeDFilter(cfg.threed).apply_samples(&view, None, &mut pixels, &mut scratch, &self.pool);
         }
         if cfg.uses_stereogram() {
             StereogramFilter(cfg.stereogram).apply_rows(

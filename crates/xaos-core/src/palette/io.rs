@@ -19,7 +19,7 @@
 //! Pure-`std` import/export for XaoS 31-stop RGB palettes and human-readable TOML
 //! gradient specifications.
 
-use super::lut::{unpack_rgb, GradientStop, PaletteSpec, TrueColorPalette, DEFAULT_SEGMENT_SIZE};
+use super::lut::{hex_rgb, unpack_rgb, GradientStop, PaletteSpec, TrueColorPalette, DEFAULT_SEGMENT_SIZE};
 use super::oklab::InterpolationSpace;
 
 /// Exports `palette` as 31 lines of `R G B` triples (line 0 = interior, lines 1..31 = exterior).
@@ -37,21 +37,10 @@ pub fn export_xaos_31_stops(palette: &TrueColorPalette) -> String {
     out
 }
 
-fn parse_hex_color(s: &str) -> Result<[u8; 3], String> {
-    let hex = s.strip_prefix('#').unwrap_or(s);
-    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(format!("invalid hex color '{s}'"));
-    }
-    let r = u8::from_str_radix(&hex[0..2], 16).map_err(|_| format!("invalid hex color '{s}'"))?;
-    let g = u8::from_str_radix(&hex[2..4], 16).map_err(|_| format!("invalid hex color '{s}'"))?;
-    let b = u8::from_str_radix(&hex[4..6], 16).map_err(|_| format!("invalid hex color '{s}'"))?;
-    Ok([r, g, b])
-}
-
 fn parse_rgb_triple(s: &str) -> Result<[u8; 3], String> {
     let trimmed = s.trim();
     if trimmed.starts_with('#') {
-        return parse_hex_color(trimmed);
+        return hex_rgb(&trimmed[1..]).ok_or_else(|| format!("invalid hex color '{trimmed}'"));
     }
     let mut it = trimmed
         .split(|c: char| c.is_ascii_whitespace() || c == ',')

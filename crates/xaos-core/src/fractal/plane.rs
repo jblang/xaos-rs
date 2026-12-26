@@ -148,24 +148,11 @@ impl PlaneTransform {
         let mut out_y = [0.0; 4];
         let mut valid = [false; 4];
 
-        match self {
-            Self::Mu => {
-                for i in 0..4 {
-                    if x[i].is_finite() && y[i].is_finite() {
-                        out_x[i] = x[i];
-                        out_y[i] = y[i];
-                        valid[i] = true;
-                    }
-                }
-            }
-            _ => {
-                for i in 0..4 {
-                    if let Some((px, py)) = self.apply(x[i], y[i]) {
-                        out_x[i] = px;
-                        out_y[i] = py;
-                        valid[i] = true;
-                    }
-                }
+        for i in 0..4 {
+            if let Some((px, py)) = self.apply(x[i], y[i]) {
+                out_x[i] = px;
+                out_y[i] = py;
+                valid[i] = true;
             }
         }
 

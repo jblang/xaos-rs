@@ -24,10 +24,10 @@
 //! Edge detection sample-space filter supporting XaoS's discrete `edge` & `edge2`
 //! modes plus a smooth continuous-potential Scharr gradient magnitude mode.
 
-use crate::palette::{pack_rgb, TrueColor};
+use crate::palette::{scale_channels, TrueColor};
 use crate::zoom::WorkerPool;
 
-use super::{compute_log_height_plane, EdgeConfig, EdgeMode, SampleBufferView, SampleFilter};
+use super::{finite_or, EdgeConfig, EdgeMode, SampleBufferView};
 
 pub struct EdgeFilter(pub EdgeConfig);
 
@@ -59,7 +59,9 @@ pub(crate) fn is_xaos_edge(
 }
 
 impl EdgeFilter {
-    pub(crate) fn apply_samples_with_heights(
+    /// `log_heights` is the result of [`compute_log_height_plane`](super::compute_log_height_plane)
+    /// if the caller has it.
+    pub fn apply_samples(
         &self,
         src: &SampleBufferView<'_>,
         log_heights: Option<&[f32]>,
@@ -67,12 +69,10 @@ impl EdgeFilter {
         scratch: &mut Vec<TrueColor>,
         pool: &WorkerPool,
     ) {
-        let w = src.width;
-        let h = src.height;
-        let len = match w.checked_mul(h) {
-            Some(l) if l > 0 && src.samples.len() >= l && pixels.len() >= l => l,
-            _ => return,
+        let Some(len) = src.len_within(pixels) else {
+            return;
         };
+        let (w, h) = (src.width, src.height);
         scratch.resize(len, 0);
         let mode = self.0.mode;
         if mode != EdgeMode::Sobel {
@@ -97,22 +97,10 @@ impl EdgeFilter {
             });
             return;
         }
-        let raw_strength = if self.0.strength.is_finite() {
-            self.0.strength
-        } else {
-            1.0
-        };
-        let strength = raw_strength.clamp(0.0, 4.0);
+        let strength = finite_or(self.0.strength, 1.0).clamp(0.0, 4.0);
 
-        let local_lh;
-        let lh: &[f32] = if let Some(buf) = log_heights.filter(|b| b.len() >= len) {
-            &buf[..len]
-        } else {
-            let mut tmp = Vec::new();
-            compute_log_height_plane(src, &mut tmp, pool);
-            local_lh = tmp;
-            &local_lh[..len]
-        };
+        let mut own_heights = Vec::new();
+        let lh = src.log_heights(log_heights, &mut own_heights, pool);
 
         pool.par_chunks_mut(&mut scratch[..len], w, |y, row_out| {
             let row_off = y * w;
@@ -142,26 +130,10 @@ impl EdgeFilter {
                 let gy = (3.0 * h02 + 10.0 * h12 + 3.0 * h22)
                     - (3.0 * h00 + 10.0 * h10 + 3.0 * h20);
                 let gain = (gx.hypot(gy) * scale).clamp(0.0, 1.0);
-                let c = px_row[x];
-                let r = (((c >> 16) & 0xFF) as f32 * gain).round().clamp(0.0, 255.0) as u8;
-                let g = (((c >> 8) & 0xFF) as f32 * gain).round().clamp(0.0, 255.0) as u8;
-                let b = ((c & 0xFF) as f32 * gain).round().clamp(0.0, 255.0) as u8;
-                *out = pack_rgb(r, g, b);
+                *out = scale_channels(px_row[x], |v| v * gain);
             }
         });
 
         pixels[..w * h].copy_from_slice(&scratch[..w * h]);
-    }
-}
-
-impl SampleFilter for EdgeFilter {
-    fn apply_samples(
-        &self,
-        src: &SampleBufferView<'_>,
-        pixels: &mut [TrueColor],
-        scratch: &mut Vec<TrueColor>,
-        pool: &WorkerPool,
-    ) {
-        self.apply_samples_with_heights(src, None, pixels, scratch, pool);
     }
 }

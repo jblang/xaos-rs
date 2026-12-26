@@ -30,7 +30,7 @@ use crate::nav::{
     JuliaExplorerMode, SessionState, MAX_ITERATION_LIMIT, MAX_ITER_MULTIPLIER, MIN_ITER_MULTIPLIER,
 };
 use crate::palette::{
-    GradientStop, InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm, PaletteSpec,
+    hex_rgb, GradientStop, InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm, PaletteSpec,
     TrueColorMode,
 };
 use crate::viewport::Viewport;
@@ -959,12 +959,10 @@ impl<'a> Node<'a> {
 
     fn color(&self) -> Result<[u8; 3], String> {
         let value = self.string()?;
-        let digits = value
+        value
             .strip_prefix('#')
-            .filter(|digits| digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
-            .ok_or_else(|| self.error(format!("'{value}' isn't a color such as \"#ff8000\"")))?;
-        let packed = u32::from_str_radix(digits, 16).map_err(|problem| self.error(problem))?;
-        Ok([(packed >> 16) as u8, (packed >> 8) as u8, packed as u8])
+            .and_then(hex_rgb)
+            .ok_or_else(|| self.error(format!("'{value}' isn't a color such as \"#ff8000\"")))
     }
 
     fn choice<T: Copy>(&self, names: Names<T>) -> Result<T, String> {

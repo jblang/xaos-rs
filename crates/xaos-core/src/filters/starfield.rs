@@ -27,9 +27,10 @@
 //! starry interiors, and cubic exterior density `iter^3 / 2^24`.
 
 use crate::palette::{pack_rgb, TrueColor};
+use crate::random;
 use crate::zoom::WorkerPool;
 
-use super::{SampleBufferView, SampleFilter, StarfieldConfig};
+use super::{finite_or, SampleBufferView, StarfieldConfig};
 
 /// Exact 16-entry `mkstarfieldpalette` LUT from `XaoS/src/util/palette.cpp`:
 /// odd indices are `(i*4, i*4, i*16)` (blue tint), even indices are `(i*16, i*16, i*16)` (white/gray),
@@ -55,57 +56,28 @@ pub const STAR_PALETTE: [TrueColor; 16] = [
 
 pub struct StarfieldFilter(pub StarfieldConfig);
 
-#[inline(always)]
-fn splitmix64(mut z: u64) -> u64 {
-    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
-
-impl SampleFilter for StarfieldFilter {
-    fn apply_samples(
-        &self,
-        src: &SampleBufferView<'_>,
-        pixels: &mut [TrueColor],
-        _scratch: &mut Vec<TrueColor>,
-        pool: &WorkerPool,
-    ) {
-        self.apply_samples_at(src, pixels, _scratch, pool, 0, 0);
-    }
-}
-
 impl StarfieldFilter {
     /// Applies the filter using absolute image coordinates for reproducible tiled exports.
-    pub fn apply_samples_at(
+    pub fn apply_samples(
         &self,
         src: &SampleBufferView<'_>,
         pixels: &mut [TrueColor],
-        _scratch: &mut Vec<TrueColor>,
         pool: &WorkerPool,
-        origin_x: usize,
-        origin_y: usize,
+        (origin_x, origin_y): (usize, usize),
     ) {
-        let w = src.width;
-        let h = src.height;
-        let len = match w.checked_mul(h) {
-            Some(l) if l > 0 && src.samples.len() >= l && pixels.len() >= l => l,
-            _ => return,
+        let Some(len) = src.len_within(pixels) else {
+            return;
         };
+        let w = src.width;
         let samples = src.samples;
         let seed_mix = (self.0.seed as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93);
-        let raw_density = if self.0.density.is_finite() {
-            self.0.density
-        } else {
-            0.02
-        };
-        let density_scale = (raw_density / 0.02).clamp(0.025, 12.5) as f64;
+        let density_scale = (finite_or(self.0.density, 0.02) / 0.02).clamp(0.025, 12.5) as f64;
 
         pool.par_chunks_mut(&mut pixels[..len], w, |y, row| {
             let row_off = y * w;
             for (x, px) in row.iter_mut().enumerate() {
                 let s = samples[row_off + x];
-                let hash = splitmix64(
+                let hash = random::mix(
                     (((x + origin_x) as u64) | (((y + origin_y) as u64) << 32)) ^ seed_mix,
                 );
                 let c_idx = ((hash >> 7) & 15) as usize;

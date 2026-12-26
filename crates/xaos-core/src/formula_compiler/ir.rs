@@ -315,7 +315,7 @@ impl FormulaIr {
                     let y = at(y).0;
                     at(x).1.map(|dx| b.push(Op::Div(dx, y)))
                 }
-                Op::Powi(x, 0) => at(x).1.and(None),
+                Op::Powi(_, 0) => None,
                 Op::Powi(x, k) if k > 0 => {
                     let (x, dx) = at(x);
                     let k_id = b.constant(Complex::real(f64::from(k)));
@@ -519,9 +519,6 @@ impl Builder {
 
     /// Computes `op` now if all its operands are constant.
     fn fold(&self, op: Op) -> Option<Complex> {
-        if matches!(op, Op::Constant(_) | Op::Input(_) | Op::Random(..)) {
-            return None;
-        }
         let mut args = [Complex::ZERO; 3];
         for (arg, o) in args.iter_mut().zip(op.operands()) {
             *arg = self.as_constant(o)?;

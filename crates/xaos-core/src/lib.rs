@@ -24,6 +24,7 @@ pub mod fractal;
 pub mod nav;
 pub mod overlay;
 pub mod palette;
+mod random;
 pub mod scene;
 pub mod scripting;
 pub mod time;

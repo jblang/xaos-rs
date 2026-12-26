@@ -42,8 +42,10 @@
 
 use core::f32::consts::TAU;
 
-use super::lut::{pack_rgb, GradientStop, PaletteSpec, TrueColor, TrueColorPalette};
-use super::oklab::{interpolate_rgb, oklch_to_rgb, InterpolationSpace};
+use super::lut::{push_ramp, GradientStop, PaletteSpec, TrueColor, TrueColorPalette};
+use super::oklab::{oklch_to_rgb, InterpolationSpace};
+use super::transfer::hsv_to_rgb;
+use crate::random::SplitMix64;
 
 /// Palette size XaoS asks for in true color.
 pub const XAOS_TRUECOLOR_ENTRIES: usize = 65_536;
@@ -102,55 +104,11 @@ impl XaosLcg {
     }
 }
 
-/// Exact `SplitMix64` PRNG for deterministic modern Oklch harmonic palettes.
-struct SplitMix64 {
-    state: u64,
-}
-
-impl SplitMix64 {
-    #[inline]
-    fn new(seed: u64) -> Self {
-        Self { state: seed }
-    }
-
-    #[inline]
-    fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    #[inline]
-    fn next_f32(&mut self) -> f32 {
-        ((self.next_u64() >> 40) as f32) / ((1u32 << 24) as f32)
-    }
-}
-
 /// Exact `hsv_to_rgb` from `XaoS/src/util/palette.cpp` lines 608–655.
 /// Bright colors exceed 255. Storing them in a byte wraps them around, as in XaoS, which gives
 /// this palette its sudden color changes.
 fn xaos_hsv_to_rgb(h: i32, s: i32, v: i32) -> [u8; 3] {
-    if s == 0 {
-        return [v as u8; 3];
-    }
-    let h = ((h + 256) % 256 + 256) % 256;
-    let hue = h * 6;
-    let f = hue & 255;
-    let p = v * (256 - s) / 256;
-    let q = (v * (256 - (s * f) / 256)) >> 8;
-    let t = (v * (256 * 256 - s * (256 - f))) >> 16;
-
-    let (r, g, b) = match hue / 256 {
-        0 => (v, t, p),
-        1 => (q, v, p),
-        2 => (p, v, t),
-        3 => (p, q, v),
-        4 => (t, p, v),
-        _ => (v, p, q),
-    };
-    [r as u8, g as u8, b as u8]
+    hsv_to_rgb(h, s, v).map(|channel| channel as u8)
 }
 
 fn generate_xaos_palette(
@@ -183,45 +141,18 @@ fn generate_xaos_palette(
 
     let mut rng = XaosLcg::new(seed2);
     let mut colors = vec![[0u8; 3]; nsegments];
+    let random_color = |rng: &mut XaosLcg, bound: u32| [0; 3].map(|_| (rng.next() % bound) as u8);
     match algorithm {
         PaletteAlgorithm::Xaos0 => {
-            if whitemode {
-                colors[0] = [255, 255, 255];
-                let mut i = 0;
-                while i < nsegments {
-                    if i != 0 {
-                        colors[i] = [
-                            (rng.next() % 256) as u8,
-                            (rng.next() % 256) as u8,
-                            (rng.next() % 256) as u8,
-                        ];
-                    }
-                    if i + 1 < nsegments {
-                        colors[i + 1] = [
-                            (rng.next() % 35) as u8,
-                            (rng.next() % 35) as u8,
-                            (rng.next() % 35) as u8,
-                        ];
-                    }
-                    i += 2;
-                }
-            } else {
-                let mut i = 0;
-                while i < nsegments {
-                    colors[i] = [
-                        (rng.next() % 35) as u8,
-                        (rng.next() % 35) as u8,
-                        (rng.next() % 35) as u8,
-                    ];
-                    if i + 1 < nsegments {
-                        colors[i + 1] = [
-                            (rng.next() % 256) as u8,
-                            (rng.next() % 256) as u8,
-                            (rng.next() % 256) as u8,
-                        ];
-                    }
-                    i += 2;
-                }
+            // Bright and dark colors take turns. The first one is white in white mode.
+            for (i, color) in colors.iter_mut().enumerate() {
+                *color = if whitemode && i == 0 {
+                    [255, 255, 255]
+                } else if i.is_multiple_of(2) == whitemode {
+                    random_color(&mut rng, 256)
+                } else {
+                    random_color(&mut rng, 35)
+                };
             }
             // Matches XaoS `randomize_segments`: `for (i = 0; i < nsegments; i += 2)` ends with
             // `i == nsegments` when even (so `colors[i - 1]` is `colors[nsegments - 1]`).
@@ -238,11 +169,7 @@ fn generate_xaos_palette(
                 } else if i % 3 == 0 {
                     *slot = [inv_wm, inv_wm, inv_wm];
                 } else {
-                    *slot = [
-                        (rng.next() % 256) as u8,
-                        (rng.next() % 256) as u8,
-                        (rng.next() % 256) as u8,
-                    ];
+                    *slot = random_color(&mut rng, 256);
                 }
             }
             if nsegments > 0 {
@@ -286,42 +213,9 @@ fn generate_xaos_palette(
         } else {
             seg_usize
         };
-        if seg_len == 0 {
-            break;
-        }
-        let c0 = colors[i % nsegments];
-        let c1 = colors[((i + 1) % setsegments) % nsegments];
-        if interpolation == InterpolationSpace::Srgb {
-            let mut r = c0[0] as f32;
-            let mut g = c0[1] as f32;
-            let mut b = c0[2] as f32;
-            let denom = seg_len as f32;
-            let rs = (c1[0] as i32 as f32 - r) / denom;
-            let gs = (c1[1] as i32 as f32 - g) / denom;
-            let bs = (c1[2] as i32 as f32 - b) / denom;
-            for _ in 0..seg_len {
-                if pixels.len() >= max_entries {
-                    break;
-                }
-                pixels.push(pack_rgb(
-                    r.clamp(0.0, 255.0) as u8,
-                    g.clamp(0.0, 255.0) as u8,
-                    b.clamp(0.0, 255.0) as u8,
-                ));
-                r += rs;
-                g += gs;
-                b += bs;
-            }
-        } else {
-            for y in 0..seg_len {
-                if pixels.len() >= max_entries {
-                    break;
-                }
-                let t = y as f32 / seg_len as f32;
-                let [r, g, b] = interpolate_rgb(c0, c1, t, interpolation);
-                pixels.push(pack_rgb(r, g, b));
-            }
-        }
+        let start = colors[i % nsegments];
+        let end = colors[((i + 1) % setsegments) % nsegments];
+        push_ramp(&mut pixels, start, end, seg_len, interpolation);
     }
     let lut = TrueColorPalette::from_raw_colors(pixels)
         .with_xaos_65k_scaling(max_entries >= 32_768)
@@ -347,7 +241,7 @@ fn generate_xaos_palette(
 }
 
 fn generate_oklch_harmonic_spec(seed: u32, interpolation: InterpolationSpace) -> PaletteSpec {
-    let mut rng = SplitMix64::new(seed as u64 ^ 0x9E37_79B9_7F4A_7C15);
+    let mut rng = SplitMix64(seed as u64 ^ 0x9E37_79B9_7F4A_7C15);
     let base_hue = rng.next_f32() * TAU;
     let pattern = (rng.next_u64() % 4) as usize;
 

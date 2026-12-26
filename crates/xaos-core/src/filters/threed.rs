@@ -23,15 +23,17 @@
 //! Pseudo-3D heightmap column renderer with smooth Lambert diffuse + Phong specular
 //! directional lighting. Thread-deterministic via a transposed column buffer.
 
-use crate::palette::{pack_rgb, TrueColor};
+use crate::palette::{scale_channels, TrueColor};
 use crate::zoom::WorkerPool;
 
-use super::{compute_log_height_plane, SampleBufferView, SampleFilter, ThreeDConfig};
+use super::{finite_or, SampleBufferView, ThreeDConfig};
 
 pub struct ThreeDFilter(pub ThreeDConfig);
 
 impl ThreeDFilter {
-    pub(crate) fn apply_samples_with_heights(
+    /// `log_heights` is the result of [`compute_log_height_plane`](super::compute_log_height_plane)
+    /// if the caller has it.
+    pub fn apply_samples(
         &self,
         src: &SampleBufferView<'_>,
         log_heights: Option<&[f32]>,
@@ -39,47 +41,24 @@ impl ThreeDFilter {
         scratch: &mut Vec<TrueColor>,
         pool: &WorkerPool,
     ) {
-        let w = src.width;
-        let h = src.height;
-        let len = match w.checked_mul(h) {
-            Some(l) if l > 0 && src.samples.len() >= l && pixels.len() >= l => l,
-            _ => return,
+        let Some(len) = src.len_within(pixels) else {
+            return;
         };
+        let (w, h) = (src.width, src.height);
         scratch.resize(len, 0);
 
-        let local_lh;
-        let lh: &[f32] = if let Some(buf) = log_heights.filter(|b| b.len() >= len) {
-            &buf[..len]
-        } else {
-            let mut tmp = Vec::new();
-            compute_log_height_plane(src, &mut tmp, pool);
-            local_lh = tmp;
-            &local_lh[..len]
-        };
+        let mut own_heights = Vec::new();
+        let lh = src.log_heights(log_heights, &mut own_heights, pool);
 
         let inv_log_max = 1.0 / (src.max_iterations.max(1) as f32 + 1.0).ln().max(1.0);
-        let elev = if self.0.elevation_deg.is_finite() {
-            self.0.elevation_deg
-        } else {
-            35.0
-        }
-        .clamp(10.0, 80.0)
-        .to_radians();
+        let elev = finite_or(self.0.elevation_deg, 35.0)
+            .clamp(10.0, 80.0)
+            .to_radians();
         let sin_e = elev.sin();
         let cos_e = elev.cos();
-        let height_scale = if self.0.height_scale.is_finite() {
-            self.0.height_scale
-        } else {
-            0.35
-        }
-        .clamp(0.0, 1.5)
-            * h as f32
-            * cos_e;
-        let az = if self.0.light_azimuth_deg.is_finite() {
-            self.0.light_azimuth_deg.to_radians()
-        } else {
-            35.0_f32.to_radians()
-        };
+        let height_scale =
+            finite_or(self.0.height_scale, 0.35).clamp(0.0, 1.5) * h as f32 * cos_e;
+        let az = finite_or(self.0.light_azimuth_deg, 35.0).to_radians();
         let lx = az.cos() * 0.7;
         let ly = az.sin() * 0.7;
         let lz = 0.75_f32;
@@ -91,12 +70,7 @@ impl ThreeDFilter {
         let hz = nlz + 1.0;
         let h_inv = 1.0 / (hx * hx + hy * hy + hz * hz).sqrt();
         let (nhx, nhy, nhz) = (hx * h_inv, hy * h_inv, hz * h_inv);
-        let shininess = if self.0.shininess.is_finite() {
-            self.0.shininess
-        } else {
-            24.0
-        }
-        .clamp(2.0, 128.0);
+        let shininess = finite_or(self.0.shininess, 24.0).clamp(2.0, 128.0);
         let h_max = (h - 1) as f32;
         let pixels_ro: &[TrueColor] = pixels;
 
@@ -130,17 +104,8 @@ impl ThreeDFilter {
                     let diff = 0.22 + 0.85 * ndotl;
                     let spec = 0.35 * ndoth.powf(shininess);
 
-                    let base = pixels_ro[row_off + x];
-                    let r = (((base >> 16) & 0xFF) as f32 * diff + 255.0 * spec)
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
-                    let g = (((base >> 8) & 0xFF) as f32 * diff + 255.0 * spec)
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
-                    let b = ((base & 0xFF) as f32 * diff + 255.0 * spec)
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
-                    let shaded = pack_rgb(r, g, b);
+                    let shaded =
+                        scale_channels(pixels_ro[row_off + x], |v| v * diff + 255.0 * spec);
 
                     let top = sy.max(0) as usize;
                     let bot = prev_sy.min(h as isize - 1).max(0) as usize;
@@ -174,17 +139,5 @@ impl ThreeDFilter {
                 x0 = x_end;
             }
         });
-    }
-}
-
-impl SampleFilter for ThreeDFilter {
-    fn apply_samples(
-        &self,
-        src: &SampleBufferView<'_>,
-        pixels: &mut [TrueColor],
-        scratch: &mut Vec<TrueColor>,
-        pool: &WorkerPool,
-    ) {
-        self.apply_samples_with_heights(src, None, pixels, scratch, pool);
     }
 }

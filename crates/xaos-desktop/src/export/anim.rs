@@ -10,7 +10,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use xaos_core::filters::{ImageFilter, MotionBlurFilter};
+use xaos_core::filters::MotionBlurFilter;
 use xaos_core::nav::SessionController;
 use xaos_core::overlay::OverlayScene;
 use xaos_core::scene::SceneFile;
