@@ -6,6 +6,8 @@ Keep state local to sessions and renderers. Preserve exact deep-zoom coordinates
 
 ## Priorities
 
+**Next:** split the desktop crate into a [headless crate and an interface crate](embeddable-canvas.md#headless-crate), which the maintainer asked for on 2026-12-26. It moves many files, so finish it before other work starts on them.
+
 The maintainer chose the first three and their order. Everything after them is ranked by payoff divided by effort, each scored from 1 (small) to 5 (large). Large plans are split where their phases have different value. Scores are judgments from the plans, not measurements, so review them after the first three are done.
 
 1. **User formula follow-ups:** the [user formula compiler](complete/user-formula-compiler.md) was merged on 2026-12-24. Its [follow-ups](complete/user-formula-follow-ups.md), including saved user formulas, are done and wait for the maintainer's checks in the window. Loose ends 16–19 hold what is left. Native code stays deferred because the interpreter is fast enough. The other two follow-up plans listed in the review can wait.
@@ -49,7 +51,7 @@ Unfinished plans live in this directory. Finished ones move to `complete/` and s
 | [Guided code review and Rust learning](guided-code-review-and-rust-learning.md) | Planned | The maintainer builds a working model of each part and learns to read its Rust, going deeper on demand | None |
 | [Perturbation and HiDPI performance](perturbation-and-hidpi-performance.md) | Partially completed | Faster deep zooms on high-resolution displays. Phase 4 is pending | [Performance tuning](complete/performance-tuning.md) |
 | [Browser platform](browser-platform.md) | Open | Shared browser studio, WebGL2 display and cooperative rendering. [Polish, saving, scripting, publishing and workers remain](browser-platform.md#remaining-work) | [Desktop studio](complete/desktop-gui-and-i18n.md), [navigation](complete/navigation-autopilot-and-history.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md), [export](complete/offline-rendering-and-export.md) |
-| [Embeddable canvas](embeddable-canvas.md) | Partially completed | Script bindings outside the desktop application, and a JavaScript package for web pages and custom interfaces | [JavaScript scene format](complete/javascript-scene-format.md), [browser](browser-platform.md) |
+| [Embeddable canvas](embeddable-canvas.md) | Partially completed | A headless crate for scripts, export and the command line, and a JavaScript package for web pages and custom interfaces | [JavaScript scene format](complete/javascript-scene-format.md), [browser](browser-platform.md) |
 | [Engine follow-ups](engine-review-follow-ups.md) | Partially completed | Review findings in the calculation engine: cycle detection in batches, skip tables, missing tests and stale comments, and ideas from the code reduction | [Merge fixes](complete/user-formula-compiler.md#review-before-merging) |
 | [Confidence in deep zoom for user formulas](user-formula-deep-zoom-confidence.md) | Planned | Cheaper tests, derivations for error bounds, wider automatic checks and a comparison of the two deep-zoom engines | [Merge fixes](complete/user-formula-compiler.md#review-before-merging) |
 | [Formula file compatibility](formula-file-compatibility.md) | Planned | Ultra Fractal and Fractint formula files, parameters and coloring | [Formula compiler](complete/user-formula-compiler.md), [browser](browser-platform.md), [coloring](complete/coloring-modes-and-palette-system.md) |

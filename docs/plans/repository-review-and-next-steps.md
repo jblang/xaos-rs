@@ -128,7 +128,7 @@ The embeddable canvas plan on `javascript-scene-format` already answers the requ
 Three points to hold that plan to when its work starts:
 
 - **One path, not two.** Phase 1 is done when the desktop studio, the browser studio and export all use the player. Keep that condition. If the studio keeps a private route to the engine, a page's JavaScript would exercise different code from the one that is tested daily.
-- **New crates only when a second user exists.** The plan suggests `xaos-boa` and `xaos-canvas`. Moving the Boa binding out of the desktop crate is needed once the browser wants scripts. The canvas crate is the second binding, and belongs to a later phase that can wait.
+- **New crates only when a second user exists.** The plan suggests `xaos-boa` and `xaos-canvas`. Moving the Boa binding out of the desktop crate is needed once the browser wants scripts. The canvas crate is the second binding, and belongs to a later phase that can wait. **Update (2026-12-26):** the maintainer chose to turn `xaos-boa` into a [headless crate](embeddable-canvas.md#headless-crate) and to use the browser's own engine on the web.
 - **One definition of the API.** Today the API is written three times by hand, in `ScriptHost`, the Boa binding and the TypeScript declarations. The plan tests both bindings against one declaration file. Check then whether the player's typed commands can be the single list the others are checked against.
 
 An earlier draft of this review proposed the same split in the browser plan. It was removed because the embeddable canvas plan owns the subject.

@@ -24,7 +24,7 @@ Embed optional, versioned metadata chunks inside standard PNGs (completely invis
 
 - **Zip-bomb protection:** Enforce strict bounded decompression (`MAX_CARTRIDGE_BYTES = 1 MiB` total unpacked payload across all `xaos.*` chunks) before parsing.
 - **JSON safety:** Reuse `scene/json.rs`'s zero-dependency recursive-descent parser with `MAX_JSON_DEPTH = 128`.
-- **Script consent & sandboxing:** Dropping a cartridge PNG containing `xaos.script` immediately renders the live interactive `xaos.scene` view and displays a non-intrusive **"Play Embedded Tour"** pill rather than silently auto-executing untrusted code. Scripts execute inside the sandboxed Boa / browser-worker limits (iteration, recursion, and stack caps).
+- **Script consent & sandboxing:** Dropping a cartridge PNG containing `xaos.script` immediately renders the live interactive `xaos.scene` view and displays a non-intrusive **"Play Embedded Tour"** pill rather than silently auto-executing untrusted code. Scripts run in the Boa sandbox on desktop, and in the browser under the [isolation rules](browser-platform.md#isolating-scripts) of the browser plan.
 
 ## Part B: `< 2 MB` WebGPU + `+simd128` browser playground
 
