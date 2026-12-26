@@ -30,7 +30,7 @@ This plan touches the hottest code in the project, so it has rules of its own:
 - **Samples must not change** unless the item says they do. For a cleanup, render the same views before and after and compare the samples exactly.
 - **Don't loosen accuracy for speed.** The perturbation threshold and the BLA tolerance of the built-in formulas stay as they are.
 - **`unsafe` stays in `zoom/worker_pool.rs`.**
-- **Formatting has drifted** in `perturbation.rs`, `orbit.rs`, `bla.rs`, `fractal/mod.rs`, `fractal/tests.rs` and in `zoom/cols.rs`, `mod.rs`, `scheduler.rs`, `tests.rs` and `orbit_worker.rs`. Don't run rustfmt on them. Match the surrounding style by hand.
+- **Formatting has drifted** in `perturbation.rs`, `reference_orbit.rs`, `bla.rs`, `fractal/mod.rs`, `fractal/tests.rs` and in `zoom/cols.rs`, `mod.rs`, `scheduler.rs`, `tests.rs` and `orbit_worker.rs`. Don't run rustfmt on them. Match the surrounding style by hand.
 
 The items are independent. Line numbers refer to the baseline commit.
 
@@ -92,9 +92,9 @@ Which points get detection now also depends on how full the batches are, so on t
 
 ## Copies and rebuilds of skip tables
 
-- **Extending a user formula orbit copies tables that are then rebuilt (reported).** `ReferenceOrbit::clone_without_bla` in [orbit.rs](../../crates/xaos-core/src/fractal/orbit.rs) (line 494) exists so that the skip tables of built-in formulas aren't copied before `extend` replaces them. For a user formula it clones the whole `UserOrbit`, including `jumps`, `fold_jumps` and `steps`. A `Jump` takes 96 bytes and there is about one per step. It runs on the render thread before the extension is handed to the worker (`zoom/mod.rs`, line 1333). Fix: give `UserOrbit` a clone that leaves those three empty and use it here. Check that nothing reads them between the clone and the rebuild.
-- **A cancelled built-in orbit rebuilds its table for nothing (reported, older code).** `extend_inner` calls `rebuild_bla` when it is cancelled (`orbit.rs`, line 642), and every caller then drops the orbit. Confirm that no caller keeps a cancelled orbit, then remove the call.
-- **Building jump levels clones each level (read).** `JumpTable::join_all` in [user_jumps.rs](../../crates/xaos-core/src/fractal/user_jumps.rs) (line 581) does `previous.clone_from(&level)` and then pushes `level`. Join the next level from `table.levels.last()` instead.
+- **Extending a user formula orbit copies tables that are then rebuilt (reported).** `ReferenceOrbit::clone_without_bla` in [reference_orbit.rs](../../crates/xaos-core/src/fractal/deep/reference_orbit.rs) (line 494) exists so that the skip tables of built-in formulas aren't copied before `extend` replaces them. For a user formula it clones the whole `UserOrbit`, including `jumps`, `fold_jumps` and `steps`. A `Jump` takes 96 bytes and there is about one per step. It runs on the render thread before the extension is handed to the worker (`zoom/mod.rs`, line 1333). Fix: give `UserOrbit` a clone that leaves those three empty and use it here. Check that nothing reads them between the clone and the rebuild.
+- **A cancelled built-in orbit rebuilds its table for nothing (reported, older code).** `extend_inner` calls `rebuild_bla` when it is cancelled (`reference_orbit.rs`, line 642), and every caller then drops the orbit. Confirm that no caller keeps a cancelled orbit, then remove the call.
+- **Building jump levels clones each level (read).** `JumpTable::join_all` in [user_jumps.rs](../../crates/xaos-core/src/fractal/deep/user_jumps.rs) (line 581) does `previous.clone_from(&level)` and then pushes `level`. Join the next level from `table.levels.last()` instead.
 
 **Done when:** `./dev test user_orbit`, `./dev test orbit` and `./dev test --release` pass. For the first item, record the time to extend a long user formula orbit before and after, for example 200,000 steps.
 
@@ -102,7 +102,7 @@ Which points get detection now also depends on how full the batches are, so on t
 
 **Grade:** reported, and read in part.
 
-**Where:** `ReferenceOrbit` in [orbit.rs](../../crates/xaos-core/src/fractal/orbit.rs) has `formula: PerturbFormula` and `user: Option<Box<UserOrbit>>` (line 362). For a user formula, `formula` is set to `PerturbFormula::Mandel` as a placeholder (line 448). Six checks written by hand in [perturbation.rs](../../crates/xaos-core/src/fractal/perturbation.rs) (lines 256, 271, 333, 433, 483 and 502) return early when `user` is set, so the placeholder is never read. A seventh entry point added later without the check would silently calculate the Mandelbrot set.
+**Where:** `ReferenceOrbit` in [reference_orbit.rs](../../crates/xaos-core/src/fractal/deep/reference_orbit.rs) has `formula: PerturbFormula` and `user: Option<Box<UserOrbit>>` (line 362). For a user formula, `formula` is set to `PerturbFormula::Mandel` as a placeholder (line 448). Six checks written by hand in [perturbation.rs](../../crates/xaos-core/src/fractal/deep/perturbation.rs) (lines 256, 271, 333, 433, 483 and 502) return early when `user` is set, so the placeholder is never read. A seventh entry point added later without the check would silently calculate the Mandelbrot set.
 
 **Fix:** make the two cases one `enum`, so that code can't reach the built-in formula of a user formula orbit without a `match`. The compiler then finds every place that needs a decision. `OrbitFormula` in `user_orbit.rs` already has the right shape for the formula alone.
 
@@ -128,8 +128,8 @@ The property also holds for the fast Mandelbrot kernel with four lanes, which is
 
 Neither is a bug today.
 
-- **`compute_for_formula` returns `None` for two reasons (reported).** In [orbit.rs](../../crates/xaos-core/src/fractal/orbit.rs) (line 444), `None` means cancelled or that `UserOrbit::new` could not build the formula. One caller unwraps it (`zoom/orbit_worker.rs`, line 460) and export would report "Render cancelled". Whether a formula has deep zoom is decided in `UserFormula::compile` with differences in both `z` and `c`, while `UserOrbit::new` builds programs with fewer differences. That is safe only while fewer differences can never make `TaylorProgram::build` fail. About 140,000 random frames in the review hit no panic, which supports it. Fix: either return a `Result` that tells the two apart, or add a test that for many formulas, deep zoom reported by `compile` implies that `UserOrbit::new` succeeds in both modes.
-- **A cancelled user formula orbit is left inconsistent (reported).** `UserOrbit::extend` in [user_orbit.rs](../../crates/xaos-core/src/fractal/user_orbit.rs) (lines 240 to 243) sets the length on cancel and leaves `steps`, the cycle and the jump tables stale. Every caller drops a cancelled orbit. Fix: a comment at the return that says so, or clearing the stale parts. Don't rebuild them there.
+- **`compute_for_formula` returns `None` for two reasons (reported).** In [reference_orbit.rs](../../crates/xaos-core/src/fractal/deep/reference_orbit.rs) (line 444), `None` means cancelled or that `UserOrbit::new` could not build the formula. One caller unwraps it (`zoom/orbit_worker.rs`, line 460) and export would report "Render cancelled". Whether a formula has deep zoom is decided in `UserFormula::compile` with differences in both `z` and `c`, while `UserOrbit::new` builds programs with fewer differences. That is safe only while fewer differences can never make `TaylorProgram::build` fail. About 140,000 random frames in the review hit no panic, which supports it. Fix: either return a `Result` that tells the two apart, or add a test that for many formulas, deep zoom reported by `compile` implies that `UserOrbit::new` succeeds in both modes.
+- **A cancelled user formula orbit is left inconsistent (reported).** `UserOrbit::extend` in [user_orbit.rs](../../crates/xaos-core/src/fractal/deep/user_orbit.rs) (lines 240 to 243) sets the length on cancel and leaves `steps`, the cycle and the jump tables stale. Every caller drops a cancelled orbit. Fix: a comment at the return that says so, or clearing the stale parts. Don't rebuild them there.
 
 ## Missing tests
 
@@ -141,9 +141,9 @@ Neither is a bug today.
 
 - **`fractal/groups.rs`, lines 21 to 23:** says built-in kernels work on four points. The fast Mandelbrot kernel works on eight on aarch64.
 - **`fractal/groups.rs`, line 51:** gives no reason for eight lanes on aarch64 only. The reason is in the [formula plan](complete/user-formula-compiler.md#results). Put one sentence in the code.
-- **`fractal/bla.rs`, lines 319 and 320:** lists two of the five terms that a merge drops. The test beside it allows an error of `1e-7` times the length, so it would not notice the other three. Complete the comment, and consider a tighter test.
+- **`fractal/deep/bla.rs`, lines 319 and 320:** lists two of the five terms that a merge drops. The test beside it allows an error of `1e-7` times the length, so it would not notice the other three. Complete the comment, and consider a tighter test.
 - **`zoom/transfer.rs`, line 171:** the threshold was lowered to a bare `400_000`, while its sibling at line 278 stays at `1_000_000`. Name both constants and say why they differ, or make them equal if a benchmark shows no reason.
-- **`fractal/user_orbit.rs`, line 1183:** `exact_iterations` is described as "slow, for tests", but `evaluate_bigfixed_for_spec` in `orbit.rs` (line 317) calls it, and that function is public. Only tests call it today. Say what is true.
+- **`fractal/deep/user_orbit.rs`, line 1183:** `exact_iterations` is described as "slow, for tests", but `evaluate_bigfixed_for_spec` in `reference_orbit.rs` (line 317) calls it, and that function is public. Only tests call it today. Say what is true.
 - **[Architecture guide](../architecture.md), "Tail lane padding":** describes padding of batches without cycle detection only. Padding now also applies with detection for kernels whose samples don't depend on the group.
 
 ## Ideas from the code reduction

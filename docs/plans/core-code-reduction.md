@@ -126,7 +126,7 @@ Results:
 
 ### The deep-zoom loops of built-in formulas
 
-[perturbation.rs](../../crates/xaos-core/src/fractal/perturbation.rs) is 3,792 lines, 30 of them tests, because it holds the same loop about a dozen times. The loop itself (skip if a skip is valid, add the delta to the reference, test the bailout, re-center, step) is about 90 lines in `trace_unscaled`. Four choices multiply:
+[perturbation.rs](../../crates/xaos-core/src/fractal/deep/perturbation.rs) is 3,792 lines, 30 of them tests, because it holds the same loop about a dozen times. The loop itself (skip if a skip is valid, add the delta to the reference, test the bailout, re-center, step) is about 90 lines in `trace_unscaled`. Four choices multiply:
 
 | Choice | Options | Where it shows |
 | --- | --- | --- |

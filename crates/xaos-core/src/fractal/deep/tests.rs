@@ -29,10 +29,10 @@ use crate::formula_compiler::UserFormula;
 use crate::palette::FractalSample;
 
 use super::bla::PerturbFormula;
-use super::orbit::ReferenceOrbit;
+use super::reference_orbit::ReferenceOrbit;
 use super::perturbation::PerturbationEvaluator;
 use super::user_orbit::exact_iterations;
-use super::FractalMode;
+use crate::fractal::FractalMode;
 
 const FORMULAS: [PerturbFormula; 8] = [
     PerturbFormula::Mandel,

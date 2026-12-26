@@ -20,7 +20,7 @@
 //! - [`BlaTable`]: conformal complex maps with a quadratic term (`Mandel`, `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`)
 //! - [`RealBlaTable`]: non-conformal 2×2 real Jacobian maps (`Mbar`, `BurningShip` with fold-axis guards)
 
-use super::FormulaId;
+use crate::fractal::FormulaId;
 
 /// Subset of built-in formulas supporting arbitrary-precision perturbation theory & BLA.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

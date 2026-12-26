@@ -30,7 +30,7 @@ use std::sync::Mutex;
 use crate::palette::{AuxSample, FractalSample};
 
 use super::bla::{BlaNode, PerturbFormula};
-use super::orbit::ReferenceOrbit;
+use super::reference_orbit::ReferenceOrbit;
 
 /// Lock-free-fast-path tracker recording the **deepest** pixel offset that outlived an
 /// escaped perturbation reference orbit (breaking ties closer to the viewport center).

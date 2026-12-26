@@ -28,35 +28,29 @@
 //! `f64` SIMD evaluators, arbitrary-precision reference orbits, BLA trees, and
 //! deep-zoom perturbation theory.
 
-mod bla;
-#[cfg(test)]
-mod deep_zoom_tests;
+mod deep;
 mod formula;
 mod groups;
 pub mod julia_preview;
 pub mod kernels;
-mod orbit;
 pub mod orbit_trace;
-mod perturbation;
 pub mod plane;
 mod standard;
 pub mod symmetry;
-mod user_jumps;
-mod user_orbit;
 
 #[cfg(test)]
 mod tests;
 
-pub use bla::{BlaNode, BlaTable, PerturbFormula, RealBlaNode, RealBlaTable};
+pub use deep::{
+    evaluate_bigfixed, evaluate_bigfixed_for_spec, BlaNode, BlaTable, ExhaustionTracker,
+    OrbitFormula, PerturbFormula, PerturbationEvaluator, RealBlaNode, RealBlaTable, ReferenceOrbit,
+};
 pub use formula::Formula;
 pub use julia_preview::{
     render_formula_thumbnail, render_julia_disc, JuliaPreviewRenderer, ThumbnailJob,
 };
 pub use kernels::{FormulaEvaluator, KernelParams};
-pub use orbit::{evaluate_bigfixed, evaluate_bigfixed_for_spec, ReferenceOrbit};
-pub use user_orbit::OrbitFormula;
 pub use orbit_trace::{trace_orbit, OrbitTrace};
-pub use perturbation::{ExhaustionTracker, PerturbationEvaluator};
 pub use plane::PlaneTransform;
 pub use standard::{is_in_main_cardioid_or_period2_bulb, MandelbrotEvaluator};
 pub use symmetry::SymmetrySpec;

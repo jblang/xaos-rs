@@ -60,11 +60,11 @@ Four architectural invariants govern the codebase:
 | [fractal/plane.rs](../crates/xaos-core/src/fractal/plane.rs) | 7 conformal `PlaneTransform` mappings using Smith's overflow-safe complex reciprocal and pole classification. |
 | [fractal/groups.rs](../crates/xaos-core/src/fractal/groups.rs) | Row evaluation in groups of four points, or eight for user formulas made only of arithmetic. |
 | [fractal/symmetry.rs](../crates/xaos-core/src/fractal/symmetry.rs) | `SymmetrySpec::for_spec` declaring exact reflection axes and point symmetry across all 32 formulas, qualifying user formulas, 7 planes, `z0_offset`, and Julia seeds. |
-| [fractal/orbit.rs](../crates/xaos-core/src/fractal/orbit.rs) | `ReferenceOrbit`, live `BigFixed` endpoint for in-place extension, Julia `z_minus_z0` arrays, and the `BigFixedComplexScratch` and `ComplexOps` temporaries. |
-| [fractal/user_orbit.rs](../crates/xaos-core/src/fractal/user_orbit.rs) | `OrbitFormula`, and the reference orbit and pixel loop of user formulas. |
-| [fractal/user_jumps.rs](../crates/xaos-core/src/fractal/user_jumps.rs) | `JumpTable`, which skips steps in that loop, with `Jump`s for polynomials and `FoldJump`s for formulas with cuts. |
-| [fractal/perturbation.rs](../crates/xaos-core/src/fractal/perturbation.rs) | `PerturbationEvaluator` for 8 formulas (Parameter & Julia), Zhuoran rebasing, multi-lane loops, auxiliary and analytic DE versions, and `ExhaustionTracker`. |
-| [fractal/bla.rs](../crates/xaos-core/src/fractal/bla.rs) | Conformal `BlaTable` ($\mathbb{C}$) and non-conformal `RealBlaTable` ($\mathbb{R}^{2\times 2}$) flat level-indexed binary trees and query logic. |
+| [fractal/deep/reference_orbit.rs](../crates/xaos-core/src/fractal/deep/reference_orbit.rs) | `ReferenceOrbit`, live `BigFixed` endpoint for in-place extension, Julia `z_minus_z0` arrays, and the `BigFixedComplexScratch` and `ComplexOps` temporaries. |
+| [fractal/deep/user_orbit.rs](../crates/xaos-core/src/fractal/deep/user_orbit.rs) | `OrbitFormula`, and the reference orbit and pixel loop of user formulas. |
+| [fractal/deep/user_jumps.rs](../crates/xaos-core/src/fractal/deep/user_jumps.rs) | `JumpTable`, which skips steps in that loop, with `Jump`s for polynomials and `FoldJump`s for formulas with cuts. |
+| [fractal/deep/perturbation.rs](../crates/xaos-core/src/fractal/deep/perturbation.rs) | `PerturbationEvaluator` for 8 formulas (Parameter & Julia), Zhuoran rebasing, multi-lane loops, auxiliary and analytic DE versions, and `ExhaustionTracker`. |
+| [fractal/deep/bla.rs](../crates/xaos-core/src/fractal/deep/bla.rs) | Conformal `BlaTable` ($\mathbb{C}$) and non-conformal `RealBlaTable` ($\mathbb{R}^{2\times 2}$) flat level-indexed binary trees and query logic. |
 | [fractal/orbit_trace.rs](../crates/xaos-core/src/fractal/orbit_trace.rs) | Interactive single-point orbit tracer backing the live orbit overlay. |
 | [fractal/julia_preview.rs](../crates/xaos-core/src/fractal/julia_preview.rs) | `JuliaPreviewRenderer` generating live Julia-set thumbnails (with `origin_point` symmetry reuse). |
 | [fractal/tests.rs](../crates/xaos-core/src/fractal/tests.rs) | Unit and parity tests (scalar vs 4-wide SIMD, deep-zoom `BigFixed` reference comparisons, BLA validity, symmetry). |
@@ -410,7 +410,7 @@ Settled frames compute, extend and retry orbits synchronously, up to 3 attempts.
 
 ### Split kernels and buffers
 
-Kernels that return orbit state or distance estimates are separate functions, in [`kernels/lanes.rs`](../crates/xaos-core/src/fractal/kernels/lanes.rs), [`kernels/multibrot.rs`](../crates/xaos-core/src/fractal/kernels/multibrot.rs) and [`perturbation.rs`](../crates/xaos-core/src/fractal/perturbation.rs). Default coloring modes never allocate `SampleAux` and carry no extra live registers in iteration loops. Auxiliary modes pay more than the extra data: they disable solid guessing, boundary tracing, symmetry and interleaved scheduling. Distance estimation runs one pixel at a time, and formulas without an analytic derivative report `dist_est = -1`.
+Kernels that return orbit state or distance estimates are separate functions, in [`kernels/lanes.rs`](../crates/xaos-core/src/fractal/kernels/lanes.rs), [`kernels/multibrot.rs`](../crates/xaos-core/src/fractal/kernels/multibrot.rs) and [`perturbation.rs`](../crates/xaos-core/src/fractal/deep/perturbation.rs). Default coloring modes never allocate `SampleAux` and carry no extra live registers in iteration loops. Auxiliary modes pay more than the extra data: they disable solid guessing, boundary tracing, symmetry and interleaved scheduling. Distance estimation runs one pixel at a time, and formulas without an analytic derivative report `dist_est = -1`.
 
 ### Cache locality and memory bandwidth
 

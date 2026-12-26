@@ -114,7 +114,7 @@ Start with the whole system, then take the parts in an order that introduces Rus
 | 5 | The rest of [zoom](../../crates/xaos-core/src/zoom) apart from the pool | Borrowing several buffers at once, lifetimes | How does a plan become copied and newly calculated pixels within a time budget? |
 | 6 | [session.rs](../../crates/xaos-core/src/nav/session.rs) and [scene](../../crates/xaos-core/src/scene/mod.rs) | Enums, exhaustive `match`, destructuring | Where does a setting live, and what copies it? |
 | 7 | [worker_pool.rs](../../crates/xaos-core/src/zoom/worker_pool.rs) | Threads, atomics, `Send` and `Sync`, `unsafe` | What does the pool promise its callers, and what does its `unsafe` code rely on? |
-| 8 | [perturbation.rs](../../crates/xaos-core/src/fractal/perturbation.rs), [bla.rs](../../crates/xaos-core/src/fractal/bla.rs) and [orbit.rs](../../crates/xaos-core/src/fractal/orbit.rs) | Little new Rust. Read the guide's [perturbation](../algorithms.md#deep-zoom-perturbation-and-bla) section first | How does one exact orbit let every other pixel use ordinary `f64`? |
+| 8 | [perturbation.rs](../../crates/xaos-core/src/fractal/deep/perturbation.rs), [bla.rs](../../crates/xaos-core/src/fractal/deep/bla.rs) and [reference_orbit.rs](../../crates/xaos-core/src/fractal/deep/reference_orbit.rs) | Little new Rust. Read the guide's [perturbation](../algorithms.md#deep-zoom-perturbation-and-bla) section first | How does one exact orbit let every other pixel use ordinary `f64`? |
 | 9 | Desktop [render thread](../../crates/xaos-desktop/src/gui/render_native.rs), [app.rs](../../crates/xaos-desktop/src/gui/app.rs) and the [scripting runtime](../../crates/xaos-desktop/src/scripting/boa_runtime.rs) | Channels, `RefCell`, closures that capture state, feature gates | How do the interface, the renderer and a script share one session? |
 
 Palettes, filters, overlays and export follow in any order. The formula compiler arrives with the `user-formula-compiler` branch and isn't on `main` yet. Place it after step 3 once it is merged.
@@ -204,5 +204,5 @@ The agent prepares by tracing a left mouse press from the studio to a displayed 
 | 5 | Rest of `zoom/` apart from the pool | No | | | | Not run |
 | 6 | `nav/session.rs`, `scene/` | No | | | | Not run |
 | 7 | `zoom/worker_pool.rs` | No | | | | Not run |
-| 8 | `fractal/perturbation.rs`, `bla.rs`, `orbit.rs` | No | | | | Not run |
+| 8 | `fractal/deep/perturbation.rs`, `bla.rs`, `reference_orbit.rs` | No | | | | Not run |
 | 9 | Desktop render thread, `app.rs`, scripting runtime | No | | | | Not run |

@@ -33,8 +33,8 @@ use crate::formula_compiler::{exp_rest, limited, sin_cos_rests, Complex, Lanes, 
 use crate::palette::{AuxSample, FractalSample};
 
 use super::bla::PerturbFormula;
-use super::kernels::distance_in_pixels;
-use super::orbit::ReferenceOrbit;
+use crate::fractal::kernels::distance_in_pixels;
+use super::reference_orbit::ReferenceOrbit;
 use super::perturbation::{diffabs, PerturbationEvaluator};
 use super::user_jumps::{FoldJump, JumpTable};
 

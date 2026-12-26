@@ -29,7 +29,7 @@ use crate::palette::{TrueColor, TrueColorPalette};
 
 use super::bla::{BlaTable, PerturbFormula, RealBlaTable};
 use super::user_orbit::{exact_iterations, OrbitFormula, UserOrbit};
-use super::{FractalMode, FractalSpec};
+use crate::fractal::{FractalMode, FractalSpec};
 
 /// Reusable zero-allocation scratch buffers for `BigFixed` complex arithmetic across
 /// all perturbable formulas (`Mandel`, `Mandel3..9`, `Mbar`, `BurningShip`).
