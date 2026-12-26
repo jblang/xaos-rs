@@ -1,11 +1,11 @@
 # Loose ends
 
 - **Date:** 2026-12-22
-- **Status:** Open (2, 11, 12, 20 and 25 are done)
+- **Status:** Open (1, 2, 8, 9, 11, 12, 20 and 25 are done)
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), and 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md).
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), and 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md).
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -17,7 +17,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [6](#6-some-messages-are-english-only) | Some messages are English-only | Localization | 44 literal toast calls |
 | [7](#7-shared-links-point-to-upstreams-site) | Shared links point to upstream's site | Product decision | Read in code |
 | [8](#8-some-shortcuts-dont-reach-the-studio) | Some shortcuts don't reach the studio | Bug | Fixed 2026-12-26, not tried on Linux or Windows |
-| [9](#9-settled-retries-trace-formulas-that-boundary-tracing-excludes) | Settled retries trace formulas that boundary tracing excludes | Possible bug | Read in code, no bad image seen |
+| [9](#9-settled-retries-trace-formulas-that-boundary-tracing-excludes) | Settled retries trace formulas that boundary tracing excludes | Bug | Fixed 2026-12-26 |
 | [10](#10-browser-studio-details) | Browser studio details | Bugs | Read in code |
 | [11](#11-the-new40-tutorials-zoom-keeps-resetting) | The `new40` tutorial's zoom keeps resetting | Bug | Fixed 2026-12-23 |
 | [12](#12-tutorial-translations-bury-the-scripts) | Tutorial translations bury the scripts | Cleanup | Fixed 2026-12-23 |
@@ -130,6 +130,13 @@ Nobody has tried Ctrl+Shift+C and Ctrl+Shift+V on Linux or Windows. `egui-winit`
 **Suggested fix:** Confirm both on the affected platforms first. Handle `Event::Copy` and `Event::Paste` with Shift held, or choose other shortcuts. Register Shift+Plus as an alternative. Then update the [controls](../user-guide.md#interactive-controls).
 
 ## 9. Settled retries trace formulas that boundary tracing excludes
+
+**Fixed 2026-12-26.** The retry now calculates every pixel of these formulas, with the same row code as a full reset (`calculate_all_rows`).
+
+- **Reproduced:** in a scan of random deep views at 96×72 pixels, tracing filled over pixels in 13 of 93 Burning Ship retries and in none of 443 Julia retries. A pixel counted only if a single point, a group of four and exact arithmetic agreed on another value. The worst view lost 483 of 6,912 pixels. `settled_retries_do_not_trace_formulas_with_islands` uses it and fails without the fix.
+- **Speed:** at 1280×800, two Burning Ship views that retry took 790 and 1,171 ms, against 816 and 1,136 ms with tracing. Best of 5 on the maintainer's Mac.
+- **Full resets stay as they are.** They don't look for exhausted orbits in these formulas. In 13 exhausted views, a retry didn't make the result consistently closer to exact arithmetic.
+- **The two points under "also check":** the traced stripe already starts from the row nearest the real axis, since the code reduction. `FormulaMeta.supports_btrace` is gone.
 
 **Problem:** `FractalSpec::supports_btrace` in [fractal/mod.rs](../../crates/xaos-core/src/fractal/mod.rs) excludes Julia sets, `Mbar` and `BurningShip`, because tracing can fill over small islands. Full resets respect it. The settled retry after reference-orbit exhaustion in [zoom/mod.rs](../../crates/xaos-core/src/zoom/mod.rs) ("STEP 4c") calls `render_btrace_with_retry` for every formula that supports perturbation.
 

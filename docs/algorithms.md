@@ -216,10 +216,9 @@ For the dual stack batch queues, horizontal row tiling, coalesced span copying, 
 
 ## Boundary tracing
 
-On full-reset frames and settled perturbation retries, boundary tracing exploits the topological property that the escape-iteration level sets of simply-connected regions share constant integer dwell inside any closed contour.
+On full-reset frames and settled perturbation retries of eligible formulas, boundary tracing exploits the topological property that the escape-iteration level sets of simply-connected regions share constant integer dwell inside any closed contour.
 
 - **Eligibility for resets:** `Mandel`, `Mandel3`–`6` and `Mandel9`, in Parameter mode on the `mu` plane. Julia sets can contain disconnected dust, and other formulas aren't known to be simply connected, so tracing could skip islands inside a uniform border.
-- **Known gap:** Settled perturbation retries [don't apply this test](plans/loose-ends.md#9-settled-retries-trace-formulas-that-boundary-tracing-excludes).
 
 ```mermaid
 flowchart TD

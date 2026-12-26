@@ -1073,9 +1073,10 @@ impl ZoomEngine {
         self.has_valid_frame = true;
     }
 
-    /// Calculates every pixel, by tracing boundaries or, if the coloring needs auxiliary data,
-    /// one by one. If the reference orbit was too short for a pixel, starts over with an orbit
-    /// at that pixel, up to twice. With `recompute_first`, the first orbit is replaced too.
+    /// Calculates every pixel, by tracing boundaries or, if the coloring needs auxiliary data
+    /// or the formula has islands that tracing would fill over, one by one. If the reference
+    /// orbit was too short for a pixel, starts over with an orbit at that pixel, up to twice.
+    /// With `recompute_first`, the first orbit is replaced too.
     #[allow(clippy::too_many_arguments)]
     fn render_full_with_retry(
         &mut self,
@@ -1150,6 +1151,22 @@ impl ZoomEngine {
                 );
                 pass.evaluated += width * height;
                 pass.cancelled = cancel.is_some_and(|c| c.load(Ordering::Relaxed));
+            } else if !self.spec.supports_btrace() {
+                let (evaluated, mirrored, cancelled) = calculate_all_rows(
+                    width,
+                    height,
+                    &self.x_plan.coords,
+                    &self.y_plan.coords,
+                    exact_center_y,
+                    &evaluator,
+                    use_periodicity,
+                    &mut self.curr_samples,
+                    &self.worker_pool,
+                    cancel,
+                );
+                pass.evaluated += evaluated;
+                pass.mirrored_rows = mirrored;
+                pass.cancelled = cancelled;
             } else {
                 let (evaluated, filled, mirrored, cancelled) = render_boundary_trace_parallel(
                     width,
@@ -1389,46 +1406,23 @@ impl ZoomEngine {
                     None,
                     self.exact_rotation_rad,
                 );
-                let sym_rows = exact_center_y && height >= 4;
-                let calc_rows = if sym_rows { height / 2 + 1 } else { height };
-                let x_coords = &self.x_plan.coords;
-                let y_coords = &self.y_plan.coords;
-                let target_slice = &mut self.curr_samples[..calc_rows * width];
-                let cancelled_flag = AtomicBool::new(false);
-                self.worker_pool
-                    .par_chunks_mut(target_slice, width, |row_idx, row_out| {
-                        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                            cancelled_flag.store(true, Ordering::Relaxed);
-                            return;
-                        }
-                        let dy = y_coords[row_idx];
-                        evaluator.evaluate_row(
-                            width,
-                            |x| x_coords[x],
-                            dy,
-                            use_periodicity,
-                            |x, s| row_out[x] = s,
-                        );
-                    });
-                reset_cancelled = cancelled_flag.load(Ordering::Relaxed);
-
-                let mut mirrored_rows = 0usize;
-                if sym_rows {
-                    // Match `btrace.rs`: `y_coords[dst_y] == -y_coords[height - dst_y]`.
-                    for dst_y in calc_rows..height {
-                        let src_y = height - dst_y;
-                        let src_off = src_y * width;
-                        let dst_off = dst_y * width;
-                        self.curr_samples
-                            .copy_within(src_off..src_off + width, dst_off);
-                        mirrored_rows += 1;
-                    }
-                }
-
-                stats.pixels_evaluated = calc_rows * width;
+                let (evaluated, mirrored, cancelled) = calculate_all_rows(
+                    width,
+                    height,
+                    &self.x_plan.coords,
+                    &self.y_plan.coords,
+                    exact_center_y,
+                    &evaluator,
+                    use_periodicity,
+                    &mut self.curr_samples,
+                    &self.worker_pool,
+                    cancel,
+                );
+                reset_cancelled = cancelled;
+                stats.pixels_evaluated = evaluated;
                 stats.pixels_solid_guessed = 0;
-                stats.rows_mirrored = mirrored_rows;
-                stats.rows_calculated = calc_rows;
+                stats.rows_mirrored = mirrored;
+                stats.rows_calculated = height - mirrored;
                 stats.cols_calculated = width;
                 stats.used_btrace = false;
             }
@@ -1782,7 +1776,7 @@ impl ZoomEngine {
                     stats.pixels_evaluated += pass.evaluated;
                     stats.pixels_solid_guessed += pass.filled;
                     stats.rows_mirrored = pass.mirrored_rows;
-                    stats.used_btrace = !aux_active;
+                    stats.used_btrace = !aux_active && self.spec.supports_btrace();
                     if pass.cancelled {
                         self.drop_frame();
                         stats.incomplete = true;
@@ -1824,6 +1818,54 @@ impl ZoomEngine {
 
         stats
     }
+}
+
+/// Calculates every pixel, in parallel rows. With `symmetric_y`, the rows below the real axis
+/// are copies of those above it.
+///
+/// Returns `(pixels_evaluated, rows_mirrored, cancelled)`.
+#[allow(clippy::too_many_arguments)]
+fn calculate_all_rows(
+    width: usize,
+    height: usize,
+    x_offsets: &[f64],
+    y_offsets: &[f64],
+    symmetric_y: bool,
+    evaluator: &PixelEvaluator<'_>,
+    use_periodicity: bool,
+    samples: &mut [FractalSample],
+    pool: &WorkerPool,
+    cancel: Option<&AtomicBool>,
+) -> (usize, usize, bool) {
+    let calc_rows = if symmetric_y && height >= 4 {
+        height / 2 + 1
+    } else {
+        height
+    };
+    let hit_cancel = AtomicBool::new(false);
+    pool.par_chunks_mut(&mut samples[..calc_rows * width], width, |y, row| {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            hit_cancel.store(true, Ordering::Relaxed);
+            return;
+        }
+        evaluator.evaluate_row(
+            width,
+            |x| x_offsets[x],
+            y_offsets[y],
+            use_periodicity,
+            |x, s| row[x] = s,
+        );
+    });
+    // Match `btrace.rs`: `y_offsets[dst_y] == -y_offsets[height - dst_y]`.
+    for dst_y in calc_rows..height {
+        let src = (height - dst_y) * width;
+        samples.copy_within(src..src + width, dst_y * width);
+    }
+    (
+        calc_rows * width,
+        height - calc_rows,
+        hit_cancel.into_inner(),
+    )
 }
 
 /// How far an older origin lies from that of `rect`, along the axes of the screen.

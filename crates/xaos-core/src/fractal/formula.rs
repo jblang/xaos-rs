@@ -107,7 +107,6 @@ impl Formula {
                 },
                 default_bailout_sq: 4.0,
                 supports_perturbation: f.supports_deep_zoom(),
-                supports_btrace: false,
                 supports_julia: true,
                 has_periodicity: f.supports_periodicity(),
                 is_convergent: false,

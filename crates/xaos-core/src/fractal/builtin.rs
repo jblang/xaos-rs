@@ -214,14 +214,12 @@ impl FormulaId {
             },
             Self::Magnet => FormulaMeta {
                 default_view: v(1.5, 0.0, 3.0, 4.4),
-                supports_btrace: false,
                 has_periodicity: true,
                 start_zero: true,
                 ..CLASSIC.named("magnet", "Magnet 1")
             },
             Self::Magnet2 => FormulaMeta {
                 default_view: v(1.0, 0.0, 3.0, 3.2),
-                supports_btrace: false,
                 has_periodicity: true,
                 start_zero: true,
                 ..CLASSIC.named("magnet2", "Magnet 2")
@@ -302,7 +300,6 @@ const CLASSIC: FormulaMeta = FormulaMeta {
     default_view: v(0.0, 0.0, 2.5, 2.5),
     default_bailout_sq: 4.0,
     supports_perturbation: false,
-    supports_btrace: true,
     supports_julia: true,
     has_periodicity: false,
     is_convergent: false,
@@ -320,7 +317,6 @@ const MULTIBROT: FormulaMeta = FormulaMeta {
 
 const NEWTON: FormulaMeta = FormulaMeta {
     category: FormulaCategory::Newton,
-    supports_btrace: false,
     supports_julia: false,
     is_convergent: true,
     start_zero: true,
@@ -337,7 +333,6 @@ const BARNSLEY: FormulaMeta = FormulaMeta {
 
 const GEOMETRIC: FormulaMeta = FormulaMeta {
     category: FormulaCategory::Geometric,
-    supports_btrace: false,
     supports_julia: false,
     default_is_julia: true,
     ..CLASSIC
@@ -381,7 +376,6 @@ pub struct FormulaMeta {
     pub default_view: DefaultView,
     pub default_bailout_sq: f64,
     pub supports_perturbation: bool,
-    pub supports_btrace: bool,
     pub supports_julia: bool,
     pub has_periodicity: bool,
     pub is_convergent: bool,

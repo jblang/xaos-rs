@@ -2026,3 +2026,76 @@ fn a_raised_limit_gives_the_auxiliary_data_of_a_new_frame() {
         }
     }
 }
+
+/// Tracing would fill over the islands of these formulas. The settled frame starts over with a
+/// deeper orbit, and must calculate every pixel then too.
+#[test]
+fn settled_retries_do_not_trace_formulas_with_islands() {
+    use crate::fractal::FractalMode;
+    let (w, h) = (96usize, 72usize);
+    let ship = FractalSpec::for_formula(FormulaId::BurningShip);
+    // The center is a fixed point of this Julia set, which is dust.
+    let (x, y) = (1.5, 0.125);
+    let mut julia = FractalSpec::for_formula(FormulaId::Mandel);
+    julia.mode = FractalMode::Julia {
+        seed_re: BigFixed::from_f64(x - (x * x - y * y), 4),
+        seed_im: BigFixed::from_f64(y - 2.0 * x * y, 4),
+    };
+    let views = [
+        // Tracing filled over 483 pixels here that exact arithmetic confirms.
+        (ship, -0.07970883892266081, -1.0352890413128952, 1e-9),
+        (julia, x, y, 1e-8),
+    ];
+    for (mut spec, x, y, span) in views {
+        spec.max_iterations = 600;
+        spec.bailout_sq = 4.0;
+        spec.use_periodicity = false;
+        let mut engine = ZoomEngine::with_spec(w, h, spec, TrueColorPalette::xaos_default());
+        engine.set_solid_guess_range(0);
+        engine.set_force_perturbation(true);
+        let mut view = Viewport::at_high_precision(
+            BigFixed::from_f64(x, 4).add_f64(span * 0.21),
+            BigFixed::from_f64(y, 4).add_f64(span * 0.13),
+            span,
+        );
+        engine.render_frame(view.complex_rect(w, h), None);
+        view.pan_by_offset(span * 0.3, span * 0.2);
+        let rect = view.complex_rect(w, h);
+        let stats = engine.render_frame(rect.clone(), None);
+        assert!(
+            stats.pixels_evaluated > w * h,
+            "{x} {y}: the frame didn't start over"
+        );
+        assert!(!stats.used_btrace);
+
+        let orbit = engine.cached_orbit.as_ref().unwrap();
+        let offset = (
+            orbit.c_re.sub_to_f64(&rect.origin_x),
+            orbit.c_im.sub_to_f64(&rect.origin_y),
+        );
+        let evaluator = build_pixel_evaluator(
+            true,
+            &engine.spec,
+            0.0,
+            &rect,
+            Some(orbit),
+            offset,
+            None,
+            0.0,
+        );
+        let columns = &engine.x_plan.coords;
+        let mut lost = 0;
+        for (row, &dy) in engine.samples().chunks(w).zip(&engine.y_plan.coords) {
+            evaluator.evaluate_row(
+                w,
+                |x| columns[x],
+                dy,
+                false,
+                |x, sample| {
+                    lost += (sample != row[x]) as usize;
+                },
+            );
+        }
+        assert_eq!(lost, 0, "{x} {y}: pixels were filled over");
+    }
+}
