@@ -76,7 +76,7 @@ flowchart TD
 - **Display:** copy finished frames to the canvas. Draw captions and lines on a second canvas above it, where the browser supplies fonts for every language.
 - **Threads:** start with today's cooperative renderer. Calls that could wait for a worker should be asynchronous from the start, so that [moving rendering to a worker](browser-platform.md#remaining-work) doesn't break pages.
 
-**Trusted and untrusted code:** a page's own code needs no sandbox, and `createXaos` doesn't provide one. Scripts from other people do. How the browser studio isolates them belongs to [step 2 of the browser plan](browser-platform.md#remaining-work).
+**Trusted and untrusted code:** a page's own code needs no sandbox, and `createXaos` doesn't provide one. Scripts from other people do. The [browser plan](browser-platform.md#isolating-scripts) says how the browser studio isolates them.
 
 ## Headless crate
 
@@ -113,10 +113,21 @@ The maintainer decided on 2026-12-26 to turn `xaos-boa` into `xaos-headless`, a 
 
 **Browser build:** `xaos-gui` still needs translations, tutorials and file loading there, so `xaos-web` uses `xaos-headless` with the Cargo features for Boa and export turned off. Boa must not appear in `cargo tree` for the browser, which `./dev web-check` can verify.
 
+**Script engine:** `xaos-gui` uses one type, `ScriptRuntime`, and doesn't know which engine is behind it. That is already so on desktop, where [scripting/mod.rs](../../crates/xaos-desktop/src/scripting/mod.rs) offers Boa or a stand-in with the same functions.
+
+| Build | Engine |
+| --- | --- |
+| Desktop and `xaos-cli` | Boa |
+| Browser | The stand-in at first, then the browser's own engine in a [sandbox](browser-platform.md#isolating-scripts) |
+| Either, with the `scripting` feature turned off | The stand-in |
+
+- **The platform decides, not a Cargo feature.** Cargo combines the features that different crates ask for, so a choice between two engines could turn on both. Listing Boa only for targets other than the browser keeps it out of web builds.
+- **Some calls must be able to finish later.** Boa runs waiting script code whenever it is told to. A browser runs it only after our code returns, and a worker answers by message. Loading, seeking, the time estimate and the console therefore need a "still working" state, which Boa never uses. Change the interface together with the browser engine, not during the split, when it would be a guess.
+
 **Steps**, each a commit that passes `./dev check`, `lint`, `smoke` and `web-check`:
 
 1. Rename `xaos-desktop` to `xaos-gui`, with no other change, so that Git follows the files.
-2. Rename `xaos-boa` to `xaos-headless` and put the runtime in its `scripting` module.
+2. Rename `xaos-boa` to `xaos-headless`, put the runtime in its `scripting` module and list Boa only for targets other than the browser.
 3. Move the other modules, locales, tutorials, examples and export tests, and separate the tangled parts above.
 4. Add `xaos-cli`, move the headless commands there, and add the new dependency checks. Update `./dev`, CI, `AGENTS.md`, the guides and the [dependencies page](../dependencies.md).
 

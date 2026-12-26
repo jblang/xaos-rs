@@ -76,7 +76,7 @@ flowchart TD
 Each step leaves a working browser studio. The first three make it complete and public. The fourth makes it faster, and the maintainer's [first complaint](#polish) is speed, so consider doing it first. The [polish](#polish) and [checks](#checks-to-pick-up) below go along with whichever step touches the same part.
 
 1. **Saving and sharing:** keep settings and bookmarks across reloads, open and save files, sync the position with the page address, support the clipboard, and read and write PNG scenes. `UserConfig` and [png_io.rs](../../crates/xaos-desktop/src/export/png_io.rs) currently work through file paths, so separate their data handling from file access. **Done when** settings survive a reload, and scenes, PNGs and links work both ways between desktop and browser, including at deep zooms.
-2. **Scripts and tutorials:** use the browser's own JavaScript engine through native bindings, which the maintainer chose over Boa on 2026-12-26. It adds almost nothing to the download, and the [canvas package](embeddable-canvas.md#design) shares the bindings. Settle [how scripts are isolated](#isolating-scripts) first, then replace the stub in [scripting/mod.rs](../../crates/xaos-desktop/src/scripting/mod.rs). **Done when** the bundled tutorials play, pause and seek as on desktop, and an endless loop can be stopped.
+2. **Scripts and tutorials:** use the browser's own JavaScript engine through native bindings, which the maintainer chose over Boa on 2026-12-26. It adds almost nothing to the download, and the [canvas package](embeddable-canvas.md#design) shares the bindings. Build the [prototype of the sandbox](#isolating-scripts) first, then replace the stub in [scripting/mod.rs](../../crates/xaos-desktop/src/scripting/mod.rs). **Done when** the bundled tutorials play, pause and seek as on desktop, and an endless loop can be stopped.
 3. **Publishing:** test current Chrome, Firefox and Safari, publish from CI to a static host, and [point shared links at it](#shared-links). Prefer a host that can send COOP and COEP headers, which shared-memory threads need. **Done when** the public page works in all three browsers and opens links copied on desktop.
 4. **Speed:** move rendering to a worker so slow frames don't block the interface, then use several cores where the headers allow it, with a serial fallback. Check the toolchain first, because WASM threads have needed nightly Rust and this project builds on stable. Profile the result, confirm that the main loops use SIMD, and decide whether WebGPU display and a smaller download are worth pursuing. The download was 3.014 MB compressed on 2026-12-23, of which the [formula speed work](complete/user-formula-compiler.md#phase-2-speed) added about 45 KB. **Done when** images match the serial renderer and the measurements are recorded here.
 
@@ -84,11 +84,28 @@ Large tiled stills, animation and video export stay on desktop.
 
 ### Isolating scripts
 
-Boa gives desktop scripts no network or page access, and limits loops. The browser's engine does neither by itself, so a script that someone shares could read the page's stored data or freeze the tab. Bundled tutorials are safe. Files from other people aren't.
+Boa gives desktop scripts no network or page access, and limits loops. The browser's engine does neither by itself, so a script that someone shares could read the page's stored data or freeze the tab. The browser can provide the sandbox instead. This design was agreed on 2026-12-26 and hasn't been tried.
 
-- **Where scripts run:** a worker can be stopped from outside, which ends an endless loop. A worker still has network access and the page's stored databases. Starting it from a sandboxed frame with a strict content policy removes both. Try this combination first.
-- **What that costs:** a worker can't call into the page and wait. Calls such as `getScene()` return a value at once, so the worker needs its own copy of the scene, or the engine must run beside the script. Decide this together with the worker in step 4.
-- **Seeking and the time estimate** replay a script against a scratch session. The replay needs the same virtual clock, so `Date`, `Math.random` and timers must not affect the result.
+| Layer | What it does |
+| --- | --- |
+| Hidden frame with `sandbox="allow-scripts"` | Gives the script an anonymous origin, without the page, its cookies or its stored data |
+| Content policy on that frame, starting from `default-src 'none'` | Blocks network requests and loading other code |
+| Worker inside the frame | Keeps the script off the main loop, and can be stopped at any time |
+
+A worker alone isn't enough, because it could still use the network and the site's IndexedDB. The design needs no special server headers.
+
+- **In the worker:** the script, its virtual clock and its own copy of the scene, from `xaos-core` compiled to WebAssembly. `getScene()` can then answer at once. Try loading the studio's own WebAssembly file, so that nothing is downloaded twice.
+- **Outside it:** rendering. If that [moves to a worker](#remaining-work) too, use a separate one, so that stopping a script doesn't stop the renderer.
+- **Messages to the worker:** load, play, pause, seek, time passed, picture finished, and scene changes by the user.
+- **Messages to the studio:** scene changes, captions and lines, errors and console output. Treat them as untrusted: validate them like an opened file, and limit their size and rate.
+- **Seeking and the time estimate:** the worker replays the script by itself and sends only the resulting scene.
+- **Endless loops:** terminate a worker that doesn't answer in time. Memory use can't be limited this way.
+- **Repeatable replays:** replace `Date`, `Math.random` and timers in the worker with versions that follow the virtual clock.
+- **To settle:** which change wins when the user moves the view while a script runs.
+
+**Prototype first:** play, pause and seek one bundled tutorial in current Chrome, Firefox and Safari. Then stop an endless loop, and confirm that a script fails to use the network and storage. The least certain part is starting a worker from an anonymous frame in Safari.
+
+**Fallback:** Boa compiled to WebAssembly. Measured on 2026-12-26 in a release build of the studio with scripts turned on, it adds 1.63 MB to the compressed download, from 2.52 to 4.15 MB, and 6.0 MB uncompressed. The build doesn't run a WebAssembly size optimizer. Only the size was measured. It wasn't run.
 
 ### Polish
 
