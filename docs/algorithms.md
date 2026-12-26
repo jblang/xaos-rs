@@ -725,8 +725,8 @@ For operational capacity limits (frame budget, thread count, keyframe bytes, JSO
 | `MIN_PARALLEL_ROWS` / `MIN_PARALLEL_COLS` | `4` / `2` | Fewest new rows or columns in one pass that are shared between threads. Above 1,500 iterations, one is enough. |
 | `PERTURBATION_PIXEL_STEP_THRESHOLD` | `1e-13` | Switch from standard `f64` evaluation to perturbation theory. |
 | `BLA_EPS` | `1e-7` | Relative error allowed per BLA leaf or merge. |
-| `BLA_MERGE_SAFETY_Z` / `BLA_MERGE_SAFETY_C` | `0.98` / `0.019` | Shares of the second node's radius that $\delta z$ and $\delta c$ may use on a conformal BLA merge. |
-| `RealBlaTable::BLA_MERGE_SAFETY` | `0.49` | The same for `Mbar` and `BurningShip`, for each of $\delta z$ and $\delta c$. |
+| `BlaNode::MERGE_SAFETY_Z` / `MERGE_SAFETY_C` | `0.98` / `0.019` | Shares of the second node's radius that $\delta z$ and $\delta c$ may use on a conformal BLA merge. |
+| `RealBlaNode::MERGE_SAFETY` / `MERGE_SAFETY_JULIA` | `0.49` / `0.98` | The same for `Mbar` and `BurningShip`: for each of $\delta z$ and $\delta c$, and in Julia mode, where $\delta c = 0$. |
 | `BLA_MAX_COEFF` | `1e140` | Upper bound on merged BLA coefficients. |
 | `POLE_EPS` | `1e-30` | Denominator pole guard (`Catseye`, `Newton`, `Magnet`). |
 | `CONVERGENCE_EPS_SQ` | `1e-6` | Squared root-convergence threshold for `Newton`/`Newton4`. |

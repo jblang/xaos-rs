@@ -535,7 +535,7 @@ impl ReferenceOrbit {
 
     fn rebuild_bla(&mut self, bailout: f64) {
         if self.formula.is_conformal() {
-            self.bla = BlaTable::build_conformal(
+            self.bla = BlaTable::build(
                 &self.z_re_im,
                 bailout,
                 self.formula,

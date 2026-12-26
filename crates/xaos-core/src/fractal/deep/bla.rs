@@ -131,6 +131,24 @@ fn cabs(a: [f64; 2]) -> f64 {
 /// (supports up to `2^24 = 16.7M` reference-orbit steps with zero heap indirection).
 pub const MAX_BLA_LEVELS: usize = 24;
 
+/// Largest relative error that a jump may add.
+const BLA_EPS: f64 = 1e-7;
+const BLA_MAX_COEFF: f64 = 1e140;
+
+/// What a [`SkipTable`] needs to know about its nodes.
+pub trait SkipNode: Copy {
+    const INVALID: Self;
+
+    /// Joins two neighboring jumps, `self` first. `None` if the coefficients get too large.
+    /// The caller checks the radii.
+    fn merge(&self, next: &Self, is_julia: bool) -> Option<Self>;
+
+    fn r_z(&self) -> f64;
+    /// `r_z` squared, for the probes.
+    fn r_z_sq(&self) -> f64;
+    fn r_c(&self) -> f64;
+}
+
 /// One multi-step jump `dz_{n + skip} ≈ A * dz_n + C * dz_n^2 + B * dc` over a contiguous
 /// segment of a reference orbit. The quadratic term keeps the jump valid for a much larger
 /// `|dz|` than a linear one at the same tolerance.
@@ -151,16 +169,10 @@ pub struct BlaNode {
 }
 
 impl BlaNode {
-    const INVALID: Self = Self {
-        a_re: 0.0,
-        a_im: 0.0,
-        b_re: 0.0,
-        b_im: 0.0,
-        c_re: 0.0,
-        c_im: 0.0,
-        r_z: 0.0,
-        r_c: 0.0,
-    };
+    /// Shares of the second node's `r_z` that the first may use up through `dz` and `dc`. They
+    /// must sum to less than one. `dc` needs little, because it is tiny next to its radius.
+    const MERGE_SAFETY_Z: f64 = 0.98;
+    const MERGE_SAFETY_C: f64 = 0.019;
 
     /// Advances `dz` by this node's steps.
     #[inline(always)]
@@ -183,234 +195,74 @@ impl BlaNode {
     }
 }
 
-/// Flat binary tree of Bilinear Approximation (BLA) maps built over a conformal [`ReferenceOrbit`].
-///
-/// For Parameter mode (`base_idx = 1`), alignment is shifted by 1 (`m = ref_idx - 1`) so
-/// level-0 leaves skip `Z_0 = 0`, aligning `ref_idx = 1` (and post-rebase landing) to every
-/// power-of-2 skip level. For Julia mode (`base_idx = 0`), `Z_0` is the reference pixel itself.
-#[derive(Clone, Debug)]
-// Every probe reads this. At the default alignment, whole frames at `1e-180` were about 7% slower.
-#[repr(align(64))]
-pub struct BlaTable {
-    nodes: Vec<BlaNode>,
-    /// `levels[lvl - 1]` stores `(offset, len)` in `nodes` for `skip_len = 1 << lvl`.
-    levels: [(u32, u32); MAX_BLA_LEVELS],
-    num_levels: u8,
-    base_idx: usize,
-    /// Maximum `r_z_sq` across all valid merged nodes for a single-compare fast-reject.
-    pub max_r_z_sq: f64,
-}
-
-impl Default for BlaTable {
-    fn default() -> Self {
-        Self {
-            nodes: Vec::new(),
-            levels: [(0, 0); MAX_BLA_LEVELS],
-            num_levels: 0,
-            base_idx: 0,
-            max_r_z_sq: 0.0,
-        }
-    }
-}
-
-impl BlaTable {
-    const BLA_EPS: f64 = 1e-7;
-    const BLA_MAX_COEFF: f64 = 1e140;
-    /// Shares of the second node's `r_z` that the first may use up through `dz` and `dc`. They
-    /// must sum to less than one. `dc` needs little, because it is tiny next to its radius.
-    const BLA_MERGE_SAFETY_Z: f64 = 0.98;
-    const BLA_MERGE_SAFETY_C: f64 = 0.019;
-
-    /// Builds a standard Mandelbrot parameter-space BLA table in `O(N)` time.
-    pub fn build(z_re_im: &[[f64; 2]], bailout_sq: f64) -> Self {
-        Self::build_conformal(z_re_im, bailout_sq, PerturbFormula::Mandel, false)
-    }
-
-    /// Builds a conformal BLA table for `formula` in either Parameter or Julia mode.
-    pub fn build_conformal(
-        z_re_im: &[[f64; 2]],
-        bailout_sq: f64,
-        formula: PerturbFormula,
-        is_julia: bool,
-    ) -> Self {
-        let base_idx = usize::from(!is_julia);
-        let ref_max = z_re_im.len().saturating_sub(1);
-        let num_leaves = ref_max.saturating_sub(base_idx);
-        if num_leaves < 2 {
-            return Self::default();
-        }
-
-        let bailout_r = bailout_sq.max(4.0).sqrt();
-        let b_re = if is_julia { 0.0 } else { 1.0 };
-
-        let mut prev = Vec::with_capacity(num_leaves);
-        for &z in &z_re_im[base_idx..base_idx + num_leaves] {
-            let z_mag = cabs(z);
-            let (a, c, cubic) = conformal_leaf(formula, z);
-            let r_z = if z_mag < bailout_r && a[0].is_finite() && a[1].is_finite() {
-                // Half of |Z| rules out a rebase inside the step.
-                let r_rel = (Self::BLA_EPS / cubic).sqrt().min(0.5);
-                (r_rel * z_mag).min(bailout_r - z_mag).max(0.0)
-            } else {
-                0.0
-            };
-            prev.push(BlaNode {
-                a_re: a[0],
-                a_im: a[1],
-                b_re,
-                b_im: 0.0,
-                c_re: c[0],
-                c_im: c[1],
-                r_z,
-                r_c: f64::INFINITY,
-            });
-        }
-
-        let mut nodes = Vec::with_capacity(num_leaves);
-        let mut levels = [(0u32, 0u32); MAX_BLA_LEVELS];
-        let mut num_levels = 0usize;
-        let mut max_r_z_sq = 0.0_f64;
-        let mut next = Vec::with_capacity(num_leaves / 2);
-
-        while prev.len() >= 2 && num_levels < MAX_BLA_LEVELS {
-            let next_len = prev.len() / 2;
-            let offset = nodes.len();
-            if offset.saturating_add(next_len) > u32::MAX as usize {
-                break;
-            }
-            next.clear();
-            let mut any_valid = false;
-
-            for i in 0..next_len {
-                let x = prev[2 * i];
-                let y = prev[2 * i + 1];
-
-                if x.r_z <= 0.0 || y.r_z <= 0.0 {
-                    next.push(BlaNode::INVALID);
-                    continue;
-                }
-
-                let (xa, xb, xc) = ([x.a_re, x.a_im], [x.b_re, x.b_im], [x.c_re, x.c_im]);
-                let (ya, yb, yc) = ([y.a_re, y.a_im], [y.b_re, y.b_im], [y.c_re, y.c_im]);
-                let a = cmul(ya, xa);
-                let b = cadd(cmul(ya, xb), yb);
-                let c = cadd(cmul(ya, xc), cmul(yc, cmul(xa, xa)));
-
-                // `C` grows like the square of `A`, so it needs no limit beyond being finite.
-                let in_range = |v: [f64; 2]| {
-                    v[0].abs() <= Self::BLA_MAX_COEFF && v[1].abs() <= Self::BLA_MAX_COEFF
-                };
-                if !(in_range(a) && in_range(b) && c[0].is_finite() && c[1].is_finite()) {
-                    next.push(BlaNode::INVALID);
-                    continue;
-                }
-
-                // The largest |dz| that `x` surely maps into its share of `y`'s radius:
-                // |A_x| r + |C_x| r^2 = target.
-                let (xa_mag, xb_mag, xc_mag) = (cabs(xa), cabs(xb), cabs(xc));
-                let (ya_mag, yc_mag) = (cabs(ya), cabs(yc));
-                let target = Self::BLA_MERGE_SAFETY_Z * y.r_z;
-                let reach =
-                    2.0 * target / (xa_mag + (xa_mag * xa_mag + 4.0 * xc_mag * target).sqrt());
-                // Merging drops 2 C_y A_x C_x dz^3 and 2 C_y A_x B_x dz dc, which must stay
-                // below `BLA_EPS` of the linear term A_y A_x dz.
-                let tolerance = 0.25 * Self::BLA_EPS * ya_mag / yc_mag;
-                let r_z = x.r_z.min(reach).min(tolerance.sqrt() / xc_mag.sqrt());
-                let mut r_c = x.r_c.min(y.r_c);
-                if xb_mag > 0.0 {
-                    r_c = r_c
-                        .min(Self::BLA_MERGE_SAFETY_C * y.r_z / xb_mag)
-                        .min(tolerance / xb_mag);
-                }
-
-                if !(r_z.is_finite() && r_z > 0.0 && r_c > 0.0) {
-                    next.push(BlaNode::INVALID);
-                    continue;
-                }
-
-                let r_z_sq = if r_z >= 1e-150 { r_z * r_z } else { 0.0 };
-                if r_z_sq > max_r_z_sq {
-                    max_r_z_sq = r_z_sq;
-                }
-                any_valid = true;
-                next.push(BlaNode {
-                    a_re: a[0],
-                    a_im: a[1],
-                    b_re: b[0],
-                    b_im: b[1],
-                    c_re: c[0],
-                    c_im: c[1],
-                    r_z,
-                    r_c,
-                });
-            }
-
-            if !any_valid {
-                break;
-            }
-
-            nodes.extend_from_slice(&next);
-            levels[num_levels] = (offset as u32, next_len as u32);
-            num_levels += 1;
-            core::mem::swap(&mut prev, &mut next);
-        }
-
-        Self {
-            nodes,
-            levels,
-            num_levels: num_levels as u8,
-            base_idx,
-            max_r_z_sq,
-        }
-    }
+impl SkipNode for BlaNode {
+    const INVALID: Self = Self {
+        a_re: 0.0,
+        a_im: 0.0,
+        b_re: 0.0,
+        b_im: 0.0,
+        c_re: 0.0,
+        c_im: 0.0,
+        r_z: 0.0,
+        r_c: 0.0,
+    };
 
     #[inline(always)]
-    pub fn num_levels(&self) -> usize {
-        self.num_levels as usize
-    }
+    fn merge(&self, next: &Self, _is_julia: bool) -> Option<Self> {
+        let (x, y) = (self, next);
+        let (xa, xb, xc) = ([x.a_re, x.a_im], [x.b_re, x.b_im], [x.c_re, x.c_im]);
+        let (ya, yb, yc) = ([y.a_re, y.a_im], [y.b_re, y.b_im], [y.c_re, y.c_im]);
+        let a = cmul(ya, xa);
+        let b = cadd(cmul(ya, xb), yb);
+        let c = cadd(cmul(ya, xc), cmul(yc, cmul(xa, xa)));
 
-    #[inline(always)]
-    fn max_aligned_level(&self, ref_idx: usize, max_skip: usize) -> Option<(usize, usize)> {
-        let num_levels = self.num_levels as usize;
-        if ref_idx < self.base_idx || max_skip < 2 || num_levels == 0 {
+        // `C` grows like the square of `A`, so it needs no limit beyond being finite.
+        let in_range = |v: [f64; 2]| v[0].abs() <= BLA_MAX_COEFF && v[1].abs() <= BLA_MAX_COEFF;
+        if !(in_range(a) && in_range(b) && c[0].is_finite() && c[1].is_finite()) {
             return None;
         }
-        let m = ref_idx - self.base_idx;
-        let align_lvl = if m == 0 {
-            num_levels
-        } else {
-            (m.trailing_zeros() as usize).min(num_levels)
-        };
-        if align_lvl == 0 {
-            return None;
+
+        // The largest |dz| that `x` surely maps into its share of `y`'s radius:
+        // |A_x| r + |C_x| r^2 = target.
+        let (xa_mag, xb_mag, xc_mag) = (cabs(xa), cabs(xb), cabs(xc));
+        let (ya_mag, yc_mag) = (cabs(ya), cabs(yc));
+        let target = Self::MERGE_SAFETY_Z * y.r_z;
+        let reach = 2.0 * target / (xa_mag + (xa_mag * xa_mag + 4.0 * xc_mag * target).sqrt());
+        // Merging drops 2 C_y A_x C_x dz^3 and 2 C_y A_x B_x dz dc, which must stay
+        // below `BLA_EPS` of the linear term A_y A_x dz.
+        let tolerance = 0.25 * BLA_EPS * ya_mag / yc_mag;
+        let r_z = x.r_z.min(reach).min(tolerance.sqrt() / xc_mag.sqrt());
+        let mut r_c = x.r_c.min(y.r_c);
+        if xb_mag > 0.0 {
+            r_c = r_c
+                .min(Self::MERGE_SAFETY_C * y.r_z / xb_mag)
+                .min(tolerance / xb_mag);
         }
-        let max_skip_lvl = (usize::BITS - 1 - max_skip.leading_zeros()) as usize;
-        Some((m, align_lvl.min(max_skip_lvl)))
+        Some(Self {
+            a_re: a[0],
+            a_im: a[1],
+            b_re: b[0],
+            b_im: b[1],
+            c_re: c[0],
+            c_im: c[1],
+            r_z,
+            r_c,
+        })
     }
 
-    /// Finds the largest valid BLA skip at `ref_idx` (<= `max_skip`).
     #[inline(always)]
-    pub fn find_unscaled(
-        &self,
-        ref_idx: usize,
-        max_skip: usize,
-        dz_mag2: f64,
-        dc_mag: f64,
-    ) -> Option<(&BlaNode, usize)> {
-        let (m, mut lvl) = self.max_aligned_level(ref_idx, max_skip)?;
-        while lvl >= 1 {
-            let idx = m >> lvl;
-            let (offset, len) = self.levels[lvl - 1];
-            if idx < len as usize {
-                let node = &self.nodes[offset as usize + idx];
-                let rz_sq = node.r_z * node.r_z;
-                if dz_mag2 < rz_sq && dc_mag < node.r_c {
-                    return Some((node, 1usize << lvl));
-                }
-            }
-            lvl -= 1;
-        }
-        None
+    fn r_z(&self) -> f64 {
+        self.r_z
+    }
+
+    #[inline(always)]
+    fn r_z_sq(&self) -> f64 {
+        self.r_z * self.r_z
+    }
+
+    #[inline(always)]
+    fn r_c(&self) -> f64 {
+        self.r_c
     }
 }
 
@@ -432,6 +284,34 @@ pub struct RealBlaNode {
 }
 
 impl RealBlaNode {
+    /// Share of the second node's `r_z` that the first may use up, for each of `dz` and `dc`.
+    const MERGE_SAFETY: f64 = 0.49;
+    /// The same in Julia mode, where `dc` is zero.
+    const MERGE_SAFETY_JULIA: f64 = 0.98;
+
+    /// Advances `dz` by this node's steps.
+    #[inline(always)]
+    pub fn skip(&self, dz_re: f64, dz_im: f64, dc_re: f64, dc_im: f64) -> (f64, f64) {
+        (
+            self.a00 * dz_re + self.a01 * dz_im + self.b00 * dc_re + self.b01 * dc_im,
+            self.a10 * dz_re + self.a11 * dz_im + self.b10 * dc_re + self.b11 * dc_im,
+        )
+    }
+}
+
+/// Upper bound of a 2×2 matrix's spectral norm: the Frobenius norm, scaled against underflow.
+#[inline(always)]
+fn matrix_norm(m: [f64; 4]) -> f64 {
+    let scale = m[0].abs().max(m[1].abs()).max(m[2].abs()).max(m[3].abs());
+    if scale > 0.0 {
+        let [s00, s01, s10, s11] = m.map(|v| v / scale);
+        scale * (s00 * s00 + s01 * s01 + s10 * s10 + s11 * s11).sqrt()
+    } else {
+        0.0
+    }
+}
+
+impl SkipNode for RealBlaNode {
     const INVALID: Self = Self {
         a00: 0.0,
         a01: 0.0,
@@ -446,30 +326,111 @@ impl RealBlaNode {
         r_c: 0.0,
     };
 
-    /// Advances `dz` by this node's steps.
     #[inline(always)]
-    pub fn skip(&self, dz_re: f64, dz_im: f64, dc_re: f64, dc_im: f64) -> (f64, f64) {
-        (
-            self.a00 * dz_re + self.a01 * dz_im + self.b00 * dc_re + self.b01 * dc_im,
-            self.a10 * dz_re + self.a11 * dz_im + self.b10 * dc_re + self.b11 * dc_im,
-        )
+    fn merge(&self, next: &Self, is_julia: bool) -> Option<Self> {
+        let (x, y) = (self, next);
+        let a00 = y.a00 * x.a00 + y.a01 * x.a10;
+        let a01 = y.a00 * x.a01 + y.a01 * x.a11;
+        let a10 = y.a10 * x.a00 + y.a11 * x.a10;
+        let a11 = y.a10 * x.a01 + y.a11 * x.a11;
+
+        let b00 = y.a00 * x.b00 + y.a01 * x.b10 + y.b00;
+        let b01 = y.a00 * x.b01 + y.a01 * x.b11 + y.b01;
+        let b10 = y.a10 * x.b00 + y.a11 * x.b10 + y.b10;
+        let b11 = y.a10 * x.b01 + y.a11 * x.b11 + y.b11;
+
+        let a_max = a00.abs().max(a01.abs()).max(a10.abs()).max(a11.abs());
+        let b_max = b00.abs().max(b01.abs()).max(b10.abs()).max(b11.abs());
+        if !a_max.is_finite()
+            || !b_max.is_finite()
+            || a_max > BLA_MAX_COEFF
+            || b_max > BLA_MAX_COEFF
+        {
+            return None;
+        }
+
+        let ax_norm = matrix_norm([x.a00, x.a01, x.a10, x.a11]);
+        let bx_norm = matrix_norm([x.b00, x.b01, x.b10, x.b11]);
+        let target = y.r_z
+            * if is_julia {
+                Self::MERGE_SAFETY_JULIA
+            } else {
+                Self::MERGE_SAFETY
+            };
+        let r_z = if ax_norm > 0.0 {
+            x.r_z.min(target / ax_norm)
+        } else {
+            0.0
+        };
+        let mut r_c = x.r_c.min(y.r_c);
+        if bx_norm > 0.0 {
+            r_c = r_c.min(target / bx_norm);
+        }
+        Some(Self {
+            a00,
+            a01,
+            a10,
+            a11,
+            b00,
+            b01,
+            b10,
+            b11,
+            r_z_sq: probe_radius_sq(r_z),
+            r_z,
+            r_c,
+        })
+    }
+
+    #[inline(always)]
+    fn r_z(&self) -> f64 {
+        self.r_z
+    }
+
+    #[inline(always)]
+    fn r_z_sq(&self) -> f64 {
+        self.r_z_sq
+    }
+
+    #[inline(always)]
+    fn r_c(&self) -> f64 {
+        self.r_c
     }
 }
 
-/// Flat binary tree of 2×2 real Jacobian BLA maps for non-conformal formulas
-/// (`Mbar` and fold-guarded `BurningShip`).
+/// `r_z` squared, or zero when the square would lose precision.
+#[inline(always)]
+fn probe_radius_sq(r_z: f64) -> f64 {
+    if r_z >= 1e-150 {
+        r_z * r_z
+    } else {
+        0.0
+    }
+}
+
+/// Flat binary tree of jumps over a [`ReferenceOrbit`](super::ReferenceOrbit).
+///
+/// For Parameter mode (`base_idx = 1`), alignment is shifted by 1 (`m = ref_idx - 1`) so
+/// level-0 leaves skip `Z_0 = 0`, aligning `ref_idx = 1` (and post-rebase landing) to every
+/// power-of-2 skip level. For Julia mode (`base_idx = 0`), `Z_0` is the reference pixel itself.
 #[derive(Clone, Debug)]
-// Aligned like `BlaTable`.
+// Every probe reads this. At the default alignment, whole frames at `1e-180` were about 7% slower.
 #[repr(align(64))]
-pub struct RealBlaTable {
-    nodes: Vec<RealBlaNode>,
+pub struct SkipTable<N> {
+    nodes: Vec<N>,
+    /// `levels[lvl - 1]` stores `(offset, len)` in `nodes` for `skip_len = 1 << lvl`.
     levels: [(u32, u32); MAX_BLA_LEVELS],
     num_levels: u8,
     base_idx: usize,
+    /// Maximum `r_z_sq` across all valid merged nodes for a single-compare fast-reject.
     pub max_r_z_sq: f64,
 }
 
-impl Default for RealBlaTable {
+/// Jumps for the conformal formulas.
+pub type BlaTable = SkipTable<BlaNode>;
+/// Jumps for `Mbar` and `BurningShip`.
+pub type RealBlaTable = SkipTable<RealBlaNode>;
+
+impl<N> Default for SkipTable<N> {
     fn default() -> Self {
         Self {
             nodes: Vec::new(),
@@ -481,204 +442,148 @@ impl Default for RealBlaTable {
     }
 }
 
-impl RealBlaTable {
-    const BLA_EPS: f64 = 1e-7;
-    const BLA_MAX_COEFF: f64 = 1e140;
-    const BLA_MERGE_SAFETY: f64 = 0.49;
+/// The orbit points that get a leaf: all but the last, and not `Z_0 = 0` in Parameter mode.
+fn leaf_points(z_re_im: &[[f64; 2]], is_julia: bool) -> &[[f64; 2]] {
+    let end = z_re_im.len().saturating_sub(1);
+    z_re_im.get(usize::from(!is_julia)..end).unwrap_or(&[])
+}
 
+impl SkipTable<BlaNode> {
+    /// Builds the table for a conformal `formula` in `O(N)` time.
     pub fn build(
         z_re_im: &[[f64; 2]],
         bailout_sq: f64,
         formula: PerturbFormula,
         is_julia: bool,
     ) -> Self {
-        let base_idx = usize::from(!is_julia);
-        let ref_max = z_re_im.len().saturating_sub(1);
-        let num_leaves = ref_max.saturating_sub(base_idx);
-        if num_leaves < 2 {
-            return Self::default();
-        }
+        let bailout_r = bailout_sq.max(4.0).sqrt();
+        let b_re = if is_julia { 0.0 } else { 1.0 };
+        let leaf = |&z: &[f64; 2]| {
+            let z_mag = cabs(z);
+            let (a, c, cubic) = conformal_leaf(formula, z);
+            let r_z = if z_mag < bailout_r && a[0].is_finite() && a[1].is_finite() {
+                // Half of |Z| rules out a rebase inside the step.
+                let r_rel = (BLA_EPS / cubic).sqrt().min(0.5);
+                (r_rel * z_mag).min(bailout_r - z_mag).max(0.0)
+            } else {
+                0.0
+            };
+            BlaNode {
+                a_re: a[0],
+                a_im: a[1],
+                b_re,
+                b_im: 0.0,
+                c_re: c[0],
+                c_im: c[1],
+                r_z,
+                r_c: f64::INFINITY,
+            }
+        };
+        let leaves = leaf_points(z_re_im, is_julia).iter().map(leaf).collect();
+        Self::from_leaves(leaves, is_julia)
+    }
+}
 
+impl SkipTable<RealBlaNode> {
+    /// Builds the table for `Mbar` or `BurningShip` in `O(N)` time.
+    pub fn build(
+        z_re_im: &[[f64; 2]],
+        bailout_sq: f64,
+        formula: PerturbFormula,
+        is_julia: bool,
+    ) -> Self {
         let bailout_r = bailout_sq.max(4.0).sqrt();
         let b_diag = if is_julia { 0.0 } else { 1.0 };
-
-        let mut prev = Vec::with_capacity(num_leaves);
-        for m in 0..num_leaves {
-            let n = m + base_idx;
-            let [zr, zi] = z_re_im[n];
+        let leaf = |&[zr, zi]: &[f64; 2]| {
             let z_mag = (zr * zr + zi * zi).sqrt();
-
-            let (a00, a01, a10, a11, r_z) = match formula {
-                PerturbFormula::Mbar => {
-                    let r = if z_mag < bailout_r {
-                        (Self::BLA_EPS * 2.0 * z_mag)
-                            .min(bailout_r - z_mag)
-                            .max(0.0)
-                    } else {
-                        0.0
-                    };
-                    (2.0 * zr, -2.0 * zi, -2.0 * zi, -2.0 * zr, r)
-                }
+            // The second row of the matrix, and the distance to the nearest fold.
+            let (a10, a11, fold) = match formula {
+                PerturbFormula::Mbar => (-2.0 * zi, -2.0 * zr, f64::INFINITY),
                 PerturbFormula::BurningShip => {
                     let s = if (zr >= 0.0) == (zi >= 0.0) {
                         1.0
                     } else {
                         -1.0
                     };
-                    // Fold-axis guard: never allow BLA to skip across Re(z)=0 or Im(z)=0.
-                    let r = if z_mag < bailout_r {
-                        (Self::BLA_EPS * 2.0 * z_mag)
-                            .min(zr.abs())
-                            .min(zi.abs())
-                            .min(bailout_r - z_mag)
-                            .max(0.0)
-                    } else {
-                        0.0
-                    };
-                    (2.0 * zr, -2.0 * zi, 2.0 * s * zi, 2.0 * s * zr, r)
+                    // Never skip across Re(z) = 0 or Im(z) = 0.
+                    (2.0 * s * zi, 2.0 * s * zr, zr.abs().min(zi.abs()))
                 }
-                _ => (2.0 * zr, -2.0 * zi, 2.0 * zi, 2.0 * zr, 0.0),
+                _ => unreachable!("conformal"),
             };
-            let r_z_sq = if r_z >= 1e-150 { r_z * r_z } else { 0.0 };
-            prev.push(RealBlaNode {
-                a00,
-                a01,
+            let r_z = if z_mag < bailout_r {
+                (BLA_EPS * 2.0 * z_mag)
+                    .min(fold)
+                    .min(bailout_r - z_mag)
+                    .max(0.0)
+            } else {
+                0.0
+            };
+            RealBlaNode {
+                a00: 2.0 * zr,
+                a01: -2.0 * zi,
                 a10,
                 a11,
                 b00: b_diag,
                 b01: 0.0,
                 b10: 0.0,
                 b11: b_diag,
-                r_z_sq,
+                r_z_sq: probe_radius_sq(r_z),
                 r_z,
                 r_c: f64::INFINITY,
-            });
+            }
+        };
+        let leaves = leaf_points(z_re_im, is_julia).iter().map(leaf).collect();
+        Self::from_leaves(leaves, is_julia)
+    }
+}
+
+impl<N: SkipNode> SkipTable<N> {
+    /// Merges neighbors level by level, until no jump is valid. The leaves aren't stored: a
+    /// single step is cheaper without a jump.
+    fn from_leaves(mut prev: Vec<N>, is_julia: bool) -> Self {
+        if prev.len() < 2 {
+            return Self::default();
         }
+        let mut table = Self {
+            nodes: Vec::with_capacity(prev.len()),
+            base_idx: usize::from(!is_julia),
+            ..Self::default()
+        };
+        let mut next = Vec::with_capacity(prev.len() / 2);
 
-        let mut nodes = Vec::with_capacity(num_leaves);
-        let mut levels = [(0u32, 0u32); MAX_BLA_LEVELS];
-        let mut num_levels = 0usize;
-        let mut max_r_z_sq = 0.0_f64;
-        let mut next = Vec::with_capacity(num_leaves / 2);
-
-        while prev.len() >= 2 && num_levels < MAX_BLA_LEVELS {
+        while prev.len() >= 2 && table.num_levels() < MAX_BLA_LEVELS {
             let next_len = prev.len() / 2;
-            let offset = nodes.len();
+            let offset = table.nodes.len();
             if offset.saturating_add(next_len) > u32::MAX as usize {
                 break;
             }
             next.clear();
             let mut any_valid = false;
 
-            for i in 0..next_len {
-                let x = prev[2 * i];
-                let y = prev[2 * i + 1];
-
-                if x.r_z <= 0.0 || y.r_z <= 0.0 {
-                    next.push(RealBlaNode::INVALID);
-                    continue;
-                }
-
-                let a00 = y.a00 * x.a00 + y.a01 * x.a10;
-                let a01 = y.a00 * x.a01 + y.a01 * x.a11;
-                let a10 = y.a10 * x.a00 + y.a11 * x.a10;
-                let a11 = y.a10 * x.a01 + y.a11 * x.a11;
-
-                let b00 = y.a00 * x.b00 + y.a01 * x.b10 + y.b00;
-                let b01 = y.a00 * x.b01 + y.a01 * x.b11 + y.b01;
-                let b10 = y.a10 * x.b00 + y.a11 * x.b10 + y.b10;
-                let b11 = y.a10 * x.b01 + y.a11 * x.b11 + y.b11;
-
-                let a_max = a00.abs().max(a01.abs()).max(a10.abs()).max(a11.abs());
-                let b_max = b00.abs().max(b01.abs()).max(b10.abs()).max(b11.abs());
-                if !a_max.is_finite()
-                    || !b_max.is_finite()
-                    || a_max > Self::BLA_MAX_COEFF
-                    || b_max > Self::BLA_MAX_COEFF
-                {
-                    next.push(RealBlaNode::INVALID);
-                    continue;
-                }
-
-                // Scaled Frobenius norm upper-bounds the 2x2 spectral norm without underflow.
-                let ax_scale = x.a00.abs().max(x.a01.abs()).max(x.a10.abs()).max(x.a11.abs());
-                let ax_norm = if ax_scale > 0.0 {
-                    let s00 = x.a00 / ax_scale;
-                    let s01 = x.a01 / ax_scale;
-                    let s10 = x.a10 / ax_scale;
-                    let s11 = x.a11 / ax_scale;
-                    ax_scale * (s00 * s00 + s01 * s01 + s10 * s10 + s11 * s11).sqrt()
+            for [x, y] in prev.as_chunks::<2>().0 {
+                let merged = if x.r_z() <= 0.0 || y.r_z() <= 0.0 {
+                    None
                 } else {
-                    0.0
+                    x.merge(y, is_julia)
+                        .filter(|n| n.r_z().is_finite() && n.r_z() > 0.0 && n.r_c() > 0.0)
                 };
-                let bx_scale = x.b00.abs().max(x.b01.abs()).max(x.b10.abs()).max(x.b11.abs());
-                let bx_norm = if bx_scale > 0.0 {
-                    let s00 = x.b00 / bx_scale;
-                    let s01 = x.b01 / bx_scale;
-                    let s10 = x.b10 / bx_scale;
-                    let s11 = x.b11 / bx_scale;
-                    bx_scale * (s00 * s00 + s01 * s01 + s10 * s10 + s11 * s11).sqrt()
-                } else {
-                    0.0
-                };
-                let merge_safety = if is_julia {
-                    0.98
-                } else {
-                    Self::BLA_MERGE_SAFETY
-                };
-
-                let r_z = if ax_norm > 0.0 {
-                    x.r_z.min((merge_safety * y.r_z) / ax_norm)
-                } else {
-                    0.0
-                };
-                let mut r_c = x.r_c.min(y.r_c);
-                if bx_norm > 0.0 {
-                    r_c = r_c.min((merge_safety * y.r_z) / bx_norm);
+                if let Some(node) = &merged {
+                    table.max_r_z_sq = table.max_r_z_sq.max(probe_radius_sq(node.r_z()));
+                    any_valid = true;
                 }
-
-                if !(r_z.is_finite() && r_z > 0.0 && r_c > 0.0) {
-                    next.push(RealBlaNode::INVALID);
-                    continue;
-                }
-
-                let r_z_sq = if r_z >= 1e-150 { r_z * r_z } else { 0.0 };
-                if r_z_sq > max_r_z_sq {
-                    max_r_z_sq = r_z_sq;
-                }
-                any_valid = true;
-                next.push(RealBlaNode {
-                    a00,
-                    a01,
-                    a10,
-                    a11,
-                    b00,
-                    b01,
-                    b10,
-                    b11,
-                    r_z_sq,
-                    r_z,
-                    r_c,
-                });
+                next.push(merged.unwrap_or(N::INVALID));
             }
 
             if !any_valid {
                 break;
             }
 
-            nodes.extend_from_slice(&next);
-            levels[num_levels] = (offset as u32, next_len as u32);
-            num_levels += 1;
+            table.nodes.extend_from_slice(&next);
+            table.levels[table.num_levels()] = (offset as u32, next_len as u32);
+            table.num_levels += 1;
             core::mem::swap(&mut prev, &mut next);
         }
-
-        Self {
-            nodes,
-            levels,
-            num_levels: num_levels as u8,
-            base_idx,
-            max_r_z_sq,
-        }
+        table
     }
 
     #[inline(always)]
@@ -705,6 +610,7 @@ impl RealBlaTable {
         Some((m, align_lvl.min(max_skip_lvl)))
     }
 
+    /// Finds the largest valid jump at `ref_idx` (<= `max_skip`).
     #[inline(always)]
     pub fn find_unscaled(
         &self,
@@ -712,14 +618,14 @@ impl RealBlaTable {
         max_skip: usize,
         dz_mag2: f64,
         dc_mag: f64,
-    ) -> Option<(&RealBlaNode, usize)> {
+    ) -> Option<(&N, usize)> {
         let (m, mut lvl) = self.max_aligned_level(ref_idx, max_skip)?;
         while lvl >= 1 {
             let idx = m >> lvl;
             let (offset, len) = self.levels[lvl - 1];
             if idx < len as usize {
                 let node = &self.nodes[offset as usize + idx];
-                if dz_mag2 < node.r_z_sq && dc_mag < node.r_c {
+                if dz_mag2 < node.r_z_sq() && dc_mag < node.r_c() {
                     return Some((node, 1usize << lvl));
                 }
             }
