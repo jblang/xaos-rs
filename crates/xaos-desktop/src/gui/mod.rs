@@ -67,3 +67,20 @@ pub use speedtest::{print_speedtest_report, run_speedtest, SpeedtestConfig, Spee
 pub use theme::{apply_studio_theme, StudioTheme};
 #[cfg(feature = "gui")]
 pub use tools::{CanvasTools, ZoomBoxDrag, ZoomBoxState};
+
+/// Runs one frame without a window and returns the textures it changed.
+#[cfg(test)]
+pub(crate) fn test_frame(
+    ctx: &egui::Context,
+    input: egui::RawInput,
+    run_ui: impl FnMut(&mut egui::Ui),
+) -> Vec<(egui::TextureId, egui::epaint::ImageDelta)> {
+    let mut output = ctx.run_ui(input, run_ui);
+    let changed = std::mem::take(&mut output.textures_delta.set);
+    // `egui` panics if texture changes are dropped without being handled.
+    output.textures_delta.clear();
+    changed
+        .into_iter()
+        .flat_map(|(id, deltas)| deltas.into_iter().map(move |delta| (id, delta)))
+        .collect()
+}

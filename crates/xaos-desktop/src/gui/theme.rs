@@ -57,7 +57,7 @@ pub fn apply_studio_theme(ctx: &egui::Context, theme: StudioTheme) {
         StudioTheme::System => !matches!(ctx.system_theme(), Some(Theme::Light)),
     };
 
-    let mut visuals = if is_dark {
+    let visuals = if is_dark {
         let mut v = Visuals::dark();
         v.panel_fill = Color32::from_rgb(20, 21, 25);
         v.window_fill = Color32::from_rgb(24, 26, 31);
@@ -83,6 +83,5 @@ pub fn apply_studio_theme(ctx: &egui::Context, theme: StudioTheme) {
         v
     };
 
-    visuals.clip_rect_margin = 0.0;
     ctx.set_visuals(visuals);
 }

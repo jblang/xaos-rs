@@ -1,12 +1,14 @@
 # Credits
 
-xaos-rs is based on [XaoS](https://github.com/xaos-project/XaoS), originally created by Thomas Marsh and Jan Hubička, and builds on the work of its many contributors. Everyone keeps the copyright to their own work.
+xaos-rs is based on [XaoS](https://github.com/xaos-project/XaoS), originally created by Thomas Marsh and Jan Hubička, and builds on the work of its many contributors.
 
 Files ported from XaoS or inspired by it link to the originals. xaos-rs is a separate project, so please report its bugs here, not to the XaoS developers.
 
 The random numbers behind the classic palettes come from software developed by the University of California, Berkeley. The original notice is in [generate.rs](crates/xaos-core/src/palette/generate.rs).
 
-The following credits are reproduced from the [original XaoS credits](https://github.com/xaos-project/XaoS/blob/master/CREDITS.md). The included-software section describes XaoS distributions.
+The following list of contributors is reproduced from the [original XaoS credits](https://github.com/xaos-project/XaoS/blob/master/CREDITS.md).
+
+See [dependencies](docs/dependencies.md) for the software that xaos-rs uses, with its licenses.
 
 ## Contributors
 
@@ -71,49 +73,3 @@ The following credits are reproduced from the [original XaoS credits](https://gi
 - [xydcheng](https://github.com/xydcheng): Chinese translation
 - [Veysel Yıldız](mailto:veyselyildiz11@gmail.com): Turkish translation
 - Sergio Zanchetta: Italian translation
-
-## Included Software
-
-XaoS uses the following libraries. These libraries may be included with some
-binary distributions of XaoS.
-
-### [Qt](https://www.qt.io/)
-Copyright © 2023 The Qt Company
-
-License GPLv2+: [GNU GPL version 2 or later](https://gnu.org/licenses/gpl.html)
-
-### [GNU Scientific Library](https://www.gnu.org/software/gsl/)
-Copyright © 1996, 1997, 1998, 1999, 2000, 2001, 2002, 2003, 2004, 2005, 2006, 2007 The GSL Team
-
-License GPLv3+: [GNU GPL version 3 or later](https://gnu.org/licenses/gpl.html)
-
-This is free software: you are free to change and redistribute it.
-There is NO WARRANTY, to the extent permitted by law.
-
-### [libpng](http://www.libpng.org/pub/png/libpng.html)
-
-Copyright © 1998-2008 Glenn Randers-Pehrson
-
-Copyright © 1996-1997 Andreas Dilger
-
-Copyright © 1995-1996 Guy Eric Schalnat, Group 42, Inc.
-
-### [Breeze icons](https://develop.kde.org/frameworks/breeze-icons/)
-
-Copyright KDE and licenced under the GNU LGPL version 3 or later.
-
-## Thanks
-
-  * Unknown Samurai from Brazil (for $20 --- your email doesn't work)
-  * Stanislav "XaoS" Mikes (for the name of our program)
-  * Borislav Deianov (for sharing ideas)
-  * Isaac Newton (for discovering his method)
-  * Benoit B. Mandelbrot (for ordering the Julia sets)
-  * Richard M. Stallman (for GNU)
-  * Linus Torvalds (for the best kernel)
-  * Tim Wegner & Bert Tyler (for Fractint)
-  * Darryl House (for making code of Fractint readable)
-
-## No thanks to
-
-  * Bill Gates

@@ -195,14 +195,14 @@ impl InspectorSection for BookmarksInspectorSection {
                             .clicked()
                         {
                             copy_url = Some(bm.url.clone());
-                            ui.close_menu();
+                            ui.close();
                         }
                         if ui
                             .button(loc.text_or("bookmarks-remove-tooltip", "Remove bookmark"))
                             .clicked()
                         {
                             delete_idx = Some(idx);
-                            ui.close_menu();
+                            ui.close();
                         }
                     });
                     if (idx + 1) % columns == 0 {
@@ -276,7 +276,8 @@ mod tests {
         session: &mut SessionController,
     ) {
         let localizer = Localizer::for_locale("en-US");
-        let _ = ctx.run(
+        crate::gui::test_frame(
+            ctx,
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -284,8 +285,8 @@ mod tests {
                 )),
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         let mut inspector =
                             InspectorUiContext::with_egui(InspectorTab::Bookmarks, &localizer, ui);

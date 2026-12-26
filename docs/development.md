@@ -113,7 +113,7 @@ Start with a similar feature and follow it through the [module map](architecture
 
 1. Trace `ToggleGrid` through [commands.rs](../crates/xaos-desktop/src/commands.rs). Add a `Command`, register its ID, label key and shortcut in `with_defaults`, and check `all_builtin` and `with_browser_defaults`. The browser inherits commands unless explicitly excluded.
 2. Dispatch session changes through `SessionController`. Handle UI-only work via `UiEffect` in [app.rs](../crates/xaos-desktop/src/gui/app.rs).
-3. Avoid Cmd/Ctrl+C, X and V with any extra modifier. egui turns them into clipboard events before the studio sees a key press.
+3. Avoid plain Cmd/Ctrl+C, X and V, which egui turns into clipboard events before the studio sees a key press. With Shift they arrive as keys, but `pressed_keys` ignores C and V while a text field has the focus.
 4. Run `./dev test commands::tests` and `./dev test i18n`. Verify menu, palette and shortcut behavior, including while typing. Update the [controls](user-guide.md#interactive-controls).
 
 ### Add interface text or a locale
@@ -223,7 +223,7 @@ These have each looked like a slowdown of 4–40% and turned out to be noise or 
 - **Icon:** `./dev icon "path/to/saved.xaos"` renders both sizes, then replaces the bundled scene and PNGs. `./dev icon` alone regenerates them from the bundled scene. Check the 1024×1024 square and the padded transparent version, then rebuild the desktop binary.
 - **Examples:** the positions in `assets/examples/` are ordinary files now. They match what the [importer](../crates/xaos-core/src/xaos_files/mod.rs) makes of XaoS's `.xpf` files. To add one, run `./dev run convert FILE.xpf -o FILE.xaos`, add a `meta` title and author, and list it in `bundled_assets.rs`.
 - **Locales:** Never run `python3 tools/import_xaos_i18n.py` against the live `locales/` folder. It cuts `en-US/main.ftl` down to an old subset and restores keys that the tests reject. Import into a disposable folder and merge by hand.
-- **Credits:** `./dev credits` keeps the local introduction and copies the upstream list from the Contributors heading onward. Review the change to [CREDITS.md](../CREDITS.md).
+- **Credits:** `./dev credits` copies the list of contributors from upstream and keeps the local introduction. Review the change to [CREDITS.md](../CREDITS.md).
 
 The importers read an optional upstream checkout at `XaoS/`, which Git ignores and nothing else needs. Treat it as read-only, and record its revision with `git -C XaoS rev-parse HEAD`. They overwrite files, so start with clean destination paths, then review counts, deletions and hand-made differences before staging.
 
@@ -249,6 +249,7 @@ Put each fact in one place and link to it:
 | [Algorithm guide](algorithms.md) | The mathematics behind each algorithm, without file paths or memory layouts |
 | [Architecture guide](architecture.md) | Module map, data layouts, threads, optimizations, export design, limits and Cargo features |
 | This guide | Rules, common tasks, checks, benchmarks and generated files |
+| [Dependencies](dependencies.md) | Outside software, what it is used for and its licenses |
 | [Agent workflow guide](agent-workflows.md) | How AI agents scope, verify and hand over work |
 | [Maintainer cheat sheet](cheat-sheet.md) | Commands for the maintainer |
 | [Browser README](../crates/xaos-web/README.md) | Browser setup and limits |

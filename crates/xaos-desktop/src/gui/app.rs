@@ -18,6 +18,8 @@
 
 //! Shared `eframe`/`egui` studio shell for native `wgpu` and browser WebGL2.
 
+#[cfg(target_arch = "wasm32")]
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use xaos_core::time::{Duration, Instant};
 
@@ -66,18 +68,18 @@ const TOAST_DURATION_SECS: f32 = 3.0;
 /// Long enough to read the parse error and backup notice shown at startup.
 const CONFIG_ERROR_TOAST_SECS: f32 = 12.0;
 
+/// A dropped file with its contents, or why the browser couldn't read it.
+#[cfg(target_arch = "wasm32")]
+type BrowserDrop = Result<DroppedFile, String>;
+
 /// The keys pressed since the last frame.
 ///
-/// On Linux and Windows, `egui-winit` reports Ctrl+C and Ctrl+V only as copying and pasting, even
-/// with Shift. Those two are turned back into keys here, except for a focused text field, which
-/// handles them itself.
+/// Leaves out copying and pasting with Shift while a text field has the focus, so that they can't
+/// replace the view from there.
 fn pressed_keys(
     input: &egui::InputState,
     text_input_focused: bool,
 ) -> Vec<(egui::Key, egui::Modifiers)> {
-    let held = input.modifiers;
-    let clipboard_key =
-        |key| (held.command && held.shift && !text_input_focused).then_some((key, held));
     input
         .events
         .iter()
@@ -88,9 +90,11 @@ fn pressed_keys(
                 modifiers,
                 ..
             } => Some((*key, *modifiers)),
-            egui::Event::Copy => clipboard_key(egui::Key::C),
-            egui::Event::Paste(_) => clipboard_key(egui::Key::V),
             _ => None,
+        })
+        .filter(|(key, modifiers)| {
+            let clipboard_key = matches!(key, egui::Key::C | egui::Key::V);
+            !(text_input_focused && clipboard_key && modifiers.command)
         })
         .collect()
 }
@@ -195,6 +199,9 @@ pub struct XaosApp {
     inspector_registry: InspectorRegistry,
     overlay_registry: OverlayRegistry,
     drop_registry: DropRegistry,
+    /// Dropped files whose contents the browser has finished reading.
+    #[cfg(target_arch = "wasm32")]
+    browser_drops: (mpsc::Sender<BrowserDrop>, mpsc::Receiver<BrowserDrop>),
     render_worker: RenderWorker,
     playback_rotation: PlaybackRotation,
     menu_bar: MenuBarController,
@@ -406,6 +413,8 @@ impl XaosApp {
             inspector_registry,
             overlay_registry,
             drop_registry,
+            #[cfg(target_arch = "wasm32")]
+            browser_drops: mpsc::channel(),
             render_worker,
             playback_rotation: PlaybackRotation::default(),
             menu_bar,
@@ -1063,24 +1072,34 @@ impl XaosApp {
 
     fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
-        for raw in dropped {
-            let file = if let Some(path) = raw.path {
-                DroppedFile::from_path(path)
-            } else if let Some(bytes) = raw.bytes {
-                DroppedFile::from_bytes(raw.name, bytes.to_vec())
-            } else {
-                DroppedFile {
-                    path: None,
-                    name: raw.name,
-                    bytes: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        for file in dropped {
+            self.dispatch_dropped_file(&DroppedFile::from_path(file.path()));
+        }
+        // Browsers read files asynchronously, so the contents arrive in a later frame.
+        #[cfg(target_arch = "wasm32")]
+        {
+            for file in dropped {
+                let (sender, ctx) = (self.browser_drops.0.clone(), ctx.clone());
+                wasm_bindgen_futures::spawn_local(async move {
+                    let name = file.path().to_string_lossy().into_owned();
+                    let read = file.bytes_async().await;
+                    let read = read.map(|bytes| DroppedFile::from_bytes(name, bytes));
+                    let _ = sender.send(read);
+                    ctx.request_repaint();
+                });
+            }
+            while let Ok(read) = self.browser_drops.1.try_recv() {
+                match read {
+                    Ok(file) => self.dispatch_dropped_file(&file),
+                    Err(error) => self.show_toast(format!("Drop error: {error}")),
                 }
-            };
-            self.dispatch_dropped_file(&file);
+            }
         }
     }
 
     fn handle_keyboard_shortcuts(&mut self, ctx: &egui::Context) {
-        let text_input_focused = ctx.wants_keyboard_input();
+        let text_input_focused = ctx.egui_wants_keyboard_input();
 
         // Consume Tab before egui uses it for widget focus traversal when no text input is focused.
         if !text_input_focused
@@ -1131,17 +1150,18 @@ impl XaosApp {
         }
     }
 
-    fn render_inspector_sidebar(&mut self, ctx: &egui::Context) {
+    fn render_inspector_sidebar(&mut self, ui: &mut egui::Ui) {
         if self.zen_mode || !self.inspector_open {
             return;
         }
 
-        egui::SidePanel::right("studio_inspector")
+        let ctx = &ui.ctx().clone();
+        egui::Panel::right("studio_inspector")
             .resizable(true)
-            .default_width(300.0)
-            .min_width(240.0)
-            .frame(Frame::side_top_panel(&ctx.style()).inner_margin(Margin::same(10)))
-            .show(ctx, |ui| {
+            .default_size(300.0)
+            .min_size(240.0)
+            .frame(Frame::side_top_panel(ui.style()).inner_margin(Margin::same(10)))
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.strong(self.localizer.text_or("ui-inspector", "Inspector"));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1268,11 +1288,12 @@ impl XaosApp {
 
     fn render_canvas_panel(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         dt: f64,
     ) -> ((usize, usize), Rect, bool, bool) {
         let mut fb_size = self.last_fb_size.max((1, 1));
-        let mut main_canvas_rect = ctx.screen_rect();
+        let ctx = &ui.ctx().clone();
+        let mut main_canvas_rect = ctx.content_rect();
         let mut moved = false;
         let mut interactive = false;
         let mut hud_action = None;
@@ -1284,7 +1305,7 @@ impl XaosApp {
 
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(Color32::BLACK))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 let total_rect = ui.max_rect();
                 let split_active = !self.zen_mode
                     && self.session.state().julia_explorer_mode == JuliaExplorerMode::SplitView;
@@ -1303,7 +1324,7 @@ impl XaosApp {
                     (total_rect, None)
                 };
 
-                let response = ui.interact(rect, Id::new("fractal_main_canvas"), Sense::click_and_drag());
+                let response = ui.interact(rect, Id::unique("fractal_main_canvas"), Sense::click_and_drag());
                 main_canvas_rect = rect;
                 let ppp = ctx.pixels_per_point().max(0.5);
                 // Keep the fractal at CSS resolution on high-DPI browsers; UI stays sharp.
@@ -1565,7 +1586,7 @@ impl XaosApp {
                 if let Some(card_rect) = pip_card_rect {
                     let hdr_pos = card_rect.min;
                     let hdr_w = card_rect.width();
-                    Area::new(Id::new("julia_pip_header"))
+                    Area::new(Id::unique("julia_pip_header"))
                         .order(Order::Foreground)
                         .fixed_pos(hdr_pos)
                         .show(ctx, |ui| {
@@ -1702,7 +1723,7 @@ impl XaosApp {
                         [split_rect.min, Pos2::new(split_rect.min.x, split_rect.max.y)],
                         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 42)),
                     );
-                    Area::new(Id::new("julia_split_toolbar"))
+                    Area::new(Id::unique("julia_split_toolbar"))
                         .order(Order::Foreground)
                         .fixed_pos(split_rect.min)
                         .show(ctx, |ui| {
@@ -2047,7 +2068,8 @@ impl eframe::App for XaosApp {
             .store(true, std::sync::atomic::Ordering::Release);
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = &ui.ctx().clone();
         let now = Instant::now();
         let dt = now.duration_since(self.last_tick).as_secs_f64().min(0.1);
         self.last_tick = now;
@@ -2059,7 +2081,7 @@ impl eframe::App for XaosApp {
         self.handle_keyboard_shortcuts(ctx);
 
         if let Some(cmd) = self.menu_bar.show_fallback_menu_bar(
-            ctx,
+            ui,
             &self.commands,
             &self.localizer,
             self.zen_mode,
@@ -2067,11 +2089,11 @@ impl eframe::App for XaosApp {
             self.dispatch_command(&cmd, ctx, "Menu command error");
         }
 
-        self.render_inspector_sidebar(ctx);
+        self.render_inspector_sidebar(ui);
         if self.js_console.open {
             let logs = self.script_runtime.logs();
             let (submitted, clear_logs) =
-                self.js_console.show(ctx, &logs, &self.localizer);
+                self.js_console.show(ui, &logs, &self.localizer);
             if clear_logs {
                 self.script_runtime.clear_logs();
             }
@@ -2084,7 +2106,7 @@ impl eframe::App for XaosApp {
                 );
             }
         }
-        let (fb_size, main_canvas_rect, moved, interactive) = self.render_canvas_panel(ctx, dt);
+        let (fb_size, main_canvas_rect, moved, interactive) = self.render_canvas_panel(ui, dt);
         if self.script_runtime.is_running() {
             let title = self
                 .script_runtime
@@ -2255,7 +2277,7 @@ mod tests {
     }
 
     #[test]
-    fn copy_and_paste_events_with_shift_reach_the_coordinate_commands() {
+    fn copy_and_paste_with_shift_reach_the_coordinate_commands() {
         let command = egui::Modifiers {
             ctrl: true,
             command: true,
@@ -2265,36 +2287,41 @@ mod tests {
             shift: true,
             ..command
         };
-        let shift_only = egui::Modifiers::SHIFT;
         let registry = CommandRegistry::with_defaults();
-        let command_for = |event: egui::Event, modifiers, focused| {
+        let command_for = |event: egui::Event, focused| {
             let ctx = egui::Context::default();
             let input = egui::RawInput {
                 events: vec![event],
-                modifiers,
                 ..Default::default()
             };
             let mut keys = Vec::new();
-            let _ = ctx.run(input, |ctx| keys = ctx.input(|i| pressed_keys(i, focused)));
+            crate::gui::test_frame(&ctx, input, |ui| keys = ui.input(|i| pressed_keys(i, focused)));
             keys.into_iter()
                 .filter_map(|(key, modifiers)| translate_egui_key(key, modifiers))
                 .find_map(|shortcut| registry.lookup_shortcut(shortcut, focused))
                 .map(|spec| spec.command.clone())
         };
-        let paste = || egui::Event::Paste("0 0 4".into());
-
-        let copied = command_for(egui::Event::Copy, with_shift, false);
-        assert_eq!(copied, Some(Command::CopyCoordinates));
+        let press = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: with_shift,
+        };
+        let (copy, paste) = (press(egui::Key::C), press(egui::Key::V));
         assert_eq!(
-            command_for(paste(), with_shift, false),
+            command_for(copy.clone(), false),
+            Some(Command::CopyCoordinates)
+        );
+        assert_eq!(
+            command_for(paste.clone(), false),
             Some(Command::PasteCoordinates)
         );
-        // Without Shift, with only Shift (Shift+Insert on Windows) or in a text field, they are
-        // ordinary copying and pasting.
-        for (modifiers, focused) in [(command, false), (shift_only, false), (with_shift, true)] {
-            assert_eq!(command_for(egui::Event::Copy, modifiers, focused), None);
-            assert_eq!(command_for(paste(), modifiers, focused), None);
-        }
+        // In a text field, and without Shift, they never touch the view.
+        assert_eq!(command_for(copy, true), None);
+        assert_eq!(command_for(paste, true), None);
+        assert_eq!(command_for(egui::Event::Copy, false), None);
+        assert_eq!(command_for(egui::Event::Paste("0 0 4".into()), false), None);
     }
 
     #[test]

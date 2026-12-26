@@ -22,11 +22,11 @@
 use std::sync::mpsc;
 
 use egui::{Align, Align2, Color32, CornerRadius, Key, Layout, RichText, Vec2};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(target_os = "macos")]
 use muda::accelerator::{Accelerator, Code, Modifiers as MudaMods};
 
 use crate::commands::{Command, CommandRegistry, MenuBarGroup};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(target_os = "macos")]
 use crate::commands::{KeyCode, Shortcut};
 use crate::i18n::Localizer;
 use crate::tutorials::{Tutorial, TutorialMenuEntry, TUTORIAL_MENU_GROUPS};
@@ -35,7 +35,7 @@ use crate::tutorials::{Tutorial, TutorialMenuEntry, TUTORIAL_MENU_GROUPS};
 ///
 /// Unmodified single-key shortcuts (except `F11`) intentionally return `None` so the OS
 /// menu bar never intercepts plain letters, `Tab`, or `Space` while typing in text fields.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(target_os = "macos")]
 pub fn shortcut_to_muda_accelerator(sc: Shortcut) -> Option<Accelerator> {
     if sc.is_single_key() && sc.key != KeyCode::F11 {
         return None;
@@ -88,14 +88,7 @@ pub fn shortcut_to_muda_accelerator(sc: Shortcut) -> Option<Accelerator> {
 
     let mut mods = MudaMods::empty();
     if sc.modifiers.primary {
-        #[cfg(target_os = "macos")]
-        {
-            mods |= MudaMods::SUPER;
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            mods |= MudaMods::CONTROL;
-        }
+        mods |= MudaMods::SUPER;
     }
     if sc.modifiers.shift {
         mods |= MudaMods::SHIFT;
@@ -263,7 +256,7 @@ impl MenuBarController {
     /// (and hidden during Zen Mode).
     pub fn show_fallback_menu_bar(
         &self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         commands: &CommandRegistry,
         localizer: &Localizer,
         zen_mode: bool,
@@ -272,8 +265,8 @@ impl MenuBarController {
             return None;
         }
         let mut triggered = None;
-        egui::TopBottomPanel::top("studio_fallback_menu").show(ctx, |ui| {
-            egui::menu::bar(ui, |ui| {
+        egui::Panel::top("studio_fallback_menu").show(ui, |ui| {
+            egui::MenuBar::new().ui(ui, |ui| {
                 for group in MenuBarGroup::ALL {
                     let group_key = format!("menu-{}", group.label().to_ascii_lowercase());
                     let group_label = localizer.text_or(&group_key, group.label());
@@ -298,7 +291,7 @@ impl MenuBarController {
                                                         triggered = Some(Command::PlayTutorial(
                                                             id.to_string(),
                                                         ));
-                                                        ui.close_menu();
+                                                        ui.close();
                                                     }
                                                 }
                                             }
@@ -317,7 +310,7 @@ impl MenuBarController {
                             let btn = egui::Button::new(label).shortcut_text(shortcut);
                             if ui.add(btn).clicked() {
                                 triggered = Some(spec.command.clone());
-                                ui.close_menu();
+                                ui.close();
                             }
                         }
                     });
@@ -530,6 +523,7 @@ impl CommandPalette {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn muda_accelerator_excludes_single_key_shortcuts_and_maps_modifiers() {
         assert!(shortcut_to_muda_accelerator(Shortcut::single(KeyCode::Tab)).is_none());

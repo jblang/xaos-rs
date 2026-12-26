@@ -20,7 +20,7 @@
 
 use std::ops::Range;
 
-use egui::text::{LayoutJob, LayoutSection};
+use egui::text::{ByteIndex, LayoutJob, LayoutSection};
 use egui::{Color32, FontSelection, Key, RichText, Stroke, TextEdit, TextFormat, Ui};
 use xaos_core::formula_compiler::{
     FormulaError, FormulaErrorKind, FormulaField, UserFormula, DEEP_ZOOM_FUNCTIONS, MAX_SOURCE_LEN,
@@ -76,11 +76,11 @@ impl FormulaEditor {
             };
             ui.horizontal(|ui| {
                 ui.label(RichText::new(label).monospace());
-                let mut layouter = |ui: &Ui, text: &str, _wrap_width: f32| {
+                let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, _wrap_width: f32| {
                     let font = FontSelection::from(egui::TextStyle::Monospace).resolve(ui.style());
                     let color = ui.visuals().widgets.inactive.text_color();
-                    let job = underlined(text, underline.clone(), TextFormat::simple(font, color));
-                    ui.fonts(|f| f.layout_job(job))
+                    let job = underlined(text.as_str(), underline.clone(), TextFormat::simple(font, color));
+                    ui.fonts_mut(|f| f.layout_job(job))
                 };
                 let response = ui
                     .add(
@@ -181,11 +181,8 @@ fn underlined(text: &str, error: Option<Range<usize>>, format: TextFormat) -> La
     };
     let mut push = |range: Range<usize>, format: TextFormat| {
         if !range.is_empty() {
-            job.sections.push(LayoutSection {
-                leading_space: 0.0,
-                byte_range: range,
-                format,
-            });
+            let bytes = ByteIndex(range.start)..ByteIndex(range.end);
+            job.sections.push(LayoutSection::new(bytes, format));
         }
     };
     let Some(span) = error.map(|span| visible_span(text, span)) else {
@@ -331,8 +328,8 @@ mod tests {
             events,
             ..RawInput::default()
         };
-        let _ = ctx.run(input, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| editor.show(ui, &loc, session));
+        crate::gui::test_frame(ctx, input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| editor.show(ui, &loc, session));
         });
     }
 
@@ -362,7 +359,7 @@ mod tests {
             &mut session,
             vec![Event::Text("+1".into())],
         );
-        assert!(ctx.wants_keyboard_input());
+        assert!(ctx.egui_wants_keyboard_input());
         assert_eq!(
             session.state().formula,
             Formula::user("z^2+c", "0").unwrap()
@@ -398,7 +395,7 @@ mod tests {
         assert_eq!(visible_span("z", 0..9), 0..1);
         for span in [None, Some(0..1), Some(1..3), Some(3..3)] {
             let job = underlined("z+c", span, TextFormat::default());
-            let covered: usize = job.sections.iter().map(|s| s.byte_range.len()).sum();
+            let covered: usize = job.sections.iter().map(|s| s.byte_range.end.0 - s.byte_range.start.0).sum();
             assert_eq!(covered, 3);
         }
     }

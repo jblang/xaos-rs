@@ -1,6 +1,6 @@
 # Supply chain and dependencies
 
-- **Status:** Planned
+- **Status:** Partially completed (unused dependencies dropped and `egui` upgraded, not yet checked by hand. Automatic checks, the update routine and the Boa and `rfd` upgrades remain)
 - **XaoS references:** None
 - **Dependencies:** None
 - **Target modules:** `Cargo.toml` files, `dev`, `.github/workflows/`, [menus.rs](../../crates/xaos-desktop/src/gui/menus.rs)
@@ -19,6 +19,7 @@ A smaller number isn't a goal by itself. Replacing a widely used crate with our 
 - [Choices that reduce dependencies](#choices-that-reduce-dependencies)
 - [Implementation phases](#implementation-phases)
 - [To decide](#to-decide)
+- [Is egui still the right choice?](#is-egui-still-the-right-choice)
 - [Testing and verification](#testing-and-verification)
 
 ## Findings
@@ -78,11 +79,11 @@ A newer version is often a better answer than a replacement. From the registry o
 | Upgrade | Effect | Effort |
 | --- | --- | --- |
 | `boa_engine` 0.21 to 0.22 | Replaces `paste` with its maintained successor `pastey`. Turns on `temporal` by default, which adds crates, so keep default features off | Small to medium. Boa's API can change between versions. The script tests cover it well |
-| `rfd` 0.15 to 0.18 | No longer depends on `ashpd`, so the `zvariant` notices should go. Confirm with `cargo tree` | Small. Nine calls to one type. Try the file dialogs on each platform |
-| `eframe` 0.31 to 0.38 | Text drawing moves from `ab_glyph` to `skrifa`, and `wgpu` no longer uses `metal`. Should also remove duplicate macOS crates | Large. Seven versions of interface changes, and every window needs a look on desktop and in the browser |
+| `rfd` 0.15 to 0.18 | No longer depends on `ashpd`, but the `zvariant` notices stay, because AccessKit uses the same crates on Linux | Small. Nine calls to one type. Try the file dialogs on each platform |
+| `eframe` 0.31 to 0.38 (**done**) | `egui` no longer uses `ttf-parser`, nor `wgpu` `paste`. Adds AccessKit, better text and system fonts | About 25 compile errors, and three changes in behavior that compiled. Every window needs a look on desktop and in the browser |
 | `cosmic-text` 0.15 to 0.19 | None for `ttf-parser`, because it still asks for `fontdb` 0.23. Version 0.24 of `fontdb` drops it | Wait for a release that uses `fontdb` 0.24 |
 
-`paste` leaves only after both the Boa and `eframe` upgrades, and `ttf-parser` only after both `eframe` and `cosmic-text`. An unmaintained notice alone doesn't justify rushing the `eframe` upgrade.
+After the `eframe` upgrade, `paste` is left only through Boa and `ttf-parser` only through `cosmic-text`.
 
 ### Not worth doing
 
@@ -100,13 +101,26 @@ A newer version is often a better answer than a replacement. From the registry o
 ## Implementation phases
 
 1. **Watch for problems:** add a `deny.toml` for [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) and a CI job that runs on pull requests, on pushes to `main` and once a week. Fail on vulnerabilities, withdrawn versions and any source other than crates.io. List the seven notices as known, each with its reason and what will remove it. Add `./dev deny` so that it runs the same way locally. **Done when** CI passes, and a test entry for a crate with a known vulnerability makes it fail.
-2. **Drop what isn't used:** make the four changes under [worth doing](#worth-doing), `muda` first and in its own commit. Remove the GTK packages from CI and the README if Linux builds without them. **Done when** CI passes on all three platforms and the `glib` entry is gone from `deny.toml`.
-3. **Update with care:** pin Trunk's version in `./dev web-setup`. Write the update routine in the [development guide](../development.md): update on purpose and in a commit of its own, prefer versions that have been out for a week or two, read the list of changed crates, and take security fixes at once. **Done when** the guide describes it and one update has followed it.
+2. **Drop what isn't used (done 2026-12-26, CI pending):** make the four changes under [worth doing](#worth-doing), `muda` first and in its own commit. Remove the GTK packages from CI and the README if Linux builds without them. **Done when** CI passes on all three platforms and the `glib` entry is gone from `deny.toml`.
+3. **Update with care:** pin Trunk's version in `./dev web-setup`. Write the update routine in the [development guide](../development.md): after an update, look for duplicate versions with `./dev cargo tree -d --target x86_64-pc-windows-msvc`, because the `egui` upgrade left `gpu-allocator` on `windows` 0.58 while `wgpu-hal` used 0.62, and only Windows CI failed. Also update on purpose and in a commit of its own, prefer versions that have been out for a week or two, read the list of changed crates, and take security fixes at once. **Done when** the guide describes it and one update has followed it.
 4. **Upgrade Boa and `rfd`:** separately, each with its checks. **Done when** `./dev check` and `./dev smoke` pass, the maintainer has tried a tutorial and the file dialogs, and their entries are gone from `deny.toml`.
 
-The `eframe` upgrade is too large for this plan. Do it when something else needs it, such as the [GPU backend](gpu-compute-backend.md) or [touch support](mobile-touch-platform.md).
+5. **Upgrade `egui` (code done 2026-12-26):** move `eframe` and `egui` from 0.31 to 0.38 before more work on the [browser studio](browser-platform.md) and [touch support](mobile-touch-platform.md), so that screens aren't checked twice. **Done when** CI passes and the maintainer has checked the [items below](#testing-and-verification).
 
-Phases 1 and 2 are independent. Phase 1 has the most value, because it keeps working after everyone has forgotten this plan.
+Of what remains, phase 1 has the most value, because it keeps working after everyone has forgotten this plan.
+
+## Is egui still the right choice?
+
+**Yes for the desktop.** Reviewed on 2026-12-26 at the maintainer's request.
+
+- **It suits the studio:** a live picture with custom overlays, a gradient editor and dense controls. About 840 lines in 23 files use it directly, and most interaction is checked by hand, so replacing it would be expensive.
+- **Slint** is the strongest rival on desktop. Its documentation advises against general web applications and says screen readers don't work there. Its open-source license is GPL version 3 only, which would then apply to the binaries.
+- **iced** doesn't finish right-to-left text, and its accessibility looks early.
+- **Tauri** gives normal web text and accessibility, but means a new interface, and each frame has to reach a web view.
+
+**In the browser it is a weaker fit**, with no page text or screen reader support. The maintainer wants a single interface for both, so the choice is between `egui` everywhere and a web interface everywhere, with Tauri on desktop. The [embeddable canvas plan](embeddable-canvas.md#one-interface) says what to investigate first.
+
+**Known gap:** `egui` has [no right-to-left text](https://github.com/emilk/egui/issues/1016), so Arabic and Hebrew probably read in the wrong order in the interface. `is_rtl` is used only in tests. Exported captions use `cosmic-text`, which handles both.
 
 ## To decide
 
@@ -118,8 +132,23 @@ Phases 1 and 2 are independent. Phase 1 has the most value, because it keeps wor
 
 - **Every phase:** `./dev check`, `./dev lint` and `./dev smoke`, with CI on Linux, macOS and Windows. For phase 2 and the upgrades, also `./dev web-check` and `./dev web-build`.
 - **Counts:** compare `cargo tree` for each platform before and after, and record the result here.
+- **Manual, by the maintainer, after phase 5:** every Inspector tab, wheel and trackpad zoom, copy and paste in text fields, renaming a saved formula, dropping a file, the console, dialogs, and VoiceOver. Look at the interface in Arabic, Hebrew and Hindi. In the browser: start, zoom, menus and dropping a file.
 - **Manual, by the maintainer:** the macOS menu bar and its shortcuts after phase 2. Someone needs to open the menus on Linux and Windows too, since CI only builds them.
 
 ### Results so far
 
-- **2026-12-26:** measured the choices above and tried the four small changes together on macOS. Nothing has been merged.
+- **2026-12-26:** measured the choices above and tried the four small changes together on macOS.
+- **2026-12-26, phases 2 and 5:** made both changes. Three differences would have compiled without an error. eframe's clipboard support became an option of its own, menus now close when a text field in them is clicked, and `egui` offers only smoothed scrolling. The studio enables the first and keeps its old behavior for the others, with tests. The studio also stops updating while its window is hidden, so a script pauses there.
+
+Crates in a build, counted with `cargo tree` in the same way before and after. These include the project's own three:
+
+| | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| Before | 295 | 395 | 299 |
+| After phases 2 and 5 | 299 | 372 | 298 |
+
+The `egui` upgrade adds back most of what phase 2 removed, largely through AccessKit and the new text and graphics crates.
+
+The compressed browser download grew from 2.10 MB, measured on 2026-12-25, to 2.52 MB.
+
+**Checks on macOS, 2026-12-26:** tests (23 `xaos-boa`, 306 core, 95 desktop, 17 export, and 19 export with extra formats), `./dev lint`, `./dev smoke`, `./dev web-check` and `./dev web-build` passed. Linux and Windows wait for CI, including Linux without the GTK packages. Nothing has been checked by hand yet.

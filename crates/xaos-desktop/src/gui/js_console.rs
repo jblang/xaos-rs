@@ -61,7 +61,7 @@ impl JsConsoleDrawer {
     /// Renders the console drawer. Returns `(submitted_code, clear_logs_clicked)`.
     pub fn show(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         logs: &[String],
         localizer: &Localizer,
     ) -> (Option<String>, bool) {
@@ -72,17 +72,17 @@ impl JsConsoleDrawer {
         let mut clear_logs = false;
         let mut close_clicked = false;
 
-        egui::TopBottomPanel::bottom("js_console_drawer")
+        egui::Panel::bottom("js_console_drawer")
             .resizable(true)
-            .default_height(180.0)
-            .min_height(110.0)
-            .max_height(420.0)
+            .default_size(180.0)
+            .min_size(110.0)
+            .max_size(420.0)
             .frame(
-                Frame::side_top_panel(&ctx.style())
+                Frame::side_top_panel(ui.style())
                     .fill(Color32::from_rgb(16, 18, 24))
                     .inner_margin(Margin::symmetric(10, 6)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.strong(
                         RichText::new(localizer.text_or("console-title", "JS Console"))
@@ -240,7 +240,7 @@ pub fn show_playback_bar(
         .corner_radius(CornerRadius::same(12))
         .inner_margin(Margin::symmetric(10, 5));
 
-    Area::new(Id::new("script_playback_bar"))
+    Area::new(Id::unique("script_playback_bar"))
         .order(Order::Foreground)
         .fixed_pos(bar_pos)
         .constrain_to(canvas_rect.shrink(6.0))

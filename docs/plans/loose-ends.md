@@ -35,6 +35,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [24](#24-palette-files-of-xaos-gimp-and-fractint-dont-load) | Palette files of XaoS, GIMP and Fractint don't load | Missing format | XaoS's format tried and rejected |
 | [25](#25-a-test-depends-on-the-speed-of-the-computer) | A test depends on the speed of the computer | Tooling | Fixed 2026-12-25 |
 | [26](#26-the-browser-studio-hasnt-been-tried-since-the-code-reduction) | The browser studio hasn't been tried since the code reduction | Manual check | Done 2026-12-26 |
+| [27](#27-some-controls-still-move-the-view-while-a-script-runs) | Some controls still move the view while a script runs | Bug | Read in code |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -118,7 +119,9 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 
 **By hand (2026-12-26):** the maintainer was asked to try Shift+`=` and Cmd+Shift+C and Cmd+Shift+V on macOS, and reported that the tests worked well.
 
-Nobody has tried Ctrl+Shift+C and Ctrl+Shift+V on Linux or Windows. `egui-winit` sends no paste event for an empty clipboard, so Ctrl+Shift+V then does nothing.
+Nobody has tried Ctrl+Shift+C and Ctrl+Shift+V on Linux or Windows.
+
+**Update (2026-12-26):** `egui-winit` 0.38 sends both as ordinary key presses, so the studio no longer converts clipboard events. The code for that is gone, and the test now sends keys.
 
 **Problem:** [app.rs](../../crates/xaos-desktop/src/gui/app.rs) dispatches shortcuts from egui key events, and two kinds don't arrive as expected:
 
@@ -282,3 +285,19 @@ The [code reduction](complete/core-code-reduction.md) of 2026-12-25 changed code
 **Check:** run `./dev web` and open the address it prints. Zoom in and out, switch the formula, resize the window and turn on a coloring such as distance estimation. The old picture should stay until the new one is complete, with no black areas or strips left behind, and the page should keep responding.
 
 **Also, from the [formula compiler](complete/user-formula-compiler.md#manual-checks-before-merging):** in the same session, try Mandelbrot, Burning Ship, Newton and a Julia set. Enter a user formula such as `z^3-z+c`, undo and redo. Then drop a scene saved on desktop onto the canvas.
+
+## 27. Some controls still move the view while a script runs
+
+A running script controls the view. The studio ignores the mouse on the canvas and the keys for zooming, resetting and autopilot (`is_zoom_control_command` and the `input_blocked` argument in [app.rs](../../crates/xaos-desktop/src/gui/app.rs)). The maintainer confirmed on 2026-12-26 that the view should be locked.
+
+**Problem (read in code, not tried):** these have no such check, so they change the view under the script:
+
+- Undo, Redo and Paste Coordinates, from the keyboard, the menus and the command palette
+- The coordinate fields and pasted position links in the `View` tab
+- Choosing a bookmark, or an entry in the history
+
+Opening a file is fine, because `show_position` stops the script first.
+
+**Suggested fix:** block the commands in `is_zoom_control_command`, and turn off the coordinate fields and history while a script runs. Choosing a bookmark opens another scene, so let it stop the script, as opening a file does. Extend `zoom_control_commands_are_classified_for_playback_gating`.
+
+**To consider:** settings that aren't part of the view, such as formula, palette and iterations, stay available today. The maintainer thinks they probably should, but hasn't decided. Changing colors during a tutorial is harmless. Changing the formula is more doubtful, because the script's view may then show nothing useful.

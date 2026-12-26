@@ -209,7 +209,7 @@ pub fn show_telemetry_hud(
         .corner_radius(CornerRadius::same(14))
         .inner_margin(Margin::symmetric(8, 4));
 
-    Area::new(Id::new("telemetry_hud_pill"))
+    Area::new(Id::unique("telemetry_hud_pill"))
         .order(Order::Foreground)
         .fixed_pos(anchor_pos)
         .constrain_to(canvas_rect.shrink(6.0))
