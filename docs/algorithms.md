@@ -461,7 +461,7 @@ Squares of deltas underflow `f64` near $|\delta z| \approx 10^{-162}$, while del
 - **Rebases** aren't noticed if $Z_n + \delta z_n$ and $\delta z_n$ are both that small. Then the reference is as close to its start as the point is, so the next step is the same from either.
 - **The bound on $|\delta c|$** is the exception: a zero there would allow skips that are too long. `largest_mag` scales the numbers before it squares them.
 
-Until 2026-12-25 separate loops tracked $u = \delta z / s$ below a half-width of `1e-130`. The [experiment](plans/core-code-reduction.md#can-the-rescaled-loops-go) has the comparison with exact arithmetic.
+Until 2026-12-25 separate loops tracked $u = \delta z / s$ below a half-width of `1e-130`. The [code reduction](plans/complete/core-code-reduction.md#the-rescaled-loops) has the comparison with exact arithmetic.
 
 ### Conformal and non-conformal bilinear approximation (BLA)
 

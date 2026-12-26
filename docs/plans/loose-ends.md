@@ -1,11 +1,11 @@
 # Loose ends
 
 - **Date:** 2026-12-22
-- **Status:** Open (2 and 12 are done)
+- **Status:** Open (2, 12 and 20 are done)
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), and 20–25 on 2026-12-25 from the [code reduction](core-code-reduction.md).
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), and 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md).
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -34,6 +34,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [23](#23-magnets-colors-depend-on-the-iteration-limit) | Magnet's colors depend on the iteration limit | Possible bug | Thumbnail seen by the maintainer, zoom read in code |
 | [24](#24-palette-files-of-xaos-gimp-and-fractint-dont-load) | Palette files of XaoS, GIMP and Fractint don't load | Missing format | XaoS's format tried and rejected |
 | [25](#25-a-test-depends-on-the-speed-of-the-computer) | A test depends on the speed of the computer | Tooling | Failed twice, passed in 300 repeats |
+| [26](#26-the-browser-studio-hasnt-been-tried-since-the-code-reduction) | The browser studio hasn't been tried since the code reduction | Manual check | Builds and automated checks only |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -214,7 +215,7 @@ Two tests in [tiled.rs](../../crates/xaos-desktop/src/export/tiled.rs) (lines 50
 
 `decode_position_url` checks a custom palette's colour with `h.len() != 6`, which counts bytes, and then slices it by bytes (`&h[0..2]` in [position_url.rs](../../crates/xaos-core/src/nav/position_url.rs), line 573 at `e34a205`). A colour like `aé123` is six bytes, so the check passes and the slice cuts `é` in half, which Rust refuses with a panic. A test decoding `?x=0&y=0&span=4&palette=custom:256:a%C3%A9123:` panicked there on 2026-12-25. Pasting such a URL into the studio would crash it. The colour parser in the desktop script runtime (`boa_runtime.rs`) slices the same way.
 
-**Suggested fix:** check the characters (`h.chars().all(|c| c.is_ascii_hexdigit())`) before slicing, or use the shared parser that the [code reduction plan](core-code-reduction.md#helpers-written-more-than-once) proposes. Add the URL above as a test.
+**Suggested fix:** check the characters (`h.chars().all(|c| c.is_ascii_hexdigit())`) before slicing, or use the shared parser from the [code reduction](complete/core-code-reduction.md#filters-sessions-and-helpers). Add the URL above as a test.
 
 ## 21. Loading a URL resets the navigation preferences
 
@@ -233,7 +234,7 @@ The core already has the port. `CoordMapping` in [filters/mod.rs](../../crates/x
 1. Check in the studio, with 3D on and a steep elevation, whether a click zooms toward the point under the pointer.
 2. If it doesn't, write a test of a round trip from screen to complex and back with 3D on.
 3. Route the studio's pointer conversions through the pipeline's mapping. That fixes 3D and removes the studio's own rotation code. `gui/render_thread.rs` lines 296 to 299 in the desktop crate re-implement `render_complex_rect` and should call it.
-4. If the maintainer decides the studio keeps its own conversion, the pointer methods above are dead code, about 285 lines, and go to the [code reduction plan](core-code-reduction.md#tier-1-dead-code).
+4. If the maintainer decides the studio keeps its own conversion, the pointer methods above are dead code, about 285 lines. Delete them. The [code reduction](complete/core-code-reduction.md#dead-code) kept them only for this fix.
 
 ## 23. Magnet's colors depend on the iteration limit
 
@@ -257,6 +258,12 @@ The maintainer wants `.gpl` and Fractint's `.map` files supported.
 
 ## 25. A test depends on the speed of the computer
 
-`adaptive_solid_guessing_uses_exact_pixels_when_fast` in [zoom/tests.rs](../../crates/xaos-core/src/zoom/tests.rs) expects its first frame to take less than 5 ms, because `ZoomEngine` switches to guessing pixels above that. On 2026-12-25 it failed once while four other builds and test runs used the computer, and once alone, in the first run after another command. In 150 runs each of the current code and the code before tier 3 of the [code reduction](core-code-reduction.md) it never failed, so nothing became slower. It may fail on a busy CI machine.
+`adaptive_solid_guessing_uses_exact_pixels_when_fast` in [zoom/tests.rs](../../crates/xaos-core/src/zoom/tests.rs) expects its first frame to take less than 5 ms, because `ZoomEngine` switches to guessing pixels above that. On 2026-12-25 it failed once while four other builds and test runs used the computer, and once alone, in the first run after another command. In 150 runs each of the current code and the code before the later part of the [code reduction](complete/core-code-reduction.md) it never failed, so nothing became slower. It may fail on a busy CI machine.
 
 **Suggested fix:** set the average frame time in the test instead of measuring it.
+
+## 26. The browser studio hasn't been tried since the code reduction
+
+The [code reduction](complete/core-code-reduction.md) of 2026-12-25 changed code that only the browser runs, or that it shares: the thread pool's serial version and the reset that is spread over several frames. `./dev web-check` and `./dev web-build` pass, and sequences of frames that use the sliced reset were equal before and after. The maintainer tested the desktop studio afterwards. Nobody is recorded as having tried the browser.
+
+**Check:** run `./dev web` and open the address it prints. Zoom in and out, switch the formula, resize the window and turn on a coloring such as distance estimation. The old picture should stay until the new one is complete, with no black areas or strips left behind, and the page should keep responding.

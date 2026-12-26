@@ -66,7 +66,7 @@ In [rebasing](../algorithms.md#zhuoran-rebasing-and-julia-mode-cancellation-avoi
 
 ### 4. Are the difference recurrences algebraically correct?
 
-[Perturbation delta recurrences](../algorithms.md#perturbation-delta-recurrences) states the recurrences for each formula family. The rescaled forms with $`u_n = \delta z_n / s`$, which this review checked, were [removed](core-code-reduction.md#can-the-rescaled-loops-go) on 2026-12-25.
+[Perturbation delta recurrences](../algorithms.md#perturbation-delta-recurrences) states the recurrences for each formula family. The rescaled forms with $`u_n = \delta z_n / s`$, which this review checked, were [removed](complete/core-code-reduction.md#the-rescaled-loops) on 2026-12-25.
 
 These are identities and can be checked by a computer algebra system:
 
