@@ -25,7 +25,7 @@ pub async fn start() -> Result<(), JsValue> {
             Box::new(|cc| {
                 let mut state = xaos_core::nav::SessionState::default();
                 state.filters.dynamic_res.enabled = true;
-                Ok(Box::new(xaos_desktop::gui::XaosApp::new(
+                Ok(Box::new(xaos_gui::gui::XaosApp::new(
                     cc,
                     None,
                     Some(state),

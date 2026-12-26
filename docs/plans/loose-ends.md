@@ -41,9 +41,9 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 
 **Fixed 2026-12-26.** The worker catches the panic, starts over with new buffers and reports the frame as ended, with the error. The studio shows "Drawing failed" with the panic message, once until a frame succeeds, and a thumbnail that fails shows it as its tooltip. The failed frame isn't repeated by itself. `a_panicking_frame_is_reported_and_the_next_one_is_drawn` covers the worker. Without the fix it waits for its frame until it times out. Nobody has seen the message in the window, because no input is known to cause a panic. The browser build can't catch panics, so it doesn't have this protection.
 
-**Problem:** The [native render worker](../../crates/xaos-desktop/src/gui/render_native.rs) calls `renderer.render` (line 185) without catching panics, and nothing checks whether the thread is alive. `WorkerPool` re-raises panics from its tasks on the calling thread, so a panic in any calculation should end the render thread.
+**Problem:** The [native render worker](../../crates/xaos-gui/src/gui/render_native.rs) calls `renderer.render` (line 185) without catching panics, and nothing checks whether the thread is alive. `WorkerPool` re-raises panics from its tasks on the calling thread, so a panic in any calculation should end the render thread.
 
-**Expected effect:** The last image stays on screen with no message. In [app.rs](../../crates/xaos-desktop/src/gui/app.rs), `last_completed_gen` stops advancing, so the in-flight limit (line 1409) blocks zooming and `render_complete` (line 1986) stays false for scripts that wait on a frame.
+**Expected effect:** The last image stays on screen with no message. In [app.rs](../../crates/xaos-gui/src/gui/app.rs), `last_completed_gen` stops advancing, so the in-flight limit (line 1409) blocks zooming and `render_complete` (line 1986) stays false for scripts that wait on a frame.
 
 **Suggested fix:**
 
@@ -52,7 +52,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 3. Report the failure to the UI and complete the failed generation, so zooming and scripts can continue.
 4. Do not retry the same request automatically. A deterministic panic would loop.
 
-**Also check:** The gallery thumbnail worker in [scene_gallery.rs](../../crates/xaos-desktop/src/gui/inspector/scene_gallery.rs) uses the same `RenderWorker`.
+**Also check:** The gallery thumbnail worker in [scene_gallery.rs](../../crates/xaos-gui/src/gui/inspector/scene_gallery.rs) uses the same `RenderWorker`.
 
 **Done when:** A regression test panics during one frame, sees an error reported, and then receives a correct frame for the next request.
 
@@ -64,15 +64,15 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | --- | --- |
 | Drag-and-drop, file dialog | Yes |
 | `render-image --scene` | Yes |
-| `--scene` ([main.rs](../../crates/xaos-desktop/src/main.rs), line 136) | No, fails with a UTF-8 error |
+| `--scene` ([main.rs](../../crates/xaos-gui/src/main.rs), line 136) | No, fails with a UTF-8 error |
 | Bare file argument (`main.rs`, line 156) | No, only `.xaos.json` and `.js` |
-| `render-anim --scene` ([cli.rs](../../crates/xaos-desktop/src/export/cli.rs), line 127) | No, uses the JSON loader |
+| `render-anim --scene` ([cli.rs](../../crates/xaos-gui/src/export/cli.rs), line 127) | No, uses the JSON loader |
 
 **Suggested fix:** Move the extension check from `render-image` into one shared loader and use it everywhere. PNG reading needs the `export` feature, so builds without it should give a clear error. Update the CLI help and [user guide](../user-guide.md#offline-rendering-and-export).
 
 **Done when:** A test loads the same scene from JSON and PNG through the shared loader, and `./dev smoke` still passes.
 
-**Fix (2026-12-23):** Every entry point uses [files.rs](../../crates/xaos-desktop/src/files.rs), which goes by the contents of the file. `./dev smoke` opens an exported PNG with both render commands.
+**Fix (2026-12-23):** Every entry point uses [files.rs](../../crates/xaos-gui/src/files.rs), which goes by the contents of the file. `./dev smoke` opens an exported PNG with both render commands.
 
 ## 3. Startup config notice has not been seen in the app
 
@@ -103,11 +103,11 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 
 ## 6. Some messages are English-only
 
-[app.rs](../../crates/xaos-desktop/src/gui/app.rs) has 44 toast calls with literal English text, such as "Undo" and "Save failed". They bypass `Localizer`, while the rest of the studio supports 29 languages. Some errors passed through from lower layers are also English.
+[app.rs](../../crates/xaos-gui/src/gui/app.rs) has 44 toast calls with literal English text, such as "Undo" and "Save failed". They bypass `Localizer`, while the rest of the studio supports 29 languages. Some errors passed through from lower layers are also English.
 
 **Suggested fix:** Reuse existing keys where they fit, such as `prefs-save-failed-toast`. Add the rest to every locale, because the i18n tests require matching keys. Leave detailed error text in English and translate the sentence around it.
 
-**Also unreviewed:** all 29 translations were written by machine, and no native speaker has read any of them. Ask people who read a language to look over its file in [locales](../../crates/xaos-desktop/locales). Hungarian is a likely first, since a XaoS maintainer reads it. Record each language here once it has been read.
+**Also unreviewed:** all 29 translations were written by machine, and no native speaker has read any of them. Ask people who read a language to look over its file in [locales](../../crates/xaos-gui/locales). Hungarian is a likely first, since a XaoS maintainer reads it. Record each language here once it has been read.
 
 ## 7. Shared links point to upstream's site
 
@@ -123,10 +123,10 @@ Nobody has tried Ctrl+Shift+C and Ctrl+Shift+V on Linux or Windows.
 
 **Update (2026-12-26):** `egui-winit` 0.38 sends both as ordinary key presses, so the studio no longer converts clipboard events. The code for that is gone, and the test now sends keys.
 
-**Problem:** [app.rs](../../crates/xaos-desktop/src/gui/app.rs) dispatches shortcuts from egui key events, and two kinds don't arrive as expected:
+**Problem:** [app.rs](../../crates/xaos-gui/src/gui/app.rs) dispatches shortcuts from egui key events, and two kinds don't arrive as expected:
 
 - **Copy and paste coordinates** (`Ctrl+Shift+C` and `Ctrl+Shift+V`) on Linux and Windows. `egui-winit` 0.31.1 turns any Ctrl+C or Ctrl+V into a clipboard event, ignoring Shift, and sends no key event. macOS should work, because its native menu handles the shortcut.
-- **`+` typed as Shift+`=`** to raise iterations. It arrives with Shift set, and [commands.rs](../../crates/xaos-desktop/src/commands.rs) registers only the key without Shift. Plain `=` works.
+- **`+` typed as Shift+`=`** to raise iterations. It arrives with Shift set, and [commands.rs](../../crates/xaos-gui/src/commands.rs) registers only the key without Shift. Plain `=` works.
 
 **Suggested fix:** Confirm both on the affected platforms first. Handle `Event::Copy` and `Event::Paste` with Shift held, or choose other shortcuts. Register Shift+Plus as an alternative. Then update the [controls](../user-guide.md#interactive-controls).
 
@@ -199,7 +199,7 @@ Imported animations turn the ramps of `smoothmorph` into easing. Nobody has comp
 
 ## 15. The animations tutorial doesn't show the endless zoom
 
-The [endless zoom](../../crates/xaos-desktop/assets/examples/for_review/endless-zoom.xaos) is only an example file. Show it in the [animations tutorial](../../crates/xaos-desktop/assets/tutorials/shared/animations.xaos) once the maintainer is happy with the script.
+The [endless zoom](../../crates/xaos-gui/assets/examples/for_review/endless-zoom.xaos) is only an example file. Show it in the [animations tutorial](../../crates/xaos-gui/assets/tutorials/shared/animations.xaos) once the maintainer is happy with the script.
 
 ## 16. Parjulia needs a decision on its initial value
 
@@ -209,7 +209,7 @@ The [endless zoom](../../crates/xaos-desktop/assets/examples/for_review/endless-
 
 ## 17. The Julia Explorer preview can freeze the interface
 
-The preview in [app.rs](../../crates/xaos-desktop/src/gui/app.rs) (`render_julia`, near line 1408) is drawn live: while the seed follows the mouse, each movement draws a new 256×256 image at 128 iterations, and the interface thread waits for it. The slowest user formula took 254–299 ms for a 300×225 gallery thumbnail at 64 iterations on one thread, so a rough estimate is 100–150 ms per mouse movement with 4 threads and about 0.5 s in the browser. Not measured. Built-in formulas are fast enough. The gallery's fix, drawing a few rows per frame, doesn't suit a preview that follows the mouse.
+The preview in [app.rs](../../crates/xaos-gui/src/gui/app.rs) (`render_julia`, near line 1408) is drawn live: while the seed follows the mouse, each movement draws a new 256×256 image at 128 iterations, and the interface thread waits for it. The slowest user formula took 254–299 ms for a 300×225 gallery thumbnail at 64 iterations on one thread, so a rough estimate is 100–150 ms per mouse movement with 4 threads and about 0.5 s in the browser. Not measured. Built-in formulas are fast enough. The gallery's fix, drawing a few rows per frame, doesn't suit a preview that follows the mouse.
 
 **Suggested fix:** measure first with `slowest_user_thumbnail`'s formula. If it's slow, draw a coarse image while the mouse moves and the full one when it stops, or lower the size or iterations after a slow image.
 
@@ -221,7 +221,7 @@ The first change to the saved formulas writes the whole list, examples included,
 
 ## 19. The tiled-export tests repeat their setup
 
-Two tests in [tiled.rs](../../crates/xaos-desktop/src/export/tiled.rs) (lines 508 to 598 at `bcad8e7`) repeat about 25 lines of setup. Move it into a shared helper.
+Two tests in [tiled.rs](../../crates/xaos-gui/src/export/tiled.rs) (lines 508 to 598 at `bcad8e7`) repeat about 25 lines of setup. Move it into a shared helper.
 
 ## 20. A multi-byte palette colour in a URL panics
 
@@ -288,7 +288,7 @@ The [code reduction](complete/core-code-reduction.md) of 2026-12-25 changed code
 
 ## 27. Some controls still move the view while a script runs
 
-A running script controls the view. The studio ignores the mouse on the canvas and the keys for zooming, resetting and autopilot (`is_zoom_control_command` and the `input_blocked` argument in [app.rs](../../crates/xaos-desktop/src/gui/app.rs)). The maintainer confirmed on 2026-12-26 that the view should be locked.
+A running script controls the view. The studio ignores the mouse on the canvas and the keys for zooming, resetting and autopilot (`is_zoom_control_command` and the `input_blocked` argument in [app.rs](../../crates/xaos-gui/src/gui/app.rs)). The maintainer confirmed on 2026-12-26 that the view should be locked.
 
 **Problem (read in code, not tried):** these have no such check, so they change the view under the script:
 

@@ -138,7 +138,7 @@ Several remaining per-frame or per-task allocations were left untouched in Pass 
 
 ## Phase 4: expanded `--speedtest` coverage and regression guardrails *(Completed in `237e99e`)*
 
-Extend [`crates/xaos-desktop/src/gui/speedtest.rs`](../../../crates/xaos-desktop/src/gui/speedtest.rs) with an optional `--speedtest-full` flag (leaving default `--speedtest` fast and directly comparable to `7ede824`):
+Extend [`crates/xaos-desktop/src/gui/speedtest.rs`](../../../crates/xaos-gui/src/gui/speedtest.rs) with an optional `--speedtest-full` flag (leaving default `--speedtest` fast and directly comparable to `7ede824`):
 
 | New Workload | Measures |
 | --- | --- |

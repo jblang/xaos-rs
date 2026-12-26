@@ -45,8 +45,8 @@ WEB = ROOT / "crates/xaos-web"
 DIST = ROOT / "target/web-dist"
 WASM = "wasm32-unknown-unknown"
 # Optional formats are off by default, so workspace-wide commands skip them.
-EXTRA_FORMATS = ("-p", "xaos-desktop", "--features", "hdr,extra-formats")
-APP = ("cargo", "run", "--locked", "--release", "--quiet", "-p", "xaos-desktop", "--")
+EXTRA_FORMATS = ("-p", "xaos-gui", "--features", "hdr,extra-formats")
+APP = ("cargo", "run", "--locked", "--release", "--quiet", "-p", "xaos-gui", "--")
 
 
 def run(*args, cwd=ROOT, capture=False):
@@ -113,7 +113,7 @@ def web_check():
         run("cargo", "check", "--locked", "-p", package, "--target", WASM, cwd=WEB)
     run("cargo", "clippy", "--locked", "-p", "xaos-web", "--target", WASM,
         "--", "-D", "warnings", cwd=WEB)
-    run("cargo", "clippy", "--locked", "-p", "xaos-desktop", "--lib",
+    run("cargo", "clippy", "--locked", "-p", "xaos-gui", "--lib",
         "--no-default-features", "--features", "gui", "--", "-D", "warnings")
 
 
@@ -141,7 +141,7 @@ def serve(port="8080"):
 
 
 def smoke():
-    assets = ROOT / "crates/xaos-desktop/assets"
+    assets = ROOT / "crates/xaos-gui/assets"
     with tempfile.TemporaryDirectory() as directory:
         output = Path(directory)
         image = output / "scene.png"
@@ -326,7 +326,7 @@ def main(args):
             check_docs()
             run("cargo", "check", "--locked", "--workspace", "--all-targets")
             for features in ([], ["--features", "gui"], ["--features", "cli,scripting"]):
-                run("cargo", "check", "--locked", "-p", "xaos-desktop", "--no-default-features", *features)
+                run("cargo", "check", "--locked", "-p", "xaos-gui", "--no-default-features", *features)
             deps = run("cargo", "tree", "--locked", "-p", "xaos-core", "--depth", "1", capture=True)
             if len(deps.splitlines()) != 1:
                 sys.exit("Unexpected native core dependencies:\n" + deps)
@@ -353,7 +353,7 @@ def main(args):
     elif task == "serve":
         serve(*rest)
     elif task == "icon":
-        run("cargo", "run", "--locked", "--release", "-p", "xaos-desktop",
+        run("cargo", "run", "--locked", "--release", "-p", "xaos-gui",
             "--example", "render_icon", "--", *rest)
     elif task == "docs":
         check_docs()

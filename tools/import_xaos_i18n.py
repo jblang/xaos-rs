@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Offline importer converting XaoS Qt Linguist (.ts) files into Mozilla
-# Fluent (.ftl) resources under crates/xaos-desktop/locales/.
+# Fluent (.ftl) resources under crates/xaos-gui/locales/.
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 XAOS_I18N_DIR = REPO_ROOT / "XaoS" / "i18n"
-OUT_LOCALES_DIR = REPO_ROOT / "crates" / "xaos-desktop" / "locales"
+OUT_LOCALES_DIR = REPO_ROOT / "crates" / "xaos-gui" / "locales"
 
 # XaoS filename code -> BCP 47 locale directory code.
 LOCALE_CODE_MAP = {

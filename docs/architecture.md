@@ -29,8 +29,8 @@ The repository is a four-crate Rust workspace. All rendering and image processin
 | --- | --- | --- |
 | `xaos-core` | Fractal evaluation (32 formulas, 7 planes), DP zoom reuse, boundary tracing, arbitrary-precision math, perturbation/BLA, palettes, sample/image filters, session/navigation/autopilot state, JSON scene I/O, declarative overlays, and runtime-independent scripting abstractions. | Rust `std` only on native targets; target-specific `web-time` on WASM. |
 | `xaos-boa` | The sandboxed JavaScript runtime for scripts and the console: the script API, promises, playback and seeking. The application passes in translations and tutorials. | `xaos-core` and `boa_engine` only, which `./dev check` verifies. |
-| `xaos-desktop` | The `xaos-rs` executable, CLI parser, headless benchmarks, image and animation export, `eframe`/`egui` Studio shell, background render thread, command/inspector/overlay/drop registries, clipboard, Fluent i18n, and bundled assets. | `xaos-core` plus optional `eframe`/`egui`, `rfd`, `arboard`, `muda` and `objc2` (macOS), `fluent-bundle`/`unic-langid`/`sys-locale`, and `xaos-boa`. See [export features](#cargo-features) for the optional encoders and CPU compositor. |
-| `xaos-web` | Browser entry point, Trunk packaging, and the shared studio with cooperative single-threaded rendering. | `xaos-core`, `xaos-desktop` with only `gui`, `eframe`/WebGL2, and `wasm-bindgen`/`web-sys`. |
+| `xaos-gui` | The `xaos-rs` executable, CLI parser, headless benchmarks, image and animation export, `eframe`/`egui` Studio shell, background render thread, command/inspector/overlay/drop registries, clipboard, Fluent i18n, and bundled assets. | `xaos-core` plus optional `eframe`/`egui`, `rfd`, `arboard`, `muda` and `objc2` (macOS), `fluent-bundle`/`unic-langid`/`sys-locale`, and `xaos-boa`. See [export features](#cargo-features) for the optional encoders and CPU compositor. |
+| `xaos-web` | Browser entry point, Trunk packaging, and the shared studio with cooperative single-threaded rendering. | `xaos-core`, `xaos-gui` with only `gui`, `eframe`/WebGL2, and `wasm-bindgen`/`web-sys`. |
 
 Four architectural invariants govern the codebase:
 
@@ -168,17 +168,17 @@ The [plan](plans/complete/user-formula-compiler.md) covers native code and faste
 | [scripting/host.rs](../crates/xaos-core/src/scripting/host.rs) | `ScriptHost` trait and `SessionScriptHost`. |
 | [scripting/recorder.rs](../crates/xaos-core/src/scripting/recorder.rs) | Records a session as a script in the public API. |
 
-### `crates/xaos-desktop/src/`
+### `crates/xaos-gui/src/`
 
 #### Entry, commands and bundled assets
 
 | Path | Responsibility |
 | --- | --- |
-| [main.rs](../crates/xaos-desktop/src/main.rs) | Binary entry point, CLI parsing, headless `--speedtest` / `eval`, and GUI launch. |
-| [lib.rs](../crates/xaos-desktop/src/lib.rs) | Desktop library root re-exporting modules for tests and tooling. |
-| [commands.rs](../crates/xaos-desktop/src/commands.rs) | `Command`, `CommandSpec`, shortcut metadata, platform-specific command registries and dispatch. |
-| [bundled_assets.rs](../crates/xaos-desktop/src/bundled_assets.rs) | Compile-time embedded catalog of bundled example scenes. |
-| [tutorials.rs](../crates/xaos-desktop/src/tutorials.rs) | The tutorial menu and its embedded scripts. |
+| [main.rs](../crates/xaos-gui/src/main.rs) | Binary entry point, CLI parsing, headless `--speedtest` / `eval`, and GUI launch. |
+| [lib.rs](../crates/xaos-gui/src/lib.rs) | Desktop library root re-exporting modules for tests and tooling. |
+| [commands.rs](../crates/xaos-gui/src/commands.rs) | `Command`, `CommandSpec`, shortcut metadata, platform-specific command registries and dispatch. |
+| [bundled_assets.rs](../crates/xaos-gui/src/bundled_assets.rs) | Compile-time embedded catalog of bundled example scenes. |
+| [tutorials.rs](../crates/xaos-gui/src/tutorials.rs) | The tutorial menu and its embedded scripts. |
 
 #### Export (`export/`)
 
@@ -186,58 +186,58 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 
 | Path | Responsibility |
 | --- | --- |
-| [export/mod.rs](../crates/xaos-desktop/src/export/mod.rs) | Image options, validation, progress, cancellation and output format selection. |
-| [export/cli.rs](../crates/xaos-desktop/src/export/cli.rs) | Parses `render-image`, `render-anim` and `convert` with the `cli` feature before the GUI starts. |
-| [export/tiled.rs](../crates/xaos-desktop/src/export/tiled.rs) | Precision selection, shared reference orbit, halo tiles, filter-specific strips and scanline bands. |
-| [export/png_io.rs](../crates/xaos-desktop/src/export/png_io.rs) | Streams PNGs, encodes scene metadata and reads it back without decoding pixels. |
-| [export/overlay.rs](../crates/xaos-desktop/src/export/overlay.rs) | Composites text, grids, vectors and screen blanking on the CPU. |
-| [export/anim.rs](../crates/xaos-desktop/src/export/anim.rs) | Virtual time, temporal effects, frame reuse, checkpoint validation and replay on resume. |
-| [export/julia_inset.rs](../crates/xaos-desktop/src/export/julia_inset.rs) | Draws the Julia preview of scripts in the top left corner of animation frames. |
-| [export/video.rs](../crates/xaos-desktop/src/export/video.rs) | Pipes RGBA frames to ffmpeg and checks encoder completion. |
-| [Integration tests](../crates/xaos-desktop/tests/export.rs) | Checks metadata, seams, overlays, timing, cancellation and deterministic resume. |
+| [export/mod.rs](../crates/xaos-gui/src/export/mod.rs) | Image options, validation, progress, cancellation and output format selection. |
+| [export/cli.rs](../crates/xaos-gui/src/export/cli.rs) | Parses `render-image`, `render-anim` and `convert` with the `cli` feature before the GUI starts. |
+| [export/tiled.rs](../crates/xaos-gui/src/export/tiled.rs) | Precision selection, shared reference orbit, halo tiles, filter-specific strips and scanline bands. |
+| [export/png_io.rs](../crates/xaos-gui/src/export/png_io.rs) | Streams PNGs, encodes scene metadata and reads it back without decoding pixels. |
+| [export/overlay.rs](../crates/xaos-gui/src/export/overlay.rs) | Composites text, grids, vectors and screen blanking on the CPU. |
+| [export/anim.rs](../crates/xaos-gui/src/export/anim.rs) | Virtual time, temporal effects, frame reuse, checkpoint validation and replay on resume. |
+| [export/julia_inset.rs](../crates/xaos-gui/src/export/julia_inset.rs) | Draws the Julia preview of scripts in the top left corner of animation frames. |
+| [export/video.rs](../crates/xaos-gui/src/export/video.rs) | Pipes RGBA frames to ffmpeg and checks encoder completion. |
+| [Integration tests](../crates/xaos-gui/tests/export.rs) | Checks metadata, seams, overlays, timing, cancellation and deterministic resume. |
 
 #### Studio shell (`gui/`) and Inspector (`gui/inspector/`)
 
 | Path | Responsibility |
 | --- | --- |
-| [gui/mod.rs](../crates/xaos-desktop/src/gui/mod.rs) | GUI module declarations and exports. `main.rs` starts `eframe`. |
-| [gui/app.rs](../crates/xaos-desktop/src/gui/app.rs) | `XaosApp` owning `SessionController`, `RenderWorker`, texture uploads, input handling, Julia and orbit picking, `maybe_submit_render`, and the export thread. |
-| [gui/render_thread.rs](../crates/xaos-desktop/src/gui/render_thread.rs) | Shared `RenderState` pipeline, `RenderRequest`, `CompletedFrame`, RGBA packing, and target-selected `RenderWorker`. |
-| [gui/render_native.rs](../crates/xaos-desktop/src/gui/render_native.rs) | Native render thread, coalescing mailbox, cancellation, refinement pacing, and buffer recycling. |
-| [gui/render_browser.rs](../crates/xaos-desktop/src/gui/render_browser.rs) | Browser animation-frame scheduling with serial cooperative passes and automatic refinement. |
-| [gui/registry.rs](../crates/xaos-desktop/src/gui/registry.rs) | `InspectorRegistry` (8 `InspectorTab`s), `OverlayRegistry` (`CanvasOverlay`), and `DropRegistry` (`DropHandler`). |
-| [gui/tools.rs](../crates/xaos-desktop/src/gui/tools.rs) | Canvas navigation: hold-to-zoom, pan, rotate and the zoom box. |
-| [gui/hud.rs](../crates/xaos-desktop/src/gui/hud.rs) | Telemetry HUD, Zen Mode hint and status messages. |
-| [gui/overlays.rs](../crates/xaos-desktop/src/gui/overlays.rs) | `egui` painters for `OverlayScene`, plus the orbit inspector and Julia Explorer overlays and their state. |
-| [gui/menus.rs](../crates/xaos-desktop/src/gui/menus.rs) | Native macOS menus, the egui menu bar on other platforms, and the Command Palette, all built from the command registry. |
-| [gui/js_console.rs](../crates/xaos-desktop/src/gui/js_console.rs) | Interactive JavaScript REPL console backed by an isolated Boa context. |
-| [gui/prefs_dialog.rs](../crates/xaos-desktop/src/gui/prefs_dialog.rs) | Preferences dialog: navigation, autopilot speed, HUD, grid, messages, theme and locale. |
-| [files.rs](../crates/xaos-desktop/src/files.rs) | Opens positions, scripts, exported PNGs and XaoS files by their contents, and finds the files that an animation includes. |
-| [gui/speedtest.rs](../crates/xaos-desktop/src/gui/speedtest.rs) | Built-in 5-workload `--speedtest` benchmark runner. |
-| [gui/theme.rs](../crates/xaos-desktop/src/gui/theme.rs) | Studio UI color tokens, spacing, and typography styling. |
-| [gui/platform.rs](../crates/xaos-desktop/src/gui/platform.rs) | File dialogs, clipboard and the macOS Dock icon. The browser versions report that these are unavailable. |
-| [gui/inspector/mod.rs](../crates/xaos-desktop/src/gui/inspector/mod.rs) | Inspector panel host registering the built-in sections. The browser omits Export. |
-| [gui/inspector/view_section.rs](../crates/xaos-desktop/src/gui/inspector/view_section.rs) | Coordinates, span, zoom, rotation, and viewport controls. |
-| [gui/inspector/formula_section.rs](../crates/xaos-desktop/src/gui/inspector/formula_section.rs) | Formula selector, Parameter/Julia mode, plane transform, and `z0_offset`. |
-| [gui/inspector/formula_editor.rs](../crates/xaos-desktop/src/gui/inspector/formula_editor.rs) | Text fields for the active user formula, with underlined and translated errors. |
-| [gui/inspector/calc_section.rs](../crates/xaos-desktop/src/gui/inspector/calc_section.rs) | Iteration limits, bailout, periodicity, solid guessing, forced perturbation, telemetry and recalculation. |
-| [gui/inspector/color_editor.rs](../crates/xaos-desktop/src/gui/inspector/color_editor.rs) | Palette presets, procedural generators, gradient stop editor, cycling, `.pal`/`.toml` I/O, coloring modes. |
-| [gui/inspector/effects_stack.rs](../crates/xaos-desktop/src/gui/inspector/effects_stack.rs) | All filter controls, including rotation, antialiasing and dynamic resolution. |
-| [gui/inspector/history_section.rs](../crates/xaos-desktop/src/gui/inspector/history_section.rs) | Undo/redo history list in the Position tab. |
-| [gui/inspector/bookmarks_section.rs](../crates/xaos-desktop/src/gui/inspector/bookmarks_section.rs) | Saved-location thumbnail gallery, bookmark persistence, and position URL sharing. |
-| [gui/inspector/scene_gallery.rs](../crates/xaos-desktop/src/gui/inspector/scene_gallery.rs) | Shared borderless cards, thumbnail cache and background thumbnail `RenderWorker` for Examples and Bookmarks. |
-| [gui/inspector/examples_section.rs](../crates/xaos-desktop/src/gui/inspector/examples_section.rs) | Searchable gallery of bundled scenes. |
-| [gui/inspector/export_section.rs](../crates/xaos-desktop/src/gui/inspector/export_section.rs) | JavaScript session recorder, script controls, and background offline image/animation export settings. |
-| [gui/inspector/export_crop.rs](../crates/xaos-desktop/src/gui/inspector/export_crop.rs) | Previews export framing on the studio canvas. |
+| [gui/mod.rs](../crates/xaos-gui/src/gui/mod.rs) | GUI module declarations and exports. `main.rs` starts `eframe`. |
+| [gui/app.rs](../crates/xaos-gui/src/gui/app.rs) | `XaosApp` owning `SessionController`, `RenderWorker`, texture uploads, input handling, Julia and orbit picking, `maybe_submit_render`, and the export thread. |
+| [gui/render_thread.rs](../crates/xaos-gui/src/gui/render_thread.rs) | Shared `RenderState` pipeline, `RenderRequest`, `CompletedFrame`, RGBA packing, and target-selected `RenderWorker`. |
+| [gui/render_native.rs](../crates/xaos-gui/src/gui/render_native.rs) | Native render thread, coalescing mailbox, cancellation, refinement pacing, and buffer recycling. |
+| [gui/render_browser.rs](../crates/xaos-gui/src/gui/render_browser.rs) | Browser animation-frame scheduling with serial cooperative passes and automatic refinement. |
+| [gui/registry.rs](../crates/xaos-gui/src/gui/registry.rs) | `InspectorRegistry` (8 `InspectorTab`s), `OverlayRegistry` (`CanvasOverlay`), and `DropRegistry` (`DropHandler`). |
+| [gui/tools.rs](../crates/xaos-gui/src/gui/tools.rs) | Canvas navigation: hold-to-zoom, pan, rotate and the zoom box. |
+| [gui/hud.rs](../crates/xaos-gui/src/gui/hud.rs) | Telemetry HUD, Zen Mode hint and status messages. |
+| [gui/overlays.rs](../crates/xaos-gui/src/gui/overlays.rs) | `egui` painters for `OverlayScene`, plus the orbit inspector and Julia Explorer overlays and their state. |
+| [gui/menus.rs](../crates/xaos-gui/src/gui/menus.rs) | Native macOS menus, the egui menu bar on other platforms, and the Command Palette, all built from the command registry. |
+| [gui/js_console.rs](../crates/xaos-gui/src/gui/js_console.rs) | Interactive JavaScript REPL console backed by an isolated Boa context. |
+| [gui/prefs_dialog.rs](../crates/xaos-gui/src/gui/prefs_dialog.rs) | Preferences dialog: navigation, autopilot speed, HUD, grid, messages, theme and locale. |
+| [files.rs](../crates/xaos-gui/src/files.rs) | Opens positions, scripts, exported PNGs and XaoS files by their contents, and finds the files that an animation includes. |
+| [gui/speedtest.rs](../crates/xaos-gui/src/gui/speedtest.rs) | Built-in 5-workload `--speedtest` benchmark runner. |
+| [gui/theme.rs](../crates/xaos-gui/src/gui/theme.rs) | Studio UI color tokens, spacing, and typography styling. |
+| [gui/platform.rs](../crates/xaos-gui/src/gui/platform.rs) | File dialogs, clipboard and the macOS Dock icon. The browser versions report that these are unavailable. |
+| [gui/inspector/mod.rs](../crates/xaos-gui/src/gui/inspector/mod.rs) | Inspector panel host registering the built-in sections. The browser omits Export. |
+| [gui/inspector/view_section.rs](../crates/xaos-gui/src/gui/inspector/view_section.rs) | Coordinates, span, zoom, rotation, and viewport controls. |
+| [gui/inspector/formula_section.rs](../crates/xaos-gui/src/gui/inspector/formula_section.rs) | Formula selector, Parameter/Julia mode, plane transform, and `z0_offset`. |
+| [gui/inspector/formula_editor.rs](../crates/xaos-gui/src/gui/inspector/formula_editor.rs) | Text fields for the active user formula, with underlined and translated errors. |
+| [gui/inspector/calc_section.rs](../crates/xaos-gui/src/gui/inspector/calc_section.rs) | Iteration limits, bailout, periodicity, solid guessing, forced perturbation, telemetry and recalculation. |
+| [gui/inspector/color_editor.rs](../crates/xaos-gui/src/gui/inspector/color_editor.rs) | Palette presets, procedural generators, gradient stop editor, cycling, `.pal`/`.toml` I/O, coloring modes. |
+| [gui/inspector/effects_stack.rs](../crates/xaos-gui/src/gui/inspector/effects_stack.rs) | All filter controls, including rotation, antialiasing and dynamic resolution. |
+| [gui/inspector/history_section.rs](../crates/xaos-gui/src/gui/inspector/history_section.rs) | Undo/redo history list in the Position tab. |
+| [gui/inspector/bookmarks_section.rs](../crates/xaos-gui/src/gui/inspector/bookmarks_section.rs) | Saved-location thumbnail gallery, bookmark persistence, and position URL sharing. |
+| [gui/inspector/scene_gallery.rs](../crates/xaos-gui/src/gui/inspector/scene_gallery.rs) | Shared borderless cards, thumbnail cache and background thumbnail `RenderWorker` for Examples and Bookmarks. |
+| [gui/inspector/examples_section.rs](../crates/xaos-gui/src/gui/inspector/examples_section.rs) | Searchable gallery of bundled scenes. |
+| [gui/inspector/export_section.rs](../crates/xaos-gui/src/gui/inspector/export_section.rs) | JavaScript session recorder, script controls, and background offline image/animation export settings. |
+| [gui/inspector/export_crop.rs](../crates/xaos-gui/src/gui/inspector/export_crop.rs) | Previews export framing on the studio canvas. |
 
 #### Scripting and localization
 
 | Path | Responsibility |
 | --- | --- |
-| [scripting/mod.rs](../crates/xaos-desktop/src/scripting/mod.rs) | Scripting feature gate. Connects `xaos-boa` to the translations and tutorials. |
+| [scripting/mod.rs](../crates/xaos-gui/src/scripting/mod.rs) | Scripting feature gate. Connects `xaos-boa` to the translations and tutorials. |
 | [xaos-boa/src/lib.rs](../crates/xaos-boa/src/lib.rs) | Embedded `boa_engine` ES2023+ runtime, sandbox limits, isolated REPL context, Promise bridge, dry-run duration estimator, and deterministic `seek`. |
 | [xaos-boa/src/api.rs](../crates/xaos-boa/src/api.rs) | The declared script API: checks arguments, then changes the scene or schedules a morph. |
-| [i18n/mod.rs](../crates/xaos-desktop/src/i18n/mod.rs) | Fluent bundle loader, system locale detection, `en-US` fallback chain, and no-op stub when `i18n` feature is disabled. |
+| [i18n/mod.rs](../crates/xaos-gui/src/i18n/mod.rs) | Fluent bundle loader, system locale detection, `en-US` fallback chain, and no-op stub when `i18n` feature is disabled. |
 
 ### `crates/xaos-web/`
 
@@ -252,12 +252,12 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 
 | Path | Contents |
 | --- | --- |
-| [crates/xaos-desktop/assets/examples/](../crates/xaos-desktop/assets/examples) | 173 bundled `.xaos` positions imported from XaoS. |
-| [crates/xaos-desktop/assets/tutorials/](../crates/xaos-desktop/assets/tutorials) | The 29 bundled tutorials, in folders named after the menu, and the parts that several of them play in `shared/`. |
-| [crates/xaos-desktop/locales/](../crates/xaos-desktop/locales) | 29 translation directories: `main.ftl` holds the interface text, and `tutorials.json` maps English tutorial captions to their translations. English has only `main.ftl`. |
+| [crates/xaos-gui/assets/examples/](../crates/xaos-gui/assets/examples) | 173 bundled `.xaos` positions imported from XaoS. |
+| [crates/xaos-gui/assets/tutorials/](../crates/xaos-gui/assets/tutorials) | The 29 bundled tutorials, in folders named after the menu, and the parts that several of them play in `shared/`. |
+| [crates/xaos-gui/locales/](../crates/xaos-gui/locales) | 29 translation directories: `main.ftl` holds the interface text, and `tutorials.json` maps English tutorial captions to their translations. English has only `main.ftl`. |
 | [tools/import_xaos_i18n.py](../tools/import_xaos_i18n.py) | Offline importer converting upstream Qt `.ts` translations to Fluent `.ftl` bundles. |
 | [Type declarations](../types/xaos.d.ts) | TypeScript type declarations documenting the embedded `xaos.*` JavaScript API. |
-| [render_icon.rs](../crates/xaos-desktop/examples/render_icon.rs) | Renders the application icon for `./dev icon`. |
+| [render_icon.rs](../crates/xaos-gui/examples/render_icon.rs) | Renders the application icon for `./dev icon`. |
 | [dev](../dev) | Task runner for builds, checks and maintenance. |
 | [ci.yml](../.github/workflows/ci.yml) | Runs the `dev` tasks on GitHub. |
 
@@ -466,7 +466,7 @@ Kernels that return orbit state or distance estimates are separate functions, in
 - **Extension registries (`gui/registry.rs`):**
   - `InspectorRegistry`: Registers nine sections across eight desktop tabs. WASM omits Export.
   - `OverlayRegistry`: Pluggable `CanvasOverlay` painters over the fractal canvas.
-  - `DropRegistry`: Routes `.pal` / `.toml` files to `PaletteDropHandler`. `XaosApp::dispatch_dropped_file` first opens positions, scripts and exported PNGs with `FractalFile` in [files.rs](../crates/xaos-desktop/src/files.rs), which the command line uses too.
+  - `DropRegistry`: Routes `.pal` / `.toml` files to `PaletteDropHandler`. `XaosApp::dispatch_dropped_file` first opens positions, scripts and exported PNGs with `FractalFile` in [files.rs](../crates/xaos-gui/src/files.rs), which the command line uses too.
 - **Localization (`i18n/mod.rs`):** Loads Fluent (`main.ftl`) bundles for 29 locales, detects the system locale and falls back to `en-US`, then to the English text at the call site. Without the `i18n` feature, a stub returns that call-site text. Changing the locale at runtime rebuilds the native macOS menu. Some toast messages are [still English-only](plans/loose-ends.md#6-some-messages-are-english-only). See [how to add text or a locale](development.md#add-interface-text-or-a-locale).
 
 ## Offline rendering and export
@@ -557,7 +557,7 @@ For mathematical/algorithmic constants and precision thresholds, see [thresholds
 
 ### Cargo features
 
-The following features belong to `xaos-desktop`. Native `xaos-core` uses only `std`. WASM builds use `web-time` in the core and browser dependencies in `xaos-web`.
+The following features belong to `xaos-gui`. Native `xaos-core` uses only `std`. WASM builds use `web-time` in the core and browser dependencies in `xaos-web`.
 
 | Feature | Default | Enables |
 | --- | --- | --- |
@@ -575,10 +575,10 @@ Headless builds omit the desktop GUI stack:
 
 ```bash
 # Benchmark the engine without GUI, clipboard, localization, or JavaScript
-cargo run --release -p xaos-desktop --no-default-features -- --speedtest
+cargo run --release -p xaos-gui --no-default-features -- --speedtest
 
 # Keep only JavaScript for headless evaluation
-cargo run --release -p xaos-desktop --no-default-features --features scripting -- eval 'JSON.stringify(xaos.getScene().view)'
+cargo run --release -p xaos-gui --no-default-features --features scripting -- eval 'JSON.stringify(xaos.getScene().view)'
 ```
 
 `./dev check` builds each supported combination. See [Choose checks](development.md#choose-checks).

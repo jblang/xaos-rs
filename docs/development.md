@@ -40,7 +40,7 @@ Existing mechanisms are checked against this in the [complexity register](plans/
 | Position URLs and bookmarks | [position_url.rs](../crates/xaos-core/src/nav/position_url.rs) | A shorter subset. It omits solid guessing, iteration bounds, filter seeds and 3D lighting. |
 | Preferences | `UserConfig` in [config.rs](../crates/xaos-core/src/nav/config.rs) | Navigation and interface choices, which are never part of a scene. |
 | Recording and scripts | [recorder.rs](../crates/xaos-core/src/scripting/recorder.rs), [host.rs](../crates/xaos-core/src/scripting/host.rs) and [xaos-boa](../crates/xaos-boa/src/lib.rs) | Changes that a recorded script must reproduce. |
-| Rendering | `RenderRequest`, `SessionDirtyFlags` and the [export renderer](../crates/xaos-desktop/src/export/tiled.rs) | Set the narrowest dirty flag. Export has its own evaluation path and doesn't use `ZoomEngine`. |
+| Rendering | `RenderRequest`, `SessionDirtyFlags` and the [export renderer](../crates/xaos-gui/src/export/tiled.rs) | Set the narrowest dirty flag. Export has its own evaluation path and doesn't use `ZoomEngine`. |
 
 A field that changes the mapping between screen and complex plane, such as rotation, also affects overlays, autopilot, pointer tools and reference-orbit selection. Convert coordinates through `CoordMapping`.
 
@@ -60,7 +60,7 @@ A field that changes the mapping between screen and complex plane, such as rotat
 
 ### Unsafe code and threads
 
-- In `xaos-core`, `unsafe` belongs only in [worker_pool.rs](../crates/xaos-core/src/zoom/worker_pool.rs), after bounds are checked. The one exception in the desktop crate is the macOS icon call in [platform.rs](../crates/xaos-desktop/src/gui/platform.rs).
+- In `xaos-core`, `unsafe` belongs only in [worker_pool.rs](../crates/xaos-core/src/zoom/worker_pool.rs), after bounds are checked. The one exception in the desktop crate is the macOS icon call in [platform.rs](../crates/xaos-gui/src/gui/platform.rs).
 - Pool changes must preserve the epoch and null-task checks that stop a late-starting worker from running a finished job.
 - Cancelling a render must not publish a partly filled buffer as a finished frame, and must not leave a script waiting forever in `xaos.waitComplete()`.
 - In the browser, a reset can span several animation frames. Keep the previous complete image visible until the new one is ready.
@@ -99,32 +99,32 @@ Start with a similar feature and follow it through the [module map](architecture
 
 1. Trace `use_periodicity` from `CalculationSettings` in [session.rs](../crates/xaos-core/src/nav/session.rs). Add the field, its default, and a `SessionController` setter that validates input and sets the dirty flags.
 2. Work through the [destination table](#session-state-reaches-several-places). For a scene, omit or default the key so existing files still load.
-3. Add the control to the matching [Inspector section](../crates/xaos-desktop/src/gui/inspector) and its [text](#add-interface-text-or-a-locale).
+3. Add the control to the matching [Inspector section](../crates/xaos-gui/src/gui/inspector) and its [text](#add-interface-text-or-a-locale).
 4. Test the scene and URL round trips, undo, and loading a scene without the new key.
 
 ### Add a filter
 
 1. Trace `Emboss` through [filters/mod.rs](../crates/xaos-core/src/filters/mod.rs). Decide whether it reads fractal samples (`apply_samples`) or finished pixels (the arms of `apply_image_stage`). Add its `FilterId`, configuration and place in the pipeline order.
 2. Store it in scenes and URLs, and add the Effects controls, command and script name.
-3. Add it to [tiled.rs](../crates/xaos-desktop/src/export/tiled.rs) separately, because export applies filters to tiles itself. A filter that reads neighbors needs enough halo. One that depends on position needs absolute coordinates. One that spans rows or columns needs its own strip layout.
+3. Add it to [tiled.rs](../crates/xaos-gui/src/export/tiled.rs) separately, because export applies filters to tiles itself. A filter that reads neighbors needs enough halo. One that depends on position needs absolute coordinates. One that spans rows or columns needs its own strip layout.
 4. Run `./dev test filters` and the export tests. Extend the tests that compare different tile sizes.
 
 ### Add a command and shortcut
 
-1. Trace `ToggleGrid` through [commands.rs](../crates/xaos-desktop/src/commands.rs). Add a `Command`, register its ID, label key and shortcut in `with_defaults`, and check `all_builtin` and `with_browser_defaults`. The browser inherits commands unless explicitly excluded.
-2. Dispatch session changes through `SessionController`. Handle UI-only work via `UiEffect` in [app.rs](../crates/xaos-desktop/src/gui/app.rs).
+1. Trace `ToggleGrid` through [commands.rs](../crates/xaos-gui/src/commands.rs). Add a `Command`, register its ID, label key and shortcut in `with_defaults`, and check `all_builtin` and `with_browser_defaults`. The browser inherits commands unless explicitly excluded.
+2. Dispatch session changes through `SessionController`. Handle UI-only work via `UiEffect` in [app.rs](../crates/xaos-gui/src/gui/app.rs).
 3. Avoid plain Cmd/Ctrl+C, X and V, which egui turns into clipboard events before the studio sees a key press. With Shift they arrive as keys, but `pressed_keys` ignores C and V while a text field has the focus.
 4. Run `./dev test commands::tests` and `./dev test i18n`. Verify menu, palette and shortcut behavior, including while typing. Update the [controls](user-guide.md#interactive-controls).
 
 ### Add interface text or a locale
 
-For new text, add the key to every [`main.ftl`](../crates/xaos-desktop/locales) and look it up with an English fallback, such as `text_or("export-cancel", "Cancel export")`.
+For new text, add the key to every [`main.ftl`](../crates/xaos-gui/locales) and look it up with an English fallback, such as `text_or("export-cancel", "Cancel export")`.
 
 Tutorials contain English captions. Each other language translates them in `locales/<code>/tutorials.json`, where the English text is the key. When you change a caption, change the key in all 28 files. A test reports missing and unused captions.
 
 For a new locale:
 
-1. In [i18n/mod.rs](../crates/xaos-desktop/src/i18n/mod.rs), add it to `SUPPORTED_LOCALES`, `ftl_source_for`, `captions_source_for` and `normalize_locale`. Match regional and script variants, such as `zh-Hant`, before the plain language.
+1. In [i18n/mod.rs](../crates/xaos-gui/src/i18n/mod.rs), add it to `SUPPORTED_LOCALES`, `ftl_source_for`, `captions_source_for` and `normalize_locale`. Match regional and script variants, such as `zh-Hant`, before the plain language.
 2. Translate every key. Add a system font in `install_fallback_fonts` if the script needs one, and check right-to-left layout where it applies.
 3. Add the language to every [tutorial subtitle](#tutorial-subtitles).
 4. Run `./dev test i18n` and `./dev test bundled_assets`. Switch languages in the running app. On macOS, `MenuBarController::rebuild` must refresh the native menu.
@@ -135,7 +135,7 @@ Tutorials contain English captions. Each other language has a `locales/<code>/tu
 
 ### Add or change a tutorial
 
-Tutorials are ordinary scripts in [assets/tutorials](../crates/xaos-desktop/assets/tutorials). Add a new one to the menu in [tutorials.rs](../crates/xaos-desktop/src/tutorials.rs). Its folder and file are named after the menu group and title, which a test checks. The ids in the menu connect it to its command and the translations of its title, so keep them when you rename a tutorial. Start each with `xaos.reset()`, since `playTutorial` can run it after another. Put a part that several tutorials play in `shared/`.
+Tutorials are ordinary scripts in [assets/tutorials](../crates/xaos-gui/assets/tutorials). Add a new one to the menu in [tutorials.rs](../crates/xaos-gui/src/tutorials.rs). Its folder and file are named after the menu group and title, which a test checks. The ids in the menu connect it to its command and the translations of its title, so keep them when you rename a tutorial. Start each with `xaos.reset()`, since `playTutorial` can run it after another. Put a part that several tutorials play in `shared/`.
 
 ### Extend the JavaScript API
 
@@ -145,7 +145,7 @@ Tutorials are ordinary scripts in [assets/tutorials](../crates/xaos-desktop/asse
 
 ### Change export output
 
-Read the [export architecture](architecture.md#offline-rendering-and-export) and [export tests](../crates/xaos-desktop/tests/export.rs), then check what your change touches:
+Read the [export architecture](architecture.md#offline-rendering-and-export) and [export tests](../crates/xaos-gui/tests/export.rs), then check what your change touches:
 
 - **Timing:** Test 1, 5, 30 and 60 fps. Use the full virtual frame duration, not the clamps meant for interactive frames. `xaos.waitComplete()` must wait for motion blur to settle.
 - **Resume:** Compare resumed frames byte for byte with an uninterrupted run, including effects switched off and views changed before the checkpoint. Replayed frames may not refresh the pixel buffer, so track which scene the cached pixels show separately from the script's state.
@@ -155,7 +155,7 @@ Read the [export architecture](architecture.md#offline-rendering-and-export) and
 
 ### Investigate a partial redraw
 
-1. Reproduce it with a fixed scene, viewport size and input sequence. Trace the request from `XaosApp::maybe_submit_render` through [shared rendering](../crates/xaos-desktop/src/gui/render_thread.rs) and the [native](../crates/xaos-desktop/src/gui/render_native.rs) or [browser](../crates/xaos-desktop/src/gui/render_browser.rs) worker.
+1. Reproduce it with a fixed scene, viewport size and input sequence. Trace the request from `XaosApp::maybe_submit_render` through [shared rendering](../crates/xaos-gui/src/gui/render_thread.rs) and the [native](../crates/xaos-gui/src/gui/render_native.rs) or [browser](../crates/xaos-gui/src/gui/render_browser.rs) worker.
 2. For a browser reset spanning several frames, assert that [cooperative rendering](../crates/xaos-core/src/zoom/cooperative.rs) keeps the last complete image until the replacement is ready. Cover queued motion, interruption and resize.
 3. Run `./dev test render_worker`, `./dev test slow_browser` and `./dev test cooperative`. Use the [interactive checks](agent-workflows.md#interactive-regression-checks) to compare desktop and browser behavior.
 
@@ -168,7 +168,7 @@ Run `./dev` to list tasks. While editing, use `./dev test FILTER` and confirm th
 | Any Rust | `./dev check` and `./dev lint`. Check touched files with `rustup run stable rustfmt --edition 2021 --config skip_children=true --check path/to/file.rs`. Much of the code predates rustfmt, so don't format whole modules. |
 | Math, zoom, filters or scheduling | Also `./dev test --release` and `./dev bench`, or `./dev bench full` for extended workloads. |
 | Shared GUI or browser | Also `./dev test slow_browser`, `./dev test cooperative`, `./dev web-check`, `./dev web-build` and the [interactive checks](agent-workflows.md#interactive-regression-checks). |
-| Export | Also `./dev cargo test --locked -p xaos-desktop --test export` and `./dev smoke`. |
+| Export | Also `./dev cargo test --locked -p xaos-gui --test export` and `./dev smoke`. |
 | Assets, scripting or translations | Also `./dev test bundled_assets`, `./dev test scripting` and `./dev test i18n`. |
 | Docs or plans | `./dev docs`, plus the [manual checks](#documentation). |
 
@@ -180,7 +180,7 @@ What the main tasks cover:
 
 Both `check` and `lint` should pass. Benchmarks are ignored on purpose. One times zooming. Run that one with `./dev test --release benchmark_800x600 -- --ignored --nocapture`. Another compares four-lane with single-point speed for each formula: `./dev cargo test --release -p xaos-core --lib four_lane_speed -- --ignored --nocapture`.
 
-Unit tests sit next to the code they cover. The largest suites are [fractal/tests](../crates/xaos-core/src/fractal/tests), for lane parity, `BigFixed` references and BLA, and [zoom/tests.rs](../crates/xaos-core/src/zoom/tests.rs), for sample reuse and scheduling. Export has [integration tests](../crates/xaos-desktop/tests/export.rs). Prefer fixed inputs and ready-made results over sleeps.
+Unit tests sit next to the code they cover. The largest suites are [fractal/tests](../crates/xaos-core/src/fractal/tests), for lane parity, `BigFixed` references and BLA, and [zoom/tests.rs](../crates/xaos-core/src/zoom/tests.rs), for sample reuse and scheduling. Export has [integration tests](../crates/xaos-gui/tests/export.rs). Prefer fixed inputs and ready-made results over sleeps.
 
 [CI](../.github/workflows/ci.yml) runs `check` and `lint` on Linux, macOS and Windows, and `smoke`, `web-check` and `web-build` on Linux, for pull requests and pushes to `main`. It calls the same `./dev` tasks, so change a check in `dev`, not in the workflow. Actions are pinned by commit.
 

@@ -46,11 +46,11 @@ Read on 2026-12-23, and updated on 2026-12-25 when the script runtime moved to `
 | Part | Location | Tied to |
 | --- | --- | --- |
 | Clock, recorder and `ScriptHost` | [xaos-core/scripting](../../crates/xaos-core/src/scripting) | Nothing |
-| Render requests, frames and workers | [render_thread.rs](../../crates/xaos-desktop/src/gui/render_thread.rs) and its native and browser versions | Nothing, but they are in the desktop crate's GUI folder |
+| Render requests, frames and workers | [render_thread.rs](../../crates/xaos-gui/src/gui/render_thread.rs) and its native and browser versions | Nothing, but they are in the desktop crate's GUI folder |
 | Queued commands and cached script state | `HostOp` and `BridgeState` in [xaos-boa](../../crates/xaos-boa/src/lib.rs) | Boa only through the list of waiting promises |
 | Reading arguments and defining calls | The rest of the same crate | Boa |
-| Turning session state into render requests | [app.rs](../../crates/xaos-desktop/src/gui/app.rs) | The studio application |
-| Mouse gestures | [tools.rs](../../crates/xaos-desktop/src/gui/tools.rs) | `egui` |
+| Turning session state into render requests | [app.rs](../../crates/xaos-gui/src/gui/app.rs) | The studio application |
+| Mouse gestures | [tools.rs](../../crates/xaos-gui/src/gui/tools.rs) | `egui` |
 
 `xaos-web` contains only a start function that opens the whole studio. A page can't pass it a scene or call it afterwards.
 
@@ -94,10 +94,10 @@ The maintainer decided on 2026-12-26 to turn `xaos-boa` into `xaos-headless`, a 
 
 **What is tangled today**, read in code on 2026-12-26. Most modules only need to move. These need a change:
 
-- **Translations:** `install_fallback_fonts` in [i18n/mod.rs](../../crates/xaos-desktop/src/i18n/mod.rs) uses `egui`, and one test uses `InspectorTab`. Both go to `xaos-gui`. The rest moves, because exported captions are translated.
-- **Commands:** [commands.rs](../../crates/xaos-desktop/src/commands.rs) refers to the Inspector's tabs, so it stays in `xaos-gui`.
-- **Speed test:** [speedtest.rs](../../crates/xaos-desktop/src/gui/speedtest.rs) needs only the pixel packing from [render_thread.rs](../../crates/xaos-desktop/src/gui/render_thread.rs). Both functions move with it.
-- **Command line:** [main.rs](../../crates/xaos-desktop/src/main.rs) mixes parsing, headless commands and opening the window, and [export/cli.rs](../../crates/xaos-desktop/src/export/cli.rs) holds the rest. The headless commands move to `xaos-cli`. The options that open the studio stay.
+- **Translations:** `install_fallback_fonts` in [i18n/mod.rs](../../crates/xaos-gui/src/i18n/mod.rs) uses `egui`, and one test uses `InspectorTab`. Both go to `xaos-gui`. The rest moves, because exported captions are translated.
+- **Commands:** [commands.rs](../../crates/xaos-gui/src/commands.rs) refers to the Inspector's tabs, so it stays in `xaos-gui`.
+- **Speed test:** [speedtest.rs](../../crates/xaos-gui/src/gui/speedtest.rs) needs only the pixel packing from [render_thread.rs](../../crates/xaos-gui/src/gui/render_thread.rs). Both functions move with it.
+- **Command line:** [main.rs](../../crates/xaos-gui/src/main.rs) mixes parsing, headless commands and opening the window, and [export/cli.rs](../../crates/xaos-gui/src/export/cli.rs) holds the rest. The headless commands move to `xaos-cli`. The options that open the studio stay.
 - **Scripts:** `Resources` exists because the script crate couldn't see translations and tutorials. Once they share a crate, call them directly and remove it.
 
 **Two programs**, each with its own options:
@@ -113,7 +113,7 @@ The maintainer decided on 2026-12-26 to turn `xaos-boa` into `xaos-headless`, a 
 
 **Browser build:** `xaos-gui` still needs translations, tutorials and file loading there, so `xaos-web` uses `xaos-headless` with the Cargo features for Boa and export turned off. Boa must not appear in `cargo tree` for the browser, which `./dev web-check` can verify.
 
-**Script engine:** `xaos-gui` uses one type, `ScriptRuntime`, and doesn't know which engine is behind it. That is already so on desktop, where [scripting/mod.rs](../../crates/xaos-desktop/src/scripting/mod.rs) offers Boa or a stand-in with the same functions.
+**Script engine:** `xaos-gui` uses one type, `ScriptRuntime`, and doesn't know which engine is behind it. That is already so on desktop, where [scripting/mod.rs](../../crates/xaos-gui/src/scripting/mod.rs) offers Boa or a stand-in with the same functions.
 
 | Build | Engine |
 | --- | --- |

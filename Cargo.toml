@@ -3,7 +3,7 @@ resolver = "2"
 members = [
     "crates/xaos-boa",
     "crates/xaos-core",
-    "crates/xaos-desktop",
+    "crates/xaos-gui",
     "crates/xaos-web",
 ]
 

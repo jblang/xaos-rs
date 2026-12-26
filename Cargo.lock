@@ -5685,7 +5685,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "xaos-desktop"
+name = "xaos-gui"
 version = "0.1.0"
 dependencies = [
  "arboard",
@@ -5722,7 +5722,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "xaos-core",
- "xaos-desktop",
+ "xaos-gui",
 ]
 
 [[package]]

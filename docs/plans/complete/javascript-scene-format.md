@@ -232,7 +232,7 @@ Each phase updates the documentation it affects.
 
 ### Phase 1 draft
 
-Written and approved on 2026-12-23. The declarations are now [xaos.d.ts](../../../types/xaos.d.ts). The [Julia tutorial](../../../crates/xaos-desktop/assets/tutorials/an-introduction-to-fractals/julia-set.xaos) has replaced the converted one.
+Written and approved on 2026-12-23. The declarations are now [xaos.d.ts](../../../types/xaos.d.ts). The [Julia tutorial](../../../crates/xaos-gui/assets/tutorials/an-introduction-to-fractals/julia-set.xaos) has replaced the converted one.
 
 - **Length:** the tutorial has 214 lines. The converted one has 309 when each caption is in English only, and 897 with all languages.
 - **Same picture:** a temporary adapter ran the draft on today's API. Both versions gave 648 frames at 240×160 and 4 frames per second. 319 were identical, and in the others at most 0.15% of the pixels differed by more than 16 levels.
@@ -284,7 +284,7 @@ The importer needs three functions that only the old calls used, so they are sti
 
 ### Tutorial changes
 
-The section is in [animations.xaos](../../../crates/xaos-desktop/assets/tutorials/shared/animations.xaos), which three tutorials play.
+The section is in [animations.xaos](../../../crates/xaos-gui/assets/tutorials/shared/animations.xaos), which three tutorials play.
 
 Done on 2026-12-24:
 

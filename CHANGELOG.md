@@ -22,7 +22,7 @@ Each entry describes the feature as it works today. Where a later change reshape
 - **Closer to XaoS:** filters, palettes, coloring and iteration limits match the original in more cases. `P` generates a random palette.
 - **Tutorials:** rewritten with the new API. The animations tutorial now teaches JavaScript.
 - **Smoother script rotation:** scripts that turn the picture play with fast rotation and finish in the scene's own mode.
-- **Endless zoom:** an [example script](crates/xaos-desktop/assets/examples/for_review/endless-zoom.xaos) that calculates its way through copies of the Mandelbrot set.
+- **Endless zoom:** an [example script](crates/xaos-gui/assets/examples/for_review/endless-zoom.xaos) that calculates its way through copies of the Mandelbrot set.
 - **Menus:** a shorter File menu, and the `Export` tab is now called `Render`.
 
 ## 2026-12-23

@@ -21,16 +21,16 @@ use std::path::Path;
 use xaos_core::nav::{decode_position_url, looks_like_position_url, SessionController, SessionState};
 use xaos_core::overlay::OverlayScene;
 use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
-use xaos_desktop::files::FractalFile;
-use xaos_desktop::gui::speedtest::{
+use xaos_gui::files::FractalFile;
+use xaos_gui::gui::speedtest::{
     print_full_speedtest_report, print_speedtest_report, run_speedtest, run_speedtest_full,
     SpeedtestConfig,
 };
-use xaos_desktop::i18n::Localizer;
-use xaos_desktop::scripting::new_runtime;
+use xaos_gui::i18n::Localizer;
+use xaos_gui::scripting::new_runtime;
 
 #[cfg(feature = "gui")]
-use xaos_desktop::gui::XaosApp;
+use xaos_gui::gui::XaosApp;
 
 #[cfg(feature = "gui")]
 const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
@@ -96,7 +96,7 @@ fn open_file(
 
 fn parse_cli_args() -> Result<CliAction, String> {
     #[cfg(feature = "cli")]
-    xaos_desktop::export::cli::handle_if_requested();
+    xaos_gui::export::cli::handle_if_requested();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
         return Ok(CliAction::RunGui {
@@ -302,7 +302,7 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(move |cc| {
             #[cfg(target_os = "macos")]
-            xaos_desktop::gui::platform::set_application_icon(APP_ICON_PNG);
+            xaos_gui::gui::platform::set_application_icon(APP_ICON_PNG);
             Ok(Box::new(XaosApp::new(
                 cc,
                 initial_target,

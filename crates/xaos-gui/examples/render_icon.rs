@@ -2,7 +2,7 @@
 // Copyright (C) 2026 J.B. Langston
 
 //! Regenerate the icon from `assets/icon.xaos` with
-//! `cargo run --release -p xaos-desktop --example render_icon`.
+//! `cargo run --release -p xaos-gui --example render_icon`.
 //! Pass a saved scene after `--` to replace the bundled scene and both PNGs.
 //!
 //! Keep an unmasked 1024px source for Apple's current asset-catalog/Icon Composer
@@ -15,9 +15,9 @@ use std::sync::atomic::AtomicBool;
 
 use eframe::icon_data::IconDataExt;
 use xaos_core::scene::SceneFile;
-use xaos_desktop::export::{tiled::TiledRenderer, ImageExportOptions};
-use xaos_desktop::files::FractalFile;
-use xaos_desktop::gui::render_thread::pack_truecolor_to_rgba;
+use xaos_gui::export::{tiled::TiledRenderer, ImageExportOptions};
+use xaos_gui::files::FractalFile;
+use xaos_gui::gui::render_thread::pack_truecolor_to_rgba;
 
 const CANVAS_SIZE: usize = 1024;
 const BODY_SIZE: usize = 824;
