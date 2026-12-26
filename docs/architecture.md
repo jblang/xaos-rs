@@ -49,7 +49,7 @@ Four architectural invariants govern the codebase:
 | [lib.rs](../crates/xaos-core/src/lib.rs) | Pure-`std` library root exporting core engine modules. |
 | [bigfixed.rs](../crates/xaos-core/src/bigfixed.rs) | Sign-magnitude arbitrary-precision fixed-point type (`BigFixed`), zero-allocation arithmetic, symmetric squaring, IEEE-754 conversion, base-$`10^9`$ decimal I/O. |
 | [viewport.rs](../crates/xaos-core/src/viewport.rs) | `ComplexRect`, `Viewport`, `ZoomKinematics`, precision-preserving relative zoom/pan/auto-zoom, and target parsing. |
-| [btrace.rs](../crates/xaos-core/src/btrace.rs) | Parallel horizontal-stripe queue-based boundary tracing (`render_boundary_trace_parallel`, `trace_stripe`) with center-row seeding and shallow-band guard. |
+| [btrace.rs](../crates/xaos-core/src/btrace.rs) | Parallel horizontal-stripe queue-based boundary tracing (`render_boundary_trace_parallel`, `Stripe`) with center-row seeding and shallow-band guard. |
 
 #### `fractal/`: formulas, planes, perturbation and BLA
 
@@ -115,6 +115,7 @@ The [plan](plans/complete/user-formula-compiler.md) covers native code and faste
 | [zoom/orbit_worker.rs](../crates/xaos-core/src/zoom/orbit_worker.rs) | Native `OrbitWorker` thread and deferred same-thread browser jobs (`Compute`, `ComputeBest`, `Extend`), plus coarse-to-fine reference orbit search. |
 | [zoom/cooperative.rs](../crates/xaos-core/src/zoom/cooperative.rs) | Deadline-driven initial/reset passes that resume exact sample rows across browser frames. |
 | [zoom/serial_pool.rs](../crates/xaos-core/src/zoom/serial_pool.rs) | Safe serial implementation of the calculation-pool API on WASM. |
+| [random.rs](../crates/xaos-core/src/random.rs) | `SplitMix64`, the crate's one generator of repeatable random numbers. |
 | [time.rs](../crates/xaos-core/src/time.rs) | Native `std::time::Instant` and browser `web_time::Instant` behind the same interface. |
 | [zoom/worker_pool.rs](../crates/xaos-core/src/zoom/worker_pool.rs) | Pure-`std` persistent work-stealing `WorkerPool` and the core's scoped `unsafe` soundness boundary. |
 | [zoom/tests.rs](../crates/xaos-core/src/zoom/tests.rs) | DP reuse, symmetry, btrace, solid guessing, refinement, keyframe, and worker-pool tests. |

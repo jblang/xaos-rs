@@ -28,7 +28,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [17](#17-the-julia-explorer-preview-can-freeze-the-interface) | The Julia Explorer preview can freeze the interface | Probable bug | Estimated, not measured |
 | [18](#18-saved-formulas-freeze-the-examples) | Saved formulas freeze the examples | Design | Seen in the maintainer's preferences |
 | [19](#19-the-tiled-export-tests-repeat-their-setup) | The tiled-export tests repeat their setup | Cleanup | Read in code |
-| [20](#20-a-multi-byte-palette-colour-in-a-url-panics) | A multi-byte palette colour in a URL panics | Bug | Reproduced in a test |
+| [20](#20-a-multi-byte-palette-colour-in-a-url-panics) | A multi-byte palette colour in a URL panics | Bug | Fixed 2026-12-25 |
 | [21](#21-loading-a-url-resets-the-navigation-preferences) | Loading a URL resets the navigation preferences | Bug | Read in code, not seen in the app |
 | [22](#22-the-pointer-ignores-the-pseudo-3d-tilt) | The pointer ignores the pseudo-3D tilt | Difference from XaoS | Read in code, not seen in the app |
 | [23](#23-magnets-colors-depend-on-the-iteration-limit) | Magnet's colors depend on the iteration limit | Possible bug | Thumbnail seen by the maintainer, zoom read in code |
@@ -207,6 +207,8 @@ The first change to the saved formulas writes the whole list, examples included,
 Two tests in [tiled.rs](../../crates/xaos-desktop/src/export/tiled.rs) (lines 508 to 598 at `bcad8e7`) repeat about 25 lines of setup. Move it into a shared helper.
 
 ## 20. A multi-byte palette colour in a URL panics
+
+**Fixed 2026-12-25** with `hex_rgb` in [palette/lut.rs](../../crates/xaos-core/src/palette/lut.rs), which the scene, URL, palette and script code now share. The test `a_multi_byte_palette_color_is_ignored` has the URL below.
 
 `decode_position_url` checks a custom palette's colour with `h.len() != 6`, which counts bytes, and then slices it by bytes (`&h[0..2]` in [position_url.rs](../../crates/xaos-core/src/nav/position_url.rs), line 573 at `e34a205`). A colour like `aé123` is six bytes, so the check passes and the slice cuts `é` in half, which Rust refuses with a panic. A test decoding `?x=0&y=0&span=4&palette=custom:256:a%C3%A9123:` panicked there on 2026-12-25. Pasting such a URL into the studio would crash it. The colour parser in the desktop script runtime (`boa_runtime.rs`) slices the same way.
 

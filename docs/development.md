@@ -103,7 +103,7 @@ Start with a similar feature and follow it through the [module map](architecture
 
 ### Add a filter
 
-1. Trace `Emboss` through [filters/mod.rs](../crates/xaos-core/src/filters/mod.rs). Decide whether it reads fractal samples (`SampleFilter`) or finished pixels (`ImageFilter`). Add its `FilterId`, configuration and place in the pipeline order.
+1. Trace `Emboss` through [filters/mod.rs](../crates/xaos-core/src/filters/mod.rs). Decide whether it reads fractal samples (`apply_samples`) or finished pixels (the arms of `apply_image_stage`). Add its `FilterId`, configuration and place in the pipeline order.
 2. Store it in scenes and URLs, and add the Effects controls, command and script name.
 3. Add it to [tiled.rs](../crates/xaos-desktop/src/export/tiled.rs) separately, because export applies filters to tiles itself. A filter that reads neighbors needs enough halo. One that depends on position needs absolute coordinates. One that spans rows or columns needs its own strip layout.
 4. Run `./dev test filters` and the export tests. Extend the tests that compare different tile sizes.
