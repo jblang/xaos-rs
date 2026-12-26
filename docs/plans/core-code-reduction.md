@@ -46,7 +46,7 @@ Fewer lines are not the goal. The goal is fewer places that must be edited toget
 
 The estimates add up to about 7,000 of the crate's 58,200 lines. Treat the sum as a rough size, not a target: about 135 lines were shown by a build, about 3,000 were read by the writer (mostly deep zoom), and the rest, a little over half, was reported by agents and not confirmed.
 
-**So far (ran 2026-12-25):** `crates/xaos-core/src` went from 58,226 lines to 50,658, tests included, and without tests from 45,124 to 37,367.
+**So far (ran 2026-12-25):** `crates/xaos-core/src` went from 58,226 lines to 50,309, tests included, and without tests from 45,124 to 36,936.
 
 ## Where the lines are
 
@@ -429,11 +429,20 @@ About 400 lines (reported):
 - *Same frames:* 72 zooms over 8 formulas, in ordinary, potential and distance coloring, had equal hashes of samples, auxiliary data and pixels. `a_raised_limit_gives_the_auxiliary_data_of_a_new_frame` guards it.
 - *Speed:* Burning Ship with `Potential` at 1200×800, median frame: 42.6 to 26.9 ms at the small ship on the antenna, 193 to 90 ms at the hull, 15.3 to 13.1 ms at the far left (4 alternating runs, every frame finished without a time limit). Ordinary coloring takes the same time as before (24 runs).
 
+### Added at the end: skip tables, formula table and unused functions
+
+A last look at the crate found three more places. Each has a commit of its own.
+
+- *Done: one table for both kinds of jumps in `deep/bla.rs`.* `BlaTable` and `RealBlaTable` had the same levels, builder and lookup. `SkipTable<N>` now holds these once, and each node type implements the trait `SkipNode`: how to merge two jumps, and its radii. This isn't the [experiment below](#one-skip-table-design), because every jump stays the same. *2026-12-25 (ran):* table lookups and samples are bit for bit equal for all eight formulas, in both modes, at 12 depths from `1e-3` to `1e-250`, and so are 72 zooms. `--speedtest-full`, medians of 5 alternating runs on mains power: `Perturbation+BLA` +1%, `Rescaled pert` 0%, `Rescaled 4-wide` 0%, Burning Ship 6% faster.
+- *Done: the table in `builtin.rs` lists only what differs.* Each group of formulas has its shared values once. *2026-12-25 (ran):* all values of all 32 formulas are equal.
+- *Done: functions that only tests called.* `apply_4`, `is_holomorphic`, `next_formula`, `observe_samples`, `step_viewport`, `load_from_path`, `exterior_smooth`, `ensure_len` and `with_alpha` are gone. The tests now call what the program calls, and the tests of `apply_4` and `is_holomorphic` went with them. Small helpers that many tests use stay, and so do the pointer methods of the filters, which [loose end 22](loose-ends.md) needs.
+- *Not done:* the twin loops in `zoom/dp.rs`. They would save about 25 lines in the code that runs for every frame.
+
 ### Tier 3 as a whole
 
 *Speed 2026-12-25 (ran):* `--speedtest-full` before and after all of tier 3, medians of 6 alternating runs on battery. No row is more than 1.1% slower. Burning Ship at `1e-40` is 4.5% faster, the stereogram 3%, and antialiasing with motion blur 11%.
 
-*Checks (ran):* `./dev check`, `lint`, `web-check`, `web-build` and the release tests pass. The studio and the browser haven't been tried by hand since the span copies.
+*Checks (ran):* `./dev check`, `lint`, `web-check`, `web-build` and the release tests pass, also after the three additions above. The studio and the browser haven't been tried by hand since the span copies.
 
 ## Experiments that change pixels
 
