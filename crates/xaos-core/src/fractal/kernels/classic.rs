@@ -33,7 +33,7 @@
 
 use crate::palette::FractalSample;
 
-use super::lanes::{is_pole, Orbit, Step};
+use super::shared_loop::{is_pole, Orbit, Step};
 use super::KernelParams;
 
 const MAGNET_INF_BAILOUT: f64 = 100.0 * 100.0;

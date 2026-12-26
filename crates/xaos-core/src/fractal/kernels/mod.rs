@@ -33,9 +33,9 @@
 mod barnsley;
 mod classic;
 mod geometric;
-mod lanes;
 mod multibrot;
 mod newton;
+mod shared_loop;
 mod user;
 
 use crate::palette::{AuxSample, FractalSample};
@@ -46,7 +46,7 @@ pub use user::UserKernel;
 use super::orbit_trace::OrbitTrace;
 use super::{Formula, FormulaId, FractalMode, FractalSpec, MandelbrotEvaluator};
 
-/// Evaluates `$run` with `$F` as the type of the formula `$id` in the shared loop (`lanes.rs`).
+/// Evaluates `$run` with `$F` as the type of the formula `$id` in the shared loop (`shared_loop.rs`).
 /// The formulas with loops of their own (`multibrot.rs`) run `$own` instead. This is the only list of
 /// both.
 macro_rules! shared_formula {
@@ -192,7 +192,7 @@ impl From<&MandelbrotEvaluator> for KernelParams {
 /// Records the orbit of one point, for the orbit overlay.
 pub(super) fn trace(p: &KernelParams, x: f64, y: f64, max_steps: usize) -> OrbitTrace {
     shared_formula!(p.formula,
-        F => lanes::trace::<F>(p, x, y, max_steps),
+        F => shared_loop::trace::<F>(p, x, y, max_steps),
         own => multibrot::trace(p, x, y, max_steps))
 }
 
@@ -309,7 +309,7 @@ impl<'a> FormulaEvaluator<'a> {
             Self::Kernel(p) => {
                 let use_peri = p.uses_periodicity(check_periodicity);
                 shared_formula!(p.formula,
-                    F => lanes::samples::<F, 1>(p, [x], [y], use_peri)[0],
+                    F => shared_loop::samples::<F, 1>(p, [x], [y], use_peri)[0],
                     own => multibrot::sample(p, x, y, use_peri))
             }
         }
@@ -328,7 +328,7 @@ impl<'a> FormulaEvaluator<'a> {
             Self::Kernel(p) => {
                 let use_peri = p.uses_periodicity(check_periodicity);
                 shared_formula!(p.formula,
-                    F => lanes::samples::<F, 4>(p, x, y, use_peri),
+                    F => shared_loop::samples::<F, 4>(p, x, y, use_peri),
                     own => multibrot::samples_4(p, x, y, use_peri))
             }
         }
@@ -347,7 +347,7 @@ impl<'a> FormulaEvaluator<'a> {
         };
         let use_peri = p.uses_periodicity(check_periodicity);
         shared_formula!(p.formula,
-            F => lanes::samples_with_aux::<F, 1>(p, [x], [y], use_peri)[0],
+            F => shared_loop::samples_with_aux::<F, 1>(p, [x], [y], use_peri)[0],
             own => multibrot::sample_with_aux(p, x, y, use_peri))
     }
 
@@ -364,7 +364,7 @@ impl<'a> FormulaEvaluator<'a> {
         };
         let use_peri = p.uses_periodicity(check_periodicity);
         shared_formula!(p.formula,
-            F => lanes::samples_with_aux::<F, 4>(p, x, y, use_peri),
+            F => shared_loop::samples_with_aux::<F, 4>(p, x, y, use_peri),
             own => multibrot::samples_4_with_aux(p, x, y, use_peri))
     }
 
@@ -384,7 +384,7 @@ impl<'a> FormulaEvaluator<'a> {
         };
         let use_peri = p.uses_periodicity(check_periodicity);
         shared_formula!(p.formula,
-        F => lanes::samples_with_aux::<F, 1>(p, [x], [y], use_peri)[0],
+        F => shared_loop::samples_with_aux::<F, 1>(p, [x], [y], use_peri)[0],
         own => if p.formula == FormulaId::BurningShip {
             multibrot::sample_with_aux(p, x, y, use_peri)
         } else {

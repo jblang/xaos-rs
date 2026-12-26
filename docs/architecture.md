@@ -92,7 +92,7 @@ The [plan](plans/complete/user-formula-compiler.md) covers native code and faste
 | [formula.rs](../crates/xaos-core/src/fractal/formula.rs) | `Formula`, which is a built-in `FormulaId` or a shared `UserFormula`, with its metadata. |
 | [kernels/user.rs](../crates/xaos-core/src/fractal/kernels/user.rs) | `UserKernel`, which gives user formulas the interfaces of the built-in kernels. |
 | [kernels/mod.rs](../crates/xaos-core/src/fractal/kernels/mod.rs) | `FormulaEvaluator` static dispatch, `KernelParams` and `PeriodTracker`. |
-| [kernels/lanes.rs](../crates/xaos-core/src/fractal/kernels/lanes.rs) | One loop, generic over the formula, the number of points and the output, used by every formula except the multibrots and `BurningShip`. A formula implements the `Step` trait. |
+| [kernels/shared_loop.rs](../crates/xaos-core/src/fractal/kernels/shared_loop.rs) | One loop, generic over the formula, the number of points and the output, used by every formula except the multibrots and `BurningShip`. A formula implements the `Step` trait. |
 | [kernels/multibrot.rs](../crates/xaos-core/src/fractal/kernels/multibrot.rs) | `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `BurningShip`. They have their own loops for one and four points. |
 | [kernels/classic.rs](../crates/xaos-core/src/fractal/kernels/classic.rs) | `Mbar`, `Mlambda`, `Trice`, `Manowar`, `Spider`, `Phoenix`, `Octo`, `Beryl`, `Catseye`, `Magnet`, `Magnet2`. |
 | [kernels/barnsley.rs](../crates/xaos-core/src/fractal/kernels/barnsley.rs) | `Barnsley`, `Barnsley2`, `Barnsley3`, `Symbarn`. |
@@ -410,7 +410,7 @@ Settled frames compute, extend and retry orbits synchronously, up to 3 attempts.
 
 ### Split kernels and buffers
 
-Kernels that return orbit state or distance estimates are separate functions, in [`kernels/lanes.rs`](../crates/xaos-core/src/fractal/kernels/lanes.rs), [`kernels/multibrot.rs`](../crates/xaos-core/src/fractal/kernels/multibrot.rs) and [`perturbation.rs`](../crates/xaos-core/src/fractal/deep/perturbation.rs). Default coloring modes never allocate `SampleAux` and carry no extra live registers in iteration loops. Auxiliary modes pay more than the extra data: they disable solid guessing, boundary tracing, symmetry and interleaved scheduling. Distance estimation runs one pixel at a time, and formulas without an analytic derivative report `dist_est = -1`.
+Kernels that return orbit state or distance estimates are separate functions, in [`kernels/shared_loop.rs`](../crates/xaos-core/src/fractal/kernels/shared_loop.rs), [`kernels/multibrot.rs`](../crates/xaos-core/src/fractal/kernels/multibrot.rs) and [`perturbation.rs`](../crates/xaos-core/src/fractal/deep/perturbation.rs). Default coloring modes never allocate `SampleAux` and carry no extra live registers in iteration loops. Auxiliary modes pay more than the extra data: they disable solid guessing, boundary tracing, symmetry and interleaved scheduling. Distance estimation runs one pixel at a time, and formulas without an analytic derivative report `dist_est = -1`.
 
 ### Cache locality and memory bandwidth
 

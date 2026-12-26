@@ -27,7 +27,7 @@
 //! Barnsley escape-time kernels (`barnsley`, `barnsley2`, `barnsley3`, `symbarn`)
 //! matching `XaoS/src/engine/formulas.cpp` verbatim.
 
-use super::lanes::{Orbit, Step};
+use super::shared_loop::{Orbit, Step};
 
 /// `-1` for negative values, otherwise `1`.
 #[inline(always)]

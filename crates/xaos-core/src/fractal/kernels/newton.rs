@@ -29,7 +29,7 @@
 
 use crate::palette::FractalSample;
 
-use super::lanes::{is_pole, Orbit, Step};
+use super::shared_loop::{is_pole, Orbit, Step};
 use super::KernelParams;
 
 const CONVERGENCE_EPS_SQ: f64 = 1e-6;

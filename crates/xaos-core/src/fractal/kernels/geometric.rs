@@ -29,7 +29,7 @@
 
 use crate::palette::FractalSample;
 
-use super::lanes::{Orbit, Step};
+use super::shared_loop::{Orbit, Step};
 use super::KernelParams;
 
 /// These formulas have no size to smooth by.
