@@ -20,8 +20,8 @@
 //! [`ScriptHost`] with deterministic Promises, loop/recursion/stack limits, and
 //! `AtomicBool` cancellation.
 //!
-//! This crate depends only on `xaos-core` and Boa. The application passes what else scripts need,
-//! such as translations and bundled tutorials, as [`Resources`].
+//! The application passes what else scripts need, such as translations and bundled tutorials, as
+//! [`Resources`].
 
 use std::cell::RefCell;
 use std::collections::HashMap;

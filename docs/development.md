@@ -39,7 +39,7 @@ Existing mechanisms are checked against this in the [complexity register](plans/
 | Scenes and exported PNGs | `to_json` and `from_json` in [scene/mod.rs](../crates/xaos-core/src/scene/mod.rs) | Everything that affects the image. Keep missing keys valid so older scenes load. |
 | Position URLs and bookmarks | [position_url.rs](../crates/xaos-core/src/nav/position_url.rs) | A shorter subset. It omits solid guessing, iteration bounds, filter seeds and 3D lighting. |
 | Preferences | `UserConfig` in [config.rs](../crates/xaos-core/src/nav/config.rs) | Navigation and interface choices, which are never part of a scene. |
-| Recording and scripts | [recorder.rs](../crates/xaos-core/src/scripting/recorder.rs), [host.rs](../crates/xaos-core/src/scripting/host.rs) and [xaos-boa](../crates/xaos-boa/src/lib.rs) | Changes that a recorded script must reproduce. |
+| Recording and scripts | [recorder.rs](../crates/xaos-core/src/scripting/recorder.rs), [host.rs](../crates/xaos-core/src/scripting/host.rs) and [xaos-headless](../crates/xaos-headless/src/scripting/boa.rs) | Changes that a recorded script must reproduce. |
 | Rendering | `RenderRequest`, `SessionDirtyFlags` and the [export renderer](../crates/xaos-gui/src/export/tiled.rs) | Set the narrowest dirty flag. Export has its own evaluation path and doesn't use `ZoomEngine`. |
 
 A field that changes the mapping between screen and complex plane, such as rotation, also affects overlays, autopilot, pointer tools and reference-orbit selection. Convert coordinates through `CoordMapping`.
@@ -67,7 +67,7 @@ A field that changes the mapping between screen and complex plane, such as rotat
 
 ### Scripting bridge
 
-- Keep `xaos-boa` free of dependencies other than `xaos-core` and Boa. Pass anything else that scripts need from the application through `Resources`.
+- Keep `xaos-headless` free of dependencies other than `xaos-core` and Boa. Pass anything else that scripts need from the application through `Resources`.
 - Release every `RefCell` borrow from `with_bridge` before calling a JavaScript function or resolving a promise. The callback can re-enter the bridge and panic.
 - After `run_jobs()`, check the script's top-level promise for rejection. Boa returns `Ok(())` for an unhandled rejection.
 - Take time from `VirtualClock`, never the wall clock. Seeking and export replay scripts from zero.
@@ -139,9 +139,9 @@ Tutorials are ordinary scripts in [assets/tutorials](../crates/xaos-gui/assets/t
 
 ### Extend the JavaScript API
 
-1. For a new setting, add it to the [scene dictionary](../crates/xaos-core/src/scene/dictionary.rs) and the [scene declarations](../types/scene.d.ts). `setScene`, the setter for that section, saved positions and [recordings](../crates/xaos-core/src/scripting/recorder.rs) then support it. For a new action, follow `morphView` from its registration in [api.rs](../crates/xaos-boa/src/api.rs) to the [clock](../crates/xaos-core/src/scripting/clock.rs), or `hideFractal` through `HostOp` in [lib.rs](../crates/xaos-boa/src/lib.rs).
+1. For a new setting, add it to the [scene dictionary](../crates/xaos-core/src/scene/dictionary.rs) and the [scene declarations](../types/scene.d.ts). `setScene`, the setter for that section, saved positions and [recordings](../crates/xaos-core/src/scripting/recorder.rs) then support it. For a new action, follow `morphView` from its registration in [api.rs](../crates/xaos-headless/src/scripting/boa/api.rs) to the [clock](../crates/xaos-core/src/scripting/clock.rs), or `hideFractal` through `HostOp` in [lib.rs](../crates/xaos-headless/src/scripting/boa.rs).
 2. Update [the declarations](../types/xaos.d.ts) and [scripting examples](user-guide.md#positions-and-scripting). For asynchronous actions, check virtual time, seeking and offline replay. The console rejects calls that wait.
-3. Run `./dev cargo test -p xaos-boa`, `./dev test scripting` and `./dev smoke`. Try the call with `./dev run eval` for synchronous expressions or `./dev run --script tour.js` for a saved script. Check that the GUI still builds without scripting.
+3. Run `./dev cargo test -p xaos-headless`, `./dev test scripting` and `./dev smoke`. Try the call with `./dev run eval` for synchronous expressions or `./dev run --script tour.js` for a saved script. Check that the GUI still builds without scripting.
 
 ### Change export output
 

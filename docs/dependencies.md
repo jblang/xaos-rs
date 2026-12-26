@@ -2,7 +2,7 @@
 
 The outside software that xaos-rs uses directly, and why. Each crate below brings in others, which [Cargo.lock](../Cargo.lock) records with exact versions. A desktop build uses roughly 300 to 370 crates, depending on the platform.
 
-The engine, [xaos-core](../crates/xaos-core/Cargo.toml), uses only Rust's standard library, except for one crate in the browser. The script runtime, [xaos-boa](../crates/xaos-boa/Cargo.toml), adds only Boa. `./dev check` enforces both. Everything else belongs to the application and can be left out with [Cargo features](architecture.md#cargo-features).
+The engine, [xaos-core](../crates/xaos-core/Cargo.toml), uses only Rust's standard library, except for one crate in the browser. The script runtime, [xaos-headless](../crates/xaos-headless/Cargo.toml), adds only Boa. `./dev check` enforces both. Everything else belongs to the application and can be left out with [Cargo features](architecture.md#cargo-features).
 
 Licenses are as each crate declares them, checked on 2026-12-26. "Or" means that users can choose.
 

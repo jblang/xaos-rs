@@ -9,7 +9,7 @@ Run `./dev` from the repo root for commands (Python 3.11+, standard library). Us
 Read the [engineering rules](docs/development.md#engineering-rules) before changing Rust code. A new session setting must reach scenes, URLs, undo, recording and export.
 
 - [xaos-core](crates/xaos-core/src/lib.rs) owns math, navigation, scene state and rendering. Keep native core dependency-free. Use the portable clock and pool APIs. Preserve precise centers, scalar/batch parity, cached sample reuse, and opt-in auxiliary buffers. See [algorithms](docs/algorithms.md) and [formula capabilities](docs/formulas.md).
-- [xaos-boa](crates/xaos-boa/src/lib.rs) owns the sandboxed script runtime and API. Depend only on `xaos-core` and Boa.
+- [xaos-headless](crates/xaos-headless/src/scripting/boa.rs) owns the sandboxed script runtime and API. Depend only on `xaos-core` and Boa.
 - [xaos-gui](crates/xaos-gui/src/lib.rs) owns the shared studio, desktop integrations and export. Route actions through existing commands and session APIs. Check feature gates, localization, shortcuts and [JS declarations](types/xaos.d.ts) when changing public behavior.
 - [xaos-web](crates/xaos-web/README.md) mounts the shared GUI. Keep native APIs off WASM. Preserve complete-frame publication during cooperative resets. Read the [architecture](docs/architecture.md) before changing rendering, concurrency or unsafe boundaries.
 - Treat the ignored `XaoS/` checkout as optional, read-only reference material. Check the [regeneration instructions](docs/development.md#generated-files) before changing generated files.

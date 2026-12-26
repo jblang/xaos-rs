@@ -1,0 +1,13 @@
+[package]
+name = "xaos-headless"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Scripts, export and files for xaos-rs without a window"
+
+[dependencies]
+xaos-core = { path = "../xaos-core" }
+
+# Boa would add about 1.6 MB to the compressed browser download.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+boa_engine = { version = "0.21", default-features = false }

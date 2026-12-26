@@ -47,7 +47,7 @@ Read on 2026-12-23, and updated on 2026-12-25 when the script runtime moved to `
 | --- | --- | --- |
 | Clock, recorder and `ScriptHost` | [xaos-core/scripting](../../crates/xaos-core/src/scripting) | Nothing |
 | Render requests, frames and workers | [render_thread.rs](../../crates/xaos-gui/src/gui/render_thread.rs) and its native and browser versions | Nothing, but they are in the desktop crate's GUI folder |
-| Queued commands and cached script state | `HostOp` and `BridgeState` in [xaos-boa](../../crates/xaos-boa/src/lib.rs) | Boa only through the list of waiting promises |
+| Queued commands and cached script state | `HostOp` and `BridgeState` in [xaos-boa](../../crates/xaos-headless/src/scripting/boa.rs) | Boa only through the list of waiting promises |
 | Reading arguments and defining calls | The rest of the same crate | Boa |
 | Turning session state into render requests | [app.rs](../../crates/xaos-gui/src/gui/app.rs) | The studio application |
 | Mouse gestures | [tools.rs](../../crates/xaos-gui/src/gui/tools.rs) | `egui` |

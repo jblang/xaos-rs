@@ -28,8 +28,8 @@ The repository is a four-crate Rust workspace. All rendering and image processin
 | Crate | Owns | Dependencies |
 | --- | --- | --- |
 | `xaos-core` | Fractal evaluation (32 formulas, 7 planes), DP zoom reuse, boundary tracing, arbitrary-precision math, perturbation/BLA, palettes, sample/image filters, session/navigation/autopilot state, JSON scene I/O, declarative overlays, and runtime-independent scripting abstractions. | Rust `std` only on native targets; target-specific `web-time` on WASM. |
-| `xaos-boa` | The sandboxed JavaScript runtime for scripts and the console: the script API, promises, playback and seeking. The application passes in translations and tutorials. | `xaos-core` and `boa_engine` only, which `./dev check` verifies. |
-| `xaos-gui` | The `xaos-rs` executable, CLI parser, headless benchmarks, image and animation export, `eframe`/`egui` Studio shell, background render thread, command/inspector/overlay/drop registries, clipboard, Fluent i18n, and bundled assets. | `xaos-core` plus optional `eframe`/`egui`, `rfd`, `arboard`, `muda` and `objc2` (macOS), `fluent-bundle`/`unic-langid`/`sys-locale`, and `xaos-boa`. See [export features](#cargo-features) for the optional encoders and CPU compositor. |
+| `xaos-headless` | The sandboxed JavaScript runtime for scripts and the console: the script API, promises, playback and seeking. The application passes in translations and tutorials. | `xaos-core` and `boa_engine` only, which `./dev check` verifies. |
+| `xaos-gui` | The `xaos-rs` executable, CLI parser, headless benchmarks, image and animation export, `eframe`/`egui` Studio shell, background render thread, command/inspector/overlay/drop registries, clipboard, Fluent i18n, and bundled assets. | `xaos-core` plus optional `eframe`/`egui`, `rfd`, `arboard`, `muda` and `objc2` (macOS), `fluent-bundle`/`unic-langid`/`sys-locale`, and `xaos-headless`. See [export features](#cargo-features) for the optional encoders and CPU compositor. |
 | `xaos-web` | Browser entry point, Trunk packaging, and the shared studio with cooperative single-threaded rendering. | `xaos-core`, `xaos-gui` with only `gui`, `eframe`/WebGL2, and `wasm-bindgen`/`web-sys`. |
 
 Four architectural invariants govern the codebase:
@@ -234,9 +234,9 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 
 | Path | Responsibility |
 | --- | --- |
-| [scripting/mod.rs](../crates/xaos-gui/src/scripting/mod.rs) | Scripting feature gate. Connects `xaos-boa` to the translations and tutorials. |
-| [xaos-boa/src/lib.rs](../crates/xaos-boa/src/lib.rs) | Embedded `boa_engine` ES2023+ runtime, sandbox limits, isolated REPL context, Promise bridge, dry-run duration estimator, and deterministic `seek`. |
-| [xaos-boa/src/api.rs](../crates/xaos-boa/src/api.rs) | The declared script API: checks arguments, then changes the scene or schedules a morph. |
+| [scripting/mod.rs](../crates/xaos-gui/src/scripting/mod.rs) | Scripting feature gate. Connects `xaos-headless` to the translations and tutorials. |
+| [xaos-headless/src/scripting/boa.rs](../crates/xaos-headless/src/scripting/boa.rs) | Embedded `boa_engine` ES2023+ runtime, sandbox limits, isolated REPL context, Promise bridge, dry-run duration estimator, and deterministic `seek`. |
+| [xaos-headless/src/scripting/boa/api.rs](../crates/xaos-headless/src/scripting/boa/api.rs) | The declared script API: checks arguments, then changes the scene or schedules a morph. |
 | [i18n/mod.rs](../crates/xaos-gui/src/i18n/mod.rs) | Fluent bundle loader, system locale detection, `en-US` fallback chain, and no-op stub when `i18n` feature is disabled. |
 
 ### `crates/xaos-web/`
@@ -449,7 +449,7 @@ Kernels that return orbit state or distance estimates are separate functions, in
    - `ScriptHost` trait decouples script commands from concrete state, implemented by `SessionScriptHost` for the live session and for the scratch session of a dry run.
    - `VirtualClock` stores concurrent `MorphTrack` entries (`Sleep`, `ViewMorph`, `JuliaMorph`, `AngleMorph`, `LineMorph`, `WaitComplete`) in an arena, returning `WaitHandle` tokens so animations are frame-rate-independent and scrubbable.
    - `SessionRecorder` turns the changes between frames into a replayable script: a `setScene` with every setting, then changed settings and morphs.
-2. **Embedded Boa runtime (`crates/xaos-boa/src/`):**
+2. **Embedded Boa runtime (`crates/xaos-headless/src/scripting/`):**
    - Takes the locale as text and gets translations and tutorials through two functions in `Resources`, so it doesn't depend on the studio.
    - Runs ES2023+ JavaScript inside `boa_engine` with loop-iteration, recursion, and stack sandbox limits.
    - Maintains isolated contexts and bridges (`script_ctx`/`bridge` for tutorials and scripts vs `repl_ctx`/`repl_bridge` for the interactive JS console).
@@ -547,10 +547,10 @@ For mathematical/algorithmic constants and precision thresholds, see [thresholds
 | `MAX_SOURCE_LEN` / `MAX_NESTING` / `MAX_OPERATIONS` | `1024` bytes / `64` / `256` | `formula_compiler/mod.rs` | Size of each user formula expression. |
 | `MAX_TOASTS` | `6` | `overlay/mod.rs` | Maximum simultaneous expiring toast notifications. |
 | `MAX_GRID_LINES_PER_AXIS` | `64` | `overlay/mod.rs` | Pathological draw guard for Cartesian grid overlay. |
-| `MAX_DRY_RUN_EVENTS` | `20_000` | `xaos-boa/src/lib.rs` | Event cap for script duration estimator. |
-| `MAX_DRY_RUN_DURATION_SECS` | `3_600.0` s | `xaos-boa/src/lib.rs` | Simulated time cap for duration estimator (`500 ms` wall cap in release builds). |
-| `LOOP_ITERATION_LIMIT` | `200_000` | `xaos-boa/src/lib.rs` | Loop limit in a script, against runaway loops. |
-| `RECURSION_LIMIT` / `STACK_SIZE_LIMIT` | `128` / `4096` | `xaos-boa/src/lib.rs` | Script call depth and stack size. |
+| `MAX_DRY_RUN_EVENTS` | `20_000` | `xaos-headless/src/scripting/boa.rs` | Event cap for script duration estimator. |
+| `MAX_DRY_RUN_DURATION_SECS` | `3_600.0` s | `xaos-headless/src/scripting/boa.rs` | Simulated time cap for duration estimator (`500 ms` wall cap in release builds). |
+| `LOOP_ITERATION_LIMIT` | `200_000` | `xaos-headless/src/scripting/boa.rs` | Loop limit in a script, against runaway loops. |
+| `RECURSION_LIMIT` / `STACK_SIZE_LIMIT` | `128` / `4096` | `xaos-headless/src/scripting/boa.rs` | Script call depth and stack size. |
 | `MAX_METADATA` | `4 MiB` | `export/png_io.rs` | Embedded scene size, on export and import. |
 | Export size | `65536` px per side | `export/mod.rs` | Tile size is limited to `4096`. |
 | `max_frames` | `216_000` | `export/anim.rs` | Default animation length limit, one hour at 60 fps. |
@@ -564,7 +564,7 @@ The following features belong to `xaos-gui`. Native `xaos-core` uses only `std`.
 | `gui` | Yes | `eframe`/`egui` with `wgpu` and AccessKit for screen readers, `muda` native menus on macOS, and `rfd` file dialogs. |
 | `clipboard` | Yes | `arboard` clipboard integration. |
 | `i18n` | Yes | `fluent-bundle`, `unic-langid`, and `sys-locale`. |
-| `scripting` | Yes | The JavaScript runtime in `xaos-boa`. |
+| `scripting` | Yes | The JavaScript runtime in `xaos-headless`. |
 | `export` | Yes | Tiled/streaming PNG, embedded scenes, resumable animation, and ffmpeg piping. |
 | `overlay-cpu` | Via `export` | tiny-skia vectors and cosmic-text Unicode composition. |
 | `cli` | Yes | clap `render-image` and `render-anim` subcommands; includes `export`. |

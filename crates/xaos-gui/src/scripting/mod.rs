@@ -16,14 +16,14 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Connects the [`xaos_boa`] JavaScript runtime to the translations and tutorials of the studio.
+//! Connects the [`xaos_headless`] JavaScript runtime to the translations and tutorials of the studio.
 //! Without the `scripting` feature, a stand-in reports that scripts can't run.
 
 #[cfg(feature = "scripting")]
-pub use xaos_boa::BoaScriptRuntime as ScriptRuntime;
+pub use xaos_headless::scripting::BoaScriptRuntime as ScriptRuntime;
 
 #[cfg(feature = "scripting")]
-const RESOURCES: xaos_boa::Resources = xaos_boa::Resources {
+const RESOURCES: xaos_headless::scripting::Resources = xaos_headless::scripting::Resources {
     translate: crate::i18n::translate_caption,
     find_script: crate::tutorials::find_script,
 };
