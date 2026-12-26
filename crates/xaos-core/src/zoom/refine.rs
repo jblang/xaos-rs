@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::palette::{AuxRowMut, FractalSample, SampleAux};
 
-use super::rows::LaneBatch;
+use super::rows::{calculate_aux_row, LaneBatch};
 use super::{FrameStats, RenderPassCtx};
 
 /// Re-evaluates currently-interior samples in-place starting at `start_row`, stopping
@@ -71,30 +71,10 @@ pub(super) fn refine_interior_pixels(
         evaluated += batch.flush(row, y_coords[y], ctx.use_periodicity, ctx.evaluator);
         total.fetch_add(evaluated, Ordering::Relaxed);
     };
-    let refine_aux_row = |y: usize, row: &mut [FractalSample], mut aux_row: AuxRowMut<'_>| {
-        let mut evaluated = 0usize;
-        for x in 0..width {
-            if row[x].is_interior() {
-                let (s, a) = if ctx.need_dist_est {
-                    ctx.evaluator.evaluate_sample_with_de(
-                        x_coords[x],
-                        y_coords[y],
-                        ctx.use_periodicity,
-                        ctx.pixel_step,
-                    )
-                } else {
-                    ctx.evaluator.evaluate_sample_with_aux(
-                        x_coords[x],
-                        y_coords[y],
-                        ctx.use_periodicity,
-                    )
-                };
-                row[x] = s;
-                aux_row.set(x, a);
-                evaluated += 1;
-            }
-        }
-        total.fetch_add(evaluated, Ordering::Relaxed);
+    let refine_aux_row = |y: usize, row: &mut [FractalSample], aux_row: AuxRowMut<'_>| {
+        let inside: Vec<usize> = (0..width).filter(|&x| row[x].is_interior()).collect();
+        calculate_aux_row(ctx, &inside, x_coords, y_coords[y], row, aux_row);
+        total.fetch_add(inside.len(), Ordering::Relaxed);
     };
 
     let mut cur_y = start_row;

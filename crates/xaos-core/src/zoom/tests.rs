@@ -19,7 +19,7 @@
 use super::dp::*;
 use super::transfer::*;
 use super::*;
-use crate::fractal::MandelbrotEvaluator;
+use crate::fractal::{FormulaId, FractalSpec, MandelbrotEvaluator};
 use crate::palette::InColorMode;
 use crate::viewport::Viewport;
 
@@ -1988,6 +1988,37 @@ fn zooms_do_not_depend_on_the_thread_count() {
                 .count();
             assert!(same * 100 >= width * height * 99, "{formula:?}: {same}");
             viewport.zoom_toward(0.3, 0.1, 0.97);
+        }
+    }
+}
+
+/// Raising the limit recalculates only the inside points, in groups of four.
+#[test]
+fn a_raised_limit_gives_the_auxiliary_data_of_a_new_frame() {
+    for (formula, out_mode) in [
+        (FormulaId::BurningShip, OutColorMode::Potential),
+        (FormulaId::Newton, OutColorMode::Potential),
+        (FormulaId::Mandel3, OutColorMode::DistanceEst),
+    ] {
+        let render = |limits: &[u32]| {
+            let mut spec = FractalSpec::for_formula(formula);
+            spec.max_iterations = limits[0];
+            let mut engine = ZoomEngine::with_spec(61, 47, spec, TrueColorPalette::ocean_fire());
+            engine.set_coloring(coloring(out_mode, InColorMode::ZMag));
+            let rect = crate::fractal::Formula::BuiltIn(formula)
+                .default_viewport()
+                .complex_rect(61, 47);
+            for &limit in limits {
+                engine.update_max_iterations_smooth(limit);
+                engine.render_frame(rect.clone(), None);
+            }
+            engine
+        };
+        let (raised, new) = (render(&[12, 150]), render(&[150]));
+        assert_eq!(raised.samples(), new.samples(), "{formula:?}");
+        for i in 0..61 * 47 {
+            let (a, b) = (raised.aux().unwrap().get(i), new.aux().unwrap().get(i));
+            assert_eq!(format!("{a:?}"), format!("{b:?}"), "{formula:?} at {i}");
         }
     }
 }

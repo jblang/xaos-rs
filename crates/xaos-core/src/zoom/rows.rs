@@ -33,7 +33,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::fractal::PixelEvaluator;
-use crate::palette::{FractalSample, SampleAux};
+use crate::palette::{AuxRowMut, FractalSample, SampleAux};
 
 use super::dp::AxisPlan;
 use super::{FrameStats, RenderPassCtx};
@@ -410,34 +410,43 @@ pub(super) fn calculate_aux_rows(
             if !is_wanted(y) {
                 return;
             }
-            let mut aux_row = aux_row.expect("only called with active auxiliary data");
-            let mut store = |x: usize, (sample, aux)| {
-                row[x] = sample;
-                aux_row.set(x, aux);
-            };
-            if ctx.need_dist_est {
-                for &x in cols {
-                    store(
-                        x,
-                        ctx.evaluator.evaluate_sample_with_de(
-                            x_coords[x],
-                            y_coords[y],
-                            ctx.use_periodicity,
-                            ctx.pixel_step,
-                        ),
-                    );
-                }
-            } else {
-                ctx.evaluator.evaluate_row_with_aux(
-                    cols.len(),
-                    |i| x_coords[cols[i]],
-                    y_coords[y],
-                    ctx.use_periodicity,
-                    |i, result| store(cols[i], result),
-                );
-            }
+            let aux_row = aux_row.expect("only called with active auxiliary data");
+            calculate_aux_row(ctx, cols, x_coords, y_coords[y], row, aux_row);
             total.fetch_add(cols.len(), Ordering::Relaxed);
         },
     );
     total.into_inner()
+}
+
+/// Calculates the points of one row in the columns `cols`, with auxiliary data.
+pub(super) fn calculate_aux_row(
+    ctx: RenderPassCtx<'_>,
+    cols: &[usize],
+    x_coords: &[f64],
+    dy: f64,
+    row: &mut [FractalSample],
+    mut aux_row: AuxRowMut<'_>,
+) {
+    let mut store = |x: usize, (sample, aux)| {
+        row[x] = sample;
+        aux_row.set(x, aux);
+    };
+    if ctx.need_dist_est {
+        for &x in cols {
+            let dx = x_coords[x];
+            store(
+                x,
+                ctx.evaluator
+                    .evaluate_sample_with_de(dx, dy, ctx.use_periodicity, ctx.pixel_step),
+            );
+        }
+    } else {
+        ctx.evaluator.evaluate_row_with_aux(
+            cols.len(),
+            |i| x_coords[cols[i]],
+            dy,
+            ctx.use_periodicity,
+            |i, result| store(cols[i], result),
+        );
+    }
 }
