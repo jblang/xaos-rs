@@ -1,11 +1,14 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/xaos-boa",
+    "crates/xaos-cli",
     "crates/xaos-core",
-    "crates/xaos-desktop",
+    "crates/xaos-gui",
+    "crates/xaos-headless",
     "crates/xaos-web",
 ]
+# Plain `cargo run` opens the studio.
+default-members = ["crates/xaos-gui"]
 
 [workspace.package]
 version = "0.1.0"

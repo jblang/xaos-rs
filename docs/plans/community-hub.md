@@ -3,7 +3,7 @@
 - **Status:** Planned
 - **XaoS references:** `src/ui-mobile/README.md`, `src/ui-mobile/*` (gallery/rooms client), `server/*`
 - **Dependencies:** [Desktop studio and localization](complete/desktop-gui-and-i18n.md) (`InspectorRegistry`, `CommandRegistry`), [Scripting, scenes and tutorials](complete/js-scripting-json-scenes-and-tutorials.md) (`.xaos.json` scenes), [Offline rendering and export](complete/offline-rendering-and-export.md) (PNG thumbnails); optional integration with [Browser platform](browser-platform.md) and [Mobile and touch platform](mobile-touch-platform.md)
-- **Target modules:** `crates/xaos-community/`, `crates/xaos-desktop/src/gui/community_panel.rs`
+- **Target modules:** `crates/xaos-community/`, `crates/xaos-gui/src/gui/community_panel.rs`
 - **Cargo features:** strictly opt-in `community` (`reqwest`, `serde`, `serde_json`)
 
 ## Scope and XaoS legacy baseline
@@ -47,7 +47,7 @@ flowchart LR
 - `crates/xaos-community/src/lib.rs` — `CommunityClient` (`list_gallery`, `get_fractal`, `download_scene`, `upload_scene`, `teacher_login`, `create_room`, `join_room`, `list_room_members`), typed DTOs (`serde`), and server base URL configuration.
 - `crates/xaos-community/src/state.rs` — Non-blocking UI state machine tracking in-flight requests, auth token, cached gallery thumbnails, and auto-clearing error banners (3.5 s).
 - `crates/xaos-community/src/discovery.rs` (`#[cfg(not(target_arch = "wasm32"))]`) — Opt-in UDP port 3001 LAN beacon listener with configurable fallback URL.
-- `crates/xaos-desktop/src/gui/community_panel.rs` (`#[cfg(feature = "community")]`) — Plugs a Community/Gallery drawer and `CommandRegistry` entry into the [desktop studio plan](complete/desktop-gui-and-i18n.md)'s shell (and a responsive bottom sheet from the [mobile plan](mobile-touch-platform.md)).
+- `crates/xaos-gui/src/gui/community_panel.rs` (`#[cfg(feature = "community")]`) — Plugs a Community/Gallery drawer and `CommandRegistry` entry into the [desktop studio plan](complete/desktop-gui-and-i18n.md)'s shell (and a responsive bottom sheet from the [mobile plan](mobile-touch-platform.md)).
 
 ## Implementation phases
 

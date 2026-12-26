@@ -3,7 +3,8 @@
 """xaos-rs development tasks. Run from the repository root with Python 3.11+.
 
   ./dev doctor                 Check system packages, Rust, web and video tools
-  ./dev run [args...]          Run release desktop or pass through CLI arguments
+  ./dev run [args...]          Open the studio, optionally with a file
+  ./dev cli [args...]          Run the command line program, e.g. render-image
   ./dev test [args...]         Workspace tests (e.g. --release or slow_browser)
   ./dev smoke                  Headless JS, PNG round-trip and animation resume
   ./dev check                  Native builds, core dependencies, tests and docs
@@ -45,8 +46,11 @@ WEB = ROOT / "crates/xaos-web"
 DIST = ROOT / "target/web-dist"
 WASM = "wasm32-unknown-unknown"
 # Optional formats are off by default, so workspace-wide commands skip them.
-EXTRA_FORMATS = ("-p", "xaos-desktop", "--features", "hdr,extra-formats")
-APP = ("cargo", "run", "--locked", "--release", "--quiet", "-p", "xaos-desktop", "--")
+EXTRA_FORMATS = ("-p", "xaos-headless", "--features", "hdr,extra-formats")
+# Windows, dialogs and the clipboard belong to the studio, and options to the command line.
+NOT_HEADLESS = {"arboard", "clap", "eframe", "egui", "muda", "objc2", "rfd", "wgpu", "winit"}
+APP = ("cargo", "run", "--locked", "--release", "--quiet", "-p", "xaos-gui", "--")
+CLI = ("cargo", "run", "--locked", "--release", "--quiet", "-p", "xaos-cli", "--")
 
 
 def run(*args, cwd=ROOT, capture=False):
@@ -56,6 +60,13 @@ def run(*args, cwd=ROOT, capture=False):
     print("+", shlex.join(args), flush=True)
     return subprocess.run(args, cwd=cwd, check=True, text=True,
                           stdout=subprocess.PIPE if capture else None).stdout
+
+
+def dependencies(package, *target):
+    """Names of the crates a package needs, for this computer unless a target is given."""
+    tree = run("cargo", "tree", "--locked", "-p", package, "--all-features", *target,
+               "--edges", "normal,build", "--prefix", "none", capture=True)
+    return {line.split()[0] for line in tree.splitlines() if line}
 
 
 def use_stable():
@@ -113,7 +124,9 @@ def web_check():
         run("cargo", "check", "--locked", "-p", package, "--target", WASM, cwd=WEB)
     run("cargo", "clippy", "--locked", "-p", "xaos-web", "--target", WASM,
         "--", "-D", "warnings", cwd=WEB)
-    run("cargo", "clippy", "--locked", "-p", "xaos-desktop", "--lib",
+    if "boa_engine" in dependencies("xaos-web", "--target", WASM):
+        sys.exit("Browser builds must not contain boa_engine")
+    run("cargo", "clippy", "--locked", "-p", "xaos-gui", "--lib",
         "--no-default-features", "--features", "gui", "--", "-D", "warnings")
 
 
@@ -141,20 +154,20 @@ def serve(port="8080"):
 
 
 def smoke():
-    assets = ROOT / "crates/xaos-desktop/assets"
+    assets = ROOT / "crates/xaos-headless/assets"
     with tempfile.TemporaryDirectory() as directory:
         output = Path(directory)
         image = output / "scene.png"
         copy = output / "copy.png"
         frames = output / "frames"
         size = ("--width", "160", "--height", "100")
-        run(*APP, "eval", "JSON.stringify(xaos.getScene().view)")
+        run(*CLI, "eval", "JSON.stringify(xaos.getScene().view)")
         scene = assets / "examples/hubicka_minibrot.xaos"
-        run(*APP, "render-image", *size, "--scene", str(scene), "-o", str(image))
-        run(*APP, "render-image", *size, "--scene", str(image), "-o", str(copy))
+        run(*CLI, "render-image", *size, "--scene", str(scene), "-o", str(image))
+        run(*CLI, "render-image", *size, "--scene", str(image), "-o", str(copy))
         if image.read_bytes() != copy.read_bytes():
             sys.exit("PNG changed after reopening and rendering its embedded scene")
-        movie = (*APP, "render-anim", *size, "--scene", str(image),
+        movie = (*CLI, "render-anim", *size, "--scene", str(image),
                  "--script", str(assets / "tutorials/an-introduction-to-fractals/introduction.xaos"), "--fps", "2",
                  "--duration", "1", "-o", str(frames))
         run(*movie)
@@ -168,8 +181,7 @@ def smoke():
 
 
 def benchmark(full):
-    flag = "--speedtest-full" if full else "--speedtest"
-    cmd = (*APP, flag)
+    cmd = (*CLI, "speedtest", *(["--full"] if full else []))
     run(*cmd, capture=True)  # warm-up
     samples = {}
     for _ in range(3):
@@ -306,7 +318,7 @@ def main(args):
     if task in ("icon", "serve", "bench"):
         if len(rest) > 1 or (task == "bench" and rest and rest != ["full"]):
             sys.exit(__doc__)
-    elif rest and task not in ("run", "test", "cargo"):
+    elif rest and task not in ("run", "cli", "test", "cargo"):
         sys.exit(__doc__)
     if task == "doctor":
         # Probing an empty rustup installation should never start a download.
@@ -319,21 +331,25 @@ def main(args):
         run("cargo", *rest)
     elif task == "run":
         run(*APP, *rest)
+    elif task == "cli":
+        run(*CLI, *rest)
     elif task == "smoke":
         smoke()
     elif task in ("test", "check"):
         if task == "check":
             check_docs()
             run("cargo", "check", "--locked", "--workspace", "--all-targets")
-            for features in ([], ["--features", "gui"], ["--features", "cli,scripting"]):
-                run("cargo", "check", "--locked", "-p", "xaos-desktop", "--no-default-features", *features)
-            deps = run("cargo", "tree", "--locked", "-p", "xaos-core", "--depth", "1", capture=True)
-            if len(deps.splitlines()) != 1:
-                sys.exit("Unexpected native core dependencies:\n" + deps)
-            deps = run("cargo", "tree", "--locked", "-p", "xaos-boa", "--depth", "1",
-                       "--prefix", "none", capture=True)
-            if {line.split()[0] for line in deps.splitlines()} != {"xaos-boa", "xaos-core", "boa_engine"}:
-                sys.exit("Unexpected script runtime dependencies:\n" + deps)
+            for package, features in (("xaos-gui", ""), ("xaos-gui", "gui"),
+                                      ("xaos-gui", "gui,export"), ("xaos-headless", ""),
+                                      ("xaos-headless", "export"), ("xaos-headless", "scripting")):
+                run("cargo", "check", "--locked", "-p", package, "--no-default-features",
+                    "--features", features)
+            if dependencies("xaos-core") != {"xaos-core"}:
+                sys.exit("xaos-core must not have native dependencies")
+            if found := dependencies("xaos-headless", "--target", "all") & NOT_HEADLESS:
+                sys.exit(f"xaos-headless must not depend on {', '.join(sorted(found))}")
+            if found := dependencies("xaos-cli", "--target", "all") & (NOT_HEADLESS - {"clap"}):
+                sys.exit(f"xaos-cli must not depend on {', '.join(sorted(found))}")
         run("cargo", "test", "--locked", "--workspace", *rest)
         if task == "check":
             run("cargo", "test", "--locked", *EXTRA_FORMATS, "--test", "export")
@@ -353,7 +369,7 @@ def main(args):
     elif task == "serve":
         serve(*rest)
     elif task == "icon":
-        run("cargo", "run", "--locked", "--release", "-p", "xaos-desktop",
+        run("cargo", "run", "--locked", "--release", "-p", "xaos-gui",
             "--example", "render_icon", "--", *rest)
     elif task == "docs":
         check_docs()

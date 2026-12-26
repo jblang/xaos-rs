@@ -7,7 +7,8 @@ New checkout? Start with [first desktop launch](../README.md#first-desktop-launc
 | Find out what’s installed | `./dev doctor` |
 | Launch the desktop app | `./dev run` |
 | Open a position, script or exported PNG | `./dev run "my position.xaos"` |
-| Play a tutorial | `./dev run crates/xaos-desktop/assets/tutorials/an-introduction-to-fractals/introduction.xaos` |
+| Render or convert without a window | `./dev cli --help` |
+| Play a tutorial | `./dev run crates/xaos-headless/assets/tutorials/an-introduction-to-fractals/introduction.xaos` |
 | Set up the browser build once | `./dev web-setup` (downloads the Rust target, Cargo tools and crates) |
 | Build and serve the browser app | `./dev web` then open [localhost](http://127.0.0.1:8080). Ctrl+C stops it. |
 | Refresh a running static site | `./dev web-build` then reload the tab |
@@ -30,18 +31,18 @@ These examples use bundled files. Replace the input with your own file when read
 
 ```bash
 # Render a still. Drop the PNG back into the desktop app to recover the scene.
-./dev run render-image --scene crates/xaos-desktop/assets/examples/hubicka_minibrot.xaos -o poster.png --width 1920 --height 1080 --aa 2
+./dev cli render-image --scene crates/xaos-headless/assets/examples/hubicka_minibrot.xaos -o poster.png --width 1920 --height 1080 --aa 2
 
 # Render two seconds of animation. Add --resume to continue an interrupted run.
-./dev run render-anim --script crates/xaos-desktop/assets/tutorials/an-introduction-to-fractals/introduction.xaos -o frames --fps 30 --duration 2
+./dev cli render-anim --script crates/xaos-headless/assets/tutorials/an-introduction-to-fractals/introduction.xaos -o frames --fps 30 --duration 2
 
 # Ask the JavaScript runtime for the current view of a fresh session.
-./dev run eval 'JSON.stringify(xaos.getScene().view)'
+./dev cli eval 'JSON.stringify(xaos.getScene().view)'
 ```
 
 [Export and MP4 options](user-guide.md#offline-rendering-and-export) · [Scripting](user-guide.md#positions-and-scripting) · [JS API](../types/xaos.d.ts)
 
-**Change the icon again.** Center the view in the app, save it as `new-icon.xaos`, then run `./dev icon new-icon.xaos`. This replaces the bundled scene and both PNGs. Repeat after each save. Use `./dev icon` alone to rerender the bundled version and `./dev run` to rebuild the app. [Preview icon](../crates/xaos-desktop/assets/icon.png)
+**Change the icon again.** Center the view in the app, save it as `new-icon.xaos`, then run `./dev icon new-icon.xaos`. This replaces the bundled scene and both PNGs. Repeat after each save. Use `./dev icon` alone to rerender the bundled version and `./dev run` to rebuild the app. [Preview icon](../crates/xaos-gui/assets/icon.png)
 
 ## When something breaks
 
@@ -50,8 +51,8 @@ These examples use bundled files. Replace the input with your own file when read
 - **Cargo prints rustup help:** Use `./dev cargo test -p xaos-core` or prefix any Cargo command with `rustup run stable`.
 - **Missing WASM tools or version mismatch:** Run `./dev doctor` then `./dev web-setup`. If an offline build needs more crates, run `./dev cargo fetch --locked` while online. [Web setup](../crates/xaos-web/README.md#run)
 - **Tests failed:** Copy a distinctive test name into `./dev test NAME -- --nocapture`. Check that at least one test ran. For a crash, try `RUST_BACKTRACE=1 ./dev run`.
-- **Tests passed but the picture looks wrong:** Try both a slow ordinary zoom and `./dev run --scene crates/xaos-desktop/assets/icon.xaos`. Stop moving and watch for flicker or a partial redraw. [Manual checks](agent-workflows.md#interactive-regression-checks)
-- **Build acts strangely after toolchain or dependency updates:** Run `./dev cargo clean -p xaos-desktop` (or `./dev cargo clean` to rebuild everything from scratch).
+- **Tests passed but the picture looks wrong:** Try both a slow ordinary zoom and `./dev run --scene crates/xaos-gui/assets/icon.xaos`. Stop moving and watch for flicker or a partial redraw. [Manual checks](agent-workflows.md#interactive-regression-checks)
+- **Build acts strangely after toolchain or dependency updates:** Run `./dev cargo clean -p xaos-gui` (or `./dev cargo clean` to rebuild everything from scratch).
 
 ## Save your work
 
