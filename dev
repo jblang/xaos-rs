@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """xaos-rs development tasks. Run from the repository root with Python 3.11+.
 
-  ./dev doctor                 Check Rust and report optional web and video tools
+  ./dev doctor                 Check system packages, Rust, web and video tools
   ./dev run [args...]          Run release desktop or pass through CLI arguments
   ./dev test [args...]         Workspace tests (e.g. --release or slow_browser)
   ./dev smoke                  Headless JS, PNG round-trip and animation resume
@@ -81,6 +81,9 @@ def bindgen_version():
 
 def doctor():
     print("Python", sys.version.split()[0])
+    if sys.platform != "win32":
+        # It exits with an error when something is missing. Report the rest too.
+        subprocess.run([ROOT / "setup.sh", "--check"], cwd=ROOT)
     missing = [tool for tool in ("rustc", "cargo") if not shutil.which(tool)]
     if missing:
         sys.exit(f"Missing {', '.join(missing)} on PATH. Install stable Rust from "

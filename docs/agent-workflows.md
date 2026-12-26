@@ -14,7 +14,7 @@ When asked for an estimate, split the work into implementation, tests, build cha
 
 ## Toolchain and downloads
 
-`./dev doctor` reports Rust, Clippy, rustfmt, Trunk, the WASM target, installed and locked wasm-bindgen versions, and optional ffmpeg. See [first desktop launch](../README.md#first-desktop-launch) for platform prerequisites. With rustup, the runner selects stable and puts the actual toolchain first for nested tools. If plain Cargo prints rustup help, use `./dev cargo ...` or `rustup run stable cargo ...`. No shell profile edit is needed.
+`./dev doctor` reports missing Linux packages, Rust, Clippy, rustfmt, Trunk, the WASM target, installed and locked wasm-bindgen versions, and optional ffmpeg. See [first desktop launch](../README.md#first-desktop-launch) for platform prerequisites. With rustup, the runner selects stable and puts the actual toolchain first for nested tools. If plain Cargo prints rustup help, use `./dev cargo ...` or `rustup run stable cargo ...`. No shell profile edit is needed.
 
 Use `CARGO_NET_OFFLINE=true ./dev check` when dependencies are cached. To fill missing caches use `./dev cargo fetch --locked` once network access is authorized. For intentional dependency changes, review both manifest and lockfile diffs. Resolve a stale lock through Cargo before returning to locked checks.
 

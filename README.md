@@ -15,27 +15,29 @@ Already have Rust and a checkout? Run `cargo run --release` from the repository 
 
 ### First desktop launch
 
-Install [Git](https://git-scm.com/downloads) and [stable Rust with rustup](https://rustup.rs/), version 1.95 or newer. Rust includes Cargo, the build tool. You also need a native compiler and linker. See the [Rust installation guide](https://doc.rust-lang.org/book/ch01-01-installation.html).
+You need [Git](https://git-scm.com/downloads), [stable Rust](https://rustup.rs/) 1.95 or newer, and a C compiler and linker. Rust includes Cargo, the build tool. If you already have the source, open its folder and skip the clone and `cd` steps.
 
-| Platform | Desktop build prerequisites |
-| --- | --- |
-| macOS | Run `xcode-select --install` if you don't have the Command Line Tools. |
-| Debian / Ubuntu | Run `sudo apt install build-essential pkg-config`. On other Linux distributions install the equivalent compiler and pkg-config. |
-| Windows | Follow rustup's prompts to install the Visual Studio C++ build tools and Windows SDK. |
-
-Open a new terminal and check that both version commands work. If you already have the source, open its folder and skip the clone and `cd` steps.
+On macOS, Debian, Ubuntu and Fedora, the setup script installs whatever is missing except Git:
 
 ```bash
-rustc --version
-cargo --version
 git clone https://github.com/jblang/xaos-rs.git
 cd xaos-rs
+./setup.sh
+```
+
+It uses `apt` or `dnf` for the compiler and the window, keyboard and graphics libraries the app loads when it starts, the Command Line Tools on macOS, and [rustup](https://rustup.rs/) for Rust. Run `./setup.sh --check` first to see what's missing without changing anything. On other Linux distributions it lists what to install yourself.
+
+On Windows, clone the repository the same way, install Rust from [rustup.rs](https://rustup.rs/) and follow its prompts to install the Visual Studio C++ build tools and Windows SDK.
+
+Then open a new terminal in the `xaos-rs` folder and start the app:
+
+```bash
 cargo run --release
 ```
 
 The first build downloads dependencies and compiles them before the studio opens. Subsequent runs reuse the build. Use release mode for smooth zooming. Examples and tutorials are bundled, so you can [start exploring](#start-exploring) without an upstream XaoS checkout.
 
-The optional `./dev` task runner uses [Python 3.11+](https://www.python.org/downloads/) and its standard library. Cargo works without Python. Run `./dev doctor` to inspect your setup (`py -3 dev doctor` on Windows with the Python launcher). Only MP4 export needs `ffmpeg` with the libx264 encoder on your PATH.
+The optional `./dev` task runner uses [Python 3.11+](https://www.python.org/downloads/) and its standard library. Cargo works without Python. Run `./dev doctor` to inspect your setup (`py -3 dev doctor` on Windows with the Python launcher). Only MP4 export needs `ffmpeg` with the libx264 encoder on your PATH. On Linux, open and save dialogs use your desktop's file portal (`xdg-desktop-portal`), or `zenity` if there isn't one.
 
 ### Run in a browser
 
