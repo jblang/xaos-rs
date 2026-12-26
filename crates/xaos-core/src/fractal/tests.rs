@@ -2225,6 +2225,8 @@ fn four_points_match_one_with_low_bailouts() {
                 let four = ev.evaluate_4_samples(x, y, cycles);
                 let one = x.map(|x| ev.evaluate_sample(x, y[0], cycles));
                 assert_eq!(four, one, "{id:?} bailout {bailout} at {x:?}, {y:?}");
+                let aux = ev.evaluate_4_samples_with_aux(x, y, cycles).map(|(s, _)| s);
+                assert_eq!(aux, one, "{id:?} auxiliary, bailout {bailout} at {x:?}, {y:?}");
             }
         }
     }

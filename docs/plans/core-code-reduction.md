@@ -1,7 +1,7 @@
 # Code reduction in the core crate
 
 - **Date:** 2026-12-25
-- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. The [rescaled loops](#can-the-rescaled-loops-go) are gone. For the [step of each formula](#the-step-of-each-formula), every formula keeps its four-lane code, and one shared loop (item L) now runs 25 of the 32 formulas. The multibrots and Burning Ship keep their own loops. The orbit trace (item C) takes its steps from the kernels. The [plain and rotated evaluators, and the row and column batches](#plain-and-rotated-evaluators-rows-and-columns) are merged. [Tier 3](#tier-3-when-the-file-is-open-anyway) is done, except for the items that [need a yes](#small-output-changes-that-need-a-yes). Next: the [investigations](#to-investigate-after-the-consolidation) and the [file moves](#reorganize-the-files-after-the-consolidation))
+- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. The [rescaled loops](#can-the-rescaled-loops-go) are gone. For the [step of each formula](#the-step-of-each-formula), every formula keeps its four-lane code, and one shared loop (item L) now runs 25 of the 32 formulas. The multibrots and Burning Ship keep their own loops. The orbit trace (item C) takes its steps from the kernels. The [plain and rotated evaluators, and the row and column batches](#plain-and-rotated-evaluators-rows-and-columns) are merged. [Tier 3](#tier-3-when-the-file-is-open-anyway) is done, except for the items that [need a yes](#small-output-changes-that-need-a-yes). Next: the [file moves](#reorganize-the-files-after-the-consolidation))
 - **Baseline commit:** `e34a205` on `main`
 - **Scope:** Code in [xaos-core](../../crates/xaos-core/src/lib.rs) that is dead or written more than once, and one row loop in the desktop export that duplicates it. Most items change no pixel, file format or URL. The ones that do are kept apart: [two experiments](#experiments-that-change-pixels) on deep zoom, and a short list of [small output changes](#small-output-changes-that-need-a-yes) that need the maintainer's yes. The duplicated and dead code of the [engine follow-ups](engine-review-follow-ups.md) moved here on 2026-12-25. New features are out of scope.
 
@@ -15,7 +15,6 @@
 - [Tier 2: code that must change together](#tier-2-code-that-must-change-together)
 - [Tier 3: when the file is open anyway](#tier-3-when-the-file-is-open-anyway)
 - [Experiments that change pixels](#experiments-that-change-pixels)
-- [To investigate after the consolidation](#to-investigate-after-the-consolidation)
 - [Reorganize the files after the consolidation](#reorganize-the-files-after-the-consolidation)
 - [What stays](#what-stays)
 - [Checks](#checks)
@@ -490,22 +489,9 @@ These items are cleanups whose result differs in a detail that someone could obs
 | [Hex colours](#helpers-written-more-than-once) | The XaoS importer would stop accepting `+fffff`, which XaoS never writes |
 | [TOML strings](#helpers-written-more-than-once) | Unusual palette files would parse differently |
 
-## To investigate after the consolidation
-
-The work on the [shared loop](#the-step-of-each-formula) suggested these on 2026-12-25. None is verified, and none removes code, so they wait until tiers 2 and 3 are done. Each needs its own measurement or decision before any work.
-
-| # | Idea | Why | Check first |
-| --- | --- | --- | --- |
-| 1 | A permanent test of kernel output: stored checksums of the samples of every formula, for one and four points, plain and auxiliary, in both modes | The bit-for-bit comparison with the old kernels went away with them. The next change to `kernels/lanes.rs` has nothing to compare with | Whether the checksums are the same on every platform that CI builds. Floating-point results can differ where the compiler contracts a multiply and an add |
-| 2 | A standing benchmark for the 25 formulas of the shared loop: rows in `--speedtest-full`, or `shared_loop_speed` kept as an ignored test | `--speedtest-full` draws none of them, and `four_lane_speed` compares four points with one, not today with yesterday. A slowdown would go unnoticed | Which three or four formulas stand for the rest. Candidates: Newton (can fail), Magnet (two exits), Clock (short orbits), Spider (one array per variable) |
-| 3 | Skip the smooth fraction when the coloring doesn't use it, with a constant parameter on the loop, as XaoS has `SCALC` beside `CALC` | For formulas with short orbits, the two logarithms and two divisions of each point cost more than the iteration: most of Manowar's 48 ns for a group of four. It may be the largest gain left for the fast formulas | Whether the fraction really goes unused. Solid guessing and gap filling interpolate `smooth_frac`, and switching to smooth coloring would then need a recalculation |
-| 4 | XaoS's smoothing for the Mandelbrot family and Burning Ship: interpolate between the last two sizes of `z`, as `exterior_smooth_ratio` does for the other formulas | With the bailout of 4 that became the default on 2026-12-25, `exterior_smooth_degree` leaves a visible edge at the cutoff circle. It was hidden at 256 | It changes pixels, the kernels, deep zoom and distance estimation, so it is a decision. [What stays](#what-stays) records that the two functions differ on purpose: find out why first |
-| 5 | Magnet's colors when the iteration limit rises | See [loose end 23](loose-ends.md#23-magnets-colors-depend-on-the-iteration-limit) | Whether it shows in the studio |
-| 6 | Cheaper inside points for Burning Ship | Cycle detection saves only about a third of their time (890 instead of 1,415 ns a point near the hull), but almost 90% for Mandel3 (289 instead of 2,335 ns). They are why Burning Ship zooms slowly (ran, 2026-12-25) | Whether its orbits really settle late, or the tolerance and the points it saves for comparison don't suit it. XaoS's own detection is the reference |
-
-Not proposed: moving the multibrots and Burning Ship into the shared loop. Their loops are tuned by hand and tied to cycle detection and distance estimation, and the shared loop already costs the fastest formulas 1 to 3 ns per group.
-
 ## Reorganize the files after the consolidation
+
+Ideas that came up on the way and don't reduce code are now in the [engine follow-ups](engine-review-follow-ups.md#ideas-from-the-code-reduction).
 
 The maintainer asked for this list on 2026-12-25. It is the last step, because files still shrink until then. Each move gets a commit of its own that changes no logic, and updates the paths in the [architecture](../architecture.md) and in the open plans. In order of value:
 

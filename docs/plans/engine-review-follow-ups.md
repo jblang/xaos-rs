@@ -1,7 +1,7 @@
 # Engine follow-ups
 
 - **Date:** 2026-12-24
-- **Status:** Planned (nothing here is started)
+- **Status:** Partially completed (low bailouts are fixed)
 - **Baseline commit:** `bcad8e7` on `user-formula-compiler`
 - **Scope:** What the [review of the formula branch](complete/user-formula-compiler.md#review-before-merging) found in the calculation engine: `fractal/`, `zoom/` and the formula compiler. None of it blocks the merge. Some of it is older than the branch and was only noticed now. Its duplicated and dead code moved to the [code reduction plan](core-code-reduction.md) on 2026-12-25.
 
@@ -16,6 +16,7 @@
 - [Fragile spots in user formula orbits](#fragile-spots-in-user-formula-orbits)
 - [Missing tests](#missing-tests)
 - [Stale comments](#stale-comments)
+- [Ideas from the code reduction](#ideas-from-the-code-reduction)
 - [Checks](#checks)
 
 ## How to work from this plan
@@ -34,6 +35,8 @@ This plan touches the hottest code in the project, so it has rules of its own:
 The items are independent. Line numbers refer to the baseline commit.
 
 ## Low bailouts in the general kernels
+
+**Fixed 2026-12-25** by the [code reduction](core-code-reduction.md#formula-kernels-and-deep-zoom-the-rest), which gave the multibrots and Burning Ship one loop that tests every step. The likely cause below was right. `four_points_match_one_with_low_bailouts` covers all 32 formulas at squared bailouts of 0.5 and 1.5, with and without auxiliary data and cycle detection. The benchmark shows no change in speed.
 
 **Grade:** ran. Older than the branch: `main` and the branch give the same numbers.
 
@@ -142,6 +145,21 @@ Neither is a bug today.
 - **`zoom/transfer.rs`, line 171:** the threshold was lowered to a bare `400_000`, while its sibling at line 278 stays at `1_000_000`. Name both constants and say why they differ, or make them equal if a benchmark shows no reason.
 - **`fractal/user_orbit.rs`, line 1183:** `exact_iterations` is described as "slow, for tests", but `evaluate_bigfixed_for_spec` in `orbit.rs` (line 317) calls it, and that function is public. Only tests call it today. Say what is true.
 - **[Architecture guide](../architecture.md), "Tail lane padding":** describes padding of batches without cycle detection only. Padding now also applies with detection for kernels whose samples don't depend on the group.
+
+## Ideas from the code reduction
+
+The work on the [shared loop](core-code-reduction.md#the-step-of-each-formula) suggested these on 2026-12-25. None removes code, and only what is marked "ran" was measured. Each needs its own measurement or decision before any work.
+
+| # | Idea | Why | Check first |
+| --- | --- | --- | --- |
+| 1 | A permanent test of kernel output: stored checksums of the samples of every formula, for one and four points, plain and auxiliary, in both modes | The bit-for-bit comparison with the old kernels went away with them. The next change to `kernels/lanes.rs` has nothing to compare with | Whether the checksums are the same on every platform that CI builds. Floating-point results can differ where the compiler contracts a multiply and an add |
+| 2 | A standing benchmark for the 25 formulas of the shared loop: rows in `--speedtest-full`, or `shared_loop_speed` kept as an ignored test | `--speedtest-full` draws none of them, and `four_lane_speed` compares four points with one, not today with yesterday. A slowdown would go unnoticed | Which three or four formulas stand for the rest. Candidates: Newton (can fail), Magnet (two exits), Clock (short orbits), Spider (one array per variable) |
+| 3 | Skip the smooth fraction when the coloring doesn't use it, with a constant parameter on the loop, as XaoS has `SCALC` beside `CALC` | For formulas with short orbits, the two logarithms and two divisions of each point cost more than the iteration: most of Manowar's 48 ns for a group of four. It may be the largest gain left for the fast formulas | Whether the fraction really goes unused. Solid guessing and gap filling interpolate `smooth_frac`, and switching to smooth coloring would then need a recalculation |
+| 4 | XaoS's smoothing for the Mandelbrot family and Burning Ship: interpolate between the last two sizes of `z`, as `exterior_smooth_ratio` does for the other formulas | With the bailout of 4 that became the default on 2026-12-25, `exterior_smooth_degree` leaves a visible edge at the cutoff circle. It was hidden at 256 | It changes pixels, the kernels, deep zoom and distance estimation, so it is a decision. [What stays](core-code-reduction.md#what-stays) records that the two functions differ on purpose: find out why first |
+| 5 | Magnet's colors when the iteration limit rises | See [loose end 23](loose-ends.md#23-magnets-colors-depend-on-the-iteration-limit) | Whether it shows in the studio |
+| 6 | Cheaper inside points for Burning Ship | Cycle detection saves only about a third of their time (890 instead of 1,415 ns a point near the hull), but almost 90% for Mandel3 (289 instead of 2,335 ns). They are why Burning Ship zooms slowly (ran, 2026-12-25) | Whether its orbits really settle late, or the tolerance and the points it saves for comparison don't suit it. XaoS's own detection is the reference |
+
+Not proposed: moving the multibrots and Burning Ship into the shared loop. Their loops are tuned by hand and tied to cycle detection and distance estimation, and the shared loop already costs the fastest formulas 1 to 3 ns per group.
 
 ## Checks
 
