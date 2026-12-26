@@ -563,11 +563,7 @@ impl ZoomEngine {
         };
         if (self.exact_rotation_rad - clamped).abs() > 1e-9 {
             self.exact_rotation_rad = clamped;
-            self.needs_full_reset = true;
-            self.cooperative_reset = None;
-            self.has_valid_frame = false;
-            self.pending_iter_increase = false;
-            self.refine_next_row = 0;
+            self.restart_frame();
             self.keyframes.clear();
         }
     }
@@ -694,11 +690,7 @@ impl ZoomEngine {
         }
 
         if need_reset {
-            self.needs_full_reset = true;
-            self.cooperative_reset = None;
-            self.has_valid_frame = false;
-            self.pending_iter_increase = false;
-            self.refine_next_row = 0;
+            self.restart_frame();
         } else if !defer_resolve && self.has_valid_frame && !self.needs_full_reset {
             self.resolve_pixels();
         } else {
@@ -1066,18 +1058,7 @@ impl ZoomEngine {
 
     pub fn set_spec(&mut self, spec: FractalSpec) {
         if spec.requires_full_reset_from(&self.spec) {
-            self.needs_full_reset = true;
-            self.cooperative_reset = None;
-            self.needs_settled_reset = false;
-            self.has_valid_frame = false;
-            self.pending_iter_increase = false;
-            self.refine_next_row = 0;
-            self.prev_ref_exhausted = false;
-            self.prev_orbit_degraded = false;
-            self.ema_frame_ms = 0.0;
-            self.keyframes.clear();
-            self.cached_orbit = None;
-            self.orbit_worker.cancel_in_flight();
+            self.forget_orbit_and_frames();
         }
         self.spec = spec;
     }
@@ -1086,18 +1067,7 @@ impl ZoomEngine {
         if self.spec.max_iterations != config.max_iterations
             || self.spec.bailout_sq != config.bailout_radius_sq
         {
-            self.needs_full_reset = true;
-            self.cooperative_reset = None;
-            self.needs_settled_reset = false;
-            self.has_valid_frame = false;
-            self.pending_iter_increase = false;
-            self.refine_next_row = 0;
-            self.prev_ref_exhausted = false;
-            self.prev_orbit_degraded = false;
-            self.ema_frame_ms = 0.0;
-            self.keyframes.clear();
-            self.cached_orbit = None;
-            self.orbit_worker.cancel_in_flight();
+            self.forget_orbit_and_frames();
         }
         self.spec.max_iterations = config.max_iterations;
         self.spec.bailout_sq = config.bailout_radius_sq;
@@ -1108,16 +1078,7 @@ impl ZoomEngine {
         let clamped = max_iterations.max(1);
         if self.spec.max_iterations != clamped {
             self.spec.max_iterations = clamped;
-            self.needs_full_reset = true;
-            self.cooperative_reset = None;
-            self.needs_settled_reset = false;
-            self.has_valid_frame = false;
-            self.pending_iter_increase = false;
-            self.refine_next_row = 0;
-            self.prev_ref_exhausted = false;
-            self.prev_orbit_degraded = false;
-            self.ema_frame_ms = 0.0;
-            self.keyframes.clear();
+            self.forget_frames();
             self.orbit_worker.cancel_in_flight();
         }
     }
@@ -1155,26 +1116,84 @@ impl ZoomEngine {
     pub fn has_pending_work(&self) -> bool {
         self.cooperative_reset.is_some()
             || self.orbit_worker.is_in_flight()
-            || self.pending_iter_increase
+            || self.needs_better_frame()
+    }
+
+    /// Whether the last frame has pixels that a later pass should improve, because the iteration
+    /// limit rose or the reference orbit was too short or too far away.
+    fn needs_better_frame(&self) -> bool {
+        self.pending_iter_increase
             || self.prev_ref_exhausted
             || self.prev_orbit_degraded
             || self.needs_settled_reset
     }
 
-    pub fn invalidate(&mut self) {
-        self.pixel_generation = self.pixel_generation.wrapping_add(1);
+    /// Makes the next pass draw every pixel again.
+    fn drop_frame(&mut self) {
         self.needs_full_reset = true;
         self.cooperative_reset = None;
-        self.needs_settled_reset = false;
         self.has_valid_frame = false;
+    }
+
+    /// Drops the frame, and with it the refinement that was running on it.
+    fn restart_frame(&mut self) {
+        self.drop_frame();
         self.pending_iter_increase = false;
         self.refine_next_row = 0;
+    }
+
+    /// Restarts and drops everything known about earlier frames. The reference orbit stays.
+    fn forget_frames(&mut self) {
+        self.restart_frame();
+        self.needs_settled_reset = false;
         self.prev_ref_exhausted = false;
         self.prev_orbit_degraded = false;
         self.ema_frame_ms = 0.0;
         self.keyframes.clear();
+    }
+
+    fn forget_orbit_and_frames(&mut self) {
+        self.forget_frames();
         self.cached_orbit = None;
         self.orbit_worker.cancel_in_flight();
+    }
+
+    /// Call after getting a new reference orbit. If the last frame suffered from the old one, it
+    /// is drawn again: at once, or when the view comes to rest if `interactive`.
+    fn redraw_after_weak_orbit(&mut self, interactive: bool) {
+        if self.prev_ref_exhausted || self.prev_orbit_degraded {
+            if !interactive {
+                self.drop_frame();
+            }
+            self.needs_settled_reset = interactive;
+        }
+        self.prev_ref_exhausted = false;
+        self.prev_orbit_degraded = false;
+    }
+
+    /// Keeps a finished frame for zooming back out, and updates the average frame time.
+    fn finish_frame(&mut self, rect: &ComplexRect, incomplete: bool, started: Instant) {
+        if !incomplete && !self.needs_better_frame() {
+            self.keyframes.maybe_record(
+                rect,
+                &self.x_plan.coords,
+                &self.y_plan.coords,
+                &self.curr_samples,
+                &self.curr_aux,
+                self.spec.max_iterations,
+            );
+        }
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        self.ema_frame_ms = if self.ema_frame_ms == 0.0 {
+            elapsed_ms
+        } else {
+            self.ema_frame_ms * 0.75 + elapsed_ms * 0.25
+        };
+    }
+
+    pub fn invalidate(&mut self) {
+        self.pixel_generation = self.pixel_generation.wrapping_add(1);
+        self.forget_orbit_and_frames();
     }
 
     pub fn resize(&mut self, width: usize, height: usize) {
@@ -1209,16 +1228,7 @@ impl ZoomEngine {
         self.shifted_y_offsets.resize(height, 0.0);
         self.x_plan.resize(width);
         self.y_plan.resize(height);
-        self.keyframes.clear();
-        self.needs_full_reset = true;
-        self.cooperative_reset = None;
-        self.needs_settled_reset = false;
-        self.has_valid_frame = false;
-        self.pending_iter_increase = false;
-        self.refine_next_row = 0;
-        self.prev_ref_exhausted = false;
-        self.prev_orbit_degraded = false;
-        self.ema_frame_ms = 0.0;
+        self.forget_frames();
     }
 
     pub fn x_plan(&self) -> &AxisPlan {
@@ -1242,18 +1252,7 @@ impl ZoomEngine {
         if let Some(new_orbit) = self.orbit_worker.try_recv() {
             self.cooperative_reset = None;
             self.cached_orbit = Some(new_orbit);
-            if self.prev_ref_exhausted || self.prev_orbit_degraded {
-                if interactive {
-                    self.needs_settled_reset = true;
-                } else {
-                    self.needs_full_reset = true;
-                    self.cooperative_reset = None;
-                    self.has_valid_frame = false;
-                    self.needs_settled_reset = false;
-                }
-                self.prev_ref_exhausted = false;
-                self.prev_orbit_degraded = false;
-            }
+            self.redraw_after_weak_orbit(interactive);
         }
 
         let max_iter = self.spec.max_iterations;
@@ -1310,13 +1309,7 @@ impl ZoomEngine {
                 if let Some(orbit) = self.cached_orbit.as_mut() {
                     orbit.extend(max_iter, bailout_sq);
                 }
-                if self.prev_ref_exhausted || self.prev_orbit_degraded {
-                    self.needs_full_reset = true;
-                    self.cooperative_reset = None;
-                    self.has_valid_frame = false;
-                    self.prev_ref_exhausted = false;
-                    self.prev_orbit_degraded = false;
-                }
+                self.redraw_after_weak_orbit(false);
                 return (dx, dy);
             }
         }
@@ -1334,18 +1327,7 @@ impl ZoomEngine {
         )
         .expect("nothing cancels this");
         self.cached_orbit = Some(best_orbit);
-        if self.prev_ref_exhausted || self.prev_orbit_degraded {
-            if interactive {
-                self.needs_settled_reset = true;
-            } else {
-                self.needs_full_reset = true;
-                self.cooperative_reset = None;
-                self.has_valid_frame = false;
-                self.needs_settled_reset = false;
-            }
-        }
-        self.prev_ref_exhausted = false;
-        self.prev_orbit_degraded = false;
+        self.redraw_after_weak_orbit(interactive);
         (best_dx, best_dy)
     }
 
@@ -1631,9 +1613,7 @@ impl ZoomEngine {
             (0.0, 0.0)
         };
         if time_budget.is_none() && self.needs_settled_reset {
-            self.needs_full_reset = true;
-            self.cooperative_reset = None;
-            self.has_valid_frame = false;
+            self.drop_frame();
             self.needs_settled_reset = false;
         }
 
@@ -1741,9 +1721,7 @@ impl ZoomEngine {
             }
 
             if reset_cancelled {
-                self.needs_full_reset = true;
-                self.cooperative_reset = None;
-                self.has_valid_frame = false;
+                self.drop_frame();
                 stats.incomplete = true;
                 return stats;
             }
@@ -1751,27 +1729,7 @@ impl ZoomEngine {
             self.needs_settled_reset = false;
             self.save_frame_state(&rect);
             self.resolve_pixels();
-            if !stats.incomplete
-                && !self.pending_iter_increase
-                && !self.prev_ref_exhausted
-                && !self.prev_orbit_degraded
-                && !self.needs_settled_reset
-            {
-                self.keyframes.maybe_record(
-                    &rect,
-                    &self.x_plan.coords,
-                    &self.y_plan.coords,
-                    &self.curr_samples,
-                    &self.curr_aux,
-                    self.spec.max_iterations,
-                );
-            }
-            let elapsed_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
-            self.ema_frame_ms = if self.ema_frame_ms == 0.0 {
-                elapsed_ms
-            } else {
-                self.ema_frame_ms * 0.75 + elapsed_ms * 0.25
-            };
+            self.finish_frame(&rect, stats.incomplete, frame_start);
             return stats;
         }
 
@@ -1858,10 +1816,7 @@ impl ZoomEngine {
         // === ZERO-COPY IDENTITY FAST PATH ===
         if self.has_valid_frame
             && !stats.used_keyframe_cache
-            && !self.pending_iter_increase
-            && !self.prev_ref_exhausted
-            && !self.prev_orbit_degraded
-            && !self.needs_settled_reset
+            && !self.needs_better_frame()
             && stats.rows_calculated == 0
             && stats.cols_calculated == 0
             && mirrored_rows == 0
@@ -1978,9 +1933,7 @@ impl ZoomEngine {
         );
 
         if stats.incomplete && cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-            self.needs_full_reset = true;
-            self.cooperative_reset = None;
-            self.has_valid_frame = false;
+            self.drop_frame();
             return stats;
         }
 
@@ -2124,9 +2077,7 @@ impl ZoomEngine {
                     stats.rows_mirrored = pass.mirrored_rows;
                     stats.used_btrace = !aux_active;
                     if pass.cancelled {
-                        self.needs_full_reset = true;
-                        self.cooperative_reset = None;
-                        self.has_valid_frame = false;
+                        self.drop_frame();
                         stats.incomplete = true;
                         return stats;
                     }
@@ -2149,9 +2100,7 @@ impl ZoomEngine {
                 &mut self.gap_spans,
             )
         {
-            self.needs_full_reset = true;
-            self.cooperative_reset = None;
-            self.has_valid_frame = false;
+            self.drop_frame();
             return stats;
         }
 
@@ -2164,28 +2113,7 @@ impl ZoomEngine {
             self.resolve_pixels();
         }
 
-        if !stats.incomplete
-            && !self.pending_iter_increase
-            && !self.prev_ref_exhausted
-            && !self.prev_orbit_degraded
-            && !self.needs_settled_reset
-        {
-            self.keyframes.maybe_record(
-                &rect,
-                &self.x_plan.coords,
-                &self.y_plan.coords,
-                &self.curr_samples,
-                &self.curr_aux,
-                self.spec.max_iterations,
-            );
-        }
-
-        let elapsed_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
-        self.ema_frame_ms = if self.ema_frame_ms == 0.0 {
-            elapsed_ms
-        } else {
-            self.ema_frame_ms * 0.75 + elapsed_ms * 0.25
-        };
+        self.finish_frame(&rect, stats.incomplete, frame_start);
 
         stats
     }

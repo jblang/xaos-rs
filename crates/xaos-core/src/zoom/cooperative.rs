@@ -40,8 +40,7 @@ impl ZoomEngine {
             };
         }
         if self.needs_settled_reset && self.cooperative_reset.is_none() {
-            self.needs_full_reset = true;
-            self.has_valid_frame = false;
+            self.drop_frame();
             self.needs_settled_reset = false;
         }
         if !self.needs_full_reset && self.cooperative_reset.is_none() {
