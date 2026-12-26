@@ -19,16 +19,22 @@
 //! Pure-`std` Position URL encoder and decoder preserving full [`BigFixed`]
 //! precision down to `span = 1e-250`.
 
+use std::str::FromStr;
+
 use crate::bigfixed::BigFixed;
 use crate::formula_compiler::FormulaField;
 use crate::fractal::{Formula, FractalMode, PlaneTransform};
 use crate::palette::{
-    InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm, TrueColorMode,
+    hex_rgb, InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm, TrueColorMode,
     TrueColorPalette,
 };
 use crate::viewport::Viewport;
 
-use super::{SessionState, DEFAULT_BAILOUT_RADIUS_SQ, MAX_ITERATION_LIMIT};
+use super::{SessionState, MAX_ITERATION_LIMIT};
+
+/// The bailout of a URL that doesn't give one. It was the default of the studio when the first
+/// links were made, and has to stay so that they keep their picture.
+const URL_BAILOUT_RADIUS_SQ: f64 = 256.0;
 
 /// Default base URL for encoded shareable fractal positions.
 pub const DEFAULT_POSITION_URL_BASE: &str = "https://xaos.app/";
@@ -152,7 +158,7 @@ pub fn encode_position_url_with_base(base: &str, state: &SessionState) -> String
     } else if (state.calculation.iter_multiplier - 1.0).abs() > 1e-6 {
         params.push(("itermul", format!("{:.6}", state.calculation.iter_multiplier)));
     }
-    if (state.calculation.bailout_radius_sq - DEFAULT_BAILOUT_RADIUS_SQ).abs() > 1e-9 {
+    if (state.calculation.bailout_radius_sq - URL_BAILOUT_RADIUS_SQ).abs() > 1e-9 {
         params.push(("bailout", format!("{:.8}", state.calculation.bailout_radius_sq)));
     }
     if !state.calculation.use_periodicity {
@@ -318,6 +324,23 @@ fn decode_formula(
     })
 }
 
+fn number<T: FromStr>(key: &str, value: &str) -> Result<T, String> {
+    value
+        .parse()
+        .map_err(|_| format!("invalid {key} '{value}'"))
+}
+
+fn is_on(value: &str) -> bool {
+    matches!(value, "1" | "true" | "yes" | "on")
+}
+
+/// Keeps `setting` if `text` is missing or isn't a number.
+fn read_number(text: Option<&str>, setting: &mut f32) {
+    if let Some(value) = text.and_then(|text| text.parse().ok()) {
+        *setting = value;
+    }
+}
+
 /// Decodes a position URL or bare query string into a [`SessionState`],
 /// preserving arbitrary-precision [`BigFixed`] coordinates down to `1e-250`.
 pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
@@ -376,74 +399,27 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
             "mode" => mode_str = Some(v),
             "jre" => jre_str = Some(v),
             "jim" => jim_str = Some(v),
-            "angle" => {
-                angle_deg = Some(
-                    v.parse::<f64>()
-                        .map_err(|_| format!("invalid angle '{v}'"))?,
-                );
-            }
+            "angle" => angle_deg = Some(number(&k, &v)?),
             "plane" => plane_str = Some(v),
-            "z0r" => {
-                z0r = Some(v.parse::<f64>().map_err(|_| format!("invalid z0r '{v}'"))?);
-            }
-            "z0i" => {
-                z0i = Some(v.parse::<f64>().map_err(|_| format!("invalid z0i '{v}'"))?);
-            }
-            "iter" => {
-                manual_iter = Some(
-                    v.parse::<u32>()
-                        .map_err(|_| format!("invalid iter '{v}'"))?,
-                );
-            }
-            "itermul" => {
-                iter_mul = Some(
-                    v.parse::<f64>()
-                        .map_err(|_| format!("invalid itermul '{v}'"))?,
-                );
-            }
-            "bailout" => {
-                bailout = Some(
-                    v.parse::<f64>()
-                        .map_err(|_| format!("invalid bailout '{v}'"))?,
-                );
-            }
+            "z0r" => z0r = Some(number(&k, &v)?),
+            "z0i" => z0i = Some(number(&k, &v)?),
+            "iter" => manual_iter = Some(number(&k, &v)?),
+            "itermul" => iter_mul = Some(number(&k, &v)?),
+            "bailout" => bailout = Some(number(&k, &v)?),
             "palette" => palette_str = Some(v),
             "interp" => interp_str = Some(v),
             "out" => out_str = Some(v),
             "in" => in_str = Some(v),
-            "outtc" => {
-                outtc = Some(
-                    v.parse::<usize>()
-                        .map_err(|_| format!("invalid outtc '{v}'"))?,
-                );
-            }
-            "intc" => {
-                intc = Some(
-                    v.parse::<usize>()
-                        .map_err(|_| format!("invalid intc '{v}'"))?,
-                );
-            }
-            "de" => {
-                de_flag = matches!(v.as_str(), "1" | "true" | "yes" | "on");
-            }
-            "phase" => {
-                phase = Some(
-                    v.parse::<f32>()
-                        .map_err(|_| format!("invalid phase '{v}'"))?,
-                );
-            }
+            "outtc" => outtc = Some(number(&k, &v)?),
+            "intc" => intc = Some(number(&k, &v)?),
+            "de" => de_flag = is_on(&v),
+            "phase" => phase = Some(number(&k, &v)?),
             "peri" => {
                 peri_flag = Some(!matches!(v.as_str(), "0" | "false" | "no" | "off"));
             }
-            "pert" => {
-                pert_flag = Some(matches!(v.as_str(), "1" | "true" | "yes" | "on"));
-            }
-            "c256" => {
-                c256_flag = matches!(v.as_str(), "1" | "true" | "yes" | "on");
-            }
-            "cycle" => {
-                cycle_flag = matches!(v.as_str(), "1" | "true" | "yes" | "on");
-            }
+            "pert" => pert_flag = Some(is_on(&v)),
+            "c256" => c256_flag = is_on(&v),
+            "cycle" => cycle_flag = is_on(&v),
             "cyclespd" => {
                 cycle_spd = v.parse::<f32>().ok().filter(|f| f.is_finite());
             }
@@ -549,11 +525,9 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
             state.calculation.iter_multiplier = im.clamp(0.25, 8.0);
         }
     }
-    if let Some(b) = bailout {
-        if b.is_finite() && b >= 0.0 {
-            state.calculation.bailout_radius_sq = b;
-        }
-    }
+    state.calculation.bailout_radius_sq = bailout
+        .filter(|b| b.is_finite() && *b >= 0.0)
+        .unwrap_or(URL_BAILOUT_RADIUS_SQ);
 
     let preset_count = TrueColorPalette::presets().len().max(1);
     if let Some(pal) = palette_str {
@@ -565,22 +539,12 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
                 .unwrap_or(256)
                 .clamp(1, 65_536);
             let int_hex = parts.next().unwrap_or("000000");
-            let parse_hex = |h: &str| -> Option<[u8; 3]> {
-                if h.len() != 6 {
-                    return None;
-                }
-                Some([
-                    u8::from_str_radix(&h[0..2], 16).ok()?,
-                    u8::from_str_radix(&h[2..4], 16).ok()?,
-                    u8::from_str_radix(&h[4..6], 16).ok()?,
-                ])
-            };
-            let interior_rgb = parse_hex(int_hex).unwrap_or([0, 0, 0]);
+            let interior_rgb = hex_rgb(int_hex).unwrap_or([0, 0, 0]);
             let mut stops = Vec::new();
             if let Some(stops_s) = parts.next() {
                 for tok in stops_s.split(',') {
                     if let Some((pos_s, hex)) = tok.split_once('@') {
-                        if let (Ok(pos), Some(rgb)) = (pos_s.parse::<f32>(), parse_hex(hex)) {
+                        if let (Ok(pos), Some(rgb)) = (pos_s.parse::<f32>(), hex_rgb(hex)) {
                             if pos.is_finite() {
                                 stops.push(crate::palette::GradientStop {
                                     pos: pos.clamp(0.0, 1.0),
@@ -669,59 +633,36 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
                 continue;
             };
             match name {
-                "edge" => {
+                "edge" | "edge1" | "edge2" => {
                     state.filters.edge.enabled = true;
-                    state.filters.edge.mode = crate::filters::EdgeMode::Sobel;
-                    if let Some(s) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
-                        state.filters.edge.strength = s;
-                    }
-                }
-                "edge1" => {
-                    state.filters.edge.enabled = true;
-                    state.filters.edge.mode = crate::filters::EdgeMode::Xaos1;
-                    if let Some(s) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
-                        state.filters.edge.strength = s;
-                    }
-                }
-                "edge2" => {
-                    state.filters.edge.enabled = true;
-                    state.filters.edge.mode = crate::filters::EdgeMode::Xaos2;
-                    if let Some(s) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
-                        state.filters.edge.strength = s;
-                    }
+                    state.filters.edge.mode = match name {
+                        "edge1" => crate::filters::EdgeMode::Xaos1,
+                        "edge2" => crate::filters::EdgeMode::Xaos2,
+                        _ => crate::filters::EdgeMode::Sobel,
+                    };
+                    read_number(parts.next(), &mut state.filters.edge.strength);
                 }
                 "emboss" => {
                     state.filters.emboss.enabled = true;
-                    if let Some(a) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
-                        state.filters.emboss.angle_deg = a;
-                    }
-                    if let Some(s) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
-                        state.filters.emboss.strength = s;
-                    }
+                    read_number(parts.next(), &mut state.filters.emboss.angle_deg);
+                    read_number(parts.next(), &mut state.filters.emboss.strength);
                 }
                 "3d" => {
                     state.filters.set_threed_enabled(true);
-                    if let Some(e) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
-                        state.filters.threed.elevation_deg = e;
-                    }
-                    if let Some(h) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
-                        state.filters.threed.height_scale = h;
-                    }
+                    read_number(parts.next(), &mut state.filters.threed.elevation_deg);
+                    read_number(parts.next(), &mut state.filters.threed.height_scale);
                 }
                 "sirds" => {
                     state.filters.set_stereogram_enabled(true);
-                    if let Some(e) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
-                        state.filters.stereogram.eye_separation_px = e;
-                    }
-                    if let Some(d) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
-                        state.filters.stereogram.depth_scale = d;
-                    }
+                    read_number(
+                        parts.next(),
+                        &mut state.filters.stereogram.eye_separation_px,
+                    );
+                    read_number(parts.next(), &mut state.filters.stereogram.depth_scale);
                 }
                 "starfield" => {
                     state.filters.starfield.enabled = true;
-                    if let Some(d) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
-                        state.filters.starfield.density = d;
-                    }
+                    read_number(parts.next(), &mut state.filters.starfield.density);
                 }
                 "aa" => {
                     state.filters.antialias.enabled = true;
@@ -735,9 +676,7 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
                 }
                 "blur" => {
                     state.filters.motion_blur.enabled = true;
-                    if let Some(d) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
-                        state.filters.motion_blur.decay = d;
-                    }
+                    read_number(parts.next(), &mut state.filters.motion_blur.decay);
                 }
                 "dynres" => {
                     state.filters.dynamic_res.enabled = true;
@@ -762,6 +701,18 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
 mod tests {
     use super::*;
     use crate::fractal::FormulaId;
+    use crate::random::SplitMix64;
+
+    #[test]
+    fn a_multi_byte_palette_color_is_ignored() {
+        let state = decode_position_url(
+            "?x=0&y=0&span=4&palette=custom:256:a%C3%A9123:0@a%C3%A9123,0.5@00ff00",
+        )
+        .unwrap();
+        let spec = state.palette.custom_spec.unwrap();
+        assert_eq!(spec.interior_rgb, [0, 0, 0]);
+        assert_eq!(spec.stops.len(), 1);
+    }
 
     #[test]
     fn position_urls_default_to_discrete_colors_and_preserve_explicit_smooth() {
@@ -771,7 +722,7 @@ mod tests {
         let fresh = SessionState::default();
         assert!(!fresh.palette.smooth_coloring);
         let url = encode_position_url(&fresh);
-        assert!(!url.contains("out="));
+        assert!(!url.contains("&out="));
         let round_trip = decode_position_url(&url).unwrap();
         assert_eq!(round_trip.palette.coloring, fresh.palette.coloring);
         assert!(!round_trip.palette.smooth_coloring);
@@ -786,17 +737,15 @@ mod tests {
         assert!(round_trip.palette.smooth_coloring);
     }
 
-    struct SplitMix64(u64);
-    impl SplitMix64 {
-        fn next_u64(&mut self) -> u64 {
-            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = self.0;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^ (z >> 31)
-        }
-        fn next_f64(&mut self) -> f64 {
-            ((self.next_u64() >> 11) as f64) / ((1u64 << 53) as f64)
+    #[test]
+    fn links_without_a_bailout_keep_the_one_they_were_made_with() {
+        let old = decode_position_url("https://xaos.app/?x=-0.75&y=0&span=2.5").unwrap();
+        assert_eq!(old.calculation.bailout_radius_sq, 256.0);
+        for bailout in [SessionState::default().calculation.bailout_radius_sq, 256.0] {
+            let mut state = SessionState::default();
+            state.calculation.bailout_radius_sq = bailout;
+            let copy = decode_position_url(&encode_position_url(&state)).unwrap();
+            assert_eq!(copy.calculation.bailout_radius_sq, bailout);
         }
     }
 

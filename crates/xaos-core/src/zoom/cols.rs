@@ -37,7 +37,8 @@ use crate::fractal::PixelEvaluator;
 use crate::palette::FractalSample;
 
 use super::dp::AxisPlan;
-use super::rows::find_symmetric_neighbors;
+use super::rows::{find_symmetric_neighbors, LaneBatch};
+use super::scheduler::is_late;
 use super::{FrameStats, RenderPassCtx};
 
 /// Fewest columns worth sharing between threads.
@@ -48,106 +49,6 @@ pub(super) struct ColSpec {
     col_x: usize,
     left_x: Option<usize>,
     right_x: Option<usize>,
-}
-
-/// Small 4- or 8-lane vertically coherent stack batcher for a single column stripe.
-struct ColBatch {
-    local_ci: [usize; 8],
-    dy: [f64; 8],
-    len: usize,
-    /// Points per group: four, or eight if the evaluator prefers it.
-    lanes: usize,
-}
-
-impl ColBatch {
-    /// Whether this point is the last one waiting, so its sample isn't known yet.
-    #[inline(always)]
-    fn is_last(&self, local_ci: usize) -> bool {
-        self.len > 0 && self.local_ci[self.len - 1] == local_ci
-    }
-
-    #[inline(always)]
-    fn new(evaluator: &PixelEvaluator<'_>) -> Self {
-        Self {
-            local_ci: [0; 8],
-            dy: [0.0; 8],
-            len: 0,
-            lanes: evaluator.lanes(),
-        }
-    }
-
-    #[inline(always)]
-    fn flush_if_last(
-        &mut self,
-        target_ci: usize,
-        col_out: &mut [FractalSample],
-        dx: f64,
-        check_peri: bool,
-        evaluator: &PixelEvaluator<'_>,
-    ) -> usize {
-        if self.is_last(target_ci) {
-            self.flush(col_out, dx, check_peri, evaluator)
-        } else {
-            0
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    #[inline(always)]
-    fn push(
-        &mut self,
-        local_ci: usize,
-        dy: f64,
-        col_out: &mut [FractalSample],
-        dx: f64,
-        check_peri: bool,
-        evaluator: &PixelEvaluator<'_>,
-    ) -> usize {
-        self.local_ci[self.len] = local_ci;
-        self.dy[self.len] = dy;
-        self.len += 1;
-        if self.len == self.lanes {
-            self.flush(col_out, dx, check_peri, evaluator)
-        } else {
-            0
-        }
-    }
-
-    #[inline(always)]
-    fn flush(
-        &mut self,
-        col_out: &mut [FractalSample],
-        dx: f64,
-        check_peri: bool,
-        evaluator: &PixelEvaluator<'_>,
-    ) -> usize {
-        let n = self.len;
-        if n == 0 {
-            return 0;
-        }
-        if n > 4 {
-            // Only evaluators with eight lanes get here. A repeated point never changes their results.
-            let pad = self.dy[0];
-            self.dy[n..].fill(pad);
-            let batch = evaluator.evaluate_8_samples([dx; 8], self.dy, check_peri);
-            for lane in 0..n {
-                col_out[self.local_ci[lane]] = batch[lane];
-            }
-        } else if n == 4 || (n >= 2 && (!check_peri || self.lanes == 8)) {
-            let four = std::array::from_fn(|lane| self.dy[if lane < n { lane } else { 0 }]);
-            let batch = evaluator.evaluate_4_samples([dx; 4], four, check_peri);
-            for lane in 0..n {
-                col_out[self.local_ci[lane]] = batch[lane];
-            }
-        } else {
-            for lane in 0..n {
-                col_out[self.local_ci[lane]] =
-                    evaluator.evaluate_sample(dx, self.dy[lane], check_peri);
-            }
-        }
-        self.len = 0;
-        n
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -170,8 +71,8 @@ fn calculate_columns_stripe(
     let mut evaluated = 0usize;
     let mut guessed = 0usize;
     let n_clean = clean_ys.len();
-    let mut batch = ColBatch::new(evaluator);
-    let mut peri = ColBatch::new(evaluator);
+    let mut batch = LaneBatch::<true>::new(evaluator);
+    let mut peri = LaneBatch::<true>::new(evaluator);
 
     // The first point of each column can't be guessed. Where the points below it can, it
     // would be evaluated alone, so group these points across the columns if that is allowed.
@@ -355,12 +256,8 @@ pub(super) fn calculate_columns_batch(
         if ctx.is_cancelled() {
             return true;
         }
-        if chunk_start > 0 {
-            if let Some(dl) = deadline {
-                if clean_x_count >= 2 && n_clean >= 2 && Instant::now() >= dl {
-                    return true;
-                }
-            }
+        if chunk_start > 0 && is_late(deadline, clean_x_count, n_clean) {
+            return true;
         }
         let chunk_end = (chunk_start + col_chunk).min(specs.len());
         let chunk_specs = &specs[chunk_start..chunk_end];

@@ -40,7 +40,7 @@
 //! - Queue-based boundary tracing on full-screen initial/reset frames
 //! - Zoom-out border-first ordering and a zoom-out keyframe snapshot cache
 //! - Zero-copy identity fast path when the viewport has not moved
-//! - Arbitrary-precision perturbation theory with Zhuoran rebasing, rescaling, BLA skipping,
+//! - Arbitrary-precision perturbation theory with Zhuoran rebasing, BLA skipping,
 //!   and a background reference-orbit worker
 
 use crate::time::{Duration, Instant};
@@ -53,11 +53,11 @@ use crate::fractal::{
     PerturbationEvaluator, PixelEvaluator, PlaneTransform, ReferenceOrbit,
 };
 use crate::palette::{
-    color_sample, palette_continuous, ColoringSpec, FractalSample, InColorMode, OutColorMode,
-    SampleAux, TrueColor, TrueColorPalette,
+    ColoringSpec, FractalSample, OutColorMode, SampleAux, TrueColor, TrueColorPalette,
 };
 use crate::viewport::ComplexRect;
 
+mod coloring;
 mod cols;
 mod cooperative;
 mod dp;
@@ -79,14 +79,16 @@ mod tests;
 
 pub use dp::AxisPlan;
 
+use coloring::Colorizer;
 use dp::{plan_axis_approximation, DpWorkspace, InterpolationMode, NONE_SLOT};
 use keyframe::KeyframeCache;
-use orbit_worker::{compute_best_reference_orbit, OrbitWorker};
+use orbit_worker::{compute_best_reference_orbit, OrbitJob, OrbitWorker};
 use refine::refine_interior_pixels;
+use rows::calculate_aux_rows;
 use scheduler::{calculate_interleaved, SchedulerScratch};
 use transfer::{
-    apply_column_symmetry, apply_row_symmetry, build_horizontal_copy_spans, copy_reused_samples,
-    fill_uncalculated_gaps, CopySpan, GapFillSpan,
+    apply_column_symmetry, apply_row_symmetry, build_horizontal_copy_spans, copy_reused,
+    copy_reused_with_aux, fill_uncalculated_gaps, CopySpan, GapFillSpan,
 };
 pub use worker_pool::WorkerPool;
 
@@ -96,9 +98,6 @@ pub const DEFAULT_SOLID_GUESS_RANGE: usize = 3;
 /// `1e-13` keeps 4-wide `f64` SIMD active 100x deeper while retaining ~225 ULPs/pixel of
 /// safety margin at `|c| <= 2`.
 pub const PERTURBATION_PIXEL_STEP_THRESHOLD: f64 = 1e-13;
-
-/// Switch perturbation theory from unscaled `dz` to rescaled `u = dz / scale` below this span.
-const RESCALE_SPAN_THRESHOLD: f64 = 1e-130;
 
 /// Lightweight immutable per-pass rendering parameters shared across row, column, scheduler,
 /// and interior-refinement helpers.
@@ -162,6 +161,15 @@ impl FrameStats {
         }
         100.0 * self.pixels_solid_guessed as f64 / total as f64
     }
+}
+
+/// What [`ZoomEngine::render_full_with_retry`] did. `evaluated` counts all attempts.
+#[derive(Default)]
+struct FullPass {
+    evaluated: usize,
+    filled: usize,
+    mirrored_rows: usize,
+    cancelled: bool,
 }
 
 /// Core real-time fractal zooming engine managing double-buffered truecolor frames,
@@ -344,30 +352,10 @@ impl ZoomEngine {
     /// Supersamples high-contrast boundary pixels (`Adaptive`) or the full frame
     /// (`Ssaa2x2` / `Ssaa4x4`) in linear RGB using the engine's active formula,
     /// perturbation orbit, exact rotation, palette, and coloring specification.
-    pub fn supersample_pixels(
-        &self,
-        rect: &ComplexRect,
-        config: &crate::filters::AntialiasConfig,
-        out_pixels: &mut [TrueColor],
-    ) -> crate::filters::AntialiasStats {
-        self.supersample_pixels_cancellable(rect, config, out_pixels, None)
-    }
-
-    /// Like [`Self::supersample_pixels`], checking `cancel` cooperatively so shutdown
-    /// and hard invalidations abort promptly instead of blocking across full-frame SSAA.
-    pub fn supersample_pixels_cancellable(
-        &self,
-        rect: &ComplexRect,
-        config: &crate::filters::AntialiasConfig,
-        out_pixels: &mut [TrueColor],
-        cancel: Option<&AtomicBool>,
-    ) -> crate::filters::AntialiasStats {
-        let mut mask = Vec::new();
-        self.supersample_pixels_with_mask(rect, config, out_pixels, &mut mask, cancel)
-    }
-
-    /// Like [`Self::supersample_pixels_cancellable`], reusing `mask_buf` for the Adaptive AA
-    /// edge mask across frames.
+    ///
+    /// `mask_buf` holds the `Adaptive` edge mask and is reused across frames. `cancel` is checked
+    /// cooperatively, so shutdown and hard invalidations abort promptly instead of blocking
+    /// across full-frame SSAA.
     pub fn supersample_pixels_with_mask(
         &self,
         rect: &ComplexRect,
@@ -412,15 +400,9 @@ impl ZoomEngine {
         }
 
         let pixel_step = rect.pixel_step(width);
-        let use_perturbation = self.spec.supports_perturbation()
-            && (self.force_perturbation || pixel_step < PERTURBATION_PIXEL_STEP_THRESHOLD);
+        let use_perturbation = self.uses_perturbation(rect);
         let (use_periodicity, periodicity_tolerance) =
             self.effective_periodicity(rect, width, height, use_perturbation);
-        let pert_scale = if rect.half_width < RESCALE_SPAN_THRESHOLD {
-            rect.half_width.max(1e-260)
-        } else {
-            1.0
-        };
         let pf = self.spec.perturb_formula();
         let is_julia = self.spec.mode.is_julia();
         let orbit_compatible = use_perturbation
@@ -451,22 +433,21 @@ impl ZoomEngine {
             orbit_compatible,
             &self.spec,
             periodicity_tolerance,
-            rect.origin_x.to_f64(),
-            rect.origin_y.to_f64(),
+            rect,
             self.cached_orbit.as_ref(),
-            ref_dx,
-            ref_dy,
-            pert_scale,
+            (ref_dx, ref_dy),
             None,
             self.exact_rotation_rad,
         );
 
-        let palette = &self.palette;
-        let coloring = self.coloring;
-        let need_aux = coloring.needs_aux();
-        let need_de = coloring.needs_dist_est();
-        let max_iter = self.spec.max_iterations;
-        let wrapped_phase = self.palette_phase.rem_euclid(palette.cycle_len() as f32);
+        let colorizer = Colorizer::new(
+            &self.palette,
+            self.coloring,
+            self.palette_phase,
+            self.spec.max_iterations,
+        );
+        let need_aux = self.coloring.needs_aux();
+        let need_de = self.coloring.needs_dist_est();
         let x_step = rect.width() / width as f64;
         let y_step = rect.height() / height as f64;
         let scale_match = (rect.half_width - self.prev_half_width).abs() <= rect.half_width * 1e-6
@@ -476,14 +457,12 @@ impl ZoomEngine {
             && self.prev_x_offsets.len() == width
             && self.prev_y_offsets.len() == height;
         let (shift_x, shift_y) = if use_prev_offsets {
-            let ox = self.prev_origin_x.sub_to_f64(&rect.origin_x);
-            let oy = self.prev_origin_y.sub_to_f64(&rect.origin_y);
-            if self.exact_rotation_rad != 0.0 {
-                let (sin_a, cos_a) = self.exact_rotation_rad.sin_cos();
-                (ox * cos_a - oy * sin_a, ox * sin_a + oy * cos_a)
-            } else {
-                (ox, oy)
-            }
+            origin_shift(
+                &self.prev_origin_x,
+                &self.prev_origin_y,
+                rect,
+                self.exact_rotation_rad,
+            )
         } else {
             (0.0, 0.0)
         };
@@ -544,22 +523,7 @@ impl ZoomEngine {
                             } else {
                                 (evaluator.evaluate_sample(dx, dy, use_periodicity), None)
                             };
-                            taps[count] = if coloring.is_fast_path() {
-                                palette.color_of_prewrapped(
-                                    sample,
-                                    coloring.out_mode == OutColorMode::Smooth,
-                                    wrapped_phase,
-                                )
-                            } else {
-                                color_sample(
-                                    palette,
-                                    sample,
-                                    aux_opt,
-                                    &coloring,
-                                    max_iter,
-                                    wrapped_phase,
-                                )
-                            };
+                            taps[count] = colorizer.color(sample, aux_opt);
                             count += 1;
                         }
                     }
@@ -571,11 +535,6 @@ impl ZoomEngine {
             pixels_supersampled,
             total_pixels: len,
         }
-    }
-
-    #[inline(always)]
-    pub fn exact_rotation_rad(&self) -> f64 {
-        self.exact_rotation_rad
     }
 
     /// Sets exact analytic rotation (in radians) applied inside [`PixelEvaluator`] before
@@ -593,11 +552,7 @@ impl ZoomEngine {
         };
         if (self.exact_rotation_rad - clamped).abs() > 1e-9 {
             self.exact_rotation_rad = clamped;
-            self.needs_full_reset = true;
-            self.cooperative_reset = None;
-            self.has_valid_frame = false;
-            self.pending_iter_increase = false;
-            self.refine_next_row = 0;
+            self.restart_frame();
             self.keyframes.clear();
         }
     }
@@ -695,7 +650,6 @@ impl ZoomEngine {
 
         let n = self.width * self.height;
         let mut need_reset = false;
-        let mut need_recolor = false;
 
         if !old.needs_aux() && coloring.needs_aux() {
             self.curr_aux.ensure_len_with_de(n, coloring.needs_dist_est());
@@ -706,7 +660,6 @@ impl ZoomEngine {
             self.curr_aux.deallocate();
             self.prev_aux.deallocate();
             self.keyframes.clear();
-            need_recolor = true;
         } else if !old.needs_dist_est() && coloring.needs_dist_est() {
             self.curr_aux.ensure_len_with_de(n, true);
             self.prev_aux.ensure_len_with_de(n, true);
@@ -716,7 +669,6 @@ impl ZoomEngine {
             self.curr_aux.deallocate_dist_est();
             self.prev_aux.deallocate_dist_est();
             self.keyframes.clear();
-            need_recolor = true;
         }
 
         if coloring.needs_aux() && !old.disables_periodicity() && coloring.disables_periodicity() {
@@ -727,16 +679,8 @@ impl ZoomEngine {
         }
 
         if need_reset {
-            self.needs_full_reset = true;
-            self.cooperative_reset = None;
-            self.has_valid_frame = false;
-            self.pending_iter_increase = false;
-            self.refine_next_row = 0;
-        } else if !defer_resolve
-            && (need_recolor || self.has_valid_frame)
-            && self.has_valid_frame
-            && !self.needs_full_reset
-        {
+            self.restart_frame();
+        } else if !defer_resolve && self.has_valid_frame && !self.needs_full_reset {
             self.resolve_pixels();
         } else {
             self.pixels_dirty = true;
@@ -788,296 +732,20 @@ impl ZoomEngine {
 
     fn resolve_pixels(&mut self) {
         self.pixel_generation = self.pixel_generation.wrapping_add(1);
-        let samples = &self.curr_samples;
-        let palette = &self.palette;
-        let coloring = self.coloring;
-        let wrapped_phase = self.palette_phase.rem_euclid(palette.cycle_len() as f32);
-        let total = self.curr_pixels.len();
-
-        if coloring.is_fast_path() {
-            let smooth = coloring.out_mode == OutColorMode::Smooth;
-            let discrete_zero_phase = !smooth && wrapped_phase == 0.0;
-            let color_slice = |dst: &mut [TrueColor], src: &[FractalSample]| {
-                if discrete_zero_phase {
-                    for (out, &sample) in dst.iter_mut().zip(src.iter()) {
-                        *out = if sample.is_interior() {
-                            palette.interior()
-                        } else {
-                            palette.exterior(sample.iter)
-                        };
-                    }
-                } else {
-                    for (out, &sample) in dst.iter_mut().zip(src.iter()) {
-                        *out = palette.color_of_prewrapped(sample, smooth, wrapped_phase);
-                    }
-                }
-            };
-
-            if self.worker_pool.num_threads() > 1 && total >= 100_000 {
-                let chunk = (total / self.worker_pool.num_threads()).max(16_384);
-                self.worker_pool
-                    .par_chunks_mut(&mut self.curr_pixels, chunk, |chunk_idx, dst| {
-                        let base = chunk_idx * chunk;
-                        color_slice(dst, &samples[base..base + dst.len()]);
-                    });
-            } else {
-                color_slice(&mut self.curr_pixels, samples);
-            }
-            self.pixels_dirty = false;
-            return;
-        }
-
-        let aux = &self.curr_aux;
-        let aux_active = aux.is_active();
-        let max_iterations = self.spec.max_iterations;
-
-        if aux_active && coloring.in_mode == InColorMode::Zero && !coloring.de_shading {
-            match coloring.out_mode {
-                OutColorMode::IterPlusImag => {
-                    let zim_slice = &aux.z_im;
-                    let cycle = palette.cycle_len() as f64;
-                    let color_slice = |dst: &mut [TrueColor], base: usize| {
-                        for (i, out) in dst.iter_mut().enumerate() {
-                            let idx = base + i;
-                            let sample = samples[idx];
-                            *out = if sample.is_interior() {
-                                palette.interior()
-                            } else {
-                                let term = zim_slice[idx] as f64;
-                                let pos = if term.is_finite() {
-                                    (palette.fast_mod_cycle(sample.iter) as f64 + term)
-                                        .rem_euclid(cycle) as f32
-                                } else {
-                                    palette.fast_mod_cycle(sample.iter) as f32
-                                };
-                                palette_continuous(palette, pos, wrapped_phase)
-                            };
-                        }
-                    };
-                    if self.worker_pool.num_threads() > 1 && total >= 100_000 {
-                        let chunk = (total / self.worker_pool.num_threads()).max(16_384);
-                        self.worker_pool
-                            .par_chunks_mut(&mut self.curr_pixels, chunk, |chunk_idx, dst| {
-                                color_slice(dst, chunk_idx * chunk);
-                            });
-                    } else {
-                        color_slice(&mut self.curr_pixels, 0);
-                    }
-                    self.pixels_dirty = false;
-                    return;
-                }
-                OutColorMode::IterPlusReal => {
-                    let zre_slice = &aux.z_re;
-                    let cycle = palette.cycle_len() as f64;
-                    let color_slice = |dst: &mut [TrueColor], base: usize| {
-                        for (i, out) in dst.iter_mut().enumerate() {
-                            let idx = base + i;
-                            let sample = samples[idx];
-                            *out = if sample.is_interior() {
-                                palette.interior()
-                            } else {
-                                let term = zre_slice[idx] as f64;
-                                let pos = if term.is_finite() {
-                                    (palette.fast_mod_cycle(sample.iter) as f64 + term)
-                                        .rem_euclid(cycle) as f32
-                                } else {
-                                    palette.fast_mod_cycle(sample.iter) as f32
-                                };
-                                palette_continuous(palette, pos, wrapped_phase)
-                            };
-                        }
-                    };
-                    if self.worker_pool.num_threads() > 1 && total >= 100_000 {
-                        let chunk = (total / self.worker_pool.num_threads()).max(16_384);
-                        self.worker_pool
-                            .par_chunks_mut(&mut self.curr_pixels, chunk, |chunk_idx, dst| {
-                                color_slice(dst, chunk_idx * chunk);
-                            });
-                    } else {
-                        color_slice(&mut self.curr_pixels, 0);
-                    }
-                    self.pixels_dirty = false;
-                    return;
-                }
-                _ => {}
-            }
-        }
-
-        let color_slice = |dst: &mut [TrueColor], base: usize| {
-            for (i, out) in dst.iter_mut().enumerate() {
-                let idx = base + i;
-                let a = aux_active.then(|| aux.get(idx));
-                *out = color_sample(palette, samples[idx], a, &coloring, max_iterations, wrapped_phase);
-            }
-        };
-
-        if self.worker_pool.num_threads() > 1 && total >= 100_000 {
-            let chunk = (total / self.worker_pool.num_threads()).max(16_384);
-            self.worker_pool
-                .par_chunks_mut(&mut self.curr_pixels, chunk, |chunk_idx, dst| {
-                    color_slice(dst, chunk_idx * chunk);
-                });
-        } else {
-            color_slice(&mut self.curr_pixels, 0);
-        }
+        Colorizer::new(
+            &self.palette,
+            self.coloring,
+            self.palette_phase,
+            self.spec.max_iterations,
+        )
+        .color_all(
+            &self.curr_samples,
+            &self.curr_aux,
+            0,
+            &mut self.curr_pixels,
+            &self.worker_pool,
+        );
         self.pixels_dirty = false;
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn resolve_dirty_lines_inner(
-        width: usize,
-        height: usize,
-        samples: &[FractalSample],
-        aux: &SampleAux,
-        palette: &TrueColorPalette,
-        coloring: ColoringSpec,
-        palette_phase: f32,
-        max_iterations: u32,
-        dirty_rows: &[bool],
-        dirty_cols: &[bool],
-        x_needs: &[bool],
-        y_needs: &[bool],
-        curr_pixels: &mut [TrueColor],
-        worker_pool: &WorkerPool,
-    ) {
-        let aux_active = aux.is_active();
-        let wrapped_phase = palette_phase.rem_euclid(palette.cycle_len() as f32);
-        let fast = coloring.is_fast_path();
-        let smooth = coloring.out_mode == OutColorMode::Smooth;
-        let discrete_zero_phase = fast && !smooth && wrapped_phase == 0.0;
-
-        let color_one = |idx: usize| -> TrueColor {
-            if discrete_zero_phase {
-                let s = samples[idx];
-                if s.is_interior() {
-                    palette.interior()
-                } else {
-                    palette.exterior(s.iter)
-                }
-            } else if fast {
-                palette.color_of_prewrapped(samples[idx], smooth, wrapped_phase)
-            } else {
-                let a = aux_active.then(|| aux.get(idx));
-                color_sample(palette, samples[idx], a, &coloring, max_iterations, wrapped_phase)
-            }
-        };
-
-        let dirty_col_indices: Vec<usize> = (0..width)
-            .filter(|&x| dirty_cols[x] && !x_needs[x])
-            .collect();
-
-        if worker_pool.num_threads() > 1 && width * height >= 200_000 {
-            let num_bands = (worker_pool.num_threads() * 2).min(height).max(1);
-            let rows_per_band = height.div_ceil(num_bands);
-            let band_len = rows_per_band * width;
-            worker_pool.par_chunks_mut(curr_pixels, band_len, |band_idx, dst_band| {
-                let y_start = band_idx * rows_per_band;
-                for (local_y, dst_row) in dst_band.chunks_exact_mut(width).enumerate() {
-                    let y = y_start + local_y;
-                    if y_needs[y] {
-                        continue;
-                    }
-                    let row_off = y * width;
-                    if dirty_rows[y] {
-                        for (x, out) in dst_row.iter_mut().enumerate() {
-                            if !x_needs[x] {
-                                *out = color_one(row_off + x);
-                            }
-                        }
-                    } else {
-                        for &x in &dirty_col_indices {
-                            dst_row[x] = color_one(row_off + x);
-                        }
-                    }
-                }
-            });
-        } else {
-            for y in 0..height {
-                if y_needs[y] {
-                    continue;
-                }
-                let row_off = y * width;
-                let dst_row = &mut curr_pixels[row_off..row_off + width];
-                if dirty_rows[y] {
-                    for (x, out) in dst_row.iter_mut().enumerate() {
-                        if !x_needs[x] {
-                            *out = color_one(row_off + x);
-                        }
-                    }
-                } else {
-                    for &x in &dirty_col_indices {
-                        dst_row[x] = color_one(row_off + x);
-                    }
-                }
-            }
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn resolve_row_range_inner(
-        width: usize,
-        height: usize,
-        start_row: usize,
-        end_row: usize,
-        samples: &[FractalSample],
-        aux: &SampleAux,
-        palette: &TrueColorPalette,
-        coloring: ColoringSpec,
-        palette_phase: f32,
-        max_iterations: u32,
-        curr_pixels: &mut [TrueColor],
-        worker_pool: &WorkerPool,
-    ) {
-        let end_row = end_row.min(height);
-        if start_row >= end_row {
-            return;
-        }
-        let aux_active = aux.is_active();
-        let wrapped_phase = palette_phase.rem_euclid(palette.cycle_len() as f32);
-        let fast = coloring.is_fast_path();
-        let smooth = coloring.out_mode == OutColorMode::Smooth;
-        let discrete_zero_phase = fast && !smooth && wrapped_phase == 0.0;
-        let slice = &mut curr_pixels[start_row * width..end_row * width];
-        let base_off = start_row * width;
-
-        let color_slice = |dst: &mut [TrueColor], off: usize| {
-            if discrete_zero_phase {
-                for (i, out) in dst.iter_mut().enumerate() {
-                    let s = samples[off + i];
-                    *out = if s.is_interior() {
-                        palette.interior()
-                    } else {
-                        palette.exterior(s.iter)
-                    };
-                }
-            } else if fast {
-                for (i, out) in dst.iter_mut().enumerate() {
-                    *out = palette.color_of_prewrapped(samples[off + i], smooth, wrapped_phase);
-                }
-            } else {
-                for (i, out) in dst.iter_mut().enumerate() {
-                    let idx = off + i;
-                    let a = aux_active.then(|| aux.get(idx));
-                    *out = color_sample(
-                        palette,
-                        samples[idx],
-                        a,
-                        &coloring,
-                        max_iterations,
-                        wrapped_phase,
-                    );
-                }
-            }
-        };
-
-        if worker_pool.num_threads() > 1 && slice.len() >= 100_000 {
-            let chunk = (slice.len() / worker_pool.num_threads()).max(16_384);
-            worker_pool.par_chunks_mut(slice, chunk, |chunk_idx, dst| {
-                color_slice(dst, base_off + chunk_idx * chunk);
-            });
-        } else {
-            color_slice(slice, base_off);
-        }
     }
 
     fn choose_guess_range(&self, use_perturbation: bool) -> usize {
@@ -1103,18 +771,7 @@ impl ZoomEngine {
 
     pub fn set_spec(&mut self, spec: FractalSpec) {
         if spec.requires_full_reset_from(&self.spec) {
-            self.needs_full_reset = true;
-            self.cooperative_reset = None;
-            self.needs_settled_reset = false;
-            self.has_valid_frame = false;
-            self.pending_iter_increase = false;
-            self.refine_next_row = 0;
-            self.prev_ref_exhausted = false;
-            self.prev_orbit_degraded = false;
-            self.ema_frame_ms = 0.0;
-            self.keyframes.clear();
-            self.cached_orbit = None;
-            self.orbit_worker.cancel_in_flight();
+            self.forget_orbit_and_frames();
         }
         self.spec = spec;
     }
@@ -1123,18 +780,7 @@ impl ZoomEngine {
         if self.spec.max_iterations != config.max_iterations
             || self.spec.bailout_sq != config.bailout_radius_sq
         {
-            self.needs_full_reset = true;
-            self.cooperative_reset = None;
-            self.needs_settled_reset = false;
-            self.has_valid_frame = false;
-            self.pending_iter_increase = false;
-            self.refine_next_row = 0;
-            self.prev_ref_exhausted = false;
-            self.prev_orbit_degraded = false;
-            self.ema_frame_ms = 0.0;
-            self.keyframes.clear();
-            self.cached_orbit = None;
-            self.orbit_worker.cancel_in_flight();
+            self.forget_orbit_and_frames();
         }
         self.spec.max_iterations = config.max_iterations;
         self.spec.bailout_sq = config.bailout_radius_sq;
@@ -1145,16 +791,7 @@ impl ZoomEngine {
         let clamped = max_iterations.max(1);
         if self.spec.max_iterations != clamped {
             self.spec.max_iterations = clamped;
-            self.needs_full_reset = true;
-            self.cooperative_reset = None;
-            self.needs_settled_reset = false;
-            self.has_valid_frame = false;
-            self.pending_iter_increase = false;
-            self.refine_next_row = 0;
-            self.prev_ref_exhausted = false;
-            self.prev_orbit_degraded = false;
-            self.ema_frame_ms = 0.0;
-            self.keyframes.clear();
+            self.forget_frames();
             self.orbit_worker.cancel_in_flight();
         }
     }
@@ -1192,26 +829,84 @@ impl ZoomEngine {
     pub fn has_pending_work(&self) -> bool {
         self.cooperative_reset.is_some()
             || self.orbit_worker.is_in_flight()
-            || self.pending_iter_increase
+            || self.needs_better_frame()
+    }
+
+    /// Whether the last frame has pixels that a later pass should improve, because the iteration
+    /// limit rose or the reference orbit was too short or too far away.
+    fn needs_better_frame(&self) -> bool {
+        self.pending_iter_increase
             || self.prev_ref_exhausted
             || self.prev_orbit_degraded
             || self.needs_settled_reset
     }
 
-    pub fn invalidate(&mut self) {
-        self.pixel_generation = self.pixel_generation.wrapping_add(1);
+    /// Makes the next pass draw every pixel again.
+    fn drop_frame(&mut self) {
         self.needs_full_reset = true;
         self.cooperative_reset = None;
-        self.needs_settled_reset = false;
         self.has_valid_frame = false;
+    }
+
+    /// Drops the frame, and with it the refinement that was running on it.
+    fn restart_frame(&mut self) {
+        self.drop_frame();
         self.pending_iter_increase = false;
         self.refine_next_row = 0;
+    }
+
+    /// Restarts and drops everything known about earlier frames. The reference orbit stays.
+    fn forget_frames(&mut self) {
+        self.restart_frame();
+        self.needs_settled_reset = false;
         self.prev_ref_exhausted = false;
         self.prev_orbit_degraded = false;
         self.ema_frame_ms = 0.0;
         self.keyframes.clear();
+    }
+
+    fn forget_orbit_and_frames(&mut self) {
+        self.forget_frames();
         self.cached_orbit = None;
         self.orbit_worker.cancel_in_flight();
+    }
+
+    /// Call after getting a new reference orbit. If the last frame suffered from the old one, it
+    /// is drawn again: at once, or when the view comes to rest if `interactive`.
+    fn redraw_after_weak_orbit(&mut self, interactive: bool) {
+        if self.prev_ref_exhausted || self.prev_orbit_degraded {
+            if !interactive {
+                self.drop_frame();
+            }
+            self.needs_settled_reset = interactive;
+        }
+        self.prev_ref_exhausted = false;
+        self.prev_orbit_degraded = false;
+    }
+
+    /// Keeps a finished frame for zooming back out, and updates the average frame time.
+    fn finish_frame(&mut self, rect: &ComplexRect, incomplete: bool, started: Instant) {
+        if !incomplete && !self.needs_better_frame() {
+            self.keyframes.maybe_record(
+                rect,
+                &self.x_plan.coords,
+                &self.y_plan.coords,
+                &self.curr_samples,
+                &self.curr_aux,
+                self.spec.max_iterations,
+            );
+        }
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        self.ema_frame_ms = if self.ema_frame_ms == 0.0 {
+            elapsed_ms
+        } else {
+            self.ema_frame_ms * 0.75 + elapsed_ms * 0.25
+        };
+    }
+
+    pub fn invalidate(&mut self) {
+        self.pixel_generation = self.pixel_generation.wrapping_add(1);
+        self.forget_orbit_and_frames();
     }
 
     pub fn resize(&mut self, width: usize, height: usize) {
@@ -1246,16 +941,7 @@ impl ZoomEngine {
         self.shifted_y_offsets.resize(height, 0.0);
         self.x_plan.resize(width);
         self.y_plan.resize(height);
-        self.keyframes.clear();
-        self.needs_full_reset = true;
-        self.cooperative_reset = None;
-        self.needs_settled_reset = false;
-        self.has_valid_frame = false;
-        self.pending_iter_increase = false;
-        self.refine_next_row = 0;
-        self.prev_ref_exhausted = false;
-        self.prev_orbit_degraded = false;
-        self.ema_frame_ms = 0.0;
+        self.forget_frames();
     }
 
     pub fn x_plan(&self) -> &AxisPlan {
@@ -1279,18 +965,7 @@ impl ZoomEngine {
         if let Some(new_orbit) = self.orbit_worker.try_recv() {
             self.cooperative_reset = None;
             self.cached_orbit = Some(new_orbit);
-            if self.prev_ref_exhausted || self.prev_orbit_degraded {
-                if interactive {
-                    self.needs_settled_reset = true;
-                } else {
-                    self.needs_full_reset = true;
-                    self.cooperative_reset = None;
-                    self.has_valid_frame = false;
-                    self.needs_settled_reset = false;
-                }
-                self.prev_ref_exhausted = false;
-                self.prev_orbit_degraded = false;
-            }
+            self.redraw_after_weak_orbit(interactive);
         }
 
         let max_iter = self.spec.max_iterations;
@@ -1299,11 +974,6 @@ impl ZoomEngine {
         let pf = self.spec.perturb_formula()
             .unwrap_or_default();
         let is_julia = self.spec.mode.is_julia();
-        let pert_scale = if rect.half_width < RESCALE_SPAN_THRESHOLD {
-            rect.half_width.max(1e-260)
-        } else {
-            1.0
-        };
 
         if let Some(ref mut orbit) = self.cached_orbit {
             let dx = orbit.c_re.sub_to_f64(&rect.origin_x);
@@ -1331,17 +1001,20 @@ impl ZoomEngine {
                 if !self.orbit_worker.is_in_flight() {
                     if in_range && good_prec && !good_iter && !orbit.escaped {
                         let clone = orbit.clone_without_bla();
-                        self.orbit_worker.submit_extend(clone, max_iter, bailout_sq);
-                    } else if !in_range || !good_prec || !survived {
-                        self.orbit_worker.submit_compute_best(
-                            pf,
-                            self.spec.mode.clone(),
-                            rect.clone(),
-                            max_iter,
+                        self.orbit_worker.submit(OrbitJob::Extend {
+                            orbit: Box::new(clone),
+                            max_iterations: max_iter,
                             bailout_sq,
-                            pert_scale,
-                            self.exact_rotation_rad,
-                        );
+                        });
+                    } else if !in_range || !good_prec || !survived {
+                        self.orbit_worker.submit(OrbitJob::ComputeBest {
+                            formula: pf,
+                            mode: self.spec.mode.clone(),
+                            rect: Box::new(rect.clone()),
+                            max_iterations: max_iter,
+                            bailout_sq,
+                            rotation_rad: self.exact_rotation_rad,
+                        });
                     }
                 }
                 return (dx, dy);
@@ -1353,13 +1026,7 @@ impl ZoomEngine {
                 if let Some(orbit) = self.cached_orbit.as_mut() {
                     orbit.extend(max_iter, bailout_sq);
                 }
-                if self.prev_ref_exhausted || self.prev_orbit_degraded {
-                    self.needs_full_reset = true;
-                    self.cooperative_reset = None;
-                    self.has_valid_frame = false;
-                    self.prev_ref_exhausted = false;
-                    self.prev_orbit_degraded = false;
-                }
+                self.redraw_after_weak_orbit(false);
                 return (dx, dy);
             }
         }
@@ -1372,23 +1039,28 @@ impl ZoomEngine {
             rect,
             max_iter,
             bailout_sq,
-            pert_scale,
             self.exact_rotation_rad,
-        );
+            None,
+        )
+        .expect("nothing cancels this");
         self.cached_orbit = Some(best_orbit);
-        if self.prev_ref_exhausted || self.prev_orbit_degraded {
-            if interactive {
-                self.needs_settled_reset = true;
-            } else {
-                self.needs_full_reset = true;
-                self.cooperative_reset = None;
-                self.has_valid_frame = false;
-                self.needs_settled_reset = false;
-            }
-        }
-        self.prev_ref_exhausted = false;
-        self.prev_orbit_degraded = false;
+        self.redraw_after_weak_orbit(interactive);
         (best_dx, best_dy)
+    }
+
+    /// Asks for the orbit of the pixel that needed most of it, unless another is on its way.
+    fn request_deeper_orbit(&mut self, rect: &ComplexRect, (dx, dy): (f64, f64)) {
+        if !self.orbit_worker.is_in_flight() {
+            self.orbit_worker.submit(OrbitJob::Compute {
+                formula: self.spec.perturb_formula().unwrap_or_default(),
+                mode: self.spec.mode.clone(),
+                c_re: rect.origin_x.add_f64(dx),
+                c_im: rect.origin_y.add_f64(dy),
+                max_iterations: self.spec.max_iterations,
+                bailout_sq: self.spec.bailout_sq,
+            });
+        }
+        self.prev_ref_exhausted = true;
     }
 
     fn save_frame_state(&mut self, rect: &ComplexRect) {
@@ -1401,47 +1073,38 @@ impl ZoomEngine {
         self.has_valid_frame = true;
     }
 
+    /// Calculates every pixel, by tracing boundaries or, if the coloring needs auxiliary data,
+    /// one by one. If the reference orbit was too short for a pixel, starts over with an orbit
+    /// at that pixel, up to twice. With `recompute_first`, the first orbit is replaced too.
     #[allow(clippy::too_many_arguments)]
-    fn render_btrace_with_retry(
+    fn render_full_with_retry(
         &mut self,
         rect: &ComplexRect,
         use_perturbation: bool,
         use_periodicity: bool,
         periodicity_tolerance: f64,
         exact_center_y: bool,
-        pert_scale: f64,
-        start_dx: f64,
-        start_dy: f64,
+        mut orbit_offset: (f64, f64),
         recompute_first: bool,
         cancel: Option<&AtomicBool>,
         stats: &mut FrameStats,
-    ) -> (usize, usize, usize, bool) {
-        let origin_x_f64 = rect.origin_x.to_f64();
-        let origin_y_f64 = rect.origin_y.to_f64();
-        let mut cur_dx = start_dx;
-        let mut cur_dy = start_dy;
-        let mut total_eval = 0usize;
-        let mut last_fill = 0usize;
-        let mut last_mirrored = 0usize;
-        let mut was_cancelled = false;
+    ) -> FullPass {
+        let (width, height) = (self.width, self.height);
+        let mut pass = FullPass::default();
 
         for attempt in 0..3 {
             if recompute_first || attempt > 0 {
-                let new_cx = rect.origin_x.add_f64(cur_dx);
-                let new_cy = rect.origin_y.add_f64(cur_dy);
-                let pf = self.spec.perturb_formula()
-                    .unwrap_or_default();
                 self.orbit_worker.cancel_in_flight();
                 let Some(deeper) = ReferenceOrbit::compute_for_formula(
-                    pf,
+                    self.spec.perturb_formula().unwrap_or_default(),
                     &self.spec.mode,
-                    &new_cx,
-                    &new_cy,
+                    &rect.origin_x.add_f64(orbit_offset.0),
+                    &rect.origin_y.add_f64(orbit_offset.1),
                     self.spec.max_iterations,
                     self.spec.bailout_sq,
                     cancel,
                 ) else {
-                    was_cancelled = true;
+                    pass.cancelled = true;
                     break;
                 };
                 stats.ref_orbit_len = deeper.len();
@@ -1450,188 +1113,83 @@ impl ZoomEngine {
 
             let orbit_escaped = self.cached_orbit.as_ref().is_some_and(|o| o.escaped);
             let tracker = ExhaustionTracker::new();
-            let exhaustion_opt = (use_perturbation && orbit_escaped).then_some(&tracker);
             let evaluator = build_pixel_evaluator(
                 use_perturbation,
                 &self.spec,
                 periodicity_tolerance,
-                origin_x_f64,
-                origin_y_f64,
+                rect,
                 self.cached_orbit.as_ref(),
-                cur_dx,
-                cur_dy,
-                pert_scale,
-                exhaustion_opt,
+                orbit_offset,
+                (use_perturbation && orbit_escaped).then_some(&tracker),
                 self.exact_rotation_rad,
             );
 
-            let (ev, fill, mir, cxl) = render_boundary_trace_parallel(
-                self.width,
-                self.height,
-                &self.x_plan.coords,
-                &self.y_plan.coords,
-                exact_center_y,
-                &evaluator,
-                use_periodicity,
-                &mut self.curr_samples,
-                &mut self.btrace_scratch,
-                &self.worker_pool,
-                cancel,
-            );
-            total_eval += ev;
-            last_fill = fill;
-            last_mirrored = mir;
-            if cxl {
-                was_cancelled = true;
+            if self.coloring.needs_aux() {
+                let ctx = RenderPassCtx {
+                    width,
+                    height,
+                    guess_range: 0,
+                    use_periodicity,
+                    need_dist_est: self.coloring.needs_dist_est(),
+                    pixel_step: rect.pixel_step(width),
+                    max_iterations: self.spec.max_iterations,
+                    pool: &self.worker_pool,
+                    evaluator: &evaluator,
+                    cancel,
+                };
+                let all_columns: Vec<usize> = (0..width).collect();
+                calculate_aux_rows(
+                    ctx,
+                    0..height,
+                    |_| !ctx.is_cancelled(),
+                    &all_columns,
+                    &self.x_plan.coords,
+                    &self.y_plan.coords,
+                    &mut self.curr_samples,
+                    &mut self.curr_aux,
+                );
+                pass.evaluated += width * height;
+                pass.cancelled = cancel.is_some_and(|c| c.load(Ordering::Relaxed));
+            } else {
+                let (evaluated, filled, mirrored, cancelled) = render_boundary_trace_parallel(
+                    width,
+                    height,
+                    &self.x_plan.coords,
+                    &self.y_plan.coords,
+                    exact_center_y,
+                    &evaluator,
+                    use_periodicity,
+                    &mut self.curr_samples,
+                    &mut self.btrace_scratch,
+                    &self.worker_pool,
+                    cancel,
+                );
+                pass.evaluated += evaluated;
+                pass.filled = filled;
+                pass.mirrored_rows = mirrored;
+                pass.cancelled = cancelled;
+            }
+            if pass.cancelled {
                 break;
             }
 
-            if let Some((next_dx, next_dy)) = tracker.take() {
-                if attempt < 2 {
-                    cur_dx = next_dx;
-                    cur_dy = next_dy;
-                    continue;
+            match tracker.take() {
+                Some(offset) if attempt < 2 => orbit_offset = offset,
+                deeper_pixel => {
+                    self.prev_ref_exhausted = deeper_pixel.is_some();
+                    break;
                 }
-                self.prev_ref_exhausted = true;
-            } else {
-                self.prev_ref_exhausted = false;
             }
-            break;
         }
 
-        (total_eval, last_fill, last_mirrored, was_cancelled)
+        pass
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn render_full_aux_with_retry(
-        &mut self,
-        rect: &ComplexRect,
-        use_perturbation: bool,
-        use_periodicity: bool,
-        periodicity_tolerance: f64,
-        pert_scale: f64,
-        start_dx: f64,
-        start_dy: f64,
-        recompute_first: bool,
-        cancel: Option<&AtomicBool>,
-        stats: &mut FrameStats,
-    ) -> (usize, bool) {
-        let origin_x_f64 = rect.origin_x.to_f64();
-        let origin_y_f64 = rect.origin_y.to_f64();
-        let width = self.width;
-        let height = self.height;
-        let mut cur_dx = start_dx;
-        let mut cur_dy = start_dy;
-        let mut total_eval = 0usize;
-        let mut was_cancelled = false;
-
-        let need_de = self.coloring.needs_dist_est();
-        let pixel_step = rect.pixel_step(self.width);
-        for attempt in 0..3 {
-            if recompute_first || attempt > 0 {
-                let new_cx = rect.origin_x.add_f64(cur_dx);
-                let new_cy = rect.origin_y.add_f64(cur_dy);
-                let pf = self.spec.perturb_formula()
-                    .unwrap_or_default();
-                self.orbit_worker.cancel_in_flight();
-                let Some(deeper) = ReferenceOrbit::compute_for_formula(
-                    pf,
-                    &self.spec.mode,
-                    &new_cx,
-                    &new_cy,
-                    self.spec.max_iterations,
-                    self.spec.bailout_sq,
-                    cancel,
-                ) else {
-                    was_cancelled = true;
-                    break;
-                };
-                stats.ref_orbit_len = deeper.len();
-                self.cached_orbit = Some(deeper);
-            }
-
-            let orbit_escaped = self.cached_orbit.as_ref().is_some_and(|o| o.escaped);
-            let tracker = ExhaustionTracker::new();
-            let exhaustion_opt = (use_perturbation && orbit_escaped).then_some(&tracker);
-            let evaluator = build_pixel_evaluator(
-                use_perturbation,
-                &self.spec,
-                periodicity_tolerance,
-                origin_x_f64,
-                origin_y_f64,
-                self.cached_orbit.as_ref(),
-                cur_dx,
-                cur_dy,
-                pert_scale,
-                exhaustion_opt,
-                self.exact_rotation_rad,
-            );
-
-            let x_coords = &self.x_plan.coords;
-            let y_coords = &self.y_plan.coords;
-            self.worker_pool.par_samples_and_aux_mut(
-                &mut self.curr_samples,
-                &mut self.curr_aux,
-                0,
-                height,
-                width,
-                |row_idx, row_out, aux_row_opt| {
-                    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                        return;
-                    }
-                    let dy = y_coords[row_idx];
-                    if let Some(mut aux_row) = aux_row_opt {
-                        if need_de {
-                            for x in 0..width {
-                                let (s, a) = evaluator.evaluate_sample_with_de(
-                                    x_coords[x],
-                                    dy,
-                                    use_periodicity,
-                                    pixel_step,
-                                );
-                                row_out[x] = s;
-                                aux_row.set(x, a);
-                            }
-                        } else {
-                            evaluator.evaluate_row_with_aux(
-                                width,
-                                |x| x_coords[x],
-                                dy,
-                                use_periodicity,
-                                |x, (s, a)| {
-                                    row_out[x] = s;
-                                    aux_row.set(x, a);
-                                },
-                            );
-                        }
-                    } else {
-                        for x in 0..width {
-                            row_out[x] =
-                                evaluator.evaluate_sample(x_coords[x], dy, use_periodicity);
-                        }
-                    }
-                },
-            );
-            total_eval += width * height;
-            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                was_cancelled = true;
-                break;
-            }
-
-            if let Some((next_dx, next_dy)) = tracker.take() {
-                if attempt < 2 {
-                    cur_dx = next_dx;
-                    cur_dy = next_dy;
-                    continue;
-                }
-                self.prev_ref_exhausted = true;
-            } else {
-                self.prev_ref_exhausted = false;
-            }
-            break;
-        }
-
-        (total_eval, was_cancelled)
+    /// Whether a view is too deep for `f64`, or perturbation was asked for.
+    fn uses_perturbation(&self, rect: &ComplexRect) -> bool {
+        self.spec.supports_perturbation()
+            && (self.force_perturbation
+                || rect.pixel_step(self.width) < PERTURBATION_PIXEL_STEP_THRESHOLD)
     }
 
     fn effective_periodicity(
@@ -1742,8 +1300,7 @@ impl ZoomEngine {
         }
 
         let pixel_step = rect.pixel_step(width);
-        let use_perturbation = self.spec.supports_perturbation()
-            && (self.force_perturbation || pixel_step < PERTURBATION_PIXEL_STEP_THRESHOLD);
+        let use_perturbation = self.uses_perturbation(&rect);
         let (use_periodicity, periodicity_tolerance) =
             self.effective_periodicity(&rect, width, height, use_perturbation);
 
@@ -1769,22 +1326,13 @@ impl ZoomEngine {
             (0.0, 0.0)
         };
         if time_budget.is_none() && self.needs_settled_reset {
-            self.needs_full_reset = true;
-            self.cooperative_reset = None;
-            self.has_valid_frame = false;
+            self.drop_frame();
             self.needs_settled_reset = false;
         }
-
-        let pert_scale = if rect.half_width < RESCALE_SPAN_THRESHOLD {
-            rect.half_width.max(1e-260)
-        } else {
-            1.0
-        };
 
         // Declarative geometric symmetry rules from FractalSpec.
         // Disabled whenever auxiliary coloring or exact analytic rotation is active because
         // signed `(z_re, z_im)` and rotated axes break axis-aligned symmetry mirroring.
-        let origin_x_f64 = rect.origin_x.to_f64();
         let sym = self.spec.symmetry();
         let sym_disabled = aux_active || self.exact_rotation_rad != 0.0;
         let x_sym_offset = if sym_disabled {
@@ -1805,80 +1353,39 @@ impl ZoomEngine {
 
         // === FAST FULL-FRAME RESET (BOUNDARY TRACE OR PARALLEL 4-WIDE SIMD) ===
         if self.needs_full_reset {
-            let x_step = rect.width() / width as f64;
-            let y_step = rect.height() / height as f64;
-            for x in 0..width {
-                self.x_plan.coords[x] = -rect.half_width + x as f64 * x_step;
-                self.x_plan.source_index[x] = x;
-                self.x_plan.needs_calc[x] = false;
-                self.x_plan.needs_pixels[x] = false;
-                self.x_plan.mirror_source[x] = NONE_SLOT;
-                self.x_plan.mirror_target[x] = NONE_SLOT;
-            }
-            for y in 0..height {
-                self.y_plan.coords[y] = -rect.half_height + y as f64 * y_step;
-                self.y_plan.source_index[y] = y;
-                self.y_plan.needs_calc[y] = false;
-                self.y_plan.needs_pixels[y] = false;
-                self.y_plan.mirror_source[y] = NONE_SLOT;
-                self.y_plan.mirror_target[y] = NONE_SLOT;
-            }
+            self.x_plan
+                .start_over(-rect.half_width, rect.width() / width as f64);
+            self.y_plan
+                .start_over(-rect.half_height, rect.height() / height as f64);
 
             let reset_cancelled;
-            if aux_active {
-                let (total_eval, cxl) = self.render_full_aux_with_retry(
-                    &rect,
-                    use_perturbation,
-                    use_periodicity,
-                    periodicity_tolerance,
-                    pert_scale,
-                    ref_dx,
-                    ref_dy,
-                    false,
-                    cancel,
-                    &mut stats,
-                );
-                stats.pixels_evaluated = total_eval;
-                stats.pixels_solid_guessed = 0;
-                stats.rows_mirrored = 0;
-                stats.rows_calculated = height;
-                stats.cols_calculated = width;
-                stats.used_btrace = false;
-                reset_cancelled = cxl;
-            } else if self.spec.supports_btrace() {
-                let (total_eval, total_fill, total_mirrored, cxl) = self.render_btrace_with_retry(
+            if aux_active || self.spec.supports_btrace() {
+                let pass = self.render_full_with_retry(
                     &rect,
                     use_perturbation,
                     use_periodicity,
                     periodicity_tolerance,
                     exact_center_y,
-                    pert_scale,
-                    ref_dx,
-                    ref_dy,
+                    (ref_dx, ref_dy),
                     false,
                     cancel,
                     &mut stats,
                 );
-
-                stats.pixels_evaluated = total_eval;
-                stats.pixels_solid_guessed = total_fill;
-                stats.rows_mirrored = total_mirrored;
-                stats.rows_calculated = height - total_mirrored;
+                stats.pixels_evaluated = pass.evaluated;
+                stats.pixels_solid_guessed = pass.filled;
+                stats.rows_mirrored = pass.mirrored_rows;
+                stats.rows_calculated = height - pass.mirrored_rows;
                 stats.cols_calculated = width;
-                stats.used_btrace = true;
-                reset_cancelled = cxl;
+                stats.used_btrace = !aux_active;
+                reset_cancelled = pass.cancelled;
             } else {
-                let origin_y_f64 = rect.origin_y.to_f64();
                 let evaluator = build_pixel_evaluator(
                     use_perturbation,
                     &self.spec,
                     periodicity_tolerance,
-                    origin_x_f64,
-                    origin_y_f64,
+                    &rect,
                     self.cached_orbit.as_ref(),
-                    ref_dx,
-                    ref_dy,
-                    pert_scale,
+                    (ref_dx, ref_dy),
                     None,
                     self.exact_rotation_rad,
                 );
@@ -1927,9 +1434,7 @@ impl ZoomEngine {
             }
 
             if reset_cancelled {
-                self.needs_full_reset = true;
-                self.cooperative_reset = None;
-                self.has_valid_frame = false;
+                self.drop_frame();
                 stats.incomplete = true;
                 return stats;
             }
@@ -1937,27 +1442,7 @@ impl ZoomEngine {
             self.needs_settled_reset = false;
             self.save_frame_state(&rect);
             self.resolve_pixels();
-            if !stats.incomplete
-                && !self.pending_iter_increase
-                && !self.prev_ref_exhausted
-                && !self.prev_orbit_degraded
-                && !self.needs_settled_reset
-            {
-                self.keyframes.maybe_record(
-                    &rect,
-                    &self.x_plan.coords,
-                    &self.y_plan.coords,
-                    &self.curr_samples,
-                    &self.curr_aux,
-                    self.spec.max_iterations,
-                );
-            }
-            let elapsed_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
-            self.ema_frame_ms = if self.ema_frame_ms == 0.0 {
-                elapsed_ms
-            } else {
-                self.ema_frame_ms * 0.75 + elapsed_ms * 0.25
-            };
+            self.finish_frame(&rect, stats.incomplete, frame_start);
             return stats;
         }
 
@@ -1985,17 +1470,12 @@ impl ZoomEngine {
 
         // Express previous frame coordinates relative to the new frame's exact origin
         // (rotated into screen axes when exact analytic rotation is active).
-        let origin_shift_x = self.prev_origin_x.sub_to_f64(&rect.origin_x);
-        let origin_shift_y = self.prev_origin_y.sub_to_f64(&rect.origin_y);
-        let (shift_x, shift_y) = if self.exact_rotation_rad != 0.0 {
-            let (sin_a, cos_a) = self.exact_rotation_rad.sin_cos();
-            (
-                origin_shift_x * cos_a - origin_shift_y * sin_a,
-                origin_shift_x * sin_a + origin_shift_y * cos_a,
-            )
-        } else {
-            (origin_shift_x, origin_shift_y)
-        };
+        let (shift_x, shift_y) = origin_shift(
+            &self.prev_origin_x,
+            &self.prev_origin_y,
+            &rect,
+            self.exact_rotation_rad,
+        );
         for (dst, &src) in self
             .shifted_x_offsets
             .iter_mut()
@@ -2049,10 +1529,7 @@ impl ZoomEngine {
         // === ZERO-COPY IDENTITY FAST PATH ===
         if self.has_valid_frame
             && !stats.used_keyframe_cache
-            && !self.pending_iter_increase
-            && !self.prev_ref_exhausted
-            && !self.prev_orbit_degraded
-            && !self.needs_settled_reset
+            && !self.needs_better_frame()
             && stats.rows_calculated == 0
             && stats.cols_calculated == 0
             && mirrored_rows == 0
@@ -2076,15 +1553,17 @@ impl ZoomEngine {
         // For single-LUT discrete coloring at zero phase, sequential parallel resolve_pixels()
         // is faster than span-copying prev_pixels -> curr_pixels across 4K rows. Smooth,
         // phase-cycled, and non-fast-path coloring save 3-5 ms/frame via incremental reuse.
-        let wrapped_phase = self.palette_phase.rem_euclid(self.palette.cycle_len() as f32);
-        let discrete_zero_phase = self.coloring.is_fast_path()
-            && self.coloring.out_mode != OutColorMode::Smooth
-            && wrapped_phase == 0.0;
+        let colorizer = Colorizer::new(
+            &self.palette,
+            self.coloring,
+            self.palette_phase,
+            self.spec.max_iterations,
+        );
         let mut incremental_pixels = self.has_valid_frame
             && !self.pixels_dirty
             && !stats.used_keyframe_cache
             && !self.copy_spans.is_empty()
-            && !discrete_zero_phase
+            && !colorizer.is_lookup()
             && !(aux_active && self.coloring.needs_dist_est())
             && !self.y_plan.needs_calc.iter().all(|&d| d)
             && !self.x_plan.needs_calc.iter().all(|&d| d);
@@ -2099,19 +1578,38 @@ impl ZoomEngine {
         } else {
             1.0
         };
-        copy_reused_samples(
-            width,
-            &self.prev_samples,
-            &mut self.curr_samples,
-            &self.prev_aux,
-            &mut self.curr_aux,
-            incremental_pixels.then_some(self.prev_pixels.as_slice()),
-            incremental_pixels.then_some(self.curr_pixels.as_mut_slice()),
-            de_scale,
-            &self.y_plan,
-            &self.copy_spans,
-            &self.worker_pool,
-        );
+        if self.curr_aux.is_active() && self.prev_aux.is_active() {
+            copy_reused_with_aux(
+                width,
+                &self.prev_samples,
+                &mut self.curr_samples,
+                &self.prev_aux,
+                &mut self.curr_aux,
+                de_scale,
+                &self.y_plan,
+                &self.copy_spans,
+                &self.worker_pool,
+            );
+        } else {
+            copy_reused(
+                width,
+                &self.prev_samples,
+                &mut self.curr_samples,
+                &self.y_plan,
+                &self.copy_spans,
+                &self.worker_pool,
+            );
+        }
+        if incremental_pixels {
+            copy_reused(
+                width,
+                &self.prev_pixels,
+                &mut self.curr_pixels,
+                &self.y_plan,
+                &self.copy_spans,
+                &self.worker_pool,
+            );
+        }
 
         // === STEP 3: EVALUATE NEW ROWS & COLUMNS (SIMD + MULTITHREADED) ===
         let orbit_escaped = self.cached_orbit.as_ref().is_some_and(|o| o.escaped);
@@ -2122,17 +1620,13 @@ impl ZoomEngine {
             None
         };
 
-        let origin_y_f64 = rect.origin_y.to_f64();
         let evaluator = build_pixel_evaluator(
             use_perturbation,
             &self.spec,
             periodicity_tolerance,
-            origin_x_f64,
-            origin_y_f64,
+            &rect,
             self.cached_orbit.as_ref(),
-            ref_dx,
-            ref_dy,
-            pert_scale,
+            (ref_dx, ref_dy),
             exhaustion_opt,
             self.exact_rotation_rad,
         );
@@ -2173,37 +1667,30 @@ impl ZoomEngine {
         );
 
         if stats.incomplete && cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-            self.needs_full_reset = true;
-            self.cooperative_reset = None;
-            self.has_valid_frame = false;
+            self.drop_frame();
             return stats;
         }
 
         if incremental_pixels {
-            Self::resolve_dirty_lines_inner(
-                width,
-                height,
+            colorizer.color_new_lines(
                 &self.curr_samples,
                 &self.curr_aux,
-                &self.palette,
-                self.coloring,
-                self.palette_phase,
-                self.spec.max_iterations,
                 &self.dirty_rows,
                 &self.dirty_cols,
-                &self.x_plan.needs_pixels,
                 &self.y_plan.needs_pixels,
+                &self.x_plan.needs_pixels,
                 &mut self.curr_pixels,
                 &self.worker_pool,
             );
         }
 
         // === STEP 4: SYMMETRY MIRRORING ===
+        // Mirroring copies no aux data, because active aux coloring turns symmetry off above.
+        debug_assert!(!aux_active || (mirrored_rows == 0 && mirrored_cols == 0));
         if mirrored_rows > 0 {
             apply_row_symmetry(
                 width,
                 &mut self.curr_samples,
-                &mut self.curr_aux,
                 incremental_pixels.then_some(self.curr_pixels.as_mut_slice()),
                 &mut self.y_plan,
             );
@@ -2213,7 +1700,6 @@ impl ZoomEngine {
                 width,
                 height,
                 &mut self.curr_samples,
-                &mut self.curr_aux,
                 incremental_pixels.then_some(self.curr_pixels.as_mut_slice()),
                 &mut self.x_plan,
             );
@@ -2252,18 +1738,11 @@ impl ZoomEngine {
                 );
                 let refine_end = self.refine_next_row.min(height);
                 if incremental_pixels && refine_end > refine_start {
-                    Self::resolve_row_range_inner(
-                        width,
-                        height,
-                        refine_start,
-                        refine_end,
+                    colorizer.color_all(
                         &self.curr_samples,
                         &self.curr_aux,
-                        &self.palette,
-                        self.coloring,
-                        self.palette_phase,
-                        self.spec.max_iterations,
-                        &mut self.curr_pixels,
+                        refine_start * width,
+                        &mut self.curr_pixels[refine_start * width..refine_end * width],
                         &self.worker_pool,
                     );
                 }
@@ -2281,75 +1760,33 @@ impl ZoomEngine {
         // retry synchronously (up to 3 attempts) so the settled image is 100% glitch-free.
         if use_perturbation {
             if time_budget.is_some() {
-                if let Some((ex_dx, ex_dy)) = tracker.take() {
-                    if !self.orbit_worker.is_in_flight() {
-                        let new_cx = rect.origin_x.add_f64(ex_dx);
-                        let new_cy = rect.origin_y.add_f64(ex_dy);
-                        let pf = self.spec.perturb_formula()
-                            .unwrap_or_default();
-                        self.orbit_worker.submit_compute(
-                            pf,
-                            self.spec.mode.clone(),
-                            new_cx,
-                            new_cy,
-                            self.spec.max_iterations,
-                            self.spec.bailout_sq,
-                        );
-                    }
-                    self.prev_ref_exhausted = true;
+                if let Some(deepest) = tracker.take() {
+                    self.request_deeper_orbit(&rect, deepest);
                 } else if !stats.incomplete {
                     self.prev_ref_exhausted = false;
                 }
             } else if !stats.incomplete {
                 if let Some((ex_dx, ex_dy)) = tracker.take() {
                     incremental_pixels = false;
-                    if aux_active {
-                        let (ev, cxl) = self.render_full_aux_with_retry(
-                            &rect,
-                            true,
-                            false,
-                            0.0,
-                            pert_scale,
-                            ex_dx,
-                            ex_dy,
-                            true,
-                            cancel,
-                            &mut stats,
-                        );
-                        stats.pixels_evaluated += ev;
-                        stats.used_btrace = false;
-                        if cxl {
-                            self.needs_full_reset = true;
-                            self.cooperative_reset = None;
-                            self.has_valid_frame = false;
-                            stats.incomplete = true;
-                            return stats;
-                        }
-                    } else {
-                        let (ev, fill, mir, cxl) = self.render_btrace_with_retry(
-                            &rect,
-                            true,
-                            false,
-                            0.0,
-                            exact_center_y,
-                            pert_scale,
-                            ex_dx,
-                            ex_dy,
-                            true,
-                            cancel,
-                            &mut stats,
-                        );
-                        stats.pixels_evaluated += ev;
-                        stats.pixels_solid_guessed += fill;
-                        stats.rows_mirrored = mir;
-                        stats.used_btrace = true;
-                        if cxl {
-                            self.needs_full_reset = true;
-                            self.cooperative_reset = None;
-                            self.has_valid_frame = false;
-                            stats.incomplete = true;
-                            return stats;
-                        }
+                    let pass = self.render_full_with_retry(
+                        &rect,
+                        true,
+                        false,
+                        0.0,
+                        exact_center_y,
+                        (ex_dx, ex_dy),
+                        true,
+                        cancel,
+                        &mut stats,
+                    );
+                    stats.pixels_evaluated += pass.evaluated;
+                    stats.pixels_solid_guessed += pass.filled;
+                    stats.rows_mirrored = pass.mirrored_rows;
+                    stats.used_btrace = !aux_active;
+                    if pass.cancelled {
+                        self.drop_frame();
+                        stats.incomplete = true;
+                        return stats;
                     }
                 } else {
                     self.prev_ref_exhausted = false;
@@ -2370,9 +1807,7 @@ impl ZoomEngine {
                 &mut self.gap_spans,
             )
         {
-            self.needs_full_reset = true;
-            self.cooperative_reset = None;
-            self.has_valid_frame = false;
+            self.drop_frame();
             return stats;
         }
 
@@ -2385,74 +1820,52 @@ impl ZoomEngine {
             self.resolve_pixels();
         }
 
-        if !stats.incomplete
-            && !self.pending_iter_increase
-            && !self.prev_ref_exhausted
-            && !self.prev_orbit_degraded
-            && !self.needs_settled_reset
-        {
-            self.keyframes.maybe_record(
-                &rect,
-                &self.x_plan.coords,
-                &self.y_plan.coords,
-                &self.curr_samples,
-                &self.curr_aux,
-                self.spec.max_iterations,
-            );
-        }
-
-        let elapsed_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
-        self.ema_frame_ms = if self.ema_frame_ms == 0.0 {
-            elapsed_ms
-        } else {
-            self.ema_frame_ms * 0.75 + elapsed_ms * 0.25
-        };
+        self.finish_frame(&rect, stats.incomplete, frame_start);
 
         stats
     }
 }
 
+/// How far an older origin lies from that of `rect`, along the axes of the screen.
+fn origin_shift(x: &BigFixed, y: &BigFixed, rect: &ComplexRect, rotation_rad: f64) -> (f64, f64) {
+    let (dx, dy) = (x.sub_to_f64(&rect.origin_x), y.sub_to_f64(&rect.origin_y));
+    if rotation_rad == 0.0 {
+        return (dx, dy);
+    }
+    let (sin_a, cos_a) = rotation_rad.sin_cos();
+    (dx * cos_a - dy * sin_a, dx * sin_a + dy * cos_a)
+}
+
+/// Uses `orbit`, which lies at `orbit_offset` from the center of `rect`, only for perturbation.
 #[allow(clippy::too_many_arguments)]
 #[inline]
 fn build_pixel_evaluator<'a>(
     use_perturbation: bool,
     spec: &'a FractalSpec,
     periodicity_tolerance: f64,
-    origin_x: f64,
-    origin_y: f64,
+    rect: &ComplexRect,
     orbit: Option<&'a ReferenceOrbit>,
-    ref_dx: f64,
-    ref_dy: f64,
-    pert_scale: f64,
+    orbit_offset: (f64, f64),
     exhaustion: Option<&'a ExhaustionTracker>,
     exact_rotation_rad: f64,
 ) -> PixelEvaluator<'a> {
-    let base = if use_perturbation {
-        if let Some(orbit) = orbit {
-            PixelEvaluator::Perturbation(PerturbationEvaluator::new(
+    let base = match orbit {
+        Some(orbit) if use_perturbation => {
+            PixelEvaluator::perturbation(PerturbationEvaluator::new(
                 orbit,
-                ref_dx,
-                ref_dy,
-                pert_scale,
+                orbit_offset.0,
+                orbit_offset.1,
                 spec.max_iterations,
                 spec.bailout_sq,
                 exhaustion,
             ))
-        } else {
-            PixelEvaluator::Standard {
-                evaluator: FormulaEvaluator::from_spec(spec, periodicity_tolerance),
-                origin_x,
-                origin_y,
-                plane: spec.plane,
-            }
         }
-    } else {
-        PixelEvaluator::Standard {
-            evaluator: FormulaEvaluator::from_spec(spec, periodicity_tolerance),
-            origin_x,
-            origin_y,
-            plane: spec.plane,
-        }
+        _ => PixelEvaluator::standard(
+            FormulaEvaluator::from_spec(spec, periodicity_tolerance),
+            rect.origin_x.to_f64(),
+            rect.origin_y.to_f64(),
+            spec.plane,
+        ),
     };
     if exact_rotation_rad != 0.0 {
         base.rotated(exact_rotation_rad)

@@ -32,8 +32,9 @@
 
 use core::f64::consts::TAU;
 use core::mem::size_of;
+use core::ops::Range;
 
-use super::lut::{pack_rgb, TrueColor, TrueColorPalette};
+use super::lut::{pack_rgb, scale_channels, TrueColor, TrueColorPalette};
 use super::FractalSample;
 
 /// Compact per-pixel auxiliary orbit data returned only when `ColoringSpec::needs_aux()` is true.
@@ -118,12 +119,6 @@ impl SampleAux {
             * size_of::<f32>()
     }
 
-    /// Ensures the active planes (`z_re`, `z_im`, `c_re`, `c_im`) have exact length `len`,
-    /// keeping `dist_est` strictly unallocated (`0` bytes).
-    pub fn ensure_len(&mut self, len: usize) {
-        self.ensure_len_with_de(len, false);
-    }
-
     /// Ensures active planes have length `len`, allocating `dist_est` only when `need_de` is true.
     pub fn ensure_len_with_de(&mut self, len: usize, need_de: bool) {
         if self.z_re.len() != len {
@@ -188,17 +183,6 @@ impl SampleAux {
     }
 
     #[inline(always)]
-    pub fn copy_pixel(&mut self, dst: usize, src: usize) {
-        self.z_re[dst] = self.z_re[src];
-        self.z_im[dst] = self.z_im[src];
-        self.c_re[dst] = self.c_re[src];
-        self.c_im[dst] = self.c_im[src];
-        if !self.dist_est.is_empty() {
-            self.dist_est[dst] = self.dist_est[src];
-        }
-    }
-
-    #[inline(always)]
     pub fn copy_within_row(&mut self, src_start: usize, dst_start: usize, len: usize) {
         let src_end = src_start + len;
         self.z_re.copy_within(src_start..src_end, dst_start);
@@ -229,6 +213,31 @@ impl SampleAux {
     }
 }
 
+impl SampleAux {
+    /// The active planes from `range.start` to `range.end`.
+    pub fn row_mut(&mut self, range: Range<usize>) -> AuxRowMut<'_> {
+        AuxRowMut {
+            dist_est: (!self.dist_est.is_empty()).then(|| &mut self.dist_est[range.clone()]),
+            z_re: &mut self.z_re[range.clone()],
+            z_im: &mut self.z_im[range.clone()],
+            c_re: &mut self.c_re[range.clone()],
+            c_im: &mut self.c_im[range],
+        }
+    }
+
+    /// Sets all of `range` to `aux`.
+    pub fn fill(&mut self, range: Range<usize>, aux: AuxSample) {
+        let row = self.row_mut(range);
+        row.z_re.fill(aux.z_re);
+        row.z_im.fill(aux.z_im);
+        row.c_re.fill(aux.c_re);
+        row.c_im.fill(aux.c_im);
+        if let Some(dist_est) = row.dist_est {
+            dist_est.fill(aux.dist_est);
+        }
+    }
+}
+
 /// Mutable view of one row across the active [`SampleAux`] SoA planes.
 pub struct AuxRowMut<'a> {
     pub z_re: &'a mut [f32],
@@ -248,11 +257,6 @@ impl<'a> AuxRowMut<'a> {
         if let Some(ref mut de) = self.dist_est {
             de[x] = aux.dist_est;
         }
-    }
-
-    #[inline(always)]
-    pub fn copy_span_from(&mut self, dst_x: usize, src: &SampleAux, src_idx: usize, len: usize) {
-        self.copy_span_from_scaled(dst_x, src, src_idx, len, 1.0);
     }
 
     #[inline(always)]
@@ -366,11 +370,8 @@ impl OutColorMode {
     }
 
     pub fn from_shortname(name: &str) -> Option<Self> {
-        let lower = name.trim().to_ascii_lowercase();
-        Self::ALL
-            .iter()
-            .copied()
-            .find(|m| m.shortname() == lower)
+        let name = name.trim().to_ascii_lowercase();
+        Self::ALL.into_iter().find(|m| m.shortname() == name)
     }
 
     /// Returns `true` if this mode requires per-pixel final orbit coordinates in [`SampleAux`].
@@ -381,8 +382,7 @@ impl OutColorMode {
 
     #[inline]
     pub fn next(self) -> Self {
-        let idx = Self::ALL.iter().position(|&m| m == self).unwrap_or(0);
-        Self::ALL[(idx + 1) % Self::ALL.len()]
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
     }
 }
 
@@ -453,11 +453,8 @@ impl InColorMode {
     }
 
     pub fn from_shortname(name: &str) -> Option<Self> {
-        let lower = name.trim().to_ascii_lowercase();
-        Self::ALL
-            .iter()
-            .copied()
-            .find(|m| m.shortname() == lower)
+        let name = name.trim().to_ascii_lowercase();
+        Self::ALL.into_iter().find(|m| m.shortname() == name)
     }
 
     #[inline(always)]
@@ -467,8 +464,7 @@ impl InColorMode {
 
     #[inline]
     pub fn next(self) -> Self {
-        let idx = Self::ALL.iter().position(|&m| m == self).unwrap_or(0);
-        Self::ALL[(idx + 1) % Self::ALL.len()]
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
     }
 }
 
@@ -512,22 +508,7 @@ impl TrueColorMode {
 
     #[inline]
     pub const fn index(self) -> usize {
-        match self {
-            Self::Black => 0,
-            Self::ReImSinReSqAngle => 1,
-            Self::SinReSinImSinSq => 2,
-            Self::Hsv => 3,
-            Self::Hsv2 => 4,
-            Self::CosAbs => 5,
-            Self::AbsSquares => 6,
-            Self::ReImReSqImSq => 7,
-            Self::AbsProducts => 8,
-            Self::AbsDiffCSqr => 9,
-            Self::Angles => 10,
-            Self::Disabled => 11,
-            Self::SimpleRed => 12,
-            Self::SimpleBlue => 13,
-        }
+        self as usize
     }
 
     #[inline]
@@ -665,27 +646,25 @@ fn finite_cos(v: f64) -> f64 {
     }
 }
 
+/// `hsv_to_rgb` from XaoS's `palette.cpp`. Colors can exceed 255 if `v` does.
 #[inline(always)]
-fn hsv_to_rgb_i32(h: i32, s: i32, v: i32) -> (i32, i32, i32) {
-    let s = s.clamp(0, 256);
-    let v = v.clamp(0, 255);
+pub(super) fn hsv_to_rgb(h: i32, s: i32, v: i32) -> [i32; 3] {
     if s == 0 {
-        return (v, v, v);
+        return [v; 3];
     }
-    let h = h.rem_euclid(256);
-    let hue = h * 6;
+    let hue = h.rem_euclid(256) * 6;
     let f = hue & 255;
     let p = v * (256 - s) / 256;
     let q = (v * (256 - (s * f) / 256)) >> 8;
     let t = (v * (256 * 256 - s * (256 - f))) >> 16;
 
     match hue / 256 {
-        0 => (v, t, p),
-        1 => (q, v, p),
-        2 => (p, v, t),
-        3 => (p, q, v),
-        4 => (t, p, v),
-        _ => (v, p, q),
+        0 => [v, t, p],
+        1 => [q, v, p],
+        2 => [p, v, t],
+        3 => [p, q, v],
+        4 => [t, p, v],
+        _ => [v, p, q],
     }
 }
 
@@ -753,25 +732,19 @@ fn eval_truecolor(
         }
         TrueColorMode::Hsv => {
             let freq = if inset { 50.0 } else { 1.0 };
-            let (hr, hg, hb) = hsv_to_rgb_i32(
+            [r, g, b] = hsv_to_rgb(
                 finite_to_i32(zre.atan2(zim) * 256.0 / core::f64::consts::PI),
-                finite_to_i32((finite_sin(zre * freq) + 1.0) * 128.0),
-                finite_to_i32((finite_sin(zim * freq) + 1.0) * 128.0),
+                finite_to_i32((finite_sin(zre * freq) + 1.0) * 128.0).clamp(0, 256),
+                finite_to_i32((finite_sin(zim * freq) + 1.0) * 128.0).clamp(0, 255),
             );
-            r = hr;
-            g = hg;
-            b = hb;
         }
         TrueColorMode::Hsv2 => {
             let (f1, f2) = if inset { (0.1, 10.0) } else { (0.01, 0.3) };
-            let (hr, hg, hb) = hsv_to_rgb_i32(
+            [r, g, b] = hsv_to_rgb(
                 finite_to_i32(finite_sin((zre * zre + zim * zim) * f1) * 256.0),
-                finite_to_i32(finite_sin(zre.atan2(zim) * 10.0) * 128.0 + 128.0),
-                finite_to_i32(finite_sin((zre + zim) * f2) * 65.0 + 128.0),
+                finite_to_i32(finite_sin(zre.atan2(zim) * 10.0) * 128.0 + 128.0).clamp(0, 256),
+                finite_to_i32(finite_sin((zre + zim) * f2) * 65.0 + 128.0).clamp(0, 255),
             );
-            r = hr;
-            g = hg;
-            b = hb;
         }
         TrueColorMode::CosAbs => {
             let freq = if inset { 10.0 } else { 1.0 };
@@ -930,13 +903,36 @@ fn decomposition_position(a: AuxSample) -> f64 {
     ((a.z_re as f64).atan2(a.z_im as f64) / TAU + 0.75) * (20_000.0 / 256.0)
 }
 
-/// Matches XaoS 4.x `SMOOTHOUTPUT`: `log(iter) * (size - 1) / log(maxiter * 256) + 1`, with both
-/// counts in 1/256, then `>> 8`, so a palette of 65,533 entries spans about 256 of them.
+/// Palette position of the `smooth log` mode in a palette with `cycle` outside entries.
+///
+/// `xaos_log` matches XaoS 4.x `SMOOTHOUTPUT`: `log(iter) * (size - 1) / log(maxiter * 256) + 1`,
+/// with both counts in 1/256, then `>> 8`, so a palette of 65,533 entries spans about 256 of them.
 #[inline(always)]
-fn xaos_smooth_log_position(raw: f64, max_iterations: f64, cycle: f64) -> f64 {
-    let raw_fp = (raw * 256.0).max(1.0);
-    let max_fp = (max_iterations * 256.0).max(2.0);
-    (raw_fp.ln() * cycle / max_fp.ln() + 1.0) / 256.0
+fn smooth_log_position(
+    sample: FractalSample,
+    max_iterations: u32,
+    cycle: f64,
+    xaos_log: bool,
+) -> f64 {
+    let raw = (sample.iter as f64 + sample.smooth_frac as f64).max(0.0);
+    let max = max_iterations.max(1) as f64;
+    if xaos_log {
+        let raw_fp = (raw * 256.0).max(1.0);
+        let max_fp = (max * 256.0).max(2.0);
+        (raw_fp.ln() * cycle / max_fp.ln() + 1.0) / 256.0
+    } else {
+        (raw + 1.0).ln() * cycle / (max + 1.0).ln().max(1e-6)
+    }
+}
+
+/// Whether a mode that counts some points down from the limit does so for this one.
+#[inline(always)]
+fn is_reflected(mode: OutColorMode, a: AuxSample) -> bool {
+    match mode {
+        OutColorMode::BinaryDecomposition => a.z_im > 0.0,
+        OutColorMode::Biomorphs => a.z_im.abs() < 2.0 || a.z_re.abs() < 2.0,
+        _ => false,
+    }
 }
 
 /// The palette entry XaoS draws a point with, for filters that work on entries, not on colors.
@@ -986,21 +982,16 @@ pub fn palette_position(
         };
     }
     let iter = sample.iter;
-    let reflected = max_iterations as f64 - iter as f64;
     match coloring.out_mode {
         OutColorMode::Iter | OutColorMode::DistanceEst => (1 + iter % cycle) as f64,
         OutColorMode::Smooth => wrap(iter as f64 + sample.smooth_frac as f64),
-        OutColorMode::SmoothLog => {
-            let raw = (iter as f64 + sample.smooth_frac as f64).max(0.0);
-            let max_it = max_iterations.max(1) as f64;
-            wrap(if xaos_log {
-                xaos_smooth_log_position(raw, max_it, cycle as f64)
-            } else {
-                (raw + 1.0).ln() * cycle as f64 / (max_it + 1.0).ln().max(1e-6)
-            })
-        }
-        OutColorMode::BinaryDecomposition if a.z_im > 0.0 => wrap(reflected),
-        OutColorMode::Biomorphs if a.z_im.abs() < 2.0 || a.z_re.abs() < 2.0 => wrap(reflected),
+        OutColorMode::SmoothLog => wrap(smooth_log_position(
+            sample,
+            max_iterations,
+            cycle as f64,
+            xaos_log,
+        )),
+        mode if is_reflected(mode, a) => wrap(max_iterations as f64 - iter as f64),
         OutColorMode::BinaryDecomposition | OutColorMode::Biomorphs => (1 + iter % cycle) as f64,
         OutColorMode::Potential => wrap(potential_position(a, iter)),
         OutColorMode::ColorDecomposition => wrap(decomposition_position(a)),
@@ -1047,16 +1038,10 @@ pub fn color_sample(
         OutColorMode::Iter => palette_discrete(palette, iter as i64, wrapped_phase),
         OutColorMode::Smooth => palette.color_of_prewrapped(sample, true, wrapped_phase),
         OutColorMode::SmoothLog => {
-            let max_it = max_iterations.max(1) as f64;
-            let raw = (iter as f64 + sample.smooth_frac as f64).max(0.0);
+            let xaos_log = palette.uses_xaos_65k_scaling();
             let cycle = palette.cycle_len() as f64;
-            let pos = if palette.uses_xaos_65k_scaling() {
-                xaos_smooth_log_position(raw, max_it, cycle) as f32
-            } else {
-                let denom = (max_it + 1.0).ln().max(1e-6);
-                ((raw + 1.0).ln() * cycle / denom) as f32
-            };
-            palette_continuous(palette, pos, wrapped_phase)
+            let pos = smooth_log_position(sample, max_iterations, cycle, xaos_log);
+            palette_continuous(palette, pos as f32, wrapped_phase)
         }
         OutColorMode::IterPlusReal
         | OutColorMode::IterPlusImag
@@ -1071,18 +1056,8 @@ pub fn color_sample(
             };
             palette_continuous(palette, pos, wrapped_phase)
         }
-        OutColorMode::BinaryDecomposition => {
-            let a = aux.unwrap_or_default();
-            let idx = if a.z_im > 0.0 {
-                max_iterations as i64 - iter as i64
-            } else {
-                iter as i64
-            };
-            palette_discrete(palette, idx, wrapped_phase)
-        }
-        OutColorMode::Biomorphs => {
-            let a = aux.unwrap_or_default();
-            let idx = if a.z_im.abs() < 2.0 || a.z_re.abs() < 2.0 {
+        OutColorMode::BinaryDecomposition | OutColorMode::Biomorphs => {
+            let idx = if is_reflected(coloring.out_mode, aux.unwrap_or_default()) {
                 max_iterations as i64 - iter as i64
             } else {
                 iter as i64
@@ -1110,10 +1085,7 @@ pub fn color_sample(
         if let Some(a) = aux {
             if a.dist_est >= 0.0 && a.dist_est.is_finite() {
                 let edge = 0.12 + 0.88 * (a.dist_est * 0.65).clamp(0.0, 1.0).powf(0.45);
-                let r = (((base_rgb >> 16) & 0xFF) as f32 * edge).round().clamp(0.0, 255.0) as u8;
-                let g = (((base_rgb >> 8) & 0xFF) as f32 * edge).round().clamp(0.0, 255.0) as u8;
-                let b = ((base_rgb & 0xFF) as f32 * edge).round().clamp(0.0, 255.0) as u8;
-                return pack_rgb(r, g, b);
+                return scale_channels(base_rgb, |v| v * edge);
             }
         }
     }

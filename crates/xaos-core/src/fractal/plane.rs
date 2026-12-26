@@ -137,40 +137,6 @@ impl PlaneTransform {
         };
         (out.0.is_finite() && out.1.is_finite()).then_some(out)
     }
-
-    /// Applies this plane transform to 4 lanes in lockstep.
-    ///
-    /// Invalid lanes (non-finite inputs or poles) yield `(0.0, 0.0)` with `valid[lane] = false`
-    /// so downstream 4-wide SIMD kernels never process `NaN` or `Inf`.
-    #[inline]
-    pub fn apply_4(self, x: [f64; 4], y: [f64; 4]) -> ([f64; 4], [f64; 4], [bool; 4]) {
-        let mut out_x = [0.0; 4];
-        let mut out_y = [0.0; 4];
-        let mut valid = [false; 4];
-
-        match self {
-            Self::Mu => {
-                for i in 0..4 {
-                    if x[i].is_finite() && y[i].is_finite() {
-                        out_x[i] = x[i];
-                        out_y[i] = y[i];
-                        valid[i] = true;
-                    }
-                }
-            }
-            _ => {
-                for i in 0..4 {
-                    if let Some((px, py)) = self.apply(x[i], y[i]) {
-                        out_x[i] = px;
-                        out_y[i] = py;
-                        valid[i] = true;
-                    }
-                }
-            }
-        }
-
-        (out_x, out_y, valid)
-    }
 }
 
 #[inline(always)]
@@ -265,29 +231,6 @@ mod tests {
         // 1/(mu - 1.40115) in XaoS plane.cpp case 6 is (1/z) - 1.40115.
         let (x, y) = PlaneTransform::InvMuMinusFeigenbaum.apply(1.0, 0.0).unwrap();
         assert!(approx(x, 1.0 - FEIGENBAUM_POINT, 1e-14) && approx(y, 0.0, 1e-14));
-    }
-
-    #[test]
-    fn plane_apply_4_matches_scalar_apply_lane_for_lane() {
-        let xs = [0.0, 1e-20, 0.5, -1.25];
-        let ys = [0.0, -1e-20, 0.75, 0.25];
-        for plane in PlaneTransform::ALL {
-            let (ox, oy, valid) = plane.apply_4(xs, ys);
-            for lane in 0..4 {
-                match plane.apply(xs[lane], ys[lane]) {
-                    Some((ex, ey)) => {
-                        assert!(valid[lane], "{plane:?} lane {lane} expected valid");
-                        assert_eq!(ox[lane], ex, "{plane:?} lane {lane} x mismatch");
-                        assert_eq!(oy[lane], ey, "{plane:?} lane {lane} y mismatch");
-                    }
-                    None => {
-                        assert!(!valid[lane], "{plane:?} lane {lane} expected invalid");
-                        assert_eq!(ox[lane], 0.0);
-                        assert_eq!(oy[lane], 0.0);
-                    }
-                }
-            }
-        }
     }
 
     #[test]

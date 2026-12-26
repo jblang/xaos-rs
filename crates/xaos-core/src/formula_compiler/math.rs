@@ -31,6 +31,7 @@ use core::f64::consts::{FRAC_PI_2, LN_10, LN_2, TAU};
 use super::ir::Function;
 use super::real::{self, Mask, Reals};
 use super::vm::Lanes;
+use crate::random::mix;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Complex {
@@ -628,14 +629,6 @@ pub(super) fn random(seed: u64, start: Complex, c: Complex, step: u32) -> f64 {
         h = mix(h ^ v.to_bits());
     }
     (h >> 11) as f64 / (1u64 << 53) as f64
-}
-
-/// The SplitMix64 output function.
-pub(super) fn mix(v: u64) -> u64 {
-    let v = v.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let v = (v ^ (v >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    let v = (v ^ (v >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    v ^ (v >> 31)
 }
 
 #[cfg(test)]

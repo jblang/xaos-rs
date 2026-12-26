@@ -33,8 +33,8 @@ use crate::formula_compiler::{exp_rest, limited, sin_cos_rests, Complex, Lanes, 
 use crate::palette::{AuxSample, FractalSample};
 
 use super::bla::PerturbFormula;
-use super::kernels::distance_in_pixels;
-use super::orbit::ReferenceOrbit;
+use crate::fractal::kernels::distance_in_pixels;
+use super::reference_orbit::ReferenceOrbit;
 use super::perturbation::{diffabs, PerturbationEvaluator};
 use super::user_jumps::{FoldJump, JumpTable};
 
@@ -1298,7 +1298,6 @@ mod tests {
             None,
         )
         .unwrap();
-        let scale = if span < 1e-130 { span } else { 1.0 };
         let user = orbit.user.as_ref().unwrap();
         let largest = user.jumps.largest_dz.max(user.fold_jumps.largest_dz);
         assert!(span > 1e-10 || largest > span, "{formula:?} has no jumps");
@@ -1307,7 +1306,7 @@ mod tests {
         user.jumps = JumpTable::default();
         user.fold_jumps = JumpTable::default();
         let [jumps, steps] = [&orbit, &without_jumps].map(|orbit| {
-            PerturbationEvaluator::new(orbit, rx, ry, scale, max_iterations, bailout_sq, None)
+            PerturbationEvaluator::new(orbit, rx, ry, max_iterations, bailout_sq, None)
         });
         let mut kinds: Vec<u32> = grid.iter().map(|p| p.2).collect();
         kinds.sort_unstable();
@@ -2007,7 +2006,7 @@ mod tests {
                         None,
                     )
                     .unwrap();
-                    let pixels = PerturbationEvaluator::new(&orbit, rx, ry, 1.0, MAX, 100.0, None);
+                    let pixels = PerturbationEvaluator::new(&orbit, rx, ry, MAX, 100.0, None);
                     let (mut wrong, mut longer) = (0, 0);
                     for &(dx, dy, expected) in &grid {
                         if expected > count {
@@ -2052,7 +2051,7 @@ mod tests {
             .unwrap();
             let user = orbit.user.as_ref().unwrap();
             assert_eq!(user.cycle.map(|cycle| cycle.period), period);
-            let pixels = PerturbationEvaluator::new(&orbit, rx, ry, 1.0, MAX, 100.0, None);
+            let pixels = PerturbationEvaluator::new(&orbit, rx, ry, MAX, 100.0, None);
             let at = |k: i32| (f64::from(k) - 7.63) / 16.0 * span;
             let (mut inside, mut stable) = (0, 0);
             for row in 0..16 {
@@ -2236,7 +2235,7 @@ mod tests {
             )
             .unwrap();
             let user = orbit.user.as_ref().unwrap();
-            let evaluator = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 1.0, 300, 16.0, None);
+            let evaluator = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 300, 16.0, None);
             let mut counts = std::collections::BTreeSet::new();
             // In the small view most pixels jump, each lane from its own place.
             for i in 0..512 {
@@ -2357,7 +2356,7 @@ mod tests {
             by_user.user.as_mut().unwrap().fold_jumps = Default::default();
             built_in.real_bla = Default::default();
             let [by_user, built_in] = [&by_user, &built_in].map(|orbit| {
-                let pixels = PerturbationEvaluator::new(orbit, 0.0, 0.0, 1.0, 1000, 100.0, None);
+                let pixels = PerturbationEvaluator::new(orbit, 0.0, 0.0, 1000, 100.0, None);
                 let at = |k: i32| (f64::from(k) - 15.7) / 32.0 * span;
                 (0..1024)
                     .map(|i| pixels.evaluate_iterations(at(i % 32), at(i / 32)).0)
@@ -2475,8 +2474,7 @@ mod tests {
             )
             .unwrap();
             let trace = |orbit: &ReferenceOrbit, bailout_sq| {
-                let evaluator =
-                    PerturbationEvaluator::new(orbit, 0.0, 0.0, 1.0, 5000, bailout_sq, None);
+                let evaluator = PerturbationEvaluator::new(orbit, 0.0, 0.0, 5000, bailout_sq, None);
                 let user = orbit.user.as_ref().unwrap();
                 (0..256)
                     .map(|i| {
@@ -2487,8 +2485,7 @@ mod tests {
             };
             // Four pixels at once must give the same bits.
             for (bailout_sq, max) in [(16.0, 5000), (5.0, 5000), (16.0, 90)] {
-                let evaluator =
-                    PerturbationEvaluator::new(&orbit, 0.0, 0.0, 1.0, max, bailout_sq, None);
+                let evaluator = PerturbationEvaluator::new(&orbit, 0.0, 0.0, max, bailout_sq, None);
                 let user = orbit.user.as_ref().unwrap();
                 for i in 0..64 {
                     let at = |k: i32| (f64::from(k) - 7.63) / 16.0 * span;

@@ -54,7 +54,7 @@ A field that changes the mapping between screen and complex plane, such as rotat
 
 - Every formula has scalar, four-lane and auxiliary versions. They must return the same iteration counts.
 - In lane loops, write escape tests as `!(r2 < bailout)` so `NaN` counts as escaped. Use a `NaN`-propagating maximum when combining lanes.
-- Perturbation switches between unscaled and rescaled arithmetic in both directions. Carry the loop state across each switch, including `hit_exhausted`, `de_overflow` and `de_exp2`.
+- Perturbation hands points from four lanes to two and to one. Carry the loop state along, including `hit_exhausted`.
 - Don't relax `PERTURBATION_PIXEL_STEP_THRESHOLD` or the BLA validity radii for speed. Read the [rejected approximations](plans/perturbation-and-hidpi-performance.md#evaluated-and-intentionally-rejected-approximations) first.
 - Coloring that needs orbit data must opt in to `SampleAux`. Default coloring must not allocate it.
 
@@ -89,9 +89,9 @@ Start with a similar feature and follow it through the [module map](architecture
 
 ### Add a built-in formula
 
-1. Trace `Mandel3` in [the registry](../crates/xaos-core/src/fractal/mod.rs) and [kernels](../crates/xaos-core/src/fractal/kernels). Add the ID to `FormulaId::ALL` and choose a stable short name, which saved scenes depend on. Implement scalar, four-lane and auxiliary evaluation.
+1. Trace `Mandel3` in [the registry](../crates/xaos-core/src/fractal/builtin.rs) and [kernels](../crates/xaos-core/src/fractal/kernels). Add the ID to `FormulaId::ALL` and choose a stable short name, which saved scenes depend on. Implement scalar, four-lane and auxiliary evaluation.
 2. Check symmetry, orbit tracing, Julia behavior and thumbnail rendering. Enable perturbation only with matching reference, delta and BLA support.
-3. Extend [fractal tests](../crates/xaos-core/src/fractal/tests.rs) with independent reference points. Run `./dev test fractal::tests`, then open the formula in the gallery and round-trip a saved scene.
+3. Extend [fractal tests](../crates/xaos-core/src/fractal/tests) with independent reference points. Run `./dev test fractal::tests`, then open the formula in the gallery and round-trip a saved scene.
 4. Add its equation and capability row to the [formula reference](formulas.md), and update the formula count wherever it appears.
 
 ### Add a setting that affects the image
@@ -103,7 +103,7 @@ Start with a similar feature and follow it through the [module map](architecture
 
 ### Add a filter
 
-1. Trace `Emboss` through [filters/mod.rs](../crates/xaos-core/src/filters/mod.rs). Decide whether it reads fractal samples (`SampleFilter`) or finished pixels (`ImageFilter`). Add its `FilterId`, configuration and place in the pipeline order.
+1. Trace `Emboss` through [filters/mod.rs](../crates/xaos-core/src/filters/mod.rs). Decide whether it reads fractal samples (`apply_samples`) or finished pixels (the arms of `apply_image_stage`). Add its `FilterId`, configuration and place in the pipeline order.
 2. Store it in scenes and URLs, and add the Effects controls, command and script name.
 3. Add it to [tiled.rs](../crates/xaos-desktop/src/export/tiled.rs) separately, because export applies filters to tiles itself. A filter that reads neighbors needs enough halo. One that depends on position needs absolute coordinates. One that spans rows or columns needs its own strip layout.
 4. Run `./dev test filters` and the export tests. Extend the tests that compare different tile sizes.
@@ -177,9 +177,9 @@ What the main tasks cover:
 - `lint` runs strict Clippy on the workspace and the optional formats. `web-check` does the same for WASM and for the GUI built with only the `gui` feature.
 - `smoke` uses the release CLI in a temporary folder to evaluate JavaScript, round-trip a PNG scene and restore a missing animation frame.
 
-Both `check` and `lint` should pass. One zoom timing benchmark is ignored on purpose. Run it with `./dev test --release benchmark_800x600 -- --ignored --nocapture`.
+Both `check` and `lint` should pass. Benchmarks are ignored on purpose. One times zooming. Run that one with `./dev test --release benchmark_800x600 -- --ignored --nocapture`. Another compares four-lane with single-point speed for each formula: `./dev cargo test --release -p xaos-core --lib four_lane_speed -- --ignored --nocapture`.
 
-Unit tests sit next to the code they cover. The largest suites are [fractal/tests.rs](../crates/xaos-core/src/fractal/tests.rs), for lane parity, `BigFixed` references and BLA, and [zoom/tests.rs](../crates/xaos-core/src/zoom/tests.rs), for sample reuse and scheduling. Export has [integration tests](../crates/xaos-desktop/tests/export.rs). Prefer fixed inputs and ready-made results over sleeps.
+Unit tests sit next to the code they cover. The largest suites are [fractal/tests](../crates/xaos-core/src/fractal/tests), for lane parity, `BigFixed` references and BLA, and [zoom/tests.rs](../crates/xaos-core/src/zoom/tests.rs), for sample reuse and scheduling. Export has [integration tests](../crates/xaos-desktop/tests/export.rs). Prefer fixed inputs and ready-made results over sleeps.
 
 [CI](../.github/workflows/ci.yml) runs `check` and `lint` on Linux, macOS and Windows, and `smoke`, `web-check` and `web-build` on Linux, for pull requests and pushes to `main`. It calls the same `./dev` tasks, so change a check in `dev`, not in the workflow. Actions are pinned by commit.
 
@@ -194,7 +194,7 @@ Run the same release workloads on the same idle machine before and after a chang
 | Perturbation and BLA at `1e-40` | Both |
 | Continuous zoom, with reuse and solid-guess percentages | Both |
 | 4K zoom and 4K packing | `full` |
-| Rescaled perturbation at `1e-180`, and Burning Ship perturbation | `full` |
+| Perturbation at `1e-180`, and Burning Ship perturbation | `full` |
 | Auxiliary data with distance estimation, and the filter stack | `full` |
 | `BigFixed` orbit throughput at `1e-220` | `full` |
 

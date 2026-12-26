@@ -154,7 +154,7 @@ These came from the review and are recorded nowhere else. "Not found" means a se
 
 | Finding | Evidence | Where it gets settled |
 | --- | --- | --- |
-| The `1e-250` depth limit has no render test for built-in formulas | Tests in `fractal/tests.rs` compare with exact arithmetic at `1e-200`. Nothing deeper was found on `main`. The formula branch tests user formulas at `1e-250` | The perturbation walkthrough in the guided review |
+| The `1e-250` depth limit has no render test for built-in formulas | Tests in `fractal/tests/mod.rs` compare with exact arithmetic at `1e-200`. Nothing deeper was found on `main`. The formula branch tests user formulas at `1e-250` | The perturbation walkthrough in the guided review |
 | No test compares the export renderer with the interactive engine on one scene | Not found. Export has its own evaluation path | A new test, when export is reviewed |
 | No test compares images with the original XaoS | Not found on `main`. The formula branch records one manual comparison with XaoS 4.3.8 | Decide whether "parity" should be tested or reworded |
 | The worker pool has not run under a tool that detects undefined behavior | No record of Miri or a similar tool | The worker pool walkthrough in the guided review |

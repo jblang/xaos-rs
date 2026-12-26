@@ -235,7 +235,7 @@ struct Rng(u64);
 
 impl Rng {
     fn below(&mut self, n: usize) -> usize {
-        self.0 = math::mix(self.0);
+        self.0 = crate::random::mix(self.0);
         (self.0 % n as u64) as usize
     }
 
@@ -601,9 +601,6 @@ fn formulas_that_may_not_mirror_are_refused() {
 
 #[test]
 fn reports_properties_that_other_stages_rely_on() {
-    assert!(compile("z^2+c").ir().is_holomorphic());
-    assert!(compile("sin(z)/c+re(i+2)").ir().is_holomorphic());
-    assert!(!compile("re(z)+c").ir().is_holomorphic());
     assert!(compile("z^2+c").supports_periodicity());
     for text in ["z+p", "z*n", "z+rand(1)"] {
         assert!(!compile(text).supports_periodicity(), "{text}");

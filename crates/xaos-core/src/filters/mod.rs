@@ -16,7 +16,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Two-stage composable image filter pipeline (`SampleFilter` → `resolve_pixels` → `ImageFilter`)
+//! Two-stage composable image filter pipeline (samples → `resolve_pixels` → images)
 //! with bidirectional pointer coordinate mapping, overscanned/analytic rotation, and
 //! dynamic interactive resolution scaling.
 
@@ -48,6 +48,15 @@ pub use starfield::StarfieldFilter;
 pub use stereogram::StereogramFilter;
 pub use threed::ThreeDFilter;
 
+/// `value`, or `default` if it is infinite or not a number.
+fn finite_or(value: f32, default: f32) -> f32 {
+    if value.is_finite() {
+        value
+    } else {
+        default
+    }
+}
+
 /// Identifier for every filter in the pipeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FilterId {
@@ -74,44 +83,6 @@ impl FilterId {
         Self::Rotate,
         Self::DynamicRes,
     ];
-
-    #[inline]
-    pub const fn shortname(self) -> &'static str {
-        match self {
-            Self::Edge => "edge",
-            Self::Emboss => "emboss",
-            Self::ThreeD => "3d",
-            Self::Stereogram => "stereogram",
-            Self::Starfield => "starfield",
-            Self::Antialias => "antialias",
-            Self::MotionBlur => "blur",
-            Self::Rotate => "rotate",
-            Self::DynamicRes => "dynres",
-        }
-    }
-
-    #[inline]
-    pub const fn display_name(self) -> &'static str {
-        match self {
-            Self::Edge => "Edge Detection",
-            Self::Emboss => "Emboss",
-            Self::ThreeD => "Pseudo-3D",
-            Self::Stereogram => "SIRDS Stereogram",
-            Self::Starfield => "Starfield",
-            Self::Antialias => "Antialiasing",
-            Self::MotionBlur => "Motion Blur",
-            Self::Rotate => "Rotation",
-            Self::DynamicRes => "Dynamic Resolution",
-        }
-    }
-
-    pub fn from_shortname(name: &str) -> Option<Self> {
-        let lower = name.trim().to_ascii_lowercase();
-        Self::ALL
-            .iter()
-            .copied()
-            .find(|id| id.shortname() == lower)
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -448,6 +419,28 @@ pub struct SampleBufferView<'a> {
 }
 
 impl<'a> SampleBufferView<'a> {
+    /// Number of points, if there are any and `pixels` has room for them.
+    fn len_within(&self, pixels: &[TrueColor]) -> Option<usize> {
+        let len = self.width.checked_mul(self.height)?;
+        (len > 0 && self.samples.len() >= len && pixels.len() >= len).then_some(len)
+    }
+
+    /// `given`, or the heights computed into `own` if it is missing or too short.
+    fn log_heights<'b>(
+        &self,
+        given: Option<&'b [f32]>,
+        own: &'b mut Vec<f32>,
+        pool: &WorkerPool,
+    ) -> &'b [f32] {
+        let len = self.width * self.height;
+        given
+            .filter(|heights| heights.len() >= len)
+            .unwrap_or_else(|| {
+                compute_log_height_plane(self, own, pool);
+                own
+            })
+    }
+
     #[inline(always)]
     pub fn interior_color(&self) -> TrueColor {
         self.palette.interior()
@@ -520,32 +513,6 @@ impl<'a> SampleBufferView<'a> {
     }
 }
 
-/// Stage-1 filter operating directly on continuous [`FractalSample`] values before/during shading.
-pub trait SampleFilter: Send + Sync {
-    fn id(&self) -> FilterId;
-    fn apply_samples(
-        &self,
-        src: &SampleBufferView<'_>,
-        pixels: &mut [TrueColor],
-        scratch: &mut Vec<TrueColor>,
-        pool: &WorkerPool,
-    );
-}
-
-/// Stage-2 filter operating on packed `0x00RRGGBB` truecolor framebuffers after `resolve_pixels`.
-pub trait ImageFilter: Send {
-    fn id(&self) -> FilterId;
-    fn apply_image(
-        &mut self,
-        width: usize,
-        height: usize,
-        src: &[TrueColor],
-        dst: &mut [TrueColor],
-        pool: &WorkerPool,
-    );
-    fn reset(&mut self) {}
-}
-
 /// Exact bidirectional coordinate mapping describing active overscan rotation,
 /// exact analytic rotation, and dynamic resolution scaling for the current frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -615,12 +582,10 @@ impl CoordMapping {
         };
         let (rw, rh) = dynamic_res::render_dimensions(base_w, base_h, div);
         let threed_sin_elev = if config.threed.enabled {
-            let elev = if config.threed.elevation_deg.is_finite() {
-                config.threed.elevation_deg
-            } else {
-                35.0
-            };
-            elev.clamp(10.0, 80.0).to_radians().sin() as f64
+            finite_or(config.threed.elevation_deg, 35.0)
+                .clamp(10.0, 80.0)
+                .to_radians()
+                .sin() as f64
         } else {
             1.0
         };
@@ -870,11 +835,6 @@ impl FilterPipeline {
         &self.config
     }
 
-    #[inline]
-    pub fn config_mut(&mut self) -> &mut FilterConfig {
-        &mut self.config
-    }
-
     pub fn set_config(&mut self, mut config: FilterConfig) {
         if config.threed.enabled {
             config.stereogram.enabled = false;
@@ -953,7 +913,7 @@ impl FilterPipeline {
         };
 
         if need_edge {
-            EdgeFilter(self.config.edge).apply_samples_with_heights(
+            EdgeFilter(self.config.edge).apply_samples(
                 view,
                 log_heights,
                 pixels,
@@ -971,15 +931,10 @@ impl FilterPipeline {
             );
         }
         if self.config.starfield.enabled {
-            StarfieldFilter(self.config.starfield).apply_samples(
-                view,
-                pixels,
-                &mut self.scratch,
-                pool,
-            );
+            StarfieldFilter(self.config.starfield).apply_samples(view, pixels, pool, (0, 0));
         }
         if need_threed {
-            ThreeDFilter(self.config.threed).apply_samples_with_heights(
+            ThreeDFilter(self.config.threed).apply_samples(
                 view,
                 log_heights,
                 pixels,
@@ -987,12 +942,7 @@ impl FilterPipeline {
                 pool,
             );
         } else if self.config.stereogram.enabled {
-            StereogramFilter(self.config.stereogram).apply_samples(
-                view,
-                pixels,
-                &mut self.scratch,
-                pool,
-            );
+            StereogramFilter(self.config.stereogram).apply_samples(view, pixels, pool);
         }
     }
 
@@ -1020,19 +970,8 @@ impl FilterPipeline {
     /// 2. Sample-space filters (`Edge`, `Emboss`, `Starfield`, `ThreeD`/`Stereogram`)
     /// 3. Geometric image stage (`Rotate` bilinear/bicubic + `DynamicRes` upscale)
     /// 4. Temporal `MotionBlur`
-    pub fn apply_full_frame(
-        &mut self,
-        engine: &ZoomEngine,
-        rect: &ComplexRect,
-        interactive: bool,
-        mapping: CoordMapping,
-        out_pixels: &mut [TrueColor],
-    ) -> AntialiasStats {
-        self.apply_full_frame_dt(engine, rect, interactive, mapping, 1.0 / 30.0, out_pixels)
-    }
-
-    /// Executes the full two-stage filter pipeline with explicit elapsed `dt_secs`
-    /// for time-based temporal motion blur convergence.
+    ///
+    /// `dt_secs` is the time since the last frame. It sets how far motion blur converges.
     pub fn apply_full_frame_dt(
         &mut self,
         engine: &ZoomEngine,
@@ -1153,7 +1092,6 @@ impl FilterPipeline {
         let mut render_buf = core::mem::take(&mut self.render_buf);
         self.apply_sample_stage(&view, &mut render_buf, pool);
         self.apply_image_stage(mapping, &render_buf, out_pixels, pool);
-        render_buf.truncate(r_len);
         self.render_buf = render_buf;
 
         if self.config.motion_blur.enabled {
@@ -1203,7 +1141,7 @@ impl FilterPipeline {
         if mapping.overscan_rotation_rad != 0.0 {
             let need_upscale = mapping.render_width != mapping.base_render_width
                 || mapping.render_height != mapping.base_render_height;
-            if need_upscale {
+            let (src, src_size): (&[TrueColor], _) = if need_upscale {
                 let base_len = mapping.base_render_width * mapping.base_render_height;
                 self.scratch.resize(base_len, 0);
                 dynamic_res::upscale_bilinear(
@@ -1215,52 +1153,20 @@ impl FilterPipeline {
                     &mut self.scratch,
                     pool,
                 );
-                match self.config.rotate.mode {
-                    RotateMode::FastBicubic => rotate::rotate_image_bicubic(
-                        mapping.base_render_width,
-                        mapping.base_render_height,
-                        &self.scratch,
-                        mapping.screen_width,
-                        mapping.screen_height,
-                        out_pixels,
-                        mapping.overscan_rotation_rad,
-                        pool,
-                    ),
-                    _ => rotate::rotate_image_bilinear(
-                        mapping.base_render_width,
-                        mapping.base_render_height,
-                        &self.scratch,
-                        mapping.screen_width,
-                        mapping.screen_height,
-                        out_pixels,
-                        mapping.overscan_rotation_rad,
-                        pool,
-                    ),
-                }
+                let size = (mapping.base_render_width, mapping.base_render_height);
+                (&self.scratch, size)
             } else {
-                match self.config.rotate.mode {
-                    RotateMode::FastBicubic => rotate::rotate_image_bicubic(
-                        mapping.render_width,
-                        mapping.render_height,
-                        render_pixels,
-                        mapping.screen_width,
-                        mapping.screen_height,
-                        out_pixels,
-                        mapping.overscan_rotation_rad,
-                        pool,
-                    ),
-                    _ => rotate::rotate_image_bilinear(
-                        mapping.render_width,
-                        mapping.render_height,
-                        render_pixels,
-                        mapping.screen_width,
-                        mapping.screen_height,
-                        out_pixels,
-                        mapping.overscan_rotation_rad,
-                        pool,
-                    ),
-                }
-            }
+                (render_pixels, (mapping.render_width, mapping.render_height))
+            };
+            rotate::rotate_image(
+                self.config.rotate.mode,
+                src,
+                src_size,
+                out_pixels,
+                (mapping.screen_width, mapping.screen_height),
+                mapping.overscan_rotation_rad,
+                pool,
+            );
         } else if mapping.render_width != mapping.screen_width
             || mapping.render_height != mapping.screen_height
         {
@@ -1406,21 +1312,69 @@ mod tests {
         let mut dst4 = vec![0u32; w * h];
 
         // Identity angle is exact.
-        rotate::rotate_image_bilinear(w, h, &src, w, h, &mut dst1, 0.0, &pool1);
+        rotate::rotate_image(
+            RotateMode::FastBilinear,
+            &src,
+            (w, h),
+            &mut dst1,
+            (w, h),
+            0.0,
+            &pool1,
+        );
         assert_eq!(dst1, src);
 
-        rotate::rotate_image_bicubic(w, h, &src, w, h, &mut dst1, 0.0, &pool1);
+        rotate::rotate_image(
+            RotateMode::FastBicubic,
+            &src,
+            (w, h),
+            &mut dst1,
+            (w, h),
+            0.0,
+            &pool1,
+        );
         assert_eq!(dst1, src);
 
         // 180-degree rotation maps top-left red to bottom-right and is thread-deterministic.
-        rotate::rotate_image_bilinear(w, h, &src, w, h, &mut dst1, PI, &pool1);
-        rotate::rotate_image_bilinear(w, h, &src, w, h, &mut dst4, PI, &pool4);
+        rotate::rotate_image(
+            RotateMode::FastBilinear,
+            &src,
+            (w, h),
+            &mut dst1,
+            (w, h),
+            PI,
+            &pool1,
+        );
+        rotate::rotate_image(
+            RotateMode::FastBilinear,
+            &src,
+            (w, h),
+            &mut dst4,
+            (w, h),
+            PI,
+            &pool4,
+        );
         assert_eq!(dst1, dst4);
         assert_eq!(dst1[(h - 8) * w + (w - 8)], pack_rgb(255, 0, 0));
         assert_eq!(dst1[8 * w + 8], pack_rgb(255, 255, 0));
 
-        rotate::rotate_image_bicubic(w, h, &src, w, h, &mut dst1, PI * 0.5, &pool1);
-        rotate::rotate_image_bicubic(w, h, &src, w, h, &mut dst4, PI * 0.5, &pool4);
+        rotate::rotate_image(
+            RotateMode::FastBicubic,
+            &src,
+            (w, h),
+            &mut dst1,
+            (w, h),
+            PI * 0.5,
+            &pool1,
+        );
+        rotate::rotate_image(
+            RotateMode::FastBicubic,
+            &src,
+            (w, h),
+            &mut dst4,
+            (w, h),
+            PI * 0.5,
+            &pool4,
+        );
         assert_eq!(dst1, dst4);
         assert!(dst1.iter().all(|&p| p <= 0x00FF_FFFF));
     }
@@ -1498,7 +1452,7 @@ mod tests {
         r_bi.half_height *= m.base_render_height as f64 / h as f64;
         let _ = e_bi.render_frame(r_bi.clone(), None);
         let mut out_bi = vec![0u32; w * h];
-        pipe.apply_full_frame(&e_bi, &r_bi, false, m, &mut out_bi);
+        pipe.apply_full_frame_dt(&e_bi, &r_bi, false, m, 1.0 / 30.0, &mut out_bi);
 
         let rect = vp.complex_rect(w, h);
         let mut e_ex = ZoomEngine::new(w, h, cfg, pal);
@@ -1586,75 +1540,44 @@ mod tests {
         let p4 = WorkerPool::new(4);
         let p8 = WorkerPool::new(8);
 
-        let mut cases: Vec<(&str, Box<dyn SampleFilter>)> = vec![
-            (
-                "edge_xaos1",
-                Box::new(EdgeFilter(EdgeConfig {
-                    enabled: true,
-                    mode: EdgeMode::Xaos1,
-                    strength: 1.0,
-                })),
-            ),
-            (
-                "edge_xaos2",
-                Box::new(EdgeFilter(EdgeConfig {
-                    enabled: true,
-                    mode: EdgeMode::Xaos2,
-                    strength: 1.0,
-                })),
-            ),
-            (
-                "edge_sobel",
-                Box::new(EdgeFilter(EdgeConfig {
-                    enabled: true,
-                    mode: EdgeMode::Sobel,
-                    strength: 1.2,
-                })),
-            ),
-            (
-                "emboss",
-                Box::new(EmbossFilter(EmbossConfig {
-                    enabled: true,
-                    angle_deg: 45.0,
-                    strength: 1.0,
-                })),
-            ),
-            (
-                "starfield",
-                Box::new(StarfieldFilter(StarfieldConfig {
-                    enabled: true,
-                    density: 0.05,
-                    seed: 42,
-                })),
-            ),
-            (
-                "threed",
-                Box::new(ThreeDFilter(ThreeDConfig {
-                    enabled: true,
-                    ..ThreeDConfig::default()
-                })),
-            ),
-            (
-                "stereogram",
-                Box::new(StereogramFilter(StereogramConfig {
-                    enabled: true,
-                    eye_separation_px: 36.0,
-                    depth_scale: 0.4,
-                    seed: 7,
-                })),
-            ),
-        ];
+        let edge = |mode, strength| EdgeConfig {
+            enabled: true,
+            mode,
+            strength,
+        };
+        let mut configs = [("", FilterConfig::default()); 7];
+        configs[0].0 = "edge_xaos1";
+        configs[0].1.edge = edge(EdgeMode::Xaos1, 1.0);
+        configs[1].0 = "edge_xaos2";
+        configs[1].1.edge = edge(EdgeMode::Xaos2, 1.0);
+        configs[2].0 = "edge_sobel";
+        configs[2].1.edge = edge(EdgeMode::Sobel, 1.2);
+        configs[3].0 = "emboss";
+        configs[3].1.emboss.enabled = true;
+        configs[4].0 = "starfield";
+        configs[4].1.starfield = StarfieldConfig {
+            enabled: true,
+            density: 0.05,
+            seed: 42,
+        };
+        configs[5].0 = "threed";
+        configs[5].1.threed.enabled = true;
+        configs[6].0 = "stereogram";
+        configs[6].1.stereogram = StereogramConfig {
+            enabled: true,
+            eye_separation_px: 36.0,
+            depth_scale: 0.4,
+            seed: 7,
+        };
 
-        for (name, filter) in &mut cases {
-            let mut o1 = base_px.clone();
-            let mut o4 = base_px.clone();
-            let mut o8 = base_px.clone();
-            let mut s1 = Vec::new();
-            let mut s4 = Vec::new();
-            let mut s8 = Vec::new();
-            filter.apply_samples(&view, &mut o1, &mut s1, &p1);
-            filter.apply_samples(&view, &mut o4, &mut s4, &p4);
-            filter.apply_samples(&view, &mut o8, &mut s8, &p8);
+        for (name, config) in configs {
+            let [o1, o4, o8] = [&p1, &p4, &p8].map(|pool| {
+                let mut pipe = FilterPipeline::new();
+                pipe.set_config(config);
+                let mut out = base_px.clone();
+                pipe.apply_sample_stage(&view, &mut out, pool);
+                out
+            });
 
             assert_eq!(o1, o4, "{name}: 1 vs 4 threads diverged");
             assert_eq!(o1, o8, "{name}: 1 vs 8 threads diverged");
@@ -1675,11 +1598,11 @@ mod tests {
             enabled: true,
             decay: 0.5,
         });
-        blur.apply_image(w, h, &frame_a, &mut out, &pool);
+        blur.apply_image_dt(w, h, &frame_a, &mut out, 1.0 / 30.0, &pool);
         assert_eq!(out[0], frame_a[0]);
 
         // Like XaoS, it blends the stored values, so every channel covers the same share.
-        blur.apply_image(w, h, &frame_b, &mut out, &pool);
+        blur.apply_image_dt(w, h, &frame_b, &mut out, 1.0 / 30.0, &pool);
         let share = |c: usize| {
             let [a, b, got] = [frame_a[0], frame_b[0], out[0]].map(|p| unpack_rgb(p)[c] as f32);
             (got - a) / (b - a)
@@ -1688,7 +1611,7 @@ mod tests {
         assert!((share(0) - share(1)).abs() < 0.01 && (share(0) - share(2)).abs() < 0.01);
 
         for _ in 0..24 {
-            blur.apply_image(w, h, &frame_b, &mut out, &pool);
+            blur.apply_image_dt(w, h, &frame_b, &mut out, 1.0 / 30.0, &pool);
         }
         let target = frame_b[0];
         let got = out[0];
@@ -1698,7 +1621,7 @@ mod tests {
         }
 
         blur.reset();
-        blur.apply_image(w, h, &frame_a, &mut out, &pool);
+        blur.apply_image_dt(w, h, &frame_a, &mut out, 1.0 / 30.0, &pool);
         assert_eq!(out[0], frame_a[0]);
     }
 
@@ -1759,11 +1682,11 @@ mod tests {
         let mut pipe = FilterPipeline::new();
         let id_map = pipe.prepare_mapping(w, h, false, 0.0);
         let mut out = vec![0u32; w * h];
-        let _ = pipe.apply_full_frame(&engine, &rect, false, id_map, &mut out);
+        let _ = pipe.apply_full_frame_dt(&engine, &rect, false, id_map, 1.0 / 30.0, &mut out);
         assert_eq!(out, engine.pixels());
 
         let mut aa_buf = vec![0u32; w * h];
-        let aa_stats = engine.supersample_pixels(
+        let aa_stats = engine.supersample_pixels_with_mask(
             &rect,
             &AntialiasConfig {
                 enabled: true,
@@ -1771,6 +1694,8 @@ mod tests {
                 contrast_threshold: 0.12,
             },
             &mut aa_buf,
+            &mut Vec::new(),
+            None,
         );
         assert!(
             aa_stats.coverage_percent() > 0.0 && aa_stats.coverage_percent() < 40.0,
@@ -1779,7 +1704,7 @@ mod tests {
         );
 
         let mut ssaa4 = vec![0u32; w * h];
-        let st4 = engine.supersample_pixels(
+        let st4 = engine.supersample_pixels_with_mask(
             &rect,
             &AntialiasConfig {
                 enabled: true,
@@ -1787,6 +1712,8 @@ mod tests {
                 contrast_threshold: 0.08,
             },
             &mut ssaa4,
+            &mut Vec::new(),
+            None,
         );
         assert_eq!(st4.pixels_supersampled, w * h);
         assert!(ssaa4.iter().all(|&c| c <= 0x00FF_FFFF));
@@ -1805,7 +1732,7 @@ mod tests {
         rot_rect.half_width *= rot_map.base_render_width as f64 / w as f64;
         rot_rect.half_height *= rot_map.base_render_height as f64 / h as f64;
         let _ = engine.render_frame(rot_rect.clone(), None);
-        let _ = pipe.apply_full_frame(&engine, &rot_rect, false, rot_map, &mut out);
+        let _ = pipe.apply_full_frame_dt(&engine, &rot_rect, false, rot_map, 1.0 / 30.0, &mut out);
         assert!(out.iter().all(|&c| c <= 0x00FF_FFFF));
         assert!(out.iter().any(|&c| c != 0));
     }
@@ -1828,7 +1755,7 @@ mod tests {
         let _ = engine.render_frame(rect.clone(), None);
         let cancel = std::sync::atomic::AtomicBool::new(true);
         let mut out = vec![0u32; 64 * 64];
-        let stats = engine.supersample_pixels_cancellable(
+        let stats = engine.supersample_pixels_with_mask(
             &rect,
             &AntialiasConfig {
                 enabled: true,
@@ -1836,6 +1763,7 @@ mod tests {
                 contrast_threshold: 0.08,
             },
             &mut out,
+            &mut Vec::new(),
             Some(&cancel),
         );
         assert_eq!(stats.pixels_supersampled, 0);
@@ -1855,28 +1783,17 @@ mod tests {
                 samples[y * w + x] = FractalSample::interior();
             }
         }
-        let view = SampleBufferView {
-            width: w,
-            height: h,
-            samples: &samples,
-            aux: None,
-            max_iterations: 100,
-            coloring: ColoringSpec::legacy_iter(),
-            palette: &TrueColorPalette::xaos_default(),
-            palette_phase: 0.0,
-            view_size: 2.0,
-            pixel_scale: 1,
-        };
+        let palette = TrueColorPalette::xaos_default();
+        let view = filter_view(&samples, None, &palette, OutColorMode::Iter, w);
         // Start from bright magenta so any preserved background pixels fail clearly.
         let mut pixels = vec![0x00FF_00FF; w * h];
-        let mut scratch = Vec::new();
         let pool = WorkerPool::new(1);
         let filter = StarfieldFilter(StarfieldConfig {
             enabled: true,
             density: 0.02,
             seed: 1,
         });
-        filter.apply_samples(&view, &mut pixels, &mut scratch, &pool);
+        filter.apply_samples(&view, &mut pixels, &pool, (0, 0));
 
         // Low-iteration exterior pixels (iter=1, p=1/2^24) should be pure black sky.
         let ext_black = pixels[..(h / 2) * w].iter().filter(|&&c| c == 0).count();
@@ -1901,18 +1818,7 @@ mod tests {
         let bg = 0x00FF_FFFF;
         let ext_color = 0x0011_88CC;
         let palette = TrueColorPalette::from_raw_colors(vec![bg, ext_color]);
-        let view = SampleBufferView {
-            width: w,
-            height: h,
-            samples: &samples,
-            aux: None,
-            max_iterations: 100,
-            coloring: ColoringSpec::legacy_iter(),
-            palette: &palette,
-            palette_phase: 0.0,
-            view_size: 2.0,
-            pixel_scale: 1,
-        };
+        let view = filter_view(&samples, None, &palette, OutColorMode::Iter, w);
         let mut pixels = vec![ext_color; w * h];
         let mut scratch = Vec::new();
         let pool = WorkerPool::new(1);
@@ -1922,7 +1828,7 @@ mod tests {
             mode: EdgeMode::Xaos2,
             strength: 1.0,
         })
-        .apply_samples(&view, &mut pixels, &mut scratch, &pool);
+        .apply_samples(&view, None, &mut pixels, &mut scratch, &pool);
 
         // Interior pixel must NOT be treated as an edge (key 0 < 6) and must get interior_color.
         assert_eq!(pixels[2 * w + 2], bg);
@@ -1942,18 +1848,8 @@ mod tests {
         let mut samples = vec![FractalSample::exterior_discrete(0); w * h];
         // Put an interior pixel in the center.
         samples[(h / 2) * w + w / 2] = FractalSample::interior();
-        let view = SampleBufferView {
-            width: w,
-            height: h,
-            samples: &samples,
-            aux: None,
-            max_iterations: 100,
-            coloring: ColoringSpec::legacy_iter(),
-            palette: &TrueColorPalette::xaos_default(),
-            palette_phase: 0.0,
-            view_size: 2.0,
-            pixel_scale: 1,
-        };
+        let palette = TrueColorPalette::xaos_default();
+        let view = filter_view(&samples, None, &palette, OutColorMode::Iter, w);
         assert!(
             view.continuous_height((h / 2) * w + w / 2) > view.continuous_height(0),
             "interior must have higher elevation than exterior"
@@ -1969,7 +1865,7 @@ mod tests {
             light_azimuth_deg: 35.0,
             shininess: 24.0,
         })
-        .apply_samples(&view, &mut pixels, &mut scratch, &pool);
+        .apply_samples(&view, None, &mut pixels, &mut scratch, &pool);
         // Top row should be empty sky (0) while bottom row stays anchored (non-zero).
         assert_eq!(pixels[0], 0);
         assert_ne!(pixels[(h - 1) * w], 0);
@@ -2030,7 +1926,13 @@ mod tests {
             enabled: true,
             ..EmbossConfig::default()
         })
-        .apply_samples(&view, &mut pixels, &mut Vec::new(), &WorkerPool::new(2));
+        .apply_with_edges(
+            &view,
+            &EdgeConfig::default(),
+            &mut pixels,
+            &mut Vec::new(),
+            &WorkerPool::new(2),
+        );
         for (y, row) in pixels.chunks_exact(w).enumerate() {
             let level = if (4..8).contains(&y) { 96 } else { 128 };
             assert!(row.iter().all(|&c| c == pack_rgb(level, level, level)), "row {y}");
@@ -2044,7 +1946,7 @@ mod tests {
         // Equal iterations, with the orbit above the axis on the right half.
         let samples = vec![FractalSample::exterior_discrete(5); w * h];
         let mut aux = SampleAux::new();
-        aux.ensure_len(w * h);
+        aux.ensure_len_with_de(w * h, false);
         for (idx, z_im) in aux.z_im.iter_mut().enumerate() {
             *z_im = if idx % w < 4 { -3.0 } else { 3.0 };
         }
@@ -2056,7 +1958,13 @@ mod tests {
                 mode: EdgeMode::Xaos1,
                 strength: 1.0,
             })
-            .apply_samples(&view, &mut pixels, &mut Vec::new(), &WorkerPool::new(1));
+            .apply_samples(
+                &view,
+                None,
+                &mut pixels,
+                &mut Vec::new(),
+                &WorkerPool::new(1),
+            );
             pixels[3 * w..4 * w].to_vec()
         };
         assert_eq!(edges(OutColorMode::Iter), [palette.interior(); 8]);
@@ -2072,18 +1980,8 @@ mod tests {
         let h = 5;
         let mut samples = vec![FractalSample::exterior_discrete(5); w * h];
         samples[2 * w + 2] = FractalSample::exterior_discrete(10);
-        let view = SampleBufferView {
-            width: w,
-            height: h,
-            samples: &samples,
-            aux: None,
-            max_iterations: 100,
-            coloring: ColoringSpec::legacy_iter(),
-            palette: &TrueColorPalette::xaos_default(),
-            palette_phase: 0.0,
-            view_size: 2.0,
-            pixel_scale: 1,
-        };
+        let palette = TrueColorPalette::xaos_default();
+        let view = filter_view(&samples, None, &palette, OutColorMode::Iter, w);
         let mut pixels = vec![0x00FF_FFFFu32; w * h];
         let mut scratch = Vec::new();
         let pool = WorkerPool::new(1);
@@ -2094,24 +1992,17 @@ mod tests {
             mode: EdgeMode::Xaos1,
             strength: 1.0,
         })
-        .apply_samples(&view, &mut pixels, &mut scratch, &pool);
+        .apply_samples(&view, None, &mut pixels, &mut scratch, &pool);
         // Vertical neighbors (2,1) and (2,3) MUST now be detected as edges symmetrically.
         assert_eq!(pixels[w + 2], edge_color);
         assert_eq!(pixels[3 * w + 2], edge_color);
 
         // Starfield wraps high exterior iterations instead of saturating to ~99% static.
         let deep_samples = vec![FractalSample::exterior_discrete(255 * 100); 64 * 64];
+        let palette = TrueColorPalette::xaos_default();
         let deep_view = SampleBufferView {
-            width: 64,
-            height: 64,
-            samples: &deep_samples,
-            aux: None,
             max_iterations: 50_000,
-            coloring: ColoringSpec::legacy_iter(),
-            palette: &TrueColorPalette::xaos_default(),
-            palette_phase: 0.0,
-            view_size: 2.0,
-            pixel_scale: 1,
+            ..filter_view(&deep_samples, None, &palette, OutColorMode::Iter, 64)
         };
         let mut sf_pixels = vec![0u32; 64 * 64];
         StarfieldFilter(StarfieldConfig {
@@ -2119,7 +2010,7 @@ mod tests {
             density: 0.02,
             seed: 1,
         })
-        .apply_samples(&deep_view, &mut sf_pixels, &mut scratch, &pool);
+        .apply_samples(&deep_view, &mut sf_pixels, &pool, (0, 0));
         let lit = sf_pixels.iter().filter(|&&c| c != 0).count();
         assert!(lit < 100, "deep exterior wrapped iter=1 should be sparse sky, got {lit} lit");
     }
@@ -2133,18 +2024,8 @@ mod tests {
         for x in 0..w {
             samples[(h - 1) * w + x] = FractalSample::interior();
         }
-        let view = SampleBufferView {
-            width: w,
-            height: h,
-            samples: &samples,
-            aux: None,
-            max_iterations: 100,
-            coloring: ColoringSpec::legacy_iter(),
-            palette: &TrueColorPalette::xaos_default(),
-            palette_phase: 0.0,
-            view_size: 2.0,
-            pixel_scale: 1,
-        };
+        let palette = TrueColorPalette::xaos_default();
+        let view = filter_view(&samples, None, &palette, OutColorMode::Iter, w);
         let mut pixels = vec![0x00C0_8040u32; w * h];
         let mut scratch = Vec::new();
         let pool = WorkerPool::new(1);
@@ -2155,7 +2036,7 @@ mod tests {
             light_azimuth_deg: 35.0,
             shininess: 24.0,
         })
-        .apply_samples(&view, &mut pixels, &mut scratch, &pool);
+        .apply_samples(&view, None, &mut pixels, &mut scratch, &pool);
         assert_ne!(
             pixels[(h - 1) * w + w / 2],
             0,

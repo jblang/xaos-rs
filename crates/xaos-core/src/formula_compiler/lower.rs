@@ -26,9 +26,10 @@ use core::f64::consts::{E, FRAC_PI_2, PI, TAU};
 
 use super::error::{FormulaError, FormulaErrorKind};
 use super::ir::{Builder, FormulaIr, Function, Input, Op, ValueId};
-use super::math::{mix, Complex};
+use super::math::Complex;
 use super::parser::{Ast, BinaryOp, NodeKind};
 use super::MAX_OPERATIONS;
+use crate::random::mix;
 
 /// Constant integer exponents up to this size become multiplications.
 const MAX_EXPANDED_POWER: f64 = 64.0;

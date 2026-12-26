@@ -2219,12 +2219,30 @@ mod tests {
             .unwrap();
         assert_eq!(session.state().formula, FormulaId::Phoenix);
         assert!(session.state().mode.is_julia());
-        assert_eq!(session.state().calculation.bailout_radius_sq, 256.0);
+        assert_eq!(session.state().calculation.bailout_radius_sq, 4.0);
 
         reg.dispatch_by_id("fractal.formula.burningship", &mut session)
             .unwrap();
         assert_eq!(session.state().formula, FormulaId::BurningShip);
         assert!((session.viewport().center_x.to_f64() - (-0.4)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn set_formula_command_loads_the_bailout_in_every_coloring() {
+        let reg = CommandRegistry::with_defaults();
+        for smooth in [false, true] {
+            let mut session = SessionController::new();
+            session.set_smooth_coloring(smooth);
+            for formula in FormulaId::ALL {
+                reg.dispatch(&Command::SetFormula(formula), &mut session)
+                    .unwrap();
+                assert_eq!(
+                    session.state().calculation.bailout_radius_sq,
+                    formula.meta().default_bailout_sq,
+                    "{formula:?} smooth={smooth}"
+                );
+            }
+        }
     }
 
     #[test]

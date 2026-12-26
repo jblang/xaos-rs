@@ -786,6 +786,12 @@ fn exp(v: &BigComplex) -> Option<BigComplex> {
     Some(out)
 }
 
+fn real_product(a: &BigFixed, b: &BigFixed, frac: usize) -> BigFixed {
+    let mut out = BigFixed::zero(frac);
+    a.mul_into(b, &mut out);
+    out
+}
+
 /// The sine and cosine of `v`, or of `i v` if `turned`. `None` if a part could be too large.
 fn sin_cos(v: &BigComplex, turned: bool) -> Option<[BigComplex; 2]> {
     let frac = v.re.frac_limbs();
@@ -799,11 +805,7 @@ fn sin_cos(v: &BigComplex, turned: bool) -> Option<[BigComplex; 2]> {
     let (mut cosh, mut sinh) = (up.add(&down), up.sub(&down));
     cosh.shr_in_place(1);
     sinh.shr_in_place(1);
-    let product = |a: &BigFixed, b: &BigFixed| {
-        let mut out = BigFixed::zero(frac);
-        a.mul_into(b, &mut out);
-        out
-    };
+    let product = |a: &BigFixed, b: &BigFixed| real_product(a, b, frac);
     Some([
         BigComplex {
             re: product(&sin, &cosh),
@@ -892,11 +894,7 @@ fn reciprocal_of(c: Complex, frac: usize) -> BigComplex {
     // Divide out a power of two, so that the larger part is between 1 and 2.
     let scale = (-c.re.abs().max(c.im.abs()).log2().floor()).exp2();
     let scaled = BigComplex::from_f64(Complex::new(c.re * scale, c.im * scale), frac);
-    let multiply = |a: &BigFixed, b: &BigFixed| {
-        let mut out = BigFixed::zero(frac);
-        a.mul_into(b, &mut out);
-        out
-    };
+    let multiply = |a: &BigFixed, b: &BigFixed| real_product(a, b, frac);
     let norm = multiply(&scaled.re, &scaled.re).add(&multiply(&scaled.im, &scaled.im));
     // Newton's method doubles the correct digits each time, from 50 bits to 1,600.
     let two = BigFixed::from_f64(2.0, frac);

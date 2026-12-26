@@ -25,23 +25,10 @@ use crate::palette::{
     GradientStop, InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm, PaletteSpec,
     TrueColorMode,
 };
+use crate::random::SplitMix64;
 use crate::viewport::Viewport;
 
-struct SplitMix64(u64);
-
 impl SplitMix64 {
-    fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    fn next_f64(&mut self) -> f64 {
-        ((self.next_u64() >> 11) as f64) / ((1u64 << 53) as f64)
-    }
-
     fn coordinate(&mut self, digits: usize, span: f64) -> BigFixed {
         let sign = if self.next_u64() & 1 == 1 { "-" } else { "" };
         let mut text = format!("{sign}{}.", self.next_u64() % 3);
@@ -398,14 +385,7 @@ fn saved_files_keep_their_description() {
         author: Some("Tester".to_string()),
         description: Some("žluťoučký\nkůň".to_string()),
     };
-    let path = std::env::temp_dir().join(format!("xaos-rs-scene-{}.xaos", std::process::id()));
-    save_scene(
-        &path,
-        &SceneFile::from_session_state(everything_changed(), meta.clone()),
-    )
-    .unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    std::fs::remove_file(&path).unwrap();
+    let text = SceneFile::from_session_state(everything_changed(), meta.clone()).to_json();
     assert!(is_position(&text));
     assert_eq!(SceneFile::from_json(&text).unwrap().meta, meta);
 }

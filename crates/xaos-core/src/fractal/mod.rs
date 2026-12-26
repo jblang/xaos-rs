@@ -28,788 +28,37 @@
 //! `f64` SIMD evaluators, arbitrary-precision reference orbits, BLA trees, and
 //! deep-zoom perturbation theory.
 
-mod bla;
+mod builtin;
+mod deep;
 mod formula;
 mod groups;
 pub mod julia_preview;
 pub mod kernels;
-mod orbit;
 pub mod orbit_trace;
-mod perturbation;
 pub mod plane;
 mod standard;
 pub mod symmetry;
-mod user_jumps;
-mod user_orbit;
 
 #[cfg(test)]
 mod tests;
 
-pub use bla::{BlaNode, BlaTable, PerturbFormula, RealBlaNode, RealBlaTable};
+pub use builtin::{DefaultView, FormulaCategory, FormulaId, FormulaMeta};
+pub use deep::{
+    evaluate_bigfixed, evaluate_bigfixed_for_spec, BlaNode, BlaTable, ExhaustionTracker,
+    OrbitFormula, PerturbFormula, PerturbationEvaluator, RealBlaNode, RealBlaTable, ReferenceOrbit,
+};
 pub use formula::Formula;
 pub use julia_preview::{
     render_formula_thumbnail, render_julia_disc, JuliaPreviewRenderer, ThumbnailJob,
 };
 pub use kernels::{FormulaEvaluator, KernelParams};
-pub use orbit::{evaluate_bigfixed, evaluate_bigfixed_for_spec, ReferenceOrbit};
-pub use user_orbit::OrbitFormula;
 pub use orbit_trace::{trace_orbit, OrbitTrace};
-pub use perturbation::{ExhaustionTracker, PerturbationEvaluator};
 pub use plane::PlaneTransform;
 pub use standard::{is_in_main_cardioid_or_period2_bulb, MandelbrotEvaluator};
 pub use symmetry::SymmetrySpec;
 
 use crate::bigfixed::BigFixed;
 use crate::palette::{AuxSample, FractalSample};
-use crate::viewport::Viewport;
-
-/// Logical grouping for the formula gallery.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FormulaCategory {
-    Multibrot,
-    Newton,
-    Barnsley,
-    Classic,
-    Geometric,
-    /// Written by the user. Holds no built-in formula, so it is not in [`Self::ALL`].
-    User,
-}
-
-impl FormulaCategory {
-    pub const ALL: [FormulaCategory; 5] = [
-        Self::Multibrot,
-        Self::Newton,
-        Self::Barnsley,
-        Self::Classic,
-        Self::Geometric,
-    ];
-
-    pub const fn display_name(self) -> &'static str {
-        match self {
-            Self::Multibrot => "Multibrot",
-            Self::Newton => "Newton",
-            Self::Barnsley => "Barnsley",
-            Self::Classic => "Classic",
-            Self::Geometric => "Geometric / IFS",
-            Self::User => "User",
-        }
-    }
-}
-
-/// All 31 built-in XaoS formulas plus bonus `BurningShip`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum FormulaId {
-    #[default]
-    Mandel,
-    Mandel3,
-    Mandel4,
-    Mandel5,
-    Mandel6,
-    Mandel9,
-    BurningShip,
-    Newton,
-    Newton4,
-    Barnsley,
-    Barnsley2,
-    Barnsley3,
-    Symbarn,
-    Octo,
-    Phoenix,
-    Magnet,
-    Magnet2,
-    Trice,
-    Catseye,
-    Mbar,
-    Mlambda,
-    Manowar,
-    Spider,
-    Beryl,
-    Sier,
-    Goldsier,
-    Carpet,
-    Carpet4,
-    Koch,
-    Hornflake,
-    Circle7,
-    Clock,
-}
-
-impl FormulaId {
-    pub const ALL: [FormulaId; 32] = [
-        Self::Mandel,
-        Self::Mandel3,
-        Self::Mandel4,
-        Self::Mandel5,
-        Self::Mandel6,
-        Self::Mandel9,
-        Self::BurningShip,
-        Self::Newton,
-        Self::Newton4,
-        Self::Barnsley,
-        Self::Barnsley2,
-        Self::Barnsley3,
-        Self::Symbarn,
-        Self::Octo,
-        Self::Phoenix,
-        Self::Magnet,
-        Self::Magnet2,
-        Self::Trice,
-        Self::Catseye,
-        Self::Mbar,
-        Self::Mlambda,
-        Self::Manowar,
-        Self::Spider,
-        Self::Beryl,
-        Self::Sier,
-        Self::Goldsier,
-        Self::Carpet,
-        Self::Carpet4,
-        Self::Koch,
-        Self::Hornflake,
-        Self::Circle7,
-        Self::Clock,
-    ];
-
-    #[inline]
-    pub const fn shortname(self) -> &'static str {
-        self.meta().shortname
-    }
-
-    /// Returns `true` for conformal multibrot formulas supporting analytic Distance Estimation.
-    #[inline]
-    pub const fn supports_distance_estimation(self) -> bool {
-        matches!(
-            self,
-            Self::Mandel
-                | Self::Mandel3
-                | Self::Mandel4
-                | Self::Mandel5
-                | Self::Mandel6
-                | Self::Mandel9
-        )
-    }
-
-    pub fn from_shortname(name: &str) -> Option<Self> {
-        let lower = name.trim().to_ascii_lowercase();
-        Self::ALL
-            .iter()
-            .copied()
-            .find(|id| id.meta().shortname.eq_ignore_ascii_case(&lower))
-    }
-
-    /// Declarative metadata for this formula.
-    pub const fn meta(self) -> FormulaMeta {
-        const fn v(center_x: f64, center_y: f64, span_x: f64, span_y: f64) -> DefaultView {
-            DefaultView {
-                center_x,
-                center_y,
-                span_x,
-                span_y,
-            }
-        }
-
-        match self {
-            Self::Mandel => FormulaMeta {
-                shortname: "mandel",
-                display_name: "Mandelbrot",
-                category: FormulaCategory::Multibrot,
-                default_view: v(-0.75, 0.0, 2.5, 2.5),
-                default_bailout_sq: 256.0,
-                smooth_degree: Some(2.0),
-                supports_perturbation: true,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: true,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: false,
-                default_seed: (0.0, 0.0),
-            },
-            Self::Mandel3 => FormulaMeta {
-                shortname: "mandel3",
-                display_name: "Mandelbrot³",
-                category: FormulaCategory::Multibrot,
-                default_view: v(0.0, 0.0, 2.5, 2.5),
-                default_bailout_sq: 256.0,
-                smooth_degree: Some(3.0),
-                supports_perturbation: true,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: true,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: false,
-                default_seed: (0.0, 0.0),
-            },
-            Self::Mandel4 => FormulaMeta {
-                shortname: "mandel4",
-                display_name: "Mandelbrot⁴",
-                category: FormulaCategory::Multibrot,
-                default_view: v(0.0, 0.0, 2.5, 2.5),
-                default_bailout_sq: 256.0,
-                smooth_degree: Some(4.0),
-                supports_perturbation: true,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: true,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: false,
-                default_seed: (0.0, 0.0),
-            },
-            Self::Mandel5 => FormulaMeta {
-                shortname: "mandel5",
-                display_name: "Mandelbrot⁵",
-                category: FormulaCategory::Multibrot,
-                default_view: v(0.0, 0.0, 2.5, 2.5),
-                default_bailout_sq: 256.0,
-                smooth_degree: Some(5.0),
-                supports_perturbation: true,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: true,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: false,
-                default_seed: (0.0, 0.0),
-            },
-            Self::Mandel6 => FormulaMeta {
-                shortname: "mandel6",
-                display_name: "Mandelbrot⁶",
-                category: FormulaCategory::Multibrot,
-                default_view: v(0.0, 0.0, 2.5, 2.5),
-                default_bailout_sq: 256.0,
-                smooth_degree: Some(6.0),
-                supports_perturbation: true,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: true,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: false,
-                default_seed: (0.0, 0.0),
-            },
-            Self::Mandel9 => FormulaMeta {
-                shortname: "mandel9",
-                display_name: "Mandelbrot⁹",
-                category: FormulaCategory::Multibrot,
-                default_view: v(0.0, 0.0, 2.5, 2.5),
-                default_bailout_sq: 256.0,
-                smooth_degree: Some(9.0),
-                supports_perturbation: true,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: true,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: false,
-                default_seed: (0.0, 0.0),
-            },
-            Self::BurningShip => FormulaMeta {
-                shortname: "burningship",
-                display_name: "Burning Ship",
-                category: FormulaCategory::Multibrot,
-                default_view: v(-0.4, -0.5, 3.2, 3.2),
-                default_bailout_sq: 256.0,
-                smooth_degree: Some(2.0),
-                supports_perturbation: true,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: true,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: false,
-                default_seed: (0.0, 0.0),
-            },
-            Self::Newton => FormulaMeta {
-                shortname: "newton",
-                display_name: "Newton (z³ - 1)",
-                category: FormulaCategory::Newton,
-                default_view: v(0.0, 0.0, 2.5, 2.5),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: false,
-                supports_julia: false,
-                has_periodicity: false,
-                is_convergent: true,
-                is_implemented: true,
-                start_zero: true,
-                default_is_julia: false,
-                default_seed: (1.019950220204832, 0.0),
-            },
-            Self::Newton4 => FormulaMeta {
-                shortname: "newton4",
-                display_name: "Newton (z⁴ - 1)",
-                category: FormulaCategory::Newton,
-                default_view: v(0.0, 0.0, 2.5, 2.5),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: false,
-                supports_julia: false,
-                has_periodicity: false,
-                is_convergent: true,
-                is_implemented: true,
-                start_zero: true,
-                default_is_julia: false,
-                default_seed: (1.019950220204832, 0.0),
-            },
-            Self::Barnsley => FormulaMeta {
-                shortname: "barnsley",
-                display_name: "Barnsley 1",
-                category: FormulaCategory::Barnsley,
-                default_view: v(0.0, 0.0, 2.5, 2.5),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: false,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: true,
-                default_is_julia: true,
-                default_seed: (-0.6, 1.1),
-            },
-            Self::Barnsley2 => FormulaMeta {
-                shortname: "barnsley2",
-                display_name: "Barnsley 2",
-                category: FormulaCategory::Barnsley,
-                default_view: v(0.0, 0.0, 2.5, 5.5),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: false,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: true,
-                default_is_julia: true,
-                default_seed: (-0.6, 1.1),
-            },
-            Self::Barnsley3 => FormulaMeta {
-                shortname: "barnsley3",
-                display_name: "Barnsley 3",
-                category: FormulaCategory::Barnsley,
-                default_view: v(0.0, 0.0, 2.5, 3.5),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: false,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: true,
-                default_is_julia: true,
-                default_seed: (0.0, 0.4),
-            },
-            Self::Symbarn => FormulaMeta {
-                shortname: "symbarn",
-                display_name: "Symmetric Barnsley",
-                category: FormulaCategory::Barnsley,
-                default_view: v(0.0, 0.0, 8.0, 1.0),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: false,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: true,
-                default_seed: (1.3, 1.3),
-            },
-            Self::Octo => FormulaMeta {
-                shortname: "octo",
-                display_name: "Octo",
-                category: FormulaCategory::Classic,
-                default_view: v(0.0, 0.0, 2.5, 2.5),
-                default_bailout_sq: 256.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: false,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: true,
-                default_is_julia: false,
-                default_seed: (0.0, 0.0),
-            },
-            Self::Phoenix => FormulaMeta {
-                shortname: "phoenix",
-                display_name: "Phoenix",
-                category: FormulaCategory::Classic,
-                default_view: v(0.0, 0.0, 2.5, 2.5),
-                default_bailout_sq: 256.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: true,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: true,
-                default_seed: (0.56667, -0.5),
-            },
-            Self::Magnet => FormulaMeta {
-                shortname: "magnet",
-                display_name: "Magnet 1",
-                category: FormulaCategory::Classic,
-                default_view: v(1.5, 0.0, 3.0, 4.4),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: false,
-                supports_julia: true,
-                has_periodicity: true,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: true,
-                default_is_julia: false,
-                default_seed: (0.0, 0.0),
-            },
-            Self::Magnet2 => FormulaMeta {
-                shortname: "magnet2",
-                display_name: "Magnet 2",
-                category: FormulaCategory::Classic,
-                default_view: v(1.0, 0.0, 3.0, 3.2),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: false,
-                supports_julia: true,
-                has_periodicity: true,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: true,
-                default_is_julia: false,
-                default_seed: (0.0, 0.0),
-            },
-            Self::Trice => FormulaMeta {
-                shortname: "trice",
-                display_name: "Triceratops",
-                category: FormulaCategory::Classic,
-                default_view: v(0.0, 0.0, 2.5, 4.5),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: true,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: false,
-                default_seed: (0.0, 0.0),
-            },
-            Self::Catseye => FormulaMeta {
-                shortname: "catseye",
-                display_name: "Catseye",
-                category: FormulaCategory::Classic,
-                default_view: v(0.0, 0.0, 2.5, 4.5),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: true,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: false,
-                default_seed: (0.0, 0.0),
-            },
-            Self::Mbar => FormulaMeta {
-                shortname: "mbar",
-                display_name: "Mandelbar",
-                category: FormulaCategory::Classic,
-                default_view: v(0.0, 0.0, 2.5, 3.5),
-                default_bailout_sq: 256.0,
-                smooth_degree: Some(2.0),
-                supports_perturbation: true,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: true,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: false,
-                default_seed: (0.0, 0.0),
-            },
-            Self::Mlambda => FormulaMeta {
-                shortname: "mlambda",
-                display_name: "Lambda",
-                category: FormulaCategory::Classic,
-                default_view: v(0.0, 0.0, 2.5, 5.5),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: false,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: true,
-                default_seed: (0.5, 0.0),
-            },
-            Self::Manowar => FormulaMeta {
-                shortname: "manowar",
-                display_name: "Manowar",
-                category: FormulaCategory::Classic,
-                default_view: v(0.0, 0.0, 2.5, 2.5),
-                default_bailout_sq: 256.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: false,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: false,
-                default_seed: (0.0, 0.0),
-            },
-            Self::Spider => FormulaMeta {
-                shortname: "spider",
-                display_name: "Spider",
-                category: FormulaCategory::Classic,
-                default_view: v(0.0, 0.0, 2.5, 4.5),
-                default_bailout_sq: 256.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: false,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: false,
-                default_seed: (0.0, 0.0),
-            },
-            Self::Beryl => FormulaMeta {
-                shortname: "beryl",
-                display_name: "Beryl",
-                category: FormulaCategory::Classic,
-                default_view: v(-0.6, 0.0, 2.0, 2.0),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: true,
-                supports_julia: true,
-                has_periodicity: false,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: true,
-                default_seed: (1.0, 0.0),
-            },
-            Self::Sier => FormulaMeta {
-                shortname: "sier",
-                display_name: "Sierpinski",
-                category: FormulaCategory::Geometric,
-                default_view: v(0.5, 0.43, 1.5, 1.0),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: false,
-                supports_julia: false,
-                has_periodicity: false,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: true,
-                default_seed: (0.5, 0.8660254),
-            },
-            Self::Goldsier => FormulaMeta {
-                shortname: "goldsier",
-                display_name: "Golden Sierpinski",
-                category: FormulaCategory::Geometric,
-                default_view: v(0.5, 0.43, 1.5, 1.0),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: false,
-                supports_julia: false,
-                has_periodicity: false,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: true,
-                default_seed: (0.5, 0.8660254),
-            },
-            Self::Carpet => FormulaMeta {
-                shortname: "carpet",
-                display_name: "Sierpinski Carpet",
-                category: FormulaCategory::Geometric,
-                default_view: v(0.5, 0.5, 1.5, 1.5),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: false,
-                supports_julia: false,
-                has_periodicity: false,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: true,
-                default_seed: (1.0, 1.0),
-            },
-            Self::Carpet4 => FormulaMeta {
-                shortname: "carpet4",
-                display_name: "Carpet 4",
-                category: FormulaCategory::Geometric,
-                default_view: v(0.5, 0.5, 1.5, 1.5),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: false,
-                supports_julia: false,
-                has_periodicity: false,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: true,
-                default_seed: (1.0, 1.0),
-            },
-            Self::Koch => FormulaMeta {
-                shortname: "koch",
-                display_name: "Koch Snowflake",
-                category: FormulaCategory::Geometric,
-                default_view: v(0.0, 0.0, 2.5, 2.5),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: false,
-                supports_julia: false,
-                has_periodicity: false,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: false,
-                default_seed: (0.0, 0.0),
-            },
-            Self::Hornflake => FormulaMeta {
-                shortname: "hornflake",
-                display_name: "Hornflake",
-                category: FormulaCategory::Geometric,
-                default_view: v(-0.75, 0.0, 3.8756, 3.8756),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: false,
-                supports_julia: false,
-                has_periodicity: false,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: false,
-                default_seed: (0.0, 0.0),
-            },
-            Self::Circle7 => FormulaMeta {
-                shortname: "circle7",
-                display_name: "Circle 7",
-                category: FormulaCategory::Geometric,
-                default_view: v(0.0, 0.0, 2.5, 2.5),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: false,
-                supports_julia: false,
-                has_periodicity: false,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: true,
-                default_seed: (0.0, 0.0),
-            },
-            Self::Clock => FormulaMeta {
-                shortname: "clock",
-                display_name: "Clock",
-                category: FormulaCategory::Geometric,
-                default_view: v(0.0, 0.0, 2.5, 2.5),
-                default_bailout_sq: 4.0,
-                smooth_degree: None,
-                supports_perturbation: false,
-                supports_btrace: false,
-                supports_julia: false,
-                has_periodicity: false,
-                is_convergent: false,
-                is_implemented: true,
-                start_zero: false,
-                default_is_julia: true,
-                default_seed: (0.0, 0.0),
-            },
-        }
-    }
-}
-
-/// Default viewport bounds for a formula.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DefaultView {
-    pub center_x: f64,
-    pub center_y: f64,
-    pub span_x: f64,
-    pub span_y: f64,
-}
-
-impl DefaultView {
-    pub fn to_viewport(self) -> Viewport {
-        Viewport {
-            center_x: BigFixed::from_f64(self.center_x, 2),
-            center_y: BigFixed::from_f64(self.center_y, 2),
-            span_x: self.span_x,
-            span_y: self.span_y,
-        }
-    }
-}
-
-/// Static declarative metadata describing a fractal formula.
-#[derive(Clone, Copy, Debug)]
-pub struct FormulaMeta {
-    pub shortname: &'static str,
-    pub display_name: &'static str,
-    pub category: FormulaCategory,
-    pub default_view: DefaultView,
-    pub default_bailout_sq: f64,
-    pub smooth_degree: Option<f64>,
-    pub supports_perturbation: bool,
-    pub supports_btrace: bool,
-    pub supports_julia: bool,
-    pub has_periodicity: bool,
-    pub is_convergent: bool,
-    pub is_implemented: bool,
-    pub start_zero: bool,
-    pub default_is_julia: bool,
-    pub default_seed: (f64, f64),
-}
-
-impl FormulaMeta {
-    /// Constructs the formula's default [`FractalMode`] matching XaoS's `formulas[]`.
-    pub fn default_mode(self) -> FractalMode {
-        if self.default_is_julia {
-            FractalMode::Julia {
-                seed_re: BigFixed::from_f64(self.default_seed.0, 2),
-                seed_im: BigFixed::from_f64(self.default_seed.1, 2),
-            }
-        } else {
-            FractalMode::Parameter
-        }
-    }
-}
 
 /// Parameter-space (`c` varies) vs. Julia-space (`z0` varies, fixed `c` seed).
 #[derive(Clone, Debug, Default)]
@@ -990,99 +239,94 @@ impl FractalSpec {
     }
 }
 
-/// Unified pixel evaluator allowing `zoom` and `btrace` to stay agnostic to whether
-/// the current zoom depth uses standard `f64`, arbitrary-precision perturbation theory,
-/// or exact analytic viewport rotation.
+/// Evaluates pixels by their offset from the origin of the view, so `zoom` and `btrace` need not
+/// know whether the current depth uses standard `f64` or perturbation, or whether the view is
+/// rotated.
 #[derive(Clone, Copy)]
-pub enum PixelEvaluator<'a> {
-    Standard {
-        evaluator: FormulaEvaluator<'a>,
-        origin_x: f64,
-        origin_y: f64,
-        plane: PlaneTransform,
-    },
-    Perturbation(PerturbationEvaluator<'a>),
-    RotatedStandard {
-        evaluator: FormulaEvaluator<'a>,
-        origin_x: f64,
-        origin_y: f64,
-        plane: PlaneTransform,
-        cos_a: f64,
-        sin_a: f64,
-    },
-    RotatedPerturbation {
-        inner: PerturbationEvaluator<'a>,
-        cos_a: f64,
-        sin_a: f64,
-    },
+pub struct PixelEvaluator<'a> {
+    kind: EvaluatorKind<'a>,
+    /// Cosine and sine of the angle. An upright view has `None` and not an angle of 0, because
+    /// multiplying by 0 can change the sign of a zero.
+    rotation: Option<(f64, f64)>,
 }
 
-impl<'a> PixelEvaluator<'a> {
-    /// Wraps this evaluator with exact analytic rotation by `angle_rad` (composing if already rotated).
-    #[inline]
-    pub fn rotated(self, angle_rad: f64) -> Self {
-        let (sin_a, cos_a) = angle_rad.sin_cos();
-        match self {
-            PixelEvaluator::Standard {
-                evaluator,
-                origin_x,
-                origin_y,
-                plane,
-            } => PixelEvaluator::RotatedStandard {
-                evaluator,
-                origin_x,
-                origin_y,
-                plane,
-                cos_a,
-                sin_a,
-            },
-            PixelEvaluator::Perturbation(inner) => PixelEvaluator::RotatedPerturbation {
-                inner,
-                cos_a,
-                sin_a,
-            },
-            PixelEvaluator::RotatedStandard {
-                evaluator,
-                origin_x,
-                origin_y,
-                plane,
-                cos_a: c0,
-                sin_a: s0,
-            } => PixelEvaluator::RotatedStandard {
-                evaluator,
-                origin_x,
-                origin_y,
-                plane,
-                cos_a: c0 * cos_a - s0 * sin_a,
-                sin_a: s0 * cos_a + c0 * sin_a,
-            },
-            PixelEvaluator::RotatedPerturbation {
-                inner,
-                cos_a: c0,
-                sin_a: s0,
-            } => PixelEvaluator::RotatedPerturbation {
-                inner,
-                cos_a: c0 * cos_a - s0 * sin_a,
-                sin_a: s0 * cos_a + c0 * sin_a,
-            },
+#[derive(Clone, Copy)]
+enum EvaluatorKind<'a> {
+    Standard(StandardEvaluator<'a>),
+    Perturbation(PerturbationEvaluator<'a>),
+}
+
+/// A formula in `f64`, with the origin and the plane of the view.
+#[derive(Clone, Copy)]
+struct StandardEvaluator<'a> {
+    evaluator: FormulaEvaluator<'a>,
+    origin_x: f64,
+    origin_y: f64,
+    plane: PlaneTransform,
+}
+
+impl StandardEvaluator<'_> {
+    /// The point of the formula at an offset, or `None` where the plane has a pole.
+    #[inline(always)]
+    fn point(&self, dx: f64, dy: f64) -> Option<(f64, f64)> {
+        let (x, y) = (self.origin_x + dx, self.origin_y + dy);
+        if self.plane == PlaneTransform::Mu {
+            Some((x, y))
+        } else {
+            self.plane.apply(x, y)
         }
     }
 
+    /// Evaluates several points with `eval`, and puts `pole` where the plane has a pole.
     #[inline(always)]
-    fn pole_sample(evaluator: &FormulaEvaluator<'_>) -> FractalSample {
-        if evaluator.is_convergent() {
+    fn group<const N: usize, T>(
+        &self,
+        mut x: [f64; N],
+        mut y: [f64; N],
+        eval: impl Fn([f64; N], [f64; N]) -> [T; N],
+        pole: impl Fn(FractalSample) -> T,
+    ) -> [T; N] {
+        // Returned at once, because keeping the samples to look for poles copies them, which
+        // takes about 1 ns per point.
+        if self.plane == PlaneTransform::Mu {
+            return eval(x.map(|x| self.origin_x + x), y.map(|y| self.origin_y + y));
+        }
+        let mut valid = [true; N];
+        for lane in 0..N {
+            let point = self.point(x[lane], y[lane]);
+            valid[lane] = point.is_some();
+            (x[lane], y[lane]) = point.unwrap_or_default();
+        }
+        let mut out = eval(x, y);
+        for lane in 0..N {
+            if !valid[lane] {
+                out[lane] = pole(self.pole());
+            }
+        }
+        out
+    }
+
+    #[inline(always)]
+    fn pole(&self) -> FractalSample {
+        if self.evaluator.is_convergent() {
             FractalSample::interior()
         } else {
             FractalSample::exterior_discrete(0)
         }
     }
 
+    /// The size of a pixel after the plane transform.
     #[inline(always)]
-    fn plane_jacobian_step(plane: PlaneTransform, cx: f64, cy: f64, base_step: f64) -> f64 {
+    fn pixel_step(&self, dx: f64, dy: f64, base_step: f64) -> f64 {
+        if self.plane == PlaneTransform::Mu {
+            return base_step;
+        }
+        let (cx, cy) = (self.origin_x + dx, self.origin_y + dy);
         let eps = (base_step * 0.25).max(1e-7);
-        if let (Some((p0x, p0y)), Some((p1x, p1y))) =
-            (plane.apply(cx - eps, cy), plane.apply(cx + eps, cy))
-        {
+        if let (Some((p0x, p0y)), Some((p1x, p1y))) = (
+            self.plane.apply(cx - eps, cy),
+            self.plane.apply(cx + eps, cy),
+        ) {
             let jac = ((p1x - p0x).hypot(p1y - p0y)) / (2.0 * eps);
             if jac.is_finite() && jac > 0.0 {
                 return base_step * jac;
@@ -1090,57 +334,81 @@ impl<'a> PixelEvaluator<'a> {
         }
         base_step
     }
+}
+
+impl<'a> PixelEvaluator<'a> {
+    #[inline]
+    pub fn standard(
+        evaluator: FormulaEvaluator<'a>,
+        origin_x: f64,
+        origin_y: f64,
+        plane: PlaneTransform,
+    ) -> Self {
+        Self {
+            kind: EvaluatorKind::Standard(StandardEvaluator {
+                evaluator,
+                origin_x,
+                origin_y,
+                plane,
+            }),
+            rotation: None,
+        }
+    }
+
+    #[inline]
+    pub fn perturbation(evaluator: PerturbationEvaluator<'a>) -> Self {
+        Self {
+            kind: EvaluatorKind::Perturbation(evaluator),
+            rotation: None,
+        }
+    }
+
+    /// Rotates the view by `angle_rad`, in addition to any rotation it already has.
+    #[inline]
+    pub fn rotated(self, angle_rad: f64) -> Self {
+        let (sin_a, cos_a) = angle_rad.sin_cos();
+        let rotation = Some(match self.rotation {
+            None => (cos_a, sin_a),
+            Some((c0, s0)) => (c0 * cos_a - s0 * sin_a, s0 * cos_a + c0 * sin_a),
+        });
+        Self { rotation, ..self }
+    }
 
     #[inline(always)]
-    fn rotate_xy(dx: f64, dy: f64, cos_a: f64, sin_a: f64) -> (f64, f64) {
-        (dx * cos_a + dy * sin_a, -dx * sin_a + dy * cos_a)
+    fn rotate(&self, dx: f64, dy: f64) -> (f64, f64) {
+        match self.rotation {
+            None => (dx, dy),
+            Some((cos_a, sin_a)) => (dx * cos_a + dy * sin_a, -dx * sin_a + dy * cos_a),
+        }
+    }
+
+    /// Passes the rotated offsets to `eval`. It is called in two places so that upright views
+    /// don't pay for the choice.
+    #[inline(always)]
+    fn rotate_group<const N: usize, R>(
+        &self,
+        mut dx: [f64; N],
+        mut dy: [f64; N],
+        eval: impl Fn([f64; N], [f64; N]) -> R,
+    ) -> R {
+        if self.rotation.is_none() {
+            return eval(dx, dy);
+        }
+        for lane in 0..N {
+            (dx[lane], dy[lane]) = self.rotate(dx[lane], dy[lane]);
+        }
+        eval(dx, dy)
     }
 
     #[inline]
     pub fn evaluate_sample(&self, dx: f64, dy: f64, check_periodicity: bool) -> FractalSample {
-        match self {
-            PixelEvaluator::Standard {
-                evaluator,
-                origin_x,
-                origin_y,
-                plane,
-            } => {
-                let cx = origin_x + dx;
-                let cy = origin_y + dy;
-                if *plane == PlaneTransform::Mu {
-                    evaluator.evaluate_sample(cx, cy, check_periodicity)
-                } else {
-                    match plane.apply(cx, cy) {
-                        Some((px, py)) => evaluator.evaluate_sample(px, py, check_periodicity),
-                        None => Self::pole_sample(evaluator),
-                    }
-                }
-            }
-            PixelEvaluator::Perturbation(p) => p.evaluate_sample(dx, dy),
-            PixelEvaluator::RotatedStandard {
-                evaluator,
-                origin_x,
-                origin_y,
-                plane,
-                cos_a,
-                sin_a,
-            } => {
-                let (rdx, rdy) = Self::rotate_xy(dx, dy, *cos_a, *sin_a);
-                let cx = origin_x + rdx;
-                let cy = origin_y + rdy;
-                if *plane == PlaneTransform::Mu {
-                    evaluator.evaluate_sample(cx, cy, check_periodicity)
-                } else {
-                    match plane.apply(cx, cy) {
-                        Some((px, py)) => evaluator.evaluate_sample(px, py, check_periodicity),
-                        None => Self::pole_sample(evaluator),
-                    }
-                }
-            }
-            PixelEvaluator::RotatedPerturbation { inner, cos_a, sin_a } => {
-                let (rdx, rdy) = Self::rotate_xy(dx, dy, *cos_a, *sin_a);
-                inner.evaluate_sample(rdx, rdy)
-            }
+        let (dx, dy) = self.rotate(dx, dy);
+        match &self.kind {
+            EvaluatorKind::Standard(s) => match s.point(dx, dy) {
+                Some((x, y)) => s.evaluator.evaluate_sample(x, y, check_periodicity),
+                None => s.pole(),
+            },
+            EvaluatorKind::Perturbation(p) => p.evaluate_sample(dx, dy),
         }
     }
 
@@ -1151,131 +419,15 @@ impl<'a> PixelEvaluator<'a> {
         dy: f64,
         check_periodicity: bool,
     ) -> (FractalSample, AuxSample) {
-        match self {
-            PixelEvaluator::Standard {
-                evaluator,
-                origin_x,
-                origin_y,
-                plane,
-            } => {
-                let cx = origin_x + dx;
-                let cy = origin_y + dy;
-                if *plane == PlaneTransform::Mu {
-                    evaluator.evaluate_sample_with_aux(cx, cy, check_periodicity)
-                } else {
-                    match plane.apply(cx, cy) {
-                        Some((px, py)) => {
-                            evaluator.evaluate_sample_with_aux(px, py, check_periodicity)
-                        }
-                        None => (Self::pole_sample(evaluator), AuxSample::default()),
-                    }
-                }
-            }
-            PixelEvaluator::Perturbation(p) => p.evaluate_sample_with_aux(dx, dy),
-            PixelEvaluator::RotatedStandard {
-                evaluator,
-                origin_x,
-                origin_y,
-                plane,
-                cos_a,
-                sin_a,
-            } => {
-                let (rdx, rdy) = Self::rotate_xy(dx, dy, *cos_a, *sin_a);
-                let cx = origin_x + rdx;
-                let cy = origin_y + rdy;
-                if *plane == PlaneTransform::Mu {
-                    evaluator.evaluate_sample_with_aux(cx, cy, check_periodicity)
-                } else {
-                    match plane.apply(cx, cy) {
-                        Some((px, py)) => {
-                            evaluator.evaluate_sample_with_aux(px, py, check_periodicity)
-                        }
-                        None => (Self::pole_sample(evaluator), AuxSample::default()),
-                    }
-                }
-            }
-            PixelEvaluator::RotatedPerturbation { inner, cos_a, sin_a } => {
-                let (rdx, rdy) = Self::rotate_xy(dx, dy, *cos_a, *sin_a);
-                inner.evaluate_sample_with_aux(rdx, rdy)
-            }
-        }
-    }
-
-    #[inline]
-    pub fn evaluate_4_samples_with_aux(
-        &self,
-        dx: [f64; 4],
-        dy: [f64; 4],
-        check_periodicity: bool,
-    ) -> [(FractalSample, AuxSample); 4] {
-        match self {
-            PixelEvaluator::Standard {
-                evaluator,
-                origin_x,
-                origin_y,
-                plane,
-            } => {
-                let cx = [
-                    origin_x + dx[0],
-                    origin_x + dx[1],
-                    origin_x + dx[2],
-                    origin_x + dx[3],
-                ];
-                let cy = [
-                    origin_y + dy[0],
-                    origin_y + dy[1],
-                    origin_y + dy[2],
-                    origin_y + dy[3],
-                ];
-                if *plane == PlaneTransform::Mu {
-                    evaluator.evaluate_4_samples_with_aux(cx, cy, check_periodicity)
-                } else {
-                    let (px, py, valid) = plane.apply_4(cx, cy);
-                    let mut out = evaluator.evaluate_4_samples_with_aux(px, py, check_periodicity);
-                    for lane in 0..4 {
-                        if !valid[lane] {
-                            out[lane] = (Self::pole_sample(evaluator), AuxSample::default());
-                        }
-                    }
-                    out
-                }
-            }
-            PixelEvaluator::RotatedStandard {
-                evaluator,
-                origin_x,
-                origin_y,
-                plane,
-                cos_a,
-                sin_a,
-            } => {
-                let mut cx = [0.0; 4];
-                let mut cy = [0.0; 4];
-                for lane in 0..4 {
-                    let (rdx, rdy) = Self::rotate_xy(dx[lane], dy[lane], *cos_a, *sin_a);
-                    cx[lane] = origin_x + rdx;
-                    cy[lane] = origin_y + rdy;
-                }
-                if *plane == PlaneTransform::Mu {
-                    evaluator.evaluate_4_samples_with_aux(cx, cy, check_periodicity)
-                } else {
-                    let (px, py, valid) = plane.apply_4(cx, cy);
-                    let mut out = evaluator.evaluate_4_samples_with_aux(px, py, check_periodicity);
-                    for lane in 0..4 {
-                        if !valid[lane] {
-                            out[lane] = (Self::pole_sample(evaluator), AuxSample::default());
-                        }
-                    }
-                    out
-                }
-            }
-            PixelEvaluator::Perturbation(p) => p.evaluate_4_samples_with_aux(dx, dy),
-            PixelEvaluator::RotatedPerturbation { inner, cos_a, sin_a } => {
-                let (mut rdx, mut rdy) = (dx, dy);
-                for lane in 0..4 {
-                    (rdx[lane], rdy[lane]) = Self::rotate_xy(dx[lane], dy[lane], *cos_a, *sin_a);
-                }
-                inner.evaluate_4_samples_with_aux(rdx, rdy)
-            }
+        let (dx, dy) = self.rotate(dx, dy);
+        match &self.kind {
+            EvaluatorKind::Standard(s) => match s.point(dx, dy) {
+                Some((x, y)) => s
+                    .evaluator
+                    .evaluate_sample_with_aux(x, y, check_periodicity),
+                None => (s.pole(), AuxSample::default()),
+            },
+            EvaluatorKind::Perturbation(p) => p.evaluate_sample_with_aux(dx, dy),
         }
     }
 
@@ -1287,55 +439,17 @@ impl<'a> PixelEvaluator<'a> {
         check_periodicity: bool,
         pixel_step: f64,
     ) -> (FractalSample, AuxSample) {
-        match self {
-            PixelEvaluator::Standard {
-                evaluator,
-                origin_x,
-                origin_y,
-                plane,
-            } => {
-                let cx = origin_x + dx;
-                let cy = origin_y + dy;
-                if *plane == PlaneTransform::Mu {
-                    evaluator.evaluate_sample_with_de(cx, cy, check_periodicity, pixel_step)
-                } else {
-                    match plane.apply(cx, cy) {
-                        Some((px, py)) => {
-                            let step = Self::plane_jacobian_step(*plane, cx, cy, pixel_step);
-                            evaluator.evaluate_sample_with_de(px, py, check_periodicity, step)
-                        }
-                        None => (Self::pole_sample(evaluator), AuxSample::default()),
-                    }
+        let (dx, dy) = self.rotate(dx, dy);
+        match &self.kind {
+            EvaluatorKind::Standard(s) => match s.point(dx, dy) {
+                Some((x, y)) => {
+                    let step = s.pixel_step(dx, dy, pixel_step);
+                    s.evaluator
+                        .evaluate_sample_with_de(x, y, check_periodicity, step)
                 }
-            }
-            PixelEvaluator::Perturbation(p) => p.evaluate_sample_with_de(dx, dy, pixel_step),
-            PixelEvaluator::RotatedStandard {
-                evaluator,
-                origin_x,
-                origin_y,
-                plane,
-                cos_a,
-                sin_a,
-            } => {
-                let (rdx, rdy) = Self::rotate_xy(dx, dy, *cos_a, *sin_a);
-                let cx = origin_x + rdx;
-                let cy = origin_y + rdy;
-                if *plane == PlaneTransform::Mu {
-                    evaluator.evaluate_sample_with_de(cx, cy, check_periodicity, pixel_step)
-                } else {
-                    match plane.apply(cx, cy) {
-                        Some((px, py)) => {
-                            let step = Self::plane_jacobian_step(*plane, cx, cy, pixel_step);
-                            evaluator.evaluate_sample_with_de(px, py, check_periodicity, step)
-                        }
-                        None => (Self::pole_sample(evaluator), AuxSample::default()),
-                    }
-                }
-            }
-            PixelEvaluator::RotatedPerturbation { inner, cos_a, sin_a } => {
-                let (rdx, rdy) = Self::rotate_xy(dx, dy, *cos_a, *sin_a);
-                inner.evaluate_sample_with_de(rdx, rdy, pixel_step)
-            }
+                None => (s.pole(), AuxSample::default()),
+            },
+            EvaluatorKind::Perturbation(p) => p.evaluate_sample_with_de(dx, dy, pixel_step),
         }
     }
 
@@ -1346,77 +460,35 @@ impl<'a> PixelEvaluator<'a> {
         dy: [f64; 4],
         check_periodicity: bool,
     ) -> [FractalSample; 4] {
-        match self {
-            PixelEvaluator::Standard {
-                evaluator,
-                origin_x,
-                origin_y,
-                plane,
-            } => {
-                let cx = [
-                    origin_x + dx[0],
-                    origin_x + dx[1],
-                    origin_x + dx[2],
-                    origin_x + dx[3],
-                ];
-                let cy = [
-                    origin_y + dy[0],
-                    origin_y + dy[1],
-                    origin_y + dy[2],
-                    origin_y + dy[3],
-                ];
-                if *plane == PlaneTransform::Mu {
-                    evaluator.evaluate_4_samples(cx, cy, check_periodicity)
-                } else {
-                    let (px, py, valid) = plane.apply_4(cx, cy);
-                    let mut out = evaluator.evaluate_4_samples(px, py, check_periodicity);
-                    for lane in 0..4 {
-                        if !valid[lane] {
-                            out[lane] = Self::pole_sample(evaluator);
-                        }
-                    }
-                    out
-                }
-            }
-            PixelEvaluator::Perturbation(p) => p.evaluate_4_samples(dx, dy),
-            PixelEvaluator::RotatedStandard {
-                evaluator,
-                origin_x,
-                origin_y,
-                plane,
-                cos_a,
-                sin_a,
-            } => {
-                let mut cx = [0.0; 4];
-                let mut cy = [0.0; 4];
-                for lane in 0..4 {
-                    let (rdx, rdy) = Self::rotate_xy(dx[lane], dy[lane], *cos_a, *sin_a);
-                    cx[lane] = origin_x + rdx;
-                    cy[lane] = origin_y + rdy;
-                }
-                if *plane == PlaneTransform::Mu {
-                    evaluator.evaluate_4_samples(cx, cy, check_periodicity)
-                } else {
-                    let (px, py, valid) = plane.apply_4(cx, cy);
-                    let mut out = evaluator.evaluate_4_samples(px, py, check_periodicity);
-                    for lane in 0..4 {
-                        if !valid[lane] {
-                            out[lane] = Self::pole_sample(evaluator);
-                        }
-                    }
-                    out
-                }
-            }
-            PixelEvaluator::RotatedPerturbation { inner, cos_a, sin_a } => {
-                let mut rdx = [0.0; 4];
-                let mut rdy = [0.0; 4];
-                for lane in 0..4 {
-                    let (rx, ry) = Self::rotate_xy(dx[lane], dy[lane], *cos_a, *sin_a);
-                    rdx[lane] = rx;
-                    rdy[lane] = ry;
-                }
-                inner.evaluate_4_samples(rdx, rdy)
-            }
-        }
+        self.rotate_group(dx, dy, |dx, dy| match &self.kind {
+            EvaluatorKind::Standard(s) => s.group(
+                dx,
+                dy,
+                |x, y| s.evaluator.evaluate_4_samples(x, y, check_periodicity),
+                |pole| pole,
+            ),
+            EvaluatorKind::Perturbation(p) => p.evaluate_4_samples(dx, dy),
+        })
+    }
+
+    #[inline]
+    pub fn evaluate_4_samples_with_aux(
+        &self,
+        dx: [f64; 4],
+        dy: [f64; 4],
+        check_periodicity: bool,
+    ) -> [(FractalSample, AuxSample); 4] {
+        self.rotate_group(dx, dy, |dx, dy| match &self.kind {
+            EvaluatorKind::Standard(s) => s.group(
+                dx,
+                dy,
+                |x, y| {
+                    s.evaluator
+                        .evaluate_4_samples_with_aux(x, y, check_periodicity)
+                },
+                |pole| (pole, AuxSample::default()),
+            ),
+            EvaluatorKind::Perturbation(p) => p.evaluate_4_samples_with_aux(dx, dy),
+        })
     }
 }

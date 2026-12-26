@@ -342,12 +342,12 @@ impl JuliaPreviewRenderer {
             let step_x = rect.width() / width as f64;
             let step_y = rect.height() / height as f64;
 
-            let evaluator = PixelEvaluator::Standard {
-                evaluator: FormulaEvaluator::from_spec(&spec, 0.0),
+            let evaluator = PixelEvaluator::standard(
+                FormulaEvaluator::from_spec(&spec, 0.0),
                 origin_x,
                 origin_y,
-                plane: spec.plane,
-            };
+                spec.plane,
+            );
 
             self.samples.resize(width * height, FractalSample::default());
             let origin_sym = spec.symmetry().origin_point == Some((0.0, 0.0))

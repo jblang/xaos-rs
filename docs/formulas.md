@@ -104,25 +104,25 @@ IDs match the `shortname` strings accepted by saved positions and `xaos.selectFo
 
 | ID | Display Name | Category | Default Mode (Seed) | Default $R^2$ | Perturb + BLA | Analytic DE | `btrace` | Periodicity | Smooth Mode |
 | --- | --- | --- | --- | --- | :---: | :---: | :---: | :---: | --- |
-| `mandel` | Mandelbrot | Multibrot | Param | `256` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $2$ |
-| `mandel3` | Mandelbrot³ | Multibrot | Param | `256` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $3$ |
-| `mandel4` | Mandelbrot⁴ | Multibrot | Param | `256` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $4$ |
-| `mandel5` | Mandelbrot⁵ | Multibrot | Param | `256` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $5$ |
-| `mandel6` | Mandelbrot⁶ | Multibrot | Param | `256` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $6$ |
-| `mandel9` | Mandelbrot⁹ | Multibrot | Param | `256` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $9$ |
-| `burningship` | Burning Ship | Multibrot | Param | `256` | Yes ($\mathbb{R}^{2\times 2}$) | No | No | Yes | Degree $2$ |
+| `mandel` | Mandelbrot | Multibrot | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $2$ |
+| `mandel3` | Mandelbrot³ | Multibrot | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $3$ |
+| `mandel4` | Mandelbrot⁴ | Multibrot | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $4$ |
+| `mandel5` | Mandelbrot⁵ | Multibrot | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $5$ |
+| `mandel6` | Mandelbrot⁶ | Multibrot | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $6$ |
+| `mandel9` | Mandelbrot⁹ | Multibrot | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $9$ |
+| `burningship` | Burning Ship | Multibrot | Param | `4` | Yes ($\mathbb{R}^{2\times 2}$) | No | No | Yes | Degree $2$ |
 | `newton` | Newton ($z^3 - 1$) | Newton | Param | `4` | No | No | No | No | Log-ratio |
 | `newton4` | Newton ($z^4 - 1$) | Newton | Param | `4` | No | No | No | No | Log-ratio |
 | `barnsley` | Barnsley 1 | Barnsley | Julia ($-0.6 + 1.1i$) | `4` | No | No | No | No | Log-ratio |
 | `barnsley2` | Barnsley 2 | Barnsley | Julia ($-0.6 + 1.1i$) | `4` | No | No | No | No | Log-ratio |
 | `barnsley3` | Barnsley 3 | Barnsley | Julia ($0.4i$) | `4` | No | No | No | No | Log-ratio |
 | `symbarn` | Symmetric Barnsley | Barnsley | Julia ($1.3 + 1.3i$) | `4` (scaled) | No | No | No | No | Log-ratio |
-| `mbar` | Mandelbar | Classic | Param | `256` | Yes ($\mathbb{R}^{2\times 2}$) | No | No | Yes | Degree $2$ |
+| `mbar` | Mandelbar | Classic | Param | `4` | Yes ($\mathbb{R}^{2\times 2}$) | No | No | Yes | Degree $2$ |
 | `mlambda` | Lambda | Classic | Julia ($0.5$) | `4` | No | No | No | No | Log-ratio |
-| `phoenix` | Phoenix | Classic | Julia ($0.56667 - 0.5i$) | `256` | No | No | No | Yes | Log-ratio |
-| `manowar` | Manowar | Classic | Param | `256` | No | No | No | No | Log-ratio |
-| `spider` | Spider | Classic | Param | `256` | No | No | No | No | Log-ratio |
-| `octo` | Octo | Classic | Param | `256` | No | No | No | No | Log-ratio |
+| `phoenix` | Phoenix | Classic | Julia ($0.56667 - 0.5i$) | `4` | No | No | No | Yes | Log-ratio |
+| `manowar` | Manowar | Classic | Param | `4` | No | No | No | No | Log-ratio |
+| `spider` | Spider | Classic | Param | `4` | No | No | No | No | Log-ratio |
+| `octo` | Octo | Classic | Param | `4` | No | No | No | No | Log-ratio |
 | `trice` | Triceratops | Classic | Param | `4` | No | No | No | Yes | Log-ratio |
 | `catseye` | Catseye | Classic | Param | `4` | No | No | No | Yes | Log-ratio |
 | `magnet` | Magnet 1 | Classic | Param | `4` | No | No | No | Yes | Log-ratio |
@@ -151,7 +151,7 @@ With $z_n = x_n + i y_n$ and $c = c_r + i c_i$:
 x_{n+1} = x_n^2 - y_n^2 + c_r, \qquad y_{n+1} = 2 x_n y_n + c_i
 ```
 
-- **Default view:** center $(-0.75, 0)$, span $2.5 \times 2.5$, bailout $R^2 = 256$.
+- **Default view:** center $(-0.75, 0)$, span $2.5 \times 2.5$, bailout $R^2 = 4$.
 - **Initialization:** Parameter mode sets $`z_0 = w + \delta_{z_0},\; c = w`$; Julia mode sets $`z_0 = w,\; c = s`$.
 - **Analytical interior checks** (when $R^2 \ge 4$, Parameter mode, $\delta_{z_0} = 0$):
   - **Main cardioid:** with $x_m = c_r - \tfrac{1}{4}$ and $q = x_m^2 + c_i^2$, inside if $q(q + x_m) \le \tfrac{1}{4} c_i^2$.
@@ -197,7 +197,7 @@ x_{n+1} = r_3^2 - i_3^2 + c_r, \qquad y_{n+1} = 2 r_3 i_3 + c_i
 x_{n+1} = r_3(r_3^2 - 3 i_3^2) + c_r, \qquad y_{n+1} = i_3(3 r_3^2 - i_3^2) + c_i
 ```
 
-- **Default view:** center $(0, 0)$, span $2.5 \times 2.5$, bailout $R^2 = 256$.
+- **Default view:** center $(0, 0)$, span $2.5 \times 2.5$, bailout $R^2 = 4$.
 - **Capabilities:** All five support deep-zoom perturbation with conformal $\mathbb{C}$ BLA, analytic DE, boundary tracing, periodicity detection, and degree-$`d`$ smooth potential.
 - **Documentation:** [Multibrot set — Wikipedia](https://en.wikipedia.org/wiki/Multibrot_set) · [Fractal Types — XaoS GitHub Wiki](https://github.com/xaos-project/XaoS/wiki/Fractal-Types)
 
@@ -213,7 +213,7 @@ z_{n+1} = \bigl(\lvert \mathrm{Re}(z_n) \rvert + i\,\lvert \mathrm{Im}(z_n) \rve
 x_{n+1} = x_n^2 - y_n^2 + c_r, \qquad y_{n+1} = 2 \lvert x_n \rvert \lvert y_n \rvert + c_i
 ```
 
-- **Default view:** center $(-0.4, -0.5)$, span $3.2 \times 3.2$, bailout $R^2 = 256$.
+- **Default view:** center $(-0.4, -0.5)$, span $3.2 \times 3.2$, bailout $R^2 = 4$.
 - **Capabilities:** Non-conformal folding prevents complex-scalar BLA and analytic DE; deep-zoom perturbation uses `RealBlaTable` ($2 \times 2$ real Jacobian matrices with fold-axis radius clamping). Supports periodicity detection and degree-2 smooth potential.
 - **Documentation:** [Burning Ship fractal — Wikipedia](https://en.wikipedia.org/wiki/Burning_Ship_fractal) · [Burning Ship Fractal — Paul Bourke](https://paulbourke.net/fractals/burnship/)
 
@@ -328,7 +328,7 @@ z_{n+1} = \bar{z}_n^2 + c
 x_{n+1} = x_n^2 - y_n^2 + c_r, \qquad y_{n+1} = -2 x_n y_n + c_i
 ```
 
-- **Default view:** Parameter mode, center $(0, 0)$, span $2.5 \times 3.5$, bailout $R^2 = 256$.
+- **Default view:** Parameter mode, center $(0, 0)$, span $2.5 \times 3.5$, bailout $R^2 = 4$.
 - **Capabilities:** Deep-zoom perturbation with non-conformal `RealBlaTable` ($\mathbb{R}^{2\times 2}$), periodicity detection, degree-2 smooth potential.
 - **Documentation:** [Tricorn (mathematics) — Wikipedia](https://en.wikipedia.org/wiki/Tricorn_(mathematics)) · [Tricorn Fractal — Paul Bourke](https://paulbourke.net/fractals/tricorn/)
 
@@ -354,7 +354,7 @@ z_{n+1} = z_n^2 + \mathrm{Re}(p) + \mathrm{Im}(p)\, z_{n-1}, \qquad z_{-1} = 0
 
 Note that the real and imaginary parts of $p$ act as two **real** scalar coefficients multiplying $1$ and $z_{n-1}$, respectively.
 
-- **Default view:** Julia mode ($p = 0.56667 - 0.5i$), center $(0, 0)$, span $2.5 \times 2.5$, bailout $R^2 = 256$.
+- **Default view:** Julia mode ($p = 0.56667 - 0.5i$), center $(0, 0)$, span $2.5 \times 2.5$, bailout $R^2 = 4$.
 - **Capabilities:** Periodicity detection in Parameter mode, log-ratio smoothing.
 - **Documentation:** [Phoenix Julia — Paul Bourke](https://paulbourke.net/fractals/phoenix_julia/) · [Julia set — Wikipedia](https://en.wikipedia.org/wiki/Julia_set) · [Fractint Official Documentation](https://fractint.org/)
 
@@ -366,7 +366,7 @@ Classic Fractint formula (Scott Taylor and Lee Skinner), added to XaoS by Árpá
 z_{n+1} = z_n^2 + z_{n-1} + c, \qquad z_{-1} = z_0
 ```
 
-- **Default view:** Parameter mode, center $(0, 0)$, span $2.5 \times 2.5$, bailout $R^2 = 256$.
+- **Default view:** Parameter mode, center $(0, 0)$, span $2.5 \times 2.5$, bailout $R^2 = 4$.
 - **Documentation:** [Fractint Official Documentation](https://fractint.org/) · [Fractal Types — XaoS GitHub Wiki](https://github.com/xaos-project/XaoS/wiki/Fractal-Types)
 
 ### `spider`: Spider
@@ -378,7 +378,7 @@ z_{n+1} = z_n^2 + c_n, \qquad c_{n+1} = \frac{c_n}{2} + z_{n+1}
 ```
 
 - **Initialization:** $c_0 = w$ in Parameter mode; $c_0 = s$ in Julia mode.
-- **Default view:** Parameter mode, center $(0, 0)$, span $2.5 \times 4.5$, bailout $R^2 = 256$.
+- **Default view:** Parameter mode, center $(0, 0)$, span $2.5 \times 4.5$, bailout $R^2 = 4$.
 - **Documentation:** [Fractint Official Documentation](https://fractint.org/) · [Fractal Types — XaoS GitHub Wiki](https://github.com/xaos-project/XaoS/wiki/Fractal-Types)
 
 ### `octo`: Octo
@@ -392,7 +392,7 @@ z_{n+1} = z_n^3 + u_n, \qquad u_{n+1} = z_n + c, \qquad u_0 = 0
 Equivalently, $z_1 = z_0^3$ and $z_{n+1} = z_n^3 + z_{n-1} + c$ for $n \ge 1$.
 
 - **Initialization (swapped $`(z, p)`$):** Parameter mode sets $`z_0 = w,\; c = \delta_{z_0}`$; Julia mode sets $`z_0 = s,\; c = w`$.
-- **Bailout:** Tests $\lvert u_n \rvert^2 \ge R^2$ (default $R^2 = 256$).
+- **Bailout:** Tests $\lvert u_n \rvert^2 \ge R^2$ (default $R^2 = 4$).
 - **Default view:** center $(0, 0)$, span $2.5 \times 2.5$.
 - **Documentation:** [Fractal Types — XaoS GitHub Wiki](https://github.com/xaos-project/XaoS/wiki/Fractal-Types)
 

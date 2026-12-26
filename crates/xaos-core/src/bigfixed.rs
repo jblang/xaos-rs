@@ -499,52 +499,38 @@ impl BigFixed {
 
     /// Computes `self + rhs` into `out` (zero allocation when `out` has matching precision).
     pub fn add_into(&self, rhs: &Self, out: &mut Self) {
-        let f = out.frac_limbs();
-        if self.neg == rhs.neg {
-            out.neg = self.neg;
-            add_mag_into(self, rhs, f, &mut out.limbs);
-        } else {
-            match cmp_mag(self, rhs, f) {
-                Ordering::Greater => {
-                    out.neg = self.neg;
-                    sub_mag_into(self, rhs, f, &mut out.limbs);
-                }
-                Ordering::Less => {
-                    out.neg = rhs.neg;
-                    sub_mag_into(rhs, self, f, &mut out.limbs);
-                }
-                Ordering::Equal => {
-                    out.neg = false;
-                    out.limbs.fill(0);
-                }
-            }
-        }
+        out.neg = self.add_signed(rhs, rhs.neg, &mut out.limbs);
         out.normalize_sign();
     }
 
     /// Computes `self - rhs` into `out` (zero allocation when `out` has matching precision).
     pub fn sub_into(&self, rhs: &Self, out: &mut Self) {
-        let f = out.frac_limbs();
-        if self.neg != rhs.neg {
-            out.neg = self.neg;
-            add_mag_into(self, rhs, f, &mut out.limbs);
-        } else {
-            match cmp_mag(self, rhs, f) {
-                Ordering::Greater => {
-                    out.neg = self.neg;
-                    sub_mag_into(self, rhs, f, &mut out.limbs);
-                }
-                Ordering::Less => {
-                    out.neg = !rhs.neg;
-                    sub_mag_into(rhs, self, f, &mut out.limbs);
-                }
-                Ordering::Equal => {
-                    out.neg = false;
-                    out.limbs.fill(0);
-                }
+        out.neg = self.add_signed(rhs, !rhs.neg, &mut out.limbs);
+        out.normalize_sign();
+    }
+
+    /// Adds `rhs` as if its sign were `rhs_neg`. Returns the sign of the sum.
+    #[inline(always)]
+    fn add_signed(&self, rhs: &Self, rhs_neg: bool, out: &mut [u64]) -> bool {
+        let f = out.len() - 1;
+        if self.neg == rhs_neg {
+            add_mag_into(self, rhs, f, out);
+            return self.neg;
+        }
+        match cmp_mag(self, rhs, f) {
+            Ordering::Greater => {
+                sub_mag_into(self, rhs, f, out);
+                self.neg
+            }
+            Ordering::Less => {
+                sub_mag_into(rhs, self, f, out);
+                rhs_neg
+            }
+            Ordering::Equal => {
+                out.fill(0);
+                false
             }
         }
-        out.normalize_sign();
     }
 
     /// Computes `self + delta` where `delta` is an `f64`.
@@ -563,22 +549,7 @@ impl BigFixed {
         debug_assert!(f <= MAX_FRAC_LIMBS);
         let mut buf = [0u64; MAX_FRAC_LIMBS + 1];
         let out = &mut buf[..f + 1];
-        let neg = if self.neg != rhs.neg {
-            add_mag_into(self, rhs, f, out);
-            self.neg
-        } else {
-            match cmp_mag(self, rhs, f) {
-                Ordering::Greater => {
-                    sub_mag_into(self, rhs, f, out);
-                    self.neg
-                }
-                Ordering::Less => {
-                    sub_mag_into(rhs, self, f, out);
-                    !rhs.neg
-                }
-                Ordering::Equal => return 0.0,
-            }
-        };
+        let neg = self.add_signed(rhs, !rhs.neg, out);
         limbs_to_f64(neg, out)
     }
 

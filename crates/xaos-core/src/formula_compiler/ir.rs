@@ -215,19 +215,6 @@ impl FormulaIr {
         depends
     }
 
-    /// True if the expression is complex-differentiable in `z`, `c` and `p` wherever its
-    /// functions are.
-    pub fn is_holomorphic(&self) -> bool {
-        let depends = self.depending_on(&[Input::Z, Input::C, Input::P]);
-        self.values.iter().zip(depends).all(|(v, depends)| {
-            !(depends
-                && matches!(
-                    v.op,
-                    Op::Re(_) | Op::Im(_) | Op::Abs(_) | Op::AbsRe(_) | Op::Random(..)
-                ))
-        })
-    }
-
     /// True if conjugating `z`, `c` and `p` conjugates the result exactly, apart from the
     /// signs of zeros. The image then mirrors across the real axis.
     ///
@@ -315,7 +302,7 @@ impl FormulaIr {
                     let y = at(y).0;
                     at(x).1.map(|dx| b.push(Op::Div(dx, y)))
                 }
-                Op::Powi(x, 0) => at(x).1.and(None),
+                Op::Powi(_, 0) => None,
                 Op::Powi(x, k) if k > 0 => {
                     let (x, dx) = at(x);
                     let k_id = b.constant(Complex::real(f64::from(k)));
@@ -519,9 +506,6 @@ impl Builder {
 
     /// Computes `op` now if all its operands are constant.
     fn fold(&self, op: Op) -> Option<Complex> {
-        if matches!(op, Op::Constant(_) | Op::Input(_) | Op::Random(..)) {
-            return None;
-        }
         let mut args = [Complex::ZERO; 3];
         for (arg, o) in args.iter_mut().zip(op.operands()) {
             *arg = self.as_constant(o)?;

@@ -26,7 +26,7 @@ use crate::palette::{pack_rgb, TrueColor};
 use crate::zoom::WorkerPool;
 
 use super::edge::is_xaos_edge;
-use super::{EdgeConfig, EdgeMode, EmbossConfig, FilterId, SampleBufferView, SampleFilter};
+use super::{finite_or, EdgeConfig, EdgeMode, EmbossConfig, SampleBufferView};
 
 /// XaoS draws the fractal with a palette of 8 entries, so there are 7 outside heights.
 const HEIGHTS: u32 = 7;
@@ -44,11 +44,7 @@ impl EmbossFilter {
 
     /// Where the compared point is. 45 degrees gives XaoS's direction, down and to the right.
     fn offset(&self, pixel_scale: usize) -> (isize, isize) {
-        let angle = if self.0.angle_deg.is_finite() {
-            self.0.angle_deg
-        } else {
-            45.0
-        };
+        let angle = finite_or(self.0.angle_deg, 45.0);
         let (sin, cos) = angle.to_radians().sin_cos();
         let distance = (DISTANCE / pixel_scale.max(1) as f32).max(1.0) * core::f32::consts::SQRT_2;
         (
@@ -66,12 +62,10 @@ impl EmbossFilter {
         scratch: &mut Vec<TrueColor>,
         pool: &WorkerPool,
     ) {
-        let w = src.width;
-        let h = src.height;
-        let len = match w.checked_mul(h) {
-            Some(l) if l > 0 && src.samples.len() >= l && pixels.len() >= l => l,
-            _ => return,
+        let Some(len) = src.len_within(pixels) else {
+            return;
         };
+        let (w, h) = (src.width, src.height);
         scratch.resize(len, 0);
         let edge_mode = edge.enabled.then_some(match edge.mode {
             EdgeMode::Xaos2 => EdgeMode::Xaos2,
@@ -99,11 +93,7 @@ impl EmbossFilter {
         };
 
         let (dx, dy) = self.offset(src.pixel_scale);
-        let strength = if self.0.strength.is_finite() {
-            self.0.strength.clamp(0.0, 2.0)
-        } else {
-            1.0
-        };
+        let strength = finite_or(self.0.strength, 1.0).clamp(0.0, 2.0);
         // XaoS calculates a wider picture for the points beyond the border. This repeats the last
         // points that have a partner instead.
         let first = |d: isize| d.min(0).unsigned_abs();
@@ -124,21 +114,5 @@ impl EmbossFilter {
                 *out = pack_rgb(gray, gray, gray);
             }
         });
-    }
-}
-
-impl SampleFilter for EmbossFilter {
-    fn id(&self) -> FilterId {
-        FilterId::Emboss
-    }
-
-    fn apply_samples(
-        &self,
-        src: &SampleBufferView<'_>,
-        pixels: &mut [TrueColor],
-        scratch: &mut Vec<TrueColor>,
-        pool: &WorkerPool,
-    ) {
-        self.apply_with_edges(src, &EdgeConfig::default(), pixels, scratch, pool);
     }
 }

@@ -31,7 +31,7 @@ The five sections are independent. The first is the most useful to do soon, beca
 
 ## The concern
 
-Deep zoom for user formulas is three files: [taylor.rs](../../crates/xaos-core/src/formula_compiler/taylor.rs), [user_orbit.rs](../../crates/xaos-core/src/fractal/user_orbit.rs) and [user_jumps.rs](../../crates/xaos-core/src/fractal/user_jumps.rs), about 3,000 lines without their tests. The review read all of it and found no bug, but could not confirm by reading that the mathematics is right. What supports the code today:
+Deep zoom for user formulas is three files: [taylor.rs](../../crates/xaos-core/src/formula_compiler/taylor.rs), [user_orbit.rs](../../crates/xaos-core/src/fractal/deep/user_orbit.rs) and [user_jumps.rs](../../crates/xaos-core/src/fractal/deep/user_jumps.rs), about 3,000 lines without their tests. The review read all of it and found no bug, but could not confirm by reading that the mathematics is right. What supports the code today:
 
 - **Tests against exact arithmetic.** Pixels are compared with orbits computed only in high precision, for polynomials, folds, quotients, functions and Julia sets, down to `1e-250`. These are the right kind of test, because they don't compare the code with itself.
 - **A random run in the review.** About 160,000 generated formulas drew small deep frames without a panic. That run checked for crashes, not for right pixels.

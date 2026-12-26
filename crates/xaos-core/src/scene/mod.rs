@@ -24,9 +24,6 @@ pub mod json;
 
 pub use json::JsonValue;
 
-use std::fs;
-use std::path::Path;
-
 use crate::nav::SessionState;
 
 /// Current version of the scene dictionary.
@@ -97,18 +94,6 @@ pub fn is_position(text: &str) -> bool {
         .trim_start()
         .strip_prefix('{')
         .is_some_and(|rest| rest.trim_start().starts_with(['"', '}']))
-}
-
-/// Saves a [`SceneFile`] as JSON.
-pub fn save_scene(path: &Path, scene: &SceneFile) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("failed to create directory '{}': {e}", parent.display()))?;
-        }
-    }
-    fs::write(path, scene.to_json())
-        .map_err(|e| format!("failed to write scene '{}': {e}", path.display()))
 }
 
 #[cfg(test)]

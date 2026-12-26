@@ -27,45 +27,20 @@
 //! guaranteeing byte-identical output across any thread count.
 
 use crate::palette::{pack_rgb, TrueColor};
+use crate::random::SplitMix64;
 use crate::zoom::WorkerPool;
 
-use super::{FilterId, SampleBufferView, SampleFilter, StereogramConfig};
+use super::{finite_or, SampleBufferView, StereogramConfig};
 
 pub struct StereogramFilter(pub StereogramConfig);
 
-struct SplitMix64 {
-    state: u64,
-}
-
-impl SplitMix64 {
-    #[inline]
-    fn new(seed: u64) -> Self {
-        Self { state: seed }
-    }
-
-    #[inline]
-    fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-}
-
-impl SampleFilter for StereogramFilter {
-    fn id(&self) -> FilterId {
-        FilterId::Stereogram
-    }
-
-    fn apply_samples(
+impl StereogramFilter {
+    pub fn apply_samples(
         &self,
         src: &SampleBufferView<'_>,
         pixels: &mut [TrueColor],
-        scratch: &mut Vec<TrueColor>,
         pool: &WorkerPool,
     ) {
-        let _ = scratch;
         let cycle = depth_cycle(src.max_iterations);
         let count = src.width.saturating_mul(src.height).min(src.samples.len());
         let nearest = (0..count)
@@ -92,18 +67,8 @@ pub fn depth_cycle(max_iterations: u32) -> u32 {
 impl StereogramFilter {
     /// Pixels between equal dots for each palette entry. The inside is the farthest.
     fn separations(&self, view_size: f64, max_iterations: u32, nearest: u32) -> Vec<usize> {
-        let eyes = if self.0.eye_separation_px.is_finite() {
-            self.0.eye_separation_px as f64
-        } else {
-            340.0
-        }
-        .clamp(16.0, 4096.0);
-        let depth = if self.0.depth_scale.is_finite() {
-            self.0.depth_scale as f64
-        } else {
-            1.0
-        }
-        .clamp(0.0, 10.0);
+        let eyes = f64::from(finite_or(self.0.eye_separation_px, 340.0)).clamp(16.0, 4096.0);
+        let depth = f64::from(finite_or(self.0.depth_scale, 1.0)).clamp(0.0, 10.0);
         let step = ENTRY_DISTANCE * depth;
 
         // The picture moves closer while zooming in, and starts over at a distance.
@@ -139,20 +104,17 @@ impl StereogramFilter {
         origin_y: usize,
         nearest: u32,
     ) {
-        let w = src.width;
-        let h = src.height;
-        let len = match w.checked_mul(h) {
-            Some(l) if l > 0 && src.samples.len() >= l && pixels.len() >= l => l,
-            _ => return,
+        let Some(len) = src.len_within(pixels) else {
+            return;
         };
+        let w = src.width;
         let cycle = depth_cycle(src.max_iterations);
         let separations = self.separations(src.view_size, src.max_iterations, nearest);
         let seed_base = (self.0.seed as u64).wrapping_mul(0xA24B_AED4_963E_E407);
 
         pool.par_chunks_mut(&mut pixels[..len], w, |y, row| {
-            let mut rng = SplitMix64::new(
-                seed_base ^ ((y + origin_y) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
-            );
+            let mut rng =
+                SplitMix64(seed_base ^ ((y + origin_y) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
             // Dots are 2 pixels wide. Both rows of a pair show the same depth.
             let samples = (y & !1) * w;
             let mut last_entry = u32::MAX;
@@ -195,7 +157,6 @@ mod phase0_tests {
         let pool = WorkerPool::new(2);
         let samples = vec![FractalSample::exterior_discrete(5); 64 * 16];
         let mut pixels = vec![0u32; 64 * 16];
-        let mut scratch = Vec::new();
         let view = SampleBufferView {
             width: 64,
             height: 16,
@@ -214,6 +175,6 @@ mod phase0_tests {
             depth_scale: f32::NAN,
             seed: 42,
         });
-        filter.apply_samples(&view, &mut pixels, &mut scratch, &pool);
+        filter.apply_samples(&view, &mut pixels, &pool);
     }
 }

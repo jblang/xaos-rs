@@ -24,31 +24,34 @@
 
 use crate::palette::{AuxSample, FractalSample};
 
-use super::kernels::{FormulaEvaluator, UserKernel};
+use super::kernels::FormulaEvaluator;
 use super::plane::PlaneTransform;
-use super::PixelEvaluator;
-
-/// A user formula, its input for eight points, and whether each point is valid.
-type UserPoints<'e, 'a> = (&'e UserKernel<'a>, [f64; 8], [f64; 8], [bool; 8]);
+use super::{EvaluatorKind, PixelEvaluator, StandardEvaluator};
 
 impl<'a> PixelEvaluator<'a> {
+    /// The formula in `f64`, unless the view uses perturbation.
+    #[inline(always)]
+    fn formula(&self) -> Option<(&StandardEvaluator<'a>, &FormulaEvaluator<'a>)> {
+        match &self.kind {
+            EvaluatorKind::Standard(s) => Some((s, &s.evaluator)),
+            EvaluatorKind::Perturbation(_) => None,
+        }
+    }
+
+    /// The fast Mandelbrot kernel, if the points only need the origin added.
+    #[inline(always)]
+    fn is_plain_mandel(&self) -> bool {
+        self.rotation.is_none()
+            && matches!(self.formula(), Some((s, FormulaEvaluator::MandelFast(_)))
+                if s.plane == PlaneTransform::Mu)
+    }
+
     /// The most points worth evaluating together: four or eight.
     #[inline]
     pub fn lanes(&self) -> usize {
-        match self {
-            Self::Standard {
-                evaluator: FormulaEvaluator::User(kernel),
-                ..
-            }
-            | Self::RotatedStandard {
-                evaluator: FormulaEvaluator::User(kernel),
-                ..
-            } => kernel.lanes(),
-            Self::Standard {
-                evaluator: FormulaEvaluator::MandelFast(_),
-                plane: PlaneTransform::Mu,
-                ..
-            } if cfg!(target_arch = "aarch64") => 8,
+        match self.formula() {
+            Some((_, FormulaEvaluator::User(kernel))) => kernel.lanes(),
+            _ if cfg!(target_arch = "aarch64") && self.is_plain_mandel() => 8,
             _ => 4,
         }
     }
@@ -57,51 +60,7 @@ impl<'a> PixelEvaluator<'a> {
     /// points evaluated with them, so callers can group points freely.
     #[inline]
     pub fn is_user_formula(&self) -> bool {
-        matches!(
-            self,
-            Self::Standard {
-                evaluator: FormulaEvaluator::User(_),
-                ..
-            } | Self::RotatedStandard {
-                evaluator: FormulaEvaluator::User(_),
-                ..
-            }
-        )
-    }
-
-    #[inline]
-    fn user_points(&self, dx: [f64; 8], dy: [f64; 8]) -> Option<UserPoints<'_, 'a>> {
-        let (kernel, origin_x, origin_y, plane, rotation) = match self {
-            Self::Standard {
-                evaluator: FormulaEvaluator::User(kernel),
-                origin_x,
-                origin_y,
-                plane,
-            } => (kernel, origin_x, origin_y, plane, None),
-            Self::RotatedStandard {
-                evaluator: FormulaEvaluator::User(kernel),
-                origin_x,
-                origin_y,
-                plane,
-                cos_a,
-                sin_a,
-            } => (kernel, origin_x, origin_y, plane, Some((*cos_a, *sin_a))),
-            _ => return None,
-        };
-        let (mut x, mut y, mut valid) = (dx, dy, [true; 8]);
-        for lane in 0..8 {
-            if let Some((cos_a, sin_a)) = rotation {
-                (x[lane], y[lane]) = Self::rotate_xy(x[lane], y[lane], cos_a, sin_a);
-            }
-            x[lane] += origin_x;
-            y[lane] += origin_y;
-            if *plane != PlaneTransform::Mu {
-                let point = plane.apply(x[lane], y[lane]);
-                valid[lane] = point.is_some();
-                (x[lane], y[lane]) = point.unwrap_or_default();
-            }
-        }
-        Some((kernel, x, y, valid))
+        matches!(self.formula(), Some((_, FormulaEvaluator::User(_))))
     }
 
     /// Evaluates eight points. Faster than two groups of four only if [`Self::lanes`] is 8.
@@ -111,31 +70,25 @@ impl<'a> PixelEvaluator<'a> {
         dy: [f64; 8],
         check_periodicity: bool,
     ) -> [FractalSample; 8] {
-        if let Self::Standard {
-            evaluator: FormulaEvaluator::MandelFast(kernel),
-            origin_x,
-            origin_y,
-            plane: PlaneTransform::Mu,
-        } = self
-        {
-            return kernel.evaluate_8_samples(
-                dx.map(|x| origin_x + x),
-                dy.map(|y| origin_y + y),
-                check_periodicity,
-            );
-        }
-        let Some((kernel, x, y, valid)) = self.user_points(dx, dy) else {
-            return in_fours(dx, dy, |x, y| {
+        match self.formula() {
+            Some((s, FormulaEvaluator::MandelFast(kernel))) if self.is_plain_mandel() => s.group(
+                dx,
+                dy,
+                |x, y| kernel.evaluate_8_samples(x, y, check_periodicity),
+                |pole| pole,
+            ),
+            Some((s, FormulaEvaluator::User(kernel))) => self.rotate_group(dx, dy, |dx, dy| {
+                s.group(
+                    dx,
+                    dy,
+                    |x, y| kernel.evaluate(x, y, check_periodicity),
+                    |pole| pole,
+                )
+            }),
+            _ => in_fours(dx, dy, |x, y| {
                 self.evaluate_4_samples(x, y, check_periodicity)
-            });
-        };
-        let mut out = kernel.evaluate(x, y, check_periodicity);
-        for lane in 0..8 {
-            if !valid[lane] {
-                out[lane] = FractalSample::exterior_discrete(0);
-            }
+            }),
         }
-        out
     }
 
     pub fn evaluate_8_samples_with_aux(
@@ -144,18 +97,19 @@ impl<'a> PixelEvaluator<'a> {
         dy: [f64; 8],
         check_periodicity: bool,
     ) -> [(FractalSample, AuxSample); 8] {
-        let Some((kernel, x, y, valid)) = self.user_points(dx, dy) else {
-            return in_fours(dx, dy, |x, y| {
+        match self.formula() {
+            Some((s, FormulaEvaluator::User(kernel))) => self.rotate_group(dx, dy, |dx, dy| {
+                s.group(
+                    dx,
+                    dy,
+                    |x, y| kernel.evaluate_with_aux(x, y, check_periodicity),
+                    |pole| (pole, AuxSample::default()),
+                )
+            }),
+            _ => in_fours(dx, dy, |x, y| {
                 self.evaluate_4_samples_with_aux(x, y, check_periodicity)
-            });
-        };
-        let mut out = kernel.evaluate_with_aux(x, y, check_periodicity);
-        for lane in 0..8 {
-            if !valid[lane] {
-                out[lane] = (FractalSample::exterior_discrete(0), AuxSample::default());
-            }
+            }),
         }
-        out
     }
 
     /// Evaluates `len` points of a row, where `dx` gives the position of each, and passes

@@ -931,7 +931,7 @@ Put it at the top of the function. The test `if self.bailout_sq >= 4.0` that fol
 
 Sending low bailouts to the general kernel instead does not work. See [ideas that were tried and dropped](#ideas-that-were-tried-and-dropped).
 
-**Test to add** in [fractal/tests.rs](../../../crates/xaos-core/src/fractal/tests.rs), next to `single_points_match_groups_at_any_iteration_limit`:
+**Test to add** in [fractal/tests.rs](../../../crates/xaos-core/src/fractal/tests/mod.rs), next to `single_points_match_groups_at_any_iteration_limit`:
 
 ```rust
 #[test]

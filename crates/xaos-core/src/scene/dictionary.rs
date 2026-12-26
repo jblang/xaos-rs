@@ -23,15 +23,15 @@
 
 use super::{JsonValue, SceneMeta, SCENE_VERSION};
 use crate::bigfixed::BigFixed;
-use crate::filters::{AntialiasMode, EdgeMode, FilterConfig, RotateMode};
+use crate::filters::{AntialiasMode, EdgeMode, FilterConfig, FilterId, RotateMode};
 use crate::formula_compiler::FormulaField;
 use crate::fractal::{Formula, FractalMode, PlaneTransform};
 use crate::nav::{
     JuliaExplorerMode, SessionState, MAX_ITERATION_LIMIT, MAX_ITER_MULTIPLIER, MIN_ITER_MULTIPLIER,
 };
 use crate::palette::{
-    GradientStop, InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm, PaletteSpec,
-    TrueColorMode,
+    hex_rgb, GradientStop, InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm,
+    PaletteSpec, TrueColorMode,
 };
 use crate::viewport::Viewport;
 
@@ -311,101 +311,116 @@ fn encode_gradient(spec: &PaletteSpec) -> JsonValue {
     ])
 }
 
-fn encode_filters(filters: &FilterConfig) -> JsonValue {
-    // A filter that is off doesn't affect the image, so its settings aren't needed.
-    let filter = |enabled: bool, settings: Vec<(&'static str, JsonValue)>| {
-        if enabled {
-            object(settings)
-        } else {
-            JsonValue::Bool(false)
+/// The filters in the order in which they are written.
+const FILTERS: [(&str, FilterId); 8] = [
+    ("edge", FilterId::Edge),
+    ("emboss", FilterId::Emboss),
+    ("relief", FilterId::ThreeD),
+    ("stereogram", FilterId::Stereogram),
+    ("starfield", FilterId::Starfield),
+    ("antialias", FilterId::Antialias),
+    ("motionBlur", FilterId::MotionBlur),
+    ("dynamicResolution", FilterId::DynamicRes),
+];
+
+/// Where a setting of a filter is stored.
+enum FilterSetting<'a> {
+    Float(&'a mut f32),
+    Seed(&'a mut u32),
+    EdgeMode(&'a mut EdgeMode),
+    AntialiasMode(&'a mut AntialiasMode),
+    Divisor(&'a mut usize),
+    Milliseconds(&'a mut f64),
+}
+
+impl FilterSetting<'_> {
+    fn encode(self) -> JsonValue {
+        match self {
+            Self::Float(value) => number32(*value),
+            Self::Seed(value) => number(*value as f64),
+            Self::EdgeMode(value) => name_of(EDGE_MODES, *value),
+            Self::AntialiasMode(value) => name_of(ANTIALIAS_MODES, *value),
+            Self::Divisor(value) => number(*value as f64),
+            Self::Milliseconds(value) => number(*value),
         }
-    };
-    let f = filters;
-    object(vec![
-        (
-            "edge",
-            filter(
-                f.edge.enabled,
-                vec![
-                    ("mode", name_of(EDGE_MODES, f.edge.mode)),
-                    ("strength", number32(f.edge.strength)),
-                ],
+    }
+
+    fn merge(self, node: &Node) -> Result<(), String> {
+        match self {
+            Self::Float(value) => *value = node.number(-1e9, 1e9)? as f32,
+            Self::Seed(value) => *value = node.integer(0, u32::MAX)?,
+            Self::EdgeMode(value) => *value = node.choice(EDGE_MODES)?,
+            Self::AntialiasMode(value) => *value = node.choice(ANTIALIAS_MODES)?,
+            Self::Divisor(value) => *value = node.integer(1, 64)? as usize,
+            Self::Milliseconds(value) => *value = node.number(0.1, 10_000.0)?,
+        }
+        Ok(())
+    }
+}
+
+/// The settings of a filter in the order in which they are written.
+fn filter_settings(f: &mut FilterConfig, id: FilterId) -> Vec<(&'static str, FilterSetting<'_>)> {
+    use FilterSetting::*;
+    match id {
+        FilterId::Edge => vec![
+            ("mode", EdgeMode(&mut f.edge.mode)),
+            ("strength", Float(&mut f.edge.strength)),
+        ],
+        FilterId::Emboss => vec![
+            ("angle", Float(&mut f.emboss.angle_deg)),
+            ("strength", Float(&mut f.emboss.strength)),
+        ],
+        FilterId::ThreeD => vec![
+            ("height", Float(&mut f.threed.height_scale)),
+            ("elevation", Float(&mut f.threed.elevation_deg)),
+            ("azimuth", Float(&mut f.threed.light_azimuth_deg)),
+            ("shininess", Float(&mut f.threed.shininess)),
+        ],
+        FilterId::Stereogram => vec![
+            ("eyeSeparation", Float(&mut f.stereogram.eye_separation_px)),
+            ("depth", Float(&mut f.stereogram.depth_scale)),
+            ("seed", Seed(&mut f.stereogram.seed)),
+        ],
+        FilterId::Starfield => vec![
+            ("density", Float(&mut f.starfield.density)),
+            ("seed", Seed(&mut f.starfield.seed)),
+        ],
+        FilterId::Antialias => vec![
+            ("mode", AntialiasMode(&mut f.antialias.mode)),
+            (
+                "contrastThreshold",
+                Float(&mut f.antialias.contrast_threshold),
             ),
-        ),
-        (
-            "emboss",
-            filter(
-                f.emboss.enabled,
-                vec![
-                    ("angle", number32(f.emboss.angle_deg)),
-                    ("strength", number32(f.emboss.strength)),
-                ],
+        ],
+        FilterId::MotionBlur => vec![("decay", Float(&mut f.motion_blur.decay))],
+        FilterId::DynamicRes => vec![
+            ("maxDivisor", Divisor(&mut f.dynamic_res.max_divisor)),
+            (
+                "targetFrameMs",
+                Milliseconds(&mut f.dynamic_res.target_frame_ms),
             ),
-        ),
-        (
-            "relief",
-            filter(
-                f.threed.enabled,
-                vec![
-                    ("height", number32(f.threed.height_scale)),
-                    ("elevation", number32(f.threed.elevation_deg)),
-                    ("azimuth", number32(f.threed.light_azimuth_deg)),
-                    ("shininess", number32(f.threed.shininess)),
-                ],
-            ),
-        ),
-        (
-            "stereogram",
-            filter(
-                f.uses_stereogram(),
-                vec![
-                    ("eyeSeparation", number32(f.stereogram.eye_separation_px)),
-                    ("depth", number32(f.stereogram.depth_scale)),
-                    ("seed", number(f.stereogram.seed as f64)),
-                ],
-            ),
-        ),
-        (
-            "starfield",
-            filter(
-                f.starfield.enabled,
-                vec![
-                    ("density", number32(f.starfield.density)),
-                    ("seed", number(f.starfield.seed as f64)),
-                ],
-            ),
-        ),
-        (
-            "antialias",
-            filter(
-                f.antialias.enabled,
-                vec![
-                    ("mode", name_of(ANTIALIAS_MODES, f.antialias.mode)),
-                    (
-                        "contrastThreshold",
-                        number32(f.antialias.contrast_threshold),
-                    ),
-                ],
-            ),
-        ),
-        (
-            "motionBlur",
-            filter(
-                f.motion_blur.enabled,
-                vec![("decay", number32(f.motion_blur.decay))],
-            ),
-        ),
-        (
-            "dynamicResolution",
-            filter(
-                f.dynamic_res.enabled,
-                vec![
-                    ("maxDivisor", number(f.dynamic_res.max_divisor as f64)),
-                    ("targetFrameMs", number(f.dynamic_res.target_frame_ms)),
-                ],
-            ),
-        ),
-    ])
+        ],
+        // Rotation is a setting of the view.
+        FilterId::Rotate => Vec::new(),
+    }
+}
+
+fn encode_filters(filters: &FilterConfig) -> JsonValue {
+    let mut filters = *filters;
+    let encoded = FILTERS.map(|(name, id)| {
+        let enabled = match id {
+            FilterId::Stereogram => filters.uses_stereogram(),
+            _ => filters.is_enabled(id),
+        };
+        // A filter that is off doesn't affect the image, so its settings aren't needed.
+        if !enabled {
+            return (name, JsonValue::Bool(false));
+        }
+        let settings = filter_settings(&mut filters, id);
+        let settings = settings.into_iter().map(|(key, s)| (key, s.encode()));
+        (name, object(settings.collect()))
+    });
+    object(encoded.into())
 }
 
 /// Writes all the digits that a coordinate holds, or enough to zoom 24 digits past `span`.
@@ -770,16 +785,7 @@ fn decode_gradient(node: &Node) -> Result<PaletteSpec, String> {
 }
 
 fn merge_filters(node: &Node, filters: &mut FilterConfig) -> Result<(), String> {
-    let entries = node.fields(&[
-        "edge",
-        "emboss",
-        "relief",
-        "stereogram",
-        "starfield",
-        "antialias",
-        "motionBlur",
-        "dynamicResolution",
-    ])?;
+    let entries = node.fields(&FILTERS.map(|(name, _)| name))?;
     let turns_on = |key| {
         entries
             .get(key)
@@ -789,70 +795,21 @@ fn merge_filters(node: &Node, filters: &mut FilterConfig) -> Result<(), String> 
         return Err(node.error("relief and stereogram can't both be on"));
     }
 
-    if let Some(edge) = entries.get("edge") {
-        filters.edge.enabled = edge.filter(&["mode", "strength"], |settings| {
-            settings.choice("mode", EDGE_MODES, &mut filters.edge.mode)?;
-            settings.float("strength", &mut filters.edge.strength)
-        })?;
-    }
-    if let Some(emboss) = entries.get("emboss") {
-        filters.emboss.enabled = emboss.filter(&["angle", "strength"], |settings| {
-            settings.float("angle", &mut filters.emboss.angle_deg)?;
-            settings.float("strength", &mut filters.emboss.strength)
-        })?;
-    }
-    if let Some(relief) = entries.get("relief") {
-        let keys = ["height", "elevation", "azimuth", "shininess"];
-        let threed = &mut filters.threed;
-        let enabled = relief.filter(&keys, |settings| {
-            settings.float("height", &mut threed.height_scale)?;
-            settings.float("elevation", &mut threed.elevation_deg)?;
-            settings.float("azimuth", &mut threed.light_azimuth_deg)?;
-            settings.float("shininess", &mut threed.shininess)
-        })?;
-        filters.set_threed_enabled(enabled);
-    }
-    if let Some(stereogram) = entries.get("stereogram") {
-        let config = &mut filters.stereogram;
-        let enabled = stereogram.filter(&["eyeSeparation", "depth", "seed"], |settings| {
-            settings.float("eyeSeparation", &mut config.eye_separation_px)?;
-            settings.float("depth", &mut config.depth_scale)?;
-            settings.seed("seed", &mut config.seed)
-        })?;
-        filters.set_stereogram_enabled(enabled);
-    }
-    if let Some(starfield) = entries.get("starfield") {
-        filters.starfield.enabled = starfield.filter(&["density", "seed"], |settings| {
-            settings.float("density", &mut filters.starfield.density)?;
-            settings.seed("seed", &mut filters.starfield.seed)
-        })?;
-    }
-    if let Some(antialias) = entries.get("antialias") {
-        filters.antialias.enabled =
-            antialias.filter(&["mode", "contrastThreshold"], |settings| {
-                settings.choice("mode", ANTIALIAS_MODES, &mut filters.antialias.mode)?;
-                settings.float(
-                    "contrastThreshold",
-                    &mut filters.antialias.contrast_threshold,
-                )
-            })?;
-    }
-    if let Some(blur) = entries.get("motionBlur") {
-        filters.motion_blur.enabled = blur.filter(&["decay"], |settings| {
-            settings.float("decay", &mut filters.motion_blur.decay)
-        })?;
-    }
-    if let Some(dynamic) = entries.get("dynamicResolution") {
-        let config = &mut filters.dynamic_res;
-        config.enabled = dynamic.filter(&["maxDivisor", "targetFrameMs"], |settings| {
-            if let Some(divisor) = settings.get("maxDivisor") {
-                config.max_divisor = divisor.integer(1, 64)? as usize;
-            }
-            if let Some(target) = settings.get("targetFrameMs") {
-                config.target_frame_ms = target.number(0.1, 10_000.0)?;
+    for (name, id) in FILTERS {
+        let Some(filter) = entries.get(name) else {
+            continue;
+        };
+        let settings = filter_settings(filters, id);
+        let known: Vec<_> = settings.iter().map(|(key, _)| *key).collect();
+        let enabled = filter.filter(&known, |given| {
+            for (key, setting) in settings {
+                if let Some(value) = given.get(key) {
+                    setting.merge(&value)?;
+                }
             }
             Ok(())
         })?;
+        filters.set_enabled(id, enabled);
     }
     Ok(())
 }
@@ -959,12 +916,10 @@ impl<'a> Node<'a> {
 
     fn color(&self) -> Result<[u8; 3], String> {
         let value = self.string()?;
-        let digits = value
+        value
             .strip_prefix('#')
-            .filter(|digits| digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
-            .ok_or_else(|| self.error(format!("'{value}' isn't a color such as \"#ff8000\"")))?;
-        let packed = u32::from_str_radix(digits, 16).map_err(|problem| self.error(problem))?;
-        Ok([(packed >> 16) as u8, (packed >> 8) as u8, packed as u8])
+            .and_then(hex_rgb)
+            .ok_or_else(|| self.error(format!("'{value}' isn't a color such as \"#ff8000\"")))
     }
 
     fn choice<T: Copy>(&self, names: Names<T>) -> Result<T, String> {
@@ -1016,20 +971,6 @@ impl<'a> Fields<'a> {
                 .value
                 .as_bool()
                 .ok_or_else(|| node.error("must be true or false"))?;
-        }
-        Ok(())
-    }
-
-    fn float(&self, key: &str, target: &mut f32) -> Result<(), String> {
-        if let Some(node) = self.get(key) {
-            *target = node.number(-1e9, 1e9)? as f32;
-        }
-        Ok(())
-    }
-
-    fn seed(&self, key: &str, target: &mut u32) -> Result<(), String> {
-        if let Some(node) = self.get(key) {
-            *target = node.integer(0, u32::MAX)?;
         }
         Ok(())
     }

@@ -49,25 +49,26 @@ Four architectural invariants govern the codebase:
 | [lib.rs](../crates/xaos-core/src/lib.rs) | Pure-`std` library root exporting core engine modules. |
 | [bigfixed.rs](../crates/xaos-core/src/bigfixed.rs) | Sign-magnitude arbitrary-precision fixed-point type (`BigFixed`), zero-allocation arithmetic, symmetric squaring, IEEE-754 conversion, base-$`10^9`$ decimal I/O. |
 | [viewport.rs](../crates/xaos-core/src/viewport.rs) | `ComplexRect`, `Viewport`, `ZoomKinematics`, precision-preserving relative zoom/pan/auto-zoom, and target parsing. |
-| [btrace.rs](../crates/xaos-core/src/btrace.rs) | Parallel horizontal-stripe queue-based boundary tracing (`render_boundary_trace_parallel`, `trace_stripe`) with center-row seeding and shallow-band guard. |
+| [btrace.rs](../crates/xaos-core/src/btrace.rs) | Parallel horizontal-stripe queue-based boundary tracing (`render_boundary_trace_parallel`, `Stripe`) with center-row seeding and shallow-band guard. |
 
 #### `fractal/`: formulas, planes, perturbation and BLA
 
 | Path | Responsibility |
 | --- | --- |
-| [fractal/mod.rs](../crates/xaos-core/src/fractal/mod.rs) | `FractalSpec`, `FormulaMeta` and the 32-formula catalog, perturbation and boundary-tracing eligibility, and `PixelEvaluator`. |
+| [fractal/mod.rs](../crates/xaos-core/src/fractal/mod.rs) | `FractalSpec`, perturbation and boundary-tracing eligibility, and `PixelEvaluator`. |
+| [fractal/builtin.rs](../crates/xaos-core/src/fractal/builtin.rs) | `FormulaId` and `FormulaMeta`: names, groups, default views, bailouts and abilities of the 32 built-in formulas. |
 | [fractal/standard.rs](../crates/xaos-core/src/fractal/standard.rs) | Fast-path `MandelbrotEvaluator` with analytical cardioid/bulb checks, 8×-unrolled rollback, adaptive periodicity, and 4-wide lockstep batching. |
 | [fractal/plane.rs](../crates/xaos-core/src/fractal/plane.rs) | 7 conformal `PlaneTransform` mappings using Smith's overflow-safe complex reciprocal and pole classification. |
 | [fractal/groups.rs](../crates/xaos-core/src/fractal/groups.rs) | Row evaluation in groups of four points, or eight for user formulas made only of arithmetic. |
 | [fractal/symmetry.rs](../crates/xaos-core/src/fractal/symmetry.rs) | `SymmetrySpec::for_spec` declaring exact reflection axes and point symmetry across all 32 formulas, qualifying user formulas, 7 planes, `z0_offset`, and Julia seeds. |
-| [fractal/orbit.rs](../crates/xaos-core/src/fractal/orbit.rs) | `ReferenceOrbit`, live `BigFixed` endpoint for in-place extension, Julia `z_minus_z0` arrays, and the `BigFixedComplexScratch` and `ComplexOps` temporaries. |
-| [fractal/user_orbit.rs](../crates/xaos-core/src/fractal/user_orbit.rs) | `OrbitFormula`, and the reference orbit and pixel loop of user formulas. |
-| [fractal/user_jumps.rs](../crates/xaos-core/src/fractal/user_jumps.rs) | `JumpTable`, which skips steps in that loop, with `Jump`s for polynomials and `FoldJump`s for formulas with cuts. |
-| [fractal/perturbation.rs](../crates/xaos-core/src/fractal/perturbation.rs) | `PerturbationEvaluator` for 8 formulas (Parameter & Julia), Zhuoran rebasing, bidirectional rescaling, multi-lane loops, auxiliary and analytic DE versions, and `ExhaustionTracker`. |
-| [fractal/bla.rs](../crates/xaos-core/src/fractal/bla.rs) | Conformal `BlaTable` ($\mathbb{C}$) and non-conformal `RealBlaTable` ($\mathbb{R}^{2\times 2}$) flat level-indexed binary trees and query logic. |
+| [fractal/deep/reference_orbit.rs](../crates/xaos-core/src/fractal/deep/reference_orbit.rs) | `ReferenceOrbit`, live `BigFixed` endpoint for in-place extension, Julia `z_minus_z0` arrays, and the `BigFixedComplexScratch` and `ComplexOps` temporaries. |
+| [fractal/deep/user_orbit.rs](../crates/xaos-core/src/fractal/deep/user_orbit.rs) | `OrbitFormula`, and the reference orbit and pixel loop of user formulas. |
+| [fractal/deep/user_jumps.rs](../crates/xaos-core/src/fractal/deep/user_jumps.rs) | `JumpTable`, which skips steps in that loop, with `Jump`s for polynomials and `FoldJump`s for formulas with cuts. |
+| [fractal/deep/perturbation.rs](../crates/xaos-core/src/fractal/deep/perturbation.rs) | `PerturbationEvaluator` for 8 formulas (Parameter & Julia), Zhuoran rebasing, multi-lane loops, auxiliary and analytic DE versions, and `ExhaustionTracker`. |
+| [fractal/deep/bla.rs](../crates/xaos-core/src/fractal/deep/bla.rs) | `SkipTable`, a flat binary tree of jumps, with conformal nodes (`BlaTable`, $\mathbb{C}$) and real matrix nodes (`RealBlaTable`, $\mathbb{R}^{2\times 2}$). |
 | [fractal/orbit_trace.rs](../crates/xaos-core/src/fractal/orbit_trace.rs) | Interactive single-point orbit tracer backing the live orbit overlay. |
 | [fractal/julia_preview.rs](../crates/xaos-core/src/fractal/julia_preview.rs) | `JuliaPreviewRenderer` generating live Julia-set thumbnails (with `origin_point` symmetry reuse). |
-| [fractal/tests.rs](../crates/xaos-core/src/fractal/tests.rs) | Unit and parity tests (scalar vs 4-wide SIMD, deep-zoom `BigFixed` reference comparisons, BLA validity, symmetry). |
+| [fractal/tests](../crates/xaos-core/src/fractal/tests) | Tests by topic: `kernels.rs` (four points against one, XaoS's steps, bailouts and cycles), `deep_zoom.rs` (perturbation against `BigFixed`), `planes.rs` (planes and symmetry), and `mod.rs` (formula table, previews, orbit traces). |
 
 #### `formula_compiler/`: user formulas
 
@@ -92,12 +93,12 @@ The [plan](plans/complete/user-formula-compiler.md) covers native code and faste
 | [formula.rs](../crates/xaos-core/src/fractal/formula.rs) | `Formula`, which is a built-in `FormulaId` or a shared `UserFormula`, with its metadata. |
 | [kernels/user.rs](../crates/xaos-core/src/fractal/kernels/user.rs) | `UserKernel`, which gives user formulas the interfaces of the built-in kernels. |
 | [kernels/mod.rs](../crates/xaos-core/src/fractal/kernels/mod.rs) | `FormulaEvaluator` static dispatch, `KernelParams` and `PeriodTracker`. |
-| [kernels/multibrot.rs](../crates/xaos-core/src/fractal/kernels/multibrot.rs) | `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `BurningShip`. Each family file has its own scalar and four-lane runners. |
+| [kernels/shared_loop.rs](../crates/xaos-core/src/fractal/kernels/shared_loop.rs) | One loop, generic over the formula, the number of points and the output, used by every formula except the multibrots and `BurningShip`. A formula implements the `Step` trait. |
+| [kernels/multibrot.rs](../crates/xaos-core/src/fractal/kernels/multibrot.rs) | `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `BurningShip`. They have their own loops for one and four points. |
 | [kernels/classic.rs](../crates/xaos-core/src/fractal/kernels/classic.rs) | `Mbar`, `Mlambda`, `Trice`, `Manowar`, `Spider`, `Phoenix`, `Octo`, `Beryl`, `Catseye`, `Magnet`, `Magnet2`. |
 | [kernels/barnsley.rs](../crates/xaos-core/src/fractal/kernels/barnsley.rs) | `Barnsley`, `Barnsley2`, `Barnsley3`, `Symbarn`. |
 | [kernels/newton.rs](../crates/xaos-core/src/fractal/kernels/newton.rs) | Convergent root finders `Newton`, `Newton4`. |
 | [kernels/geometric.rs](../crates/xaos-core/src/fractal/kernels/geometric.rs) | Geometric / IFS trap formulas `Sier`, `Goldsier`, `Carpet`, `Carpet4`, `Koch`, `Hornflake`, `Circle7`, `Clock`. |
-| [kernels/auxiliary.rs](../crates/xaos-core/src/fractal/kernels/auxiliary.rs) | Kernels that also return the final orbit state for all 32 formulas, and standard-precision analytic DE for `Mandel` and `Mandel3`–`9`. |
 
 #### `zoom/`: dynamic programming, scheduling and workers
 
@@ -106,14 +107,16 @@ The [plan](plans/complete/user-formula-compiler.md) covers native code and faste
 | [zoom/mod.rs](../crates/xaos-core/src/zoom/mod.rs) | `ZoomEngine` orchestrating full-reset fast paths, DP planning, copy, interleaved calculation, refinement, orbit recovery, `resolve_pixels`, and adaptive `guess_range`. |
 | [zoom/dp.rs](../crates/xaos-core/src/zoom/dp.rs) | 8-byte `DpNode` ring pool, 3-phase sliding-window DP (`plan_axis_approximation`), fresh-coordinate interpolation, and generalized symmetry pairing. |
 | [zoom/scheduler.rs](../crates/xaos-core/src/zoom/scheduler.rs) | Binary-subdivision interleaved pass scheduler (`calculate_interleaved`, `calculate_interleaved_aux`), border-first zoom-out seeding, row tiling, and deadline checks. |
-| [zoom/rows.rs](../crates/xaos-core/src/zoom/rows.rs) | Row evaluation, 7-neighbor solid guessing, neighbor-gated periodicity, `RowBatch` dual stack queue, and horizontal tiling. |
-| [zoom/cols.rs](../crates/xaos-core/src/zoom/cols.rs) | Striped vertical column evaluation into private column-major band buffers, `ColBatch` dual stack queue, and main-thread scatter. |
+| [zoom/rows.rs](../crates/xaos-core/src/zoom/rows.rs) | Row evaluation, 7-neighbor solid guessing, neighbor-gated periodicity, the `LaneBatch` queue that rows and columns share, and horizontal tiling. |
+| [zoom/cols.rs](../crates/xaos-core/src/zoom/cols.rs) | Striped vertical column evaluation into private column-major band buffers, dual `LaneBatch` queues, and main-thread scatter. |
+| [zoom/coloring.rs](../crates/xaos-core/src/zoom/coloring.rs) | `Colorizer`, which turns samples into pixels for whole frames, refined rows, new lines and antialiasing. |
 | [zoom/transfer.rs](../crates/xaos-core/src/zoom/transfer.rs) | Dirty-gap-bridging `CopySpan` builder, parallel sample/aux copy (with DE rescaling), and nearest-neighbor gap fill. |
 | [zoom/refine.rs](../crates/xaos-core/src/zoom/refine.rs) | Time-sliced interior refinement (1-row serial / 32-row parallel slices) after iteration increases, and row evaluation for browser resets. |
 | [zoom/keyframe.rs](../crates/xaos-core/src/zoom/keyframe.rs) | Memory-bounded FIFO `KeyframeCache` for rapid zoom-out restoration. |
 | [zoom/orbit_worker.rs](../crates/xaos-core/src/zoom/orbit_worker.rs) | Native `OrbitWorker` thread and deferred same-thread browser jobs (`Compute`, `ComputeBest`, `Extend`), plus coarse-to-fine reference orbit search. |
 | [zoom/cooperative.rs](../crates/xaos-core/src/zoom/cooperative.rs) | Deadline-driven initial/reset passes that resume exact sample rows across browser frames. |
 | [zoom/serial_pool.rs](../crates/xaos-core/src/zoom/serial_pool.rs) | Safe serial implementation of the calculation-pool API on WASM. |
+| [random.rs](../crates/xaos-core/src/random.rs) | `SplitMix64`, the crate's one generator of repeatable random numbers. |
 | [time.rs](../crates/xaos-core/src/time.rs) | Native `std::time::Instant` and browser `web_time::Instant` behind the same interface. |
 | [zoom/worker_pool.rs](../crates/xaos-core/src/zoom/worker_pool.rs) | Pure-`std` persistent work-stealing `WorkerPool` and the core's scoped `unsafe` soundness boundary. |
 | [zoom/tests.rs](../crates/xaos-core/src/zoom/tests.rs) | DP reuse, symmetry, btrace, solid guessing, refinement, keyframe, and worker-pool tests. |
@@ -155,7 +158,6 @@ The [plan](plans/complete/user-formula-compiler.md) covers native code and faste
 | [nav/position_url.rs](../crates/xaos-core/src/nav/position_url.rs) | Shareable URL encoding/decoding of fractal state and precision coordinates. |
 | [nav/config.rs](../crates/xaos-core/src/nav/config.rs) | `UserConfig` TOML-subset persistence with atomic saves and invalid-file backups, plus `Bookmark` storage. |
 | [overlay/mod.rs](../crates/xaos-core/src/overlay/mod.rs) | Declarative `OverlayScene`, `OverlayPoint`, `GridOverlay` (`BigFixed` ticks), `ToastQueue`, `StatusTelemetry`, and line and subtitle items. |
-| [overlay/cpu_render.rs](../crates/xaos-core/src/overlay/cpu_render.rs) | Pure-`std` Liang-Barsky clipper and Xiaolin Wu anti-aliased line rasterizer for headless/export overlays. |
 | [scene/mod.rs](../crates/xaos-core/src/scene/mod.rs) | `SceneFile`: positions as JSON, and the check that tells them apart from scripts. |
 | [xaos_files/](../crates/xaos-core/src/xaos_files/mod.rs) | Imports `.xpf` and `.xaf` files. Follows the state of XaoS from one pause to the next and writes the changes as a position or script. Callers supply included files. |
 | [scene/dictionary.rs](../crates/xaos-core/src/scene/dictionary.rs) | Names, limits and merging of the scene settings, for files, PNGs and `xaos.setScene`. |
@@ -303,8 +305,8 @@ When the active `ColoringSpec` needs only `FractalSample`, `curr_aux` and `prev_
 - **`BigFixed`:** Sign-magnitude representation (`neg: bool`, little-endian `limbs: Vec<u64>`) with `f` fractional 64-bit limbs (`2..=MAX_FRAC_LIMBS`, where `MAX_FRAC_LIMBS = 20` yields up to 1,280 fractional bits) plus 1 integer magnitude limb at `limbs[f]`. Product routines use a fixed 44-word stack array `[0u64; (MAX_FRAC_LIMBS + 1) * 2 + 2]`; `sub_to_f64` aligns limb differences into a stack `[0u64; MAX_FRAC_LIMBS + 1]` buffer with zero heap allocation.
 - **`ComplexRect` & `Viewport`:** Anchor origin/center in `BigFixed` and store half-extents/spans in `f64` across `[1e-250, 1e4]`.
 - **`ReferenceOrbit`:** Holds interleaved `f64` orbit pairs (`z_re_im: Vec<[f64; 2]>`), precomputed Julia cancellation-free pairs (`z_minus_z0: Vec<[f64; 2]>`), and the live `BigFixed` state `(last_zr, last_zi)` so `extend_cancellable` appends iterations without restarting from $n = 0$. Background extension works on a copy and swaps it in when done. Each extension call allocates one `BigFixedComplexScratch`, which holds four complex registers (`w1..w4`) and the `ComplexOps` temporaries.
-- **`BlaTable` & `RealBlaTable`:** Flat `nodes: Vec<Node>` binary trees with inline level descriptors (`levels: [(u32, u32); MAX_BLA_LEVELS]`, `MAX_BLA_LEVELS = 24`, `num_levels: u8` — covering up to $2^{24}$ orbit steps with zero heap indirection per level) plus top-level `max_r_z_sq: f64` and `max_r_z: f64` fast-reject bounds:
-  - **`BlaNode` (64 bytes, 8 `f64`s):** `a_re`, `a_im`, `b_re`, `b_im`, `c_re`, `c_im`, `r_z`, `r_c` (conformal $\mathbb{C}$ map; unscaled probes compute `r_z * r_z` inline).
+- **`BlaTable` & `RealBlaTable`:** One generic `SkipTable<Node>`. Flat `nodes: Vec<Node>` binary trees with inline level descriptors (`levels: [(u32, u32); MAX_BLA_LEVELS]`, `MAX_BLA_LEVELS = 24`, `num_levels: u8` — covering up to $2^{24}$ orbit steps with zero heap indirection per level) plus a top-level `max_r_z_sq: f64` fast-reject bound:
+  - **`BlaNode` (64 bytes, 8 `f64`s):** `a_re`, `a_im`, `b_re`, `b_im`, `c_re`, `c_im`, `r_z`, `r_c` (conformal $\mathbb{C}$ map; probes compute `r_z * r_z` inline).
   - **`RealBlaNode` (88 bytes, 11 `f64`s):** `a00..a11`, `b00..b11`, `r_z_sq`, `r_z`, `r_c` (non-conformal $\mathbb{R}^{2\times 2}$ map for `Mbar` and `BurningShip`).
 - **`ExhaustionTracker`:** Lock-free atomic fast path (`best_iter: AtomicU32`, `hit: AtomicBool`) guarding a mutex-protected deepest exhausted pixel offset `(dx, dy)` so non-exhausted pixels never contend on a lock.
 
@@ -402,20 +404,20 @@ Settled frames compute, extend and retry orbits synchronously, up to 3 attempts.
 
 - **Zero dynamic dispatch in inner loops:** `FormulaEvaluator` dispatches via an enum (with `FormulaEvaluator::MandelFast` bypassing generic dispatch entirely for the default Mandelbrot set) and passes `#[inline(always)]` kernel function items into generic scalar and 4-wide `[f64; 4]` lockstep runners so LLVM auto-vectorizes across NEON/AVX2 without `dyn Fn` or function-pointer barriers.
 - **8×-unrolled pre-chunk rollback:** `MandelbrotEvaluator` runs 8-step blocks checking bailout once per block and rolls back to `(saved_re, saved_im)` on escape to recover the exact escape iteration and $|z|^2$.
-- **Zero-spill 4→2→1 SIMD perturbation cascade:** For `Mandel` in Parameter mode, `evaluate_4_samples_unscaled` and `evaluate_4_samples_rescaled` keep hot 4-lane state limited to `(dz_re, dz_im, dc_re, dc_im)`, with no mask or output arrays in the loop. Diverging packets move to 2 lanes (`finish_2_lanes_*`), then to `#[cold] #[inline(never)]` scalar tails.
+- **Zero-spill 4→2→1 SIMD perturbation cascade:** For `Mandel` in Parameter mode, `evaluate_4_samples_unscaled` keeps hot 4-lane state limited to `(dz_re, dz_im, dc_re, dc_im)`, with no mask or output arrays in the loop. Diverging packets move to 2 lanes (`finish_2_lanes_*`), then to `#[cold] #[inline(never)]` scalar tails.
 - **General perturbation lanes:** All other perturbation formulas, and every Julia mode, use `evaluate_4_samples_general_const`, which tracks active lanes with a bitmask and finishes stragglers in cold scalar tails.
 - **Exact by design:** Several faster approximations were tried and [rejected](plans/perturbation-and-hidpi-performance.md#evaluated-and-intentionally-rejected-approximations) because they changed iteration counts.
 - **Tail lane padding:** Partial 2–3 lane non-periodic batches pad unused lanes with lane 0 to stay on the 4-wide path.
 
 ### Split kernels and buffers
 
-Kernels that return orbit state or distance estimates are separate functions, in [`kernels/auxiliary.rs`](../crates/xaos-core/src/fractal/kernels/auxiliary.rs) and [`perturbation.rs`](../crates/xaos-core/src/fractal/perturbation.rs). Default coloring modes never allocate `SampleAux` and carry no extra live registers in iteration loops. Auxiliary modes pay more than the extra data: they disable solid guessing, boundary tracing, symmetry and interleaved scheduling. Distance estimation runs one pixel at a time, and formulas without an analytic derivative report `dist_est = -1`.
+Kernels that return orbit state or distance estimates are separate functions, in [`kernels/shared_loop.rs`](../crates/xaos-core/src/fractal/kernels/shared_loop.rs), [`kernels/multibrot.rs`](../crates/xaos-core/src/fractal/kernels/multibrot.rs) and [`perturbation.rs`](../crates/xaos-core/src/fractal/deep/perturbation.rs). Default coloring modes never allocate `SampleAux` and carry no extra live registers in iteration loops. Auxiliary modes pay more than the extra data: they disable solid guessing, boundary tracing, symmetry and interleaved scheduling. Distance estimation runs one pixel at a time, and formulas without an analytic derivative report `dist_est = -1`.
 
 ### Cache locality and memory bandwidth
 
 - **Compact DP structures:** 8-byte `DpNode` ring pool (`size * 5`) and flag-separated SoA `AxisPlan` minimize cache misses during per-axis planning.
 - **Dirty-gap-bridging `CopySpan`s:** `transfer.rs` merges adjacent clean X spans across dirty holes that Step 3 will overwrite, cutting `copy_from_slice` calls; copying parallelizes across row bands when `width * height >= 400_000 && height >= 256` (a million for pixels copied beside auxiliary data).
-- **Dual stack batch queues (`RowBatch`, `ColBatch`):** Separate non-periodic (`batch`) and periodic (`peri`) 4-lane stack buffers defer evaluation via `flush_if_last`, flushing only when a solid-guess or periodicity check actually reads the preceding pixel.
+- **Dual stack batch queues (`LaneBatch`):** Separate non-periodic (`batch`) and periodic (`peri`) 4-lane stack buffers defer evaluation via `flush_if_last`, flushing only when a solid-guess or periodicity check actually reads the preceding pixel.
 - **Horizontal row tiling:** When a pass has fewer rows than threads (or fewer than three times as many at high iteration counts) and `clean_xs.len() >= 256`, `scheduler.rs` splits each row into 2–4 horizontal tiles (`compute_row_samples_tile_into`) to keep all cores saturated.
 - **Private column-major band buffers (`cols.rs`):** Writing vertical columns directly into a row-major framebuffer causes cache-line thrashing and false sharing. `calculate_columns_batch` partitions `clean_ys` into `(num_threads * 4).min(n_clean / 16).max(num_threads)` horizontal bands; each worker fills a private column-major buffer (`col_idx * band_len + local_ci`) and the main thread scatters back after the parallel barrier.
 - **16×16 cache-tiled transpose (`threed.rs`):** Heightfield columns render into a transposed full-frame scratch buffer, which is then copied to the row-major framebuffer in 16×16 blocks.

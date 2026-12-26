@@ -43,6 +43,46 @@ pub const fn unpack_rgb(c: TrueColor) -> [u8; 3] {
     ]
 }
 
+/// Applies `scale` to each channel, from 0 to 255, and rounds the result.
+#[inline(always)]
+pub(crate) fn scale_channels(c: TrueColor, scale: impl Fn(f32) -> f32) -> TrueColor {
+    let [r, g, b] = unpack_rgb(c).map(|v| scale(f32::from(v)).round().clamp(0.0, 255.0) as u8);
+    pack_rgb(r, g, b)
+}
+
+/// The color of six hexadecimal digits.
+pub fn hex_rgb(digits: &str) -> Option<[u8; 3]> {
+    if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(digits, 16).ok().map(unpack_rgb)
+}
+
+/// Appends `steps` colors from `start` towards `end`, which isn't one of them.
+pub(super) fn push_ramp(
+    colors: &mut Vec<TrueColor>,
+    start: [u8; 3],
+    end: [u8; 3],
+    steps: usize,
+    space: InterpolationSpace,
+) {
+    if space != InterpolationSpace::Srgb {
+        colors.extend((0..steps).map(|step| {
+            let [r, g, b] = interpolate_rgb(start, end, step as f32 / steps as f32, space);
+            pack_rgb(r, g, b)
+        }));
+        return;
+    }
+    let mut rgb = start.map(f32::from);
+    let delta: [f32; 3] = core::array::from_fn(|c| (end[c] as f32 - rgb[c]) / steps as f32);
+    for _ in 0..steps {
+        colors.push(pack_rgb(rgb[0] as u8, rgb[1] as u8, rgb[2] as u8));
+        for (value, step) in rgb.iter_mut().zip(delta) {
+            *value += step;
+        }
+    }
+}
+
 /// Number of interpolation steps between consecutive color stops in XaoS's default palette.
 pub const DEFAULT_SEGMENT_SIZE: usize = 8;
 
@@ -227,31 +267,13 @@ impl TrueColorPalette {
         colors.push(0x0000_0000);
 
         for i in 0..stop_count {
-            let start = stops[i];
-            let end = stops[(i + 1) % stop_count];
-
-            if space == InterpolationSpace::Srgb {
-                let mut r = start[0] as f32;
-                let mut g = start[1] as f32;
-                let mut b = start[2] as f32;
-
-                let dr = (end[0] as f32 - r) / seg as f32;
-                let dg = (end[1] as f32 - g) / seg as f32;
-                let db = (end[2] as f32 - b) / seg as f32;
-
-                for _ in 0..seg {
-                    colors.push(pack_rgb(r as u8, g as u8, b as u8));
-                    r += dr;
-                    g += dg;
-                    b += db;
-                }
-            } else {
-                for step in 0..seg {
-                    let t = step as f32 / seg as f32;
-                    let [r, g, b] = interpolate_rgb(start, end, t, space);
-                    colors.push(pack_rgb(r, g, b));
-                }
-            }
+            push_ramp(
+                &mut colors,
+                stops[i],
+                stops[(i + 1) % stop_count],
+                seg,
+                space,
+            );
         }
 
         // Ensure interior color is strictly black regardless of rounding, and guarantee
@@ -459,15 +481,7 @@ impl TrueColorPalette {
             let steps = if last { max_entries - colors.len() - 2 } else { DEFAULT_SEGMENT_SIZE };
             let start = DEFAULT_STOPS[i % n];
             let end = DEFAULT_STOPS[if last { 0 } else { (i + 1) % n }];
-            let mut rgb = start.map(f32::from);
-            let delta: [f32; 3] =
-                core::array::from_fn(|c| (end[c] as f32 - rgb[c]) / steps as f32);
-            for _ in 0..steps {
-                colors.push(pack_rgb(rgb[0] as u8, rgb[1] as u8, rgb[2] as u8));
-                for (value, step) in rgb.iter_mut().zip(delta) {
-                    *value += step;
-                }
-            }
+            push_ramp(&mut colors, start, end, steps, InterpolationSpace::Srgb);
         }
         let mut palette = Self::from_raw_colors(colors);
         palette.pattern_len = palette.cycle_len.min((n * DEFAULT_SEGMENT_SIZE) as u32);

@@ -28,13 +28,10 @@ Rather than rendering straight into RGB pixels, each frame computes a grid of co
 flowchart TD
     Start["Begin frame (viewport, time budget)"] --> Mode{"Perturbation eligible and (forced or pixel_step < 1e-13)?"}
     Mode -->|"No"| Std["Standard f64 evaluation (adaptive periodicity)"]
-    Mode -->|"Yes"| Rescale{"half_width < 1e-130?"}
-    Rescale -->|"No"| Pert["Unscaled perturbation + BLA"]
-    Rescale -->|"Yes"| PertS["Rescaled perturbation (u = dz / s) + BLA"]
+    Mode -->|"Yes"| Pert["Perturbation + BLA"]
 
     Std --> Reset{"Full-frame reset required?"}
     Pert --> Reset
-    PertS --> Reset
 
     Reset -->|"Yes"| AuxR{"Auxiliary orbit state or DE needed?"}
     AuxR -->|"Yes"| FullAux["Full-frame evaluation with aux / DE"]
@@ -66,8 +63,7 @@ Given `pixel_step = width_complex / width_pixels`:
 
 - **Perturbation eligibility:** Supported for 8 polynomial/folded formulas (`Mandel`, `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`, `Mbar`, `BurningShip`) and for user formulas made of polynomials, quotients, `exp`, `sin`, `cos`, `sinh`, `cosh`, real parts and folds, in both Parameter and Julia modes on the untransformed `mu` plane with zero initial-value offset ($z_0 = 0$ in Parameter mode).
 - **Standard `f64` regime** (`pixel_step >= 1e-13`, unless forced or unsupported): Keeps roughly 225 ULPs/pixel of mantissa margin for $|c| \le 2$.
-- **Unscaled perturbation regime** (`pixel_step < 1e-13` and `half_width >= 1e-130`): Evaluates `f64` deltas $\delta z, \delta c$ around a high-precision reference orbit; periodicity checking is disabled.
-- **Rescaled perturbation regime** (`half_width < 1e-130`, down to span `1e-250`): Tracks scaled deltas $u = \delta z / s$ with $`s = \max(\mathrm{half\_width}, 10^{-260})`$ to avoid `f64` underflow.
+- **Perturbation regime** (`pixel_step < 1e-13`, down to span `1e-250`): Evaluates `f64` deltas $\delta z, \delta c$ around a high-precision reference orbit; periodicity checking is disabled.
 - **Adaptive periodicity gating:** Enabled only for non-Julia, non-perturbation, periodicity-capable formulas whose active coloring mode does not depend on exact final orbit state. Interior coloring modes also disable the cardioid and bulb shortcut, so interior samples keep their true final orbit. On the `mu` plane, the cycle tolerance is `pixel_step`. On transformed planes, a $5 \times 5$ finite-difference grid probe measures the minimum mapped step $`\min(\|P(x + \Delta x, y) - P(x, y)\|, \|P(x, y + \Delta y) - P(x, y)\|)`$ across the viewport (accounting for rotation), and the tolerance is the smaller of that and `pixel_step`.
 
 Adaptive solid guessing and dynamic resolution each keep their own exponential moving average of frame duration, with the same weights:
@@ -457,20 +453,15 @@ When the delta outweighs the true iterate, relative error explodes (producing cl
 
   triggering when $|d_0|^2 < |\delta z_n|^2$. At `ref_idx == ref_max`, Julia mode does not rebase. Iteration continues directly in `f64` ($z_{n+1} = f(z_n) + C$) regardless of whether the reference escaped, preventing premature interior classification.
 
-### Bidirectional rescaling below half-width `1e-130`
+### Deltas too small to square
 
-Squares of deltas underflow `f64` near $|\delta z| \approx 10^{-162}$. Rescaling starts well before that, at `half_width < 1e-130`. Introducing $`s = \max(\mathrm{half\_width}, 10^{-260})`$, $u_n = \delta z_n / s$, and $\Delta = \delta c / s$ yields (for `Mandel`):
+Squares of deltas underflow `f64` near $|\delta z| \approx 10^{-162}$, while deltas themselves work down to the engine's limit of `1e-260`. The same loops run at every depth, because a square that becomes zero does no harm:
 
-```math
-u_{n+1,r} = 2 (Z_{n,r} u_{n,r} - Z_{n,i} u_{n,i}) + s (u_{n,r}^2 - u_{n,i}^2) + \Delta_r
-```
-```math
-u_{n+1,i} = 2 (Z_{n,r} u_{n,i} + Z_{n,i} u_{n,r} + s u_{n,r} u_{n,i}) + \Delta_i
-```
+- **Skips** need $|\delta z|^2 < r_z^2$. A radius whose square is zero allows none.
+- **Rebases** aren't noticed if $Z_n + \delta z_n$ and $\delta z_n$ are both that small. Then the reference is as close to its start as the point is, so the next step is the same from either.
+- **The bound on $|\delta c|$** is the exception: a zero there would allow skips that are too long. `largest_mag` scales the numbers before it squares them.
 
-- Higher-degree steps factor powers of $s$ outside $u^2$ so tiny products do not vanish when $Z_n = 0$.
-- Zhuoran rebase checks execute in $`u`$-space ($|Z_n / s + u_n|^2 < |u_n|^2$, or $|(Z_n - Z_0) / s + u_n|^2 < |u_n|^2$ in Julia mode), preventing $|\delta z|^2$ underflow below `2.2e-162`.
-- **Hysteresis:** Once $|u_n \cdot s| \ge 10^{-110}$ (`UNSCALE_MAG_THRESHOLD`) or becomes non-finite, evaluation promotes to the faster unscaled loop. If a rare unscaled rebase drops $|\delta z| < 10^{-130}$ (`RESCALE_HANDBACK_THRESHOLD`, 20 orders of magnitude hysteresis) when $s \neq 1$, evaluation hands back to rescaled space.
+Until 2026-12-25 separate loops tracked $u = \delta z / s$ below a half-width of `1e-130`. The [code reduction](plans/complete/core-code-reduction.md#the-rescaled-loops) has the comparison with exact arithmetic.
 
 ### Conformal and non-conformal bilinear approximation (BLA)
 
@@ -492,38 +483,20 @@ Over any segment of $2^L$ iterations where $|\delta z_n|$ remains small relative
   $`\displaystyle \begin{pmatrix} \delta x' \\ \delta y' \end{pmatrix} \approx A \begin{pmatrix} \delta x \\ \delta y \end{pmatrix} + B \begin{pmatrix} \delta c_x \\ \delta c_y \end{pmatrix}, \qquad A, B \in \mathbb{R}^{2\times 2}`$
 
   Bounds operator growth via scaled Frobenius norms $`\|A\|_F`$ and $`\|B\|_F`$ (avoiding underflow for small entries). `BurningShip` leaves additionally clamp $r_z \le \min(|Z_r|, |Z_i|)$ so a skip never crosses a fold axis where $|x|$ or $|y|$ changes sign.
-- **Query:** Selects the highest aligned level from trailing zeros of $m$ and leading zeros of remaining steps, descending from largest to smallest power of 2 while checking validity radii (using $s \cdot \max|\Delta|$ as the conservative bound in rescaled mode).
+- **Query:** Selects the highest aligned level from trailing zeros of $m$ and leading zeros of remaining steps, descending from largest to smallest power of 2 while checking validity radii.
 
 ```mermaid
 flowchart TD
-    Entry{"scale == 1.0?"} -->|"Yes"| Unsc["Unscaled state (dz, dc)"]
-    Entry -->|"No"| Resc["Rescaled state (u = dz / s, delta = dc / s)"]
-
-    Unsc --> BlaU{"Valid BLA skip?"}
-    BlaU -->|"Yes"| JumpU["Apply A*dz + C*dz^2 + B*dc, advance 2^L steps"]
-    JumpU --> Unsc
-    BlaU -->|"No"| EscU{"!(|Z + dz|^2 < bailout)?"}
-    EscU -->|"Yes"| Done["Return escape sample"]
-    EscU -->|"No"| RebU{"Rebase condition, or reference end (Parameter)?"}
-    RebU -->|"Yes"| DoRebU["Zhuoran rebase (z_minus_z0 in Julia), ref_idx = 0"]
-    DoRebU --> Back{"scale != 1.0 and |dz| < 1e-130?"}
-    Back -->|"Yes"| Resc
-    Back -->|"No"| StepU["Single unscaled step"]
-    RebU -->|"No"| StepU
-    StepU --> Unsc
-
-    Resc --> BlaR{"Valid rescaled BLA skip?"}
-    BlaR -->|"Yes"| JumpR["Apply A*u + C*s*u^2 + B*delta, advance 2^L steps"]
-    JumpR --> HandOff{"|u * s| >= 1e-110 or non-finite?"}
-    BlaR -->|"No"| EscR{"!(|Z + s*u|^2 < bailout)?"}
-    EscR -->|"Yes"| Done
-    EscR -->|"No"| RebR{"u-space rebase, or reference end (Parameter)?"}
-    RebR -->|"Yes"| DoRebR["Zhuoran rebase, ref_idx = 0"]
-    DoRebR --> HandOff
-    RebR -->|"No"| StepR["Single factored rescaled step"]
-    StepR --> HandOff
-    HandOff -->|"Yes"| Unsc
-    HandOff -->|"No"| Resc
+    Start["State (dz, dc)"] --> Bla{"Valid BLA skip?"}
+    Bla -->|"Yes"| Jump["Apply A*dz + C*dz^2 + B*dc, advance 2^L steps"]
+    Jump --> Start
+    Bla -->|"No"| Esc{"!(|Z + dz|^2 < bailout)?"}
+    Esc -->|"Yes"| Done["Return escape sample"]
+    Esc -->|"No"| Reb{"Rebase condition, or reference end (Parameter)?"}
+    Reb -->|"Yes"| DoReb["Zhuoran rebase (z_minus_z0 in Julia), ref_idx = 0"]
+    DoReb --> Step["Single step"]
+    Reb -->|"No"| Step
+    Step --> Start
 ```
 
 ### Jumps for polynomial user formulas
@@ -709,12 +682,6 @@ The score is $`0.55 H + 2.4\,\text{boundary} + 0.6\sqrt{\text{variance}}`$, mult
 
 To remain jitter-free down to `span = 1e-250` where `f64` tick math collapses, the coordinate grid selects human-readable spacings ($1, 2, 5 \times 10^k$), floors the first visible tick in arbitrary-precision decimal arithmetic (steps of 10 or more use `f64`), and projects each tick into pixel coordinates using cancellation-free high-precision subtraction relative to the viewport origin.
 
-### Headless vector line rasterization
-
-Non-GPU / export overlay rendering pairs two classic algorithms:
-1. **Liang-Barsky parametric clipping** clips segments against `[0, width - 1] × [0, height - 1]` prior to integer conversion, avoiding overflow on extreme off-screen endpoints.
-2. **Xiaolin Wu anti-aliased line drawing** blends fractional-coverage pixel pairs along the major axis onto packed RGB buffers.
-
 ## Virtual-clock animation and view morphing
 
 Interactive tutorials and recorded animations advance on a deterministic virtual timeline rather than wall-clock timers, making playback frame-rate-independent and seeking reproducible.
@@ -757,12 +724,9 @@ For operational capacity limits (frame budget, thread count, keyframe bytes, JSO
 | `DEFAULT_SOLID_GUESS_RANGE` | `3` | Symmetric clean-neighbor search radius for solid guessing. |
 | `MIN_PARALLEL_ROWS` / `MIN_PARALLEL_COLS` | `4` / `2` | Fewest new rows or columns in one pass that are shared between threads. Above 1,500 iterations, one is enough. |
 | `PERTURBATION_PIXEL_STEP_THRESHOLD` | `1e-13` | Switch from standard `f64` evaluation to perturbation theory. |
-| `RESCALE_SPAN_THRESHOLD` | `1e-130` | Switch to rescaled perturbation ($u = \delta z / s$). |
-| `UNSCALE_MAG_THRESHOLD` | `1e-110` | Promote from rescaled back to unscaled perturbation. |
-| `RESCALE_HANDBACK_THRESHOLD` | `1e-130` | Hysteresis handback to rescaled space after near-zero rebase. |
 | `BLA_EPS` | `1e-7` | Relative error allowed per BLA leaf or merge. |
-| `BLA_MERGE_SAFETY_Z` / `BLA_MERGE_SAFETY_C` | `0.98` / `0.019` | Shares of the second node's radius that $\delta z$ and $\delta c$ may use on a conformal BLA merge. |
-| `RealBlaTable::BLA_MERGE_SAFETY` | `0.49` | The same for `Mbar` and `BurningShip`, for each of $\delta z$ and $\delta c$. |
+| `BlaNode::MERGE_SAFETY_Z` / `MERGE_SAFETY_C` | `0.98` / `0.019` | Shares of the second node's radius that $\delta z$ and $\delta c$ may use on a conformal BLA merge. |
+| `RealBlaNode::MERGE_SAFETY` / `MERGE_SAFETY_JULIA` | `0.49` / `0.98` | The same for `Mbar` and `BurningShip`: for each of $\delta z$ and $\delta c$, and in Julia mode, where $\delta c = 0$. |
 | `BLA_MAX_COEFF` | `1e140` | Upper bound on merged BLA coefficients. |
 | `POLE_EPS` | `1e-30` | Denominator pole guard (`Catseye`, `Newton`, `Magnet`). |
 | `CONVERGENCE_EPS_SQ` | `1e-6` | Squared root-convergence threshold for `Newton`/`Newton4`. |

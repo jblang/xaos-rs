@@ -106,13 +106,11 @@ impl Formula {
                     span_y: 5.0,
                 },
                 default_bailout_sq: 4.0,
-                smooth_degree: None,
                 supports_perturbation: f.supports_deep_zoom(),
                 supports_btrace: false,
                 supports_julia: true,
                 has_periodicity: f.supports_periodicity(),
                 is_convergent: false,
-                is_implemented: true,
                 start_zero: false,
                 default_is_julia: false,
                 default_seed: (0.0, 0.0),
@@ -248,12 +246,12 @@ mod tests {
             for plane in [PlaneTransform::Mu, PlaneTransform::InvMu] {
                 for angle in [0.0, 0.3] {
                     let spec = spec(user(formula, initial), FractalMode::Parameter);
-                    let evaluator = PixelEvaluator::Standard {
-                        evaluator: FormulaEvaluator::from_spec(&spec, 0.0),
-                        origin_x: 0.0,
-                        origin_y: 0.0,
+                    let evaluator = PixelEvaluator::standard(
+                        FormulaEvaluator::from_spec(&spec, 0.0),
+                        0.0,
+                        0.0,
                         plane,
-                    }
+                    )
                     .rotated(angle);
                     // Row 0 contains the pole of the inverted plane.
                     for (row, len) in (0..12).zip([31, 8, 9, 12, 13, 3].into_iter().cycle()) {
@@ -383,12 +381,12 @@ mod tests {
                 let rect = spec.formula.default_viewport().complex_rect(64, 48);
                 let stats = engine.render_frame(rect.clone(), None);
                 assert!(stats.rows_mirrored > 0, "{formula}");
-                let evaluator = PixelEvaluator::Standard {
-                    evaluator: FormulaEvaluator::from_spec(&spec, 0.0),
-                    origin_x: 0.0,
-                    origin_y: 0.0,
+                let evaluator = PixelEvaluator::standard(
+                    FormulaEvaluator::from_spec(&spec, 0.0),
+                    0.0,
+                    0.0,
                     plane,
-                };
+                );
                 for (i, sample) in engine.samples().iter().enumerate() {
                     let x = -rect.half_width + (i % 64) as f64 * (rect.width() / 64.0);
                     // The lower rows are copies, so they stand for exactly opposite points.
@@ -547,8 +545,6 @@ mod tests {
         session.set_formula(FormulaId::Newton);
         assert_eq!(session.user_formula(), user("z^3+c", "0"));
         session.set_formula(session.user_formula());
-        session.next_formula();
-        assert_eq!(session.state().formula, FormulaId::Mandel);
     }
 
     #[test]

@@ -19,116 +19,94 @@
 //! Native background and browser-deferred perturbation reference-orbit computation.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
 use crate::bigfixed::BigFixed;
 use crate::fractal::{FractalMode, OrbitFormula, PerturbationEvaluator, ReferenceOrbit};
 use crate::viewport::ComplexRect;
 
-enum OrbitJob {
+/// A reference orbit to calculate while the view keeps moving.
+pub(super) enum OrbitJob {
+    /// The orbit of one point.
     Compute {
-        job_id: u64,
         formula: OrbitFormula,
         mode: FractalMode,
         c_re: BigFixed,
         c_im: BigFixed,
         max_iterations: u32,
         bailout_sq: f64,
-        cancel: Arc<AtomicBool>,
     },
+    /// The longest orbit found in a view.
     ComputeBest {
-        job_id: u64,
         formula: OrbitFormula,
         mode: FractalMode,
         rect: Box<ComplexRect>,
         max_iterations: u32,
         bailout_sq: f64,
-        pert_scale: f64,
         rotation_rad: f64,
-        cancel: Arc<AtomicBool>,
     },
+    /// More iterations of a known orbit.
     Extend {
-        job_id: u64,
         orbit: Box<ReferenceOrbit>,
-        new_max_iterations: u32,
+        max_iterations: u32,
         bailout_sq: f64,
-        cancel: Arc<AtomicBool>,
     },
-    #[cfg(not(target_arch = "wasm32"))]
-    Shutdown,
 }
 
-fn run_job(job: OrbitJob) -> Option<(u64, ReferenceOrbit)> {
-    let (job_id, orbit, cancel) = match job {
+/// Returns `None` if the job was cancelled.
+fn run_job(job: OrbitJob, cancel: &AtomicBool) -> Option<ReferenceOrbit> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    let orbit = match job {
         OrbitJob::Compute {
-            job_id,
             formula,
             mode,
             c_re,
             c_im,
             max_iterations,
             bailout_sq,
-            cancel,
-        } => {
-            if cancel.load(Ordering::Relaxed) {
-                return None;
-            }
-            let orbit = ReferenceOrbit::compute_for_formula(
-                formula,
-                &mode,
-                &c_re,
-                &c_im,
-                max_iterations,
-                bailout_sq,
-                Some(&cancel),
-            )?;
-            (job_id, orbit, cancel)
-        }
+        } => ReferenceOrbit::compute_for_formula(
+            formula,
+            &mode,
+            &c_re,
+            &c_im,
+            max_iterations,
+            bailout_sq,
+            Some(cancel),
+        )?,
         OrbitJob::ComputeBest {
-            job_id,
             formula,
             mode,
             rect,
             max_iterations,
             bailout_sq,
-            pert_scale,
             rotation_rad,
-            cancel,
         } => {
-            if cancel.load(Ordering::Relaxed) {
-                return None;
-            }
-            let (orbit, _, _) = compute_best_reference_orbit_cancellable(
+            compute_best_reference_orbit(
                 formula,
                 &mode,
                 &rect,
                 max_iterations,
                 bailout_sq,
-                pert_scale,
                 rotation_rad,
-                Some(&cancel),
-            )?;
-            (job_id, orbit, cancel)
+                Some(cancel),
+            )?
+            .0
         }
         OrbitJob::Extend {
-            job_id,
             mut orbit,
-            new_max_iterations,
+            max_iterations,
             bailout_sq,
-            cancel,
         } => {
-            if cancel.load(Ordering::Relaxed) {
+            if !orbit.extend_cancellable(max_iterations, bailout_sq, Some(cancel)) {
                 return None;
             }
-            if !orbit.extend_cancellable(new_max_iterations, bailout_sq, Some(&cancel)) {
-                return None;
-            }
-            (job_id, *orbit, cancel)
+            *orbit
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        OrbitJob::Shutdown => return None,
     };
-    (!cancel.load(Ordering::Relaxed)).then_some((job_id, orbit))
+    (!cancel.load(Ordering::Relaxed)).then_some(orbit)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -139,7 +117,7 @@ mod native {
     /// Pure-`std` background worker for computing or incrementally extending perturbation
     /// reference orbits without stalling the interactive zooming thread.
     pub(in crate::zoom) struct OrbitWorker {
-        job_tx: Option<mpsc::Sender<OrbitJob>>,
+        job_tx: Option<mpsc::Sender<(u64, Arc<AtomicBool>, OrbitJob)>>,
         result_rx: Option<mpsc::Receiver<(u64, ReferenceOrbit)>>,
         active_cancel: Option<Arc<AtomicBool>>,
         latest_job_id: u64,
@@ -179,15 +157,13 @@ mod native {
             if self.job_tx.is_some() {
                 return;
             }
-            let (job_tx, job_rx) = mpsc::channel::<OrbitJob>();
-            let (result_tx, result_rx) = mpsc::channel::<(u64, ReferenceOrbit)>();
+            let (job_tx, job_rx) = mpsc::channel::<(u64, Arc<AtomicBool>, OrbitJob)>();
+            let (result_tx, result_rx) = mpsc::channel();
             let handle = thread::spawn(move || {
-                while let Ok(job) = job_rx.recv() {
-                    if matches!(job, OrbitJob::Shutdown) {
-                        break;
-                    }
-                    if let Some(result) = run_job(job) {
-                        let _ = result_tx.send(result);
+                // Ends when the worker drops its sender.
+                while let Ok((job_id, cancel, job)) = job_rx.recv() {
+                    if let Some(orbit) = run_job(job, &cancel) {
+                        let _ = result_tx.send((job_id, orbit));
                     }
                 }
             });
@@ -196,97 +172,15 @@ mod native {
             self.handle = Some(handle);
         }
 
-        pub(in crate::zoom) fn submit_compute(
-            &mut self,
-            formula: OrbitFormula,
-            mode: FractalMode,
-            c_re: BigFixed,
-            c_im: BigFixed,
-            max_iterations: u32,
-            bailout_sq: f64,
-        ) {
+        /// Starts `job` and cancels the one before it.
+        pub(in crate::zoom) fn submit(&mut self, job: OrbitJob) {
             self.ensure_started();
             self.cancel_in_flight();
             self.latest_job_id += 1;
             let cancel = Arc::new(AtomicBool::new(false));
-            let job_id = self.latest_job_id;
             if let Some(tx) = &self.job_tx {
                 if tx
-                    .send(OrbitJob::Compute {
-                        job_id,
-                        formula,
-                        mode,
-                        c_re,
-                        c_im,
-                        max_iterations,
-                        bailout_sq,
-                        cancel: Arc::clone(&cancel),
-                    })
-                    .is_ok()
-                {
-                    self.active_cancel = Some(cancel);
-                    self.in_flight = true;
-                }
-            }
-        }
-
-        #[allow(clippy::too_many_arguments)]
-        pub(in crate::zoom) fn submit_compute_best(
-            &mut self,
-            formula: OrbitFormula,
-            mode: FractalMode,
-            rect: ComplexRect,
-            max_iterations: u32,
-            bailout_sq: f64,
-            pert_scale: f64,
-            rotation_rad: f64,
-        ) {
-            self.ensure_started();
-            self.cancel_in_flight();
-            self.latest_job_id += 1;
-            let cancel = Arc::new(AtomicBool::new(false));
-            let job_id = self.latest_job_id;
-            if let Some(tx) = &self.job_tx {
-                if tx
-                    .send(OrbitJob::ComputeBest {
-                        job_id,
-                        formula,
-                        mode,
-                        rect: Box::new(rect),
-                        max_iterations,
-                        bailout_sq,
-                        pert_scale,
-                        rotation_rad,
-                        cancel: Arc::clone(&cancel),
-                    })
-                    .is_ok()
-                {
-                    self.active_cancel = Some(cancel);
-                    self.in_flight = true;
-                }
-            }
-        }
-
-        pub(in crate::zoom) fn submit_extend(
-            &mut self,
-            orbit: ReferenceOrbit,
-            new_max_iterations: u32,
-            bailout_sq: f64,
-        ) {
-            self.ensure_started();
-            self.cancel_in_flight();
-            self.latest_job_id += 1;
-            let cancel = Arc::new(AtomicBool::new(false));
-            let job_id = self.latest_job_id;
-            if let Some(tx) = &self.job_tx {
-                if tx
-                    .send(OrbitJob::Extend {
-                        job_id,
-                        orbit: Box::new(orbit),
-                        new_max_iterations,
-                        bailout_sq,
-                        cancel: Arc::clone(&cancel),
-                    })
+                    .send((self.latest_job_id, Arc::clone(&cancel), job))
                     .is_ok()
                 {
                     self.active_cancel = Some(cancel);
@@ -337,9 +231,7 @@ mod native {
     impl Drop for OrbitWorker {
         fn drop(&mut self) {
             self.cancel_in_flight();
-            if let Some(tx) = self.job_tx.take() {
-                let _ = tx.send(OrbitJob::Shutdown);
-            }
+            self.job_tx = None;
             if let Some(handle) = self.handle.take() {
                 let _ = handle.join();
             }
@@ -371,65 +263,10 @@ mod browser {
         pub(in crate::zoom) fn try_recv(&mut self) -> Option<ReferenceOrbit> {
             self.pending
                 .take()
-                .and_then(run_job)
-                .map(|(_, orbit)| orbit)
+                .and_then(|job| run_job(job, &AtomicBool::new(false)))
         }
-        pub(in crate::zoom) fn submit_compute(
-            &mut self,
-            formula: OrbitFormula,
-            mode: FractalMode,
-            c_re: BigFixed,
-            c_im: BigFixed,
-            max_iterations: u32,
-            bailout_sq: f64,
-        ) {
-            self.pending = Some(OrbitJob::Compute {
-                job_id: 0,
-                formula,
-                mode,
-                c_re,
-                c_im,
-                max_iterations,
-                bailout_sq,
-                cancel: Arc::new(AtomicBool::new(false)),
-            });
-        }
-        #[allow(clippy::too_many_arguments)]
-        pub(in crate::zoom) fn submit_compute_best(
-            &mut self,
-            formula: OrbitFormula,
-            mode: FractalMode,
-            rect: ComplexRect,
-            max_iterations: u32,
-            bailout_sq: f64,
-            pert_scale: f64,
-            rotation_rad: f64,
-        ) {
-            self.pending = Some(OrbitJob::ComputeBest {
-                job_id: 0,
-                formula,
-                mode,
-                rect: Box::new(rect),
-                max_iterations,
-                bailout_sq,
-                pert_scale,
-                rotation_rad,
-                cancel: Arc::new(AtomicBool::new(false)),
-            });
-        }
-        pub(in crate::zoom) fn submit_extend(
-            &mut self,
-            orbit: ReferenceOrbit,
-            new_max_iterations: u32,
-            bailout_sq: f64,
-        ) {
-            self.pending = Some(OrbitJob::Extend {
-                job_id: 0,
-                orbit: Box::new(orbit),
-                new_max_iterations,
-                bailout_sq,
-                cancel: Arc::new(AtomicBool::new(false)),
-            });
+        pub(in crate::zoom) fn submit(&mut self, job: OrbitJob) {
+            self.pending = Some(job);
         }
     }
 }
@@ -437,38 +274,15 @@ mod browser {
 pub(super) use browser::OrbitWorker;
 
 /// Computes a reference orbit covering `rect`. If the center escapes, scans a full 9x9 grid
-/// to find the globally deepest point and refines with a local 5x5 pass.
+/// to find the globally deepest point and refines with a local 5x5 pass. Returns `None` only if
+/// it was cancelled.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn compute_best_reference_orbit(
     formula: OrbitFormula,
     mode: &FractalMode,
     rect: &ComplexRect,
     max_iter: u32,
     bailout_sq: f64,
-    pert_scale: f64,
-    rotation_rad: f64,
-) -> (ReferenceOrbit, f64, f64) {
-    compute_best_reference_orbit_cancellable(
-        formula,
-        mode,
-        rect,
-        max_iter,
-        bailout_sq,
-        pert_scale,
-        rotation_rad,
-        None,
-    )
-    .unwrap()
-}
-
-/// Cancellable variant of [`compute_best_reference_orbit`] for background worker execution.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn compute_best_reference_orbit_cancellable(
-    formula: OrbitFormula,
-    mode: &FractalMode,
-    rect: &ComplexRect,
-    max_iter: u32,
-    bailout_sq: f64,
-    pert_scale: f64,
     rotation_rad: f64,
     cancel: Option<&AtomicBool>,
 ) -> Option<(ReferenceOrbit, f64, f64)> {
@@ -499,7 +313,7 @@ pub(super) fn compute_best_reference_orbit_cancellable(
                 return false;
             }
             let eval = PerturbationEvaluator::new(
-                best_orbit, *best_dx, *best_dy, pert_scale, max_iter, bailout_sq, None,
+                best_orbit, *best_dx, *best_dy, max_iter, bailout_sq, None,
             );
             let mut best_score: Option<(bool, u32, f64, f64, f64)> = None;
             let denom = (grid_n - 1) as f64;

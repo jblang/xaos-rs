@@ -29,25 +29,40 @@
 //! Row evaluation with O(1) clean-neighbor lookups, exact iteration-based solid guessing
 //! with smooth-fraction averaging, 4-wide SIMD batching, and horizontal tiling.
 
+use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use crate::fractal::PixelEvaluator;
-use crate::palette::FractalSample;
+use crate::palette::{AuxRowMut, FractalSample, SampleAux};
 
 use super::dp::AxisPlan;
 use super::{FrameStats, RenderPassCtx};
 
-/// Small 4- or 8-lane stack batcher for row sample evaluation.
-pub(super) struct RowBatch {
+/// Collects points of one row, or of one column if `VERTICAL`, and evaluates them in groups of
+/// four or eight. Callers pass the coordinate that all points share as `across`.
+pub(super) struct LaneBatch<const VERTICAL: bool> {
+    /// Where each sample goes in the output.
     slots: [usize; 8],
-    dx: [f64; 8],
+    along: [f64; 8],
     len: usize,
     /// Points per group: four, or eight if the evaluator prefers it.
     lanes: usize,
 }
 
-impl RowBatch {
+impl<const VERTICAL: bool> LaneBatch<VERTICAL> {
+    /// The `dx` and `dy` of points at `along`.
+    #[inline(always)]
+    fn points<const N: usize>(along: [f64; N], across: f64) -> ([f64; N], [f64; N]) {
+        if VERTICAL {
+            ([across; N], along)
+        } else {
+            (along, [across; N])
+        }
+    }
+
     /// Whether this point is the last one waiting, so its sample isn't known yet.
     #[inline(always)]
-    fn is_last(&self, slot: usize) -> bool {
+    pub(super) fn is_last(&self, slot: usize) -> bool {
         self.len > 0 && self.slots[self.len - 1] == slot
     }
 
@@ -55,23 +70,23 @@ impl RowBatch {
     pub(super) fn new(evaluator: &PixelEvaluator<'_>) -> Self {
         Self {
             slots: [0; 8],
-            dx: [0.0; 8],
+            along: [0.0; 8],
             len: 0,
             lanes: evaluator.lanes(),
         }
     }
 
     #[inline(always)]
-    fn flush_if_last(
+    pub(super) fn flush_if_last(
         &mut self,
         slot: usize,
         out: &mut [FractalSample],
-        y: f64,
+        across: f64,
         check_peri: bool,
         evaluator: &PixelEvaluator<'_>,
     ) -> usize {
         if self.is_last(slot) {
-            self.flush(out, y, check_peri, evaluator)
+            self.flush(out, across, check_peri, evaluator)
         } else {
             0
         }
@@ -81,17 +96,17 @@ impl RowBatch {
     pub(super) fn push(
         &mut self,
         slot: usize,
-        dx: f64,
+        along: f64,
         out: &mut [FractalSample],
-        y: f64,
+        across: f64,
         check_peri: bool,
         evaluator: &PixelEvaluator<'_>,
     ) -> usize {
         self.slots[self.len] = slot;
-        self.dx[self.len] = dx;
+        self.along[self.len] = along;
         self.len += 1;
         if self.len == self.lanes {
-            self.flush(out, y, check_peri, evaluator)
+            self.flush(out, across, check_peri, evaluator)
         } else {
             0
         }
@@ -101,7 +116,7 @@ impl RowBatch {
     pub(super) fn flush(
         &mut self,
         out: &mut [FractalSample],
-        y: f64,
+        across: f64,
         check_peri: bool,
         evaluator: &PixelEvaluator<'_>,
     ) -> usize {
@@ -111,21 +126,24 @@ impl RowBatch {
         }
         if n > 4 {
             // Only evaluators with eight lanes get here. A repeated point never changes their results.
-            let pad = self.dx[0];
-            self.dx[n..].fill(pad);
-            let batch = evaluator.evaluate_8_samples(self.dx, [y; 8], check_peri);
+            let pad = self.along[0];
+            self.along[n..].fill(pad);
+            let (dx, dy) = Self::points(self.along, across);
+            let batch = evaluator.evaluate_8_samples(dx, dy, check_peri);
             for lane in 0..n {
                 out[self.slots[lane]] = batch[lane];
             }
         } else if n == 4 || (n >= 2 && (!check_peri || self.lanes == 8)) {
-            let four = std::array::from_fn(|lane| self.dx[if lane < n { lane } else { 0 }]);
-            let batch = evaluator.evaluate_4_samples(four, [y; 4], check_peri);
+            let four = std::array::from_fn(|lane| self.along[if lane < n { lane } else { 0 }]);
+            let (dx, dy) = Self::points(four, across);
+            let batch = evaluator.evaluate_4_samples(dx, dy, check_peri);
             for lane in 0..n {
                 out[self.slots[lane]] = batch[lane];
             }
         } else {
             for lane in 0..n {
-                out[self.slots[lane]] = evaluator.evaluate_sample(self.dx[lane], y, check_peri);
+                let ([dx], [dy]) = Self::points([self.along[lane]], across);
+                out[self.slots[lane]] = evaluator.evaluate_sample(dx, dy, check_peri);
             }
         }
         self.len = 0;
@@ -151,8 +169,8 @@ fn compute_row_samples_inner<const TILE_LOCAL: bool>(
 ) -> (usize, usize) {
     let mut evaluated = 0usize;
     let mut guessed = 0usize;
-    let mut batch = RowBatch::new(evaluator);
-    let mut peri = RowBatch::new(evaluator);
+    let mut batch = LaneBatch::<false>::new(evaluator);
+    let mut peri = LaneBatch::<false>::new(evaluator);
 
     if let (Some(up), Some(down)) = (up_row, down_row) {
         let n_clean = clean_xs.len();
@@ -365,4 +383,70 @@ pub(super) fn calculate_row(
     stats.pixels_solid_guessed += gu;
     y_plan.needs_calc[row_y] = false;
     y_plan.needs_pixels[row_y] = false;
+}
+
+/// Calculates the pixels where the wanted ones of `rows` cross `cols`, with auxiliary data.
+/// Returns how many they are.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn calculate_aux_rows(
+    ctx: RenderPassCtx<'_>,
+    rows: Range<usize>,
+    is_wanted: impl Fn(usize) -> bool + Sync,
+    cols: &[usize],
+    x_coords: &[f64],
+    y_coords: &[f64],
+    samples: &mut [FractalSample],
+    aux: &mut SampleAux,
+) -> usize {
+    let total = AtomicUsize::new(0);
+    ctx.pool.par_samples_and_aux_mut(
+        samples,
+        aux,
+        rows.start,
+        rows.len(),
+        ctx.width,
+        |i, row, aux_row| {
+            let y = rows.start + i;
+            if !is_wanted(y) {
+                return;
+            }
+            let aux_row = aux_row.expect("only called with active auxiliary data");
+            calculate_aux_row(ctx, cols, x_coords, y_coords[y], row, aux_row);
+            total.fetch_add(cols.len(), Ordering::Relaxed);
+        },
+    );
+    total.into_inner()
+}
+
+/// Calculates the points of one row in the columns `cols`, with auxiliary data.
+pub(super) fn calculate_aux_row(
+    ctx: RenderPassCtx<'_>,
+    cols: &[usize],
+    x_coords: &[f64],
+    dy: f64,
+    row: &mut [FractalSample],
+    mut aux_row: AuxRowMut<'_>,
+) {
+    let mut store = |x: usize, (sample, aux)| {
+        row[x] = sample;
+        aux_row.set(x, aux);
+    };
+    if ctx.need_dist_est {
+        for &x in cols {
+            let dx = x_coords[x];
+            store(
+                x,
+                ctx.evaluator
+                    .evaluate_sample_with_de(dx, dy, ctx.use_periodicity, ctx.pixel_step),
+            );
+        }
+    } else {
+        ctx.evaluator.evaluate_row_with_aux(
+            cols.len(),
+            |i| x_coords[cols[i]],
+            dy,
+            ctx.use_periodicity,
+            |i, result| store(cols[i], result),
+        );
+    }
 }

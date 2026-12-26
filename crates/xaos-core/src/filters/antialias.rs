@@ -26,6 +26,8 @@ use crate::palette::oklab::{linear_to_srgb, srgb_to_linear};
 use crate::palette::{pack_rgb, FractalSample, TrueColor};
 use crate::zoom::WorkerPool;
 
+use super::finite_or;
+
 /// Statistics describing how many pixels were supersampled in the last AA pass.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AntialiasStats {
@@ -69,12 +71,7 @@ pub fn detect_contrast_edges(
         _ => return 0,
     };
     out_mask.resize(len, 0);
-    let raw_thresh = if threshold.is_finite() {
-        threshold
-    } else {
-        0.08
-    };
-    let thresh = raw_thresh.clamp(0.01, 1.0);
+    let thresh = finite_or(threshold, 0.08).clamp(0.01, 1.0);
 
     pool.par_chunks_mut(&mut out_mask[..len], width, |y, row| {
         let row_off = y * width;

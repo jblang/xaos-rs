@@ -1,11 +1,11 @@
 # Loose ends
 
 - **Date:** 2026-12-22
-- **Status:** Open (2 and 12 are done)
+- **Status:** Open (2, 11, 12, 20 and 25 are done)
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, and 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md).
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), and 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md).
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -28,6 +28,13 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [17](#17-the-julia-explorer-preview-can-freeze-the-interface) | The Julia Explorer preview can freeze the interface | Probable bug | Estimated, not measured |
 | [18](#18-saved-formulas-freeze-the-examples) | Saved formulas freeze the examples | Design | Seen in the maintainer's preferences |
 | [19](#19-the-tiled-export-tests-repeat-their-setup) | The tiled-export tests repeat their setup | Cleanup | Read in code |
+| [20](#20-a-multi-byte-palette-colour-in-a-url-panics) | A multi-byte palette colour in a URL panics | Bug | Fixed 2026-12-25 |
+| [21](#21-loading-a-url-resets-the-navigation-preferences) | Loading a URL resets the navigation preferences | Bug | Read in code, not seen in the app |
+| [22](#22-the-pointer-ignores-the-pseudo-3d-tilt) | The pointer ignores the pseudo-3D tilt | Difference from XaoS | Read in code, not seen in the app |
+| [23](#23-magnets-colors-depend-on-the-iteration-limit) | Magnet's colors depend on the iteration limit | Possible bug | Thumbnail seen by the maintainer, zoom read in code |
+| [24](#24-palette-files-of-xaos-gimp-and-fractint-dont-load) | Palette files of XaoS, GIMP and Fractint don't load | Missing format | XaoS's format tried and rejected |
+| [25](#25-a-test-depends-on-the-speed-of-the-computer) | A test depends on the speed of the computer | Tooling | Fixed 2026-12-25 |
+| [26](#26-the-browser-studio-hasnt-been-tried-since-the-code-reduction) | The browser studio hasn't been tried since the code reduction | Manual check | Builds and automated checks only |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -201,3 +208,62 @@ The first change to the saved formulas writes the whole list, examples included,
 ## 19. The tiled-export tests repeat their setup
 
 Two tests in [tiled.rs](../../crates/xaos-desktop/src/export/tiled.rs) (lines 508 to 598 at `bcad8e7`) repeat about 25 lines of setup. Move it into a shared helper.
+
+## 20. A multi-byte palette colour in a URL panics
+
+**Fixed 2026-12-25** with `hex_rgb` in [palette/lut.rs](../../crates/xaos-core/src/palette/lut.rs), which the scene, URL, palette and script code now share. The test `a_multi_byte_palette_color_is_ignored` has the URL below.
+
+`decode_position_url` checks a custom palette's colour with `h.len() != 6`, which counts bytes, and then slices it by bytes (`&h[0..2]` in [position_url.rs](../../crates/xaos-core/src/nav/position_url.rs), line 573 at `e34a205`). A colour like `aé123` is six bytes, so the check passes and the slice cuts `é` in half, which Rust refuses with a panic. A test decoding `?x=0&y=0&span=4&palette=custom:256:a%C3%A9123:` panicked there on 2026-12-25. Pasting such a URL into the studio would crash it. The colour parser in the desktop script runtime (`boa_runtime.rs`) slices the same way.
+
+**Suggested fix:** check the characters (`h.chars().all(|c| c.is_ascii_hexdigit())`) before slicing, or use the shared parser from the [code reduction](complete/core-code-reduction.md#filters-sessions-and-helpers). Add the URL above as a test.
+
+## 21. Loading a URL resets the navigation preferences
+
+`NavigationSettings` (left-drag panning, fixed-step zoom and its factor) is part of `SessionState`, and position URLs don't contain it. Pasting a URL or opening a bookmark calls `restore_state_with_history` with a state decoded on top of `SessionState::default()` (`app.rs`, `bookmarks_section.rs` and `view_section.rs` in the desktop crate), so the preferences return to their defaults until the preferences dialog pushes the saved values again. Undo also restores old values of them, because `same_snapshot` compares them. Opening a XaoS file already works around this in `files.rs` (line 156).
+
+**Suggested fix:** move `NavigationSettings` out of `SessionState` into the controller. Preferences are never part of a scene. Then remove the workaround in `files.rs`.
+
+## 22. The pointer ignores the pseudo-3D tilt
+
+With the pseudo-3D filter on, the image is drawn tilted by its elevation, but the studio converts pointer positions as if it weren't: `tools.rs`, `overlays.rs` and `app.rs` in the desktop crate apply only the rotation, with `effective_rotation_rad` about the screen centre. A click, a zoom box or an overlay would then sit on a different point from the one under the pointer. XaoS's 3D filter converts pointer positions through the tilt (`convertup` and `convertdown` in `3d.cpp`), as every XaoS filter does.
+
+The core already has the port. `CoordMapping` in [filters/mod.rs](../../crates/xaos-core/src/filters/mod.rs) describes each frame's buffers, and the filter stages and the render thread use it for that. Its pointer methods are called only by tests: `screen_to_render`, `render_to_screen`, the `screen_to_complex_offset` family, `render_complex_rect`, `FilterPipeline::last_mapping`, `screen_to_fractal` and `fractal_to_screen`, `rotate::screen_to_overscan` and `overscan_to_screen`, and the field `threed_sin_elev` (lines 617 to 763 and 868 to 927, and `rotate.rs` lines 39 to 85, at commit `e34a205`). The [image filter plan](complete/image-filter-pipeline.md) wrote them so that clicks and drags stay exact under rotation and 3D, and the [development guide](../development.md) says to convert coordinates through `CoordMapping`.
+
+**Suggested fix:**
+
+1. Check in the studio, with 3D on and a steep elevation, whether a click zooms toward the point under the pointer.
+2. If it doesn't, write a test of a round trip from screen to complex and back with 3D on.
+3. Route the studio's pointer conversions through the pipeline's mapping. That fixes 3D and removes the studio's own rotation code. `gui/render_thread.rs` lines 296 to 299 in the desktop crate re-implement `render_complex_rect` and should call it.
+4. If the maintainer decides the studio keeps its own conversion, the pointer methods above are dead code, about 285 lines. Delete them. The [code reduction](complete/core-code-reduction.md#dead-code) kept them only for this fix.
+
+## 23. Magnet's colors depend on the iteration limit
+
+`Magnet` and `Magnet2` number the points that escape to infinity down from the limit: `max_iterations - steps - 1`, in `escapes_or_converges!` in [kernels/classic.rs](../../crates/xaos-core/src/fractal/kernels/classic.rs). XaoS does the same with `iter = maxiter - iter + 1`. So every escaping area changes its palette colors when the limit changes. Renders of the default view at 100, 200 and 1,000 iterations on 2026-12-25 had dark green, olive and blue-violet discs.
+
+- **Thumbnails (seen by the maintainer 2026-12-25):** the gallery draws them with 64 iterations, so the two Magnet cards don't match the picture they select, which uses 1,000. The maintainer decided against a special case for them.
+- **Zooming (read in code, not seen):** the automatic limit rises with depth, and `update_max_iterations_smooth` keeps the pixels on screen with the count they have. Escaping areas could then change color or show two colors side by side. XaoS has a fixed limit, 1,000 by default, so it doesn't have the problem.
+
+**Suggested fix:**
+
+1. Select Magnet 1, zoom into the edge of one of the discs on the right with automatic iterations, and watch for color jumps or patches.
+2. If they show, recalculate the frame when the limit changes for these two formulas, or give them a fixed limit as in XaoS.
+
+## 24. Palette files of XaoS, GIMP and Fractint don't load
+
+XaoS saves palettes as GIMP palettes (`.gpl`, `uih_savegpl` in `menu.cpp`): four header lines, then 31 lines with a color and a name such as `color_0`. `parse_palette_auto` in [palette/io.rs](../../crates/xaos-core/src/palette/io.rs) rejects a file with that header (`line 1: expected 3 RGB components, got 'GIMP Palette'`, ran on 2026-12-25), and the names after the colors would fail too. The Load dialog offers only `.toml` and `.pal`. The bare list of colors that our code and docs call a XaoS format isn't one that XaoS reads or writes.
+
+The maintainer wants `.gpl` and Fractint's `.map` files supported.
+
+**Suggested fix:** read `.gpl` with any number of colors, skipping the header and the names, and treat XaoS's 31 colors as now, with the first for the inside. Write `.gpl` as XaoS does, which expects exactly 36 lines when reading. For `.map`, look up the format first: a list of colors, one per line, with text after them. Offer both in the dialogs and for files dropped on the canvas, and correct the wording about `.pal`.
+
+## 25. A test depends on the speed of the computer
+
+**Fixed 2026-12-25:** the test sets the average frame time instead of measuring it, and now covers all three ranges of guessing. It is called `adaptive_solid_guessing_follows_the_average_frame_time`.
+
+`adaptive_solid_guessing_uses_exact_pixels_when_fast` in [zoom/tests.rs](../../crates/xaos-core/src/zoom/tests.rs) expected its first frame to take less than 5 ms, because `ZoomEngine` switches to guessing pixels above that. On 2026-12-25 it failed once while four other builds and test runs used the computer, and once alone, in the first run after another command. In 150 runs each of the current code and the code before the later part of the [code reduction](complete/core-code-reduction.md) it never failed, so nothing became slower. It then failed on Linux in the CI run of the pull request.
+
+## 26. The browser studio hasn't been tried since the code reduction
+
+The [code reduction](complete/core-code-reduction.md) of 2026-12-25 changed code that only the browser runs, or that it shares: the thread pool's serial version and the reset that is spread over several frames. `./dev web-check` and `./dev web-build` pass, and sequences of frames that use the sliced reset were equal before and after. The maintainer tested the desktop studio afterwards. Nobody is recorded as having tried the browser.
+
+**Check:** run `./dev web` and open the address it prints. Zoom in and out, switch the formula, resize the window and turn on a coloring such as distance estimation. The old picture should stay until the new one is complete, with no black areas or strips left behind, and the page should keep responding.

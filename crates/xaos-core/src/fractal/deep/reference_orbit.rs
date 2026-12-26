@@ -29,7 +29,7 @@ use crate::palette::{TrueColor, TrueColorPalette};
 
 use super::bla::{BlaTable, PerturbFormula, RealBlaTable};
 use super::user_orbit::{exact_iterations, OrbitFormula, UserOrbit};
-use super::{FractalMode, FractalSpec};
+use crate::fractal::{FractalMode, FractalSpec};
 
 /// Reusable zero-allocation scratch buffers for `BigFixed` complex arithmetic across
 /// all perturbable formulas (`Mandel`, `Mandel3..9`, `Mbar`, `BurningShip`).
@@ -535,7 +535,7 @@ impl ReferenceOrbit {
 
     fn rebuild_bla(&mut self, bailout: f64) {
         if self.formula.is_conformal() {
-            self.bla = BlaTable::build_conformal(
+            self.bla = BlaTable::build(
                 &self.z_re_im,
                 bailout,
                 self.formula,

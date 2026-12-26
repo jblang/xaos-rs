@@ -34,8 +34,9 @@ pub use io::{
     export_palette_toml, export_xaos_31_stops, parse_palette_auto, parse_palette_toml,
     parse_xaos_palette,
 };
+pub(crate) use lut::scale_channels;
 pub use lut::{
-    pack_rgb, unpack_rgb, GradientStop, PaletteSpec, TrueColor, TrueColorPalette,
+    hex_rgb, pack_rgb, unpack_rgb, GradientStop, PaletteSpec, TrueColor, TrueColorPalette,
     DEFAULT_SEGMENT_SIZE, DEFAULT_STOPS,
 };
 pub use oklab::{
@@ -101,12 +102,6 @@ impl FractalSample {
             iter,
             smooth_frac: frac,
         }
-    }
-
-    /// Computes a normalized fractional escape count using continuous potential smoothing.
-    #[inline(always)]
-    pub fn exterior_smooth(iter: u32, z_mag2: f64, bailout_sq: f64) -> Self {
-        Self::exterior_smooth_with_log(iter, z_mag2, Self::log_bailout(bailout_sq))
     }
 
     /// Computes a normalized fractional escape count for degree-`p` multibrot formulas
@@ -506,7 +501,7 @@ mod tests {
         let samples = [
             FractalSample::interior(),
             FractalSample::exterior_discrete(0),
-            FractalSample::exterior_smooth(15, 300.0, 256.0),
+            FractalSample::exterior_smooth_with_log(15, 300.0, FractalSample::log_bailout(256.0)),
             FractalSample {
                 iter: 999,
                 smooth_frac: 0.999,
