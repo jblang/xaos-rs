@@ -38,6 +38,7 @@ use crate::palette::FractalSample;
 
 use super::dp::AxisPlan;
 use super::rows::{find_symmetric_neighbors, LaneBatch};
+use super::scheduler::is_late;
 use super::{FrameStats, RenderPassCtx};
 
 /// Fewest columns worth sharing between threads.
@@ -255,12 +256,8 @@ pub(super) fn calculate_columns_batch(
         if ctx.is_cancelled() {
             return true;
         }
-        if chunk_start > 0 {
-            if let Some(dl) = deadline {
-                if clean_x_count >= 2 && n_clean >= 2 && Instant::now() >= dl {
-                    return true;
-                }
-            }
+        if chunk_start > 0 && is_late(deadline, clean_x_count, n_clean) {
+            return true;
         }
         let chunk_end = (chunk_start + col_chunk).min(specs.len());
         let chunk_specs = &specs[chunk_start..chunk_end];

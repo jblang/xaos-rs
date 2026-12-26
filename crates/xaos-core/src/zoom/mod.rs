@@ -82,7 +82,7 @@ pub use dp::AxisPlan;
 use coloring::Colorizer;
 use dp::{plan_axis_approximation, DpWorkspace, InterpolationMode, NONE_SLOT};
 use keyframe::KeyframeCache;
-use orbit_worker::{compute_best_reference_orbit, OrbitWorker};
+use orbit_worker::{compute_best_reference_orbit, OrbitJob, OrbitWorker};
 use refine::refine_interior_pixels;
 use rows::calculate_aux_rows;
 use scheduler::{calculate_interleaved, SchedulerScratch};
@@ -1001,16 +1001,20 @@ impl ZoomEngine {
                 if !self.orbit_worker.is_in_flight() {
                     if in_range && good_prec && !good_iter && !orbit.escaped {
                         let clone = orbit.clone_without_bla();
-                        self.orbit_worker.submit_extend(clone, max_iter, bailout_sq);
-                    } else if !in_range || !good_prec || !survived {
-                        self.orbit_worker.submit_compute_best(
-                            pf,
-                            self.spec.mode.clone(),
-                            rect.clone(),
-                            max_iter,
+                        self.orbit_worker.submit(OrbitJob::Extend {
+                            orbit: Box::new(clone),
+                            max_iterations: max_iter,
                             bailout_sq,
-                            self.exact_rotation_rad,
-                        );
+                        });
+                    } else if !in_range || !good_prec || !survived {
+                        self.orbit_worker.submit(OrbitJob::ComputeBest {
+                            formula: pf,
+                            mode: self.spec.mode.clone(),
+                            rect: Box::new(rect.clone()),
+                            max_iterations: max_iter,
+                            bailout_sq,
+                            rotation_rad: self.exact_rotation_rad,
+                        });
                     }
                 }
                 return (dx, dy);
@@ -1042,6 +1046,21 @@ impl ZoomEngine {
         self.cached_orbit = Some(best_orbit);
         self.redraw_after_weak_orbit(interactive);
         (best_dx, best_dy)
+    }
+
+    /// Asks for the orbit of the pixel that needed most of it, unless another is on its way.
+    fn request_deeper_orbit(&mut self, rect: &ComplexRect, (dx, dy): (f64, f64)) {
+        if !self.orbit_worker.is_in_flight() {
+            self.orbit_worker.submit(OrbitJob::Compute {
+                formula: self.spec.perturb_formula().unwrap_or_default(),
+                mode: self.spec.mode.clone(),
+                c_re: rect.origin_x.add_f64(dx),
+                c_im: rect.origin_y.add_f64(dy),
+                max_iterations: self.spec.max_iterations,
+                bailout_sq: self.spec.bailout_sq,
+            });
+        }
+        self.prev_ref_exhausted = true;
     }
 
     fn save_frame_state(&mut self, rect: &ComplexRect) {
@@ -1741,22 +1760,8 @@ impl ZoomEngine {
         // retry synchronously (up to 3 attempts) so the settled image is 100% glitch-free.
         if use_perturbation {
             if time_budget.is_some() {
-                if let Some((ex_dx, ex_dy)) = tracker.take() {
-                    if !self.orbit_worker.is_in_flight() {
-                        let new_cx = rect.origin_x.add_f64(ex_dx);
-                        let new_cy = rect.origin_y.add_f64(ex_dy);
-                        let pf = self.spec.perturb_formula()
-                            .unwrap_or_default();
-                        self.orbit_worker.submit_compute(
-                            pf,
-                            self.spec.mode.clone(),
-                            new_cx,
-                            new_cy,
-                            self.spec.max_iterations,
-                            self.spec.bailout_sq,
-                        );
-                    }
-                    self.prev_ref_exhausted = true;
+                if let Some(deepest) = tracker.take() {
+                    self.request_deeper_orbit(&rect, deepest);
                 } else if !stats.incomplete {
                     self.prev_ref_exhausted = false;
                 }

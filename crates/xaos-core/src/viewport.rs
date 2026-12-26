@@ -260,6 +260,39 @@ impl Viewport {
         (dx, dy)
     }
 
+    /// The scale that keeps both spans inside the limits and is closest to `scale_factor`, and the
+    /// spans that it leads to.
+    fn scaled_spans(&self, scale_factor: f64) -> (f64, f64, f64) {
+        let clamped_x = (self.span_x * scale_factor).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
+        let clamped_y = (self.span_y * scale_factor).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
+
+        let scale = if self.span_x > 0.0 && self.span_y > 0.0 {
+            let sx = clamped_x / self.span_x;
+            let sy = clamped_y / self.span_y;
+            if scale_factor < 1.0 {
+                sx.max(sy)
+            } else {
+                sx.min(sy)
+            }
+        } else {
+            scale_factor
+        };
+
+        let span_x = (self.span_x * scale).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
+        let span_y = (self.span_y * scale).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
+        (scale, span_x, span_y)
+    }
+
+    /// Gives the center enough digits for a view of size `span`. Never takes any away.
+    fn fit_center_to(&mut self, span: f64) {
+        let frac_limbs = BigFixed::required_frac_limbs(span);
+        for center in [&mut self.center_x, &mut self.center_y] {
+            if center.frac_limbs() < frac_limbs {
+                *center = center.with_precision(frac_limbs);
+            }
+        }
+    }
+
     /// Scales the viewport around relative offset `(focus_dx, focus_dy)` from the current
     /// center (`scale_factor < 1.0` zooms in, `scale_factor > 1.0` zooms out).
     ///
@@ -272,34 +305,12 @@ impl Viewport {
         {
             return;
         }
-        let clamped_x = (self.span_x * scale_factor).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
-        let clamped_y = (self.span_y * scale_factor).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
-
-        let eff_scale = if self.span_x > 0.0 && self.span_y > 0.0 {
-            let sx = clamped_x / self.span_x;
-            let sy = clamped_y / self.span_y;
-            if scale_factor < 1.0 {
-                sx.max(sy)
-            } else {
-                sx.min(sy)
-            }
-        } else {
-            scale_factor
-        };
-
-        let new_span_x = (self.span_x * eff_scale).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
-        let new_span_y = (self.span_y * eff_scale).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
+        let (eff_scale, new_span_x, new_span_y) = self.scaled_spans(scale_factor);
 
         let shift_x = focus_dx * (1.0 - eff_scale);
         let shift_y = focus_dy * (1.0 - eff_scale);
 
-        let target_frac = BigFixed::required_frac_limbs(new_span_x.min(new_span_y));
-        if self.center_x.frac_limbs() < target_frac {
-            self.center_x = self.center_x.with_precision(target_frac);
-        }
-        if self.center_y.frac_limbs() < target_frac {
-            self.center_y = self.center_y.with_precision(target_frac);
-        }
+        self.fit_center_to(new_span_x.min(new_span_y));
 
         self.center_x = self.center_x.add_f64(shift_x);
         self.center_y = self.center_y.add_f64(shift_y);
@@ -331,23 +342,7 @@ impl Viewport {
         let dx = target_x.sub_to_f64(&self.center_x);
         let dy = target_y.sub_to_f64(&self.center_y);
 
-        let clamped_x = (self.span_x * scale_factor).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
-        let clamped_y = (self.span_y * scale_factor).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
-
-        let eff_scale = if self.span_x > 0.0 && self.span_y > 0.0 {
-            let sx = clamped_x / self.span_x;
-            let sy = clamped_y / self.span_y;
-            if scale_factor < 1.0 {
-                sx.max(sy)
-            } else {
-                sx.min(sy)
-            }
-        } else {
-            scale_factor
-        };
-
-        let new_span_x = (self.span_x * eff_scale).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
-        let new_span_y = (self.span_y * eff_scale).clamp(Self::MIN_SPAN, Self::MAX_SPAN);
+        let (eff_scale, new_span_x, new_span_y) = self.scaled_spans(scale_factor);
 
         let blend_scale = if scale_factor < 1.0 && eff_scale == 1.0 {
             scale_factor
@@ -355,22 +350,12 @@ impl Viewport {
             eff_scale
         };
         let recenter_blend = (1.0 - blend_scale.powf(2.5)).clamp(0.0, 1.0);
-        let target_frac = BigFixed::required_frac_limbs(new_span_x.min(new_span_y));
-        if self.center_x.frac_limbs() < target_frac {
-            self.center_x = self.center_x.with_precision(target_frac);
-        }
-        if self.center_y.frac_limbs() < target_frac {
-            self.center_y = self.center_y.with_precision(target_frac);
-        }
+        self.fit_center_to(new_span_x.min(new_span_y));
 
         let rem = 1.0 - recenter_blend;
         if rem < 0.5 {
-            let px_frac = target_frac
-                .max(self.center_x.frac_limbs())
-                .max(target_x.frac_limbs());
-            let py_frac = target_frac
-                .max(self.center_y.frac_limbs())
-                .max(target_y.frac_limbs());
+            let px_frac = self.center_x.frac_limbs().max(target_x.frac_limbs());
+            let py_frac = self.center_y.frac_limbs().max(target_y.frac_limbs());
             self.center_x = target_x.with_precision(px_frac).add_f64(-dx * rem);
             self.center_y = target_y.with_precision(py_frac).add_f64(-dy * rem);
         } else {
@@ -387,13 +372,7 @@ impl Viewport {
         if !(dx.is_finite() && dy.is_finite()) {
             return;
         }
-        let target_frac = BigFixed::required_frac_limbs(self.span_x.min(self.span_y));
-        if self.center_x.frac_limbs() < target_frac {
-            self.center_x = self.center_x.with_precision(target_frac);
-        }
-        if self.center_y.frac_limbs() < target_frac {
-            self.center_y = self.center_y.with_precision(target_frac);
-        }
+        self.fit_center_to(self.span_x.min(self.span_y));
         self.center_x = self.center_x.add_f64(dx);
         self.center_y = self.center_y.add_f64(dy);
     }
@@ -410,13 +389,7 @@ impl Viewport {
         }
         let new_span_x = span_x.abs().clamp(Self::MIN_SPAN, Self::MAX_SPAN);
         let new_span_y = span_y.abs().clamp(Self::MIN_SPAN, Self::MAX_SPAN);
-        let target_frac = BigFixed::required_frac_limbs(new_span_x.min(new_span_y));
-        if self.center_x.frac_limbs() < target_frac {
-            self.center_x = self.center_x.with_precision(target_frac);
-        }
-        if self.center_y.frac_limbs() < target_frac {
-            self.center_y = self.center_y.with_precision(target_frac);
-        }
+        self.fit_center_to(new_span_x.min(new_span_y));
         self.center_x = self.center_x.add_f64(center_dx);
         self.center_y = self.center_y.add_f64(center_dy);
         self.span_x = new_span_x;

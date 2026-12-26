@@ -32,6 +32,7 @@
 
 use core::f64::consts::TAU;
 use core::mem::size_of;
+use core::ops::Range;
 
 use super::lut::{pack_rgb, TrueColor, TrueColorPalette};
 use super::FractalSample;
@@ -214,6 +215,31 @@ impl SampleAux {
         self.c_im.copy_from_slice(&other.c_im);
         if need_de {
             self.dist_est.copy_from_slice(&other.dist_est);
+        }
+    }
+}
+
+impl SampleAux {
+    /// The active planes from `range.start` to `range.end`.
+    pub fn row_mut(&mut self, range: Range<usize>) -> AuxRowMut<'_> {
+        AuxRowMut {
+            dist_est: (!self.dist_est.is_empty()).then(|| &mut self.dist_est[range.clone()]),
+            z_re: &mut self.z_re[range.clone()],
+            z_im: &mut self.z_im[range.clone()],
+            c_re: &mut self.c_re[range.clone()],
+            c_im: &mut self.c_im[range],
+        }
+    }
+
+    /// Sets all of `range` to `aux`.
+    pub fn fill(&mut self, range: Range<usize>, aux: AuxSample) {
+        let row = self.row_mut(range);
+        row.z_re.fill(aux.z_re);
+        row.z_im.fill(aux.z_im);
+        row.c_re.fill(aux.c_re);
+        row.c_im.fill(aux.c_im);
+        if let Some(dist_est) = row.dist_est {
+            dist_est.fill(aux.dist_est);
         }
     }
 }

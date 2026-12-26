@@ -21,7 +21,7 @@
 use crate::time::Instant;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::palette::{FractalSample, SampleAux};
+use crate::palette::{AuxRowMut, FractalSample, SampleAux};
 
 use super::rows::LaneBatch;
 use super::{FrameStats, RenderPassCtx};
@@ -47,128 +47,85 @@ pub(super) fn refine_interior_pixels(
         return height;
     }
 
-    if aux.is_active() {
-        let mut cur_y = start_row;
-        let slice_rows = if deadline.is_some() {
-            if ctx.pool.num_threads() == 1 {
-                1
-            } else {
-                32
-            }
-        } else {
-            height
-        };
-        while cur_y < height {
-            if ctx.is_cancelled() {
-                return cur_y;
-            }
-            let end_y = (cur_y + slice_rows).min(height);
-            let total = AtomicUsize::new(0);
-            ctx.pool.par_samples_and_aux_mut(
-                samples,
-                aux,
-                cur_y,
-                end_y - cur_y,
-                width,
-                |local_y, row, aux_row_opt| {
-                    let dy = y_coords[cur_y + local_y];
-                    let mut count = 0usize;
-                    if let Some(mut aux_row) = aux_row_opt {
-                        for x in 0..width {
-                            if row[x].is_interior() {
-                                let (s, a) = if ctx.need_dist_est {
-                                    ctx.evaluator.evaluate_sample_with_de(
-                                        x_coords[x],
-                                        dy,
-                                        ctx.use_periodicity,
-                                        ctx.pixel_step,
-                                    )
-                                } else {
-                                    ctx.evaluator.evaluate_sample_with_aux(
-                                        x_coords[x],
-                                        dy,
-                                        ctx.use_periodicity,
-                                    )
-                                };
-                                row[x] = s;
-                                aux_row.set(x, a);
-                                count += 1;
-                            }
-                        }
-                    }
-                    if count > 0 {
-                        total.fetch_add(count, Ordering::Relaxed);
-                    }
-                },
-            );
-            stats.pixels_evaluated += total.load(Ordering::Relaxed);
-            cur_y = end_y;
-            if let Some(dl) = deadline {
-                if cur_y < height && Instant::now() >= dl {
-                    return cur_y;
-                }
-            }
-        }
-        return height;
-    }
-
-    let refine_row_indexed = |row: &mut [FractalSample], dy: f64| -> usize {
+    let slice_rows = match deadline {
+        None => height,
+        Some(_) if ctx.pool.num_threads() == 1 => 1,
+        Some(_) => 32,
+    };
+    let total = AtomicUsize::new(0);
+    let refine_row = |y: usize, row: &mut [FractalSample]| {
         let mut evaluated = 0usize;
         let mut batch = LaneBatch::<false>::new(ctx.evaluator);
         for x in 0..width {
             if row[x].is_interior() {
-                evaluated +=
-                    batch.push(x, x_coords[x], row, dy, ctx.use_periodicity, ctx.evaluator);
+                evaluated += batch.push(
+                    x,
+                    x_coords[x],
+                    row,
+                    y_coords[y],
+                    ctx.use_periodicity,
+                    ctx.evaluator,
+                );
             }
         }
-        evaluated + batch.flush(row, dy, ctx.use_periodicity, ctx.evaluator)
+        evaluated += batch.flush(row, y_coords[y], ctx.use_periodicity, ctx.evaluator);
+        total.fetch_add(evaluated, Ordering::Relaxed);
+    };
+    let refine_aux_row = |y: usize, row: &mut [FractalSample], mut aux_row: AuxRowMut<'_>| {
+        let mut evaluated = 0usize;
+        for x in 0..width {
+            if row[x].is_interior() {
+                let (s, a) = if ctx.need_dist_est {
+                    ctx.evaluator.evaluate_sample_with_de(
+                        x_coords[x],
+                        y_coords[y],
+                        ctx.use_periodicity,
+                        ctx.pixel_step,
+                    )
+                } else {
+                    ctx.evaluator.evaluate_sample_with_aux(
+                        x_coords[x],
+                        y_coords[y],
+                        ctx.use_periodicity,
+                    )
+                };
+                row[x] = s;
+                aux_row.set(x, a);
+                evaluated += 1;
+            }
+        }
+        total.fetch_add(evaluated, Ordering::Relaxed);
     };
 
     let mut cur_y = start_row;
-    let slice_rows = if deadline.is_some() {
-        if ctx.pool.num_threads() == 1 {
-            1
+    while cur_y < height && !ctx.is_cancelled() {
+        let rows = slice_rows.min(height - cur_y);
+        let slice = &mut samples[cur_y * width..(cur_y + rows) * width];
+        if aux.is_active() {
+            ctx.pool.par_samples_and_aux_mut(
+                samples,
+                aux,
+                cur_y,
+                rows,
+                width,
+                |i, row, aux_row| {
+                    let aux_row = aux_row.expect("the auxiliary data is active");
+                    refine_aux_row(cur_y + i, row, aux_row);
+                },
+            );
+        } else if rows >= 8 {
+            ctx.pool
+                .par_chunks_mut(slice, width, |i, row| refine_row(cur_y + i, row));
         } else {
-            32
-        }
-    } else {
-        height
-    };
-
-    while cur_y < height {
-        if ctx.is_cancelled() {
-            return cur_y;
-        }
-        let end_y = (cur_y + slice_rows).min(height);
-        let chunk_len = end_y - cur_y;
-        let band_slice = &mut samples[cur_y * width..end_y * width];
-
-        let eval_count = if ctx.pool.num_threads() > 1 && chunk_len >= 8 {
-            let total = AtomicUsize::new(0);
-            ctx.pool.par_chunks_mut(band_slice, width, |local_y, row| {
-                let count = refine_row_indexed(row, y_coords[cur_y + local_y]);
-                if count > 0 {
-                    total.fetch_add(count, Ordering::Relaxed);
-                }
-            });
-            total.load(Ordering::Relaxed)
-        } else {
-            let mut count = 0usize;
-            for (local_y, row) in band_slice.chunks_exact_mut(width).enumerate() {
-                count += refine_row_indexed(row, y_coords[cur_y + local_y]);
+            for (y, row) in (cur_y..).zip(slice.chunks_exact_mut(width)) {
+                refine_row(y, row);
             }
-            count
-        };
-
-        stats.pixels_evaluated += eval_count;
-        cur_y = end_y;
-
-        if let Some(dl) = deadline {
-            if cur_y < height && Instant::now() >= dl {
-                return cur_y;
-            }
+        }
+        cur_y += rows;
+        if deadline.is_some_and(|deadline| cur_y < height && Instant::now() >= deadline) {
+            break;
         }
     }
-
-    height
+    stats.pixels_evaluated += total.load(Ordering::Relaxed);
+    cur_y
 }

@@ -144,19 +144,8 @@ impl ZoomEngine {
         } else {
             // Request a replacement only after finishing this pass. Otherwise every
             // arriving reference restarts a slow reset at its first row.
-            if let Some((dx, dy)) = progress.exhaustion.take() {
-                if !self.orbit_worker.is_in_flight() {
-                    self.orbit_worker.submit_compute(
-                        self.spec.perturb_formula()
-                            .unwrap_or_default(),
-                        self.spec.mode.clone(),
-                        rect.origin_x.add_f64(dx),
-                        rect.origin_y.add_f64(dy),
-                        self.spec.max_iterations,
-                        self.spec.bailout_sq,
-                    );
-                }
-                self.prev_ref_exhausted = true;
+            if let Some(deepest) = progress.exhaustion.take() {
+                self.request_deeper_orbit(&rect, deepest);
             }
             self.cooperative_reset = None;
             self.needs_full_reset = false;

@@ -69,6 +69,12 @@ fn max_consecutive_true(flags: &[bool]) -> usize {
     best
 }
 
+/// Whether a pass should stop for `deadline`. It needs two calculated lines in each direction
+/// first, because filling the gaps interpolates between them.
+pub(super) fn is_late(deadline: Option<Instant>, columns: usize, rows: usize) -> bool {
+    columns >= 2 && rows >= 2 && deadline.is_some_and(|deadline| Instant::now() >= deadline)
+}
+
 /// Fewest rows worth sharing between threads.
 const MIN_PARALLEL_ROWS: usize = 4;
 
@@ -94,12 +100,8 @@ fn calculate_rows_batch(
             if ctx.is_cancelled() {
                 return true;
             }
-            if i > 0 {
-                if let Some(dl) = deadline {
-                    if clean_xs.len() >= 2 && clean_ys_len >= 2 && Instant::now() >= dl {
-                        return true;
-                    }
-                }
+            if i > 0 && is_late(deadline, clean_xs.len(), clean_ys_len) {
+                return true;
             }
             calculate_row(ctx, ry, samples, x_plan, y_plan, clean_xs, stats);
         }
@@ -125,12 +127,8 @@ fn calculate_rows_batch(
         if ctx.is_cancelled() {
             return true;
         }
-        if row_chunk_start > 0 {
-            if let Some(dl) = deadline {
-                if clean_xs.len() >= 2 && clean_y_count >= 2 && Instant::now() >= dl {
-                    return true;
-                }
-            }
+        if row_chunk_start > 0 && is_late(deadline, clean_xs.len(), clean_y_count) {
+            return true;
         }
         let row_chunk_end = (row_chunk_start + chunk_rows).min(pending_rows.len());
         let chunk = &pending_rows[row_chunk_start..row_chunk_end];
@@ -265,13 +263,9 @@ fn calculate_interleaved_aux(
                 rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
                 return true;
             }
-            if cur_y > 0 {
-                if let Some(dl) = deadline {
-                    if clean_xs.len() >= 2 && clean_y_count >= 2 && Instant::now() >= dl {
-                        rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
-                        return true;
-                    }
-                }
+            if cur_y > 0 && is_late(deadline, clean_xs.len(), clean_y_count) {
+                rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
+                return true;
             }
             let end_y = (cur_y + chunk_rows).min(height);
             if !y_plan.needs_calc[cur_y..end_y].iter().any(|&dirty| dirty) {
@@ -318,13 +312,9 @@ fn calculate_interleaved_aux(
                 rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
                 return true;
             }
-            if col_start > 0 {
-                if let Some(dl) = deadline {
-                    if clean_x_count >= 2 && clean_ys.len() >= 2 && Instant::now() >= dl {
-                        rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
-                        return true;
-                    }
-                }
+            if col_start > 0 && is_late(deadline, clean_x_count, clean_ys.len()) {
+                rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
+                return true;
             }
             let col_end = (col_start + col_chunk_len).min(pending_cols.len());
             let pcols = &pending_cols[col_start..col_end];
@@ -402,10 +392,8 @@ pub(super) fn calculate_interleaved(
     if ctx.is_cancelled() {
         return true;
     }
-    if let Some(dl) = deadline {
-        if clean_xs.len() >= 2 && clean_ys.len() >= 2 && Instant::now() >= dl {
-            return true;
-        }
+    if is_late(deadline, clean_xs.len(), clean_ys.len()) {
+        return true;
     }
 
     // Zoom-out border-first pass: seed outermost dirty rows/cols so newly exposed edge bands
@@ -489,12 +477,8 @@ pub(super) fn calculate_interleaved(
         if ctx.is_cancelled() {
             return true;
         }
-        if pass_idx > 0 {
-            if let Some(dl) = deadline {
-                if clean_xs.len() >= 2 && clean_ys.len() >= 2 && Instant::now() >= dl {
-                    return true;
-                }
-            }
+        if pass_idx > 0 && is_late(deadline, clean_xs.len(), clean_ys.len()) {
+            return true;
         }
 
         scratch.pending_rows.clear();
@@ -529,10 +513,8 @@ pub(super) fn calculate_interleaved(
             }
         }
 
-        if let Some(dl) = deadline {
-            if clean_xs.len() >= 2 && clean_ys.len() >= 2 && Instant::now() >= dl {
-                return true;
-            }
+        if is_late(deadline, clean_xs.len(), clean_ys.len()) {
+            return true;
         }
 
         scratch.pending_cols.clear();

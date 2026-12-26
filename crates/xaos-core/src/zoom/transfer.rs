@@ -29,7 +29,9 @@
 //! Coalesced horizontal block copying, row/column symmetry mirroring, and gap filling
 //! for interrupted frames.
 
-use crate::palette::{FractalSample, SampleAux};
+use std::ops::Range;
+
+use crate::palette::{AuxRowMut, FractalSample, SampleAux};
 
 use super::dp::{AxisPlan, NONE_SLOT};
 use super::worker_pool::WorkerPool;
@@ -109,6 +111,45 @@ pub(super) fn build_horizontal_copy_spans(x_plan: &AxisPlan, spans: &mut Vec<Cop
         dst_start: cur_dst,
         len: cur_len,
     });
+}
+
+/// The elements of some rows, in samples and auxiliary data. Panics unless all of them exist, which
+/// the unsafe code of the thread pool relies on.
+pub(super) fn elements_of_rows(
+    samples: &[FractalSample],
+    aux: &SampleAux,
+    first_row: usize,
+    rows: usize,
+    width: usize,
+) -> Range<usize> {
+    let end = first_row
+        .checked_add(rows)
+        .and_then(|end_row| end_row.checked_mul(width))
+        .expect("rows overflow");
+    assert!(end <= samples.len(), "rows out of bounds of the samples");
+    if aux.is_active() {
+        let planes = [&aux.z_re, &aux.z_im, &aux.c_re, &aux.c_im];
+        assert!(
+            planes.iter().all(|plane| end <= plane.len())
+                && (!aux.has_dist_est() || end <= aux.dist_est.len()),
+            "rows out of bounds of the auxiliary data"
+        );
+    }
+    first_row * width..end
+}
+
+/// Calls `f` for one row after the other, with active auxiliary data.
+pub(super) fn visit_aux_rows(
+    samples: &mut [FractalSample],
+    aux: &mut SampleAux,
+    elements: Range<usize>,
+    width: usize,
+    f: impl Fn(usize, &mut [FractalSample], Option<AuxRowMut<'_>>),
+) {
+    for (i, start) in elements.step_by(width).enumerate() {
+        let row = start..start + width;
+        f(i, &mut samples[row.clone()], Some(aux.row_mut(row)));
+    }
 }
 
 /// Copies what the last frame has of the rows from `first_row` on, which `rows` starts with.
@@ -268,69 +309,31 @@ pub(super) fn fill_uncalculated_gaps(
         }
         let run_end = x;
 
-        let left_clean = if run_start > 0 {
-            Some(run_start - 1)
-        } else {
-            None
-        };
-        let right_clean = if run_end < width { Some(run_end) } else { None };
-
-        match (left_clean, right_clean) {
-            (Some(lx), Some(rx)) => {
-                let mid_coord = 0.5 * (x_plan.coords[lx] + x_plan.coords[rx]);
-                let split = (run_start..run_end)
-                    .find(|&k| x_plan.coords[k] > mid_coord)
-                    .unwrap_or(run_end);
-                if split > run_start {
-                    gap_spans.push(GapFillSpan {
-                        src_x: lx,
-                        dst_start: run_start,
-                        dst_end: split,
-                    });
-                    let src_coord = x_plan.coords[lx];
-                    for k in run_start..split {
-                        x_plan.coords[k] = src_coord;
-                        x_plan.needs_pixels[k] = false;
-                    }
-                }
-                if split < run_end {
-                    gap_spans.push(GapFillSpan {
-                        src_x: rx,
-                        dst_start: split,
-                        dst_end: run_end,
-                    });
-                    let src_coord = x_plan.coords[rx];
-                    for k in split..run_end {
-                        x_plan.coords[k] = src_coord;
-                        x_plan.needs_pixels[k] = false;
-                    }
-                }
+        let left = run_start.checked_sub(1);
+        let right = (run_end < width).then_some(run_end);
+        let split = match (left, right) {
+            (Some(left), Some(right)) => {
+                let middle = 0.5 * (x_plan.coords[left] + x_plan.coords[right]);
+                (run_start..run_end)
+                    .find(|&k| x_plan.coords[k] > middle)
+                    .unwrap_or(run_end)
             }
-            (Some(lx), None) => {
-                gap_spans.push(GapFillSpan {
-                    src_x: lx,
-                    dst_start: run_start,
-                    dst_end: run_end,
-                });
-                let src_coord = x_plan.coords[lx];
-                for k in run_start..run_end {
-                    x_plan.coords[k] = src_coord;
-                    x_plan.needs_pixels[k] = false;
-                }
-            }
-            (None, Some(rx)) => {
-                gap_spans.push(GapFillSpan {
-                    src_x: rx,
-                    dst_start: run_start,
-                    dst_end: run_end,
-                });
-                let src_coord = x_plan.coords[rx];
-                for k in run_start..run_end {
-                    x_plan.coords[k] = src_coord;
-                    x_plan.needs_pixels[k] = false;
-                }
-            }
+            (Some(_), None) => run_end,
+            (None, Some(_)) => run_start,
             (None, None) => return false,
+        };
+        for (src, dst) in [(left, run_start..split), (right, split..run_end)] {
+            let Some(src_x) = src.filter(|_| !dst.is_empty()) else {
+                continue;
+            };
+            let coord = x_plan.coords[src_x];
+            x_plan.coords[dst.clone()].fill(coord);
+            x_plan.needs_pixels[dst.clone()].fill(false);
+            gap_spans.push(GapFillSpan {
+                src_x,
+                dst_start: dst.start,
+                dst_end: dst.end,
+            });
         }
     }
 
@@ -353,15 +356,8 @@ pub(super) fn fill_uncalculated_gaps(
                     pr[span.dst_start..span.dst_end].fill(color);
                 }
                 if aux_active {
-                    let a = aux.get(row_off + span.src_x);
-                    aux.z_re[row_off + span.dst_start..row_off + span.dst_end].fill(a.z_re);
-                    aux.z_im[row_off + span.dst_start..row_off + span.dst_end].fill(a.z_im);
-                    aux.c_re[row_off + span.dst_start..row_off + span.dst_end].fill(a.c_re);
-                    aux.c_im[row_off + span.dst_start..row_off + span.dst_end].fill(a.c_im);
-                    if aux.has_dist_est() {
-                        aux.dist_est[row_off + span.dst_start..row_off + span.dst_end]
-                            .fill(a.dist_est);
-                    }
+                    let source = aux.get(row_off + span.src_x);
+                    aux.fill(row_off + span.dst_start..row_off + span.dst_end, source);
                 }
             }
         }

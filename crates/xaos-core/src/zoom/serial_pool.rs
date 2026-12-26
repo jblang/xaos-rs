@@ -4,6 +4,8 @@
 
 use crate::palette::{AuxRowMut, FractalSample, SampleAux};
 
+use super::transfer::{elements_of_rows, visit_aux_rows};
+
 pub struct WorkerPool;
 
 impl WorkerPool {
@@ -71,54 +73,15 @@ impl WorkerPool {
         if row_count == 0 || width == 0 {
             return;
         }
-        let start_elem = row_offset
-            .checked_mul(width)
-            .expect("par_samples_and_aux_mut start_elem overflow");
-        let span = row_count
-            .checked_mul(width)
-            .expect("par_samples_and_aux_mut span overflow");
-        let end_elem = start_elem
-            .checked_add(span)
-            .expect("par_samples_and_aux_mut end_elem overflow");
-        assert!(
-            end_elem <= samples.len(),
-            "par_samples_and_aux_mut samples out of bounds: {end_elem} > {}",
-            samples.len()
-        );
+        let elements = elements_of_rows(samples, aux, row_offset, row_count, width);
         if !aux.is_active() {
-            self.par_chunks_mut(&mut samples[start_elem..end_elem], width, |local_y, row| {
+            self.par_chunks_mut(&mut samples[elements], width, |local_y, row| {
                 f(local_y, row, None);
             });
             return;
         }
 
-        let has_de = aux.has_dist_est();
-        assert!(
-            end_elem <= aux.z_re.len()
-                && end_elem <= aux.z_im.len()
-                && end_elem <= aux.c_re.len()
-                && end_elem <= aux.c_im.len(),
-            "par_samples_and_aux_mut aux planes out of bounds for end_elem={end_elem}"
-        );
-        if has_de {
-            assert!(
-                end_elem <= aux.dist_est.len(),
-                "par_samples_and_aux_mut aux.dist_est out of bounds: {end_elem} > {}",
-                aux.dist_est.len()
-            );
-        }
-        for local_y in 0..row_count {
-            let s = start_elem + local_y * width;
-            let e = s + width;
-            let aux_row = AuxRowMut {
-                z_re: &mut aux.z_re[s..e],
-                z_im: &mut aux.z_im[s..e],
-                c_re: &mut aux.c_re[s..e],
-                c_im: &mut aux.c_im[s..e],
-                dist_est: has_de.then(|| &mut aux.dist_est[s..e]),
-            };
-            f(local_y, &mut samples[s..e], Some(aux_row));
-        }
+        visit_aux_rows(samples, aux, elements, width, f);
     }
 }
 
