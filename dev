@@ -16,7 +16,7 @@
   ./dev serve [port]           Serve existing target/web-dist on loopback
   ./dev icon [POSITION.xaos]   Regenerate both PNGs and adopt an optional scene
   ./dev docs                   Check local links, plan status, table math & Mermaid
-  ./dev credits                Refresh upstream credits from XaoS/CREDITS.md
+  ./dev credits                Refresh contributors from XaoS/CREDITS.md
   ./dev review                 Inspect status, diff stats and whitespace
   ./dev cargo COMMAND ...      Run stable Cargo directly, e.g. test -p xaos-core
 
@@ -286,11 +286,13 @@ def check_docs():
 
 def credits():
     local = ROOT / "CREDITS.md"
-    intro, marker, _ = local.read_bytes().partition(b"\n## Contributors\n")
+    intro, start, _ = local.read_bytes().partition(b"\n## Contributors\n")
+    # What follows the contributors describes the original XaoS, not xaos-rs.
     upstream = (ROOT / "XaoS/CREDITS.md").read_bytes()
-    if not marker or not upstream.startswith(b"## Contributors\n"):
+    people, stop, _ = upstream.partition(b"\n## Included Software\n")
+    if not (start and stop and people.startswith(b"## Contributors\n")):
         sys.exit("Credits headings changed. Review the upstream file before refreshing.")
-    local.write_bytes(intro + b"\n" + upstream)
+    local.write_bytes(intro + b"\n" + people)
 
 
 def main(args):
