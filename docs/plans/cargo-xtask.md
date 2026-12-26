@@ -1,6 +1,6 @@
 # Development tasks in Rust
 
-- **Status:** Planned (the setup script for macOS and Linux is written, and hasn't run on a real Linux system yet)
+- **Status:** Planned (the setup script for macOS and Linux is written, and has run on Ubuntu in CI)
 - **XaoS references:** None
 - **Dependencies:** None
 - **Target modules:** `dev`, `.cargo/config.toml`, a new `xtask` crate, [setup.sh](../../setup.sh), `.github/workflows/`
@@ -22,7 +22,7 @@ Contributors need only Rust. The maintainer questioned on 2026-12-26 whether Pyt
 
 ## Implementation phases
 
-1. **Setup script for macOS and Linux.** Written. Still to do: run it on Debian or Ubuntu, and on Fedora.
+1. **Setup script for macOS and Linux.** Written. CI installs the libraries with it on Ubuntu, where the compiler and Rust are already present. Still to do: run it on Fedora, and on a system without a compiler or Rust.
 2. **Setup script for Windows.** A PowerShell script that installs rustup and the Visual Studio C++ build tools, perhaps through `winget`. First check what it adds, because rustup already offers to install the build tools. Test it on Windows before documenting it.
 3. **Port the tasks.** Keep the names and behavior of `./dev`. Compare the output of both runners, and give the docs checker tests with deliberately broken documents.
 4. **Switch over.** Change CI and every document that mentions `./dev`, including `AGENTS.md`, then delete `dev` and drop Python from CI.

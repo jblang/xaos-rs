@@ -1,6 +1,6 @@
 # Supply chain and dependencies
 
-- **Status:** Partially completed (unused dependencies dropped and `egui` upgraded, not yet checked by hand. Automatic checks, the update routine and the Boa and `rfd` upgrades remain)
+- **Status:** Partially completed (unused dependencies dropped and `egui` upgraded. Automatic checks, the update routine and the Boa and `rfd` upgrades remain)
 - **XaoS references:** None
 - **Dependencies:** None
 - **Target modules:** `Cargo.toml` files, `dev`, `.github/workflows/`, [menus.rs](../../crates/xaos-desktop/src/gui/menus.rs)
@@ -101,7 +101,7 @@ After the `eframe` upgrade, `paste` is left only through Boa and `ttf-parser` on
 ## Implementation phases
 
 1. **Watch for problems:** add a `deny.toml` for [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) and a CI job that runs on pull requests, on pushes to `main` and once a week. Fail on vulnerabilities, withdrawn versions and any source other than crates.io. List the seven notices as known, each with its reason and what will remove it. Add `./dev deny` so that it runs the same way locally. **Done when** CI passes, and a test entry for a crate with a known vulnerability makes it fail.
-2. **Drop what isn't used (done 2026-12-26, CI pending):** make the four changes under [worth doing](#worth-doing), `muda` first and in its own commit. Remove the GTK packages from CI and the README if Linux builds without them. **Done when** CI passes on all three platforms and the `glib` entry is gone from `deny.toml`.
+2. **Drop what isn't used (done 2026-12-26):** make the four changes under [worth doing](#worth-doing), `muda` first and in its own commit. Remove the GTK packages from CI and the README if Linux builds without them. **Done when** CI passes on all three platforms and the `glib` entry is gone from `deny.toml`.
 3. **Update with care:** pin Trunk's version in `./dev web-setup`. Write the update routine in the [development guide](../development.md): after an update, look for duplicate versions with `./dev cargo tree -d --target x86_64-pc-windows-msvc`, because the `egui` upgrade left `gpu-allocator` on `windows` 0.58 while `wgpu-hal` used 0.62, and only Windows CI failed. Also update on purpose and in a commit of its own, prefer versions that have been out for a week or two, read the list of changed crates, and take security fixes at once. **Done when** the guide describes it and one update has followed it.
 4. **Upgrade Boa and `rfd`:** separately, each with its checks. **Done when** `./dev check` and `./dev smoke` pass, the maintainer has tried a tutorial and the file dialogs, and their entries are gone from `deny.toml`.
 
@@ -145,10 +145,12 @@ Crates in a build, counted with `cargo tree` in the same way before and after. T
 | | macOS | Linux | Windows |
 | --- | --- | --- | --- |
 | Before | 295 | 395 | 299 |
-| After phases 2 and 5 | 299 | 372 | 298 |
+| After phases 2 and 5 | 299 | 372 | 292 |
 
 The `egui` upgrade adds back most of what phase 2 removed, largely through AccessKit and the new text and graphics crates.
 
 The compressed browser download grew from 2.10 MB, measured on 2026-12-25, to 2.52 MB.
 
-**Checks on macOS, 2026-12-26:** tests (23 `xaos-boa`, 306 core, 95 desktop, 17 export, and 19 export with extra formats), `./dev lint`, `./dev smoke`, `./dev web-check` and `./dev web-build` passed. Linux and Windows wait for CI, including Linux without the GTK packages. Nothing has been checked by hand yet.
+**Checks on macOS, 2026-12-26:** tests (23 `xaos-boa`, 306 core, 95 desktop, 17 export, and 19 export with extra formats), `./dev lint`, `./dev smoke`, `./dev web-check` and `./dev web-build` passed. The maintainer did most of the checks by hand and merged the work without a detailed pass. Which ones were done wasn't recorded.
+
+**CI, 2026-12-26:** the first run failed on Windows because `gpu-allocator` and `wgpu-hal` used different versions of the `windows` crate. With one version, the checks and tests pass on Linux, macOS and Windows, and Linux builds without the GTK packages or `pkg-config`. Lint passes on Linux and Windows. GitHub had no machine free for the macOS lint job.
