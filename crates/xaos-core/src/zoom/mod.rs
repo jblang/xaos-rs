@@ -161,6 +161,15 @@ impl FrameStats {
     }
 }
 
+/// What [`ZoomEngine::render_full_with_retry`] did. `evaluated` counts all attempts.
+#[derive(Default)]
+struct FullPass {
+    evaluated: usize,
+    filled: usize,
+    mirrored_rows: usize,
+    cancelled: bool,
+}
+
 /// Core real-time fractal zooming engine managing double-buffered truecolor frames,
 /// arbitrary-precision coordinates, perturbation orbits, keyframes, SoA DP plans,
 /// SIMD-batched solid guessing, multithreading, symmetry mirroring, and gap filling.
@@ -1350,140 +1359,40 @@ impl ZoomEngine {
         self.has_valid_frame = true;
     }
 
+    /// Calculates every pixel, by tracing boundaries or, if the coloring needs auxiliary data,
+    /// one by one. If the reference orbit was too short for a pixel, starts over with an orbit
+    /// at that pixel, up to twice. With `recompute_first`, the first orbit is replaced too.
     #[allow(clippy::too_many_arguments)]
-    fn render_btrace_with_retry(
+    fn render_full_with_retry(
         &mut self,
         rect: &ComplexRect,
         use_perturbation: bool,
         use_periodicity: bool,
         periodicity_tolerance: f64,
         exact_center_y: bool,
-        start_dx: f64,
-        start_dy: f64,
+        mut orbit_offset: (f64, f64),
         recompute_first: bool,
         cancel: Option<&AtomicBool>,
         stats: &mut FrameStats,
-    ) -> (usize, usize, usize, bool) {
-        let mut cur_dx = start_dx;
-        let mut cur_dy = start_dy;
-        let mut total_eval = 0usize;
-        let mut last_fill = 0usize;
-        let mut last_mirrored = 0usize;
-        let mut was_cancelled = false;
-
-        for attempt in 0..3 {
-            if recompute_first || attempt > 0 {
-                let new_cx = rect.origin_x.add_f64(cur_dx);
-                let new_cy = rect.origin_y.add_f64(cur_dy);
-                let pf = self.spec.perturb_formula()
-                    .unwrap_or_default();
-                self.orbit_worker.cancel_in_flight();
-                let Some(deeper) = ReferenceOrbit::compute_for_formula(
-                    pf,
-                    &self.spec.mode,
-                    &new_cx,
-                    &new_cy,
-                    self.spec.max_iterations,
-                    self.spec.bailout_sq,
-                    cancel,
-                ) else {
-                    was_cancelled = true;
-                    break;
-                };
-                stats.ref_orbit_len = deeper.len();
-                self.cached_orbit = Some(deeper);
-            }
-
-            let orbit_escaped = self.cached_orbit.as_ref().is_some_and(|o| o.escaped);
-            let tracker = ExhaustionTracker::new();
-            let exhaustion_opt = (use_perturbation && orbit_escaped).then_some(&tracker);
-            let evaluator = build_pixel_evaluator(
-                use_perturbation,
-                &self.spec,
-                periodicity_tolerance,
-                rect,
-                self.cached_orbit.as_ref(),
-                (cur_dx, cur_dy),
-                exhaustion_opt,
-                self.exact_rotation_rad,
-            );
-
-            let (ev, fill, mir, cxl) = render_boundary_trace_parallel(
-                self.width,
-                self.height,
-                &self.x_plan.coords,
-                &self.y_plan.coords,
-                exact_center_y,
-                &evaluator,
-                use_periodicity,
-                &mut self.curr_samples,
-                &mut self.btrace_scratch,
-                &self.worker_pool,
-                cancel,
-            );
-            total_eval += ev;
-            last_fill = fill;
-            last_mirrored = mir;
-            if cxl {
-                was_cancelled = true;
-                break;
-            }
-
-            if let Some((next_dx, next_dy)) = tracker.take() {
-                if attempt < 2 {
-                    cur_dx = next_dx;
-                    cur_dy = next_dy;
-                    continue;
-                }
-                self.prev_ref_exhausted = true;
-            } else {
-                self.prev_ref_exhausted = false;
-            }
-            break;
-        }
-
-        (total_eval, last_fill, last_mirrored, was_cancelled)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn render_full_aux_with_retry(
-        &mut self,
-        rect: &ComplexRect,
-        use_perturbation: bool,
-        use_periodicity: bool,
-        periodicity_tolerance: f64,
-        start_dx: f64,
-        start_dy: f64,
-        recompute_first: bool,
-        cancel: Option<&AtomicBool>,
-        stats: &mut FrameStats,
-    ) -> (usize, bool) {
-        let width = self.width;
-        let height = self.height;
-        let mut cur_dx = start_dx;
-        let mut cur_dy = start_dy;
-        let mut total_eval = 0usize;
-        let mut was_cancelled = false;
-
+    ) -> FullPass {
+        let (width, height) = (self.width, self.height);
         let need_de = self.coloring.needs_dist_est();
-        let pixel_step = rect.pixel_step(self.width);
+        let pixel_step = rect.pixel_step(width);
+        let mut pass = FullPass::default();
+
         for attempt in 0..3 {
             if recompute_first || attempt > 0 {
-                let new_cx = rect.origin_x.add_f64(cur_dx);
-                let new_cy = rect.origin_y.add_f64(cur_dy);
-                let pf = self.spec.perturb_formula()
-                    .unwrap_or_default();
                 self.orbit_worker.cancel_in_flight();
                 let Some(deeper) = ReferenceOrbit::compute_for_formula(
-                    pf,
+                    self.spec.perturb_formula().unwrap_or_default(),
                     &self.spec.mode,
-                    &new_cx,
-                    &new_cy,
+                    &rect.origin_x.add_f64(orbit_offset.0),
+                    &rect.origin_y.add_f64(orbit_offset.1),
                     self.spec.max_iterations,
                     self.spec.bailout_sq,
                     cancel,
                 ) else {
-                    was_cancelled = true;
+                    pass.cancelled = true;
                     break;
                 };
                 stats.ref_orbit_len = deeper.len();
@@ -1492,78 +1401,93 @@ impl ZoomEngine {
 
             let orbit_escaped = self.cached_orbit.as_ref().is_some_and(|o| o.escaped);
             let tracker = ExhaustionTracker::new();
-            let exhaustion_opt = (use_perturbation && orbit_escaped).then_some(&tracker);
             let evaluator = build_pixel_evaluator(
                 use_perturbation,
                 &self.spec,
                 periodicity_tolerance,
                 rect,
                 self.cached_orbit.as_ref(),
-                (cur_dx, cur_dy),
-                exhaustion_opt,
+                orbit_offset,
+                (use_perturbation && orbit_escaped).then_some(&tracker),
                 self.exact_rotation_rad,
             );
 
-            let x_coords = &self.x_plan.coords;
-            let y_coords = &self.y_plan.coords;
-            self.worker_pool.par_samples_and_aux_mut(
-                &mut self.curr_samples,
-                &mut self.curr_aux,
-                0,
-                height,
-                width,
-                |row_idx, row_out, aux_row_opt| {
-                    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                        return;
-                    }
-                    let dy = y_coords[row_idx];
-                    let mut aux_row =
-                        aux_row_opt.expect("the full aux pass needs active aux buffers");
-                    if need_de {
-                        for x in 0..width {
-                            let (s, a) = evaluator.evaluate_sample_with_de(
-                                x_coords[x],
-                                dy,
-                                use_periodicity,
-                                pixel_step,
-                            );
-                            row_out[x] = s;
-                            aux_row.set(x, a);
+            if self.coloring.needs_aux() {
+                let x_coords = &self.x_plan.coords;
+                let y_coords = &self.y_plan.coords;
+                self.worker_pool.par_samples_and_aux_mut(
+                    &mut self.curr_samples,
+                    &mut self.curr_aux,
+                    0,
+                    height,
+                    width,
+                    |row_idx, row_out, aux_row_opt| {
+                        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                            return;
                         }
-                    } else {
-                        evaluator.evaluate_row_with_aux(
-                            width,
-                            |x| x_coords[x],
-                            dy,
-                            use_periodicity,
-                            |x, (s, a)| {
+                        let dy = y_coords[row_idx];
+                        let mut aux_row =
+                            aux_row_opt.expect("the full aux pass needs active aux buffers");
+                        if need_de {
+                            for x in 0..width {
+                                let (s, a) = evaluator.evaluate_sample_with_de(
+                                    x_coords[x],
+                                    dy,
+                                    use_periodicity,
+                                    pixel_step,
+                                );
                                 row_out[x] = s;
                                 aux_row.set(x, a);
-                            },
-                        );
-                    }
-                },
-            );
-            total_eval += width * height;
-            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                was_cancelled = true;
+                            }
+                        } else {
+                            evaluator.evaluate_row_with_aux(
+                                width,
+                                |x| x_coords[x],
+                                dy,
+                                use_periodicity,
+                                |x, (s, a)| {
+                                    row_out[x] = s;
+                                    aux_row.set(x, a);
+                                },
+                            );
+                        }
+                    },
+                );
+                pass.evaluated += width * height;
+                pass.cancelled = cancel.is_some_and(|c| c.load(Ordering::Relaxed));
+            } else {
+                let (evaluated, filled, mirrored, cancelled) = render_boundary_trace_parallel(
+                    width,
+                    height,
+                    &self.x_plan.coords,
+                    &self.y_plan.coords,
+                    exact_center_y,
+                    &evaluator,
+                    use_periodicity,
+                    &mut self.curr_samples,
+                    &mut self.btrace_scratch,
+                    &self.worker_pool,
+                    cancel,
+                );
+                pass.evaluated += evaluated;
+                pass.filled = filled;
+                pass.mirrored_rows = mirrored;
+                pass.cancelled = cancelled;
+            }
+            if pass.cancelled {
                 break;
             }
 
-            if let Some((next_dx, next_dy)) = tracker.take() {
-                if attempt < 2 {
-                    cur_dx = next_dx;
-                    cur_dy = next_dy;
-                    continue;
+            match tracker.take() {
+                Some(offset) if attempt < 2 => orbit_offset = offset,
+                deeper_pixel => {
+                    self.prev_ref_exhausted = deeper_pixel.is_some();
+                    break;
                 }
-                self.prev_ref_exhausted = true;
-            } else {
-                self.prev_ref_exhausted = false;
             }
-            break;
         }
 
-        (total_eval, was_cancelled)
+        pass
     }
 
     /// Whether a view is too deep for `f64`, or perturbation was asked for.
@@ -1742,46 +1666,25 @@ impl ZoomEngine {
                 .start_over(-rect.half_height, rect.height() / height as f64);
 
             let reset_cancelled;
-            if aux_active {
-                let (total_eval, cxl) = self.render_full_aux_with_retry(
-                    &rect,
-                    use_perturbation,
-                    use_periodicity,
-                    periodicity_tolerance,
-                    ref_dx,
-                    ref_dy,
-                    false,
-                    cancel,
-                    &mut stats,
-                );
-                stats.pixels_evaluated = total_eval;
-                stats.pixels_solid_guessed = 0;
-                stats.rows_mirrored = 0;
-                stats.rows_calculated = height;
-                stats.cols_calculated = width;
-                stats.used_btrace = false;
-                reset_cancelled = cxl;
-            } else if self.spec.supports_btrace() {
-                let (total_eval, total_fill, total_mirrored, cxl) = self.render_btrace_with_retry(
+            if aux_active || self.spec.supports_btrace() {
+                let pass = self.render_full_with_retry(
                     &rect,
                     use_perturbation,
                     use_periodicity,
                     periodicity_tolerance,
                     exact_center_y,
-                    ref_dx,
-                    ref_dy,
+                    (ref_dx, ref_dy),
                     false,
                     cancel,
                     &mut stats,
                 );
-
-                stats.pixels_evaluated = total_eval;
-                stats.pixels_solid_guessed = total_fill;
-                stats.rows_mirrored = total_mirrored;
-                stats.rows_calculated = height - total_mirrored;
+                stats.pixels_evaluated = pass.evaluated;
+                stats.pixels_solid_guessed = pass.filled;
+                stats.rows_mirrored = pass.mirrored_rows;
+                stats.rows_calculated = height - pass.mirrored_rows;
                 stats.cols_calculated = width;
-                stats.used_btrace = true;
-                reset_cancelled = cxl;
+                stats.used_btrace = !aux_active;
+                reset_cancelled = pass.cancelled;
             } else {
                 let evaluator = build_pixel_evaluator(
                     use_perturbation,
@@ -2205,51 +2108,27 @@ impl ZoomEngine {
             } else if !stats.incomplete {
                 if let Some((ex_dx, ex_dy)) = tracker.take() {
                     incremental_pixels = false;
-                    if aux_active {
-                        let (ev, cxl) = self.render_full_aux_with_retry(
-                            &rect,
-                            true,
-                            false,
-                            0.0,
-                            ex_dx,
-                            ex_dy,
-                            true,
-                            cancel,
-                            &mut stats,
-                        );
-                        stats.pixels_evaluated += ev;
-                        stats.used_btrace = false;
-                        if cxl {
-                            self.needs_full_reset = true;
-                            self.cooperative_reset = None;
-                            self.has_valid_frame = false;
-                            stats.incomplete = true;
-                            return stats;
-                        }
-                    } else {
-                        let (ev, fill, mir, cxl) = self.render_btrace_with_retry(
-                            &rect,
-                            true,
-                            false,
-                            0.0,
-                            exact_center_y,
-                            ex_dx,
-                            ex_dy,
-                            true,
-                            cancel,
-                            &mut stats,
-                        );
-                        stats.pixels_evaluated += ev;
-                        stats.pixels_solid_guessed += fill;
-                        stats.rows_mirrored = mir;
-                        stats.used_btrace = true;
-                        if cxl {
-                            self.needs_full_reset = true;
-                            self.cooperative_reset = None;
-                            self.has_valid_frame = false;
-                            stats.incomplete = true;
-                            return stats;
-                        }
+                    let pass = self.render_full_with_retry(
+                        &rect,
+                        true,
+                        false,
+                        0.0,
+                        exact_center_y,
+                        (ex_dx, ex_dy),
+                        true,
+                        cancel,
+                        &mut stats,
+                    );
+                    stats.pixels_evaluated += pass.evaluated;
+                    stats.pixels_solid_guessed += pass.filled;
+                    stats.rows_mirrored = pass.mirrored_rows;
+                    stats.used_btrace = !aux_active;
+                    if pass.cancelled {
+                        self.needs_full_reset = true;
+                        self.cooperative_reset = None;
+                        self.has_valid_frame = false;
+                        stats.incomplete = true;
+                        return stats;
                     }
                 } else {
                     self.prev_ref_exhausted = false;

@@ -1,7 +1,7 @@
 # Code reduction in the core crate
 
 - **Date:** 2026-12-25
-- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. The [rescaled loops](#can-the-rescaled-loops-go) are gone. For the [step of each formula](#the-step-of-each-formula), every formula keeps its four-lane code, and one shared loop (item L) now runs 25 of the 32 formulas. The multibrots and Burning Ship keep their own loops. The orbit trace (item C) takes its steps from the kernels. The [plain and rotated evaluators, and the row and column batches](#plain-and-rotated-evaluators-rows-and-columns) are merged. [Tier 3](#tier-3-when-the-file-is-open-anyway) has begun with the frame setup of the zoom engine)
+- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. The [rescaled loops](#can-the-rescaled-loops-go) are gone. For the [step of each formula](#the-step-of-each-formula), every formula keeps its four-lane code, and one shared loop (item L) now runs 25 of the 32 formulas. The multibrots and Burning Ship keep their own loops. The orbit trace (item C) takes its steps from the kernels. The [plain and rotated evaluators, and the row and column batches](#plain-and-rotated-evaluators-rows-and-columns) are merged. [Tier 3](#tier-3-when-the-file-is-open-anyway) has begun with the frame setup and the retry loops of the zoom engine)
 - **Baseline commit:** `e34a205` on `main`
 - **Scope:** Code in [xaos-core](../../crates/xaos-core/src/lib.rs) that is dead or written more than once, and one row loop in the desktop export that duplicates it. Most items change no pixel, file format or URL. The ones that do are kept apart: [two experiments](#experiments-that-change-pixels) on deep zoom, and a short list of [small output changes](#small-output-changes-that-need-a-yes) that need the maintainer's yes. The duplicated and dead code of the [engine follow-ups](engine-review-follow-ups.md) moved here on 2026-12-25. New features are out of scope.
 
@@ -296,7 +296,7 @@ Do D and E after the decision on item L, which replaces some of the loops they t
 
 | Item | Where in `zoom/` | What | Lines |
 | --- | --- | --- | --- |
-| Retry loops | `mod.rs` lines 1405 to 1635 | `render_btrace_with_retry` and `render_full_aux_with_retry` share the three-attempt loop and differ only in the render body. One function taking the body as a closure | 60 |
+| Retry loops (done) | `mod.rs` lines 1405 to 1635 | `render_btrace_with_retry` and `render_full_aux_with_retry` share the three-attempt loop and differ only in the render body. One function taking the body as a closure | 60 |
 | Coloring resolvers | `mod.rs` lines 789 to 1081 | `resolve_pixels` equals `resolve_row_range_inner(0, height)` apart from its `IterPlus` branches, and `color_one` in `resolve_dirty_lines_inner` is a third copy of the per-pixel dispatch. The two `IterPlus` branches (836 to 910) restate `color_sample` without a recorded measurement: share them only after benchmarking the Aux + DE row. Keep the measured full-resolve fallback for `discrete_zero_phase` | 55, then 65 |
 | Reset blocks | `mod.rs`, `cooperative.rs` | The same 12-line reset in `set_spec`, `set_config` and `invalidate`, and subsets of it in `set_max_iterations` and `resize`. Three flags reset together 9 more times. The keyframe and average epilogue twice (1940 to 1962, 2387 to 2412). The axis-plan reset in `mod.rs` 1809 to 1824 and `cooperative.rs` 94 to 109 (done with the frame setup). Keep each site's exact set of fields | 110 |
 | Aux rows | `mod.rs` 1583 to 1605, `scheduler.rs` 296 to 321 and 388 to 413 | Three copies of the row evaluation with auxiliary output, differing in the column list. Leave `refine.rs` alone | 45 |
@@ -312,6 +312,12 @@ Do D and E after the decision on item L, which replaces some of the loops they t
 *Frame setup 2026-12-25 (ran):* `uses_perturbation`, `origin_shift` (three uses, one of them in `keyframe.rs`) and `AxisPlan::start_over` replace the copies, `build_pixel_evaluator` takes the view and builds the `f64` case once, and the wrapper around the search for a reference orbit is gone. 67 lines less. `effective_periodicity` keeps its own rotation, because it adds in a different order. The desktop exporter keeps its own test for perturbation, because it depends on the export settings.
 - *Same frames:* the 12 zoom sequences of the item above, and 6 more with jumps back to a saved keyframe, antialiasing in both modes, distance coloring and the sliced reset that the browser uses, had equal hashes of samples, and of pixels in the 6 new ones.
 - *Speed:* the 18 sequences are within 0.6% (20 or 10 alternating runs).
+
+*Retry loops 2026-12-25 (ran):* `render_full_with_retry` replaces both, and the two places that call it no longer have a branch for each. 121 lines less. It chooses what to draw itself instead of taking a closure, because the evaluator borrows parts of the engine that a closure over the whole engine would need too.
+- *Same frames:* the 18 sequences of the frame setup, and 11 more of 108 deep frames each, with views where the deepest pixel lies off the grid that the search for a reference orbit probes. Samples, pixels and statistics had equal hashes. In the new ones 12 frames were redrawn during a zoom and 20 first frames were repeated, with and without auxiliary data.
+- *Speed:* the 29 sequences are within 0.6% (12 alternating runs).
+- *Not tested automatically:* cancelling between two attempts, only read.
+- *Seen by the maintainer:* asked to interrupt redraws in a deep scene, change to a coloring with auxiliary data and rotate the view, the maintainer reported that it works as expected.
 
 ### Filters, palettes and the formula compiler
 
