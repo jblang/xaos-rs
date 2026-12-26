@@ -16,7 +16,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [5](#5-formatting-has-drifted) | Formatting has drifted | Tooling | 71 of 110 Rust files differ |
 | [6](#6-some-messages-are-english-only) | Some messages are English-only | Localization | 44 literal toast calls |
 | [7](#7-shared-links-point-to-upstreams-site) | Shared links point to upstream's site | Product decision | Read in code |
-| [8](#8-some-shortcuts-dont-reach-the-studio) | Some shortcuts don't reach the studio | Probable bug | Read in studio and egui code, not reproduced |
+| [8](#8-some-shortcuts-dont-reach-the-studio) | Some shortcuts don't reach the studio | Bug | Fixed 2026-12-26, not tried on Linux or Windows |
 | [9](#9-settled-retries-trace-formulas-that-boundary-tracing-excludes) | Settled retries trace formulas that boundary tracing excludes | Possible bug | Read in code, no bad image seen |
 | [10](#10-browser-studio-details) | Browser studio details | Bugs | Read in code |
 | [11](#11-the-new40-tutorials-zoom-keeps-resetting) | The `new40` tutorial's zoom keeps resetting | Bug | Fixed 2026-12-23 |
@@ -115,6 +115,12 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 **Depends on:** Hosting the browser build and adding URL synchronization, both listed under [remaining browser work](browser-platform.md#remaining-work). Then change the base URL. Keep decoding `xaos.app` links, since saved bookmarks contain them.
 
 ## 8. Some shortcuts don't reach the studio
+
+**Fixed 2026-12-26.** With Ctrl+Shift held, the studio now takes a copy or paste event as the shortcut, unless a text field has the focus. Shift with `+` or `=` raises the iterations. Tests cover both with simulated events (`copy_and_paste_events_with_shift_reach_the_coordinate_commands` and `a_plus_typed_with_shift_raises_the_iterations`).
+
+**By hand (2026-12-26):** the maintainer was asked to try Shift+`=` and Cmd+Shift+C and Cmd+Shift+V on macOS, and reported that the tests worked well.
+
+Nobody has tried Ctrl+Shift+C and Ctrl+Shift+V on Linux or Windows. `egui-winit` sends no paste event for an empty clipboard, so Ctrl+Shift+V then does nothing.
 
 **Problem:** [app.rs](../../crates/xaos-desktop/src/gui/app.rs) dispatches shortcuts from egui key events, and two kinds don't arrive as expected:
 

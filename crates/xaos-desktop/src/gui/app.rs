@@ -66,6 +66,35 @@ const TOAST_DURATION_SECS: f32 = 3.0;
 /// Long enough to read the parse error and backup notice shown at startup.
 const CONFIG_ERROR_TOAST_SECS: f32 = 12.0;
 
+/// The keys pressed since the last frame.
+///
+/// On Linux and Windows, `egui-winit` reports Ctrl+C and Ctrl+V only as copying and pasting, even
+/// with Shift. Those two are turned back into keys here, except for a focused text field, which
+/// handles them itself.
+fn pressed_keys(
+    input: &egui::InputState,
+    text_input_focused: bool,
+) -> Vec<(egui::Key, egui::Modifiers)> {
+    let held = input.modifiers;
+    let clipboard_key =
+        |key| (held.command && held.shift && !text_input_focused).then_some((key, held));
+    input
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } => Some((*key, *modifiers)),
+            egui::Event::Copy => clipboard_key(egui::Key::C),
+            egui::Event::Paste(_) => clipboard_key(egui::Key::V),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Translates an `egui` key press and modifier state into a platform-agnostic [`Shortcut`].
 pub fn translate_egui_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<Shortcut> {
     let key_code = match key {
@@ -1064,20 +1093,7 @@ impl XaosApp {
             }
         }
 
-        let key_events: Vec<(egui::Key, egui::Modifiers)> = ctx.input(|i| {
-            i.events
-                .iter()
-                .filter_map(|ev| match ev {
-                    egui::Event::Key {
-                        key,
-                        pressed: true,
-                        modifiers,
-                        ..
-                    } => Some((*key, *modifiers)),
-                    _ => None,
-                })
-                .collect()
-        });
+        let key_events = ctx.input(|i| pressed_keys(i, text_input_focused));
 
         for (key, modifiers) in key_events {
             if key == egui::Key::Escape {
@@ -2236,6 +2252,60 @@ mod tests {
             reg.lookup_shortcut(minus, false).map(|s| s.id.as_str()),
             Some("calc.iter-down")
         );
+    }
+
+    #[test]
+    fn copy_and_paste_events_with_shift_reach_the_coordinate_commands() {
+        let command = egui::Modifiers {
+            ctrl: true,
+            command: true,
+            ..Default::default()
+        };
+        let with_shift = egui::Modifiers {
+            shift: true,
+            ..command
+        };
+        let shift_only = egui::Modifiers::SHIFT;
+        let registry = CommandRegistry::with_defaults();
+        let command_for = |event: egui::Event, modifiers, focused| {
+            let ctx = egui::Context::default();
+            let input = egui::RawInput {
+                events: vec![event],
+                modifiers,
+                ..Default::default()
+            };
+            let mut keys = Vec::new();
+            let _ = ctx.run(input, |ctx| keys = ctx.input(|i| pressed_keys(i, focused)));
+            keys.into_iter()
+                .filter_map(|(key, modifiers)| translate_egui_key(key, modifiers))
+                .find_map(|shortcut| registry.lookup_shortcut(shortcut, focused))
+                .map(|spec| spec.command.clone())
+        };
+        let paste = || egui::Event::Paste("0 0 4".into());
+
+        let copied = command_for(egui::Event::Copy, with_shift, false);
+        assert_eq!(copied, Some(Command::CopyCoordinates));
+        assert_eq!(
+            command_for(paste(), with_shift, false),
+            Some(Command::PasteCoordinates)
+        );
+        // Without Shift, with only Shift (Shift+Insert on Windows) or in a text field, they are
+        // ordinary copying and pasting.
+        for (modifiers, focused) in [(command, false), (shift_only, false), (with_shift, true)] {
+            assert_eq!(command_for(egui::Event::Copy, modifiers, focused), None);
+            assert_eq!(command_for(paste(), modifiers, focused), None);
+        }
+    }
+
+    #[test]
+    fn a_plus_typed_with_shift_raises_the_iterations() {
+        let registry = CommandRegistry::with_defaults();
+        for key in [egui::Key::Plus, egui::Key::Equals] {
+            let shortcut = translate_egui_key(key, egui::Modifiers::SHIFT).unwrap();
+            let spec = registry.lookup_shortcut(shortcut, false).unwrap();
+            assert_eq!(spec.command, Command::IncreaseIterations);
+            assert!(registry.lookup_shortcut(shortcut, true).is_none());
+        }
     }
 
     #[test]

@@ -106,7 +106,7 @@ Position URLs can also be passed without `--url`. Coordinates accept decimal str
 | Shift+drag | Draw a zoom box. Drag inside to move it or use its handles to resize or rotate. Press Enter or double-click inside to commit, or click outside to cancel. |
 | Alt+drag | Rotate the view. |
 | Up / Down | Increase / decrease zoom speed. |
-| `=` / `-` | Increase / decrease the iteration limit. |
+| `=` or `+` / `-` | Increase / decrease the iteration limit. |
 | `R` | Reset the view. |
 | `Cmd/Ctrl+R` | Force recalculation. |
 | `Z` | Interrupt calculation. |
@@ -128,7 +128,7 @@ Position URLs can also be passed without `--url`. Coordinates accept decimal str
 | `/` | Toggle the status overlay. |
 | `V` | Toggle hidden messages. |
 | `D` | Dump high-precision center coordinates to stdout. |
-| `Cmd/Ctrl+Shift+C` / `Cmd/Ctrl+Shift+V` | Copy / paste coordinates. Paste also accepts a position URL. On Linux and Windows use the Edit menu, because the [shortcuts may not reach the studio](plans/loose-ends.md#8-some-shortcuts-dont-reach-the-studio). |
+| `Cmd/Ctrl+Shift+C` / `Cmd/Ctrl+Shift+V` | Copy / paste coordinates. Paste also accepts a position URL. |
 | `Cmd/Ctrl+Shift+U` | Copy a shareable position URL. |
 | Tab or `F` | Toggle Zen Mode. |
 | F11 | Toggle fullscreen. |

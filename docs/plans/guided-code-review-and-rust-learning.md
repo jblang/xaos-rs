@@ -98,7 +98,7 @@ Go deeper into a part when the maintainer is curious, when a bug or a planned ch
 - **The maintainer writes something:** a test, a fix or a small change, which the agent reviews. Keep it only if it stands as a commit of its own.
 - **A written explanation:** what the maintainer now understands goes into the guide that owns the subject, in plain words.
 
-Small [loose ends](loose-ends.md) make good first deep dives. The [Shift+Plus shortcut](loose-ends.md#8-some-shortcuts-dont-reach-the-studio) and the [shared scene loader](loose-ends.md#2-exported-pngs-do-not-open-from-every-command) are short and need no deep knowledge of the engine.
+Small [loose ends](loose-ends.md) make good first deep dives. The [Shift+Plus shortcut](loose-ends.md#8-some-shortcuts-dont-reach-the-studio), now fixed, and the [shared scene loader](loose-ends.md#2-exported-pngs-do-not-open-from-every-command) are short and need no deep knowledge of the engine.
 
 ## Order
 

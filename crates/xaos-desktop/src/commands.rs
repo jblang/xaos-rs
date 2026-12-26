@@ -1031,7 +1031,8 @@ impl CommandRegistry {
                 "cmd-calc-iter-up",
                 "Increase Max Iterations",
                 Some(Shortcut::single(KeyCode::Plus)),
-                vec![],
+                // On many keyboards `+` is typed with Shift.
+                vec![Shortcut::shift(KeyCode::Plus)],
                 CommandCategory::Calculation,
                 None,
                 Some(InspectorTab::Calculation),
