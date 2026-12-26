@@ -1,7 +1,7 @@
 # Code reduction in the core crate
 
 - **Date:** 2026-12-25
-- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. The [rescaled loops](#can-the-rescaled-loops-go) are gone. For the [step of each formula](#the-step-of-each-formula), every formula keeps its four-lane code, and one shared loop (item L) now runs 25 of the 32 formulas. The multibrots and Burning Ship keep their own loops. The orbit trace (item C) takes its steps from the kernels. The [plain and rotated evaluators, and the row and column batches](#plain-and-rotated-evaluators-rows-and-columns) are merged. [Tier 3](#tier-3-when-the-file-is-open-anyway) is done. Next: the [file moves](#reorganize-the-files-after-the-consolidation))
+- **Status:** Partially completed ([tier 1](#tier-1-dead-code) is done. In tier 2 the comparison test for the [deep-zoom loops](#the-deep-zoom-loops-of-built-in-formulas) exists, the loops for one point are merged, and folding `mandel`'s four-point loop into the general one was measured and dropped. The [rescaled loops](#can-the-rescaled-loops-go) are gone. For the [step of each formula](#the-step-of-each-formula), every formula keeps its four-lane code, and one shared loop (item L) now runs 25 of the 32 formulas. The multibrots and Burning Ship keep their own loops. The orbit trace (item C) takes its steps from the kernels. The [plain and rotated evaluators, and the row and column batches](#plain-and-rotated-evaluators-rows-and-columns) are merged. [Tier 3](#tier-3-when-the-file-is-open-anyway) is done. The [files are reorganized](#reorganize-the-files-after-the-consolidation). Only the [skip-table experiment](#one-skip-table-design) remains, which changes pixels)
 - **Baseline commit:** `e34a205` on `main`
 - **Scope:** Code in [xaos-core](../../crates/xaos-core/src/lib.rs) that is dead or written more than once, and one row loop in the desktop export that duplicates it. Most items change no pixel, file format or URL. The ones that do are kept apart: [two experiments](#experiments-that-change-pixels) on deep zoom, and a short list of [small output changes](#small-output-changes-that-need-a-yes) that need the maintainer's yes. The duplicated and dead code of the [engine follow-ups](engine-review-follow-ups.md) moved here on 2026-12-25. New features are out of scope.
 
@@ -499,11 +499,13 @@ The maintainer asked for this list on 2026-12-25. It is the last step, because f
 
 | # | Change in `fractal/` | Why |
 | --- | --- | --- |
-| 1 | Move `orbit.rs`, `perturbation.rs`, `bla.rs`, `user_orbit.rs`, `user_jumps.rs` and `deep_zoom_tests.rs` to `deep/`, and rename `orbit.rs` to `reference_orbit.rs` | `orbit.rs` and `user_orbit.rs` hold reference orbits for deep zoom, but sit beside `orbit_trace.rs`, which is the overlay |
+| 1 | *Done.* Move `orbit.rs`, `perturbation.rs`, `bla.rs`, `user_orbit.rs`, `user_jumps.rs` and `deep_zoom_tests.rs` to `deep/`, and rename `orbit.rs` to `reference_orbit.rs` | `orbit.rs` and `user_orbit.rs` hold reference orbits for deep zoom, but sit beside `orbit_trace.rs`, which is the overlay |
 | 2 | *Done with tier 3.* Dissolve `kernels/auxiliary.rs` into `multibrot.rs`. Merge repeated logic and constants first, in a separate commit, then look at the size of the result | The 25 shared formulas only pass through it. The rest is for the multibrots and Burning Ship |
-| 3 | Rename `kernels/lanes.rs` to `shared_loop.rs` | It holds the `Step` trait and the loop for one point or four, and is the first file to read when adding a formula |
-| 4 | Move the table of built-in formulas from `mod.rs` to a file of its own, such as `builtin.rs` | Names, default views and bailouts are hard to find in 1,358 lines |
-| 5 | Split `tests.rs` by topic: kernels, deep zoom, planes and symmetry | It has about 2,500 lines. The least urgent |
+| 3 | *Done.* Rename `kernels/lanes.rs` to `shared_loop.rs` | It holds the `Step` trait and the loop for one point or four, and is the first file to read when adding a formula |
+| 4 | *Done, as `builtin.rs`.* Move the table of built-in formulas from `mod.rs` to a file of its own, such as `builtin.rs` | Names, default views and bailouts are hard to find in 1,358 lines |
+| 5 | *Done, as `tests/`.* Split `tests.rs` by topic: kernels, deep zoom, planes and symmetry | It has about 2,500 lines. The least urgent |
+
+*2026-12-25 (ran):* four commits without a change of logic. The same 90 tests of `fractal` exist before and after the split.
 
 The formula files (`classic.rs`, `barnsley.rs`, `newton.rs`, `geometric.rs`) stay as they are, and one file per formula isn't proposed, because most formulas take 10 to 30 lines. `zoom/` and the desktop crate weren't looked at for this.
 

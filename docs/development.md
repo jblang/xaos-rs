@@ -91,7 +91,7 @@ Start with a similar feature and follow it through the [module map](architecture
 
 1. Trace `Mandel3` in [the registry](../crates/xaos-core/src/fractal/builtin.rs) and [kernels](../crates/xaos-core/src/fractal/kernels). Add the ID to `FormulaId::ALL` and choose a stable short name, which saved scenes depend on. Implement scalar, four-lane and auxiliary evaluation.
 2. Check symmetry, orbit tracing, Julia behavior and thumbnail rendering. Enable perturbation only with matching reference, delta and BLA support.
-3. Extend [fractal tests](../crates/xaos-core/src/fractal/tests.rs) with independent reference points. Run `./dev test fractal::tests`, then open the formula in the gallery and round-trip a saved scene.
+3. Extend [fractal tests](../crates/xaos-core/src/fractal/tests) with independent reference points. Run `./dev test fractal::tests`, then open the formula in the gallery and round-trip a saved scene.
 4. Add its equation and capability row to the [formula reference](formulas.md), and update the formula count wherever it appears.
 
 ### Add a setting that affects the image
@@ -179,7 +179,7 @@ What the main tasks cover:
 
 Both `check` and `lint` should pass. Benchmarks are ignored on purpose. One times zooming. Run that one with `./dev test --release benchmark_800x600 -- --ignored --nocapture`. Another compares four-lane with single-point speed for each formula: `./dev cargo test --release -p xaos-core --lib four_lane_speed -- --ignored --nocapture`.
 
-Unit tests sit next to the code they cover. The largest suites are [fractal/tests.rs](../crates/xaos-core/src/fractal/tests.rs), for lane parity, `BigFixed` references and BLA, and [zoom/tests.rs](../crates/xaos-core/src/zoom/tests.rs), for sample reuse and scheduling. Export has [integration tests](../crates/xaos-desktop/tests/export.rs). Prefer fixed inputs and ready-made results over sleeps.
+Unit tests sit next to the code they cover. The largest suites are [fractal/tests](../crates/xaos-core/src/fractal/tests), for lane parity, `BigFixed` references and BLA, and [zoom/tests.rs](../crates/xaos-core/src/zoom/tests.rs), for sample reuse and scheduling. Export has [integration tests](../crates/xaos-desktop/tests/export.rs). Prefer fixed inputs and ready-made results over sleeps.
 
 [CI](../.github/workflows/ci.yml) runs `check` and `lint` on Linux, macOS and Windows, and `smoke`, `web-check` and `web-build` on Linux, for pull requests and pushes to `main`. It calls the same `./dev` tasks, so change a check in `dev`, not in the workflow. Actions are pinned by commit.
 

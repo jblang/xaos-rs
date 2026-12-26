@@ -5,7 +5,7 @@
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), and 20–24 on 2026-12-25 from the [code reduction](core-code-reduction.md).
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work, and the bugs in 1, 8 and 9 come before 3–6. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), and 20–25 on 2026-12-25 from the [code reduction](core-code-reduction.md).
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -33,6 +33,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [22](#22-the-pointer-ignores-the-pseudo-3d-tilt) | The pointer ignores the pseudo-3D tilt | Difference from XaoS | Read in code, not seen in the app |
 | [23](#23-magnets-colors-depend-on-the-iteration-limit) | Magnet's colors depend on the iteration limit | Possible bug | Thumbnail seen by the maintainer, zoom read in code |
 | [24](#24-palette-files-of-xaos-gimp-and-fractint-dont-load) | Palette files of XaoS, GIMP and Fractint don't load | Missing format | XaoS's format tried and rejected |
+| [25](#25-a-test-depends-on-the-speed-of-the-computer) | A test depends on the speed of the computer | Tooling | Failed twice, passed in 300 repeats |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -253,3 +254,9 @@ XaoS saves palettes as GIMP palettes (`.gpl`, `uih_savegpl` in `menu.cpp`): four
 The maintainer wants `.gpl` and Fractint's `.map` files supported.
 
 **Suggested fix:** read `.gpl` with any number of colors, skipping the header and the names, and treat XaoS's 31 colors as now, with the first for the inside. Write `.gpl` as XaoS does, which expects exactly 36 lines when reading. For `.map`, look up the format first: a list of colors, one per line, with text after them. Offer both in the dialogs and for files dropped on the canvas, and correct the wording about `.pal`.
+
+## 25. A test depends on the speed of the computer
+
+`adaptive_solid_guessing_uses_exact_pixels_when_fast` in [zoom/tests.rs](../../crates/xaos-core/src/zoom/tests.rs) expects its first frame to take less than 5 ms, because `ZoomEngine` switches to guessing pixels above that. On 2026-12-25 it failed once while four other builds and test runs used the computer, and once alone, in the first run after another command. In 150 runs each of the current code and the code before tier 3 of the [code reduction](core-code-reduction.md) it never failed, so nothing became slower. It may fail on a busy CI machine.
+
+**Suggested fix:** set the average frame time in the test instead of measuring it.

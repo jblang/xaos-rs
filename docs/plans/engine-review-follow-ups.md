@@ -30,7 +30,7 @@ This plan touches the hottest code in the project, so it has rules of its own:
 - **Samples must not change** unless the item says they do. For a cleanup, render the same views before and after and compare the samples exactly.
 - **Don't loosen accuracy for speed.** The perturbation threshold and the BLA tolerance of the built-in formulas stay as they are.
 - **`unsafe` stays in `zoom/worker_pool.rs`.**
-- **Formatting has drifted** in `perturbation.rs`, `reference_orbit.rs`, `bla.rs`, `fractal/mod.rs`, `fractal/tests.rs` and in `zoom/cols.rs`, `mod.rs`, `scheduler.rs`, `tests.rs` and `orbit_worker.rs`. Don't run rustfmt on them. Match the surrounding style by hand.
+- **Formatting has drifted** in `perturbation.rs`, `reference_orbit.rs`, `bla.rs`, `fractal/mod.rs`, `fractal/tests/mod.rs` and in `zoom/cols.rs`, `mod.rs`, `scheduler.rs`, `tests.rs` and `orbit_worker.rs`. Don't run rustfmt on them. Match the surrounding style by hand.
 
 The items are independent. Line numbers refer to the baseline commit.
 
@@ -62,7 +62,7 @@ Every formula in the table gave 0 at squared bailout 4. The grid is the one in t
 **Steps:**
 
 1. Ask the maintainer first whether exact agreement at low bailouts matters. The default bailout of every formula is unaffected, and the question is whether XaoS users lower the bailout in practice. The original XaoS also steps in unrolled blocks, so check what it draws at a low bailout. The project's rule is to match XaoS when in doubt.
-2. Extend `single_points_match_groups_at_any_iteration_limit` in [fractal/tests.rs](../../crates/xaos-core/src/fractal/tests.rs) (line 2083) with squared bailouts of 0.9 and 2.0, all formulas, with and without auxiliary data. Run it to get the full list of formulas that fail.
+2. Extend `single_points_match_groups_at_any_iteration_limit` in [fractal/tests/mod.rs](../../crates/xaos-core/src/fractal/tests/mod.rs) (line 2083) with squared bailouts of 0.9 and 2.0, all formulas, with and without auxiliary data. Run it to get the full list of formulas that fail.
 3. For each failing kernel, find the smallest bailout at which leaving the circle is final. Below it, evaluate every lane with the routine that tests every step, as the merge fix does. The default path must not gain a branch inside its loop.
 4. Benchmark. The default bailout must not get slower.
 

@@ -68,7 +68,7 @@ Four architectural invariants govern the codebase:
 | [fractal/deep/bla.rs](../crates/xaos-core/src/fractal/deep/bla.rs) | Conformal `BlaTable` ($\mathbb{C}$) and non-conformal `RealBlaTable` ($\mathbb{R}^{2\times 2}$) flat level-indexed binary trees and query logic. |
 | [fractal/orbit_trace.rs](../crates/xaos-core/src/fractal/orbit_trace.rs) | Interactive single-point orbit tracer backing the live orbit overlay. |
 | [fractal/julia_preview.rs](../crates/xaos-core/src/fractal/julia_preview.rs) | `JuliaPreviewRenderer` generating live Julia-set thumbnails (with `origin_point` symmetry reuse). |
-| [fractal/tests.rs](../crates/xaos-core/src/fractal/tests.rs) | Unit and parity tests (scalar vs 4-wide SIMD, deep-zoom `BigFixed` reference comparisons, BLA validity, symmetry). |
+| [fractal/tests](../crates/xaos-core/src/fractal/tests) | Tests by topic: `kernels.rs` (four points against one, XaoS's steps, bailouts and cycles), `deep_zoom.rs` (perturbation against `BigFixed`), `planes.rs` (planes and symmetry), and `mod.rs` (formula table, previews, orbit traces). |
 
 #### `formula_compiler/`: user formulas
 
