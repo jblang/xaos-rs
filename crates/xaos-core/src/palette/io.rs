@@ -41,8 +41,8 @@ pub fn export_xaos_31_stops(palette: &TrueColorPalette) -> String {
 
 fn parse_rgb_triple(s: &str) -> Result<[u8; 3], String> {
     let trimmed = s.trim();
-    if trimmed.starts_with('#') {
-        return hex_rgb(&trimmed[1..]).ok_or_else(|| format!("invalid hex color '{trimmed}'"));
+    if let Some(hex) = trimmed.strip_prefix('#') {
+        return hex_rgb(hex).ok_or_else(|| format!("invalid hex color '{trimmed}'"));
     }
     let mut it = trimmed
         .split(|c: char| c.is_ascii_whitespace() || c == ',')
