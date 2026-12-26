@@ -403,26 +403,24 @@ impl VirtualClock {
         min_rem.is_finite().then_some(min_rem)
     }
 
-    fn alloc_handle(&mut self) -> WaitHandle {
-        let h = WaitHandle(self.next_id);
+    fn schedule(&mut self, duration_secs: f64, track: MorphTrack) -> WaitHandle {
+        let handle = WaitHandle(self.next_id);
         self.next_id = self.next_id.wrapping_add(1).max(1);
-        h
-    }
-
-    pub fn schedule_sleep(&mut self, duration_secs: f64) -> WaitHandle {
-        let handle = self.alloc_handle();
-        let dur = if duration_secs.is_finite() {
-            duration_secs.max(0.0)
-        } else {
-            0.0
-        };
         self.tracks.push(ActiveTrack {
             handle,
             elapsed: 0.0,
-            duration: dur,
-            track: MorphTrack::Sleep,
+            duration: if duration_secs.is_finite() {
+                duration_secs.max(0.0)
+            } else {
+                0.0
+            },
+            track,
         });
         handle
+    }
+
+    pub fn schedule_sleep(&mut self, duration_secs: f64) -> WaitHandle {
+        self.schedule(duration_secs, MorphTrack::Sleep)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -436,12 +434,6 @@ impl VirtualClock {
         duration_secs: f64,
         easing: EasingKind,
     ) -> WaitHandle {
-        let handle = self.alloc_handle();
-        let dur = if duration_secs.is_finite() {
-            duration_secs.max(0.0)
-        } else {
-            0.0
-        };
         let ex = if end_span_x.is_finite() && end_span_x > 0.0 {
             end_span_x.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN)
         } else {
@@ -452,11 +444,9 @@ impl VirtualClock {
         } else {
             start.span_y.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN)
         };
-        self.tracks.push(ActiveTrack {
-            handle,
-            elapsed: 0.0,
-            duration: dur,
-            track: MorphTrack::ViewMorph {
+        self.schedule(
+            duration_secs,
+            MorphTrack::ViewMorph {
                 start_x: start.center_x.clone(),
                 start_y: start.center_y.clone(),
                 start_span_x: start.span_x,
@@ -467,8 +457,7 @@ impl VirtualClock {
                 end_span_y: ey,
                 easing,
             },
-        });
-        handle
+        )
     }
 
     pub fn schedule_julia_morph(
@@ -480,25 +469,16 @@ impl VirtualClock {
         duration_secs: f64,
         easing: EasingKind,
     ) -> WaitHandle {
-        let handle = self.alloc_handle();
-        let dur = if duration_secs.is_finite() {
-            duration_secs.max(0.0)
-        } else {
-            0.0
-        };
-        self.tracks.push(ActiveTrack {
-            handle,
-            elapsed: 0.0,
-            duration: dur,
-            track: MorphTrack::JuliaMorph {
+        self.schedule(
+            duration_secs,
+            MorphTrack::JuliaMorph {
                 start_re,
                 start_im,
                 end_re,
                 end_im,
                 easing,
             },
-        });
-        handle
+        )
     }
 
     /// Turns by the difference between the angles, as XaoS does, and not the shortest way.
@@ -509,25 +489,16 @@ impl VirtualClock {
         duration_secs: f64,
         easing: EasingKind,
     ) -> WaitHandle {
-        let handle = self.alloc_handle();
-        let dur = if duration_secs.is_finite() {
-            duration_secs.max(0.0)
-        } else {
-            0.0
-        };
         let sr = if start_rad.is_finite() { start_rad } else { 0.0 };
         let er = if end_rad.is_finite() { end_rad } else { sr };
-        self.tracks.push(ActiveTrack {
-            handle,
-            elapsed: 0.0,
-            duration: dur,
-            track: MorphTrack::AngleMorph {
+        self.schedule(
+            duration_secs,
+            MorphTrack::AngleMorph {
                 start_rad: sr,
                 delta_rad: er - sr,
                 easing,
             },
-        });
-        handle
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -543,17 +514,9 @@ impl VirtualClock {
         duration_secs: f64,
         easing: EasingKind,
     ) -> WaitHandle {
-        let handle = self.alloc_handle();
-        let dur = if duration_secs.is_finite() {
-            duration_secs.max(0.0)
-        } else {
-            0.0
-        };
-        self.tracks.push(ActiveTrack {
-            handle,
-            elapsed: 0.0,
-            duration: dur,
-            track: MorphTrack::LineMorph {
+        self.schedule(
+            duration_secs,
+            MorphTrack::LineMorph {
                 line_id,
                 start_p0,
                 start_p1,
@@ -563,19 +526,11 @@ impl VirtualClock {
                 end_alpha,
                 easing,
             },
-        });
-        handle
+        )
     }
 
     pub fn schedule_wait_complete(&mut self) -> WaitHandle {
-        let handle = self.alloc_handle();
-        self.tracks.push(ActiveTrack {
-            handle,
-            elapsed: 0.0,
-            duration: 0.0,
-            track: MorphTrack::WaitComplete,
-        });
-        handle
+        self.schedule(0.0, MorphTrack::WaitComplete)
     }
 
     /// Advances all active tracks by `dt_secs * speed` (unless paused), applies
@@ -613,6 +568,12 @@ impl VirtualClock {
 
         self.tracks.retain_mut(|active| {
             active.elapsed += scaled_dt;
+            let u = if active.duration <= 0.0 {
+                1.0
+            } else {
+                (active.elapsed / active.duration).clamp(0.0, 1.0)
+            };
+            let at_end = u >= 1.0 - 1e-12;
             let done = match &active.track {
                 MorphTrack::Sleep => active.elapsed + 1e-12 >= active.duration,
                 MorphTrack::WaitComplete => render_complete,
@@ -627,14 +588,8 @@ impl VirtualClock {
                     end_span_y,
                     easing,
                 } => {
-                    let u = if active.duration <= 0.0 {
-                        1.0
-                    } else {
-                        (active.elapsed / active.duration).clamp(0.0, 1.0)
-                    };
-                    if u >= 1.0 - 1e-12 {
+                    if at_end {
                         host.set_view_smooth(end_x.clone(), end_y.clone(), *end_span_x, *end_span_y);
-                        true
                     } else {
                         let e = easing.eval(u);
                         let sx = start_span_x * (end_span_x / start_span_x).powf(e);
@@ -653,8 +608,8 @@ impl VirtualClock {
                             start_y, end_y, s0_dom, s1_dom, s_cur_dom, e,
                         );
                         host.set_view_smooth(cx, cy, sx, sy);
-                        false
                     }
+                    at_end
                 }
                 MorphTrack::JuliaMorph {
                     start_re,
@@ -663,39 +618,27 @@ impl VirtualClock {
                     end_im,
                     easing,
                 } => {
-                    let u = if active.duration <= 0.0 {
-                        1.0
-                    } else {
-                        (active.elapsed / active.duration).clamp(0.0, 1.0)
-                    };
-                    if u >= 1.0 - 1e-12 {
+                    if at_end {
                         host.set_scripted_julia_seed(end_re.clone(), end_im.clone());
-                        true
                     } else {
                         let e = easing.eval(u);
                         let re = start_re.add_f64(end_re.sub_to_f64(start_re) * e);
                         let im = start_im.add_f64(end_im.sub_to_f64(start_im) * e);
                         host.set_scripted_julia_seed(re, im);
-                        false
                     }
+                    at_end
                 }
                 MorphTrack::AngleMorph {
                     start_rad,
                     delta_rad,
                     easing,
                 } => {
-                    let u = if active.duration <= 0.0 {
-                        1.0
-                    } else {
-                        (active.elapsed / active.duration).clamp(0.0, 1.0)
-                    };
-                    if u >= 1.0 - 1e-12 {
+                    if at_end {
                         host.set_angle_rad(start_rad + delta_rad);
-                        true
                     } else {
                         host.set_angle_rad(start_rad + delta_rad * easing.eval(u));
-                        false
                     }
+                    at_end
                 }
                 MorphTrack::LineMorph {
                     line_id,
@@ -707,31 +650,23 @@ impl VirtualClock {
                     end_alpha,
                     easing,
                 } => {
-                    let u = if active.duration <= 0.0 {
-                        1.0
-                    } else {
-                        (active.elapsed / active.duration).clamp(0.0, 1.0)
-                    };
-                    if u >= 1.0 - 1e-12 {
+                    if at_end {
                         host.update_line(*line_id, end_p0.clone(), end_p1.clone(), *end_alpha);
-                        true
                     } else {
                         let e = easing.eval(u);
                         let p0 = interp_overlay_point(start_p0, end_p0, e);
                         let p1 = interp_overlay_point(start_p1, end_p1, e);
                         let alpha = start_alpha + (end_alpha - start_alpha) * e as f32;
                         host.update_line(*line_id, p0, p1, alpha);
-                        false
                     }
+                    at_end
                 }
             };
 
             if done {
                 completed.push(active.handle);
-                false
-            } else {
-                true
             }
+            !done
         });
 
         completed

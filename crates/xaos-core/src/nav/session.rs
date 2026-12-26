@@ -337,6 +337,19 @@ pub struct SessionDirtyFlags {
 }
 
 impl SessionDirtyFlags {
+    /// The engine knows nothing of the state yet.
+    const NEW_STATE: Self = Self {
+        needs_redraw: true,
+        invalidate_engine: true,
+        palette_changed: true,
+        smooth_changed: true,
+        phase_changed: true,
+        calc_settings_changed: true,
+        iter_biased_down: false,
+        iter_limit_changed: false,
+        effects_advanced: false,
+    };
+
     #[inline]
     pub fn any(&self) -> bool {
         self.effects_advanced || self.any_besides_effects()
@@ -498,17 +511,7 @@ impl SessionController {
             autopilot: Autopilot::new(),
             kinematics: ZoomKinematics::new(),
             auto_zoom: None,
-            dirty: SessionDirtyFlags {
-                needs_redraw: true,
-                invalidate_engine: true,
-                palette_changed: true,
-                smooth_changed: true,
-                phase_changed: true,
-                calc_settings_changed: true,
-                iter_biased_down: false,
-                iter_limit_changed: false,
-                effects_advanced: false,
-            },
+            dirty: SessionDirtyFlags::NEW_STATE,
             presets,
             active_palette_cache,
             active_palette_spec,
@@ -717,22 +720,11 @@ impl SessionController {
             self.advance_rotation(clamped_dt);
             moved = true;
         }
-        if moved && self.history.is_gesture_open() {
-            self.history.update_gesture(self.state.clone());
+        if moved {
+            self.update_open_gesture();
         }
 
-        let mut palette_cycled = false;
-        if self.state.palette.cycle_enabled && clamped_dt > 0.0 {
-            let cycle_len = self.active_palette().cycle_len() as f32;
-            let next_phase = (self.state.palette.phase
-                + clamped_dt as f32 * self.state.palette.cycle_speed)
-                .rem_euclid(cycle_len);
-            if next_phase != self.state.palette.phase {
-                self.state.palette.phase = next_phase;
-                self.dirty.effects_advanced = true;
-                palette_cycled = true;
-            }
-        }
+        let palette_cycled = clamped_dt > 0.0 && self.advance_palette(clamped_dt);
 
         TickResult {
             moved,
@@ -760,6 +752,19 @@ impl SessionController {
         self.state.angle_rad = angle;
         self.state.filters.rotate.angle_rad = angle;
         self.dirty.effects_advanced = true;
+    }
+
+    /// Moves the colors if cycling is on. Returns whether they changed.
+    fn advance_palette(&mut self, dt_secs: f64) -> bool {
+        let cycle_len = self.active_palette().cycle_len() as f32;
+        let palette = &mut self.state.palette;
+        let phase = (palette.phase + dt_secs as f32 * palette.cycle_speed).rem_euclid(cycle_len);
+        if !palette.cycle_enabled || phase == palette.phase {
+            return false;
+        }
+        palette.phase = phase;
+        self.dirty.effects_advanced = true;
+        true
     }
 
     /// The angle including whole turns, which scripts need to turn as far as XaoS does.
@@ -795,16 +800,7 @@ impl SessionController {
         if self.turns_continuously() {
             self.advance_rotation(dt_secs);
         }
-        if self.state.palette.cycle_enabled {
-            let cycle_len = self.active_palette().cycle_len() as f32;
-            let next_phase = (self.state.palette.phase
-                + dt_secs as f32 * self.state.palette.cycle_speed)
-                .rem_euclid(cycle_len);
-            if next_phase != self.state.palette.phase {
-                self.state.palette.phase = next_phase;
-                self.dirty.effects_advanced = true;
-            }
-        }
+        self.advance_palette(dt_secs);
     }
 
     #[inline]
@@ -839,9 +835,7 @@ impl SessionController {
         let (dx, dy) = self.rotate_screen_offset(vx, vy);
         self.state.viewport.pan_by_offset(dx, dy);
         self.dirty.needs_redraw = true;
-        if self.history.is_gesture_open() {
-            self.history.update_gesture(self.state.clone());
-        }
+        self.update_open_gesture();
     }
 
     /// Performs a discrete/smooth scroll-wheel zoom centered on `focus_px`.
@@ -870,9 +864,7 @@ impl SessionController {
         let (dx, dy) = self.rotate_screen_offset(vx, vy);
         self.state.viewport.zoom_toward_offset(dx, dy, scale_factor);
         self.dirty.needs_redraw = true;
-        if self.history.is_gesture_open() {
-            self.history.update_gesture(self.state.clone());
-        }
+        self.update_open_gesture();
     }
 
     pub fn rotate_by_radians(&mut self, delta_rad: f64) {
@@ -898,9 +890,7 @@ impl SessionController {
                 }
             }
             self.dirty.needs_redraw = true;
-            if self.history.is_gesture_open() {
-                self.history.update_gesture(self.state.clone());
-            }
+            self.update_open_gesture();
         }
     }
 
@@ -913,9 +903,7 @@ impl SessionController {
         if self.state.filters != filters {
             self.state.filters = filters;
             self.dirty.needs_redraw = true;
-            if self.history.is_gesture_open() {
-                self.history.update_gesture(self.state.clone());
-            }
+            self.update_open_gesture();
         }
     }
 
@@ -939,9 +927,7 @@ impl SessionController {
         if self.state.filters.rotate.mode != mode {
             self.state.filters.rotate.mode = mode;
             self.dirty.needs_redraw = true;
-            if self.history.is_gesture_open() {
-                self.history.update_gesture(self.state.clone());
-            }
+            self.update_open_gesture();
         }
     }
 
@@ -974,6 +960,12 @@ impl SessionController {
     #[inline]
     pub fn can_redo(&self) -> bool {
         self.history.can_redo()
+    }
+
+    fn update_open_gesture(&mut self) {
+        if self.history.is_gesture_open() {
+            self.history.update_gesture(self.state.clone());
+        }
     }
 
     pub fn begin_gesture(&mut self, label: impl Into<String>) {
@@ -1140,22 +1132,9 @@ impl SessionController {
         span_x: f64,
         span_y: f64,
     ) {
-        if !(span_x.is_finite() && span_x > 0.0 && span_y.is_finite() && span_y > 0.0) {
-            return;
+        if self.move_view(center_x, center_y, span_x, span_y) {
+            self.dirty.invalidate_engine = true;
         }
-        let clamped_x = span_x.abs().clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
-        let clamped_y = span_y.abs().clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
-        let frac = BigFixed::required_frac_limbs(clamped_x.min(clamped_y));
-        self.kinematics.stop();
-        self.auto_zoom = None;
-        self.state.viewport = Viewport {
-            center_x: center_x.with_precision(frac),
-            center_y: center_y.with_precision(frac),
-            span_x: clamped_x,
-            span_y: clamped_y,
-        };
-        self.dirty.invalidate_engine = true;
-        self.dirty.needs_redraw = true;
     }
 
     /// Smoothly updates the viewport without invalidating cached DP samples.
@@ -1169,8 +1148,19 @@ impl SessionController {
         span_x: f64,
         span_y: f64,
     ) {
+        self.move_view(center_x, center_y, span_x, span_y);
+    }
+
+    /// Returns `false` and keeps the view if a span isn't a positive number.
+    fn move_view(
+        &mut self,
+        center_x: BigFixed,
+        center_y: BigFixed,
+        span_x: f64,
+        span_y: f64,
+    ) -> bool {
         if !(span_x.is_finite() && span_x > 0.0 && span_y.is_finite() && span_y > 0.0) {
-            return;
+            return false;
         }
         let clamped_x = span_x.abs().clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
         let clamped_y = span_y.abs().clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
@@ -1184,6 +1174,7 @@ impl SessionController {
             span_y: clamped_y,
         };
         self.dirty.needs_redraw = true;
+        true
     }
 
     fn reset_rotation(&mut self) {
@@ -1479,15 +1470,11 @@ impl SessionController {
         if !factor.is_finite() || factor <= 0.0 {
             return;
         }
-        let prev = self.effective_max_iterations();
-        self.state.calculation.manual_max_iterations = None;
-        self.state.calculation.iter_multiplier = (self.state.calculation.iter_multiplier * factor)
-            .clamp(MIN_ITER_MULTIPLIER, MAX_ITER_MULTIPLIER);
-        let next = self.effective_max_iterations();
-        self.dirty.iter_biased_down |= next < prev;
-        self.dirty.iter_limit_changed |= next != prev;
-        self.dirty.needs_redraw = true;
-        self.dirty.calc_settings_changed = true;
+        self.change_iterations(|calculation| {
+            calculation.manual_max_iterations = None;
+            calculation.iter_multiplier = (calculation.iter_multiplier * factor)
+                .clamp(MIN_ITER_MULTIPLIER, MAX_ITER_MULTIPLIER);
+        });
     }
 
     /// Sets the adaptive iteration multiplier directly and clears any manual override.
@@ -1495,21 +1482,22 @@ impl SessionController {
         if !mult.is_finite() || mult <= 0.0 {
             return;
         }
-        let prev = self.effective_max_iterations();
-        let clamped = mult.clamp(MIN_ITER_MULTIPLIER, MAX_ITER_MULTIPLIER);
-        self.state.calculation.manual_max_iterations = None;
-        self.state.calculation.iter_multiplier = clamped;
-        let next = self.effective_max_iterations();
-        self.dirty.iter_biased_down |= next < prev;
-        self.dirty.iter_limit_changed |= next != prev;
-        self.dirty.needs_redraw = true;
-        self.dirty.calc_settings_changed = true;
+        self.change_iterations(|calculation| {
+            calculation.manual_max_iterations = None;
+            calculation.iter_multiplier = mult.clamp(MIN_ITER_MULTIPLIER, MAX_ITER_MULTIPLIER);
+        });
     }
 
     pub fn set_manual_max_iterations(&mut self, iters: Option<u32>) {
+        self.change_iterations(|calculation| {
+            calculation.manual_max_iterations =
+                iters.map(|v| v.clamp(MIN_MANUAL_ITERATIONS, MAX_ITERATION_LIMIT));
+        });
+    }
+
+    fn change_iterations(&mut self, change: impl FnOnce(&mut CalculationSettings)) {
         let prev = self.effective_max_iterations();
-        self.state.calculation.manual_max_iterations =
-            iters.map(|v| v.clamp(MIN_MANUAL_ITERATIONS, MAX_ITERATION_LIMIT));
+        change(&mut self.state.calculation);
         let next = self.effective_max_iterations();
         self.dirty.iter_biased_down |= next < prev;
         self.dirty.iter_limit_changed |= next != prev;
@@ -1537,9 +1525,7 @@ impl SessionController {
             self.dirty.invalidate_engine = true;
             self.dirty.calc_settings_changed = true;
             self.dirty.needs_redraw = true;
-            if self.history.is_gesture_open() {
-                self.history.update_gesture(self.state.clone());
-            }
+            self.update_open_gesture();
         }
     }
 
@@ -1577,9 +1563,7 @@ impl SessionController {
             self.dirty.invalidate_engine = true;
             self.dirty.calc_settings_changed = true;
             self.dirty.needs_redraw = true;
-            if self.history.is_gesture_open() {
-                self.history.update_gesture(self.state.clone());
-            }
+            self.update_open_gesture();
         }
     }
 
@@ -1601,14 +1585,18 @@ impl SessionController {
     /// Rebuilds the colors after the palette settings changed.
     fn rebuild_active_palette(&mut self) {
         let (spec, lut) = rebuild_palette_from_settings(&self.state.palette, &self.presets);
-        let cycle_len = lut.cycle_len() as f32;
         self.active_palette_name = spec.name.clone();
         self.active_palette_spec = spec;
         self.active_palette_cache = lut;
         self.palette_version = self.palette_version.wrapping_add(1);
-        self.state.palette.phase = self.state.palette.phase.rem_euclid(cycle_len);
+        self.wrap_palette_phase();
         self.dirty.palette_changed = true;
         self.dirty.phase_changed = true;
+    }
+
+    fn wrap_palette_phase(&mut self) {
+        let cycle_len = self.active_palette_cache.cycle_len() as f32;
+        self.state.palette.phase = self.state.palette.phase.rem_euclid(cycle_len);
     }
 
     pub fn set_palette_preset(&mut self, idx: usize) {
@@ -1680,9 +1668,7 @@ impl SessionController {
             self.state.palette.smooth_coloring = smooth;
             self.dirty.smooth_changed = true;
             self.dirty.needs_redraw = true;
-            if self.history.is_gesture_open() {
-                self.history.update_gesture(self.state.clone());
-            }
+            self.update_open_gesture();
         }
     }
 
@@ -1762,28 +1748,14 @@ impl SessionController {
     pub fn restore_state(&mut self, mut state: SessionState) {
         state.palette.preset_index %= self.presets.len();
         self.unwrapped_angle_rad = sync_rotation_fields(&mut state);
-        let (spec, lut) = rebuild_palette_from_settings(&state.palette, &self.presets);
-        let cycle_len = lut.cycle_len() as f32;
-        state.palette.phase = state.palette.phase.rem_euclid(cycle_len);
-
-        self.active_palette_name = spec.name.clone();
-        self.active_palette_spec = spec;
-        self.active_palette_cache = lut;
-        self.palette_version = self.palette_version.wrapping_add(1);
         self.remember_user_formula();
         self.state = state;
+        self.rebuild_active_palette();
         self.kinematics.stop();
         self.auto_zoom = None;
         self.dirty = SessionDirtyFlags {
-            needs_redraw: true,
-            invalidate_engine: true,
-            palette_changed: true,
-            smooth_changed: true,
-            phase_changed: true,
-            calc_settings_changed: true,
-            iter_biased_down: false,
             iter_limit_changed: true,
-            effects_advanced: false,
+            ..SessionDirtyFlags::NEW_STATE
         };
     }
 
@@ -1801,7 +1773,7 @@ impl SessionController {
         self.unwrapped_angle_rad = sync_rotation_fields(&mut state);
         self.remember_user_formula();
         let old = std::mem::replace(&mut self.state, state);
-        let new = &mut self.state;
+        let new = &self.state;
 
         let palette_changed = old.palette.preset_index != new.palette.preset_index
             || old.palette.interpolation != new.palette.interpolation
@@ -1809,14 +1781,11 @@ impl SessionController {
             || old.palette.custom_spec != new.palette.custom_spec
             || old.palette.xaos_c256 != new.palette.xaos_c256;
         if palette_changed {
-            let (spec, lut) = rebuild_palette_from_settings(&new.palette, &self.presets);
-            self.active_palette_name = spec.name.clone();
-            self.active_palette_spec = spec;
-            self.active_palette_cache = lut;
-            self.palette_version = self.palette_version.wrapping_add(1);
+            self.rebuild_active_palette();
+        } else {
+            self.wrap_palette_phase();
         }
-        let cycle_len = self.active_palette_cache.cycle_len() as f32;
-        new.palette.phase = new.palette.phase.rem_euclid(cycle_len);
+        let new = &self.state;
 
         let view_changed = !old.viewport.center_x.exact_eq(&new.viewport.center_x)
             || !old.viewport.center_y.exact_eq(&new.viewport.center_y)
@@ -1848,8 +1817,7 @@ impl SessionController {
         self.dirty.needs_redraw = true;
         self.dirty.invalidate_engine |= view_changed || fractal_changed || !limits_only;
         self.dirty.calc_settings_changed |= fractal_changed || calculation_changed;
-        self.dirty.palette_changed |= palette_changed;
-        self.dirty.phase_changed |= palette_changed || phase_changed;
+        self.dirty.phase_changed |= phase_changed;
         self.dirty.smooth_changed |= coloring_changed;
         self.dirty.iter_biased_down |= new_limit < old_limit;
         self.dirty.iter_limit_changed |= new_limit != old_limit;

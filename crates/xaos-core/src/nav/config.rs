@@ -473,7 +473,12 @@ impl UserConfig {
         let mut current_bm: Option<Bookmark> = None;
         let mut saw_formulas = false;
         let mut current_formula: Option<SavedFormula> = None;
-        let finish_formula = |formula: Option<SavedFormula>, cfg: &mut Self| {
+        // Entries without a name or with an unusable formula are dropped.
+        let finish_entry = |bm: &mut Option<Bookmark>, f: &mut Option<SavedFormula>, cfg: &mut Self| {
+            let bookmark = bm.take();
+            cfg.bookmarks
+                .extend(bookmark.filter(|bm| !bm.name.is_empty() && !bm.url.is_empty()));
+            let formula = f.take();
             if let Some(mut formula) = formula.filter(|f| !f.name.is_empty() && f.formula().is_ok())
             {
                 // Without a height, the view is square.
@@ -489,13 +494,10 @@ impl UserConfig {
             if line.is_empty() {
                 continue;
             }
+            if line.starts_with('[') && line.ends_with(']') {
+                finish_entry(&mut current_bm, &mut current_formula, &mut cfg);
+            }
             if line == "[[formulas]]" {
-                finish_formula(current_formula.take(), &mut cfg);
-                if let Some(bm) = current_bm.take() {
-                    if !bm.name.is_empty() && !bm.url.is_empty() {
-                        cfg.bookmarks.push(bm);
-                    }
-                }
                 if !saw_formulas {
                     cfg.formulas.clear();
                     saw_formulas = true;
@@ -515,12 +517,6 @@ impl UserConfig {
                 continue;
             }
             if line == "[[bookmarks]]" {
-                finish_formula(current_formula.take(), &mut cfg);
-                if let Some(bm) = current_bm.take() {
-                    if !bm.name.is_empty() && !bm.url.is_empty() {
-                        cfg.bookmarks.push(bm);
-                    }
-                }
                 if !saw_bookmarks {
                     cfg.bookmarks.clear();
                     saw_bookmarks = true;
@@ -535,12 +531,6 @@ impl UserConfig {
                 continue;
             }
             if line.starts_with('[') && line.ends_with(']') {
-                finish_formula(current_formula.take(), &mut cfg);
-                if let Some(bm) = current_bm.take() {
-                    if !bm.name.is_empty() && !bm.url.is_empty() {
-                        cfg.bookmarks.push(bm);
-                    }
-                }
                 section = line[1..line.len() - 1].trim().to_ascii_lowercase();
                 continue;
             }
@@ -550,17 +540,20 @@ impl UserConfig {
             };
             let key = raw_k.trim();
             let val = raw_v.trim();
-            match section.as_str() {
-                "" => {
-                    if key == "bookmarks" && val.replace(' ', "") == "[]" {
+            if matches!(section.as_str(), "" | "ui") && val.replace(' ', "") == "[]" {
+                match key {
+                    "bookmarks" => {
                         cfg.bookmarks.clear();
                         saw_bookmarks = true;
                     }
-                    if key == "formulas" && val.replace(' ', "") == "[]" {
+                    "formulas" => {
                         cfg.formulas.clear();
                         saw_formulas = true;
                     }
+                    _ => {}
                 }
+            }
+            match section.as_str() {
                 "navigation" => match key {
                     "left_drag_pan" => cfg.left_drag_pan = parse_bool(val, lineno)?,
                     "fixed_step_zoom" => cfg.fixed_step_zoom = parse_bool(val, lineno)?,
@@ -580,14 +573,6 @@ impl UserConfig {
                     "show_hud" => cfg.show_hud = parse_bool(val, lineno)?,
                     "show_grid" => cfg.show_grid = parse_bool(val, lineno)?,
                     "hide_messages" => cfg.hide_messages = parse_bool(val, lineno)?,
-                    "bookmarks" if val.replace(' ', "") == "[]" => {
-                        cfg.bookmarks.clear();
-                        saw_bookmarks = true;
-                    }
-                    "formulas" if val.replace(' ', "") == "[]" => {
-                        cfg.formulas.clear();
-                        saw_formulas = true;
-                    }
                     _ => {}
                 },
                 "bookmarks" => {
@@ -630,12 +615,7 @@ impl UserConfig {
             }
         }
 
-        if let Some(bm) = current_bm.take() {
-            if !bm.name.is_empty() && !bm.url.is_empty() {
-                cfg.bookmarks.push(bm);
-            }
-        }
-        finish_formula(current_formula.take(), &mut cfg);
+        finish_entry(&mut current_bm, &mut current_formula, &mut cfg);
 
         Ok(cfg)
     }
