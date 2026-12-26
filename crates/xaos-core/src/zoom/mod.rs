@@ -84,6 +84,7 @@ use dp::{plan_axis_approximation, DpWorkspace, InterpolationMode, NONE_SLOT};
 use keyframe::KeyframeCache;
 use orbit_worker::{compute_best_reference_orbit, OrbitWorker};
 use refine::refine_interior_pixels;
+use rows::calculate_aux_rows;
 use scheduler::{calculate_interleaved, SchedulerScratch};
 use transfer::{
     apply_column_symmetry, apply_row_symmetry, build_horizontal_copy_spans, copy_reused_samples,
@@ -1070,8 +1071,6 @@ impl ZoomEngine {
         stats: &mut FrameStats,
     ) -> FullPass {
         let (width, height) = (self.width, self.height);
-        let need_de = self.coloring.needs_dist_est();
-        let pixel_step = rect.pixel_step(width);
         let mut pass = FullPass::default();
 
         for attempt in 0..3 {
@@ -1107,45 +1106,28 @@ impl ZoomEngine {
             );
 
             if self.coloring.needs_aux() {
-                let x_coords = &self.x_plan.coords;
-                let y_coords = &self.y_plan.coords;
-                self.worker_pool.par_samples_and_aux_mut(
+                let ctx = RenderPassCtx {
+                    width,
+                    height,
+                    guess_range: 0,
+                    use_periodicity,
+                    need_dist_est: self.coloring.needs_dist_est(),
+                    pixel_step: rect.pixel_step(width),
+                    max_iterations: self.spec.max_iterations,
+                    pool: &self.worker_pool,
+                    evaluator: &evaluator,
+                    cancel,
+                };
+                let all_columns: Vec<usize> = (0..width).collect();
+                calculate_aux_rows(
+                    ctx,
+                    0..height,
+                    |_| !ctx.is_cancelled(),
+                    &all_columns,
+                    &self.x_plan.coords,
+                    &self.y_plan.coords,
                     &mut self.curr_samples,
                     &mut self.curr_aux,
-                    0,
-                    height,
-                    width,
-                    |row_idx, row_out, aux_row_opt| {
-                        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                            return;
-                        }
-                        let dy = y_coords[row_idx];
-                        let mut aux_row =
-                            aux_row_opt.expect("the full aux pass needs active aux buffers");
-                        if need_de {
-                            for x in 0..width {
-                                let (s, a) = evaluator.evaluate_sample_with_de(
-                                    x_coords[x],
-                                    dy,
-                                    use_periodicity,
-                                    pixel_step,
-                                );
-                                row_out[x] = s;
-                                aux_row.set(x, a);
-                            }
-                        } else {
-                            evaluator.evaluate_row_with_aux(
-                                width,
-                                |x| x_coords[x],
-                                dy,
-                                use_periodicity,
-                                |x, (s, a)| {
-                                    row_out[x] = s;
-                                    aux_row.set(x, a);
-                                },
-                            );
-                        }
-                    },
                 );
                 pass.evaluated += width * height;
                 pass.cancelled = cancel.is_some_and(|c| c.load(Ordering::Relaxed));

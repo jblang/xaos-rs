@@ -29,8 +29,11 @@
 //! Row evaluation with O(1) clean-neighbor lookups, exact iteration-based solid guessing
 //! with smooth-fraction averaging, 4-wide SIMD batching, and horizontal tiling.
 
+use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use crate::fractal::PixelEvaluator;
-use crate::palette::FractalSample;
+use crate::palette::{FractalSample, SampleAux};
 
 use super::dp::AxisPlan;
 use super::{FrameStats, RenderPassCtx};
@@ -380,4 +383,61 @@ pub(super) fn calculate_row(
     stats.pixels_solid_guessed += gu;
     y_plan.needs_calc[row_y] = false;
     y_plan.needs_pixels[row_y] = false;
+}
+
+/// Calculates the pixels where the wanted ones of `rows` cross `cols`, with auxiliary data.
+/// Returns how many they are.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn calculate_aux_rows(
+    ctx: RenderPassCtx<'_>,
+    rows: Range<usize>,
+    is_wanted: impl Fn(usize) -> bool + Sync,
+    cols: &[usize],
+    x_coords: &[f64],
+    y_coords: &[f64],
+    samples: &mut [FractalSample],
+    aux: &mut SampleAux,
+) -> usize {
+    let total = AtomicUsize::new(0);
+    ctx.pool.par_samples_and_aux_mut(
+        samples,
+        aux,
+        rows.start,
+        rows.len(),
+        ctx.width,
+        |i, row, aux_row| {
+            let y = rows.start + i;
+            if !is_wanted(y) {
+                return;
+            }
+            let mut aux_row = aux_row.expect("only called with active auxiliary data");
+            let mut store = |x: usize, (sample, aux)| {
+                row[x] = sample;
+                aux_row.set(x, aux);
+            };
+            if ctx.need_dist_est {
+                for &x in cols {
+                    store(
+                        x,
+                        ctx.evaluator.evaluate_sample_with_de(
+                            x_coords[x],
+                            y_coords[y],
+                            ctx.use_periodicity,
+                            ctx.pixel_step,
+                        ),
+                    );
+                }
+            } else {
+                ctx.evaluator.evaluate_row_with_aux(
+                    cols.len(),
+                    |i| x_coords[cols[i]],
+                    y_coords[y],
+                    ctx.use_periodicity,
+                    |i, result| store(cols[i], result),
+                );
+            }
+            total.fetch_add(cols.len(), Ordering::Relaxed);
+        },
+    );
+    total.into_inner()
 }

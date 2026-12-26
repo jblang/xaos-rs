@@ -38,7 +38,8 @@ use crate::palette::{FractalSample, SampleAux};
 use super::cols::{calculate_columns_batch, ColSpec};
 use super::dp::AxisPlan;
 use super::rows::{
-    calculate_row, compute_row_samples_tile_into, find_symmetric_neighbors, rebuild_clean_indices,
+    calculate_aux_rows, calculate_row, compute_row_samples_tile_into, find_symmetric_neighbors,
+    rebuild_clean_indices,
 };
 use super::{FrameStats, RenderPassCtx};
 
@@ -277,52 +278,16 @@ fn calculate_interleaved_aux(
                 cur_y = end_y;
                 continue;
             }
-            let y_calc = &y_plan.needs_calc;
-            let x_coords = &x_plan.coords;
-            let y_coords = &y_plan.coords;
-            let cxs = &clean_xs[..];
-            let total = AtomicUsize::new(0);
-            ctx.pool.par_samples_and_aux_mut(
+            stats.pixels_evaluated += calculate_aux_rows(
+                ctx,
+                cur_y..end_y,
+                |ry| y_plan.needs_calc[ry],
+                clean_xs,
+                &x_plan.coords,
+                &y_plan.coords,
                 samples,
                 aux,
-                cur_y,
-                end_y - cur_y,
-                width,
-                |local_y, row, aux_row_opt| {
-                    let ry = cur_y + local_y;
-                    if !y_calc[ry] {
-                        return;
-                    }
-                    let dy = y_coords[ry];
-                    if let Some(mut aux_row) = aux_row_opt {
-                        if ctx.need_dist_est {
-                            for &x in cxs {
-                                let (s, a) = ctx.evaluator.evaluate_sample_with_de(
-                                    x_coords[x],
-                                    dy,
-                                    ctx.use_periodicity,
-                                    ctx.pixel_step,
-                                );
-                                row[x] = s;
-                                aux_row.set(x, a);
-                            }
-                        } else {
-                            ctx.evaluator.evaluate_row_with_aux(
-                                cxs.len(),
-                                |i| x_coords[cxs[i]],
-                                dy,
-                                ctx.use_periodicity,
-                                |i, (s, a)| {
-                                    row[cxs[i]] = s;
-                                    aux_row.set(cxs[i], a);
-                                },
-                            );
-                        }
-                        total.fetch_add(cxs.len(), Ordering::Relaxed);
-                    }
-                },
             );
-            stats.pixels_evaluated += total.load(Ordering::Relaxed);
             for ry in cur_y..end_y {
                 if y_plan.needs_calc[ry] {
                     if y_plan.needs_pixels[ry] {
@@ -370,51 +335,16 @@ fn calculate_interleaved_aux(
                     return true;
                 }
                 let end_y = (cur_y + chunk_rows).min(height);
-                let y_dirty = &y_plan.needs_pixels;
-                let x_coords = &x_plan.coords;
-                let y_coords = &y_plan.coords;
-                let total = AtomicUsize::new(0);
-                ctx.pool.par_samples_and_aux_mut(
+                stats.pixels_evaluated += calculate_aux_rows(
+                    ctx,
+                    cur_y..end_y,
+                    |ry| !y_plan.needs_pixels[ry],
+                    pcols,
+                    &x_plan.coords,
+                    &y_plan.coords,
                     samples,
                     aux,
-                    cur_y,
-                    end_y - cur_y,
-                    width,
-                    |local_y, row, aux_row_opt| {
-                        let ry = cur_y + local_y;
-                        if y_dirty[ry] {
-                            return;
-                        }
-                        let dy = y_coords[ry];
-                        if let Some(mut aux_row) = aux_row_opt {
-                            if ctx.need_dist_est {
-                                for &x in pcols {
-                                    let (s, a) = ctx.evaluator.evaluate_sample_with_de(
-                                        x_coords[x],
-                                        dy,
-                                        ctx.use_periodicity,
-                                        ctx.pixel_step,
-                                    );
-                                    row[x] = s;
-                                    aux_row.set(x, a);
-                                }
-                            } else {
-                                ctx.evaluator.evaluate_row_with_aux(
-                                    pcols.len(),
-                                    |i| x_coords[pcols[i]],
-                                    dy,
-                                    ctx.use_periodicity,
-                                    |i, (s, a)| {
-                                        row[pcols[i]] = s;
-                                        aux_row.set(pcols[i], a);
-                                    },
-                                );
-                            }
-                            total.fetch_add(pcols.len(), Ordering::Relaxed);
-                        }
-                    },
                 );
-                stats.pixels_evaluated += total.load(Ordering::Relaxed);
                 cur_y = end_y;
             }
             for &x in pcols {
