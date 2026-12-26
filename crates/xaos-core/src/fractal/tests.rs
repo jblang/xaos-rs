@@ -19,6 +19,7 @@
 use super::*;
 use crate::bigfixed::BigFixed;
 use crate::palette::TrueColorPalette;
+use crate::viewport::Viewport;
 
 /// The plane and start value of the formula's definition, without cycle detection.
 fn exact_spec(

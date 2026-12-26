@@ -89,7 +89,7 @@ Start with a similar feature and follow it through the [module map](architecture
 
 ### Add a built-in formula
 
-1. Trace `Mandel3` in [the registry](../crates/xaos-core/src/fractal/mod.rs) and [kernels](../crates/xaos-core/src/fractal/kernels). Add the ID to `FormulaId::ALL` and choose a stable short name, which saved scenes depend on. Implement scalar, four-lane and auxiliary evaluation.
+1. Trace `Mandel3` in [the registry](../crates/xaos-core/src/fractal/builtin.rs) and [kernels](../crates/xaos-core/src/fractal/kernels). Add the ID to `FormulaId::ALL` and choose a stable short name, which saved scenes depend on. Implement scalar, four-lane and auxiliary evaluation.
 2. Check symmetry, orbit tracing, Julia behavior and thumbnail rendering. Enable perturbation only with matching reference, delta and BLA support.
 3. Extend [fractal tests](../crates/xaos-core/src/fractal/tests.rs) with independent reference points. Run `./dev test fractal::tests`, then open the formula in the gallery and round-trip a saved scene.
 4. Add its equation and capability row to the [formula reference](formulas.md), and update the formula count wherever it appears.

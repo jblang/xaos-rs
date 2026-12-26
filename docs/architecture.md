@@ -55,7 +55,8 @@ Four architectural invariants govern the codebase:
 
 | Path | Responsibility |
 | --- | --- |
-| [fractal/mod.rs](../crates/xaos-core/src/fractal/mod.rs) | `FractalSpec`, `FormulaMeta` and the 32-formula catalog, perturbation and boundary-tracing eligibility, and `PixelEvaluator`. |
+| [fractal/mod.rs](../crates/xaos-core/src/fractal/mod.rs) | `FractalSpec`, perturbation and boundary-tracing eligibility, and `PixelEvaluator`. |
+| [fractal/builtin.rs](../crates/xaos-core/src/fractal/builtin.rs) | `FormulaId` and `FormulaMeta`: names, groups, default views, bailouts and abilities of the 32 built-in formulas. |
 | [fractal/standard.rs](../crates/xaos-core/src/fractal/standard.rs) | Fast-path `MandelbrotEvaluator` with analytical cardioid/bulb checks, 8×-unrolled rollback, adaptive periodicity, and 4-wide lockstep batching. |
 | [fractal/plane.rs](../crates/xaos-core/src/fractal/plane.rs) | 7 conformal `PlaneTransform` mappings using Smith's overflow-safe complex reciprocal and pole classification. |
 | [fractal/groups.rs](../crates/xaos-core/src/fractal/groups.rs) | Row evaluation in groups of four points, or eight for user formulas made only of arithmetic. |
