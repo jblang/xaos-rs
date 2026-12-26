@@ -73,10 +73,12 @@ cargo run --release -- --zoom-to -0.7436438870371587 0.13182590420531197 1e-12
 cargo run --release -- --goto -0.7436438870371587 0.13182590420531197 1e-12
 
 # Evaluate JavaScript without opening a window
-cargo run --release -- eval 'JSON.stringify(xaos.getScene().view)'
+cargo run --release -p xaos-cli -- eval 'JSON.stringify(xaos.getScene().view)'
 ```
 
 ## CLI options
+
+There are two programs. `cargo run --release` starts the studio, `xaos-rs`, which takes these options:
 
 | Option | Description |
 | --- | --- |
@@ -86,13 +88,19 @@ cargo run --release -- eval 'JSON.stringify(xaos.getScene().view)'
 | `--url <POSITION_URL>` | Restore a shareable position URL. |
 | `<FILE>` | Open a position, script or exported PNG. |
 | `--scene <FILE> --script <FILE>` | Open a position and run a script that starts from it. Each option also works alone. |
-| `eval '<JS_CODE>'` | Evaluate JavaScript headlessly and print its result. Requires `scripting`. |
-| `--speedtest` | Run headless framebuffer, four-lane evaluation, perturbation, and DP rendering benchmarks. |
-| `--speedtest-full` | Include extended workloads such as 4K, filters and arbitrary-precision arithmetic. Use it instead of `--speedtest`, not with it. |
-| `render-image`, `render-anim` | Render without a window. See [offline rendering](#offline-rendering-and-export). |
 | `-h`, `--help` | Show usage help. |
 
-Position URLs can also be passed without `--url`. Coordinates accept decimal strings so deep-zoom targets retain their precision. A user formula is written `formula=user&expr=…&init=…`, and `init` may be left out for `0`. In a URL typed by hand, write `+` as `%2B`: a plain `+` means a space, and `z^2+c` would become `z^2 c`, which multiplies.
+`cargo run --release -p xaos-cli --` starts `xaos-cli`, which never opens a window:
+
+| Command | Description |
+| --- | --- |
+| `render-image`, `render-anim` | Render an image or an animation. See [offline rendering](#offline-rendering-and-export). |
+| `convert <FILE> -o <FILE.xaos>` | Convert a XaoS `.xpf` or `.xaf` file. |
+| `eval '<JS_CODE>'` | Evaluate JavaScript in a new session and print its result. |
+| `speedtest` | Measure RGBA packing, four-lane evaluation, perturbation and zooming. `--full` adds workloads such as 4K, filters and arbitrary-precision arithmetic. |
+| `help`, or any command with `--help` | Show usage help. |
+
+The studio also accepts a position URL without `--url`. Coordinates accept decimal strings so deep-zoom targets retain their precision. A user formula is written `formula=user&expr=…&init=…`, and `init` may be left out for `0`. In a URL typed by hand, write `+` as `%2B`: a plain `+` means a space, and `z^2+c` would become `z^2 c`, which multiplies.
 
 ## Interactive controls
 
@@ -239,13 +247,13 @@ Exports run in the background with progress and a cancel button. Animation expor
 These commands open no window:
 
 ```bash
-cargo run --release -- render-image --scene position.xaos -o poster.png --width 7680 --height 4320 --aa 2
-cargo run --release -- render-anim --script tour.xaos -o frames --fps 60
-cargo run --release -- render-anim --script tour.xaos -o frames --fps 60 --resume
-cargo run --release -- render-anim --script tour.xaos --video tour.mp4 --fps 30
+cargo run --release -p xaos-cli -- render-image --scene position.xaos -o poster.png --width 7680 --height 4320 --aa 2
+cargo run --release -p xaos-cli -- render-anim --script tour.xaos -o frames --fps 60
+cargo run --release -p xaos-cli -- render-anim --script tour.xaos -o frames --fps 60 --resume
+cargo run --release -p xaos-cli -- render-anim --script tour.xaos --video tour.mp4 --fps 30
 ```
 
-Add `--no-default-features --features cli,scripting` before `--` to build without the desktop dependencies.
+`xaos-cli` builds without the studio's window and graphics dependencies.
 
 | Option | Applies to | Description |
 | --- | --- | --- |
@@ -270,7 +278,7 @@ Images keep the scene's framing on the command line. In the studio they are crop
 
 PNG is the recommended format. Memory use stays bounded at poster sizes, and each file embeds its scene. Open or drop the PNG into the studio to restore the scene. Editors and websites that strip metadata remove it.
 
-Two optional formats need a full-frame buffer and don't embed the scene. Build with `--features extra-formats` for lossless `.webp`, or `--features hdr` for linear-float `.exr`. The output extension selects the format. EXR contains the engine's display colors, not extra highlight range.
+Two optional formats need a full-frame buffer and don't embed the scene. Build either program with `--features extra-formats` for lossless `.webp`, or `--features hdr` for linear-float `.exr`. The output extension selects the format. EXR contains the engine's display colors, not extra highlight range.
 
 Export reports an error for very deep views of formulas or planes [without deep-zoom support](formulas.md) instead of writing a blocky image.
 

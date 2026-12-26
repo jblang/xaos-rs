@@ -18,55 +18,34 @@
 
 use std::path::Path;
 
-use xaos_core::nav::{decode_position_url, looks_like_position_url, SessionController, SessionState};
-use xaos_core::overlay::OverlayScene;
+use xaos_core::nav::{decode_position_url, looks_like_position_url, SessionState};
 use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
 use xaos_headless::files::FractalFile;
-use xaos_headless::speedtest::{
-    print_full_speedtest_report, print_speedtest_report, run_speedtest, run_speedtest_full,
-    SpeedtestConfig,
-};
-use xaos_headless::i18n::Localizer;
-use xaos_headless::scripting::ScriptRuntime;
 
-#[cfg(feature = "gui")]
 use xaos_gui::gui::XaosApp;
 
-#[cfg(feature = "gui")]
 const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
-enum CliAction {
-    RunGui {
-        target: Option<ZoomTarget>,
-        url_state: Option<Box<SessionState>>,
-        script: Option<(String, String)>,
-    },
-    Eval(String),
-    Speedtest {
-        full: bool,
-    },
+/// What to open at startup.
+struct Launch {
+    target: Option<ZoomTarget>,
+    state: Option<Box<SessionState>>,
+    script: Option<(String, String)>,
 }
 
 fn print_usage() {
     eprintln!(
         "Usage: xaos-rs [OPTIONS]
-  render-image --scene <SCENE> -o <IMAGE> [--width W --height H --aa 2]
-                                    Render a full-quality image without a display
-  render-anim --script <SCRIPT> -o <DIR> [--fps 60 --resume --video FILE.mp4]
-                                    Render a deterministic animation without a display
   --zoom-to <X> <Y> [TARGET_SPAN]   Start at default view and zoom into (X, Y)
   --goto <X> <Y> [SPAN]             Jump directly to (X, Y) at SPAN (default 2.5)
   --x <X> --y <Y> [--span <SPAN>] [--zoom]
                                     Named target coordinates (--zoom animates)
   --url <POSITION_URL>              Open a shareable xaos-rs position URL directly
-  convert <FILE> -o <FILE.xaos>     Convert a XaoS .xpf or .xaf file
   <FILE>                            Open a position, script, exported PNG or XaoS file
   --scene <FILE> --script <FILE>    Open a position and run a script from there
-  eval \"<JS_CODE>\"                  Evaluate JavaScript headlessly and print result
-  --speedtest                       Run headless framebuffer/SIMD/perturbation/DP benchmark
-  --speedtest-full                  Run extended 4K, rescaled, aux/DE, filter, and BigFixed benchmarks
   -h, --help                        Show this help message
+
+To render, convert or run scripts without a window, use xaos-cli.
 
 Controls:
   Left/Right hold: Zoom in/out   Middle-drag: Pan    Scroll: Zoom toward cursor
@@ -94,25 +73,8 @@ fn open_file(
     Ok(())
 }
 
-fn parse_cli_args() -> Result<CliAction, String> {
-    #[cfg(feature = "cli")]
-    xaos_gui::cli::handle_if_requested();
+fn parse_args() -> Result<Launch, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() {
-        return Ok(CliAction::RunGui {
-            target: None,
-            url_state: None,
-            script: None,
-        });
-    }
-
-    if args[0] == "eval" {
-        let code = args
-            .get(1)
-            .ok_or_else(|| "eval requires a JavaScript snippet".to_string())?;
-        return Ok(CliAction::Eval(code.clone()));
-    }
-
     let mut x_arg: Option<String> = None;
     let mut y_arg: Option<String> = None;
     let mut span_arg: Option<String> = None;
@@ -127,12 +89,6 @@ fn parse_cli_args() -> Result<CliAction, String> {
             "-h" | "--help" => {
                 print_usage();
                 std::process::exit(0);
-            }
-            "--speedtest" => {
-                return Ok(CliAction::Speedtest { full: false });
-            }
-            "--speedtest-full" => {
-                return Ok(CliAction::Speedtest { full: true });
             }
             "--url" => {
                 i += 1;
@@ -212,9 +168,9 @@ fn parse_cli_args() -> Result<CliAction, String> {
     }
 
     if !saw_target {
-        return Ok(CliAction::RunGui {
+        return Ok(Launch {
             target: None,
-            url_state,
+            state: url_state,
             script,
         });
     }
@@ -230,61 +186,19 @@ fn parse_cli_args() -> Result<CliAction, String> {
         spec.push(' ');
         spec.push_str(&sp);
     }
-    parse_zoom_target(&spec).map(|t| CliAction::RunGui {
-        target: Some(t),
-        url_state,
+    parse_zoom_target(&spec).map(|target| Launch {
+        target: Some(target),
+        state: url_state,
         script,
     })
 }
 
-fn run_headless_eval(code: &str) -> Result<(), String> {
-    let mut rt = ScriptRuntime::new();
-    let mut session = SessionController::new();
-    let mut overlay = OverlayScene::new();
-    let loc = Localizer::for_locale("en-US").active_locale();
-    let result = rt.eval_repl(code, &mut session, &mut overlay, loc)?;
-    for line in rt.logs() {
-        if !line.starts_with('>') && !line.starts_with("<-") {
-            println!("{line}");
-        }
-    }
-    if result != "undefined" {
-        println!("{result}");
-    }
-    Ok(())
-}
-
-#[cfg(feature = "gui")]
 fn main() -> eframe::Result<()> {
-    let (initial_target, initial_state, initial_script) = match parse_cli_args() {
-        Ok(CliAction::Speedtest { full }) => {
-            if full {
-                let report = run_speedtest_full(SpeedtestConfig::default());
-                print_full_speedtest_report(&report);
-            } else {
-                let report = run_speedtest(SpeedtestConfig::default());
-                print_speedtest_report(&report);
-            }
-            return Ok(());
-        }
-        Ok(CliAction::Eval(code)) => {
-            if let Err(err) = run_headless_eval(&code) {
-                eprintln!("{err}");
-                std::process::exit(1);
-            }
-            return Ok(());
-        }
-        Ok(CliAction::RunGui {
-            target,
-            url_state,
-            script,
-        }) => (target, url_state.map(|s| *s), script),
-        Err(err) => {
-            eprintln!("error: {err}");
-            print_usage();
-            std::process::exit(2);
-        }
-    };
+    let launch = parse_args().unwrap_or_else(|problem| {
+        eprintln!("error: {problem}");
+        print_usage();
+        std::process::exit(2);
+    });
 
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
@@ -305,40 +219,10 @@ fn main() -> eframe::Result<()> {
             xaos_gui::gui::platform::set_application_icon(APP_ICON_PNG);
             Ok(Box::new(XaosApp::new(
                 cc,
-                initial_target,
-                initial_state,
-                initial_script,
+                launch.target,
+                launch.state.map(|state| *state),
+                launch.script,
             )))
         }),
     )
-}
-
-#[cfg(not(feature = "gui"))]
-fn main() {
-    match parse_cli_args() {
-        Ok(CliAction::Speedtest { full }) => {
-            if full {
-                let report = run_speedtest_full(SpeedtestConfig::default());
-                print_full_speedtest_report(&report);
-            } else {
-                let report = run_speedtest(SpeedtestConfig::default());
-                print_speedtest_report(&report);
-            }
-        }
-        Ok(CliAction::Eval(code)) => {
-            if let Err(err) = run_headless_eval(&code) {
-                eprintln!("{err}");
-                std::process::exit(1);
-            }
-        }
-        Ok(CliAction::RunGui { .. }) => {
-            eprintln!("xaos-rs was built without the 'gui' feature enabled.");
-            std::process::exit(1);
-        }
-        Err(err) => {
-            eprintln!("error: {err}");
-            print_usage();
-            std::process::exit(2);
-        }
-    }
 }

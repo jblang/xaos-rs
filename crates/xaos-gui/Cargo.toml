@@ -8,13 +8,14 @@ description = "Desktop frontend and studio shell for xaos-rs"
 [[bin]]
 name = "xaos-rs"
 path = "src/main.rs"
+required-features = ["gui"]
 
 [[example]]
 name = "render_icon"
 required-features = ["gui", "export"]
 
 [features]
-default = ["gui", "clipboard", "i18n", "scripting", "export", "cli"]
+default = ["gui", "clipboard", "i18n", "scripting", "export"]
 gui = ["dep:eframe", "dep:egui", "dep:muda", "dep:rfd", "dep:wasm-bindgen-futures", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
 clipboard = ["dep:arboard"]
 i18n = ["xaos-headless/i18n"]
@@ -22,13 +23,11 @@ scripting = ["xaos-headless/scripting"]
 export = ["xaos-headless/export"]
 hdr = ["export", "xaos-headless/hdr"]
 extra-formats = ["export", "xaos-headless/extra-formats"]
-cli = ["export", "dep:clap"]
 
 [dependencies]
 xaos-core = { path = "../xaos-core" }
 xaos-headless = { path = "../xaos-headless", default-features = false }
 egui = { version = "0.38.1", optional = true }
-clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "wgpu", "x11", "wayland", "accesskit", "clipboard", "links"], optional = true }

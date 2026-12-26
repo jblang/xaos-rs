@@ -60,14 +60,14 @@ A field that changes the mapping between screen and complex plane, such as rotat
 
 ### Unsafe code and threads
 
-- In `xaos-core`, `unsafe` belongs only in [worker_pool.rs](../crates/xaos-core/src/zoom/worker_pool.rs), after bounds are checked. The one exception in the desktop crate is the macOS icon call in [platform.rs](../crates/xaos-gui/src/gui/platform.rs).
+- In `xaos-core`, `unsafe` belongs only in [worker_pool.rs](../crates/xaos-core/src/zoom/worker_pool.rs), after bounds are checked. The one exception in the studio is the macOS icon call in [platform.rs](../crates/xaos-gui/src/gui/platform.rs).
 - Pool changes must preserve the epoch and null-task checks that stop a late-starting worker from running a finished job.
 - Cancelling a render must not publish a partly filled buffer as a finished frame, and must not leave a script waiting forever in `xaos.waitComplete()`.
 - In the browser, a reset can span several animation frames. Keep the previous complete image visible until the new one is ready.
 
 ### Scripting bridge
 
-- Keep `xaos-headless` free of dependencies other than `xaos-core` and Boa. Pass anything else that scripts need from the application through `Resources`.
+- Keep windows, dialogs, the clipboard and command line options out of `xaos-headless`, which `./dev check` verifies. The studio uses `ScriptRuntime` without knowing which engine runs scripts.
 - Release every `RefCell` borrow from `with_bridge` before calling a JavaScript function or resolving a promise. The callback can re-enter the bridge and panic.
 - After `run_jobs()`, check the script's top-level promise for rejection. Boa returns `Ok(())` for an unhandled rejection.
 - Take time from `VirtualClock`, never the wall clock. Seeking and export replay scripts from zero.
@@ -139,9 +139,9 @@ Tutorials are ordinary scripts in [assets/tutorials](../crates/xaos-headless/ass
 
 ### Extend the JavaScript API
 
-1. For a new setting, add it to the [scene dictionary](../crates/xaos-core/src/scene/dictionary.rs) and the [scene declarations](../types/scene.d.ts). `setScene`, the setter for that section, saved positions and [recordings](../crates/xaos-core/src/scripting/recorder.rs) then support it. For a new action, follow `morphView` from its registration in [api.rs](../crates/xaos-headless/src/scripting/boa/api.rs) to the [clock](../crates/xaos-core/src/scripting/clock.rs), or `hideFractal` through `HostOp` in [lib.rs](../crates/xaos-headless/src/scripting/boa.rs).
+1. For a new setting, add it to the [scene dictionary](../crates/xaos-core/src/scene/dictionary.rs) and the [scene declarations](../types/scene.d.ts). `setScene`, the setter for that section, saved positions and [recordings](../crates/xaos-core/src/scripting/recorder.rs) then support it. For a new action, follow `morphView` from its registration in [api.rs](../crates/xaos-headless/src/scripting/boa/api.rs) to the [clock](../crates/xaos-core/src/scripting/clock.rs), or `hideFractal` through `HostOp` in [boa.rs](../crates/xaos-headless/src/scripting/boa.rs).
 2. Update [the declarations](../types/xaos.d.ts) and [scripting examples](user-guide.md#positions-and-scripting). For asynchronous actions, check virtual time, seeking and offline replay. The console rejects calls that wait.
-3. Run `./dev cargo test -p xaos-headless`, `./dev test scripting` and `./dev smoke`. Try the call with `./dev run eval` for synchronous expressions or `./dev run --script tour.js` for a saved script. Check that the GUI still builds without scripting.
+3. Run `./dev cargo test -p xaos-headless`, `./dev test scripting` and `./dev smoke`. Try the call with `./dev cli eval` for synchronous expressions or `./dev run --script tour.js` for a saved script. Check that the GUI still builds without scripting.
 
 ### Change export output
 
@@ -168,15 +168,15 @@ Run `./dev` to list tasks. While editing, use `./dev test FILTER` and confirm th
 | Any Rust | `./dev check` and `./dev lint`. Check touched files with `rustup run stable rustfmt --edition 2021 --config skip_children=true --check path/to/file.rs`. Much of the code predates rustfmt, so don't format whole modules. |
 | Math, zoom, filters or scheduling | Also `./dev test --release` and `./dev bench`, or `./dev bench full` for extended workloads. |
 | Shared GUI or browser | Also `./dev test slow_browser`, `./dev test cooperative`, `./dev web-check`, `./dev web-build` and the [interactive checks](agent-workflows.md#interactive-regression-checks). |
-| Export | Also `./dev cargo test --locked -p xaos-gui --test export` and `./dev smoke`. |
+| Export | Also `./dev cargo test --locked -p xaos-headless --test export` and `./dev smoke`. |
 | Assets, scripting or translations | Also `./dev test bundled_assets`, `./dev test scripting` and `./dev test i18n`. |
 | Docs or plans | `./dev docs`, plus the [manual checks](#documentation). |
 
 What the main tasks cover:
 
-- `check` runs the docs check, builds each supported feature combination, confirms native core has no dependencies, and runs the workspace and export tests, including the optional image formats.
-- `lint` runs strict Clippy on the workspace and the optional formats. `web-check` does the same for WASM and for the GUI built with only the `gui` feature.
-- `smoke` uses the release CLI in a temporary folder to evaluate JavaScript, round-trip a PNG scene and restore a missing animation frame.
+- `check` runs the docs check, builds each supported feature combination, confirms that native core has no dependencies and that `xaos-headless` and `xaos-cli` contain no window or interface toolkit, and runs the workspace and export tests, including the optional image formats.
+- `lint` runs strict Clippy on the workspace and the optional formats. `web-check` does the same for WASM and for the GUI built with only the `gui` feature, and confirms that the browser build leaves out Boa.
+- `smoke` uses a release build of `xaos-cli` in a temporary folder to evaluate JavaScript, round-trip a PNG scene and restore a missing animation frame.
 
 Both `check` and `lint` should pass. Benchmarks are ignored on purpose. One times zooming. Run that one with `./dev test --release benchmark_800x600 -- --ignored --nocapture`. Another compares four-lane with single-point speed for each formula: `./dev cargo test --release -p xaos-core --lib four_lane_speed -- --ignored --nocapture`.
 
@@ -205,7 +205,7 @@ The standard workloads render at 800×600. Reading the results:
 - **`1e-40` flatters perturbation**, because BLA skips most steps there. Also measure a moderate depth near `1e-13`, where single steps dominate.
 - **800×600 hides memory-bandwidth problems.** For changes to copying, coloring or packing, measure 4K with both `Iter` coloring at phase 0 and `Smooth`, which use different paths.
 - **For hot lane loops**, inspect the assembly for vector instructions and stack spills. Confirm that iteration counts still match the scalar or `BigFixed` reference.
-- **When calling the binary directly**, pass only `--speedtest-full`. The first speedtest flag wins.
+- **Without `./dev`**, run `xaos-cli speedtest` or `xaos-cli speedtest --full`.
 
 Investigate slower or noisy rows together with image parity, allocations and CPU load. The [first](plans/complete/performance-tuning.md) and [second](plans/perturbation-and-hidpi-performance.md) tuning reports hold earlier baselines and decisions.
 
@@ -221,7 +221,7 @@ These have each looked like a slowdown of 4–40% and turned out to be noise or 
 ## Generated files
 
 - **Icon:** `./dev icon "path/to/saved.xaos"` renders both sizes, then replaces the bundled scene and PNGs. `./dev icon` alone regenerates them from the bundled scene. Check the 1024×1024 square and the padded transparent version, then rebuild the desktop binary.
-- **Examples:** the positions in `assets/examples/` are ordinary files now. They match what the [importer](../crates/xaos-core/src/xaos_files/mod.rs) makes of XaoS's `.xpf` files. To add one, run `./dev run convert FILE.xpf -o FILE.xaos`, add a `meta` title and author, and list it in `bundled_assets.rs`.
+- **Examples:** the positions in `assets/examples/` are ordinary files now. They match what the [importer](../crates/xaos-core/src/xaos_files/mod.rs) makes of XaoS's `.xpf` files. To add one, run `./dev cli convert FILE.xpf -o FILE.xaos`, add a `meta` title and author, and list it in `bundled_assets.rs`.
 - **Locales:** Never run `python3 tools/import_xaos_i18n.py` against the live `locales/` folder. It cuts `en-US/main.ftl` down to an old subset and restores keys that the tests reject. Import into a disposable folder and merge by hand.
 - **Credits:** `./dev credits` copies the list of contributors from upstream and keeps the local introduction. Review the change to [CREDITS.md](../CREDITS.md).
 

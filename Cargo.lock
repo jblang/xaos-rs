@@ -5670,6 +5670,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 
 [[package]]
+name = "xaos-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "xaos-core",
+ "xaos-headless",
+]
+
+[[package]]
 name = "xaos-core"
 version = "0.1.0"
 dependencies = [
@@ -5681,7 +5690,6 @@ name = "xaos-gui"
 version = "0.1.0"
 dependencies = [
  "arboard",
- "clap",
  "eframe",
  "egui",
  "muda",

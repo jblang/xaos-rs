@@ -2,7 +2,7 @@
 
 The outside software that xaos-rs uses directly, and why. Each crate below brings in others, which [Cargo.lock](../Cargo.lock) records with exact versions. A desktop build uses roughly 300 to 370 crates, depending on the platform.
 
-The engine, [xaos-core](../crates/xaos-core/Cargo.toml), uses only Rust's standard library, except for one crate in the browser. The script runtime, [xaos-headless](../crates/xaos-headless/Cargo.toml), adds only Boa. `./dev check` enforces both. Everything else belongs to the application and can be left out with [Cargo features](architecture.md#cargo-features).
+The engine, [xaos-core](../crates/xaos-core/Cargo.toml), uses only Rust's standard library, except for one crate in the browser. [xaos-headless](../crates/xaos-headless/Cargo.toml) adds scripts, export and translations, and [xaos-cli](../crates/xaos-cli/Cargo.toml) the command line. Neither uses an interface toolkit. `./dev check` enforces both rules. Everything else belongs to the application and can be left out with [Cargo features](architecture.md#cargo-features).
 
 Licenses are as each crate declares them, checked on 2026-12-26. "Or" means that users can choose.
 
@@ -42,7 +42,7 @@ Licenses are as each crate declares them, checked on 2026-12-26. "Or" means that
 | [cosmic-text](https://github.com/pop-os/cosmic-text) | Laying out captions on exported images in every language | Desktop | MIT or Apache-2.0 |
 | [tempfile](https://github.com/Stebalien/tempfile) | Writing to a temporary file first, so that a crash never leaves half an image | Desktop | MIT or Apache-2.0 |
 | [serde](https://github.com/serde-rs/serde) and [serde_json](https://github.com/serde-rs/json) | Saving the progress of an animation, so that it can be resumed | Desktop | MIT or Apache-2.0 |
-| [clap](https://github.com/clap-rs/clap) | Reading the options of the export commands and printing their help | Desktop | MIT or Apache-2.0 |
+| [clap](https://github.com/clap-rs/clap) | Reading the options of `xaos-cli` and printing its help | `xaos-cli` | MIT or Apache-2.0 |
 | [exr](https://github.com/johannesvollmer/exrs) | OpenEXR images. Off by default (`hdr`) | Desktop | BSD-3-Clause |
 | [image](https://github.com/image-rs/image) | WebP images. Off by default (`extra-formats`) | Desktop | MIT or Apache-2.0 |
 

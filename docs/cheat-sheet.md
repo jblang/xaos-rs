@@ -7,6 +7,7 @@ New checkout? Start with [first desktop launch](../README.md#first-desktop-launc
 | Find out what’s installed | `./dev doctor` |
 | Launch the desktop app | `./dev run` |
 | Open a position, script or exported PNG | `./dev run "my position.xaos"` |
+| Render or convert without a window | `./dev cli --help` |
 | Play a tutorial | `./dev run crates/xaos-headless/assets/tutorials/an-introduction-to-fractals/introduction.xaos` |
 | Set up the browser build once | `./dev web-setup` (downloads the Rust target, Cargo tools and crates) |
 | Build and serve the browser app | `./dev web` then open [localhost](http://127.0.0.1:8080). Ctrl+C stops it. |
@@ -30,13 +31,13 @@ These examples use bundled files. Replace the input with your own file when read
 
 ```bash
 # Render a still. Drop the PNG back into the desktop app to recover the scene.
-./dev run render-image --scene crates/xaos-headless/assets/examples/hubicka_minibrot.xaos -o poster.png --width 1920 --height 1080 --aa 2
+./dev cli render-image --scene crates/xaos-headless/assets/examples/hubicka_minibrot.xaos -o poster.png --width 1920 --height 1080 --aa 2
 
 # Render two seconds of animation. Add --resume to continue an interrupted run.
-./dev run render-anim --script crates/xaos-headless/assets/tutorials/an-introduction-to-fractals/introduction.xaos -o frames --fps 30 --duration 2
+./dev cli render-anim --script crates/xaos-headless/assets/tutorials/an-introduction-to-fractals/introduction.xaos -o frames --fps 30 --duration 2
 
 # Ask the JavaScript runtime for the current view of a fresh session.
-./dev run eval 'JSON.stringify(xaos.getScene().view)'
+./dev cli eval 'JSON.stringify(xaos.getScene().view)'
 ```
 
 [Export and MP4 options](user-guide.md#offline-rendering-and-export) · [Scripting](user-guide.md#positions-and-scripting) · [JS API](../types/xaos.d.ts)

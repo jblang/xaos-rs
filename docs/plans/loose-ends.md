@@ -66,7 +66,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | `render-image --scene` | Yes |
 | `--scene` ([main.rs](../../crates/xaos-gui/src/main.rs), line 136) | No, fails with a UTF-8 error |
 | Bare file argument (`main.rs`, line 156) | No, only `.xaos.json` and `.js` |
-| `render-anim --scene` ([cli.rs](../../crates/xaos-gui/src/cli.rs), line 127) | No, uses the JSON loader |
+| `render-anim --scene` ([cli.rs](../../crates/xaos-cli/src/main.rs), line 127) | No, uses the JSON loader |
 
 **Suggested fix:** Move the extension check from `render-image` into one shared loader and use it everywhere. PNG reading needs the `export` feature, so builds without it should give a clear error. Update the CLI help and [user guide](../user-guide.md#offline-rendering-and-export).
 

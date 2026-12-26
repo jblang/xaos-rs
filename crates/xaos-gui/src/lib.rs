@@ -18,7 +18,5 @@
 
 //! The studio: commands, menus, windows and controls. `xaos-headless` does what needs no window.
 
-#[cfg(feature = "cli")]
-pub mod cli;
 pub mod commands;
 pub mod gui;
