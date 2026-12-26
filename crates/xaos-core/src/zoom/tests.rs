@@ -95,6 +95,14 @@ fn plan_cost(old_coords: &[f64], plan: &AxisPlan, new_begin: f64, new_end: f64) 
     total
 }
 
+fn mandelbrot(max_iterations: u32, bailout_radius_sq: f64, use_periodicity: bool) -> MandelbrotConfig {
+    MandelbrotConfig { max_iterations, bailout_radius_sq, use_periodicity }
+}
+
+fn coloring(out_mode: OutColorMode, in_mode: InColorMode) -> ColoringSpec {
+    ColoringSpec { out_mode, in_mode, ..ColoringSpec::default() }
+}
+
 #[test]
 fn dp_node_is_8_bytes() {
     assert_eq!(core::mem::size_of::<DpNode>(), 8);
@@ -280,11 +288,7 @@ fn worker_pool_par_for_and_par_chunks_mut_are_exact() {
 fn smooth_coloring_and_live_palette_recolor_require_zero_recomputation() {
     let width = 120;
     let height = 90;
-    let config = MandelbrotConfig {
-        max_iterations: 200,
-        bailout_radius_sq: 256.0,
-        use_periodicity: false,
-    };
+    let config = mandelbrot(200, 256.0, false);
     let mut engine = ZoomEngine::new(width, height, config, TrueColorPalette::xaos_default());
     let rect = Viewport::mandelbrot_default().complex_rect(width, height);
     let s0 = engine.render_frame(rect.clone(), None);
@@ -335,11 +339,7 @@ fn perturbation_engine_renders_deep_zoom_1e40_and_1e160() {
     let mut engine = ZoomEngine::new(
         120,
         90,
-        MandelbrotConfig {
-            max_iterations: 1500,
-            bailout_radius_sq: 4.0,
-            use_periodicity: false,
-        },
+        mandelbrot(1500, 4.0, false),
         palette,
     );
 
@@ -506,11 +506,7 @@ fn benchmark_800x600_zoom_and_perturbation() {
     let mut smooth_engine = ZoomEngine::new(
         800,
         600,
-        MandelbrotConfig {
-            max_iterations: 6000,
-            bailout_radius_sq: 256.0,
-            use_periodicity: true,
-        },
+        mandelbrot(6000, 256.0, true),
         TrueColorPalette::xaos_default(),
     );
     smooth_engine.set_smooth_coloring(true);
@@ -558,11 +554,7 @@ fn smooth_max_iterations_increase_preserves_reuse_and_refines_interior() {
     let width = 160;
     let height = 120;
     let palette = TrueColorPalette::xaos_default();
-    let initial_config = MandelbrotConfig {
-        max_iterations: 60,
-        bailout_radius_sq: 4.0,
-        use_periodicity: false,
-    };
+    let initial_config = mandelbrot(60, 4.0, false);
     let mut engine = ZoomEngine::new(width, height, initial_config, palette.clone());
     let mut viewport = Viewport::at_high_precision(
         BigFixed::from_f64(-0.745, 4),
@@ -602,11 +594,7 @@ fn smooth_max_iterations_increase_preserves_reuse_and_refines_interior() {
     // and that at least some previously-interior pixels newly escaped.
     let eval_60 = MandelbrotEvaluator::new(initial_config, 0.0);
     let eval_300 = MandelbrotEvaluator::new(
-        MandelbrotConfig {
-            max_iterations: 300,
-            bailout_radius_sq: 4.0,
-            use_periodicity: false,
-        },
+        mandelbrot(300, 4.0, false),
         0.0,
     );
     let origin_x = rect1.origin_x.to_f64();
@@ -643,19 +631,29 @@ fn smooth_max_iterations_increase_preserves_reuse_and_refines_interior() {
     );
 }
 
+/// How many of `n` by `n` pixels differ from a calculation with exact coordinates. The grid keeps
+/// `margin` pixels away from the edges.
+fn exact_mismatches(engine: &ZoomEngine, rect: &ComplexRect, n: usize, margin: usize) -> usize {
+    let (w, h) = (engine.x_plan().coords.len(), engine.y_plan().coords.len());
+    let at = |i: usize, len: usize| margin + i * ((len - 2 * margin) / (n - 1));
+    let limit = engine.spec.max_iterations;
+    let is_wrong = |i: usize| {
+        let (x, y) = (at(i % n, w), at(i / n, h));
+        let cx = rect.origin_x.add_f64(engine.x_plan().coords[x]);
+        let cy = rect.origin_y.add_f64(engine.y_plan().coords[y]);
+        engine.pixels()[y * w + x]
+            != crate::fractal::evaluate_bigfixed(&cx, &cy, limit, 4.0, engine.palette())
+    };
+    (0..n * n).filter(|&i| is_wrong(i)).count()
+}
+
 #[test]
 fn deep_zoom_past_3e12x_matches_bigfixed_ground_truth() {
-    use crate::fractal::evaluate_bigfixed;
-
     let width = 84;
     let height = 63;
     let palette = TrueColorPalette::xaos_default();
     let max_iter = 1200;
-    let config = MandelbrotConfig {
-        max_iterations: max_iter,
-        bailout_radius_sq: 4.0,
-        use_periodicity: false,
-    };
+    let config = mandelbrot(max_iter, 4.0, false);
     let mut engine = ZoomEngine::new(width, height, config, palette.clone());
 
     // An exterior spiral coordinate near Seahorse Valley where the center itself
@@ -681,20 +679,7 @@ fn deep_zoom_past_3e12x_matches_bigfixed_ground_truth() {
         assert!(!s1.incomplete);
 
         // Compare a 7x7 sample grid directly against arbitrary-precision BigFixed ground truth.
-        let mut mismatches = 0usize;
-        for gy in 0..7 {
-            let y = 4 + gy * ((height - 8) / 6);
-            let cy = rect1.origin_y.add_f64(engine.y_plan().coords[y]);
-            for gx in 0..7 {
-                let x = 4 + gx * ((width - 8) / 6);
-                let cx = rect1.origin_x.add_f64(engine.x_plan().coords[x]);
-                let expected = evaluate_bigfixed(&cx, &cy, max_iter, 4.0, &palette);
-                let got = engine.pixels()[y * width + x];
-                if got != expected {
-                    mismatches += 1;
-                }
-            }
-        }
+        let mismatches = exact_mismatches(&engine, &rect1, 7, 4);
         assert_eq!(
             mismatches, 0,
             "span={span:e}: {mismatches}/49 pixels mismatched BigFixed ground truth"
@@ -704,8 +689,6 @@ fn deep_zoom_past_3e12x_matches_bigfixed_ground_truth() {
 
 #[test]
 fn continuous_zoom_to_1e35x_matches_bigfixed_ground_truth() {
-    use crate::fractal::evaluate_bigfixed;
-
     let width = 84;
     let height = 63;
     let palette = TrueColorPalette::xaos_default();
@@ -715,11 +698,7 @@ fn continuous_zoom_to_1e35x_matches_bigfixed_ground_truth() {
     let mut engine = ZoomEngine::new(
         width,
         height,
-        MandelbrotConfig {
-            max_iterations: 1000,
-            bailout_radius_sq: 4.0,
-            use_periodicity: true,
-        },
+        mandelbrot(1000, 4.0, true),
         palette.clone(),
     );
 
@@ -732,21 +711,7 @@ fn continuous_zoom_to_1e35x_matches_bigfixed_ground_truth() {
 
         if !checked_1e30 && vp.zoom_factor() >= 1e30 {
             checked_1e30 = true;
-            let max_iter = engine.spec.max_iterations;
-            let mut mismatches = 0usize;
-            for gy in 0..5 {
-                let y = 6 + gy * ((height - 12) / 4);
-                let cy = rect.origin_y.add_f64(engine.y_plan().coords[y]);
-                for gx in 0..5 {
-                    let x = 6 + gx * ((width - 12) / 4);
-                    let cx = rect.origin_x.add_f64(engine.x_plan().coords[x]);
-                    let expected = evaluate_bigfixed(&cx, &cy, max_iter, 4.0, &palette);
-                    let got = engine.pixels()[y * width + x];
-                    if got != expected {
-                        mismatches += 1;
-                    }
-                }
-            }
+            let mismatches = exact_mismatches(&engine, &rect, 5, 6);
             assert_eq!(
                 mismatches,
                 0,
@@ -793,11 +758,7 @@ fn parallel_column_pass_ignores_stale_band_boundary_rows() {
 
     let width = 16;
     let height = 256;
-    let config = MandelbrotConfig {
-        max_iterations: 120,
-        bailout_radius_sq: 4.0,
-        use_periodicity: false,
-    };
+    let config = mandelbrot(120, 4.0, false);
     let eval = PixelEvaluator::standard(
         FormulaEvaluator::MandelFast(MandelbrotEvaluator::new(config, 0.0)),
         -0.75,
@@ -873,14 +834,8 @@ fn parallel_column_pass_ignores_stale_band_boundary_rows() {
 
 #[test]
 fn sample_aux_is_zero_cost_when_disabled_and_frees_on_disable() {
-    use crate::palette::{ColoringSpec, InColorMode, OutColorMode};
-
     let pal = TrueColorPalette::ocean_fire();
-    let cfg = MandelbrotConfig {
-        max_iterations: 200,
-        bailout_radius_sq: 256.0,
-        use_periodicity: true,
-    };
+    let cfg = mandelbrot(200, 256.0, true);
     let mut engine = ZoomEngine::new(96, 72, cfg, pal);
     let r0 = ComplexRect::from_f64_bounds(-2.0, 0.5, -1.0, 1.0);
     let r1 = ComplexRect::from_f64_bounds(-1.75, 0.25, -0.8, 0.8);
@@ -890,11 +845,7 @@ fn sample_aux_is_zero_cost_when_disabled_and_frees_on_disable() {
         OutColorMode::Smooth,
         OutColorMode::SmoothLog,
     ] {
-        engine.set_coloring(ColoringSpec {
-            out_mode,
-            in_mode: InColorMode::Zero,
-            ..ColoringSpec::default()
-        });
+        engine.set_coloring(coloring(out_mode, InColorMode::Zero));
         let _ = engine.render_frame(r0.clone(), None);
         let _ = engine.render_frame(r1.clone(), None);
         assert_eq!(
@@ -905,11 +856,7 @@ fn sample_aux_is_zero_cost_when_disabled_and_frees_on_disable() {
     }
 
     // Enabling aux allocates buffers and disables btrace + solid guessing + symmetry.
-    engine.set_coloring(ColoringSpec {
-        out_mode: OutColorMode::Potential,
-        in_mode: InColorMode::Zero,
-        ..ColoringSpec::default()
-    });
+    engine.set_coloring(coloring(OutColorMode::Potential, InColorMode::Zero));
     let st_aux = engine.render_frame(r0.clone(), None);
     assert!(engine.aux_allocated_bytes() > 0);
     assert!(!st_aux.used_btrace);
@@ -919,74 +866,44 @@ fn sample_aux_is_zero_cost_when_disabled_and_frees_on_disable() {
     assert_eq!(st_aux.cols_mirrored, 0);
 
     // Disabling aux frees all backing allocations immediately.
-    engine.set_coloring(ColoringSpec {
-        out_mode: OutColorMode::Smooth,
-        in_mode: InColorMode::Zero,
-        ..ColoringSpec::default()
-    });
+    engine.set_coloring(coloring(OutColorMode::Smooth, InColorMode::Zero));
     assert_eq!(engine.aux_allocated_bytes(), 0);
 }
 
 #[test]
 fn coloring_switches_recolor_instantly_without_recomputation_and_dp_zoom_reuses_aux() {
-    use crate::palette::{ColoringSpec, InColorMode, OutColorMode};
-
     let pal = TrueColorPalette::ocean_fire();
-    let cfg = MandelbrotConfig {
-        max_iterations: 200,
-        bailout_radius_sq: 256.0,
-        use_periodicity: true,
-    };
+    let cfg = mandelbrot(200, 256.0, true);
     let mut engine = ZoomEngine::new(96, 72, cfg, pal);
     let r0 = ComplexRect::from_f64_bounds(-2.0, 0.5, -1.0, 1.0);
     let r1 = ComplexRect::from_f64_bounds(-1.75, 0.25, -0.8, 0.8);
 
     // Aux-using outcoloring mode switch should recolor in place with zero recomputation.
-    engine.set_coloring(ColoringSpec {
-        out_mode: OutColorMode::Potential,
-        in_mode: InColorMode::Zero,
-        ..ColoringSpec::default()
-    });
+    engine.set_coloring(coloring(OutColorMode::Potential, InColorMode::Zero));
     let _ = engine.render_frame(r0.clone(), None);
     let px_potential = engine.pixels().to_vec();
 
-    engine.set_coloring(ColoringSpec {
-        out_mode: OutColorMode::BinaryDecomposition,
-        in_mode: InColorMode::Zero,
-        ..ColoringSpec::default()
-    });
+    engine.set_coloring(coloring(OutColorMode::BinaryDecomposition, InColorMode::Zero));
     let st_bin = engine.render_frame(r0.clone(), None);
     let px_binary = engine.pixels().to_vec();
     assert!(st_bin.zero_copy, "expected zero-copy recolor frame");
     assert_eq!(st_bin.pixels_evaluated, 0);
     assert_ne!(px_potential, px_binary);
 
-    engine.set_coloring(ColoringSpec {
-        out_mode: OutColorMode::ColorDecomposition,
-        in_mode: InColorMode::Zero,
-        ..ColoringSpec::default()
-    });
+    engine.set_coloring(coloring(OutColorMode::ColorDecomposition, InColorMode::Zero));
     let st_dec = engine.render_frame(r0.clone(), None);
     assert!(st_dec.zero_copy);
     assert_eq!(st_dec.pixels_evaluated, 0);
     assert_ne!(px_binary, engine.pixels());
 
     // Non-zero incoloring populates true final orbits and switches instantly between modes.
-    engine.set_coloring(ColoringSpec {
-        out_mode: OutColorMode::Smooth,
-        in_mode: InColorMode::ZMag,
-        ..ColoringSpec::default()
-    });
+    engine.set_coloring(coloring(OutColorMode::Smooth, InColorMode::ZMag));
     let _ = engine.render_frame(r0.clone(), None);
     let center_idx = (72 / 2) * 96 + (96 / 2);
     let zmag_center = engine.pixels()[center_idx];
     assert_ne!(zmag_center, 0, "interior pixel should be colored by zmag");
 
-    engine.set_coloring(ColoringSpec {
-        out_mode: OutColorMode::Smooth,
-        in_mode: InColorMode::Squares,
-        ..ColoringSpec::default()
-    });
+    engine.set_coloring(coloring(OutColorMode::Smooth, InColorMode::Squares));
     let st_sq = engine.render_frame(r0.clone(), None);
     assert!(st_sq.zero_copy);
     assert_eq!(st_sq.pixels_evaluated, 0);
@@ -1044,11 +961,7 @@ fn all_32_formulas_aux_eval_matches_scalar_iter_counts_and_perturbation_aux() {
     .unwrap();
     let pe = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 200, 256.0, None);
     let se = FormulaEvaluator::MandelFast(MandelbrotEvaluator::new(
-        MandelbrotConfig {
-            max_iterations: 200,
-            bailout_radius_sq: 256.0,
-            use_periodicity: false,
-        },
+        mandelbrot(200, 256.0, false),
         0.0,
     ));
     for (dx, dy) in [(0.1, -0.05), (0.35, 0.22), (-0.12, 0.04)] {
@@ -1201,14 +1114,8 @@ fn distance_estimation_accuracy_perturbation_parity_and_deep_zoom() {
 #[test]
 fn dist_est_buffer_is_opt_in_instant_recolor_and_falls_back_on_non_de_formulas() {
     use crate::fractal::{FormulaId, FractalSpec};
-    use crate::palette::{ColoringSpec, InColorMode, OutColorMode};
-
     let pal = TrueColorPalette::ocean_fire();
-    let cfg = MandelbrotConfig {
-        max_iterations: 200,
-        bailout_radius_sq: 256.0,
-        use_periodicity: true,
-    };
+    let cfg = mandelbrot(200, 256.0, true);
     let mut engine = ZoomEngine::new(96, 72, cfg, pal);
     let r0 = ComplexRect::from_f64_bounds(-2.0, 0.5, -1.0, 1.0);
 
@@ -1218,21 +1125,13 @@ fn dist_est_buffer_is_opt_in_instant_recolor_and_falls_back_on_non_de_formulas()
     assert_eq!(engine.aux_allocated_bytes(), 0);
 
     // Non-DE aux mode allocates z/c only (dist_est stays 0 bytes).
-    engine.set_coloring(ColoringSpec {
-        out_mode: OutColorMode::Potential,
-        in_mode: InColorMode::Zero,
-        ..ColoringSpec::default()
-    });
+    engine.set_coloring(coloring(OutColorMode::Potential, InColorMode::Zero));
     let _ = engine.render_frame(r0.clone(), None);
     let bytes_without_de = engine.aux_allocated_bytes();
     assert!(bytes_without_de > 0);
 
     // Enabling DE allocates dist_est on top of z/c.
-    engine.set_coloring(ColoringSpec {
-        out_mode: OutColorMode::DistanceEst,
-        in_mode: InColorMode::Zero,
-        ..ColoringSpec::default()
-    });
+    engine.set_coloring(coloring(OutColorMode::DistanceEst, InColorMode::Zero));
     let _ = engine.render_frame(r0.clone(), None);
     let bytes_with_de = engine.aux_allocated_bytes();
     assert!(bytes_with_de > bytes_without_de);
@@ -1268,11 +1167,7 @@ fn dist_est_buffer_is_opt_in_instant_recolor_and_falls_back_on_non_de_formulas()
         let mut spec = FractalSpec::for_formula(id);
         spec.max_iterations = 80;
         engine.set_spec(spec);
-        engine.set_coloring(ColoringSpec {
-            out_mode: OutColorMode::DistanceEst,
-            in_mode: InColorMode::Zero,
-            ..ColoringSpec::default()
-        });
+        engine.set_coloring(coloring(OutColorMode::DistanceEst, InColorMode::Zero));
         let _ = engine.render_frame(r0.clone(), None);
         assert!(engine.pixels().iter().any(|&p| p != 0));
     }
@@ -1283,11 +1178,7 @@ fn cooperative_cancellation_aborts_btrace_and_dp_cleanly_and_recovers() {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     let pal = TrueColorPalette::ocean_fire();
-    let cfg = MandelbrotConfig {
-        max_iterations: 400,
-        bailout_radius_sq: 256.0,
-        use_periodicity: true,
-    };
+    let cfg = mandelbrot(400, 256.0, true);
     let mut engine = ZoomEngine::new(128, 96, cfg, pal);
     let r0 = ComplexRect::from_f64_bounds(-2.0, 0.5, -1.0, 1.0);
     let r1 = ComplexRect::from_f64_bounds(-1.7, 0.3, -0.8, 0.8);
@@ -1388,11 +1279,7 @@ fn exact_analytic_rotation_morph_matches_full_reset() {
     inv_spec.max_iterations = 227;
     inv_spec.bailout_sq = 256.0;
     inv_spec.use_periodicity = true;
-    let coloring = ColoringSpec {
-        out_mode: OutColorMode::IterPlusImag,
-        in_mode: InColorMode::Zero,
-        ..ColoringSpec::default()
-    };
+    let coloring = coloring(OutColorMode::IterPlusImag, InColorMode::Zero);
 
     let mut j_morph = ZoomEngine::with_spec(w, h, inv_spec.clone(), pal.clone());
     j_morph.set_coloring(coloring);
@@ -1463,11 +1350,7 @@ fn julia_mode_disables_periodicity_on_inv_lambda() {
     );
     let rect = vp.complex_rect(w, h);
     let pal = TrueColorPalette::ocean_fire();
-    let coloring = ColoringSpec {
-        out_mode: OutColorMode::IterPlusImag,
-        in_mode: InColorMode::Zero,
-        ..ColoringSpec::default()
-    };
+    let coloring = coloring(OutColorMode::IterPlusImag, InColorMode::Zero);
 
     let mut spec_p = FractalSpec::for_formula(FormulaId::Mandel);
     spec_p.mode = FractalMode::Julia {
@@ -1497,15 +1380,9 @@ fn julia_mode_disables_periodicity_on_inv_lambda() {
 
 #[test]
 fn phase2_aux_pan_empty_clean_xs_and_coloring_and_iter_decrease() {
-    use crate::palette::{ColoringSpec, InColorMode, OutColorMode};
-
     let pal = TrueColorPalette::xaos_default();
     let mut engine = ZoomEngine::new(64, 48, MandelbrotConfig::default(), pal.clone());
-    engine.set_coloring(ColoringSpec {
-        out_mode: OutColorMode::IterPlusImag,
-        in_mode: InColorMode::Zero,
-        ..ColoringSpec::default()
-    });
+    engine.set_coloring(coloring(OutColorMode::IterPlusImag, InColorMode::Zero));
     let r0 = ComplexRect::from_f64_bounds(-2.0, 1.0, -1.125, 1.125);
     let _ = engine.render_frame(r0, None);
 
@@ -1564,8 +1441,6 @@ fn phase2_pair_symmetric_slots_mirrors_across_gaps() {
 
 #[test]
 fn pass2_phase2_zoom_engine_invariants() {
-    use crate::palette::{ColoringSpec, InColorMode};
-
     let pal = TrueColorPalette::ocean_fire();
     let mut e = ZoomEngine::new(
         32,
@@ -1628,11 +1503,7 @@ fn interactive_orbit_update_defers_full_reset_until_settled() {
         half_height: span * 0.625 * 0.90 * 0.5,
     };
 
-    let cfg = MandelbrotConfig {
-        max_iterations: 3048,
-        bailout_radius_sq: 256.0,
-        use_periodicity: true,
-    };
+    let cfg = mandelbrot(3048, 256.0, true);
     let mut engine = ZoomEngine::new(160, 100, cfg, TrueColorPalette::xaos_default());
     let _ = engine.render_frame(r0, None);
     assert!(engine.has_valid_frame);
@@ -1700,11 +1571,7 @@ fn incomplete_budgeted_perturbation_frame_still_dispatches_orbit_recovery() {
         half_height: span * 0.625 * 0.5,
     };
 
-    let cfg = MandelbrotConfig {
-        max_iterations: 3048,
-        bailout_radius_sq: 256.0,
-        use_periodicity: true,
-    };
+    let cfg = mandelbrot(3048, 256.0, true);
     let mut engine = ZoomEngine::new(640, 400, cfg, TrueColorPalette::xaos_default());
     // Seed initial valid frame first, then replace cached_orbit with a shallow escaped center
     // orbit (len ~785, well below best_iter ~1375) so r0's synchronous retry doesn't upgrade it.
@@ -1747,7 +1614,6 @@ fn incomplete_budgeted_perturbation_frame_still_dispatches_orbit_recovery() {
 
 #[test]
 fn incremental_pixel_resolve_matches_full_resolve_bit_for_bit() {
-    use crate::palette::{ColoringSpec, InColorMode, OutColorMode};
     use std::time::Duration;
 
     fn assert_matches_full(engine: &mut ZoomEngine, label: &str) {
@@ -1760,11 +1626,7 @@ fn incremental_pixel_resolve_matches_full_resolve_bit_for_bit() {
         );
     }
 
-    let cfg = MandelbrotConfig {
-        max_iterations: 400,
-        bailout_radius_sq: 256.0,
-        use_periodicity: true,
-    };
+    let cfg = mandelbrot(400, 256.0, true);
     let mut engine = ZoomEngine::new(160, 120, cfg, TrueColorPalette::ocean_fire());
     // Symmetric Mandelbrot view exercises both row symmetry and DP reuse.
     let mut rect = ComplexRect::from_f64_bounds(-2.0, 0.5, -0.9375, 0.9375);
@@ -1788,11 +1650,7 @@ fn incremental_pixel_resolve_matches_full_resolve_bit_for_bit() {
     assert_matches_full(&mut engine, "zoom-out + pan");
 
     // Smooth coloring + phase cycling + smooth max_iterations increase.
-    engine.set_coloring(ColoringSpec {
-        out_mode: OutColorMode::Smooth,
-        in_mode: InColorMode::Zero,
-        ..ColoringSpec::default()
-    });
+    engine.set_coloring(coloring(OutColorMode::Smooth, InColorMode::Zero));
     engine.set_palette_phase_deferred(13.5);
     let _ = engine.render_frame(rect.clone(), None);
     assert_matches_full(&mut engine, "smooth + phase switch");
@@ -1810,11 +1668,7 @@ fn incremental_pixel_resolve_matches_full_resolve_bit_for_bit() {
     assert_matches_full(&mut engine, "interrupted gap-fill");
 
     // Active aux coloring (Potential).
-    engine.set_coloring(ColoringSpec {
-        out_mode: OutColorMode::Potential,
-        in_mode: InColorMode::Zero,
-        ..ColoringSpec::default()
-    });
+    engine.set_coloring(coloring(OutColorMode::Potential, InColorMode::Zero));
     let _ = engine.render_frame(rect.clone(), None);
     rect.half_width *= 0.95;
     rect.half_height *= 0.95;

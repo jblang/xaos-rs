@@ -1733,18 +1733,8 @@ mod tests {
                 samples[y * w + x] = FractalSample::interior();
             }
         }
-        let view = SampleBufferView {
-            width: w,
-            height: h,
-            samples: &samples,
-            aux: None,
-            max_iterations: 100,
-            coloring: ColoringSpec::legacy_iter(),
-            palette: &TrueColorPalette::xaos_default(),
-            palette_phase: 0.0,
-            view_size: 2.0,
-            pixel_scale: 1,
-        };
+        let palette = TrueColorPalette::xaos_default();
+        let view = filter_view(&samples, None, &palette, OutColorMode::Iter, w);
         // Start from bright magenta so any preserved background pixels fail clearly.
         let mut pixels = vec![0x00FF_00FF; w * h];
         let pool = WorkerPool::new(1);
@@ -1778,18 +1768,7 @@ mod tests {
         let bg = 0x00FF_FFFF;
         let ext_color = 0x0011_88CC;
         let palette = TrueColorPalette::from_raw_colors(vec![bg, ext_color]);
-        let view = SampleBufferView {
-            width: w,
-            height: h,
-            samples: &samples,
-            aux: None,
-            max_iterations: 100,
-            coloring: ColoringSpec::legacy_iter(),
-            palette: &palette,
-            palette_phase: 0.0,
-            view_size: 2.0,
-            pixel_scale: 1,
-        };
+        let view = filter_view(&samples, None, &palette, OutColorMode::Iter, w);
         let mut pixels = vec![ext_color; w * h];
         let mut scratch = Vec::new();
         let pool = WorkerPool::new(1);
@@ -1819,18 +1798,8 @@ mod tests {
         let mut samples = vec![FractalSample::exterior_discrete(0); w * h];
         // Put an interior pixel in the center.
         samples[(h / 2) * w + w / 2] = FractalSample::interior();
-        let view = SampleBufferView {
-            width: w,
-            height: h,
-            samples: &samples,
-            aux: None,
-            max_iterations: 100,
-            coloring: ColoringSpec::legacy_iter(),
-            palette: &TrueColorPalette::xaos_default(),
-            palette_phase: 0.0,
-            view_size: 2.0,
-            pixel_scale: 1,
-        };
+        let palette = TrueColorPalette::xaos_default();
+        let view = filter_view(&samples, None, &palette, OutColorMode::Iter, w);
         assert!(
             view.continuous_height((h / 2) * w + w / 2) > view.continuous_height(0),
             "interior must have higher elevation than exterior"
@@ -1949,18 +1918,8 @@ mod tests {
         let h = 5;
         let mut samples = vec![FractalSample::exterior_discrete(5); w * h];
         samples[2 * w + 2] = FractalSample::exterior_discrete(10);
-        let view = SampleBufferView {
-            width: w,
-            height: h,
-            samples: &samples,
-            aux: None,
-            max_iterations: 100,
-            coloring: ColoringSpec::legacy_iter(),
-            palette: &TrueColorPalette::xaos_default(),
-            palette_phase: 0.0,
-            view_size: 2.0,
-            pixel_scale: 1,
-        };
+        let palette = TrueColorPalette::xaos_default();
+        let view = filter_view(&samples, None, &palette, OutColorMode::Iter, w);
         let mut pixels = vec![0x00FF_FFFFu32; w * h];
         let mut scratch = Vec::new();
         let pool = WorkerPool::new(1);
@@ -1978,17 +1937,10 @@ mod tests {
 
         // Starfield wraps high exterior iterations instead of saturating to ~99% static.
         let deep_samples = vec![FractalSample::exterior_discrete(255 * 100); 64 * 64];
+        let palette = TrueColorPalette::xaos_default();
         let deep_view = SampleBufferView {
-            width: 64,
-            height: 64,
-            samples: &deep_samples,
-            aux: None,
             max_iterations: 50_000,
-            coloring: ColoringSpec::legacy_iter(),
-            palette: &TrueColorPalette::xaos_default(),
-            palette_phase: 0.0,
-            view_size: 2.0,
-            pixel_scale: 1,
+            ..filter_view(&deep_samples, None, &palette, OutColorMode::Iter, 64)
         };
         let mut sf_pixels = vec![0u32; 64 * 64];
         StarfieldFilter(StarfieldConfig {
@@ -2010,18 +1962,8 @@ mod tests {
         for x in 0..w {
             samples[(h - 1) * w + x] = FractalSample::interior();
         }
-        let view = SampleBufferView {
-            width: w,
-            height: h,
-            samples: &samples,
-            aux: None,
-            max_iterations: 100,
-            coloring: ColoringSpec::legacy_iter(),
-            palette: &TrueColorPalette::xaos_default(),
-            palette_phase: 0.0,
-            view_size: 2.0,
-            pixel_scale: 1,
-        };
+        let palette = TrueColorPalette::xaos_default();
+        let view = filter_view(&samples, None, &palette, OutColorMode::Iter, w);
         let mut pixels = vec![0x00C0_8040u32; w * h];
         let mut scratch = Vec::new();
         let pool = WorkerPool::new(1);

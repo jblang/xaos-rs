@@ -20,6 +20,19 @@ use super::*;
 use crate::bigfixed::BigFixed;
 use crate::palette::TrueColorPalette;
 
+/// The plane and start value of the formula's definition, without cycle detection.
+fn exact_spec(formula: FormulaId, mode: FractalMode, bailout_sq: f64, max_iterations: u32) -> FractalSpec {
+    FractalSpec {
+        formula: formula.into(),
+        mode,
+        plane: PlaneTransform::Mu,
+        z0_offset: (0.0, 0.0),
+        bailout_sq,
+        max_iterations,
+        use_periodicity: false,
+    }
+}
+
 #[test]
 fn cardioid_and_bulb_are_interior() {
     let eval = MandelbrotEvaluator::new(MandelbrotConfig::default(), 1e-3);
@@ -27,42 +40,6 @@ fn cardioid_and_bulb_are_interior() {
     for (re, im) in [(0.0, 0.0), (-1.0, 0.0), (-0.5, 0.2), (-1.1, 0.1)] {
         assert!(eval.evaluate_sample(re, im, false).is_interior());
         assert!(eval.evaluate_sample(re, im, true).is_interior());
-    }
-}
-
-#[test]
-fn simd_4_pixels_matches_scalar_grid() {
-    let eval = MandelbrotEvaluator::new(
-        MandelbrotConfig {
-            max_iterations: 300,
-            bailout_radius_sq: 4.0,
-            use_periodicity: true,
-        },
-        1e-4,
-    );
-
-    for check_peri in [false, true] {
-        for iy in -20..=20 {
-            let im = iy as f64 * 0.06;
-            for ix in (-28..12).step_by(4) {
-                let re4 = [
-                    ix as f64 * 0.06,
-                    (ix + 1) as f64 * 0.06,
-                    (ix + 2) as f64 * 0.06,
-                    (ix + 3) as f64 * 0.06,
-                ];
-                let im4 = [im; 4];
-                let got = eval.evaluate_4_samples(re4, im4, check_peri);
-                for lane in 0..4 {
-                    let expected = eval.evaluate_sample(re4[lane], im4[lane], check_peri);
-                    assert_eq!(
-                        got[lane].iter, expected.iter,
-                        "mismatch peri={check_peri} at ({}, {im})",
-                        re4[lane]
-                    );
-                }
-            }
-        }
     }
 }
 
@@ -584,65 +561,6 @@ fn zoom_engine_renders_all_seven_planes_without_nan_and_reuses_dp_frames() {
             st1.reuse_percent()
         );
         assert!(st1.rows_mirrored > 0, "{plane:?}: expected DP row mirroring");
-    }
-}
-
-#[test]
-fn simd_matches_scalar_for_all_32_formulas() {
-    for id in FormulaId::ALL {
-        let meta = id.meta();
-
-        let mut spec = FractalSpec::for_formula(id);
-        spec.max_iterations = 120;
-        let dv = meta.default_view;
-        let tol = if meta.has_periodicity {
-            dv.span_x / 64.0
-        } else {
-            0.0
-        };
-        let eval = FormulaEvaluator::from_spec(&spec, tol);
-
-        let peri_modes: &[bool] = if meta.has_periodicity {
-            &[false, true]
-        } else {
-            &[false]
-        };
-
-        for &check_peri in peri_modes {
-            for iy in 0..8 {
-                let y = dv.center_y - 0.45 * dv.span_y + (iy as f64 / 7.0) * 0.9 * dv.span_y;
-                for ix in (0..8).step_by(4) {
-                    let x4 = [
-                        dv.center_x - 0.45 * dv.span_x + (ix as f64 / 7.0) * 0.9 * dv.span_x,
-                        dv.center_x - 0.45 * dv.span_x + ((ix + 1) as f64 / 7.0) * 0.9 * dv.span_x,
-                        dv.center_x - 0.45 * dv.span_x + ((ix + 2) as f64 / 7.0) * 0.9 * dv.span_x,
-                        dv.center_x - 0.45 * dv.span_x + ((ix + 3) as f64 / 7.0) * 0.9 * dv.span_x,
-                    ];
-                    let got = eval.evaluate_4_samples(x4, [y; 4], check_peri);
-                    for lane in 0..4 {
-                        let exp = eval.evaluate_sample(x4[lane], y, check_peri);
-                        assert_eq!(
-                            got[lane].iter, exp.iter,
-                            "{id:?} (peri={check_peri}) iter mismatch at ({}, {y})",
-                            x4[lane]
-                        );
-                        assert!(
-                            got[lane].smooth_frac.is_finite()
-                                && (0.0..1.0).contains(&got[lane].smooth_frac),
-                            "{id:?} invalid smooth_frac {}",
-                            got[lane].smooth_frac
-                        );
-                        assert!(
-                            (got[lane].smooth_frac - exp.smooth_frac).abs() < 1e-5,
-                            "{id:?} (peri={check_peri}) smooth_frac mismatch at ({}, {y}): {} vs {}",
-                            x4[lane],
-                            got[lane].smooth_frac,
-                            exp.smooth_frac
-                        );
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1205,6 +1123,11 @@ fn perturbation_and_bla_match_bigfixed_for_multibrots_mbar_burningship_and_julia
         Case { label: "mbar-1e160", formula: FormulaId::Mbar, mode_julia: None, cx: -0.75, cy: 0.2, span: 1e-160, max_iter: 400, bailout_sq: 256.0 },
         Case { label: "burningship-1e25", formula: FormulaId::BurningShip, mode_julia: None, cx: -1.755, cy: -0.025, span: 1e-25, max_iter: 400, bailout_sq: 256.0 },
         Case { label: "burningship-1e160", formula: FormulaId::BurningShip, mode_julia: None, cx: -1.755, cy: -0.025, span: 1e-160, max_iter: 400, bailout_sq: 256.0 },
+        // The smallest bailout
+        Case { label: "mandel-1e200", formula: FormulaId::Mandel, mode_julia: None, cx: -0.7436438870371587, cy: 0.131825904205312, span: 1e-200, max_iter: 300, bailout_sq: 4.0 },
+        Case { label: "mandel3-1e200", formula: FormulaId::Mandel3, mode_julia: None, cx: 0.25, cy: 0.2, span: 1e-200, max_iter: 300, bailout_sq: 4.0 },
+        Case { label: "mbar-1e200", formula: FormulaId::Mbar, mode_julia: None, cx: -0.5, cy: 0.2, span: 1e-200, max_iter: 300, bailout_sq: 4.0 },
+        Case { label: "burningship-1e200", formula: FormulaId::BurningShip, mode_julia: None, cx: -1.75, cy: -0.02, span: 1e-200, max_iter: 300, bailout_sq: 4.0 },
         // Deep Julia sets (dc = 0)
         Case { label: "julia-mandel-1e25", formula: FormulaId::Mandel, mode_julia: Some((-0.7, 0.27015)), cx: 0.1, cy: 0.2, span: 1e-25, max_iter: 400, bailout_sq: 256.0 },
         Case { label: "julia-mandel-1e160", formula: FormulaId::Mandel, mode_julia: Some((-0.7, 0.27015)), cx: 0.1, cy: 0.2, span: 1e-160, max_iter: 400, bailout_sq: 256.0 },
@@ -1225,15 +1148,7 @@ fn perturbation_and_bla_match_bigfixed_for_multibrots_mbar_burningship_and_julia
                 seed_im: BigFixed::from_f64(si, frac),
             },
         };
-        let spec = FractalSpec {
-            formula: c.formula.into(),
-            mode: mode.clone(),
-            plane: PlaneTransform::Mu,
-            z0_offset: (0.0, 0.0),
-            bailout_sq: c.bailout_sq,
-            max_iterations: c.max_iter,
-            use_periodicity: false,
-        };
+        let spec = exact_spec(c.formula, mode.clone(), c.bailout_sq, c.max_iter);
         let orbit_bla = ReferenceOrbit::compute_for_formula(
             pf, &mode, &cx, &cy, c.max_iter, c.bailout_sq, None,
         )
@@ -1292,15 +1207,7 @@ fn burning_ship_diffabs_handles_all_sign_combinations_and_fold_axes() {
     for (cx_f, cy_f) in [(0.0, 0.0), (1e-7, -1e-7), (-1e-7, 1e-7), (-0.5, 0.0), (0.0, -0.5)] {
         let cx = BigFixed::from_f64(cx_f, frac);
         let cy = BigFixed::from_f64(cy_f, frac);
-        let spec = FractalSpec {
-            formula: FormulaId::BurningShip.into(),
-            mode: FractalMode::Parameter,
-            plane: PlaneTransform::Mu,
-            z0_offset: (0.0, 0.0),
-            bailout_sq: 256.0,
-            max_iterations: max_iter,
-            use_periodicity: false,
-        };
+        let spec = exact_spec(FormulaId::BurningShip, FractalMode::Parameter, 256.0, max_iter);
         let orbit = ReferenceOrbit::compute_for_formula(
             PerturbFormula::BurningShip,
             &FractalMode::Parameter,
@@ -1348,15 +1255,7 @@ fn zoom_engine_deep_perturbation_works_for_mandel3_mbar_burningship_and_julia() 
     ];
 
     for (formula, mode, cx_f, cy_f) in cases {
-        let spec = FractalSpec {
-            formula: formula.into(),
-            mode,
-            plane: PlaneTransform::Mu,
-            z0_offset: (0.0, 0.0),
-            bailout_sq: 256.0,
-            max_iterations: 400,
-            use_periodicity: false,
-        };
+        let spec = exact_spec(formula, mode, 256.0, 400);
         assert!(spec.supports_perturbation(), "{formula:?} must support perturbation");
         let mut engine = ZoomEngine::with_spec(48, 36, spec, palette.clone());
         let frac = BigFixed::required_frac_limbs(1e-30);
@@ -1547,15 +1446,7 @@ fn phase1_julia_rebase_and_unexhausted_continuation_and_nan_lane() {
         .unwrap();
         let eval = PerturbationEvaluator::new(&orbit, 0.0, 0.0, 250, 4.0, None);
         let palette = TrueColorPalette::xaos_default();
-        let spec = FractalSpec {
-            formula: FormulaId::Mandel.into(),
-            mode,
-            plane: PlaneTransform::Mu,
-            z0_offset: (0.0, 0.0),
-            bailout_sq: 4.0,
-            max_iterations: 250,
-            use_periodicity: false,
-        };
+        let spec = exact_spec(FormulaId::Mandel, mode, 4.0, 250);
         let offset = span * 0.37;
         let p_sample = eval.evaluate_sample(offset, offset * 0.5);
         let bf_color = evaluate_bigfixed_for_spec(
@@ -1622,59 +1513,6 @@ fn phase1_julia_rebase_and_unexhausted_continuation_and_nan_lane() {
     )
     .unwrap();
     assert!(m9.escaped);
-}
-
-#[test]
-fn phase1_deep_zoom_1e200_general_formulas_match_bigfixed() {
-    let palette = TrueColorPalette::xaos_default();
-    let cases = [
-        (FormulaId::Mandel, PerturbFormula::Mandel, -0.7436438870371587, 0.131825904205312),
-        (FormulaId::Mandel3, PerturbFormula::Mandel3, 0.25, 0.2),
-        (FormulaId::Mbar, PerturbFormula::Mbar, -0.5, 0.2),
-        (FormulaId::BurningShip, PerturbFormula::BurningShip, -1.75, -0.02),
-    ];
-    let span = 1e-200_f64;
-    let frac = BigFixed::required_frac_limbs(span);
-    for (fid, pf, cx_f, cy_f) in cases {
-        let cx = BigFixed::from_f64(cx_f, frac);
-        let cy = BigFixed::from_f64(cy_f, frac);
-        let orbit_bla = ReferenceOrbit::compute_for_formula(
-            pf,
-            &FractalMode::Parameter,
-            &cx,
-            &cy,
-            300,
-            4.0,
-            None,
-        )
-        .unwrap();
-        let orbit_nobla = orbit_bla.clone_without_bla();
-        let eval_bla = PerturbationEvaluator::new(&orbit_bla, 0.0, 0.0, 300, 4.0, None);
-        let eval_nobla = PerturbationEvaluator::new(&orbit_nobla, 0.0, 0.0, 300, 4.0, None);
-        let spec = FractalSpec {
-            formula: fid.into(),
-            mode: FractalMode::Parameter,
-            plane: PlaneTransform::Mu,
-            z0_offset: (0.0, 0.0),
-            bailout_sq: 4.0,
-            max_iterations: 300,
-            use_periodicity: false,
-        };
-        let dx = [-span, -0.5 * span, 0.0, 0.5 * span];
-        let dy = [0.25 * span; 4];
-        let b4 = eval_bla.evaluate_4_samples(dx, dy);
-        let n4 = eval_nobla.evaluate_4_samples(dx, dy);
-        for lane in 0..4 {
-            assert_eq!(b4[lane].iter, n4[lane].iter, "{fid:?} lane {lane} BLA mismatch");
-            let bf_col = evaluate_bigfixed_for_spec(
-                &spec,
-                &cx.add_f64(dx[lane]),
-                &cy.add_f64(dy[lane]),
-                &palette,
-            );
-            assert_eq!(palette.color_of(b4[lane], false, 0.0), bf_col, "{fid:?} lane {lane} vs BigFixed");
-        }
-    }
 }
 
 #[test]
@@ -2144,6 +1982,9 @@ fn single_points_match_groups_at_any_iteration_limit() {
                         let four = eval.evaluate_4_samples(x, [y; 4], check);
                         let one = x.map(|x| eval.evaluate_sample(x, y, check));
                         assert_eq!(one, four, "{id:?} {limit} {check} at {x:?}, {y}");
+                        for s in one {
+                            assert!((0.0..1.0).contains(&s.smooth_frac), "{id:?} {limit} {s:?}");
+                        }
                     }
                 }
             }
