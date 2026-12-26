@@ -543,6 +543,38 @@ fn extract_rejection_reason(promise: &JsPromise, ctx: &mut Context) -> Option<St
     }
 }
 
+/// A value as the console shows it. Lists and plain objects appear as JSON, because converting
+/// them to text gives `[object Object]`.
+fn console_text(value: &JsValue, ctx: &mut Context) -> String {
+    let text = value.to_string(ctx).map(|text| text.to_std_string_escaped());
+    let is_list = value.as_object().is_some_and(|object| object.is_array());
+    if value.is_object() && (is_list || !matches!(&text, Ok(text) if text != "[object Object]")) {
+        // This fails for what JSON can't hold, such as an object that contains itself.
+        let json = ctx.intrinsics().objects().json();
+        let json = json
+            .get(js_string!("stringify"), ctx)
+            .ok()
+            .and_then(|stringify| {
+                let args = [value.clone(), JsValue::null(), JsValue::from(2)];
+                let json = stringify.as_callable()?.call(&JsValue::undefined(), &args, ctx);
+                Some(json.ok()?.as_string()?.to_std_string_escaped())
+            });
+        if let Some(json) = json {
+            return json;
+        }
+    }
+    text.unwrap_or_else(|_| "<unprintable>".to_string())
+}
+
+/// Marks a message as an error, unless it already says so.
+fn console_error(message: String) -> String {
+    if message.starts_with("Error: ") {
+        message
+    } else {
+        format!("Error: {message}")
+    }
+}
+
 fn lookup_dict_string(
     obj: &boa_engine::JsObject,
     key: &str,
@@ -676,11 +708,7 @@ fn build_sandboxed_context_with_clock(bridge: Option<Rc<RefCell<BridgeState>>>) 
             |_this, args, pfx, ctx| {
                 let mut parts = Vec::with_capacity(args.len());
                 for arg in args {
-                    parts.push(
-                        arg.to_string(ctx)
-                            .map(|s| s.to_std_string_escaped())
-                            .unwrap_or_else(|_| "<unprintable>".to_string()),
-                    );
+                    parts.push(console_text(arg, ctx));
                 }
                 let line = if pfx.is_empty() {
                     parts.join(" ")
@@ -1205,7 +1233,7 @@ impl BoaScriptRuntime {
                                     .map(|s| s.to_std_string_escaped())
                                     .unwrap_or_else(|_| "rejected promise".to_string());
                                 drop(_guard);
-                                let full = format!("Error: {msg}");
+                                let full = console_error(msg);
                                 self.repl_bridge.borrow_mut().push_log(full.clone());
                                 return Err(full);
                             }
@@ -1220,14 +1248,12 @@ impl BoaScriptRuntime {
                 if val.is_undefined() {
                     "undefined".to_string()
                 } else {
-                    val.to_string(&mut self.repl_ctx)
-                        .map(|s| s.to_std_string_escaped())
-                        .unwrap_or_else(|_| "<object>".to_string())
+                    console_text(&val, &mut self.repl_ctx)
                 }
             }
             Err(err) => {
                 drop(_guard);
-                let msg = format!("Error: {err}");
+                let msg = console_error(err.to_string());
                 self.repl_bridge.borrow_mut().push_log(msg.clone());
                 return Err(msg);
             }
@@ -1306,6 +1332,35 @@ mod tests {
             loc,
         );
         assert_eq!(no_fs.as_deref(), Ok("true"));
+    }
+
+    #[test]
+    fn the_console_shows_what_objects_contain() {
+        let mut rt = BoaScriptRuntime::default();
+        let (mut session, mut overlay) = (SessionController::new(), OverlayScene::new());
+        let mut eval = |code: &str| rt.eval_repl(code, &mut session, &mut overlay, "en-US");
+        for (code, expected) in [
+            ("({ a: 1, b: 'x' })", "{\n  \"a\": 1,\n  \"b\": \"x\"\n}"),
+            ("[1, [2]]", "[\n  1,\n  [\n    2\n  ]\n]"),
+            ("Object.create(null)", "{}"),
+            ("'text'", "text"),
+            ("1.5", "1.5"),
+            ("null", "null"),
+            ("new Error('boom')", "Error: boom"),
+            ("const loop = {}; loop.self = loop; loop", "[object Object]"),
+        ] {
+            assert_eq!(eval(code).as_deref(), Ok(expected), "{code}");
+        }
+        let scene = eval("xaos.getScene()").unwrap();
+        assert!(scene.contains("\"formula\": \"mandel\""), "{scene}");
+
+        let problem = eval("await sleep(1)").unwrap_err();
+        assert_eq!(problem, "Error: sleep() is not supported in the REPL");
+        let problem = eval("null.x").unwrap_err();
+        assert!(problem.starts_with("Error: TypeError: "), "{problem}");
+
+        eval("console.log('list', [1])").unwrap();
+        assert!(rt.logs().contains(&"list [\n  1\n]".to_string()));
     }
 
     #[test]

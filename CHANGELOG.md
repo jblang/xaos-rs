@@ -4,6 +4,10 @@ Features on `main`, newest first, grouped by the day they arrived. xaos-rs has n
 
 Each entry describes the feature as it works today. Where a later change reshaped an earlier one, the entry sits at the date the feature first appeared. Work on unmerged branches is not listed. See the [roadmap](docs/plans/README.md) for what is planned and the [user guide](docs/user-guide.md) for how to use what is here.
 
+## 2026-12-26
+
+- **JavaScript console:** objects and lists appear as JSON instead of `[object Object]`, in results and in `console.log`.
+
 ## 2026-12-24
 
 - **User formulas:** type a formula such as `z^3-z+c` and its starting value, as in the original XaoS, and explore it like a built-in one. The editor underlines errors and keeps the last valid image. Scenes, links, recordings, scripts and XaoS files carry the text, and the 14 XaoS examples that use formulas are bundled. See [write your own formula](docs/user-guide.md#write-your-own-formula).
