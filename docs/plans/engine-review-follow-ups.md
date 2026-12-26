@@ -1,7 +1,7 @@
 # Engine follow-ups
 
 - **Date:** 2026-12-24
-- **Status:** Partially completed (low bailouts are fixed)
+- **Status:** Partially completed (low bailouts are fixed, and cancelling a render is tested)
 - **Baseline commit:** `bcad8e7` on `user-formula-compiler`
 - **Scope:** What the [review of the formula branch](complete/user-formula-compiler.md#review-before-merging) found in the calculation engine: `fractal/`, `zoom/` and the formula compiler. None of it blocks the merge. Some of it is older than the branch and was only noticed now. Its duplicated and dead code was dealt with in the [code reduction plan](complete/core-code-reduction.md) on 2026-12-25.
 
@@ -160,7 +160,6 @@ The decision of 2026-12-23 stands: built-in formulas keep their own steps.
 - **Eight lanes against one for the fast Mandelbrot kernel (reported).** `rows_do_not_depend_on_the_group_size` in `fractal/formula.rs` covers user formulas only. The merge fix adds a comparison at low bailouts. Add one at the default bailout with cycle detection on.
 - **Row tails for a built-in formula (reported).** Nothing checks `evaluate_row` with lengths that leave 1 to 7 points over for a built-in kernel.
 - **The eight-lane Mandelbrot path runs only on aarch64 (reported).** `PixelEvaluator::lanes` returns 8 for it only there (`groups.rs`, line 51), so a test run on x86-64 never reaches it through the engine. Call `MandelbrotEvaluator::evaluate_8_samples` directly in a test so every platform checks it.
-
 - **Cancelling a render.** *Done 2026-12-26, no bugs found.* `a_frame_cancelled_between_orbit_attempts_leaves_nothing_behind` cancels before an attempt of `render_full_with_retry`, in resets and settled retries, with and without auxiliary data, and compares the next frame with exact arithmetic. `a_frame_cancelled_midway_leaves_nothing_behind` cancels from another thread at different moments and compares the next frame with that of a new engine.
 
 ## Stale comments

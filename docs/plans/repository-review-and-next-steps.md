@@ -1,6 +1,6 @@
 # Repository review and next steps
 
-- **Status:** Open (written 2026-12-23, nothing here is started)
+- **Status:** Open (written 2026-12-23. Both feature branches are merged and the first bug fixes are done. The guided code review and the other [open findings](#open-findings) remain)
 - **Baseline commit:** `d62beff` on `main`. Branch plans were read at `d487396` (`user-formula-compiler`) and `1d270b2` (`javascript-scene-format`)
 - **Scope:** A top-level review of the repository, the state of its unmerged branches, the order of work the maintainer chose afterwards, and the questions the review left open.
 
@@ -41,6 +41,8 @@ The maintainer asked to finish the two outstanding branches as quickly as is pra
 
 **Update (2026-12-24):** `javascript-scene-format` now merges first. The maintainer chose to continue it without waiting, and its [plan](complete/javascript-scene-format.md) is completed. The [formula compiler plan](complete/user-formula-compiler.md#merging-the-branch) lists what remains for the other branch. The table and notes below record the order chosen on 2026-12-23.
 
+**Update (2026-12-26):** orders 1 and 2 are merged. Of order 3, the bugs in loose ends 1, 8 and 9 are fixed, and the guided code review has not started.
+
 | Order | Work | Shortest practical path | Can wait |
 | --- | --- | --- | --- |
 | 1 | Merge `user-formula-compiler` | The four [manual checks](#unmerged-branches) by the maintainer, then merge. Don't wait for the rest of its plan | Wider vectors on x86-64, native code, and perturbation steps 2 to 4 |
@@ -57,7 +59,7 @@ Notes on the table:
 
 ## Unmerged branches
 
-Read on 2026-12-23. Checks recorded in a branch's plan were not rerun for this review.
+Read on 2026-12-23. Both feature branches have been merged since. Checks recorded in a branch's plan were not rerun for this review.
 
 | Branch | Ahead of `main` | Contains | State |
 | --- | --- | --- | --- |
@@ -160,7 +162,7 @@ These came from the review and are recorded nowhere else. "Not found" means a se
 | The worker pool has not run under a tool that detects undefined behavior | No record of Miri or a similar tool | The worker pool walkthrough in the guided review |
 | Headline speeds come from few scenes | The default speed test uses 800×600 views, and the full one adds two workloads | Add views when a speed claim matters |
 | Performance figures in plans often have no recorded run | For example, the "20–40×" overload cliff in the [performance history](complete/performance-tuning.md#background-i-departures-from-xaos-in-9f63124-and-their-tradeoffs) | The complexity register |
-| The studio has few automated tests | 42 tests under `gui/`, 15 of them for the render thread. Interaction is checked by hand | Loose ends 1 and 8 start with a reproduction |
+| The studio has few automated tests | 42 tests under `gui/`, 15 of them for the render thread. Interaction is checked by hand | Loose ends 1 and 8 were fixed on 2026-12-26 with tests of the render worker and the shortcuts. Most interaction still has none |
 | Some modules are too large to read in one sitting | `perturbation.rs` has 3,830 lines and `boa_runtime.rs` 3,043. The workspace has 66 `too_many_arguments` exceptions | Containment, under the complexity rule |
 | No release exists | No tags, no hosted browser build, version `0.1.0` | Step 3 of the [browser plan](browser-platform.md#remaining-work) |
 

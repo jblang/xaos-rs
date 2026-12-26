@@ -1,11 +1,11 @@
 # Loose ends
 
 - **Date:** 2026-12-22
-- **Status:** Open (1, 2, 8, 9, 11, 12, 20 and 25 are done)
+- **Status:** Open (1, 2, 8, 9, 11, 12, 20, 25 and 26 are done, 7 and 10 moved to the [browser plan](browser-platform.md#remaining-work))
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them: 7 and 10 belong to the browser work. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), and 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md).
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), and 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md).
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -15,10 +15,10 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [4](#4-ci-follow-ups) | CI follow-ups | Tooling | macOS jobs never ran |
 | [5](#5-formatting-has-drifted) | Formatting has drifted | Tooling | 71 of 110 Rust files differ |
 | [6](#6-some-messages-are-english-only) | Some messages are English-only | Localization | 44 literal toast calls |
-| [7](#7-shared-links-point-to-upstreams-site) | Shared links point to upstream's site | Product decision | Read in code |
+| [7](#7-shared-links-point-to-upstreams-site) | Shared links point to upstream's site | Product decision | Moved to the browser plan |
 | [8](#8-some-shortcuts-dont-reach-the-studio) | Some shortcuts don't reach the studio | Bug | Fixed 2026-12-26, not tried on Linux or Windows |
 | [9](#9-settled-retries-trace-formulas-that-boundary-tracing-excludes) | Settled retries trace formulas that boundary tracing excludes | Bug | Fixed 2026-12-26 |
-| [10](#10-browser-studio-details) | Browser studio details | Bugs | Read in code |
+| [10](#10-browser-studio-details) | Browser studio details | Bugs | Moved to the browser plan |
 | [11](#11-the-new40-tutorials-zoom-keeps-resetting) | The `new40` tutorial's zoom keeps resetting | Bug | Fixed 2026-12-23 |
 | [12](#12-tutorial-translations-bury-the-scripts) | Tutorial translations bury the scripts | Cleanup | Fixed 2026-12-23 |
 | [13](#13-stereograms-ignore-the-screens-pixel-density) | Stereograms ignore the screen's pixel density | Difference from XaoS | Read in code |
@@ -34,7 +34,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [23](#23-magnets-colors-depend-on-the-iteration-limit) | Magnet's colors depend on the iteration limit | Possible bug | Thumbnail seen by the maintainer, zoom read in code |
 | [24](#24-palette-files-of-xaos-gimp-and-fractint-dont-load) | Palette files of XaoS, GIMP and Fractint don't load | Missing format | XaoS's format tried and rejected |
 | [25](#25-a-test-depends-on-the-speed-of-the-computer) | A test depends on the speed of the computer | Tooling | Fixed 2026-12-25 |
-| [26](#26-the-browser-studio-hasnt-been-tried-since-the-code-reduction) | The browser studio hasn't been tried since the code reduction | Manual check | Builds and automated checks only |
+| [26](#26-the-browser-studio-hasnt-been-tried-since-the-code-reduction) | The browser studio hasn't been tried since the code reduction | Manual check | Done 2026-12-26 |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -110,9 +110,7 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 
 ## 7. Shared links point to upstream's site
 
-`DEFAULT_POSITION_URL_BASE` in [position_url.rs](../../crates/xaos-core/src/nav/position_url.rs) is `https://xaos.app/`, the original XaoS web app. Pasting a link into this studio works. Whether that site understands the parameters is untested, and this project's browser build does not read position URLs yet.
-
-**Depends on:** Hosting the browser build and adding URL synchronization, both listed under [remaining browser work](browser-platform.md#remaining-work). Then change the base URL. Keep decoding `xaos.app` links, since saved bookmarks contain them.
+**Moved 2026-12-26** to the [browser plan](browser-platform.md#shared-links).
 
 ## 8. Some shortcuts don't reach the studio
 
@@ -149,9 +147,7 @@ Nobody has tried Ctrl+Shift+C and Ctrl+Shift+V on Linux or Windows. `egui-winit`
 
 ## 10. Browser studio details
 
-- The bookmark context menu in [bookmarks_section.rs](../../crates/xaos-desktop/src/gui/inspector/bookmarks_section.rs) offers **Copy Position URL**, which always fails there. Hide it or support the browser clipboard.
-- [xaos-web](../../crates/xaos-web/src/lib.rs) enables dynamic resolution only in the starting state. Loading an example or bookmark turns it off and makes navigation slower. Consider treating it as a browser preference.
-- Check whether `Cmd/Ctrl+R` reloads the page, and whether `Cmd/Ctrl+1` to `8` switch browser tabs instead of Inspector tabs.
+**Moved 2026-12-26** to the [browser plan](browser-platform.md#polish).
 
 ## 11. The `new40` tutorial's zoom keeps resetting
 
@@ -279,6 +275,10 @@ The maintainer wants `.gpl` and Fractint's `.map` files supported.
 
 ## 26. The browser studio hasn't been tried since the code reduction
 
+**Done 2026-12-26:** the maintainer reported that the browser checks look ok. The browser and its version weren't recorded. Further browser work is in the [browser plan](browser-platform.md#remaining-work).
+
 The [code reduction](complete/core-code-reduction.md) of 2026-12-25 changed code that only the browser runs, or that it shares: the thread pool's serial version and the reset that is spread over several frames. `./dev web-check` and `./dev web-build` pass, and sequences of frames that use the sliced reset were equal before and after. The maintainer tested the desktop studio afterwards. Nobody is recorded as having tried the browser.
 
 **Check:** run `./dev web` and open the address it prints. Zoom in and out, switch the formula, resize the window and turn on a coloring such as distance estimation. The old picture should stay until the new one is complete, with no black areas or strips left behind, and the page should keep responding.
+
+**Also, from the [formula compiler](complete/user-formula-compiler.md#manual-checks-before-merging):** in the same session, try Mandelbrot, Burning Ship, Newton and a Julia set. Enter a user formula such as `z^3-z+c`, undo and redo. Then drop a scene saved on desktop onto the canvas.

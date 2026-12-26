@@ -9,7 +9,7 @@ Keep state local to sessions and renderers. Preserve exact deep-zoom coordinates
 The maintainer chose the first three and their order. Everything after them is ranked by payoff divided by effort, each scored from 1 (small) to 5 (large). Large plans are split where their phases have different value. Scores are judgments from the plans, not measurements, so review them after the first three are done.
 
 1. **User formula follow-ups:** the [user formula compiler](complete/user-formula-compiler.md) was merged on 2026-12-24. Its [follow-ups](complete/user-formula-follow-ups.md), including saved user formulas, are done and wait for the maintainer's checks in the window. Loose ends 16–19 hold what is left. Native code stays deferred because the interpreter is fast enough. The other two follow-up plans listed in the review can wait.
-2. **Finish the browser platform:** complete its [remaining work](browser-platform.md#remaining-work), which includes loose ends 7 and 10.
+2. **Finish the browser platform:** complete its [remaining work](browser-platform.md#remaining-work), including the [polish](browser-platform.md#polish) the maintainer asked for and the browser items that used to be loose ends.
 3. **Open Ultra Fractal and Fractint files:** settle the [open questions](formula-file-compatibility.md#open-questions), then follow the [formula file plan](formula-file-compatibility.md#implementation-phases).
 
 | Rank | Work | Payoff | Effort | Ratio | Why |
@@ -17,7 +17,7 @@ The maintainer chose the first three and their order. Everything after them is r
 | 4 | [Supply chain](supply-chain-and-dependencies.md#implementation-phases): supply chain phases 1–4 | 3 | 1 | 3.0 | Reports problems in outside crates by itself, and frees Linux builds from GTK with a few lines |
 | 5 | [Minibrot finder](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 1 | 4 | 2 | 2.0 | One click centers the nearest minibrot, which is tedious by hand. Reuses the orbit worker |
 | 6 | [Sharper dynamic resolution](perturbation-and-hidpi-performance.md#phase-4-fractional-15-dynamicres-rejected-approximations-and-new-benchmarks-pending): performance phase 4 | 2 | 1 | 2.0 | Mostly helps the browser, where dynamic resolution starts enabled |
-| 7 | [Other loose ends](loose-ends.md): 3–6, 13–15, 21–24 and 26 | 2 | 1 | 2.0 | Formatting, CI, manual checks, untranslated messages, a tutorial addition, palette files and small differences from XaoS |
+| 7 | [Other loose ends](loose-ends.md): 3–6, 13–15 and 21–24 | 2 | 1 | 2.0 | Formatting, CI, manual checks, untranslated messages, a tutorial addition, palette files and small differences from XaoS |
 | 8 | [Touch and small screens](mobile-touch-platform.md#implementation-phases): mobile phases 1–3 | 5 | 3 | 1.7 | Makes the finished browser studio usable on phones without an app store |
 | 9 | [External rays](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 2 | 3 | 2 | 1.5 | Strong teaching tool. Draws through the existing overlays |
 | 10 | [Embeddable canvas](embeddable-canvas.md#implementation-phases): canvas phases 1–4 | 4 | 3 | 1.3 | Lets any web page show and control XaoS, up to a complete web interface |
@@ -43,12 +43,12 @@ Unfinished plans live in this directory. Finished ones move to `complete/` and s
 | Plan | Status | Scope | Depends on |
 | --- | --- | --- | --- |
 | [Loose ends](loose-ends.md) | Open | Small fixes that belong to no feature plan | None |
-| [Repository review and next steps](repository-review-and-next-steps.md) | Open | Review findings, the state of unmerged branches and the order of work the maintainer chose on 2026-12-23 | None |
+| [Repository review and next steps](repository-review-and-next-steps.md) | Open | Open review findings and the order of work the maintainer chose on 2026-12-23 | None |
 | [Supply chain and dependencies](supply-chain-and-dependencies.md) | Planned | Automatic checks for problems in outside crates, dependencies to drop and a routine for updates | None |
 | [Mathematics review](mathematics-review.md) | Planned | Questions about the mathematics in the algorithm guide, for a mathematician to review without reading code | None |
 | [Guided code review and Rust learning](guided-code-review-and-rust-learning.md) | Planned | The maintainer builds a working model of each part and learns to read its Rust, going deeper on demand | None |
 | [Perturbation and HiDPI performance](perturbation-and-hidpi-performance.md) | Partially completed | Faster deep zooms on high-resolution displays. Phase 4 is pending | [Performance tuning](complete/performance-tuning.md) |
-| [Browser platform](browser-platform.md) | Partially completed | Shared browser studio, WebGL2 display and cooperative rendering. [Workers, scripting and persistence remain](browser-platform.md#remaining-work) | [Desktop studio](complete/desktop-gui-and-i18n.md), [navigation](complete/navigation-autopilot-and-history.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md), [export](complete/offline-rendering-and-export.md) |
+| [Browser platform](browser-platform.md) | Open | Shared browser studio, WebGL2 display and cooperative rendering. [Polish, saving, scripting, publishing and workers remain](browser-platform.md#remaining-work) | [Desktop studio](complete/desktop-gui-and-i18n.md), [navigation](complete/navigation-autopilot-and-history.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md), [export](complete/offline-rendering-and-export.md) |
 | [Embeddable canvas](embeddable-canvas.md) | Partially completed | Script bindings outside the desktop application, and a JavaScript package for web pages and custom interfaces | [JavaScript scene format](complete/javascript-scene-format.md), [browser](browser-platform.md) |
 | [Engine follow-ups](engine-review-follow-ups.md) | Partially completed | Review findings in the calculation engine: cycle detection in batches, skip tables, missing tests and stale comments, and ideas from the code reduction | [Merge fixes](complete/user-formula-compiler.md#review-before-merging) |
 | [Confidence in deep zoom for user formulas](user-formula-deep-zoom-confidence.md) | Planned | Cheaper tests, derivations for error bounds, wider automatic checks and a comparison of the two deep-zoom engines | [Merge fixes](complete/user-formula-compiler.md#review-before-merging) |

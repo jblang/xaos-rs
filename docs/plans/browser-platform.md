@@ -1,6 +1,6 @@
 # Browser platform
 
-- **Status:** Partially completed (single-threaded milestone done and manually validated; remaining work deferred)
+- **Status:** Open (the single-threaded milestone works, but the maintainer said on 2026-12-26 that the browser studio still needs a lot of polish and isn't complete)
 - **XaoS references:** `Dockerfile.wasm`, `tools/compile-xaos-web`, `tools/postprocess-web`
 - **Dependencies:** [Desktop studio and localization](complete/desktop-gui-and-i18n.md) (`eframe`/`egui` frontend, `CommandRegistry`, `InspectorRegistry`, `CanvasOverlay`), [Navigation, autopilot and history](complete/navigation-autopilot-and-history.md), [Scripting, scenes and tutorials](complete/js-scripting-json-scenes-and-tutorials.md), [Offline rendering and export](complete/offline-rendering-and-export.md)
 - **Implemented modules:** `crates/xaos-web/`, `crates/xaos-core/src/time.rs`, `zoom/{cooperative,serial_pool,orbit_worker}.rs`, and `crates/xaos-desktop/src/gui/render_{thread,native,browser}.rs`
@@ -73,14 +73,40 @@ flowchart TD
 
 ## Remaining work
 
-Each step leaves a working browser studio. The first three make it complete and public. The last makes it faster.
+Each step leaves a working browser studio. The first three make it complete and public. The fourth makes it faster, and the maintainer's [first complaint](#polish) is speed, so consider doing it first. The [polish](#polish) and [checks](#checks-to-pick-up) below go along with whichever step touches the same part.
 
-1. **Saving and sharing:** keep settings and bookmarks across reloads, open and save files, sync the position with the page address, support the clipboard, and read and write PNG scenes. Include the [browser details](loose-ends.md#10-browser-studio-details) from loose ends. `UserConfig` and [png_io.rs](../../crates/xaos-desktop/src/export/png_io.rs) currently work through file paths, so separate their data handling from file access. **Done when** settings survive a reload, and scenes, PNGs and links work both ways between desktop and browser, including at deep zooms.
+1. **Saving and sharing:** keep settings and bookmarks across reloads, open and save files, sync the position with the page address, support the clipboard, and read and write PNG scenes. `UserConfig` and [png_io.rs](../../crates/xaos-desktop/src/export/png_io.rs) currently work through file paths, so separate their data handling from file access. **Done when** settings survive a reload, and scenes, PNGs and links work both ways between desktop and browser, including at deep zooms.
 2. **Scripts and tutorials:** choose the engine first. The browser's own JavaScript engine adds nothing to the download, but shared scripts need a sandbox to keep them away from the page and network. Boa compiled to WASM keeps the desktop sandbox, but adds size and may be slower. Then replace the stub in [scripting/mod.rs](../../crates/xaos-desktop/src/scripting/mod.rs). **Done when** the bundled tutorials play, pause and seek as on desktop, and an endless loop can be stopped.
-3. **Publishing:** test current Chrome, Firefox and Safari, publish from CI to a static host, and [point shared links at it](loose-ends.md#7-shared-links-point-to-upstreams-site). Prefer a host that can send COOP and COEP headers, which shared-memory threads need. **Done when** the public page works in all three browsers and opens links copied on desktop.
+3. **Publishing:** test current Chrome, Firefox and Safari, publish from CI to a static host, and [point shared links at it](#shared-links). Prefer a host that can send COOP and COEP headers, which shared-memory threads need. **Done when** the public page works in all three browsers and opens links copied on desktop.
 4. **Speed:** move rendering to a worker so slow frames don't block the interface, then use several cores where the headers allow it, with a serial fallback. Check the toolchain first, because WASM threads have needed nightly Rust and this project builds on stable. Profile the result, confirm that the main loops use SIMD, and decide whether WebGPU display and a smaller download are worth pursuing. The download was 3.014 MB compressed on 2026-12-23, of which the [formula speed work](complete/user-formula-compiler.md#phase-2-speed) added about 45 KB. **Done when** images match the serial renderer and the measurements are recorded here.
 
 Large tiled stills, animation and video export stay on desktop.
+
+### Polish
+
+**Seen by the maintainer (2026-12-26).** The causes were read in code:
+
+1. **Speed is very low.** The goal is to get as close to desktop as possible. The browser calculates on one thread and shares it with the interface, while desktop uses up to 16 threads. It also stops after 12 ms per animation frame. Closing the gap needs the worker and the threads of [step 4](#remaining-work), so don't leave that step until last. Measure first: the same views and size on desktop with one thread, on desktop with all threads and in the browser. That separates what WebAssembly costs from what the missing threads cost.
+2. **The picture isn't drawn in HiDPI.** This is deliberate: `render_canvas_panel` in [app.rs](../../crates/xaos-desktop/src/gui/app.rs) draws the fractal in CSS pixels in the browser, and only the interface uses the full density. Full density at a scale of 2 means four times the pixels, so it depends on item 1. A possible first step is to use it only for the settled picture and keep the lower resolution while moving.
+3. **The File menu is empty.** `with_browser_defaults` in [commands.rs](../../crates/xaos-desktop/src/commands.rs) leaves out all its commands, but the menu bar in [menus.rs](../../crates/xaos-desktop/src/gui/menus.rs) still shows it. Hide any menu without entries. File then comes back by itself when step 1 adds opening and saving.
+
+**Read in code, not tried** (the first three were loose end 10):
+
+- **Copying a bookmark's link always fails:** the bookmark menu in [bookmarks_section.rs](../../crates/xaos-desktop/src/gui/inspector/bookmarks_section.rs) offers **Copy Position URL**. Hide it until step 1 supports the clipboard.
+- **Examples and bookmarks slow down navigation:** [xaos-web](../../crates/xaos-web/src/lib.rs) enables dynamic resolution only in the starting state, and loading either one turns it off. Consider making it a browser preference.
+- **Browser shortcuts may win:** check whether `Cmd/Ctrl+R` reloads the page, and whether `Cmd/Ctrl+1` to `8` switch browser tabs instead of Inspector tabs.
+- **A crash isn't recovered:** the desktop studio reports a crash while drawing and carries on, which WebAssembly can't do because it can't catch panics. Check what the page shows, and that it offers a reload.
+- **The Julia Explorer may freeze the page** with a slow user formula, by a rough estimate for about 0.5 s per mouse movement. See [loose end 17](loose-ends.md#17-the-julia-explorer-preview-can-freeze-the-interface).
+
+### Shared links
+
+*Moved from loose end 7.* `DEFAULT_POSITION_URL_BASE` in [position_url.rs](../../crates/xaos-core/src/nav/position_url.rs) is `https://xaos.app/`, the original XaoS web app. Pasting such a link into this studio works. Nobody has tested whether that site understands the parameters, and this project's browser build doesn't read position URLs yet. Once the build is hosted and syncs with the page address, change the base URL. Keep decoding `xaos.app` links, since saved bookmarks contain them.
+
+### Checks to pick up
+
+- **Done (2026-12-26):** the maintainer reported that the browser checks look ok. They were those of [loose end 26](loose-ends.md#26-the-browser-studio-hasnt-been-tried-since-the-code-reduction), including the browser check left from the [formula compiler](complete/user-formula-compiler.md#manual-checks-before-merging). The browser and its version weren't recorded.
+- **User formula follow-ups:** no browser check is recorded for [their changes](complete/user-formula-follow-ups.md). Try saved formulas, the thumbnails of slow formulas and the error messages for a bad formula.
+- **Every browser:** repeat the checks in Chrome, Firefox and Safari, and record the versions. This belongs to step 3.
 
 ### Outside this plan
 

@@ -1,6 +1,6 @@
 # User formula compiler
 
-- **Status:** Completed (native code is deferred, and step 6 of [phase 2](#phase-2-speed) waits for an x86-64 machine. The four fixes from the [review](#review-before-merging) are written. The maintainer's [manual checks](#manual-checks-before-merging) remain before the merge)
+- **Status:** Completed (native code is deferred, and step 6 of [phase 2](#phase-2-speed) waits for an x86-64 machine. Merged on 2026-12-24 with the four fixes from the [review](#review-before-merging). The [manual checks](#manual-checks-before-merging) were done by 2026-12-26)
 - **XaoS references:** `XaoS/src/sffe/*`, the SFFE section of `XaoS/src/engine/formulas.cpp`, `uih_sffeset` in `XaoS/src/ui-hlp/ui_helper.cpp`, and the [User Formulas wiki page](https://github.com/xaos-project/XaoS/wiki/User-Formulas)
 - **Dependencies:** [Desktop studio](desktop-gui-and-i18n.md), [formula engine](formula-engine-and-fractal-library.md), [coloring](coloring-modes-and-palette-system.md), [scripting](js-scripting-json-scenes-and-tutorials.md)
 - **Follow-up:** [Autodiff perturbation compiler](../autodiff-perturbation-compiler.md) holds the detailed design for phase 3. [Formula file compatibility](../formula-file-compatibility.md) covers Ultra Fractal and Fractint files
@@ -1140,6 +1140,8 @@ Then update the status line at the top of this plan.
 **Results (2026-12-24, all four fixes in place):** `./dev check` passed: 295 core tests with 4 ignored, 105 desktop, 16 and 18 export. `./dev lint` passed after one loop in the new register test was rewritten for Clippy. `./dev test --release`, `./dev web-check` and `./dev web-build` passed. `./dev bench` medians: four-lane throughput 1,297.5 Miter/s, perturbation at `1e-40` 1.16 ms, continuous zoom 0.68 ms per frame, within the noise measured under the first fix.
 
 ### Manual checks before merging
+
+**Result (reported 2026-12-26, after the merge):** the maintainer did checks 1 to 3 and they look good, and that the browser checks look ok. Further browser work is in the [browser plan](../browser-platform.md#remaining-work).
 
 These checks are the maintainer's, after the fixes and before the branch goes into `main`. Start with `./dev run --zoom-to -0.7451580912923720817985245806515183082177268321 -0.1125749429183770344951578017081572097495400151 5e-38`.
 

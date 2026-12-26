@@ -125,7 +125,7 @@ and rounds them only at the end. Its plan says that giving each operation its ow
 These are not mathematics. They suit a reviewer who also knows the original XaoS and its users.
 
 - **The reuse algorithm:** [pixel reuse](../algorithms.md#pixel-reuse-and-symmetry) describes Hubička's approximation step as a dynamic program with a squared-distance cost. Is the description correct, and is there a simpler way to explain it? The maintainer has found it hard to follow for years.
-- **Shared links:** this program writes links that begin with the address of the original's web version. [Loose end 7](loose-ends.md#7-shared-links-point-to-upstreams-site) records that nobody has checked whether that site accepts them.
+- **Shared links:** this program writes links that begin with the address of the original's web version. The [browser plan](browser-platform.md#shared-links) records that nobody has checked whether that site accepts them.
 - **How the two projects relate:** this program reads the original's files and reuses its examples and tutorials. Whether it is a successor, a sibling or an experiment has not been discussed with the XaoS maintainers.
 
 ## What to send back
