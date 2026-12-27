@@ -3,7 +3,7 @@
 - **Status:** Planned
 - **XaoS references:** `src/ui-mobile/*` (touch interaction & compact mobile UI)
 - **Dependencies:** [Desktop studio and localization](complete/desktop-gui-and-i18n.md) (`eframe`/`egui` frontend, `SessionController`), [Navigation, autopilot and history](complete/navigation-autopilot-and-history.md) (navigation, preferences), [Browser platform](browser-platform.md) (mobile browsers & `ParallelExecutor`)
-- **Target modules:** `crates/xaos-mobile/`, responsive layout breakpoints in `crates/xaos-desktop/src/gui/` (or shared `xaos-ui` crate)
+- **Target modules:** `crates/xaos-mobile/`, responsive layout breakpoints in `crates/xaos-gui/src/gui/` (or shared `xaos-ui` crate)
 - **Cargo features:** `mobile` (`android-activity`, touch gesture recognizer)
 
 ## Scope and XaoS legacy baseline
@@ -48,7 +48,7 @@ flowchart TD
 ## Proposed Rust architecture and APIs
 
 - `crates/xaos-core/src/nav/touch.rs` — Pure-`std` `TouchGestureRecognizer` handling one-finger pan, two-finger pinch-zoom + rotate, double-tap zoom, and optional press-and-hold continuous zoom.
-- `crates/xaos-desktop/src/gui/responsive.rs` (shared with `xaos-web` / `xaos-mobile`) — Viewport breakpoint state, bottom-sheet Inspector renderer wrapping the same 5 `InspectorTab` sections from the [desktop studio plan](complete/desktop-gui-and-i18n.md), and safe-area padding helpers.
+- `crates/xaos-gui/src/gui/responsive.rs` (shared with `xaos-web` / `xaos-mobile`) — Viewport breakpoint state, bottom-sheet Inspector renderer wrapping the same 5 `InspectorTab` sections from the [desktop studio plan](complete/desktop-gui-and-i18n.md), and safe-area padding helpers.
 - `crates/xaos-mobile/src/lib.rs` — `android_main` entry point configuring `eframe`, touch DPI scaling, mobile thermal defaults, and lifecycle suspend/resume handling.
 
 ## Implementation phases

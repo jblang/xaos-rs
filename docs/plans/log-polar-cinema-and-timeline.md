@@ -4,7 +4,7 @@
 - **XaoS references:** Extends `src/ui-hlp/render.cpp` and `.xaf` animation authoring
 - **Dependencies:** [Coloring modes and palettes](complete/coloring-modes-and-palette-system.md) (Oklab/Oklch palettes), [Image filter pipeline](complete/image-filter-pipeline.md) (linear-RGB motion blur & filters), [Scripting, scenes and tutorials](complete/js-scripting-json-scenes-and-tutorials.md) (`VirtualClock`, `BoaScriptRuntime`, `NoopScriptHost`), [Offline rendering and export](complete/offline-rendering-and-export.md) (streaming PNG / `ffmpeg` pipe)
 - **Optional synergies:** [GPU compute backend](gpu-compute-backend.md) (hybrid CPU/GPU ring evaluation & unwrapping)
-- **Target modules:** `crates/xaos-core/src/export/exp_map.rs`, `crates/xaos-core/src/scripting/tour_sync.rs`, `crates/xaos-desktop/src/gui/timeline_drawer.rs`
+- **Target modules:** `crates/xaos-core/src/export/exp_map.rs`, `crates/xaos-core/src/scripting/tour_sync.rs`, `crates/xaos-gui/src/gui/timeline_drawer.rs`
 - **Cargo features:** `export` (`png`, `ffmpeg` pipe), pure `std` math & sync core inside `xaos-core`
 
 ## Scope and motivation
@@ -64,7 +64,7 @@ flowchart LR
 
 - `crates/xaos-core/src/export/exp_map.rs` — Pure-`std` log-polar coordinate mapper, sliding `FractalSample` ring buffer, EWA/Catmull-Rom unwrapper, radial shutter-angle integrator, and trajectory segmenter.
 - `crates/xaos-core/src/scripting/tour_sync.rs` — Pure-`std` canonical keyframe span scanner and non-destructive `.js` patcher.
-- `crates/xaos-desktop/src/gui/timeline_drawer.rs` — Collapsible bottom dope-sheet drawer plugged into the Studio shell (with keyframe drag, easing dropdowns, playhead scrubbing, and **"Export Cinema Video…"** button wired to the export plan).
+- `crates/xaos-gui/src/gui/timeline_drawer.rs` — Collapsible bottom dope-sheet drawer plugged into the Studio shell (with keyframe drag, easing dropdowns, playhead scrubbing, and **"Export Cinema Video…"** button wired to the export plan).
 
 ## Phased implementation roadmap
 

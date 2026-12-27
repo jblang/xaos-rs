@@ -3,7 +3,7 @@
 - **Status:** Planned
 - **XaoS references:** Extends `xaos.app` WASM deployment and PNG metadata embedding from the [export plan](complete/offline-rendering-and-export.md)
 - **Dependencies:** [Scripting, scenes and tutorials](complete/js-scripting-json-scenes-and-tutorials.md) (`.xaos.json` & `.js` tours), [Offline rendering and export](complete/offline-rendering-and-export.md) (`png` `zTXt` metadata), [Browser platform](browser-platform.md) (`wasm32` `+simd128` web app), [GPU compute backend](gpu-compute-backend.md) (portable WGSL `f32`/`df64`/`FloatExp32` shaders)
-- **Target modules:** `crates/xaos-core/src/scene/png_cartridge.rs`, `crates/xaos-desktop/src/gui/scene_drop.rs`, `crates/xaos-web/`
+- **Target modules:** `crates/xaos-core/src/scene/png_cartridge.rs`, `crates/xaos-gui/src/gui/scene_drop.rs`, `crates/xaos-web/`
 - **Cargo features:** Pure `std` chunk schema/validation in `xaos-core`; `export` (`png`) on desktop; `wasm` / `gpu-compute` on web
 
 ## Scope and motivation
@@ -54,7 +54,7 @@ flowchart LR
 ## Proposed modules
 
 - `crates/xaos-core/src/scene/png_cartridge.rs` — Pure-`std` cartridge descriptor, bounded PNG chunk scanner/validator, and `MAX_CARTRIDGE_BYTES` / `MAX_JSON_DEPTH` guards.
-- `crates/xaos-desktop/src/gui/scene_drop.rs` — Register `.png` drop handler inspecting `xaos.*` chunks (opening the live view and offering **"Play Embedded Tour"** when `xaos.script` is present).
+- `crates/xaos-gui/src/gui/scene_drop.rs` — Register `.png` drop handler inspecting `xaos.*` chunks (opening the live view and offering **"Play Embedded Tour"** when `xaos.script` is present).
 - `crates/xaos-web/src/{backend_select,playground,cartridge_io}.rs` — 3-tier WebGPU / COOP-COEP / fallback selector, `?embed=1` chrome toggle, drag-and-drop PNG cartridge loader, and Blob PNG downloader.
 
 ## Phased implementation roadmap

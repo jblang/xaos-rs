@@ -1,0 +1,15 @@
+[package]
+name = "xaos-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Command line program for rendering, converting and scripting without a window"
+
+[features]
+hdr = ["xaos-headless/hdr"]
+extra-formats = ["xaos-headless/extra-formats"]
+
+[dependencies]
+xaos-core = { path = "../xaos-core" }
+xaos-headless = { path = "../xaos-headless" }
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }

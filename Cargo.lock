@@ -5670,11 +5670,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 
 [[package]]
-name = "xaos-boa"
+name = "xaos-cli"
 version = "0.1.0"
 dependencies = [
- "boa_engine",
+ "clap",
  "xaos-core",
+ "xaos-headless",
 ]
 
 [[package]]
@@ -5685,31 +5686,39 @@ dependencies = [
 ]
 
 [[package]]
-name = "xaos-desktop"
+name = "xaos-gui"
 version = "0.1.0"
 dependencies = [
  "arboard",
- "clap",
- "cosmic-text",
  "eframe",
  "egui",
- "exr",
- "fluent-bundle",
- "image",
  "muda",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
- "png 0.18.1",
  "rfd",
+ "tempfile",
+ "wasm-bindgen-futures",
+ "xaos-core",
+ "xaos-headless",
+]
+
+[[package]]
+name = "xaos-headless"
+version = "0.1.0"
+dependencies = [
+ "boa_engine",
+ "cosmic-text",
+ "exr",
+ "fluent-bundle",
+ "image",
+ "png 0.18.1",
  "serde",
  "serde_json",
  "sys-locale",
  "tempfile",
  "tiny-skia",
  "unic-langid",
- "wasm-bindgen-futures",
- "xaos-boa",
  "xaos-core",
 ]
 
@@ -5722,7 +5731,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "xaos-core",
- "xaos-desktop",
+ "xaos-gui",
 ]
 
 [[package]]

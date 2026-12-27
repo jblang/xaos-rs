@@ -149,7 +149,7 @@ flowchart TD
 
 ## Original crate proposals
 
-**Historical design proposals.** This table covers every feature plan, not only the studio. It preserves the original alternatives, including feature names and dependencies that were never adopted. Use the [current feature list](../../architecture.md#cargo-features) and [desktop manifest](../../../crates/xaos-desktop/Cargo.toml) for build commands.
+**Historical design proposals.** This table covers every feature plan, not only the studio. It preserves the original alternatives, including feature names and dependencies that were never adopted. Use the [current feature list](../../architecture.md#cargo-features) and [desktop manifest](../../../crates/xaos-gui/Cargo.toml) for build commands.
 
 | Domain | Recommended Crate(s) | Cargo Feature | Rationale & Key Alternatives |
 | --- | --- | --- | --- |

@@ -3,7 +3,7 @@
 - **Status:** Planned
 - **XaoS references:** Extends XaoS's educational heritage (`orbit_trace`, interactive tutorials)
 - **Dependencies:** [Formula engine and fractal library](complete/formula-engine-and-fractal-library.md) (`orbit_trace.rs`, `JuliaPreviewRenderer`), [Navigation, autopilot and history](complete/navigation-autopilot-and-history.md) (`BigFixed`-anchored `OverlayScene`)
-- **Target modules:** `crates/xaos-core/src/fractal/{nucleus,external_rays,sonify}.rs`, `crates/xaos-desktop/src/audio.rs`
+- **Target modules:** `crates/xaos-core/src/fractal/{nucleus,external_rays,sonify}.rs`, `crates/xaos-gui/src/audio.rs`
 - **Cargo features:** Pure `std` core in `xaos-core` (zero deps); strictly opt-in `audio` feature (`cpal` on desktop, WebAudio on WASM)
 
 ## Scope and motivation
@@ -46,7 +46,7 @@ c_{k+1} = c_k - \frac{F_p(c_k)}{F_p'(c_k)}
 ### External parameter rays and equipotential contours (`external_rays.rs`)
 
 - Traces rational external rays $\theta = p / q$ (with repeating binary angle notation, e.g., $`1/3 = 0.\overline{01}_2`$, $`1/7 = 0.\overline{001}_2`$) inward from large radius $R_{\text{start}}$ toward their landing point using the Böttcher coordinate $\Phi_c(z)$ and Newton refinement.
-- Emits equipotential contour polylines and ray curves as `OverlayPoint::Complex` primitives backed by `BigFixed` — so overlays stay razor-sharp during zooming and export cleanly through [export/overlay.rs](../../crates/xaos-desktop/src/export/overlay.rs).
+- Emits equipotential contour polylines and ray curves as `OverlayPoint::Complex` primitives backed by `BigFixed` — so overlays stay razor-sharp during zooming and export cleanly through [export/overlay.rs](../../crates/xaos-headless/src/export/overlay.rs).
 - Educational presets: highlight the period-2 bulb cusp ($1/2$), period-3 bulb root ($1/3, 2/3$), tip ($1/2$ landing at $c = -2$), and classic Misiurewicz points ($c = i$).
 
 ### Pure-`std` orbit sonification engine (`sonify.rs` + opt-in `cpal` / WebAudio)
@@ -57,14 +57,14 @@ c_{k+1} = c_k - \frac{F_p(c_k)}{F_p'(c_k)}
   - *Period-doubling cascade along the real axis (periods $`2, 4, 8, 16\ldots`$):* audibly splits into octaves/subharmonics matching the Feigenbaum bifurcation sequence before dissolving into chaotic texture past $c_\infty \approx -1.401155$.
   - *Period-3 island & hyperbolic bulbs:* crisp polyrhythmic chords whose pitch tracks orbit radius and stereo pan tracks $`\mathrm{Re}(z_n)`$.
   - *Exterior escaping points:* short damped harmonic pluck whose pitch and decay reflect escape iteration and final angle $\arg(z_n)$.
-- **Optional audio backend (`crates/xaos-desktop/src/audio.rs`):** Compiles only behind `--features audio` (`cpal` on desktop; WebAudio `AudioWorklet` on WASM), fed by a lock-free ring buffer from the UI thread.
+- **Optional audio backend (`crates/xaos-gui/src/audio.rs`):** Compiles only behind `--features audio` (`cpal` on desktop; WebAudio `AudioWorklet` on WASM), fed by a lock-free ring buffer from the UI thread.
 
 ## Proposed modules and UI integration
 
 - `crates/xaos-core/src/fractal/nucleus.rs` — Box-period detector, `BigFixed` periodic nucleus solver, Misiurewicz solver, and minibrot size/rotation estimator.
 - `crates/xaos-core/src/fractal/external_rays.rs` — Rational binary-angle external ray tracer and equipotential contour generator emitting `OverlayScene` primitives.
 - `crates/xaos-core/src/fractal/sonify.rs` — Pure-`std` lock-free PCM orbit synthesizer.
-- `crates/xaos-desktop/src/audio.rs` (`#[cfg(feature = "audio")]`) — Thin `cpal` output stream bridge.
+- `crates/xaos-gui/src/audio.rs` (`#[cfg(feature = "audio")]`) — Thin `cpal` output stream bridge.
 - **UI integration:** Expands the Orbit Inspector & View/Fractal overlays with a **Find Nucleus** tool button, rational external-ray presets panel, and **Orbit Audio** mute/volume toggle.
 
 ## Phased implementation roadmap

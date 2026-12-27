@@ -17,7 +17,7 @@
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
 //! Non-destructive declarative overlay scene shared by the studio, which paints it with `egui`,
-//! and export, which paints it on the CPU. Both painters live in the desktop crate.
+//! and export, which paints it on the CPU. The painters live in `xaos-gui` and `xaos-headless`.
 //!
 //! Complex-space coordinates and Cartesian grid ticks are anchored in
 //! [`BigFixed`] and projected relative to `rect.origin` via `sub_to_f64` so

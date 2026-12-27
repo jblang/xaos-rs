@@ -4,8 +4,8 @@
 - **XaoS references:** None (new modern capability beyond upstream XaoS)
 - **Dependencies:** [Desktop studio and localization](complete/desktop-gui-and-i18n.md) (`eframe`/`egui_wgpu::RenderState`), [Formula engine and fractal library](complete/formula-engine-and-fractal-library.md) (32 formulas, 7 planes, perturbation/BLA), [Coloring modes and palettes](complete/coloring-modes-and-palette-system.md) (`FractalSample`, `SampleAux`, DE, palette LUTs), [Image filter pipeline](complete/image-filter-pipeline.md) (two-stage filter pipeline)
 - **Direct synergies:** [Offline rendering and export](complete/offline-rendering-and-export.md) (8K/16K tiled still & video export), [User formula compiler](complete/user-formula-compiler.md) (future IR → WGSL backend), [Browser platform](browser-platform.md) (browser WebGPU sharing exact WGSL shaders)
-- **Target modules:** `crates/xaos-core` (pure-`std` pod views & parallel BLA builder), `crates/xaos-gpu/` (WGSL shaders, VRAM buffers, `HybridScheduler`), `crates/xaos-desktop/src/gui/` (`RenderBackend` + `egui_wgpu` integration)
-- **Cargo features:** `gpu-compute` on `xaos-desktop` (`xaos-core` remains 100% pure `std`)
+- **Target modules:** `crates/xaos-core` (pure-`std` pod views & parallel BLA builder), `crates/xaos-gpu/` (WGSL shaders, VRAM buffers, `HybridScheduler`), `crates/xaos-gui/src/gui/` (`RenderBackend` + `egui_wgpu` integration)
+- **Cargo features:** `gpu-compute` on `xaos-gui` (`xaos-core` remains 100% pure `std`)
 
 ## Design goal and hardware precision reality
 
@@ -137,7 +137,7 @@ struct FloatExp {
 - **`crates/xaos-core` (pure `std`, zero `wgpu` deps):**
   - Parallelize `BlaTable` / `RealBlaTable` level-0 leaf construction on `WorkerPool`.
   - Expose `#[repr(C)]` pod views of `FractalSample`, `AxisPlan` dirty/mirror lists, and compact orbit/BLA slices for zero-copy upload.
-- **`crates/xaos-gpu/` (optional workspace crate behind `gpu-compute` feature on `xaos-desktop`):**
+- **`crates/xaos-gpu/` (optional workspace crate behind `gpu-compute` feature on `xaos-gui`):**
   - `src/context.rs` — Shares `eframe::egui_wgpu::RenderState` (`Device`, `Queue`), supports headless `wgpu` adapter creation for tests and offline export, and detects UMA / Apple Silicon.
   - `src/buffers.rs` — Double-buffered VRAM `FractalSample` + opt-in `SampleAux`, orbit/BLA storage buffers, palette LUT buffer, and async 64-byte readback ring buffer.
   - `src/scheduler.rs` — `HybridScheduler` runtime calibration, residency hysteresis, `[1e-13, 3e-12)` CPU `f64` router, and shared atomic work-stealing tile queue.
@@ -163,5 +163,5 @@ struct FloatExp {
   - `span = 1e-12` non-perturbation (`HybridScheduler` → CPU `f64` handoff)
   - `span = 1e-40` (`f32` perturbation + BLA, including `BurningShip` `RealBlaTable`)
   - `span = 1e-220` (`FloatExp32` perturbation + BLA + deep-Julia DE)
-- **Graceful fallback & feature gates:** Confirm `xaos-core` stays pure `std`, `cargo check -p xaos-desktop --no-default-features` pulls zero `wgpu` crates, and missing/software GPU adapters fall back cleanly to `CpuOnly`.
+- **Graceful fallback & feature gates:** Confirm `xaos-core` stays pure `std`, `cargo check -p xaos-gui --no-default-features` pulls zero `wgpu` crates, and missing/software GPU adapters fall back cleanly to `CpuOnly`.
 - **Benchmarks:** Extend `--speedtest --gpu` to compare `CPU`, `GPU`, and `Hybrid` side-by-side at 800×600, 4K (`3840×2160`), 4K `Ssaa4x4`, and `1e-180` deep zoom.

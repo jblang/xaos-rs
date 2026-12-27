@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The JavaScript API of xaos-rs scripts and tutorials.
 //
-// The bundled tutorials in crates/xaos-desktop/assets/tutorials are examples of its use.
+// The bundled tutorials in crates/xaos-headless/assets/tutorials are examples of its use.
 
 /// <reference path="./scene.d.ts" />
 

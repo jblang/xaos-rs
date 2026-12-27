@@ -1,9 +1,9 @@
 # Embeddable canvas
 
-- **Status:** Partially completed (Boa has its own crate. The [headless crate](#headless-crate) comes next)
+- **Status:** Partially completed (the [headless crate](#headless-crate) and the command line program are separate, not yet checked by hand. The player comes next)
 - **XaoS references:** None. The original has no embedding API
 - **Dependencies:** [JavaScript scene format](complete/javascript-scene-format.md) (the API and scene dictionary), [browser platform](browser-platform.md) (cooperative rendering on WASM)
-- **Target modules:** `crates/xaos-core/src/{scripting,render}/`, `crates/xaos-boa/` (becomes `xaos-headless`), `crates/xaos-desktop/` (becomes `xaos-gui`), `crates/xaos-web/`, new `crates/xaos-cli/` and `crates/xaos-canvas/`
+- **Target modules:** `crates/xaos-core/src/{scripting,render}/`, `crates/xaos-headless/`, `crates/xaos-gui/`, `crates/xaos-web/`, new `crates/xaos-canvas/`
 
 ## Goal
 
@@ -41,16 +41,16 @@ These are the same calls as in scripts. A tutorial's code also runs in a page af
 
 ## Where the code is now
 
-Read on 2026-12-23, and updated on 2026-12-25 when the script runtime moved to `xaos-boa`:
+Read on 2026-12-23, and updated on 2026-12-26 after the [headless crate](#headless-crate):
 
 | Part | Location | Tied to |
 | --- | --- | --- |
 | Clock, recorder and `ScriptHost` | [xaos-core/scripting](../../crates/xaos-core/src/scripting) | Nothing |
-| Render requests, frames and workers | [render_thread.rs](../../crates/xaos-desktop/src/gui/render_thread.rs) and its native and browser versions | Nothing, but they are in the desktop crate's GUI folder |
-| Queued commands and cached script state | `HostOp` and `BridgeState` in [xaos-boa](../../crates/xaos-boa/src/lib.rs) | Boa only through the list of waiting promises |
-| Reading arguments and defining calls | The rest of the same crate | Boa |
-| Turning session state into render requests | [app.rs](../../crates/xaos-desktop/src/gui/app.rs) | The studio application |
-| Mouse gestures | [tools.rs](../../crates/xaos-desktop/src/gui/tools.rs) | `egui` |
+| Render requests, frames and workers | [render_thread.rs](../../crates/xaos-gui/src/gui/render_thread.rs) and its native and browser versions | Nothing, but they are in the studio's GUI folder |
+| Queued commands and cached script state | `HostOp` and `BridgeState` in [boa.rs](../../crates/xaos-headless/src/scripting/boa.rs) | Boa only through the list of waiting promises |
+| Reading arguments and defining calls | The rest of the same module | Boa |
+| Turning session state into render requests | [app.rs](../../crates/xaos-gui/src/gui/app.rs) | The studio application |
+| Mouse gestures | [tools.rs](../../crates/xaos-gui/src/gui/tools.rs) | `egui` |
 
 `xaos-web` contains only a start function that opens the whole studio. A page can't pass it a scene or call it afterwards.
 
@@ -92,12 +92,12 @@ The maintainer decided on 2026-12-26 to turn `xaos-boa` into `xaos-headless`, a 
 
 `xaos-gui` and `xaos-cli` both depend on `xaos-headless`, and not on each other. `./dev check` will verify that neither `xaos-headless` nor `xaos-cli` brings in a window or interface toolkit, in place of today's rule for `xaos-boa`, and that `clap` stays out of the library.
 
-**What is tangled today**, read in code on 2026-12-26. Most modules only need to move. These need a change:
+**What was tangled**, read in code on 2026-12-26 before the split. Most modules only need to move. These need a change:
 
-- **Translations:** `install_fallback_fonts` in [i18n/mod.rs](../../crates/xaos-desktop/src/i18n/mod.rs) uses `egui`, and one test uses `InspectorTab`. Both go to `xaos-gui`. The rest moves, because exported captions are translated.
-- **Commands:** [commands.rs](../../crates/xaos-desktop/src/commands.rs) refers to the Inspector's tabs, so it stays in `xaos-gui`.
-- **Speed test:** [speedtest.rs](../../crates/xaos-desktop/src/gui/speedtest.rs) needs only the pixel packing from [render_thread.rs](../../crates/xaos-desktop/src/gui/render_thread.rs). Both functions move with it.
-- **Command line:** [main.rs](../../crates/xaos-desktop/src/main.rs) mixes parsing, headless commands and opening the window, and [export/cli.rs](../../crates/xaos-desktop/src/export/cli.rs) holds the rest. The headless commands move to `xaos-cli`. The options that open the studio stay.
+- **Translations:** `install_fallback_fonts` in [i18n/mod.rs](../../crates/xaos-headless/src/i18n/mod.rs) uses `egui`, and one test uses `InspectorTab`. Both go to `xaos-gui`. The rest moves, because exported captions are translated.
+- **Commands:** [commands.rs](../../crates/xaos-gui/src/commands.rs) refers to the Inspector's tabs, so it stays in `xaos-gui`.
+- **Speed test:** [speedtest.rs](../../crates/xaos-headless/src/speedtest.rs) needs only the pixel packing from [render_thread.rs](../../crates/xaos-gui/src/gui/render_thread.rs). Both functions move with it.
+- **Command line:** [main.rs](../../crates/xaos-gui/src/main.rs) mixes parsing, headless commands and opening the window, and [export/cli.rs](../../crates/xaos-cli/src/main.rs) holds the rest. The headless commands move to `xaos-cli`. The options that open the studio stay.
 - **Scripts:** `Resources` exists because the script crate couldn't see translations and tutorials. Once they share a crate, call them directly and remove it.
 
 **Two programs**, each with its own options:
@@ -113,7 +113,7 @@ The maintainer decided on 2026-12-26 to turn `xaos-boa` into `xaos-headless`, a 
 
 **Browser build:** `xaos-gui` still needs translations, tutorials and file loading there, so `xaos-web` uses `xaos-headless` with the Cargo features for Boa and export turned off. Boa must not appear in `cargo tree` for the browser, which `./dev web-check` can verify.
 
-**Script engine:** `xaos-gui` uses one type, `ScriptRuntime`, and doesn't know which engine is behind it. That is already so on desktop, where [scripting/mod.rs](../../crates/xaos-desktop/src/scripting/mod.rs) offers Boa or a stand-in with the same functions.
+**Script engine:** `xaos-gui` uses one type, `ScriptRuntime`, and doesn't know which engine is behind it. That is already so on desktop, where [scripting/mod.rs](../../crates/xaos-headless/src/scripting/mod.rs) offers Boa or a stand-in with the same functions.
 
 | Build | Engine |
 | --- | --- |
@@ -134,6 +134,13 @@ The maintainer decided on 2026-12-26 to turn `xaos-boa` into `xaos-headless`, a 
 Fix links in completed plans, because `./dev docs` checks them, but leave their text as a record.
 
 **Done when** `xaos-cli` renders an image and an animation on Linux without a display, its dependency tree has no interface toolkit, the studio and browser studio work as before, and the browser download has not grown.
+
+**Results, 2026-12-26:** all four steps are done. After each one, `./dev check`, `lint`, `smoke` and `web-check` passed on macOS.
+
+- **Dependencies:** `xaos-cli` uses 193 crates on macOS, 195 on Linux and 191 on Windows. `xaos-gui` uses 293, 366 and 286. These counts leave out duplicate lines but include the project's own crates.
+- **Tests:** 64 in `xaos-gui`, 53 in `xaos-headless`, 17 for export and 1 in `xaos-cli`. The two old crates had 95, 23 and 17. One test of `playTutorial` with a made-up script was dropped, because another plays a real tutorial.
+- **Browser:** the compressed download is 2,516,882 bytes, 1,016 more than before the split.
+- **Waiting:** Linux and Windows in CI, and a look at the studio and browser studio by hand.
 
 ## What a complete interface needs
 
@@ -161,7 +168,7 @@ Settings, bookmarks and translations stay with the page. It can save scenes wher
 3. **Interface support:** add events, catalogs, undo, files and the other calls listed above. **Done when** a small example with its own formula menu, palette picker, undo and PNG download needs no Rust changes.
 4. **Package and documentation:** a TypeScript package that works with common bundlers and from a plain `<script type="module">`, a reference page and examples. **Done when** a new project can install and use it by following the documentation.
 
-**Done from phase 1 on 2026-12-25:** Boa and the script API moved to `xaos-boa`, which depends only on `xaos-core` and Boa. The application passes in translations and tutorials as functions. The player, the commands and the render worker have not moved, so `xaos-boa` still queues its own commands and applies them to the session.
+**Done from phase 1 on 2026-12-25:** Boa and the script API moved to `xaos-boa`, which depends only on `xaos-core` and Boa. The application passes in translations and tutorials as functions. The player, the commands and the render worker have not moved, so the script runtime still queues its own commands and applies them to the session.
 
 **Phase 1 waited until the [scene format](complete/javascript-scene-format.md#implementation-phases) had replaced the old script calls**, which is done.
 

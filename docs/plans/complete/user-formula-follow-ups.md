@@ -104,7 +104,7 @@ A `FormulaError` knows which of the two texts failed (`field`) and the byte rang
 
 ## Thumbnails on the interface thread
 
-**Where:** `warm_thumbnails` in [formula_section.rs](../../../crates/xaos-desktop/src/gui/inspector/formula_section.rs) (line 121), which calls `render_formula_thumbnail` in [julia_preview.rs](../../../crates/xaos-core/src/fractal/julia_preview.rs) (line 73).
+**Where:** `warm_thumbnails` in [formula_section.rs](../../../crates/xaos-gui/src/gui/inspector/formula_section.rs) (line 121), which calls `render_formula_thumbnail` in [julia_preview.rs](../../../crates/xaos-core/src/fractal/julia_preview.rs) (line 73).
 
 The thumbnail of the active user formula is drawn on the interface thread, on one thread, without a way to cancel, at up to 512×384 pixels and 64 iterations. It is drawn again on every Apply and whenever the Inspector changes width, and also when the User card is filtered out of view. A formula at the limit of 256 operations that stays bounded costs about 67,500 pixels × 64 iterations × 256 operations for a 300×225 thumbnail, roughly a billion interpreter operations in one frame. The second agent estimated several seconds of frozen interface with transcendental functions, and did not measure it. In the browser this is the main thread. Such a formula can arrive in a link or a scene from someone else. The Julia Explorer preview (`gui/app.rs`, line 1395) has the same exposure and is older than the branch.
 
@@ -137,7 +137,7 @@ Today the gallery has one card for "the user formula", whose text is whatever wa
 
 **Starting points:**
 
-- [Bookmarks](../../../crates/xaos-desktop/src/gui/inspector/bookmarks_section.rs) are already a named list saved in the preferences. Follow the same path. *Correction:* the browser saves no preferences, so there they last only for the page.
+- [Bookmarks](../../../crates/xaos-gui/src/gui/inspector/bookmarks_section.rs) are already a named list saved in the preferences. Follow the same path. *Correction:* the browser saves no preferences, so there they last only for the page.
 - The two tables under "Formulas to try" in the [user guide](../../user-guide.md) give 18 tested examples, with the initial value and a description for each. The eleven places in `assets/examples/for_review` show more.
 - `warm_thumbnails` already keeps one texture per short name. It needs a key per saved formula instead of the single `"user"` key.
 
@@ -179,11 +179,11 @@ The labels around those four are English already, so this matches existing pract
 
 **Done when:** `./dev test i18n` passes and the maintainer has steps to see the name in a non-English locale.
 
-**Results (2026-12-25):** superseded by [saved user formulas](#saved-user-formulas). `SavedFormulas::formula_name` in [saved_formulas.rs](../../../crates/xaos-desktop/src/gui/inspector/saved_formulas.rs) names every formula: a built-in one by its English name, a saved one by its entry, any other by its text shortened to 24 characters. The gallery, the heads-up display, the status overlay, the history list and new bookmarks use it, so the history shows the text of each formula edit. The heads-up display still translates "Mandelbrot". The key `formula-user-name` is gone from all locales. The labels written by the core are unchanged, except that selecting a saved formula records "Formula: *name*".
+**Results (2026-12-25):** superseded by [saved user formulas](#saved-user-formulas). `SavedFormulas::formula_name` in [saved_formulas.rs](../../../crates/xaos-gui/src/gui/inspector/saved_formulas.rs) names every formula: a built-in one by its English name, a saved one by its entry, any other by its text shortened to 24 characters. The gallery, the heads-up display, the status overlay, the history list and new bookmarks use it, so the history shows the text of each formula edit. The heads-up display still translates "Mandelbrot". The key `formula-user-name` is gone from all locales. The labels written by the core are unchanged, except that selecting a saved formula records "Formula: *name*".
 
 ## Editor details
 
-**Where:** [formula_editor.rs](../../../crates/xaos-desktop/src/gui/inspector/formula_editor.rs). The editor compiles only on Enter or Apply, never per keystroke or per frame, which is right.
+**Where:** [formula_editor.rs](../../../crates/xaos-gui/src/gui/inspector/formula_editor.rs). The editor compiles only on Enter or Apply, never per keystroke or per frame, which is right.
 
 - **Whitespace makes a false edit (line 126).** `apply` trims the text, and formulas compare by text. A scene whose formula is `" z^2+c"` and that is applied unchanged creates an "Edit Formula" undo step and a full recalculation. Fix: compare the trimmed draft with the trimmed active text before applying.
 - **An unapplied draft isn't marked (line 114).** A draft with an error, or one never applied, survives leaving the user formula and coming back. Nothing shows that the fields differ from what is drawn. Fix: show a small "not applied" mark when the drafts differ from the active formula.

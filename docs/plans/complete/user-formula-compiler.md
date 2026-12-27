@@ -1098,14 +1098,14 @@ Before the fix, zoom frames with `0` also evaluated 2–5% fewer pixels, because
 
 **Problem:** while the Fractal tab of the Inspector is open, two pieces of work run on every frame although their results never change:
 
-- **A palette of 65,536 colors is built.** `warm_thumbnails` in [formula_section.rs](../../../crates/xaos-desktop/src/gui/inspector/formula_section.rs) (line 96) calls `TrueColorPalette::xaos_default()` at its top. `main` returned early when every thumbnail existed, and the branch removed that return because the thumbnail of a user formula can change.
+- **A palette of 65,536 colors is built.** `warm_thumbnails` in [formula_section.rs](../../../crates/xaos-gui/src/gui/inspector/formula_section.rs) (line 96) calls `TrueColorPalette::xaos_default()` at its top. `main` returned early when every thumbnail existed, and the branch removed that return because the thumbnail of a user formula can change.
 - **The default formula is compiled.** `SessionController::user_formula` in [session.rs](../../../crates/xaos-core/src/nav/session.rs) (line 1285) compiles `UserFormula::DEFAULT_FORMULA` whenever no user formula is active or remembered, which is the normal state of a new session. The gallery calls it every frame (line 223 of `formula_section.rs`).
 
 **Fix:**
 
 1. In `warm_thumbnails`, build the palette only when a thumbnail is missing. Declare `let mut palette = None;` and use `palette.get_or_insert_with(TrueColorPalette::xaos_default)` where `render_formula_thumbnail` is called.
 2. Add `Formula::default_user()` to [fractal/formula.rs](../../../crates/xaos-core/src/fractal/formula.rs). It returns a clone of a formula compiled once and kept in a `static` `std::sync::OnceLock<Formula>`. Cloning a `Formula` copies an `Arc`, not the program. The core must stay free of dependencies, and `OnceLock` is in the standard library and works in the browser build.
-3. Use it in `SessionController::user_formula`, and in [commands.rs](../../../crates/xaos-desktop/src/commands.rs) (line 1441), which builds a whole `SessionController` to read two names of the default formula.
+3. Use it in `SessionController::user_formula`, and in [commands.rs](../../../crates/xaos-gui/src/commands.rs) (line 1441), which builds a whole `SessionController` to read two names of the default formula.
 
 **Test to add** in the tests of `fractal/formula.rs`: two calls of `SessionController::new().user_formula()` return formulas that share one allocation.
 

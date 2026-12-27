@@ -135,7 +135,7 @@ Refactor `evaluate_4_samples_unscaled` and `evaluate_4_samples_rescaled` in `per
 
 ## Phase 2: double-buffered vsync render-ahead pipelining *(Completed in `7c64aa0`)*
 
-**Files:** `crates/xaos-desktop/src/gui/{app,tools,render_thread}.rs`
+**Files:** `crates/xaos-gui/src/gui/{app,tools,render_thread}.rs`
 
 ### Problem
 
@@ -146,7 +146,7 @@ With `let render_in_flight = self.request_gen > self.last_completed_gen;` (`max 
 
 ### Changes
 
-1. Define `const MAX_IN_FLIGHT_ZOOM_GENS: u64 = 2;` in `crates/xaos-desktop/src/gui/app.rs`.
+1. Define `const MAX_IN_FLIGHT_ZOOM_GENS: u64 = 2;` in `crates/xaos-gui/src/gui/app.rs`.
 2. Change the throttle check in `render_canvas_panel` from `self.request_gen > self.last_completed_gen` to:
    ```rust
    let render_in_flight =
@@ -163,7 +163,7 @@ With `let render_in_flight = self.request_gen > self.last_completed_gen;` (`max 
 
 ## Phase 3: incremental DP `TrueColor` reuse and zero-copy identity filter packing *(Completed in `7c64aa0`)*
 
-**Files:** `crates/xaos-core/src/zoom/{mod,transfer,refine}.rs`, `crates/xaos-core/src/filters/mod.rs`, `crates/xaos-desktop/src/gui/render_thread.rs`
+**Files:** `crates/xaos-core/src/zoom/{mod,transfer,refine}.rs`, `crates/xaos-core/src/filters/mod.rs`, `crates/xaos-gui/src/gui/render_thread.rs`
 
 ### Double-buffered `prev_pixels` and dirty-line-only `resolve_pixels`
 
@@ -198,7 +198,7 @@ When no filters are active and `mapping.is_identity_image_stage()` is true, `app
        }
    }
    ```
-2. In `crates/xaos-desktop/src/gui/render_thread.rs`:
+2. In `crates/xaos-gui/src/gui/render_thread.rs`:
    - If `pipeline.passthrough_if_identity(mapping)` returns `true`, skip `out_pixels.resize(...)` and `apply_full_frame_dt_cancellable(...)` entirely, and call `pack_truecolor_to_rgba_parallel(engine.pixels(), &mut rgba, engine.worker_pool())` directly (saving one full-frame read+write pass and keeping `out_pixels` unallocated on default views).
 3. Audit `pack_truecolor_slice` assembly on `aarch64` / `x86_64` to verify the 8-pixel unrolled `((px << 8) | 0xFF).to_be_bytes()` loop auto-vectorizes cleanly to SIMD `shl` + `orr` + `rev` stores.
 
@@ -226,7 +226,7 @@ Recorded here so future tuning passes do not re-investigate dead ends:
 
 ### New `--speedtest-full` regression guardrails
 
-**File:** `crates/xaos-desktop/src/gui/speedtest.rs`
+**File:** `crates/xaos-headless/src/speedtest.rs`
 
 Add two workloads to `--speedtest-full` (leaving default `--speedtest` fast and directly comparable to `7ede824` / `aba4e24`):
 
@@ -249,7 +249,7 @@ Every phase in this plan must preserve:
 8. **Test, lint, feature & benchmark gates:**
    - `cargo test --workspace --release` (all tests pass, including bit-exact perturbation and incremental `TrueColor` parity tests).
    - `cargo clippy --workspace --all-targets -- -D warnings`.
-   - `cargo check -p xaos-desktop --no-default-features` and `cargo check -p xaos-desktop --features gui`.
+   - `cargo check -p xaos-gui --no-default-features` and `cargo check -p xaos-gui --features gui`.
    - 3 warm runs each of `./target/release/xaos-rs --speedtest` and `./target/release/xaos-rs --speedtest-full` confirming zero regressions vs. `aba4e24`.
 
 ## Implementation results (`7c64aa0`)
@@ -259,7 +259,7 @@ Phases 1–3 landed in commit `7c64aa0` (*Implement Phases 1-3 of performance-tu
 ### Key implementation notes
 
 - **Phase 1:** Converted `ReferenceOrbit` to interleaved `z_re_im: Vec<[f64; 2]>` / `z_minus_z0: Vec<[f64; 2]>`, replaced heap BLA level metadata with inline `levels: [(u32, u32); MAX_BLA_LEVELS]` (`MAX_BLA_LEVELS = 24`), compacted `BlaNode` to 48 B, and rewrote `evaluate_4_samples_unscaled` / `evaluate_4_samples_rescaled` with zero-spill 4→2→1 lockstep SIMD cascades and cold 1-lane tail wrappers.
-- **Phase 2:** Enabled `MAX_IN_FLIGHT_ZOOM_GENS = 2` in `crates/xaos-desktop/src/gui/app.rs` and added `render_worker_pipelined_2_deep_stream_advances_and_settles_cleanly` in `crates/xaos-desktop/src/gui/render_thread.rs`.
+- **Phase 2:** Enabled `MAX_IN_FLIGHT_ZOOM_GENS = 2` in `crates/xaos-gui/src/gui/app.rs` and added `render_worker_pipelined_2_deep_stream_advances_and_settles_cleanly` in `crates/xaos-gui/src/gui/render_thread.rs`.
 - **Phase 3:** Added `prev_pixels`, `dirty_rows`, `dirty_cols`, incremental span-copy/mirror/gap-fill pixel reuse in `crates/xaos-core/src/zoom/{mod,transfer}.rs`, bit-for-bit parity test `incremental_pixel_resolve_matches_full_resolve_bit_for_bit`, and `FilterPipeline::passthrough_if_identity(mapping)`.
   - **4K `discrete_zero_phase` gate:** Full parallel `resolve_pixels()` costs `0.73–1.42 ms` on single-LUT discrete zero-phase coloring vs. `3.67–7.07 ms` on smooth/phase-cycled/non-fast-path coloring. Gating `incremental_pixels` off when `discrete_zero_phase` is true eliminated an initial `+0.7 ms` 4K DP regression and beat `aba4e24` by `0.7–1.2 ms`.
 
@@ -291,9 +291,9 @@ Phases 1–3 landed in commit `7c64aa0` (*Implement Phases 1-3 of performance-tu
 
 ### Verification
 
-- `cargo test --workspace --release`: **237 passed, 0 failed, 1 ignored** (`xaos-core`: 170 passed, 1 ignored; `xaos-desktop`: 67 passed).
+- `cargo test --workspace --release`: **237 passed, 0 failed, 1 ignored** (`xaos-core`: 170 passed, 1 ignored; `xaos-gui`: 67 passed).
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean.
-- `cargo check -p xaos-desktop --no-default-features` and `--features gui`: clean.
+- `cargo check -p xaos-gui --no-default-features` and `--features gui`: clean.
 - ARM64 assembly check (`evaluate_4_samples_unscaled`): pure `.2d` NEON (`fmul.2d`, `fadd.2d`, `fsub.2d`), zero hot-loop stack spills, inline `(offset, len)` BLA probe with 48 B node stride, single `ld1r.2d` interleaved orbit load.
 - Invariants: zero `unsafe` outside `crates/xaos-core/src/zoom/worker_pool.rs`; `crates/xaos-core/Cargo.toml` has zero dependencies.
 

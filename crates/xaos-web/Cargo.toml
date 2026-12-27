@@ -9,7 +9,7 @@ description = "Single-threaded browser frontend for xaos-rs"
 crate-type = ["cdylib", "rlib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-xaos-desktop = { path = "../xaos-desktop", default-features = false, features = ["gui"] }
+xaos-gui = { path = "../xaos-gui", default-features = false, features = ["gui"] }
 xaos-core = { path = "../xaos-core" }
 eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow"] }
 wasm-bindgen = "0.2"

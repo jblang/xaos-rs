@@ -6,6 +6,7 @@ Each entry describes the feature as it works today. Where a later change reshape
 
 ## 2026-12-26
 
+- **Separate command line program:** `xaos-cli` renders images and animations, converts files, runs scripts and measures speed, without the studio's window and graphics dependencies. These commands are no longer part of `xaos-rs`, and `--speedtest-full` is now `speedtest --full`.
 - **JavaScript console:** objects and lists appear as JSON instead of `[object Object]`, in results and in `console.log`.
 - **Screen readers:** the desktop studio describes its controls to them.
 - **Easier setup:** `./setup.sh` installs the compiler, libraries and Rust on macOS, Debian, Ubuntu and Fedora. Linux builds no longer need GTK 3, libxdo or pkg-config.
@@ -22,7 +23,7 @@ Each entry describes the feature as it works today. Where a later change reshape
 - **Closer to XaoS:** filters, palettes, coloring and iteration limits match the original in more cases. `P` generates a random palette.
 - **Tutorials:** rewritten with the new API. The animations tutorial now teaches JavaScript.
 - **Smoother script rotation:** scripts that turn the picture play with fast rotation and finish in the scene's own mode.
-- **Endless zoom:** an [example script](crates/xaos-desktop/assets/examples/for_review/endless-zoom.xaos) that calculates its way through copies of the Mandelbrot set.
+- **Endless zoom:** an [example script](crates/xaos-headless/assets/examples/for_review/endless-zoom.xaos) that calculates its way through copies of the Mandelbrot set.
 - **Menus:** a shorter File menu, and the `Export` tab is now called `Render`.
 
 ## 2026-12-23

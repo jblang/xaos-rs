@@ -3,7 +3,7 @@
 - **Status:** Partially completed (unused dependencies dropped and `egui` upgraded. Automatic checks, the update routine and the Boa and `rfd` upgrades remain)
 - **XaoS references:** None
 - **Dependencies:** None
-- **Target modules:** `Cargo.toml` files, `dev`, `.github/workflows/`, [menus.rs](../../crates/xaos-desktop/src/gui/menus.rs)
+- **Target modules:** `Cargo.toml` files, `dev`, `.github/workflows/`, [menus.rs](../../crates/xaos-gui/src/gui/menus.rs)
 - **Baseline commit:** `842b001` (`Move the script runtime into its own crate`)
 
 ## Goal
@@ -62,7 +62,7 @@ The numbers are crates removed from a build, measured with `cargo tree` on a cop
 
 | Change | macOS | Linux | Windows | Code changes | What to test |
 | --- | --- | --- | --- | --- | --- |
-| Build `muda` only on macOS | 0 | 43 | 6 | Move one manifest line and change four `cfg` lines in [menus.rs](../../crates/xaos-desktop/src/gui/menus.rs) | Linux and Windows builds in CI, and the menus there |
+| Build `muda` only on macOS | 0 | 43 | 6 | Move one manifest line and change four `cfg` lines in [menus.rs](../../crates/xaos-gui/src/gui/menus.rs) | Linux and Windows builds in CI, and the menus there |
 | Build `clap` without colors | 6 | 6 | 10 | Manifest only. Errors are already printed as plain text | `--help` and a wrong option |
 | Build Boa without `float16` and `xsum` | 4 | 4 | 4 | Manifest only | Script tests. Scripts lose `Float16Array`, `Math.f16round` and `Math.sumPrecise`, which no bundled script uses |
 | Build `tiny-skia` without PNG support | 0 | 2 | 2 | Manifest only. Export has its own PNG code | Export tests |
