@@ -58,6 +58,13 @@ def run(*args, cwd=ROOT, capture=False):
                           stdout=subprocess.PIPE if capture else None).stdout
 
 
+def use_cargo_bin():
+    # Distribution packages of rustup don't put Cargo's install folder on PATH.
+    root = (os.environ.get("CARGO_INSTALL_ROOT") or os.environ.get("CARGO_HOME")
+            or Path.home() / ".cargo")
+    os.environ["PATH"] = str(Path(root) / "bin") + os.pathsep + os.environ["PATH"]
+
+
 def use_stable():
     # Cargo subcommands and Trunk also need the real binaries before any proxies.
     if shutil.which("rustup"):
@@ -120,8 +127,11 @@ def web_check():
 def web_build():
     expected = bindgen_version()
     installed = shutil.which("wasm-bindgen")
-    if not installed or run(installed, "--version", capture=True).strip() != "wasm-bindgen " + expected:
-        sys.exit(f"Need wasm-bindgen {expected}. Run ./dev web-setup")
+    if not installed:
+        sys.exit(f"Could not find wasm-bindgen {expected} on PATH. Run ./dev web-setup")
+    found = run(installed, "--version", capture=True).strip()
+    if found != "wasm-bindgen " + expected:
+        sys.exit(f"Need wasm-bindgen {expected}, but {installed} is {found}. Run ./dev web-setup")
     run("trunk", "build", "--release", "--locked", "--offline", cwd=WEB)
     modules = list(DIST.glob("*.wasm"))
     if len(modules) != 1:
@@ -312,6 +322,7 @@ def main(args):
         # Probing an empty rustup installation should never start a download.
         os.environ["RUSTUP_AUTO_INSTALL"] = "0"
     if task not in ("docs", "credits", "review", "serve"):
+        use_cargo_bin()
         use_stable()
     if task == "doctor":
         doctor()
