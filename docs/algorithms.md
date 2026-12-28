@@ -156,8 +156,22 @@ After DP identifies reusable rows and columns, contiguous clean spans can be cop
 
    $`\displaystyle \text{stride} = \begin{cases} 1 & \text{if } \mathrm{guess\_range} = 0 \text{ or } \mathrm{max\_dirty\_run} \le 1 \\ \mathrm{clamp}(2 \cdot \mathrm{guess\_range},\ 1,\ \min(\mathrm{max\_dirty\_run} + 1,\ 16)) & \text{otherwise} \end{cases}`$
 
-   When a deadline is set and the result would be 1, a frame with at least 24 dirty rows or columns uses stride 4, so an interrupted frame is still covered evenly. Passes start at offset `0`, then bisect the remaining offsets so coarse scaffolding fills the entire frame early.
-3. **Interleaved sweeps:** Each pass evaluates its pending dirty rows and columns, marking them clean so later ones enjoy progressively tighter neighbor bounds. Without a deadline, the rows come first. With one, small groups of rows and columns take turns, and the next group comes from the direction with the larger share left. An interrupted frame is then equally sharp in both directions. Each group is spread over the whole picture.
+   Passes start at offset `0`, then bisect the remaining offsets so coarse scaffolding fills the entire frame early.
+3. **Interleaved sweeps:** Each pass evaluates its pending dirty rows and then its columns, marking them clean so later ones enjoy progressively tighter neighbor bounds.
+
+This order applies to frames without a deadline.
+
+### Importance order in frames with a deadline
+
+A frame with a deadline may not finish, so it calculates the most important lines first, as `addprices` and `newpositions` do in XaoS:
+
+- **Gap:** each run of dirty lines is bisected again and again. A line is worth the size of the gap that it closes. If nothing beyond a run is calculated, its last line comes first.
+- **Zooming in:** the worth is divided by 1 plus the distance in pixels that the line moved, so lines near the cursor come first. They hardly move, so a gap left there stays and grows, while other gaps leave the picture.
+- **Zooming out:** the worth is multiplied by that distance, because new parts appear at the edges.
+
+Rows and columns are calculated in small groups. The next group comes from the direction whose first line is worth more, so that unfinished pictures aren't stretched in one direction. The first group, and any after a tie, comes from the direction with the larger share left. Otherwise, one direction could wait forever if frames only have time for one group.
+
+XaoS decides for each direction whether the view zooms, from its outermost lines. After an unfinished frame these can be copies, and then the worths of rows and columns can't be compared. Here the scales of the two views decide.
 
 ### Solid guessing and neighbor-gated periodicity
 

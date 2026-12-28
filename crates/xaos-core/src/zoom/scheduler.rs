@@ -26,9 +26,8 @@
 
 //! Binary-subdivision interleaved scheduler powered by the persistent [`WorkerPool`].
 //!
-//! Always runs multithreaded + 4-wide SIMD even when many lines are dirty (eliminating the
-//! legacy single-threaded scalar priority-queue cliff) while still checking frame deadlines
-//! between passes and between row/column sweeps.
+//! Frames with a deadline calculate the most important lines first, as XaoS does, but in groups that
+//! run multithreaded + 4-wide SIMD, and check the deadline between groups.
 
 use crate::time::Instant;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -43,12 +42,39 @@ use super::rows::{
 };
 use super::{FrameStats, RenderPassCtx};
 
+/// Rows or columns that are calculated together.
+pub(super) struct LineGroup {
+    are_rows: bool,
+    /// Where the group ends in the queue. It starts where the one before it ends.
+    end: usize,
+}
+
+/// How the view moved along an axis since the last frame.
+#[derive(Clone, Copy)]
+pub(super) struct AxisMotion {
+    /// The center of the old view, seen from that of the new one.
+    pub old_center: f64,
+    /// The size of the old view divided by that of the new one, so more than 1 zooming in.
+    pub zoom: f64,
+}
+
+impl AxisMotion {
+    /// How far the line that is now at `coord` moved. This doesn't use the coordinates of the old
+    /// lines, because some of them are copies after an unfinished frame.
+    fn distance(self, coord: f64) -> f64 {
+        (self.old_center + coord * (self.zoom - 1.0)).abs()
+    }
+}
+
 /// Reusable scratch buffers for [`calculate_interleaved`] eliminating per-pass heap allocations.
 #[derive(Default)]
 pub(super) struct SchedulerScratch {
     pub sample_slab: Vec<FractalSample>,
-    pub pending_rows: Vec<usize>,
-    pub pending_cols: Vec<usize>,
+    /// The lines of all `groups`, one group after the other.
+    pub queue: Vec<usize>,
+    pub groups: Vec<LineGroup>,
+    pub row_prices: Vec<(f64, usize)>,
+    pub col_prices: Vec<(f64, usize)>,
     pub wanted_rows: Vec<bool>,
     pub row_neighbors: Vec<(usize, Option<usize>, Option<usize>)>,
     pub col_specs: Vec<ColSpec>,
@@ -85,34 +111,106 @@ fn rows_per_check(ctx: RenderPassCtx<'_>) -> usize {
     }
 }
 
-/// Collects every `stride`th line from `offset` that is still to be calculated, for groups of at
-/// most `most` lines. Each group is spread over the whole picture, so that no part of it gets
-/// sharp first. Returns the size of the groups.
-fn collect_pending(
+/// Lists the lines that are still to be calculated, the most important first, as `addprices` and
+/// `newpositions` do in XaoS. Unlike there, both directions always measure the zoom alike, so that
+/// their prices can be compared.
+///
+/// Each line gets a price: the size of the gap that it closes if each gap is bisected again and
+/// again. Zooming in, lines near the cursor are worth more. They hardly move, so a gap that is
+/// left there stays and grows, while others leave the picture. Zooming out, lines far from it are
+/// worth more, because that is where new parts appear. The prices are on a logarithmic scale.
+fn price_lines(
     needs_calc: &[bool],
-    offset: usize,
-    stride: usize,
-    most: usize,
-    out: &mut Vec<usize>,
-) -> usize {
-    let lines = || {
-        (offset..needs_calc.len())
-            .step_by(stride)
-            .filter(|&line| needs_calc[line])
-    };
-    let count = lines().count();
-    let groups = count.div_ceil(most.max(1)).max(1);
-    out.clear();
-    for first in 0..groups {
-        out.extend(lines().skip(first).step_by(groups));
+    coords: &[f64],
+    motion: AxisMotion,
+    out: &mut Vec<(f64, usize)>,
+) {
+    fn bisect(mut start: usize, end: usize, price: &mut impl FnMut(usize, usize)) {
+        while start < end {
+            let middle = start + (end - start) / 2;
+            price(middle, end);
+            bisect(start, middle, price);
+            start = middle + 1;
+        }
     }
-    count.div_ceil(groups).max(1)
+
+    out.clear();
+    let len = needs_calc.len();
+    let step = ((coords[len - 1] - coords[0]) / (len.max(2) - 1) as f64).abs();
+    let weight = |line: usize| {
+        let moved = motion.distance(coords[line]) / step;
+        if (motion.zoom - 1.0).abs() < 1e-9 {
+            1.0
+        } else if motion.zoom > 1.0 {
+            1.0 / (1.0 + moved)
+        } else {
+            moved
+        }
+    };
+    let mut start = 0;
+    while start < len {
+        if !needs_calc[start] {
+            start += 1;
+            continue;
+        }
+        let run = needs_calc[start..]
+            .iter()
+            .take_while(|&&needed| needed)
+            .count();
+        let mut end = start + run;
+        if end == len {
+            // Nothing closes the gap at the edge, so its last line comes first.
+            end -= 1;
+            out.push((f64::INFINITY, end));
+        }
+        bisect(start, end, &mut |line, next| {
+            let gap = (coords[next] - coords[line]).abs() / step;
+            // Rounding errors must not decide between gaps that are worth the same.
+            out.push((((gap * weight(line)).log2() * 64.0).round(), line));
+        });
+        start += run;
+    }
+    out.sort_unstable_by(|a, b| {
+        // Spread lines of the same price over the picture.
+        b.0.total_cmp(&a.0)
+            .then(a.1.reverse_bits().cmp(&b.1.reverse_bits()))
+    });
 }
 
-/// Whether a larger share of the rows than of the columns is still to be calculated.
-fn rows_are_behind(rows: &[bool], columns: &[bool]) -> bool {
-    let left = |lines: &[bool]| lines.iter().filter(|&&line| line).count();
-    left(rows) * columns.len() >= left(columns) * rows.len()
+/// Fills the queue from both price lists. The next group comes from the direction whose first line
+/// is worth more, so that rows and columns get equally dense by the deadline. Otherwise the copies
+/// that fill the gaps would stretch the unfinished picture in one direction.
+///
+/// The first group, and any after a tie, comes from the direction with the larger share left. A
+/// frame may only have time for one group, and one direction could always be worth more.
+fn queue_by_price(
+    (width, height): (usize, usize),
+    rows_at_once: usize,
+    cols_at_once: usize,
+    scratch: &mut SchedulerScratch,
+) {
+    let (mut rows, mut cols) = (&scratch.row_prices[..], &scratch.col_prices[..]);
+    while !rows.is_empty() || !cols.is_empty() {
+        let are_rows = match (rows.first(), cols.first()) {
+            (Some(row), Some(col)) if scratch.groups.is_empty() || row.0 == col.0 => {
+                rows.len() * width >= cols.len() * height
+            }
+            (Some(row), Some(col)) => row.0 > col.0,
+            (row, _) => row.is_some(),
+        };
+        let (lines, at_once) = if are_rows {
+            (&mut rows, rows_at_once)
+        } else {
+            (&mut cols, cols_at_once)
+        };
+        let (group, rest) = lines.split_at(at_once.min(lines.len()));
+        *lines = rest;
+        scratch.queue.extend(group.iter().map(|&(_, line)| line));
+        scratch.groups.push(LineGroup {
+            are_rows,
+            end: scratch.queue.len(),
+        });
+    }
 }
 
 /// Fewest rows worth sharing between threads.
@@ -321,8 +419,59 @@ fn calculate_aux_column_group(
     }
 }
 
-/// Evaluates all newly needed rows and columns in binary-subdivision stride order
-/// (`stride = 1` when `guess_range == 0` for exact zero-guessing frames).
+/// Fills the queue in passes over every `stride`th line, so that later passes find calculated lines
+/// close enough on both sides for solid guessing. Each pass has all its rows before its columns.
+fn queue_by_stride(
+    guess_range: usize,
+    x_plan: &AxisPlan,
+    y_plan: &AxisPlan,
+    scratch: &mut SchedulerScratch,
+) {
+    let max_dirty_run =
+        max_consecutive_true(&y_plan.needs_pixels).max(max_consecutive_true(&x_plan.needs_pixels));
+    let stride = if guess_range == 0 || max_dirty_run <= 1 {
+        1
+    } else {
+        (guess_range * 2).min(max_dirty_run + 1).clamp(1, 16)
+    };
+    let mut visited = [false; 16];
+    let mut order = [0usize; 16];
+    order[0] = 0;
+    visited[0] = true;
+    let mut count = 1usize;
+
+    while count < stride {
+        for i in 0..stride {
+            if !visited[i] {
+                let mut end = i;
+                while end < stride && !visited[end] {
+                    end += 1;
+                }
+                let mid = (end + i) / 2;
+                visited[mid] = true;
+                order[count] = mid;
+                count += 1;
+            }
+        }
+    }
+
+    for &offset in &order[..stride] {
+        for (are_rows, plan) in [(true, y_plan), (false, x_plan)] {
+            let lines = (offset..plan.len()).step_by(stride);
+            scratch
+                .queue
+                .extend(lines.filter(|&line| plan.needs_calc[line]));
+            let end = scratch.queue.len();
+            if end > scratch.groups.last().map_or(0, |group| group.end) {
+                scratch.groups.push(LineGroup { are_rows, end });
+            }
+        }
+    }
+}
+
+/// Evaluates all newly needed rows and columns: with a deadline the most important first, and
+/// otherwise in binary-subdivision stride order (`stride = 1` when `guess_range == 0` for exact
+/// zero-guessing frames).
 ///
 /// Returns `true` if `deadline` expired before finishing all rows and columns.
 #[allow(clippy::too_many_arguments)]
@@ -335,6 +484,8 @@ pub(super) fn calculate_interleaved(
     clean_xs: &mut Vec<usize>,
     clean_ys: &mut Vec<usize>,
     zoom_out_border_first: bool,
+    x_motion: AxisMotion,
+    y_motion: AxisMotion,
     deadline: Option<Instant>,
     scratch: &mut SchedulerScratch,
     stats: &mut FrameStats,
@@ -393,159 +544,197 @@ pub(super) fn calculate_interleaved(
         }
     }
 
-    let max_dirty_run =
-        max_consecutive_true(&y_plan.needs_pixels).max(max_consecutive_true(&x_plan.needs_pixels));
-    let mut stride = if ctx.guess_range == 0 || max_dirty_run <= 1 {
-        1
-    } else {
-        (ctx.guess_range * 2).min(max_dirty_run + 1).clamp(1, 16)
-    };
-    if deadline.is_some() && stride == 1 {
-        let dirty_rows = y_plan.needs_calc.iter().filter(|&&d| d).count();
-        let dirty_cols = x_plan.needs_calc.iter().filter(|&&d| d).count();
-        if dirty_rows >= 24 || dirty_cols >= 24 {
-            stride = 4;
-        }
-    }
-    let mut visited = [false; 16];
-    let mut order = [0usize; 16];
-    order[0] = 0;
-    visited[0] = true;
-    let mut count = 1usize;
-
-    while count < stride {
-        for i in 0..stride {
-            if !visited[i] {
-                let mut end = i;
-                while end < stride && !visited[end] {
-                    end += 1;
-                }
-                let mid = (end + i) / 2;
-                visited[mid] = true;
-                order[count] = mid;
-                count += 1;
-            }
-        }
-    }
-
-    let mut calculated = false;
-    for &offset in &order[..stride] {
-        let most_rows = deadline.map_or(height, |_| rows_per_check(ctx));
-        let most_cols = deadline.map_or(width, |_| cols_per_check(ctx));
-        let mut pending_rows = core::mem::take(&mut scratch.pending_rows);
-        let mut pending_cols = core::mem::take(&mut scratch.pending_cols);
-        let row_group = collect_pending(
+    scratch.queue.clear();
+    scratch.groups.clear();
+    if deadline.is_some() {
+        price_lines(
             &y_plan.needs_calc,
-            offset,
-            stride,
-            most_rows,
-            &mut pending_rows,
+            &y_plan.coords,
+            y_motion,
+            &mut scratch.row_prices,
         );
-        let col_group = collect_pending(
+        price_lines(
             &x_plan.needs_calc,
-            offset,
-            stride,
-            most_cols,
-            &mut pending_cols,
+            &x_plan.coords,
+            x_motion,
+            &mut scratch.col_prices,
         );
-        let mut row_groups = pending_rows.chunks(row_group).peekable();
-        let mut col_groups = pending_cols.chunks(col_group).peekable();
+        queue_by_price(
+            (width, height),
+            rows_per_check(ctx),
+            cols_per_check(ctx),
+            scratch,
+        );
+    } else {
+        queue_by_stride(ctx.guess_range, x_plan, y_plan, scratch);
+    }
 
-        // Take turns, so that rows and columns get equally dense by the deadline. Otherwise the
-        // copies that fill the gaps would stretch the unfinished picture in one direction.
-        let mut stopped = false;
-        while !stopped && (row_groups.peek().is_some() || col_groups.peek().is_some()) {
-            if ctx.is_cancelled()
-                || (calculated && is_late(deadline, clean_xs.len(), clean_ys.len()))
-            {
-                stopped = true;
-                break;
-            }
-            calculated = true;
-            let rows_next = col_groups.peek().is_none()
-                || (row_groups.peek().is_some()
-                    && (deadline.is_none()
-                        || rows_are_behind(&y_plan.needs_calc, &x_plan.needs_calc)));
-            if rows_next {
-                let rows = row_groups.next().expect("a group of rows is left");
-                if aux.is_active() {
-                    let wanted = &mut scratch.wanted_rows;
-                    calculate_aux_row_group(
-                        ctx, rows, samples, aux, x_plan, y_plan, clean_xs, wanted, stats,
-                    );
-                } else {
-                    stopped = calculate_rows_batch(
-                        ctx,
-                        rows,
-                        samples,
-                        x_plan,
-                        y_plan,
-                        clean_xs,
-                        clean_ys.len(),
-                        deadline,
-                        scratch,
-                        stats,
-                    );
-                }
-                rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
-            } else {
-                let columns = col_groups.next().expect("a group of columns is left");
-                if aux.is_active() {
-                    calculate_aux_column_group(ctx, columns, samples, aux, x_plan, y_plan, stats);
-                } else {
-                    stopped = calculate_columns_batch(
-                        ctx,
-                        columns,
-                        samples,
-                        x_plan,
-                        y_plan,
-                        clean_ys,
-                        clean_xs.len(),
-                        deadline,
-                        &mut scratch.sample_slab,
-                        &mut scratch.col_specs,
-                        stats,
-                    );
-                }
-                rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
-            }
+    let queue = core::mem::take(&mut scratch.queue);
+    let groups = core::mem::take(&mut scratch.groups);
+    let mut start = 0;
+    let mut stopped = false;
+    for group in &groups {
+        if ctx.is_cancelled() || (start > 0 && is_late(deadline, clean_xs.len(), clean_ys.len())) {
+            stopped = true;
+            break;
         }
-        scratch.pending_rows = pending_rows;
-        scratch.pending_cols = pending_cols;
+        let lines = &queue[start..group.end];
+        start = group.end;
+        if group.are_rows {
+            if aux.is_active() {
+                let wanted = &mut scratch.wanted_rows;
+                calculate_aux_row_group(
+                    ctx, lines, samples, aux, x_plan, y_plan, clean_xs, wanted, stats,
+                );
+            } else {
+                stopped = calculate_rows_batch(
+                    ctx,
+                    lines,
+                    samples,
+                    x_plan,
+                    y_plan,
+                    clean_xs,
+                    clean_ys.len(),
+                    deadline,
+                    scratch,
+                    stats,
+                );
+            }
+            rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
+        } else {
+            if aux.is_active() {
+                calculate_aux_column_group(ctx, lines, samples, aux, x_plan, y_plan, stats);
+            } else {
+                stopped = calculate_columns_batch(
+                    ctx,
+                    lines,
+                    samples,
+                    x_plan,
+                    y_plan,
+                    clean_ys,
+                    clean_xs.len(),
+                    deadline,
+                    &mut scratch.sample_slab,
+                    &mut scratch.col_specs,
+                    stats,
+                );
+            }
+            rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
+        }
         if stopped {
-            return true;
+            break;
         }
     }
-    false
+    scratch.queue = queue;
+    scratch.groups = groups;
+    stopped
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn groups_of_lines_cover_the_whole_picture() {
-        let mut needs_calc = vec![true; 100];
-        needs_calc[40] = false;
-        let mut lines = Vec::new();
-        let size = collect_pending(&needs_calc, 0, 1, 10, &mut lines);
-        assert!(size <= 10);
-        for group in lines.chunks(size) {
-            assert!(group[0] < 10 && group[group.len() - 1] >= 80, "{group:?}");
-        }
+    /// A picture of 101 lines that zoomed around line `cursor`, with every line but each tenth
+    /// left to calculate.
+    fn prices(cursor: f64, zoom: f64) -> Vec<(f64, usize)> {
+        let needs_calc: Vec<bool> = (0..101).map(|line| line % 10 != 0).collect();
+        let coords: Vec<f64> = (-50..=50).map(f64::from).collect();
+        // The line at the cursor stays where it is.
+        let old_center = (cursor - 50.0) * (1.0 - zoom);
+        let mut prices = Vec::new();
+        price_lines(
+            &needs_calc,
+            &coords,
+            AxisMotion { old_center, zoom },
+            &mut prices,
+        );
+        let mut lines: Vec<usize> = prices.iter().map(|&(_, line)| line).collect();
         lines.sort_unstable();
-        assert!(lines.iter().copied().eq((0..100).filter(|&line| line != 40)));
-
-        collect_pending(&needs_calc, 1, 4, 10, &mut lines);
-        assert!(lines.iter().all(|line| line % 4 == 1));
-        assert_eq!(lines.len(), 25);
+        assert!(lines
+            .iter()
+            .copied()
+            .eq((0..101).filter(|&line| needs_calc[line])));
+        prices
     }
 
     #[test]
-    fn the_direction_with_the_larger_share_left_is_next() {
-        let lines = |left: usize, all: usize| (0..all).map(|i| i < left).collect::<Vec<_>>();
-        assert!(rows_are_behind(&lines(30, 60), &lines(40, 100)));
-        assert!(!rows_are_behind(&lines(20, 60), &lines(40, 100)));
-        assert!(rows_are_behind(&lines(1, 60), &lines(0, 100)));
+    fn gaps_at_the_cursor_are_closed_first_when_zooming_in() {
+        let distance = |lines: &[(f64, usize)]| {
+            lines
+                .iter()
+                .map(|&(_, line)| line.abs_diff(35))
+                .sum::<usize>()
+                / lines.len()
+        };
+        let zooming_in = prices(35.0, 1.1);
+        assert_eq!(zooming_in[0].1, 35);
+        assert!(distance(&zooming_in[..20]) < distance(&zooming_in[70..]));
+        let zooming_out = prices(35.0, 0.9);
+        assert!(distance(&zooming_out[..20]) > distance(&zooming_out[70..]));
+    }
+
+    #[test]
+    fn a_view_that_does_not_zoom_closes_the_widest_gaps_first() {
+        let prices = prices(50.0, 1.0);
+        assert!(prices[..10].iter().all(|&(_, line)| line % 10 == 5));
+        assert!(prices.windows(2).all(|pair| pair[0].0 >= pair[1].0));
+        let on_the_left = prices[..10].iter().filter(|&&(_, line)| line < 50).count();
+        assert_eq!(on_the_left, 5);
+        assert!((8..=12).contains(&prices[..20].iter().filter(|p| p.1 < 50).count()));
+    }
+
+    #[test]
+    fn the_edge_comes_first_if_nothing_beyond_it_is_calculated() {
+        let coords: Vec<f64> = (0..8).map(f64::from).collect();
+        let motion = AxisMotion {
+            old_center: 0.0,
+            zoom: 1.0,
+        };
+        let mut prices = Vec::new();
+        price_lines(
+            &[false, false, true, true, true, true, true, true],
+            &coords,
+            motion,
+            &mut prices,
+        );
+        assert_eq!(prices[0].1, 7);
+        assert_eq!(prices.len(), 6);
+    }
+
+    #[test]
+    fn rows_and_columns_with_equal_gaps_take_turns() {
+        let mut scratch = SchedulerScratch::default();
+        scratch.row_prices = prices(50.0, 1.0);
+        scratch.col_prices = scratch.row_prices.clone();
+        queue_by_price((101, 101), 5, 5, &mut scratch);
+        assert_eq!(scratch.queue.len(), 180);
+        let mut ahead = 0i32;
+        for group in &scratch.groups {
+            ahead += if group.are_rows { 1 } else { -1 };
+            assert!(ahead.abs() <= 1, "one direction is {ahead} groups ahead");
+        }
+        assert_eq!(ahead, 0);
+    }
+
+    /// A frame may only have time for its first group.
+    #[test]
+    fn the_direction_with_more_left_goes_first_if_both_miss_their_edge() {
+        let edge = |left: usize| {
+            let coords: Vec<f64> = (0..100).map(f64::from).collect();
+            let needs_calc: Vec<bool> = (0..100).map(|line| line >= 100 - left).collect();
+            let mut prices = Vec::new();
+            let motion = AxisMotion {
+                old_center: 0.0,
+                zoom: 0.9,
+            };
+            price_lines(&needs_calc, &coords, motion, &mut prices);
+            prices
+        };
+        for (rows, cols) in [(5, 40), (40, 5)] {
+            let mut scratch = SchedulerScratch::default();
+            (scratch.row_prices, scratch.col_prices) = (edge(rows), edge(cols));
+            queue_by_price((100, 100), 8, 8, &mut scratch);
+            assert_eq!(scratch.groups[0].are_rows, rows > cols);
+        }
     }
 }

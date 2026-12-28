@@ -86,7 +86,7 @@ use keyframe::KeyframeCache;
 use orbit_worker::{compute_best_reference_orbit, OrbitJob, OrbitWorker};
 use refine::refine_interior_pixels;
 use rows::calculate_aux_rows;
-use scheduler::{calculate_interleaved, SchedulerScratch};
+use scheduler::{calculate_interleaved, AxisMotion, SchedulerScratch};
 use transfer::{
     apply_column_symmetry, apply_row_symmetry, build_horizontal_copy_spans, copy_reused,
     copy_reused_with_aux, fill_uncalculated_gaps, CopySpan, GapFillSpan,
@@ -1743,8 +1743,6 @@ impl ZoomEngine {
             evaluator: &evaluator,
             cancel,
         };
-        let zoom_out_border_first = y_mode == InterpolationMode::ZoomOut;
-
         let deadline = time_budget.map(|b| Instant::now() + b);
         stats.incomplete = calculate_interleaved(
             ctx,
@@ -1754,7 +1752,15 @@ impl ZoomEngine {
             &mut self.y_plan,
             &mut self.clean_xs,
             &mut self.clean_ys,
-            zoom_out_border_first,
+            y_mode == InterpolationMode::ZoomOut,
+            AxisMotion {
+                old_center: shift_x,
+                zoom: self.prev_half_width / rect.half_width,
+            },
+            AxisMotion {
+                old_center: shift_y,
+                zoom: self.prev_half_height / rect.half_height,
+            },
             deadline,
             &mut self.scheduler_scratch,
             &mut stats,
