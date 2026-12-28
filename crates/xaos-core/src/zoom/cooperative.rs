@@ -145,8 +145,13 @@ impl ZoomEngine {
         } else {
             // Request a replacement only after finishing this pass. Otherwise every
             // arriving reference restarts a slow reset at its first row.
-            if let Some(deepest) = progress.exhaustion.take() {
-                self.request_deeper_orbit(&rect, deepest);
+            // As in `render_full_with_retry`, two more orbits must do.
+            match progress.exhaustion.take() {
+                Some(deepest) if self.orbit_retries < 2 => {
+                    self.orbit_retries += 1;
+                    self.request_deeper_orbit(&rect, deepest);
+                }
+                _ => self.orbit_retries = 0,
             }
             self.cooperative_reset = None;
             self.needs_full_reset = false;

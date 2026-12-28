@@ -566,7 +566,7 @@ To locate a deep, long-lived reference orbit:
 1. Evaluate the viewport center orbit; if it does not escape, keep it.
 2. Otherwise, probe a $9 \times 9$ grid spanning `±0.85` half-extents (rotated by the viewport angle) via perturbation, then, if the best candidate still escapes, refine with a local $5 \times 5$ grid spanning `±0.2` half-extents around it.
 
-A pixel marks the current reference orbit **exhausted** when it hits `ref_idx == ref_max` or satisfies `iter >= ref_max + max(ref_max / 4, 32)` on an escaped orbit, recording the deepest candidate offset to seed the next orbit. Interactive frames hand that point to a background computation and keep drawing with the current orbit. Settled frames recompute and retry, up to 3 times. Direct full resets don't track exhaustion, so a later pass has to find it.
+A pixel marks the current reference orbit **exhausted** when it hits `ref_idx == ref_max` or satisfies `iter >= ref_max + max(ref_max / 4, 32)` on an escaped orbit, recording the deepest candidate offset to seed the next orbit. Interactive frames hand that point to a background computation and keep drawing with the current orbit. Settled frames recompute and retry, up to 3 times. The last picture then stands, because more redraws of the same view would try the same orbits. Direct full resets don't track exhaustion, so a later pass has to find it.
 
 Once the reference passes a formula-specific magnitude far outside the set, its last steps use plain `f64`.
 

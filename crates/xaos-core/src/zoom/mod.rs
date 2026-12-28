@@ -232,6 +232,8 @@ pub struct ZoomEngine {
     newer_view_waiting: Option<Arc<AtomicBool>>,
     gave_way: bool,
     prev_ref_exhausted: bool,
+    /// How often in a row a cooperative reset was drawn again for a longer orbit.
+    orbit_retries: u8,
     prev_orbit_degraded: bool,
     force_perturbation: bool,
     exact_rotation_rad: f64,
@@ -316,6 +318,7 @@ impl ZoomEngine {
             newer_view_waiting: None,
             gave_way: false,
             prev_ref_exhausted: false,
+            orbit_retries: 0,
             prev_orbit_degraded: false,
             force_perturbation: false,
             exact_rotation_rad: 0.0,
@@ -1129,6 +1132,7 @@ impl ZoomEngine {
     /// Calculates every pixel, by tracing boundaries or, if the coloring needs auxiliary data
     /// or the formula has islands that tracing would fill over, one by one. If the reference
     /// orbit was too short for a pixel, starts over with an orbit at that pixel, up to twice.
+    /// The last picture stands, whether that was enough or not.
     /// With `recompute_first`, the first orbit is replaced too.
     #[allow(clippy::too_many_arguments)]
     fn render_full_with_retry(
@@ -1251,8 +1255,10 @@ impl ZoomEngine {
 
             match tracker.take() {
                 Some(offset) if attempt < 2 => orbit_offset = offset,
-                deeper_pixel => {
-                    self.prev_ref_exhausted = deeper_pixel.is_some();
+                _ => {
+                    // If a pixel still needs a longer orbit, another redraw of this view would
+                    // end the same way, so keep the picture. A later view tries again.
+                    self.prev_ref_exhausted = false;
                     break;
                 }
             }

@@ -2325,6 +2325,39 @@ fn a_redraw_that_gives_way_keeps_the_old_picture() {
     }
 }
 
+/// Some pixels of this view need a longer orbit than any that is tried. That must not lead to
+/// one redraw after another.
+#[test]
+fn a_view_without_a_long_enough_orbit_is_not_redrawn_forever() {
+    let (w, h) = (128usize, 96usize);
+    let center = |s: &str| BigFixed::from_decimal_str(s, 4).unwrap();
+    let view = Viewport::at_high_precision(
+        center("-0.6621139213014425546826073"),
+        center("-0.3493092222267224621657082"),
+        2e-14,
+    );
+    let rect = view.complex_rect(w, h);
+    let new_engine = || {
+        let config = mandelbrot(3_277, 4.0, false);
+        ZoomEngine::new(w, h, config, TrueColorPalette::xaos_default())
+    };
+
+    let mut engine = new_engine();
+    engine.render_frame(rect.clone(), None);
+    assert!(engine.cached_orbit.as_ref().unwrap().escaped);
+    assert!(!engine.has_pending_work());
+
+    // In the browser, longer orbits come from the orbit worker.
+    let mut engine = new_engine();
+    let mut pictures = 0;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while pictures == 0 || engine.has_pending_work() {
+        assert!(pictures < 6 && Instant::now() < deadline, "{pictures} pictures");
+        let stats = engine.render_frame_cooperative(rect.clone(), Duration::from_secs(5), None);
+        pictures += usize::from(!stats.incomplete && stats.rows_calculated == h);
+    }
+}
+
 /// Another thread cancels at different moments of the frame. The next frame must be the same as
 /// that of an engine that never saw the cancelled one.
 #[test]

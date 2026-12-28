@@ -390,7 +390,7 @@ The worker catches a panic during a frame, replaces its `RenderState` and report
 - `take_latest_frame` renders synchronously, once per animation frame, under a `12 ms` budget.
 - Resets evaluate exact rows and can span several frames. They skip boundary tracing, symmetry and keyframe recording. An unfinished reset returns a frame with an empty `rgba` buffer, which means "keep the previous image".
 - New camera positions wait until a running reset finishes. An interrupt, resize, explicit iteration change or hard invalidation abandons it between slices. Nothing can cancel a slice that has started.
-- Reference-orbit exhaustion always uses the deferred job, never a synchronous retry.
+- Reference-orbit exhaustion always uses the deferred job, never a synchronous retry. It redraws a view at most twice (`orbit_retries`).
 
 ### `OrbitWorker` thread
 
