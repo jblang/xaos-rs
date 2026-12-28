@@ -1565,6 +1565,8 @@ impl ZoomEngine {
         if self.has_valid_frame
             && !stats.used_keyframe_cache
             && !self.needs_better_frame()
+            // This path keeps the old position, so the view would never count as being at rest.
+            && !self.refine_again
             && stats.rows_calculated == 0
             && stats.cols_calculated == 0
             && mirrored_rows == 0

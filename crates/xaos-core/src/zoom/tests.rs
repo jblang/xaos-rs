@@ -498,14 +498,18 @@ fn a_view_that_moves_during_a_refinement_is_refined_completely() {
             engine.render_frame(view(frame), None);
         }
 
+        // The last movement is too small to need new rows or columns.
+        let mut rest = view(6);
+        rest.half_width *= 1.0 + 1e-12;
+        rest.half_height *= 1.0 + 1e-12;
         let frames = (1..100).find(|_| {
-            engine.render_frame(view(6), rest_budget);
+            engine.render_frame(rest.clone(), rest_budget);
             !engine.has_pending_work()
         });
         assert!(frames.is_some(), "the refinement never ends");
 
         let exact = MandelbrotEvaluator::new(mandelbrot(new_limit, 4.0, false), 0.0);
-        let (x0, y0) = (view(6).origin_x.to_f64(), view(6).origin_y.to_f64());
+        let (x0, y0) = (rest.origin_x.to_f64(), rest.origin_y.to_f64());
         for (i, sample) in engine.samples().iter().enumerate() {
             let x = x0 + engine.x_plan().coords[i % width];
             let y = y0 + engine.y_plan().coords[i / width];
