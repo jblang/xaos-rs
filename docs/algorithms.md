@@ -96,6 +96,8 @@ Given sorted previous-frame coordinates `old_coords[0..size]` (shifted relative 
    - **Reuse** old line $k$ at new slot $i$: squared positional error cost $(p_k - q_i)^2$.
    - **Calculate fresh** at new slot $i$: constant penalty `FRESH_CALC_COST` $`= 128^2 = 16\,384`$.
 
+Of several old lines with the same coordinate, only the first can be reused. The others are copies made by [gap filling](#nearest-neighbor-gap-filling), and reusing them would leave the copies in the picture after the zoom stops. XaoS has the same rule, but compares the quantized positions and keeps the last line.
+
 Thus, reusing a previous line is strictly cheaper whenever its distance to the ideal pixel coordinate is less than 2 pixels; beyond that threshold, computing a fresh line is optimal.
 
 ### Sliding-window forward pass
@@ -205,7 +207,7 @@ If an interactive deadline interrupts rendering before every dirty line finishes
 
 1. Each dirty column run `[run_start, run_end)` between clean neighbors `lx` and `rx` splits at the coordinate midpoint $0.5 \cdot (c_{lx} + c_{rx})$; the left half copies from `lx` and the right half from `rx` (edge runs copy from their single neighbor).
 2. Each dirty row run copies from whichever adjacent clean row (`uy` or `dy`) is closer in coordinate space.
-3. The filled line's recorded coordinate is updated to the **copied source coordinate**, keeping the next frame's DP error model exact. If no clean source exists anywhere on an axis, a full reset is requested.
+3. The filled line's recorded coordinate is updated to the **copied source coordinate**, keeping the next frame's DP error model exact. The equal coordinates also mark the line as a copy, so the next frame calculates it unless it is interrupted again. If no clean source exists anywhere on an axis, a full reset is requested.
 
 For the dual stack batch queues, horizontal row tiling, coalesced span copying, and column-major stripe buffers used to execute this schedule efficiently, see [cache locality and memory bandwidth](architecture.md#cache-locality-and-memory-bandwidth).
 

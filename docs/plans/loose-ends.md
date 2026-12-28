@@ -1,11 +1,11 @@
 # Loose ends
 
 - **Date:** 2026-12-22
-- **Status:** Open (1, 2, 8, 9, 11, 12, 20, 25 and 26 are done, 7 and 10 moved to the [browser plan](browser-platform.md#remaining-work))
+- **Status:** Open (1, 2, 8, 9, 11, 12, 20, 25, 26 and 28 are done, 7 and 10 moved to the [browser plan](browser-platform.md#remaining-work))
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), and 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md).
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md), and 28 on 2026-12-28, from a report by the co-maintainer.
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -36,6 +36,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [25](#25-a-test-depends-on-the-speed-of-the-computer) | A test depends on the speed of the computer | Tooling | Fixed 2026-12-25 |
 | [26](#26-the-browser-studio-hasnt-been-tried-since-the-code-reduction) | The browser studio hasn't been tried since the code reduction | Manual check | Done 2026-12-26 |
 | [27](#27-some-controls-still-move-the-view-while-a-script-runs) | Some controls still move the view while a script runs | Bug | Read in code |
+| [28](#28-a-zoom-can-stop-before-the-picture-is-finished) | A zoom can stop before the picture is finished | Bug | Fixed 2026-12-28, not tried on the computer that showed it |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -301,3 +302,17 @@ Opening a file is fine, because `show_position` stops the script first.
 **Suggested fix:** block the commands in `is_zoom_control_command`, and turn off the coordinate fields and history while a script runs. Choosing a bookmark opens another scene, so let it stop the script, as opening a file does. Extend `zoom_control_commands_are_classified_for_playback_gating`.
 
 **To consider:** settings that aren't part of the view, such as formula, palette and iterations, stay available today. The maintainer thinks they probably should, but hasn't decided. Changing colors during a tutorial is harmless. Changing the formula is more doubtful, because the script's view may then show nothing useful.
+
+## 28. A zoom can stop before the picture is finished
+
+**Fixed 2026-12-28.** `plan_axis_approximation` in [zoom/dp.rs](../../crates/xaos-core/src/zoom/dp.rs) reuses only one of several old lines with the same coordinate. `planning_reuses_only_one_of_several_lines_at_the_same_place` and `a_zoom_with_interrupted_frames_settles_without_copied_lines` failed before the change and pass after it.
+
+**Reported:** the co-maintainer saw on Linux that calculation stops before every detail is final, for example in the `0Rfel1` and `Mand9` scenes. The maintainer couldn't reproduce it on a Mac. In the co-maintainer's screenshot, 47 of 889 neighboring pairs of columns and 9 of 267 pairs of rows in the picture are identical.
+
+**Cause:** when a frame runs out of its 20 ms, gap filling copies finished lines into the unfinished ones, along with their coordinates. The next frame took these copies for finished lines, because they were less than 2 pixels from their place. Nothing was left to calculate, so the copies stayed. XaoS avoids this in `mkrealloc_table`, which skips an old line if the next one has the same position (`pos[p] != pos[p + 1]`). The port lacked that check. It depends on the speed of the computer and the size of the window, not on the system.
+
+**Measured:** a simulated zoom of 60 frames into and out of both scenes at 894×700 pixels, with budgets of 1 s, 2 ms and 0.3 ms. Before the change, up to 549 columns and 356 rows of `Mand9` were still copies after the settled pass. In `0Rfel1` it was up to 543 columns and 354 rows, and 42 columns and 8 rows when only 10 of the 60 frames were interrupted. After it, no copies were left in any of the 24 runs. The 800×600 zoom benchmark stayed at 0.38–0.42 ms per frame zooming in and 0.34–0.36 ms zooming out, in four runs each.
+
+**Follow-up, same day:** `SessionController::step_frame` didn't move the view while the last frame was unfinished. Finishing now takes longer on slow computers, so a zoom would have stuttered: in a simulated studio loop with a budget of 1 ms, only 27 of 45 steps got through. The condition is gone, and 44 of 45 get through, as before the fix. The studio still lets at most two frames wait. `an_unfinished_frame_does_not_hold_up_the_zoom` covers it.
+
+**Check:** on the computer that showed the problem, open `0Rfel1` and `Mand9`, zoom in and out for a few seconds and let go. The picture should sharpen until no doubled lines are left.

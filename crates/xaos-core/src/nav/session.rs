@@ -622,36 +622,22 @@ impl SessionController {
 
         let step_dt = dt_secs.clamp(0.0, 1.0 / 60.0);
         let mut auto_zoom_finished = false;
-        let mut moved = if !self.last_stats.incomplete {
-            if let Some(target) = self.auto_zoom.clone() {
-                if let Some(scale_factor) = self.kinematics.step(true, false, step_dt) {
-                    if let Some(target_span) = target.target_span {
-                        if self.state.viewport.span_x * scale_factor <= target_span {
-                            let clamped_scale =
-                                (target_span / self.state.viewport.span_x).clamp(0.01, 1.0);
-                            self.state.viewport.zoom_toward_target(
-                                &target.x,
-                                &target.y,
-                                clamped_scale,
-                            );
-                            let target_frac = BigFixed::required_frac_limbs(target_span);
-                            self.state.viewport.center_x = target.x.with_precision(target_frac);
-                            self.state.viewport.center_y = target.y.with_precision(target_frac);
-                            self.kinematics.stop();
-                            auto_zoom_finished = true;
-                            true
-                        } else {
-                            self.state.viewport.zoom_toward_target(
-                                &target.x,
-                                &target.y,
-                                scale_factor,
-                            );
-                            true
-                        }
-                    } else if self.state.viewport.span_x <= Viewport::MIN_SPAN {
+        // An unfinished frame must not hold up the zoom. The caller limits how many frames wait.
+        let mut moved = if let Some(target) = self.auto_zoom.clone() {
+            if let Some(scale_factor) = self.kinematics.step(true, false, step_dt) {
+                if let Some(target_span) = target.target_span {
+                    if self.state.viewport.span_x * scale_factor <= target_span {
+                        let clamped_scale =
+                            (target_span / self.state.viewport.span_x).clamp(0.01, 1.0);
+                        self.state
+                            .viewport
+                            .zoom_toward_target(&target.x, &target.y, clamped_scale);
+                        let target_frac = BigFixed::required_frac_limbs(target_span);
+                        self.state.viewport.center_x = target.x.with_precision(target_frac);
+                        self.state.viewport.center_y = target.y.with_precision(target_frac);
                         self.kinematics.stop();
                         auto_zoom_finished = true;
-                        false
+                        true
                     } else {
                         self.state.viewport.zoom_toward_target(
                             &target.x,
@@ -660,47 +646,54 @@ impl SessionController {
                         );
                         true
                     }
-                } else {
+                } else if self.state.viewport.span_x <= Viewport::MIN_SPAN {
+                    self.kinematics.stop();
+                    auto_zoom_finished = true;
                     false
-                }
-            } else if self.state.navigation.fixed_step_zoom && (zoom_in ^ zoom_out) {
-                let f = self.state.navigation.fixed_step_factor.clamp(0.5, 0.995);
-                let scale_factor = if zoom_in { f } else { 1.0 / f };
-                let (dx, dy) = focus_px
-                    .filter(|_| width > 0 && height > 0)
-                    .map(|(mx, my)| {
-                        let (vx, vy) = self.state.viewport.pixel_offset(mx, my, width, height);
-                        self.rotate_screen_offset(vx, vy)
-                    })
-                    .unwrap_or((0.0, 0.0));
-                self.state.viewport.zoom_toward_offset(dx, dy, scale_factor);
-                true
-            } else if let Some(scale_factor) = self.kinematics.step(zoom_in, zoom_out, step_dt) {
-                let (dx, dy) = focus_px
-                    .filter(|_| width > 0 && height > 0)
-                    .map(|(mx, my)| {
-                        let (vx, vy) = self.state.viewport.pixel_offset(mx, my, width, height);
-                        self.rotate_screen_offset(vx, vy)
-                    })
-                    .unwrap_or((0.0, 0.0));
-                self.state.viewport.zoom_toward_offset(dx, dy, scale_factor);
-                true
-            } else if self.autopilot.is_enabled() {
-                let rot_angle = if self.state.filters.uses_exact_rotation() {
-                    self.state.filters.effective_rotation_rad()
                 } else {
-                    0.0
-                };
-                self.autopilot.step_viewport_rotated(
-                    &mut self.state.viewport,
-                    width,
-                    height,
-                    step_dt,
-                    rot_angle,
-                )
+                    self.state
+                        .viewport
+                        .zoom_toward_target(&target.x, &target.y, scale_factor);
+                    true
+                }
             } else {
                 false
             }
+        } else if self.state.navigation.fixed_step_zoom && (zoom_in ^ zoom_out) {
+            let f = self.state.navigation.fixed_step_factor.clamp(0.5, 0.995);
+            let scale_factor = if zoom_in { f } else { 1.0 / f };
+            let (dx, dy) = focus_px
+                .filter(|_| width > 0 && height > 0)
+                .map(|(mx, my)| {
+                    let (vx, vy) = self.state.viewport.pixel_offset(mx, my, width, height);
+                    self.rotate_screen_offset(vx, vy)
+                })
+                .unwrap_or((0.0, 0.0));
+            self.state.viewport.zoom_toward_offset(dx, dy, scale_factor);
+            true
+        } else if let Some(scale_factor) = self.kinematics.step(zoom_in, zoom_out, step_dt) {
+            let (dx, dy) = focus_px
+                .filter(|_| width > 0 && height > 0)
+                .map(|(mx, my)| {
+                    let (vx, vy) = self.state.viewport.pixel_offset(mx, my, width, height);
+                    self.rotate_screen_offset(vx, vy)
+                })
+                .unwrap_or((0.0, 0.0));
+            self.state.viewport.zoom_toward_offset(dx, dy, scale_factor);
+            true
+        } else if self.autopilot.is_enabled() {
+            let rot_angle = if self.state.filters.uses_exact_rotation() {
+                self.state.filters.effective_rotation_rad()
+            } else {
+                0.0
+            };
+            self.autopilot.step_viewport_rotated(
+                &mut self.state.viewport,
+                width,
+                height,
+                step_dt,
+                rot_angle,
+            )
         } else {
             false
         };
@@ -1929,6 +1922,22 @@ impl SessionController {
 mod tests {
     use super::*;
     use crate::viewport::parse_zoom_target;
+
+    #[test]
+    fn an_unfinished_frame_does_not_hold_up_the_zoom() {
+        let mut session = SessionController::new();
+        let unfinished = FrameStats {
+            incomplete: true,
+            ..FrameStats::default()
+        };
+        session.record_frame_stats(unfinished, 20.0);
+        let span = session.viewport().span_x;
+        // The zoom needs a moment to pick up speed.
+        for _ in 0..5 {
+            session.step_frame(true, false, Some((50.0, 50.0)), 100, 100, 1.0 / 60.0);
+        }
+        assert!(session.viewport().span_x < span);
+    }
 
     #[test]
     fn session_pan_and_scroll_zoom_preserve_deep_bigfixed_precision() {

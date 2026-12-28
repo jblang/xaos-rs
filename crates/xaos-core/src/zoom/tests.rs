@@ -404,6 +404,74 @@ fn interrupted_render_and_gap_fill_leave_no_dirty_slots() {
 }
 
 #[test]
+fn planning_reuses_only_one_of_several_lines_at_the_same_place() {
+    let size = 16;
+    // Lines 4 to 6 and 11 to 12 were filled in with copies of 3 and 10.
+    let old: Vec<f64> = [0, 1, 2, 3, 3, 3, 3, 7, 8, 9, 10, 10, 10, 13, 14, 15]
+        .map(f64::from)
+        .to_vec();
+    let mut plan = AxisPlan::with_len(size);
+    let mut workspace = DpWorkspace::default();
+    plan_axis_approximation(&old, &mut plan, 0.0, size as f64, None, &mut workspace);
+
+    let fresh: Vec<usize> = (0..size).filter(|&i| plan.needs_calc[i]).collect();
+    assert_eq!(fresh, [4, 5, 6, 11, 12]);
+    for i in 0..size {
+        assert_eq!(plan.coords[i], i as f64);
+        if !plan.needs_calc[i] {
+            assert_eq!(old[plan.source_index[i]], plan.coords[i]);
+        }
+    }
+}
+
+#[test]
+fn a_zoom_with_interrupted_frames_settles_without_copied_lines() {
+    let (width, height) = (200, 150);
+    let budget = Some(Duration::ZERO);
+    let config = mandelbrot(200, 4.0, false);
+    let exact = MandelbrotEvaluator::new(config, 0.0);
+    // The second one needs auxiliary data, which has its own scheduler.
+    for out_mode in [OutColorMode::Iter, OutColorMode::Potential] {
+        for factor in [0.97, 1.03] {
+            let palette = TrueColorPalette::xaos_default();
+            let mut engine = ZoomEngine::new(width, height, config, palette);
+            engine.set_coloring(coloring(out_mode, InColorMode::Zero));
+            engine.set_solid_guess_range(0);
+            let mut viewport = Viewport::mandelbrot_default();
+            engine.render_frame(viewport.complex_rect(width, height), None);
+
+            let mut interrupted = 0;
+            for _ in 0..20 {
+                viewport.zoom_toward(-0.743643887037151, 0.13182590420533, factor);
+                let stats = engine.render_frame(viewport.complex_rect(width, height), budget);
+                interrupted += usize::from(stats.incomplete);
+            }
+            assert!(interrupted > 0);
+
+            // The view rests. As in the studio, the slices go on until one is complete. They need
+            // some time, because a pass without any stops before its first line.
+            let rect = viewport.complex_rect(width, height);
+            let slice = Some(Duration::from_millis(1));
+            let slices =
+                (1..=width + height).find(|_| !engine.render_frame(rect.clone(), slice).incomplete);
+            assert!(slices.is_some(), "the slices never finish");
+
+            for coords in [&engine.x_plan().coords, &engine.y_plan().coords] {
+                let copies = coords.windows(2).filter(|w| w[0] >= w[1]).count();
+                assert_eq!(copies, 0, "zoom by {factor}");
+            }
+            engine.render_frame(rect.clone(), None);
+            let (x0, y0) = (rect.origin_x.to_f64(), rect.origin_y.to_f64());
+            for (i, sample) in engine.samples().iter().enumerate() {
+                let x = x0 + engine.x_plan().coords[i % width];
+                let y = y0 + engine.y_plan().coords[i / width];
+                assert_eq!(sample.iter, exact.evaluate_sample(x, y, false).iter);
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore] // Run explicitly with `cargo test --release -- --ignored --nocapture`
 fn benchmark_800x600_zoom_and_perturbation() {
     let palette = TrueColorPalette::xaos_default();
