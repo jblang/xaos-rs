@@ -225,6 +225,8 @@ pub struct ToolStepResult {
 pub struct CanvasTools {
     dragging_pan: bool,
     pan_with_primary: bool,
+    /// Left and right held together pan like the middle button, as in XaoS.
+    pan_with_both: bool,
     zoom_in_held: bool,
     zoom_out_held: bool,
     rotating_last_angle: Option<f64>,
@@ -285,6 +287,7 @@ impl CanvasTools {
         if input_blocked {
             self.dragging_pan = false;
             self.pan_with_primary = false;
+            self.pan_with_both = false;
             self.zoom_in_held = false;
             self.zoom_out_held = false;
             self.rotating_last_angle = None;
@@ -496,9 +499,36 @@ impl CanvasTools {
             && !modifiers.shift
             && !modifiers.alt
             && self.rotating_last_angle.is_none();
-        if middle_pressed && response.hovered() {
+        let both_down = primary_down && secondary_down;
+        let can_both_pan = !reserve_primary_click
+            && self.zoom_box.is_none()
+            && !primary_consumed
+            && !modifiers.shift
+            && !modifiers.alt
+            && self.rotating_last_angle.is_none();
+        if both_down
+            && (primary_pressed || secondary_pressed)
+            && can_both_pan
+            && response.hovered()
+        {
             self.dragging_pan = true;
             self.pan_with_primary = false;
+            self.pan_with_both = true;
+            // The button that went down first already zooms a little. Stop that, and keep its undo
+            // step open so that both are undone together.
+            session.pan_by_pixels(0.0, 0.0, fb_w, fb_h);
+            if self.active_gesture == Some("Scroll Zoom") {
+                session.end_gesture();
+                self.active_gesture = None;
+            }
+            if self.active_gesture.is_none() {
+                session.begin_gesture("Pan");
+            }
+            self.active_gesture = Some("Pan");
+        } else if middle_pressed && response.hovered() {
+            self.dragging_pan = true;
+            self.pan_with_primary = false;
+            self.pan_with_both = false;
             if self.active_gesture != Some("Pan") {
                 if self.active_gesture.is_some() {
                     session.end_gesture();
@@ -509,6 +539,7 @@ impl CanvasTools {
         } else if primary_pressed && can_primary_pan && response.hovered() {
             self.dragging_pan = true;
             self.pan_with_primary = true;
+            self.pan_with_both = false;
             primary_consumed = true;
             if self.active_gesture != Some("Pan") {
                 if self.active_gesture.is_some() {
@@ -518,18 +549,30 @@ impl CanvasTools {
                 self.active_gesture = Some("Pan");
             }
         }
-        let pan_held = if self.pan_with_primary {
+        let pan_held = if self.pan_with_both {
+            both_down
+        } else if self.pan_with_primary {
             primary_down && can_primary_pan
         } else {
             middle_down
         };
-        if !pan_held {
+        if self.pan_with_both && !both_down && (primary_down || secondary_down) {
+            // The button that is still held takes over, so that lifting and pressing one finger
+            // switches between zooming and panning. It all stays one undo step.
+            self.pan_with_both = false;
+            self.pan_with_primary = primary_down && can_primary_pan;
+            self.dragging_pan = self.pan_with_primary;
+            self.zoom_in_held = primary_down && !self.dragging_pan;
+            self.zoom_out_held = secondary_down;
+            self.active_gesture = Some(if self.dragging_pan { "Pan" } else { "Zoom" });
+        } else if !pan_held {
             if self.dragging_pan && self.active_gesture == Some("Pan") {
                 self.active_gesture = None;
                 session.end_gesture();
             }
             self.dragging_pan = false;
             self.pan_with_primary = false;
+            self.pan_with_both = false;
         }
         if self.dragging_pan && delta != Vec2::ZERO {
             session.pan_by_pixels(
@@ -608,6 +651,7 @@ impl CanvasTools {
 
         // XaoS classic continuous hold-to-zoom (disabled while Zoom Box, Alt-rotate, or left_drag_pan is active).
         let can_classic_zoom = self.zoom_box.is_none()
+            && !self.pan_with_both
             && !primary_consumed
             && !modifiers.shift
             && !modifiers.alt
@@ -1024,6 +1068,77 @@ mod tests {
             let start = point(&studio.2, moved);
             scroll(&mut studio, &[0], line, 1.0, 180, moved);
             assert!(distance(point(&studio.2, moved), start) < 1e-9, "follow: {follow}");
+        }
+    }
+
+    #[test]
+    fn left_and_right_switch_between_zooming_and_panning() {
+        use egui::PointerButton::{Primary, Secondary};
+        for (first, second) in [(Primary, Secondary), (Secondary, Primary)] {
+            let ctx = egui::Context::default();
+            let mut tools = CanvasTools::new();
+            let mut session = SessionController::new();
+            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+            let overlay_ctx = CanvasOverlayContext::headless(
+                CanvasRect::new(0.0, 0.0, 800.0, 600.0), (800, 600), 1.0, false, "en-US",
+            );
+            let mut frame = |session: &mut SessionController, at: Pos2, change| {
+                let mut events = vec![egui::Event::PointerMoved(at)];
+                if let Some((button, pressed)) = change {
+                    let modifiers = egui::Modifiers::NONE;
+                    events.push(egui::Event::PointerButton { pos: at, button, pressed, modifiers });
+                }
+                let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+                crate::gui::test_frame(&ctx, input, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let id = egui::Id::unique("pan_canvas");
+                        let response = ui.interact(rect, id, egui::Sense::click_and_drag());
+                        tools.handle_input(
+                            &ctx, rect, &response, &overlay_ctx, session, 1.0 / 60.0, false,
+                            false, false,
+                        );
+                    });
+                });
+                (session.viewport().span_x, session.viewport().center_x.to_f64())
+            };
+
+            let to = Pos2::new(300.0, 300.0);
+            let start = frame(&mut session, POINTER, None);
+            frame(&mut session, POINTER, None);
+            frame(&mut session, POINTER, Some((first, true)));
+            let (span, center) = frame(&mut session, POINTER, Some((second, true)));
+            let panned = frame(&mut session, to, None);
+            assert_eq!(panned.0, span);
+            // The picture follows the mouse: 100 of 800 pixels to the right.
+            let moved = session.viewport().complex_rect(800, 600).width() / 8.0;
+            assert!((center - panned.1 - moved).abs() < 1e-9, "{center} {panned:?}");
+
+            // Lifting one finger zooms with the other button, and pressing it again pans.
+            for (lifted, zooms_in) in [(first, first == Secondary), (second, second == Secondary)] {
+                let before = frame(&mut session, to, Some((lifted, false))).0;
+                let after = (0..10).map(|_| frame(&mut session, to, None).0).last().unwrap();
+                assert!(if zooms_in { after < before } else { after > before });
+                let before = frame(&mut session, to, Some((lifted, true)));
+                let after = frame(&mut session, POINTER, None);
+                assert!(after.0 == before.0 && after.1 > before.1, "{before:?} {after:?}");
+            }
+
+            // Fingers don't lift at exactly the same time. That barely changes the picture.
+            let before = frame(&mut session, POINTER, None).0;
+            frame(&mut session, POINTER, Some((first, false)));
+            frame(&mut session, POINTER, None);
+            frame(&mut session, POINTER, Some((second, false)));
+            let after = (0..60).map(|_| frame(&mut session, POINTER, None).0).last().unwrap();
+            assert!((after / before - 1.0).abs() < 0.02, "{}", after / before);
+
+            // All the switching is one undo step. What the zoom coasts after the release is another,
+            // as after any zoom with a button.
+            assert!(session.undo() && session.undo());
+            assert_eq!(frame(&mut session, POINTER, None), start);
+
+            // Afterwards a single button zooms again.
+            frame(&mut session, POINTER, Some((first, true)));
+            assert_ne!(frame(&mut session, POINTER, None).0, start.0);
         }
     }
 

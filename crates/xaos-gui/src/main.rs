@@ -49,6 +49,7 @@ To render, convert or run scripts without a window, use xaos-cli.
 
 Controls:
   Left/Right hold: Zoom in/out   Middle-drag: Pan    Scroll: Zoom toward cursor
+  Left+Right drag: Pan too
   Shift+Drag: Rotatable Zoom Box Alt+Drag: Rotate    Tab / F: Zen Mode
   F11: Fullscreen                Cmd/Ctrl+B: Inspector  Cmd/Ctrl+K: Command Palette
   Cmd/Ctrl+Z / U: Undo           Cmd/Ctrl+Shift+Z / Shift+U: Redo

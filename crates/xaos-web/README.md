@@ -33,7 +33,7 @@ env PATH="$(dirname "$(rustup which cargo)"):$PATH" trunk serve --release
 
 ## Supported controls
 
-- Hold left/right mouse to zoom in/out; middle-drag pans and the wheel zooms toward the cursor.
+- Hold left/right mouse to zoom in/out; dragging with the middle or both buttons pans and the wheel zooms toward the cursor.
 - `Cmd/Ctrl+B` opens the Inspector; choose formulas, planes, Julia mode, palettes, effects, examples, and bookmarks there.
 - `Cmd/Ctrl+K` opens the Command Palette, `R` resets the view, and Tab or `F` toggles Zen Mode.
 - Drop `.xaos` positions or `.pal`/`.toml` palettes onto the canvas to load them.

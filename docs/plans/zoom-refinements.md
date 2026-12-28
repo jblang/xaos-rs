@@ -46,6 +46,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [9. Benchmarks for zooming](#9-benchmarks-for-zooming) | `./dev bench zoom` done, two workloads planned |
 | [10. Check on Linux](#10-check-on-linux) | Finishing confirmed, a difference during the zoom is open |
 | [11. The scroll wheel zooms in jumps](#11-the-scroll-wheel-zooms-in-jumps) | Fixed, the co-maintainer's answer is open |
+| [12. A zoom takes two undo steps](#12-a-zoom-takes-two-undo-steps) | Open, reproduced in a test |
 
 ## Open work
 
@@ -197,6 +198,10 @@ On the computer that showed the first problem, open `0Rfel1` and `Mand9`, zoom i
 **Check:** with a mouse that has a wheel, turn it several times with short pauses. The zoom should glide without stopping in between. Then check that it doesn't go on for too long after the last notch, and that turning back reverses it. Turn on "Zoom follows the mouse wheel" in Preferences and try the wheel with notches and spinning freely. It should follow the wheel at once, without jumps.
 
 **Left open:** Chrome doesn't say whether a wheel or a trackpad scrolled, so a wheel still jumps there. Its large steps could be recognized by their size.
+
+### 12. A zoom takes two undo steps
+
+**Found 2026-12-28** while testing panning with both buttons. After a zoom with a held button, the first undo takes back only what the zoom coasted after the release, and the second one takes back the zoom. `CanvasTools` closes the undo step at the release, and `SessionController::undo` then stores the rest as a step of its own. Keep the step open until the zoom has come to rest. `left_and_right_switch_between_zooming_and_panning` expects two steps until then.
 
 ## Zoom work in other plans
 

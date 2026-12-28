@@ -59,7 +59,7 @@ Hold the left mouse button to zoom toward the cursor, or scroll to zoom in small
 | Input | Action |
 | --- | --- |
 | Left / right mouse (hold) | Zoom in / out toward the cursor. |
-| Middle-drag | Pan. |
+| Middle-drag, or drag with left and right held together | Pan. |
 | `P` / Shift+`P` | Random palette / next preset. |
 | `S` / `C` | Toggle smooth coloring / palette cycling. |
 | `R` | Reset the view. |

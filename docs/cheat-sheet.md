@@ -23,7 +23,7 @@ New checkout? Start with [first desktop launch](../README.md#first-desktop-launc
 | Check links between files, plan status, math and diagrams in the docs | `./dev docs` |
 | See what I changed | `./dev review` |
 
-**Lost in a fractal?** Hold left/right to zoom in/out, middle-drag to pan, press Z to interrupt or R to reset. Cmd/Ctrl+B opens the Inspector, Cmd/Ctrl+K finds commands, Cmd/Ctrl+S saves a scene. [All controls](user-guide.md#interactive-controls) · [Browser limits](../crates/xaos-web/README.md)
+**Lost in a fractal?** Hold left/right to zoom in/out, drag with the middle or both buttons to pan, press Z to interrupt or R to reset. Cmd/Ctrl+B opens the Inspector, Cmd/Ctrl+K finds commands, Cmd/Ctrl+S saves a scene. [All controls](user-guide.md#interactive-controls) · [Browser limits](../crates/xaos-web/README.md)
 
 ## Make something
 
