@@ -45,7 +45,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [8. Keep or remove dynamic resolution](#8-keep-or-remove-dynamic-resolution) | Waits for a comparison in the browser |
 | [9. Benchmarks for zooming](#9-benchmarks-for-zooming) | `./dev bench zoom` done, two workloads planned |
 | [10. Check on Linux](#10-check-on-linux) | Finishing confirmed, a difference during the zoom is open |
-| [11. The scroll wheel zooms in jumps](#11-the-scroll-wheel-zooms-in-jumps) | Changed, waits for a check with a wheel |
+| [11. The scroll wheel zooms in jumps](#11-the-scroll-wheel-zooms-in-jumps) | Fixed, the co-maintainer's answer is open |
 
 ## Open work
 
@@ -178,9 +178,23 @@ On the computer that showed the first problem, open `0Rfel1` and `Mand9`, zoom i
 
 **Cause:** `CanvasTools` in [tools.rs](../../crates/xaos-gui/src/gui/tools.rs) applies each notch of the wheel at once. In XaoS, the wheel acts like a held mouse button until 1 s after the last notch (`mouseButtons` and `wheelEvent` in `src/ui/mainwindow.cpp`), so the picture glides and the pauses between turns of the wheel disappear.
 
-**Changed 2026-12-28, not tried by hand yet:** notches of a wheel now drive the zoom of a held button until 1 s after the last one, so they speed up and slow down as in XaoS. A click, turning back or leaving the canvas ends it sooner. Trackpads send many small steps in points and still move the view directly. `a_wheel_zooms_smoothly_and_a_trackpad_directly` repeats the pattern of the recording: no frame changes the view by more than 1%, and there is no gap.
+**Changed 2026-12-28 in `b43d699`:** notches of a wheel now drive the zoom of a held button until 1 s after the last one, so they speed up and slow down as in XaoS. A click, turning back or leaving the canvas ends it sooner. Trackpads send many small steps in points and still move the view directly. `a_wheel_zooms_smoothly_and_a_trackpad_directly` repeats the pattern of the recording: no frame changes the view by more than 1%, and there is no gap.
 
-**Check:** with a mouse that has a wheel, turn it several times with short pauses. The zoom should glide without stopping in between. Then check that it doesn't go on for too long after the last notch, and that turning back reverses it.
+**Tried by the maintainer on Linux with a Core i5:** scrolling feels much more like the original. The steady speed felt slow to them, though, and they expect it to be a matter of taste. They also have a wheel that can spin freely, which should control the zoom by its momentum.
+
+**Second mode, same day:** the preference "Zoom follows the mouse wheel" zooms as far as the wheel turns, 6% per notch by default. On the maintainer's Mac, 6% was far too fast with the notches off, and 1%, then the lowest value, worked reasonably well. macOS speeds up scrolling itself, and winit passes its distance on as notches. The slider now goes down to 0.1%. With that, 0.5% felt about right, so Macs start there. The way is spread over about 0.1 s, so notches don't jump. XaoS's way stays the default. `a_zoom_that_follows_the_wheel_goes_as_far_as_it_turns` covers it. The zoom center moved with the mouse while a wheel zoom went on, which the maintainer found counterintuitive. In both modes it now stays where the wheel last turned, and only the next notch moves it. XaoS follows the mouse here, so this is a deliberate difference. A held button still steers. `a_wheel_zoom_stays_where_the_wheel_turned` covers it. A slider for the gliding time alone was considered, but the speed would have stayed limited.
+
+**Tried by the maintainer on the Mac:** the controls feel good. Linux is next.
+
+**Decided by the maintainer:** the slider is temporary. It helps to find a good value for each platform. Then remove it and `wheel_step`, detect the platform, and keep only the choice between the two modes, smooth or notched.
+
+| Platform | Default | Evidence |
+| --- | --- | --- |
+| macOS | 0.5% | Felt about right to the maintainer, who will use it for a while and try other platforms before deciding. It may be a matter of taste |
+| Linux | 6% | Untested |
+| Windows | 6% | Untested |
+
+**Check:** with a mouse that has a wheel, turn it several times with short pauses. The zoom should glide without stopping in between. Then check that it doesn't go on for too long after the last notch, and that turning back reverses it. Turn on "Zoom follows the mouse wheel" in Preferences and try the wheel with notches and spinning freely. It should follow the wheel at once, without jumps.
 
 **Left open:** Chrome doesn't say whether a wheel or a trackpad scrolled, so a wheel still jumps there. Its large steps could be recognized by their size.
 

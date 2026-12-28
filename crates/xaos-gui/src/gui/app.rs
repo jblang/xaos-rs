@@ -304,6 +304,8 @@ impl XaosApp {
         session.set_left_drag_pan(user_config.left_drag_pan);
         session.set_fixed_step_zoom(user_config.fixed_step_zoom);
         session.set_fixed_step_factor(user_config.fixed_step_factor);
+        session.set_wheel_follow(user_config.wheel_follow);
+        session.set_wheel_step(user_config.wheel_step);
         session.set_autopilot_speed(user_config.autopilot_speed);
 
         let mut overlay_scene = OverlayScene::new();

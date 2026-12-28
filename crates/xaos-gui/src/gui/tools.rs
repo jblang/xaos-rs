@@ -34,6 +34,10 @@ use crate::gui::registry::CanvasOverlayContext;
 /// pauses between turns of the wheel, so that they add up to one smooth zoom.
 const WHEEL_ZOOM_SECS: f64 = 1.0;
 
+/// How quickly the zoom catches up with a wheel that it follows. The rest of the way shrinks to a
+/// third in this time. That turns the jumps between notches into motion, but still feels direct.
+const WHEEL_FOLLOW_SECS: f64 = 0.06;
+
 /// Vertical movement of the wheel or trackpad since the last frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Scroll {
@@ -228,6 +232,11 @@ pub struct CanvasTools {
     active_gesture: Option<&'static str>,
     scroll_gesture_timer: f64,
     wheel_zoom: Option<WheelZoom>,
+    /// Notches that a zoom that follows the wheel still has to go.
+    wheel_rest: f64,
+    /// Where the mouse wheel last turned, in pixels. Its zoom stays there when the pointer moves,
+    /// also while it slows down. A held button steers instead.
+    wheel_focus: Option<(f64, f64)>,
 }
 
 impl CanvasTools {
@@ -251,6 +260,7 @@ impl CanvasTools {
             || self.rotating_last_angle.is_some()
             || self.scroll_gesture_timer > 0.0
             || self.wheel_zoom.is_some()
+            || self.wheel_rest != 0.0
     }
 
     /// Routes pointer, scroll, modifier, and zoom-box inputs for one frame.
@@ -284,6 +294,7 @@ impl CanvasTools {
             }
             self.scroll_gesture_timer = 0.0;
             self.wheel_zoom = None;
+            self.wheel_rest = 0.0;
             if !render_in_flight {
                 let tick = session.step_frame(false, false, None, fb_w, fb_h, dt);
                 out.moved = tick.moved;
@@ -532,10 +543,17 @@ impl CanvasTools {
         }
 
         // Scroll zoom toward cursor. A wheel zooms like a held button, and a trackpad directly.
+        let other_input = primary_pressed || secondary_pressed || middle_pressed;
+        if other_input || !response.hovered() {
+            self.wheel_zoom = None;
+            self.wheel_rest = 0.0;
+        }
+        if other_input {
+            self.wheel_focus = None;
+        }
         if let Some(wheel) = &mut self.wheel_zoom {
             wheel.secs_left -= dt.max(0.0);
-            let other_input = primary_pressed || secondary_pressed || middle_pressed;
-            if wheel.secs_left <= 0.0 || other_input || !response.hovered() {
+            if wheel.secs_left <= 0.0 {
                 self.wheel_zoom = None;
             }
         }
@@ -548,7 +566,17 @@ impl CanvasTools {
                 self.active_gesture = Some("Scroll Zoom");
             }
             self.scroll_gesture_timer = 0.35;
-            if scroll.wheel != 0.0 {
+            self.wheel_focus = focus_px.filter(|_| scroll.wheel != 0.0);
+            if scroll.wheel != 0.0 && session.state().navigation.wheel_follow {
+                self.wheel_zoom = None;
+                let notches = scroll.wheel as f64;
+                // Turning back must not wait for the rest of the other direction.
+                if self.wheel_rest * notches < 0.0 {
+                    self.wheel_rest = 0.0;
+                }
+                self.wheel_rest += notches;
+            } else if scroll.wheel != 0.0 {
+                self.wheel_rest = 0.0;
                 self.wheel_zoom = Some(WheelZoom {
                     zoom_in: scroll.wheel > 0.0,
                     secs_left: WHEEL_ZOOM_SECS,
@@ -556,12 +584,26 @@ impl CanvasTools {
                 self.scroll_gesture_timer += WHEEL_ZOOM_SECS;
             } else {
                 self.wheel_zoom = None;
+                self.wheel_rest = 0.0;
                 let anchor = focus_px.unwrap_or((fb_w as f64 * 0.5, fb_h as f64 * 0.5));
                 let scale = (0.9985_f64).powf(scroll.trackpad as f64);
                 session.zoom_scroll(anchor, fb_w, fb_h, scale);
                 out.moved = true;
                 out.interactive = true;
             }
+        }
+
+        if self.wheel_rest != 0.0 {
+            let mut notches = self.wheel_rest * (1.0 - (-dt.max(0.0) / WHEEL_FOLLOW_SECS).exp());
+            if (self.wheel_rest - notches).abs() < 0.01 {
+                notches = self.wheel_rest;
+            }
+            self.wheel_rest -= notches;
+            let anchor = self.wheel_focus.unwrap_or((fb_w as f64 * 0.5, fb_h as f64 * 0.5));
+            let scale = (1.0 - session.state().navigation.wheel_step).powf(notches);
+            session.zoom_scroll(anchor, fb_w, fb_h, scale);
+            out.moved = true;
+            out.interactive = true;
         }
 
         // XaoS classic continuous hold-to-zoom (disabled while Zoom Box, Alt-rotate, or left_drag_pan is active).
@@ -610,7 +652,7 @@ impl CanvasTools {
             let tick = session.step_frame(
                 zoom_in,
                 zoom_out,
-                focus_px,
+                self.wheel_focus.or(focus_px),
                 fb_w,
                 fb_h,
                 dt,
@@ -865,38 +907,49 @@ mod tests {
         assert_eq!(scrolled(vec![scroll_event(line, 1.0, egui::Modifiers::SHIFT)]), (0.0, 0.0));
     }
 
-    #[test]
-    fn a_wheel_zooms_smoothly_and_a_trackpad_directly() {
-        let ctx = egui::Context::default();
+    const POINTER: Pos2 = Pos2::new(200.0, 300.0);
+
+    /// Scrolls in the frames in `notches` and returns by which factor each frame changed the span.
+    fn scroll(
+        (ctx, tools, session): &mut (egui::Context, CanvasTools, SessionController),
+        notches: &[usize],
+        unit: egui::MouseWheelUnit,
+        y: f32,
+        frames: usize,
+        pointer: Pos2,
+    ) -> Vec<f64> {
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
         let overlay_ctx = CanvasOverlayContext::headless(
             CanvasRect::new(0.0, 0.0, 800.0, 600.0), (800, 600), 1.0, false, "en-US",
         );
-        let mut tools = CanvasTools::new();
-        let mut session = SessionController::new();
-        // Returns how much each frame changed the span.
-        let mut run = |notches: &[usize], unit, y: f32, frames: usize| {
-            let mut steps = Vec::new();
-            for frame in 0..frames {
-                let mut events = vec![egui::Event::PointerMoved(Pos2::new(200.0, 300.0))];
-                if notches.contains(&frame) {
-                    events.push(scroll_event(unit, y, egui::Modifiers::NONE));
-                }
-                let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
-                let before = session.viewport().span_x;
-                crate::gui::test_frame(&ctx, input, |ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        let id = egui::Id::unique("wheel_canvas");
-                        let response = ui.interact(rect, id, egui::Sense::click_and_drag());
-                        tools.handle_input(
-                            &ctx, rect, &response, &overlay_ctx, &mut session, 1.0 / 60.0, false,
-                            false, false,
-                        );
-                    });
-                });
-                steps.push(session.viewport().span_x / before);
+        let one_frame = |frame| {
+            let mut events = vec![egui::Event::PointerMoved(pointer)];
+            if notches.contains(&frame) {
+                events.push(scroll_event(unit, y, egui::Modifiers::NONE));
             }
-            (steps, tools.is_animating())
+            let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+            let before = session.viewport().span_x;
+            crate::gui::test_frame(ctx, input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let id = egui::Id::unique("wheel_canvas");
+                    let response = ui.interact(rect, id, egui::Sense::click_and_drag());
+                    tools.handle_input(
+                        ctx, rect, &response, &overlay_ctx, session, 1.0 / 60.0, false, false,
+                        false,
+                    );
+                });
+            });
+            session.viewport().span_x / before
+        };
+        (0..frames).map(one_frame).collect()
+    }
+
+    #[test]
+    fn a_wheel_zooms_smoothly_and_a_trackpad_directly() {
+        let mut studio = Default::default();
+        let mut run = |notches: &[usize], unit, y: f32, frames: usize| {
+            let steps = scroll(&mut studio, notches, unit, y, frames, POINTER);
+            (steps, studio.1.is_animating())
         };
 
         // Warm up: the first frame doesn't know yet that the pointer is over the canvas.
@@ -916,6 +969,62 @@ mod tests {
 
         let (steps, _) = run(&[0], egui::MouseWheelUnit::Point, 10.0, 5);
         assert!((steps[0] - 0.9985_f64.powi(10)).abs() < 1e-9 && steps[1] == 1.0, "{steps:?}");
+    }
+
+    #[test]
+    fn a_zoom_that_follows_the_wheel_goes_as_far_as_it_turns() {
+        let line = egui::MouseWheelUnit::Line;
+        let mut studio = <(egui::Context, CanvasTools, SessionController)>::default();
+        studio.2.set_wheel_follow(true);
+        studio.2.set_wheel_step(0.06);
+        scroll(&mut studio, &[], line, 0.0, 2, POINTER);
+
+        // One notch moves at once, without a jump, and ends soon.
+        let steps = scroll(&mut studio, &[0], line, 1.0, 30, POINTER);
+        assert!(steps[0] < 1.0 && steps.iter().all(|&step| step > 0.98), "{steps:?}");
+        assert!((steps.iter().product::<f64>() - 0.94).abs() < 1e-9, "{steps:?}");
+        assert!(steps[20..].iter().all(|&step| step == 1.0), "{steps:?}");
+
+        // A free wheel sends many small steps. They add up, and turning faster zooms faster.
+        let all: Vec<usize> = (0..60).collect();
+        let slow: f64 = scroll(&mut studio, &all, line, 0.125, 90, POINTER).iter().product();
+        let fast: f64 = scroll(&mut studio, &all, line, 0.5, 90, POINTER).iter().product();
+        assert!((slow - 0.94_f64.powf(7.5)).abs() < 1e-9, "{slow}");
+        assert!((fast - 0.94_f64.powi(30)).abs() < 1e-9, "{fast}");
+
+        // Turning back doesn't wait for the rest of the way.
+        scroll(&mut studio, &[0], line, 10.0, 1, POINTER);
+        assert!(scroll(&mut studio, &[0], line, -1.0, 1, POINTER)[0] > 1.0);
+    }
+
+    #[test]
+    fn a_wheel_zoom_stays_where_the_wheel_turned() {
+        let line = egui::MouseWheelUnit::Line;
+        let moved = Pos2::new(700.0, 100.0);
+        for follow in [false, true] {
+            let mut studio = <(egui::Context, CanvasTools, SessionController)>::default();
+            studio.2.set_wheel_follow(follow);
+            scroll(&mut studio, &[], line, 0.0, 2, POINTER);
+            // The point of the fractal at a position on the canvas.
+            let point = |session: &SessionController, at: Pos2| {
+                let view = session.viewport();
+                let (dx, dy) = view.pixel_offset(at.x as f64, at.y as f64, 800, 600);
+                (view.center_x.to_f64() + dx, view.center_y.to_f64() + dy)
+            };
+            let distance = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+
+            let start = point(&studio.2, POINTER);
+            scroll(&mut studio, &[0], line, 1.0, 1, POINTER);
+            // The pointer moves away while the zoom goes on and slows down.
+            let steps = scroll(&mut studio, &[], line, 0.0, 180, moved);
+            assert!(steps[0] < 1.0 && steps[179] == 1.0, "{steps:?}");
+            assert!(distance(point(&studio.2, POINTER), start) < 1e-9, "follow: {follow}");
+
+            // The next notch zooms where the pointer is now.
+            let start = point(&studio.2, moved);
+            scroll(&mut studio, &[0], line, 1.0, 180, moved);
+            assert!(distance(point(&studio.2, moved), start) < 1e-9, "follow: {follow}");
+        }
     }
 
     #[test]

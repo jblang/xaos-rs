@@ -29,7 +29,7 @@ use crate::fractal::{Formula, FractalMode};
 use crate::viewport::Viewport;
 
 use super::position_url::encode_position_url;
-use super::SessionState;
+use super::{NavigationSettings, SessionState};
 
 /// Saved fractal location bookmark backed by a full-precision position URL.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -310,6 +310,8 @@ pub struct UserConfig {
     pub left_drag_pan: bool,
     pub fixed_step_zoom: bool,
     pub fixed_step_factor: f64,
+    pub wheel_follow: bool,
+    pub wheel_step: f64,
     pub autopilot_speed: f64,
     pub theme: String,
     pub locale: String,
@@ -326,6 +328,8 @@ impl Default for UserConfig {
             left_drag_pan: false,
             fixed_step_zoom: false,
             fixed_step_factor: 0.96,
+            wheel_follow: false,
+            wheel_step: NavigationSettings::default().wheel_step,
             autopilot_speed: 0.96,
             theme: "dark".to_string(),
             locale: String::new(),
@@ -412,6 +416,9 @@ impl UserConfig {
         }
         .clamp(0.75, 0.995);
         out.push_str(&format!("fixed_step_factor = {:.6}\n", safe_step));
+        out.push_str(&format!("wheel_follow = {}\n", self.wheel_follow));
+        let wheel_step = NavigationSettings::valid_wheel_step(self.wheel_step);
+        out.push_str(&format!("wheel_step = {wheel_step:.6}\n"));
         out.push_str(&format!("autopilot_speed = {:.6}\n", safe_ap));
 
         out.push_str("\n[ui]\n");
@@ -562,6 +569,11 @@ impl UserConfig {
                     "fixed_step_factor" => {
                         let f = parse_f64(val, lineno)?;
                         cfg.fixed_step_factor = f.clamp(0.5, 0.995);
+                    }
+                    "wheel_follow" => cfg.wheel_follow = parse_bool(val, lineno)?,
+                    "wheel_step" => {
+                        let step = parse_f64(val, lineno)?;
+                        cfg.wheel_step = NavigationSettings::valid_wheel_step(step);
                     }
                     "autopilot_speed" => {
                         let f = parse_f64(val, lineno)?;
@@ -888,6 +900,8 @@ mod tests {
             left_drag_pan: true,
             fixed_step_zoom: true,
             fixed_step_factor: 0.92,
+            wheel_follow: true,
+            wheel_step: 0.02,
             autopilot_speed: 0.94,
             theme: "light".to_string(),
             locale: "ja".to_string(),

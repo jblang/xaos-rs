@@ -104,13 +104,13 @@ The studio also accepts a position URL without `--url`. Coordinates accept decim
 
 ## Interactive controls
 
-`Cmd/Ctrl` means Command on macOS and Control elsewhere. Mouse controls below describe the default navigation settings; Preferences also offers left-drag panning and fixed-step zoom.
+`Cmd/Ctrl` means Command on macOS and Control elsewhere. Mouse controls below describe the default navigation settings; Preferences also offers left-drag panning, fixed-step zoom and a zoom that follows the mouse wheel. It goes as far as the wheel turns, so turning faster zooms faster, and suits wheels that spin freely. **Zoom per notch** sets how far. On a Mac it starts lower, because macOS counts a quick turn as many notches.
 
 | Input | Action |
 | --- | --- |
 | Left / right mouse (hold) | Zoom in / out toward the cursor. |
 | Middle-drag | Pan. |
-| Mouse wheel | Zoom smoothly toward the cursor until one second after the last notch. Click or turn the wheel back to stop sooner. |
+| Mouse wheel | Zoom smoothly toward the place where you turned the wheel, until one second after the last notch. Moving the mouse does not change the place. Click or turn the wheel back to stop sooner. |
 | Scroll on a trackpad | Zoom toward the cursor as far as the fingers move. |
 | Shift+drag | Draw a zoom box. Drag inside to move it or use its handles to resize or rotate. Press Enter or double-click inside to commit, or click outside to cancel. |
 | Alt+drag | Rotate the view. |

@@ -20,7 +20,7 @@
 //! settings to `config.toml`.
 
 use egui::{Align2, RichText, Slider, Vec2};
-use xaos_core::nav::{default_config_path, SessionController, UserConfig};
+use xaos_core::nav::{default_config_path, NavigationSettings, SessionController, UserConfig};
 use xaos_core::overlay::OverlayScene;
 
 use crate::gui::theme::{apply_studio_theme, StudioTheme};
@@ -107,6 +107,41 @@ pub fn show_preferences_dialog(
                 {
                     session.set_fixed_step_factor(factor);
                     config.fixed_step_factor = factor;
+                }
+            }
+
+            let mut wheel_follow = session.state().navigation.wheel_follow;
+            if ui
+                .checkbox(
+                    &mut wheel_follow,
+                    localizer.text_or("prefs-wheel-follow", "Zoom follows the mouse wheel"),
+                )
+                .on_hover_text(localizer.text_or(
+                    "prefs-wheel-follow-hint",
+                    "Turning the wheel faster zooms faster. When disabled, each turn keeps zooming \
+                     at a steady speed for a second, as in the original XaoS.",
+                ))
+                .changed()
+            {
+                session.set_wheel_follow(wheel_follow);
+                config.wheel_follow = wheel_follow;
+            }
+
+            if wheel_follow {
+                let mut percent = session.state().navigation.wheel_step * 100.0;
+                let steps = NavigationSettings::WHEEL_STEPS;
+                if ui
+                    .add(
+                        Slider::new(&mut percent, steps.start() * 100.0..=steps.end() * 100.0)
+                            .text(localizer.text_or("prefs-wheel-step", "Zoom per notch"))
+                            .suffix(" %")
+                            .logarithmic(true)
+                            .fixed_decimals(1),
+                    )
+                    .changed()
+                {
+                    session.set_wheel_step(percent / 100.0);
+                    config.wheel_step = percent / 100.0;
                 }
             }
 
@@ -254,6 +289,8 @@ pub fn show_preferences_dialog(
                     session.set_left_drag_pan(config.left_drag_pan);
                     session.set_fixed_step_zoom(config.fixed_step_zoom);
                     session.set_fixed_step_factor(config.fixed_step_factor);
+                    session.set_wheel_follow(config.wheel_follow);
+                    session.set_wheel_step(config.wheel_step);
                     session.set_autopilot_speed(config.autopilot_speed);
                     *hud_visible = config.show_hud;
                     overlay_scene.grid.enabled = config.show_grid;

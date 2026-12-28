@@ -233,6 +233,23 @@ pub struct NavigationSettings {
     pub fixed_step_zoom: bool,
     /// Per-frame zoom ratio applied when `fixed_step_zoom` is enabled (`0.5..=0.995`).
     pub fixed_step_factor: f64,
+    /// When `true`, the zoom goes as far as the mouse wheel turns. Otherwise the wheel works like
+    /// a held button for a while, as in XaoS.
+    pub wheel_follow: bool,
+    /// How much closer each notch gets when `wheel_follow` is enabled (`0.001..=0.2`).
+    pub wheel_step: f64,
+}
+
+impl NavigationSettings {
+    pub const WHEEL_STEPS: std::ops::RangeInclusive<f64> = 0.001..=0.2;
+
+    pub(crate) fn valid_wheel_step(step: f64) -> f64 {
+        if step.is_finite() {
+            step.clamp(*Self::WHEEL_STEPS.start(), *Self::WHEEL_STEPS.end())
+        } else {
+            Self::default().wheel_step
+        }
+    }
 }
 
 impl Default for NavigationSettings {
@@ -241,6 +258,9 @@ impl Default for NavigationSettings {
             left_drag_pan: false,
             fixed_step_zoom: false,
             fixed_step_factor: 0.96,
+            wheel_follow: false,
+            // macOS speeds up scrolling itself, so that a quick turn counts as many notches.
+            wheel_step: if cfg!(target_os = "macos") { 0.005 } else { 0.06 },
         }
     }
 }
@@ -930,6 +950,14 @@ impl SessionController {
 
     pub fn set_fixed_step_zoom(&mut self, enabled: bool) {
         self.state.navigation.fixed_step_zoom = enabled;
+    }
+
+    pub fn set_wheel_follow(&mut self, enabled: bool) {
+        self.state.navigation.wheel_follow = enabled;
+    }
+
+    pub fn set_wheel_step(&mut self, step: f64) {
+        self.state.navigation.wheel_step = NavigationSettings::valid_wheel_step(step);
     }
 
     pub fn set_fixed_step_factor(&mut self, factor: f64) {
