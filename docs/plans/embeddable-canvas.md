@@ -1,6 +1,6 @@
 # Embeddable canvas
 
-- **Status:** Partially completed (the [headless crate](#headless-crate) and the command line program are separate, not yet checked by hand. The player comes next)
+- **Status:** Partially completed (the [headless crate](#headless-crate) and the command line program are separate and checked. The player comes next)
 - **XaoS references:** None. The original has no embedding API
 - **Dependencies:** [JavaScript scene format](complete/javascript-scene-format.md) (the API and scene dictionary), [browser platform](browser-platform.md) (cooperative rendering on WASM)
 - **Target modules:** `crates/xaos-core/src/{scripting,render}/`, `crates/xaos-headless/`, `crates/xaos-gui/`, `crates/xaos-web/`, new `crates/xaos-canvas/`
@@ -140,7 +140,8 @@ Fix links in completed plans, because `./dev docs` checks them, but leave their 
 - **Dependencies:** `xaos-cli` uses 193 crates on macOS, 195 on Linux and 191 on Windows. `xaos-gui` uses 293, 366 and 286. These counts leave out duplicate lines but include the project's own crates.
 - **Tests:** 64 in `xaos-gui`, 53 in `xaos-headless`, 17 for export and 1 in `xaos-cli`. The two old crates had 95, 23 and 17. One test of `playTutorial` with a made-up script was dropped, because another plays a real tutorial.
 - **Browser:** the compressed download is 2,516,882 bytes, 1,016 more than before the split.
-- **Waiting:** Linux and Windows in CI, and a look at the studio and browser studio by hand.
+- **CI, 2026-12-27:** check and lint passed on Linux, macOS and Windows. The smoke test rendered an image and an animation with `xaos-cli` on Linux without a display.
+- **By hand, 2026-12-27:** the maintainer reported that the studio and the browser studio both work. The browser and the individual steps weren't recorded.
 
 ## What a complete interface needs
 

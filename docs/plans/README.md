@@ -6,8 +6,6 @@ Keep state local to sessions and renderers. Preserve exact deep-zoom coordinates
 
 ## Priorities
 
-**Next:** check and merge the split into a [headless library, a command line program and the studio](embeddable-canvas.md#headless-crate), which the maintainer asked for on 2026-12-26. It moves many files, so merge it before other work starts on them.
-
 The maintainer chose the first three and their order. Everything after them is ranked by payoff divided by effort, each scored from 1 (small) to 5 (large). Large plans are split where their phases have different value. Scores are judgments from the plans, not measurements, so review them after the first three are done.
 
 1. **User formula follow-ups:** the [user formula compiler](complete/user-formula-compiler.md) was merged on 2026-12-24. Its [follow-ups](complete/user-formula-follow-ups.md), including saved user formulas, are done and wait for the maintainer's checks in the window. Loose ends 16–19 hold what is left. Native code stays deferred because the interpreter is fast enough. The other two follow-up plans listed in the review can wait.
