@@ -1,9 +1,9 @@
 # Performance tuning and optimization history
 
 - **Date:** 2026-12-20
-- **Status:** Completed (Phases 1–4 implemented in commits `e0151c6` and `237e99e`; followed by `aba4e24` and the [perturbation and HiDPI performance](../perturbation-and-hidpi-performance.md))
+- **Status:** Completed (Phases 1–4 implemented in commits `e0151c6` and `237e99e`; followed by `aba4e24` and the [perturbation and HiDPI performance](perturbation-and-hidpi-performance.md))
 - **Baseline commit:** `7ede824` (`Implement code review remediation across core and desktop (Phases 0-6)`)
-- **Related docs:** [Architecture guide](../../architecture.md) · [Algorithm guide](../../algorithms.md) · [Code review follow-up](code-review-follow-up.md) · [Perturbation and HiDPI performance](../perturbation-and-hidpi-performance.md) · [GPU compute backend](../gpu-compute-backend.md)
+- **Related docs:** [Architecture guide](../../architecture.md) · [Algorithm guide](../../algorithms.md) · [Code review follow-up](code-review-follow-up.md) · [Perturbation and HiDPI performance](perturbation-and-hidpi-performance.md) · [GPU compute backend](../gpu-compute-backend.md)
 
 This plan serves two purposes:
 1. **Background & Institutional Memory:** Captures the foundational architectural performance pivot in commit `9f63124` (and how it intentionally departed from 1996 C/C++ XaoS, with concrete tradeoffs), followed by every subsequent optimization through `7ede824`.
@@ -166,7 +166,7 @@ Every change in Phases 1–4 must preserve:
 - **Phase 2 (`237e99e`):** Reused scratch buffers across `scheduler`/`cols`/`rows`, `btrace`, adaptive AA edge mask, and `stereogram`; deferred eager palette/coloring resolves before `render_frame`; shared a precomputed log-height plane across `Edge` (Sobel), `Emboss`, and `ThreeD`; tuned 4K sample copy bands; and vectorized/parallelized RGBA8 packing.
 - **Phase 3 (`237e99e`):** Added `max_r_z` rescaled BLA fast-reject, split and streamlined 4-wide lockstep rescaled/unscaled perturbation, added 4-wide SIMD periodicity in `MandelbrotEvaluator` and 4-step unrolled rollback in `multibrot::run_4`, and accelerated deep `BigFixed` arithmetic via direct equal-precision slices, zero-limb trimming, inline `pow2_f64`, and **2-guard-limb truncated schoolbook** multiplication (selected over Karatsuba).
 - **Phase 4 (`237e99e`):** Added `--speedtest-full` covering 4K DP/pack, rescaled `1e-180` perturbation, `BurningShip` perturbation, `Aux+DE` (`Mandel`/`Mandel9`), filter stack, and deep `BigFixed` orbit throughput (`1e-220`, 20k iters).
-- **Follow-up (`aba4e24`):** Eliminated continuous zoom chugging after perturbation activates via deferred settled passes, zoom pacing, `needs_settled_reset`, incomplete exhaustion recovery, tighter high-iteration deadline chunks, and fast perturbation pre-checks. Subsequent Retina/HiDPI 60 FPS work moved into the [perturbation and HiDPI performance](../perturbation-and-hidpi-performance.md).
+- **Follow-up (`aba4e24`):** Eliminated continuous zoom chugging after perturbation activates via deferred settled passes, zoom pacing, `needs_settled_reset`, incomplete exhaustion recovery, tighter high-iteration deadline chunks, and fast perturbation pre-checks. Subsequent Retina/HiDPI 60 FPS work moved into the [perturbation and HiDPI performance](perturbation-and-hidpi-performance.md).
 
 ### Verified `--speedtest` progression (`7ede824` → `aba4e24`, 800×600 warm runs)
 

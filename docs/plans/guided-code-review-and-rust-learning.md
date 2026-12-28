@@ -123,7 +123,7 @@ Step 4 is the part the maintainer has wanted to understand longest. It is separa
 
 ## Complexity register
 
-The north star for this review is that [complexity must earn its place](../development.md#complexity-must-earn-its-place). Complexity that makes the engine zoom deeper, faster or with more formulas is probably justified, and the work there is to contain and explain it. Complexity that serves none of those goals has to show that the obvious way wasn't enough. The [rejected approximations](perturbation-and-hidpi-performance.md#evaluated-and-intentionally-rejected-approximations) are the model: each names the alternative, a measurement and the reason.
+The north star for this review is that [complexity must earn its place](../development.md#complexity-must-earn-its-place). Complexity that makes the engine zoom deeper, faster or with more formulas is probably justified, and the work there is to contain and explain it. Complexity that serves none of those goals has to show that the obvious way wasn't enough. The [rejected approximations](complete/perturbation-and-hidpi-performance.md#evaluated-and-intentionally-rejected-approximations) are the model: each names the alternative, a measurement and the reason.
 
 Most of the record falls short of that, for a reason the history shows. The first commit (`f6639d9`) already contained the reuse planner, four-lane evaluation, perturbation, BLA, boundary tracing and the keyframe cache. A simple version never existed in this repository, so nobody observed it failing. The [performance history](complete/performance-tuning.md#background-i-departures-from-xaos-in-9f63124-and-their-tradeoffs) explains what each later change gained and cost, but mostly without a measurement of the alternative.
 

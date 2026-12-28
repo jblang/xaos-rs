@@ -419,7 +419,7 @@ Settled frames compute, extend and retry orbits synchronously, up to 3 attempts.
 - **8×-unrolled pre-chunk rollback:** `MandelbrotEvaluator` runs 8-step blocks checking bailout once per block and rolls back to `(saved_re, saved_im)` on escape to recover the exact escape iteration and $|z|^2$.
 - **Zero-spill 4→2→1 SIMD perturbation cascade:** For `Mandel` in Parameter mode, `evaluate_4_samples_unscaled` keeps hot 4-lane state limited to `(dz_re, dz_im, dc_re, dc_im)`, with no mask or output arrays in the loop. Diverging packets move to 2 lanes (`finish_2_lanes_*`), then to `#[cold] #[inline(never)]` scalar tails.
 - **General perturbation lanes:** All other perturbation formulas, and every Julia mode, use `evaluate_4_samples_general_const`, which tracks active lanes with a bitmask and finishes stragglers in cold scalar tails.
-- **Exact by design:** Several faster approximations were tried and [rejected](plans/perturbation-and-hidpi-performance.md#evaluated-and-intentionally-rejected-approximations) because they changed iteration counts.
+- **Exact by design:** Several faster approximations were tried and [rejected](plans/complete/perturbation-and-hidpi-performance.md#evaluated-and-intentionally-rejected-approximations) because they changed iteration counts.
 - **Tail lane padding:** Partial 2–3 lane non-periodic batches pad unused lanes with lane 0 to stay on the 4-wide path.
 
 ### Split kernels and buffers

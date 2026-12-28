@@ -1,11 +1,11 @@
 # Loose ends
 
 - **Date:** 2026-12-22
-- **Status:** Open (1, 2, 8, 9, 11, 12, 20, 25, 26 and 28–31 are done, 7 and 10 moved to the [browser plan](browser-platform.md#remaining-work))
+- **Status:** Open (1, 2, 8, 9, 11, 12, 20, 25 and 26 are done, 7 and 10 moved to the [browser plan](browser-platform.md#remaining-work))
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md), and 28–31 on 2026-12-28, starting from a report by the co-maintainer.
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md). Work on zooming is in the [zoom refinements](zoom-refinements.md).
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -36,10 +36,6 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [25](#25-a-test-depends-on-the-speed-of-the-computer) | A test depends on the speed of the computer | Tooling | Fixed 2026-12-25 |
 | [26](#26-the-browser-studio-hasnt-been-tried-since-the-code-reduction) | The browser studio hasn't been tried since the code reduction | Manual check | Done 2026-12-26 |
 | [27](#27-some-controls-still-move-the-view-while-a-script-runs) | Some controls still move the view while a script runs | Bug | Read in code |
-| [28](#28-a-zoom-can-stop-before-the-picture-is-finished) | A zoom can stop before the picture is finished | Bug | Fixed 2026-12-28, not tried on the computer that showed it |
-| [29](#29-a-picture-at-rest-keeps-an-iteration-limit-that-is-too-low) | A picture at rest keeps an iteration limit that is too low | Bug | Fixed 2026-12-28 |
-| [30](#30-a-zoom-waits-for-a-picture-that-is-being-redrawn) | A zoom waits for a picture that is being redrawn | Bug | Fixed 2026-12-28 |
-| [31](#31-unfinished-pictures-are-stretched-sideways) | Unfinished pictures are stretched sideways | Bug | Fixed 2026-12-28 |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -305,59 +301,3 @@ Opening a file is fine, because `show_position` stops the script first.
 **Suggested fix:** block the commands in `is_zoom_control_command`, and turn off the coordinate fields and history while a script runs. Choosing a bookmark opens another scene, so let it stop the script, as opening a file does. Extend `zoom_control_commands_are_classified_for_playback_gating`.
 
 **To consider:** settings that aren't part of the view, such as formula, palette and iterations, stay available today. The maintainer thinks they probably should, but hasn't decided. Changing colors during a tutorial is harmless. Changing the formula is more doubtful, because the script's view may then show nothing useful.
-
-## 28. A zoom can stop before the picture is finished
-
-**Fixed 2026-12-28.** `plan_axis_approximation` in [zoom/dp.rs](../../crates/xaos-core/src/zoom/dp.rs) reuses only one of several old lines with the same coordinate. `planning_reuses_only_one_of_several_lines_at_the_same_place` and `a_zoom_with_interrupted_frames_settles_without_copied_lines` failed before the change and pass after it.
-
-**Reported:** the co-maintainer saw on Linux that calculation stops before every detail is final, for example in the `0Rfel1` and `Mand9` scenes. The maintainer couldn't reproduce it on a Mac. In the co-maintainer's screenshot, 47 of 889 neighboring pairs of columns and 9 of 267 pairs of rows in the picture are identical.
-
-**Cause:** when a frame runs out of its 20 ms, gap filling copies finished lines into the unfinished ones, along with their coordinates. The next frame took these copies for finished lines, because they were less than 2 pixels from their place. Nothing was left to calculate, so the copies stayed. XaoS avoids this in `mkrealloc_table`, which skips an old line if the next one has the same position (`pos[p] != pos[p + 1]`). The port lacked that check. It depends on the speed of the computer and the size of the window, not on the system.
-
-**Measured:** a simulated zoom of 60 frames into and out of both scenes at 894×700 pixels, with budgets of 1 s, 2 ms and 0.3 ms. Before the change, up to 549 columns and 356 rows of `Mand9` were still copies after the settled pass. In `0Rfel1` it was up to 543 columns and 354 rows, and 42 columns and 8 rows when only 10 of the 60 frames were interrupted. After it, no copies were left in any of the 24 runs. The 800×600 zoom benchmark stayed at 0.38–0.42 ms per frame zooming in and 0.34–0.36 ms zooming out, in four runs each.
-
-**Follow-up, same day:** `SessionController::step_frame` didn't move the view while the last frame was unfinished. Finishing now takes longer on slow computers, so a zoom would have stuttered: in a simulated studio loop with a budget of 1 ms, only 27 of 45 steps got through. The condition is gone, and 44 of 45 get through, as before the fix. The studio still lets at most two frames wait. `an_unfinished_frame_does_not_hold_up_the_zoom` covers it.
-
-**Check:** on the computer that showed the problem, open `0Rfel1` and `Mand9`, zoom in and out for a few seconds and let go. The picture should sharpen until no doubled lines are left.
-
-## 29. A picture at rest keeps an iteration limit that is too low
-
-**Fixed 2026-12-28.** In [render_thread.rs](../../crates/xaos-gui/src/gui/render_thread.rs), a frame at rest raises the automatic limit to its target. `a_picture_at_rest_reaches_the_automatic_iteration_limit` failed before the change and passes after it. It covers the desktop and browser render paths, with and without perturbation.
-
-**Problem:** while zooming, the automatic limit only rises once it is more than 25% too low. The settled pass used the same margin, so the picture kept the old limit and drew some points as inside that escape later. Opening the same view again showed them. Scenes with their own limit, such as `0Rfel1` and `Mand9`, aren't affected.
-
-**Measured:** zooms to three places at 640×480 pixels, stopping 75 times on the way in and 75 times on the way out. Before the change, all 75 stops on the way in had a limit up to 20% too low, and 43 lost detail to it, at worst 6,777 pixels (2.2%). With the change, all 75 had the right limit and none lost detail to it. On the way out the limit is too high, which hides nothing, so it stays.
-
-**Follow-up, same day:** the maintainer found that zooming again before the picture settled lagged. The settled pass refined all inside points at once, and a new zoom had to wait for it. In a simulated studio loop at 2560×1600 pixels in Seahorse Valley, the first new picture took 338 ms instead of 38 ms. The pass now works in slices of 10 ms, and it takes 39 ms. The maintainer confirmed in the studio that the lag is gone. `a_view_that_moves_during_a_refinement_is_refined_completely` checks that an interrupted refinement still reaches every point. It failed in release builds at first: after a movement too small to need new lines, the refinement never ended. That is fixed, and the test now contains such a movement.
-
-**Left open:** in the same measurement with the change, 322 points in 17 of the 75 pictures were still drawn as inside, although they escape below the limit. The cause wasn't searched for. Detection of repeating orbits is a guess.
-
-**Check:** with automatic iterations, zoom into the edge of the set in Seahorse Valley and let go. The iteration limit shown should rise a little when the picture settles, without a flash or a full redraw. Then zoom, let go and zoom again before the picture settles. It should respond at once.
-
-## 30. A zoom waits for a picture that is being redrawn
-
-**Fixed 2026-12-28.** On the desktop, a zoom step now stops a settled pass that redraws the whole picture or antialiases it. `a_redraw_that_gives_way_keeps_the_old_picture` in [zoom/tests.rs](../../crates/xaos-core/src/zoom/tests.rs) and `a_zoom_step_stops_antialiasing_but_not_the_calculation` in [render_thread.rs](../../crates/xaos-gui/src/gui/render_thread.rs) cover it.
-
-**Reported:** the maintainer saw the zoom level change while the picture stood still, once a zoom was deep enough for perturbation, for example at -0.6621139213014425546826073, -0.3493092222267224621657082 with a span of 3.07e-17.
-
-**Cause:** when the reference orbit has changed, the settled pass draws every pixel again. It threw away the old picture first, so it couldn't be stopped without losing everything, and a zoom step had to wait for it. Scrolling moves the view without waiting for frames, which is why only the picture stood still. Antialiasing a finished picture held up a zoom in the same way.
-
-**Change:** the redraw writes to the spare sample buffer. If a newer view arrives, the engine swaps back to the old picture, and the redraw starts over the next time the view rests.
-
-**Measured:** in a simulated studio loop at 2560×1600 pixels, scrolling in bursts near that place. The longest wait for a new picture was 3.1–4.5 s before the change and 62 ms after it. With antialiasing in a zoom from the home view, it was 238–259 ms before and 42–46 ms after. The maintainer confirmed in the studio that zooming is much smoother.
-
-**Left open:**
-
-- The first picture after a jump to a deep view can't be stopped, because there is no older picture to zoom from. It took up to 5 s at that place.
-- A redraw that is stopped starts from the beginning, so the picture only becomes final after a pause that is long enough.
-- The browser draws resets in slices, but it doesn't stop antialiasing for a zoom.
-
-**Check:** zoom in by scrolling to the place above, with short pauses. The picture should follow at once. Then stop. It should sharpen completely.
-
-## 31. Unfinished pictures are stretched sideways
-
-**Fixed 2026-12-28.** With a deadline, `calculate_interleaved` in [zoom/scheduler.rs](../../crates/xaos-core/src/zoom/scheduler.rs) takes turns between small groups of rows and columns. The next group comes from the direction with the larger share left.
-
-**Problem:** the maintainer saw the pixels of unfinished pictures stretched horizontally. Each pass calculated all its rows before its columns, so the time often ran out before the columns. With auxiliary coloring, all rows of the picture came first.
-
-**Measured:** in interrupted zooms, unfinished blocks were up to 2.3 times as wide as high before the change, and 1.0 times after it.

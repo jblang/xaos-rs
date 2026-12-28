@@ -147,7 +147,7 @@ Consolidation means three things: the maintainer builds a working model of each 
 - **Clear boundaries:** a core without native dependencies, three crates with distinct roles, and features behind Cargo flags.
 - **Confined `unsafe`:** one module in the core and one call in the desktop crate, each with its reasoning written beside it.
 - **Tests against exact answers:** perturbation is compared with `BigFixed` arithmetic, the reuse planner with a brute-force search, and scalar with four-lane iteration counts for all 32 formulas.
-- **Honest records:** [loose ends](loose-ends.md) separates what was reproduced from what was only read in code, and the performance plan keeps its [rejected experiments](perturbation-and-hidpi-performance.md#evaluated-and-intentionally-rejected-approximations) with their measurements.
+- **Honest records:** [loose ends](loose-ends.md) separates what was reproduced from what was only read in code, and the performance plan keeps its [rejected experiments](complete/perturbation-and-hidpi-performance.md#evaluated-and-intentionally-rejected-approximations) with their measurements.
 - **One task runner** for local work and CI, on three operating systems.
 
 ## Open findings
