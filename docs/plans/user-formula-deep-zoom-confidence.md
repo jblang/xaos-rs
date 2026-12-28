@@ -133,7 +133,7 @@ A first check by the reviewer on the first row: for `|w| ≤ 1/2` the tight valu
   - the test for a jump that ends on an escaped value removed from `settle`
 
   A mistake that no test catches is a finding: add a test that does, then remove the mistake. Never commit a planted mistake. Check with `git diff` after each one.
-- **Other processors.** CI runs `check` on Linux, macOS and Windows, so the tests have run on x86-64 if CI ran for the branch. Confirm that from the CI results. Speed on x86-64 has never been measured, which the [formula plan](complete/user-formula-compiler.md#phase-2-speed) already tracks.
+- **Other processors.** CI runs `check` on Linux, macOS and Windows, so the tests have run on x86-64 if CI ran for the branch. Confirm that from the CI results. Speed on x86-64 has never been measured, which has [its own plan](x86-64-performance.md).
 
 **Done when:** the random test exists and passes, the comparison with exact arithmetic has a recorded list of cases, and each planted mistake has a recorded result.
 

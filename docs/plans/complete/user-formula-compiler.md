@@ -139,6 +139,8 @@ After each step, `iterate_with` copies the result into the register for `z` and 
 
 #### Wider vectors on x86-64 (step 6)
 
+Moved to the plan for [speed on x86-64](../x86-64-performance.md) on 2026-12-28. This was the original design:
+
 Native builds target the baseline x86-64 processor, whose vectors hold two `f64` values. Most desktops have AVX2, which holds four. Rust can compile the same loop a second time for AVX2 and choose at run time, with no code generator.
 
 - **Preview first:** On the maintainer's Intel or AMD machine, run `function_speed`, `formula_speed` and `user_formula_frame_speed` as usual and again with `RUSTFLAGS="-C target-feature=+avx2"`. Drop this step if the second run isn't clearly faster.
