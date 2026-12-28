@@ -99,6 +99,9 @@ pub const DEFAULT_SOLID_GUESS_RANGE: usize = 3;
 /// safety margin at `|c| <= 2`.
 pub const PERTURBATION_PIXEL_STEP_THRESHOLD: f64 = 1e-13;
 
+/// Longest time that a budgeted frame spends on [`refine_interior_pixels`].
+const MAX_REFINE_TIME: Duration = Duration::from_millis(10);
+
 /// Lightweight immutable per-pass rendering parameters shared across row, column, scheduler,
 /// and interior-refinement helpers.
 #[derive(Clone, Copy)]
@@ -222,6 +225,9 @@ pub struct ZoomEngine {
     has_valid_frame: bool,
     pending_iter_increase: bool,
     refine_next_row: usize,
+    /// The view moved in the middle of a refinement, so some rows may have been skipped.
+    refine_again: bool,
+    refine_slice: Option<Duration>,
     prev_ref_exhausted: bool,
     prev_orbit_degraded: bool,
     force_perturbation: bool,
@@ -302,6 +308,8 @@ impl ZoomEngine {
             has_valid_frame: false,
             pending_iter_increase: false,
             refine_next_row: 0,
+            refine_again: false,
+            refine_slice: None,
             prev_ref_exhausted: false,
             prev_orbit_degraded: false,
             force_perturbation: false,
@@ -817,6 +825,7 @@ impl ZoomEngine {
         if self.has_valid_frame && !self.needs_full_reset && clamped > old {
             self.pending_iter_increase = true;
             self.refine_next_row = 0;
+            self.refine_again = false;
         } else if self.has_valid_frame && !self.needs_full_reset && clamped < old {
             for s in &mut self.curr_samples {
                 if !s.is_interior() && s.iter >= clamped {
@@ -825,8 +834,16 @@ impl ZoomEngine {
             }
             self.pending_iter_increase = false;
             self.refine_next_row = 0;
+            self.refine_again = false;
             self.pixels_dirty = true;
         }
+    }
+
+    /// Lets an unbudgeted frame stop refining after `slice`, so that a caller can show it and
+    /// react to input before the next one. [`Self::has_pending_work`] says whether rows are left.
+    /// With `None`, the default, such a frame refines them all.
+    pub fn set_refine_slice(&mut self, slice: Option<Duration>) {
+        self.refine_slice = slice;
     }
 
     /// Returns true if background orbit calculation or time-sliced interior refinement is
@@ -834,6 +851,7 @@ impl ZoomEngine {
     pub fn has_pending_work(&self) -> bool {
         self.cooperative_reset.is_some()
             || self.orbit_worker.is_in_flight()
+            || self.refine_again
             || self.needs_better_frame()
     }
 
@@ -858,6 +876,7 @@ impl ZoomEngine {
         self.drop_frame();
         self.pending_iter_increase = false;
         self.refine_next_row = 0;
+        self.refine_again = false;
     }
 
     /// Restarts and drops everything known about earlier frames. The reference orbit stays.
@@ -1451,6 +1470,17 @@ impl ZoomEngine {
             return stats;
         }
 
+        let at_rest = self.has_valid_frame
+            && rect.half_width == self.prev_half_width
+            && rect.half_height == self.prev_half_height
+            && rect.origin_x.sub_to_f64(&self.prev_origin_x) == 0.0
+            && rect.origin_y.sub_to_f64(&self.prev_origin_y) == 0.0;
+        if at_rest && self.refine_again {
+            self.pending_iter_increase = true;
+            self.refine_next_row = 0;
+            self.refine_again = false;
+        }
+
         // Flip double buffers so previous frame becomes read-only source.
         core::mem::swap(&mut self.curr_samples, &mut self.prev_samples);
         if aux_active {
@@ -1717,9 +1747,12 @@ impl ZoomEngine {
                 .as_ref()
                 .is_some_and(|o| o.max_iterations >= self.spec.max_iterations || o.escaped);
         if self.pending_iter_increase && !stats.incomplete && orbit_ready {
-            let row_deadline = if let Some(b) = time_budget {
+            let row_deadline = if at_rest && time_budget.is_some() {
+                // Nothing else needs the time, and each frame must get some rows done.
+                Some(Instant::now() + MAX_REFINE_TIME)
+            } else if let Some(b) = time_budget {
                 let frame_dl = frame_start + b;
-                let cap = frame_dl.min(frame_start + Duration::from_millis(10));
+                let cap = frame_dl.min(frame_start + MAX_REFINE_TIME);
                 let now = Instant::now();
                 if now + Duration::from_millis(2) < cap {
                     Some(cap)
@@ -1727,10 +1760,12 @@ impl ZoomEngine {
                     None
                 }
             } else {
-                None
+                self.refine_slice.map(|slice| Instant::now() + slice)
             };
             if time_budget.is_none() || row_deadline.is_some() {
                 let refine_start = self.refine_next_row;
+                // The rows done so far have moved, and others may have taken their place.
+                self.refine_again |= !at_rest && refine_start > 0;
                 self.refine_next_row = refine_interior_pixels(
                     ctx,
                     refine_start,

@@ -472,6 +472,53 @@ fn a_zoom_with_interrupted_frames_settles_without_copied_lines() {
 }
 
 #[test]
+fn a_view_that_moves_during_a_refinement_is_refined_completely() {
+    let (width, height) = (160, 128);
+    let (old_limit, new_limit) = (60, 600);
+    let view = |frame: i32| {
+        let limbs = BigFixed::required_frac_limbs(1e-6);
+        let (x, y) = (-0.743643887037151, 0.13182590420533);
+        let (x, y) = (BigFixed::from_f64(x, limbs), BigFixed::from_f64(y, limbs));
+        Viewport::at_high_precision(x, y, 0.05 * 0.97_f64.powi(frame)).complex_rect(width, height)
+    };
+    // A budget, as in the browser, and none, as on the desktop.
+    for rest_budget in [None, Some(Duration::from_millis(12))] {
+        let palette = TrueColorPalette::xaos_default();
+        let config = mandelbrot(old_limit, 4.0, false);
+        let mut engine = ZoomEngine::new(width, height, config, palette);
+        engine.set_solid_guess_range(0);
+        engine.set_refine_slice(Some(Duration::ZERO));
+        engine.render_frame(view(0), None);
+
+        // Without time, each frame refines only its first rows.
+        engine.update_max_iterations_smooth(new_limit);
+        engine.render_frame(view(0), None);
+        assert!(engine.has_pending_work(), "a frame at rest gives way");
+        for frame in 1..=6 {
+            engine.render_frame(view(frame), None);
+        }
+
+        let frames = (1..100).find(|_| {
+            engine.render_frame(view(6), rest_budget);
+            !engine.has_pending_work()
+        });
+        assert!(frames.is_some(), "the refinement never ends");
+
+        let exact = MandelbrotEvaluator::new(mandelbrot(new_limit, 4.0, false), 0.0);
+        let (x0, y0) = (view(6).origin_x.to_f64(), view(6).origin_y.to_f64());
+        for (i, sample) in engine.samples().iter().enumerate() {
+            let x = x0 + engine.x_plan().coords[i % width];
+            let y = y0 + engine.y_plan().coords[i / width];
+            assert_eq!(
+                sample.iter,
+                exact.evaluate_sample(x, y, false).iter,
+                "point {i}"
+            );
+        }
+    }
+}
+
+#[test]
 #[ignore] // Run explicitly with `cargo test --release -- --ignored --nocapture`
 fn benchmark_800x600_zoom_and_perturbation() {
     let palette = TrueColorPalette::xaos_default();

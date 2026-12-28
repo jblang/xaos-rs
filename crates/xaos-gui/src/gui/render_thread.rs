@@ -126,6 +126,10 @@ impl CompletedFrame {
 #[cfg(test)]
 const PANICKING_GENERATION: u64 = u64::MAX;
 
+/// How long a frame at rest refines the inside of the set before it is shown. A new zoom has to
+/// wait for the frame, so this must stay short.
+const SETTLED_REFINE_SLICE: Duration = Duration::from_millis(10);
+
 /// Persistent render state shared by native threads and browser animation frames.
 pub(super) struct RenderState {
     engine: ZoomEngine,
@@ -152,13 +156,15 @@ impl RenderState {
     fn new(width: usize, height: usize) -> Self {
         let calc = CalculationSettings::default();
         let vp = Viewport::mandelbrot_default();
+        let mut engine = ZoomEngine::new(
+            width,
+            height,
+            calc.to_mandelbrot_config(&vp),
+            TrueColorPalette::presets()[0].1.clone(),
+        );
+        engine.set_refine_slice(Some(SETTLED_REFINE_SLICE));
         Self {
-            engine: ZoomEngine::new(
-                width,
-                height,
-                calc.to_mandelbrot_config(&vp),
-                TrueColorPalette::presets()[0].1.clone(),
-            ),
+            engine,
             active_palette_ver: 0,
             last_max_iter: calc.effective_max_iterations(&vp),
             last_screen_size: (width, height),
@@ -259,6 +265,8 @@ impl RenderState {
             self.engine.set_max_iterations(target_iter);
         } else if target_iter > current_iter.saturating_add(current_iter / 4)
             || target_iter < current_iter.saturating_sub(current_iter / 3)
+            // The margins keep the limit steady in motion. A picture at rest needs all of it.
+            || (!req.interactive && target_iter > current_iter)
         {
             self.engine.update_max_iterations_smooth(target_iter);
         }
@@ -332,7 +340,8 @@ impl RenderState {
                 let _aa_stats = self.pipeline.apply_full_frame_dt_cancellable(
                     &self.engine,
                     &rect,
-                    req.interactive,
+                    // Antialiasing can wait until the samples are final.
+                    req.interactive || self.engine.has_pending_work(),
                     mapping,
                     blur_dt,
                     &mut self.out_pixels,
@@ -758,6 +767,107 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         drop(worker);
+    }
+
+    #[test]
+    fn a_picture_at_rest_reaches_the_automatic_iteration_limit() {
+        use xaos_core::bigfixed::BigFixed;
+        use xaos_core::fractal::{MandelbrotConfig, MandelbrotEvaluator};
+
+        let (x, y) = (-0.743643887037151, 0.13182590420533);
+        let (width, height) = (160, 120);
+        let cancel = AtomicBool::new(false);
+        // The second view is deep enough for perturbation. The browser draws in slices.
+        for (first_span, cooperative) in
+            [(1e-6, false), (1e-6, true), (1e-16, false), (1e-16, true)]
+        {
+            let view = |frame: i32| {
+                let limbs = BigFixed::required_frac_limbs(1e-20);
+                let span = first_span * 0.93_f64.powi(frame);
+                let (x, y) = (BigFixed::from_f64(x, limbs), BigFixed::from_f64(y, limbs));
+                Viewport::at_high_precision(x, y, span)
+            };
+            let mut state = RenderState::new(width, height);
+            let mut request = RenderRequest {
+                generation: 1,
+                width,
+                height,
+                viewport: view(0),
+                formula: FormulaId::Mandel.into(),
+                mode: FractalMode::Parameter,
+                plane: PlaneTransform::Mu,
+                z0_offset: (0.0, 0.0),
+                calculation: CalculationSettings::default(),
+                palette_version: 1,
+                palette: TrueColorPalette::xaos_default(),
+                coloring: ColoringSpec::default(),
+                smooth_coloring: true,
+                palette_phase: 0.0,
+                filters: FilterConfig::default(),
+                invalidate: true,
+                iter_biased_down: false,
+                iter_limit_changed: false,
+                interactive: false,
+                autopilot_enabled: false,
+            };
+            let finish = |state: &mut RenderState, request: &mut RenderRequest| {
+                let deadline = Instant::now() + Duration::from_secs(20);
+                let budget = cooperative.then_some(Duration::from_millis(12));
+                loop {
+                    let frame = state
+                        .render(request, budget, &cancel, Vec::new(), cooperative)
+                        .frame;
+                    request.invalidate = false;
+                    if !frame.has_pending_work {
+                        return frame.stats.max_iterations;
+                    }
+                    assert!(Instant::now() < deadline, "the picture never finishes");
+                }
+            };
+            let first_limit = finish(&mut state, &mut request);
+
+            request.interactive = true;
+            for frame in 1..=35 {
+                request.generation += 1;
+                request.viewport = view(frame);
+                let budget = Some(Duration::from_millis(20));
+                state.render(&request, budget, &cancel, Vec::new(), cooperative);
+            }
+            request.interactive = false;
+            let limit = finish(&mut state, &mut request);
+
+            let wanted = request
+                .calculation
+                .effective_max_iterations(&request.viewport);
+            assert!(wanted > first_limit && wanted < first_limit + first_limit / 4);
+            assert_eq!(
+                limit, wanted,
+                "from {first_span}, cooperative: {cooperative}"
+            );
+
+            if first_span > 1e-13 {
+                let exact = MandelbrotEvaluator::new(
+                    MandelbrotConfig {
+                        max_iterations: wanted,
+                        use_periodicity: false,
+                        ..MandelbrotConfig::default()
+                    },
+                    0.0,
+                );
+                let engine = &state.engine;
+                for (i, sample) in engine.samples().iter().enumerate() {
+                    if sample.is_interior() {
+                        let x = x + engine.x_plan().coords[i % width];
+                        let y = y + engine.y_plan().coords[i / width];
+                        let exact = exact.evaluate_sample(x, y, false);
+                        assert!(
+                            exact.is_interior() || exact.iter < first_limit,
+                            "point {i} still has the old limit"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

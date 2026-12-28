@@ -151,6 +151,7 @@ impl ZoomEngine {
             self.needs_full_reset = false;
             self.pending_iter_increase = false;
             self.refine_next_row = 0;
+            self.refine_again = false;
             self.resolve_pixels();
             self.save_frame_state(&rect);
             self.needs_settled_reset = self.prev_ref_exhausted || self.prev_orbit_degraded;

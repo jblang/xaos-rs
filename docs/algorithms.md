@@ -201,6 +201,8 @@ flowchart TD
 
 When adaptive `max_iterations` **increases** during zooming, cached pixels remain valid rather than resetting the frame. Once any required reference orbit is ready, only interior pixels are re-evaluated in progressive horizontal slices under a per-frame refinement cap (resuming at the next row on subsequent frames). When `max_iterations` **decreases**, cached exterior samples exceeding the new limit clamp back to interior.
 
+At rest, each frame refines for about `10 ms` (`SETTLED_REFINE_SLICE` on the desktop, `MAX_REFINE_TIME` in the browser) and is then shown, so a new zoom never waits for the whole pass. If the view moves in the middle of a refinement, rows can trade places and be skipped, so the refinement starts over when the view rests again. Antialiasing waits until the samples are final.
+
 ### Nearest-neighbor gap filling
 
 If an interactive deadline interrupts rendering before every dirty line finishes:
@@ -641,7 +643,7 @@ With `depth_bits = max(1, zoom_factor).log2()`:
 \text{target} = \mathrm{clamp}\!\left(\mathrm{base\_min} + 40 \cdot \mathrm{depth\_bits} + 0.2 \cdot \mathrm{depth\_bits}^2,\ \mathrm{base\_min},\ \mathrm{max\_cap}\right)
 ```
 
-Defaults are `DEFAULT_BASE_MIN_ITER = 1_000`, `DEFAULT_MAX_ITER_CAP = 50_000`, and manual bias multiplier `0.25x..=8.0x`. The cap applies to the automatic limit only. A manual limit can be up to `MAX_ITERATION_LIMIT = 2_000_000`, which bounds the memory a deep zoom reserves. Passive updates fire with asymmetric hysteresis when `target > current + current / 4` (`+25%`) or `target < current - current / 3` (`-33%`).
+Defaults are `DEFAULT_BASE_MIN_ITER = 1_000`, `DEFAULT_MAX_ITER_CAP = 50_000`, and manual bias multiplier `0.25x..=8.0x`. The cap applies to the automatic limit only. A manual limit can be up to `MAX_ITERATION_LIMIT = 2_000_000`, which bounds the memory a deep zoom reserves. Passive updates fire with asymmetric hysteresis when `target > current + current / 4` (`+25%`) or `target < current - current / 3` (`-33%`). When the view comes to rest, a limit that is below the target rises to it, and [refinement](#time-sliced-interior-refinement) recalculates the interior pixels. A limit above the target stays, because it only shows more detail.
 
 ## Sample and image filters
 
