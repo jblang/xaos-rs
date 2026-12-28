@@ -45,6 +45,7 @@
 
 use crate::time::{Duration, Instant};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use crate::bigfixed::BigFixed;
 use crate::btrace::{render_boundary_trace_parallel, BtraceScratch};
@@ -228,6 +229,8 @@ pub struct ZoomEngine {
     /// The view moved in the middle of a refinement, so some rows may have been skipped.
     refine_again: bool,
     refine_slice: Option<Duration>,
+    newer_view_waiting: Option<Arc<AtomicBool>>,
+    gave_way: bool,
     prev_ref_exhausted: bool,
     prev_orbit_degraded: bool,
     force_perturbation: bool,
@@ -310,6 +313,8 @@ impl ZoomEngine {
             refine_next_row: 0,
             refine_again: false,
             refine_slice: None,
+            newer_view_waiting: None,
+            gave_way: false,
             prev_ref_exhausted: false,
             prev_orbit_degraded: false,
             force_perturbation: false,
@@ -846,6 +851,19 @@ impl ZoomEngine {
         self.refine_slice = slice;
     }
 
+    /// Lets a caller that wants another view stop an unbudgeted frame while it draws the whole
+    /// picture again. The engine then goes back to the picture it had, so that the other view can
+    /// reuse it, and draws this one again at the next unbudgeted frame. The flag must also be set
+    /// whenever the frame is cancelled.
+    pub fn set_newer_view_flag(&mut self, waiting: Option<Arc<AtomicBool>>) {
+        self.newer_view_waiting = waiting;
+    }
+
+    /// Whether the last frame stopped for a newer view and has nothing new to show.
+    pub fn gave_way(&self) -> bool {
+        self.gave_way
+    }
+
     /// Returns true if background orbit calculation or time-sliced interior refinement is
     /// still in progress and the GUI should continue polling/redrawing.
     pub fn has_pending_work(&self) -> bool {
@@ -896,13 +914,10 @@ impl ZoomEngine {
     }
 
     /// Call after getting a new reference orbit. If the last frame suffered from the old one, it
-    /// is drawn again: at once, or when the view comes to rest if `interactive`.
-    fn redraw_after_weak_orbit(&mut self, interactive: bool) {
+    /// is drawn again by the next frame without a budget, which may be this one.
+    fn redraw_after_weak_orbit(&mut self) {
         if self.prev_ref_exhausted || self.prev_orbit_degraded {
-            if !interactive {
-                self.drop_frame();
-            }
-            self.needs_settled_reset = interactive;
+            self.needs_settled_reset = true;
         }
         self.prev_ref_exhausted = false;
         self.prev_orbit_degraded = false;
@@ -985,11 +1000,19 @@ impl ZoomEngine {
     /// During interactive zooming (`interactive == true`), if a usable cached orbit already
     /// exists, new computations and incremental extensions are offloaded to [`OrbitWorker`]
     /// so the UI thread never stalls.
-    fn ensure_reference_orbit(&mut self, rect: &ComplexRect, interactive: bool) -> (f64, f64) {
+    ///
+    /// Returns `None` if `give_way` was set while a settled frame calculated an orbit. The old one
+    /// is still there then.
+    fn ensure_reference_orbit(
+        &mut self,
+        rect: &ComplexRect,
+        interactive: bool,
+        give_way: Option<&AtomicBool>,
+    ) -> Option<(f64, f64)> {
         if let Some(new_orbit) = self.orbit_worker.try_recv() {
             self.cooperative_reset = None;
             self.cached_orbit = Some(new_orbit);
-            self.redraw_after_weak_orbit(interactive);
+            self.redraw_after_weak_orbit();
         }
 
         let max_iter = self.spec.max_iterations;
@@ -1011,7 +1034,7 @@ impl ZoomEngine {
 
             if in_range && good_prec && good_iter && survived {
                 self.prev_orbit_degraded = false;
-                return (dx, dy);
+                return Some((dx, dy));
             }
 
             if interactive {
@@ -1041,17 +1064,19 @@ impl ZoomEngine {
                         });
                     }
                 }
-                return (dx, dy);
+                return Some((dx, dy));
             }
 
             // Non-interactive (settled) frame: cancel stale async job before sync extension.
             if in_range && good_prec && !good_iter && !orbit.escaped {
                 self.orbit_worker.cancel_in_flight();
                 if let Some(orbit) = self.cached_orbit.as_mut() {
-                    orbit.extend(max_iter, bailout_sq);
+                    if !orbit.extend_cancellable(max_iter, bailout_sq, give_way) {
+                        return None;
+                    }
                 }
-                self.redraw_after_weak_orbit(false);
-                return (dx, dy);
+                self.redraw_after_weak_orbit();
+                return Some((dx, dy));
             }
         }
 
@@ -1064,12 +1089,11 @@ impl ZoomEngine {
             max_iter,
             bailout_sq,
             self.exact_rotation_rad,
-            None,
-        )
-        .expect("nothing cancels this");
+            give_way,
+        )?;
         self.cached_orbit = Some(best_orbit);
-        self.redraw_after_weak_orbit(interactive);
-        (best_dx, best_dy)
+        self.redraw_after_weak_orbit();
+        Some((best_dx, best_dy))
     }
 
     /// Asks for the orbit of the pixel that needed most of it, unless another is on its way.
@@ -1085,6 +1109,11 @@ impl ZoomEngine {
             });
         }
         self.prev_ref_exhausted = true;
+    }
+
+    fn swap_sample_buffers(&mut self) {
+        core::mem::swap(&mut self.curr_samples, &mut self.prev_samples);
+        core::mem::swap(&mut self.curr_aux, &mut self.prev_aux);
     }
 
     fn save_frame_state(&mut self, rect: &ComplexRect) {
@@ -1333,6 +1362,7 @@ impl ZoomEngine {
         // This entry point owns its entire pass; a prior cooperative reset cannot
         // be resumed after it has replaced the sample buffers.
         self.cooperative_reset = None;
+        self.gave_way = false;
         let frame_start = Instant::now();
         let width = self.width;
         let height = self.height;
@@ -1365,14 +1395,26 @@ impl ZoomEngine {
         }
 
         // Ensure reference orbit is ready (or scheduled on background worker when interactive).
+        // Without an earlier picture, a newer view would have to start from nothing as well.
+        let newer_view = self.newer_view_waiting.clone().filter(|_| {
+            time_budget.is_none() && self.has_valid_frame && !self.needs_full_reset
+        });
         let (ref_dx, ref_dy) = if use_perturbation {
-            let off = self.ensure_reference_orbit(&rect, time_budget.is_some());
+            let give_way = newer_view.as_deref().filter(|_| self.cached_orbit.is_some());
+            let Some(off) = self.ensure_reference_orbit(&rect, time_budget.is_some(), give_way)
+            else {
+                self.gave_way = true;
+                stats.incomplete = true;
+                return stats;
+            };
             stats.ref_orbit_len = self.cached_orbit.as_ref().map_or(0, |o| o.len());
             off
         } else {
             (0.0, 0.0)
         };
+        let mut keeps_old_picture = false;
         if time_budget.is_none() && self.needs_settled_reset {
+            keeps_old_picture = newer_view.is_some();
             self.drop_frame();
             self.needs_settled_reset = false;
         }
@@ -1400,6 +1442,14 @@ impl ZoomEngine {
 
         // === FAST FULL-FRAME RESET (BOUNDARY TRACE OR PARALLEL 4-WIDE SIMD) ===
         if self.needs_full_reset {
+            // Until this picture is complete, the old one stays in the other buffer. Its
+            // coordinates and colors are replaced at the end.
+            let stop = if keeps_old_picture {
+                self.swap_sample_buffers();
+                newer_view.as_deref()
+            } else {
+                cancel
+            };
             self.x_plan
                 .start_over(-rect.half_width, rect.width() / width as f64);
             self.y_plan
@@ -1415,7 +1465,7 @@ impl ZoomEngine {
                     exact_center_y,
                     (ref_dx, ref_dy),
                     false,
-                    cancel,
+                    stop,
                     &mut stats,
                 );
                 stats.pixels_evaluated = pass.evaluated;
@@ -1446,7 +1496,7 @@ impl ZoomEngine {
                     use_periodicity,
                     &mut self.curr_samples,
                     &self.worker_pool,
-                    cancel,
+                    stop,
                 );
                 reset_cancelled = cancelled;
                 stats.pixels_evaluated = evaluated;
@@ -1460,6 +1510,13 @@ impl ZoomEngine {
             if reset_cancelled {
                 self.drop_frame();
                 stats.incomplete = true;
+                if keeps_old_picture && !cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                    self.swap_sample_buffers();
+                    self.needs_full_reset = false;
+                    self.has_valid_frame = true;
+                    self.needs_settled_reset = true;
+                    self.gave_way = true;
+                }
                 return stats;
             }
             self.needs_full_reset = false;
@@ -1809,7 +1866,10 @@ impl ZoomEngine {
                 }
             } else if !stats.incomplete {
                 if let Some((ex_dx, ex_dy)) = tracker.take() {
-                    incremental_pixels = false;
+                    // This frame is good enough to show and to zoom from, so keep it as well.
+                    if newer_view.is_some() {
+                        self.swap_sample_buffers();
+                    }
                     let pass = self.render_full_with_retry(
                         &rect,
                         true,
@@ -1818,17 +1878,24 @@ impl ZoomEngine {
                         exact_center_y,
                         (ex_dx, ex_dy),
                         true,
-                        cancel,
+                        newer_view.as_deref().or(cancel),
                         &mut stats,
                     );
                     stats.pixels_evaluated += pass.evaluated;
-                    stats.pixels_solid_guessed += pass.filled;
-                    stats.rows_mirrored = pass.mirrored_rows;
-                    stats.used_btrace = !aux_active && self.spec.supports_btrace();
                     if pass.cancelled {
-                        self.drop_frame();
-                        stats.incomplete = true;
-                        return stats;
+                        if newer_view.is_none() || cancel.is_some_and(|c| c.load(Ordering::Relaxed))
+                        {
+                            self.drop_frame();
+                            stats.incomplete = true;
+                            return stats;
+                        }
+                        self.swap_sample_buffers();
+                        self.needs_settled_reset = true;
+                    } else {
+                        incremental_pixels = false;
+                        stats.pixels_solid_guessed += pass.filled;
+                        stats.rows_mirrored = pass.mirrored_rows;
+                        stats.used_btrace = !aux_active && self.spec.supports_btrace();
                     }
                 } else {
                     self.prev_ref_exhausted = false;

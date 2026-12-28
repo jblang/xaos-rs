@@ -77,7 +77,8 @@ impl ZoomEngine {
                     orbit.c_im.sub_to_f64(&rect.origin_y),
                 )
             } else {
-                self.ensure_reference_orbit(&rect, true)
+                self.ensure_reference_orbit(&rect, true, None)
+                    .expect("nothing stops this")
             }
         } else {
             (0.0, 0.0)

@@ -1,11 +1,11 @@
 # Loose ends
 
 - **Date:** 2026-12-22
-- **Status:** Open (1, 2, 8, 9, 11, 12, 20, 25, 26, 28 and 29 are done, 7 and 10 moved to the [browser plan](browser-platform.md#remaining-work))
+- **Status:** Open (1, 2, 8, 9, 11, 12, 20, 25, 26 and 28–30 are done, 7 and 10 moved to the [browser plan](browser-platform.md#remaining-work))
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md), and 28–29 on 2026-12-28, starting from a report by the co-maintainer.
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md), and 28–30 on 2026-12-28, starting from a report by the co-maintainer.
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -38,6 +38,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [27](#27-some-controls-still-move-the-view-while-a-script-runs) | Some controls still move the view while a script runs | Bug | Read in code |
 | [28](#28-a-zoom-can-stop-before-the-picture-is-finished) | A zoom can stop before the picture is finished | Bug | Fixed 2026-12-28, not tried on the computer that showed it |
 | [29](#29-a-picture-at-rest-keeps-an-iteration-limit-that-is-too-low) | A picture at rest keeps an iteration limit that is too low | Bug | Fixed 2026-12-28 |
+| [30](#30-a-zoom-waits-for-a-picture-that-is-being-redrawn) | A zoom waits for a picture that is being redrawn | Bug | Fixed 2026-12-28 |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -326,8 +327,28 @@ Opening a file is fine, because `show_position` stops the script first.
 
 **Measured:** zooms to three places at 640×480 pixels, stopping 75 times on the way in and 75 times on the way out. Before the change, all 75 stops on the way in had a limit up to 20% too low, and 43 lost detail to it, at worst 6,777 pixels (2.2%). With the change, all 75 had the right limit and none lost detail to it. On the way out the limit is too high, which hides nothing, so it stays.
 
-**Follow-up, same day:** the maintainer found that zooming again before the picture settled lagged. The settled pass refined all inside points at once, and a new zoom had to wait for it. In a simulated studio loop at 2560×1600 pixels in Seahorse Valley, the first new picture took 338 ms instead of 38 ms. The pass now works in slices of 10 ms, and it takes 39 ms. The maintainer confirmed in the studio that the lag is gone. `a_view_that_moves_during_a_refinement_is_refined_completely` checks that an interrupted refinement still reaches every point.
+**Follow-up, same day:** the maintainer found that zooming again before the picture settled lagged. The settled pass refined all inside points at once, and a new zoom had to wait for it. In a simulated studio loop at 2560×1600 pixels in Seahorse Valley, the first new picture took 338 ms instead of 38 ms. The pass now works in slices of 10 ms, and it takes 39 ms. The maintainer confirmed in the studio that the lag is gone. `a_view_that_moves_during_a_refinement_is_refined_completely` checks that an interrupted refinement still reaches every point. It failed in release builds at first: after a movement too small to need new lines, the refinement never ended. That is fixed, and the test now contains such a movement.
 
 **Left open:** in the same measurement with the change, 322 points in 17 of the 75 pictures were still drawn as inside, although they escape below the limit. The cause wasn't searched for. Detection of repeating orbits is a guess.
 
 **Check:** with automatic iterations, zoom into the edge of the set in Seahorse Valley and let go. The iteration limit shown should rise a little when the picture settles, without a flash or a full redraw. Then zoom, let go and zoom again before the picture settles. It should respond at once.
+
+## 30. A zoom waits for a picture that is being redrawn
+
+**Fixed 2026-12-28.** On the desktop, a zoom step now stops a settled pass that redraws the whole picture or antialiases it. `a_redraw_that_gives_way_keeps_the_old_picture` in [zoom/tests.rs](../../crates/xaos-core/src/zoom/tests.rs) and `a_zoom_step_stops_antialiasing_but_not_the_calculation` in [render_thread.rs](../../crates/xaos-gui/src/gui/render_thread.rs) cover it.
+
+**Reported:** the maintainer saw the zoom level change while the picture stood still, once a zoom was deep enough for perturbation, for example at -0.6621139213014425546826073, -0.3493092222267224621657082 with a span of 3.07e-17.
+
+**Cause:** when the reference orbit has changed, the settled pass draws every pixel again. It threw away the old picture first, so it couldn't be stopped without losing everything, and a zoom step had to wait for it. Scrolling moves the view without waiting for frames, which is why only the picture stood still. Antialiasing a finished picture held up a zoom in the same way.
+
+**Change:** the redraw writes to the spare sample buffer. If a newer view arrives, the engine swaps back to the old picture, and the redraw starts over the next time the view rests.
+
+**Measured:** in a simulated studio loop at 2560×1600 pixels, scrolling in bursts near that place. The longest wait for a new picture was 3.1–4.5 s before the change and 62 ms after it. With antialiasing in a zoom from the home view, it was 238–259 ms before and 42–46 ms after. The maintainer confirmed in the studio that zooming is much smoother.
+
+**Left open:**
+
+- The first picture after a jump to a deep view can't be stopped, because there is no older picture to zoom from. It took up to 5 s at that place.
+- A redraw that is stopped starts from the beginning, so the picture only becomes final after a pause that is long enough.
+- The browser draws resets in slices, but it doesn't stop antialiasing for a zoom.
+
+**Check:** zoom in by scrolling to the place above, with short pauses. The picture should follow at once. Then stop. It should sharpen completely.

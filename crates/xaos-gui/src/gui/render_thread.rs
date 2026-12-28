@@ -132,6 +132,9 @@ const SETTLED_REFINE_SLICE: Duration = Duration::from_millis(10);
 
 /// Persistent render state shared by native threads and browser animation frames.
 pub(super) struct RenderState {
+    /// Set while a new zoom step waits for the frame being drawn. What draws a finished picture
+    /// once more stops for it, and antialiasing. No calculated picture is lost.
+    zoom_waiting: Option<Arc<AtomicBool>>,
     engine: ZoomEngine,
     active_palette_ver: u64,
     last_max_iter: u32,
@@ -164,6 +167,7 @@ impl RenderState {
         );
         engine.set_refine_slice(Some(SETTLED_REFINE_SLICE));
         Self {
+            zoom_waiting: None,
             engine,
             active_palette_ver: 0,
             last_max_iter: calc.effective_max_iterations(&vp),
@@ -178,6 +182,12 @@ impl RenderState {
             cooperative_mapping: None,
             cooperative_compute_ms: 0.0,
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn set_zoom_waiting(&mut self, waiting: Arc<AtomicBool>) {
+        self.engine.set_newer_view_flag(Some(Arc::clone(&waiting)));
+        self.zoom_waiting = Some(waiting);
     }
 
     fn render(
@@ -300,7 +310,7 @@ impl RenderState {
         };
         #[cfg(test)]
         assert_ne!(req.generation, PANICKING_GENERATION, "test panic");
-        let mut was_cancelled = cancel_flag.load(Ordering::Acquire);
+        let mut was_cancelled = cancel_flag.load(Ordering::Acquire) || self.engine.gave_way();
         if cooperative && !self.engine.has_valid_frame() && !was_cancelled {
             // Keep the previously uploaded texture visible. Image filters must not
             // inspect the partially reset sample buffers either.
@@ -337,20 +347,26 @@ impl RenderState {
                 used_identity_passthrough = true;
             } else {
                 self.out_pixels.resize(w * h, 0);
+                // Antialiasing can wait until the samples are final.
+                let unfinished = req.interactive || self.engine.has_pending_work();
+                let stop = match &self.zoom_waiting {
+                    Some(waiting) if !unfinished && req.filters.antialias.enabled => waiting,
+                    _ => cancel_flag,
+                };
                 let _aa_stats = self.pipeline.apply_full_frame_dt_cancellable(
                     &self.engine,
                     &rect,
-                    // Antialiasing can wait until the samples are final.
-                    req.interactive || self.engine.has_pending_work(),
+                    unfinished,
                     mapping,
                     blur_dt,
                     &mut self.out_pixels,
-                    Some(cancel_flag),
+                    Some(stop),
                 );
-                was_cancelled = cancel_flag.load(Ordering::Acquire);
+                was_cancelled = stop.load(Ordering::Acquire) || cancel_flag.load(Ordering::Acquire);
             }
         }
         if was_cancelled {
+            self.last_max_iter = stats.max_iterations;
             return RenderedFrame {
                 needs_immediate_refine: false,
                 frame: CompletedFrame {
@@ -1021,6 +1037,54 @@ mod tests {
         assert_eq!(frame.generation, 7);
         assert!(!frame.has_pending_work);
         assert!(!frame.stats.incomplete);
+    }
+
+    #[test]
+    fn a_zoom_step_stops_antialiasing_but_not_the_calculation() {
+        let mut state = RenderState::new(96, 72);
+        let waiting = Arc::new(AtomicBool::new(true));
+        state.set_zoom_waiting(Arc::clone(&waiting));
+        let mut request = RenderRequest {
+            generation: 1,
+            width: 96,
+            height: 72,
+            viewport: Viewport::mandelbrot_default(),
+            formula: FormulaId::Mandel.into(),
+            mode: FractalMode::Parameter,
+            plane: PlaneTransform::Mu,
+            z0_offset: (0.0, 0.0),
+            calculation: CalculationSettings::default(),
+            palette_version: 1,
+            palette: TrueColorPalette::xaos_default(),
+            coloring: ColoringSpec::default(),
+            smooth_coloring: false,
+            palette_phase: 0.0,
+            filters: FilterConfig::default(),
+            invalidate: true,
+            iter_biased_down: false,
+            iter_limit_changed: false,
+            interactive: false,
+            autopilot_enabled: false,
+        };
+        request.filters.antialias.enabled = true;
+        let cancel = AtomicBool::new(false);
+        let mut draw = |request: &RenderRequest| {
+            let frame = state.render(request, None, &cancel, Vec::new(), false).frame;
+            (frame.interrupted, state.engine.samples().to_vec())
+        };
+
+        let (interrupted, samples) = draw(&request);
+        assert!(interrupted, "the zoom step has to wait for antialiasing");
+        request.invalidate = false;
+        waiting.store(false, Ordering::Release);
+        let (interrupted, finished) = draw(&request);
+        assert!(!interrupted);
+        assert!(samples == finished, "the calculation was cut short");
+
+        // Steps that follow each other must not stop one another.
+        waiting.store(true, Ordering::Release);
+        request.interactive = true;
+        assert!(!draw(&request).0);
     }
 
     #[test]

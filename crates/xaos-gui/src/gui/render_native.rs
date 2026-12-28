@@ -15,6 +15,7 @@ pub struct RenderWorker {
     completed: Arc<Mutex<Option<CompletedFrame>>>,
     recycle_buf: Arc<Mutex<Option<Vec<u8>>>>,
     cancel_flag: Arc<AtomicBool>,
+    zoom_waiting: Arc<AtomicBool>,
     shutdown: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
@@ -31,12 +32,14 @@ impl RenderWorker {
         let completed = Arc::new(Mutex::new(None::<CompletedFrame>));
         let recycle_buf = Arc::new(Mutex::new(None::<Vec<u8>>));
         let cancel_flag = Arc::new(AtomicBool::new(false));
+        let zoom_waiting = Arc::new(AtomicBool::new(false));
         let shutdown = Arc::new(AtomicBool::new(false));
 
         let pending_t = Arc::clone(&pending);
         let completed_t = Arc::clone(&completed);
         let recycle_t = Arc::clone(&recycle_buf);
         let cancel_t = Arc::clone(&cancel_flag);
+        let zoom_waiting_t = Arc::clone(&zoom_waiting);
         let shutdown_t = Arc::clone(&shutdown);
 
         let init_w = initial_width.max(1);
@@ -52,6 +55,7 @@ impl RenderWorker {
                     completed_t,
                     recycle_t,
                     cancel_t,
+                    zoom_waiting_t,
                     shutdown_t,
                     on_frame_ready,
                 );
@@ -63,6 +67,7 @@ impl RenderWorker {
             completed,
             recycle_buf,
             cancel_flag,
+            zoom_waiting,
             shutdown,
             handle: Some(handle),
         }
@@ -71,10 +76,12 @@ impl RenderWorker {
     /// Requests cooperative mid-frame cancellation of any in-flight render pass.
     pub fn interrupt(&self) {
         self.cancel_flag.store(true, Ordering::Release);
+        self.zoom_waiting.store(true, Ordering::Release);
     }
 
     /// Submits a render request, cancelling an in-flight pass only on hard invalidation
-    /// (`req.invalidate == true`) so smooth zoom streams never starve themselves.
+    /// (`req.invalidate == true`) so smooth zoom streams never starve themselves. A zoom step also
+    /// stops the antialiasing or redrawing of a finished picture, which would keep it waiting.
     /// Coalesces with any unconsumed pending request while preserving `invalidate`
     /// and `iter_biased_down`.
     pub fn submit(&self, mut req: RenderRequest) {
@@ -87,6 +94,9 @@ impl RenderWorker {
             req.invalidate |= prev.invalidate;
             req.iter_biased_down |= prev.iter_biased_down;
             req.iter_limit_changed |= prev.iter_limit_changed;
+        }
+        if req.invalidate || req.interactive {
+            self.zoom_waiting.store(true, Ordering::Release);
         }
         *slot = Some(req);
         cvar.notify_one();
@@ -109,7 +119,7 @@ impl RenderWorker {
 
 impl Drop for RenderWorker {
     fn drop(&mut self) {
-        self.cancel_flag.store(true, Ordering::Release);
+        self.interrupt();
         {
             let (lock, cvar) = &*self.pending;
             let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -130,10 +140,16 @@ fn worker_loop(
     completed: Arc<Mutex<Option<CompletedFrame>>>,
     recycle_buf: Arc<Mutex<Option<Vec<u8>>>>,
     cancel_flag: Arc<AtomicBool>,
+    zoom_waiting: Arc<AtomicBool>,
     shutdown: Arc<AtomicBool>,
     on_frame_ready: Arc<dyn Fn() + Send + Sync>,
 ) {
-    let mut renderer = RenderState::new(init_w, init_h);
+    let new_renderer = |width, height| {
+        let mut renderer = RenderState::new(width, height);
+        renderer.set_zoom_waiting(Arc::clone(&zoom_waiting));
+        renderer
+    };
+    let mut renderer = new_renderer(init_w, init_h);
     let mut continue_req: Option<(RenderRequest, Duration)> = None;
     let mut starting_over = false;
 
@@ -152,6 +168,7 @@ fn worker_loop(
                 if let Some(next) = slot.take() {
                     continue_req = None;
                     cancel_flag.store(false, Ordering::Release);
+                    zoom_waiting.store(false, Ordering::Release);
                     break next;
                 }
                 if let Some((refine, delay)) = continue_req.take() {
@@ -165,10 +182,12 @@ fn worker_loop(
                         }
                         if let Some(next) = slot.take() {
                             cancel_flag.store(false, Ordering::Release);
+                            zoom_waiting.store(false, Ordering::Release);
                             break next;
                         }
                     }
                     cancel_flag.store(false, Ordering::Release);
+                    zoom_waiting.store(false, Ordering::Release);
                     break refine;
                 }
                 slot = cvar.wait(slot).unwrap_or_else(|e| e.into_inner());
@@ -193,7 +212,7 @@ fn worker_loop(
             Err(panic) => {
                 // The buffers may be half written, so start with new ones. Report the frame as
                 // ended without repeating it, because it would probably panic again.
-                renderer = RenderState::new(req.width.max(1), req.height.max(1));
+                renderer = new_renderer(req.width.max(1), req.height.max(1));
                 starting_over = true;
                 let error = panic
                     .downcast_ref::<String>()

@@ -2266,6 +2266,65 @@ fn a_frame_cancelled_between_orbit_attempts_leaves_nothing_behind() {
     }
 }
 
+/// A newer view stops a redraw at each attempt to find a long enough orbit. The picture from
+/// before must still be there, and the redraw must happen later.
+#[test]
+fn a_redraw_that_gives_way_keeps_the_old_picture() {
+    let (w, h) = (84usize, 63usize);
+    let center = |s: &str| BigFixed::from_decimal_str(s, 4).unwrap();
+    let view = Viewport::at_high_precision(
+        center("-1.156961128768182253413"),
+        center("-0.302246083762273795121"),
+        4.668987e-13,
+    );
+    let rect = view.complex_rect(w, h);
+    let mut closer = view.clone();
+    closer.zoom_toward_offset(0.0, 0.0, 0.9);
+    let closer = closer.complex_rect(w, h);
+    let shallow = ReferenceOrbit::compute(&rect.origin_x, &rect.origin_y, 3048, 4.0);
+    assert!(shallow.escaped);
+
+    for out_mode in [OutColorMode::Iter, OutColorMode::Potential] {
+        for (redraw, attempt) in [(true, 0), (true, 1), (false, 0), (false, 1)] {
+            let case = format!("{out_mode:?}, redraw {redraw}, attempt {attempt}");
+            let palette = TrueColorPalette::xaos_default();
+            let mut engine = ZoomEngine::new(w, h, mandelbrot(3048, 4.0, false), palette);
+            engine.set_solid_guess_range(0);
+            engine.set_coloring(coloring(out_mode, InColorMode::Zero));
+            engine.render_frame(rect.clone(), None);
+            let old = (engine.samples().to_vec(), engine.pixels().to_vec());
+            engine.cached_orbit = Some(shallow.clone());
+            engine.needs_settled_reset = redraw;
+
+            // The test hook sets the flag that the pass looks at, which is the newer view's.
+            let waiting = Arc::new(AtomicBool::new(false));
+            engine.set_newer_view_flag(Some(Arc::clone(&waiting)));
+            engine.cancel_before_attempt = Some(attempt);
+            let view = if redraw { &rect } else { &closer };
+            engine.render_frame(view.clone(), None);
+            engine.cancel_before_attempt = None;
+            assert!(waiting.load(Ordering::Relaxed), "{case}: no such attempt");
+            assert!(engine.has_valid_frame() && engine.has_pending_work(), "{case}");
+            assert_eq!(engine.gave_way(), redraw, "{case}");
+            if redraw {
+                assert!(engine.samples() == old.0 && engine.pixels() == old.1, "{case}");
+            }
+
+            // The waiting view reuses the picture instead of starting from nothing.
+            let stats = engine.render_frame(closer.clone(), Some(Duration::from_secs(5)));
+            assert!(stats.pixels_evaluated < w * h / 2, "{case}: {}", stats.pixels_evaluated);
+
+            waiting.store(false, Ordering::Relaxed);
+            for _ in 0..8 {
+                engine.render_frame(closer.clone(), None);
+            }
+            assert!(!engine.gave_way(), "{case}");
+            engine.set_coloring(coloring(OutColorMode::Iter, InColorMode::Zero));
+            assert_eq!(exact_mismatches(&engine, &closer, 7, 4), 0, "{case}");
+        }
+    }
+}
+
 /// Another thread cancels at different moments of the frame. The next frame must be the same as
 /// that of an engine that never saw the cancelled one.
 #[test]
