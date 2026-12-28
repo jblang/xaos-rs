@@ -45,7 +45,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [8. Keep or remove dynamic resolution](#8-keep-or-remove-dynamic-resolution) | Waits for a comparison in the browser |
 | [9. Benchmarks for zooming](#9-benchmarks-for-zooming) | `./dev bench zoom` done, two workloads planned |
 | [10. Check on Linux](#10-check-on-linux) | Finishing confirmed, a difference during the zoom is open |
-| [11. The scroll wheel zooms in jumps](#11-the-scroll-wheel-zooms-in-jumps) | Open, probably that difference |
+| [11. The scroll wheel zooms in jumps](#11-the-scroll-wheel-zooms-in-jumps) | Changed, waits for a check with a wheel |
 
 ## Open work
 
@@ -178,7 +178,11 @@ On the computer that showed the first problem, open `0Rfel1` and `Mand9`, zoom i
 
 **Cause:** `CanvasTools` in [tools.rs](../../crates/xaos-gui/src/gui/tools.rs) applies each notch of the wheel at once. In XaoS, the wheel acts like a held mouse button until 1 s after the last notch (`mouseButtons` and `wheelEvent` in `src/ui/mainwindow.cpp`), so the picture glides and the pauses between turns of the wheel disappear.
 
-**Suggested fix:** let notches of a wheel (`MouseWheelUnit::Line`) drive the zoom of a held button, as in XaoS. Trackpads send many small steps in points and are smooth already, so leave them. Check whether 1 s of gliding after the last notch feels right.
+**Changed 2026-12-28, not tried by hand yet:** notches of a wheel now drive the zoom of a held button until 1 s after the last one, so they speed up and slow down as in XaoS. A click, turning back or leaving the canvas ends it sooner. Trackpads send many small steps in points and still move the view directly. `a_wheel_zooms_smoothly_and_a_trackpad_directly` repeats the pattern of the recording: no frame changes the view by more than 1%, and there is no gap.
+
+**Check:** with a mouse that has a wheel, turn it several times with short pauses. The zoom should glide without stopping in between. Then check that it doesn't go on for too long after the last notch, and that turning back reverses it.
+
+**Left open:** Chrome doesn't say whether a wheel or a trackpad scrolled, so a wheel still jumps there. Its large steps could be recognized by their size.
 
 ## Zoom work in other plans
 

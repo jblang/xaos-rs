@@ -110,7 +110,8 @@ The studio also accepts a position URL without `--url`. Coordinates accept decim
 | --- | --- |
 | Left / right mouse (hold) | Zoom in / out toward the cursor. |
 | Middle-drag | Pan. |
-| Scroll | Zoom toward the cursor. |
+| Mouse wheel | Zoom smoothly toward the cursor until one second after the last notch. Click or turn the wheel back to stop sooner. |
+| Scroll on a trackpad | Zoom toward the cursor as far as the fingers move. |
 | Shift+drag | Draw a zoom box. Drag inside to move it or use its handles to resize or rotate. Press Enter or double-click inside to commit, or click outside to cancel. |
 | Alt+drag | Rotate the view. |
 | Up / Down | Increase / decrease zoom speed. |

@@ -30,26 +30,47 @@ use xaos_core::viewport::Viewport;
 
 use crate::gui::registry::CanvasOverlayContext;
 
-/// How far the wheel or trackpad moved vertically since the last frame, in points.
-///
-/// `egui` itself only offers an amount smoothed over several frames, which keeps moving after the
-/// wheel stops.
-fn raw_scroll_y(input: &egui::InputState, line_height: f32) -> f32 {
-    let mut total = 0.0;
-    for event in &input.events {
-        if let egui::Event::MouseWheel { unit, delta, modifiers, .. } = event {
-            // With Shift held, the wheel scrolls sideways.
-            if !modifiers.shift {
-                total += delta.y
-                    * match unit {
-                        egui::MouseWheelUnit::Point => 1.0,
-                        egui::MouseWheelUnit::Line => line_height,
-                        egui::MouseWheelUnit::Page => input.content_rect().height(),
-                    };
+/// How long the zoom goes on after the last notch of a mouse wheel, as in XaoS. It bridges the
+/// pauses between turns of the wheel, so that they add up to one smooth zoom.
+const WHEEL_ZOOM_SECS: f64 = 1.0;
+
+/// Vertical movement of the wheel or trackpad since the last frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Scroll {
+    /// Notches of a mouse wheel. High-resolution wheels report fractions.
+    wheel: f32,
+    /// What a trackpad moved, in points. The steps are small enough to follow directly.
+    ///
+    /// `egui` itself only offers an amount smoothed over several frames, which keeps moving after
+    /// the fingers stop.
+    trackpad: f32,
+}
+
+impl Scroll {
+    fn read(input: &egui::InputState) -> Self {
+        let mut total = Self::default();
+        for event in &input.events {
+            if let egui::Event::MouseWheel { unit, delta, modifiers, .. } = event {
+                // With Shift held, the wheel scrolls sideways.
+                if !modifiers.shift {
+                    match unit {
+                        egui::MouseWheelUnit::Point => total.trackpad += delta.y,
+                        egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page => {
+                            total.wheel += delta.y;
+                        }
+                    }
+                }
             }
         }
+        total
     }
-    total
+}
+
+/// A zoom that a mouse wheel started. It works like a held button.
+#[derive(Clone, Copy, Debug)]
+struct WheelZoom {
+    zoom_in: bool,
+    secs_left: f64,
 }
 
 /// Current drag gesture on an active [`ZoomBoxState`].
@@ -206,6 +227,7 @@ pub struct CanvasTools {
     zoom_box: Option<ZoomBoxState>,
     active_gesture: Option<&'static str>,
     scroll_gesture_timer: f64,
+    wheel_zoom: Option<WheelZoom>,
 }
 
 impl CanvasTools {
@@ -228,6 +250,7 @@ impl CanvasTools {
             || self.zoom_out_held
             || self.rotating_last_angle.is_some()
             || self.scroll_gesture_timer > 0.0
+            || self.wheel_zoom.is_some()
     }
 
     /// Routes pointer, scroll, modifier, and zoom-box inputs for one frame.
@@ -260,6 +283,7 @@ impl CanvasTools {
                 session.end_gesture();
             }
             self.scroll_gesture_timer = 0.0;
+            self.wheel_zoom = None;
             if !render_in_flight {
                 let tick = session.step_frame(false, false, None, fb_w, fb_h, dt);
                 out.moved = tick.moved;
@@ -282,8 +306,7 @@ impl CanvasTools {
             }
         }
 
-        let line_height = ctx.options(|o| o.input_options.line_scroll_speed);
-        let (pointer_pos, modifiers, primary_pressed, primary_down, secondary_pressed, secondary_down, middle_pressed, middle_down, delta, scroll_y) =
+        let (pointer_pos, modifiers, primary_pressed, primary_down, secondary_pressed, secondary_down, middle_pressed, middle_down, delta, scroll) =
             ctx.input(|i| {
                 (
                     i.pointer.hover_pos().or(i.pointer.interact_pos()),
@@ -295,7 +318,7 @@ impl CanvasTools {
                     i.pointer.button_pressed(PointerButton::Middle),
                     i.pointer.button_down(PointerButton::Middle),
                     i.pointer.delta(),
-                    raw_scroll_y(i, line_height),
+                    Scroll::read(i),
                 )
             });
 
@@ -508,8 +531,15 @@ impl CanvasTools {
             out.interactive = true;
         }
 
-        // Scroll-wheel zoom toward cursor.
-        if response.hovered() && scroll_y.abs() > 0.01 {
+        // Scroll zoom toward cursor. A wheel zooms like a held button, and a trackpad directly.
+        if let Some(wheel) = &mut self.wheel_zoom {
+            wheel.secs_left -= dt.max(0.0);
+            let other_input = primary_pressed || secondary_pressed || middle_pressed;
+            if wheel.secs_left <= 0.0 || other_input || !response.hovered() {
+                self.wheel_zoom = None;
+            }
+        }
+        if response.hovered() && (scroll.wheel != 0.0 || scroll.trackpad.abs() > 0.01) {
             if self.active_gesture != Some("Scroll Zoom") {
                 if self.active_gesture.is_some() {
                     session.end_gesture();
@@ -518,11 +548,20 @@ impl CanvasTools {
                 self.active_gesture = Some("Scroll Zoom");
             }
             self.scroll_gesture_timer = 0.35;
-            let anchor = focus_px.unwrap_or((fb_w as f64 * 0.5, fb_h as f64 * 0.5));
-            let scale = (0.9985_f64).powf(scroll_y as f64);
-            session.zoom_scroll(anchor, fb_w, fb_h, scale);
-            out.moved = true;
-            out.interactive = true;
+            if scroll.wheel != 0.0 {
+                self.wheel_zoom = Some(WheelZoom {
+                    zoom_in: scroll.wheel > 0.0,
+                    secs_left: WHEEL_ZOOM_SECS,
+                });
+                self.scroll_gesture_timer += WHEEL_ZOOM_SECS;
+            } else {
+                self.wheel_zoom = None;
+                let anchor = focus_px.unwrap_or((fb_w as f64 * 0.5, fb_h as f64 * 0.5));
+                let scale = (0.9985_f64).powf(scroll.trackpad as f64);
+                session.zoom_scroll(anchor, fb_w, fb_h, scale);
+                out.moved = true;
+                out.interactive = true;
+            }
         }
 
         // XaoS classic continuous hold-to-zoom (disabled while Zoom Box, Alt-rotate, or left_drag_pan is active).
@@ -563,10 +602,14 @@ impl CanvasTools {
             session.end_gesture();
         }
 
+        let button_held = self.zoom_in_held || self.zoom_out_held;
+        let wheel = self.wheel_zoom.filter(|_| !button_held);
+        let zoom_in = self.zoom_in_held || wheel.is_some_and(|w| w.zoom_in);
+        let zoom_out = self.zoom_out_held || wheel.is_some_and(|w| !w.zoom_in);
         if !render_in_flight {
             let tick = session.step_frame(
-                self.zoom_in_held,
-                self.zoom_out_held,
+                zoom_in,
+                zoom_out,
                 focus_px,
                 fb_w,
                 fb_h,
@@ -577,8 +620,8 @@ impl CanvasTools {
                 out.interactive = true;
             }
             out.auto_zoom_finished = tick.auto_zoom_finished;
-        } else if self.zoom_in_held
-            || self.zoom_out_held
+        } else if zoom_in
+            || zoom_out
             || session.auto_zoom().is_some()
             || session.autopilot_enabled()
         {
@@ -794,28 +837,85 @@ mod tests {
         assert_eq!(session.format_coordinates_compact(), before);
     }
 
-    #[test]
-    fn a_wheel_notch_scrolls_once_in_full() {
-        let ctx = egui::Context::default();
-        let scrolled = |events| {
-            let mut total = 0.0;
-            let input = egui::RawInput { events, ..Default::default() };
-            crate::gui::test_frame(&ctx, input, |ui| total = ui.input(|i| raw_scroll_y(i, 40.0)));
-            total
-        };
-        let wheel = |unit, y, modifiers| egui::Event::MouseWheel {
+    fn scroll_event(unit: egui::MouseWheelUnit, y: f32, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::MouseWheel {
             unit,
             delta: Vec2::new(0.0, y),
             phase: egui::TouchPhase::Move,
             source: egui::MouseWheelSource::Unknown,
             modifiers,
+        }
+    }
+
+    #[test]
+    fn wheel_and_trackpad_are_told_apart() {
+        let ctx = egui::Context::default();
+        let scrolled = |events| {
+            let mut total = Scroll::default();
+            let input = egui::RawInput { events, ..Default::default() };
+            crate::gui::test_frame(&ctx, input, |ui| total = ui.input(Scroll::read));
+            (total.wheel, total.trackpad)
         };
         let (line, point) = (egui::MouseWheelUnit::Line, egui::MouseWheelUnit::Point);
         let none = egui::Modifiers::NONE;
-        assert_eq!(scrolled(vec![wheel(line, -1.0, none), wheel(point, 3.0, none)]), -37.0);
+        let both = vec![scroll_event(line, -1.0, none), scroll_event(point, 3.0, none)];
+        assert_eq!(scrolled(both), (-1.0, 3.0));
         // Nothing is left over for later frames, and Shift scrolls sideways.
-        assert_eq!(scrolled(vec![]), 0.0);
-        assert_eq!(scrolled(vec![wheel(line, 1.0, egui::Modifiers::SHIFT)]), 0.0);
+        assert_eq!(scrolled(vec![]), (0.0, 0.0));
+        assert_eq!(scrolled(vec![scroll_event(line, 1.0, egui::Modifiers::SHIFT)]), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_wheel_zooms_smoothly_and_a_trackpad_directly() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let overlay_ctx = CanvasOverlayContext::headless(
+            CanvasRect::new(0.0, 0.0, 800.0, 600.0), (800, 600), 1.0, false, "en-US",
+        );
+        let mut tools = CanvasTools::new();
+        let mut session = SessionController::new();
+        // Returns how much each frame changed the span.
+        let mut run = |notches: &[usize], unit, y: f32, frames: usize| {
+            let mut steps = Vec::new();
+            for frame in 0..frames {
+                let mut events = vec![egui::Event::PointerMoved(Pos2::new(200.0, 300.0))];
+                if notches.contains(&frame) {
+                    events.push(scroll_event(unit, y, egui::Modifiers::NONE));
+                }
+                let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+                let before = session.viewport().span_x;
+                crate::gui::test_frame(&ctx, input, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let id = egui::Id::unique("wheel_canvas");
+                        let response = ui.interact(rect, id, egui::Sense::click_and_drag());
+                        tools.handle_input(
+                            &ctx, rect, &response, &overlay_ctx, &mut session, 1.0 / 60.0, false,
+                            false, false,
+                        );
+                    });
+                });
+                steps.push(session.viewport().span_x / before);
+            }
+            (steps, tools.is_animating())
+        };
+
+        // Warm up: the first frame doesn't know yet that the pointer is over the canvas.
+        run(&[], egui::MouseWheelUnit::Line, 0.0, 2);
+        // Notches with pauses between them, as a finger makes them.
+        let (steps, _) = run(&[0, 2, 24, 26, 48], egui::MouseWheelUnit::Line, 1.0, 100);
+        assert!(steps[1..].iter().all(|&step| step < 1.0), "{steps:?}");
+        assert!(steps.iter().all(|&step| step > 0.99), "{steps:?}");
+        let (steps, animating) = run(&[], egui::MouseWheelUnit::Line, 0.0, 70);
+        assert_eq!(steps.last(), Some(&1.0), "the zoom never stops");
+        assert!(!animating);
+
+        // Turning the wheel back slows down and reverses.
+        let (steps, _) = run(&[0], egui::MouseWheelUnit::Line, -1.0, 170);
+        assert!(steps[1..50].iter().all(|&step| step > 1.0), "{steps:?}");
+        assert_eq!(steps.last(), Some(&1.0));
+
+        let (steps, _) = run(&[0], egui::MouseWheelUnit::Point, 10.0, 5);
+        assert!((steps[0] - 0.9985_f64.powi(10)).abs() < 1e-9 && steps[1] == 1.0, "{steps:?}");
     }
 
     #[test]
