@@ -35,7 +35,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::palette::{FractalSample, SampleAux};
 
-use super::cols::{calculate_columns_batch, ColSpec};
+use super::cols::{calculate_columns_batch, cols_per_check, ColSpec};
 use super::dp::AxisPlan;
 use super::rows::{
     calculate_aux_rows, calculate_row, compute_row_samples_tile_into, find_symmetric_neighbors,
@@ -49,6 +49,7 @@ pub(super) struct SchedulerScratch {
     pub sample_slab: Vec<FractalSample>,
     pub pending_rows: Vec<usize>,
     pub pending_cols: Vec<usize>,
+    pub wanted_rows: Vec<bool>,
     pub row_neighbors: Vec<(usize, Option<usize>, Option<usize>)>,
     pub col_specs: Vec<ColSpec>,
 }
@@ -73,6 +74,45 @@ fn max_consecutive_true(flags: &[bool]) -> usize {
 /// first, because filling the gaps interpolates between them.
 pub(super) fn is_late(deadline: Option<Instant>, columns: usize, rows: usize) -> bool {
     columns >= 2 && rows >= 2 && deadline.is_some_and(|deadline| Instant::now() >= deadline)
+}
+
+/// How many rows a pass with a deadline calculates before it looks at the clock.
+fn rows_per_check(ctx: RenderPassCtx<'_>) -> usize {
+    if ctx.max_iterations >= 1500 {
+        ctx.pool.num_threads().max(8)
+    } else {
+        (ctx.pool.num_threads() * 4).max(32)
+    }
+}
+
+/// Collects every `stride`th line from `offset` that is still to be calculated, for groups of at
+/// most `most` lines. Each group is spread over the whole picture, so that no part of it gets
+/// sharp first. Returns the size of the groups.
+fn collect_pending(
+    needs_calc: &[bool],
+    offset: usize,
+    stride: usize,
+    most: usize,
+    out: &mut Vec<usize>,
+) -> usize {
+    let lines = || {
+        (offset..needs_calc.len())
+            .step_by(stride)
+            .filter(|&line| needs_calc[line])
+    };
+    let count = lines().count();
+    let groups = count.div_ceil(most.max(1)).max(1);
+    out.clear();
+    for first in 0..groups {
+        out.extend(lines().skip(first).step_by(groups));
+    }
+    count.div_ceil(groups).max(1)
+}
+
+/// Whether a larger share of the rows than of the columns is still to be calculated.
+fn rows_are_behind(rows: &[bool], columns: &[bool]) -> bool {
+    let left = |lines: &[bool]| lines.iter().filter(|&&line| line).count();
+    left(rows) * columns.len() >= left(columns) * rows.len()
 }
 
 /// Fewest rows worth sharing between threads.
@@ -112,11 +152,7 @@ fn calculate_rows_batch(
     let x_coords = &x_plan.coords;
     let y_coords = &y_plan.coords;
     let chunk_rows = if deadline.is_some() {
-        if ctx.max_iterations >= 1500 {
-            num_threads.max(8)
-        } else {
-            (num_threads * 4).max(32)
-        }
+        rows_per_check(ctx)
     } else {
         pending_rows.len()
     };
@@ -222,134 +258,67 @@ fn calculate_rows_batch(
     false
 }
 
+/// Calculates `rows` in the clean columns, with auxiliary data.
 #[allow(clippy::too_many_arguments)]
-fn calculate_interleaved_aux(
+fn calculate_aux_row_group(
     ctx: RenderPassCtx<'_>,
+    rows: &[usize],
+    samples: &mut [FractalSample],
+    aux: &mut SampleAux,
+    x_plan: &AxisPlan,
+    y_plan: &mut AxisPlan,
+    clean_xs: &[usize],
+    wanted: &mut Vec<bool>,
+    stats: &mut FrameStats,
+) {
+    wanted.clear();
+    wanted.resize(ctx.height, false);
+    for &row in rows {
+        wanted[row] = true;
+    }
+    if !clean_xs.is_empty() {
+        stats.pixels_evaluated += calculate_aux_rows(
+            ctx,
+            0..ctx.height,
+            |row| wanted[row],
+            clean_xs,
+            &x_plan.coords,
+            &y_plan.coords,
+            samples,
+            aux,
+        );
+    }
+    for &row in rows {
+        y_plan.needs_calc[row] = false;
+        y_plan.needs_pixels[row] = false;
+    }
+}
+
+/// Calculates `columns` in the clean rows, with auxiliary data.
+fn calculate_aux_column_group(
+    ctx: RenderPassCtx<'_>,
+    columns: &[usize],
     samples: &mut [FractalSample],
     aux: &mut SampleAux,
     x_plan: &mut AxisPlan,
-    y_plan: &mut AxisPlan,
-    clean_xs: &mut Vec<usize>,
-    clean_ys: &mut Vec<usize>,
-    pending_cols: &mut Vec<usize>,
-    deadline: Option<Instant>,
+    y_plan: &AxisPlan,
     stats: &mut FrameStats,
-) -> bool {
-    let width = ctx.width;
-    let height = ctx.height;
-    rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
-    rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
-
-    let chunk_rows = if deadline.is_some() {
-        (ctx.pool.num_threads() * 4).max(32)
-    } else {
-        height.max(1)
-    };
-
-    // Pass 1: Dirty rows across clean columns (row-major, zero-mutex).
-    if clean_xs.is_empty() {
-        // Large horizontal/diagonal pan invalidated all columns: mark rows clean so Pass 2
-        // evaluates every pixel in row-major order instead of skipping the entire frame.
-        for ry in 0..height {
-            y_plan.needs_calc[ry] = false;
-            y_plan.needs_pixels[ry] = false;
-        }
-        rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
-    } else {
-        let mut clean_y_count = clean_ys.len();
-        let mut cur_y = 0usize;
-        while cur_y < height {
-            if ctx.is_cancelled() {
-                rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
-                return true;
-            }
-            if cur_y > 0 && is_late(deadline, clean_xs.len(), clean_y_count) {
-                rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
-                return true;
-            }
-            let end_y = (cur_y + chunk_rows).min(height);
-            if !y_plan.needs_calc[cur_y..end_y].iter().any(|&dirty| dirty) {
-                cur_y = end_y;
-                continue;
-            }
-            stats.pixels_evaluated += calculate_aux_rows(
-                ctx,
-                cur_y..end_y,
-                |ry| y_plan.needs_calc[ry],
-                clean_xs,
-                &x_plan.coords,
-                &y_plan.coords,
-                samples,
-                aux,
-            );
-            for ry in cur_y..end_y {
-                if y_plan.needs_calc[ry] {
-                    if y_plan.needs_pixels[ry] {
-                        clean_y_count += 1;
-                    }
-                    y_plan.needs_calc[ry] = false;
-                    y_plan.needs_pixels[ry] = false;
-                }
-            }
-            cur_y = end_y;
-        }
-        rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
+) {
+    // Row by row, which suits the cache.
+    stats.pixels_evaluated += calculate_aux_rows(
+        ctx,
+        0..ctx.height,
+        |row| !y_plan.needs_pixels[row],
+        columns,
+        &x_plan.coords,
+        &y_plan.coords,
+        samples,
+        aux,
+    );
+    for &column in columns {
+        x_plan.needs_calc[column] = false;
+        x_plan.needs_pixels[column] = false;
     }
-
-    // Pass 2: Dirty columns across all clean rows (row-major sweep for cache locality).
-    pending_cols.clear();
-    pending_cols.extend((0..width).filter(|&x| x_plan.needs_calc[x]));
-    if !pending_cols.is_empty() && !clean_ys.is_empty() {
-        let col_chunk_len = if deadline.is_some() {
-            (ctx.pool.num_threads() * 16).max(32)
-        } else {
-            pending_cols.len()
-        };
-        let mut clean_x_count = clean_xs.len();
-        let mut col_start = 0usize;
-        while col_start < pending_cols.len() {
-            if ctx.is_cancelled() {
-                rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
-                return true;
-            }
-            if col_start > 0 && is_late(deadline, clean_x_count, clean_ys.len()) {
-                rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
-                return true;
-            }
-            let col_end = (col_start + col_chunk_len).min(pending_cols.len());
-            let pcols = &pending_cols[col_start..col_end];
-            let mut cur_y = 0usize;
-            while cur_y < height {
-                if ctx.is_cancelled() {
-                    rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
-                    return true;
-                }
-                let end_y = (cur_y + chunk_rows).min(height);
-                stats.pixels_evaluated += calculate_aux_rows(
-                    ctx,
-                    cur_y..end_y,
-                    |ry| !y_plan.needs_pixels[ry],
-                    pcols,
-                    &x_plan.coords,
-                    &y_plan.coords,
-                    samples,
-                    aux,
-                );
-                cur_y = end_y;
-            }
-            for &x in pcols {
-                if x_plan.needs_pixels[x] {
-                    clean_x_count += 1;
-                }
-                x_plan.needs_calc[x] = false;
-                x_plan.needs_pixels[x] = false;
-            }
-            col_start = col_end;
-        }
-        rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
-    }
-
-    false
 }
 
 /// Evaluates all newly needed rows and columns in binary-subdivision stride order
@@ -370,20 +339,6 @@ pub(super) fn calculate_interleaved(
     scratch: &mut SchedulerScratch,
     stats: &mut FrameStats,
 ) -> bool {
-    if aux.is_active() {
-        return calculate_interleaved_aux(
-            ctx,
-            samples,
-            aux,
-            x_plan,
-            y_plan,
-            clean_xs,
-            clean_ys,
-            &mut scratch.pending_cols,
-            deadline,
-            stats,
-        );
-    }
     let width = ctx.width;
     let height = ctx.height;
     rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
@@ -473,77 +428,124 @@ pub(super) fn calculate_interleaved(
         }
     }
 
-    for (pass_idx, &offset) in order[..stride].iter().enumerate() {
-        if ctx.is_cancelled() {
-            return true;
-        }
-        if pass_idx > 0 && is_late(deadline, clean_xs.len(), clean_ys.len()) {
-            return true;
-        }
+    let mut calculated = false;
+    for &offset in &order[..stride] {
+        let most_rows = deadline.map_or(height, |_| rows_per_check(ctx));
+        let most_cols = deadline.map_or(width, |_| cols_per_check(ctx));
+        let mut pending_rows = core::mem::take(&mut scratch.pending_rows);
+        let mut pending_cols = core::mem::take(&mut scratch.pending_cols);
+        let row_group = collect_pending(
+            &y_plan.needs_calc,
+            offset,
+            stride,
+            most_rows,
+            &mut pending_rows,
+        );
+        let col_group = collect_pending(
+            &x_plan.needs_calc,
+            offset,
+            stride,
+            most_cols,
+            &mut pending_cols,
+        );
+        let mut row_groups = pending_rows.chunks(row_group).peekable();
+        let mut col_groups = pending_cols.chunks(col_group).peekable();
 
-        scratch.pending_rows.clear();
-        let mut y = offset;
-        while y < height {
-            if y_plan.needs_calc[y] {
-                scratch.pending_rows.push(y);
+        // Take turns, so that rows and columns get equally dense by the deadline. Otherwise the
+        // copies that fill the gaps would stretch the unfinished picture in one direction.
+        let mut stopped = false;
+        while !stopped && (row_groups.peek().is_some() || col_groups.peek().is_some()) {
+            if ctx.is_cancelled()
+                || (calculated && is_late(deadline, clean_xs.len(), clean_ys.len()))
+            {
+                stopped = true;
+                break;
             }
-            y += stride;
-        }
-        if !scratch.pending_rows.is_empty() {
-            let timed_out = {
-                let pending_rows = core::mem::take(&mut scratch.pending_rows);
-                let res = calculate_rows_batch(
-                    ctx,
-                    &pending_rows,
-                    samples,
-                    x_plan,
-                    y_plan,
-                    clean_xs,
-                    clean_ys.len(),
-                    deadline,
-                    scratch,
-                    stats,
-                );
-                scratch.pending_rows = pending_rows;
-                res
-            };
-            rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
-            if timed_out {
-                return true;
+            calculated = true;
+            let rows_next = col_groups.peek().is_none()
+                || (row_groups.peek().is_some()
+                    && (deadline.is_none()
+                        || rows_are_behind(&y_plan.needs_calc, &x_plan.needs_calc)));
+            if rows_next {
+                let rows = row_groups.next().expect("a group of rows is left");
+                if aux.is_active() {
+                    let wanted = &mut scratch.wanted_rows;
+                    calculate_aux_row_group(
+                        ctx, rows, samples, aux, x_plan, y_plan, clean_xs, wanted, stats,
+                    );
+                } else {
+                    stopped = calculate_rows_batch(
+                        ctx,
+                        rows,
+                        samples,
+                        x_plan,
+                        y_plan,
+                        clean_xs,
+                        clean_ys.len(),
+                        deadline,
+                        scratch,
+                        stats,
+                    );
+                }
+                rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
+            } else {
+                let columns = col_groups.next().expect("a group of columns is left");
+                if aux.is_active() {
+                    calculate_aux_column_group(ctx, columns, samples, aux, x_plan, y_plan, stats);
+                } else {
+                    stopped = calculate_columns_batch(
+                        ctx,
+                        columns,
+                        samples,
+                        x_plan,
+                        y_plan,
+                        clean_ys,
+                        clean_xs.len(),
+                        deadline,
+                        &mut scratch.sample_slab,
+                        &mut scratch.col_specs,
+                        stats,
+                    );
+                }
+                rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
             }
         }
-
-        if is_late(deadline, clean_xs.len(), clean_ys.len()) {
+        scratch.pending_rows = pending_rows;
+        scratch.pending_cols = pending_cols;
+        if stopped {
             return true;
-        }
-
-        scratch.pending_cols.clear();
-        let mut x = offset;
-        while x < width {
-            if x_plan.needs_calc[x] {
-                scratch.pending_cols.push(x);
-            }
-            x += stride;
-        }
-        if !scratch.pending_cols.is_empty() {
-            let timed_out = calculate_columns_batch(
-                ctx,
-                &scratch.pending_cols,
-                samples,
-                x_plan,
-                y_plan,
-                clean_ys,
-                clean_xs.len(),
-                deadline,
-                &mut scratch.sample_slab,
-                &mut scratch.col_specs,
-                stats,
-            );
-            rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
-            if timed_out {
-                return true;
-            }
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_of_lines_cover_the_whole_picture() {
+        let mut needs_calc = vec![true; 100];
+        needs_calc[40] = false;
+        let mut lines = Vec::new();
+        let size = collect_pending(&needs_calc, 0, 1, 10, &mut lines);
+        assert!(size <= 10);
+        for group in lines.chunks(size) {
+            assert!(group[0] < 10 && group[group.len() - 1] >= 80, "{group:?}");
+        }
+        lines.sort_unstable();
+        assert!(lines.iter().copied().eq((0..100).filter(|&line| line != 40)));
+
+        collect_pending(&needs_calc, 1, 4, 10, &mut lines);
+        assert!(lines.iter().all(|line| line % 4 == 1));
+        assert_eq!(lines.len(), 25);
+    }
+
+    #[test]
+    fn the_direction_with_the_larger_share_left_is_next() {
+        let lines = |left: usize, all: usize| (0..all).map(|i| i < left).collect::<Vec<_>>();
+        assert!(rows_are_behind(&lines(30, 60), &lines(40, 100)));
+        assert!(!rows_are_behind(&lines(20, 60), &lines(40, 100)));
+        assert!(rows_are_behind(&lines(1, 60), &lines(0, 100)));
+    }
 }

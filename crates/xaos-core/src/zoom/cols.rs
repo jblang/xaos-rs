@@ -41,6 +41,15 @@ use super::rows::{find_symmetric_neighbors, LaneBatch};
 use super::scheduler::is_late;
 use super::{FrameStats, RenderPassCtx};
 
+/// How many columns a pass with a deadline calculates before it looks at the clock.
+pub(super) fn cols_per_check(ctx: RenderPassCtx<'_>) -> usize {
+    if ctx.max_iterations >= 1500 {
+        8
+    } else {
+        32
+    }
+}
+
 /// Fewest columns worth sharing between threads.
 const MIN_PARALLEL_COLS: usize = 2;
 
@@ -226,11 +235,7 @@ pub(super) fn calculate_columns_batch(
         && (specs.len() >= MIN_PARALLEL_COLS || (!specs.is_empty() && ctx.max_iterations >= 1500));
 
     let col_chunk = if deadline.is_some() {
-        if ctx.max_iterations >= 1500 {
-            8
-        } else {
-            32
-        }
+        cols_per_check(ctx)
     } else {
         specs.len()
     };

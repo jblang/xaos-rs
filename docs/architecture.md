@@ -108,7 +108,7 @@ The [plan](plans/complete/user-formula-compiler.md) covers native code and faste
 | --- | --- |
 | [zoom/mod.rs](../crates/xaos-core/src/zoom/mod.rs) | `ZoomEngine` orchestrating full-reset fast paths, DP planning, copy, interleaved calculation, refinement, orbit recovery, `resolve_pixels`, and adaptive `guess_range`. |
 | [zoom/dp.rs](../crates/xaos-core/src/zoom/dp.rs) | 8-byte `DpNode` ring pool, 3-phase sliding-window DP (`plan_axis_approximation`), fresh-coordinate interpolation, and generalized symmetry pairing. |
-| [zoom/scheduler.rs](../crates/xaos-core/src/zoom/scheduler.rs) | Binary-subdivision interleaved pass scheduler (`calculate_interleaved`, `calculate_interleaved_aux`), border-first zoom-out seeding, row tiling, and deadline checks. |
+| [zoom/scheduler.rs](../crates/xaos-core/src/zoom/scheduler.rs) | Binary-subdivision interleaved pass scheduler (`calculate_interleaved`), border-first zoom-out seeding, row tiling, and deadline checks. |
 | [zoom/rows.rs](../crates/xaos-core/src/zoom/rows.rs) | Row evaluation, 7-neighbor solid guessing, neighbor-gated periodicity, the `LaneBatch` queue that rows and columns share, and horizontal tiling. |
 | [zoom/cols.rs](../crates/xaos-core/src/zoom/cols.rs) | Striped vertical column evaluation into private column-major band buffers, dual `LaneBatch` queues, and main-thread scatter. |
 | [zoom/coloring.rs](../crates/xaos-core/src/zoom/coloring.rs) | `Colorizer`, which turns samples into pixels for whole frames, refined rows, new lines and antialiasing. |

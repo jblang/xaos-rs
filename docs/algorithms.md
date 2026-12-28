@@ -157,7 +157,7 @@ After DP identifies reusable rows and columns, contiguous clean spans can be cop
    $`\displaystyle \text{stride} = \begin{cases} 1 & \text{if } \mathrm{guess\_range} = 0 \text{ or } \mathrm{max\_dirty\_run} \le 1 \\ \mathrm{clamp}(2 \cdot \mathrm{guess\_range},\ 1,\ \min(\mathrm{max\_dirty\_run} + 1,\ 16)) & \text{otherwise} \end{cases}`$
 
    When a deadline is set and the result would be 1, a frame with at least 24 dirty rows or columns uses stride 4, so an interrupted frame is still covered evenly. Passes start at offset `0`, then bisect the remaining offsets so coarse scaffolding fills the entire frame early.
-3. **Interleaved sweeps:** Each pass evaluates pending dirty rows and then pending dirty columns, marking them clean after each sweep so later passes enjoy progressively tighter neighbor bounds. Frames with auxiliary channels skip interleaving: they evaluate all dirty rows, then all dirty columns.
+3. **Interleaved sweeps:** Each pass evaluates its pending dirty rows and columns, marking them clean so later ones enjoy progressively tighter neighbor bounds. Without a deadline, the rows come first. With one, small groups of rows and columns take turns, and the next group comes from the direction with the larger share left. An interrupted frame is then equally sharp in both directions. Each group is spread over the whole picture.
 
 ### Solid guessing and neighbor-gated periodicity
 

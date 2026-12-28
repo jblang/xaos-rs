@@ -1,11 +1,11 @@
 # Loose ends
 
 - **Date:** 2026-12-22
-- **Status:** Open (1, 2, 8, 9, 11, 12, 20, 25, 26 and 28–30 are done, 7 and 10 moved to the [browser plan](browser-platform.md#remaining-work))
+- **Status:** Open (1, 2, 8, 9, 11, 12, 20, 25, 26 and 28–31 are done, 7 and 10 moved to the [browser plan](browser-platform.md#remaining-work))
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md), and 28–30 on 2026-12-28, starting from a report by the co-maintainer.
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md), and 28–31 on 2026-12-28, starting from a report by the co-maintainer.
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -39,6 +39,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [28](#28-a-zoom-can-stop-before-the-picture-is-finished) | A zoom can stop before the picture is finished | Bug | Fixed 2026-12-28, not tried on the computer that showed it |
 | [29](#29-a-picture-at-rest-keeps-an-iteration-limit-that-is-too-low) | A picture at rest keeps an iteration limit that is too low | Bug | Fixed 2026-12-28 |
 | [30](#30-a-zoom-waits-for-a-picture-that-is-being-redrawn) | A zoom waits for a picture that is being redrawn | Bug | Fixed 2026-12-28 |
+| [31](#31-unfinished-pictures-are-stretched-sideways) | Unfinished pictures are stretched sideways | Bug | Fixed 2026-12-28 |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -352,3 +353,11 @@ Opening a file is fine, because `show_position` stops the script first.
 - The browser draws resets in slices, but it doesn't stop antialiasing for a zoom.
 
 **Check:** zoom in by scrolling to the place above, with short pauses. The picture should follow at once. Then stop. It should sharpen completely.
+
+## 31. Unfinished pictures are stretched sideways
+
+**Fixed 2026-12-28.** With a deadline, `calculate_interleaved` in [zoom/scheduler.rs](../../crates/xaos-core/src/zoom/scheduler.rs) takes turns between small groups of rows and columns. The next group comes from the direction with the larger share left.
+
+**Problem:** the maintainer saw the pixels of unfinished pictures stretched horizontally. Each pass calculated all its rows before its columns, so the time often ran out before the columns. With auxiliary coloring, all rows of the picture came first.
+
+**Measured:** in interrupted zooms, unfinished blocks were up to 2.3 times as wide as high before the change, and 1.0 times after it.
