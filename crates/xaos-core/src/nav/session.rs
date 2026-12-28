@@ -260,7 +260,7 @@ impl Default for NavigationSettings {
             fixed_step_factor: 0.96,
             wheel_follow: false,
             // macOS speeds up scrolling itself, so that a quick turn counts as many notches.
-            wheel_step: if cfg!(target_os = "macos") { 0.005 } else { 0.06 },
+            wheel_step: if cfg!(target_os = "macos") { 0.005 } else { 0.03 },
         }
     }
 }

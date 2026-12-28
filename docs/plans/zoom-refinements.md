@@ -183,7 +183,7 @@ On the computer that showed the first problem, open `0Rfel1` and `Mand9`, zoom i
 
 **Tried by the maintainer on Linux with a Core i5:** scrolling feels much more like the original. The steady speed felt slow to them, though, and they expect it to be a matter of taste. They also have a wheel that can spin freely, which should control the zoom by its momentum.
 
-**Second mode, same day:** the preference "Zoom follows the mouse wheel" zooms as far as the wheel turns, 6% per notch by default. On the maintainer's Mac, 6% was far too fast with the notches off, and 1%, then the lowest value, worked reasonably well. macOS speeds up scrolling itself, and winit passes its distance on as notches. The slider now goes down to 0.1%. With that, 0.5% felt about right, so Macs start there. The way is spread over about 0.1 s, so notches don't jump. XaoS's way stays the default. `a_zoom_that_follows_the_wheel_goes_as_far_as_it_turns` covers it. The zoom center moved with the mouse while a wheel zoom went on, which the maintainer found counterintuitive. In both modes it now stays where the wheel last turned, and only the next notch moves it. XaoS follows the mouse here, so this is a deliberate difference. A held button still steers. `a_wheel_zoom_stays_where_the_wheel_turned` covers it. A slider for the gliding time alone was considered, but the speed would have stayed limited.
+**Second mode, same day:** the preference "Zoom follows the mouse wheel" zooms as far as the wheel turns, at first 6% per notch. On the maintainer's Mac, 6% was far too fast with the notches off, and 1%, then the lowest value, worked reasonably well. macOS speeds up scrolling itself, and winit passes its distance on as notches. The slider now goes down to 0.1%. With that, 0.5% felt about right, so Macs start there. The way is spread over about 0.1 s, so notches don't jump. XaoS's way stays the default. `a_zoom_that_follows_the_wheel_goes_as_far_as_it_turns` covers it. The zoom center moved with the mouse while a wheel zoom went on, which the maintainer found counterintuitive. In both modes it now stays where the wheel last turned, and only the next notch moves it. XaoS follows the mouse here, so this is a deliberate difference. A held button still steers. `a_wheel_zoom_stays_where_the_wheel_turned` covers it. A slider for the gliding time alone was considered, but the speed would have stayed limited.
 
 **Tried by the maintainer on the Mac:** the controls feel good. Linux is next.
 
@@ -192,8 +192,8 @@ On the computer that showed the first problem, open `0Rfel1` and `Mand9`, zoom i
 | Platform | Default | Evidence |
 | --- | --- | --- |
 | macOS | 0.5% | Felt about right to the maintainer, who will use it for a while and try other platforms before deciding. It may be a matter of taste |
-| Linux | 6% | Untested |
-| Windows | 6% | Untested |
+| Linux | 3% | The maintainer likes it on the Fedora desktop |
+| Windows | 3% | Untested, taken from Linux because both report notches |
 
 **Check:** with a mouse that has a wheel, turn it several times with short pauses. The zoom should glide without stopping in between. Then check that it doesn't go on for too long after the last notch, and that turning back reverses it. Turn on "Zoom follows the mouse wheel" in Preferences and try the wheel with notches and spinning freely. It should follow the wheel at once, without jumps.
 
