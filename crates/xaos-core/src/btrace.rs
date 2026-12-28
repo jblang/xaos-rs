@@ -33,7 +33,7 @@ use std::sync::Mutex;
 
 use crate::fractal::PixelEvaluator;
 use crate::palette::FractalSample;
-use crate::zoom::WorkerPool;
+use crate::zoom::{Stop, WorkerPool};
 
 const STATE_UNKNOWN: u8 = 0;
 const STATE_CALCULATED: u8 = 1;
@@ -55,13 +55,13 @@ struct Stripe<'a> {
     samples: &'a mut [FractalSample],
     state: &'a mut [u8],
     queue: &'a mut VecDeque<(usize, usize)>,
-    cancel: Option<&'a AtomicBool>,
+    stop: Stop<'a>,
     evaluated: usize,
 }
 
 impl Stripe<'_> {
     fn is_cancelled(&self) -> bool {
-        self.cancel.is_some_and(|c| c.load(Ordering::Relaxed))
+        self.stop.is_set()
     }
 
     /// Calculates the samples at `points`, four at a time.
@@ -252,12 +252,12 @@ pub(crate) fn render_boundary_trace_parallel(
     samples: &mut [FractalSample],
     scratch: &mut BtraceScratch,
     pool: &WorkerPool,
-    cancel: Option<&AtomicBool>,
+    stop: Stop<'_>,
 ) -> (usize, usize, usize, bool) {
     if width == 0 || height == 0 {
         return (0, 0, 0, false);
     }
-    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+    if stop.is_set() {
         return (0, 0, 0, true);
     }
 
@@ -300,7 +300,7 @@ pub(crate) fn render_boundary_trace_parallel(
                 samples,
                 state,
                 queue: &mut queues[stripe_idx].lock().unwrap_or_else(|e| e.into_inner()),
-                cancel,
+                stop,
                 evaluated: 0,
             };
             let (filled, cancelled) = stripe.trace();
@@ -385,7 +385,7 @@ mod tests {
             &mut btrace_buf,
             &mut BtraceScratch::default(),
             &WorkerPool::new(1),
-            None,
+            Stop::default(),
         );
 
         assert!(
@@ -463,7 +463,7 @@ mod tests {
             &mut btrace_buf,
             &mut scratch,
             &pool,
-            None,
+            Stop::default(),
         );
         assert!(!cancelled);
 

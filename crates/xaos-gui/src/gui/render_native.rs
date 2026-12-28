@@ -257,8 +257,8 @@ fn worker_loop(
             next.invalidate = false;
             next.iter_biased_down = false;
             next.iter_limit_changed = false;
-            if was_interactive && stats.incomplete {
-                // Keep refining incomplete interactive frames in budgeted slices so the UI
+            if stats.incomplete {
+                // Keep refining incomplete frames in budgeted slices so the UI
                 // stays responsive instead of blocking on a full unbudgeted pass.
                 next.interactive = true;
                 continue_req = Some((next, Duration::ZERO));

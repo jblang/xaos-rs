@@ -130,6 +130,11 @@ const PANICKING_GENERATION: u64 = u64::MAX;
 /// wait for the frame, so this must stay short.
 const SETTLED_REFINE_SLICE: Duration = Duration::from_millis(10);
 
+/// How long a picture without an earlier one may take before it is drawn in steps. The coarse
+/// picture takes about as long again, and up to 100 ms in all feel immediate.
+#[cfg(not(target_arch = "wasm32"))]
+const FIRST_PICTURE_LIMIT: Duration = Duration::from_millis(50);
+
 /// Persistent render state shared by native threads and browser animation frames.
 pub(super) struct RenderState {
     /// Set while a new zoom step waits for the frame being drawn. What draws a finished picture
@@ -186,6 +191,7 @@ impl RenderState {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn set_zoom_waiting(&mut self, waiting: Arc<AtomicBool>) {
+        self.engine.set_first_picture_limit(Some(FIRST_PICTURE_LIMIT));
         self.engine.set_newer_view_flag(Some(Arc::clone(&waiting)));
         self.zoom_waiting = Some(waiting);
     }
@@ -348,7 +354,8 @@ impl RenderState {
             } else {
                 self.out_pixels.resize(w * h, 0);
                 // Antialiasing can wait until the samples are final.
-                let unfinished = req.interactive || self.engine.has_pending_work();
+                let unfinished =
+                    req.interactive || stats.incomplete || self.engine.has_pending_work();
                 let stop = match &self.zoom_waiting {
                     Some(waiting) if !unfinished && req.filters.antialias.enabled => waiting,
                     _ => cancel_flag,
@@ -1042,7 +1049,7 @@ mod tests {
     #[test]
     fn a_zoom_step_stops_antialiasing_but_not_the_calculation() {
         let mut state = RenderState::new(96, 72);
-        let waiting = Arc::new(AtomicBool::new(true));
+        let waiting = Arc::new(AtomicBool::new(false));
         state.set_zoom_waiting(Arc::clone(&waiting));
         let mut request = RenderRequest {
             generation: 1,
@@ -1066,16 +1073,21 @@ mod tests {
             interactive: false,
             autopilot_enabled: false,
         };
-        request.filters.antialias.enabled = true;
         let cancel = AtomicBool::new(false);
         let mut draw = |request: &RenderRequest| {
             let frame = state.render(request, None, &cancel, Vec::new(), false).frame;
             (frame.interrupted, state.engine.samples().to_vec())
         };
 
+        // A picture to zoom from. Without one, the zoom step would stop the calculation as well.
+        assert!(!draw(&request).0);
+        request.invalidate = false;
+        request.viewport.zoom_toward_offset(0.0, 0.0, 1.1);
+        request.filters.antialias.enabled = true;
+        waiting.store(true, Ordering::Release);
+
         let (interrupted, samples) = draw(&request);
         assert!(interrupted, "the zoom step has to wait for antialiasing");
-        request.invalidate = false;
         waiting.store(false, Ordering::Release);
         let (interrupted, finished) = draw(&request);
         assert!(!interrupted);

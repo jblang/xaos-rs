@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// xaos-rs — real-time interactive fractal zoomer
+// Copyright (C) 2026 J.B. Langston
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+//! Measures what a zoom feels like: how long it waits for a new picture, and how coarse unfinished
+//! pictures are. Run it with `./dev bench zoom`.
+
+use std::sync::Arc;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use xaos_core::bigfixed::BigFixed;
+use xaos_core::fractal::FractalSpec;
+use xaos_core::nav::session::{SessionController, SessionState};
+use xaos_core::palette::TrueColorPalette;
+use xaos_core::viewport::Viewport;
+use xaos_core::zoom::ZoomEngine;
+
+use super::render_thread::{RenderRequest, RenderWorker};
+
+const SIZE: (usize, usize) = (2560, 1600);
+const TICK: Duration = Duration::from_micros(16_667);
+
+struct Studio {
+    session: SessionController,
+    worker: RenderWorker,
+    submitted: u64,
+    shown: u64,
+    unfinished: bool,
+}
+
+impl Studio {
+    fn open(state: SessionState) -> Self {
+        let mut studio = Self {
+            session: SessionController::with_state(state),
+            worker: RenderWorker::spawn(SIZE.0, SIZE.1, Arc::new(|| {})),
+            submitted: 0,
+            shown: 0,
+            unfinished: true,
+        };
+        studio.submit(false, true);
+        studio
+    }
+
+    fn submit(&mut self, interactive: bool, invalidate: bool) {
+        self.submitted += 1;
+        self.session.take_dirty_flags();
+        let state = self.session.state();
+        self.worker.submit(RenderRequest {
+            generation: self.submitted,
+            width: SIZE.0,
+            height: SIZE.1,
+            viewport: state.viewport.clone(),
+            formula: state.formula.clone(),
+            mode: state.mode.clone(),
+            plane: state.plane,
+            z0_offset: state.z0_offset,
+            calculation: state.calculation,
+            palette_version: 1,
+            palette: TrueColorPalette::xaos_default(),
+            coloring: state.palette.coloring,
+            smooth_coloring: state.palette.smooth_coloring,
+            palette_phase: 0.0,
+            filters: state.filters,
+            invalidate,
+            iter_biased_down: false,
+            iter_limit_changed: false,
+            interactive,
+            autopilot_enabled: false,
+        });
+    }
+
+    /// Returns whether a picture of a newer view arrived.
+    fn receive(&mut self) -> bool {
+        let Some(frame) = self.worker.take_latest_frame() else {
+            return false;
+        };
+        let newer = !frame.interrupted && frame.generation > self.shown;
+        if newer {
+            self.shown = frame.generation;
+        }
+        self.unfinished = frame.has_pending_work || frame.interrupted;
+        self.session.record_frame_stats(frame.stats, frame.frame_ms);
+        self.worker.recycle_rgba(frame.rgba);
+        newer
+    }
+
+    fn wait_until_finished(&mut self) -> f64 {
+        let start = Instant::now();
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(30), "never finished");
+            self.receive();
+            if self.shown == self.submitted && !self.unfinished {
+                break;
+            }
+            sleep(Duration::from_millis(1));
+        }
+        start.elapsed().as_secs_f64() * 1000.0
+    }
+
+    /// Scrolls for `held` ticks, pauses for `idle` ticks and so on. Returns the longest time in ms
+    /// that a scroll step waited for a newer picture.
+    fn scroll(&mut self, ticks: usize, held: usize, idle: usize, factor: f64) -> f64 {
+        let center = (SIZE.0 as f64 / 2.0, SIZE.1 as f64 / 2.0);
+        let mut waiting_since: Option<Instant> = None;
+        let mut longest = Duration::ZERO;
+        for tick in 0..ticks {
+            let start = Instant::now();
+            if self.receive() {
+                if let Some(since) = waiting_since.take() {
+                    longest = longest.max(since.elapsed());
+                }
+            }
+            if tick % (held + idle) < held {
+                self.session.zoom_scroll(center, SIZE.0, SIZE.1, factor);
+                self.submit(true, false);
+                waiting_since.get_or_insert(start);
+            }
+            sleep(TICK.saturating_sub(start.elapsed()));
+        }
+        if let Some(since) = waiting_since {
+            longest = longest.max(since.elapsed());
+        }
+        longest.as_secs_f64() * 1000.0
+    }
+}
+
+fn deep_view(span: f64) -> SessionState {
+    let limbs = BigFixed::required_frac_limbs(1e-30);
+    let parse = |digits| BigFixed::from_decimal_str(digits, limbs).unwrap();
+    SessionState {
+        viewport: Viewport::at_high_precision(
+            parse("-0.6621139213014425546826073"),
+            parse("-0.3493092222267224621657082"),
+            span,
+        ),
+        ..SessionState::default()
+    }
+}
+
+/// The average width of the blocks that share a coordinate, near the middle and overall.
+fn block_sizes(coords: &[f64]) -> (f64, f64) {
+    let average = |part: &[f64]| {
+        let blocks = 1 + part.windows(2).filter(|pair| pair[0] != pair[1]).count();
+        part.len() as f64 / blocks as f64
+    };
+    let middle = coords.len() / 2;
+    (average(&coords[middle - 40..middle + 40]), average(coords))
+}
+
+#[test]
+#[ignore = "benchmark"]
+fn zoom_lag() {
+    let factor = 0.9985_f64.powi(12);
+    let mut first = 0.0_f64;
+    for delay in [50, 200, 500] {
+        let mut studio = Studio::open(deep_view(3.06667e-17));
+        sleep(Duration::from_millis(delay));
+        first = first.max(studio.scroll(180, 180, 0, factor));
+    }
+    println!("Zoom into an unfinished first picture: {first:.0} ms longest wait");
+
+    // The inside of the set takes long without cycle detection, but it is easy to trace.
+    let mut solid = SessionState::default();
+    solid.calculation.force_perturbation = true;
+    solid.calculation.manual_max_iterations = Some(20_000);
+    for (name, state) in [
+        ("First picture", SessionState::default()),
+        ("First deep picture", deep_view(3.06667e-17)),
+        ("First picture, solid and slow", solid),
+    ] {
+        let mut studio = Studio::open(state);
+        let start = Instant::now();
+        while studio.shown == 0 {
+            studio.receive();
+            sleep(Duration::from_millis(1));
+        }
+        let appeared = start.elapsed().as_secs_f64() * 1000.0;
+        println!("{name}, appears after: {appeared:.0} ms");
+        if studio.unfinished {
+            studio.wait_until_finished();
+        }
+        let finished = start.elapsed().as_secs_f64() * 1000.0;
+        println!("{name}, sharp after: {finished:.0} ms");
+    }
+
+    for (name, span, idle, factor) in [
+        ("Scroll in, short pauses", 3e-14, 8, factor),
+        ("Scroll in, long pauses", 3e-15, 30, factor),
+        ("Scroll out", 3.06667e-17, 20, 1.0 / factor),
+    ] {
+        let mut studio = Studio::open(deep_view(span));
+        studio.wait_until_finished();
+        let longest = studio.scroll(300, 12, idle, factor);
+        let settled = studio.wait_until_finished();
+        println!("{name}: {longest:.0} ms longest wait");
+        println!("{name}, sharp after: {settled:.0} ms");
+    }
+
+    let (width, height) = (1600, 1000);
+    let spec = FractalSpec {
+        max_iterations: 2000,
+        ..FractalSpec::default()
+    };
+    let mut view = Viewport::mandelbrot_default();
+    let target = |digits| BigFixed::from_decimal_str(digits, 4).unwrap();
+    let (x, y) = (target("-0.7436438870371587"), target("0.13182590420531197"));
+    for _ in 0..60 {
+        view.zoom_toward_target(&x, &y, 0.95);
+    }
+    let mut engine = ZoomEngine::with_spec(width, height, spec, TrueColorPalette::xaos_default());
+    engine.render_frame(view.complex_rect(width, height), None);
+    let mut sums = [0.0; 4];
+    for _ in 0..60 {
+        view.zoom_toward_target(&x, &y, 0.976);
+        engine.render_frame(
+            view.complex_rect(width, height),
+            Some(Duration::from_millis(1)),
+        );
+        let (columns, rows) = (
+            block_sizes(&engine.x_plan().coords),
+            block_sizes(&engine.y_plan().coords),
+        );
+        for (sum, size) in sums.iter_mut().zip([columns.0, rows.0, columns.1, rows.1]) {
+            *sum += size / 60.0;
+        }
+    }
+    for (name, size) in [
+        ("Block width near the cursor", sums[0]),
+        ("Block height near the cursor", sums[1]),
+        ("Block width", sums[2]),
+        ("Block height", sums[3]),
+    ] {
+        println!("{name}: {size:.2} px");
+    }
+}

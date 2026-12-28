@@ -8,7 +8,9 @@ use crate::palette::FractalSample;
 use crate::time::{Duration, Instant};
 use crate::viewport::ComplexRect;
 
-use super::{build_pixel_evaluator, refine_interior_pixels, FrameStats, RenderPassCtx, ZoomEngine};
+use super::{
+    build_pixel_evaluator, refine_interior_pixels, FrameStats, RenderPassCtx, Stop, ZoomEngine,
+};
 
 /// One reset pass owns its reference orbit until all rows have been evaluated.
 pub(super) struct ResetProgress {
@@ -126,7 +128,10 @@ impl ZoomEngine {
                 max_iterations: self.spec.max_iterations,
                 pool: &self.worker_pool,
                 evaluator: &evaluator,
-                cancel,
+                stop: Stop {
+                    flag: cancel,
+                    deadline: None,
+                },
             },
             start_row,
             &self.x_plan.coords,

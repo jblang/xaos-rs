@@ -10,6 +10,7 @@
   ./dev check                  Native builds, core dependencies, tests and docs
   ./dev lint                   Strict Clippy, all targets, plus EXR and WebP
   ./dev bench [full]           Warm up, then report three runs and medians
+  ./dev bench zoom             Longest waits and coarseness while zooming
   ./dev web-setup              Install WASM target and Cargo tools, fetch crates
   ./dev web-check              WASM builds, strict web and native GUI Clippy
   ./dev web-build              Offline release bundle, gzip and SIMD check
@@ -326,7 +327,7 @@ def main(args):
         return
     task, *rest = args
     if task in ("icon", "serve", "bench"):
-        if len(rest) > 1 or (task == "bench" and rest and rest != ["full"]):
+        if len(rest) > 1 or (task == "bench" and rest and rest not in (["full"], ["zoom"])):
             sys.exit(__doc__)
     elif rest and task not in ("run", "cli", "test", "cargo"):
         sys.exit(__doc__)
@@ -368,7 +369,11 @@ def main(args):
         run("cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings")
         run("cargo", "clippy", "--locked", *EXTRA_FORMATS, "--all-targets", "--", "-D", "warnings")
     elif task == "bench":
-        benchmark(bool(rest))
+        if rest == ["zoom"]:
+            run("cargo", "test", "--locked", "--release", "-p", "xaos-gui", "--lib",
+                "zoom_lag", "--", "--ignored", "--nocapture")
+        else:
+            benchmark(bool(rest))
     elif task == "web-setup":
         web_setup()
     elif task == "web-check":

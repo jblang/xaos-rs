@@ -41,6 +41,8 @@ pub mod render_thread;
 pub mod theme;
 #[cfg(feature = "gui")]
 pub mod tools;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod zoom_lag;
 
 #[cfg(feature = "gui")]
 pub use app::XaosApp;

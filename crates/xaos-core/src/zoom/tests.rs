@@ -898,7 +898,7 @@ fn parallel_column_pass_ignores_stale_band_boundary_rows() {
         max_iterations: config.max_iterations,
         pool: &pool,
         evaluator: &eval,
-        cancel: None,
+        stop: Stop::default(),
     };
 
     let mut x_plan = AxisPlan::with_len(width);
@@ -2321,6 +2321,111 @@ fn a_redraw_that_gives_way_keeps_the_old_picture() {
             assert!(!engine.gave_way(), "{case}");
             engine.set_coloring(coloring(OutColorMode::Iter, InColorMode::Zero));
             assert_eq!(exact_mismatches(&engine, &closer, 7, 4), 0, "{case}");
+        }
+    }
+}
+
+/// Nobody waits for another view here, but the first picture takes longer than allowed.
+#[test]
+fn a_slow_first_picture_appears_coarse_and_is_completed() {
+    let (w, h) = (84usize, 63usize);
+    let rect = Viewport::mandelbrot_default().complex_rect(w, h);
+    for (id, out_mode) in [
+        (FormulaId::Mandel, OutColorMode::Iter),
+        (FormulaId::Mandel, OutColorMode::Potential),
+        (FormulaId::Magnet, OutColorMode::Iter),
+    ] {
+        let case = format!("{id:?}, {out_mode:?}");
+        let mut spec = FractalSpec::for_formula(id);
+        spec.max_iterations = 3_000;
+        spec.use_periodicity = false;
+        let draw = |limit, frames: usize| {
+            let palette = TrueColorPalette::xaos_default();
+            let mut engine = ZoomEngine::with_spec(w, h, spec.clone(), palette);
+            engine.set_solid_guess_range(0);
+            engine.set_coloring(coloring(out_mode, InColorMode::Zero));
+            engine.set_first_picture_limit(limit);
+            let first = engine.render_frame(rect.clone(), None);
+            assert!(engine.has_valid_frame() && !engine.gave_way(), "{case}");
+            for _ in 0..frames {
+                engine.render_frame(rect.clone(), Some(Duration::from_secs(5)));
+            }
+            let iterations: Vec<u32> = engine.samples().iter().map(|s| s.iter).collect();
+            (first.incomplete, first.used_btrace, iterations)
+        };
+        let (incomplete, _, complete) = draw(None, 0);
+        assert!(!incomplete, "{case}");
+        // Drawing it in steps may finish within the first one on a fast computer.
+        let (_, traced, in_steps) = draw(Some(Duration::ZERO), 3);
+        assert!(!traced, "{case}");
+        // The lines may lie a rounding error away from those of the complete picture.
+        let differ = complete.iter().zip(&in_steps).filter(|(a, b)| a != b).count();
+        assert!(differ < w * h / 50, "{case}: {differ} pixels differ");
+        let (incomplete, _, in_time) = draw(Some(Duration::from_secs(600)), 0);
+        assert!(!incomplete && in_time == complete, "{case}");
+    }
+}
+
+/// Without an old picture to go back to, the newer view starts with a few lines and gets more in
+/// each frame.
+#[test]
+fn a_first_picture_that_gives_way_is_replaced_by_a_coarse_one() {
+    let (w, h) = (84usize, 63usize);
+    let center = |s: &str| BigFixed::from_decimal_str(s, 4).unwrap();
+    let deep = Viewport::at_high_precision(
+        center("-1.156961128768182253413"),
+        center("-0.302246083762273795121"),
+        4.668987e-13,
+    );
+    // Traced, with perturbation, with auxiliary data, and calculated in rows.
+    for (id, view, out_mode) in [
+        (FormulaId::Mandel, Viewport::mandelbrot_default(), OutColorMode::Iter),
+        (FormulaId::Mandel, deep, OutColorMode::Iter),
+        (FormulaId::Mandel, Viewport::mandelbrot_default(), OutColorMode::Potential),
+        (FormulaId::Magnet, Viewport::mandelbrot_default(), OutColorMode::Iter),
+    ] {
+        let case = format!("{id:?}, {out_mode:?}, {}", view.span_x);
+        let mut spec = FractalSpec::for_formula(id);
+        spec.max_iterations = 3_048;
+        spec.use_periodicity = false;
+        let mut engine = ZoomEngine::with_spec(w, h, spec, TrueColorPalette::xaos_default());
+        engine.set_solid_guess_range(0);
+        engine.set_coloring(coloring(out_mode, InColorMode::Zero));
+        let waiting = Arc::new(AtomicBool::new(true));
+        engine.set_newer_view_flag(Some(Arc::clone(&waiting)));
+
+        engine.render_frame(view.complex_rect(w, h), None);
+        assert!(engine.gave_way() && !engine.has_valid_frame(), "{case}");
+
+        let mut closer = view.clone();
+        closer.zoom_toward_offset(0.0, 0.0, 0.9);
+        let closer = closer.complex_rect(w, h);
+        let mut stats = engine.render_frame(closer.clone(), Some(Duration::ZERO));
+        assert!(stats.incomplete && engine.has_valid_frame(), "{case}");
+        assert!(!engine.gave_way() && !stats.used_btrace, "{case}");
+
+        waiting.store(false, Ordering::Relaxed);
+        for _ in 0..200 {
+            if !stats.incomplete {
+                break;
+            }
+            stats = engine.render_frame(closer.clone(), Some(Duration::from_millis(2)));
+        }
+        assert!(!stats.incomplete, "{case}: never finished");
+        for _ in 0..8 {
+            engine.render_frame(closer.clone(), None);
+        }
+        engine.set_coloring(coloring(OutColorMode::Iter, InColorMode::Zero));
+        if id == FormulaId::Mandel {
+            assert_eq!(exact_mismatches(&engine, &closer, 7, 4), 0, "{case}");
+        } else {
+            let exact = FormulaEvaluator::from_spec(&engine.spec, 0.0);
+            let (left, top) = (closer.origin_x.to_f64(), closer.origin_y.to_f64());
+            for (i, sample) in engine.samples().iter().enumerate() {
+                let x = left + engine.x_plan().coords[i % w];
+                let y = top + engine.y_plan().coords[i / w];
+                assert_eq!(sample.iter, exact.evaluate_sample(x, y, false).iter, "{case}: {i}");
+            }
         }
     }
 }

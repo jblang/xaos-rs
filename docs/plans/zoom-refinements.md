@@ -17,8 +17,12 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 ## How to work from this plan
 
+- **Decide by what a person notices.** The maintainer's rule: what makes the app feel smooth and responsive comes first. These are common rules of thumb for the limits, not measurements:
+  - An answer within about 100 ms feels immediate. A coarse picture in that time is better than a sharp one later.
+  - Even steps matter more than their number. One long gap in a zoom is more visible than a slightly lower frame rate.
+  - Eyes follow the cursor during a zoom, and they see less detail in motion. Detail can wait, but at rest the picture must become sharp without flashing.
 - **Follow the original XaoS when in doubt.** Its order of calculation and its treatment of copies turned out to matter. Record where this version differs on purpose.
-- **Measure the wait, not only the frame time.** Simulate the studio loop at 2560×1600 pixels: zoom, stop, start again, and take the longest time without a new picture. Include scrolling in bursts, which moves the view without waiting for frames, and a view deep enough for perturbation. Holding the button alone missed the worst lag.
+- **Measure the wait, not only the frame time.** Run `./dev bench zoom` before and after a change. When adding to it, include scrolling in bursts, which moves the view without waiting for frames, and a view deep enough for perturbation. Holding the button alone missed the worst lag.
 - **Test in release builds too.** One endless refinement showed only there.
 - **Speed:** the rules for measuring in the [formula refinements](formula-refinements.md#how-to-work-from-this-plan) apply.
 
@@ -26,36 +30,58 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 | Problem | State |
 | --- | --- |
-| [Copies stay in the finished picture](#copies-stay-in-the-finished-picture) | Fixed, not tried on the computer that showed it |
+| [Copies stay in the finished picture](#copies-stay-in-the-finished-picture) | Fixed, confirmed by the co-maintainer |
 | [The iteration limit stays too low at rest](#the-iteration-limit-stays-too-low-at-rest) | Fixed |
 | [A zoom waits for a redraw](#a-zoom-waits-for-a-redraw) | Fixed on the desktop, confirmed by the maintainer |
 | [Unfinished pictures are stretched](#unfinished-pictures-are-stretched), and a cross at the cursor | Fixed, confirmed by the maintainer |
-| [1. The first deep picture can't be interrupted](#1-the-first-deep-picture-cant-be-interrupted) | Open |
+| [1. The first deep picture can't be interrupted](#1-the-first-deep-picture-cant-be-interrupted) | Fixed on the desktop, confirmed by the maintainer |
+| [A picture at rest is redrawn forever](#a-picture-at-rest-is-redrawn-forever) | Fixed, found by the new benchmark |
 | [2. An interrupted redraw starts over](#2-an-interrupted-redraw-starts-over) | Open |
 | [3. Antialiasing holds up a zoom in the browser](#3-antialiasing-holds-up-a-zoom-in-the-browser) | Open, read in code |
 | [4. Some points stay inside although they escape](#4-some-points-stay-inside-although-they-escape) | Open, cause unknown |
 | [5. Spikes when the iteration limit rises](#5-spikes-when-the-iteration-limit-rises) | Open, measured before the fixes |
 | [6. Distance estimation is refined point by point](#6-distance-estimation-is-refined-point-by-point) | Idea |
 | [7. Cycle detection next to a waiting point](#7-cycle-detection-next-to-a-waiting-point) | Reported, not measured |
-| [8. A 1.5× step for dynamic resolution](#8-a-15-step-for-dynamic-resolution) | Planned |
-| [9. Benchmarks for zooming](#9-benchmarks-for-zooming) | Planned |
-| [10. Check on Linux](#10-check-on-linux) | Waits for the co-maintainer |
+| [8. Keep or remove dynamic resolution](#8-keep-or-remove-dynamic-resolution) | Waits for a comparison in the browser |
+| [9. Benchmarks for zooming](#9-benchmarks-for-zooming) | `./dev bench zoom` done, two workloads planned |
+| [10. Check on Linux](#10-check-on-linux) | Finishing confirmed, a difference during the zoom is open |
+| [11. The scroll wheel zooms in jumps](#11-the-scroll-wheel-zooms-in-jumps) | Open, probably that difference |
 
 ## Open work
 
-The items are independent. The first two are the ones a user can still notice in deep views.
+The items are independent.
 
 ### 1. The first deep picture can't be interrupted
 
-After a jump to a deep view, by opening a scene or entering coordinates, a zoom has to wait for the first picture, because there is no older one to zoom from. It took up to 5 s at the place in [A zoom waits for a redraw](#a-zoom-waits-for-a-redraw).
+**Fixed 2026-12-28 on the desktop.** The maintainer tried it in the studio and found it much better. `a_first_picture_that_gives_way_is_replaced_by_a_coarse_one` in [zoom/tests.rs](../../crates/xaos-core/src/zoom/tests.rs) covers it.
 
-**Idea, not tried:** calculate the first picture with a deadline as well, coarse lines first, so that there is soon something to zoom from. The browser already draws resets in slices, but from top to bottom. Boundary tracing makes full pictures faster and can't be cut into slices as it is, so measure what giving it up costs.
+**Problem:** after a jump to a deep view, by opening a scene or entering coordinates, a zoom had to wait for the first picture, because there was no older one to zoom from.
+
+**Change:** a zoom step now stops the first picture. The newer view starts with the most important lines, as many as fit into 20 ms, and later frames add the rest. At first, a picture that nobody interrupted was still traced completely (see the follow-up).
+
+**Measured:** `./dev bench zoom`, zooming 50, 200 and 500 ms after opening a view. The longest wait was 1,817 ms before the change, and 44–70 ms in three runs after it.
+
+**Check:** run `./dev run --goto -0.6621139213014425546826073 -0.3493092222267224621657082 3.06667e-17` and scroll in at once. The picture should appear coarse and follow. After stopping, it should sharpen completely.
+
+**Follow-up, same day:** the maintainer saw a black window for a second or two, with nothing to zoom into yet, and suspected that boundary tracing doesn't help there. It doesn't: 3.5 of 4.1 million points were calculated, and nothing can be shown until tracing ends. Now a picture without an earlier one is traced for at most 50 ms. After that, it is drawn coarse within about 40 ms and refined in steps, the most important lines first. XaoS also traces only if the calculation can't be interrupted. `a_slow_first_picture_appears_coarse_and_is_completed` covers it.
+
+| First picture at 2560×1600 pixels | Appears, before | Appears, after | Sharp, before | Sharp, after |
+| --- | --- | --- | --- | --- |
+| Home view | 19 ms | 19 ms | 19 ms | 19 ms |
+| The deep place above | 1,912 ms | 99 ms | 1,912 ms | 1,309 ms |
+| Home view with perturbation and 20,000 iterations | 294 ms | 125 ms | 294 ms | 814 ms |
+
+The last row is the worst case: a large solid area, which tracing skips. Appearing sooner was worth more than finishing sooner. With limits of 100 and 50 ms, the deep place appeared after 159 ms.
+
+**Left open:** the browser finishes a running reset before it takes a new view, and shows nothing until then.
 
 ### 2. An interrupted redraw starts over
 
 A redraw that stops for a zoom loses what it calculated. In a slow view, the picture only becomes final after a pause that is long enough.
 
-**Idea, not tried:** keep the old picture, mark all its lines as needing calculation, and replace them in slices in the [order of importance](../algorithms.md#importance-order-in-frames-with-a-deadline). An interruption would then lose nothing. It also gives up boundary tracing, so the same measurement applies. Settle this together with item 1.
+**Measured 2026-12-28:** in `./dev bench zoom`, the picture became sharp 2.9–3.2 s after zooming in at two deep places. Until then the old picture stays, which is complete apart from pixels that needed a longer reference orbit. So this matters less than it seemed.
+
+**Idea, not tried:** keep the old picture, mark all its lines as needing calculation, and replace them in slices in the [order of importance](../algorithms.md#importance-order-in-frames-with-a-deadline). An interruption would then lose nothing. It also gives up boundary tracing, which makes full pictures faster, so measure what that costs.
 
 ### 3. Antialiasing holds up a zoom in the browser
 
@@ -101,26 +127,37 @@ Which points get detection now also depends on how full the batches are, so on t
 
 **Done when:** the before and after numbers are recorded here. If the fix shows no gain on a view built to show it, drop it and say so.
 
-### 8. A 1.5× step for dynamic resolution
+### 8. Keep or remove dynamic resolution
 
-*From the [HiDPI performance plan](complete/perturbation-and-hidpi-performance.md#phase-4-rejected-approximations). The frame times are estimates.*
+**Grade:** read in code on 2026-12-28, not measured. The maintainer sees no difference with the effect on and finds its name misleading, because the zoom engine already adapts its detail to the time it has.
 
-**Files:** `crates/xaos-core/src/filters/{dynamic_res,mod}.rs`
+**What it does:** [filters/dynamic_res.rs](../../crates/xaos-core/src/filters/dynamic_res.rs) draws at half or a quarter of the width and height while the view moves, stretches the result to the window, and returns to full resolution at rest. The engine instead keeps the full resolution, calculates the [most important lines](../algorithms.md#importance-order-in-frames-with-a-deadline) in time and fills the gaps from their neighbors.
 
-When users opt into `DynamicRes` (for ultra-deep `50k+` iter spots or 5K/6K displays), jumping directly from `1×` to `2×` cuts pixel count by `4×` (`2560×1600 → 1280×800`) and causes noticeable softening.
+**Why it may be useless or harmful:**
 
-- Extend `DynamicResController` from integer divisors `{1, 2, 4}` to rational scales **`{1.0× (1/1), 1.5× (2/3), 2.0× (1/2), 4.0× (1/4)}`**.
-- At `2560×1600`, `1.5×` renders **`1707×1067`** (`1.82M` px = **`2.25×` fewer pixels**, cutting a `22 ms` frame to `~10 ms`) with substantially sharper detail than `2.0×`, snapping immediately back to native `1.0×` when settled (`INTERACTIVE_SETTLE_DELAY = 45 ms`).
-- Keep `DynamicRes` opt-in (`enabled: false` by default) so Phases 1–3 deliver native `1×` 60 FPS without resolution scaling.
+- **It rarely starts.** With the default target of 16 ms, the average frame has to take more than 18.4 ms. The desktop stops calculating a moving frame after 20 ms, so only views that use up that time get there.
+- **Each change of resolution discards all reusable lines.** `ZoomEngine::resize` calls `forget_frames`, so the whole picture is calculated again, also when the view comes to rest. Without an old picture to return to, a zoom probably can't interrupt that, as in [item 1](#1-the-first-deep-picture-cant-be-interrupted).
+- **It isn't a port of XaoS's interlace filter,** which it replaces. That one calculated every other line of each frame in turn, which blended moving pictures a little.
+
+**Open question:** the browser starts with the effect on, because it draws on one thread. [Loading an example or bookmark turns it off](browser-platform.md), so many browser sessions already run without it.
+
+**Check (maintainer):**
+
+1. Run `./dev web` and open <http://127.0.0.1:8080>.
+2. Go to a slow place, for example the one in [A zoom waits for a redraw](#a-zoom-waits-for-a-redraw).
+3. Zoom in and out, stop, and start again before the picture settles. Do this with Dynamic Resolution on and off under Effects.
+4. Compare how smoothly it moves, how sharp it is in motion, and how long it takes to become sharp at rest. Repeat on the desktop.
+
+**Then:**
+
+- **No benefit in the browser (expected):** remove the effect. Scenes, links and XaoS files that mention it must still open, with the setting ignored.
+- **A benefit in the browser:** keep it there only, as a quality setting with a clearer name, such as "Lower resolution while moving". Decide then whether a step of 1.5× between full and half resolution is worth adding. It was planned in the [HiDPI performance plan](complete/perturbation-and-hidpi-performance.md#phase-4-rejected-approximations) because the jump to half is visibly soft.
 
 ### 9. Benchmarks for zooming
 
-Nothing in the repository measures what this plan is about. The numbers under [Finished](#finished) came from temporary programs. Worth keeping:
+`./dev bench zoom` runs [zoom_lag.rs](../../crates/xaos-gui/src/gui/zoom_lag.rs), which drives the studio's render worker. It reports the longest wait for a new picture in several deep zooms, the time until the picture is sharp, and the size of unfinished blocks at the cursor and overall. It takes about a minute. Before 2026-12-28, the numbers under [Finished](#finished) came from temporary programs.
 
-- the longest wait for a new picture when a zoom stops and starts again
-- the size of unfinished blocks at the cursor and in the whole picture, for rows and columns
-
-*From the HiDPI performance plan,* two workloads for `--speedtest-full` in [speedtest.rs](../../crates/xaos-headless/src/speedtest.rs). The targets were set in 2026-12 for the maintainer's Mac:
+**Still planned:** two workloads for `--speedtest-full` in [speedtest.rs](../../crates/xaos-headless/src/speedtest.rs). The targets were set in 2026-12 for the maintainer's Mac:
 
 | New Workload | Measures | Target |
 | --- | --- | --- |
@@ -130,6 +167,18 @@ Nothing in the repository measures what this plan is about. The numbers under [F
 ### 10. Check on Linux
 
 On the computer that showed the first problem, open `0Rfel1` and `Mand9`, zoom in and out for a few seconds and let go. The picture should sharpen until no doubled lines are left.
+
+**Reported 2026-12-28:** the co-maintainer compiled the pushed code. It is much better, and the computation seems to finish after zooming in. During the zoom, something is still missing compared with XaoS. A video is to follow. The branch was shared after `f9caee5` was pushed, so the tested code should include the order of importance from `06068b7`. The cause is still to be found.
+
+### 11. The scroll wheel zooms in jumps
+
+**Found 2026-12-28** in a recording by the co-maintainer, who said that something is missing during a zoom compared with XaoS. Whether this is what they meant isn't confirmed.
+
+**Evidence:** the first 27 s are zoomed with the scroll wheel, in steps of 5.8% (a factor of 0.942). Several steps come within about 0.1 s, followed by a pause of about 0.3 s. The view stands still 85% of that time. The last 9 s contain long smooth zooms of 0.7–3.1 s, as with a held button.
+
+**Cause:** `CanvasTools` in [tools.rs](../../crates/xaos-gui/src/gui/tools.rs) applies each notch of the wheel at once. In XaoS, the wheel acts like a held mouse button until 1 s after the last notch (`mouseButtons` and `wheelEvent` in `src/ui/mainwindow.cpp`), so the picture glides and the pauses between turns of the wheel disappear.
+
+**Suggested fix:** let notches of a wheel (`MouseWheelUnit::Line`) drive the zoom of a held button, as in XaoS. Trackpads send many small steps in points and are smooth already, so leave them. Check whether 1 s of gliding after the last notch feels right.
 
 ## Zoom work in other plans
 
@@ -206,3 +255,21 @@ These touch zooming but belong where they are:
 **Measured:** zooms of 60 frames at 1600×1000 pixels in Seahorse Valley and `Mand9`, with budgets of 1 and 4 ms, with and without auxiliary coloring. Zooming in, blocks within 40 pixels of the cursor's row and column were up to 2.3 pixels wide on average before the follow-up, and 1.0 after it. In the whole picture, their average size was at most 2.0 by 2.2 pixels.
 
 **Check:** zoom in on a detailed place and watch the cursor. The picture should be sharpest there, and unfinished pixels should be about as wide as high.
+
+### A picture at rest is redrawn forever
+
+**Commit:** `138827c`
+
+**Fixed 2026-12-28.** `a_view_without_a_long_enough_orbit_is_not_redrawn_forever` in [zoom/tests.rs](../../crates/xaos-core/src/zoom/tests.rs) covers the desktop and browser paths.
+
+**Found by:** the first run of `./dev bench zoom`, which waited in vain for a finished picture.
+
+**Problem:** at rest in some deep views, the whole picture was calculated again and again with the same result, so all cores kept running. At a span of 3e-14 near the place in [A zoom waits for a redraw](#a-zoom-waits-for-a-redraw), each round took 3.9 s at 2560×1600 pixels. It happened in 25 of 36 smaller views of that region.
+
+**Cause:** a settled pass tries up to three reference orbits. If one pixel still outlived the last one, the pass asked for another redraw, which tried the same orbits.
+
+**Change:** the picture stands after these tries. In the browser, where the orbits come from the orbit worker, a view is redrawn at most twice.
+
+**Measured:** in the 36 views, the last orbit and the number of points that differ from the exact calculation are the same with and without the repeated redraws.
+
+**Points that differ:** 16–32 of 144 points per picture in this region at spans of 3e-14 to 1e-16. That isn't an error to fix. Moving the points by 1/1000 of a pixel changes the exact result for 47–68 of them. At 1e-20 none differ.
