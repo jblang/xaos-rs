@@ -270,6 +270,11 @@ hud-autozoom-cancel = Annulla zoom automatico (Space / Esc)
 hud-chip-autopilot = PILOTA AUTO ×
 hud-chip-auto = AUTO ×
 hud-iter-unit = { $count } iter
+hud-mouse-zoom-in = Ingrandisci
+hud-mouse-zoom-out = Rimpicciolisci
+hud-mouse-pan = Sposta
+hud-mouse-rotate = Ruota
+hud-mouse-zoom-box = Riquadro di zoom
 
 # --- Finestra delle preferenze ---
 prefs-section-navigation = Navigazione

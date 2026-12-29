@@ -270,6 +270,11 @@ hud-autozoom-cancel = Anulare zoom automat (Space / Esc)
 hud-chip-autopilot = PILOT AUTOMAT ×
 hud-chip-auto = AUTO ×
 hud-iter-unit = { $count } iter.
+hud-mouse-zoom-in = Mărire
+hud-mouse-zoom-out = Micșorare
+hud-mouse-pan = Deplasare
+hud-mouse-rotate = Rotire
+hud-mouse-zoom-box = Casetă de zoom
 
 # --- Dialog preferințe ---
 prefs-section-navigation = Navigare

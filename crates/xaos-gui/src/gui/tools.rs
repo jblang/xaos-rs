@@ -220,15 +220,40 @@ pub struct ToolStepResult {
     pub toast: Option<String>,
 }
 
+/// What the held mouse buttons do to the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanvasAction {
+    ZoomIn,
+    ZoomOut,
+    Pan,
+    Rotate,
+    ZoomBox,
+}
+
+impl CanvasAction {
+    /// The action of the left button, the right one, or both. The keys work with either button.
+    fn new(left: bool, right: bool, left_pans: bool, keys: egui::Modifiers) -> Option<Self> {
+        Some(match (left, right) {
+            (false, false) => return None,
+            (true, true) => Self::Pan,
+            (true, false) if keys.shift => Self::ZoomBox,
+            _ if keys.alt => Self::Rotate,
+            _ if keys.mac_cmd => Self::Pan,
+            // Control swaps the two directions.
+            _ if keys.ctrl => if left { Self::ZoomOut } else { Self::ZoomIn },
+            (true, false) if left_pans => Self::Pan,
+            (true, false) => Self::ZoomIn,
+            (false, true) => Self::ZoomOut,
+        })
+    }
+}
+
 /// Stateful controller for direct-manipulation fractal canvas interactions.
 #[derive(Default)]
 pub struct CanvasTools {
-    /// The button that the left one stands for until it is released, if a key was held with it.
-    primary_acts_as: Option<PointerButton>,
+    /// What the left and the right button do while they are held on the canvas.
+    held_action: Option<CanvasAction>,
     dragging_pan: bool,
-    pan_with_primary: bool,
-    /// Left and right held together pan like the middle button, as in XaoS.
-    pan_with_both: bool,
     zoom_in_held: bool,
     zoom_out_held: bool,
     rotating_last_angle: Option<f64>,
@@ -267,6 +292,45 @@ impl CanvasTools {
             || self.wheel_rest != 0.0
     }
 
+    /// What the mouse does to the picture now, to show it.
+    pub fn action(&self) -> Option<CanvasAction> {
+        if self.zoom_box.is_some() {
+            Some(CanvasAction::ZoomBox)
+        } else if self.dragging_pan {
+            Some(CanvasAction::Pan)
+        } else {
+            self.held_action
+        }
+    }
+
+    /// Ends what the held buttons did before a key or a button changed it to `action`. Zooming,
+    /// panning and rotating without letting go stay a single undo step.
+    fn switch_action(
+        &mut self,
+        action: CanvasAction,
+        session: &mut SessionController,
+        (width, height): (usize, usize),
+    ) {
+        self.zoom_in_held = false;
+        self.zoom_out_held = false;
+        self.dragging_pan = false;
+        self.rotating_last_angle = None;
+        let gesture = match action {
+            CanvasAction::ZoomIn | CanvasAction::ZoomOut => "Zoom",
+            CanvasAction::Pan => "Pan",
+            CanvasAction::Rotate => "Rotate",
+            // Only a new press starts a zoom box.
+            CanvasAction::ZoomBox => return,
+        };
+        if gesture != "Zoom" {
+            // A zoom must not coast on.
+            session.pan_by_pixels(0.0, 0.0, width, height);
+        }
+        if matches!(self.active_gesture, Some("Zoom" | "Pan" | "Rotate")) {
+            self.active_gesture = Some(gesture);
+        }
+    }
+
     /// Routes pointer, scroll, modifier, and zoom-box inputs for one frame.
     #[allow(clippy::too_many_arguments)]
     pub fn handle_input(
@@ -287,10 +351,8 @@ impl CanvasTools {
         let aspect = (rect.width() / rect.height().max(1.0)).max(1e-4);
 
         if input_blocked {
-            self.primary_acts_as = None;
+            self.held_action = None;
             self.dragging_pan = false;
-            self.pan_with_primary = false;
-            self.pan_with_both = false;
             self.zoom_in_held = false;
             self.zoom_out_held = false;
             self.rotating_last_angle = None;
@@ -323,7 +385,7 @@ impl CanvasTools {
             }
         }
 
-        let (pointer_pos, modifiers, mut primary_pressed, mut primary_down, mut secondary_pressed, mut secondary_down, mut middle_pressed, mut middle_down, delta, scroll) =
+        let (pointer_pos, mut modifiers, mut primary_pressed, mut primary_down, mut secondary_pressed, mut secondary_down, mut middle_pressed, mut middle_down, delta, scroll) =
             ctx.input(|i| {
                 (
                     i.pointer.hover_pos().or(i.pointer.interact_pos()),
@@ -339,33 +401,43 @@ impl CanvasTools {
                 )
             });
 
-        // Ctrl+left zooms out like the right button, and Cmd+left pans like the middle one. The
-        // keys only matter at the press, so the button keeps its meaning until it is released.
-        if primary_pressed {
-            let is_free = self.zoom_box.is_none()
-                && !reserve_primary_click
-                && !modifiers.shift
-                && !modifiers.alt;
-            self.primary_acts_as = if is_free && modifiers.mac_cmd {
-                Some(PointerButton::Middle)
-            } else if is_free && modifiers.ctrl {
-                Some(PointerButton::Secondary)
-            } else {
-                None
-            };
+        // The keys and the buttons decide together, also when one of them changes during a hold.
+        let before = self.held_action;
+        let pressed = (primary_pressed && !reserve_primary_click) || secondary_pressed;
+        let mut switched = false;
+        self.held_action = None;
+        if self.zoom_box.is_none() && (before.is_some() || (pressed && response.hovered())) {
+            // Shift counts only at the press. A zoom box would surprise people who touch the key
+            // by accident.
+            let keys = egui::Modifiers { shift: modifiers.shift && before.is_none(), ..modifiers };
+            self.held_action = CanvasAction::new(
+                primary_down && !reserve_primary_click,
+                secondary_down,
+                session.state().navigation.left_drag_pan,
+                keys,
+            );
         }
-        if let Some(button) = self.primary_acts_as {
-            let (pressed, down) = if button == PointerButton::Middle {
-                (&mut middle_pressed, &mut middle_down)
-            } else {
-                (&mut secondary_pressed, &mut secondary_down)
-            };
-            *pressed |= std::mem::take(&mut primary_pressed);
-            *down |= std::mem::take(&mut primary_down);
-            if !*down {
-                self.primary_acts_as = None;
+        if let Some(action) = self.held_action {
+            switched = before.is_some_and(|before| before != action);
+            if switched {
+                self.switch_action(action, session, (fb_w, fb_h));
             }
+            // From here on, each action has its own button: the left one zooms in, the right one
+            // zooms out and the middle one pans. A switch is like a new press.
+            let pressed = pressed || switched;
+            primary_down = !matches!(action, CanvasAction::ZoomOut | CanvasAction::Pan);
+            primary_pressed = primary_down && pressed;
+            secondary_down = action == CanvasAction::ZoomOut;
+            secondary_pressed = secondary_down && pressed;
+            if action == CanvasAction::Pan {
+                middle_down = true;
+                middle_pressed |= pressed;
+            }
+            modifiers.shift = action == CanvasAction::ZoomBox;
+            modifiers.alt = action == CanvasAction::Rotate;
         }
+        // Panning may have moved the pointer off the canvas before a switch.
+        let on_canvas = response.hovered() || switched;
 
         let focus_px = pointer_pos
             .filter(|p| rect.contains(*p))
@@ -478,7 +550,7 @@ impl CanvasTools {
         }
 
         // Alt+Drag rotation hook around canvas center.
-        if primary_pressed && modifiers.alt && response.hovered() && !primary_consumed {
+        if primary_pressed && modifiers.alt && on_canvas && !primary_consumed {
             if let Some(pos) = pointer_pos {
                 let d = pos - rect.center();
                 self.rotating_last_angle = Some((d.y as f64).atan2(d.x as f64));
@@ -521,57 +593,9 @@ impl CanvasTools {
             }
         }
 
-        // Middle-drag pan (or primary-drag pan when left_drag_pan preference is enabled).
-        let left_drag_pan = session.state().navigation.left_drag_pan;
-        let can_primary_pan = left_drag_pan
-            && !reserve_primary_click
-            && self.zoom_box.is_none()
-            && !primary_consumed
-            && !modifiers.shift
-            && !modifiers.alt
-            && self.rotating_last_angle.is_none();
-        let both_down = primary_down && secondary_down;
-        let can_both_pan = !reserve_primary_click
-            && self.zoom_box.is_none()
-            && !primary_consumed
-            && !modifiers.shift
-            && !modifiers.alt
-            && self.rotating_last_angle.is_none();
-        if both_down
-            && (primary_pressed || secondary_pressed)
-            && can_both_pan
-            && response.hovered()
-        {
+        // Middle-drag pan, and what else pans.
+        if middle_pressed && on_canvas {
             self.dragging_pan = true;
-            self.pan_with_primary = false;
-            self.pan_with_both = true;
-            // The button that went down first already zooms a little. Stop that, and keep its undo
-            // step open so that both are undone together.
-            session.pan_by_pixels(0.0, 0.0, fb_w, fb_h);
-            if self.active_gesture == Some("Scroll Zoom") {
-                session.end_gesture();
-                self.active_gesture = None;
-            }
-            if self.active_gesture.is_none() {
-                session.begin_gesture("Pan");
-            }
-            self.active_gesture = Some("Pan");
-        } else if middle_pressed && response.hovered() {
-            self.dragging_pan = true;
-            self.pan_with_primary = false;
-            self.pan_with_both = false;
-            if self.active_gesture != Some("Pan") {
-                if self.active_gesture.is_some() {
-                    session.end_gesture();
-                }
-                session.begin_gesture("Pan");
-                self.active_gesture = Some("Pan");
-            }
-        } else if primary_pressed && can_primary_pan && response.hovered() {
-            self.dragging_pan = true;
-            self.pan_with_primary = true;
-            self.pan_with_both = false;
-            primary_consumed = true;
             if self.active_gesture != Some("Pan") {
                 if self.active_gesture.is_some() {
                     session.end_gesture();
@@ -580,30 +604,12 @@ impl CanvasTools {
                 self.active_gesture = Some("Pan");
             }
         }
-        let pan_held = if self.pan_with_both {
-            both_down
-        } else if self.pan_with_primary {
-            primary_down && can_primary_pan
-        } else {
-            middle_down
-        };
-        if self.pan_with_both && !both_down && (primary_down || secondary_down) {
-            // The button that is still held takes over, so that lifting and pressing one finger
-            // switches between zooming and panning. It all stays one undo step.
-            self.pan_with_both = false;
-            self.pan_with_primary = primary_down && can_primary_pan;
-            self.dragging_pan = self.pan_with_primary;
-            self.zoom_in_held = primary_down && !self.dragging_pan;
-            self.zoom_out_held = secondary_down;
-            self.active_gesture = Some(if self.dragging_pan { "Pan" } else { "Zoom" });
-        } else if !pan_held {
+        if !middle_down {
             if self.dragging_pan && self.active_gesture == Some("Pan") {
                 self.active_gesture = None;
                 session.end_gesture();
             }
             self.dragging_pan = false;
-            self.pan_with_primary = false;
-            self.pan_with_both = false;
         }
         if self.dragging_pan && delta != Vec2::ZERO {
             session.pan_by_pixels(
@@ -680,15 +686,15 @@ impl CanvasTools {
             out.interactive = true;
         }
 
-        // XaoS classic continuous hold-to-zoom (disabled while Zoom Box, Alt-rotate, or left_drag_pan is active).
+        // XaoS classic continuous hold-to-zoom (disabled while Zoom Box or Alt-rotate is active).
         let can_classic_zoom = self.zoom_box.is_none()
-            && !self.pan_with_both
             && !primary_consumed
             && !modifiers.shift
             && !modifiers.alt
             && self.rotating_last_angle.is_none();
-        let can_primary_zoom = can_classic_zoom && !left_drag_pan && !reserve_primary_click;
-        if primary_pressed && can_primary_zoom && response.hovered() {
+        // A reserved click never becomes an action. The right button may zoom in meanwhile.
+        let can_primary_zoom = can_classic_zoom && self.held_action.is_some();
+        if primary_pressed && can_primary_zoom && on_canvas {
             self.zoom_in_held = true;
             if self.active_gesture != Some("Zoom") {
                 if self.active_gesture.is_some() {
@@ -701,7 +707,7 @@ impl CanvasTools {
         if !primary_down || !can_primary_zoom {
             self.zoom_in_held = false;
         }
-        if secondary_pressed && can_classic_zoom && response.hovered() {
+        if secondary_pressed && can_classic_zoom && on_canvas {
             self.zoom_out_held = true;
             if self.active_gesture != Some("Zoom") {
                 if self.active_gesture.is_some() {
@@ -1103,68 +1109,116 @@ mod tests {
     }
 
     #[test]
-    fn control_and_command_give_the_left_button_another_meaning() {
-        let control = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
-        let command = egui::Modifiers { mac_cmd: true, command: true, ..Default::default() };
-        for keys in [egui::Modifiers::NONE, control, command] {
-            let ctx = egui::Context::default();
-            let mut tools = CanvasTools::new();
-            let mut session = SessionController::new();
-            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
-            let overlay_ctx = CanvasOverlayContext::headless(
-                CanvasRect::new(0.0, 0.0, 800.0, 600.0), (800, 600), 1.0, false, "en-US",
-            );
-            let mut frame = |session: &mut SessionController, at, pressed, modifiers| {
-                let mut events =
-                    vec![egui::Event::ModifiersChanged(modifiers), egui::Event::PointerMoved(at)];
-                if let Some(pressed) = pressed {
-                    let button = egui::PointerButton::Primary;
-                    events.push(egui::Event::PointerButton { pos: at, button, pressed, modifiers });
-                }
-                let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
-                crate::gui::test_frame(&ctx, input, |ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        let id = egui::Id::unique("keys_canvas");
-                        let response = ui.interact(rect, id, egui::Sense::click_and_drag());
-                        tools.handle_input(
-                            &ctx, rect, &response, &overlay_ctx, session, 1.0 / 60.0, false,
-                            false, Some(1.0 / 60.0),
-                        );
-                    });
+    fn keys_change_what_the_held_button_does() {
+        let none = egui::Modifiers::NONE;
+        let control = egui::Modifiers { ctrl: true, command: true, ..none };
+        let command = egui::Modifiers { mac_cmd: true, command: true, ..none };
+        let ctx = egui::Context::default();
+        let mut tools = CanvasTools::new();
+        let mut session = SessionController::new();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let overlay_ctx = CanvasOverlayContext::headless(
+            CanvasRect::new(0.0, 0.0, 800.0, 600.0), (800, 600), 1.0, false, "en-US",
+        );
+        let button = std::cell::Cell::new(egui::PointerButton::Primary);
+        let action = std::cell::Cell::new(None);
+        let mut frame = |session: &mut SessionController, at, pressed, modifiers| {
+            let mut events =
+                vec![egui::Event::ModifiersChanged(modifiers), egui::Event::PointerMoved(at)];
+            if let Some(pressed) = pressed {
+                let button = button.get();
+                events.push(egui::Event::PointerButton { pos: at, button, pressed, modifiers });
+            }
+            let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+            crate::gui::test_frame(&ctx, input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let id = egui::Id::unique("keys_canvas");
+                    let response = ui.interact(rect, id, egui::Sense::click_and_drag());
+                    tools.handle_input(
+                        &ctx, rect, &response, &overlay_ctx, session, 1.0 / 60.0, false, false,
+                        Some(1.0 / 60.0),
+                    );
                 });
-                (session.viewport().span_x, session.viewport().center_x.to_f64())
-            };
+            });
+            action.set(tools.action());
+            let view = session.viewport();
+            let angle = session.state().filters.rotate.angle_rad;
+            (view.span_x, view.center_x.to_f64(), angle, tools.has_active_zoom_box())
+        };
+        // A little to the side and back, so that panning and rotating show.
+        let to = Pos2::new(POINTER.x + 40.0, POINTER.y + 40.0);
 
-            let to = Pos2::new(300.0, 300.0);
-            frame(&mut session, POINTER, None, keys);
-            let start = frame(&mut session, POINTER, None, keys);
-            frame(&mut session, POINTER, Some(true), keys);
-            // Releasing the key first changes nothing.
-            for _ in 0..10 {
-                frame(&mut session, POINTER, None, egui::Modifiers::NONE);
+        let (left, right) = (egui::PointerButton::Primary, egui::PointerButton::Secondary);
+        let firsts = [none, control, command, egui::Modifiers::ALT];
+        // Left, right, and left when it pans by itself.
+        let buttons = [(left, false), (right, false), (left, true)];
+        for ((held, left_pans), first) in
+            buttons.into_iter().flat_map(|held| firsts.map(|first| (held, first)))
+        {
+            button.set(held);
+            session.set_left_drag_pan(left_pans);
+            frame(&mut session, POINTER, None, first);
+            let start = frame(&mut session, POINTER, None, first);
+            frame(&mut session, POINTER, Some(true), first);
+            for keys in [first, none, control, none, command, egui::Modifiers::ALT, control, first] {
+                // The first frames may still slow down the zoom in the other direction.
+                for _ in 0..40 {
+                    frame(&mut session, POINTER, None, keys);
+                }
+                let before = frame(&mut session, POINTER, None, keys);
+                let after = frame(&mut session, to, None, keys);
+                let case = format!("{held:?}, {left_pans}, {first:?}, {keys:?}: {before:?} {after:?}");
+                let expected = if keys == command || (keys == none && left_pans) {
+                    CanvasAction::Pan
+                } else if keys == egui::Modifiers::ALT {
+                    CanvasAction::Rotate
+                } else if (keys == control) == (held == right) {
+                    CanvasAction::ZoomIn
+                } else {
+                    CanvasAction::ZoomOut
+                };
+                assert_eq!(action.get(), Some(expected), "{case}");
+                let correct = match expected {
+                    CanvasAction::ZoomIn => after.0 < before.0,
+                    CanvasAction::ZoomOut => after.0 > before.0,
+                    CanvasAction::Pan => after.0 == before.0 && after.1 < before.1,
+                    _ => after.0 == before.0 && after.2 != before.2,
+                };
+                assert!(correct, "{case}");
             }
-            let held = frame(&mut session, to, None, egui::Modifiers::NONE);
-            if keys == command {
-                assert!(held.0 == start.0 && held.1 < start.1, "{start:?} {held:?}");
-            } else if keys == control {
-                assert!(held.0 > start.0, "{start:?} {held:?}");
-            } else {
-                assert!(held.0 < start.0, "{start:?} {held:?}");
-            }
-            frame(&mut session, to, Some(false), egui::Modifiers::NONE);
+            frame(&mut session, POINTER, Some(false), first);
             for _ in 0..60 {
-                frame(&mut session, to, None, egui::Modifiers::NONE);
+                frame(&mut session, POINTER, None, none);
             }
-            assert!(session.undo());
-            assert_eq!(frame(&mut session, to, None, egui::Modifiers::NONE), start);
-
-            // Without a key, the next click zooms in again.
-            frame(&mut session, POINTER, Some(true), egui::Modifiers::NONE);
-            for _ in 0..5 {
-                frame(&mut session, POINTER, None, egui::Modifiers::NONE);
-            }
-            assert!(session.viewport().span_x < start.0);
+            assert_eq!(action.get(), None);
+            assert!(session.undo(), "{first:?}");
+            assert_eq!(frame(&mut session, POINTER, None, none), start, "{first:?}");
         }
+
+        button.set(left);
+        session.set_left_drag_pan(false);
+
+        // Shift doesn't disturb a zoom, neither when it is pressed nor when it is released.
+        let shift = egui::Modifiers::SHIFT;
+        frame(&mut session, POINTER, Some(true), none);
+        let mut last = frame(&mut session, POINTER, None, none);
+        for keys in [none, shift, shift, none, none] {
+            let next = frame(&mut session, POINTER, None, keys);
+            assert!(next.0 < last.0 && !next.3, "{keys:?}: {last:?} {next:?}");
+            last = next;
+        }
+        frame(&mut session, POINTER, Some(false), none);
+        for _ in 0..60 {
+            frame(&mut session, POINTER, None, none);
+        }
+
+        // Held at the press, it starts a zoom box, which stays when the key is released.
+        frame(&mut session, POINTER, Some(true), shift);
+        assert!(frame(&mut session, to, None, shift).3);
+        let drawn = frame(&mut session, to, None, none);
+        assert!(drawn.3);
+        frame(&mut session, to, Some(false), none);
+        assert_eq!(frame(&mut session, to, None, none), drawn);
     }
 
     #[test]

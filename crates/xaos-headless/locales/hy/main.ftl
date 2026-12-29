@@ -270,6 +270,11 @@ hud-autozoom-cancel = Չեղարկել ավտո-խոշորացումը (Space / 
 hud-chip-autopilot = ԱՎՏՈՊԻԼՈՏ ×
 hud-chip-auto = ԱՎՏՈ ×
 hud-iter-unit = { $count } իտ.
+hud-mouse-zoom-in = Խոշորացում
+hud-mouse-zoom-out = Փոքրացում
+hud-mouse-pan = Տեղաշարժում
+hud-mouse-rotate = Պտտում
+hud-mouse-zoom-box = Խոշորացման շրջանակ
 
 # --- Կարգավորումների երկխոսություն ---
 prefs-section-navigation = Նավիգացիա

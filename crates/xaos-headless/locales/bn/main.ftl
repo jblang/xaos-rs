@@ -270,6 +270,11 @@ hud-autozoom-cancel = স্বয়ংক্রিয় জুম বাত�
 hud-chip-autopilot = অটোপাইলট ×
 hud-chip-auto = স্বয়ংক্রিয় ×
 hud-iter-unit = { $count } পুনরাবৃত্তি
+hud-mouse-zoom-in = জুম ইন
+hud-mouse-zoom-out = জুম আউট
+hud-mouse-pan = প্যান
+hud-mouse-rotate = ঘোরানো
+hud-mouse-zoom-box = জুম বক্স
 
 # --- পছন্দসমূহ ডায়ালগ ---
 prefs-section-navigation = নেভিগেশন

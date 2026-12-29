@@ -270,6 +270,11 @@ hud-autozoom-cancel = إلغاء التكبير التلقائي (Space / Esc)
 hud-chip-autopilot = طيار آلي ×
 hud-chip-auto = تلقائي ×
 hud-iter-unit = { $count } تكرار
+hud-mouse-zoom-in = تكبير
+hud-mouse-zoom-out = تصغير
+hud-mouse-pan = تحريك
+hud-mouse-rotate = تدوير
+hud-mouse-zoom-box = مربع تكبير
 
 # --- مربع حوار التفضيلات ---
 prefs-section-navigation = التنقل

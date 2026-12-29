@@ -270,6 +270,11 @@ hud-autozoom-cancel = Отменить автозум (Space / Esc)
 hud-chip-autopilot = АВТОПИЛОТ ×
 hud-chip-auto = АВТО ×
 hud-iter-unit = { $count } итер.
+hud-mouse-zoom-in = Приближение
+hud-mouse-zoom-out = Отдаление
+hud-mouse-pan = Панорама
+hud-mouse-rotate = Поворот
+hud-mouse-zoom-box = Рамка зума
 
 # --- Диалог настроек ---
 prefs-section-navigation = Навигация

@@ -270,6 +270,11 @@ hud-autozoom-cancel = בטל זום אוטומטי (Space / Esc)
 hud-chip-autopilot = טייס אוטומטי ×
 hud-chip-auto = אוטומטי ×
 hud-iter-unit = { $count } איט׳
+hud-mouse-zoom-in = זום פנימה
+hud-mouse-zoom-out = זום החוצה
+hud-mouse-pan = הזזה
+hud-mouse-rotate = סיבוב
+hud-mouse-zoom-box = תיבת זום
 
 # --- תיבת דו-שיח העדפות ---
 prefs-section-navigation = ניווט

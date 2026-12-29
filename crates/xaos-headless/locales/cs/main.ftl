@@ -270,6 +270,11 @@ hud-autozoom-cancel = Zrušit automatické přiblížení (Space / Esc)
 hud-chip-autopilot = AUTOPILOT ×
 hud-chip-auto = AUTO ×
 hud-iter-unit = { $count } iter.
+hud-mouse-zoom-in = Přiblížení
+hud-mouse-zoom-out = Oddálení
+hud-mouse-pan = Posun
+hud-mouse-rotate = Otáčení
+hud-mouse-zoom-box = Rámeček přiblížení
 
 # --- Dialog předvoleb ---
 prefs-section-navigation = Navigace

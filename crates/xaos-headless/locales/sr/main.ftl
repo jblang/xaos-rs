@@ -270,6 +270,11 @@ hud-autozoom-cancel = Откажи ауто-зум (Space / Esc)
 hud-chip-autopilot = АУТОПИЛОТ ×
 hud-chip-auto = АУТО ×
 hud-iter-unit = { $count } итер.
+hud-mouse-zoom-in = Увећање
+hud-mouse-zoom-out = Умањење
+hud-mouse-pan = Померање
+hud-mouse-rotate = Ротирање
+hud-mouse-zoom-box = Оквир зума
 
 # --- Дијалог подешавања ---
 prefs-section-navigation = Навигација

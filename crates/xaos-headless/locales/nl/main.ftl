@@ -270,6 +270,11 @@ hud-autozoom-cancel = Autozoom annuleren (Space / Esc)
 hud-chip-autopilot = AUTOPILOT ×
 hud-chip-auto = AUTO ×
 hud-iter-unit = { $count } iter
+hud-mouse-zoom-in = Inzoomen
+hud-mouse-zoom-out = Uitzoomen
+hud-mouse-pan = Pannen
+hud-mouse-rotate = Draaien
+hud-mouse-zoom-box = Zoomkader
 
 # --- Voorkeurendialoog ---
 prefs-section-navigation = Navigatie

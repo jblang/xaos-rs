@@ -270,6 +270,11 @@ hud-autozoom-cancel = Hætta við sjálfvirka þysjun (Space / Esc)
 hud-chip-autopilot = SJÁLFVIRKT ×
 hud-chip-auto = AUTO ×
 hud-iter-unit = { $count } ítr.
+hud-mouse-zoom-in = Þysja inn
+hud-mouse-zoom-out = Þysja út
+hud-mouse-pan = Færa
+hud-mouse-rotate = Snúa
+hud-mouse-zoom-box = Þysjunarkassi
 
 # --- Kjörstillingagluggi ---
 prefs-section-navigation = Flakk

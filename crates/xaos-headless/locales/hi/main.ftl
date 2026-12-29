@@ -270,6 +270,11 @@ hud-autozoom-cancel = ऑटो-ज़ूम रद्द करें (Space / 
 hud-chip-autopilot = ऑटोपायलट ×
 hud-chip-auto = ऑटो ×
 hud-iter-unit = { $count } बार
+hud-mouse-zoom-in = ज़ूम इन
+hud-mouse-zoom-out = ज़ूम आउट
+hud-mouse-pan = पैन
+hud-mouse-rotate = घुमाएँ
+hud-mouse-zoom-box = ज़ूम बॉक्स
 
 # --- प्राथमिकता संवाद ---
 prefs-section-navigation = नेविगेशन

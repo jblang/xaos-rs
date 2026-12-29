@@ -270,6 +270,11 @@ hud-autozoom-cancel = Otomatik yakınlaştırmayı iptal et (Space / Esc)
 hud-chip-autopilot = OTOPİLOT ×
 hud-chip-auto = OTOMATİK ×
 hud-iter-unit = { $count } iter
+hud-mouse-zoom-in = Yakınlaştır
+hud-mouse-zoom-out = Uzaklaştır
+hud-mouse-pan = Kaydır
+hud-mouse-rotate = Döndür
+hud-mouse-zoom-box = Yakınlaştırma Kutusu
 
 # --- Tercihler İletişim Kutusu ---
 prefs-section-navigation = Gezinme

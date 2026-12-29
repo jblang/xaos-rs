@@ -270,6 +270,11 @@ hud-autozoom-cancel = 自動ズームをキャンセル (Space / Esc)
 hud-chip-autopilot = オートパイロット ×
 hud-chip-auto = 自動 ×
 hud-iter-unit = { $count } 回
+hud-mouse-zoom-in = 拡大
+hud-mouse-zoom-out = 縮小
+hud-mouse-pan = 移動
+hud-mouse-rotate = 回転
+hud-mouse-zoom-box = ズームボックス
 
 # --- 環境設定ダイアログ ---
 prefs-section-navigation = ナビゲーション

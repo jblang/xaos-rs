@@ -270,6 +270,11 @@ hud-autozoom-cancel = Batalkan zoom otomatis (Space / Esc)
 hud-chip-autopilot = AUTOPILOT ×
 hud-chip-auto = OTOMATIS ×
 hud-iter-unit = { $count } iter
+hud-mouse-zoom-in = Perbesar
+hud-mouse-zoom-out = Perkecil
+hud-mouse-pan = Geser
+hud-mouse-rotate = Putar
+hud-mouse-zoom-box = Kotak Zoom
 
 # --- Dialog Preferensi ---
 prefs-section-navigation = Navigasi

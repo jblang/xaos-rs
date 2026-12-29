@@ -270,6 +270,11 @@ hud-autozoom-cancel = Hủy tự động thu phóng (Space / Esc)
 hud-chip-autopilot = TỰ LÁI ×
 hud-chip-auto = TỰ ĐỘNG ×
 hud-iter-unit = { $count } lặp
+hud-mouse-zoom-in = Phóng to
+hud-mouse-zoom-out = Thu nhỏ
+hud-mouse-pan = Di chuyển
+hud-mouse-rotate = Xoay
+hud-mouse-zoom-box = Hộp thu phóng
 
 # --- Hộp thoại tùy chọn ---
 prefs-section-navigation = Điều hướng

@@ -270,6 +270,11 @@ hud-autozoom-cancel = Automatikus nagyítás megszakítása (Space / Esc)
 hud-chip-autopilot = ROBOTPILÓTA ×
 hud-chip-auto = AUTO ×
 hud-iter-unit = { $count } iter.
+hud-mouse-zoom-in = Nagyítás
+hud-mouse-zoom-out = Kicsinyítés
+hud-mouse-pan = Mozgatás
+hud-mouse-rotate = Forgatás
+hud-mouse-zoom-box = Nagyítókeret
 
 # --- Beállítások párbeszédablak ---
 prefs-section-navigation = Navigáció

@@ -110,12 +110,13 @@ The studio also accepts a position URL without `--url`. Coordinates accept decim
 | --- | --- |
 | Left / right mouse (hold) | Zoom in / out toward the cursor. |
 | Middle-drag, or drag with left and right held together | Pan. Lift one of the two buttons to zoom with the other, and press it again to go on panning. |
-| Ctrl+left mouse (hold) | Zoom out, like the right button. |
-| Cmd+left-drag (macOS) | Pan, like the middle button. |
+| Ctrl+left / right mouse (hold) | Zoom out / in, the other way around. |
+| Cmd+left-drag or right-drag (macOS) | Pan, like the middle button. |
 | Mouse wheel | Zoom smoothly toward the place where you turned the wheel, until one second after the last notch. Moving the mouse does not change the place. Click or turn the wheel back to stop sooner. |
 | Scroll on a trackpad | Zoom toward the cursor as far as the fingers move. |
 | Shift+drag | Draw a zoom box. Drag inside to move it or use its handles to resize or rotate. Press Enter or double-click inside to commit, or click outside to cancel. |
-| Alt+drag | Rotate the view. |
+| Alt+left-drag or right-drag | Rotate the view. |
+| Press or release Ctrl, Cmd or Alt while holding the left or right button | Switch at once between zooming in, zooming out, panning and rotating. It all stays one undo step. Shift has no effect then. |
 | Up / Down | Increase / decrease zoom speed. |
 | `=` or `+` / `-` | Increase / decrease the iteration limit. |
 | `R` | Reset the view. |
@@ -135,7 +136,7 @@ The studio also accepts a position URL without `--url`. Coordinates accept decim
 | `O` | Toggle the orbit inspector. |
 | `I` | Next complex-plane transform. |
 | `G` | Toggle the Cartesian grid. |
-| `L` | Toggle the telemetry HUD. |
+| `L` | Toggle the telemetry HUD. While you hold a mouse button, its last entry names what the mouse does. |
 | `/` | Toggle the status overlay. |
 | `V` | Toggle hidden messages. |
 | `D` | Dump high-precision center coordinates to stdout. |

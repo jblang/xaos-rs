@@ -1807,6 +1807,7 @@ impl XaosApp {
                         &self.session,
                         &self.localizer,
                         &self.saved_formulas,
+                        self.tools.action(),
                     );
                 }
 

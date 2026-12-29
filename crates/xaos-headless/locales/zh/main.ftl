@@ -270,6 +270,11 @@ hud-autozoom-cancel = 取消自动缩放 (Space / Esc)
 hud-chip-autopilot = 自动演示 ×
 hud-chip-auto = 自动 ×
 hud-iter-unit = { $count } 次
+hud-mouse-zoom-in = 放大
+hud-mouse-zoom-out = 缩小
+hud-mouse-pan = 平移
+hud-mouse-rotate = 旋转
+hud-mouse-zoom-box = 缩放框
 
 # --- 偏好设置对话框 ---
 prefs-section-navigation = 导航

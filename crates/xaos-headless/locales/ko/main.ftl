@@ -270,6 +270,11 @@ hud-autozoom-cancel = 자동 줌 취소 (Space / Esc)
 hud-chip-autopilot = 자동 조종 ×
 hud-chip-auto = 자동 ×
 hud-iter-unit = { $count }회
+hud-mouse-zoom-in = 확대
+hud-mouse-zoom-out = 축소
+hud-mouse-pan = 이동
+hud-mouse-rotate = 회전
+hud-mouse-zoom-box = 줌 상자
 
 # --- 환경설정 대화 상자 ---
 prefs-section-navigation = 탐색

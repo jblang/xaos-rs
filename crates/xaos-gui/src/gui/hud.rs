@@ -30,6 +30,7 @@ use xaos_core::nav::SessionController;
 use xaos_core::palette::TrueColorPalette;
 
 use crate::gui::registry::InspectorTab;
+use crate::gui::tools::CanvasAction;
 use xaos_headless::i18n::Localizer;
 
 /// Action emitted when the user clicks a chip on the floating Telemetry HUD pill.
@@ -166,6 +167,7 @@ pub fn show_telemetry_hud(
     session: &SessionController,
     localizer: &Localizer,
     saved_formulas: &SavedFormulas,
+    mouse: Option<CanvasAction>,
 ) -> Option<HudAction> {
     let stats = session.last_stats();
     let zoom_label = format_magnification(session.viewport().zoom_factor());
@@ -309,6 +311,24 @@ pub fn show_telemetry_hud(
                         ) {
                             action = Some(HudAction::CancelAutoZoom);
                         }
+                    }
+                    // Last, so that the rest stays in place when it comes and goes.
+                    if let Some(mouse) = mouse {
+                        chip_divider(ui);
+                        let text = match mouse {
+                            CanvasAction::ZoomIn => localizer.text_or("hud-mouse-zoom-in", "Zoom in"),
+                            CanvasAction::ZoomOut => localizer.text_or("hud-mouse-zoom-out", "Zoom out"),
+                            CanvasAction::Pan => localizer.text_or("hud-mouse-pan", "Pan"),
+                            CanvasAction::Rotate => localizer.text_or("hud-mouse-rotate", "Rotate"),
+                            CanvasAction::ZoomBox => localizer.text_or("hud-mouse-zoom-box", "Zoom box"),
+                        };
+                        let text = RichText::new(text)
+                            .monospace()
+                            .size(11.5)
+                            .color(Color32::from_rgb(255, 225, 150));
+                        ui.add_space(4.0);
+                        ui.add(egui::Label::new(text).selectable(false));
+                        ui.add_space(4.0);
                     }
                 });
             });
