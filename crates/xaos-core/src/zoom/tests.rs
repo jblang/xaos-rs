@@ -471,6 +471,77 @@ fn a_zoom_with_interrupted_frames_settles_without_copied_lines() {
     }
 }
 
+/// Raises the limit in a view, refines it for one slice without time, and compares with the
+/// complete refinement. Returns the share of the changed pixels that already look right, for the
+/// top and the bottom half, and how many points were calculated in that slice and afterwards.
+fn after_first_slice(x: f64, y: f64, span: f64, limits: (u32, u32)) -> ([f64; 2], [usize; 2]) {
+    let (width, height) = (640, 480);
+    let limbs = BigFixed::required_frac_limbs(span);
+    let (x, y) = (BigFixed::from_f64(x, limbs), BigFixed::from_f64(y, limbs));
+    let view = Viewport::at_high_precision(x, y, span).complex_rect(width, height);
+    let palette = TrueColorPalette::xaos_default();
+    let mut engine = ZoomEngine::new(width, height, mandelbrot(limits.0, 4.0, true), palette);
+    engine.render_frame(view.clone(), None);
+    let before = engine.samples().to_vec();
+
+    engine.set_refine_slice(Some(Duration::ZERO));
+    engine.update_max_iterations_smooth(limits.1);
+    // The grid takes five batches of 4,096 points. The sixth starts the edge.
+    let first = (0..6).map(|_| engine.render_frame(view.clone(), None).pixels_evaluated).sum();
+    let shown = engine.samples().to_vec();
+    let mut rest = 0;
+    while engine.has_pending_work() {
+        rest += engine.render_frame(view.clone(), None).pixels_evaluated;
+    }
+    let done = engine.samples();
+    assert!(done.iter().all(|s| !s.is_unchecked()));
+
+    let half = |points: std::ops::Range<usize>| {
+        let changed = points.filter(|&i| before[i].is_interior() && !done[i].is_interior());
+        let changed: Vec<usize> = changed.collect();
+        assert!(changed.len() > 100, "only {} points changed", changed.len());
+        let right = changed.iter().filter(|&&i| !shown[i].is_interior()).count();
+        right as f64 / changed.len() as f64
+    };
+    let middle = width * height / 2;
+    ([half(0..middle), half(middle..width * height)], [first, rest])
+}
+
+/// In a chaotic place no frame of a zoom gets all its lines done. Black areas must fill in anyway.
+#[test]
+fn a_zoom_that_cannot_keep_up_still_fills_in_black_areas() {
+    let (w, h) = (640, 400);
+    let center = |s: &str| BigFixed::from_decimal_str(s, 4).unwrap();
+    let mut view = Viewport::at_high_precision(
+        center("-0.302798506076897"),
+        center("0.6220923188388028"),
+        1e-4,
+    );
+    let config = mandelbrot(1_500, 4.0, true);
+    let mut engine = ZoomEngine::new(w, h, config, TrueColorPalette::xaos_default());
+    engine.render_frame(view.complex_rect(w, h), None);
+    engine.update_max_iterations_smooth(24_000);
+    view.zoom_toward_offset(0.0, 0.0, 0.9);
+    let budget = Some(Duration::from_micros(100));
+    let stats = engine.render_frame(view.complex_rect(w, h), budget);
+    assert!(stats.incomplete);
+    // Previews of points that turned out to escape.
+    let previews = engine.samples().iter().filter(|s| s.is_unchecked() && !s.is_interior());
+    assert!(previews.count() > 0);
+}
+
+#[test]
+fn a_higher_limit_shows_first_where_the_picture_changes() {
+    // Black all over at first. The preview covers the whole view.
+    let (shown, points) = after_first_slice(-0.834946353, 0.204650286, 1e-7, (1400, 2600));
+    assert!(shown.iter().all(|&share| share > 0.8), "{shown:?} {points:?}");
+    assert!(points[0] < points[1] / 10, "{points:?}");
+
+    // Thin new bands around a large inside area. Most are reached from the edge.
+    let (shown, points) = after_first_slice(-0.743643887037151, 0.13182590420533, 1e-5, (900, 1800));
+    assert!(shown.iter().all(|&share| share > 0.5), "{shown:?} {points:?}");
+}
+
 #[test]
 fn a_view_that_moves_during_a_refinement_is_refined_completely() {
     let (width, height) = (160, 128);

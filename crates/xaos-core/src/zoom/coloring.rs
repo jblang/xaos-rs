@@ -89,6 +89,14 @@ impl<'a> Colorizer<'a> {
         self.color_as(self.way, sample, || aux)
     }
 
+    /// Whether the color depends on the fraction of a sample.
+    pub(super) fn is_smooth(&self) -> bool {
+        matches!(
+            self.coloring.out_mode,
+            OutColorMode::Smooth | OutColorMode::SmoothLog
+        )
+    }
+
     /// Colors neighboring pixels, the first of which has the index `start`.
     fn color_run(
         &self,

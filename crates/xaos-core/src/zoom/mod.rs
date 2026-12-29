@@ -84,7 +84,7 @@ use coloring::Colorizer;
 use dp::{plan_axis_approximation, DpWorkspace, InterpolationMode, NONE_SLOT};
 use keyframe::KeyframeCache;
 use orbit_worker::{compute_best_reference_orbit, OrbitJob, OrbitWorker};
-use refine::refine_interior_pixels;
+use refine::{refine_interior_pixels, Refinement};
 use rows::calculate_aux_rows;
 use scheduler::{calculate_interleaved, AxisMotion, SchedulerScratch};
 use transfer::{
@@ -118,8 +118,12 @@ impl Stop<'_> {
     }
 }
 
-/// Longest time that a budgeted frame spends on [`refine_interior_pixels`].
+/// Longest time that a budgeted frame spends on a [`Refinement`].
 const MAX_REFINE_TIME: Duration = Duration::from_millis(10);
+
+/// The part of a budgeted frame that a [`Refinement`] gets if there are too many new lines to
+/// finish. Otherwise areas would stay black until the view has been at rest for a while.
+const REFINE_SHARE: u32 = 3;
 
 /// Lightweight immutable per-pass rendering parameters shared across row, column, scheduler,
 /// and interior-refinement helpers.
@@ -243,9 +247,7 @@ pub struct ZoomEngine {
     needs_settled_reset: bool,
     has_valid_frame: bool,
     pending_iter_increase: bool,
-    refine_next_row: usize,
-    /// The view moved in the middle of a refinement, so some rows may have been skipped.
-    refine_again: bool,
+    refinement: Refinement,
     refine_slice: Option<Duration>,
     first_picture_limit: Option<Duration>,
     newer_view_waiting: Option<Arc<AtomicBool>>,
@@ -334,8 +336,7 @@ impl ZoomEngine {
             needs_settled_reset: false,
             has_valid_frame: false,
             pending_iter_increase: false,
-            refine_next_row: 0,
-            refine_again: false,
+            refinement: Refinement::default(),
             refine_slice: None,
             first_picture_limit: None,
             newer_view_waiting: None,
@@ -844,7 +845,7 @@ impl ZoomEngine {
     /// Updates `max_iterations` without discarding cached pixels or resetting the frame.
     ///
     /// When increasing `max_iterations` on an existing frame, schedules a time-sliced
-    /// interior refinement pass (`refine_interior_pixels`) so newly escaping interior
+    /// interior refinement pass ([`Refinement`]) so newly escaping interior
     /// pixels resolve seamlessly during continuous zooming without blockiness.
     pub fn update_max_iterations_smooth(&mut self, max_iterations: u32) {
         let clamped = max_iterations.max(1);
@@ -856,17 +857,23 @@ impl ZoomEngine {
         self.cooperative_reset = None;
         if self.has_valid_frame && !self.needs_full_reset && clamped > old {
             self.pending_iter_increase = true;
-            self.refine_next_row = 0;
-            self.refine_again = false;
+            self.refinement = Refinement::default();
+            self.worker_pool
+                .par_chunks_mut(&mut self.curr_samples, 1 << 16, |_, samples| {
+                    for s in samples.iter_mut().filter(|s| s.is_interior()) {
+                        *s = FractalSample::unchecked_interior();
+                    }
+                });
         } else if self.has_valid_frame && !self.needs_full_reset && clamped < old {
             for s in &mut self.curr_samples {
                 if !s.is_interior() && s.iter >= clamped {
-                    *s = FractalSample::interior();
+                    *s = if s.is_unchecked() {
+                        FractalSample::unchecked_interior()
+                    } else {
+                        FractalSample::interior()
+                    };
                 }
             }
-            self.pending_iter_increase = false;
-            self.refine_next_row = 0;
-            self.refine_again = false;
             self.pixels_dirty = true;
         }
     }
@@ -904,7 +911,6 @@ impl ZoomEngine {
     pub fn has_pending_work(&self) -> bool {
         self.cooperative_reset.is_some()
             || self.orbit_worker.is_in_flight()
-            || self.refine_again
             || self.needs_better_frame()
     }
 
@@ -929,8 +935,7 @@ impl ZoomEngine {
         self.drop_frame();
         self.start_coarse = false;
         self.pending_iter_increase = false;
-        self.refine_next_row = 0;
-        self.refine_again = false;
+        self.refinement = Refinement::default();
     }
 
     /// Restarts and drops everything known about earlier frames. The reference orbit stays.
@@ -1593,11 +1598,6 @@ impl ZoomEngine {
             && rect.half_height == self.prev_half_height
             && rect.origin_x.sub_to_f64(&self.prev_origin_x) == 0.0
             && rect.origin_y.sub_to_f64(&self.prev_origin_y) == 0.0;
-        if at_rest && self.refine_again {
-            self.pending_iter_increase = true;
-            self.refine_next_row = 0;
-            self.refine_again = false;
-        }
 
         // Flip double buffers so previous frame becomes read-only source.
         core::mem::swap(&mut self.curr_samples, &mut self.prev_samples);
@@ -1696,8 +1696,6 @@ impl ZoomEngine {
         if self.has_valid_frame
             && !stats.used_keyframe_cache
             && !self.needs_better_frame()
-            // This path keeps the old position, so the view would never count as being at rest.
-            && !self.refine_again
             && stats.rows_calculated == 0
             && stats.cols_calculated == 0
             && mirrored_rows == 0
@@ -1825,7 +1823,16 @@ impl ZoomEngine {
             old_center: if starts_coarse { 0.0 } else { old_center },
             zoom: if starts_coarse { 1.0 } else { zoom },
         };
-        let deadline = time_budget.map(|b| Instant::now() + b);
+        let orbit_ready = !use_perturbation
+            || self
+                .cached_orbit
+                .as_ref()
+                .is_some_and(|o| o.max_iterations >= self.spec.max_iterations || o.escaped);
+        let refines = self.pending_iter_increase && orbit_ready;
+        let deadline = time_budget.map(|budget| {
+            let reserved = if refines { budget / REFINE_SHARE } else { Duration::ZERO };
+            Instant::now() + budget - reserved
+        });
         stats.incomplete = calculate_interleaved(
             ctx,
             &mut self.curr_samples,
@@ -1881,14 +1888,29 @@ impl ZoomEngine {
             );
         }
 
-        // === STEP 4b: TIME-SLICED INTERIOR REFINEMENT AFTER ITERATION INCREASE ===
-        let orbit_ready = !use_perturbation
-            || self
-                .cached_orbit
-                .as_ref()
-                .is_some_and(|o| o.max_iterations >= self.spec.max_iterations || o.escaped);
-        if self.pending_iter_increase && !stats.incomplete && orbit_ready {
-            let row_deadline = if at_rest && time_budget.is_some() {
+        // === STEP 4b: GAP FILL ON INTERRUPTED FRAMES ===
+        if stats.incomplete
+            && !fill_uncalculated_gaps(
+                width,
+                height,
+                &mut self.curr_samples,
+                &mut self.curr_aux,
+                incremental_pixels.then_some(self.curr_pixels.as_mut_slice()),
+                &mut self.x_plan,
+                &mut self.y_plan,
+                &mut self.gap_spans,
+            )
+        {
+            self.drop_frame();
+            return stats;
+        }
+
+        // === STEP 4c: TIME-SLICED INTERIOR REFINEMENT AFTER ITERATION INCREASE ===
+        if refines {
+            let row_deadline = if let Some(budget) = time_budget.filter(|_| stats.incomplete) {
+                // From now on, because the last lines often take longer than planned.
+                Some(Instant::now() + budget / REFINE_SHARE)
+            } else if at_rest && time_budget.is_some() {
                 // Nothing else needs the time, and each frame must get some rows done.
                 Some(Instant::now() + MAX_REFINE_TIME)
             } else if let Some(b) = time_budget {
@@ -1904,37 +1926,23 @@ impl ZoomEngine {
                 self.refine_slice.map(|slice| Instant::now() + slice)
             };
             if time_budget.is_none() || row_deadline.is_some() {
-                let refine_start = self.refine_next_row;
-                // The rows done so far have moved, and others may have taken their place.
-                self.refine_again |= !at_rest && refine_start > 0;
-                self.refine_next_row = refine_interior_pixels(
+                if !at_rest {
+                    self.refinement.view_moved();
+                }
+                self.pending_iter_increase = !self.refinement.run(
                     ctx,
-                    refine_start,
-                    &self.x_plan.coords,
-                    &self.y_plan.coords,
+                    (&self.x_plan.coords, &self.y_plan.coords),
                     row_deadline,
                     &mut self.curr_samples,
                     &mut self.curr_aux,
+                    &colorizer,
+                    incremental_pixels.then_some(self.curr_pixels.as_mut_slice()),
                     &mut stats,
                 );
-                let refine_end = self.refine_next_row.min(height);
-                if incremental_pixels && refine_end > refine_start {
-                    colorizer.color_all(
-                        &self.curr_samples,
-                        &self.curr_aux,
-                        refine_start * width,
-                        &mut self.curr_pixels[refine_start * width..refine_end * width],
-                        &self.worker_pool,
-                    );
-                }
-                if self.refine_next_row >= height {
-                    self.pending_iter_increase = false;
-                    self.refine_next_row = 0;
-                }
             }
         }
 
-        // === STEP 4c: PERTURBATION EXHAUSTION RECOVERY ===
+        // === STEP 4d: PERTURBATION EXHAUSTION RECOVERY ===
         // On interactive frames, dispatch the deepest exhausted pixel to the background
         // orbit worker even if the frame hit its time budget so heavy/Retina frames never
         // stay starved on a shallow orbit. On settled frames (`time_budget.is_none()`),
@@ -1986,23 +1994,6 @@ impl ZoomEngine {
                     self.prev_ref_exhausted = false;
                 }
             }
-        }
-
-        // === STEP 5: GAP FILL ON INTERRUPTED FRAMES ===
-        if stats.incomplete
-            && !fill_uncalculated_gaps(
-                width,
-                height,
-                &mut self.curr_samples,
-                &mut self.curr_aux,
-                incremental_pixels.then_some(self.curr_pixels.as_mut_slice()),
-                &mut self.x_plan,
-                &mut self.y_plan,
-                &mut self.gap_spans,
-            )
-        {
-            self.drop_frame();
-            return stats;
         }
 
         // Save coordinates for next frame and resolve samples to packed RGB.

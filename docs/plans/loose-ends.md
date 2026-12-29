@@ -139,7 +139,7 @@ Nobody has tried Ctrl+Shift+C and Ctrl+Shift+V on Linux or Windows.
 - **Full resets stay as they are.** They don't look for exhausted orbits in these formulas. In 13 exhausted views, a retry didn't make the result consistently closer to exact arithmetic.
 - **The two points under "also check":** the traced stripe already starts from the row nearest the real axis, since the code reduction. `FormulaMeta.supports_btrace` is gone.
 
-**Problem:** `FractalSpec::supports_btrace` in [fractal/mod.rs](../../crates/xaos-core/src/fractal/mod.rs) excludes Julia sets, `Mbar` and `BurningShip`, because tracing can fill over small islands. Full resets respect it. The settled retry after reference-orbit exhaustion in [zoom/mod.rs](../../crates/xaos-core/src/zoom/mod.rs) ("STEP 4c") calls `render_btrace_with_retry` for every formula that supports perturbation.
+**Problem:** `FractalSpec::supports_btrace` in [fractal/mod.rs](../../crates/xaos-core/src/fractal/mod.rs) excludes Julia sets, `Mbar` and `BurningShip`, because tracing can fill over small islands. Full resets respect it. The settled retry after reference-orbit exhaustion in [zoom/mod.rs](../../crates/xaos-core/src/zoom/mod.rs) (now "STEP 4d") calls `render_btrace_with_retry` for every formula that supports perturbation.
 
 **Suggested fix:** Find a deep Julia or Burning Ship view that exhausts its orbit, and compare the settled frame with an export of the same view, which never traces. If they differ, use direct evaluation for ineligible formulas and add the view as a regression test.
 

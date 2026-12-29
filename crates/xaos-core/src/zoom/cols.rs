@@ -131,14 +131,7 @@ fn calculate_columns_stripe(
                         evaluated += peri.flush_if_last(prev_ci, col_out, dx, true, evaluator);
                         let p_u = col_out[prev_ci];
                         if p_u.iter == p_r.iter {
-                            col_out[local_ci] = if p_r.is_interior() {
-                                p_r
-                            } else {
-                                FractalSample {
-                                    iter: p_r.iter,
-                                    smooth_frac: 0.5 * (p_l.smooth_frac + p_r.smooth_frac),
-                                }
-                            };
+                            col_out[local_ci] = FractalSample::between(p_l, p_r);
                             guessed += 1;
                             continue;
                         }

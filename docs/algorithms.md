@@ -213,9 +213,19 @@ flowchart TD
 
 ### Time-sliced interior refinement
 
-When adaptive `max_iterations` **increases** during zooming, cached pixels remain valid rather than resetting the frame. Once any required reference orbit is ready, only interior pixels are re-evaluated in progressive horizontal slices under a per-frame refinement cap (resuming at the next row on subsequent frames). When `max_iterations` **decreases**, cached exterior samples exceeding the new limit clamp back to interior.
+When adaptive `max_iterations` **increases** during zooming, cached pixels remain valid rather than resetting the frame. Once any required reference orbit is ready, only interior pixels are re-evaluated, in slices under a per-frame refinement cap. When `max_iterations` **decreases**, cached exterior samples exceeding the new limit clamp back to interior.
 
-At rest, each frame refines for about `10 ms` (`SETTLED_REFINE_SLICE` on the desktop, `MAX_REFINE_TIME` in the browser) and is then shown, so a new zoom never waits for the whole pass. If the view moves in the middle of a refinement, rows can trade places and be skipped, so the refinement starts over when the view rests again. Antialiasing waits until the samples are final.
+Usually few pixels change, and most of them lie next to pixels that escaped before. So `Refinement` starts where the change is most visible:
+
+1. **Coarse grid:** every 4th point in both directions. Where one escapes, the pixels around it show its color as a preview. This also covers views that were inside all over.
+2. **Edge:** interior pixels next to escaped ones, and from each that escapes on to its neighbors.
+3. **The rest:** grids of 2 and 1 pixels, with their rows in a scattered order so that no front moves over the picture. Finer points correct the previews.
+
+A pixel that is still to be checked is marked in its sample, by a `smooth_frac` outside `[0, 1)`. The marks move along with reused pixels, so the refinement continues while the view moves, and it ends when no mark is left.
+
+During a zoom, new lines come first and the refinement gets what is left of the first `10 ms`. If there are too many lines to finish, as in chaotic places, it still gets a third of the frame's time (`REFINE_SHARE`), so black areas don't have to wait for the last line. The points are calculated in batches, which shrink as the limit rises, so that a frame ends on time.
+
+At rest, each frame refines for about `10 ms` (`SETTLED_REFINE_SLICE` on the desktop, `MAX_REFINE_TIME` in the browser) and is then shown, so a new zoom never waits for the whole pass. Antialiasing waits until the samples are final.
 
 ### Nearest-neighbor gap filling
 

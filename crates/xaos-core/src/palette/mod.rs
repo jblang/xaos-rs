@@ -55,7 +55,8 @@ pub use transfer::{
 pub struct FractalSample {
     /// Escape iteration count, or [`Self::INTERIOR`] for non-escaping points.
     pub iter: u32,
-    /// Normalized fractional escape count in `[0.0, 1.0)` for C¹ smooth coloring.
+    /// Normalized fractional escape count in `[0.0, 1.0)` for C¹ smooth coloring. Values outside
+    /// this range mark a sample that is still to be checked, see [`Self::is_unchecked`].
     pub smooth_frac: f32,
 }
 
@@ -74,6 +75,47 @@ impl FractalSample {
     #[inline(always)]
     pub const fn is_interior(self) -> bool {
         self.iter == Self::INTERIOR
+    }
+
+    /// A point that didn't escape below an earlier, lower iteration limit.
+    pub const fn unchecked_interior() -> Self {
+        Self {
+            iter: Self::INTERIOR,
+            smooth_frac: -1.0,
+        }
+    }
+
+    /// Whether the sample was calculated with an earlier iteration limit, or is only a preview
+    /// copied from a point nearby. The mark is part of the sample, so it moves along in a zoom.
+    #[inline(always)]
+    pub fn is_unchecked(self) -> bool {
+        self.smooth_frac < 0.0 || self.smooth_frac >= 1.0
+    }
+
+    /// A preview for a neighbor that is still to be checked. With `smooth` coloring it has the
+    /// color of this sample, and the other modes use only `iter`.
+    pub fn preview(self, smooth: bool) -> Self {
+        if self.is_interior() {
+            Self::unchecked_interior()
+        } else {
+            Self {
+                iter: self.iter - u32::from(smooth && self.iter > 0),
+                smooth_frac: self.smooth_frac + 1.0,
+            }
+        }
+    }
+
+    /// Guesses the sample between two that have the same `iter`.
+    #[inline(always)]
+    pub fn between(a: Self, b: Self) -> Self {
+        if a.is_interior() || a.is_unchecked() || b.is_unchecked() {
+            if b.is_unchecked() { b } else { a }
+        } else {
+            Self {
+                iter: a.iter,
+                smooth_frac: 0.5 * (a.smooth_frac + b.smooth_frac),
+            }
+        }
     }
 
     #[inline(always)]

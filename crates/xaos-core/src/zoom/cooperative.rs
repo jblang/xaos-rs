@@ -9,7 +9,8 @@ use crate::time::{Duration, Instant};
 use crate::viewport::ComplexRect;
 
 use super::{
-    build_pixel_evaluator, refine_interior_pixels, FrameStats, RenderPassCtx, Stop, ZoomEngine,
+    build_pixel_evaluator, refine_interior_pixels, FrameStats, Refinement, RenderPassCtx, Stop,
+    ZoomEngine,
 };
 
 /// One reset pass owns its reference orbit until all rows have been evaluated.
@@ -161,8 +162,7 @@ impl ZoomEngine {
             self.cooperative_reset = None;
             self.needs_full_reset = false;
             self.pending_iter_increase = false;
-            self.refine_next_row = 0;
-            self.refine_again = false;
+            self.refinement = Refinement::default();
             self.resolve_pixels();
             self.save_frame_state(&rect);
             self.needs_settled_reset = self.prev_ref_exhausted || self.prev_orbit_degraded;

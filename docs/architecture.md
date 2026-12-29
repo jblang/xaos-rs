@@ -113,7 +113,7 @@ The [plan](plans/complete/user-formula-compiler.md) covers native code and faste
 | [zoom/cols.rs](../crates/xaos-core/src/zoom/cols.rs) | Striped vertical column evaluation into private column-major band buffers, dual `LaneBatch` queues, and main-thread scatter. |
 | [zoom/coloring.rs](../crates/xaos-core/src/zoom/coloring.rs) | `Colorizer`, which turns samples into pixels for whole frames, refined rows, new lines and antialiasing. |
 | [zoom/transfer.rs](../crates/xaos-core/src/zoom/transfer.rs) | Dirty-gap-bridging `CopySpan` builder, parallel sample/aux copy (with DE rescaling), and nearest-neighbor gap fill. |
-| [zoom/refine.rs](../crates/xaos-core/src/zoom/refine.rs) | Time-sliced interior refinement (1-row serial / 32-row parallel slices) after iteration increases, and row evaluation for browser resets. |
+| [zoom/refine.rs](../crates/xaos-core/src/zoom/refine.rs) | `Refinement`, which checks interior pixels again after iteration increases (coarse grid, edge, then finer grids), and row evaluation for browser resets. |
 | [zoom/keyframe.rs](../crates/xaos-core/src/zoom/keyframe.rs) | Memory-bounded FIFO `KeyframeCache` for rapid zoom-out restoration. |
 | [zoom/orbit_worker.rs](../crates/xaos-core/src/zoom/orbit_worker.rs) | Native `OrbitWorker` thread and deferred same-thread browser jobs (`Compute`, `ComputeBest`, `Extend`), plus coarse-to-fine reference orbit search. |
 | [zoom/cooperative.rs](../crates/xaos-core/src/zoom/cooperative.rs) | Deadline-driven initial/reset passes that resume exact sample rows across browser frames. |

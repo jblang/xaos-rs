@@ -47,7 +47,10 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [10. Check on Linux](#10-check-on-linux) | Finishing confirmed, a difference during the zoom is open |
 | [11. The scroll wheel zooms in jumps](#11-the-scroll-wheel-zooms-in-jumps) | Fixed, the co-maintainer's answer is open |
 | [12. A zoom takes two undo steps](#12-a-zoom-takes-two-undo-steps) | Open, reproduced in a test |
+| [13. Newly found bands fill in from top to bottom](#13-newly-found-bands-fill-in-from-top-to-bottom) | Fixed, confirmed by the maintainer on the Mac |
+| [14. A first picture drawn in steps can keep shifted lines](#14-a-first-picture-drawn-in-steps-can-keep-shifted-lines) | Open, reproduced under load |
 | [16. Deep pictures were drawn three times](#16-deep-pictures-were-drawn-three-times) | Fixed, confirmed by the maintainer on the Mac |
+| [17. Black areas wait until the zoom has caught up](#17-black-areas-wait-until-the-zoom-has-caught-up) | Fixed, confirmed by the maintainer on the Mac |
 
 ## Open work
 
@@ -204,6 +207,63 @@ On the computer that showed the first problem, open `0Rfel1` and `Mand9`, zoom i
 
 **Found 2026-12-28** while testing panning with both buttons. After a zoom with a held button, the first undo takes back only what the zoom coasted after the release, and the second one takes back the zoom. `CanvasTools` closes the undo step at the release, and `SessionController::undo` then stores the rest as a step of its own. Keep the step open until the zoom has come to rest. `left_and_right_switch_between_zooming_and_panning` expects two steps until then.
 
+### 13. Newly found bands fill in from top to bottom
+
+**Reported 2026-12-28** by the co-maintainer, who finds it distracting. It may be what was missing for them during a zoom (items 10 and 11), but that isn't confirmed.
+
+**Cause:** when the automatic iteration limit rises, `refine_interior_pixels` in [refine.rs](../../crates/xaos-core/src/zoom/refine.rs) calculates every inside point again, row by row from the top, for about 10 ms per frame. Boundary tracing isn't involved. The [fix for the limit at rest](#the-iteration-limit-stays-too-low-at-rest) made it more common, because the limit now also rises when a zoom stops. XaoS has no example to follow, because its limit doesn't change by itself.
+
+**Measured** with a temporary test on the maintainer's Mac at 2560×1600, raising the limit by 24% to its target. "From the edge" counts what is left if a point is calculated only when a neighbor is outside the set, and then its neighbors in turn.
+
+| View | Inside points | Changed | Time | Calculated from the edge | Changed points found |
+| --- | --- | --- | --- | --- | --- |
+| Seahorse valley, `1e-6` | 3,146,448 | 33,364 | 650 ms, 40 frames | 64,558 | 99% |
+| Seahorse valley, `1e-7` | 1,968,683 | 169,672 | 511 ms, 36 frames | 214,168 | 95% |
+| Place in the recording, `1e-4` | 1,060,992 | 165,633 | 216 ms, 15 frames | 290,612 | 99.8% |
+| Place in the recording, `1e-6` | 3,584,053 | 1,870,287 | 834 ms, 47 frames | 2,121,073 | 97% |
+| Place in the recording, `1e-9` | 4,096,000 (all) | 3,006,048 | 1,164 ms, 50 frames | 0 | None, there is no edge |
+
+Seven other places with an edge took 4–38 ms in all, and the edge led to at least 98% of the changed points there. The same place at `8.1e-12` was also black all over and took 791 ms.
+
+**Replay of the co-maintainer's recording, same day:** a temporary test sent its 39 s of views to the render worker at their original speed, on the maintainer's Mac at 2560×1600. The recording was made with an older build, but the views are the same.
+
+- The limit rose 47 times, mostly in the short pauses between turns of the wheel.
+- A fill was running for 23.7 of the 39 s. 33 of the 47 took longer than 100 ms, and the longest took 5.0 s.
+- 26 of the 47 were still running when the next rise started them again from the top. So the lower part of the picture often had to wait through several fills.
+
+The co-maintainer's computer is probably slower, so it should be worse there. A solution has to be compared with these numbers.
+
+**Changed 2026-12-28:** the refinement now [starts where the change is most visible](../algorithms.md#time-sliced-interior-refinement): a coarse grid with a preview, then the edge of the inside area, then finer grids in a scattered order. Calculating outward from the cursor was considered. It would still have spent most of its time on points that don't change, and a front would have remained.
+
+**Measured** in the same way, for a rise by 24%. "Shown" is when 90% of the changed points are no longer black, some of them as a coarse preview.
+
+| View | Shown, before | Shown, after | Complete, before | Complete, after |
+| --- | --- | --- | --- | --- |
+| Seahorse valley, `1e-6` | 558 ms | 24 ms | 608 ms | 701 ms |
+| Seahorse valley, `1e-7` | 465 ms | 71 ms | 505 ms | 568 ms |
+| Recording, `1e-4` | 221 ms | 59 ms | 221 ms | 252 ms |
+| Recording, `1e-6` | 632 ms | 95 ms | 824 ms | 920 ms |
+| Recording, `1e-9`, black all over | 1,082 ms | 12 ms | 1,148 ms | 1,262 ms |
+| Recording, `8.1e-12`, black all over | 703 ms | 26 ms | 760 ms | 847 ms |
+
+The complete pass takes 11–15% longer, which was worth it. In the replay of the recording, the limit still rises almost as often as before the change, and many passes are still cut off by the next rise. That matters less now, because each pass starts with what is most visible.
+
+`a_higher_limit_shows_first_where_the_picture_changes` checks both kinds of views after six frames that each get no more than the minimum.
+
+**Check (maintainer and co-maintainer):** zoom into a place with large black areas, with pauses. New bands should appear all over the picture at once, coarse at first, and never from top to bottom.
+
+**Follow-up, same day:** the maintainer found the first grid of 16 pixels too noticeable, so it is now 8 pixels. In the same measurement, 90% of the changed points show after 11–73 ms instead of 12–95 ms. How often the limit rises is now item 15.
+
+**Second follow-up, same day:** the maintainer found that zooming feels responsive, but that the blocks of 8 pixels, though rarer, are still a bit distracting. The first grid is now 4 pixels. 90% of the changed points show after 11–86 ms, against 11–73 ms with 8 pixels, and the complete pass takes as long as before. The maintainer finds it pretty good on the Mac.
+
+### 14. A first picture drawn in steps can keep shifted lines
+
+**Found 2026-12-28:** `a_slow_first_picture_appears_coarse_and_is_completed` sometimes fails on a busy computer, in 7 of 72 runs with 24 at once. It failed as often before the change of item 13. Always the same 118 of 5,292 pixels differ, for `Magnet`.
+
+**What differs:** row 0 of the finished picture has the values of row 1, and row 1 those of row 2. Row 2 and column 1 also differ in many places. So lines at the edge stay a pixel off after a first step that calculated only a few lines. They would be hard to see, but a finished picture shouldn't contain them, and the test makes CI unreliable.
+
+**First step:** limit the first step to a few lines in the test, so that it always fails, and look at the positions that the rows are reused from.
+
 ### 16. Deep pictures were drawn three times
 
 **Found 2026-12-28** while looking for the slow sharpening of item 15. The deep place of `./dev bench zoom` took 1.4 s with a limit of 3,867 and 7.2 s with 5,063, although no point there needs more than 4,312.
@@ -215,6 +275,32 @@ On the computer that showed the first problem, open `0Rfel1` and `Mand9`, zoom i
 **Changed:** the rule that user formulas already had now holds for the built-in ones too, except in Julia mode. A redraw needs a point that never escapes, or one that takes four times as long as the reference. The deep place is sharp after 1.3–1.6 s with any limit. In `./dev bench zoom`, a deep zoom is sharp 0.05–1.5 s after short pauses, 0.15 s after long ones and 0.24–0.28 s after zooming out (two runs), instead of 4.7, 5.1 and 5.6 s. `points_that_live_a_little_longer_than_the_reference_cause_no_redraw` covers it.
 
 **Not covered:** Burning Ship and `Mbar` follow the new rule as well. Their redraws were compared with exact arithmetic [earlier](loose-ends.md#9-settled-retries-trace-formulas-that-boundary-tracing-excludes), in 13 views and with the same result, but not again now.
+
+### 17. Black areas wait until the zoom has caught up
+
+**Reported 2026-12-28** by the maintainer, zooming with the trackpad to `-0.302798506076897 0.6220923188388028 7.586817e-5`: the refinement seemed to start only after the zoom had caught up. Chaotic places like this one are the hardest in general.
+
+**Cause:** the refinement ran only in frames that had finished all their new lines. Here no frame does, neither in the zoom nor for seconds after it.
+
+**The place is expensive:** the high limit is needed. With 1,500 iterations 77% of the picture is black, with 12,000 30%, and with 48,000 3%. A point outside then takes 9,100 iterations on average.
+
+**Changed:** a frame that can't finish its lines now gives a [third of its time](../algorithms.md#time-sliced-interior-refinement) to the refinement.
+
+**Measured** with a temporary test on the maintainer's Mac at 2560×1600, zooming in from the home view with the budgets of the studio. "Black" is the share of the picture that is black but shouldn't be. The fast zoom has 4 times the speed of a held button.
+
+| To the place above | Held, before | Held, after | Fast, before | Fast, after |
+| --- | --- | --- | --- | --- |
+| Black near the end of the zoom | 13.7% | 4.3% | 32.4% | 15.0% |
+| Below 2% black, after stopping | 2,985 ms | 261 ms | 2,602 ms | 635 ms |
+| Time per frame near the end | 29 ms | 33 ms | 29 ms | 32 ms |
+| Average block width near the end | 3.2 px | 3.6 px | 5.8 px | 6.5 px |
+| All lines there, after stopping | 7.9 s | 8.4 s | 8.9 s | 9.4 s |
+
+With batches of a fixed size, the held zoom had only 2.3% black, but its frames took 42 ms. In the place of the recording, the changes were small.
+
+**Still slow:** the picture takes 8–9 s to become completely sharp, because of the number of iterations. That takes faster arithmetic, not another order.
+
+`a_zoom_that_cannot_keep_up_still_fills_in_black_areas` covers the change.
 
 ## Zoom work in other plans
 
