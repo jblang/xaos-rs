@@ -27,9 +27,11 @@ use xaos_core::time::{Duration, Instant};
 
 use xaos_core::filters::{CoordMapping, FilterConfig, FilterPipeline, RotateMode};
 use xaos_core::fractal::{Formula, FormulaId, FractalMode, PlaneTransform};
-use xaos_core::nav::{score_sample_grid, AutopilotTileScore, CalculationSettings};
+use xaos_core::nav::{
+    score_sample_grid, AutopilotTileScore, CalculationSettings, MAX_ITERATION_LIMIT,
+};
 use xaos_core::palette::{ColoringSpec, TrueColor, TrueColorPalette};
-use xaos_core::viewport::Viewport;
+use xaos_core::viewport::{ComplexRect, Viewport};
 use xaos_core::zoom::{FrameStats, ZoomEngine};
 use xaos_headless::rgba::pack_truecolor_to_rgba_parallel;
 
@@ -143,6 +145,10 @@ pub(super) struct RenderState {
     engine: ZoomEngine,
     active_palette_ver: u64,
     last_max_iter: u32,
+    /// The limit that the picture was found to need, without the iteration bias.
+    needed_iter: f64,
+    limit_checked_at_rest: Option<Viewport>,
+    limit_checked_span: f64,
     last_screen_size: (usize, usize),
     last_formula: Formula,
     last_mode: FractalMode,
@@ -175,7 +181,10 @@ impl RenderState {
             zoom_waiting: None,
             engine,
             active_palette_ver: 0,
-            last_max_iter: calc.effective_max_iterations(&vp),
+            last_max_iter: calc.stepped_max_iterations(&vp),
+            needed_iter: 0.0,
+            limit_checked_at_rest: None,
+            limit_checked_span: 0.0,
             last_screen_size: (width, height),
             last_formula: FormulaId::Mandel.into(),
             last_mode: FractalMode::Parameter,
@@ -194,6 +203,39 @@ impl RenderState {
         self.engine.set_first_picture_limit(Some(FIRST_PICTURE_LIMIT));
         self.engine.set_newer_view_flag(Some(Arc::clone(&waiting)));
         self.zoom_waiting = Some(waiting);
+    }
+
+    /// Tests whether the picture needs another automatic limit, and remembers the result for the
+    /// next frames. Returns whether the limit should rise. Each view at rest is tested once, and a
+    /// zoom at intervals.
+    fn check_iteration_limit(&mut self, req: &RenderRequest, rect: &ComplexRect) -> bool {
+        let view = &req.viewport;
+        if req.interactive {
+            let zoomed = (view.span_x / self.limit_checked_span).ln().abs();
+            if zoomed < 1.25_f64.ln() {
+                return false;
+            }
+        } else {
+            let checked = self.limit_checked_at_rest.as_ref().is_some_and(|checked| {
+                checked.center_x.exact_eq(&view.center_x)
+                    && checked.center_y.exact_eq(&view.center_y)
+                    && checked.span_x == view.span_x
+            });
+            if checked {
+                return false;
+            }
+            self.limit_checked_at_rest = Some(view.clone());
+        }
+        self.limit_checked_span = view.span_x;
+        let limit = self.engine.spec().max_iterations;
+        // A zoom can't wait long, and gets another chance soon.
+        let doublings = if req.interactive { 1 } else { 16 };
+        let cap = req.calculation.max_iterations_cap;
+        let found = self
+            .engine
+            .find_iteration_limit(rect, cap, doublings, req.interactive);
+        self.needed_iter = found as f64 / req.calculation.iter_multiplier;
+        found > limit
     }
 
     fn render(
@@ -271,7 +313,19 @@ impl RenderState {
             .set_force_perturbation(req.calculation.force_perturbation);
 
         // Sync iteration limit smoothly unless invalidated, biased downward, or explicitly manual.
-        let target_iter = req.calculation.effective_max_iterations(&req.viewport);
+        let automatic = req.calculation.manual_max_iterations.is_none();
+        let bias = req.calculation.iter_multiplier;
+        if req.invalidate {
+            self.needed_iter = 0.0;
+        }
+        if req.invalidate || req.iter_limit_changed {
+            self.limit_checked_at_rest = None;
+        }
+        let mut target_iter = req.calculation.stepped_max_iterations(&req.viewport);
+        if automatic {
+            let needed = (self.needed_iter * bias).round() as u32;
+            target_iter = target_iter.max(needed.min(MAX_ITERATION_LIMIT));
+        }
         let current_iter = self.last_max_iter.max(1);
         if req.invalidate
             || req.iter_biased_down
@@ -343,6 +397,11 @@ impl RenderState {
                 },
             };
         }
+        // A lower bias asks for less detail, so don't work against it.
+        let mut limit_rises = false;
+        if automatic && bias >= 1.0 && !was_cancelled && (req.interactive || !stats.incomplete) {
+            limit_rises = self.check_iteration_limit(req, &rect) && !req.interactive;
+        }
         let mut autopilot_score = None;
         let mut used_identity_passthrough = false;
         if !was_cancelled {
@@ -355,7 +414,7 @@ impl RenderState {
                 self.out_pixels.resize(w * h, 0);
                 // Antialiasing can wait until the samples are final.
                 let unfinished =
-                    req.interactive || stats.incomplete || self.engine.has_pending_work();
+                    req.interactive || stats.incomplete || limit_rises || self.engine.has_pending_work();
                 let stop = match &self.zoom_waiting {
                     Some(waiting) if !unfinished && req.filters.antialias.enabled => waiting,
                     _ => cancel_flag,
@@ -426,7 +485,7 @@ impl RenderState {
         };
         pack_truecolor_to_rgba_parallel(pack_src, &mut rgba, self.engine.worker_pool());
 
-        let engine_pending = self.engine.has_pending_work();
+        let engine_pending = limit_rises || self.engine.has_pending_work();
         let blur_pending = !self.pipeline.is_temporal_settled();
         let needs_immediate_refine =
             req.interactive || stats.incomplete || engine_pending || mapping.dyn_res_divisor > 1;
@@ -800,9 +859,10 @@ mod tests {
         let (x, y) = (-0.743643887037151, 0.13182590420533);
         let (width, height) = (160, 120);
         let cancel = AtomicBool::new(false);
-        // The second view is deep enough for perturbation. The browser draws in slices.
+        // The formula's limit reaches its next step in each of these zooms. The second one is deep enough
+        // for perturbation. The browser draws in slices.
         for (first_span, cooperative) in
-            [(1e-6, false), (1e-6, true), (1e-16, false), (1e-16, true)]
+            [(1e-7, false), (1e-7, true), (5e-14, false), (5e-14, true)]
         {
             let view = |frame: i32| {
                 let limbs = BigFixed::required_frac_limbs(1e-20);
@@ -861,17 +921,16 @@ mod tests {
 
             let wanted = request
                 .calculation
-                .effective_max_iterations(&request.viewport);
-            assert!(wanted > first_limit && wanted < first_limit + first_limit / 4);
-            assert_eq!(
-                limit, wanted,
-                "from {first_span}, cooperative: {cooperative}"
+                .stepped_max_iterations(&request.viewport);
+            assert!(
+                limit >= wanted,
+                "from {first_span}, cooperative: {cooperative}: {limit}"
             );
 
             if first_span > 1e-13 {
                 let exact = MandelbrotEvaluator::new(
                     MandelbrotConfig {
-                        max_iterations: wanted,
+                        max_iterations: limit,
                         use_periodicity: false,
                         ..MandelbrotConfig::default()
                     },
@@ -890,6 +949,71 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_automatic_limit_follows_the_picture() {
+        use xaos_core::bigfixed::BigFixed;
+
+        let cancel = AtomicBool::new(false);
+        // The limit found at rest, how often it changed on the way, and the formula's limit.
+        let settle = |x: f64, y: f64, span: f64, budget: Option<Duration>| {
+            let mut state = RenderState::new(160, 120);
+            let calculation = CalculationSettings::default();
+            let mut request = RenderRequest {
+                generation: 1,
+                width: 160,
+                height: 120,
+                viewport: Viewport::at_high_precision(
+                    BigFixed::from_f64(x, 4),
+                    BigFixed::from_f64(y, 4),
+                    span,
+                ),
+                formula: FormulaId::Mandel.into(),
+                mode: FractalMode::Parameter,
+                plane: PlaneTransform::Mu,
+                z0_offset: (0.0, 0.0),
+                calculation,
+                palette_version: 1,
+                palette: TrueColorPalette::xaos_default(),
+                coloring: ColoringSpec::default(),
+                smooth_coloring: true,
+                palette_phase: 0.0,
+                filters: FilterConfig::default(),
+                invalidate: true,
+                iter_biased_down: false,
+                iter_limit_changed: false,
+                interactive: false,
+                autopilot_enabled: false,
+            };
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let mut limits = Vec::new();
+            loop {
+                let frame = state
+                    .render(&request, budget, &cancel, Vec::new(), budget.is_some())
+                    .frame;
+                request.invalidate = false;
+                limits.push(frame.stats.max_iterations);
+                if !frame.has_pending_work {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "the picture never finishes");
+            }
+            limits.dedup();
+            let formula = calculation.stepped_max_iterations(&request.viewport);
+            (*limits.last().unwrap(), limits.len(), formula)
+        };
+        for budget in [None, Some(Duration::from_millis(12))] {
+            // Between touching bulbs the picture needs far more than the formula gives.
+            let (limit, steps, formula) = settle(-0.7500001, 1e-4, 1e-6, budget);
+            assert!(limit >= 4 * formula, "{limit} from {formula}");
+            assert!(steps <= 2, "one jump, not {steps} limits");
+            // The whole set, and the inside of it, gain nothing.
+            let (limit, _, formula) = settle(-0.5, 0.0, 3.0, budget);
+            assert_eq!(limit, formula);
+            let (limit, _, formula) = settle(-0.1, 0.1, 1e-3, budget);
+            assert_eq!(limit, formula);
         }
     }
 

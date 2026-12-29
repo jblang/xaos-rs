@@ -20,9 +20,19 @@
 //! solid guessing, perturbation toggle, and live engine telemetry.
 
 use egui::{Grid, RichText, Slider};
-use xaos_core::nav::{SessionController, MAX_ITER_MULTIPLIER, MIN_ITER_MULTIPLIER};
+use xaos_core::nav::{
+    SessionController, MAX_ITERATION_LIMIT, MAX_ITER_MULTIPLIER, MIN_ITER_MULTIPLIER,
+};
 
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
+
+/// The limit of the picture on the screen, which the renderer may have raised.
+fn shown_limit(session: &SessionController) -> u32 {
+    session
+        .last_stats()
+        .max_iterations
+        .max(session.effective_max_iterations())
+}
 
 /// Calculation and precision controls.
 #[derive(Default)]
@@ -82,18 +92,16 @@ impl InspectorSection for CalcInspectorSection {
                 .clicked()
                 && !is_manual
             {
-                let current = session.effective_max_iterations();
+                let current = shown_limit(session);
                 session.set_manual_max_iterations(Some(current));
             }
         });
 
         if let Some(manual_val) = session.state().calculation.manual_max_iterations {
             let mut iters = manual_val;
-            // The slider covers the usual range. Larger limits can be typed in.
-            let cap = session.state().calculation.max_iterations_cap.max(64);
             if ui
                 .add(
-                    Slider::new(&mut iters, 1..=cap)
+                    Slider::new(&mut iters, 1..=MAX_ITERATION_LIMIT)
                         .clamping(egui::SliderClamping::Never)
                         .logarithmic(true)
                         .text(loc.text_or("calc-max", "Max")),
@@ -103,7 +111,7 @@ impl InspectorSection for CalcInspectorSection {
                 session.set_manual_max_iterations(Some(iters));
             }
         } else {
-            let effective_s = session.effective_max_iterations().to_string();
+            let effective_s = shown_limit(session).to_string();
             ui.label(
                 RichText::new(loc.text_args(
                     "calc-effective-limit",

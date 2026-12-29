@@ -49,6 +49,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [12. A zoom takes two undo steps](#12-a-zoom-takes-two-undo-steps) | Open, reproduced in a test |
 | [13. Newly found bands fill in from top to bottom](#13-newly-found-bands-fill-in-from-top-to-bottom) | Fixed, confirmed by the maintainer on the Mac |
 | [14. A first picture drawn in steps can keep shifted lines](#14-a-first-picture-drawn-in-steps-can-keep-shifted-lines) | Open, reproduced under load |
+| [15. The automatic limit is often too low](#15-the-automatic-limit-is-often-too-low) | Fixed, confirmed by the maintainer on the Mac |
 | [16. Deep pictures were drawn three times](#16-deep-pictures-were-drawn-three-times) | Fixed, confirmed by the maintainer on the Mac |
 | [17. Black areas wait until the zoom has caught up](#17-black-areas-wait-until-the-zoom-has-caught-up) | Fixed, confirmed by the maintainer on the Mac |
 
@@ -263,6 +264,32 @@ The complete pass takes 11–15% longer, which was worth it. In the replay of th
 **What differs:** row 0 of the finished picture has the values of row 1, and row 1 those of row 2. Row 2 and column 1 also differ in many places. So lines at the edge stay a pixel off after a first step that calculated only a few lines. They would be hard to see, but a finished picture shouldn't contain them, and the test makes CI unreliable.
 
 **First step:** limit the first step to a few lines in the test, so that it always fails, and look at the positions that the rows are reused from.
+
+### 15. The automatic limit is often too low
+
+**Reported 2026-12-28** by the maintainer: the limit rises too often, is sometimes too low so that it has to be raised by hand, and the manual limit shouldn't end at 50,000.
+
+**Cause:** the limit was a formula of the depth, but places at the same depth need very different limits. Measured by doubling the limit until less changes:
+
+| View | Needs, compared with the formula |
+| --- | --- |
+| Home, elephant valley, a spike, several deep places | No more |
+| Recording, `1e-4`, `1e-6`, `1e-9` and `8e-12` | 2–4 times as much. At `1e-9`, 27% of the picture was wrongly black |
+| Seahorse valley, `1e-7` | 8–16 times as much |
+
+**Rejected: a steeper formula**, 250 instead of 40 per doubling of the depth. It still missed the seahorse valley and gave deep places far more than they need. The maintainer tried it and found that pictures take longer to sharpen. Most of that turned out to be item 16.
+
+**Changed 2026-12-28:** the formula is only the start, in steps of 1.5. Then the limit [follows the picture](../algorithms.md#adaptive-iteration-scaling), on the screen and in exports. The manual limit goes up to 2,000,000. The automatic one still ends at 50,000.
+
+**Measured** on the maintainer's Mac:
+
+- The test takes 2–14 ms in views at rest with many inside points, less than 2 ms in the others, and up to 4 ms in a zoom. One thread, as in the browser, wasn't measured.
+- In the replay of the recording at 2560×1600, the limit rose 4 times instead of 47, and a fill was running for 12.1 instead of 23.7 of the 39 s. The longest fill got longer, 8.4 instead of 5.0 s, because the last limit is 12,000. That is mostly time for points that stay black, since a fill starts with what changes.
+- Two thresholds, 2% for a rise and 0.5% for a fall, are first guesses.
+
+`the_automatic_limit_follows_the_picture`, `an_automatic_limit_rises_to_what_the_picture_needs` and the unit test in [limit.rs](../../crates/xaos-core/src/zoom/limit.rs) cover it.
+
+**Check (maintainer):** zoom into the places where the limit had to be raised by hand. After stopping, the missing detail should appear by itself, in one step.
 
 ### 16. Deep pictures were drawn three times
 

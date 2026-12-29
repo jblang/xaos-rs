@@ -63,6 +63,7 @@ mod cols;
 mod cooperative;
 mod dp;
 mod keyframe;
+mod limit;
 mod orbit_worker;
 mod refine;
 mod rows;
@@ -83,6 +84,7 @@ pub use dp::AxisPlan;
 use coloring::Colorizer;
 use dp::{plan_axis_approximation, DpWorkspace, InterpolationMode, NONE_SLOT};
 use keyframe::KeyframeCache;
+pub use limit::{escaping_points, find_iteration_limit};
 use orbit_worker::{compute_best_reference_orbit, OrbitJob, OrbitWorker};
 use refine::{refine_interior_pixels, Refinement};
 use rows::calculate_aux_rows;
@@ -875,6 +877,74 @@ impl ZoomEngine {
                 }
             }
             self.pixels_dirty = true;
+        }
+    }
+
+    /// Finds the iteration limit that the last frame, a complete picture of `rect`, needs. Tries
+    /// at most `doublings` higher limits up to `cap`. With `may_fall`, it can also return half the
+    /// present limit, if almost no point needs more than a quarter.
+    pub fn find_iteration_limit(
+        &self,
+        rect: &ComplexRect,
+        cap: u32,
+        doublings: usize,
+        may_fall: bool,
+    ) -> u32 {
+        let limit = self.spec.max_iterations;
+        if !self.has_valid_frame {
+            return limit;
+        }
+        let columns = if self.worker_pool.num_threads() == 1 { 32 } else { 64 };
+        let step = (self.width / columns).max(1);
+        let (mut total, mut late, mut inside) = (0, 0, Vec::new());
+        let mut unchecked = false;
+        for y in (step / 2..self.height).step_by(step) {
+            for x in (step / 2..self.width).step_by(step) {
+                let sample = self.curr_samples[y * self.width + x];
+                total += 1;
+                if sample.is_interior() || sample.is_unchecked() {
+                    unchecked |= sample.is_unchecked();
+                    inside.push((self.x_plan.coords[x], self.y_plan.coords[y]));
+                } else if sample.iter > limit / 4 {
+                    late += 1;
+                }
+            }
+        }
+
+        let use_perturbation = self.uses_perturbation(rect);
+        let (periodicity, tolerance) =
+            self.effective_periodicity(rect, self.width, self.height, use_perturbation);
+        // The reference orbit may be shorter than the limit that is tried. Points then start over
+        // on it, which is exact enough to see whether they escape.
+        let orbit = self.cached_orbit.as_ref();
+        if use_perturbation && orbit.is_none() {
+            return limit;
+        }
+        let offset = orbit.map_or((0.0, 0.0), |orbit| {
+            (
+                orbit.c_re.sub_to_f64(&rect.origin_x),
+                orbit.c_im.sub_to_f64(&rect.origin_y),
+            )
+        });
+        let escapes = |limit: u32, points: &[(f64, f64)]| {
+            let mut spec = self.spec.clone();
+            spec.max_iterations = limit;
+            let evaluator = build_pixel_evaluator(
+                use_perturbation, &spec, tolerance, rect, orbit, offset, None,
+                self.exact_rotation_rad,
+            );
+            escaping_points(&evaluator, periodicity, points, &self.worker_pool)
+        };
+        if unchecked {
+            // Points that escape below the present limit don't speak for a higher one.
+            let mut escaped = escapes(limit, &inside).into_iter();
+            inside.retain(|_| !escaped.next().unwrap_or(false));
+        }
+        let found = find_iteration_limit(limit, cap, doublings, total, inside, escapes);
+        if may_fall && found == limit && late * 200 < total {
+            limit / 2
+        } else {
+            found
         }
     }
 

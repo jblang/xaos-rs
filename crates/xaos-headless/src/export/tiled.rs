@@ -10,7 +10,7 @@ use xaos_core::filters::{
     StarfieldFilter, StereogramFilter, ThreeDFilter,
 };
 use xaos_core::fractal::{
-    FormulaEvaluator, PerturbationEvaluator, PixelEvaluator, ReferenceOrbit,
+    FormulaEvaluator, FractalSpec, PerturbationEvaluator, PixelEvaluator, ReferenceOrbit,
 };
 use xaos_core::nav::SessionController;
 use xaos_core::palette::{
@@ -18,7 +18,9 @@ use xaos_core::palette::{
 };
 use xaos_core::scene::SceneFile;
 use xaos_core::viewport::ComplexRect;
-use xaos_core::zoom::{WorkerPool, PERTURBATION_PIXEL_STEP_THRESHOLD};
+use xaos_core::zoom::{
+    escaping_points, find_iteration_limit, WorkerPool, PERTURBATION_PIXEL_STEP_THRESHOLD,
+};
 
 pub struct TiledRenderer {
     scene: SceneFile,
@@ -72,22 +74,23 @@ impl TiledRenderer {
         let use_perturbation = spec.supports_perturbation()
             && (scene.state.calculation.force_perturbation
                 || sample_step < PERTURBATION_PIXEL_STEP_THRESHOLD);
-        let orbit = if use_perturbation {
-            Some(
-                ReferenceOrbit::compute_for_formula(
-                    spec.perturb_formula().unwrap(),
-                    &spec.mode,
-                    &rect.origin_x,
-                    &rect.origin_y,
-                    spec.max_iterations,
-                    spec.bailout_sq,
-                    Some(cancel),
-                )
-                .ok_or("Render cancelled")?,
+        let compute_orbit = |rect: &ComplexRect, max_iterations| {
+            if !use_perturbation {
+                return Ok(None);
+            }
+            ReferenceOrbit::compute_for_formula(
+                spec.perturb_formula().unwrap(),
+                &spec.mode,
+                &rect.origin_x,
+                &rect.origin_y,
+                max_iterations,
+                spec.bailout_sq,
+                Some(cancel),
             )
-        } else {
-            None
+            .map(Some)
+            .ok_or("Render cancelled")
         };
+        let orbit = compute_orbit(&rect, spec.max_iterations)?;
         let mut renderer = Self {
             scene,
             options: options.clone(),
@@ -98,10 +101,56 @@ impl TiledRenderer {
             pool: WorkerPool::new(std::thread::available_parallelism().map_or(1, |n| n.get())),
             nearest: 0,
         };
+        let limit = renderer.needed_iterations(cancel)?;
+        if limit > spec.max_iterations {
+            renderer.orbit = compute_orbit(&renderer.rect, limit)?;
+            renderer.scene.state.calculation.manual_max_iterations = Some(limit);
+        }
         if renderer.scene.state.filters.uses_stereogram() {
             renderer.nearest = renderer.nearest_entry(cancel)?;
         }
         Ok(renderer)
+    }
+
+    /// Finds the limit that the picture needs, as the screen does, if it is automatic.
+    fn needed_iterations(&self, cancel: &AtomicBool) -> Result<u32, String> {
+        let state = &self.scene.state;
+        let spec = state.fractal_spec();
+        let limit = spec.max_iterations;
+        let calculation = &state.calculation;
+        if calculation.manual_max_iterations.is_some() || calculation.iter_multiplier < 1.0 {
+            return Ok(limit);
+        }
+        let step_x = self.rect.width() / 64.0;
+        let step_y = self.rect.height() / 40.0;
+        let grid: Vec<_> = (0..64 * 40)
+            .map(|i| {
+                let (x, y) = ((i % 64) as f64 + 0.5, (i / 64) as f64 + 0.5);
+                (
+                    x * step_x - self.rect.half_width,
+                    y * step_y - self.rect.half_height,
+                )
+            })
+            .collect();
+        let escapes = |limit, points: &[(f64, f64)]| {
+            if check_cancel(cancel).is_err() {
+                return vec![false; points.len()];
+            }
+            let mut spec = spec.clone();
+            spec.max_iterations = limit;
+            escaping_points(&self.evaluator(&spec), spec.use_periodicity, points, &self.pool)
+        };
+        let escaped = escapes(limit, &grid);
+        let inside: Vec<_> = grid
+            .iter()
+            .zip(&escaped)
+            .filter(|(_, &escaped)| !escaped)
+            .map(|(&point, _)| point)
+            .collect();
+        let cap = calculation.max_iterations_cap;
+        let found = find_iteration_limit(limit, cap, 16, grid.len(), inside, escapes);
+        check_cancel(cancel)?;
+        Ok(found)
     }
 
     /// Finds the smallest outside palette entry on a coarse grid over the whole picture, because
@@ -125,6 +174,27 @@ impl TiledRenderer {
         Ok(nearest.filter(|&entry| entry != 0).min().unwrap_or(0))
     }
 
+    fn evaluator<'a>(&'a self, spec: &'a FractalSpec) -> PixelEvaluator<'a> {
+        if let Some(orbit) = &self.orbit {
+            PixelEvaluator::perturbation(PerturbationEvaluator::new(
+                orbit,
+                0.0,
+                0.0,
+                spec.max_iterations,
+                spec.bailout_sq,
+                None,
+            ))
+        } else {
+            PixelEvaluator::standard(
+                FormulaEvaluator::from_spec(spec, 0.0),
+                self.rect.origin_x.to_f64(),
+                self.rect.origin_y.to_f64(),
+                spec.plane,
+            )
+        }
+        .rotated(self.scene.state.angle_rad)
+    }
+
     /// Calculates `w` by `h` pixels starting at `(x, y)`, taking every `step`th pixel.
     fn sample(
         &self,
@@ -138,24 +208,7 @@ impl TiledRenderer {
         check_cancel(cancel)?;
         let state = &self.scene.state;
         let spec = state.fractal_spec();
-        let evaluator = if let Some(orbit) = &self.orbit {
-            PixelEvaluator::perturbation(PerturbationEvaluator::new(
-                orbit,
-                0.0,
-                0.0,
-                spec.max_iterations,
-                spec.bailout_sq,
-                None,
-            ))
-        } else {
-            PixelEvaluator::standard(
-                FormulaEvaluator::from_spec(&spec, 0.0),
-                self.rect.origin_x.to_f64(),
-                self.rect.origin_y.to_f64(),
-                spec.plane,
-            )
-        }
-        .rotated(state.angle_rad);
+        let evaluator = self.evaluator(&spec);
         let coloring = state.palette.coloring;
         let periodic =
             !self.options.slowmode && spec.use_periodicity && !coloring.disables_periodicity();
@@ -443,6 +496,36 @@ mod tests {
         );
         // A tile can be evaluated without allocating a full poster framebuffer.
         assert_eq!(renderer.tile(8192, 8192, 4, 4, &cancel).unwrap().len(), 16);
+    }
+
+    #[test]
+    fn an_automatic_limit_rises_to_what_the_picture_needs() {
+        let mut scene = precision_scene(1e-7);
+        // Between the bulbs of Seahorse Valley, points need many iterations at little depth.
+        scene.state.viewport = Viewport::at_high_precision(
+            BigFixed::from_f64(-0.7500001, 4),
+            BigFixed::from_f64(0.0001, 4),
+            1e-6,
+        );
+        scene.state.calculation.manual_max_iterations = None;
+        let options = ImageExportOptions {
+            width: 160,
+            height: 100,
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let limit = |scene: &SceneFile| {
+            let renderer = TiledRenderer::new(scene, &options, &cancel).unwrap();
+            renderer.scene.state.fractal_spec().max_iterations
+        };
+        let formula = scene.state.fractal_spec().max_iterations;
+        assert!(limit(&scene) >= 4 * formula, "{} from {formula}", limit(&scene));
+        scene.state.calculation.manual_max_iterations = Some(1500);
+        assert_eq!(limit(&scene), 1500);
+        // The whole set gains too little from a higher limit.
+        scene.state.viewport = Viewport::mandelbrot_default();
+        scene.state.calculation.manual_max_iterations = None;
+        assert_eq!(limit(&scene), scene.state.fractal_spec().max_iterations);
     }
 
     #[test]

@@ -667,7 +667,20 @@ With `depth_bits = max(1, zoom_factor).log2()`:
 \text{target} = \mathrm{clamp}\!\left(\mathrm{base\_min} + 40 \cdot \mathrm{depth\_bits} + 0.2 \cdot \mathrm{depth\_bits}^2,\ \mathrm{base\_min},\ \mathrm{max\_cap}\right)
 ```
 
-Defaults are `DEFAULT_BASE_MIN_ITER = 1_000`, `DEFAULT_MAX_ITER_CAP = 50_000`, and manual bias multiplier `0.25x..=8.0x`. The cap applies to the automatic limit only. A manual limit can be up to `MAX_ITERATION_LIMIT = 2_000_000`, which bounds the memory a deep zoom reserves. Passive updates fire with asymmetric hysteresis when `target > current + current / 4` (`+25%`) or `target < current - current / 3` (`-33%`). When the view comes to rest, a limit that is below the target rises to it, and [refinement](#time-sliced-interior-refinement) recalculates the interior pixels. A limit above the target stays, because it only shows more detail.
+Defaults are `DEFAULT_BASE_MIN_ITER = 1_000`, `DEFAULT_MAX_ITER_CAP = 50_000`, and manual bias multiplier `0.25x..=8.0x`. The cap applies to the automatic limit only. A manual limit and the multiplier can go up to `MAX_ITERATION_LIMIT = 2_000_000`, which bounds the memory a deep zoom reserves.
+
+On the screen, the automatic limit is rounded up to the next of the steps $`\mathrm{base\_min} \cdot 1.5^k`$ (`stepped_max_iterations`). Each rise changes the visible picture, so a few larger ones at fixed depths disturb less than many small ones.
+
+The depth alone doesn't tell what a picture needs. Near spirals and tips the need grows by a fixed amount with each doubling of the zoom, but between touching bulbs it doubles, and a small copy of the set multiplies it. So the formula is only the start, and `find_iteration_limit` in [zoom/limit.rs](../crates/xaos-core/src/zoom/limit.rs) looks at the picture:
+
+1. Take a coarse grid of points, about 64 across (32 with a single thread), and keep those that are inside.
+2. Double the limit and calculate them again. Go on while at least 2% of the grid newly escapes. If the whole picture is inside, go on up to the cap, and any point that escapes counts.
+3. Raise the limit once, to the last one that was worth it.
+
+A view at rest is tested once, after it is finished. A zoom is tested each time it covers a factor of 1.25, by one doubling. It also halves the limit again if fewer than 0.5% of the points needed more than a quarter of it. A manual limit or a bias below 1 switches the test off. Exports start from the formula's target and do the same for each picture or frame.
+
+
+Passive updates fire with asymmetric hysteresis when `target > current + current / 4` (`+25%`) or `target < current - current / 3` (`-33%`). When the view comes to rest, a limit that is below the target rises to it, and [refinement](#time-sliced-interior-refinement) recalculates the interior pixels. A limit above the target stays, because it only shows more detail.
 
 ## Sample and image filters
 

@@ -140,7 +140,22 @@ impl CalculationSettings {
         }
         let adaptive = viewport.adaptive_max_iterations(self.base_min_iterations, cap);
         ((adaptive as f64) * self.iter_multiplier)
-            .clamp(MIN_EFFECTIVE_ITERATIONS as f64, cap as f64) as u32
+            .clamp(MIN_EFFECTIVE_ITERATIONS as f64, MAX_ITERATION_LIMIT as f64) as u32
+    }
+
+    /// The limit for pictures on the screen. The automatic limit rises in steps of 50% there, at
+    /// the same depths every time, because each rise changes the picture that is shown.
+    pub fn stepped_max_iterations(&self, viewport: &Viewport) -> u32 {
+        let limit = self.effective_max_iterations(viewport);
+        let cap = self.max_iterations_cap.max(limit).min(MAX_ITERATION_LIMIT);
+        if self.manual_max_iterations.is_some() {
+            return limit;
+        }
+        let first = (self.base_min_iterations.max(1) as f64 * self.iter_multiplier).max(1.0);
+        let steps = (limit as f64 / first).log(1.5);
+        // Without the margin, rounding could turn a limit exactly at a step into the next one.
+        let step = first * 1.5_f64.powf((steps - 1e-6).ceil().max(0.0));
+        (step.round() as u32).clamp(limit, cap)
     }
 
     /// Builds a [`MandelbrotConfig`] matching these settings for `viewport`.
@@ -2412,6 +2427,37 @@ mod tests {
         assert!(s3.can_undo());
         assert!(s3.undo());
         assert!((s3.state().angle_rad - orig_angle).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_automatic_limit_on_the_screen_rises_in_few_steps() {
+        let limits = |calculation: CalculationSettings| -> Vec<u32> {
+            let mut limits: Vec<u32> = (0..=400)
+                .map(|step| {
+                    let limbs = BigFixed::required_frac_limbs(1e-45);
+                    let zero = BigFixed::from_f64(0.0, limbs);
+                    let span = Viewport::DEFAULT_SPAN * 0.8_f64.powi(step);
+                    let view = Viewport::at_high_precision(zero.clone(), zero, span);
+                    let exact = calculation.effective_max_iterations(&view);
+                    let limit = calculation.stepped_max_iterations(&view);
+                    assert!(limit >= exact && limit as f64 <= exact as f64 * 1.5 + 1.0);
+                    limit
+                })
+                .collect();
+            assert!(limits.is_sorted());
+            limits.dedup();
+            limits
+        };
+        let mut calculation = CalculationSettings::default();
+        assert_eq!(limits(calculation)[..4], [1000, 1500, 2250, 3375]);
+        assert!(limits(calculation).len() <= 10);
+
+        // The cap is for the automatic limit. The iteration bias goes beyond it.
+        assert!(limits(calculation).last().unwrap() <= &DEFAULT_MAX_ITER_CAP);
+        calculation.iter_multiplier = 8.0;
+        assert!(limits(calculation).last().unwrap() > &DEFAULT_MAX_ITER_CAP);
+        calculation.manual_max_iterations = Some(1_000_000);
+        assert_eq!(limits(calculation), [1_000_000]);
     }
 
     #[test]
