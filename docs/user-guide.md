@@ -110,6 +110,8 @@ The studio also accepts a position URL without `--url`. Coordinates accept decim
 | --- | --- |
 | Left / right mouse (hold) | Zoom in / out toward the cursor. |
 | Middle-drag, or drag with left and right held together | Pan. Lift one of the two buttons to zoom with the other, and press it again to go on panning. |
+| Ctrl+left mouse (hold) | Zoom out, like the right button. |
+| Cmd+left-drag (macOS) | Pan, like the middle button. |
 | Mouse wheel | Zoom smoothly toward the place where you turned the wheel, until one second after the last notch. Moving the mouse does not change the place. Click or turn the wheel back to stop sooner. |
 | Scroll on a trackpad | Zoom toward the cursor as far as the fingers move. |
 | Shift+drag | Draw a zoom box. Drag inside to move it or use its handles to resize or rotate. Press Enter or double-click inside to commit, or click outside to cancel. |
@@ -159,7 +161,7 @@ While a script or tutorial plays, it controls the camera. Canvas mouse input, `R
 Press `J` to see the Julia set for the point under the cursor. While the explorer is open in the parameter view:
 
 - Click the main canvas to lock the seed, and click again to resume following the cursor. The preview's **Lock/Unlock** button does the same.
-- Left-hold zoom and panning with the left button, alone or together with the right, are unavailable, because left click controls the seed. Use the scroll wheel, right-hold or middle-drag.
+- Left-hold zoom and panning with the left button, alone, with the right one or with a key, are unavailable, because left click controls the seed. Use the scroll wheel, right-hold or middle-drag.
 - **Move** switches the floating preview between the bottom-right and top-left corners. **Split** and **PiP** change its layout.
 - **Adopt** opens the previewed Julia set in the main view.
 

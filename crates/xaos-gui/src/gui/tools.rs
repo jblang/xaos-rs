@@ -223,6 +223,8 @@ pub struct ToolStepResult {
 /// Stateful controller for direct-manipulation fractal canvas interactions.
 #[derive(Default)]
 pub struct CanvasTools {
+    /// The button that the left one stands for until it is released, if a key was held with it.
+    primary_acts_as: Option<PointerButton>,
     dragging_pan: bool,
     pan_with_primary: bool,
     /// Left and right held together pan like the middle button, as in XaoS.
@@ -285,6 +287,7 @@ impl CanvasTools {
         let aspect = (rect.width() / rect.height().max(1.0)).max(1e-4);
 
         if input_blocked {
+            self.primary_acts_as = None;
             self.dragging_pan = false;
             self.pan_with_primary = false;
             self.pan_with_both = false;
@@ -320,7 +323,7 @@ impl CanvasTools {
             }
         }
 
-        let (pointer_pos, modifiers, primary_pressed, primary_down, secondary_pressed, secondary_down, middle_pressed, middle_down, delta, scroll) =
+        let (pointer_pos, modifiers, mut primary_pressed, mut primary_down, mut secondary_pressed, mut secondary_down, mut middle_pressed, mut middle_down, delta, scroll) =
             ctx.input(|i| {
                 (
                     i.pointer.hover_pos().or(i.pointer.interact_pos()),
@@ -335,6 +338,34 @@ impl CanvasTools {
                     Scroll::read(i),
                 )
             });
+
+        // Ctrl+left zooms out like the right button, and Cmd+left pans like the middle one. The
+        // keys only matter at the press, so the button keeps its meaning until it is released.
+        if primary_pressed {
+            let is_free = self.zoom_box.is_none()
+                && !reserve_primary_click
+                && !modifiers.shift
+                && !modifiers.alt;
+            self.primary_acts_as = if is_free && modifiers.mac_cmd {
+                Some(PointerButton::Middle)
+            } else if is_free && modifiers.ctrl {
+                Some(PointerButton::Secondary)
+            } else {
+                None
+            };
+        }
+        if let Some(button) = self.primary_acts_as {
+            let (pressed, down) = if button == PointerButton::Middle {
+                (&mut middle_pressed, &mut middle_down)
+            } else {
+                (&mut secondary_pressed, &mut secondary_down)
+            };
+            *pressed |= std::mem::take(&mut primary_pressed);
+            *down |= std::mem::take(&mut primary_down);
+            if !*down {
+                self.primary_acts_as = None;
+            }
+        }
 
         let focus_px = pointer_pos
             .filter(|p| rect.contains(*p))
@@ -1068,6 +1099,71 @@ mod tests {
             let start = point(&studio.2, moved);
             scroll(&mut studio, &[0], line, 1.0, 180, moved);
             assert!(distance(point(&studio.2, moved), start) < 1e-9, "follow: {follow}");
+        }
+    }
+
+    #[test]
+    fn control_and_command_give_the_left_button_another_meaning() {
+        let control = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
+        let command = egui::Modifiers { mac_cmd: true, command: true, ..Default::default() };
+        for keys in [egui::Modifiers::NONE, control, command] {
+            let ctx = egui::Context::default();
+            let mut tools = CanvasTools::new();
+            let mut session = SessionController::new();
+            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+            let overlay_ctx = CanvasOverlayContext::headless(
+                CanvasRect::new(0.0, 0.0, 800.0, 600.0), (800, 600), 1.0, false, "en-US",
+            );
+            let mut frame = |session: &mut SessionController, at, pressed, modifiers| {
+                let mut events =
+                    vec![egui::Event::ModifiersChanged(modifiers), egui::Event::PointerMoved(at)];
+                if let Some(pressed) = pressed {
+                    let button = egui::PointerButton::Primary;
+                    events.push(egui::Event::PointerButton { pos: at, button, pressed, modifiers });
+                }
+                let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+                crate::gui::test_frame(&ctx, input, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let id = egui::Id::unique("keys_canvas");
+                        let response = ui.interact(rect, id, egui::Sense::click_and_drag());
+                        tools.handle_input(
+                            &ctx, rect, &response, &overlay_ctx, session, 1.0 / 60.0, false,
+                            false, Some(1.0 / 60.0),
+                        );
+                    });
+                });
+                (session.viewport().span_x, session.viewport().center_x.to_f64())
+            };
+
+            let to = Pos2::new(300.0, 300.0);
+            frame(&mut session, POINTER, None, keys);
+            let start = frame(&mut session, POINTER, None, keys);
+            frame(&mut session, POINTER, Some(true), keys);
+            // Releasing the key first changes nothing.
+            for _ in 0..10 {
+                frame(&mut session, POINTER, None, egui::Modifiers::NONE);
+            }
+            let held = frame(&mut session, to, None, egui::Modifiers::NONE);
+            if keys == command {
+                assert!(held.0 == start.0 && held.1 < start.1, "{start:?} {held:?}");
+            } else if keys == control {
+                assert!(held.0 > start.0, "{start:?} {held:?}");
+            } else {
+                assert!(held.0 < start.0, "{start:?} {held:?}");
+            }
+            frame(&mut session, to, Some(false), egui::Modifiers::NONE);
+            for _ in 0..60 {
+                frame(&mut session, to, None, egui::Modifiers::NONE);
+            }
+            assert!(session.undo());
+            assert_eq!(frame(&mut session, to, None, egui::Modifiers::NONE), start);
+
+            // Without a key, the next click zooms in again.
+            frame(&mut session, POINTER, Some(true), egui::Modifiers::NONE);
+            for _ in 0..5 {
+                frame(&mut session, POINTER, None, egui::Modifiers::NONE);
+            }
+            assert!(session.viewport().span_x < start.0);
         }
     }
 
