@@ -221,6 +221,8 @@ The standard workloads render at 800×600. Reading the results:
 
 `./dev bench zoom` measures how a zoom feels instead of frame times. It drives the GUI's render worker at 2560×1600 pixels, zooms into a deep view and reports the longest wait for a new picture, the time until the picture is sharp, the size of unfinished blocks, and how evenly held zooms run. It runs once, for about a minute. Compare waits of tens of milliseconds only roughly.
 
+`./dev bench clock` shows whether the pauses between the frames of a zoom make the processor lower its clock. For about 45 seconds, it runs the same zoom with a render thread that sleeps in the pauses and with one that stays awake. If the clock is clearly higher and the frames are faster when it stays awake, the system benefits from [staying awake](architecture.md#frame-pacing). The clock is an estimate for the render thread's core. The drop comes and goes, so run it at least twice, after a minute of rest and with nothing else running. On a laptop, try it both plugged in and on battery.
+
 Investigate slower or noisy rows together with image parity, allocations and CPU load. The [first](plans/complete/performance-tuning.md) and [second](plans/complete/perturbation-and-hidpi-performance.md) tuning reports hold earlier baselines and decisions.
 
 ### Noise that looks like a regression

@@ -22,7 +22,7 @@
 //! that, some pictures stay for one refresh and others for two, which is more annoying than a
 //! steady lower rate.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Share of the time between pictures that a frame may use, so that small delays don't matter.
 const USABLE: f64 = 0.8;
@@ -35,6 +35,9 @@ const LONGEST_INTERVAL: f64 = 0.051;
 /// How long there must be room for a higher rate before going back to it. Any change of the rate
 /// during a zoom looks like a jolt, so it is better to stay too low for a while.
 const ROOM_FOR: f64 = 3.0;
+/// How long to keep a lower rate that the display asked for. The render thread can't tell when
+/// there is room again, so a later zoom has to try it.
+const TRUST_DISPLAY_FOR: Duration = Duration::from_secs(60);
 
 /// Decides for how many refreshes each picture stays, and how long a frame may calculate.
 /// All times are in seconds.
@@ -46,6 +49,8 @@ pub(super) struct FramePace {
     load: f64,
     /// How long there has been room for a higher rate.
     room: f64,
+    /// When showing the pictures last took too long for a higher rate.
+    display_late: Option<Instant>,
 }
 
 impl FramePace {
@@ -55,13 +60,17 @@ impl FramePace {
             overhead: 0.004,
             load: USABLE,
             room: 0.0,
+            display_late: None,
         }
     }
 
     /// Call when a zoom starts after a pause. Nobody sees a change of the rate then, so it can rise
     /// at once if there was room.
     pub fn start_zoom(&mut self) {
-        if self.room > 0.0 {
+        if (self.display_late).is_some_and(|since| since.elapsed() > TRUST_DISPLAY_FOR) {
+            self.display_late = None;
+        }
+        if self.room > 0.0 && self.display_late.is_none() {
             self.change_rate(self.refreshes - 1);
         }
     }
@@ -70,6 +79,19 @@ impl FramePace {
         self.refreshes = refreshes;
         self.load = USABLE;
         self.room = 0.0;
+    }
+
+    /// Call when the interface misses many refreshes, because showing the pictures takes too long.
+    pub fn display_is_late(&mut self, refresh: f64) {
+        self.display_late = Some(Instant::now());
+        if f64::from(self.refreshes + 1) * refresh <= LONGEST_INTERVAL {
+            self.change_rate(self.refreshes + 1);
+        }
+    }
+
+    /// Call when the size of the pictures changes, because small ones are faster to show.
+    pub fn forget_display(&mut self) {
+        self.display_late = None;
     }
 
     /// For how many refreshes of the display each picture should stay.
@@ -109,7 +131,10 @@ impl FramePace {
         } else {
             total
         };
-        if self.refreshes > 1 && needed < (interval - refresh) * USABLE {
+        if self.refreshes > 1
+            && self.display_late.is_none()
+            && needed < (interval - refresh) * USABLE
+        {
             self.room += interval;
             if self.room >= ROOM_FOR {
                 self.change_rate(self.refreshes - 1);
@@ -131,6 +156,12 @@ pub(super) struct StepClock {
     /// Time that earlier steps left out.
     behind: f64,
     moving: bool,
+    /// For how many refreshes each picture of a zoom should stay.
+    stay: u32,
+    /// For how many refreshes the current picture has stayed.
+    shown_for: u32,
+    /// The share of recent times that the interface took longer than a picture should stay.
+    missed: f64,
 }
 
 impl StepClock {
@@ -140,6 +171,8 @@ impl StepClock {
     const CATCH_UP: f64 = 0.2;
     /// The most time to make up for.
     const LONGEST_BEHIND: f64 = 0.2;
+    /// The share of missed refreshes that is too much for an even zoom.
+    const TOO_MANY_MISSED: f64 = 0.25;
 
     pub fn new() -> Self {
         Self {
@@ -150,6 +183,9 @@ impl StepClock {
             waited: 0.0,
             behind: 0.0,
             moving: false,
+            stay: 1,
+            shown_for: 0,
+            missed: 0.0,
         }
     }
 
@@ -171,7 +207,41 @@ impl StepClock {
         } else {
             dt
         };
-        self.ticks = self.ticks.saturating_add(1);
+        let refreshes = refreshes.max(1.0) as u32;
+        self.ticks = self.ticks.saturating_add(refreshes);
+        self.shown_for = self.shown_for.saturating_add(refreshes);
+        self.missed = if self.moving {
+            // A miss while a picture stays anyway does no harm.
+            self.missed + (f64::from(refreshes > self.stay) - self.missed) * 0.05
+        } else {
+            0.0
+        };
+    }
+
+    /// Sets for how many refreshes each picture of a zoom should stay.
+    pub fn set_stay(&mut self, refreshes: u32) {
+        self.stay = refreshes;
+    }
+
+    /// Whether a new picture may appear now. During a zoom, one that is ready early waits until the
+    /// last one has stayed long enough.
+    pub fn may_show(&self) -> bool {
+        !self.moving || self.shown_for >= self.stay
+    }
+
+    /// Call when a new picture appears.
+    pub fn shown(&mut self) {
+        self.shown_for = 0;
+    }
+
+    /// Whether the interface often takes longer than a picture of a zoom should stay. Counts anew
+    /// after that.
+    pub fn take_display_late(&mut self) -> bool {
+        let late = self.missed > Self::TOO_MANY_MISSED;
+        if late {
+            self.missed = 0.0;
+        }
+        late
     }
 
     /// The time between two refreshes of the display.
@@ -299,6 +369,62 @@ mod tests {
         assert_eq!(pace.refreshes(), 2, "the rate changed during a zoom");
         pace.start_zoom();
         assert_eq!(pace.refreshes(), 1);
+    }
+
+    #[test]
+    fn a_display_that_is_late_lowers_the_rate_for_a_while() {
+        let mut pace = FramePace::new();
+        pace.display_is_late(REFRESH);
+        assert_eq!(pace.refreshes(), 2);
+        let fast_frames = |pace: &mut FramePace| {
+            for _ in 0..200 {
+                pace.record(REFRESH, 0.005, 0.02, false);
+            }
+            pace.start_zoom();
+            pace.refreshes()
+        };
+        assert_eq!(
+            fast_frames(&mut pace),
+            2,
+            "fast frames don't help the display"
+        );
+        pace.forget_display();
+        assert_eq!(fast_frames(&mut pace), 1);
+    }
+
+    #[test]
+    fn only_many_missed_refreshes_make_the_display_late() {
+        let late_after = |every: usize, stay: u32| {
+            let mut clock = StepClock::new();
+            clock.set_stay(stay);
+            clock.stepped(true, REFRESH);
+            (1..300).find(|tick| {
+                clock.tick(if tick % every == 0 { 2.0 } else { 1.0 } * REFRESH);
+                clock.take_display_late()
+            })
+        };
+        assert_eq!(late_after(10, 1), None);
+        assert!(late_after(2, 1).is_some_and(|ticks| ticks < 40));
+        assert_eq!(late_after(1, 2), None, "the pictures are still on time");
+    }
+
+    #[test]
+    fn a_picture_that_is_ready_early_waits_for_its_turn() {
+        let mut clock = StepClock::new();
+        clock.set_stay(2);
+        assert!(clock.may_show(), "nothing waits at rest");
+        clock.stepped(true, REFRESH);
+        clock.shown();
+        clock.tick(REFRESH);
+        assert!(!clock.may_show());
+        clock.tick(REFRESH);
+        assert!(clock.may_show());
+        clock.shown();
+        // A missed refresh counts as well, also for the next step.
+        clock.stepped(true, REFRESH);
+        clock.tick(2.0 * REFRESH);
+        assert!(clock.may_show());
+        assert!(clock.step_time(2).is_some());
     }
 
     #[test]

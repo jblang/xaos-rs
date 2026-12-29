@@ -1016,7 +1016,13 @@ impl XaosApp {
     }
 
     fn poll_render_worker(&mut self, ctx: &egui::Context) {
+        if !self.step_clock.may_show() {
+            // Come back even if the zoom ends now.
+            ctx.request_repaint();
+            return;
+        }
         if let Some(frame) = self.render_worker.take_latest_frame() {
+            self.step_clock.shown();
             self.last_completed_gen = self.last_completed_gen.max(frame.generation);
             self.last_frame_has_pending_work = frame.has_pending_work;
             self.last_frame_calculating = frame.calculation_pending;
@@ -1526,7 +1532,10 @@ impl XaosApp {
                 const MAX_IN_FLIGHT_ZOOM_GENS: u64 = 2;
                 let render_in_flight =
                     self.request_gen.saturating_sub(self.last_completed_gen) >= MAX_IN_FLIGHT_ZOOM_GENS;
-                let refreshes = self.render_worker.sync_to_display(self.step_clock.refresh());
+                let late = self.step_clock.take_display_late();
+                let refreshes =
+                    (self.render_worker).sync_to_display(self.step_clock.refresh(), late);
+                self.step_clock.set_stay(refreshes);
                 let covered = self
                     .step_clock
                     .step_time(refreshes)

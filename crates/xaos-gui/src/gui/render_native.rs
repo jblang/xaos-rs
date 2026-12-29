@@ -30,6 +30,8 @@ const INTERACTIVE_SETTLE_DELAY: Duration = Duration::from_millis(45);
 /// A zoom step that comes this long after the last one starts a new zoom.
 const ZOOM_PAUSE: Duration = Duration::from_millis(250);
 const BLUR_FRAME_DELAY: Duration = Duration::from_millis(16);
+/// How long after a zoom step the render thread stays awake, see [`stay_awake`].
+const AWAKE_AFTER_STEP: Duration = Duration::from_millis(60);
 
 /// Background worker owning a [`ZoomEngine`] and producing double-buffered RGBA frames.
 pub struct RenderWorker {
@@ -49,12 +51,42 @@ pub struct RenderWorker {
 struct DisplayPace {
     refresh_us: AtomicU32,
     refreshes: AtomicU32,
+    /// Set when showing the pictures takes too long for the current rate.
+    late: AtomicBool,
+}
+
+/// Waits for the next request without sleeping, for at most `limit`.
+///
+/// A zoom works in short bursts. On a Core i5-8400 with Linux, the clock often fell to 800 MHz in
+/// between, which made frames take twice as long. `./dev bench clock` shows whether that happens
+/// on other systems too.
+fn stay_awake(limit: Duration, request_waiting: &AtomicBool, shutdown: &AtomicBool) {
+    let start = Instant::now();
+    while start.elapsed() < limit
+        && !request_waiting.load(Ordering::Acquire)
+        && !shutdown.load(Ordering::Acquire)
+    {
+        std::hint::spin_loop();
+    }
+}
+
+fn stays_awake() -> bool {
+    #[cfg(test)]
+    if let Some(forced) = *clock_probe::STAYS_AWAKE.lock().unwrap() {
+        return forced;
+    }
+    // One of few cores is needed for the interface.
+    cfg!(target_os = "linux") && thread::available_parallelism().is_ok_and(|n| n.get() >= 4)
 }
 
 impl RenderWorker {
-    /// Tells the worker the time between two refreshes of the display. Returns for how many of
-    /// them a picture of a moving view should stay.
-    pub fn sync_to_display(&self, refresh: Duration) -> u32 {
+    /// Tells the worker the time between two refreshes of the display, and whether showing the
+    /// pictures takes too long. Returns for how many refreshes a picture of a moving view should
+    /// stay.
+    pub fn sync_to_display(&self, refresh: Duration, late: bool) -> u32 {
+        if late {
+            self.display.late.store(true, Ordering::Relaxed);
+        }
         let micros = refresh.as_micros().clamp(1_000, 100_000) as u32;
         self.display.refresh_us.store(micros, Ordering::Relaxed);
         self.display.refreshes.load(Ordering::Relaxed)
@@ -77,6 +109,7 @@ impl RenderWorker {
         let display = Arc::new(DisplayPace {
             refresh_us: AtomicU32::new(USUAL_REFRESH.as_micros() as u32),
             refreshes: AtomicU32::new(1),
+            late: AtomicBool::new(false),
         });
 
         let display_t = Arc::clone(&display);
@@ -207,10 +240,25 @@ fn worker_loop(
     let mut starting_over = false;
     let mut pace = FramePace::new();
     let mut last_step: Option<Instant> = None;
+    let mut last_size = (init_w, init_h);
+    let stays_awake = stays_awake();
 
     loop {
         if shutdown.load(Ordering::Acquire) {
             break;
+        }
+        if let Some(last) = last_step.filter(|_| stays_awake) {
+            let start = Instant::now();
+            let limit = AWAKE_AFTER_STEP.saturating_sub(last.elapsed());
+            let delay = continue_req.as_mut().map(|(_, delay)| delay);
+            stay_awake(
+                delay.as_ref().map_or(limit, |delay| limit.min(**delay)),
+                &request_waiting,
+                &shutdown,
+            );
+            if let Some(delay) = delay {
+                *delay = delay.saturating_sub(start.elapsed());
+            }
         }
 
         // `continues` tells that the frame goes on with an earlier one.
@@ -260,6 +308,9 @@ fn worker_loop(
             .unwrap_or_default();
         req.invalidate |= std::mem::take(&mut starting_over);
         let refresh = f64::from(display.refresh_us.load(Ordering::Relaxed)) * 1e-6;
+        if std::mem::replace(&mut last_size, (req.width, req.height)) != last_size {
+            pace.forget_display();
+        }
         if req.interactive && !continues {
             if last_step.is_some_and(|last| last.elapsed() > ZOOM_PAUSE) {
                 pace.start_zoom();
@@ -275,6 +326,10 @@ fn worker_loop(
             }
         });
         renderer.set_continues(continues.then_some(&request_waiting));
+        #[cfg(test)]
+        if req.interactive && clock_probe::STAYS_AWAKE.lock().unwrap().is_some() {
+            clock_probe::sample();
+        }
         let started = Instant::now();
         let rendered = catch_unwind(AssertUnwindSafe(|| {
             renderer.render(&req, budget, &cancel_flag, rgba, false)
@@ -304,6 +359,9 @@ fn worker_loop(
         if let Some(budget) = budget.filter(|_| !frame.interrupted && !continues) {
             let total = started.elapsed().as_secs_f64();
             pace.record(refresh, total, budget.as_secs_f64(), stats.incomplete);
+            if display.late.swap(false, Ordering::Relaxed) {
+                pace.display_is_late(refresh);
+            }
             display.refreshes.store(pace.refreshes(), Ordering::Relaxed);
         }
         if frame.interrupted {
@@ -364,5 +422,30 @@ fn worker_loop(
                 continue_req = Some((next, BLUR_FRAME_DELAY));
             }
         }
+    }
+}
+
+/// For `./dev bench clock`, which compares both ways of waiting on any system.
+#[cfg(test)]
+pub(in crate::gui) mod clock_probe {
+    use super::*;
+
+    pub static STAYS_AWAKE: Mutex<Option<bool>> = Mutex::new(None);
+    /// The clock at the start of each frame of a zoom, in GHz.
+    pub static CLOCKS: Mutex<Vec<f64>> = Mutex::new(Vec::new());
+
+    /// Finds the clock from the time of steps that wait for each other. A multiplication takes 3
+    /// cycles and an exclusive or 1 on common processors.
+    pub fn sample() {
+        const STEPS: u32 = 5_000;
+        let factor = std::hint::black_box(0x9E37_79B9_7F4A_7C15_u64);
+        let start = Instant::now();
+        let mut x = factor;
+        for _ in 0..STEPS {
+            x = x.wrapping_mul(factor) ^ 0x55;
+        }
+        std::hint::black_box(x);
+        let ghz = f64::from(STEPS * 4) / start.elapsed().as_nanos() as f64;
+        CLOCKS.lock().unwrap().push(ghz);
     }
 }

@@ -541,6 +541,8 @@ mod backend;
 #[cfg(target_arch = "wasm32")]
 #[path = "render_browser.rs"]
 mod backend;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(super) use backend::clock_probe;
 pub use backend::RenderWorker;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

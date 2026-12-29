@@ -126,7 +126,7 @@ impl RenderWorker {
 
     /// A browser calculates in the time between two pictures, so there is nothing to adjust.
     #[cfg(target_arch = "wasm32")]
-    pub fn sync_to_display(&self, _refresh: std::time::Duration) -> u32 {
+    pub fn sync_to_display(&self, _refresh: std::time::Duration, _late: bool) -> u32 {
         1
     }
 

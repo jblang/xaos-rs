@@ -392,6 +392,9 @@ A picture that is slightly late waits for the next refresh of the display. If th
 - `FramePace` runs on the render thread. A frame may use 80% of the time that its picture stays. What it usually needs besides calculating lines is taken off, and the rest is the deadline, between 5 and 20 ms.
 - Any change of the rate during a zoom looks like a jolt, so it changes as rarely as possible. Each picture stays for one refresh more, up to about 50 ms, only if the recent frames don't fit on average.
 - The higher rate returns after 3 s in which its time would have sufficed. A new zoom starts at the higher rate at once if there was room.
+- Showing a large picture can take longer than one refresh, which the render thread can't see. If the interface takes longer than a picture should stay more than about a quarter of the time, `StepClock` reports it, and each picture stays for one refresh more. The higher rate returns only in a zoom that starts at least a minute later, or after the size of the picture changes.
+- A picture that is ready early waits until the last one has stayed for as many refreshes as it should. Otherwise frames that take about as long as a refresh would appear after one or two of them at random.
+- On Linux with at least 4 threads, the render thread doesn't sleep between the frames of a zoom, until 60 ms after its last step (`stay_awake`). Otherwise some processors take the pauses as a reason to lower their clock.
 - Frames that go on with an unfinished picture at rest don't count. They calculate for up to 50 ms (`CONTINUED_SLICE`), because showing a large picture leaves most threads idle for 10 ms or more, and end early as soon as any request waits.
 
 ### Browser differences

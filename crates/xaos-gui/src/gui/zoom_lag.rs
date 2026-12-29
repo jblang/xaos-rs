@@ -31,7 +31,7 @@ use xaos_core::viewport::Viewport;
 use xaos_core::zoom::ZoomEngine;
 
 use super::frame_pace::StepClock;
-use super::render_thread::{RenderRequest, RenderWorker};
+use super::render_thread::{clock_probe, RenderRequest, RenderWorker};
 
 const SIZE: (usize, usize) = (2560, 1600);
 const TICK: Duration = Duration::from_micros(16_667);
@@ -42,6 +42,7 @@ struct Studio {
     submitted: u64,
     shown: u64,
     unfinished: bool,
+    frame_times: Vec<f64>,
 }
 
 impl Studio {
@@ -52,6 +53,7 @@ impl Studio {
             submitted: 0,
             shown: 0,
             unfinished: true,
+            frame_times: Vec::new(),
         };
         studio.submit(false, true);
         studio
@@ -93,6 +95,7 @@ impl Studio {
         let newer = !frame.interrupted && frame.generation > self.shown;
         if newer {
             self.shown = frame.generation;
+            self.frame_times.push(frame.frame_ms);
         }
         self.unfinished = frame.has_pending_work || frame.interrupted;
         self.session.record_frame_stats(frame.stats, frame.frame_ms);
@@ -150,7 +153,9 @@ impl Studio {
         let start = Instant::now();
         for tick in 0..ticks {
             sleep((TICK * tick).saturating_sub(start.elapsed()));
-            if self.receive() {
+            clock.tick(TICK.as_secs_f64());
+            if clock.may_show() && self.receive() {
+                clock.shown();
                 if let Some(last) = last_shown.replace(tick) {
                     changes += u32::from(last_gap != 0 && last_gap != tick - last);
                     last_gap = tick - last;
@@ -162,8 +167,8 @@ impl Studio {
                     .moved
             };
             step(&mut ideal, TICK.as_secs_f64());
-            clock.tick(TICK.as_secs_f64());
-            let refreshes = self.worker.sync_to_display(clock.refresh());
+            let refreshes = self.worker.sync_to_display(clock.refresh(), false);
+            clock.set_stay(refreshes);
             let time = clock.step_time(refreshes);
             if let Some(time) = time.filter(|_| self.submitted - self.shown < 2) {
                 let moved = step(&mut self.session, time);
@@ -315,4 +320,41 @@ fn zoom_lag() {
     ] {
         println!("{name}: {size:.2} px");
     }
+}
+
+/// Compares a render thread that sleeps between the frames of a zoom with one that stays awake.
+#[test]
+#[ignore = "benchmark"]
+fn zoom_clock() {
+    let percentile = |values: &mut Vec<f64>, percent: usize| {
+        values.sort_unstable_by(f64::total_cmp);
+        values[values.len() * percent / 100]
+    };
+    println!(
+        "{} on {}, {} threads",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        std::thread::available_parallelism().map_or(1, |n| n.get())
+    );
+    for _ in 0..3 {
+        for (name, awake) in [("Sleeps", false), ("Stays awake", true)] {
+            *clock_probe::STAYS_AWAKE.lock().unwrap() = Some(awake);
+            let view = view_of("-0.7436438870371587", "0.13182590420531197", 2.5);
+            let mut studio = Studio::open(view);
+            studio.wait_until_finished();
+            sleep(Duration::from_millis(500));
+            studio.frame_times.clear();
+            clock_probe::CLOCKS.lock().unwrap().clear();
+            let (changes, _) = studio.hold(true, 360);
+            let mut clocks = std::mem::take(&mut *clock_probe::CLOCKS.lock().unwrap());
+            println!(
+                "{name}: {:.1} ms per frame, clock mostly {:.1}-{:.1} GHz, \
+                 {changes:.1} changes of the frame rate per second",
+                percentile(&mut studio.frame_times, 50),
+                percentile(&mut clocks, 10),
+                percentile(&mut clocks, 90),
+            );
+        }
+    }
+    *clock_probe::STAYS_AWAKE.lock().unwrap() = None;
 }

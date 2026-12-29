@@ -1,7 +1,7 @@
 # Zoom refinements
 
 - **Date:** 2026-12-28
-- **Status:** Partially completed (the four reported problems are fixed on the branch `zoom-refinements`. [Jerky zooms on an older Linux computer, review findings, a check on Windows and a decision](#open-work) remain)
+- **Status:** Partially completed (the four reported problems are fixed on the branch `zoom-refinements`. [Checks on macOS and Windows, review findings and decisions](#open-work) remain)
 - **Baseline commit:** `5fba696` on `main`
 - **Scope:** How the picture behaves while zooming and after it stops: whether it responds at once, which parts get sharp first, and whether it ends up complete. The speed of the formulas themselves is in the [formula refinements](formula-refinements.md).
 
@@ -55,7 +55,8 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [17. Black areas wait until the zoom has caught up](#17-black-areas-wait-until-the-zoom-has-caught-up) | Fixed, confirmed by the maintainer on the Mac and on Linux |
 | [18. Inside colors mixed two iteration limits](#18-inside-colors-mixed-two-iteration-limits) | Fixed, confirmed by the maintainer on the Mac and on Linux |
 | [19. The frame rate of a zoom jumps](#19-the-frame-rate-of-a-zoom-jumps) | Fixed, confirmed by the maintainer on the Mac. Much better on Windows at 4K, not perfect |
-| [20. Zooms are jerky on an older Linux computer](#20-zooms-are-jerky-on-an-older-linux-computer) | Open, cause unknown |
+| [20. Zooms are jerky on an older Linux computer](#20-zooms-are-jerky-on-an-older-linux-computer) | Three causes changed and measured. Waits for the maintainer's check |
+| [21. Check the clock and the frame pacing on macOS and Windows](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) | Not started. Steps for both systems |
 
 ## Code review before merging
 
@@ -193,12 +194,12 @@ If time gets short, 1 and 5 matter most: they are the decisions about design and
 
 **Left before this plan can close:**
 
-1. **Windows:** the maintainer wants to test there first. Check the frame pacing (item 19), the wheel in both modes and its default of 3% (item 11), and one undo per zoom (item 12).
+1. **Windows and macOS:** the maintainer wants to test there first. Follow [item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) on both. On Windows, also check the wheel in both modes and its default of 3% (item 11), and one undo per zoom (item 12).
 2. **Wheel settings:** the maintainer decides what replaces the temporary slider (item 11, finding 7).
 3. **Code review:** fix findings 1–6, make the mark of finding 8 explicit, and decide 7 after the check on Windows. **Order changed 2026-12-29:** the maintainer tests on Windows first. Findings 4–6 change the wheel, the frame pacing and what happens when the window loses focus, so try those there again briefly after the fixes.
 4. **The maintainer's review** of [five parts](#what-the-maintainer-reads-before-merging).
 5. **Remove dynamic resolution** ([item 8](#8-keep-or-remove-dynamic-resolution)).
-6. **Jerky zooms on the older Linux computer:** find the cause ([item 20](#20-zooms-are-jerky-on-an-older-linux-computer)). This is next.
+6. **Jerky zooms on the older Linux computer:** three causes are changed. The maintainer's check is left ([item 20](#20-zooms-are-jerky-on-an-older-linux-computer)).
 
 **Approved by the co-maintainer, 2026-12-29:** see [item 10](#10-check-on-linux). **Checked in the browser by the maintainer, 2026-12-28:** it runs pretty well for a single thread and no worse than before, but struggles a lot in the place of item 17. Builds and measurements ran on the same computer for part of that time, so it may have looked slower than it is. That isn't a blocker. What is left there moved to the [browser plan](browser-platform.md#zooming).
 
@@ -550,7 +551,7 @@ After a held zoom out of the place of item 17 at 3840×2160, the picture was sha
 
 ### 20. Zooms are jerky on an older Linux computer
 
-**Reported 2026-12-29** by the maintainer: zooms are very jerky on their Linux computer, even with the first, more complicated version of the rules in item 19. It is almost 10 years old and has a 1440p display. The exact commit, the place, the processor, the refresh rate and the kind of session (Wayland or X11) aren't recorded. The cause is unknown.
+**Reported 2026-12-29** by the maintainer: zooms are very jerky on their Linux computer, even with the first, more complicated version of the rules in item 19. It is almost 10 years old and has a 1440p display. The commit and the place of that report aren't recorded.
 
 **The goal,** in the maintainer's words for item 19: never go back and forth between 30 and 60 during a held zoom. Keep 60 as long as possible, then stay at 30 until 60 is reliable again. A zoom that surges forward is what distracts them.
 
@@ -569,7 +570,61 @@ So keeping a core free for the interface doesn't help there. These cores are muc
 - **The interface thread or the graphics card is too slow.** `FramePace` measures neither. This was the main cause at 4K on Windows.
 - **The desktop lets the app draw at irregular times,** so that the steps of the zoom are irregular too.
 
-**Next steps, on the Linux computer:**
+**Measured on the Linux computer, 2026-12-29,** at `110abce` with temporary code: a Core i5-8400 (6 cores, no hyper-threading) with its built-in UHD Graphics 630, DDR4-2133 memory, and a 2560×1440 display at 75 Hz. Fedora 44, KDE on Wayland, power profile "balanced".
+
+- **The real app is jerky only in a large window.** It zoomed by itself into `-0.7436438870371587 0.13182590420531197`, an easy place, in one run per size. At 1280×775 it showed 74 pictures per second, and almost all stayed for one refresh. Maximized, at 2560×1343, it showed 30, which stayed for 1–7 refreshes. The interface itself drew at irregular times, 60 instead of 75 times per second.
+- **The processor lowers its clock in the middle of a zoom.** In the simulation of `./dev bench zoom`, set to 75 Hz and 2560×1300, it mostly fell to 800 MHz, the lowest there is. It isn't heat: 43 °C after the runs, and the processor never throttled. A likely reason is that a zoom works in short bursts with pauses.
+- **A busy core prevents it.** With a busy loop beside the simulation, or with a render thread that doesn't sleep between the frames of a zoom, the clock stayed at 3.8 GHz.
+
+| Simulated zoom, 75 Hz | Time per frame, near the end | Changes of the rate per second |
+| --- | --- | --- |
+| Easy place, as it is (two runs) | 21.2, 10.4 ms | 3.6, 2.0 |
+| Easy place, render thread stays awake (two runs) | 9.6, 9.6 ms | 0.4, 0.6 |
+
+The clock stayed at 2.8 GHz in the second run of the first row. In the place of item 17, single runs had 10.0 and 5.3 changes per second zooming in, and 8.1 and 3.1 zooming out.
+
+**Confirmed in the real app the same day,** with the self-driven zoom above, maximized, two runs each:
+
+| | As it was | Render thread stays awake |
+| --- | --- | --- |
+| Clock of the fastest core | 1.2, 1.4 GHz | 3.8, 3.8 GHz |
+| Time per frame (median) | 25, 22 ms | 14, 14 ms |
+| Pictures per second | 28, 31 | 42, 41 |
+| Pictures that stayed for 4 or more refreshes | 44, 38 | 0, 2 |
+| Processor time of the app, in cores | 3.3, 3.3 | 3.5, 3.3 |
+
+**Two more causes** were left in the runs that stay awake:
+
+- **Showing a picture takes longer than one refresh at this size.** At one picture per refresh, the interface missed 55% of the refreshes that followed a new picture. `FramePace` didn't notice and kept that rate for over 5 s. At two refreshes per picture, it missed 2–3%.
+- **Pictures appeared as soon as they were ready.** At two refreshes per picture, frames took 14–15 ms, about one refresh of 13.3 ms. So pictures stayed for 1, 2 or 3 refreshes at random.
+
+**Changed:** the render thread stays awake during a zoom on Linux, refreshes that are missed too often lower the rate, and pictures that are ready early wait for their turn. [Frame pacing](../architecture.md#frame-pacing) has the rules, and the tests in [frame_pace.rs](../../crates/xaos-gui/src/gui/frame_pace.rs) cover the last two.
+
+**Measured with all three changes,** in the real app, maximized, zooming by itself for 11 s:
+
+| | Pictures per second | How long they stayed | Changes of the target rate |
+| --- | --- | --- | --- |
+| Easy place, before (two runs) | 28, 31 | 1–8 refreshes | 1, 1 |
+| Easy place, after (two runs) | 37, 37 | 2 refreshes, except for 2 of 369 in each run | 1, 1 at the start |
+| Into the place of item 17, after | 30 | 2, later 3 | 2 |
+| Out of it, after | 30 | 3, later 2, once 4 | 3 |
+
+A first version fell to 25 pictures per second in the easy place. It also counted missed refreshes during which the picture should stay anyway, and the clock counted drawings of the interface instead of refreshes, so steps came late after a miss.
+
+**Check (maintainer):** maximized on the Linux computer, hold the button to zoom in and out, in an easy place and in that of item 17. The rate may fall once from 75 to 37.5 pictures per second and should then stay there. The changed rate control needs a check on macOS and Windows too, see [item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows). The browser build wasn't compiled, because its tools aren't installed there.
+
+**Does the clock fall on other systems too?** It was seen only on this computer, so staying awake is limited to Linux as a precaution. `./dev bench clock` compares both ways of waiting. [Item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) tells how to find out.
+
+| `./dev bench clock` on the Core i5-8400, three runs each | Time per frame | Clock, mostly |
+| --- | --- | --- |
+| Sleeps between frames | 10.5, 18.7, 12.9 ms | 0.8–3.8 GHz |
+| Stays awake | 9.1, 9.1, 9.5 ms | 3.8 GHz |
+
+The drop comes and goes: in another set, right after the tests, two of the three runs that sleep stayed at 3.8 GHz. So run it at least twice, after a minute of rest, before deciding that a system isn't affected.
+
+**Left open:** at 1440p, 75 pictures per second are out of reach here while uploads take this long. The graphics chip ran at about 400 of 1,050 MHz.
+
+**The original next steps** (1 and 3 are done, 4 mostly, and 2 only in an easy place):
 
 1. Record the processor, graphics card, display resolution and refresh rate, kind of session and commit.
 2. The maintainer holds a zoom at the usual window size and then in a window of about a quarter of that area, in an easy place and in that of item 17. If only the small window is smooth, it is a matter of speed. If both are equally jerky in an easy place, suspect the desktop.
@@ -585,6 +640,58 @@ So keeping a core free for the interface doesn't help there. These cores are muc
 - Merge coloring and packing into one pass, which might save about 2 ms per frame at 4K.
 - If the rate goes back and forth, make `ROOM_FOR` longer first. The removed rule that waited twice as long after each failed try is in `37c030c`.
 - Draw at a lower resolution during a zoom. That costs sharpness, so the maintainer decides. [Item 8](#8-keep-or-remove-dynamic-resolution) removes an earlier version of this.
+
+### 21. Check the clock and the frame pacing on macOS and Windows
+
+**Added 2026-12-29. Not started.** Follow all steps on each computer. Nothing here has been tried on macOS or Windows yet.
+
+**Background:** [item 20](#20-zooms-are-jerky-on-an-older-linux-computer) made zooms steady on an older Linux computer with three changes:
+
+| Change | Runs on | Question here |
+| --- | --- | --- |
+| The render thread stays awake between the frames of a zoom, because the processor lowered its clock in the pauses | Linux only | Would it help here too? The maintainer wants to turn it on everywhere if it generally makes zooms faster |
+| If the interface misses too many refreshes, each picture stays for one refresh more | All desktops | Did it make anything worse? |
+| A picture that is ready early waits for its turn | All desktops | Did it make anything worse? |
+
+**Step 1: record the computer.** Processor, graphics, display resolution and refresh rate, system version, commit, and the power setting: "Power mode" on Windows, or "Low Power Mode" and plugged in or on battery on a Mac. The computers so far were a 13" MacBook Air (M3), and a Ryzen 7 5800X3D with a 4K display at 60 Hz on Windows.
+
+**Step 2: compare the clock.** Close other programs, let the computer rest for a minute, and run this at least twice, because the drop comes and goes. On a laptop, do that both plugged in and on battery.
+
+- macOS: `./dev bench clock`
+- Windows: `py -3 dev bench clock`
+
+It opens no window, needs no administrator rights and takes about 45 seconds after compiling. It zooms into an easy place at 2560×1600 pixels, three times each with a render thread that sleeps and one that stays awake. On the Core i5-8400 with Linux, sleeping took 10.5–18.7 ms per frame at 0.8–3.8 GHz, and staying awake 9.1–9.5 ms at 3.8 GHz.
+
+- **Staying awake is clearly faster in most pairs, with a higher clock:** the system is affected.
+- **Both look the same in every run:** it isn't, and staying awake would only use power.
+- **Faster at the same clock:** something else helps, such as waking up sooner. Say so instead of calling it the clock.
+- **The clock is an estimate** from multiplications that wait for each other, on the core of the render thread. On a Mac, a low value can also mean that the thread ran on an efficiency core. For a second opinion, watch `sudo powermetrics --samplers cpu_power` on a Mac, or the speed in the Task Manager on Windows.
+
+**Step 3: check the zoom in the app (maintainer).** On Windows, start with `py -3 dev` instead of `./dev`. Maximize the window and hold the left button to zoom in for about 10 s, then the right one to zoom out. Do that in three places:
+
+- Easy: `./dev run --goto -0.7436438870371587 0.13182590420531197 2.5`
+- Item 19: `./dev run --goto -0.7362420518579317 -0.1672820629293146 0.05`
+- Item 17, which is hard: `./dev run --goto -0.302798506076897 0.6220923188388028 0.05`
+
+The zoom should be as smooth as before the change, or smoother. `110abce` is the last commit without it, for a comparison. **Signs of a problem:** the rate halves early in a zoom that used to stay at 60 pictures per second. After that it stays low until the size of the picture changes or a zoom starts at least a minute later. On the Mac, the easy place should stay at 60. On Windows at 4K, 4, 1 and 2 of about 1,090 pictures were late in the place of item 19.
+
+If the rate falls without need, trace the app as in step 4 of item 20, and print when `FramePace::display_is_late` is called. `TOO_MANY_MISSED` and `TRUST_DISPLAY_FOR` in [frame_pace.rs](../../crates/xaos-gui/src/gui/frame_pace.rs) set how easily it falls and for how long.
+
+**Step 4: record the results** in this table, with the date and commit, and what the maintainer saw in step 3.
+
+| Computer and power | Sleeps: time per frame, clock | Stays awake: time per frame, clock | Zoom in the app |
+| --- | --- | --- | --- |
+| Core i5-8400, Linux, balanced | 10.5, 18.7, 12.9 ms, 0.8–3.8 GHz | 9.1, 9.1, 9.5 ms, 3.8 GHz | Steady in traces, waits for the maintainer |
+| MacBook Air M3, plugged in | | | |
+| MacBook Air M3, on battery | | | |
+| Ryzen 7 5800X3D, Windows | | | |
+
+**Step 5: decide (maintainer).** Staying awake keeps one core busy during a zoom, and nobody has measured the power it uses. So on a laptop, weigh the gain against the battery.
+
+- **To turn it on for a system,** change the condition in `stays_awake` in [render_native.rs](../../crates/xaos-gui/src/gui/render_native.rs), which is `cfg!(target_os = "linux")` now. Keep the rule that asks for at least 4 threads. Update the comment of `stay_awake` and [frame pacing](../architecture.md#frame-pacing), and repeat step 3.
+- **To leave it as it is,** record that here.
+
+**Also open:** the change touched a function that only the browser uses. Run `./dev web-check` on a computer with the browser tools, or push to a pull request, where CI runs it.
 
 ## Zoom work in other plans
 
