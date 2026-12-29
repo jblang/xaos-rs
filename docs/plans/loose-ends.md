@@ -97,7 +97,7 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 
 - **macOS has never run in CI.** Confirm it on a later run. If runners stay scarce, consider running macOS only on demand or on a schedule.
 - **The tests take too long** (the maintainer's idea, 2026-12-28, planned after the [zoom refinements](zoom-refinements.md)). Split them into a fast and a comprehensive set. Local checks run only the fast one. Pull requests run the comprehensive one on Linux and Windows, and the fast one on macOS, which has trouble getting a runner. First measure how the time divides between building and the slowest tests.
-- **`./dev run` waits silently** (the maintainer wants both changes, together with the faster tests). It only builds, but `--quiet` hides that, so show Cargo's progress. Then add a build profile for trying things out, without `lto` and with more `codegen-units` than the release build. Measure how much faster it builds and how much slower it zooms. Judge speed and smoothness only with the release build.
+- **`./dev run` takes long to build** after a change (the maintainer wants to address it together with the faster tests). It shows Cargo's progress since 2026-12-28. Add a build profile for trying things out, without `lto` and with more `codegen-units` than the release build. Measure how much faster it builds and how much slower it zooms. Judge speed and smoothness only with the release build.
 - **Pushes to `main` queue behind each other.** `cancel-in-progress` applies only to pull requests, so one job waiting for a runner holds up the next push. Setting it to `true` lets a new push replace the older run.
 
 ## 5. Formatting has drifted

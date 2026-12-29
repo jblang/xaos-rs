@@ -50,7 +50,7 @@ WASM = "wasm32-unknown-unknown"
 EXTRA_FORMATS = ("-p", "xaos-headless", "--features", "hdr,extra-formats")
 # Windows, dialogs and the clipboard belong to the studio, and options to the command line.
 NOT_HEADLESS = {"arboard", "clap", "eframe", "egui", "muda", "objc2", "rfd", "wgpu", "winit"}
-APP = ("cargo", "run", "--locked", "--release", "--quiet", "-p", "xaos-gui", "--")
+APP = ("cargo", "run", "--locked", "--release", "-p", "xaos-gui", "--")
 CLI = ("cargo", "run", "--locked", "--release", "--quiet", "-p", "xaos-cli", "--")
 
 
