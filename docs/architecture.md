@@ -394,7 +394,9 @@ A picture that is slightly late waits for the next refresh of the display. If th
 - The higher rate returns after 3 s in which its time would have sufficed. A new zoom starts at the higher rate at once if there was room.
 - Showing a large picture can take longer than one refresh, which the render thread can't see. If the interface takes longer than a picture should stay more than about a quarter of the time, `StepClock` reports it, and each picture stays for one refresh more. The higher rate returns only in a zoom that starts at least a minute later, or after the size of the picture changes.
 - A picture that is ready early waits until the last one has stayed for as many refreshes as it should. Otherwise frames that take about as long as a refresh would appear after one or two of them at random.
-- On Linux with at least 4 threads, the render thread doesn't sleep between the frames of a zoom, until 60 ms after its last step (`stay_awake`). Otherwise some processors take the pauses as a reason to lower their clock.
+- The preference **Zoom frame rate** (`zoom_refreshes`) sets for how many refreshes each picture stays at least, from 1 to 4. The rate can still fall below that in hard places, but never rises above it. A change takes effect with the next step of a zoom.
+- With the preference **Keep the processor awake while zooming** (`stay_awake`) and at least 4 threads, the render thread doesn't sleep between the frames of a zoom, until 60 ms after its last step or a little longer than the next one takes. Otherwise some processors take the pauses as a reason to lower their clock. It is on by default on Linux only.
+- Both preferences describe the computer and not the picture. So they are only in `UserConfig`, not in scenes, links or undo. The browser has neither.
 - Frames that go on with an unfinished picture at rest don't count. They calculate for up to 50 ms (`CONTINUED_SLICE`), because showing a large picture leaves most threads idle for 10 ms or more, and end early as soon as any request waits.
 
 ### Browser differences

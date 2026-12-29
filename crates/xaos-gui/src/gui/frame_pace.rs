@@ -43,6 +43,8 @@ const TRUST_DISPLAY_FOR: Duration = Duration::from_secs(60);
 /// All times are in seconds.
 pub(super) struct FramePace {
     refreshes: u32,
+    /// The least that `refreshes` may be, for people who prefer a steady lower rate.
+    fewest: u32,
     /// What a frame needs besides the time for its lines, on average.
     overhead: f64,
     /// The share of the time between pictures that recent frames took, on average.
@@ -57,10 +59,21 @@ impl FramePace {
     pub fn new() -> Self {
         Self {
             refreshes: 1,
+            fewest: 1,
             overhead: 0.004,
             load: USABLE,
             room: 0.0,
             display_late: None,
+        }
+    }
+
+    /// Sets for how many refreshes each picture should stay at least. Starts over with that rate if
+    /// it is a new one.
+    pub fn set_fewest_refreshes(&mut self, fewest: u32) {
+        if fewest != self.fewest {
+            self.fewest = fewest;
+            self.display_late = None;
+            self.change_rate(fewest);
         }
     }
 
@@ -131,7 +144,7 @@ impl FramePace {
         } else {
             total
         };
-        if self.refreshes > 1
+        if self.refreshes > self.fewest
             && self.display_late.is_none()
             && needed < (interval - refresh) * USABLE
         {
@@ -369,6 +382,31 @@ mod tests {
         assert_eq!(pace.refreshes(), 2, "the rate changed during a zoom");
         pace.start_zoom();
         assert_eq!(pace.refreshes(), 1);
+    }
+
+    #[test]
+    fn the_rate_never_rises_above_the_chosen_one() {
+        let mut pace = FramePace::new();
+        pace.set_fewest_refreshes(2);
+        for _ in 0..300 {
+            pace.set_fewest_refreshes(2);
+            pace.record(REFRESH, 0.005, 0.02, false);
+            pace.start_zoom();
+            assert_eq!(pace.refreshes(), 2);
+        }
+        // It still falls in places that are too hard, and returns to the chosen rate.
+        unfinished(&mut pace, 100, 0.030);
+        assert_eq!(pace.refreshes(), 3);
+        for _ in 0..300 {
+            pace.record(REFRESH, 0.005, 0.02, false);
+        }
+        assert_eq!(pace.refreshes(), 2);
+
+        pace.set_fewest_refreshes(4);
+        unfinished(&mut pace, 100, 0.080);
+        assert_eq!(pace.refreshes(), 4);
+        pace.set_fewest_refreshes(1);
+        assert_eq!(pace.refreshes(), 1, "a new choice takes effect at once");
     }
 
     #[test]

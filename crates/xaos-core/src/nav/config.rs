@@ -313,6 +313,10 @@ pub struct UserConfig {
     pub wheel_follow: bool,
     pub wheel_step: f64,
     pub autopilot_speed: f64,
+    /// Whether the render thread stays awake between the frames of a zoom.
+    pub stay_awake: bool,
+    /// For how many refreshes of the display each picture of a zoom stays at least.
+    pub zoom_refreshes: u32,
     pub theme: String,
     pub locale: String,
     pub show_hud: bool,
@@ -331,6 +335,8 @@ impl Default for UserConfig {
             wheel_follow: false,
             wheel_step: NavigationSettings::default().wheel_step,
             autopilot_speed: 0.96,
+            stay_awake: cfg!(target_os = "linux"),
+            zoom_refreshes: 1,
             theme: "dark".to_string(),
             locale: String::new(),
             show_hud: true,
@@ -372,6 +378,15 @@ fn make_starter_bookmark(name: &str, x_s: &str, y_s: &str, span: f64) -> Bookmar
 }
 
 impl UserConfig {
+    /// The choices for `zoom_refreshes`: the full rate of the display down to a quarter of it.
+    pub const ZOOM_REFRESHES: std::ops::RangeInclusive<u32> = 1..=4;
+
+    fn valid_zoom_refreshes(refreshes: f64) -> u32 {
+        let (least, most) = Self::ZOOM_REFRESHES.into_inner();
+        // A cast saturates, so any number is safe here.
+        (refreshes as u32).clamp(least, most)
+    }
+
     /// Returns four curated starter bookmarks encoded as exact position URLs.
     pub fn default_bookmarks() -> Vec<Bookmark> {
         vec![
@@ -420,6 +435,11 @@ impl UserConfig {
         let wheel_step = NavigationSettings::valid_wheel_step(self.wheel_step);
         out.push_str(&format!("wheel_step = {wheel_step:.6}\n"));
         out.push_str(&format!("autopilot_speed = {:.6}\n", safe_ap));
+
+        out.push_str("\n[rendering]\n");
+        out.push_str(&format!("stay_awake = {}\n", self.stay_awake));
+        let refreshes = Self::valid_zoom_refreshes(self.zoom_refreshes.into());
+        out.push_str(&format!("zoom_refreshes = {refreshes}\n"));
 
         out.push_str("\n[ui]\n");
         out.push_str(&format!("theme = \"{}\"\n", escape_toml(&self.theme)));
@@ -578,6 +598,13 @@ impl UserConfig {
                     "autopilot_speed" => {
                         let f = parse_f64(val, lineno)?;
                         cfg.autopilot_speed = f.clamp(0.75, 0.995);
+                    }
+                    _ => {}
+                },
+                "rendering" => match key {
+                    "stay_awake" => cfg.stay_awake = parse_bool(val, lineno)?,
+                    "zoom_refreshes" => {
+                        cfg.zoom_refreshes = Self::valid_zoom_refreshes(parse_f64(val, lineno)?);
                     }
                     _ => {}
                 },
@@ -903,6 +930,8 @@ mod tests {
             wheel_follow: true,
             wheel_step: 0.02,
             autopilot_speed: 0.94,
+            stay_awake: !UserConfig::default().stay_awake,
+            zoom_refreshes: 3,
             theme: "light".to_string(),
             locale: "ja".to_string(),
             show_hud: false,
@@ -920,6 +949,12 @@ mod tests {
         let toml = cfg.to_toml();
         let decoded = UserConfig::from_toml(&toml).expect("round-trips TOML");
         assert_eq!(decoded, cfg);
+
+        for (text, expected) in [("0", 1), ("-3", 1), ("2", 2), ("99", 4)] {
+            let toml = format!("[rendering]\nzoom_refreshes = {text}\n");
+            let refreshes = UserConfig::from_toml(&toml).unwrap().zoom_refreshes;
+            assert_eq!(refreshes, expected, "{text}");
+        }
     }
 
     #[test]

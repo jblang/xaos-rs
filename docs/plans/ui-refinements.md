@@ -19,7 +19,6 @@ Most items come from a chat on 2026-12-28 and 29 with Zoltán Kovács, the co-ma
 | [5](#5-a-link-to-the-project-in-the-help-menu) | A link to the project in the Help menu | Missing feature | Agreed |
 | [6](#6-the-end-of-the-zoom-has-no-explanation) | The end of the zoom has no explanation | Missing message | Idea from this review, not discussed |
 | [7](#7-remove-dynamic-resolution) | Remove dynamic resolution | Removal | Decided 2026-12-29, before the zoom refinements are merged |
-| [8](#8-a-setting-for-a-steady-frame-rate) | A setting for a steady frame rate | Idea | For someday, after the zoom refinements are merged |
 
 **Order:** 7 comes first, before `zoom-refinements` is merged. Items 1, 2, 5 and most of 4 are quick and don't depend on each other. The menus don't have to wait for 3: until the settings tab exists, their item opens the dialog. The maintainer may add more ideas.
 
@@ -199,21 +198,6 @@ Pause and Stop Script need a place on the Mac too, perhaps in View as today.
 **If it is needed again:** commit `c682f1d` on `zoom-refinements` still has it.
 
 **Done when:** tests open an old scene, link and XaoS file that use the setting, a slow first picture in the browser still appears only when it is complete, and `./dev bench zoom` is no worse than before.
-
-## 8. A setting for a steady frame rate
-
-**Idea of the maintainer, 2026-12-29,** for someday and not for the branch `zoom-refinements`.
-
-**Problem:** when a computer can't keep up, [frame pacing](../architecture.md#frame-pacing) lowers the rate of a zoom, for example from 75 to 37.5 pictures per second. That is rare now, but the maintainer finds each change jarring and would like none at all. On their older Linux computer they saw no difference between about 37 and over 50 pictures per second ([zoom refinements, item 20](zoom-refinements.md#20-zooms-are-jerky-on-an-older-linux-computer)).
-
-**Change:** let zooms start at a lower rate and never go above it. It would be off by default, because faster computers keep the full rate.
-
-**To decide:**
-
-- **A checkbox or a slider.** A checkbox could choose half the rate of the display. A slider for the highest rate allows more, but only whole fractions of the display's rate are even, such as 75, 37.5 and 25 at 75 Hz. So it needs a few steps instead of any number.
-- **What happens in places that are too hard even for the lower rate.** The rate can fall further, as now, or the picture gets coarser. Only the second rules out every change, and it can't always work, because part of each frame takes the same time for a coarse picture.
-
-**Where:** a lower limit for `refreshes` in `FramePace` ([frame_pace.rs](../../crates/xaos-gui/src/gui/frame_pace.rs)). The setting depends on the computer, so it belongs in the preferences and not in positions or links. The browser has no frame pacing, so hide it there.
 
 ## Ideas from XaoS's wishlist
 

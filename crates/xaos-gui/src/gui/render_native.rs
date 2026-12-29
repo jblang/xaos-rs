@@ -21,7 +21,7 @@ use super::super::frame_pace::FramePace;
 use super::*;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::AtomicU32;
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 
 /// The time between two pictures on a common display, until the real one is known.
@@ -30,7 +30,7 @@ const INTERACTIVE_SETTLE_DELAY: Duration = Duration::from_millis(45);
 /// A zoom step that comes this long after the last one starts a new zoom.
 const ZOOM_PAUSE: Duration = Duration::from_millis(250);
 const BLUR_FRAME_DELAY: Duration = Duration::from_millis(16);
-/// How long after a zoom step the render thread stays awake, see [`stay_awake`].
+/// How long after a zoom step the render thread stays awake at least, see [`stay_awake`].
 const AWAKE_AFTER_STEP: Duration = Duration::from_millis(60);
 
 /// Background worker owning a [`ZoomEngine`] and producing double-buffered RGBA frames.
@@ -53,6 +53,9 @@ struct DisplayPace {
     refreshes: AtomicU32,
     /// Set when showing the pictures takes too long for the current rate.
     late: AtomicBool,
+    /// The preferences for zooms, see [`RenderWorker::set_zoom_preferences`].
+    stay_awake: AtomicBool,
+    fewest_refreshes: AtomicU32,
 }
 
 /// Waits for the next request without sleeping, for at most `limit`.
@@ -70,16 +73,31 @@ fn stay_awake(limit: Duration, request_waiting: &AtomicBool, shutdown: &AtomicBo
     }
 }
 
-fn stays_awake() -> bool {
+fn stays_awake(display: &DisplayPace) -> bool {
     #[cfg(test)]
     if let Some(forced) = *clock_probe::STAYS_AWAKE.lock().unwrap() {
         return forced;
     }
-    // One of few cores is needed for the interface.
-    cfg!(target_os = "linux") && thread::available_parallelism().is_ok_and(|n| n.get() >= 4)
+    display.stay_awake.load(Ordering::Relaxed)
 }
 
 impl RenderWorker {
+    /// Whether this computer has enough cores for a render thread that stays awake. One of few is
+    /// needed for the interface.
+    pub fn can_stay_awake() -> bool {
+        static ENOUGH: OnceLock<bool> = OnceLock::new();
+        *ENOUGH.get_or_init(|| thread::available_parallelism().is_ok_and(|n| n.get() >= 4))
+    }
+
+    /// Sets whether the render thread stays awake between the frames of a zoom, and for how many
+    /// refreshes of the display each picture stays at least. A change takes effect in the next
+    /// frame.
+    pub fn set_zoom_preferences(&self, stay_awake: bool, fewest_refreshes: u32) {
+        let stay_awake = stay_awake && Self::can_stay_awake();
+        self.display.stay_awake.store(stay_awake, Ordering::Relaxed);
+        (self.display.fewest_refreshes).store(fewest_refreshes.max(1), Ordering::Relaxed);
+    }
+
     /// Tells the worker the time between two refreshes of the display, and whether showing the
     /// pictures takes too long. Returns for how many refreshes a picture of a moving view should
     /// stay.
@@ -110,6 +128,8 @@ impl RenderWorker {
             refresh_us: AtomicU32::new(USUAL_REFRESH.as_micros() as u32),
             refreshes: AtomicU32::new(1),
             late: AtomicBool::new(false),
+            stay_awake: AtomicBool::new(false),
+            fewest_refreshes: AtomicU32::new(1),
         });
 
         let display_t = Arc::clone(&display);
@@ -241,15 +261,17 @@ fn worker_loop(
     let mut pace = FramePace::new();
     let mut last_step: Option<Instant> = None;
     let mut last_size = (init_w, init_h);
-    let stays_awake = stays_awake();
 
     loop {
         if shutdown.load(Ordering::Acquire) {
             break;
         }
-        if let Some(last) = last_step.filter(|_| stays_awake) {
+        let refresh = f64::from(display.refresh_us.load(Ordering::Relaxed)) * 1e-6;
+        if let Some(last) = last_step.filter(|_| stays_awake(&display)) {
             let start = Instant::now();
-            let limit = AWAKE_AFTER_STEP.saturating_sub(last.elapsed());
+            let limit = AWAKE_AFTER_STEP
+                .max(pace.next_step_within(refresh))
+                .saturating_sub(last.elapsed());
             let delay = continue_req.as_mut().map(|(_, delay)| delay);
             stay_awake(
                 delay.as_ref().map_or(limit, |delay| limit.min(**delay)),
@@ -312,10 +334,11 @@ fn worker_loop(
             pace.forget_display();
         }
         if req.interactive && !continues {
+            pace.set_fewest_refreshes(display.fewest_refreshes.load(Ordering::Relaxed));
             if last_step.is_some_and(|last| last.elapsed() > ZOOM_PAUSE) {
                 pace.start_zoom();
-                display.refreshes.store(pace.refreshes(), Ordering::Relaxed);
             }
+            display.refreshes.store(pace.refreshes(), Ordering::Relaxed);
             last_step = Some(Instant::now());
         }
         let budget = req.interactive.then(|| {

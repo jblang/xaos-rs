@@ -176,6 +176,11 @@ On desktop, open Preferences (`Cmd/Ctrl+,`) to see the path to `config.toml`. It
 | Linux | `$XDG_CONFIG_HOME/xaos-rs/config.toml` if set, otherwise `~/.config/xaos-rs/config.toml` |
 | Windows | `%APPDATA%\xaos-rs\config.toml` |
 
+Two preferences on the desktop help if zooms aren't steady:
+
+- **Zoom frame rate** shows new pictures at the full rate of your display, or at 1/2, 1/3 or 1/4 of it. If the rate keeps changing during zooms, choose a lower one that your computer can hold. Zooms keep their speed. In very difficult places, the rate can still fall further.
+- **Keep the processor awake while zooming** can make zooms smoother on computers that slow their processor down in short pauses, but uses more power. It is on by default on Linux, and needs a processor with at least 4 threads.
+
 Changes in the Preferences dialog take effect permanently when you choose **Save Preferences**. The theme and language pickers in the Inspector header save immediately. To reset settings and keep bookmarks, choose **Reset Defaults** and then **Save Preferences**. To back up or transfer both, close the GUI and copy `config.toml`. Keep a copy of any existing destination file before restoring a backup, then reopen the GUI. The file may be absent until you save preferences or change bookmarks.
 
 If `config.toml` can't be parsed, for example after a hand edit, the GUI reports the error and starts with defaults. The next save first copies the original to `config.toml.invalid` (or `config.toml.invalid-1`, and so on) in the same folder. Fix that copy and restore it to recover your bookmarks.

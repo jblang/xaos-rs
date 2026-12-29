@@ -56,7 +56,8 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [18. Inside colors mixed two iteration limits](#18-inside-colors-mixed-two-iteration-limits) | Fixed, confirmed by the maintainer on the Mac and on Linux |
 | [19. The frame rate of a zoom jumps](#19-the-frame-rate-of-a-zoom-jumps) | Fixed, confirmed by the maintainer on the Mac. Much better on Windows at 4K, not perfect |
 | [20. Zooms are jerky on an older Linux computer](#20-zooms-are-jerky-on-an-older-linux-computer) | Much better, not perfect, confirmed by the maintainer |
-| [21. Check the clock and the frame pacing on macOS and Windows](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) | Checked on the Mac and Windows. Zooms are smooth, except for hitches in the place of item 17 on Windows. The preference isn't built |
+| [21. Check the clock and the frame pacing on macOS and Windows](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) | Checked on the Mac and Windows. The preference is built and confirmed by the maintainer on Windows |
+| [22. A setting for a steady frame rate](#22-a-setting-for-a-steady-frame-rate) | Built, confirmed by the maintainer on Windows |
 
 ## Code review before merging
 
@@ -194,7 +195,7 @@ If time gets short, 1 and 5 matter most: they are the decisions about design and
 
 **Left before this plan can close:**
 
-1. **Windows and macOS:** the maintainer wants to test there first. Follow [item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) on both, and make staying awake a preference (its step 5). On Windows, also check the wheel in both modes and its default of 3% (item 11), and one undo per zoom (item 12).
+1. **Windows:** check the wheel in both modes and its default of 3% (item 11), and one undo per zoom (item 12). The rest of the check is in [item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows). Also try the two new preferences on Linux ([item 22](#22-a-setting-for-a-steady-frame-rate)).
 2. **Wheel settings:** the maintainer decides what replaces the temporary slider (item 11, finding 7).
 3. **Code review:** fix findings 1–6, make the mark of finding 8 explicit, and decide 7 after the check on Windows. **Order changed 2026-12-29:** the maintainer tests on Windows first. Findings 4–6 change the wheel, the frame pacing and what happens when the window loses focus, so try those there again briefly after the fixes.
 4. **The maintainer's review** of [five parts](#what-the-maintainer-reads-before-merging).
@@ -615,7 +616,7 @@ A first version fell to 25 pictures per second in the easy place. It also counte
 
 **What to expect:** maximized on the Linux computer, hold the button to zoom in and out, in an easy place and in that of item 17. The rate may fall once from 75 to 37.5 pictures per second and should then stay there. The changed rate control needs a check on macOS and Windows too, see [item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows). The browser build wasn't compiled there, but [passed its check](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) on a Mac.
 
-**Does the clock fall on other systems too?** At first, it was seen only on this computer, so staying awake was limited to Linux as a precaution. A Mac turned out to be affected too, and it will become a preference. `./dev bench clock` compares both ways of waiting. [Item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) tells how to find out.
+**Does the clock fall on other systems too?** At first, it was seen only on this computer, so staying awake was limited to Linux as a precaution. A Mac turned out to be affected too, and it is a preference now. `./dev bench clock` compares both ways of waiting. [Item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) tells how to find out.
 
 | `./dev bench clock` on the Core i5-8400, three runs each | Time per frame | Clock, mostly |
 | --- | --- | --- |
@@ -658,13 +659,13 @@ The interface no longer missed a refresh after a new picture, so uploads fit int
 
 ### 21. Check the clock and the frame pacing on macOS and Windows
 
-**Added 2026-12-29.** The MacBook Air and the Windows computer are done. **Next:** decide the default and build the preference (step 5).
+**Added 2026-12-29.** The MacBook Air and the Windows computer are done. The preference of step 5 is built, and the maintainer confirmed it on Windows.
 
 **Background:** [item 20](#20-zooms-are-jerky-on-an-older-linux-computer) made zooms steady on an older Linux computer with three changes:
 
 | Change | Runs on | Question here |
 | --- | --- | --- |
-| The render thread stays awake between the frames of a zoom, because the processor lowered its clock in the pauses | Linux only | Would it help here too? It becomes a preference (step 5), and the answer decides the default |
+| The render thread stays awake between the frames of a zoom, because the processor lowered its clock in the pauses | Linux only | Would it help here too? The answer decided the default of the preference (step 5) |
 | If the interface misses too many refreshes, each picture stays for one refresh more | All desktops | Did it make anything worse? |
 | A picture that is ready early waits for its turn | All desktops | Did it make anything worse? |
 
@@ -760,17 +761,42 @@ When this item is closed, delete `tools/zoom-trace`.
 - **In the place of item 17** the drop is justified: frames took 13–15 ms before it, plus those 2–3 ms.
 - **In the place of item 19** a burst of about 12 frames of 15–22 ms caused it, in one of two runs. The rate then stayed at 30, because frames of 13 ms leave too little room. Whether the refinement after a rise of the iteration limit causes such bursts, as on the [Linux computer](#20-zooms-are-jerky-on-an-older-linux-computer), wasn't measured here.
 
-**Step 5: make it a preference.** **Decided by the maintainer, 2026-12-29. Not built.** Whether the render thread stays awake becomes a preference on every desktop, instead of depending on the system. Staying awake keeps one core busy during a zoom, and nobody has measured the power it uses, so people with a laptop can weigh that themselves.
+**Step 5: make it a preference.** **Decided by the maintainer and built, 2026-12-29.** "Keep the processor awake while zooming" is a checkbox in the preferences on every desktop. It is on by default on Linux and off elsewhere, because the Linux computer gained a lot, and zooms on the Mac and on Windows were no smoother with it. Nobody has measured the power it uses.
 
-- **Setting:** add `stay_awake` to `UserConfig` in [config.rs](../../crates/xaos-core/src/nav/config.rs), which is saved in `config.toml`. It describes the computer and not the picture. So keep it out of `SessionState`, scenes, URLs and undo, unlike the wheel settings, which cause [loose end 21](loose-ends.md#21-loading-a-url-resets-the-navigation-preferences).
-- **Control:** a checkbox in the preferences, for example "Keep the processor awake while zooming", with a hint that it can make zooms smoother and uses more power. It moves along when the dialog becomes a [tab](ui-refinements.md). The label and hint need all 29 languages. The browser doesn't show it, because its rendering has no thread of its own.
-- **Render thread:** replace the check for Linux in `stays_awake` in [render_native.rs](../../crates/xaos-gui/src/gui/render_native.rs) with the setting. It is read once when the thread starts, but a change should take effect in the next zoom. A shared flag like those in `DisplayPace` would do. Keep the rule that asks for at least 4 threads, and `./dev bench clock` independent of the setting.
-- **Documents:** update the comment of `stay_awake`, [frame pacing](../architecture.md#frame-pacing) and the [user guide](../user-guide.md#bookmarks-and-preferences).
-- **Done when:** the setting survives a restart, works without one, and step 3 was repeated with it on and off.
-
-**Still to decide (maintainer):** the default. Recommended is on for Linux and off elsewhere, with the same checkbox everywhere. The Linux computer gained a lot in the real app, and the Mac only used more processor time. On Windows, zooms were no smoother with it either.
+- It is saved as `stay_awake` in `config.toml`, not in scenes, links or undo, because it describes the computer and not the picture.
+- A change takes effect in the next frame. With fewer than 4 threads, the checkbox is disabled.
+- `./dev bench clock` still compares both ways, whatever the setting is.
+- [Frame pacing](../architecture.md#frame-pacing) and the [user guide](../user-guide.md#bookmarks-and-preferences) describe it. It moves along when the dialog becomes a [tab](ui-refinements.md#3-settings-are-in-three-places).
 
 **Browser build:** the change touched a function that only the browser uses. `./dev web-check` passed on the MacBook Air on 2026-12-29, at `315919c`.
+
+### 22. A setting for a steady frame rate
+
+**Built 2026-12-29.** This was an idea in the UI refinements plan, meant for later. The maintainer moved it here.
+
+**Problem:** when a computer can't keep up, [frame pacing](../architecture.md#frame-pacing) lowers the rate of a zoom. The maintainer finds each change jarring and would like none at all. On their older Linux computer they saw no difference between about 37 and over 50 pictures per second ([item 20](#20-zooms-are-jerky-on-an-older-linux-computer)). On Windows at 4K, the hitches in the place of item 17 came at the change from 60 to 30 ([item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows)).
+
+**Changed:** the slider "Zoom frame rate" in the preferences offers 1/4, 1/3, 1/2 and 1× the rate of the display, as the maintainer asked. It shows the resulting rate, for example "1/2 · 37.5 FPS" at 75 Hz. A zoom starts at the chosen rate and never goes above it. The default is 1×.
+
+- **Only whole fractions,** because other rates can't be even.
+- **The rate can still fall in places that are too hard,** down to the usual limit of about 50 ms per picture. A coarser picture instead would rule out every change, but it can't always work, because part of each frame takes the same time for a coarse picture.
+- It is saved as `zoom_refreshes` in `config.toml`, not in scenes or links. The browser has no frame pacing, so the slider isn't there.
+
+**Measured on Windows,** on the computer of item 21 at 3840×2017 pixels, with the temporary code of its step 3 and the settings read from a `config.toml`. One zoom in and out of 10 s each per row:
+
+| Place | Setting | Processor kept awake | Pictures per second, in / out | Changes of the rate | Late pictures |
+| --- | --- | --- | --- | --- | --- |
+| Item 17 | 1/2 | Yes | 29.9 / 29.9 | None | 3 of 596 |
+| Item 17 | 1/2 | No | 30.0 / 29.9 | None | 3 of 596 |
+| Easy | 1/4 | Yes | 15.0 / 15.0 | None | 0 of 297 |
+
+At 1×, the rate had fallen to 30 in the place of item 17 in all four runs, with 4 to 7 late pictures each.
+
+**Tests:** `the_rate_never_rises_above_the_chosen_one` in [frame_pace.rs](../../crates/xaos-gui/src/gui/frame_pace.rs), `a_zoom_uses_the_chosen_rate_at_once` in [render_thread.rs](../../crates/xaos-gui/src/gui/render_thread.rs), and the labels in [prefs_dialog.rs](../../crates/xaos-gui/src/gui/prefs_dialog.rs).
+
+**Tried by the maintainer on Windows, 2026-12-29:** both preferences look good.
+
+**Check (maintainer):** on the Linux computer, see whether 1/2 stays steady in the place of item 17.
 
 ## Zoom work in other plans
 

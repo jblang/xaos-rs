@@ -1532,6 +1532,11 @@ impl XaosApp {
                 const MAX_IN_FLIGHT_ZOOM_GENS: u64 = 2;
                 let render_in_flight =
                     self.request_gen.saturating_sub(self.last_completed_gen) >= MAX_IN_FLIGHT_ZOOM_GENS;
+                #[cfg(not(target_arch = "wasm32"))]
+                (self.render_worker).set_zoom_preferences(
+                    self.user_config.stay_awake,
+                    self.user_config.zoom_refreshes,
+                );
                 let late = self.step_clock.take_display_late();
                 let refreshes =
                     (self.render_worker).sync_to_display(self.step_clock.refresh(), late);
@@ -1919,6 +1924,7 @@ impl XaosApp {
             &mut self.hud_visible,
             &mut self.theme,
             &mut self.localizer,
+            self.step_clock.refresh(),
         );
         if prefs_out.locale_changed.is_some() {
             self.menu_bar.rebuild(&self.commands, &self.localizer);

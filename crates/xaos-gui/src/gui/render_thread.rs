@@ -621,6 +621,42 @@ mod tests {
     }
 
     #[test]
+    fn a_zoom_uses_the_chosen_rate_at_once() {
+        let worker = RenderWorker::spawn(64, 48, Arc::new(|| {}));
+        let refresh = Duration::from_micros(16_667);
+        for (generation, fewest) in [(1, 3), (2, 1), (3, 2)] {
+            worker.set_zoom_preferences(true, fewest);
+            worker.submit(RenderRequest {
+                generation,
+                width: 64,
+                height: 48,
+                viewport: Viewport::default(),
+                formula: FormulaId::Mandel.into(),
+                mode: FractalMode::Parameter,
+                plane: PlaneTransform::Mu,
+                z0_offset: (0.0, 0.0),
+                calculation: CalculationSettings::default(),
+                palette_version: 1,
+                palette: TrueColorPalette::xaos_default(),
+                coloring: ColoringSpec::default(),
+                smooth_coloring: true,
+                palette_phase: 0.0,
+                filters: FilterConfig::default(),
+                invalidate: false,
+                iter_biased_down: false,
+                iter_limit_changed: false,
+                interactive: true,
+                autopilot_enabled: false,
+            });
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while worker.sync_to_display(refresh, false) != fewest {
+                assert!(Instant::now() < deadline, "still not {fewest} refreshes");
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    #[test]
     fn a_panicking_frame_is_reported_and_the_next_one_is_drawn() {
         let request = |generation, invalidate| RenderRequest {
             generation,
