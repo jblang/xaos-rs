@@ -44,7 +44,7 @@ use super::{FrameStats, RenderPassCtx};
 /// How many columns a pass with a deadline calculates before it looks at the clock.
 pub(super) fn cols_per_check(ctx: RenderPassCtx<'_>) -> usize {
     if ctx.max_iterations >= 1500 {
-        8
+        super::scheduler::fewer_if_slow(ctx, 8)
     } else {
         32
     }

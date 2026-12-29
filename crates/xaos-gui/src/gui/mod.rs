@@ -22,6 +22,8 @@
 pub mod app;
 #[cfg(feature = "gui")]
 pub mod fonts;
+#[cfg_attr(any(target_arch = "wasm32", not(feature = "gui")), allow(dead_code))]
+mod frame_pace;
 #[cfg(feature = "gui")]
 pub mod hud;
 #[cfg(feature = "gui")]

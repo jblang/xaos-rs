@@ -673,7 +673,8 @@ impl SessionController {
             self.autopilot.set_enabled(false);
         }
 
-        let step_dt = dt_secs.clamp(0.0, 1.0 / 60.0);
+        // As in XaoS, a zoom keeps its speed if frames take long. A very long one doesn't jump.
+        let step_dt = dt_secs.clamp(0.0, 0.1);
         let mut auto_zoom_finished = false;
         // An unfinished frame must not hold up the zoom. The caller limits how many frames wait.
         let mut moved = if let Some(target) = self.auto_zoom.clone() {
@@ -2020,6 +2021,20 @@ impl SessionController {
 mod tests {
     use super::*;
     use crate::viewport::parse_zoom_target;
+
+    #[test]
+    fn a_zoom_keeps_its_speed_at_a_lower_frame_rate() {
+        let zoomed = |rate: u32| {
+            let mut session = SessionController::new();
+            let start = session.viewport().span_x;
+            for _ in 0..2 * rate {
+                session.step_frame(true, false, None, 800, 600, 1.0 / f64::from(rate));
+            }
+            (start / session.viewport().span_x).ln()
+        };
+        let ratio = zoomed(20) / zoomed(60);
+        assert!((0.95..1.05).contains(&ratio), "{ratio}");
+    }
 
     #[test]
     fn an_unfinished_frame_does_not_hold_up_the_zoom() {

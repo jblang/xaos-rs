@@ -107,6 +107,12 @@ impl RenderWorker {
         Some(frame)
     }
 
+    /// A browser calculates in the time between two pictures, so there is nothing to adjust.
+    #[cfg(target_arch = "wasm32")]
+    pub fn sync_to_display(&self, _refresh: std::time::Duration) -> u32 {
+        1
+    }
+
     pub fn recycle_rgba(&self, rgba: Vec<u8>) {
         self.state.borrow_mut().recycled = rgba;
     }

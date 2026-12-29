@@ -207,7 +207,7 @@ The standard workloads render at 800×600. Reading the results:
 - **For hot lane loops**, inspect the assembly for vector instructions and stack spills. Confirm that iteration counts still match the scalar or `BigFixed` reference.
 - **Without `./dev`**, run `xaos-cli speedtest` or `xaos-cli speedtest --full`.
 
-`./dev bench zoom` measures how a zoom feels instead of frame times. It drives the studio's render worker at 2560×1600 pixels, zooms into a deep view and reports the longest wait for a new picture, the time until the picture is sharp, and the size of unfinished blocks. It runs once, for about a minute. Compare waits of tens of milliseconds only roughly.
+`./dev bench zoom` measures how a zoom feels instead of frame times. It drives the studio's render worker at 2560×1600 pixels, zooms into a deep view and reports the longest wait for a new picture, the time until the picture is sharp, the size of unfinished blocks, and how evenly held zooms run. It runs once, for about a minute. Compare waits of tens of milliseconds only roughly.
 
 Investigate slower or noisy rows together with image parity, allocations and CPU load. The [first](plans/complete/performance-tuning.md) and [second](plans/complete/perturbation-and-hidpi-performance.md) tuning reports hold earlier baselines and decisions.
 

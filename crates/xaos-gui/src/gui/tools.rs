@@ -277,7 +277,7 @@ impl CanvasTools {
         dt: f64,
         input_blocked: bool,
         reserve_primary_click: bool,
-        render_in_flight: bool,
+        step_time: Option<f64>,
     ) -> ToolStepResult {
         let mut out = ToolStepResult::default();
         let (fb_w, fb_h) = overlay_ctx.framebuffer_size;
@@ -298,8 +298,8 @@ impl CanvasTools {
             self.scroll_gesture_timer = 0.0;
             self.wheel_zoom = None;
             self.wheel_rest = 0.0;
-            if !render_in_flight {
-                let tick = session.step_frame(false, false, None, fb_w, fb_h, dt);
+            if let Some(step_time) = step_time {
+                let tick = session.step_frame(false, false, None, fb_w, fb_h, step_time);
                 out.moved = tick.moved;
                 out.interactive = tick.moved;
                 out.auto_zoom_finished = tick.auto_zoom_finished;
@@ -692,14 +692,14 @@ impl CanvasTools {
         let wheel = self.wheel_zoom.filter(|_| !button_held);
         let zoom_in = self.zoom_in_held || wheel.is_some_and(|w| w.zoom_in);
         let zoom_out = self.zoom_out_held || wheel.is_some_and(|w| !w.zoom_in);
-        if !render_in_flight {
+        if let Some(step_time) = step_time {
             let tick = session.step_frame(
                 zoom_in,
                 zoom_out,
                 self.wheel_focus.or(focus_px),
                 fb_w,
                 fb_h,
-                dt,
+                step_time,
             );
             if tick.moved {
                 out.moved = true;
@@ -914,7 +914,7 @@ mod tests {
             crate::gui::test_frame(&ctx, input, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     let response = ui.interact(rect, egui::Id::unique("julia_lock_canvas"), egui::Sense::click_and_drag());
-                    let result = tools.handle_input(&ctx, rect, &response, &overlay_ctx, &mut session, 0.016, false, true, false);
+                    let result = tools.handle_input(&ctx, rect, &response, &overlay_ctx, &mut session, 0.016, false, true, Some(0.016));
                     assert!(!result.moved);
                     assert!(!tools.is_animating());
                 });
@@ -979,7 +979,7 @@ mod tests {
                     let response = ui.interact(rect, id, egui::Sense::click_and_drag());
                     tools.handle_input(
                         ctx, rect, &response, &overlay_ctx, session, 1.0 / 60.0, false, false,
-                        false,
+                        Some(1.0 / 60.0),
                     );
                 });
             });
@@ -1095,7 +1095,7 @@ mod tests {
                         let response = ui.interact(rect, id, egui::Sense::click_and_drag());
                         tools.handle_input(
                             &ctx, rect, &response, &overlay_ctx, session, 1.0 / 60.0, false,
-                            false, false,
+                            false, Some(1.0 / 60.0),
                         );
                     });
                 });
@@ -1174,7 +1174,7 @@ mod tests {
             });
         });
         let response = resp_opt.expect("response");
-        let res = tools.handle_input(&ctx, rect, &response, &overlay_ctx, &mut session, 0.016, true, false, false);
+        let res = tools.handle_input(&ctx, rect, &response, &overlay_ctx, &mut session, 0.016, true, false, Some(0.016));
 
         assert!(!tools.has_active_zoom_box());
         assert!(!tools.is_animating());

@@ -102,10 +102,19 @@ pub(super) fn is_late(deadline: Option<Instant>, columns: usize, rows: usize) ->
     columns >= 2 && rows >= 2 && deadline.is_some_and(|deadline| Instant::now() >= deadline)
 }
 
+/// The iteration limit above which a few lines can take longer than a frame has.
+const SLOW_LIMIT: u32 = 6000;
+
+/// Reduces the number of lines that are calculated before the next look at the clock if a single
+/// one can take long.
+pub(super) fn fewer_if_slow(ctx: RenderPassCtx<'_>, lines: usize) -> usize {
+    (lines * SLOW_LIMIT as usize / ctx.max_iterations.max(SLOW_LIMIT) as usize).max(2)
+}
+
 /// How many rows a pass with a deadline calculates before it looks at the clock.
 fn rows_per_check(ctx: RenderPassCtx<'_>) -> usize {
     if ctx.max_iterations >= 1500 {
-        ctx.pool.num_threads().max(8)
+        fewer_if_slow(ctx, ctx.pool.num_threads().max(8))
     } else {
         (ctx.pool.num_threads() * 4).max(32)
     }
@@ -157,7 +166,13 @@ fn price_lines(
             .iter()
             .take_while(|&&needed| needed)
             .count();
-        let mut end = start + run;
+        let next_start = start + run;
+        let mut end = next_start;
+        if start == 0 && run < len {
+            // The same at the other edge.
+            out.push((f64::INFINITY, 0));
+            start = 1;
+        }
         if end == len {
             // Nothing closes the gap at the edge, so its last line comes first.
             end -= 1;
@@ -168,7 +183,7 @@ fn price_lines(
             // Rounding errors must not decide between gaps that are worth the same.
             out.push((((gap * weight(line)).log2() * 64.0).round(), line));
         });
-        start += run;
+        start = next_start;
     }
     out.sort_unstable_by(|a, b| {
         // Spread lines of the same price over the picture.
@@ -270,9 +285,15 @@ fn calculate_rows_batch(
         let split_tiles = clean_xs.len() >= 256
             && (chunk.len() < num_threads
                 || (ctx.max_iterations >= 1500 && chunk.len() < num_threads * 3));
+        // With few expensive rows, small tiles keep threads from waiting for the slowest one.
+        let most_tiles = if ctx.max_iterations > SLOW_LIMIT {
+            16
+        } else {
+            4
+        };
         let tiles_per_row = if split_tiles {
             ((num_threads * 4 + chunk.len() - 1) / chunk.len())
-                .clamp(2, (clean_xs.len() / 64).min(4))
+                .clamp(2, (clean_xs.len() / 64).min(most_tiles))
         } else {
             1
         };
@@ -504,7 +525,8 @@ pub(super) fn calculate_interleaved(
 
     // Zoom-out border-first pass: seed outermost dirty rows/cols so newly exposed edge bands
     // have clean neighbors on both sides for solid guessing.
-    if zoom_out_border_first && ctx.guess_range > 0 {
+    // With a deadline, these lines come first in the queue anyway.
+    if zoom_out_border_first && ctx.guess_range > 0 && deadline.is_none() {
         let mut y_changed = false;
         for &edge_y in &[0usize, height.saturating_sub(1)] {
             if y_plan.needs_calc[edge_y] {
@@ -699,6 +721,23 @@ mod tests {
         );
         assert_eq!(prices[0].1, 7);
         assert_eq!(prices.len(), 6);
+    }
+
+    #[test]
+    fn both_edges_come_first_if_new_parts_appear_there() {
+        let coords: Vec<f64> = (-4..=4).map(f64::from).collect();
+        let motion = AxisMotion {
+            old_center: 0.0,
+            zoom: 0.5,
+        };
+        let needs_calc = [true, true, true, false, false, false, true, true, true];
+        let mut prices = Vec::new();
+        price_lines(&needs_calc, &coords, motion, &mut prices);
+        let mut lines: Vec<usize> = prices.iter().map(|&(_, line)| line).collect();
+        lines[..2].sort_unstable();
+        assert_eq!(lines[..2], [0, 8]);
+        lines.sort_unstable();
+        assert_eq!(lines, [0, 1, 2, 6, 7, 8]);
     }
 
     #[test]

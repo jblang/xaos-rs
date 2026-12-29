@@ -53,6 +53,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [16. Deep pictures were drawn three times](#16-deep-pictures-were-drawn-three-times) | Fixed, confirmed by the maintainer on the Mac and on Linux |
 | [17. Black areas wait until the zoom has caught up](#17-black-areas-wait-until-the-zoom-has-caught-up) | Fixed, confirmed by the maintainer on the Mac and on Linux |
 | [18. Inside colors mixed two iteration limits](#18-inside-colors-mixed-two-iteration-limits) | Fixed, confirmed by the maintainer on the Mac and on Linux |
+| [19. The frame rate of a zoom jumps](#19-the-frame-rate-of-a-zoom-jumps) | Fixed, confirmed by the maintainer on the Mac |
 
 ## Open work
 
@@ -142,7 +143,7 @@ Which points get detection now also depends on how full the batches are, so on t
 
 **Why it may be useless or harmful:**
 
-- **It rarely starts.** With the default target of 16 ms, the average frame has to take more than 18.4 ms. The desktop stops calculating a moving frame after 20 ms, so only views that use up that time get there.
+- **It rarely starts.** With the default target of 16 ms, the average frame has to take more than 18.4 ms. The desktop stopped calculating a moving frame after 20 ms, so only views that used up that time got there. Since [item 19](#19-the-frame-rate-of-a-zoom-jumps) frames are made to fit the display, so on a 60 Hz one it should start even less.
 - **Each change of resolution discards all reusable lines.** `ZoomEngine::resize` calls `forget_frames`, so the whole picture is calculated again, also when the view comes to rest. Without an old picture to return to, a zoom probably can't interrupt that, as in [item 1](#1-the-first-deep-picture-cant-be-interrupted).
 - **It isn't a port of XaoS's interlace filter,** which it replaces. That one calculated every other line of each frame in turn, which blended moving pictures a little.
 
@@ -364,6 +365,37 @@ With batches of a fixed size, the held zoom had only 2.3% black, but its frames 
 `inside_coloring_fixes_the_automatic_limit` covers it. The new tooltip was translated without a check by native speakers.
 
 **Check (maintainer):** choose an inside coloring mode. The limit should switch to Manual without a change of the picture outside, and the colors inside should stay the same while zooming. With `Zero`, Auto should come back.
+
+### 19. The frame rate of a zoom jumps
+
+**Reported 2026-12-28** by the maintainer: at full screen on a 13" MacBook Air (M3), a zoom sometimes hitches, and it is really annoying when the rate teeters between 30 and 60 pictures per second. They asked for hysteresis.
+
+**Causes**, found by simulating the studio with a held button on a 60 Hz clock at 2560×1600:
+
+- A frame could calculate for 20 ms, but the display refreshes every 16.7 ms. Frames of 22 ms were shown after one refresh or two, in turn.
+- Each step covered at most 1/60 s, so the zoom slowed down with the rate. XaoS uses the time that passed (`uih->mul`). This was an unintended difference.
+- Zooming out at a high limit ignored the deadline. The two outermost rows were calculated first, by a single thread, and then at least 8 lines at once. At a limit of 50,000 a frame took about 100 ms.
+- An unfinished frame was continued at once, so the next step of the zoom had to wait.
+
+**Changed:** [frame pacing](../architecture.md#frame-pacing) fits the deadline to the display and changes the rate with hysteresis. Steps cover the time that passed. With a deadline, the outermost lines have no pass of their own, both edges come first in the queue, and slow lines are calculated in smaller groups.
+
+**Measured** in single runs. "Changes" tells how often per second a picture stayed longer or shorter than the one before:
+
+| Held zoom | Changes, before | After | Speed, before | After |
+| --- | --- | --- | --- | --- |
+| Out of `jbl-2612-0`, from `1e-84` | 21.7 | 0–5 | falls to 60% | 100% |
+| Out of the place of item 17 | 5.8, at under 10 pictures per second | 4–5 | 20% | 100% |
+| Into a deep view, from `1e-40` | 5.2 | 0.4–2.4 | 80–100% | 100% |
+
+Half the time per frame costs little detail, because there are more frames. The largest difference was at the place of item 17 zooming in, where blocks are 1.46 pixels wide on average instead of 1.31. Near the cursor nothing changed.
+
+`./dev bench zoom` now reports both numbers. The tests in [frame_pace.rs](../../crates/xaos-gui/src/gui/frame_pace.rs), `a_zoom_keeps_its_speed_at_a_lower_frame_rate` and `both_edges_come_first_if_new_parts_appear_there` cover the change.
+
+**Left open:** the simulation leaves out the graphics card and most of the interface. Steps of a trackpad or wheel aren't held back to a lower rate, so there the rate could still change if frames need more than one refresh. The place of item 17 still switches between 60 and 30 pictures per second now and then.
+
+**Confirmed 2026-12-28** by the maintainer on the MacBook Air: the frame pacing is perfect now, also in a fast zoom out of `jbl-2612-1` from `2.7e-61`. Linux and displays with other refresh rates haven't been tried.
+
+**Check (maintainer), on other computers:** at full screen, hold the button to zoom out of `jbl-2612-0` and of the place of item 17, and zoom by trackpad as well. The zoom should keep an even speed without hitches. Slow places now zoom faster than before.
 
 ## Zoom work in other plans
 

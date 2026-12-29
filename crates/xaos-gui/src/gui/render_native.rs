@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Native render-thread scheduling.
+use super::super::frame_pace::FramePace;
 use super::*;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::AtomicU32;
 use std::sync::{Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
-const INTERACTIVE_FRAME_BUDGET: Duration = Duration::from_millis(20);
+/// The time between two pictures on a common display, until the real one is known.
+const USUAL_REFRESH: Duration = Duration::from_micros(16_667);
 const INTERACTIVE_SETTLE_DELAY: Duration = Duration::from_millis(45);
 const BLUR_FRAME_DELAY: Duration = Duration::from_millis(16);
 
@@ -16,11 +19,26 @@ pub struct RenderWorker {
     recycle_buf: Arc<Mutex<Option<Vec<u8>>>>,
     cancel_flag: Arc<AtomicBool>,
     zoom_waiting: Arc<AtomicBool>,
+    display: Arc<DisplayPace>,
     shutdown: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
 
+/// What the interface and the render thread tell each other about the rate of new pictures.
+struct DisplayPace {
+    refresh_us: AtomicU32,
+    refreshes: AtomicU32,
+}
+
 impl RenderWorker {
+    /// Tells the worker the time between two refreshes of the display. Returns for how many of
+    /// them a picture of a moving view should stay.
+    pub fn sync_to_display(&self, refresh: Duration) -> u32 {
+        let micros = refresh.as_micros().clamp(1_000, 100_000) as u32;
+        self.display.refresh_us.store(micros, Ordering::Relaxed);
+        self.display.refreshes.load(Ordering::Relaxed)
+    }
+
     /// Spawns a dedicated render thread. `on_frame_ready` is invoked after each
     /// completed frame (typically calling `egui::Context::request_repaint()`).
     pub fn spawn(
@@ -34,7 +52,12 @@ impl RenderWorker {
         let cancel_flag = Arc::new(AtomicBool::new(false));
         let zoom_waiting = Arc::new(AtomicBool::new(false));
         let shutdown = Arc::new(AtomicBool::new(false));
+        let display = Arc::new(DisplayPace {
+            refresh_us: AtomicU32::new(USUAL_REFRESH.as_micros() as u32),
+            refreshes: AtomicU32::new(1),
+        });
 
+        let display_t = Arc::clone(&display);
         let pending_t = Arc::clone(&pending);
         let completed_t = Arc::clone(&completed);
         let recycle_t = Arc::clone(&recycle_buf);
@@ -56,6 +79,7 @@ impl RenderWorker {
                     recycle_t,
                     cancel_t,
                     zoom_waiting_t,
+                    display_t,
                     shutdown_t,
                     on_frame_ready,
                 );
@@ -68,6 +92,7 @@ impl RenderWorker {
             recycle_buf,
             cancel_flag,
             zoom_waiting,
+            display,
             shutdown,
             handle: Some(handle),
         }
@@ -141,6 +166,7 @@ fn worker_loop(
     recycle_buf: Arc<Mutex<Option<Vec<u8>>>>,
     cancel_flag: Arc<AtomicBool>,
     zoom_waiting: Arc<AtomicBool>,
+    display: Arc<DisplayPace>,
     shutdown: Arc<AtomicBool>,
     on_frame_ready: Arc<dyn Fn() + Send + Sync>,
 ) {
@@ -152,13 +178,15 @@ fn worker_loop(
     let mut renderer = new_renderer(init_w, init_h);
     let mut continue_req: Option<(RenderRequest, Duration)> = None;
     let mut starting_over = false;
+    let mut pace = FramePace::new();
 
     loop {
         if shutdown.load(Ordering::Acquire) {
             break;
         }
 
-        let mut req = {
+        // `continues` tells that the frame goes on with an earlier one.
+        let (mut req, continues) = {
             let (lock, cvar) = &*pending;
             let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
             loop {
@@ -169,7 +197,7 @@ fn worker_loop(
                     continue_req = None;
                     cancel_flag.store(false, Ordering::Release);
                     zoom_waiting.store(false, Ordering::Release);
-                    break next;
+                    break (next, false);
                 }
                 if let Some((refine, delay)) = continue_req.take() {
                     if !delay.is_zero() {
@@ -183,12 +211,12 @@ fn worker_loop(
                         if let Some(next) = slot.take() {
                             cancel_flag.store(false, Ordering::Release);
                             zoom_waiting.store(false, Ordering::Release);
-                            break next;
+                            break (next, false);
                         }
                     }
                     cancel_flag.store(false, Ordering::Release);
                     zoom_waiting.store(false, Ordering::Release);
-                    break refine;
+                    break (refine, true);
                 }
                 slot = cvar.wait(slot).unwrap_or_else(|e| e.into_inner());
             }
@@ -200,7 +228,9 @@ fn worker_loop(
             .take()
             .unwrap_or_default();
         req.invalidate |= std::mem::take(&mut starting_over);
-        let budget = req.interactive.then_some(INTERACTIVE_FRAME_BUDGET);
+        let refresh = f64::from(display.refresh_us.load(Ordering::Relaxed)) * 1e-6;
+        let budget = req.interactive.then(|| pace.budget(refresh));
+        let started = Instant::now();
         let rendered = catch_unwind(AssertUnwindSafe(|| {
             renderer.render(&req, budget, &cancel_flag, rgba, false)
         }));
@@ -226,6 +256,11 @@ fn worker_loop(
             }
         };
         let stats = frame.stats;
+        if let Some(budget) = budget.filter(|_| !frame.interrupted) {
+            let total = started.elapsed().as_secs_f64();
+            pace.record(refresh, total, budget.as_secs_f64(), stats.incomplete);
+            display.refreshes.store(pace.refreshes(), Ordering::Relaxed);
+        }
         if frame.interrupted {
             let (lock, _) = &*pending;
             let slot = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -261,13 +296,20 @@ fn worker_loop(
                 // Keep refining incomplete frames in budgeted slices so the UI
                 // stays responsive instead of blocking on a full unbudgeted pass.
                 next.interactive = true;
-                continue_req = Some((next, Duration::ZERO));
+                // A zoom that goes on sends its next step soon, which must not wait for this.
+                let delay = if was_interactive && !continues {
+                    pace.next_step_within(refresh)
+                        .saturating_sub(started.elapsed())
+                } else {
+                    Duration::ZERO
+                };
+                continue_req = Some((next, delay));
             } else if needs_immediate_refine {
                 next.interactive = false;
                 let delay = if was_interactive {
                     // Give the UI thread one-to-two vsync ticks to submit the next zoom frame
                     // before launching an unbudgeted settled refinement pass.
-                    INTERACTIVE_SETTLE_DELAY
+                    INTERACTIVE_SETTLE_DELAY.max(pace.next_step_within(refresh))
                 } else {
                     Duration::ZERO
                 };

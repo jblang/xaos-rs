@@ -41,6 +41,7 @@ use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
 use xaos_headless::tutorials::find_tutorial;
 use crate::commands::{Command, CommandRegistry, KeyCode, Modifiers, Shortcut, UiEffect};
 use xaos_headless::files::{FractalFile, Opened, OPEN_EXTENSIONS};
+use crate::gui::frame_pace::StepClock;
 use crate::gui::hud::{self, HudAction};
 use crate::gui::inspector::{self, ScriptUiAction, ScriptUiState};
 use crate::gui::js_console::{show_playback_bar, JsConsoleDrawer, PlaybackAction};
@@ -249,6 +250,7 @@ pub struct XaosApp {
     show_shortcuts: bool,
     show_preferences: bool,
     last_tick: Instant,
+    step_clock: StepClock,
 }
 
 /// Saves preferences on desktop. Browser sessions are deliberately in-memory only.
@@ -462,6 +464,7 @@ impl XaosApp {
             show_shortcuts: false,
             show_preferences: false,
             last_tick: Instant::now(),
+            step_clock: StepClock::new(),
         }
     }
 
@@ -1498,31 +1501,38 @@ impl XaosApp {
                     jg.pip_texture_id = Some(tex_id);
                 }
 
-                let tools_dt = if self.script_runtime.is_running() {
-                    if self.script_runtime.is_paused() {
-                        0.0
-                    } else {
-                        dt * self.script_runtime.speed()
-                    }
+                let speed = if !self.script_runtime.is_running() {
+                    1.0
+                } else if self.script_runtime.is_paused() {
+                    0.0
                 } else {
-                    dt
+                    self.script_runtime.speed()
                 };
                 // Allow 1 active render + at most 1 pre-stepped queued frame so worker threads
                 // start frame N+1 immediately while the UI uploads/presents frame N.
                 const MAX_IN_FLIGHT_ZOOM_GENS: u64 = 2;
                 let render_in_flight =
                     self.request_gen.saturating_sub(self.last_completed_gen) >= MAX_IN_FLIGHT_ZOOM_GENS;
+                let refreshes = self.render_worker.sync_to_display(self.step_clock.refresh());
+                let step_time = self
+                    .step_clock
+                    .step_time(refreshes)
+                    .filter(|_| !render_in_flight)
+                    .map(|time| time * speed);
                 let tool_res = self.tools.handle_input(
                     ctx,
                     rect,
                     &response,
                     &overlay_ctx,
                     &mut self.session,
-                    tools_dt,
+                    dt * speed,
                     modal_open || pip_hovered || self.script_runtime.is_running(),
                     julia_click_enabled,
-                    render_in_flight,
+                    step_time,
                 );
+                if step_time.is_some() {
+                    self.step_clock.stepped(tool_res.moved);
+                }
                 moved = tool_res.moved;
                 interactive = tool_res.interactive;
                 if let Some(t) = tool_res.toast {
@@ -2077,6 +2087,7 @@ impl eframe::App for XaosApp {
         let now = Instant::now();
         let dt = now.duration_since(self.last_tick).as_secs_f64().min(0.1);
         self.last_tick = now;
+        self.step_clock.tick(dt);
         self.overlay_scene.tick(dt as f32);
 
         self.poll_render_worker(ctx);

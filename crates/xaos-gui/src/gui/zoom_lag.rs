@@ -30,6 +30,7 @@ use xaos_core::palette::TrueColorPalette;
 use xaos_core::viewport::Viewport;
 use xaos_core::zoom::ZoomEngine;
 
+use super::frame_pace::StepClock;
 use super::render_thread::{RenderRequest, RenderWorker};
 
 const SIZE: (usize, usize) = (2560, 1600);
@@ -137,6 +138,56 @@ impl Studio {
         }
         longest.as_secs_f64() * 1000.0
     }
+
+    /// Zooms with a held button for `ticks` refreshes, as the studio does. Returns how often per
+    /// second a picture stayed longer or shorter than the one before, and the speed of the zoom
+    /// compared with what it should be.
+    fn hold(&mut self, zoom_in: bool, ticks: u32) -> (f64, f64) {
+        let mut clock = StepClock::new();
+        let mut ideal = SessionController::with_state(self.session.state().clone());
+        let first_span = self.session.viewport().span_x;
+        let (mut last_shown, mut last_gap, mut changes) = (None, 0, 0);
+        let start = Instant::now();
+        for tick in 0..ticks {
+            sleep((TICK * tick).saturating_sub(start.elapsed()));
+            if self.receive() {
+                if let Some(last) = last_shown.replace(tick) {
+                    changes += u32::from(last_gap != 0 && last_gap != tick - last);
+                    last_gap = tick - last;
+                }
+            }
+            let step = |session: &mut SessionController, time| {
+                session
+                    .step_frame(zoom_in, !zoom_in, None, SIZE.0, SIZE.1, time)
+                    .moved
+            };
+            step(&mut ideal, TICK.as_secs_f64());
+            clock.tick(TICK.as_secs_f64());
+            let refreshes = self.worker.sync_to_display(clock.refresh());
+            let time = clock.step_time(refreshes);
+            if let Some(time) = time.filter(|_| self.submitted - self.shown < 2) {
+                let moved = step(&mut self.session, time);
+                clock.stepped(moved);
+                if moved {
+                    self.submit(true, false);
+                }
+            }
+        }
+        let zoomed = |session: &SessionController| (session.viewport().span_x / first_span).ln();
+        (
+            f64::from(changes) / (TICK * ticks).as_secs_f64(),
+            zoomed(&self.session) / zoomed(&ideal),
+        )
+    }
+}
+
+fn view_of(x: &str, y: &str, span: f64) -> SessionState {
+    let limbs = BigFixed::required_frac_limbs(1e-90);
+    let parse = |digits| BigFixed::from_decimal_str(digits, limbs).unwrap();
+    SessionState {
+        viewport: Viewport::at_high_precision(parse(x), parse(y), span),
+        ..SessionState::default()
+    }
 }
 
 fn deep_view(span: f64) -> SessionState {
@@ -209,6 +260,23 @@ fn zoom_lag() {
         let settled = studio.wait_until_finished();
         println!("{name}: {longest:.0} ms longest wait");
         println!("{name}, sharp after: {settled:.0} ms");
+    }
+
+    let filigree = (
+        "-0.0376380952489031763603308566215392900132608750833367938511934605999003079528969194904",
+        "-0.6489088132197185054163580236910440133564119016273034845263865160132773784357812367042",
+    );
+    let chaotic = ("-0.302798506076897", "0.6220923188388028");
+    for (name, (x, y), span, zoom_in) in [
+        ("Hold out, extremely deep", filigree, 1e-84, false),
+        ("Hold out, chaotic", chaotic, 7.6e-5, false),
+        ("Hold in, deep", filigree, 1e-40, true),
+    ] {
+        let mut studio = Studio::open(view_of(x, y, span));
+        studio.wait_until_finished();
+        let (changes, speed) = studio.hold(zoom_in, 300);
+        println!("{name}: {changes:.1} changes of the frame rate per second");
+        println!("{name}: {:.0}% of the full speed", speed * 100.0);
     }
 
     let (width, height) = (1600, 1000);
