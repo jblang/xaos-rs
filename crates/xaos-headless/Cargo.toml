@@ -3,10 +3,17 @@ name = "xaos-headless"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Scripts, export, files and translations for xaos-rs without a window"
+description = "Scripts, export, files and translations for xaos-rs without a window, and the xaos-cli program"
+
+[[bin]]
+name = "xaos-cli"
+path = "src/main.rs"
+required-features = ["cli"]
 
 [features]
-default = ["i18n", "scripting", "export"]
+default = ["cli", "i18n", "scripting", "export"]
+# Only for the xaos-cli program. The GUI leaves it out.
+cli = ["scripting", "export", "dep:clap"]
 i18n = ["dep:fluent-bundle", "dep:unic-langid", "dep:sys-locale"]
 scripting = ["dep:boa_engine"]
 export = ["dep:png", "dep:tempfile", "dep:serde", "dep:serde_json", "dep:tiny-skia", "dep:cosmic-text"]
@@ -14,19 +21,33 @@ hdr = ["export", "dep:exr"]
 extra-formats = ["export", "dep:image"]
 
 [dependencies]
+# The engine.
 xaos-core = { path = "../xaos-core" }
+# Reads the options of xaos-cli and prints its help.
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"], optional = true }
+# Reads the translated messages and fills in their values.
 fluent-bundle = { version = "0.16", optional = true }
+# Language codes such as pt-BR, which fluent-bundle requires.
 unic-langid = { version = "0.9", optional = true }
+# Finds the system's language at startup.
 sys-locale = { version = "0.3", optional = true }
+# Reads and writes PNGs, with the scene stored inside.
 png = { version = "0.18", optional = true }
+# Writes to a temporary file first, so that a crash never leaves half an image.
 tempfile = { version = "3", optional = true }
+# With serde_json, saves the progress of an animation so that it can be resumed.
 serde = { version = "1", features = ["derive"], optional = true }
+# The JSON format for serde.
 serde_json = { version = "1", optional = true }
+# Draws lines, grids and caption panels on exported images.
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"], optional = true }
+# Lays out captions on exported images in every language.
 cosmic-text = { version = "0.15", optional = true }
+# Writes OpenEXR images (hdr).
 exr = { version = "1", optional = true }
+# Writes WebP images (extra-formats).
 image = { version = "0.25", default-features = false, features = ["webp"], optional = true }
 
-# Boa would add about 1.6 MB to the compressed browser download.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Runs JavaScript. Left out of browsers, where it would add about 1.6 MB to the compressed download.
 boa_engine = { version = "0.21", default-features = false, optional = true }

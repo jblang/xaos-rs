@@ -3,15 +3,6 @@
 // xaos-rs — real-time interactive fractal zoomer
 // Copyright (C) 2026 J.B. Langston
 //
-// Partly ported from XaoS, with changes:
-//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/formulas.cpp
-//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/fractal.cpp
-// The original says:
-//   XaoS, a fast portable realtime fractal zoomer
-//   Copyright (C) 1996,1997 by
-//     Jan Hubicka          (hubicka@paru.cas.cz)
-//     Thomas Marsh         (tmarsh@austin.ibm.com)
-//
 // This program is free software; you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
 // the Free Software Foundation; either version 2 of the License, or
@@ -24,6 +15,17 @@
 //
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
+//
+// Partly ported from XaoS, with changes:
+//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/formulas.cpp
+//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/fractal.cpp
+//
+//   XaoS, a fast portable realtime fractal zoomer
+//   Copyright (C) 1996,1997 by
+//     Jan Hubicka          (hubicka@paru.cas.cz)
+//     Thomas Marsh         (tmarsh@austin.ibm.com)
+// XaoS is licensed under the GNU General Public License, version 2 or later.
+// Thanks to everyone who worked on XaoS. See CREDITS.md.
 
 //! Declarative symmetry rules driving dynamic-programming row/column mirroring
 //! and boundary-tracing symmetry halving.

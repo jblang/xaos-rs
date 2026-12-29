@@ -57,7 +57,7 @@ Upstream XaoS was engineered in 1996 around **single-core Pentiums, tight DRAM b
    - Kept unscaled 4-wide perturbation SIMD running across lane escapes and partial Zhuoran rebases via `active: u8` + `stashed_mask: u8` (dropping to scalar only when `<= 1` lane remains), hoisted $2 Z_n$, gated BLA lookups behind `dz_mag2 < bla.max_r_z_sq`, relaxed `BLA_EPS` (`1e-12 → 1e-7`) and `BLA_MERGE_SAFETY` (`0.5 → 0.49`), added `outlived_escaped_ref` detection, and moved coarse-to-fine reference search (`submit_compute_best`) onto the background `OrbitWorker`.
    - *Tradeoff:* Decoupled deep-zoom frame pacing from `BigFixed` orbit latency to reach ~1,000 FPS at 800×600. Trades slightly looser linearization tolerance and occasional 1–2 frame async orbit lag during rapid deep jumps.
 6. **Frame pacing & precision navigation (`src/bigfixed.rs`, `src/viewport.rs`, `src/main.rs`):**
-   - Tightened the interactive frame budget (`33 ms → 24 ms`, later `20 ms` in the Studio shell), clamped `step_dt` to `1/60 s`, and added base-$`10^9`$ `BigFixed` decimal I/O (`D` dump, `G` goto, CLI targets).
+   - Tightened the interactive frame budget (`33 ms → 24 ms`, later `20 ms` in the GUI shell), clamped `step_dt` to `1/60 s`, and added base-$`10^9`$ `BigFixed` decimal I/O (`D` dump, `G` goto, CLI targets).
 
 ## Background II: subsequent tuning (`f6639d9..7ede824`)
 

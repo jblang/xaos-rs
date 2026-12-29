@@ -8,7 +8,7 @@
 
 ## Scope and motivation
 
-Sharing deep-zoom fractals today usually sends either a flat dead image (losing the ability to keep zooming) or a giant fragile URL. Pairing `xaos-rs`'s pure-`std` core with [PNG scene chunks](complete/offline-rendering-and-export.md), [WASM](browser-platform.md), and [WebGPU compute](gpu-compute-backend.md) turns **every shared PNG image into an executable deep-zoom cartridge** that opens identically in the desktop Studio or a `< 2 MB` static web playground with zero backend server.
+Sharing deep-zoom fractals today usually sends either a flat dead image (losing the ability to keep zooming) or a giant fragile URL. Pairing `xaos-rs`'s pure-`std` core with [PNG scene chunks](complete/offline-rendering-and-export.md), [WASM](browser-platform.md), and [WebGPU compute](gpu-compute-backend.md) turns **every shared PNG image into an executable deep-zoom cartridge** that opens identically in the desktop GUI or a `< 2 MB` static web playground with zero backend server.
 
 ## Part A: executable PNG cartridge specification (`png_cartridge.rs`)
 

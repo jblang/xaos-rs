@@ -2,7 +2,7 @@
 
 - **Status:** Completed
 - **XaoS references:** `src/ui-hlp/play.cpp`, `playtext.cpp`, `save.cpp`, `src/util/catalog.cpp`, `tutorial/*.xaf`, `tutorial/*.xhf`, `examples/*`, `catalogs/*.cat`
-- **Dependencies:** [Desktop studio and localization](desktop-gui-and-i18n.md), [Formula engine and fractal library](formula-engine-and-fractal-library.md), [Coloring modes and palettes](coloring-modes-and-palette-system.md), [Image filter pipeline](image-filter-pipeline.md), [Navigation, autopilot and history](navigation-autopilot-and-history.md)
+- **Dependencies:** [Desktop GUI and localization](desktop-gui-and-i18n.md), [Formula engine and fractal library](formula-engine-and-fractal-library.md), [Coloring modes and palettes](coloring-modes-and-palette-system.md), [Image filter pipeline](image-filter-pipeline.md), [Navigation, autopilot and history](navigation-autopilot-and-history.md)
 - **Target modules:** `src/scene/`, `src/scripting/`, `src/gui/inspector/tutorials_section.rs`, `src/gui/js_console.rs`
 - **Cargo features:** `scene` (`serde`, `serde_json`), `scripting` (`boa_engine`), `bundled-assets` (`include_dir`, enabled by default)
 
@@ -104,7 +104,7 @@ All async script operations (`sleep()`, `morphView()`, `morphJulia()`, `morphAng
   $`\displaystyle \text{span}(t) = \text{span}_0 \cdot \left(\frac{\text{span}_1}{\text{span}_0}\right)^{e(t)}`$
 
   paired with **zoom-compensated `BigFixed` center interpolation** (weighting shift inversely by remaining scale) so the target stays visually steady throughout deep zooms.
-- **Localized Tutorial Subtitles:** Converted XaoS tutorials call Fluent keys (e.g., `overlay.setSubtitle(t("mset.intro"))`) resolved through the [desktop studio plan](desktop-gui-and-i18n.md)'s `i18n` bundle rather than hardcoding English strings.
+- **Localized Tutorial Subtitles:** Converted XaoS tutorials call Fluent keys (e.g., `overlay.setSubtitle(t("mset.intro"))`) resolved through the [desktop GUI plan](desktop-gui-and-i18n.md)'s `i18n` bundle rather than hardcoding English strings.
 - **Deterministic offline rendering:** Headless animation export ([export plan](offline-rendering-and-export.md)) calls `runtime.tick(1.0 / fps)` frame by frame with zero drift or sleep jitter.
 - **Native WASM reuse ([browser plan](../browser-platform.md)):** Abstracting bindings behind a `ScriptHost` trait lets desktop/CLI embed `boa_engine` while WASM executes the **exact same `.js` scripts directly in the browser's JS engine** via `wasm-bindgen` (adding 0 bytes of embedded JS engine to the WASM bundle!).
 
@@ -116,7 +116,7 @@ All async script operations (`sleep()`, `morphView()`, `morphJulia()`, `morphAng
 ### Session recording, JS console and one-way legacy migration
 
 - **Session Recorder (`SessionRecorder`):** Diffs `SessionState` snapshots and emits clean, readable `.js` scripts (using `xaos.setView`, `xaos.morphView`, `await sleep(...)`) with full `BigFixed` decimal precision.
-- **Interactive JS Console / REPL:** Replaces XaoS's `!` command prompt with a live command bar inside the desktop GUI ([desktop studio plan](desktop-gui-and-i18n.md)) and optional CLI eval mode (`xaos-rs eval "..."`).
+- **Interactive JS Console / REPL:** Replaces XaoS's `!` command prompt with a live command bar inside the desktop GUI ([desktop GUI plan](desktop-gui-and-i18n.md)) and optional CLI eval mode (`xaos-rs eval "..."`).
 - **One-way legacy asset conversion & bundling (`tools/convert_xaos_assets.py`):** Converts and bundles XaoS's classic `examples/*.xpf` → `.xaos.json`, `tutorial/*.xaf` → `.js` scripts, and `catalogs/*.cat` → Fluent `.ftl` localization files (embedded via `include_dir`), preserving XaoS's rich built-in gallery and interactive tutorials while keeping legacy XPL completely out of the Rust runtime.
 
 ```mermaid
@@ -156,15 +156,15 @@ flowchart LR
 
 ### UI integration
 
-- Registers `File → Open/Save .xaos.json`, `Record/Play .js`, `Tutorials`, and `JS Console` in the [desktop studio plan](desktop-gui-and-i18n.md)'s lean OS menu bar and `CommandRegistry`, plus `.xaos.json`/`.js` handlers in `DropHandler`.
-- Plugs `src/gui/inspector/tutorials_section.rs` (script/tutorial browser) into the desktop studio plan's **`Animate & Export` Inspector tab**, adds a bottom playback bar (play/pause/speed/scrub) and localized subtitle `CanvasOverlay`, and adds the collapsible `src/gui/js_console.rs` REPL drawer.
+- Registers `File → Open/Save .xaos.json`, `Record/Play .js`, `Tutorials`, and `JS Console` in the [desktop GUI plan](desktop-gui-and-i18n.md)'s lean OS menu bar and `CommandRegistry`, plus `.xaos.json`/`.js` handlers in `DropHandler`.
+- Plugs `src/gui/inspector/tutorials_section.rs` (script/tutorial browser) into the desktop GUI plan's **`Animate & Export` Inspector tab**, adds a bottom playback bar (play/pause/speed/scrub) and localized subtitle `CanvasOverlay`, and adds the collapsible `src/gui/js_console.rs` REPL drawer.
 
 ## Implementation phases
 
 1. Define `SceneFile` JSON schema (`src/scene/`) with lossless `BigFixed` decimal-string serde and `save_scene` / `load_scene`.
 2. Build `ScriptHost` trait and `VirtualClock` + `MorphTrack` interpolator engine (including XaoS's `smoothInOut` curve).
 3. Embed `boa_engine` with custom virtual-clock `JobQueue`, sandbox limits (no I/O, memory cap, cancel interrupt), `xaos`/`overlay`/`ease`/`sleep` bindings, and `types/xaos.d.ts`.
-4. Implement `SessionRecorder` emitting `.js` scripts, collapsible JS Console REPL (`js_console.rs`), Tutorial browser + bottom playback bar (`tutorials_section.rs`), and `.xaos.json`/`.js` drag-and-drop handlers in the desktop studio plan's `Animate & Export` tab.
+4. Implement `SessionRecorder` emitting `.js` scripts, collapsible JS Console REPL (`js_console.rs`), Tutorial browser + bottom playback bar (`tutorials_section.rs`), and `.xaos.json`/`.js` drag-and-drop handlers in the desktop GUI plan's `Animate & Export` tab.
 5. Write `tools/convert_xaos_assets.py` to migrate XaoS's example scenes and tutorials to `.xaos.json` + `.js` + Fluent `.ftl` (zero legacy XPL parser in `xaos-rs`).
 
 ## Testing and verification

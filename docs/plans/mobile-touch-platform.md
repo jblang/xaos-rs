@@ -2,16 +2,16 @@
 
 - **Status:** Planned
 - **XaoS references:** `src/ui-mobile/*` (touch interaction & compact mobile UI)
-- **Dependencies:** [Desktop studio and localization](complete/desktop-gui-and-i18n.md) (`eframe`/`egui` frontend, `SessionController`), [Navigation, autopilot and history](complete/navigation-autopilot-and-history.md) (navigation, preferences), [Browser platform](browser-platform.md) (mobile browsers & `ParallelExecutor`)
+- **Dependencies:** [Desktop GUI and localization](complete/desktop-gui-and-i18n.md) (`eframe`/`egui` frontend, `SessionController`), [Navigation, autopilot and history](complete/navigation-autopilot-and-history.md) (navigation, preferences), [Browser platform](browser-platform.md) (mobile browsers & `ParallelExecutor`)
 - **Target modules:** `crates/xaos-mobile/`, responsive layout breakpoints in `crates/xaos-gui/src/gui/` (or shared `xaos-ui` crate)
 - **Cargo features:** `mobile` (`android-activity`, touch gesture recognizer)
 
 ## Scope and XaoS legacy baseline
 
-XaoS maintains a separate QML-based mobile frontend (`src/ui-mobile/qml/*.qml`) for Android touchscreens. This plan layers **multi-touch navigation and responsive compact layouts** directly on top of the shared `eframe`/`egui` studio from the [desktop studio plan](complete/desktop-gui-and-i18n.md) and the web runtime from the [browser plan](browser-platform.md):
+XaoS maintains a separate QML-based mobile frontend (`src/ui-mobile/qml/*.qml`) for Android touchscreens. This plan layers **multi-touch navigation and responsive compact layouts** directly on top of the shared `eframe`/`egui` GUI from the [desktop GUI plan](complete/desktop-gui-and-i18n.md) and the web runtime from the [browser plan](browser-platform.md):
 
 - **Multi-Touch Navigation:** Pinch-to-zoom centered between fingers, two-finger rotation, one-finger drag pan, double-tap zoom in, and optional press-and-hold continuous zoom (mirroring XaoS's signature hold-to-zoom).
-- **Responsive Compact Studio UI:** Adapts the desktop 5-tab Inspector sidebar into a collapsible **bottom-sheet drawer** on narrow viewports, with larger thumb-friendly sliders, touch-sized HUD chips, and safe-area inset handling (notches/gesture bars).
+- **Responsive Compact GUI:** Adapts the desktop 5-tab Inspector sidebar into a collapsible **bottom-sheet drawer** on narrow viewports, with larger thumb-friendly sliders, touch-sized HUD chips, and safe-area inset handling (notches/gesture bars).
 - **Targets:** Works both in **mobile web browsers** (iOS Safari / Android Chrome via the [browser plan](browser-platform.md)) and as **native mobile apps** (Android via `winit` + `android-activity` + `cargo-ndk`; future iOS/iPadOS target).
 - **Battery & Thermal Awareness:** Sensible mobile defaults for `Dynamic Resolution`, frame-budget throttling, and core count so phones stay responsive without overheating.
 
@@ -22,7 +22,7 @@ XaoS maintains a separate QML-based mobile frontend (`src/ui-mobile/qml/*.qml`) 
 
 ## Modernized design and improvements
 
-- **Single Shared UI Codebase:** Instead of maintaining a second QML app, the existing `eframe`/`egui` studio switches layout automatically using a viewport-width breakpoint (`< 720 px` → compact bottom-sheet drawer + simplified HUD pill; tablets/landscape → collapsible side drawer).
+- **Single Shared UI Codebase:** Instead of maintaining a second QML app, the existing `eframe`/`egui` GUI switches layout automatically using a viewport-width breakpoint (`< 720 px` → compact bottom-sheet drawer + simplified HUD pill; tablets/landscape → collapsible side drawer).
 - **Pure-`std` Touch Gesture Recognizer (`touch.rs`):** Processes raw multi-touch pointer events (`TouchPhase::Started` / `Moved` / `Ended` / `Cancelled`) identically on mobile web and native Android/iOS, outputting clean `SessionController` deltas (`pan_delta`, `zoom_factor`, `zoom_anchor`, `rotation_delta`, `double_tap`).
 - **Safe-Area & Soft-Keyboard Handling:** Respects OS display cutouts / home indicators and shifts focused inputs (coordinate entry, formula editor, JS console) above the virtual keyboard.
 
@@ -48,7 +48,7 @@ flowchart TD
 ## Proposed Rust architecture and APIs
 
 - `crates/xaos-core/src/nav/touch.rs` — Pure-`std` `TouchGestureRecognizer` handling one-finger pan, two-finger pinch-zoom + rotate, double-tap zoom, and optional press-and-hold continuous zoom.
-- `crates/xaos-gui/src/gui/responsive.rs` (shared with `xaos-web` / `xaos-mobile`) — Viewport breakpoint state, bottom-sheet Inspector renderer wrapping the same 5 `InspectorTab` sections from the [desktop studio plan](complete/desktop-gui-and-i18n.md), and safe-area padding helpers.
+- `crates/xaos-gui/src/gui/responsive.rs` (shared with `xaos-web` / `xaos-mobile`) — Viewport breakpoint state, bottom-sheet Inspector renderer wrapping the same 5 `InspectorTab` sections from the [desktop GUI plan](complete/desktop-gui-and-i18n.md), and safe-area padding helpers.
 - `crates/xaos-mobile/src/lib.rs` — `android_main` entry point configuring `eframe`, touch DPI scaling, mobile thermal defaults, and lifecycle suspend/resume handling.
 
 ## Implementation phases

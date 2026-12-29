@@ -1,6 +1,6 @@
-# Browser studio
+# Browser GUI
 
-This milestone runs the shared `XaosApp` studio in a browser using WebGL2 for display and a single CPU thread for fractal rendering. It requires neither `SharedArrayBuffer` nor COOP/COEP headers.
+This milestone runs the shared `XaosApp` GUI in a browser using WebGL2 for display and a single CPU thread for fractal rendering. It requires neither `SharedArrayBuffer` nor COOP/COEP headers.
 
 ## Run
 

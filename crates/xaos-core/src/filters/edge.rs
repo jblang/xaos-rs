@@ -3,11 +3,6 @@
 // xaos-rs — real-time interactive fractal zoomer
 // Copyright (C) 2026 J.B. Langston
 //
-// Partly ported from XaoS, with changes:
-//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/edged.h
-//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/edge2d.h
-// Thanks to everyone who worked on XaoS. See CREDITS.md.
-//
 // This program is free software; you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
 // the Free Software Foundation; either version 2 of the License, or
@@ -20,6 +15,12 @@
 //
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
+//
+// Partly ported from XaoS, with changes:
+//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/edged.h
+//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/edge2d.h
+// XaoS is licensed under the GNU General Public License, version 2 or later.
+// Thanks to everyone who worked on XaoS. See CREDITS.md.
 
 //! Edge detection sample-space filter supporting XaoS's discrete `edge` & `edge2`
 //! modes plus a smooth continuous-potential Scharr gradient magnitude mode.

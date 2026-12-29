@@ -2,13 +2,13 @@
 
 - **Status:** Completed
 - **XaoS references:** `src/ui-hlp/autopilot.cpp`, `autod.h`, `ui_helper.cpp`, `wstack.cpp`, `messg.cpp`, `ui/mainwindow.cpp`
-- **Dependencies:** [Desktop studio and localization](desktop-gui-and-i18n.md) (UI expansion), [Formula engine and fractal library](formula-engine-and-fractal-library.md), [Image filter pipeline](image-filter-pipeline.md)
+- **Dependencies:** [Desktop GUI and localization](desktop-gui-and-i18n.md) (UI expansion), [Formula engine and fractal library](formula-engine-and-fractal-library.md), [Image filter pipeline](image-filter-pipeline.md)
 - **Target modules:** `src/nav/`, `src/overlay/`, `src/gui/prefs_dialog.rs`
 - **Cargo features:** default (`nav` + `history` pure `std`), `config` (`serde`, `toml`, `directories`, `url`), `overlay-cpu` (`tiny-skia`, `cosmic-text`), `cli` (`clap`), `clipboard` (`arboard`)
 
 ## Scope and XaoS legacy baseline
 
-`xaos-rs` already has cursor-centered hold-to-zoom (`ZoomKinematics`), speed controls, coordinate dump (`D`), interactive goto/zoom prompt (`G`), and CLI target flags. Building on the [desktop studio plan](desktop-gui-and-i18n.md)'s `SessionState`/`SessionController` (XaoS classic default: `Left`-hold zoom in, `Right`-hold zoom out, `Middle`-drag pan, scroll-wheel zoom, and `Shift+Drag` Zoom Box), this plan adds the remaining XaoS navigation, history, and UI-helper features:
+`xaos-rs` already has cursor-centered hold-to-zoom (`ZoomKinematics`), speed controls, coordinate dump (`D`), interactive goto/zoom prompt (`G`), and CLI target flags. Building on the [desktop GUI plan](desktop-gui-and-i18n.md)'s `SessionState`/`SessionController` (XaoS classic default: `Left`-hold zoom in, `Right`-hold zoom out, `Middle`-drag pan, scroll-wheel zoom, and `Shift+Drag` Zoom Box), this plan adds the remaining XaoS navigation, history, and UI-helper features:
 
 - **Interactive Navigation:**
   - `Middle`-drag panning by default (using `BigFixed` shifts), plus an optional `left_drag_pan` Preferences toggle for trackpad/modern-style left-drag panning.
@@ -44,7 +44,7 @@
 - **Non-Destructive Composited Overlay Layer**:
   - Replaces `wstack.cpp` pixel backups completely. Overlays are described as a declarative `OverlayScene` (Cartesian grid lines, tutorial vector lines with ease-in/out morphing, positioned subtitles, toast messages, status telemetry).
   - **Deep-zoom precision:** Complex-space Cartesian grid ticks and `mode: "complex"` tutorial lines store **`BigFixed` coordinates** and project relative to `rect.origin` via `sub_to_f64` so overlays stay rock-steady down to span `1e-250` (never snapping from `f64` cancellation).
-  - In the GUI ([desktop studio plan](desktop-gui-and-i18n.md)), `egui`/`wgpu` composites `OverlayScene` directly on the GPU.
+  - In the GUI ([desktop GUI plan](desktop-gui-and-i18n.md)), `egui`/`wgpu` composites `OverlayScene` directly on the GPU.
   - In headless rendering ([export plan](offline-rendering-and-export.md)), `tiny-skia` + `cosmic-text` rasterize the exact same `OverlayScene` onto CPU pixel buffers.
 - **Cooperative Mid-Frame Cancellation (`z`):** Thread a shared `cancel: Arc<AtomicBool>` through `calculate_interleaved`, `btrace`, and `refine_interior_pixels` (matching `OrbitWorker`) so interrupting a heavy settled frame stops immediately instead of waiting for completion.
 - **URL Sharing & Config**:
@@ -72,16 +72,16 @@
 
 ### UI integration
 
-- Registers `Edit → Undo/Redo`, `Copy position URL`, `Autopilot`, `Cartesian Grid`, `Status`, `Telemetry HUD`, `Hide Messages`, and `Preferences` in the [desktop studio plan](desktop-gui-and-i18n.md)'s lean OS menu bar and `CommandRegistry`.
-- Extends the desktop studio plan's **`View` Inspector tab** with the **Visual Undo/Redo History Filmstrip**, thumbnail **Location Bookmarks / Favorites shelf**, Autopilot, and rotation dial; renders `OverlayScene` (Cartesian grid, expiring toast messages, status layer) via `CanvasOverlay` in `egui`/`wgpu`; and adds `src/gui/prefs_dialog.rs`.
+- Registers `Edit → Undo/Redo`, `Copy position URL`, `Autopilot`, `Cartesian Grid`, `Status`, `Telemetry HUD`, `Hide Messages`, and `Preferences` in the [desktop GUI plan](desktop-gui-and-i18n.md)'s lean OS menu bar and `CommandRegistry`.
+- Extends the desktop GUI plan's **`View` Inspector tab** with the **Visual Undo/Redo History Filmstrip**, thumbnail **Location Bookmarks / Favorites shelf**, Autopilot, and rotation dial; renders `OverlayScene` (Cartesian grid, expiring toast messages, status layer) via `CanvasOverlay` in `egui`/`wgpu`; and adds `src/gui/prefs_dialog.rs`.
 
 ## Implementation phases
 
-1. Extend the desktop studio plan's `SessionState` + `SessionController` with drag-rotate, fixed-step zoom, and cooperative mid-frame cancellation (`Arc<AtomicBool>` in `calculate_interleaved`, `btrace`, and `refine_interior_pixels`).
+1. Extend the desktop GUI plan's `SessionState` + `SessionController` with drag-rotate, fixed-step zoom, and cooperative mid-frame cancellation (`Arc<AtomicBool>` in `calculate_interleaved`, `btrace`, and `refine_interior_pixels`).
 2. Add `HistoryStack` (256-entry `Arc`-backed Undo/Redo with gesture coalescing).
 3. Implement sample-space entropy `Autopilot` tuned across Mandelbrot, Multibrots, Julia, and deep perturbation zooms.
 4. Build declarative `OverlayScene` (Cartesian grid, status, expiring toast messages, vector line & subtitle primitives) + optional `overlay-cpu` rasterizer.
-5. Add `UserConfig` (`serde` + `toml` + `directories`), position URL encoder/decoder (`url` + `arboard`), and register Undo/Redo filmstrip, bookmarks shelf, `OverlayScene`, Autopilot, and Preferences UI in the desktop studio plan's shell.
+5. Add `UserConfig` (`serde` + `toml` + `directories`), position URL encoder/decoder (`url` + `arboard`), and register Undo/Redo filmstrip, bookmarks shelf, `OverlayScene`, Autopilot, and Preferences UI in the desktop GUI plan's shell.
 
 ## Testing and verification
 

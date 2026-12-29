@@ -361,6 +361,8 @@ For how formula dispatch, 4-wide lockstep batching, 8× rollback, and separate a
 
 - [Plotting algorithms for the Mandelbrot set — Wikipedia](https://en.wikipedia.org/wiki/Plotting_algorithms_for_the_Mandelbrot_set) — Cardioid/bulb tests, periodicity detection, and distance estimation.
 - [Cycle detection — Wikipedia](https://en.wikipedia.org/wiki/Cycle_detection) — $`O(1)`$-space exponential-window cycle detection.
+- R. P. Brent (1980), *An improved Monte Carlo factorization algorithm*, BIT 20 — The cycle detection that user formulas use.
+- W. Kahan (1987), *Branch Cuts for Complex Elementary Functions, or Much Ado About Nothing's Sign Bit* — The inverse functions of user formulas.
 - [Inigo Quilez, *Distance to Fractals*](https://iquilezles.org/articles/distancefractals/) — Derivation of Hubbard–Douady potential and analytic DE.
 
 ## Arbitrary-precision arithmetic
@@ -588,6 +590,7 @@ For `ReferenceOrbit` storage, `BlaNode`/`RealBlaNode` byte layouts, `ExhaustionT
 - [Claude Heiland-Allen, *Perturbation techniques applied to the Mandelbrot set* (PDF)](https://mathr.co.uk/mandelbrot/perturbation.pdf) — Reference orbits, deltas, and glitches.
 - [Claude Heiland-Allen (2021), *Deep zoom theory and practice*](https://mathr.co.uk/blog/2021-05-14_deep_zoom_theory_and_practice.html) — Floating-point underflow and rescaling.
 - [Claude Heiland-Allen (2022), *Deep zoom theory and practice (again)*](https://mathr.co.uk/blog/2022-02-21_deep_zoom_theory_and_practice_again.html) — Zhuoran rebasing and BLA merging.
+- [Zhuoran, *Another solution to perturbation glitches*](https://fractalforums.org/fractal-mathematics-and-new-theories/28/another-solution-to-perturbation-glitches/4360/msg29835#msg29835) — The original proposal of rebasing, which also hints at BLA.
 
 ## Smooth coloring and palettes
 
@@ -639,6 +642,7 @@ For palette LUT layout, `SampleAux` allocation, `OnceLock` sRGB decoding, Lemire
 - [Inigo Quilez, *Smooth iteration count for the Mandelbrot set*](https://iquilezles.org/articles/msetsmooth/) — Practical smooth coloring notes.
 - [Björn Ottosson, *A perceptual color space for image processing (Oklab)*](https://bottosson.github.io/posts/oklab/) — Definition of Oklab and Oklch.
 - [Daniel Lemire, Owen Kaser, Nathan Kurz (2019), *Faster Remainder by Direct Computation* (arXiv:1902.01961)](https://arxiv.org/abs/1902.01961) — Division-free remainder computation.
+- [Guy Steele, Doug Lea, Christine Flood (2014), *Fast Splittable Pseudorandom Number Generators*](https://doi.org/10.1145/2714064.2660195) — SplitMix64, used in [Sebastiano Vigna's form](https://prng.di.unimi.it/splitmix64.c).
 
 ## Keyframes, zoom motion and adaptive iterations
 
@@ -699,7 +703,7 @@ Effects separate into two stages connected by a bidirectional coordinate mapping
 | **Stereogram (SIRDS)** | Sample | Single-image random-dot stereogram as in XaoS, at half resolution. Each dot copies the one a separation to its left, which depends on the palette entry, the eye distance and the size of the view. Dots without a partner get a random dark blue. Forces divisor `1` and exact analytic rotation so horizontal scanlines remain fusible. |
 | **Dynamic resolution** | Mapping + Image | Selects an interactive downsampling divisor (`1`, `2`, `4`) with bilinear upscaling. The divisor doubles when average frame time passes 1.15× the target and halves after 4 frames below 0.55×. |
 | **Antialiasing** | Sample + Resolve | `Adaptive` samples a 2×2 grid only where a pixel's color channels differ from a 4-neighbor or an interior edge crosses. `Ssaa2x2` / `Ssaa4x4` sample every pixel. Subpixels average in **linear RGB** to avoid dark fringe artifacts. |
-| **Rotation** | Mapping / Image | `ExactAnalytic` rotates coordinates directly during iteration with zero resampling blur; `FastBilinear` / Catmull-Rom `FastBicubic` evaluate an even-aligned overscanned square $\lceil \sqrt{w^2 + h^2} \rceil + 2$ and resample back. Once a script morphs the angle, the studio plays exact rotation as `FastBilinear` until the script ends, since each new angle would otherwise reset the frame. Exports are unaffected. |
+| **Rotation** | Mapping / Image | `ExactAnalytic` rotates coordinates directly during iteration with zero resampling blur; `FastBilinear` / Catmull-Rom `FastBicubic` evaluate an even-aligned overscanned square $\lceil \sqrt{w^2 + h^2} \rceil + 2$ and resample back. Once a script morphs the angle, the GUI plays exact rotation as `FastBilinear` until the script ends, since each new angle would otherwise reset the frame. Exports are unaffected. |
 | **Motion blur** | Image | Exponential temporal accumulation of the stored sRGB values, as in XaoS, with a time constant of $0.2 \cdot \text{decay} / 0.55$ seconds, clamped to 0.04–0.6 s. It snaps to the final image after 4 time constants, and resets on hard invalidation, resize, or formula/mode/plane changes. |
 
 For cache tiling, fused linear-RGB passes, skipped-filter logic, and slice validation details, see [coloring and filter fast paths](architecture.md#coloring-and-filter-fast-paths).
@@ -752,7 +756,7 @@ This keeps deep-zoom targets smoothly centered instead of flying out of view at 
 
 All animation primitives (sleeps, view/Julia/angle/line morphs, and render-completion barriers) schedule tracks on the virtual clock. Total duration estimation advances directly from event to event via `next_event_dt()` with a no-op host (skipping pixel rendering), and scrubbing to any timestamp replays deterministically from `t = 0` so the final complex view, overlays, and subtitles match real-time playback.
 
-For the `ScriptHost` trait, `BoaScriptRuntime` sandbox limits, Promise bridge, and dry-run caps, see [scripting runtime](architecture.md#scripting-runtime-and-studio-ui).
+For the `ScriptHost` trait, `BoaScriptRuntime` sandbox limits, Promise bridge, and dry-run caps, see [scripting runtime](architecture.md#scripting-runtime-and-gui).
 
 ## Thresholds and constants
 

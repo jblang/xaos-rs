@@ -2,7 +2,7 @@
 
 - **Status:** Completed
 - **XaoS references:** `src/engine/filter.cpp`, `anti.cpp`, `blur.cpp`, `edge.cpp`, `edge2.cpp`, `emboss.cpp`, `3d.cpp`, `stereogram.cpp`, `star.cpp`, `rotate.cpp`, `interlace.cpp`, `itersmall.cpp`, `palettef.cpp`
-- **Dependencies:** [Desktop studio and localization](desktop-gui-and-i18n.md) (UI expansion), [Formula engine and fractal library](formula-engine-and-fractal-library.md), [Coloring modes and palettes](coloring-modes-and-palette-system.md)
+- **Dependencies:** [Desktop GUI and localization](desktop-gui-and-i18n.md) (UI expansion), [Formula engine and fractal library](formula-engine-and-fractal-library.md), [Coloring modes and palettes](coloring-modes-and-palette-system.md)
 - **Target modules:** `src/filters/`, `src/gui/inspector/effects_stack.rs`
 - **Cargo features:** default (pure `std`), optional `simd` (`wide` or `pulp`)
 
@@ -97,13 +97,13 @@ flowchart LR
 - `src/filters/dynamic_res.rs` — Coarse-to-fine interactive scaler replacing `interlace.cpp`.
 
 Integration points:
-- `ZoomEngine` remains the pure sample producer; `FilterPipeline` wraps `render_frame` so desktop GUI ([desktop studio plan](desktop-gui-and-i18n.md)), headless export ([export plan](offline-rendering-and-export.md)), and WASM ([browser plan](../browser-platform.md)) share identical filter behavior.
+- `ZoomEngine` remains the pure sample producer; `FilterPipeline` wraps `render_frame` so desktop GUI ([desktop GUI plan](desktop-gui-and-i18n.md)), headless export ([export plan](offline-rendering-and-export.md)), and WASM ([browser plan](../browser-platform.md)) share identical filter behavior.
 - Note: When `rotate` uses exact analytic mode, `PixelEvaluator` rotates `(dx, dy)` before plane transformation; when using fast interactive mode, `ZoomEngine` renders an overscanned square frame and `rotate.rs` resamples smoothly at 60 FPS.
 
 ### UI integration
 
-- Registers filter toggle, stack reset, rotation/angle, AA, and dynamic-resolution commands in the [desktop studio plan](desktop-gui-and-i18n.md)'s `CommandRegistry`.
-- Plugs `src/gui/inspector/effects_stack.rs` into the desktop studio plan's **`Effects & Quality` Inspector tab** via `InspectorRegistry`: a Blender/Photoshop-style modifier **Effects Stack** with drag-to-reorder cards, eye-icon visibility toggles, inline sliders (Emboss light angle, Pseudo-3D elevation/height, SIRDS eye separation, Motion Blur decay, AA threshold), plus rotation and dynamic-res controls.
+- Registers filter toggle, stack reset, rotation/angle, AA, and dynamic-resolution commands in the [desktop GUI plan](desktop-gui-and-i18n.md)'s `CommandRegistry`.
+- Plugs `src/gui/inspector/effects_stack.rs` into the desktop GUI plan's **`Effects & Quality` Inspector tab** via `InspectorRegistry`: a Blender/Photoshop-style modifier **Effects Stack** with drag-to-reorder cards, eye-icon visibility toggles, inline sliders (Emboss light angle, Pseudo-3D elevation/height, SIRDS eye separation, Motion Blur decay, AA threshold), plus rotation and dynamic-res controls.
 
 ## Implementation phases
 
@@ -111,7 +111,7 @@ Integration points:
 2. Implement Rotation (both fast overscanned bilinear/bicubic and exact analytic angle) + Dynamic Resolution.
 3. Implement sample-space visual effects: Edge (1, 2, Sobel), Emboss, Starfield, Pseudo-3D, and SIRDS Stereogram.
 4. Implement image-space Motion Blur (linear-RGB EMA) and Antialiasing (adaptive edge-only + 2×2 / 4×4 SSAA).
-5. Wire `FilterPipeline` into `ZoomEngine` host loop with `WorkerPool` parallel band execution and register `effects_stack.rs` in the desktop studio plan's `Effects & Quality` tab.
+5. Wire `FilterPipeline` into `ZoomEngine` host loop with `WorkerPool` parallel band execution and register `effects_stack.rs` in the desktop GUI plan's `Effects & Quality` tab.
 
 ## Testing and verification
 

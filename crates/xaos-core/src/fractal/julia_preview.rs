@@ -15,6 +15,11 @@
 //
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
+//
+// Inspired by XaoS:
+//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/docalc.h
+//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/julia.cpp
+// XaoS is licensed under the GNU General Public License, version 2 or later.
 
 //! Fast 4-wide SIMD formula thumbnail rendering and cached live Julia preview
 //! renderer sharing a compact persistent worker pool.

@@ -2,7 +2,7 @@
 
 The outside software that xaos-rs uses directly, and why. Each crate below brings in others, which [Cargo.lock](../Cargo.lock) records with exact versions. A desktop build uses roughly 300 to 370 crates, depending on the platform.
 
-The engine, [xaos-core](../crates/xaos-core/Cargo.toml), uses only Rust's standard library, except for one crate in the browser. [xaos-headless](../crates/xaos-headless/Cargo.toml) adds scripts, export and translations, and [xaos-cli](../crates/xaos-cli/Cargo.toml) the command line. Neither uses an interface toolkit. `./dev check` enforces both rules. Everything else belongs to the application and can be left out with [Cargo features](architecture.md#cargo-features).
+The engine, [xaos-core](../crates/xaos-core/Cargo.toml), uses only Rust's standard library, except for one crate in the browser. [xaos-headless](../crates/xaos-headless/Cargo.toml) adds scripts, export, translations and the command line program, without an interface toolkit. `./dev check` enforces both rules. Everything else belongs to the application and can be left out with [Cargo features](architecture.md#cargo-features).
 
 Licenses are as each crate declares them, checked on 2026-12-26. "Or" means that users can choose.
 
@@ -10,7 +10,7 @@ Licenses are as each crate declares them, checked on 2026-12-26. "Or" means that
 
 | Crate | Used for | Where | License |
 | --- | --- | --- | --- |
-| [egui](https://github.com/emilk/egui) | The controls, panels and overlays of the studio | Desktop and browser | MIT or Apache-2.0 |
+| [egui](https://github.com/emilk/egui) | The controls, panels and overlays of the GUI | Desktop and browser | MIT or Apache-2.0 |
 | [eframe](https://github.com/emilk/egui/tree/main/crates/eframe) | The window or web page around `egui`, with input, drawing through `wgpu` or WebGL2, and screen reader support on desktop | Desktop and browser | MIT or Apache-2.0 |
 | [muda](https://github.com/tauri-apps/muda) | The menu bar at the top of the screen | macOS | Apache-2.0 or MIT |
 | [objc2, objc2-app-kit and objc2-foundation](https://github.com/madsmtm/objc2) | Setting the application icon | macOS | MIT. `objc2-app-kit`: Zlib, Apache-2.0 or MIT |
@@ -63,10 +63,10 @@ These run on a developer's computer or in CI and aren't part of the application,
 | --- | --- |
 | [Rust](https://www.rust-lang.org/) with Cargo, Clippy and rustfmt | Building, testing and checking |
 | [Python](https://www.python.org/) 3.11 or newer | The `./dev` commands and import tools, with only its standard library |
-| [Trunk](https://trunkrs.dev/) and wasm-bindgen's command-line tool | Building the browser studio |
+| [Trunk](https://trunkrs.dev/) and wasm-bindgen's command-line tool | Building the browser GUI |
 | [ffmpeg](https://ffmpeg.org/) | MP4 export, optional |
 | [checkout](https://github.com/actions/checkout), [setup-python](https://github.com/actions/setup-python) and [rust-cache](https://github.com/Swatinem/rust-cache) | GitHub Actions in CI, pinned by commit |
 
 ## Changing a dependency
 
-Update this page when a `Cargo.toml` gains or loses a crate. The [supply chain plan](plans/supply-chain-and-dependencies.md) covers known problems, which dependencies are worth their cost and how to update them.
+Update this page when a `Cargo.toml` gains or loses a crate, and say in a comment there what the crate is for. The [supply chain plan](plans/supply-chain-and-dependencies.md) covers known problems, which dependencies are worth their cost and how to update them.

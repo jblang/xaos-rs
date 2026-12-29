@@ -448,7 +448,7 @@ fn a_zoom_with_interrupted_frames_settles_without_copied_lines() {
             }
             assert!(interrupted > 0);
 
-            // The view rests. As in the studio, the slices go on until one is complete. They need
+            // The view rests. As in the GUI, the slices go on until one is complete. They need
             // some time, because a pass without any stops before its first line.
             let rect = viewport.complex_rect(width, height);
             let slice = Some(Duration::from_millis(1));

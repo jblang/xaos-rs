@@ -2,7 +2,7 @@
 
 - **Status:** Completed (native code is deferred, and step 6 of [phase 2](#phase-2-speed) waits for an x86-64 machine. Merged on 2026-12-24 with the four fixes from the [review](#review-before-merging). The [manual checks](#manual-checks-before-merging) were done by 2026-12-26)
 - **XaoS references:** `XaoS/src/sffe/*`, the SFFE section of `XaoS/src/engine/formulas.cpp`, `uih_sffeset` in `XaoS/src/ui-hlp/ui_helper.cpp`, and the [User Formulas wiki page](https://github.com/xaos-project/XaoS/wiki/User-Formulas)
-- **Dependencies:** [Desktop studio](desktop-gui-and-i18n.md), [formula engine](formula-engine-and-fractal-library.md), [coloring](coloring-modes-and-palette-system.md), [scripting](js-scripting-json-scenes-and-tutorials.md)
+- **Dependencies:** [Desktop GUI](desktop-gui-and-i18n.md), [formula engine](formula-engine-and-fractal-library.md), [coloring](coloring-modes-and-palette-system.md), [scripting](js-scripting-json-scenes-and-tutorials.md)
 - **Follow-up:** [Autodiff perturbation compiler](../autodiff-perturbation-compiler.md) holds the detailed design for phase 3. [Formula file compatibility](../formula-file-compatibility.md) covers Ultra Fractal and Fractint files
 - **Target modules:** `crates/xaos-core/src/formula_compiler/`, a new `crates/xaos-jit/`, `crates/xaos-desktop/src/gui/inspector/formula_editor.rs`
 
@@ -308,7 +308,7 @@ The four-lane escape test must treat `NaN` as escaped, because user formulas pro
 
 1. **Language:** Build the parser, checks, `FormulaIr`, optimizer, interpreter and math functions as a standalone module.
 2. **Engine and state:** Add `Formula`, the evaluator variant and the state described above, including export, thumbnails, Julia preview and orbit trace.
-3. **Studio and scripting:** Add the editor to the `Fractal` tab with two text fields, apply on Enter, and an underlined error. Add a gallery entry and command, implement and record `setUserFormula`, and update the [type declarations](../../../types/xaos.d.ts). Translate the new messages in all 29 locales. Upstream has finished translations of the parser errors in about 10 languages to start from.
+3. **GUI and scripting:** Add the editor to the `Fractal` tab with two text fields, apply on Enter, and an underlined error. Add a gallery entry and command, implement and record `setUserFormula`, and update the [type declarations](../../../types/xaos.d.ts). Translate the new messages in all 29 locales. Upstream has finished translations of the parser errors in about 10 languages to start from.
 4. **XaoS content:** Teach `tools/convert_xaos_assets.py` (since replaced by the [importer](../../../crates/xaos-core/src/xaos_files/import.rs)) about `usrform`, `usrformInit` and `(formula 'user)`, and regenerate the assets. Update the user guide, formula reference and architecture guide.
 
 **Done when** the 14 upstream examples that use custom formulas load and render, the bundled `new40` tutorial shows its formula, `setUserFormula` works, and the maintainer has tried the editor on desktop and in the browser. [Browser work](../browser-platform.md#remaining-work) can start from here.

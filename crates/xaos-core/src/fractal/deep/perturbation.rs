@@ -12,17 +12,20 @@
 // but WITHOUT ANY WARRANTY; without even the implied warranty of
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 // GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
 
 // NaN-safe bailout/rebase checks throughout this module intentionally use
 // `!(a < b)` so NaN lanes are treated as escaped/diverged rather than silently
 // continuing.
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
-//
-// You should have received a copy of the GNU General Public License
-// along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Perturbation-theory Mandelbrot evaluator with Zhuoran rebasing, automatic rescaling,
-//! BLA skipping, and deepest-pixel exhaustion tracking.
+//! Perturbation-theory Mandelbrot evaluator with Zhuoran rebasing, BLA skipping, and
+//! deepest-pixel exhaustion tracking.
+//!
+//! Uses perturbation as popularized by K. I. Martin's SuperFractalThing, and the rebasing
+//! method of Zhuoran. `docs/algorithms.md` has the references.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;

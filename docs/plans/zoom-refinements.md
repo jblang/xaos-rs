@@ -66,7 +66,7 @@ The co-maintainer's answers on items 10, 11 and 13 are welcome but don't hold up
 
 ### 1. The first deep picture can't be interrupted
 
-**Fixed 2026-12-28 on the desktop.** The maintainer tried it in the studio and found it much better. `a_first_picture_that_gives_way_is_replaced_by_a_coarse_one` in [zoom/tests.rs](../../crates/xaos-core/src/zoom/tests.rs) covers it.
+**Fixed 2026-12-28 on the desktop.** The maintainer tried it in the GUI and found it much better. `a_first_picture_that_gives_way_is_replaced_by_a_coarse_one` in [zoom/tests.rs](../../crates/xaos-core/src/zoom/tests.rs) covers it.
 
 **Problem:** after a jump to a deep view, by opening a scene or entering coordinates, a zoom had to wait for the first picture, because there was no older one to zoom from.
 
@@ -104,7 +104,7 @@ Moved to [loose end 32](loose-ends.md#32-some-points-stay-inside-although-they-e
 
 *From the [HiDPI performance plan](complete/perturbation-and-hidpi-performance.md#quadratic-skips-2026-12-23).* The largest spikes of a deep zoom were frames where the limit rises by 25%. At `2.9e-33` the whole screen was inside color, so all 1.6 million points were calculated again (179 ms after the quadratic skips, without a frame budget).
 
-**First step:** measure again with the studio's budgets. Refinement has worked in slices of 10 ms at rest since `47f1325`, so this may be gone.
+**First step:** measure again with the GUI's budgets. Refinement has worked in slices of 10 ms at rest since `47f1325`, so this may be gone.
 
 **Closed 2026-12-28:** refinement also keeps to a budget during a zoom since item 17. In a held zoom from `1e-40`, the longest frame took 14 ms, and `./dev bench zoom` found no change of the frame rate.
 
@@ -134,7 +134,7 @@ Moved to the [browser plan](browser-platform.md#zooming) on 2026-12-28, because 
 
 ### 9. Benchmarks for zooming
 
-`./dev bench zoom` runs [zoom_lag.rs](../../crates/xaos-gui/src/gui/zoom_lag.rs), which drives the studio's render worker. It reports the longest wait for a new picture in several deep zooms, the time until the picture is sharp, and the size of unfinished blocks at the cursor and overall. It takes about a minute. Before 2026-12-28, the numbers under [Finished](#finished) came from temporary programs.
+`./dev bench zoom` runs [zoom_lag.rs](../../crates/xaos-gui/src/gui/zoom_lag.rs), which drives the GUI's render worker. It reports the longest wait for a new picture in several deep zooms, the time until the picture is sharp, and the size of unfinished blocks at the cursor and overall. It takes about a minute. Before 2026-12-28, the numbers under [Finished](#finished) came from temporary programs.
 
 **Dropped 2026-12-28:** two more workloads for `--speedtest-full`. `./dev bench zoom` covers deep zooms at this size, and what they feel like says more than the average frame.
 
@@ -306,7 +306,7 @@ The complete pass takes 11–15% longer, which was worth it. In the replay of th
 
 **Changed:** a frame that can't finish its lines now gives a [third of its time](../algorithms.md#time-sliced-interior-refinement) to the refinement.
 
-**Measured** with a temporary test on the maintainer's Mac at 2560×1600, zooming in from the home view with the budgets of the studio. "Black" is the share of the picture that is black but shouldn't be. The fast zoom has 4 times the speed of a held button.
+**Measured** with a temporary test on the maintainer's Mac at 2560×1600, zooming in from the home view with the budgets of the GUI. "Black" is the share of the picture that is black but shouldn't be. The fast zoom has 4 times the speed of a held button.
 
 | To the place above | Held, before | Held, after | Fast, before | Fast, after |
 | --- | --- | --- | --- | --- |
@@ -344,7 +344,7 @@ With batches of a fixed size, the held zoom had only 2.3% black, but its frames 
 
 **Reported 2026-12-28** by the maintainer: at full screen on a 13" MacBook Air (M3), a zoom sometimes hitches, and it is really annoying when the rate teeters between 30 and 60 pictures per second. They asked for hysteresis.
 
-**Causes**, found by simulating the studio with a held button on a 60 Hz clock at 2560×1600:
+**Causes**, found by simulating the GUI with a held button on a 60 Hz clock at 2560×1600:
 
 - A frame could calculate for 20 ms, but the display refreshes every 16.7 ms. Frames of 22 ms were shown after one refresh or two, in turn.
 - Each step covered at most 1/60 s, so the zoom slowed down with the rate. XaoS uses the time that passed (`uih->mul`). This was an unintended difference.
@@ -397,7 +397,7 @@ These touch zooming but belong where they are:
 
 **Measured:** a simulated zoom of 60 frames into and out of both scenes at 894×700 pixels, with budgets of 1 s, 2 ms and 0.3 ms. Before the change, up to 549 columns and 356 rows of `Mand9` were still copies after the settled pass. In `0Rfel1` it was up to 543 columns and 354 rows, and 42 columns and 8 rows when only 10 of the 60 frames were interrupted. After it, no copies were left in any of the 24 runs. The 800×600 zoom benchmark stayed at 0.38–0.42 ms per frame zooming in and 0.34–0.36 ms zooming out, in four runs each.
 
-**Follow-up, same day:** `SessionController::step_frame` didn't move the view while the last frame was unfinished. Finishing now takes longer on slow computers, so a zoom would have stuttered: in a simulated studio loop with a budget of 1 ms, only 27 of 45 steps got through. The condition is gone, and 44 of 45 get through, as before the fix. The studio still lets at most two frames wait. `an_unfinished_frame_does_not_hold_up_the_zoom` covers it.
+**Follow-up, same day:** `SessionController::step_frame` didn't move the view while the last frame was unfinished. Finishing now takes longer on slow computers, so a zoom would have stuttered: in a simulated GUI loop with a budget of 1 ms, only 27 of 45 steps got through. The condition is gone, and 44 of 45 get through, as before the fix. The GUI still lets at most two frames wait. `an_unfinished_frame_does_not_hold_up_the_zoom` covers it.
 
 **Check:** on the computer that showed the problem, open `0Rfel1` and `Mand9`, zoom in and out for a few seconds and let go. The picture should sharpen until no doubled lines are left.
 
@@ -411,7 +411,7 @@ These touch zooming but belong where they are:
 
 **Measured:** zooms to three places at 640×480 pixels, stopping 75 times on the way in and 75 times on the way out. Before the change, all 75 stops on the way in had a limit up to 20% too low, and 43 lost detail to it, at worst 6,777 pixels (2.2%). With the change, all 75 had the right limit and none lost detail to it. On the way out the limit is too high, which hides nothing, so it stays.
 
-**Follow-up, same day:** the maintainer found that zooming again before the picture settled lagged. The settled pass refined all inside points at once, and a new zoom had to wait for it. In a simulated studio loop at 2560×1600 pixels in Seahorse Valley, the first new picture took 338 ms instead of 38 ms. The pass now works in slices of 10 ms, and it takes 39 ms. The maintainer confirmed in the studio that the lag is gone. `a_view_that_moves_during_a_refinement_is_refined_completely` checks that an interrupted refinement still reaches every point. It failed in release builds at first: after a movement too small to need new lines, the refinement never ended. That is fixed, and the test now contains such a movement.
+**Follow-up, same day:** the maintainer found that zooming again before the picture settled lagged. The settled pass refined all inside points at once, and a new zoom had to wait for it. In a simulated GUI loop at 2560×1600 pixels in Seahorse Valley, the first new picture took 338 ms instead of 38 ms. The pass now works in slices of 10 ms, and it takes 39 ms. The maintainer confirmed in the GUI that the lag is gone. `a_view_that_moves_during_a_refinement_is_refined_completely` checks that an interrupted refinement still reaches every point. It failed in release builds at first: after a movement too small to need new lines, the refinement never ended. That is fixed, and the test now contains such a movement.
 
 **Check:** with automatic iterations, zoom into the edge of the set in Seahorse Valley and let go. The iteration limit shown should rise a little when the picture settles, without a flash or a full redraw. Then zoom, let go and zoom again before the picture settles. It should respond at once.
 
@@ -427,7 +427,7 @@ These touch zooming but belong where they are:
 
 **Change:** the redraw writes to the spare sample buffer. If a newer view arrives, the engine swaps back to the old picture, and the redraw starts over the next time the view rests.
 
-**Measured:** in a simulated studio loop at 2560×1600 pixels, scrolling in bursts near that place. The longest wait for a new picture was 3.1–4.5 s before the change and 62 ms after it. With antialiasing in a zoom from the home view, it was 238–259 ms before and 42–46 ms after. The maintainer confirmed in the studio that zooming is much smoother.
+**Measured:** in a simulated GUI loop at 2560×1600 pixels, scrolling in bursts near that place. The longest wait for a new picture was 3.1–4.5 s before the change and 62 ms after it. With antialiasing in a zoom from the home view, it was 238–259 ms before and 42–46 ms after. The maintainer confirmed in the GUI that zooming is much smoother.
 
 **Check:** zoom in by scrolling to the place above, with short pauses. The picture should follow at once. Then stop. It should sharpen completely.
 
@@ -441,7 +441,7 @@ These touch zooming but belong where they are:
 
 **Measured:** in interrupted zooms, unfinished blocks were up to 2.3 times as wide as high before the change, and 1.0 times after it.
 
-**Follow-up, same day:** the maintainer then saw a cross of bigger pixels at the cursor. All lines were worth the same, but gaps at the cursor stay there while others leave the picture. Frames with a deadline now use [XaoS's order](../algorithms.md#importance-order-in-frames-with-a-deadline), which closes gaps at the cursor first. The maintainer confirmed in the studio that it looks right.
+**Follow-up, same day:** the maintainer then saw a cross of bigger pixels at the cursor. All lines were worth the same, but gaps at the cursor stay there while others leave the picture. Frames with a deadline now use [XaoS's order](../algorithms.md#importance-order-in-frames-with-a-deadline), which closes gaps at the cursor first. The maintainer confirmed in the GUI that it looks right.
 
 **Measured:** zooms of 60 frames at 1600×1000 pixels in Seahorse Valley and `Mand9`, with budgets of 1 and 4 ms, with and without auxiliary coloring. Zooming in, blocks within 40 pixels of the cursor's row and column were up to 2.3 pixels wide on average before the follow-up, and 1.0 after it. In the whole picture, their average size was at most 2.0 by 2.2 pixels.
 

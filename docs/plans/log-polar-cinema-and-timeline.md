@@ -14,7 +14,7 @@ Rendering a 4K60 deep-zoom video from span `2.5` down to `1e-250` frame-by-frame
 Combining two features built directly on `xaos-rs`'s existing `VirtualClock`, `ReferenceOrbit`, and Oklab palette engine unlocks cinema-grade workflows:
 
 1. **Log-Polar ("Exponential Map") Strip Renderer:** Computes each concentric magnification ring around a deep target **once**, then projects out thousands of anti-aliased, motion-blurred, smoothly rotating 4K60 frames in **minutes (or seconds on GPU) instead of hours**.
-2. **Bidirectional Keyframe Timeline ↔ `.js` Tour Editor:** A visual Studio dope-sheet drawer backed directly by `VirtualClock` and `BoaScriptRuntime::seek`, where UI keyframe edits rewrite clean `.js` script code and code edits live-update timeline markers.
+2. **Bidirectional Keyframe Timeline ↔ `.js` Tour Editor:** A visual GUI dope-sheet drawer backed directly by `VirtualClock` and `BoaScriptRuntime::seek`, where UI keyframe edits rewrite clean `.js` script code and code edits live-update timeline markers.
 
 ## Part A: log-polar ("exponential map") deep-zoom cinema renderer
 
@@ -46,7 +46,7 @@ c(\rho, \theta) = c^* + R_{\min}\, e^{\rho}\, (\cos\theta,\; \sin\theta)
 
 ```mermaid
 flowchart LR
-    UI["Studio Timeline Drawer (View / Angle / Julia / Palette / Subtitles)"] <-->|"tour_sync.rs (structured AST patch)"| JS[".js Tour Script Buffer"]
+    UI["GUI Timeline Drawer (View / Angle / Julia / Palette / Subtitles)"] <-->|"tour_sync.rs (structured AST patch)"| JS[".js Tour Script Buffer"]
     JS -->|"NoopScriptHost dry-run (next_event_dt)"| VC["VirtualClock Track Index + Markers"]
     VC --> UI
     UI -->|"Scrub / Playhead"| Seek["BoaScriptRuntime::seek(t)"]
@@ -64,7 +64,7 @@ flowchart LR
 
 - `crates/xaos-core/src/export/exp_map.rs` — Pure-`std` log-polar coordinate mapper, sliding `FractalSample` ring buffer, EWA/Catmull-Rom unwrapper, radial shutter-angle integrator, and trajectory segmenter.
 - `crates/xaos-core/src/scripting/tour_sync.rs` — Pure-`std` canonical keyframe span scanner and non-destructive `.js` patcher.
-- `crates/xaos-gui/src/gui/timeline_drawer.rs` — Collapsible bottom dope-sheet drawer plugged into the Studio shell (with keyframe drag, easing dropdowns, playhead scrubbing, and **"Export Cinema Video…"** button wired to the export plan).
+- `crates/xaos-gui/src/gui/timeline_drawer.rs` — Collapsible bottom dope-sheet drawer plugged into the GUI shell (with keyframe drag, easing dropdowns, playhead scrubbing, and **"Export Cinema Video…"** button wired to the export plan).
 
 ## Phased implementation roadmap
 

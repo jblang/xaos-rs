@@ -19,6 +19,9 @@
 //! Bilinear Approximation (BLA) binary trees for multi-step perturbation iteration skipping:
 //! - [`BlaTable`]: conformal complex maps with a quadratic term (`Mandel`, `Mandel3`, `Mandel4`, `Mandel5`, `Mandel6`, `Mandel9`)
 //! - [`RealBlaTable`]: non-conformal 2×2 real Jacobian maps (`Mbar`, `BurningShip` with fold-axis guards)
+//!
+//! Uses the BLA method proposed by Zhuoran and described by Claude Heiland-Allen.
+//! `docs/algorithms.md` has the references.
 
 use crate::fractal::FormulaId;
 

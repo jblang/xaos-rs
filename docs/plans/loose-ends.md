@@ -16,9 +16,9 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [5](#5-formatting-has-drifted) | Formatting has drifted | Tooling | 71 of 110 Rust files differ |
 | [6](#6-some-messages-are-english-only) | Some messages are English-only | Localization | 44 literal toast calls |
 | [7](#7-shared-links-point-to-upstreams-site) | Shared links point to upstream's site | Product decision | Moved to the browser plan |
-| [8](#8-some-shortcuts-dont-reach-the-studio) | Some shortcuts don't reach the studio | Bug | Fixed 2026-12-26, not tried on Linux or Windows |
+| [8](#8-some-shortcuts-dont-reach-the-gui) | Some shortcuts don't reach the GUI | Bug | Fixed 2026-12-26, not tried on Linux or Windows |
 | [9](#9-settled-retries-trace-formulas-that-boundary-tracing-excludes) | Settled retries trace formulas that boundary tracing excludes | Bug | Fixed 2026-12-26 |
-| [10](#10-browser-studio-details) | Browser studio details | Bugs | Moved to the browser plan |
+| [10](#10-browser-gui-details) | Browser GUI details | Bugs | Moved to the browser plan |
 | [11](#11-the-new40-tutorials-zoom-keeps-resetting) | The `new40` tutorial's zoom keeps resetting | Bug | Fixed 2026-12-23 |
 | [12](#12-tutorial-translations-bury-the-scripts) | Tutorial translations bury the scripts | Cleanup | Fixed 2026-12-23 |
 | [13](#13-stereograms-ignore-the-screens-pixel-density) | Stereograms ignore the screen's pixel density | Difference from XaoS | Read in code |
@@ -34,7 +34,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [23](#23-magnets-colors-depend-on-the-iteration-limit) | Magnet's colors depend on the iteration limit | Possible bug | Thumbnail seen by the maintainer, zoom read in code |
 | [24](#24-palette-files-of-xaos-gimp-and-fractint-dont-load) | Palette files of XaoS, GIMP and Fractint don't load | Missing format | XaoS's format tried and rejected |
 | [25](#25-a-test-depends-on-the-speed-of-the-computer) | A test depends on the speed of the computer | Tooling | Fixed 2026-12-25 |
-| [26](#26-the-browser-studio-hasnt-been-tried-since-the-code-reduction) | The browser studio hasn't been tried since the code reduction | Manual check | Done 2026-12-26 |
+| [26](#26-the-browser-gui-hasnt-been-tried-since-the-code-reduction) | The browser GUI hasn't been tried since the code reduction | Manual check | Done 2026-12-26 |
 | [27](#27-some-controls-still-move-the-view-while-a-script-runs) | Some controls still move the view while a script runs | Bug | Read in code |
 | [32](#32-some-points-stay-inside-although-they-escape) | Some points stay inside although they escape | Bug | Measured, cause unknown |
 | [33](#33-distance-estimation-is-refined-point-by-point) | Distance estimation is refined point by point | Speed | Idea |
@@ -42,7 +42,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 
 ## 1. Render-thread panics leave a frozen canvas
 
-**Fixed 2026-12-26.** The worker catches the panic, starts over with new buffers and reports the frame as ended, with the error. The studio shows "Drawing failed" with the panic message, once until a frame succeeds, and a thumbnail that fails shows it as its tooltip. The failed frame isn't repeated by itself. `a_panicking_frame_is_reported_and_the_next_one_is_drawn` covers the worker. Without the fix it waits for its frame until it times out. Nobody has seen the message in the window, because no input is known to cause a panic. The browser build can't catch panics, so it doesn't have this protection.
+**Fixed 2026-12-26.** The worker catches the panic, starts over with new buffers and reports the frame as ended, with the error. The GUI shows "Drawing failed" with the panic message, once until a frame succeeds, and a thumbnail that fails shows it as its tooltip. The failed frame isn't repeated by itself. `a_panicking_frame_is_reported_and_the_next_one_is_drawn` covers the worker. Without the fix it waits for its frame until it times out. Nobody has seen the message in the window, because no input is known to cause a panic. The browser build can't catch panics, so it doesn't have this protection.
 
 **Problem:** The [native render worker](../../crates/xaos-gui/src/gui/render_native.rs) calls `renderer.render` (line 185) without catching panics, and nothing checks whether the thread is alive. `WorkerPool` re-raises panics from its tasks on the calling thread, so a panic in any calculation should end the render thread.
 
@@ -69,7 +69,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | `render-image --scene` | Yes |
 | `--scene` ([main.rs](../../crates/xaos-gui/src/main.rs), line 136) | No, fails with a UTF-8 error |
 | Bare file argument (`main.rs`, line 156) | No, only `.xaos.json` and `.js` |
-| `render-anim --scene` ([cli.rs](../../crates/xaos-cli/src/main.rs), line 127) | No, uses the JSON loader |
+| `render-anim --scene` ([cli.rs](../../crates/xaos-headless/src/main.rs), line 127) | No, uses the JSON loader |
 
 **Suggested fix:** Move the extension check from `render-image` into one shared loader and use it everywhere. PNG reading needs the `export` feature, so builds without it should give a clear error. Update the CLI help and [user guide](../user-guide.md#offline-rendering-and-export).
 
@@ -108,7 +108,7 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 
 ## 6. Some messages are English-only
 
-[app.rs](../../crates/xaos-gui/src/gui/app.rs) has 44 toast calls with literal English text, such as "Undo" and "Save failed". They bypass `Localizer`, while the rest of the studio supports 29 languages. Some errors passed through from lower layers are also English.
+[app.rs](../../crates/xaos-gui/src/gui/app.rs) has 44 toast calls with literal English text, such as "Undo" and "Save failed". They bypass `Localizer`, while the rest of the GUI supports 29 languages. Some errors passed through from lower layers are also English.
 
 **Suggested fix:** Reuse existing keys where they fit, such as `prefs-save-failed-toast`. Add the rest to every locale, because the i18n tests require matching keys. Leave detailed error text in English and translate the sentence around it.
 
@@ -118,15 +118,15 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 
 **Moved 2026-12-26** to the [browser plan](browser-platform.md#shared-links).
 
-## 8. Some shortcuts don't reach the studio
+## 8. Some shortcuts don't reach the GUI
 
-**Fixed 2026-12-26.** With Ctrl+Shift held, the studio now takes a copy or paste event as the shortcut, unless a text field has the focus. Shift with `+` or `=` raises the iterations. Tests cover both with simulated events (`copy_and_paste_events_with_shift_reach_the_coordinate_commands` and `a_plus_typed_with_shift_raises_the_iterations`).
+**Fixed 2026-12-26.** With Ctrl+Shift held, the GUI now takes a copy or paste event as the shortcut, unless a text field has the focus. Shift with `+` or `=` raises the iterations. Tests cover both with simulated events (`copy_and_paste_events_with_shift_reach_the_coordinate_commands` and `a_plus_typed_with_shift_raises_the_iterations`).
 
 **By hand (2026-12-26):** the maintainer was asked to try Shift+`=` and Cmd+Shift+C and Cmd+Shift+V on macOS, and reported that the tests worked well.
 
 Nobody has tried Ctrl+Shift+C and Ctrl+Shift+V on Linux or Windows.
 
-**Update (2026-12-26):** `egui-winit` 0.38 sends both as ordinary key presses, so the studio no longer converts clipboard events. The code for that is gone, and the test now sends keys.
+**Update (2026-12-26):** `egui-winit` 0.38 sends both as ordinary key presses, so the GUI no longer converts clipboard events. The code for that is gone, and the test now sends keys.
 
 **Problem:** [app.rs](../../crates/xaos-gui/src/gui/app.rs) dispatches shortcuts from egui key events, and two kinds don't arrive as expected:
 
@@ -153,7 +153,7 @@ Nobody has tried Ctrl+Shift+C and Ctrl+Shift+V on Linux or Windows.
 - The traced stripe seeds the viewport's center row, while its comment describes the real axis. They match only when the view is centered on the axis.
 - `FormulaMeta.supports_btrace` says yes for 14 formulas that the eligibility test excludes, and no renderer reads it. Remove it or make it agree.
 
-## 10. Browser studio details
+## 10. Browser GUI details
 
 **Moved 2026-12-26** to the [browser plan](browser-platform.md#polish).
 
@@ -232,7 +232,7 @@ Two tests in [tiled.rs](../../crates/xaos-headless/src/export/tiled.rs) (lines 5
 
 **Fixed 2026-12-25** with `hex_rgb` in [palette/lut.rs](../../crates/xaos-core/src/palette/lut.rs), which the scene, URL, palette and script code now share. The test `a_multi_byte_palette_color_is_ignored` has the URL below.
 
-`decode_position_url` checks a custom palette's colour with `h.len() != 6`, which counts bytes, and then slices it by bytes (`&h[0..2]` in [position_url.rs](../../crates/xaos-core/src/nav/position_url.rs), line 573 at `e34a205`). A colour like `aé123` is six bytes, so the check passes and the slice cuts `é` in half, which Rust refuses with a panic. A test decoding `?x=0&y=0&span=4&palette=custom:256:a%C3%A9123:` panicked there on 2026-12-25. Pasting such a URL into the studio would crash it. The colour parser in the desktop script runtime (`boa_runtime.rs`) slices the same way.
+`decode_position_url` checks a custom palette's colour with `h.len() != 6`, which counts bytes, and then slices it by bytes (`&h[0..2]` in [position_url.rs](../../crates/xaos-core/src/nav/position_url.rs), line 573 at `e34a205`). A colour like `aé123` is six bytes, so the check passes and the slice cuts `é` in half, which Rust refuses with a panic. A test decoding `?x=0&y=0&span=4&palette=custom:256:a%C3%A9123:` panicked there on 2026-12-25. Pasting such a URL into the GUI would crash it. The colour parser in the desktop script runtime (`boa_runtime.rs`) slices the same way.
 
 **Suggested fix:** check the characters (`h.chars().all(|c| c.is_ascii_hexdigit())`) before slicing, or use the shared parser from the [code reduction](complete/core-code-reduction.md#filters-sessions-and-helpers). Add the URL above as a test.
 
@@ -244,16 +244,16 @@ Two tests in [tiled.rs](../../crates/xaos-headless/src/export/tiled.rs) (lines 5
 
 ## 22. The pointer ignores the pseudo-3D tilt
 
-With the pseudo-3D filter on, the image is drawn tilted by its elevation, but the studio converts pointer positions as if it weren't: `tools.rs`, `overlays.rs` and `app.rs` in the desktop crate apply only the rotation, with `effective_rotation_rad` about the screen centre. A click, a zoom box or an overlay would then sit on a different point from the one under the pointer. XaoS's 3D filter converts pointer positions through the tilt (`convertup` and `convertdown` in `3d.cpp`), as every XaoS filter does.
+With the pseudo-3D filter on, the image is drawn tilted by its elevation, but the GUI converts pointer positions as if it weren't: `tools.rs`, `overlays.rs` and `app.rs` in the desktop crate apply only the rotation, with `effective_rotation_rad` about the screen centre. A click, a zoom box or an overlay would then sit on a different point from the one under the pointer. XaoS's 3D filter converts pointer positions through the tilt (`convertup` and `convertdown` in `3d.cpp`), as every XaoS filter does.
 
 The core already has the port. `CoordMapping` in [filters/mod.rs](../../crates/xaos-core/src/filters/mod.rs) describes each frame's buffers, and the filter stages and the render thread use it for that. Its pointer methods are called only by tests: `screen_to_render`, `render_to_screen`, the `screen_to_complex_offset` family, `render_complex_rect`, `FilterPipeline::last_mapping`, `screen_to_fractal` and `fractal_to_screen`, `rotate::screen_to_overscan` and `overscan_to_screen`, and the field `threed_sin_elev` (lines 617 to 763 and 868 to 927, and `rotate.rs` lines 39 to 85, at commit `e34a205`). The [image filter plan](complete/image-filter-pipeline.md) wrote them so that clicks and drags stay exact under rotation and 3D, and the [development guide](../development.md) says to convert coordinates through `CoordMapping`.
 
 **Suggested fix:**
 
-1. Check in the studio, with 3D on and a steep elevation, whether a click zooms toward the point under the pointer.
+1. Check in the GUI, with 3D on and a steep elevation, whether a click zooms toward the point under the pointer.
 2. If it doesn't, write a test of a round trip from screen to complex and back with 3D on.
-3. Route the studio's pointer conversions through the pipeline's mapping. That fixes 3D and removes the studio's own rotation code. `gui/render_thread.rs` lines 296 to 299 in the desktop crate re-implement `render_complex_rect` and should call it.
-4. If the maintainer decides the studio keeps its own conversion, the pointer methods above are dead code, about 285 lines. Delete them. The [code reduction](complete/core-code-reduction.md#dead-code) kept them only for this fix.
+3. Route the GUI's pointer conversions through the pipeline's mapping. That fixes 3D and removes the GUI's own rotation code. `gui/render_thread.rs` lines 296 to 299 in the desktop crate re-implement `render_complex_rect` and should call it.
+4. If the maintainer decides the GUI keeps its own conversion, the pointer methods above are dead code, about 285 lines. Delete them. The [code reduction](complete/core-code-reduction.md#dead-code) kept them only for this fix.
 
 ## 23. Magnet's colors depend on the iteration limit
 
@@ -281,11 +281,11 @@ The maintainer wants `.gpl` and Fractint's `.map` files supported.
 
 `adaptive_solid_guessing_uses_exact_pixels_when_fast` in [zoom/tests.rs](../../crates/xaos-core/src/zoom/tests.rs) expected its first frame to take less than 5 ms, because `ZoomEngine` switches to guessing pixels above that. On 2026-12-25 it failed once while four other builds and test runs used the computer, and once alone, in the first run after another command. In 150 runs each of the current code and the code before the later part of the [code reduction](complete/core-code-reduction.md) it never failed, so nothing became slower. It then failed on Linux in the CI run of the pull request.
 
-## 26. The browser studio hasn't been tried since the code reduction
+## 26. The browser GUI hasn't been tried since the code reduction
 
 **Done 2026-12-26:** the maintainer reported that the browser checks look ok. The browser and its version weren't recorded. Further browser work is in the [browser plan](browser-platform.md#remaining-work).
 
-The [code reduction](complete/core-code-reduction.md) of 2026-12-25 changed code that only the browser runs, or that it shares: the thread pool's serial version and the reset that is spread over several frames. `./dev web-check` and `./dev web-build` pass, and sequences of frames that use the sliced reset were equal before and after. The maintainer tested the desktop studio afterwards. Nobody is recorded as having tried the browser.
+The [code reduction](complete/core-code-reduction.md) of 2026-12-25 changed code that only the browser runs, or that it shares: the thread pool's serial version and the reset that is spread over several frames. `./dev web-check` and `./dev web-build` pass, and sequences of frames that use the sliced reset were equal before and after. The maintainer tested the desktop GUI afterwards. Nobody is recorded as having tried the browser.
 
 **Check:** run `./dev web` and open the address it prints. Zoom in and out, switch the formula, resize the window and turn on a coloring such as distance estimation. The old picture should stay until the new one is complete, with no black areas or strips left behind, and the page should keep responding.
 
@@ -293,7 +293,7 @@ The [code reduction](complete/core-code-reduction.md) of 2026-12-25 changed code
 
 ## 27. Some controls still move the view while a script runs
 
-A running script controls the view. The studio ignores the mouse on the canvas and the keys for zooming, resetting and autopilot (`is_zoom_control_command` and the `input_blocked` argument in [app.rs](../../crates/xaos-gui/src/gui/app.rs)). The maintainer confirmed on 2026-12-26 that the view should be locked.
+A running script controls the view. The GUI ignores the mouse on the canvas and the keys for zooming, resetting and autopilot (`is_zoom_control_command` and the `input_blocked` argument in [app.rs](../../crates/xaos-gui/src/gui/app.rs)). The maintainer confirmed on 2026-12-26 that the view should be locked.
 
 **Problem (read in code, not tried):** these have no such check, so they change the view under the script:
 

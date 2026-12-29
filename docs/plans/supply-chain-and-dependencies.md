@@ -92,7 +92,7 @@ After the `eframe` upgrade, `paste` is left only through Boa and `ttf-parser` on
 | Replace Boa with QuickJS | At most 71 | Trades crates for a large C library. A memory bug there is worse for running scripts from strangers. The bridge and its tests would need a rewrite |
 | Make scripting optional in releases | 71 | Already possible with [Cargo features](../architecture.md#cargo-features), but tutorials and animation export need it |
 | Draw exported captions without `cosmic-text` and `tiny-skia` | 26 | Captions need Arabic, Hebrew, Hindi and Chinese shaping. Our own version would be worse |
-| Show the studio with OpenGL instead of `wgpu` | 16 | The [GPU backend](gpu-compute-backend.md) builds on `wgpu`, and Apple has deprecated OpenGL |
+| Show the GUI with OpenGL instead of `wgpu` | 16 | The [GPU backend](gpu-compute-backend.md) builds on `wgpu`, and Apple has deprecated OpenGL |
 | Parse the command line by hand | 12, of which 6 come from the change above | About 190 lines of clear declarations would become our own parser, help and error messages |
 | Replace Fluent with our own loader | 7 | The messages use only simple placeholders today, so it is possible. It means a parser of our own, and plural forms would be lost |
 | Replace `tempfile` | 4 | It writes files so that a crash never leaves half of one. That is easy to get subtly wrong on three platforms |
@@ -105,7 +105,7 @@ After the `eframe` upgrade, `paste` is left only through Boa and `ttf-parser` on
 3. **Update with care:** pin Trunk's version in `./dev web-setup`. Write the update routine in the [development guide](../development.md): after an update, look for duplicate versions with `./dev cargo tree -d --target x86_64-pc-windows-msvc`, because the `egui` upgrade left `gpu-allocator` on `windows` 0.58 while `wgpu-hal` used 0.62, and only Windows CI failed. Also update on purpose and in a commit of its own, prefer versions that have been out for a week or two, read the list of changed crates, and take security fixes at once. **Done when** the guide describes it and one update has followed it.
 4. **Upgrade Boa and `rfd`:** separately, each with its checks. **Done when** `./dev check` and `./dev smoke` pass, the maintainer has tried a tutorial and the file dialogs, and their entries are gone from `deny.toml`.
 
-5. **Upgrade `egui` (code done 2026-12-26):** move `eframe` and `egui` from 0.31 to 0.38 before more work on the [browser studio](browser-platform.md) and [touch support](mobile-touch-platform.md), so that screens aren't checked twice. **Done when** CI passes and the maintainer has checked the [items below](#testing-and-verification).
+5. **Upgrade `egui` (code done 2026-12-26):** move `eframe` and `egui` from 0.31 to 0.38 before more work on the [browser GUI](browser-platform.md) and [touch support](mobile-touch-platform.md), so that screens aren't checked twice. **Done when** CI passes and the maintainer has checked the [items below](#testing-and-verification).
 
 Of what remains, phase 1 has the most value, because it keeps working after everyone has forgotten this plan.
 
@@ -113,7 +113,7 @@ Of what remains, phase 1 has the most value, because it keeps working after ever
 
 **Yes for the desktop.** Reviewed on 2026-12-26 at the maintainer's request.
 
-- **It suits the studio:** a live picture with custom overlays, a gradient editor and dense controls. About 840 lines in 23 files use it directly, and most interaction is checked by hand, so replacing it would be expensive.
+- **It suits the GUI:** a live picture with custom overlays, a gradient editor and dense controls. About 840 lines in 23 files use it directly, and most interaction is checked by hand, so replacing it would be expensive.
 - **Slint** is the strongest rival on desktop. Its documentation advises against general web applications and says screen readers don't work there. Its open-source license is GPL version 3 only, which would then apply to the binaries.
 - **iced** doesn't finish right-to-left text, and its accessibility looks early.
 - **Tauri** gives normal web text and accessibility, but means a new interface, and each frame has to reach a web view.
@@ -138,7 +138,7 @@ Of what remains, phase 1 has the most value, because it keeps working after ever
 ### Results so far
 
 - **2026-12-26:** measured the choices above and tried the four small changes together on macOS.
-- **2026-12-26, phases 2 and 5:** made both changes. Three differences would have compiled without an error. eframe's clipboard support became an option of its own, menus now close when a text field in them is clicked, and `egui` offers only smoothed scrolling. The studio enables the first and keeps its old behavior for the others, with tests. The studio also stops updating while its window is hidden, so a script pauses there.
+- **2026-12-26, phases 2 and 5:** made both changes. Three differences would have compiled without an error. eframe's clipboard support became an option of its own, menus now close when a text field in them is clicked, and `egui` offers only smoothed scrolling. The GUI enables the first and keeps its old behavior for the others, with tests. The GUI also stops updating while its window is hidden, so a script pauses there.
 
 Crates in a build, counted with `cargo tree` in the same way before and after. These include the project's own three:
 

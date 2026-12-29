@@ -2,7 +2,7 @@
 
 - **Status:** Completed (see [implementation notes](#implementation-notes))
 - **XaoS references:** `src/ui-hlp/render.cpp`, `src/ui/image_qt.cpp`, `src/ui-hlp/menu.cpp` (`Save as PNG`, `Render`, `Render Image`)
-- **Dependencies:** [Desktop studio and localization](desktop-gui-and-i18n.md) (UI expansion), [Image filter pipeline](image-filter-pipeline.md), [Navigation, autopilot and history](navigation-autopilot-and-history.md), [Scripting, scenes and tutorials](js-scripting-json-scenes-and-tutorials.md)
+- **Dependencies:** [Desktop GUI and localization](desktop-gui-and-i18n.md) (UI expansion), [Image filter pipeline](image-filter-pipeline.md), [Navigation, autopilot and history](navigation-autopilot-and-history.md), [Scripting, scenes and tutorials](js-scripting-json-scenes-and-tutorials.md)
 - **Target modules:** `src/export/`, `src/gui/inspector/export_section.rs`
 - **Cargo features:** `export` (`png`, `overlay-cpu`), optional `hdr` (`exr`), optional `extra-formats` (`image` with `webp`), `cli` (`clap`)
 
@@ -24,7 +24,7 @@ XaoS supports saving the current frame as PNG and offline rendering of `.xaf` an
 
 ## Modernized design and improvements
 
-- **Reproducible PNG Metadata (`tEXt` / `zTXt`)**: Every exported PNG embeds the exact `.xaos.json` scene (including full `BigFixed` coordinates!) in a `xaos-json` metadata chunk. Dragging any exported PNG back into `xaos-rs` ([desktop studio plan](desktop-gui-and-i18n.md)) restores the exact fractal and lets you keep zooming.
+- **Reproducible PNG Metadata (`tEXt` / `zTXt`)**: Every exported PNG embeds the exact `.xaos.json` scene (including full `BigFixed` coordinates!) in a `xaos-json` metadata chunk. Dragging any exported PNG back into `xaos-rs` ([desktop GUI plan](desktop-gui-and-i18n.md)) restores the exact fractal and lets you keep zooming.
 - **Tiled High-Resolution Renderer (8K / 16K+)**:
   - **Filter-aware tiling geometry:** Small halo-padded tiles (e.g., 1024×1024) work for local filters (`Edge`, `Emboss`, `AA`). Global-dependency projections use strip geometry: **full-height vertical strips** for `Pseudo-3D` (column projection) and **full-width horizontal strips** for `SIRDS Stereogram` (row constraints).
   - **Shared `ReferenceOrbit`**: In deep-zoom perturbation mode, computes the reference orbit (and `BlaTable`) **once** and shares it read-only across all tiles!
@@ -59,15 +59,15 @@ XaoS supports saving the current frame as PNG and offline rendering of `.xaf` an
 
 ### UI integration
 
-- Registers `File → Export Image…`, `Export Animation…`, and quick `Save PNG` in the [desktop studio plan](desktop-gui-and-i18n.md)'s lean OS menu bar and `CommandRegistry`, plus PNG metadata import in `DropHandler`.
-- Plugs `src/gui/inspector/export_section.rs` into the desktop studio plan's **`Animate & Export` Inspector tab** via `InspectorRegistry` (resolution/AA/FPS/video settings, live progress bar, cancel button wired to `ExportProgress`) and adds a **live aspect-ratio crop overlay** via `CanvasOverlay`.
+- Registers `File → Export Image…`, `Export Animation…`, and quick `Save PNG` in the [desktop GUI plan](desktop-gui-and-i18n.md)'s lean OS menu bar and `CommandRegistry`, plus PNG metadata import in `DropHandler`.
+- Plugs `src/gui/inspector/export_section.rs` into the desktop GUI plan's **`Animate & Export` Inspector tab** via `InspectorRegistry` (resolution/AA/FPS/video settings, live progress bar, cancel button wired to `ExportProgress`) and adds a **live aspect-ratio crop overlay** via `CanvasOverlay`.
 
 ## Implementation phases
 
 1. Single-frame PNG export with `xaos-json` `zTXt` metadata embedding and `read_scene_from_png` import.
 2. Tiled high-resolution renderer with filter halo padding and shared `ReferenceOrbit` + streaming PNG writer.
 3. Headless `.js` animation renderer driven by `ScriptRuntime::tick(1.0 / fps)` + `overlay-cpu` compositing + state-hash deduplication + `--resume` manifest.
-4. Optional `ffmpeg` video pipe, `exr` HDR output, `clap` CLI subcommands (`render-image`, `render-anim`), and `export_section.rs` + live crop overlay + PNG drag-and-drop registration in the desktop studio plan's `Animate & Export` tab.
+4. Optional `ffmpeg` video pipe, `exr` HDR output, `clap` CLI subcommands (`render-image`, `render-anim`), and `export_section.rs` + live crop overlay + PNG drag-and-drop registration in the desktop GUI plan's `Animate & Export` tab.
 
 ## Testing and verification
 

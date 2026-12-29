@@ -1,6 +1,6 @@
 # Architecture
 
-How `xaos-rs` works: crate boundaries, the module map, data layouts, threads, optimizations, scripting, the studio, export, limits and Cargo features.
+How `xaos-rs` works: crate boundaries, the module map, data layouts, threads, optimizations, scripting, the GUI, export, limits and Cargo features.
 
 | For | Read |
 | --- | --- |
@@ -17,21 +17,22 @@ How `xaos-rs` works: crate boundaries, the module map, data layouts, threads, op
 - [Data structures and memory layouts](#data-structures-and-memory-layouts)
 - [Threads and rendering lifecycle](#threads-and-rendering-lifecycle)
 - [Performance optimizations](#performance-optimizations)
-- [Scripting runtime and studio UI](#scripting-runtime-and-studio-ui)
+- [Scripting runtime and GUI](#scripting-runtime-and-gui)
 - [Offline rendering and export](#offline-rendering-and-export)
 - [Limits and Cargo features](#limits-and-cargo-features)
 
 ## Workspace boundaries and invariants
 
-The repository is a five-crate Rust workspace. All rendering and image processing run on the CPU; `eframe`/`egui` displays the completed RGBA texture and Studio UI through `wgpu` on desktop and WebGL2 in the initial browser frontend.
+The repository is a four-crate Rust workspace. All rendering and image processing run on the CPU; `eframe`/`egui` displays the completed RGBA texture and GUI through `wgpu` on desktop and WebGL2 in the initial browser frontend.
+
+The crates form layers, listed here from the bottom up. Each may use any layer below it, and none may use one above it. Put new code in the lowest layer that has what it needs, so that scripts, export and the command line can use it without the GUI.
 
 | Crate | Owns | Dependencies |
 | --- | --- | --- |
 | `xaos-core` | Fractal evaluation (32 formulas, 7 planes), DP zoom reuse, boundary tracing, arbitrary-precision math, perturbation/BLA, palettes, sample/image filters, session/navigation/autopilot state, JSON scene I/O, declarative overlays, and runtime-independent scripting abstractions. | Rust `std` only on native targets; target-specific `web-time` on WASM. |
-| `xaos-headless` | Everything that needs no window: the sandboxed JavaScript runtime and script API, image and animation export, file loading, translations, tutorials, bundled scenes and the speed test. | `xaos-core` and optional `boa_engine`, `fluent-bundle`/`unic-langid`/`sys-locale` and [export crates](#cargo-features). No interface toolkit, which `./dev check` verifies. |
-| `xaos-cli` | The `xaos-cli` command line program: options, progress and printed results. | `xaos-core`, `xaos-headless` and `clap`. |
-| `xaos-gui` | The `xaos-rs` executable: the `eframe`/`egui` studio, background render thread, command/inspector/overlay/drop registries, dialogs and clipboard. | `xaos-core`, `xaos-headless`, and optional `eframe`/`egui`, `rfd`, `arboard`, and `muda` and `objc2` (macOS). |
-| `xaos-web` | Browser entry point, Trunk packaging, and the shared studio with cooperative single-threaded rendering. | `xaos-core`, `xaos-gui` with only `gui`, `eframe`/WebGL2, and `wasm-bindgen`/`web-sys`. |
+| `xaos-headless` | Everything that needs no window: the sandboxed JavaScript runtime and script API, image and animation export, file loading, translations, tutorials, bundled scenes and the speed test. Also the `xaos-cli` command line program. | `xaos-core` and optional `clap`, `boa_engine`, `fluent-bundle`/`unic-langid`/`sys-locale` and [export crates](#cargo-features). No interface toolkit, which `./dev check` verifies. |
+| `xaos-gui` | The `xaos-rs` executable: the `eframe`/`egui` GUI, background render thread, command/inspector/overlay/drop registries, dialogs and clipboard. | `xaos-core`, `xaos-headless`, and optional `eframe`/`egui`, `rfd`, `arboard`, and `muda` and `objc2` (macOS). |
+| `xaos-web` | Browser entry point, Trunk packaging, and the shared GUI with cooperative single-threaded rendering. | `xaos-core`, `xaos-gui` with only `gui`, `eframe`/WebGL2, and `wasm-bindgen`/`web-sys`. |
 
 Four architectural invariants govern the codebase:
 
@@ -176,6 +177,7 @@ The [plan](plans/complete/user-formula-compiler.md) covers native code and faste
 
 | Path | Responsibility |
 | --- | --- |
+| [main.rs](../crates/xaos-headless/src/main.rs) | The `xaos-cli` program: `render-image`, `render-anim`, `convert`, `eval` and `speedtest`. |
 | [scripting/mod.rs](../crates/xaos-headless/src/scripting/mod.rs) | Selects `ScriptRuntime`: Boa, or a stand-in in browsers and without the `scripting` feature. |
 | [scripting/boa.rs](../crates/xaos-headless/src/scripting/boa.rs) | Embedded `boa_engine` ES2023+ runtime, sandbox limits, isolated REPL context, Promise bridge, dry-run duration estimator, and deterministic `seek`. |
 | [scripting/boa/api.rs](../crates/xaos-headless/src/scripting/boa/api.rs) | The declared script API: checks arguments, then changes the scene or schedules a morph. |
@@ -201,12 +203,6 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | [export/video.rs](../crates/xaos-headless/src/export/video.rs) | Pipes RGBA frames to ffmpeg and checks encoder completion. |
 | [Integration tests](../crates/xaos-headless/tests/export.rs) | Checks metadata, seams, overlays, timing, cancellation and deterministic resume. |
 
-### `crates/xaos-cli/`
-
-| Path | Responsibility |
-| --- | --- |
-| [src/main.rs](../crates/xaos-cli/src/main.rs) | `render-image`, `render-anim`, `convert`, `eval` and `speedtest`. |
-
 ### `crates/xaos-gui/src/`
 
 #### Entry and commands
@@ -217,7 +213,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | [lib.rs](../crates/xaos-gui/src/lib.rs) | Library root, used by the browser and `render_icon`. |
 | [commands.rs](../crates/xaos-gui/src/commands.rs) | `Command`, `CommandSpec`, shortcut metadata, platform-specific command registries and dispatch. |
 
-#### Studio shell (`gui/`) and Inspector (`gui/inspector/`)
+#### GUI shell (`gui/`) and Inspector (`gui/inspector/`)
 
 | Path | Responsibility |
 | --- | --- |
@@ -236,7 +232,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | [gui/menus.rs](../crates/xaos-gui/src/gui/menus.rs) | Native macOS menus, the egui menu bar on other platforms, and the Command Palette, all built from the command registry. |
 | [gui/js_console.rs](../crates/xaos-gui/src/gui/js_console.rs) | Interactive JavaScript REPL console backed by an isolated Boa context. |
 | [gui/prefs_dialog.rs](../crates/xaos-gui/src/gui/prefs_dialog.rs) | Preferences dialog: navigation, autopilot speed, HUD, grid, messages, theme and locale. |
-| [gui/theme.rs](../crates/xaos-gui/src/gui/theme.rs) | Studio UI color tokens, spacing, and typography styling. |
+| [gui/theme.rs](../crates/xaos-gui/src/gui/theme.rs) | GUI color tokens, spacing, and typography styling. |
 | [gui/platform.rs](../crates/xaos-gui/src/gui/platform.rs) | File dialogs, clipboard and the macOS Dock icon. The browser versions report that these are unavailable. |
 | [gui/inspector/mod.rs](../crates/xaos-gui/src/gui/inspector/mod.rs) | Inspector panel host registering the built-in sections. The browser omits Export. |
 | [gui/inspector/view_section.rs](../crates/xaos-gui/src/gui/inspector/view_section.rs) | Coordinates, span, zoom, rotation, and viewport controls. |
@@ -250,7 +246,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | [gui/inspector/scene_gallery.rs](../crates/xaos-gui/src/gui/inspector/scene_gallery.rs) | Shared borderless cards, thumbnail cache and background thumbnail `RenderWorker` for Examples and Bookmarks. |
 | [gui/inspector/examples_section.rs](../crates/xaos-gui/src/gui/inspector/examples_section.rs) | Searchable gallery of bundled scenes. |
 | [gui/inspector/export_section.rs](../crates/xaos-gui/src/gui/inspector/export_section.rs) | JavaScript session recorder, script controls, and background offline image/animation export settings. |
-| [gui/inspector/export_crop.rs](../crates/xaos-gui/src/gui/inspector/export_crop.rs) | Previews export framing on the studio canvas. |
+| [gui/inspector/export_crop.rs](../crates/xaos-gui/src/gui/inspector/export_crop.rs) | Previews export framing on the GUI canvas. |
 
 ### `crates/xaos-web/`
 
@@ -334,7 +330,7 @@ When the active `ColoringSpec` needs only `FractalSample`, `curr_aux` and `prev_
 
 - **`SessionController` & `SessionState`:** `SessionState` is the cloneable exploration state: formula, mode, plane, viewport, calculation, palette, filters and navigation settings. `SessionController` owns it together with `SessionDirtyFlags`, `Autopilot`, `ZoomKinematics`, and an `Arc`-backed `HistoryStack` (up to 256 snapshots with continuous-gesture coalescing). The [development guide](development.md#session-state-reaches-several-places) lists every place that must know about a new field.
 - **Persistence & URLs:** `UserConfig` and `Bookmark` persist via a zero-dependency TOML-subset serializer in `nav/config.rs`; `nav/position_url.rs` encodes/decodes shareable position URLs. `SceneFile` holds every setting that affects the image, as JSON with decimal-string `BigFixed` coordinates. `scene/json.rs` is a zero-dependency recursive-descent parser with `MAX_JSON_DEPTH = 128`. Decoding checks the whole dictionary against a copy of the current state, then `SessionController::apply_scene` replaces the state in one undo step and recalculates only what changed.
-- **`OverlayScene`:** Backend-independent description of what to draw over the fractal: `GridOverlay` (capped at `MAX_GRID_LINES_PER_AXIS = 64`), `lines: Vec<LineItem>`, `subtitles: Vec<TextItem>` with one slot each for top, center and bottom, `ToastQueue` (capped at `MAX_TOASTS = 6`), and flags for the status display, hidden messages and a blanked screen. `OverlayPoint` positions items as `Screen`, `Scaled`, `Window` or `BigFixed`-anchored `Complex`. The studio paints it in `gui/overlays.rs` and export in `export/overlay.rs`. The orbit inspector and Julia Explorer are separate studio overlays, not part of this scene.
+- **`OverlayScene`:** Backend-independent description of what to draw over the fractal: `GridOverlay` (capped at `MAX_GRID_LINES_PER_AXIS = 64`), `lines: Vec<LineItem>`, `subtitles: Vec<TextItem>` with one slot each for top, center and bottom, `ToastQueue` (capped at `MAX_TOASTS = 6`), and flags for the status display, hidden messages and a blanked screen. `OverlayPoint` positions items as `Screen`, `Scaled`, `Window` or `BigFixed`-anchored `Complex`. The GUI paints it in `gui/overlays.rs` and export in `export/overlay.rs`. The orbit inspector and Julia Explorer are separate GUI overlays, not part of this scene.
 
 ## Threads and rendering lifecycle
 
@@ -386,7 +382,7 @@ These steps describe desktop rendering. [Differences in the browser](#browser-di
 7. **Publish & recycle buffers.** The worker swaps the latest `CompletedFrame` into the mailbox and calls `egui::Context::request_repaint`. The UI uploads the texture, updates HUD telemetry and autopilot state, and returns the previous buffer through `recycle_rgba` to avoid per-frame allocations.
 8. **Schedule settled continuation.** If a pass was interactive, incomplete, downsampled, or has pending orbit, interior-refinement, or motion-blur work, the worker schedules another pass. Any new `RenderRequest` supersedes it, and an interrupted frame is not continued. Unbudgeted settled passes wait for `INTERACTIVE_SETTLE_DELAY` (`45 ms`) of input idle so continuous zoom does not stall, while incomplete interactive refinements stay budgeted. The first of them gives the next zoom step half a refresh to arrive. A zoom step also stops a settled pass that antialiases or redraws a finished picture, or draws the first one (`zoom_waiting`).
 
-The worker catches a panic during a frame, replaces its `RenderState` and reports the frame as ended with an `error`, which the studio shows as a message. It doesn't repeat that frame.
+The worker catches a panic during a frame, replaces its `RenderState` and reports the frame as ended with an `error`, which the GUI shows as a message. It doesn't repeat that frame.
 
 ### Frame pacing
 
@@ -462,7 +458,7 @@ Kernels that return orbit state or distance estimates are separate functions, in
 - **Zero-copy identity filter passthrough:** When no filters are active and `mapping.is_identity_image_stage()` is true, `FilterPipeline::passthrough_if_identity` skips copying `engine.pixels()` through `out_pixels` so RGBA8 packing reads directly from `engine.pixels()`.
 - **Filter fast paths:** Single-pass fused `MotionBlurFilter` (`par_zip_chunks_mut`), precomputed per-column X weights/indices in `DynamicRes`, and automatic skipping of wasted `Antialias`/`Edge`/`Emboss` passes whenever `Stereogram` or `Starfield` overwrite pixels from samples. Emboss and the XaoS edge modes also skip `Antialias`.
 
-## Scripting runtime and studio UI
+## Scripting runtime and GUI
 
 ### Scripting layers
 
@@ -471,7 +467,7 @@ Kernels that return orbit state or distance estimates are separate functions, in
    - `VirtualClock` stores concurrent `MorphTrack` entries (`Sleep`, `ViewMorph`, `JuliaMorph`, `AngleMorph`, `LineMorph`, `WaitComplete`) in an arena, returning `WaitHandle` tokens so animations are frame-rate-independent and scrubbable.
    - `SessionRecorder` turns the changes between frames into a replayable script: a `setScene` with every setting, then changed settings and morphs.
 2. **Embedded Boa runtime (`crates/xaos-headless/src/scripting/`):**
-   - Takes the locale as text, and looks up translations and tutorials in `xaos-headless`, so it doesn't depend on the studio.
+   - Takes the locale as text, and looks up translations and tutorials in `xaos-headless`, so it doesn't depend on the GUI.
    - Runs ES2023+ JavaScript inside `boa_engine` with loop-iteration, recursion, and stack sandbox limits.
    - Maintains isolated contexts and bridges (`script_ctx`/`bridge` for tutorials and scripts vs `repl_ctx`/`repl_bridge` for the interactive JS console).
    - Maps `VirtualClock` `WaitHandle` tokens to Boa `JsPromise` `ResolvingFunctions` so `await` and `Promise.all([...])` work natively.
@@ -492,13 +488,13 @@ Kernels that return orbit state or distance estimates are separate functions, in
 
 ## Offline rendering and export
 
-Export renders at any size without the interactive engine. It shares `SessionController`, the formula and perturbation evaluators, palettes and filters with the studio, but evaluates every output pixel itself. It never uses `ZoomEngine`, solid guessing, boundary tracing or dynamic resolution. See the [user guide](user-guide.md#offline-rendering-and-export) for options.
+Export renders at any size without the interactive engine. It shares `SessionController`, the formula and perturbation evaluators, palettes and filters with the GUI, but evaluates every output pixel itself. It never uses `ZoomEngine`, solid guessing, boundary tracing or dynamic resolution. See the [user guide](user-guide.md#offline-rendering-and-export) for options.
 
 ```mermaid
 flowchart LR
     CLI["export/cli.rs"] --> Image["export_image"]
     CLI --> Anim["export_animation"]
-    GUI["Studio export thread"] --> Image
+    GUI["GUI export thread"] --> Image
     GUI --> Anim
     Anim -->|"scene per frame"| Tiled["TiledRenderer"]
     Image --> Tiled
@@ -509,7 +505,7 @@ flowchart LR
 
 ### Entry points and threads
 
-`xaos-cli` runs `render-image` and `render-anim` on its main thread, without a display. The studio copies the current scene and overlays to a dedicated `xaos-export` thread, so exploring continues during a render. Both report through `ExportProgress` and stop on a shared `AtomicBool`. The studio catches a panic in that thread and shows it as a failed export.
+`xaos-cli` runs `render-image` and `render-anim` on its main thread, without a display. The GUI copies the current scene and overlays to a dedicated `xaos-export` thread, so exploring continues during a render. Both report through `ExportProgress` and stop on a shared `AtomicBool`. The GUI catches a panic in that thread and shows it as a failed export.
 
 ### Still images
 
@@ -543,7 +539,7 @@ Video frames go to ffmpeg through a pipe, never through a shell or intermediate 
 
 ### Overlays
 
-`CpuOverlay` draws lines, grids and subtitles with `tiny-skia` and `cosmic-text`, and handles a blanked screen. It paints one band at a time and must match a full-frame paint exactly. Subtitles scale with output size and follow the studio's panel style. Notifications are not exported.
+`CpuOverlay` draws lines, grids and subtitles with `tiny-skia` and `cosmic-text`, and handles a blanked screen. It paints one band at a time and must match a full-frame paint exactly. Subtitles scale with output size and follow the GUI's panel style. Notifications are not exported.
 
 ### Partial output
 
@@ -586,12 +582,13 @@ Native `xaos-core` uses only `std`. WASM builds use `web-time` in the core and b
 | --- | --- | --- | --- |
 | `gui` | `xaos-gui` | Yes | `eframe`/`egui` with `wgpu` and AccessKit for screen readers, `muda` native menus on macOS, and `rfd` file dialogs. |
 | `clipboard` | `xaos-gui` | Yes | `arboard` clipboard integration. |
+| `cli` | `xaos-headless` | Yes | The `xaos-cli` program and `clap`. Turns on `scripting` and `export`. |
 | `i18n` | `xaos-headless` | Yes | `fluent-bundle`, `unic-langid`, and `sys-locale`. |
 | `scripting` | `xaos-headless` | Yes | Boa, except in browsers. |
 | `export` | `xaos-headless` | Yes | Tiled/streaming PNG, embedded scenes, tiny-skia and cosmic-text overlays, resumable animation, and ffmpeg piping. |
 | `hdr` | `xaos-headless` | No | Linear-float EXR converted from engine display colors. |
 | `extra-formats` | `xaos-headless` | No | Lossless WebP image output. |
 
-`xaos-gui` passes on every feature of `xaos-headless`, and `xaos-cli` passes on the last two.
+`xaos-gui` passes on every feature of `xaos-headless` except `cli`.
 
 `./dev check` builds each supported combination. See [Choose checks](development.md#choose-checks).

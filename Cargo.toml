@@ -1,13 +1,16 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/xaos-cli",
+    # The engine: math, zooming, rendering, scenes and session state.
     "crates/xaos-core",
-    "crates/xaos-gui",
+    # Scripts, export, files and translations, and the command line program, xaos-cli.
     "crates/xaos-headless",
+    # The GUI, xaos-rs.
+    "crates/xaos-gui",
+    # Starts the GUI in a web page.
     "crates/xaos-web",
 ]
-# Plain `cargo run` opens the studio.
+# Plain `cargo run` opens the GUI.
 default-members = ["crates/xaos-gui"]
 
 [workspace.package]

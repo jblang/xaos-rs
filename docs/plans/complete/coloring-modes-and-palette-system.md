@@ -2,7 +2,7 @@
 
 - **Status:** Completed
 - **XaoS references:** `src/engine/formulas.cpp` (`incolorname`, `outcolorname`, `tcolorname`), `docalc.h`, `src/util/palette.cpp`
-- **Dependencies:** [Desktop studio and localization](desktop-gui-and-i18n.md) (UI expansion), [Formula engine and fractal library](formula-engine-and-fractal-library.md) (`FractalSpec`, `FormulaKernel`)
+- **Dependencies:** [Desktop GUI and localization](desktop-gui-and-i18n.md) (UI expansion), [Formula engine and fractal library](formula-engine-and-fractal-library.md) (`FractalSpec`, `FormulaKernel`)
 - **Target modules:** `crates/xaos-core/src/palette/`, `crates/xaos-desktop/src/gui/inspector/color_editor.rs`
 - **Cargo features:** default (pure `std`), optional `config` (`serde`, `toml`) for palette file I/O
 
@@ -64,8 +64,8 @@ Integration points:
 
 ### UI integration
 
-- Registers incoloring, outcoloring, truecolor, distance estimation, and palette generator/shift/reverse-cycle commands in the [desktop studio plan](desktop-gui-and-i18n.md)'s `CommandRegistry`.
-- Replaces the desktop studio plan's `color_basic.rs` inside the **`Color` Inspector tab** with an Ultra Fractal-style visual Gradient Editor (`src/gui/inspector/color_editor.rs`): draggable stops, midpoints, RGB/Oklch picker, density/repeat/offset sliders, procedural seed dice, cycling speed/direction, swatch presets, and palette load/save.
+- Registers incoloring, outcoloring, truecolor, distance estimation, and palette generator/shift/reverse-cycle commands in the [desktop GUI plan](desktop-gui-and-i18n.md)'s `CommandRegistry`.
+- Replaces the desktop GUI plan's `color_basic.rs` inside the **`Color` Inspector tab** with an Ultra Fractal-style visual Gradient Editor (`src/gui/inspector/color_editor.rs`): draggable stops, midpoints, RGB/Oklch picker, density/repeat/offset sliders, procedural seed dice, cycling speed/direction, swatch presets, and palette load/save.
 
 ## Implementation phases
 
@@ -73,7 +73,7 @@ Integration points:
 2. Add XaoS procedural palette generators (algorithms 0/1/2) + modern Oklch harmonic generator + 31-stop custom palette import/export.
 3. Add optional `SampleAux` SoA buffer wired through `ZoomEngine` copy/symmetry/keyframe paths (zero cost when disabled).
 4. Implement all 12 outcoloring modes, 11 incoloring modes, and 14 truecolor transfer modes.
-5. Add analytic Distance Estimation (DE) tracking for Mandelbrot, Multibrots, and Julia sets, and upgrade the desktop studio plan's `Color` tab to `color_editor.rs` with coloring commands in `CommandRegistry`.
+5. Add analytic Distance Estimation (DE) tracking for Mandelbrot, Multibrots, and Julia sets, and upgrade the desktop GUI plan's `Color` tab to `color_editor.rs` with coloring commands in `CommandRegistry`.
 
 ## Testing and verification
 

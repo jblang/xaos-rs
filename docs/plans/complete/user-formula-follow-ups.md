@@ -225,7 +225,7 @@ Rough sizes from the second agent.
 
 - **`Formula::meta` scans the formula on every call.** For a user formula it calls `supports_periodicity` (`formula_compiler/mod.rs`, line 167), which walks the operations three times. The history list, the gallery and the heads-up display call `meta` every frame for a name. Compute the answer once in `UserFormula::compile` and store it, as `mirrors` and `deep_zoom` already are.
 - **The remembered formula is lost on restart.** It isn't in the preferences. Replaced by [saved user formulas](#saved-user-formulas).
-- **`selectFormula` in scripts always resets the bailout,** and the studio does so only with smooth coloring. `main` behaves the same for built-in formulas, so this is recorded and not a task.
+- **`selectFormula` in scripts always resets the bailout,** and the GUI does so only with smooth coloring. `main` behaves the same for built-in formulas, so this is recorded and not a task.
 
 **Results (2026-12-25):** `UserFormula::compile` stores `periodicity`, so `meta` no longer walks the operations.
 

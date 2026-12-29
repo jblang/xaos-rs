@@ -12,12 +12,12 @@
 // but WITHOUT ANY WARRANTY; without even the implied warranty of
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 // GNU General Public License for more details.
-
-// NaN-safe bailout checks intentionally use `!(a < b)` so NaN orbits terminate.
-#![allow(clippy::neg_cmp_op_on_partial_ord)]
 //
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
+
+// NaN-safe bailout checks intentionally use `!(a < b)` so NaN orbits terminate.
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
 
 //! Arbitrary-precision reference orbits and ground-truth evaluation helpers for
 //! `Mandel`, `Mandel3..9`, `Mbar`, and `BurningShip` in both Parameter and Julia modes.

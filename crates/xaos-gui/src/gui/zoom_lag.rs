@@ -139,7 +139,7 @@ impl Studio {
         longest.as_secs_f64() * 1000.0
     }
 
-    /// Zooms with a held button for `ticks` refreshes, as the studio does. Returns how often per
+    /// Zooms with a held button for `ticks` refreshes, as the GUI does. Returns how often per
     /// second a picture stayed longer or shorter than the one before, and the speed of the zoom
     /// compared with what it should be.
     fn hold(&mut self, zoom_in: bool, ticks: u32) -> (f64, f64) {

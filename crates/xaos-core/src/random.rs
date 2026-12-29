@@ -17,6 +17,9 @@
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
 //! Pseudorandom numbers that are the same everywhere.
+//!
+//! Uses SplitMix64 by Guy Steele, Doug Lea and Christine Flood, in the form published by
+//! Sebastiano Vigna: <https://prng.di.unimi.it/splitmix64.c>
 
 /// The output function of SplitMix64.
 #[inline(always)]

@@ -3,16 +3,6 @@
 // xaos-rs — real-time interactive fractal zoomer
 // Copyright (C) 2026 J.B. Langston
 //
-// Partly ported from XaoS, with changes:
-//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/formulas.cpp
-//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/docalc.h
-// The original says:
-//   XaoS, a fast portable realtime fractal zoomer
-//   Copyright (C) 1996,1997 by
-//     Jan Hubicka          (hubicka@paru.cas.cz)
-//     Thomas Marsh         (tmarsh@austin.ibm.com)
-// Thanks to everyone who worked on XaoS. See CREDITS.md.
-//
 // This program is free software; you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
 // the Free Software Foundation; either version 2 of the License, or
@@ -22,13 +12,24 @@
 // but WITHOUT ANY WARRANTY; without even the implied warranty of
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 // GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+//
+// Partly ported from XaoS, with changes:
+//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/formulas.cpp
+//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/docalc.h
+//
+//   XaoS, a fast portable realtime fractal zoomer
+//   Copyright (C) 1996,1997 by
+//     Jan Hubicka          (hubicka@paru.cas.cz)
+//     Thomas Marsh         (tmarsh@austin.ibm.com)
+// XaoS is licensed under the GNU General Public License, version 2 or later.
+// Thanks to everyone who worked on XaoS. See CREDITS.md.
 
 // NaN-safe bailout checks throughout this module intentionally use `!(a < b)`
 // so NaN lanes are treated as escaped rather than stalling until max_iter.
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
-//
-// You should have received a copy of the GNU General Public License
-// along with this program; if not, see <https://www.gnu.org/licenses/>.
 
 //! Fast standard `f64` Mandelbrot evaluator with XaoS-style loop unrolling, periodicity
 //! checking, cardioid/period-2 bulb rejection, and 4-wide lockstep SIMD batching.

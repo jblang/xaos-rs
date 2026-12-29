@@ -452,7 +452,7 @@ z_{n+1} = \left(\frac{z_n^3 + 3(c - 1)z_n + (c - 1)(c - 2)}{3 z_n^2 + 3(c - 2)z_
 
 ### `beryl`: Beryl
 
-Added to XaoS by Samuel Bizien (2007). Coupled additive–multiplicative map:
+Added to XaoS by Samuel Bizien. Coupled additive–multiplicative map:
 
 ```math
 z_{n+1} = z_n + y_n, \qquad y_{n+1} = z_n\, y_n
