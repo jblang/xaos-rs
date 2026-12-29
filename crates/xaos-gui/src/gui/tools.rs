@@ -1131,9 +1131,8 @@ mod tests {
             let after = (0..60).map(|_| frame(&mut session, POINTER, None).0).last().unwrap();
             assert!((after / before - 1.0).abs() < 0.02, "{}", after / before);
 
-            // All the switching is one undo step. What the zoom coasts after the release is another,
-            // as after any zoom with a button.
-            assert!(session.undo() && session.undo());
+            // All the switching is one undo step, with what the zoom coasts after the release.
+            assert!(session.undo());
             assert_eq!(frame(&mut session, POINTER, None), start);
 
             // Afterwards a single button zooms again.

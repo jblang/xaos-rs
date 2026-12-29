@@ -450,6 +450,8 @@ pub struct SessionController {
     /// See [`Self::unwrapped_angle_rad`], which checks that it still matches `state`.
     unwrapped_angle_rad: f64,
     history: HistoryStack,
+    /// The open undo step ends when the zoom has come to rest.
+    gesture_coasts: bool,
     autopilot: Autopilot,
     kinematics: ZoomKinematics,
     auto_zoom: Option<ZoomTarget>,
@@ -560,6 +562,7 @@ impl SessionController {
             state,
             unwrapped_angle_rad,
             history,
+            gesture_coasts: false,
             autopilot: Autopilot::new(),
             kinematics: ZoomKinematics::new(),
             auto_zoom: None,
@@ -767,8 +770,12 @@ impl SessionController {
             self.advance_rotation(clamped_dt);
             moved = true;
         }
-        if moved {
-            self.update_open_gesture();
+        if moved && self.history.is_gesture_open() {
+            self.history.update_gesture(self.state.clone());
+        }
+        if self.gesture_coasts && !self.kinematics.is_moving() {
+            self.gesture_coasts = false;
+            self.history.end_gesture();
         }
 
         let palette_cycled = clamped_dt > 0.0 && self.advance_palette(clamped_dt);
@@ -1018,17 +1025,26 @@ impl SessionController {
     }
 
     fn update_open_gesture(&mut self) {
+        if std::mem::take(&mut self.gesture_coasts) {
+            // This change has nothing to do with the zoom that still coasts.
+            self.history.end_gesture();
+        }
         if self.history.is_gesture_open() {
             self.history.update_gesture(self.state.clone());
         }
     }
 
     pub fn begin_gesture(&mut self, label: impl Into<String>) {
+        self.gesture_coasts = false;
         self.history.begin_gesture(label);
     }
 
+    /// Ends an undo step. If the zoom still coasts, what it covers until it rests is part of it.
     pub fn end_gesture(&mut self) {
-        self.history.end_gesture();
+        self.gesture_coasts = self.history.is_gesture_open() && self.kinematics.is_moving();
+        if !self.gesture_coasts {
+            self.history.end_gesture();
+        }
     }
 
     pub fn record_history(&mut self, label: impl Into<String>) {
@@ -2034,6 +2050,46 @@ mod tests {
         };
         let ratio = zoomed(20) / zoomed(60);
         assert!((0.95..1.05).contains(&ratio), "{ratio}");
+    }
+
+    #[test]
+    fn a_zoom_is_one_undo_step_with_what_it_coasts() {
+        let mut session = SessionController::new();
+        let start = session.viewport().span_x;
+        let run = |session: &mut SessionController, held: bool, frames: usize| {
+            for _ in 0..frames {
+                session.step_frame(held, false, None, 800, 600, 1.0 / 60.0);
+            }
+            session.viewport().span_x
+        };
+        session.begin_gesture("Zoom");
+        let released = run(&mut session, true, 30);
+        session.end_gesture();
+        let rested = run(&mut session, false, 120);
+        assert!(rested < released && !session.kinematics().is_moving());
+        assert!(session.undo());
+        assert_eq!(session.viewport().span_x, start);
+        assert!(!session.can_undo() && session.redo());
+        assert_eq!(session.viewport().span_x, rested);
+
+        // Undoing while it coasts takes back the zoom, and stops it.
+        session.begin_gesture("Zoom");
+        run(&mut session, true, 30);
+        session.end_gesture();
+        run(&mut session, false, 2);
+        assert!(session.undo());
+        assert_eq!(run(&mut session, false, 10), rested);
+
+        // Another change while it coasts isn't part of the zoom.
+        session.begin_gesture("Zoom");
+        run(&mut session, true, 30);
+        session.end_gesture();
+        run(&mut session, false, 2);
+        session.set_use_periodicity(false);
+        run(&mut session, false, 120);
+        assert!(session.undo());
+        assert!(session.state().calculation.use_periodicity);
+        assert!(session.viewport().span_x < rested);
     }
 
     #[test]
