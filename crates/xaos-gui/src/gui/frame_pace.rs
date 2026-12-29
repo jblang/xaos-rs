@@ -32,19 +32,9 @@ const MIN_BUDGET: f64 = 0.005;
 const MAX_BUDGET: f64 = 0.020;
 /// The lowest rate to settle for. Beyond that, waiting longer doesn't make it look steadier.
 const LONGEST_INTERVAL: f64 = 0.051;
-/// A frame that takes this much longer than its picture stays is late. The next one is already
-/// waiting while a picture is shown, so a little more doesn't matter unless it adds up.
-const LATE: f64 = 1.1;
-/// Where `late` starts. The first frames of a zoom are often slow, which says little about the rest.
-const LATE_AT_START: f64 = -0.5;
 /// How long there must be room for a higher rate before going back to it. Any change of the rate
 /// during a zoom looks like a jolt, so it is better to stay too low for a while.
 const ROOM_FOR: f64 = 3.0;
-/// A higher rate that lasts for less than this was a mistake. The next try then has to wait twice
-/// as long, or the rate would go up and down all the time in places near the limit.
-const STEADY_FOR: f64 = 10.0;
-/// The longest wait for the next try.
-const LONGEST_ROOM_FOR: f64 = 24.0;
 
 /// Decides for how many refreshes each picture stays, and how long a frame may calculate.
 /// All times are in seconds.
@@ -52,18 +42,10 @@ pub(super) struct FramePace {
     refreshes: u32,
     /// What a frame needs besides the time for its lines, on average.
     overhead: f64,
-    /// Share of recent frames that took too long.
-    late: f64,
-    /// What recent frames took, on average.
-    total: f64,
-    /// The least time that recent frames would have needed, on average.
-    needed: f64,
+    /// The share of the time between pictures that recent frames took, on average.
+    load: f64,
     /// How long there has been room for a higher rate.
     room: f64,
-    /// How long there must be room before the next try.
-    room_for: f64,
-    /// How long the rate has stayed since it last rose.
-    since_rise: f64,
 }
 
 impl FramePace {
@@ -71,28 +53,23 @@ impl FramePace {
         Self {
             refreshes: 1,
             overhead: 0.004,
-            late: LATE_AT_START,
-            total: 0.0,
-            needed: 0.0,
+            load: USABLE,
             room: 0.0,
-            room_for: ROOM_FOR,
-            since_rise: f64::INFINITY,
         }
     }
 
     /// Call when a zoom starts after a pause. Nobody sees a change of the rate then, so it can rise
     /// at once if there was room.
-    pub fn start_zoom(&mut self, refresh: f64) {
-        while self.refreshes > 1
-            && self.needed < f64::from(self.refreshes - 1) * refresh * USABLE
-        {
-            self.refreshes -= 1;
+    pub fn start_zoom(&mut self) {
+        if self.room > 0.0 {
+            self.change_rate(self.refreshes - 1);
         }
-        self.late = LATE_AT_START;
-        self.total = 0.0;
+    }
+
+    fn change_rate(&mut self, refreshes: u32) {
+        self.refreshes = refreshes;
+        self.load = USABLE;
         self.room = 0.0;
-        self.room_for = ROOM_FOR;
-        self.since_rise = f64::INFINITY;
     }
 
     /// For how many refreshes of the display each picture should stay.
@@ -118,41 +95,24 @@ impl FramePace {
         if unfinished || overhead > self.overhead {
             self.overhead += (overhead - self.overhead) * 0.15;
         }
+        let interval = f64::from(self.refreshes) * refresh;
+        // The average ignores short bursts of late frames. One very slow frame counts as a late one.
+        self.load += ((total / interval).min(1.5) - self.load) * 0.05;
+        if self.load > 1.0 {
+            if interval + refresh <= LONGEST_INTERVAL {
+                self.change_rate(self.refreshes + 1);
+            }
+            return;
+        }
         let needed = if unfinished {
             self.overhead + MIN_BUDGET
         } else {
             total
         };
-        self.needed += (needed - self.needed) * 0.1;
-        let interval = f64::from(self.refreshes) * refresh;
-        self.since_rise += interval;
-        // Slow enough that a short burst of late frames doesn't change the rate.
-        self.late += (f64::from(u8::from(total > LATE * interval)) - self.late) * 0.05;
-        // One very slow frame says no more than a late one.
-        self.total += (total.min(1.5 * interval) - self.total) * 0.05;
-        if self.late > 0.3 || self.total > 1.01 * interval {
-            self.late = 0.0;
-            self.total = 0.0;
-            self.room = 0.0;
-            if interval + refresh <= LONGEST_INTERVAL {
-                self.refreshes += 1;
-                self.room_for = if self.since_rise < STEADY_FOR {
-                    (self.room_for * 2.0).min(LONGEST_ROOM_FOR)
-                } else {
-                    ROOM_FOR
-                };
-                self.since_rise = f64::INFINITY;
-            }
-            return;
-        }
         if self.refreshes > 1 && needed < (interval - refresh) * USABLE {
             self.room += interval;
-            if self.room >= self.room_for {
-                self.refreshes -= 1;
-                self.since_rise = 0.0;
-                self.late = 0.0;
-                self.total = 0.0;
-                self.room = 0.0;
+            if self.room >= ROOM_FOR {
+                self.change_rate(self.refreshes - 1);
             }
         } else {
             // A single slow frame doesn't prove that there is no room.
@@ -327,51 +287,17 @@ mod tests {
     }
 
     #[test]
-    fn a_rate_that_does_not_last_is_tried_less_often() {
-        let mut pace = FramePace::new();
-        let (mut time, mut rises, mut last) = (0.0, Vec::new(), 1);
-        // There seems to be room at the lower rate, but the higher one doesn't work out.
-        while time < 120.0 {
-            let total = if pace.refreshes() == 1 { 0.018 } else { 0.012 };
-            pace.record(REFRESH, total, 0.02, false);
-            time += f64::from(pace.refreshes()) * REFRESH;
-            if pace.refreshes() < last {
-                rises.push(time);
-            }
-            last = pace.refreshes();
-        }
-        let waits: Vec<f64> = rises.windows(2).map(|pair| pair[1] - pair[0]).collect();
-        assert!((6.0..7.0).contains(&waits[0]), "{waits:?}");
-        assert!(waits[2..].iter().all(|wait| *wait > 23.0), "{waits:?}");
-
-        // Once the higher rate lasts, the next return is quick again.
-        while pace.refreshes() > 1 {
-            pace.record(REFRESH, 0.005, 0.02, false);
-        }
-        for _ in 0..700 {
-            pace.record(REFRESH, 0.005, 0.02, false);
-        }
-        while pace.refreshes() == 1 {
-            pace.record(REFRESH, 0.018, 0.02, false);
-        }
-        for _ in 0..95 {
-            pace.record(REFRESH, 0.005, 0.02, false);
-        }
-        assert_eq!(pace.refreshes(), 1);
-    }
-
-    #[test]
     fn a_new_zoom_starts_at_the_rate_that_there_is_room_for() {
         let mut pace = FramePace::new();
         unfinished(&mut pace, 30, 0.014);
         assert_eq!(pace.refreshes(), 2);
-        pace.start_zoom(REFRESH);
+        pace.start_zoom();
         assert_eq!(pace.refreshes(), 2, "nothing got faster");
         for _ in 0..40 {
             pace.record(REFRESH, 0.005, 0.02, false);
         }
         assert_eq!(pace.refreshes(), 2, "the rate changed during a zoom");
-        pace.start_zoom(REFRESH);
+        pace.start_zoom();
         assert_eq!(pace.refreshes(), 1);
     }
 

@@ -262,7 +262,7 @@ fn worker_loop(
         let refresh = f64::from(display.refresh_us.load(Ordering::Relaxed)) * 1e-6;
         if req.interactive && !continues {
             if last_step.is_some_and(|last| last.elapsed() > ZOOM_PAUSE) {
-                pace.start_zoom(refresh);
+                pace.start_zoom();
                 display.refreshes.store(pace.refreshes(), Ordering::Relaxed);
             }
             last_step = Some(Instant::now());

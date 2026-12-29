@@ -1,7 +1,7 @@
 # Zoom refinements
 
 - **Date:** 2026-12-28
-- **Status:** Partially completed (the four reported problems are fixed on the branch `zoom-refinements`. [Review findings, a check on Windows and a decision](#open-work) remain)
+- **Status:** Partially completed (the four reported problems are fixed on the branch `zoom-refinements`. [Jerky zooms on an older Linux computer, review findings, a check on Windows and a decision](#open-work) remain)
 - **Baseline commit:** `5fba696` on `main`
 - **Scope:** How the picture behaves while zooming and after it stops: whether it responds at once, which parts get sharp first, and whether it ends up complete. The speed of the formulas themselves is in the [formula refinements](formula-refinements.md).
 
@@ -54,7 +54,8 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [16. Deep pictures were drawn three times](#16-deep-pictures-were-drawn-three-times) | Fixed, confirmed by the maintainer on the Mac and on Linux |
 | [17. Black areas wait until the zoom has caught up](#17-black-areas-wait-until-the-zoom-has-caught-up) | Fixed, confirmed by the maintainer on the Mac and on Linux |
 | [18. Inside colors mixed two iteration limits](#18-inside-colors-mixed-two-iteration-limits) | Fixed, confirmed by the maintainer on the Mac and on Linux |
-| [19. The frame rate of a zoom jumps](#19-the-frame-rate-of-a-zoom-jumps) | Fixed, confirmed by the maintainer on the Mac |
+| [19. The frame rate of a zoom jumps](#19-the-frame-rate-of-a-zoom-jumps) | Fixed, confirmed by the maintainer on the Mac. Much better on Windows at 4K, not perfect |
+| [20. Zooms are jerky on an older Linux computer](#20-zooms-are-jerky-on-an-older-linux-computer) | Open, cause unknown |
 
 ## Code review before merging
 
@@ -197,6 +198,7 @@ If time gets short, 1 and 5 matter most: they are the decisions about design and
 3. **Code review:** fix findings 1–6, make the mark of finding 8 explicit, and decide 7 after the check on Windows. **Order changed 2026-12-29:** the maintainer tests on Windows first. Findings 4–6 change the wheel, the frame pacing and what happens when the window loses focus, so try those there again briefly after the fixes.
 4. **The maintainer's review** of [five parts](#what-the-maintainer-reads-before-merging).
 5. **Remove dynamic resolution** ([item 8](#8-keep-or-remove-dynamic-resolution)).
+6. **Jerky zooms on the older Linux computer:** find the cause ([item 20](#20-zooms-are-jerky-on-an-older-linux-computer)). This is next.
 
 **Approved by the co-maintainer, 2026-12-29:** see [item 10](#10-check-on-linux). **Checked in the browser by the maintainer, 2026-12-28:** it runs pretty well for a single thread and no worse than before, but struggles a lot in the place of item 17. Builds and measurements ran on the same computer for part of that time, so it may have looked slower than it is. That isn't a blocker. What is left there moved to the [browser plan](browser-platform.md#zooming).
 
@@ -509,10 +511,8 @@ Half the time per frame costs little detail, because there are more frames. The 
 
 **Follow-up 2026-12-29, Windows:** on a 4K display at 60 Hz (Ryzen 7 5800X3D, 16 threads), the maintainer saw the rate teeter between 30 and 60 again, and chaotic places took long to get sharp at rest without using the whole processor.
 
-- After a higher rate fails, the next try waits longer.
 - At rest, about half of each frame went to showing the picture. Frames that go on with an earlier one now calculate for up to 50 ms and end early for any request.
 - At high limits, batches of 512 points were split into 8 shares, too few for 16 threads. The shares now depend on the number of threads.
-
 - The zoom was jerky mainly because of the interface thread, which `FramePace` doesn't measure. It converted each picture for 8 ms and created a new texture for it. Now the render threads write the image that `egui` uploads, and the texture is reused.
 
 | Zoom in at 3840×2123, traced in the real app for 11 s | Before | After (two runs) |
@@ -534,9 +534,57 @@ The zoom was still jerky now and then at `-0.7362420518579317 -0.167282062929314
 
 In the place of item 17, the rate fell once and then stayed at 30.
 
+**Simplified the same day:** the first version of the new rules also counted late frames, went easy on the first frames of a zoom, and waited longer after each failed try. Without these three parts, the same traces of 14 s were no worse:
+
+| 3840×2123 | Changes of the target rate, first version | Simplified |
+| --- | --- | --- |
+| Into the place above, three runs | 0, 2, 0 | 0, 0, 0 |
+| Out of it, from a span of `3.8e-6` | 0 | 0 |
+| Into the place of item 17 | 1 | 1 |
+
+So few runs can't show that the simplified rules are better. The maintainer tried them on Windows: not perfect, but not noticeably worse than before.
+
 After a held zoom out of the place of item 17 at 3840×2160, the picture was sharp after 6.6 s instead of 11.8 s, in single runs.
 
 **Check (maintainer), on other computers:** at full screen, hold the button to zoom out of `jbl-2612-0` and of the place of item 17, and zoom by trackpad as well. The zoom should keep an even speed without hitches. Slow places now zoom faster than before.
+
+### 20. Zooms are jerky on an older Linux computer
+
+**Reported 2026-12-29** by the maintainer: zooms are very jerky on their Linux computer, even with the first, more complicated version of the rules in item 19. It is almost 10 years old and has a 1440p display. The exact commit, the place, the processor, the refresh rate and the kind of session (Wayland or X11) aren't recorded. The cause is unknown.
+
+**The goal,** in the maintainer's words for item 19: never go back and forth between 30 and 60 during a held zoom. Keep 60 as long as possible, then stay at 30 until 60 is reliable again. A zoom that surges forward is what distracts them.
+
+**Tried on the Windows computer:** the app limited to 4 cores of the Ryzen 7 5800X3D, in a 1440p window, zooming in for 14 s. This didn't reproduce the problem.
+
+| | 4 render threads | 3 render threads |
+| --- | --- | --- |
+| `-0.7362420518579317 -0.1672820629293146`, two runs: pictures that stayed too long, of about 850 | 0, 1 | 7, 6 |
+| Place of item 17, one run: changes of the target rate | 2 (to 30, and back after about 3 s) | 1 (to 30) |
+
+So keeping a core free for the interface doesn't help there. These cores are much faster than those of the Linux computer, and the graphics card, driver and desktop differ too.
+
+**Possible causes, none confirmed:**
+
+- **Frames are too slow for any steady rate.** The rate goes no lower than about 50 ms per picture (`LONGEST_INTERVAL`), and calculating lines gets at least 5 ms (`MIN_BUDGET`). At 4K on 16 threads, copying took 3.7 ms, coloring 2.1 ms and packing 2.0 ms of each frame, even without new lines.
+- **The interface thread or the graphics card is too slow.** `FramePace` measures neither. This was the main cause at 4K on Windows.
+- **The desktop lets the app draw at irregular times,** so that the steps of the zoom are irregular too.
+
+**Next steps, on the Linux computer:**
+
+1. Record the processor, graphics card, display resolution and refresh rate, kind of session and commit.
+2. The maintainer holds a zoom at the usual window size and then in a window of about a quarter of that area, in an easy place and in that of item 17. If only the small window is smooth, it is a matter of speed. If both are equally jerky in an easy place, suspect the desktop.
+3. Run `./dev bench zoom` with nothing else running. It leaves out the graphics card and most of the interface. If it is steady while the app is jerky, the cause is in one of those.
+4. If that doesn't settle it, trace the real app with temporary code, which isn't committed:
+   - Let the app zoom by itself from 2.5 s after the start and close after about 17 s. Tell the maintainer before a window opens. `--goto RE IM SPAN` chooses the place.
+   - In [app.rs](../../crates/xaos-gui/src/gui/app.rs), print for each frame of the interface the time since the last one, the time in `poll_render_worker`, `cpu_usage` from `eframe`, and whether a new picture arrived. For each step of the zoom, print the time that it covers.
+   - In [render_native.rs](../../crates/xaos-gui/src/gui/render_native.rs), print what goes into `pace.record` and the resulting `refreshes`.
+   - Compare the refreshes between pictures with the target. If pictures are late although the frames were on time, the render thread isn't the cause.
+
+**Possible fixes, depending on the cause:**
+
+- Merge coloring and packing into one pass, which might save about 2 ms per frame at 4K.
+- If the rate goes back and forth, make `ROOM_FOR` longer first. The removed rule that waited twice as long after each failed try is in `37c030c`.
+- Draw at a lower resolution during a zoom. That costs sharpness, so the maintainer decides. [Item 8](#8-keep-or-remove-dynamic-resolution) removes an earlier version of this.
 
 ## Zoom work in other plans
 

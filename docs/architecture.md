@@ -389,9 +389,9 @@ The worker catches a panic during a frame, replaces its `RenderState` and report
 A picture that is slightly late waits for the next refresh of the display. If that happens now and then, the zoom switches between two rates, which is more annoying than a steady lower one. [gui/frame_pace.rs](../crates/xaos-gui/src/gui/frame_pace.rs) prevents it on the desktop:
 
 - `StepClock` finds the time between two refreshes, from the median of recent ones. It also gives each step of the zoom the time that passed since the last one, so the zoom keeps its speed at any rate, as in XaoS. After a late picture, the next steps make up for the lost time bit by bit, because a single long step looks like a surge. That part works in the browser too.
-- `FramePace` runs on the render thread. A frame may use 80% of the time that its picture stays. What it usually needs besides calculating lines is taken off, and the rest is the deadline, between 6 and 20 ms.
-- Any change of the rate during a zoom looks like a jolt, so it changes as rarely as possible. Each picture stays for one refresh more, up to about 50 ms, only if about a third of the recent frames are more than 10% too long, or if their average doesn't fit. The first frames of a zoom count less.
-- The higher rate returns after 3 s in which its time would have sufficed. If it then lasts for less than 10 s, the next try waits twice as long, up to 24 s. A new zoom starts at the higher rate at once if there was room.
+- `FramePace` runs on the render thread. A frame may use 80% of the time that its picture stays. What it usually needs besides calculating lines is taken off, and the rest is the deadline, between 5 and 20 ms.
+- Any change of the rate during a zoom looks like a jolt, so it changes as rarely as possible. Each picture stays for one refresh more, up to about 50 ms, only if the recent frames don't fit on average.
+- The higher rate returns after 3 s in which its time would have sufficed. A new zoom starts at the higher rate at once if there was room.
 - Frames that go on with an unfinished picture at rest don't count. They calculate for up to 50 ms (`CONTINUED_SLICE`), because showing a large picture leaves most threads idle for 10 ms or more, and end early as soon as any request waits.
 
 ### Browser differences
