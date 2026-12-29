@@ -471,6 +471,7 @@ effects-budget = Buget
 # --- Inspector: Calcul și precizie ---
 calc-iterations = Iterații
 calc-auto-adaptive = Automat (adaptiv)
+calc-auto-incoloring = Colorarea interioară necesită o limită fixă de iterații
 calc-manual = Manual
 calc-max = Max
 calc-effective-limit = Limită efectivă: { $count } iter.

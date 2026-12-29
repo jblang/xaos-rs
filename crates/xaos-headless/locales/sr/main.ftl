@@ -471,6 +471,7 @@ effects-budget = Буџет
 # --- Инспектор: Прорачун и прецизност ---
 calc-iterations = Итерације
 calc-auto-adaptive = Ауто (адаптивно)
+calc-auto-incoloring = Унутрашње бојење захтева стално ограничење итерација
 calc-manual = Ручно
 calc-max = Макс.
 calc-effective-limit = Ефективно ограничење: { $count } итер.

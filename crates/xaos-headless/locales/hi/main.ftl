@@ -471,6 +471,7 @@ effects-budget = बजट
 # --- इंस्पेक्टर: गणना और परिशुद्धता ---
 calc-iterations = पुनरावृत्ति
 calc-auto-adaptive = ऑटो (अनुकूली)
+calc-auto-incoloring = आंतरिक रंग के लिए पुनरावृत्ति की निश्चित सीमा आवश्यक है
 calc-manual = मैनुअल
 calc-max = अधिकतम
 calc-effective-limit = प्रभावी सीमा: { $count } बार

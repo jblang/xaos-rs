@@ -80,8 +80,16 @@ impl InspectorSection for CalcInspectorSection {
 
         let is_manual = calc.manual_max_iterations.is_some();
         ui.horizontal(|ui| {
+            let auto = egui::Button::selectable(
+                !is_manual,
+                loc.text_or("calc-auto-adaptive", "Auto (Adaptive)"),
+            );
             if ui
-                .selectable_label(!is_manual, loc.text_or("calc-auto-adaptive", "Auto (Adaptive)"))
+                .add_enabled(!session.needs_fixed_limit(), auto)
+                .on_disabled_hover_text(loc.text_or(
+                    "calc-auto-incoloring",
+                    "Incoloring needs a fixed iteration limit",
+                ))
                 .clicked()
                 && is_manual
             {

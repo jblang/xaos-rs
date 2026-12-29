@@ -471,6 +471,7 @@ effects-budget = Orçamento
 # --- Inspetor: Cálculo e precisão ---
 calc-iterations = Iterações
 calc-auto-adaptive = Auto (adaptativo)
+calc-auto-incoloring = A colorização interna requer um limite fixo de iterações
 calc-manual = Manual
 calc-max = Máx
 calc-effective-limit = Limite efetivo: { $count } iter

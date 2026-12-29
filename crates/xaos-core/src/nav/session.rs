@@ -319,6 +319,20 @@ impl Default for SessionState {
 }
 
 impl SessionState {
+    /// Inside coloring modes show where an orbit is when it reaches the iteration limit. So each
+    /// change of the limit changes all colors inside, and an automatic limit would change them in
+    /// every zoom. This replaces it with a fixed one: `shown`, or what the depth asks for. Returns
+    /// the new limit, or `None` if nothing had to change.
+    fn fix_limit_for_inside_colors(&mut self, shown: Option<u32>) -> Option<u32> {
+        let automatic = self.calculation.manual_max_iterations.is_none();
+        if !automatic || !self.palette.coloring.in_mode.needs_aux() {
+            return None;
+        }
+        let limit = shown.unwrap_or_else(|| self.calculation.effective_max_iterations(&self.viewport));
+        self.calculation.manual_max_iterations = Some(limit);
+        Some(limit)
+    }
+
     /// Structural snapshot equality used by `HistoryStack` for deduplication.
     pub fn same_snapshot(&self, other: &Self) -> bool {
         fn rel_close(a: f64, b: f64) -> bool {
@@ -446,6 +460,8 @@ pub struct SessionController {
     active_palette_name: String,
     palette_version: u64,
     last_stats: FrameStats,
+    /// The limit that replaced the automatic one for an inside coloring mode.
+    limit_for_inside_colors: Option<u32>,
     last_frame_ms: f64,
     /// Most recent user formula that is no longer active.
     last_user_formula: Option<Formula>,
@@ -531,6 +547,7 @@ impl SessionController {
         let preset_count = presets.len().max(1);
         state.palette.preset_index %= preset_count;
         let unwrapped_angle_rad = sync_rotation_fields(&mut state);
+        let limit_for_inside_colors = state.fix_limit_for_inside_colors(None);
 
         let (active_palette_spec, active_palette_cache) =
             rebuild_palette_from_settings(&state.palette, &presets);
@@ -553,6 +570,7 @@ impl SessionController {
             active_palette_name,
             palette_version: 1,
             last_stats: FrameStats::default(),
+            limit_for_inside_colors,
             last_frame_ms: 0.0,
             last_user_formula: None,
         }
@@ -1230,6 +1248,8 @@ impl SessionController {
         self.auto_zoom = None;
         self.state.calculation.iter_multiplier = 1.0;
         self.state.calculation.manual_max_iterations = None;
+        let fixed_limit = self.state.fix_limit_for_inside_colors(None);
+        self.limit_for_inside_colors = fixed_limit.or(self.limit_for_inside_colors);
         self.state.palette.phase = 0.0;
         self.state.palette.cycle_enabled = false;
         self.dirty.invalidate_engine = true;
@@ -1491,9 +1511,15 @@ impl SessionController {
         self.kinematics.reset_speed();
     }
 
-    /// Scales the adaptive iteration multiplier and clears any manual iteration override.
+    /// Scales the adaptive iteration multiplier and clears any manual iteration override. With an
+    /// inside coloring mode, which needs a fixed limit, it scales that limit instead.
     pub fn scale_iter_multiplier(&mut self, factor: f64) {
         if !factor.is_finite() || factor <= 0.0 {
+            return;
+        }
+        if self.needs_fixed_limit() {
+            let limit = (self.effective_max_iterations() as f64 * factor).round();
+            self.set_manual_max_iterations(Some(limit as u32));
             return;
         }
         self.change_iterations(|calculation| {
@@ -1524,6 +1550,9 @@ impl SessionController {
     fn change_iterations(&mut self, change: impl FnOnce(&mut CalculationSettings)) {
         let prev = self.effective_max_iterations();
         change(&mut self.state.calculation);
+        if let Some(limit) = self.state.fix_limit_for_inside_colors(None) {
+            self.limit_for_inside_colors = Some(limit);
+        }
         let next = self.effective_max_iterations();
         self.dirty.iter_biased_down |= next < prev;
         self.dirty.iter_limit_changed |= next != prev;
@@ -1692,9 +1721,31 @@ impl SessionController {
         if self.state.palette.coloring != coloring || self.state.palette.smooth_coloring != smooth {
             self.state.palette.coloring = coloring;
             self.state.palette.smooth_coloring = smooth;
+            self.fix_or_free_limit();
             self.dirty.smooth_changed = true;
             self.dirty.needs_redraw = true;
             self.update_open_gesture();
+        }
+    }
+
+    /// Whether the coloring of the inside rules out an automatic iteration limit.
+    pub fn needs_fixed_limit(&self) -> bool {
+        self.state.palette.coloring.in_mode.needs_aux()
+    }
+
+    /// Fixes the limit at its present value if the new coloring needs that. Otherwise, the limit
+    /// becomes automatic again, unless somebody changed it since it was fixed.
+    fn fix_or_free_limit(&mut self) {
+        let shown = self.last_stats.max_iterations;
+        let shown = (shown > 0 && !self.dirty.invalidate_engine).then_some(shown);
+        if let Some(limit) = self.state.fix_limit_for_inside_colors(shown) {
+            self.limit_for_inside_colors = Some(limit);
+        } else if !self.needs_fixed_limit() {
+            let fixed = self.limit_for_inside_colors.take();
+            if fixed.is_some() && fixed == self.state.calculation.manual_max_iterations {
+                self.state.calculation.manual_max_iterations = None;
+                self.dirty.calc_settings_changed = true;
+            }
         }
     }
 
@@ -1774,6 +1825,8 @@ impl SessionController {
     pub fn restore_state(&mut self, mut state: SessionState) {
         state.palette.preset_index %= self.presets.len();
         self.unwrapped_angle_rad = sync_rotation_fields(&mut state);
+        let fixed_limit = state.fix_limit_for_inside_colors(None);
+        self.limit_for_inside_colors = fixed_limit.or(self.limit_for_inside_colors);
         self.remember_user_formula();
         self.state = state;
         self.rebuild_active_palette();
@@ -1797,6 +1850,8 @@ impl SessionController {
         let old_limit = self.effective_max_iterations();
         state.palette.preset_index %= self.presets.len();
         self.unwrapped_angle_rad = sync_rotation_fields(&mut state);
+        let fixed_limit = state.fix_limit_for_inside_colors(None);
+        self.limit_for_inside_colors = fixed_limit.or(self.limit_for_inside_colors);
         self.remember_user_formula();
         let old = std::mem::replace(&mut self.state, state);
         let new = &self.state;
@@ -2427,6 +2482,49 @@ mod tests {
         assert!(s3.can_undo());
         assert!(s3.undo());
         assert!((s3.state().angle_rad - orig_angle).abs() < 1e-12);
+    }
+
+    #[test]
+    fn inside_coloring_fixes_the_automatic_limit() {
+        let manual = |session: &SessionController| session.state().calculation.manual_max_iterations;
+        let mut session = SessionController::new();
+        session.dirty.clear();
+        let shown = FrameStats {
+            max_iterations: 6_000,
+            ..FrameStats::default()
+        };
+        session.record_frame_stats(shown, 1.0);
+
+        // The limit on the screen stays, and is automatic again afterwards.
+        session.set_in_color_mode(InColorMode::ZMag);
+        assert_eq!(manual(&session), Some(6_000));
+        assert!(!session.dirty.iter_limit_changed);
+        session.set_in_color_mode(InColorMode::CosMag);
+        assert_eq!(manual(&session), Some(6_000));
+        session.set_in_color_mode(InColorMode::Zero);
+        assert_eq!(manual(&session), None);
+
+        // Nothing makes it automatic in between, and a changed limit stays.
+        session.set_in_color_mode(InColorMode::ZMag);
+        session.scale_iter_multiplier(1.5);
+        assert_eq!(manual(&session), Some(9_000));
+        session.set_in_color_mode(InColorMode::Zero);
+        assert_eq!(manual(&session), Some(9_000));
+        session.set_in_color_mode(InColorMode::ZMag);
+        session.set_manual_max_iterations(None);
+        assert!(manual(&session).is_some());
+        session.reset_view();
+        assert!(manual(&session).is_some());
+
+        // Scenes and links without a fixed limit get the same one everywhere.
+        let mut state = SessionState::default();
+        state.palette.coloring.in_mode = InColorMode::ZMag;
+        let loaded = SessionController::with_state(state.clone());
+        assert_eq!(manual(&loaded), Some(loaded.effective_max_iterations()));
+        session.restore_state(state.clone());
+        assert_eq!(manual(&session), manual(&loaded));
+        session.apply_scene("Scene", state);
+        assert_eq!(manual(&session), manual(&loaded));
     }
 
     #[test]

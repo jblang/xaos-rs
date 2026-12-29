@@ -471,6 +471,7 @@ effects-budget = 预算
 # --- 检查器：计算与精度 ---
 calc-iterations = 迭代次数
 calc-auto-adaptive = 自动（自适应）
+calc-auto-incoloring = 内部着色需要固定的迭代上限
 calc-manual = 手动
 calc-max = 最大
 calc-effective-limit = 有效上限：{ $count } 次

@@ -471,6 +471,7 @@ effects-budget = বাজেট
 # --- ইন্সপেক্টর: গণনা ও নির্ভুলতা ---
 calc-iterations = পুনরাবৃত্তি
 calc-auto-adaptive = স্বয়ংক্রিয় (অভিযোজিত)
+calc-auto-incoloring = অন্তঃরঙিনকরণের জন্য পুনরাবৃত্তির একটি স্থির সীমা প্রয়োজন
 calc-manual = ম্যানুয়াল
 calc-max = সর্বোচ্চ
 calc-effective-limit = কার্যকর সীমা: { $count } পুনরাবৃত্তি

@@ -471,6 +471,7 @@ effects-budget = Ngân sách
 # --- Trình kiểm tra: Tính toán & Độ chính xác ---
 calc-iterations = Số lần lặp
 calc-auto-adaptive = Tự động (Thích ứng)
+calc-auto-incoloring = Tô màu trong cần giới hạn số lần lặp cố định
 calc-manual = Thủ công
 calc-max = Tối đa
 calc-effective-limit = Giới hạn hiệu lực: { $count } lặp

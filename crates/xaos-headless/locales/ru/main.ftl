@@ -471,6 +471,7 @@ effects-budget = Бюджет
 # --- Инспектор: Вычисления и точность ---
 calc-iterations = Итерации
 calc-auto-adaptive = Авто (адаптивно)
+calc-auto-incoloring = Для внутренней окраски нужен фиксированный лимит итераций
 calc-manual = Вручную
 calc-max = Макс.
 calc-effective-limit = Действующий лимит: { $count } итер.

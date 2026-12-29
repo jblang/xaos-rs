@@ -849,6 +849,8 @@ impl ZoomEngine {
     /// When increasing `max_iterations` on an existing frame, schedules a time-sliced
     /// interior refinement pass ([`Refinement`]) so newly escaping interior
     /// pixels resolve seamlessly during continuous zooming without blockiness.
+    ///
+    /// Not for inside coloring modes, where the colors of all inside points depend on the limit.
     pub fn update_max_iterations_smooth(&mut self, max_iterations: u32) {
         let clamped = max_iterations.max(1);
         let old = self.spec.max_iterations;

@@ -52,6 +52,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [15. The automatic limit is often too low](#15-the-automatic-limit-is-often-too-low) | Fixed, confirmed by the maintainer on the Mac |
 | [16. Deep pictures were drawn three times](#16-deep-pictures-were-drawn-three-times) | Fixed, confirmed by the maintainer on the Mac |
 | [17. Black areas wait until the zoom has caught up](#17-black-areas-wait-until-the-zoom-has-caught-up) | Fixed, confirmed by the maintainer on the Mac |
+| [18. Inside colors mixed two iteration limits](#18-inside-colors-mixed-two-iteration-limits) | Fixed, confirmed by the maintainer on the Mac |
 
 ## Open work
 
@@ -328,6 +329,24 @@ With batches of a fixed size, the held zoom had only 2.3% black, but its frames 
 **Still slow:** the picture takes 8–9 s to become completely sharp, because of the number of iterations. That takes faster arithmetic, not another order.
 
 `a_zoom_that_cannot_keep_up_still_fills_in_black_areas` covers the change.
+
+### 18. Inside colors mixed two iteration limits
+
+**Reported 2026-12-28** by the maintainer, as weird behavior with inside coloring modes in a build with items 13–17. What they saw exactly isn't recorded.
+
+**Reproduced** with a temporary test that zooms with `ZMag` and `DecompositionLike`, and compares the finished picture with new calculations at the same limit:
+
+- After zooming out of the place in item 17, 12% of the inside points kept the colors of an earlier limit. The version before items 13–17 had none, because its limit didn't fall there.
+- After each rise in a zoom, dots and lines in other colors covered the inside until the refinement was done. Reading the old code suggests that it mixed the colors as well, from top to bottom.
+- Exports could have found another limit than the screen, and with it other colors.
+
+**First attempt, replaced the same day:** with these modes the limit depended only on the depth, stayed the same during a zoom, and changed at rest together with the whole picture. It worked, but needed special cases in the renderer, the engine and the export.
+
+**Changed**, as the maintainer proposed: these modes [switch the automatic limit off](../algorithms.md#adaptive-iteration-scaling). The session replaces it with a fixed one, which the Inspector shows as Manual, and `+` and `-` change it. The special cases are gone. A deep zoom now needs a higher limit by hand.
+
+`inside_coloring_fixes_the_automatic_limit` covers it. The new tooltip was translated without a check by native speakers.
+
+**Check (maintainer):** choose an inside coloring mode. The limit should switch to Manual without a change of the picture outside, and the colors inside should stay the same while zooming. With `Zero`, Auto should come back.
 
 ## Zoom work in other plans
 

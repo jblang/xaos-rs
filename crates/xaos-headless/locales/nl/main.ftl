@@ -471,6 +471,7 @@ effects-budget = Budget
 # --- Inspector: Berekening & Precisie ---
 calc-iterations = Iteraties
 calc-auto-adaptive = Auto (Adaptief)
+calc-auto-incoloring = Binnenkleuring heeft een vaste iteratielimiet nodig
 calc-manual = Handmatig
 calc-max = Max
 calc-effective-limit = Effectieve limiet: { $count } iter
