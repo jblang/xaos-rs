@@ -1697,17 +1697,17 @@ fn incomplete_budgeted_perturbation_frame_still_dispatches_orbit_recovery() {
         half_height: span * 0.625 * 0.5,
     };
 
-    let cfg = mandelbrot(3048, 256.0, true);
+    let cfg = mandelbrot(1200, 256.0, true);
     let mut engine = ZoomEngine::new(640, 400, cfg, TrueColorPalette::xaos_default());
     // Seed initial valid frame first, then replace cached_orbit with a shallow escaped center
-    // orbit (len ~785, well below best_iter ~1375) so r0's synchronous retry doesn't upgrade it.
+    // orbit (len ~785, while some points never escape below the limit) so r0's synchronous retry doesn't upgrade it.
     let _ = engine.render_frame(r0, None);
     let shallow = ReferenceOrbit::compute_for_formula(
         PerturbFormula::Mandel,
         &FractalMode::Parameter,
         &cx,
         &cy,
-        3048,
+        1200,
         256.0,
         None,
     )
@@ -2233,17 +2233,18 @@ fn a_frame_cancelled_between_orbit_attempts_leaves_nothing_behind() {
     let first = view.complex_rect(w, h);
     view.zoom_toward_offset(0.0, 0.0, 0.9);
     let second = view.complex_rect(w, h);
-    let shallow = ReferenceOrbit::compute(&first.origin_x, &first.origin_y, 3048, 4.0);
+    let shallow = ReferenceOrbit::compute(&first.origin_x, &first.origin_y, 1000, 4.0);
     assert!(shallow.escaped);
 
     for out_mode in [OutColorMode::Iter, OutColorMode::Potential] {
-        for (reset, attempt) in [(true, 1), (false, 0), (false, 1)] {
+        for (reset, attempt) in [(true, 1), (false, 0)] {
             let palette = TrueColorPalette::xaos_default();
-            let mut engine = ZoomEngine::new(w, h, mandelbrot(3048, 4.0, false), palette);
+            let mut engine = ZoomEngine::new(w, h, mandelbrot(1000, 4.0, false), palette);
             engine.set_solid_guess_range(0);
             engine.set_coloring(coloring(out_mode, InColorMode::Zero));
             engine.render_frame(first.clone(), None);
-            // Its first attempt now runs out of orbit, whatever the first frame found.
+            // Its first attempt now runs out of orbit, whatever the first frame found. Some points
+            // never escape below this limit, so they need a better one.
             engine.cached_orbit = Some(shallow.clone());
             if reset {
                 engine.drop_frame();
@@ -2281,14 +2282,14 @@ fn a_redraw_that_gives_way_keeps_the_old_picture() {
     let mut closer = view.clone();
     closer.zoom_toward_offset(0.0, 0.0, 0.9);
     let closer = closer.complex_rect(w, h);
-    let shallow = ReferenceOrbit::compute(&rect.origin_x, &rect.origin_y, 3048, 4.0);
+    let shallow = ReferenceOrbit::compute(&rect.origin_x, &rect.origin_y, 1000, 4.0);
     assert!(shallow.escaped);
 
     for out_mode in [OutColorMode::Iter, OutColorMode::Potential] {
-        for (redraw, attempt) in [(true, 0), (true, 1), (false, 0), (false, 1)] {
+        for (redraw, attempt) in [(true, 0), (true, 1), (false, 0)] {
             let case = format!("{out_mode:?}, redraw {redraw}, attempt {attempt}");
             let palette = TrueColorPalette::xaos_default();
-            let mut engine = ZoomEngine::new(w, h, mandelbrot(3048, 4.0, false), palette);
+            let mut engine = ZoomEngine::new(w, h, mandelbrot(1000, 4.0, false), palette);
             engine.set_solid_guess_range(0);
             engine.set_coloring(coloring(out_mode, InColorMode::Zero));
             engine.render_frame(rect.clone(), None);
@@ -2461,6 +2462,28 @@ fn a_view_without_a_long_enough_orbit_is_not_redrawn_forever() {
         let stats = engine.render_frame_cooperative(rect.clone(), Duration::from_secs(5), None);
         pictures += usize::from(!stats.incomplete && stats.rows_calculated == h);
     }
+}
+
+/// Here every reference escapes before some of the points. That used to draw the view three times,
+/// five times as slow at full size and no closer to exact arithmetic.
+#[test]
+fn points_that_live_a_little_longer_than_the_reference_cause_no_redraw() {
+    let (w, h) = (128usize, 96usize);
+    let center = |s: &str| BigFixed::from_decimal_str(s, 4).unwrap();
+    let view = Viewport::at_high_precision(
+        center("-0.6621139213014425546826073"),
+        center("-0.3493092222267224621657082"),
+        3e-17,
+    );
+    let config = mandelbrot(5_063, 4.0, false);
+    let mut engine = ZoomEngine::new(w, h, config, TrueColorPalette::xaos_default());
+    let stats = engine.render_frame(view.complex_rect(w, h), None);
+    let orbit = engine.cached_orbit.as_ref().unwrap();
+    assert!(orbit.escaped);
+    let longest = engine.samples().iter().map(|sample| sample.iter).max();
+    assert!(longest.unwrap() as usize > orbit.len());
+    assert!(stats.pixels_evaluated < 2 * w * h, "{}", stats.pixels_evaluated);
+    assert!(!engine.has_pending_work());
 }
 
 /// Another thread cancels at different moments of the frame. The next frame must be the same as

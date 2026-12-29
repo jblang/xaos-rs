@@ -47,6 +47,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [10. Check on Linux](#10-check-on-linux) | Finishing confirmed, a difference during the zoom is open |
 | [11. The scroll wheel zooms in jumps](#11-the-scroll-wheel-zooms-in-jumps) | Fixed, the co-maintainer's answer is open |
 | [12. A zoom takes two undo steps](#12-a-zoom-takes-two-undo-steps) | Open, reproduced in a test |
+| [16. Deep pictures were drawn three times](#16-deep-pictures-were-drawn-three-times) | Fixed, confirmed by the maintainer on the Mac |
 
 ## Open work
 
@@ -202,6 +203,18 @@ On the computer that showed the first problem, open `0Rfel1` and `Mand9`, zoom i
 ### 12. A zoom takes two undo steps
 
 **Found 2026-12-28** while testing panning with both buttons. After a zoom with a held button, the first undo takes back only what the zoom coasted after the release, and the second one takes back the zoom. `CanvasTools` closes the undo step at the release, and `SessionController::undo` then stores the rest as a step of its own. Keep the step open until the zoom has come to rest. `left_and_right_switch_between_zooming_and_panning` expects two steps until then.
+
+### 16. Deep pictures were drawn three times
+
+**Found 2026-12-28** while looking for the slow sharpening of item 15. The deep place of `./dev bench zoom` took 1.4 s with a limit of 3,867 and 7.2 s with 5,063, although no point there needs more than 4,312.
+
+**Cause:** with the higher limit, the reference orbit escapes before a few of the points do. Then the whole picture was calculated again with another reference, up to three times. With the lower limit, the reference reached the limit first and counted as good enough.
+
+**Measured** with a temporary test, comparing the picture with exact arithmetic after one and after three attempts. Of 14,650 random and chosen views, 26 were drawn again, all of them around the place above. On a grid of 169 points in each, 622 points in all were wrong after one attempt and 639 after three. The redraws took 1.86 s instead of 0.65 s and helped nothing. In a chaotic view some points outlive every reference.
+
+**Changed:** the rule that user formulas already had now holds for the built-in ones too, except in Julia mode. A redraw needs a point that never escapes, or one that takes four times as long as the reference. The deep place is sharp after 1.3–1.6 s with any limit. In `./dev bench zoom`, a deep zoom is sharp 0.05–1.5 s after short pauses, 0.15 s after long ones and 0.24–0.28 s after zooming out (two runs), instead of 4.7, 5.1 and 5.6 s. `points_that_live_a_little_longer_than_the_reference_cause_no_redraw` covers it.
+
+**Not covered:** Burning Ship and `Mbar` follow the new rule as well. Their redraws were compared with exact arithmetic [earlier](loose-ends.md#9-settled-retries-trace-formulas-that-boundary-tracing-excludes), in 13 views and with the same result, but not again now.
 
 ## Zoom work in other plans
 

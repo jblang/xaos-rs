@@ -312,6 +312,20 @@ impl<'a> PerturbationEvaluator<'a> {
         self.orbit.formula == PerturbFormula::Mandel && !self.orbit.is_julia
     }
 
+    /// Whether a pixel is worth drawing the frame again with another reference, after this one
+    /// escaped. Going on from the start of the reference changes a pixel no more than a tiny
+    /// move does, so this is only about speed. In chaotic views some pixels always outlive
+    /// the reference, whichever it is. A pixel that never escapes makes one that lasts.
+    pub(super) fn needs_longer_reference(&self, last: usize, iterations: u32) -> bool {
+        let last = last as u32;
+        let factor = if iterations >= self.max_iterations {
+            1
+        } else {
+            4
+        };
+        iterations >= last.saturating_add(32).saturating_mul(factor)
+    }
+
     #[inline(always)]
     fn finish_sample(
         &self,
@@ -319,8 +333,10 @@ impl<'a> PerturbationEvaluator<'a> {
         dy: f64,
         (iter, z_mag2, hit_exhausted): (u32, f64, bool),
     ) -> FractalSample {
-        if hit_exhausted {
-            if let Some(tracker) = self.exhaustion {
+        if let Some(tracker) = self.exhaustion {
+            // In Julia mode, points go on in plain `f64`, so there it's also about precision.
+            let last = self.orbit.len().saturating_sub(1);
+            if hit_exhausted && (self.orbit.is_julia || self.needs_longer_reference(last, iter)) {
                 tracker.record(dx, dy, iter);
             }
         }

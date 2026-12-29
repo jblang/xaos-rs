@@ -864,20 +864,6 @@ impl PerturbationEvaluator<'_> {
         false
     }
 
-    /// Whether a pixel is worth drawing the frame again with another reference, after this one
-    /// escaped. Going on from the start of the reference changes a pixel no more than a tiny
-    /// move does, so this is only about speed. In chaotic views some pixels always outlive
-    /// the reference, whichever it is. A pixel that never escapes makes one that lasts.
-    fn needs_longer_reference(&self, last: usize, iterations: u32) -> bool {
-        let last = last as u32;
-        let factor = if iterations >= self.max_iterations {
-            1
-        } else {
-            4
-        };
-        iterations >= last.saturating_add(32).saturating_mul(factor)
-    }
-
     /// No jump works for a difference of this size or more.
     #[inline(always)]
     fn largest_jump(&self, user: &UserOrbit) -> f64 {

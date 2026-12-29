@@ -557,7 +557,7 @@ Whole cycles are then skipped, so the last value and the colors stay the same.
 
 ### Pixels that outlive the reference
 
-When the reference escapes first, a pixel goes on from the start of the reference. For user formulas that changes it no more than a tiny move does. The frame is only drawn again with another reference if a pixel never escapes, or runs at least four times as long. In chaotic views some pixels always run a little longer, whichever reference is used.
+When the reference escapes first, a pixel goes on from the start of the reference. Outside Julia mode that changes it no more than a tiny move does. The frame is only drawn again with another reference if a pixel never escapes, or runs at least four times as long. In chaotic views some pixels always run a little longer, whichever reference is used. Built-in formulas in Julia mode go on in plain `f64`, so there every such pixel asks for another reference.
 
 ### Reference orbit selection and exhaustion criterion
 
@@ -566,7 +566,7 @@ To locate a deep, long-lived reference orbit:
 1. Evaluate the viewport center orbit; if it does not escape, keep it.
 2. Otherwise, probe a $9 \times 9$ grid spanning `±0.85` half-extents (rotated by the viewport angle) via perturbation, then, if the best candidate still escapes, refine with a local $5 \times 5$ grid spanning `±0.2` half-extents around it.
 
-A pixel marks the current reference orbit **exhausted** when it hits `ref_idx == ref_max` or satisfies `iter >= ref_max + max(ref_max / 4, 32)` on an escaped orbit, recording the deepest candidate offset to seed the next orbit. Interactive frames hand that point to a background computation and keep drawing with the current orbit. Settled frames recompute and retry, up to 3 times. The last picture then stands, because more redraws of the same view would try the same orbits. Direct full resets don't track exhaustion, so a later pass has to find it.
+A pixel marks the current reference orbit **exhausted** when it hits `ref_idx == ref_max` or satisfies `iter >= ref_max + max(ref_max / 4, 32)` on an escaped orbit, recording the deepest candidate offset to seed the next orbit. Outside Julia mode it must also meet the condition of the [section above](#pixels-that-outlive-the-reference). Interactive frames hand that point to a background computation and keep drawing with the current orbit. Settled frames recompute and retry, up to 3 times. The last picture then stands, because more redraws of the same view would try the same orbits. Direct full resets don't track exhaustion, so a later pass has to find it.
 
 Once the reference passes a formula-specific magnitude far outside the set, its last steps use plain `f64`.
 
