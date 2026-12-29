@@ -132,9 +132,11 @@ A worker alone isn't enough, because it could still use the network and the site
 - **The first picture can't be interrupted.** The browser finishes it before it takes a new view, and shows nothing until then. The desktop [starts with a coarse one](zoom-refinements.md#1-the-first-deep-picture-cant-be-interrupted).
 - **A wheel jumps in Chrome,** which doesn't say whether a wheel or a trackpad scrolled. The large steps of a wheel could be recognized by their size.
 
-#### Keep or remove dynamic resolution
+#### Dynamic resolution will be removed
 
-**Grade:** read in code on 2026-12-28, not measured. The maintainer sees no difference with the effect on and finds its name misleading, because the zoom engine already adapts its detail to the time it has.
+**Decided by the maintainer, 2026-12-29:** the effect goes before `zoom-refinements` is merged, also in the browser. The comparison in the browser that was planned here is no longer needed.
+
+**Grade of what follows:** read in code on 2026-12-28, not measured. The maintainer sees no difference with the effect on and finds its name misleading, because the zoom engine already adapts its detail to the time it has.
 
 **What it does:** [filters/dynamic_res.rs](../../crates/xaos-core/src/filters/dynamic_res.rs) draws at half or a quarter of the width and height while the view moves, stretches the result to the window, and returns to full resolution at rest. The engine instead keeps the full resolution, calculates the [most important lines](../algorithms.md#importance-order-in-frames-with-a-deadline) in time and fills the gaps from their neighbors.
 
@@ -144,19 +146,7 @@ A worker alone isn't enough, because it could still use the network and the site
 - **Each change of resolution discards all reusable lines.** `ZoomEngine::resize` calls `forget_frames`, so the whole picture is calculated again, also when the view comes to rest. Without an old picture to return to, a zoom probably can't interrupt that, like a first picture.
 - **It isn't a port of XaoS's interlace filter,** which it replaces. That one calculated every other line of each frame in turn, which blended moving pictures a little.
 
-**Open question:** the browser starts with the effect on, because it draws on one thread. Loading an example or bookmark turns it off, so many browser sessions already run without it.
-
-**Check (maintainer):**
-
-1. Run `./dev web` and open <http://127.0.0.1:8080>.
-2. Go to a slow place, for example `-0.302798506076897 0.6220923188388028 7.586817e-5`.
-3. Zoom in and out, stop, and start again before the picture settles. Do this with Dynamic Resolution on and off under Effects.
-4. Compare how smoothly it moves, how sharp it is in motion, and how long it takes to become sharp at rest. Repeat on the desktop.
-
-**Then:**
-
-- **No benefit in the browser (expected):** remove the effect. Scenes, links and XaoS files that mention it must still open, with the setting ignored.
-- **A benefit in the browser:** keep it there only, as a quality setting with a clearer name, such as "Lower resolution while moving". Decide then whether a step of 1.5× between full and half resolution is worth adding. It was planned in the [HiDPI performance plan](complete/perturbation-and-hidpi-performance.md#phase-4-rejected-approximations) because the jump to half is visibly soft.
+**In the browser:** it starts with the effect on, because it draws on one thread. Loading an example or bookmark turns it off, so many browser sessions already run without it.
 
 ### Shared links
 

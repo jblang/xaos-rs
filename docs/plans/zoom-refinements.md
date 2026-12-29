@@ -43,10 +43,10 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [5. Spikes when the iteration limit rises](#5-spikes-when-the-iteration-limit-rises) | Closed, no longer measured |
 | [6. Distance estimation is refined point by point](#6-distance-estimation-is-refined-point-by-point) | Moved to [loose end 33](loose-ends.md#33-distance-estimation-is-refined-point-by-point) |
 | [7. Cycle detection next to a waiting point](#7-cycle-detection-next-to-a-waiting-point) | Dropped, it gains nothing |
-| [8. Keep or remove dynamic resolution](#8-keep-or-remove-dynamic-resolution) | Moved to the [browser plan](browser-platform.md#zooming) |
+| [8. Keep or remove dynamic resolution](#8-keep-or-remove-dynamic-resolution) | Decided: remove before merging. Not started |
 | [9. Benchmarks for zooming](#9-benchmarks-for-zooming) | Done, the two extra workloads are dropped |
-| [10. Check on Linux](#10-check-on-linux) | Finishing confirmed, a difference during the zoom is open |
-| [11. The scroll wheel zooms in jumps](#11-the-scroll-wheel-zooms-in-jumps) | Fixed, the co-maintainer's answer is open |
+| [10. Check on Linux](#10-check-on-linux) | Confirmed by the co-maintainer |
+| [11. The scroll wheel zooms in jumps](#11-the-scroll-wheel-zooms-in-jumps) | Fixed, confirmed by the co-maintainer |
 | [12. A zoom takes two undo steps](#12-a-zoom-takes-two-undo-steps) | Fixed |
 | [13. Newly found bands fill in from top to bottom](#13-newly-found-bands-fill-in-from-top-to-bottom) | Fixed, confirmed by the maintainer on the Mac and on Linux |
 | [14. A first picture drawn in steps can keep shifted lines](#14-a-first-picture-drawn-in-steps-can-keep-shifted-lines) | Fixed |
@@ -182,8 +182,9 @@ If time gets short, 1 and 5 matter most: they are the decisions about design and
 2. **Wheel settings:** the maintainer decides what replaces the temporary slider (item 11, finding 7).
 3. **Code review:** fix findings 1–6 and decide 2, 7 and 8. Do that before the check on Windows, so that it covers the final code.
 4. **The maintainer's review** of [five parts](#what-the-maintainer-reads-before-merging).
+5. **Remove dynamic resolution** ([item 8](#8-keep-or-remove-dynamic-resolution)), also before the check on Windows.
 
-The co-maintainer's answers on items 10, 11 and 13 are welcome but don't hold up the plan. **Checked in the browser by the maintainer, 2026-12-28:** it runs pretty well for a single thread and no worse than before, but struggles a lot in the place of item 17. Builds and measurements ran on the same computer for part of that time, so it may have looked slower than it is. That isn't a blocker. What is left there moved to the [browser plan](browser-platform.md#zooming).
+**Approved by the co-maintainer, 2026-12-29:** see [item 10](#10-check-on-linux). **Checked in the browser by the maintainer, 2026-12-28:** it runs pretty well for a single thread and no worse than before, but struggles a lot in the place of item 17. Builds and measurements ran on the same computer for part of that time, so it may have looked slower than it is. That isn't a blocker. What is left there moved to the [browser plan](browser-platform.md#zooming).
 
 ### 1. The first deep picture can't be interrupted
 
@@ -251,7 +252,7 @@ Which points get detection now also depends on how full the batches are, so on t
 
 ### 8. Keep or remove dynamic resolution
 
-Moved to the [browser plan](browser-platform.md#zooming) on 2026-12-28, because only the browser starts with it on.
+**Decided by the maintainer, 2026-12-29:** remove it before this branch is merged. The old commits keep the code in case it is needed again. The reasons are in the [browser plan](browser-platform.md#dynamic-resolution-will-be-removed). What to remove and what must keep working is item 7 of the UI refinements plan, `docs/plans/ui-refinements.md` on `main`.
 
 ### 9. Benchmarks for zooming
 
@@ -266,6 +267,8 @@ On the computer that showed the first problem, open `0Rfel1` and `Mand9`, zoom i
 **Reported 2026-12-28:** the co-maintainer compiled the pushed code. It is much better, and the computation seems to finish after zooming in. During the zoom, something is still missing compared with XaoS. A video is to follow. The branch was shared after `f9caee5` was pushed, so the tested code should include the order of importance from `06068b7`. The cause is still to be found.
 
 **2026-12-28:** the maintainer tried `1c531fa`, with items 13 and 15–18, on a Fedora computer with a Core i5-8400 and explored many different areas. Overall it runs great: a smooth experience on a fairly slow and old computer, without having to think about iterations. Chaotic areas are kind of slow, "but not that bad". Nothing was measured. The [x86-64 plan](x86-64-performance.md) is about the speed of the calculation, which limits those areas. The co-maintainer hasn't tried it yet.
+
+**Approved 2026-12-29:** the co-maintainer tried the pushed branch on Linux, zoomed into the Mandelbrot set until the end at about `2.5e-250`, and wrote that the current version "looks really great" and that they are very happy with it. The day before, they had found that the wheel (item 11) behaves very similarly to the left button. They didn't mention the bands (item 13) again, so that they no longer fill in from the top is confirmed only by the maintainer. The bugs found in the [code review](#code-review-before-merging) came later and are still to be fixed.
 
 ### 11. The scroll wheel zooms in jumps
 
