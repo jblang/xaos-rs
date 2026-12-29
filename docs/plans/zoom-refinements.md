@@ -65,12 +65,12 @@ It started with a report by the co-maintainer that calculation stops before ever
 | Finding | Kind | State |
 | --- | --- | --- |
 | [1. A picture can be redrawn forever after leaving perturbation](#finding-1-a-picture-can-be-redrawn-forever-after-leaving-perturbation) | Bug, older but now easier to hit | Open |
-| [2. Three outside colorings mix two iteration limits](#finding-2-three-outside-colorings-mix-two-iteration-limits) | Bug, older but now easier to hit | Open, needs an OK |
+| [2. Three outside colorings mix two iteration limits](#finding-2-three-outside-colorings-mix-two-iteration-limits) | Bug, older but now easier to hit | Open, fix decided |
 | [3. Undo takes a change with the zoom](#finding-3-undo-takes-a-change-with-the-zoom) | Bug, new | Open |
 | [4. A turn of the wheel stops steering](#finding-4-a-turn-of-the-wheel-stops-steering) | Bug, new | Open |
 | [5. Colors cycle slowly after a heavy zoom](#finding-5-colors-cycle-slowly-after-a-heavy-zoom) | Bug, new | Open |
 | [6. A zoom goes on after the window loses focus](#finding-6-a-zoom-goes-on-after-the-window-loses-focus) | Bug, mostly older | Open, check on Windows |
-| [7. The temporary wheel setting is saved](#finding-7-the-temporary-wheel-setting-is-saved) | Decision | Open |
+| [7. The temporary wheel setting is saved](#finding-7-the-temporary-wheel-setting-is-saved) | Decision | Waits for the check on Windows |
 | [8. A mark hidden in sample data](#finding-8-a-mark-hidden-in-sample-data) | Decision | Open |
 
 ### Finding 1: A picture can be redrawn forever after leaving perturbation
@@ -91,7 +91,9 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 **Reproduced:** after a rise from 500 to 4,000, 19,069 of 19,200 points had an old color with `SmoothLog`, 9,431 with `BinaryDecomposition` and 7,145 with `Biomorphs`. `Iter` and `Smooth` had none.
 
-**Suggested fix, about 5 lines and a changed tooltip:** switch the automatic limit off for these modes too, as the maintainer decided for the inside ones. The tooltip on Auto says "Incoloring needs a fixed iteration limit" in 29 languages and needs a more general text. The alternative, coloring everything again at each rise, makes the whole picture change color during a zoom. **Decide before merging,** because later the change would alter how saved scenes look.
+**Suggested fix, about 5 lines and a changed tooltip:** switch the automatic limit off for these modes too, as the maintainer decided for the inside ones. The tooltip on Auto says "Incoloring needs a fixed iteration limit" in 29 languages and needs a more general text. The alternative, coloring everything again at each rise, makes the whole picture change color during a zoom. It has to happen before merging, because later the change would alter how saved scenes look.
+
+**Decided by the maintainer, 2026-12-29:** switch the automatic limit off for these three modes.
 
 ### Finding 3: Undo takes a change with the zoom
 
@@ -141,6 +143,8 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 `wheel_step` is written to `config.toml` with every other preference, even if nobody touched it, and its default depends on the platform. So a better default won't reach anyone who has saved preferences, and a file copied from a Mac makes the wheel very slow on Windows. Unknown keys are ignored, so removing it later is harmless.
 
+**The maintainer decides after testing on Windows (2026-12-29).**
+
 **Suggestion:** decide item 11 before merging. If it needs more time, write the key only if it differs from the default (about 3 lines).
 
 ### Finding 8: A mark hidden in sample data
@@ -180,7 +184,7 @@ If time gets short, 1 and 5 matter most: they are the decisions about design and
 
 1. **Windows:** the maintainer wants to test there first. Check the frame pacing (item 19), the wheel in both modes and its default of 3% (item 11), and one undo per zoom (item 12).
 2. **Wheel settings:** the maintainer decides what replaces the temporary slider (item 11, finding 7).
-3. **Code review:** fix findings 1–6 and decide 2, 7 and 8. Do that before the check on Windows, so that it covers the final code.
+3. **Code review:** fix findings 1–6 and decide 8. Do that before the check on Windows, so that it covers the final code. Finding 7 is decided after that check.
 4. **The maintainer's review** of [five parts](#what-the-maintainer-reads-before-merging).
 5. **Remove dynamic resolution** ([item 8](#8-keep-or-remove-dynamic-resolution)), also before the check on Windows.
 
