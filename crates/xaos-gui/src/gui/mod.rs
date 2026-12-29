@@ -22,7 +22,8 @@
 pub mod app;
 #[cfg(feature = "gui")]
 pub mod fonts;
-#[cfg_attr(any(target_arch = "wasm32", not(feature = "gui")), allow(dead_code))]
+#[cfg(feature = "gui")]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod frame_pace;
 #[cfg(feature = "gui")]
 pub mod hud;
@@ -38,12 +39,13 @@ pub mod platform;
 #[cfg(feature = "gui")]
 pub mod prefs_dialog;
 pub mod registry;
+#[cfg(feature = "gui")]
 pub mod render_thread;
 #[cfg(feature = "gui")]
 pub mod theme;
 #[cfg(feature = "gui")]
 pub mod tools;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "gui", not(target_arch = "wasm32")))]
 mod zoom_lag;
 
 #[cfg(feature = "gui")]
@@ -66,6 +68,7 @@ pub use registry::{
     DroppedFile, InspectorRegistry, InspectorSection, InspectorTab, InspectorUiContext,
     OverlayRegistry, RegistryError,
 };
+#[cfg(feature = "gui")]
 pub use render_thread::{CompletedFrame, RenderRequest, RenderWorker};
 #[cfg(feature = "gui")]
 pub use theme::{apply_studio_theme, StudioTheme};

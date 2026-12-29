@@ -142,6 +142,8 @@ pub(super) struct RenderPassCtx<'a> {
     pub pool: &'a WorkerPool,
     pub evaluator: &'a PixelEvaluator<'a>,
     pub stop: Stop<'a>,
+    /// Ends a pass with a deadline as if it had passed.
+    pub time_up: Option<&'a AtomicBool>,
 }
 
 impl<'a> RenderPassCtx<'a> {
@@ -252,6 +254,7 @@ pub struct ZoomEngine {
     pending_iter_increase: bool,
     refinement: Refinement,
     refine_slice: Option<Duration>,
+    time_up: Option<Arc<AtomicBool>>,
     first_picture_limit: Option<Duration>,
     newer_view_waiting: Option<Arc<AtomicBool>>,
     gave_way: bool,
@@ -341,6 +344,7 @@ impl ZoomEngine {
             pending_iter_increase: false,
             refinement: Refinement::default(),
             refine_slice: None,
+            time_up: None,
             first_picture_limit: None,
             newer_view_waiting: None,
             gave_way: false,
@@ -960,6 +964,13 @@ impl ZoomEngine {
         self.refine_slice = slice;
     }
 
+    /// Lets a caller end the time of a frame early by setting the flag, both a budget and the slice
+    /// of [`Self::set_refine_slice`]. Unlike a cancelled frame, it is still a picture to show, and
+    /// the next one goes on from there.
+    pub fn set_time_up_flag(&mut self, time_up: Option<Arc<AtomicBool>>) {
+        self.time_up = time_up;
+    }
+
     /// If a picture that can't reuse an earlier one takes longer than `limit`, draws it in steps
     /// instead. The frame then returns a coarse picture and counts as incomplete. Frames with a
     /// budget add the rest. With `None`, the default, every such picture is drawn completely.
@@ -1039,8 +1050,9 @@ impl ZoomEngine {
         self.prev_orbit_degraded = false;
     }
 
-    /// Keeps a finished frame for zooming back out, and updates the average frame time.
-    fn finish_frame(&mut self, rect: &ComplexRect, incomplete: bool, started: Instant) {
+    /// Keeps a finished frame for jumping back out. Only call it when the view doesn't move, because
+    /// copying a 4K picture takes longer than a frame of a zoom has.
+    fn record_keyframe(&mut self, rect: &ComplexRect, incomplete: bool) {
         if !incomplete && !self.needs_better_frame() {
             self.keyframes.maybe_record(
                 rect,
@@ -1051,6 +1063,10 @@ impl ZoomEngine {
                 self.spec.max_iterations,
             );
         }
+    }
+
+    /// Updates the average frame time.
+    fn finish_frame(&mut self, started: Instant) {
         let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
         self.ema_frame_ms = if self.ema_frame_ms == 0.0 {
             elapsed_ms
@@ -1313,6 +1329,7 @@ impl ZoomEngine {
                     pool: &self.worker_pool,
                     evaluator: &evaluator,
                     stop,
+                    time_up: None,
                 };
                 let all_columns: Vec<usize> = (0..width).collect();
                 calculate_aux_rows(
@@ -1483,6 +1500,7 @@ impl ZoomEngine {
         self.cooperative_reset = None;
         self.gave_way = false;
         let frame_start = Instant::now();
+        let time_up = self.time_up.clone();
         let width = self.width;
         let height = self.height;
 
@@ -1664,7 +1682,8 @@ impl ZoomEngine {
             self.needs_settled_reset = false;
             self.save_frame_state(&rect);
             self.resolve_pixels();
-            self.finish_frame(&rect, stats.incomplete, frame_start);
+            self.record_keyframe(&rect, stats.incomplete);
+            self.finish_frame(frame_start);
             return stats;
         }
 
@@ -1785,6 +1804,8 @@ impl ZoomEngine {
             if self.pixels_dirty {
                 self.resolve_pixels();
             }
+            // The frame may have been finished while the view still moved.
+            self.record_keyframe(&rect, false);
             stats.zero_copy = true;
             return stats;
         }
@@ -1892,6 +1913,7 @@ impl ZoomEngine {
                 flag: cancel,
                 deadline: None,
             },
+            time_up: time_up.as_deref(),
         };
         // There is no old view that this one could have moved from.
         let motion = |old_center, zoom| AxisMotion {
@@ -1974,6 +1996,7 @@ impl ZoomEngine {
                 &mut self.x_plan,
                 &mut self.y_plan,
                 &mut self.gap_spans,
+                &self.worker_pool,
             )
         {
             self.drop_frame();
@@ -2004,10 +2027,14 @@ impl ZoomEngine {
                 if !at_rest {
                     self.refinement.view_moved();
                 }
+                let stop = Stop {
+                    flag: ctx.time_up.filter(|_| row_deadline.is_some()),
+                    deadline: row_deadline,
+                };
                 self.pending_iter_increase = !self.refinement.run(
                     ctx,
                     (&self.x_plan.coords, &self.y_plan.coords),
-                    row_deadline,
+                    stop,
                     &mut self.curr_samples,
                     &mut self.curr_aux,
                     &colorizer,
@@ -2082,7 +2109,10 @@ impl ZoomEngine {
             self.resolve_pixels();
         }
 
-        self.finish_frame(&rect, stats.incomplete, frame_start);
+        if at_rest || time_budget.is_none() {
+            self.record_keyframe(&rect, stats.incomplete);
+        }
+        self.finish_frame(frame_start);
 
         stats
     }

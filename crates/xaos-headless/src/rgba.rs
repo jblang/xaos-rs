@@ -52,15 +52,20 @@ pub fn pack_truecolor_to_rgba_parallel(
     out: &mut Vec<u8>,
     pool: &WorkerPool,
 ) {
+    out.resize(pixels.len().saturating_mul(4), 255);
+    pack_truecolor_into_rgba(pixels, out, pool);
+}
+
+/// Like [`pack_truecolor_to_rgba_parallel`], into a buffer of exactly four bytes per pixel.
+pub fn pack_truecolor_into_rgba(pixels: &[TrueColor], out: &mut [u8], pool: &WorkerPool) {
+    assert_eq!(out.len(), pixels.len() * 4);
     if pool.num_threads() <= 1 || pixels.len() < 1_000_000 {
-        pack_truecolor_to_rgba(pixels, out);
+        pack_truecolor_slice(pixels, out);
         return;
     }
-    let needed = pixels.len().saturating_mul(4);
-    out.resize(needed, 255);
     let num_chunks = (pool.num_threads() * 2).max(1);
     let chunk_pixels = pixels.len().div_ceil(num_chunks).next_multiple_of(8);
-    pool.par_chunks_mut(&mut out[..needed], chunk_pixels * 4, |chunk_idx, dst| {
+    pool.par_chunks_mut(out, chunk_pixels * 4, |chunk_idx, dst| {
         let start = chunk_idx * chunk_pixels;
         let count = dst.len() / 4;
         pack_truecolor_slice(&pixels[start..start + count], dst);

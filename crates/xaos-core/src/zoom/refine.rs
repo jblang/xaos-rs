@@ -38,7 +38,7 @@ use crate::palette::{AuxRowMut, AuxSample, FractalSample, SampleAux, TrueColor};
 
 use super::coloring::Colorizer;
 use super::rows::{calculate_aux_row, LaneBatch};
-use super::{FrameStats, RenderPassCtx};
+use super::{FrameStats, RenderPassCtx, Stop};
 
 /// The distance between grid points in each stage. The edge has none. A first grid of 16 pixels
 /// was faster, but its blocks were too noticeable, and so were those of 8.
@@ -62,14 +62,14 @@ impl Refinement {
         self.edge_done = 0;
     }
 
-    /// Checks marked points until `deadline`, but at least some. Returns whether none are left.
+    /// Checks marked points until `stop` is set, but at least some. Returns whether none are left.
     /// If `pixels` is given, it is kept up to date with the samples.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn run(
         &mut self,
         ctx: RenderPassCtx<'_>,
         (x_coords, y_coords): (&[f64], &[f64]),
-        deadline: Option<Instant>,
+        stop: Stop<'_>,
         samples: &mut [FractalSample],
         aux: &mut SampleAux,
         colorizer: &Colorizer<'_>,
@@ -140,7 +140,7 @@ impl Refinement {
                     _ => {}
                 }
             }
-            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            if stop.is_set() {
                 break;
             }
         }
@@ -243,12 +243,13 @@ fn calculate_points(
     (x_coords, y_coords): (&[f64], &[f64]),
     results: &mut Vec<(FractalSample, AuxSample)>,
 ) {
-    const SHARE: usize = 64;
+    // Slow points come in small batches, which must still be enough for all threads.
+    let share_len = (points.len() / (ctx.pool.num_threads() * 4)).clamp(8, 64) / 8 * 8;
     results.clear();
     results.resize(points.len(), Default::default());
     let (evaluator, periodicity) = (ctx.evaluator, ctx.use_periodicity);
-    ctx.pool.par_chunks_mut(results, SHARE, |share, out| {
-        let points = &points[share * SHARE..][..out.len()];
+    ctx.pool.par_chunks_mut(results, share_len, |share, out| {
+        let points = &points[share * share_len..][..out.len()];
         let at = |i: usize| {
             let i = points[i] as usize;
             (x_coords[i % ctx.width], y_coords[i / ctx.width])

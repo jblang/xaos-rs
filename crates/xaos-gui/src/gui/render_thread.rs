@@ -33,7 +33,9 @@ use xaos_core::nav::{
 use xaos_core::palette::{ColoringSpec, TrueColor, TrueColorPalette};
 use xaos_core::viewport::{ComplexRect, Viewport};
 use xaos_core::zoom::{FrameStats, ZoomEngine};
-use xaos_headless::rgba::pack_truecolor_to_rgba_parallel;
+use xaos_headless::rgba::pack_truecolor_into_rgba;
+
+use eframe::egui::{Color32, ColorImage};
 
 /// Immutable UI snapshot submitted to the platform-selected [`RenderWorker`].
 #[derive(Clone, Debug)]
@@ -91,8 +93,9 @@ pub struct CompletedFrame {
     pub width: usize,
     pub height: usize,
     /// Empty during a partial cooperative reset or an interrupted pass. Consumers
-    /// retain the last uploaded texture and return this buffer for reuse.
-    pub rgba: Vec<u8>,
+    /// retain the last uploaded texture and return this buffer for reuse. It has the type that
+    /// egui uploads, because converting a 4K picture takes too long for the interface thread.
+    pub rgba: ColorImage,
     pub stats: FrameStats,
     pub frame_ms: f64,
     pub has_pending_work: bool,
@@ -112,7 +115,7 @@ impl CompletedFrame {
             generation: request.generation,
             width: request.width,
             height: request.height,
-            rgba: Vec::new(),
+            rgba: ColorImage::default(),
             stats: FrameStats::default(),
             frame_ms: 0.0,
             has_pending_work: false,
@@ -128,9 +131,15 @@ impl CompletedFrame {
 #[cfg(test)]
 const PANICKING_GENERATION: u64 = u64::MAX;
 
-/// How long a frame at rest refines the inside of the set before it is shown. A new zoom has to
-/// wait for the frame, so this must stay short.
+/// How long a frame at rest refines the inside of the set before it is shown. Whatever changes the
+/// picture has to wait for the frame, so this must stay short.
 const SETTLED_REFINE_SLICE: Duration = Duration::from_millis(10);
+
+/// How long a frame calculates if it only goes on with an earlier one. It ends early for any new
+/// request. Showing a large picture takes 10 ms or more, during which most threads are idle, so
+/// short frames would take much longer in all.
+#[cfg(not(target_arch = "wasm32"))]
+const CONTINUED_SLICE: Duration = Duration::from_millis(50);
 
 /// How long a picture without an earlier one may take before it is drawn in steps. The coarse
 /// picture takes about as long again, and up to 100 ms in all feel immediate.
@@ -205,6 +214,18 @@ impl RenderState {
         self.zoom_waiting = Some(waiting);
     }
 
+    /// Lets the next frame go on with an earlier one until a request waits, or with `None` draws a
+    /// new one in the usual time.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn set_continues(&mut self, request_waiting: Option<&Arc<AtomicBool>>) {
+        self.engine.set_time_up_flag(request_waiting.cloned());
+        self.engine.set_refine_slice(Some(if request_waiting.is_some() {
+            CONTINUED_SLICE
+        } else {
+            SETTLED_REFINE_SLICE
+        }));
+    }
+
     /// Tests whether the picture needs another automatic limit, and remembers the result for the
     /// next frames. Returns whether the limit should rise. Each view at rest is tested once, and a
     /// zoom at intervals.
@@ -243,7 +264,7 @@ impl RenderState {
         req: &RenderRequest,
         budget: Option<Duration>,
         cancel_flag: &AtomicBool,
-        mut rgba: Vec<u8>,
+        mut rgba: ColorImage,
         cooperative: bool,
     ) -> RenderedFrame {
         let w = req.width.max(1);
@@ -376,7 +397,7 @@ impl RenderState {
             // inspect the partially reset sample buffers either.
             self.last_max_iter = stats.max_iterations;
             self.cooperative_compute_ms += t0.elapsed().as_secs_f64() * 1000.0;
-            rgba.clear();
+            rgba = ColorImage::default();
             return RenderedFrame {
                 needs_immediate_refine: true,
                 frame: CompletedFrame {
@@ -483,7 +504,10 @@ impl RenderState {
         } else {
             &self.out_pixels
         };
-        pack_truecolor_to_rgba_parallel(pack_src, &mut rgba, self.engine.worker_pool());
+        if rgba.resolution() != [w, h] {
+            rgba = ColorImage::filled([w, h], Color32::BLACK);
+        }
+        pack_truecolor_into_rgba(pack_src, rgba.as_raw_mut(), self.engine.worker_pool());
 
         let engine_pending = limit_rises || self.engine.has_pending_work();
         let blur_pending = !self.pipeline.is_temporal_settled();
@@ -587,7 +611,7 @@ mod tests {
 
         assert_eq!(frame.width, 64);
         assert_eq!(frame.height, 48);
-        assert_eq!(frame.rgba.len(), 64 * 48 * 4);
+        assert_eq!(frame.rgba.as_raw().len(), 64 * 48 * 4);
         assert!(frame.stats.max_iterations > 0);
         assert!(hits.load(Ordering::Relaxed) >= 1);
         worker.recycle_rgba(frame.rgba);
@@ -638,7 +662,7 @@ mod tests {
         wait_for(&worker, 1);
         worker.submit(request(PANICKING_GENERATION, false));
         let failed = wait_for(&worker, PANICKING_GENERATION);
-        assert!(failed.interrupted && failed.rgba.is_empty());
+        assert!(failed.interrupted && failed.rgba.as_raw().is_empty());
         assert!(failed.error.unwrap().contains("test panic"));
 
         // The worker doesn't repeat the frame that failed.
@@ -806,7 +830,7 @@ mod tests {
 
         let mut next_gen = 2u64;
         let mut distinct = 0usize;
-        let mut prev_rgba = Vec::new();
+        let mut prev_rgba = ColorImage::default();
         while next_gen <= 10 || last_gen < 10 {
             if next_gen <= 10 && next_gen.saturating_sub(last_gen) <= 2 {
                 let scale = 0.90_f64.powi((next_gen - 1) as i32);
@@ -898,7 +922,7 @@ mod tests {
                 let budget = cooperative.then_some(Duration::from_millis(12));
                 loop {
                     let frame = state
-                        .render(request, budget, &cancel, Vec::new(), cooperative)
+                        .render(request, budget, &cancel, ColorImage::default(), cooperative)
                         .frame;
                     request.invalidate = false;
                     if !frame.has_pending_work {
@@ -914,7 +938,7 @@ mod tests {
                 request.generation += 1;
                 request.viewport = view(frame);
                 let budget = Some(Duration::from_millis(20));
-                state.render(&request, budget, &cancel, Vec::new(), cooperative);
+                state.render(&request, budget, &cancel, ColorImage::default(), cooperative);
             }
             request.interactive = false;
             let limit = finish(&mut state, &mut request);
@@ -991,7 +1015,7 @@ mod tests {
             let mut limits = Vec::new();
             loop {
                 let frame = state
-                    .render(&request, budget, &cancel, Vec::new(), budget.is_some())
+                    .render(&request, budget, &cancel, ColorImage::default(), budget.is_some())
                     .frame;
                 request.invalidate = false;
                 limits.push(frame.stats.max_iterations);
@@ -1199,7 +1223,7 @@ mod tests {
         };
         let cancel = AtomicBool::new(false);
         let mut draw = |request: &RenderRequest| {
-            let frame = state.render(request, None, &cancel, Vec::new(), false).frame;
+            let frame = state.render(request, None, &cancel, ColorImage::default(), false).frame;
             (frame.interrupted, state.engine.samples().to_vec())
         };
 

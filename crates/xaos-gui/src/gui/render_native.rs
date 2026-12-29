@@ -27,15 +27,19 @@ use std::thread::{self, JoinHandle};
 /// The time between two pictures on a common display, until the real one is known.
 const USUAL_REFRESH: Duration = Duration::from_micros(16_667);
 const INTERACTIVE_SETTLE_DELAY: Duration = Duration::from_millis(45);
+/// A zoom step that comes this long after the last one starts a new zoom.
+const ZOOM_PAUSE: Duration = Duration::from_millis(250);
 const BLUR_FRAME_DELAY: Duration = Duration::from_millis(16);
 
 /// Background worker owning a [`ZoomEngine`] and producing double-buffered RGBA frames.
 pub struct RenderWorker {
     pending: Arc<(Mutex<Option<RenderRequest>>, Condvar)>,
     completed: Arc<Mutex<Option<CompletedFrame>>>,
-    recycle_buf: Arc<Mutex<Option<Vec<u8>>>>,
+    recycle_buf: Arc<Mutex<Option<ColorImage>>>,
     cancel_flag: Arc<AtomicBool>,
     zoom_waiting: Arc<AtomicBool>,
+    /// Set while any request waits.
+    request_waiting: Arc<AtomicBool>,
     display: Arc<DisplayPace>,
     shutdown: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
@@ -65,9 +69,10 @@ impl RenderWorker {
     ) -> Self {
         let pending = Arc::new((Mutex::new(None::<RenderRequest>), Condvar::new()));
         let completed = Arc::new(Mutex::new(None::<CompletedFrame>));
-        let recycle_buf = Arc::new(Mutex::new(None::<Vec<u8>>));
+        let recycle_buf = Arc::new(Mutex::new(None::<ColorImage>));
         let cancel_flag = Arc::new(AtomicBool::new(false));
         let zoom_waiting = Arc::new(AtomicBool::new(false));
+        let request_waiting = Arc::new(AtomicBool::new(false));
         let shutdown = Arc::new(AtomicBool::new(false));
         let display = Arc::new(DisplayPace {
             refresh_us: AtomicU32::new(USUAL_REFRESH.as_micros() as u32),
@@ -80,6 +85,7 @@ impl RenderWorker {
         let recycle_t = Arc::clone(&recycle_buf);
         let cancel_t = Arc::clone(&cancel_flag);
         let zoom_waiting_t = Arc::clone(&zoom_waiting);
+        let request_waiting_t = Arc::clone(&request_waiting);
         let shutdown_t = Arc::clone(&shutdown);
 
         let init_w = initial_width.max(1);
@@ -96,6 +102,7 @@ impl RenderWorker {
                     recycle_t,
                     cancel_t,
                     zoom_waiting_t,
+                    request_waiting_t,
                     display_t,
                     shutdown_t,
                     on_frame_ready,
@@ -109,6 +116,7 @@ impl RenderWorker {
             recycle_buf,
             cancel_flag,
             zoom_waiting,
+            request_waiting,
             display,
             shutdown,
             handle: Some(handle),
@@ -140,6 +148,7 @@ impl RenderWorker {
         if req.invalidate || req.interactive {
             self.zoom_waiting.store(true, Ordering::Release);
         }
+        self.request_waiting.store(true, Ordering::Release);
         *slot = Some(req);
         cvar.notify_one();
     }
@@ -153,7 +162,7 @@ impl RenderWorker {
     }
 
     /// Returns a previously uploaded RGBA buffer to the worker for reuse.
-    pub fn recycle_rgba(&self, buf: Vec<u8>) {
+    pub fn recycle_rgba(&self, buf: ColorImage) {
         let mut slot = self.recycle_buf.lock().unwrap_or_else(|e| e.into_inner());
         *slot = Some(buf);
     }
@@ -180,9 +189,10 @@ fn worker_loop(
     init_h: usize,
     pending: Arc<(Mutex<Option<RenderRequest>>, Condvar)>,
     completed: Arc<Mutex<Option<CompletedFrame>>>,
-    recycle_buf: Arc<Mutex<Option<Vec<u8>>>>,
+    recycle_buf: Arc<Mutex<Option<ColorImage>>>,
     cancel_flag: Arc<AtomicBool>,
     zoom_waiting: Arc<AtomicBool>,
+    request_waiting: Arc<AtomicBool>,
     display: Arc<DisplayPace>,
     shutdown: Arc<AtomicBool>,
     on_frame_ready: Arc<dyn Fn() + Send + Sync>,
@@ -196,6 +206,7 @@ fn worker_loop(
     let mut continue_req: Option<(RenderRequest, Duration)> = None;
     let mut starting_over = false;
     let mut pace = FramePace::new();
+    let mut last_step: Option<Instant> = None;
 
     loop {
         if shutdown.load(Ordering::Acquire) {
@@ -214,6 +225,7 @@ fn worker_loop(
                     continue_req = None;
                     cancel_flag.store(false, Ordering::Release);
                     zoom_waiting.store(false, Ordering::Release);
+                    request_waiting.store(false, Ordering::Release);
                     break (next, false);
                 }
                 if let Some((refine, delay)) = continue_req.take() {
@@ -228,11 +240,13 @@ fn worker_loop(
                         if let Some(next) = slot.take() {
                             cancel_flag.store(false, Ordering::Release);
                             zoom_waiting.store(false, Ordering::Release);
+                            request_waiting.store(false, Ordering::Release);
                             break (next, false);
                         }
                     }
                     cancel_flag.store(false, Ordering::Release);
                     zoom_waiting.store(false, Ordering::Release);
+                    request_waiting.store(false, Ordering::Release);
                     break (refine, true);
                 }
                 slot = cvar.wait(slot).unwrap_or_else(|e| e.into_inner());
@@ -246,7 +260,21 @@ fn worker_loop(
             .unwrap_or_default();
         req.invalidate |= std::mem::take(&mut starting_over);
         let refresh = f64::from(display.refresh_us.load(Ordering::Relaxed)) * 1e-6;
-        let budget = req.interactive.then(|| pace.budget(refresh));
+        if req.interactive && !continues {
+            if last_step.is_some_and(|last| last.elapsed() > ZOOM_PAUSE) {
+                pace.start_zoom(refresh);
+                display.refreshes.store(pace.refreshes(), Ordering::Relaxed);
+            }
+            last_step = Some(Instant::now());
+        }
+        let budget = req.interactive.then(|| {
+            if continues {
+                CONTINUED_SLICE
+            } else {
+                pace.budget(refresh)
+            }
+        });
+        renderer.set_continues(continues.then_some(&request_waiting));
         let started = Instant::now();
         let rendered = catch_unwind(AssertUnwindSafe(|| {
             renderer.render(&req, budget, &cancel_flag, rgba, false)
@@ -273,7 +301,7 @@ fn worker_loop(
             }
         };
         let stats = frame.stats;
-        if let Some(budget) = budget.filter(|_| !frame.interrupted) {
+        if let Some(budget) = budget.filter(|_| !frame.interrupted && !continues) {
             let total = started.elapsed().as_secs_f64();
             pace.record(refresh, total, budget.as_secs_f64(), stats.incomplete);
             display.refreshes.store(pace.refreshes(), Ordering::Relaxed);
@@ -286,7 +314,7 @@ fn worker_loop(
                 continue;
             }
             // Keep the native cancellation contract: interrupted frames are not uploaded.
-            frame.rgba.clear();
+            frame.rgba = ColorImage::default();
         }
         let blur_pending = frame.has_pending_work && !needs_immediate_refine;
         let frame_interrupted = frame.interrupted;

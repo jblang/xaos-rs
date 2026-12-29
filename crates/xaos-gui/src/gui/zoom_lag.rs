@@ -167,7 +167,7 @@ impl Studio {
             let time = clock.step_time(refreshes);
             if let Some(time) = time.filter(|_| self.submitted - self.shown < 2) {
                 let moved = step(&mut self.session, time);
-                clock.stepped(moved);
+                clock.stepped(moved, time);
                 if moved {
                     self.submit(true, false);
                 }

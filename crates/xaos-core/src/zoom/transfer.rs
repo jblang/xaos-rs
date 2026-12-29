@@ -285,6 +285,33 @@ pub(super) fn apply_column_symmetry(
     }
 }
 
+/// Fills the gaps between calculated columns, in all rows that have samples.
+fn fill_spans<T: Copy + Send>(
+    width: usize,
+    data: &mut [T],
+    y_plan: &AxisPlan,
+    spans: &[GapFillSpan],
+    pool: &WorkerPool,
+) {
+    let fill_rows = |first_row: usize, rows: &mut [T]| {
+        for (y, row) in (first_row..).zip(rows.chunks_exact_mut(width)) {
+            if y_plan.needs_pixels[y] {
+                continue;
+            }
+            for span in spans {
+                let source = row[span.src_x];
+                row[span.dst_start..span.dst_end].fill(source);
+            }
+        }
+    };
+    if pool.num_threads() > 1 && data.len() >= 400_000 {
+        let rows = y_plan.len().div_ceil(pool.num_threads() * 4);
+        pool.par_chunks_mut(data, rows * width, |i, band| fill_rows(i * rows, band));
+    } else {
+        fill_rows(0, data);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn fill_uncalculated_gaps(
     width: usize,
@@ -295,6 +322,7 @@ pub(super) fn fill_uncalculated_gaps(
     x_plan: &mut AxisPlan,
     y_plan: &mut AxisPlan,
     gap_spans: &mut Vec<GapFillSpan>,
+    pool: &WorkerPool,
 ) -> bool {
     gap_spans.clear();
 
@@ -340,25 +368,16 @@ pub(super) fn fill_uncalculated_gaps(
 
     let mut pixels = pixels;
     if !gap_spans.is_empty() {
-        let aux_active = aux.is_active();
-        for (y, &needs_y) in y_plan.needs_pixels.iter().enumerate().take(height) {
-            if needs_y {
-                continue;
-            }
-            let row_off = y * width;
-            let row = &mut samples[row_off..row_off + width];
-            let px_row = pixels.as_deref_mut().map(|p| &mut p[row_off..row_off + width]);
-            let mut px_row = px_row;
-            for span in gap_spans.iter() {
-                let sample = row[span.src_x];
-                row[span.dst_start..span.dst_end].fill(sample);
-                if let Some(pr) = px_row.as_deref_mut() {
-                    let color = pr[span.src_x];
-                    pr[span.dst_start..span.dst_end].fill(color);
-                }
-                if aux_active {
-                    let source = aux.get(row_off + span.src_x);
-                    aux.fill(row_off + span.dst_start..row_off + span.dst_end, source);
+        fill_spans(width, samples, y_plan, gap_spans, pool);
+        if let Some(pixels) = pixels.as_deref_mut() {
+            fill_spans(width, pixels, y_plan, gap_spans, pool);
+        }
+        if aux.is_active() {
+            for y in (0..height).filter(|&y| !y_plan.needs_pixels[y]) {
+                let row = y * width;
+                for span in gap_spans.iter() {
+                    let source = aux.get(row + span.src_x);
+                    aux.fill(row + span.dst_start..row + span.dst_end, source);
                 }
             }
         }

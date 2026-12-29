@@ -150,6 +150,7 @@ impl ZoomEngine {
                     flag: cancel,
                     deadline: None,
                 },
+                time_up: None,
             },
             start_row,
             &self.x_plan.coords,

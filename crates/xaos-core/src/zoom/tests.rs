@@ -530,6 +530,96 @@ fn a_zoom_that_cannot_keep_up_still_fills_in_black_areas() {
     assert!(previews.count() > 0);
 }
 
+/// A frame that goes on with an earlier one may take long, but must end as soon as it is told to.
+#[test]
+fn a_frame_whose_time_is_up_can_be_shown_and_continued() {
+    let (w, h) = (320, 200);
+    let center = |s: &str| BigFixed::from_decimal_str(s, 4).unwrap();
+    let (x, y) = (center("-0.302798506076897"), center("0.6220923188388028"));
+    let mut view = Viewport::at_high_precision(x, y, 1e-4);
+    let mut engine =
+        ZoomEngine::new(w, h, mandelbrot(1_500, 4.0, true), TrueColorPalette::xaos_default());
+    engine.render_frame(view.complex_rect(w, h), None);
+    view.zoom_toward_offset(0.0, 0.0, 0.8);
+
+    let long = Some(Duration::from_secs(600));
+    let time_up = Arc::new(AtomicBool::new(true));
+    engine.set_time_up_flag(Some(Arc::clone(&time_up)));
+    let stats = engine.render_frame(view.complex_rect(w, h), long);
+    assert!(stats.incomplete && engine.has_valid_frame(), "the budget wasn't cut short");
+    time_up.store(false, Ordering::Relaxed);
+    assert!(!engine.render_frame(view.complex_rect(w, h), long).incomplete);
+
+    // The same for the refinement of a picture at rest.
+    engine.set_refine_slice(long);
+    engine.update_max_iterations_smooth(6_000);
+    time_up.store(true, Ordering::Relaxed);
+    engine.render_frame(view.complex_rect(w, h), None);
+    assert!(engine.has_pending_work(), "the slice wasn't cut short");
+    time_up.store(false, Ordering::Relaxed);
+    engine.render_frame(view.complex_rect(w, h), None);
+    assert!(!engine.has_pending_work());
+}
+
+#[test]
+fn gaps_are_filled_alike_with_any_number_of_threads() {
+    let (width, height) = (900, 600);
+    let fill = |threads: usize| {
+        let mut samples: Vec<FractalSample> = (0..width * height)
+            .map(|i| FractalSample::exterior_discrete(i as u32))
+            .collect();
+        let mut pixels: Vec<u32> = (0..(width * height) as u32).collect();
+        let mut plans = [AxisPlan::with_len(width), AxisPlan::with_len(height)];
+        for (axis, plan) in plans.iter_mut().enumerate() {
+            for i in 0..plan.len() {
+                plan.coords[i] = i as f64;
+                plan.needs_pixels[i] = i * (7 + axis) % 11 < 4 || (200..260).contains(&i);
+            }
+        }
+        let [mut x_plan, mut y_plan] = plans;
+        assert!(fill_uncalculated_gaps(
+            width,
+            height,
+            &mut samples,
+            &mut SampleAux::new(),
+            Some(&mut pixels),
+            &mut x_plan,
+            &mut y_plan,
+            &mut Vec::new(),
+            &WorkerPool::new(threads),
+        ));
+        assert!(!x_plan.needs_pixels.contains(&true) && !y_plan.needs_pixels.contains(&true));
+        for (sample, &pixel) in samples.iter().zip(&pixels) {
+            assert_eq!(sample.iter, pixel, "samples and pixels differ");
+        }
+        (pixels, x_plan.coords, y_plan.coords)
+    };
+    let (pixels, xs, ys) = fill(1);
+    for (i, &pixel) in pixels.iter().enumerate() {
+        let source = ys[i / width] as usize * width + xs[i % width] as usize;
+        assert_eq!(pixel as usize, source, "pixel {i}");
+    }
+    assert!((pixels, xs, ys) == fill(5));
+}
+
+/// Copying a large picture makes a zoom stutter, so keyframes wait until the view is at rest.
+#[test]
+fn a_moving_view_records_no_keyframes() {
+    let palette = TrueColorPalette::xaos_default();
+    let mut engine = ZoomEngine::new(160, 120, mandelbrot(200, 4.0, true), palette);
+    let mut view = Viewport::mandelbrot_default();
+    engine.render_frame(view.complex_rect(160, 120), None);
+    let before = engine.keyframe_count();
+    let budget = Some(Duration::from_secs(60));
+    for _ in 0..60 {
+        view.zoom_toward_offset(0.0, 0.0, 0.97);
+        assert!(!engine.render_frame(view.complex_rect(160, 120), budget).incomplete);
+    }
+    assert_eq!(engine.keyframe_count(), before);
+    engine.render_frame(view.complex_rect(160, 120), None);
+    assert_eq!(engine.keyframe_count(), before + 1);
+}
+
 #[test]
 fn a_higher_limit_shows_first_where_the_picture_changes() {
     // Black all over at first. The preview covers the whole view.
@@ -970,6 +1060,7 @@ fn parallel_column_pass_ignores_stale_band_boundary_rows() {
         pool: &pool,
         evaluator: &eval,
         stop: Stop::default(),
+        time_up: None,
     };
 
     let mut x_plan = AxisPlan::with_len(width);
@@ -2612,7 +2703,8 @@ fn a_frame_cancelled_midway_leaves_nothing_behind() {
         for reset in [true, false] {
             let give_up = Instant::now() + Duration::from_secs(20);
             let mut hits = 0;
-            let mut tries = 0u32;
+            // Other tests can make frames much slower or faster than the one that was timed.
+            let mut delay = frame_time / 2;
             while hits < 3 {
                 assert!(
                     Instant::now() < give_up,
@@ -2623,8 +2715,6 @@ fn a_frame_cancelled_midway_leaves_nothing_behind() {
                     engine.render_frame(first.clone(), None);
                 }
                 let cancel = AtomicBool::new(false);
-                let delay = frame_time * (tries % 8) / 8;
-                tries += 1;
                 let stats = std::thread::scope(|scope| {
                     scope.spawn(|| {
                         std::thread::sleep(delay);
@@ -2634,7 +2724,13 @@ fn a_frame_cancelled_midway_leaves_nothing_behind() {
                 });
                 // If the flag was set before the start, the engine keeps the old frame and reuses it.
                 let midway = stats.pixels_evaluated > 0 || !(reset || engine.has_valid_frame());
-                if !stats.incomplete || !midway {
+                if !stats.incomplete {
+                    delay = delay * 2 / 3;
+                    continue;
+                }
+                // Too early, or a later moment for the next time.
+                delay = delay * 5 / 4 + Duration::from_micros(20);
+                if !midway {
                     continue;
                 }
                 hits += 1;

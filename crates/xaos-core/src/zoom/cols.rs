@@ -255,7 +255,7 @@ pub(super) fn calculate_columns_batch(
         if ctx.is_cancelled() {
             return true;
         }
-        if chunk_start > 0 && is_late(deadline, clean_x_count, n_clean) {
+        if chunk_start > 0 && is_late(ctx, deadline, clean_x_count, n_clean) {
             return true;
         }
         let chunk_end = (chunk_start + col_chunk).min(specs.len());

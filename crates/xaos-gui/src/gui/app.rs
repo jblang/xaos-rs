@@ -211,6 +211,8 @@ pub struct XaosApp {
     command_palette: CommandPalette,
     tools: CanvasTools,
     canvas_texture: Option<TextureHandle>,
+    /// The last picture given to egui, for reuse.
+    canvas_image: Option<Arc<egui::ColorImage>>,
     julia_renderer: JuliaPreviewRenderer,
     julia_texture: Option<TextureHandle>,
     julia_rgba_scratch: Vec<u8>,
@@ -427,6 +429,7 @@ impl XaosApp {
             command_palette: CommandPalette::new(),
             tools: CanvasTools::new(),
             canvas_texture: None,
+            canvas_image: None,
             julia_renderer: JuliaPreviewRenderer::new(),
             julia_texture: None,
             julia_rgba_scratch: Vec::new(),
@@ -1037,14 +1040,22 @@ impl XaosApp {
             if let Some((best, score)) = frame.autopilot_score {
                 self.session.observe_autopilot_score(best, score);
             }
-            let expected_len = frame.width.saturating_mul(frame.height).saturating_mul(4);
-            if expected_len > 0 && frame.rgba.len() == expected_len {
-                let image = egui::ColorImage::from_rgba_unmultiplied(
-                    [frame.width, frame.height],
-                    &frame.rgba,
-                );
+            let resolution = [frame.width, frame.height];
+            if frame.rgba.pixels().is_empty() || frame.rgba.resolution() != resolution {
+                self.render_worker.recycle_rgba(frame.rgba);
+            } else {
+                let image = Arc::new(frame.rgba);
+                let last = self.canvas_image.replace(Arc::clone(&image));
+                // Once egui has uploaded an image, nothing else holds it.
+                let uploaded = last.and_then(|last| Arc::try_unwrap(last).ok());
                 if let Some(tex) = self.canvas_texture.as_mut() {
-                    tex.set(image, TextureOptions::LINEAR);
+                    // Replacing the whole texture would create a new one each time. But updates of
+                    // a part pile up while the window isn't drawn.
+                    if uploaded.is_some() && tex.resolution() == resolution {
+                        tex.set_partial([0, 0], image, TextureOptions::LINEAR);
+                    } else {
+                        tex.set(image, TextureOptions::LINEAR);
+                    }
                 } else {
                     self.canvas_texture = Some(ctx.load_texture(
                         "fractal_canvas",
@@ -1053,8 +1064,10 @@ impl XaosApp {
                     ));
                 }
                 self.canvas_reveal.frame_shown(frame.generation);
+                if let Some(uploaded) = uploaded {
+                    self.render_worker.recycle_rgba(uploaded);
+                }
             }
-            self.render_worker.recycle_rgba(frame.rgba);
         }
     }
 
@@ -1514,11 +1527,11 @@ impl XaosApp {
                 let render_in_flight =
                     self.request_gen.saturating_sub(self.last_completed_gen) >= MAX_IN_FLIGHT_ZOOM_GENS;
                 let refreshes = self.render_worker.sync_to_display(self.step_clock.refresh());
-                let step_time = self
+                let covered = self
                     .step_clock
                     .step_time(refreshes)
-                    .filter(|_| !render_in_flight)
-                    .map(|time| time * speed);
+                    .filter(|_| !render_in_flight);
+                let step_time = covered.map(|time| time * speed);
                 let tool_res = self.tools.handle_input(
                     ctx,
                     rect,
@@ -1530,8 +1543,8 @@ impl XaosApp {
                     julia_click_enabled,
                     step_time,
                 );
-                if step_time.is_some() {
-                    self.step_clock.stepped(tool_res.moved);
+                if let Some(covered) = covered {
+                    self.step_clock.stepped(tool_res.moved, covered);
                 }
                 moved = tool_res.moved;
                 interactive = tool_res.interactive;

@@ -507,6 +507,35 @@ Half the time per frame costs little detail, because there are more frames. The 
 
 **Confirmed 2026-12-28** by the maintainer on the MacBook Air: the frame pacing is perfect now, also in a fast zoom out of `jbl-2612-1` from `2.7e-61`. Linux and displays with other refresh rates haven't been tried.
 
+**Follow-up 2026-12-29, Windows:** on a 4K display at 60 Hz (Ryzen 7 5800X3D, 16 threads), the maintainer saw the rate teeter between 30 and 60 again, and chaotic places took long to get sharp at rest without using the whole processor.
+
+- After a higher rate fails, the next try waits longer.
+- At rest, about half of each frame went to showing the picture. Frames that go on with an earlier one now calculate for up to 50 ms and end early for any request.
+- At high limits, batches of 512 points were split into 8 shares, too few for 16 threads. The shares now depend on the number of threads.
+
+- The zoom was jerky mainly because of the interface thread, which `FramePace` doesn't measure. It converted each picture for 8 ms and created a new texture for it. Now the render threads write the image that `egui` uploads, and the texture is reused.
+
+| Zoom in at 3840×2123, traced in the real app for 11 s | Before | After (two runs) |
+| --- | --- | --- |
+| Pictures per second | 36 | 59, 58 |
+| Changes of the rate per second | 11.1 | 2.0, 2.0 |
+
+The zoom was still jerky now and then at `-0.7362420518579317 -0.1672820629293146`. Causes, found by tracing the real app there:
+
+- Whenever the view had shrunk to 0.6 of its size, about once per second, the engine copied all samples for a keyframe. At 4K that took 22 ms. Zooms never use these copies, only large jumps do, so they are now made at rest.
+- After such a hitch, one step covered all the lost time, which looked like a surge. Now the next steps share it.
+- The rate fell after a few frames that were 0.2 ms late, and rose again after a second. The maintainer asked for 60 pictures per second as long as possible, and then for 30 until 60 is reliable. [Frame pacing](../architecture.md#frame-pacing) has the new rules.
+- One thread filled the gaps of unfinished frames, which took 3.2 ms in dense places. Now all threads do it, in 0.8 ms.
+
+| Zoom in there from a span of 0.05, 18 s at 3840×2123 | Before | After (three runs) |
+| --- | --- | --- |
+| Changes of the target rate | 3 | 0, 0, 0 |
+| Pictures that stayed for more than one refresh | 281 of 897 | 4, 1 and 2 of about 1,090 |
+
+In the place of item 17, the rate fell once and then stayed at 30.
+
+After a held zoom out of the place of item 17 at 3840×2160, the picture was sharp after 6.6 s instead of 11.8 s, in single runs.
+
 **Check (maintainer), on other computers:** at full screen, hold the button to zoom out of `jbl-2612-0` and of the place of item 17, and zoom by trackpad as well. The zoom should keep an even speed without hitches. Slow places now zoom faster than before.
 
 ## Zoom work in other plans

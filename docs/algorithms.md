@@ -225,7 +225,7 @@ A pixel that is still to be checked is marked in its sample, by a `smooth_frac` 
 
 During a zoom, new lines come first and the refinement gets what is left of the first `10 ms`. If there are too many lines to finish, as in chaotic places, it still gets a third of the frame's time (`REFINE_SHARE`), so black areas don't have to wait for the last line. The points are calculated in batches, which shrink as the limit rises, so that a frame ends on time.
 
-At rest, each frame refines for about `10 ms` (`SETTLED_REFINE_SLICE` on the desktop, `MAX_REFINE_TIME` in the browser) and is then shown, so a new zoom never waits for the whole pass. Antialiasing waits until the samples are final.
+At rest, each frame refines for about `10 ms` (`SETTLED_REFINE_SLICE` on the desktop, `MAX_REFINE_TIME` in the browser) and is then shown, so a new zoom never waits for the whole pass. On the desktop, frames that only go on with an earlier one take up to `50 ms` (`CONTINUED_SLICE`), but end early for any new request. Antialiasing waits until the samples are final.
 
 ### Nearest-neighbor gap filling
 
@@ -650,7 +650,7 @@ For palette LUT layout, `SampleAux` allocation, `OnceLock` sRGB decoding, Lemire
 
 A small rolling ring of prior frames accelerates rapid outward zooms:
 
-- **Recording:** Stores a snapshot whenever the cache is empty, `rect.half_width <= 0.55 * last.half_width`, or normalized scale/origin mismatch exceeds `0.6`.
+- **Recording:** Only when the view is at rest, because copying a 4K picture takes longer than a frame of a zoom has. Stores a snapshot whenever the cache is empty, `rect.half_width <= 0.55 * last.half_width`, or normalized scale/origin mismatch exceeds `0.6`.
 - **Restoration:** Triggered on large outward jumps (`rect.half_width > 1.12 * prev_half_width`), selecting the lowest-mismatch snapshot with matching `max_iterations`, exact rotation angle, compatible auxiliary/DE layout, scale ratio in `[0.90, 1.10]`, and origin offset $\le 0.25$ half-extents.
 
 For ring capacity and memory-eviction bounds, see [operational limits](architecture.md#capacity-limits).

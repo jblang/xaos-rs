@@ -28,7 +28,7 @@ struct BrowserState {
     pending: Option<RenderRequest>,
     continuation: Option<RenderRequest>,
     continuation_incomplete: bool,
-    recycled: Vec<u8>,
+    recycled: ColorImage,
     interrupted: Option<RenderRequest>,
 }
 
@@ -47,7 +47,7 @@ impl RenderWorker {
                 pending: None,
                 continuation: None,
                 continuation_incomplete: false,
-                recycled: Vec::new(),
+                recycled: ColorImage::default(),
                 interrupted: None,
             }),
             on_frame_ready,
@@ -130,7 +130,7 @@ impl RenderWorker {
         1
     }
 
-    pub fn recycle_rgba(&self, rgba: Vec<u8>) {
+    pub fn recycle_rgba(&self, rgba: ColorImage) {
         self.state.borrow_mut().recycled = rgba;
     }
 }
@@ -185,12 +185,13 @@ mod tests {
         for _ in 0..100 {
             let frame = worker.take_latest_frame().expect("scheduled frame");
             assert_eq!(frame.generation, 2);
-            if frame.rgba.is_empty() {
+            if frame.rgba.as_raw().is_empty() {
                 assert!(frame.stats.incomplete && frame.has_pending_work);
             } else {
-                assert_eq!(frame.rgba.len(), 48 * 36 * 4);
+                assert_eq!(frame.rgba.as_raw().len(), 48 * 36 * 4);
                 assert!(frame
                     .rgba
+                    .as_raw()
                     .as_chunks::<4>()
                     .0
                     .iter()
@@ -256,7 +257,7 @@ mod tests {
         }
         let completed = completed.expect("zoom updates starved the active frame");
         assert_eq!(completed.generation, 1);
-        assert_eq!(completed.rgba.len(), 64 * 96 * 4);
+        assert_eq!(completed.rgba.as_raw().len(), 64 * 96 * 4);
         assert!(worker.state.borrow().pending.as_ref().unwrap().generation > 1);
         let newest_generation = worker.state.borrow().pending.as_ref().unwrap().generation;
         assert_eq!(
@@ -278,16 +279,16 @@ mod tests {
         let first = worker.take_latest_frame().unwrap();
         assert!(first.stats.incomplete);
         assert!(
-            first.rgba.is_empty(),
+            first.rgba.as_raw().is_empty(),
             "an incomplete reset replaced the visible image"
         );
         for _ in 0..10 {
             let frame = worker.take_latest_frame().unwrap();
             if !frame.stats.incomplete {
-                assert_eq!(frame.rgba.len(), 64 * 96 * 4);
+                assert_eq!(frame.rgba.as_raw().len(), 64 * 96 * 4);
                 return;
             }
-            assert!(frame.rgba.is_empty());
+            assert!(frame.rgba.as_raw().is_empty());
         }
         panic!("reset never completed");
     }
@@ -324,7 +325,7 @@ mod tests {
                 render_size
             );
             if !frame.stats.incomplete {
-                assert_eq!(frame.rgba.len(), 64 * 256 * 4);
+                assert_eq!(frame.rgba.as_raw().len(), 64 * 256 * 4);
                 return;
             }
         }

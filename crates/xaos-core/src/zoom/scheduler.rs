@@ -100,8 +100,16 @@ fn max_consecutive_true(flags: &[bool]) -> usize {
 
 /// Whether a pass should stop for `deadline`. It needs two calculated lines in each direction
 /// first, because filling the gaps interpolates between them.
-pub(super) fn is_late(deadline: Option<Instant>, columns: usize, rows: usize) -> bool {
-    columns >= 2 && rows >= 2 && deadline.is_some_and(|deadline| Instant::now() >= deadline)
+pub(super) fn is_late(
+    ctx: RenderPassCtx<'_>,
+    deadline: Option<Instant>,
+    columns: usize,
+    rows: usize,
+) -> bool {
+    let time_up = || ctx.time_up.is_some_and(|flag| flag.load(Ordering::Relaxed));
+    columns >= 2
+        && rows >= 2
+        && deadline.is_some_and(|deadline| time_up() || Instant::now() >= deadline)
 }
 
 /// The iteration limit above which a few lines can take longer than a frame has.
@@ -255,7 +263,7 @@ fn calculate_rows_batch(
             if ctx.is_cancelled() {
                 return true;
             }
-            if i > 0 && is_late(deadline, clean_xs.len(), clean_ys_len) {
+            if i > 0 && is_late(ctx, deadline, clean_xs.len(), clean_ys_len) {
                 return true;
             }
             calculate_row(ctx, ry, samples, x_plan, y_plan, clean_xs, stats);
@@ -278,7 +286,7 @@ fn calculate_rows_batch(
         if ctx.is_cancelled() {
             return true;
         }
-        if row_chunk_start > 0 && is_late(deadline, clean_xs.len(), clean_y_count) {
+        if row_chunk_start > 0 && is_late(ctx, deadline, clean_xs.len(), clean_y_count) {
             return true;
         }
         let row_chunk_end = (row_chunk_start + chunk_rows).min(pending_rows.len());
@@ -521,7 +529,7 @@ pub(super) fn calculate_interleaved(
     if ctx.is_cancelled() {
         return true;
     }
-    if is_late(deadline, clean_xs.len(), clean_ys.len()) {
+    if is_late(ctx, deadline, clean_xs.len(), clean_ys.len()) {
         return true;
     }
 
@@ -598,7 +606,7 @@ pub(super) fn calculate_interleaved(
     let mut start = 0;
     let mut stopped = false;
     for group in &groups {
-        if ctx.is_cancelled() || (start > 0 && is_late(deadline, clean_xs.len(), clean_ys.len())) {
+        if ctx.is_cancelled() || (start > 0 && is_late(ctx, deadline, clean_xs.len(), clean_ys.len())) {
             stopped = true;
             break;
         }
