@@ -5,7 +5,7 @@
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), and 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md).
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), and 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md). 37–41 came on 2026-12-29 from the [repository review](complete/repository-review-and-next-steps.md#open-findings). Numbers 28–36 are in use on the branch `zoom-refinements`.
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -36,6 +36,11 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [25](#25-a-test-depends-on-the-speed-of-the-computer) | A test depends on the speed of the computer | Tooling | Fixed 2026-12-25 |
 | [26](#26-the-browser-gui-hasnt-been-tried-since-the-code-reduction) | The browser GUI hasn't been tried since the code reduction | Manual check | Done 2026-12-26 |
 | [27](#27-some-controls-still-move-the-view-while-a-script-runs) | Some controls still move the view while a script runs | Bug | Read in code |
+| [37](#37-exports-of-built-in-formulas-arent-compared-with-the-screen) | Exports of built-in formulas aren't compared with the screen | Missing test | Read in code |
+| [38](#38-no-test-compares-pictures-with-xaos) | No test compares pictures with XaoS | Decision | Searched, not found |
+| [39](#39-the-worker-pool-hasnt-run-under-miri) | The worker pool hasn't run under Miri | Missing check | Searched, not found |
+| [40](#40-some-speed-claims-have-no-recorded-run) | Some speed claims have no recorded run | Documentation | Read in the documents |
+| [41](#41-most-gui-interaction-has-no-automated-test) | Most GUI interaction has no automated test | Missing tests | Counted |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -297,3 +302,33 @@ Opening a file is fine, because `show_position` stops the script first.
 **Suggested fix:** block the commands in `is_zoom_control_command`, and turn off the coordinate fields and history while a script runs. Choosing a bookmark opens another scene, so let it stop the script, as opening a file does. Extend `zoom_control_commands_are_classified_for_playback_gating`.
 
 **To consider:** settings that aren't part of the view, such as formula, palette and iterations, stay available today. The maintainer thinks they probably should, but hasn't decided. Changing colors during a tutorial is harmless. Changing the formula is more doubtful, because the script's view may then show nothing useful.
+
+## 37. Exports of built-in formulas aren't compared with the screen
+
+Export calculates every pixel itself and doesn't use `ZoomEngine`, so the two could drift apart without anyone noticing. Two tests in [tiled.rs](../../crates/xaos-headless/src/export/tiled.rs) compare them, both only with user formulas, at 32×32 pixels.
+
+**Suggested fix:** move what these tests share into a helper, as [item 19](#19-the-tiled-export-tests-repeat-their-setup) also wants. Then add a built-in formula, a Julia set, a deep view, other coloring modes and a rotated view. An export samples the centers of pixels and the engine their corners, which the existing tests already allow for.
+
+## 38. No test compares pictures with XaoS
+
+Tests compare the formulas with values from XaoS's code (`xaos_reference_parity_all_32_formulas`), but no test compares a finished picture. Comparisons with XaoS 4.3.8 were made by hand.
+
+**To decide:** whether a few reference pictures from XaoS are worth keeping. They would catch differences in colors and position. Exact equality can't be expected everywhere, because some differences are deliberate, so each picture would need its own tolerance.
+
+## 39. The worker pool hasn't run under Miri
+
+[worker_pool.rs](../../crates/xaos-core/src/zoom/worker_pool.rs) holds the `unsafe` code of the core. Its reasoning is written beside it and tests cover its behavior, but there is no record of a run under Miri, a tool that finds undefined behavior which ordinary tests can miss.
+
+**Suggested fix:** run only the tests of that module under Miri, which needs a nightly toolchain and is slow. Record the result here. If it works well, consider a job in CI that starts on demand.
+
+## 40. Some speed claims have no recorded run
+
+The default speed test uses views of 800×600 pixels, and the full one adds two workloads. Some figures in the documents have no recorded run, for example the "20–40×" in the [performance history](complete/performance-tuning.md#background-i-departures-from-xaos-in-9f63124-and-their-tradeoffs).
+
+**Suggested fix:** nothing to do at once. Before a figure is repeated in the README, on the website or in a release, measure it again as the [development guide](../development.md#performance-comparisons) describes, or leave it out.
+
+## 41. Most GUI interaction has no automated test
+
+`xaos-gui` has 64 tests, 15 of them for the render worker. Clicks, drags and most controls are checked by hand.
+
+**Suggested fix:** add a test with each fix or new control, as the [UI refinements](ui-refinements.md) ask, instead of catching up all at once. The number keys, the menus and the settings tab are good first candidates.

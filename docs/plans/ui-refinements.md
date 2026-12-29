@@ -69,7 +69,7 @@ They also save differently. The pickers in the Inspector header save at once, wh
 
 **Decided by the maintainer:** the preferences become a tab of the Inspector, and every change is saved at once.
 
-1. Add a `Preferences` tab with the content of [prefs_dialog.rs](../../crates/xaos-gui/src/gui/prefs_dialog.rs) and remove the dialog. `Cmd/Ctrl+,` and the menu open the tab, also if the Inspector is closed.
+1. Add a `Settings` tab with the content of [prefs_dialog.rs](../../crates/xaos-gui/src/gui/prefs_dialog.rs) and remove the dialog. `Cmd/Ctrl+,` and the menu open the tab, also if the Inspector is closed.
 2. Remove the theme and language pickers from the Inspector header, and the **Save Preferences** button.
 3. Save after a slider is released, not on every step of it. If saving fails, show the message once, not for every change.
 4. Keep a **Reset to Defaults** button. It now takes effect at once, so it asks first. As today, it keeps bookmarks and saved formulas.
@@ -95,7 +95,7 @@ The [GUI plan](complete/desktop-gui-and-i18n.md) had kept the menus short on pur
 | | Mac | Windows and Linux |
 | --- | --- | --- |
 | Order | Application, File, Edit, View, the app's own menus, Window, Help | File, Edit, View, the app's own menus, Tools, Help |
-| Preferences | **Settings…** in the application menu | **Options** in Tools |
+| Preferences | **Settings…** in the application menu | **Options** in Tools. Here **Settings**, as decided below |
 | Quit | **Quit xaos-rs** in the application menu | **Exit** at the end of File |
 | About | First in the application menu | Last in Help |
 | Fullscreen | View | View, `F11` |
@@ -120,8 +120,8 @@ Microsoft's [page on menus](https://learn.microsoft.com/en-us/windows/win32/uxgu
 | Fractal | *Formula*, *User Formula*, *Plane*, *Initial Value*, Julia Mode, Julia Explorer, Orbit Inspector |
 | Color | *Outside Coloring*, *Inside Coloring*, *Palette*, Default Palette, Random Palette, Color Cycling, Reverse Cycling, Smooth Coloring |
 | Calculation | *Iterations*, *Bailout*, *Solid Guessing*, *Periodicity*, Recalculate, Interrupt |
-| Effects | A switch for each effect, *Rotation*, *Effect Settings*, Turn Off All |
-| Tools (Windows and Linux) | Command Palette, JS Console, Pause and Stop Script, Options |
+| Filters | A switch for each filter, *Rotation*, *Filter Settings*, Turn Off All |
+| Tools (Windows and Linux) | Command Palette, JS Console, Pause and Stop Script, Settings |
 | Window (Mac) | Minimize, Zoom, Command Palette, JS Console, Bring All to Front |
 | Help | xaos-rs Help, Tutorials, Frequently Asked Questions, Keyboard Shortcuts, xaos-rs on GitHub, About (not on the Mac) |
 
@@ -138,12 +138,12 @@ Pause and Stop Script need a place on the Mac too, perhaps in View as today.
 | Fractal: Formulae, More formulae, Incoloring, Outcoloring, Plane, Palette | One item each that opens the Inspector |
 | Fractal: Fast julia mode | Julia Explorer |
 | Calculation: Perturbation | *Initial Value* in Fractal. XaoS means the start value of the orbit. Here "perturbation" is the method for deep zooms, so the old name would mislead |
-| Calculation: Zooming speed, Fixed step | *Position* and Preferences |
+| Calculation: Zooming speed, Fixed step | *Position* and Settings |
 | Calculation: Threads | No such setting exists here |
-| Filters | Effects, the name of the tab |
+| Filters | Filters |
 | Action: Command | JS Console |
 | Action: the rest, such as text and its position | Only useful in animations, which scripts do now |
-| View: Set Language | Preferences |
+| View: Set Language | Settings |
 | Help: Tutorials | Stays the only nested menu |
 
 ### Implementation
@@ -159,7 +159,7 @@ Pause and Stop Script need a place on the Mac too, perhaps in View as today.
 - **Keyboard on Windows and Linux.** People expect to open menus with Alt and an underlined letter. Check whether `egui` can do that before promising it. Alt+drag already rotates the view.
 - **Browser:** it shows the Windows layout without the commands it lacks. On a Mac, Quit and the application menu make no sense in a page.
 
-**To decide:** "Options", "Settings" or "Preferences" on Windows and Linux, and whether "Effects" or XaoS's "Filters" is the better title. The tables use the current name of the tab.
+**Decided by the maintainer (2026-12-29):** "Settings" on every platform, and "Filters" as in XaoS. The tabs should follow, so that a menu item and what it opens have the same name: "Effects" becomes "Filters", and the new tab of [item 3](#3-settings-are-in-three-places) is called "Settings". Both names need all 29 languages.
 
 **Done when:** tests check that every command in a menu exists, that no shortcut is used twice on any platform, and which items each platform has. The maintainer has tried the menus on all three systems, and the [user guide](../user-guide.md) describes them.
 

@@ -43,7 +43,6 @@ Unfinished plans live in this directory. Finished ones move to `complete/` and s
 | Plan | Status | Scope | Depends on |
 | --- | --- | --- | --- |
 | [Loose ends](loose-ends.md) | Open | Small fixes that belong to no feature plan | None |
-| [Repository review and next steps](repository-review-and-next-steps.md) | Open | Open review findings and the order of work the maintainer chose on 2026-12-23 | None |
 | [UI refinements](ui-refinements.md) | Planned | Number keys for formulas, resetting a formula, one place for settings, and menus that follow each platform and bring back items of XaoS | None |
 | [CI and releases](ci-and-releases.md) | Planned | Programs to download for macOS, Windows and Linux, built by CI for merges and tags | None |
 | [Documentation site](documentation-site.md) | Planned | The documents as a website, probably with mdBook, opened from the Help menu, a review of the diagrams, and an overview and guides for contributors | None |
@@ -79,6 +78,7 @@ Unfinished plans live in this directory. Finished ones move to `complete/` and s
 | [Offline rendering and export](complete/offline-rendering-and-export.md) | Completed | Tiled still images, PNG metadata, resumable animation and video export. See its [format and precision limits](complete/offline-rendering-and-export.md#implementation-notes) | [Desktop GUI](complete/desktop-gui-and-i18n.md), [image filters](complete/image-filter-pipeline.md), [navigation](complete/navigation-autopilot-and-history.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md) |
 | [Code review remediation](complete/code-review-remediation.md) | Completed | First full review of the core and desktop crates | None |
 | [Code review follow-up](complete/code-review-follow-up.md) | Completed | Second review, covering what the first missed or introduced | [Code review](complete/code-review-remediation.md) |
+| [Repository review and next steps](complete/repository-review-and-next-steps.md) | Completed | Review of the whole repository on 2026-12-23 and the order of work chosen then. Open findings moved to the [loose ends](loose-ends.md) | None |
 | [Performance tuning and optimization history](complete/performance-tuning.md) | Completed | Performance history since the Rust rewrite and the first tuning pass | [Code review](complete/code-review-remediation.md), [code review follow-up](complete/code-review-follow-up.md) |
 | [JavaScript scene format](complete/javascript-scene-format.md) | Completed | One scene dictionary for JSON positions and JavaScript animations, a cleaner script API, and XaoS file import | [Scripting](complete/js-scripting-json-scenes-and-tutorials.md), [export](complete/offline-rendering-and-export.md) |
 | [User formula compiler](complete/user-formula-compiler.md) | Completed | XaoS user formulas, a faster interpreter and deep zoom. Native code is deferred | [Desktop GUI](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md) |
