@@ -71,7 +71,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [5. Colors cycle slowly after a heavy zoom](#finding-5-colors-cycle-slowly-after-a-heavy-zoom) | Bug, new | Open |
 | [6. A zoom goes on after the window loses focus](#finding-6-a-zoom-goes-on-after-the-window-loses-focus) | Bug, mostly older | Open, check on Windows |
 | [7. The temporary wheel setting is saved](#finding-7-the-temporary-wheel-setting-is-saved) | Decision | Waits for the check on Windows |
-| [8. A mark hidden in sample data](#finding-8-a-mark-hidden-in-sample-data) | Decision | Open |
+| [8. A mark hidden in sample data](#finding-8-a-mark-hidden-in-sample-data) | Decision | Make it explicit if that costs no speed |
 
 ### Finding 1: A picture can be redrawn forever after leaving perturbation
 
@@ -153,7 +153,17 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 The review found no reader that goes wrong: palettes, filters, antialiasing, autopilot, boundary tracing, keyframes and exports are fine. About 33,700 random shallow sequences of zooms and interruptions left no mark behind.
 
-**Suggestion:** keep it, and add a `debug_assert!` where the refinement stores a result. This is the part of the design that is hardest to change later, so it is the first one for the maintainer to read.
+**Decided by the maintainer, 2026-12-29:** make the mark explicit, if that has no performance penalty. Not started.
+
+**Suggested way:** keep the 8 bytes and the encoding, but make `smooth_frac` private to `palette/mod.rs`. Other code then goes through functions with clear names, and the compiler refuses to read the raw fraction:
+
+- `escaped(iter, fraction)` stores a finished point, with a `debug_assert!` that the fraction is from 0 to below 1.
+- `preview` and `unchecked_interior` stay the only ways to create a marked point, and `is_unchecked` the way to ask.
+- `smooth_iterations()` returns `iter` plus the fraction, for coloring and filters. That is right for a preview too, which takes 1 from `iter` and adds it to the fraction.
+
+Outside that module, about seven places in six files use the field, plus tests. A `bool` field or an `enum` would take 12 bytes for each point, and a separate list of marks would have to move along in every zoom.
+
+**Done when:** all samples are identical, and `./dev bench` and `./dev bench zoom` are no slower. Otherwise drop the change, record the numbers here and keep only the `debug_assert!`. Also correct the comment on `smooth_frac` in the [architecture](../architecture.md), which doesn't mention the mark, and add the result to the [complexity register](../complexity-register.md).
 
 ### Moved to other plans
 
@@ -184,9 +194,9 @@ If time gets short, 1 and 5 matter most: they are the decisions about design and
 
 1. **Windows:** the maintainer wants to test there first. Check the frame pacing (item 19), the wheel in both modes and its default of 3% (item 11), and one undo per zoom (item 12).
 2. **Wheel settings:** the maintainer decides what replaces the temporary slider (item 11, finding 7).
-3. **Code review:** fix findings 1–6 and decide 8. Do that before the check on Windows, so that it covers the final code. Finding 7 is decided after that check.
+3. **Code review:** fix findings 1–6, make the mark of finding 8 explicit, and decide 7 after the check on Windows. **Order changed 2026-12-29:** the maintainer tests on Windows first. Findings 4–6 change the wheel, the frame pacing and what happens when the window loses focus, so try those there again briefly after the fixes.
 4. **The maintainer's review** of [five parts](#what-the-maintainer-reads-before-merging).
-5. **Remove dynamic resolution** ([item 8](#8-keep-or-remove-dynamic-resolution)), also before the check on Windows.
+5. **Remove dynamic resolution** ([item 8](#8-keep-or-remove-dynamic-resolution)).
 
 **Approved by the co-maintainer, 2026-12-29:** see [item 10](#10-check-on-linux). **Checked in the browser by the maintainer, 2026-12-28:** it runs pretty well for a single thread and no worse than before, but struggles a lot in the place of item 17. Builds and measurements ran on the same computer for part of that time, so it may have looked slower than it is. That isn't a blocker. What is left there moved to the [browser plan](browser-platform.md#zooming).
 
