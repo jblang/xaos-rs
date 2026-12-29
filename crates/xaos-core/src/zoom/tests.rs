@@ -2438,6 +2438,30 @@ fn a_slow_first_picture_appears_coarse_and_is_completed() {
     }
 }
 
+/// A computer that manages only a few lines at first must still end up with every line in place.
+#[test]
+fn a_picture_that_starts_with_few_lines_ends_with_all_in_place() {
+    let (w, h) = (84usize, 63usize);
+    let rect = Viewport::mandelbrot_default().complex_rect(w, h);
+    let spec = FractalSpec::for_formula(FormulaId::Magnet);
+    let mut engine = ZoomEngine::with_spec(w, h, spec, TrueColorPalette::xaos_default());
+    engine.start_coarse = true;
+    let first = engine.render_frame(rect.clone(), Some(Duration::ZERO));
+    assert!(first.incomplete);
+    let second = engine.render_frame(rect.clone(), Some(Duration::from_secs(60)));
+    assert!(!second.incomplete);
+    for (plan, half) in [
+        (&engine.x_plan, rect.half_width),
+        (&engine.y_plan, rect.half_height),
+    ] {
+        let step = 2.0 * half / plan.len() as f64;
+        for (line, coord) in plan.coords.iter().enumerate() {
+            let off = (coord + half) / step - line as f64;
+            assert!(off.abs() < 1e-6, "line {line} is {off} lines off");
+        }
+    }
+}
+
 /// Without an old picture to go back to, the newer view starts with a few lines and gets more in
 /// each frame.
 #[test]

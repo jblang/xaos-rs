@@ -490,6 +490,7 @@ pub(super) fn plan_axis_approximation(
 
 fn interpolate_fresh_coords(plan: &mut AxisPlan, new_begin: f64, new_end: f64) {
     let size = plan.len();
+    let step = (new_end - new_begin) / size as f64;
     let mut idx = 0;
 
     while idx < size {
@@ -510,7 +511,9 @@ fn interpolate_fresh_coords(plan: &mut AxisPlan, new_begin: f64, new_end: f64) {
             plan.coords[run_end]
         };
         let mut start_coord = if run_start == 0 {
-            new_begin.min(end_coord)
+            // One step before the first line, as `new_end` is one after the last. XaoS starts at the
+            // first line, which moves new lines at this edge by up to a pixel.
+            (new_begin - step).min(end_coord)
         } else {
             plan.coords[run_start - 1]
         };
