@@ -19,18 +19,20 @@ The maintainer chose the first three and their order. Everything after them is r
 | 6 | [Other loose ends](loose-ends.md): 3–6, 13–15, 21–24, 27 and 32–36 | 2 | 1 | 2.0 | Formatting, CI, manual checks, untranslated messages, a tutorial addition, palette files and small differences from XaoS |
 | 7 | [Touch and small screens](mobile-touch-platform.md#implementation-phases): mobile phases 1–3 | 5 | 3 | 1.7 | Makes the finished browser GUI usable on phones without an app store |
 | 8 | [Zoom refinements](zoom-refinements.md#open-work): the open work | 3 | 2 | 1.5 | Checks on macOS and Windows come next. Six review findings and a decision about the wheel are left too |
-| 9 | [External rays](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 2 | 3 | 2 | 1.5 | Strong teaching tool. Draws through the existing overlays |
-| 10 | [Embeddable canvas](embeddable-canvas.md#implementation-phases): canvas phases 1–4 | 4 | 3 | 1.3 | Lets any web page show and control XaoS, up to a complete web interface |
-| 11 | [Playground and richer PNGs](webgpu-playground-and-executable-pngs.md#phased-implementation-roadmap): playground phases 1, 2 and 4 | 4 | 3 | 1.3 | Embeds, a live script editor, and scripts and formulas inside PNGs. Scenes in PNGs already work on desktop |
-| 12 | [Fast zoom videos](log-polar-cinema-and-timeline.md#phased-implementation-roadmap): cinema phases 1–2 | 4 | 3 | 1.3 | Reuses samples across frames, so long deep-zoom videos should render much faster |
-| 13 | [GPU rendering](gpu-compute-backend.md#phased-implementation-roadmap-and-effort-estimates): GPU phases 1–2 | 4 | 4 | 1.0 | Helps high iteration counts and large images most. Ordinary CPU zooming is already fast |
-| 14 | [Orbit sound and tutorials](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phases 3–4 | 2 | 2 | 1.0 | Fun and educational, but few sessions would use it |
-| 15 | [Timeline editor](log-polar-cinema-and-timeline.md#phased-implementation-roadmap): cinema phases 3–4 | 3 | 4 | 0.8 | Editing scripts from a timeline without losing hand-written code is the hard part |
-| 16 | [Browser GPU rendering](webgpu-playground-and-executable-pngs.md#phased-implementation-roadmap): playground phase 3 | 3 | 4 | 0.8 | Needs GPU phases 1–2 |
-| 17 | [Native Android app](mobile-touch-platform.md#implementation-phases): mobile phase 4 | 2 | 3 | 0.7 | The browser version covers most of the need after phases 1–3 |
-| 18 | [Full GPU coverage](gpu-compute-backend.md#phased-implementation-roadmap-and-effort-estimates): GPU phases 3–4 | 3 | 5 | 0.6 | Every formula, coloring mode and filter has to be written again and kept matching the CPU |
-| 19 | [Compiled deep zoom](autodiff-perturbation-compiler.md#phased-implementation-roadmap): autodiff phase 4 | 2 | 4 | 0.5 | Only speeds up autodiff phases 1–3. Needs the GPU backend for shaders |
-| 20 | [Community hub](community-hub.md) | 2 | 4 | 0.5 | Needs a hosted service with accounts. Links and PNGs already allow sharing without one |
+| 9 | [Frame traces](performance-telemetry.md#implementation-phases): telemetry phases 1–2 | 3 | 2 | 1.5 | Shows why a picture came late. Helps with the jerky zooms on Linux and replaces temporary prints |
+| 10 | [External rays](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 2 | 3 | 2 | 1.5 | Strong teaching tool. Draws through the existing overlays |
+| 11 | [Embeddable canvas](embeddable-canvas.md#implementation-phases): canvas phases 1–4 | 4 | 3 | 1.3 | Lets any web page show and control XaoS, up to a complete web interface |
+| 12 | [Playground and richer PNGs](webgpu-playground-and-executable-pngs.md#phased-implementation-roadmap): playground phases 1, 2 and 4 | 4 | 3 | 1.3 | Embeds, a live script editor, and scripts and formulas inside PNGs. Scenes in PNGs already work on desktop |
+| 13 | [Fast zoom videos](log-polar-cinema-and-timeline.md#phased-implementation-roadmap): cinema phases 1–2 | 4 | 3 | 1.3 | Reuses samples across frames, so long deep-zoom videos should render much faster |
+| 14 | [GPU rendering](gpu-compute-backend.md#phased-implementation-roadmap-and-effort-estimates): GPU phases 1–2 | 4 | 4 | 1.0 | Helps high iteration counts and large images most. Ordinary CPU zooming is already fast |
+| 15 | [Orbit sound and tutorials](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phases 3–4 | 2 | 2 | 1.0 | Fun and educational, but few sessions would use it |
+| 16 | [Metrics dashboard](performance-telemetry.md#implementation-phases): telemetry phases 3–4 | 1 | 1 | 1.0 | Mostly for fun. Prometheus and Grafana show the internals over a whole session. Needs telemetry phases 1–2 |
+| 17 | [Timeline editor](log-polar-cinema-and-timeline.md#phased-implementation-roadmap): cinema phases 3–4 | 3 | 4 | 0.8 | Editing scripts from a timeline without losing hand-written code is the hard part |
+| 18 | [Browser GPU rendering](webgpu-playground-and-executable-pngs.md#phased-implementation-roadmap): playground phase 3 | 3 | 4 | 0.8 | Needs GPU phases 1–2 |
+| 19 | [Native Android app](mobile-touch-platform.md#implementation-phases): mobile phase 4 | 2 | 3 | 0.7 | The browser version covers most of the need after phases 1–3 |
+| 20 | [Full GPU coverage](gpu-compute-backend.md#phased-implementation-roadmap-and-effort-estimates): GPU phases 3–4 | 3 | 5 | 0.6 | Every formula, coloring mode and filter has to be written again and kept matching the CPU |
+| 21 | [Compiled deep zoom](autodiff-perturbation-compiler.md#phased-implementation-roadmap): autodiff phase 4 | 2 | 4 | 0.5 | Only speeds up autodiff phases 1–3. Needs the GPU backend for shaders |
+| 22 | [Community hub](community-hub.md) | 2 | 4 | 0.5 | Needs a hosted service with accounts. Links and PNGs already allow sharing without one |
 
 Ties go to the higher payoff. [Speed on x86-64](x86-64-performance.md) gets its rank after its first two steps, which measure what it can gain.
 
@@ -55,6 +57,7 @@ Unfinished plans live in this directory. Finished ones move to `complete/` and s
 | [Embeddable canvas](embeddable-canvas.md) | Partially completed | A JavaScript package for web pages and custom interfaces. The headless library and command line program it builds on are done | [JavaScript scene format](complete/javascript-scene-format.md), [browser](browser-platform.md) |
 | [Formula refinements](formula-refinements.md) | Partially completed | Review findings in the formula kernels, deep-zoom orbits and formula compiler: skip tables, missing tests and stale comments, and ideas from the code reduction | [Merge fixes](complete/user-formula-compiler.md#review-before-merging) |
 | [Speed on x86-64](x86-64-performance.md) | Planned | Measure on Intel and AMD processors for the first time, then use AVX2 where the processor has it | None |
+| [Performance telemetry](performance-telemetry.md) | Planned | A trace of each frame to explain late pictures, and Prometheus metrics with a Grafana dashboard | None |
 | [Confidence in deep zoom for user formulas](user-formula-deep-zoom-confidence.md) | Planned | Cheaper tests, derivations for error bounds, wider automatic checks and a comparison of the two deep-zoom engines | [Merge fixes](complete/user-formula-compiler.md#review-before-merging) |
 | [Formula file compatibility](formula-file-compatibility.md) | Planned | Ultra Fractal and Fractint formula files, parameters and coloring | [Formula compiler](complete/user-formula-compiler.md), [browser](browser-platform.md), [coloring](complete/coloring-modes-and-palette-system.md) |
 | [Mobile and touch platform](mobile-touch-platform.md) | Planned | Mobile platforms, touch gestures and responsive controls | [Desktop GUI](complete/desktop-gui-and-i18n.md), [navigation](complete/navigation-autopilot-and-history.md), [browser](browser-platform.md) |

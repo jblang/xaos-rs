@@ -1,0 +1,171 @@
+diff --git a/crates/xaos-gui/src/gui/app.rs b/crates/xaos-gui/src/gui/app.rs
+index ec6dc3f..7779b7d 100644
+--- a/crates/xaos-gui/src/gui/app.rs
++++ b/crates/xaos-gui/src/gui/app.rs
+@@ -253,6 +253,7 @@ pub struct XaosApp {
+     show_preferences: bool,
+     last_tick: Instant,
+     step_clock: StepClock,
++    shown_target: u32,
+ }
+
+ /// Saves preferences on desktop. Browser sessions are deliberately in-memory only.
+@@ -468,6 +469,7 @@ impl XaosApp {
+             show_preferences: false,
+             last_tick: Instant::now(),
+             step_clock: StepClock::new(),
++            shown_target: 1,
+         }
+     }
+
+@@ -1023,6 +1025,9 @@ impl XaosApp {
+         }
+         if let Some(frame) = self.render_worker.take_latest_frame() {
+             self.step_clock.shown();
++            if super::auto::on() {
++                super::auto::log(format!("pic {} {:.3} {} {} {:e} {}", self.shown_target, frame.frame_ms, frame.width, frame.height, self.session.viewport().span_x, frame.interrupted));
++            }
+             self.last_completed_gen = self.last_completed_gen.max(frame.generation);
+             self.last_frame_has_pending_work = frame.has_pending_work;
+             self.last_frame_calculating = frame.calculation_pending;
+@@ -1536,6 +1541,7 @@ impl XaosApp {
+                 let refreshes =
+                     (self.render_worker).sync_to_display(self.step_clock.refresh(), late);
+                 self.step_clock.set_stay(refreshes);
++                self.shown_target = refreshes;
+                 let covered = self
+                     .step_clock
+                     .step_time(refreshes)
+@@ -2107,6 +2113,14 @@ impl eframe::App for XaosApp {
+
+     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+         let ctx = &ui.ctx().clone();
++        if super::auto::on() {
++            ctx.request_repaint();
++            super::auto::log(format!("ui {:.3} {}", _frame.info().cpu_usage.unwrap_or(0.0) * 1e3, ctx.input(|i| i.focused)));
++            if super::auto::phase() == 5 {
++                super::auto::finish();
++                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
++            }
++        }
+         let now = Instant::now();
+         let dt = now.duration_since(self.last_tick).as_secs_f64().min(0.1);
+         self.last_tick = now;
+diff --git a/crates/xaos-gui/src/gui/auto.rs b/crates/xaos-gui/src/gui/auto.rs
+new file mode 100644
+index 0000000..af1e687
+--- /dev/null
++++ b/crates/xaos-gui/src/gui/auto.rs
+@@ -0,0 +1,18 @@
++//! Temporary: drives a zoom and logs it. Only for tools/zoom-trace, never for the app.
++use std::sync::{Mutex, OnceLock};
++use std::time::Instant;
++pub static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
++static START: OnceLock<Instant> = OnceLock::new();
++pub fn now() -> f64 { START.get_or_init(Instant::now).elapsed().as_secs_f64() }
++pub fn on() -> bool { static ON: OnceLock<bool> = OnceLock::new(); *ON.get_or_init(|| std::env::var("AUTO_LOG").is_ok()) }
++/// 0 waiting, 1 in, 2 rest, 3 out, 4 rest, 5 close
++pub fn phase() -> u8 { let t = now(); if t < 2.5 {0} else if t < 12.5 {1} else if t < 14.5 {2} else if t < 24.5 {3} else if t < 25.5 {4} else {5} }
++pub fn log(line: String) { LOG.lock().unwrap().push(format!("{} {:.6} {line}", phase(), now())); }
++pub fn finish() {
++    static DONE: OnceLock<()> = OnceLock::new();
++    if DONE.set(()).is_ok() {
++        let mut out = LOG.lock().unwrap().join("\n");
++        for c in super::render_thread::clock_probe::CLOCKS.lock().unwrap().iter() { out += &format!("\n9 0 clock {c:.3}"); }
++        std::fs::write(std::env::var("AUTO_LOG").unwrap(), out).unwrap();
++    }
++}
+diff --git a/crates/xaos-gui/src/gui/mod.rs b/crates/xaos-gui/src/gui/mod.rs
+index 806a8c2..b092ce5 100644
+--- a/crates/xaos-gui/src/gui/mod.rs
++++ b/crates/xaos-gui/src/gui/mod.rs
+@@ -19,6 +19,8 @@
+ //! Studio GUI shell, HUD, canvas tools, menu bar, inspector and registries.
+
+ #[cfg(feature = "gui")]
++mod auto;
++#[cfg(feature = "gui")]
+ pub mod app;
+ #[cfg(feature = "gui")]
+ pub mod fonts;
+diff --git a/crates/xaos-gui/src/gui/render_native.rs b/crates/xaos-gui/src/gui/render_native.rs
+index e8baf52..a992c03 100644
+--- a/crates/xaos-gui/src/gui/render_native.rs
++++ b/crates/xaos-gui/src/gui/render_native.rs
+@@ -71,7 +71,9 @@ fn stay_awake(limit: Duration, request_waiting: &AtomicBool, shutdown: &AtomicBo
+ }
+
+ fn stays_awake() -> bool {
+-    #[cfg(test)]
++    if let Ok(mode) = std::env::var("AUTO_AWAKE") {
++        *clock_probe::STAYS_AWAKE.lock().unwrap() = Some(mode == "1");
++    }
+     if let Some(forced) = *clock_probe::STAYS_AWAKE.lock().unwrap() {
+         return forced;
+     }
+@@ -326,7 +328,6 @@ fn worker_loop(
+             }
+         });
+         renderer.set_continues(continues.then_some(&request_waiting));
+-        #[cfg(test)]
+         if req.interactive && clock_probe::STAYS_AWAKE.lock().unwrap().is_some() {
+             clock_probe::sample();
+         }
+@@ -426,7 +427,6 @@ fn worker_loop(
+ }
+
+ /// For `./dev bench clock`, which compares both ways of waiting on any system.
+-#[cfg(test)]
+ pub(in crate::gui) mod clock_probe {
+     use super::*;
+
+diff --git a/crates/xaos-gui/src/gui/render_thread.rs b/crates/xaos-gui/src/gui/render_thread.rs
+index 926d125..967d84a 100644
+--- a/crates/xaos-gui/src/gui/render_thread.rs
++++ b/crates/xaos-gui/src/gui/render_thread.rs
+@@ -541,7 +541,7 @@ mod backend;
+ #[cfg(target_arch = "wasm32")]
+ #[path = "render_browser.rs"]
+ mod backend;
+-#[cfg(all(test, not(target_arch = "wasm32")))]
++#[cfg(not(target_arch = "wasm32"))]
+ pub(super) use backend::clock_probe;
+ pub use backend::RenderWorker;
+
+diff --git a/crates/xaos-gui/src/gui/tools.rs b/crates/xaos-gui/src/gui/tools.rs
+index be14571..26da1dc 100644
+--- a/crates/xaos-gui/src/gui/tools.rs
++++ b/crates/xaos-gui/src/gui/tools.rs
+@@ -725,6 +725,10 @@ impl CanvasTools {
+             session.end_gesture();
+         }
+
++        if super::auto::on() {
++            self.zoom_in_held = super::auto::phase() == 1;
++            self.zoom_out_held = super::auto::phase() == 3;
++        }
+         let button_held = self.zoom_in_held || self.zoom_out_held;
+         let wheel = self.wheel_zoom.filter(|_| !button_held);
+         let zoom_in = self.zoom_in_held || wheel.is_some_and(|w| w.zoom_in);
+@@ -733,7 +737,7 @@ impl CanvasTools {
+             let tick = session.step_frame(
+                 zoom_in,
+                 zoom_out,
+-                self.wheel_focus.or(focus_px),
++                if super::auto::on() { Some((fb_w as f64 / 2.0, fb_h as f64 / 2.0)) } else { self.wheel_focus.or(focus_px) },
+                 fb_w,
+                 fb_h,
+                 step_time,
+diff --git a/crates/xaos-gui/src/main.rs b/crates/xaos-gui/src/main.rs
+index a35ee07..5c27be7 100644
+--- a/crates/xaos-gui/src/main.rs
++++ b/crates/xaos-gui/src/main.rs
+@@ -208,6 +208,7 @@ fn main() -> eframe::Result<()> {
+             .with_icon(eframe::icon_data::from_png_bytes(APP_ICON_PNG).expect("valid bundled icon"))
+             .with_inner_size([1280.0, 800.0])
+             .with_min_inner_size([480.0, 320.0])
+-            .with_drag_and_drop(true),
++            .with_drag_and_drop(true)
++            .with_maximized(true),
+         ..Default::default()
+     };

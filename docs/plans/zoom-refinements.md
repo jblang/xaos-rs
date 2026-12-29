@@ -56,7 +56,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [18. Inside colors mixed two iteration limits](#18-inside-colors-mixed-two-iteration-limits) | Fixed, confirmed by the maintainer on the Mac and on Linux |
 | [19. The frame rate of a zoom jumps](#19-the-frame-rate-of-a-zoom-jumps) | Fixed, confirmed by the maintainer on the Mac. Much better on Windows at 4K, not perfect |
 | [20. Zooms are jerky on an older Linux computer](#20-zooms-are-jerky-on-an-older-linux-computer) | Much better, not perfect, confirmed by the maintainer |
-| [21. Check the clock and the frame pacing on macOS and Windows](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) | Not started. Steps for both systems |
+| [21. Check the clock and the frame pacing on macOS and Windows](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) | Done on the Mac, where zooms stay smooth. Windows is next |
 
 ## Code review before merging
 
@@ -194,7 +194,7 @@ If time gets short, 1 and 5 matter most: they are the decisions about design and
 
 **Left before this plan can close:**
 
-1. **Windows and macOS:** the maintainer wants to test there first. Follow [item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) on both. On Windows, also check the wheel in both modes and its default of 3% (item 11), and one undo per zoom (item 12).
+1. **Windows and macOS:** the maintainer wants to test there first. Follow [item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) on both, and make staying awake a preference (its step 5). On Windows, also check the wheel in both modes and its default of 3% (item 11), and one undo per zoom (item 12).
 2. **Wheel settings:** the maintainer decides what replaces the temporary slider (item 11, finding 7).
 3. **Code review:** fix findings 1–6, make the mark of finding 8 explicit, and decide 7 after the check on Windows. **Order changed 2026-12-29:** the maintainer tests on Windows first. Findings 4–6 change the wheel, the frame pacing and what happens when the window loses focus, so try those there again briefly after the fixes.
 4. **The maintainer's review** of [five parts](#what-the-maintainer-reads-before-merging).
@@ -613,9 +613,9 @@ A first version fell to 25 pictures per second in the easy place. It also counte
 
 **Checked by the maintainer, 2026-12-29,** on the Linux computer with `315919c`: not perfect, but definitely better than before. They doubt that more can be asked of a computer this old.
 
-**What to expect:** maximized on the Linux computer, hold the button to zoom in and out, in an easy place and in that of item 17. The rate may fall once from 75 to 37.5 pictures per second and should then stay there. The changed rate control needs a check on macOS and Windows too, see [item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows). The browser build wasn't compiled, because its tools aren't installed there.
+**What to expect:** maximized on the Linux computer, hold the button to zoom in and out, in an easy place and in that of item 17. The rate may fall once from 75 to 37.5 pictures per second and should then stay there. The changed rate control needs a check on macOS and Windows too, see [item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows). The browser build wasn't compiled there, but [passed its check](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) on a Mac.
 
-**Does the clock fall on other systems too?** It was seen only on this computer, so staying awake is limited to Linux as a precaution. `./dev bench clock` compares both ways of waiting. [Item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) tells how to find out.
+**Does the clock fall on other systems too?** At first, it was seen only on this computer, so staying awake was limited to Linux as a precaution. A Mac turned out to be affected too, and it will become a preference. `./dev bench clock` compares both ways of waiting. [Item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) tells how to find out.
 
 | `./dev bench clock` on the Core i5-8400, three runs each | Time per frame | Clock, mostly |
 | --- | --- | --- |
@@ -644,7 +644,7 @@ The interface no longer missed a refresh after a new picture, so uploads fit int
 1. Record the processor, graphics card, display resolution and refresh rate, kind of session and commit.
 2. The maintainer holds a zoom at the usual window size and then in a window of about a quarter of that area, in an easy place and in that of item 17. If only the small window is smooth, it is a matter of speed. If both are equally jerky in an easy place, suspect the desktop.
 3. Run `./dev bench zoom` with nothing else running. It leaves out the graphics card and most of the interface. If it is steady while the app is jerky, the cause is in one of those.
-4. If that doesn't settle it, trace the real app with temporary code, which isn't committed:
+4. If that doesn't settle it, trace the real app. If phases 1 and 2 of [performance telemetry](performance-telemetry.md#implementation-phases) are done, use `--trace`. Otherwise use temporary code, which isn't committed:
    - Let the app zoom by itself from 2.5 s after the start and close after about 17 s. Tell the maintainer before a window opens. `--goto RE IM SPAN` chooses the place.
    - In [app.rs](../../crates/xaos-gui/src/gui/app.rs), print for each frame of the interface the time since the last one, the time in `poll_render_worker`, `cpu_usage` from `eframe`, and whether a new picture arrived. For each step of the zoom, print the time that it covers.
    - In [render_native.rs](../../crates/xaos-gui/src/gui/render_native.rs), print what goes into `pace.record` and the resulting `refreshes`.
@@ -658,13 +658,13 @@ The interface no longer missed a refresh after a new picture, so uploads fit int
 
 ### 21. Check the clock and the frame pacing on macOS and Windows
 
-**Added 2026-12-29. Not started.** Follow all steps on each computer. Nothing here has been tried on macOS or Windows yet.
+**Added 2026-12-29.** The MacBook Air is done, plugged in and on battery. **Windows is next:** follow steps 1–4 there.
 
 **Background:** [item 20](#20-zooms-are-jerky-on-an-older-linux-computer) made zooms steady on an older Linux computer with three changes:
 
 | Change | Runs on | Question here |
 | --- | --- | --- |
-| The render thread stays awake between the frames of a zoom, because the processor lowered its clock in the pauses | Linux only | Would it help here too? The maintainer wants to turn it on everywhere if it generally makes zooms faster |
+| The render thread stays awake between the frames of a zoom, because the processor lowered its clock in the pauses | Linux only | Would it help here too? It becomes a preference (step 5), and the answer decides the default |
 | If the interface misses too many refreshes, each picture stays for one refresh more | All desktops | Did it make anything worse? |
 | A picture that is ready early waits for its turn | All desktops | Did it make anything worse? |
 
@@ -675,38 +675,78 @@ The interface no longer missed a refresh after a new picture, so uploads fit int
 - macOS: `./dev bench clock`
 - Windows: `py -3 dev bench clock`
 
-It opens no window, needs no administrator rights and takes about 45 seconds after compiling. It zooms into an easy place at 2560×1600 pixels, three times each with a render thread that sleeps and one that stays awake. On the Core i5-8400 with Linux, sleeping took 10.5–18.7 ms per frame at 0.8–3.8 GHz, and staying awake 9.1–9.5 ms at 3.8 GHz.
+This benchmark opens no window, needs no administrator rights and takes about 45 seconds after compiling. It zooms into an easy place at 2560×1600 pixels, three times each with a render thread that sleeps and one that stays awake. On the Core i5-8400 with Linux, sleeping took 10.5–18.7 ms per frame at 0.8–3.8 GHz, and staying awake 9.1–9.5 ms at 3.8 GHz.
 
 - **Staying awake is clearly faster in most pairs, with a higher clock:** the system is affected.
 - **Both look the same in every run:** it isn't, and staying awake would only use power.
 - **Faster at the same clock:** something else helps, such as waking up sooner. Say so instead of calling it the clock.
 - **The clock is an estimate** from multiplications that wait for each other, on the core of the render thread. On a Mac, a low value can also mean that the thread ran on an efficiency core. For a second opinion, watch `sudo powermetrics --samplers cpu_power` on a Mac, or the speed in the Task Manager on Windows.
 
-**Step 3: check the zoom in the app (maintainer).** On Windows, start with `py -3 dev` instead of `./dev`. Maximize the window and hold the left button to zoom in for about 10 s, then the right one to zoom out. Do that in three places:
+**Step 3: watch and measure zooms in the real app.** This makes the same eight runs as on the Mac:
 
-- Easy: `./dev run --goto -0.7436438870371587 0.13182590420531197 2.5`
-- Item 19: `./dev run --goto -0.7362420518579317 -0.1672820629293146 0.05`
-- Item 17, which is hard: `./dev run --goto -0.302798506076897 0.6220923188388028 0.05`
+- macOS and Linux: `python3 tools/zoom-trace/run.py`
+- Windows: `py -3 tools/zoom-trace/run.py`
 
-The zoom should be as smooth as before the change, or smoother. `110abce` is the last commit without it, for a comparison. **Signs of a problem:** the rate halves early in a zoom that used to stay at 60 pictures per second. After that it stays low until the size of the picture changes or a zoom starts at least a minute later. On the Mac, the easy place should stay at 60. On Windows at 4K, 4, 1 and 2 of about 1,090 pictures were late in the place of item 19.
+[run.py](../../tools/zoom-trace/run.py) builds `315919c` with [temporary code](../../tools/zoom-trace/trace.patch) in a separate worktree, `target/zoom-trace`. The first build took over 2 minutes on the Mac. Then a maximized window opens for each run, zooms into the center for 10 s, rests for 2 s, zooms out for 10 s and closes itself. All eight take about 4 minutes. Close other programs first, watch, and don't touch the computer meanwhile. Each window should be in the foreground 100% of the time.
 
-If the rate falls without need, trace the app as in step 4 of item 20, and print when `FramePace::display_is_late` is called. `TOO_MANY_MISSED` and `TRUST_DISPLAY_FOR` in [frame_pace.rs](../../crates/xaos-gui/src/gui/frame_pace.rs) set how easily it falls and for how long.
+| Name | Place | Order of the runs |
+| --- | --- | --- |
+| `easy` | `-0.7436438870371587 0.13182590420531197 2.5` | Sleeps, stays awake |
+| `item19` | `-0.7362420518579317 -0.1672820629293146 0.05` | Stays awake, sleeps |
+| `item17`, which is hard | `-0.302798506076897 0.6220923188388028 0.05` | Sleeps, stays awake, stays awake, sleeps |
 
-**Step 4: record the results** in this table, with the date and commit, and what the maintainer saw in step 3.
+Add a name to run only that place, for example to repeat one that varies. At the end it prints a table for step 4. "Late" are pictures that stayed for more refreshes than the target. `clean` instead of a name removes the worktree.
+
+**The maintainer notes** for each run whether it looked smooth and whether anything jumped or surged. Then hold the mouse button by hand in one place too, with `./dev run --goto` or `py -3 dev run --goto` and the place, because the self-driven zoom doesn't test the mouse.
+
+**Signs of a problem:** the target rises to 2 or more early in a zoom that used to stay at 60 pictures per second. After that it stays there until the size of the picture changes or a zoom starts at least a minute later. On Windows at 4K before the change, 4, 1 and 2 of about 1,090 pictures were late in the place of item 19. For a comparison by eye, `110abce` is the last commit without the change. The script can't measure that one.
+
+If the rate falls without need, print when `FramePace::display_is_late` is called. `TOO_MANY_MISSED` and `TRUST_DISPLAY_FOR` in [frame_pace.rs](../../crates/xaos-gui/src/gui/frame_pace.rs) set how easily it falls and for how long.
+
+**The Windows part of the script hasn't run yet.** It differs only in how it reads the processor time. When this item is closed, delete `tools/zoom-trace`.
+
+**Step 4: record the results** in this table, with the date and commit, and what the maintainer saw in step 3. Put the table from the script and the computer from step 1 below it, as for the MacBook Air.
 
 | Computer and power | Sleeps: time per frame, clock | Stays awake: time per frame, clock | Zoom in the app |
 | --- | --- | --- | --- |
 | Core i5-8400, Linux, balanced | 10.5, 18.7, 12.9 ms, 0.8–3.8 GHz | 9.1, 9.1, 9.5 ms, 3.8 GHz | Definitely better, not perfect |
-| MacBook Air M3, plugged in | | | |
-| MacBook Air M3, on battery | | | |
-| Ryzen 7 5800X3D, Windows | | | |
+| MacBook Air M3, plugged in | 4.4, 4.4, 4.4, 4.4, 4.2, 4.2 ms, 1.6–3.0 GHz | 2.7, 2.6, 2.8, 2.7, 2.7, 2.6 ms, 3.6–4.0 GHz | Not repeated, except for the easy place: steady at 60 |
+| MacBook Air M3, on battery | 4.3, 4.7, 4.3, 4.4, 4.4, 4.3 ms, 1.4–2.6 GHz | 2.6, 2.5, 2.5, 2.5, 2.5, 2.5 ms, 3.8–4.0 GHz | Steady at 60 in traces both ways. The maintainer saw them as perfectly smooth |
+| Ryzen 7 5800X3D, Windows (a desktop, always plugged in) | | | |
 
-**Step 5: decide (maintainer).** Staying awake keeps one core busy during a zoom, and nobody has measured the power it uses. So on a laptop, weigh the gain against the battery.
+**MacBook Air, 2026-12-29,** at `315919c`: Apple M3 with 4 performance and 4 efficiency cores, 16 GB, built-in 2560×1664 display, macOS 27.2.1, on battery at 92%, Low Power Mode off. Two sets of three pairs, each after a minute of rest. An editor and a browser stayed open. Two sets plugged in gave the same picture.
 
-- **To turn it on for a system,** change the condition in `stays_awake` in [render_native.rs](../../crates/xaos-gui/src/gui/render_native.rs), which is `cfg!(target_os = "linux")` now. Keep the rule that asks for at least 4 threads. Update the comment of `stay_awake` and [frame pacing](../architecture.md#frame-pacing), and repeat step 3.
-- **To leave it as it is,** record that here.
+- **This system is affected.** Staying awake was faster in all twelve pairs, by about 40%, with a higher clock.
+- **The reason for the low clock is open.** The thread may have run on an efficiency core instead of a slowed performance core. `powermetrics` wasn't run.
 
-**Also open:** the change touched a function that only the browser uses. Run `./dev web-check` on a computer with the browser tools, or push to a pull request, where CI runs it.
+**In the real app, the same day,** on battery at 87–89%, at `315919c` with the temporary code of step 3. The maximized window drew about 2778×1782 pixels, more than the display has, because macOS scales it down. Each run zoomed into the center for 10 s, rested for 2 s and zoomed out for 10 s.
+
+| Place, runs each way | | Late pictures | Time per frame (median), in / out | Clock (median) | Processor time of the app |
+| --- | --- | --- | --- | --- | --- |
+| Easy, 1 | Sleeps | 1 of 1,192 | 5.2 / 5.0 ms | 2.8 GHz | 45.8 s |
+| | Stays awake | 1 of 1,193 | 4.2 / 4.0 ms | 3.6 GHz | 52.5 s |
+| Item 19, 1 | Sleeps | 0 of 1,194 | 7.0 / 7.4 ms | 3.3 GHz | 63.4 s |
+| | Stays awake | 0 of 1,194 | 6.6 / 7.3 ms | 3.6 GHz | 70.4 s |
+| Item 17, 2 | Sleeps | 10 of 2,379 | 12.6, 12.5 / 12.7, 12.5 ms | 3.2 GHz | 98.1, 98.1 s |
+| | Stays awake | 11 of 2,378 | 12.5, 12.6 / 12.6, 12.5 ms | 3.6 GHz | 103.3, 103.8 s |
+
+- **The maintainer watched all eight runs** and found them perfectly smooth. Zooms on this Mac always were.
+- **The new rate control does no harm here.** The target stayed at 60 pictures per second in all eight runs, and the interface never asked for a lower one.
+- **Staying awake gains nothing visible on this Mac.** Late pictures are equally rare. Frames were about 1 ms faster in the easy place, which has time to spare, and no faster in the hard one.
+- **It costs 5–15% more processor time.** Its effect on the battery wasn't measured.
+- **The clock drops less than in the benchmark,** perhaps because the real interface keeps the processor busier. So `./dev bench clock` alone doesn't show whether people would notice a gain.
+
+**Step 5: make it a preference.** **Decided by the maintainer, 2026-12-29. Not built.** Whether the render thread stays awake becomes a preference on every desktop, instead of depending on the system. Staying awake keeps one core busy during a zoom, and nobody has measured the power it uses, so people with a laptop can weigh that themselves.
+
+- **Setting:** add `stay_awake` to `UserConfig` in [config.rs](../../crates/xaos-core/src/nav/config.rs), which is saved in `config.toml`. It describes the computer and not the picture. So keep it out of `SessionState`, scenes, URLs and undo, unlike the wheel settings, which cause [loose end 21](loose-ends.md#21-loading-a-url-resets-the-navigation-preferences).
+- **Control:** a checkbox in the preferences, for example "Keep the processor awake while zooming", with a hint that it can make zooms smoother and uses more power. It moves along when the dialog becomes a [tab](ui-refinements.md). The label and hint need all 29 languages. The browser doesn't show it, because its rendering has no thread of its own.
+- **Render thread:** replace the check for Linux in `stays_awake` in [render_native.rs](../../crates/xaos-gui/src/gui/render_native.rs) with the setting. It is read once when the thread starts, but a change should take effect in the next zoom. A shared flag like those in `DisplayPace` would do. Keep the rule that asks for at least 4 threads, and `./dev bench clock` independent of the setting.
+- **Documents:** update the comment of `stay_awake`, [frame pacing](../architecture.md#frame-pacing) and the [user guide](../user-guide.md#bookmarks-and-preferences).
+- **Done when:** the setting survives a restart, works without one, and step 3 was repeated with it on and off.
+
+**Still to decide (maintainer):** the default. Recommended is on for Linux and off elsewhere, with the same checkbox everywhere. The Linux computer gained a lot in the real app, and the Mac only used more processor time. The check on Windows can still change that.
+
+**Browser build:** the change touched a function that only the browser uses. `./dev web-check` passed on the MacBook Air on 2026-12-29, at `315919c`.
 
 ## Zoom work in other plans
 
