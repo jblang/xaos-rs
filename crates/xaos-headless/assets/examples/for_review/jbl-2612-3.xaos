@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "jbl-2612-3"
+  },
+  "formula": "mandel",
+  "julia": null,
+  "plane": "mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "-1.9979629197084633078115472324568295614657507180253297172776736359070177976757066359462006352894001654401977284047313173615131008590842342894864120387704124804434329957109448514842967379551095904624531828092124180303399221731234100080993539478682535010306483207668179173942399",
+    "y": "-0.0000000831551161866062537911181094800410144886056903925176813257892185560638010819018680579265968387179241449696018626684535443832459788757486549396919276383503304856168578589247342501785572915011226596977088091133989266627344391629154925032569174031485041722976299452056169",
+    "span": 1e-250
+  },
+  "rotation": {
+    "angle": 0,
+    "speed": 0,
+    "quality": "bilinear"
+  },
+  "calculation": {
+    "maxIterations": 500000,
+    "iterationMultiplier": 2.5,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter",
+    "inside": "zero",
+    "outsideTrueColor": "product-sine-angle",
+    "insideTrueColor": "product-sine-angle",
+    "distanceShading": false
+  },
+  "palette": {
+    "random": {
+      "algorithm": "xaos-1",
+      "seed": 767331896
+    },
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}
