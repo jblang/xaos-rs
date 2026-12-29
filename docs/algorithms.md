@@ -657,7 +657,7 @@ Effects separate into two stages connected by a bidirectional coordinate mapping
 | **Stereogram (SIRDS)** | Sample | Single-image random-dot stereogram as in XaoS, at half resolution. Each dot copies the one a separation to its left, which depends on the palette entry, the eye distance and the size of the view. Dots without a partner get a random dark blue. Forces divisor `1` and exact analytic rotation so horizontal scanlines remain fusible. |
 | **Dynamic resolution** | Mapping + Image | Selects an interactive downsampling divisor (`1`, `2`, `4`) with bilinear upscaling. The divisor doubles when average frame time passes 1.15× the target and halves after 4 frames below 0.55×. |
 | **Antialiasing** | Sample + Resolve | `Adaptive` samples a 2×2 grid only where a pixel's color channels differ from a 4-neighbor or an interior edge crosses. `Ssaa2x2` / `Ssaa4x4` sample every pixel. Subpixels average in **linear RGB** to avoid dark fringe artifacts. |
-| **Rotation** | Mapping / Image | `ExactAnalytic` rotates coordinates directly during iteration with zero resampling blur; `FastBilinear` / Catmull-Rom `FastBicubic` evaluate an even-aligned overscanned square $\lceil \sqrt{w^2 + h^2} \rceil + 2$ and resample back. Once a script morphs the angle, the studio plays exact rotation as `FastBilinear` until the script ends, since each new angle would otherwise reset the frame. Exports are unaffected. |
+| **Rotation** | Mapping / Image | `ExactAnalytic` rotates coordinates directly during iteration with zero resampling blur; `FastBilinear` / Catmull-Rom `FastBicubic` evaluate an even-aligned overscanned square $\lceil \sqrt{w^2 + h^2} \rceil + 2$ and resample back. Once a script morphs the angle, the GUI plays exact rotation as `FastBilinear` until the script ends, since each new angle would otherwise reset the frame. Exports are unaffected. |
 | **Motion blur** | Image | Exponential temporal accumulation of the stored sRGB values, as in XaoS, with a time constant of $0.2 \cdot \text{decay} / 0.55$ seconds, clamped to 0.04–0.6 s. It snaps to the final image after 4 time constants, and resets on hard invalidation, resize, or formula/mode/plane changes. |
 
 For cache tiling, fused linear-RGB passes, skipped-filter logic, and slice validation details, see [coloring and filter fast paths](architecture.md#coloring-and-filter-fast-paths).
@@ -710,7 +710,7 @@ This keeps deep-zoom targets smoothly centered instead of flying out of view at 
 
 All animation primitives (sleeps, view/Julia/angle/line morphs, and render-completion barriers) schedule tracks on the virtual clock. Total duration estimation advances directly from event to event via `next_event_dt()` with a no-op host (skipping pixel rendering), and scrubbing to any timestamp replays deterministically from `t = 0` so the final complex view, overlays, and subtitles match real-time playback.
 
-For the `ScriptHost` trait, `BoaScriptRuntime` sandbox limits, Promise bridge, and dry-run caps, see [scripting runtime](architecture.md#scripting-runtime-and-studio-ui).
+For the `ScriptHost` trait, `BoaScriptRuntime` sandbox limits, Promise bridge, and dry-run caps, see [scripting runtime](architecture.md#scripting-runtime-and-gui).
 
 ## Thresholds and constants
 

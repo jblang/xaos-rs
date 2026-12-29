@@ -31,8 +31,8 @@ All dated 2026-12-23:
 
 - **Complexity must earn its place.** Complexity that makes the engine zoom deeper, faster or with more formulas is probably justified. It still has to be contained and understandable. The [development guide](../development.md#complexity-must-earn-its-place) holds the rule and the [complexity register](guided-code-review-and-rust-learning.md#complexity-register) applies it to existing code.
 - **The core stays free of dependencies** on native targets.
-- **Common code serves both ways of driving the engine:** the studio, and JavaScript from a script or a web page. Supporting the second must not add a parallel copy of the first.
-- **The `egui` studio is the browser interface for now.** It is not necessarily the final one.
+- **Common code serves both ways of driving the engine:** the GUI, and JavaScript from a script or a web page. Supporting the second must not add a parallel copy of the first.
+- **The `egui` GUI is the browser interface for now.** It is not necessarily the final one.
 - **Don't add complexity to get there.** Write the direction down in plans and act on it when the work comes up.
 
 ## Order of work
@@ -63,7 +63,7 @@ Read on 2026-12-23. Both feature branches have been merged since. Checks recorde
 
 | Branch | Ahead of `main` | Contains | State |
 | --- | --- | --- | --- |
-| `user-formula-compiler` | 21 commits | Parser and interpreter for user formulas, studio and script support, speed work, deep zoom for polynomial user formulas | Its plan records `check`, `lint` and `web-check` passing on `d487396`. Manual checks remain |
+| `user-formula-compiler` | 21 commits | Parser and interpreter for user formulas, GUI and script support, speed work, deep zoom for polynomial user formulas | Its plan records `check`, `lint` and `web-check` passing on `d487396`. Manual checks remain |
 | `javascript-scene-format` | 3 commits | Plans for a single scene dictionary, XaoS file support and the embeddable canvas, with a draft API and one converted tutorial. No application code | Phase 1 draft waits for the maintainer's review. Phase 2 is on hold until the formula branch merges |
 | `fix-docs-math` | Nothing new | Math that GitHub doesn't render, fixed in 14 documents | Merged into `main` as `f841ecf` after this review, then deleted |
 | `context-capture` | Nothing new | The same content as `main` at `6c8e7a5` | Deleted on 2026-12-23 after confirming its files matched `main` |
@@ -123,11 +123,11 @@ What to know:
 
 ## How the rules apply to the embeddable canvas
 
-The embeddable canvas plan on `javascript-scene-format` already answers the request for a JavaScript API that doesn't depend on the desktop interface. Its design puts one player in `xaos-core` that owns the session, clock, overlays and renderer. The studio, saved scripts and web pages all drive that player. This matches the rule that common code serves both ways of driving the engine.
+The embeddable canvas plan on `javascript-scene-format` already answers the request for a JavaScript API that doesn't depend on the desktop interface. Its design puts one player in `xaos-core` that owns the session, clock, overlays and renderer. The GUI, saved scripts and web pages all drive that player. This matches the rule that common code serves both ways of driving the engine.
 
 Three points to hold that plan to when its work starts:
 
-- **One path, not two.** Phase 1 is done when the desktop studio, the browser studio and export all use the player. Keep that condition. If the studio keeps a private route to the engine, a page's JavaScript would exercise different code from the one that is tested daily.
+- **One path, not two.** Phase 1 is done when the desktop GUI, the browser GUI and export all use the player. Keep that condition. If the GUI keeps a private route to the engine, a page's JavaScript would exercise different code from the one that is tested daily.
 - **New crates only when a second user exists.** The plan suggests `xaos-boa` and `xaos-canvas`. Moving the Boa binding out of the desktop crate is needed once the browser wants scripts. The canvas crate is the second binding, and belongs to a later phase that can wait. **Update (2026-12-26):** the maintainer chose to turn `xaos-boa` into a [headless crate](embeddable-canvas.md#headless-crate) and to use the browser's own engine on the web.
 - **One definition of the API.** Today the API is written three times by hand, in `ScriptHost`, the Boa binding and the TypeScript declarations. The plan tests both bindings against one declaration file. Check then whether the player's typed commands can be the single list the others are checked against.
 
@@ -162,7 +162,7 @@ These came from the review and are recorded nowhere else. "Not found" means a se
 | The worker pool has not run under a tool that detects undefined behavior | No record of Miri or a similar tool | The worker pool walkthrough in the guided review |
 | Headline speeds come from few scenes | The default speed test uses 800×600 views, and the full one adds two workloads | Add views when a speed claim matters |
 | Performance figures in plans often have no recorded run | For example, the "20–40×" overload cliff in the [performance history](complete/performance-tuning.md#background-i-departures-from-xaos-in-9f63124-and-their-tradeoffs) | The complexity register |
-| The studio has few automated tests | 42 tests under `gui/`, 15 of them for the render thread. Interaction is checked by hand | Loose ends 1 and 8 were fixed on 2026-12-26 with tests of the render worker and the shortcuts. Most interaction still has none |
+| The GUI has few automated tests | 42 tests under `gui/`, 15 of them for the render thread. Interaction is checked by hand | Loose ends 1 and 8 were fixed on 2026-12-26 with tests of the render worker and the shortcuts. Most interaction still has none |
 | Some modules are too large to read in one sitting | `perturbation.rs` has 3,830 lines and `boa_runtime.rs` 3,043. The workspace has 66 `too_many_arguments` exceptions | Containment, under the complexity rule |
 | No release exists | No tags, no hosted browser build, version `0.1.0` | Step 3 of the [browser plan](browser-platform.md#remaining-work) |
 

@@ -3,7 +3,7 @@ name = "xaos-gui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Desktop frontend and studio shell for xaos-rs"
+description = "GUI for xaos-rs, on the desktop and in the browser"
 
 [[bin]]
 name = "xaos-rs"
@@ -25,24 +25,35 @@ hdr = ["export", "xaos-headless/hdr"]
 extra-formats = ["export", "xaos-headless/extra-formats"]
 
 [dependencies]
+# The engine.
 xaos-core = { path = "../xaos-core" }
+# Scripts, export, files and translations. The features above pick which.
 xaos-headless = { path = "../xaos-headless", default-features = false }
+# The controls, panels and overlays of the GUI.
 egui = { version = "0.38.1", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The window around egui, with input, drawing through wgpu and screen reader support.
 eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "wgpu", "x11", "wayland", "accesskit", "clipboard", "links"], optional = true }
+# The system's dialogs to open and save files.
 rfd = { version = "0.15", optional = true }
+# Copies and pastes coordinates and links. Text fields use the clipboard support in eframe.
 arboard = { version = "3.4", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# Runs egui in a web page, drawing through WebGL2.
 eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow"], optional = true }
+# Waits for the browser when reading a dropped file.
 wasm-bindgen-futures = { version = "0.4", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# The menu bar at the top of the screen.
 muda = { version = "0.17", optional = true }
+# With the next two, sets the application icon.
 objc2 = { version = "0.6", optional = true }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage"], optional = true }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"], optional = true }
 
 [dev-dependencies]
+# Temporary folder for the render_icon example.
 tempfile = "3"

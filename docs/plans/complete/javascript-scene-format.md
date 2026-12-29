@@ -28,9 +28,9 @@ The maintainer has watched all the tutorials and opened a PNG from the original 
 - **Menus:** the File menu and the Render tab.
 - **Recording:** record a session and replay it. Press `P` while the colors cycle, and turn the picture past half a turn.
 
-A review on 2026-12-24 found these problems. All are fixed and have tests, but they haven't been tried in the studio:
+A review on 2026-12-24 found these problems. All are fixed and have tests, but they haven't been tried in the GUI:
 
-- **Waiting while something moves by itself:** `waitComplete` never ended in the studio while colors cycled or the picture turned continuously, so an imported `(wait)` could hang. It now ends when the picture is calculated. Exports with motion blur had the same problem.
+- **Waiting while something moves by itself:** `waitComplete` never ended in the GUI while colors cycled or the picture turned continuously, so an imported `(wait)` could hang. It now ends when the picture is calculated. Exports with motion blur had the same problem.
 - **Rotation:** `morphRotation` turns by the whole difference between the angles, like `morphangle` in XaoS. Angles past 180 degrees used to wrap, and smaller ones turned the short way. `getScene` includes whole turns while a script runs.
 - **Preferences:** opening an XaoS position keeps the navigation settings.
 - **Julia preview:** a preview that a script opened ends when the script switches to a Julia set.
@@ -86,7 +86,7 @@ await xaos.morphView({ x: 0, y: 0, span: 2 }, { duration: 10 });
 - **Filters are keyed by name:** `{ filters: { motionBlur: false } }` leaves the other filters alone.
 - **`null` restores automatic behavior:** `maxIterations: null` lets the limit grow with depth.
 - **Alternatives exclude each other:** giving a palette `preset`, `random` seed or `gradient` clears the other two. Giving a Julia seed selects Julia mode, and `julia: null` leaves it.
-- **Changing the formula alone keeps the view and bailout.** `selectFormula` switches the way the studio does, with the formula's own view and bailout.
+- **Changing the formula alone keeps the view and bailout.** `selectFormula` switches the way the GUI does, with the formula's own view and bailout.
 - **Views follow `setView`:** if `view` has no `spanY`, it equals `span`.
 - **Errors change nothing:** the whole dictionary is checked first. Unknown keys and invalid values throw with the path, such as `coloring.outTruecolor`.
 
@@ -96,7 +96,7 @@ await xaos.morphView({ x: 0, y: 0, span: 2 }, { duration: 10 });
 
 Because missing keys keep their current values, a saved file must list every setting that affects the image, including those at their defaults. Otherwise it could look different depending on what was open before. The recorder's opening `setScene` follows the same rule.
 
-Saved files don't rely on `reset()`, because changing a studio default later would change how old files look.
+Saved files don't rely on `reset()`, because changing a GUI default later would change how old files look.
 
 `version: 1` identifies the dictionary format. Position files need it, and scripts can omit it. Newer versions are rejected with a clear message. `meta` holds the title, author and description.
 
@@ -117,7 +117,7 @@ The maintainer chose this on 2026-12-23. An earlier draft saved everything as Ja
 
 - **Builds without an engine** open positions and explain that they can't run scripts.
 - **`render-image`** accepts positions and PNGs. For scripts it suggests `render-anim`.
-- **Applying a position** starts from the current settings, like `setScene`. Thumbnails and command-line renders start from the studio defaults.
+- **Applying a position** starts from the current settings, like `setScene`. Thumbnails and command-line renders start from the GUI defaults.
 
 ### File extensions
 
@@ -126,7 +126,7 @@ Positions and scripts are both saved as `.xaos`, because `.js` and `.json` are g
 - **Opening:** `.xaos`, `.json` and `.js` are all accepted and detected the same way, so scripts can still be written as `.js` for full editor support.
 - **Associations:** the application claims `.xaos`. It offers to open `.xpf` and `.xaf`, but doesn't become their default.
 - **Highlighting:** treating `.xaos` as JavaScript suits both kinds. Add `*.xaos linguist-language=JavaScript` to `.gitattributes`, and document the VS Code setting that does the same.
-- **Double-clicking** needs an installable application that registers the extension. The project has no packaging yet, so that is separate work. Opening a file this way must also reach a studio that is already running.
+- **Double-clicking** needs an installable application that registers the extension. The project has no packaging yet, so that is separate work. Opening a file this way must also reach a GUI that is already running.
 
 Double-clicking a script runs it. Scripts have no access to files or the network and can be stopped, and that must stay true.
 
@@ -153,7 +153,7 @@ The [declarations](../../../types/xaos.d.ts) describe the result. The main chang
 
 | Old | New | Why |
 | --- | --- | --- |
-| `resetTutorial()`, formerly `reset()` | `reset()` restores the defaults of a new studio session | The old one restores XaoS's tutorial defaults. The importer writes those as ordinary settings, so there is no separate call for them |
+| `resetTutorial()`, formerly `reset()` | `reset()` restores the defaults of a new GUI session | The old one restores XaoS's tutorial defaults. The importer writes those as ordinary settings, so there is no separate call for them |
 | `setFormula(id)`, `setUserFormula(expr, { initial })` | `selectFormula(id)` or `selectFormula({ expression, initial })` | One always resets the view and keeps the bailout. The other sometimes does the opposite. Both should use the formula's own defaults |
 | `setFormula("user")` | Removed | Its result depends on the last user formula |
 | `setJuliaMode`, `setParameterMode`, `setJuliaSeed` | `setJulia({ re, im })`, `setJulia(null)` | `setJuliaMode(true)` guesses a seed from the view |
@@ -265,7 +265,7 @@ Written and approved on 2026-12-23. The declarations are now [xaos.d.ts](../../.
 
 - **Checks:** `check`, `lint`, `web-check`, `web-build`, `smoke` and `docs` pass.
 - **Declarations (2026-12-24, TypeScript 7.1.2):** they compile in strict mode, with and without browser types. All 150 declared values that were tried in `setScene` are accepted, the declared methods are the ones the program has, and `getScene` returns what is declared. The type `Text` clashed with the browser type of that name, which editors load by default, so it is now `LocalizedText`. The tutorials aren't fully type-safe: TypeScript reports strings in their tables of settings as too general.
-- **Not tested yet:** recording and replaying in the studio by hand.
+- **Not tested yet:** recording and replaying in the GUI by hand.
 
 #### Differences from the draft
 
@@ -280,7 +280,7 @@ Removed on 2026-12-23: every call that [xaos.d.ts](../../../types/xaos.d.ts) doe
 
 The importer needs three functions that only the old calls used, so they are still in the session: `reset_full_state`, `set_formula_preserving_bailout` and `set_mode_preserving_viewport`. They have the exact behavior of XaoS.
 
-**Checks:** `check`, `lint`, `web-check`, `web-build`, `smoke` and `docs` pass. All tutorials play to the end without the old calls. The studio hasn't been tried by hand since.
+**Checks:** `check`, `lint`, `web-check`, `web-build`, `smoke` and `docs` pass. All tutorials play to the end without the old calls. The GUI hasn't been tried by hand since.
 
 ### Tutorial changes
 
@@ -292,7 +292,7 @@ Done on 2026-12-24:
 - **Changed captions:** animations are JavaScript, positions can be pasted into scripts, more positions are in the Examples tab, and files from older versions of XaoS can be opened.
 - **Translations:** the five changed captions are machine-written in all 28 other languages. Native speakers haven't reviewed them.
 
-**Checked:** the tutorials test plays all of them and finds every translation. Rendered at 640×480, the listings fit, and so do the new captions in every language. It hasn't been watched in the studio.
+**Checked:** the tutorials test plays all of them and finds every translation. Rendered at 640×480, the listings fit, and so do the new captions in every language. It hasn't been watched in the GUI.
 
 ### Phase 4 results
 

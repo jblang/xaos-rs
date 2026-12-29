@@ -2,7 +2,7 @@
 
 See the [README](../README.md) for the first launch and basic controls. Run the commands below from the repository root. If the task runner is available, `./dev run` can replace `cargo run --release --`.
 
-## Exploring the studio
+## Exploring the GUI
 
 | Area | What you can do |
 | --- | --- |
@@ -27,7 +27,7 @@ If the text has an error, the editor underlines it and the last valid image stay
 
 ### Save a formula
 
-Type a name beside **Save** and select it. Like a built-in formula, a saved one has its own view, bailout and mode: the gallery keeps the current ones, with the seed in Julia mode, and choosing the card brings them back. Saving a formula that is already saved updates them. Right-click a card to rename or delete it. The studio, the history and new bookmarks call a saved formula by its name, and an unsaved one by its text.
+Type a name beside **Save** and select it. Like a built-in formula, a saved one has its own view, bailout and mode: the gallery keeps the current ones, with the seed in Julia mode, and choosing the card brings them back. Saving a formula that is already saved updates them. Right-click a card to rename or delete it. The GUI, the history and new bookmarks call a saved formula by its name, and an unsaved one by its text.
 
 The gallery starts with the formulas in the tables below, except the two that are built in, and with those of the example files that come with XaoS. **Restore examples** brings back the ones you deleted. Saved formulas are kept in the preferences on the desktop. The browser forgets them when the page closes. The [formula reference](formulas.md#user-formulas) lists the variables, functions and differences from the original XaoS.
 
@@ -73,12 +73,12 @@ cargo run --release -- --zoom-to -0.7436438870371587 0.13182590420531197 1e-12
 cargo run --release -- --goto -0.7436438870371587 0.13182590420531197 1e-12
 
 # Evaluate JavaScript without opening a window
-cargo run --release -p xaos-cli -- eval 'JSON.stringify(xaos.getScene().view)'
+cargo run --release -p xaos-headless -- eval 'JSON.stringify(xaos.getScene().view)'
 ```
 
 ## CLI options
 
-There are two programs. `cargo run --release` starts the studio, `xaos-rs`, which takes these options:
+There are two programs. `cargo run --release` starts the GUI, `xaos-rs`, which takes these options:
 
 | Option | Description |
 | --- | --- |
@@ -90,7 +90,7 @@ There are two programs. `cargo run --release` starts the studio, `xaos-rs`, whic
 | `--scene <FILE> --script <FILE>` | Open a position and run a script that starts from it. Each option also works alone. |
 | `-h`, `--help` | Show usage help. |
 
-`cargo run --release -p xaos-cli --` starts `xaos-cli`, which never opens a window:
+`cargo run --release -p xaos-headless --` starts `xaos-cli`, which never opens a window:
 
 | Command | Description |
 | --- | --- |
@@ -100,7 +100,7 @@ There are two programs. `cargo run --release` starts the studio, `xaos-rs`, whic
 | `speedtest` | Measure RGBA packing, four-lane evaluation, perturbation and zooming. `--full` adds workloads such as 4K, filters and arbitrary-precision arithmetic. |
 | `help`, or any command with `--help` | Show usage help. |
 
-The studio also accepts a position URL without `--url`. Coordinates accept decimal strings so deep-zoom targets retain their precision. A user formula is written `formula=user&expr=…&init=…`, and `init` may be left out for `0`. In a URL typed by hand, write `+` as `%2B`: a plain `+` means a space, and `z^2+c` would become `z^2 c`, which multiplies.
+The GUI also accepts a position URL without `--url`. Coordinates accept decimal strings so deep-zoom targets retain their precision. A user formula is written `formula=user&expr=…&init=…`, and `init` may be left out for `0`. In a URL typed by hand, write `+` as `%2B`: a plain `+` means a space, and `z^2+c` would become `z^2 c`, which multiplies.
 
 ## Interactive controls
 
@@ -172,15 +172,15 @@ On desktop, open Preferences (`Cmd/Ctrl+,`) to see the path to `config.toml`. It
 | Linux | `$XDG_CONFIG_HOME/xaos-rs/config.toml` if set, otherwise `~/.config/xaos-rs/config.toml` |
 | Windows | `%APPDATA%\xaos-rs\config.toml` |
 
-Changes in the Preferences dialog take effect permanently when you choose **Save Preferences**. The theme and language pickers in the Inspector header save immediately. To reset settings and keep bookmarks, choose **Reset Defaults** and then **Save Preferences**. To back up or transfer both, close the studio and copy `config.toml`. Keep a copy of any existing destination file before restoring a backup, then reopen the studio. The file may be absent until you save preferences or change bookmarks.
+Changes in the Preferences dialog take effect permanently when you choose **Save Preferences**. The theme and language pickers in the Inspector header save immediately. To reset settings and keep bookmarks, choose **Reset Defaults** and then **Save Preferences**. To back up or transfer both, close the GUI and copy `config.toml`. Keep a copy of any existing destination file before restoring a backup, then reopen the GUI. The file may be absent until you save preferences or change bookmarks.
 
-If `config.toml` can't be parsed, for example after a hand edit, the studio reports the error and starts with defaults. The next save first copies the original to `config.toml.invalid` (or `config.toml.invalid-1`, and so on) in the same folder. Fix that copy and restore it to recover your bookmarks.
+If `config.toml` can't be parsed, for example after a hand edit, the GUI reports the error and starts with defaults. The next save first copies the original to `config.toml.invalid` (or `config.toml.invalid-1`, and so on) in the same folder. Fix that copy and restore it to recover your bookmarks.
 
-In the [browser studio](../crates/xaos-web/README.md#rendering-and-current-limits), bookmarks and preferences last only for the current session. Reloading the page clears changes.
+In the [browser GUI](../crates/xaos-web/README.md#rendering-and-current-limits), bookmarks and preferences last only for the current session. Reloading the page clears changes.
 
 ## Positions and scripting
 
-A `.xaos` file holds either a position or a script. The contents decide how it opens, not the name, so `.json` and `.js` files work too, as do [files of the original XaoS](#original-xaos-files). Open them through the file dialog, by drag-and-drop or from the command line. The browser studio opens positions only.
+A `.xaos` file holds either a position or a script. The contents decide how it opens, not the name, so `.json` and `.js` files work too, as do [files of the original XaoS](#original-xaos-files). Open them through the file dialog, by drag-and-drop or from the command line. The browser GUI opens positions only.
 
 ### Positions
 
@@ -198,7 +198,7 @@ Open `.xpf` and `.xaf` files, and PNGs saved by the original XaoS, like any othe
 cargo run --release -- convert animation.xaf -o animation.xaos
 ```
 
-- **Missing pieces:** commands that can't be used are left out, and the rest still opens. The studio shows the first problem and lists all of them in the JavaScript console. `convert` prints them, with line numbers.
+- **Missing pieces:** commands that can't be used are left out, and the rest still opens. The GUI shows the first problem and lists all of them in the JavaScript console. `convert` prints them, with line numbers.
 - **Several files:** `(load "file")` reads only from the folder of the opened file. Texts for `(message key)` come from `en.cat` in that folder, or in a `catalogs` folder inside or beside it. The browser can't read either.
 - **Outside coloring** is missing from positions and PNGs saved by XaoS 4.3.3 to 4.3.8, so they open with the `iter` mode. XaoS itself loses it too.
 - **User formulas** are opened too, with a few [differences from XaoS](formulas.md#user-formulas). A file whose formula doesn't compile isn't opened, since another formula would show a different picture.
@@ -223,7 +223,7 @@ await xaos.waitComplete();
 
 - `xaos.setScene(settings)` takes the same settings as a saved position, so you can paste a whole file or only a few lines, such as `xaos.setScene({ filters: { edge: true } })`. `xaos.getScene()` returns the current ones.
 - `setPalette`, `setView` and the other setters each take one part of the scene. Settings you leave out keep their value.
-- `xaos.reset()` restores the settings of a new studio session. Without it, a script continues from what is on the screen.
+- `xaos.reset()` restores the settings of a new GUI session. Without it, a script continues from what is on the screen.
 - `sleep`, the `morph` functions, `showCaption` and `waitComplete` take time, so put `await` before them. They need a running script, so the JS Console and `eval` reject them, along with `startZoom`. All other calls take effect at once.
 - Use strings for coordinates that need more precision than JavaScript numbers provide.
 - Misspelled names and impossible values stop the script with an error that names the setting.
@@ -236,7 +236,7 @@ Open tutorials from the Help menu. Playback controls pause, restart, seek and ch
 
 Export renders at the size you choose, independently of the window. It never uses reduced-quality interactive frames. See the [export architecture](architecture.md#offline-rendering-and-export) for how it works.
 
-### From the studio
+### From the GUI
 
 **File → Render…** opens the `Render` tab, which sets the resolution, 1×/2×/4× supersampling, PNG channel depth, exact mode, frame rate, resume and optional MP4 encoding. Enable **Show render crop** to preview the captured area. **Render Image…** and **Render Animation…** in that tab use these settings. For a quick picture, **File → Save Image…** uses the size of the canvas and no supersampling.
 
@@ -247,13 +247,13 @@ Exports run in the background with progress and a cancel button. Animation expor
 These commands open no window:
 
 ```bash
-cargo run --release -p xaos-cli -- render-image --scene position.xaos -o poster.png --width 7680 --height 4320 --aa 2
-cargo run --release -p xaos-cli -- render-anim --script tour.xaos -o frames --fps 60
-cargo run --release -p xaos-cli -- render-anim --script tour.xaos -o frames --fps 60 --resume
-cargo run --release -p xaos-cli -- render-anim --script tour.xaos --video tour.mp4 --fps 30
+cargo run --release -p xaos-headless -- render-image --scene position.xaos -o poster.png --width 7680 --height 4320 --aa 2
+cargo run --release -p xaos-headless -- render-anim --script tour.xaos -o frames --fps 60
+cargo run --release -p xaos-headless -- render-anim --script tour.xaos -o frames --fps 60 --resume
+cargo run --release -p xaos-headless -- render-anim --script tour.xaos --video tour.mp4 --fps 30
 ```
 
-`xaos-cli` builds without the studio's window and graphics dependencies.
+`xaos-cli` builds without the GUI's window and graphics dependencies.
 
 | Option | Applies to | Description |
 | --- | --- | --- |
@@ -272,11 +272,11 @@ cargo run --release -p xaos-cli -- render-anim --script tour.xaos --video tour.m
 | `--video FILE.mp4` | Animation | Encode with `ffmpeg` instead of writing PNGs. |
 | `--locale CODE` | Animation | Subtitle language, default `en-US`. |
 
-Images keep the scene's framing on the command line. In the studio they are cropped to fit within the visible canvas.
+Images keep the scene's framing on the command line. In the GUI they are cropped to fit within the visible canvas.
 
 ### Still images
 
-PNG is the recommended format. Memory use stays bounded at poster sizes, and each file embeds its scene. Open or drop the PNG into the studio to restore the scene. Editors and websites that strip metadata remove it.
+PNG is the recommended format. Memory use stays bounded at poster sizes, and each file embeds its scene. Open or drop the PNG into the GUI to restore the scene. Editors and websites that strip metadata remove it.
 
 Two optional formats need a full-frame buffer and don't embed the scene. Build either program with `--features extra-formats` for lossless `.webp`, or `--features hdr` for linear-float `.exr`. The output extension selects the format. EXR contains the engine's display colors, not extra highlight range.
 
@@ -284,7 +284,7 @@ Export reports an error for very deep views of formulas or planes [without deep-
 
 ### Animation
 
-Animation runs on a virtual clock that advances exactly `1 / fps` per frame, so slow rendering doesn't change the timing. `Math.random()` uses a fixed seed and `Date` follows the virtual clock, which makes repeated renders identical. Without `--duration`, rendering stops when the script finishes and includes its final state. Subtitles, lines and grids are included, and subtitles scale with the output. Hiding notification messages keeps subtitles, as in the studio.
+Animation runs on a virtual clock that advances exactly `1 / fps` per frame, so slow rendering doesn't change the timing. `Math.random()` uses a fixed seed and `Date` follows the virtual clock, which makes repeated renders identical. Without `--duration`, rendering stops when the script finishes and includes its final state. Subtitles, lines and grids are included, and subtitles scale with the output. Hiding notification messages keeps subtitles, as in the GUI.
 
 A sequence writes `frame0000.png` and so on, plus `xaos-render.json`, which records progress after every frame. After an interruption, run the same command with `--resume`:
 

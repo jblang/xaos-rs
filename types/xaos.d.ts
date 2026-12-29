@@ -27,13 +27,13 @@ declare global {
     /** Returns every setting, in a form that `setScene` accepts. */
     getScene(): Required<Omit<Scene, "meta">>;
     /**
-     * Restores the settings of a new studio session. Keeps navigation preferences, captions
+     * Restores the settings of a new GUI session. Keeps navigation preferences, captions
      * and lines.
      */
     reset(): void;
 
     /**
-     * Switches to a formula the way the studio does, with its own view, mode, rotation and
+     * Switches to a formula the way the GUI does, with its own view, mode, rotation and
      * bailout. To change the formula and nothing else, use `setScene({ formula })`.
      */
     selectFormula(formula: Formula): void;
@@ -116,7 +116,7 @@ declare global {
     hideFractal(): void;
     showFractal(): void;
     setGrid(enabled: boolean): void;
-    /** Shows a short message like those of the studio, for 3 seconds by default. */
+    /** Shows a short message like those of the GUI, for 3 seconds by default. */
     notify(message: LocalizedText, options?: { duration?: number }): void;
   }
 

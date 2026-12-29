@@ -1,8 +1,8 @@
 # Browser platform
 
-- **Status:** Open (the single-threaded milestone works, but the maintainer said on 2026-12-26 that the browser studio still needs a lot of polish and isn't complete)
+- **Status:** Open (the single-threaded milestone works, but the maintainer said on 2026-12-26 that the browser GUI still needs a lot of polish and isn't complete)
 - **XaoS references:** `Dockerfile.wasm`, `tools/compile-xaos-web`, `tools/postprocess-web`
-- **Dependencies:** [Desktop studio and localization](complete/desktop-gui-and-i18n.md) (`eframe`/`egui` frontend, `CommandRegistry`, `InspectorRegistry`, `CanvasOverlay`), [Navigation, autopilot and history](complete/navigation-autopilot-and-history.md), [Scripting, scenes and tutorials](complete/js-scripting-json-scenes-and-tutorials.md), [Offline rendering and export](complete/offline-rendering-and-export.md)
+- **Dependencies:** [Desktop GUI and localization](complete/desktop-gui-and-i18n.md) (`eframe`/`egui` frontend, `CommandRegistry`, `InspectorRegistry`, `CanvasOverlay`), [Navigation, autopilot and history](complete/navigation-autopilot-and-history.md), [Scripting, scenes and tutorials](complete/js-scripting-json-scenes-and-tutorials.md), [Offline rendering and export](complete/offline-rendering-and-export.md)
 - **Implemented modules:** `crates/xaos-web/`, `crates/xaos-core/src/time.rs`, `zoom/{cooperative,serial_pool,orbit_worker}.rs`, and `crates/xaos-gui/src/gui/render_{thread,native,browser}.rs`
 - **Build selection:** `xaos-web` targets `wasm32-unknown-unknown` and enables only the shared frontend's `gui` feature; native integration, exports, embedded scripting, and i18n are disabled. Browser dependencies include `eframe`/WebGL2, `wasm-bindgen`, `wasm-bindgen-futures`, `web-sys`, and target-specific `web-time`.
 - **Deferred modules / features:** `zoom/executor.rs`, `xaos-web/{worker,script_bridge}.rs`, WebGPU display, and `wasm-threads` / `wasm-bindgen-rayon`.
@@ -11,7 +11,7 @@
 
 XaoS runs in the browser (`xaos.app`) via Qt-for-WebAssembly + Emscripten. Splitting Web/WASM out ahead of [native mobile](mobile-touch-platform.md) and the optional [community hub](community-hub.md) gets a fast, zero-install basic web app shipping first. User-defined formulas belong to the [formula compiler plan](complete/user-formula-compiler.md):
 
-- **Zero-Install Browser Studio:** Reuses the [desktop studio plan](complete/desktop-gui-and-i18n.md)'s committed `eframe`/`egui` studio shell rendered via WebGPU / WebGL2.
+- **Zero-Install Browser GUI:** Reuses the [desktop GUI plan](complete/desktop-gui-and-i18n.md)'s committed `eframe`/`egui` GUI shell rendered via WebGPU / WebGL2.
 - **Browser Integration:** Bidirectional URL hash/query state sync ([navigation plan](complete/navigation-autopilot-and-history.md)), drag-and-drop `.xaos` / `.js` / embedded-PNG loading via `FileReader`, and Blob PNG download.
 - **Native Browser JS Scripting:** Executes the exact same `.js` scripts and converted XaoS tutorials from the [scripting plan](complete/js-scripting-json-scenes-and-tutorials.md) directly in the browser's JavaScript engine via `wasm-bindgen` (zero embedded JS engine bytes in the WASM bundle).
 
@@ -25,13 +25,13 @@ XaoS runs in the browser (`xaos.app`) via Qt-for-WebAssembly + Emscripten. Split
 - **Release WASM Bundle:** The initial release module measures about **8.7 MiB raw / 2.75 MiB gzipped**. There is no size limit. Compiling the pure-Rust `xaos-core` + `egui` frontend to `wasm32-unknown-unknown` with `-C target-feature=+simd128` enables **4-wide SIMD directly inside browsers** without requiring shared memory. Per-kernel SIMD instruction and startup-performance audits remain future validation work.
 - **WASM-Safe Timing (Implemented):** `xaos_core::time` re-exports native `std::time::Instant` or browser `web_time::Instant`. Engine deadlines and the shared app/HUD use this interface; native `xaos-core` still has no external dependencies.
 - **Coordinator Web Worker + Feature-Detected `ParallelExecutor` (Deferred):**
-  - Browsers forbid `Atomics.wait` / `Condvar::wait` on the **main UI thread**, so `WorkerPool::par_for`'s `WaitGuard` must never run there. Mirror the [desktop studio plan](complete/desktop-gui-and-i18n.md)'s dedicated render thread by running `ZoomEngine` inside a **dedicated coordinator Web Worker** that owns the `ParallelExecutor`:
+  - Browsers forbid `Atomics.wait` / `Condvar::wait` on the **main UI thread**, so `WorkerPool::par_for`'s `WaitGuard` must never run there. Mirror the [desktop GUI plan](complete/desktop-gui-and-i18n.md)'s dedicated render thread by running `ZoomEngine` inside a **dedicated coordinator Web Worker** that owns the `ParallelExecutor`:
     - **Native:** Existing persistent `std::thread` pool (`src/zoom/worker_pool.rs`).
     - **WASM with COOP/COEP (`SharedArrayBuffer` + `Atomics`):** Web Worker pool (or `wasm-bindgen-rayon`) running full multi-core fractal calculation. Static hosts must serve `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`.
     - **WASM without COOP/COEP:** Graceful single-threaded incremental fallback driven by `requestAnimationFrame` with cooperative 12 ms evaluation budgets. The current implementation provides this serial path; individual rows, reference-orbit work, and image processing can exceed the budget.
-- **Shared Studio UI:** Reuses the desktop `eframe`/`egui` app directly (with the Inspector sidebar collapsed by default on narrower browser windows; full mobile/touch ergonomics follow in the [mobile plan](mobile-touch-platform.md)).
+- **Shared GUI:** Reuses the desktop `eframe`/`egui` app directly (with the Inspector sidebar collapsed by default on narrower browser windows; full mobile/touch ergonomics follow in the [mobile plan](mobile-touch-platform.md)).
 
-The graph shows the full planned architecture; the serial execution path and shared studio UI are implemented.
+The graph shows the full planned architecture; the serial execution path and shared GUI are implemented.
 
 ```mermaid
 flowchart TD
@@ -52,7 +52,7 @@ flowchart TD
 | WASM bindings & build | **`wasm-bindgen` + `web-sys` + `js-sys` + `web-time`** + **`trunk`** | WASM target (implemented) | Replaces fragile Emscripten/Qt scripts with a single `trunk serve` / `trunk build --release` workflow; `web-time` prevents `std::time::Instant` panics on `wasm32`. |
 | Browser parallelism | **`wasm-bindgen-rayon`** (or custom `SharedArrayBuffer` `WebWorkerPool`) | Planned `wasm-threads` | Reuses work-stealing on COOP/COEP-enabled hosts with clean fallback when `crossOriginIsolated == false`. |
 | Browser diagnostics (implemented) | **`eframe::WebRunner` panic handler** | WASM target | Uses eframe's built-in panic reporting and displays startup failures in the loading overlay; a separate panic-hook crate is unnecessary. |
-| Web GUI (**Committed**) | **`eframe` / `egui`** (WebGPU / WebGL2) | `gui` on the WASM target | Shares the exact desktop studio shell from the [desktop studio plan](complete/desktop-gui-and-i18n.md) with zero duplicated UI code. |
+| Web GUI (**Committed**) | **`eframe` / `egui`** (WebGPU / WebGL2) | `gui` on the WASM target | Shares the exact desktop GUI shell from the [desktop GUI plan](complete/desktop-gui-and-i18n.md) with zero duplicated UI code. |
 
 ## Remaining architecture and APIs
 
@@ -66,14 +66,14 @@ flowchart TD
 | Phase | Milestone status | Remaining work |
 | --- | --- | --- |
 | 1. Core portability | Complete for serial execution: portable timing, safe serial pool, deferred browser reference-orbit jobs, and WASM core build | Step 4 |
-| 2. Shared browser studio | Complete: Trunk entry point, shared Inspector/HUD/overlays, WebGL2 display, `+simd128`, serial navigation and refinement | Steps 3–4 |
+| 2. Shared browser GUI | Complete: Trunk entry point, shared Inspector/HUD/overlays, WebGL2 display, `+simd128`, serial navigation and refinement | Steps 3–4 |
 | 3. Browser integration | Partial: `.xaos` position and `.pal`/`.toml` drag-and-drop and bundled scene galleries work | Steps 1–2 |
 | 4. Coordinator and parallel workers | Deferred | Step 4 |
 | 5. Static deployment | Complete locally: `trunk build --release` emits `target/web-dist` and runs on a plain HTTP server without isolation headers | Step 3 |
 
 ## Remaining work
 
-Each step leaves a working browser studio. The first three make it complete and public. The fourth makes it faster, and the maintainer's [first complaint](#polish) is speed, so consider doing it first. The [polish](#polish) and [checks](#checks-to-pick-up) below go along with whichever step touches the same part.
+Each step leaves a working browser GUI. The first three make it complete and public. The fourth makes it faster, and the maintainer's [first complaint](#polish) is speed, so consider doing it first. The [polish](#polish) and [checks](#checks-to-pick-up) below go along with whichever step touches the same part.
 
 1. **Saving and sharing:** keep settings and bookmarks across reloads, open and save files, sync the position with the page address, support the clipboard, and read and write PNG scenes. `UserConfig` and [png_io.rs](../../crates/xaos-headless/src/export/png_io.rs) currently work through file paths, so separate their data handling from file access. **Done when** settings survive a reload, and scenes, PNGs and links work both ways between desktop and browser, including at deep zooms.
 2. **Scripts and tutorials:** use the browser's own JavaScript engine through native bindings, which the maintainer chose over Boa on 2026-12-26. It adds almost nothing to the download, and the [canvas package](embeddable-canvas.md#design) shares the bindings. Build the [prototype of the sandbox](#isolating-scripts) first, then replace the stub in [scripting/mod.rs](../../crates/xaos-headless/src/scripting/mod.rs). **Done when** the bundled tutorials play, pause and seek as on desktop, and an endless loop can be stopped.
@@ -94,18 +94,18 @@ Boa gives desktop scripts no network or page access, and limits loops. The brows
 
 A worker alone isn't enough, because it could still use the network and the site's IndexedDB. The design needs no special server headers.
 
-- **In the worker:** the script, its virtual clock and its own copy of the scene, from `xaos-core` compiled to WebAssembly. `getScene()` can then answer at once. Try loading the studio's own WebAssembly file, so that nothing is downloaded twice.
+- **In the worker:** the script, its virtual clock and its own copy of the scene, from `xaos-core` compiled to WebAssembly. `getScene()` can then answer at once. Try loading the GUI's own WebAssembly file, so that nothing is downloaded twice.
 - **Outside it:** rendering. If that [moves to a worker](#remaining-work) too, use a separate one, so that stopping a script doesn't stop the renderer.
 - **Messages to the worker:** load, play, pause, seek, time passed, picture finished, and scene changes by the user.
-- **Messages to the studio:** scene changes, captions and lines, errors and console output. Treat them as untrusted: validate them like an opened file, and limit their size and rate.
+- **Messages to the GUI:** scene changes, captions and lines, errors and console output. Treat them as untrusted: validate them like an opened file, and limit their size and rate.
 - **Seeking and the time estimate:** the worker replays the script by itself and sends only the resulting scene.
 - **Endless loops:** terminate a worker that doesn't answer in time. Memory use can't be limited this way.
 - **Repeatable replays:** replace `Date`, `Math.random` and timers in the worker with versions that follow the virtual clock.
-- **The script controls the view while it runs**, as on [desktop](../user-guide.md#interactive-controls). The studio blocks view changes, apart from the gaps in [loose end 27](loose-ends.md#27-some-controls-still-move-the-view-while-a-script-runs), so the worker's copy of the scene can't disagree with it about the view. Settings that stay available, such as palettes, are sent to the worker.
+- **The script controls the view while it runs**, as on [desktop](../user-guide.md#interactive-controls). The GUI blocks view changes, apart from the gaps in [loose end 27](loose-ends.md#27-some-controls-still-move-the-view-while-a-script-runs), so the worker's copy of the scene can't disagree with it about the view. Settings that stay available, such as palettes, are sent to the worker.
 
 **Prototype first:** play, pause and seek one bundled tutorial in current Chrome, Firefox and Safari. Then stop an endless loop, and confirm that a script fails to use the network and storage. The least certain part is starting a worker from an anonymous frame in Safari.
 
-**Fallback:** Boa compiled to WebAssembly. Measured on 2026-12-26 in a release build of the studio with scripts turned on, it adds 1.63 MB to the compressed download, from 2.52 to 4.15 MB, and 6.0 MB uncompressed. The build doesn't run a WebAssembly size optimizer. Only the size was measured. It wasn't run.
+**Fallback:** Boa compiled to WebAssembly. Measured on 2026-12-26 in a release build of the GUI with scripts turned on, it adds 1.63 MB to the compressed download, from 2.52 to 4.15 MB, and 6.0 MB uncompressed. The build doesn't run a WebAssembly size optimizer. Only the size was measured. It wasn't run.
 
 ### Polish
 
@@ -120,16 +120,16 @@ A worker alone isn't enough, because it could still use the network and the site
 - **Copying a bookmark's link always fails:** the bookmark menu in [bookmarks_section.rs](../../crates/xaos-gui/src/gui/inspector/bookmarks_section.rs) offers **Copy Position URL**. Hide it until step 1 supports the clipboard.
 - **Examples and bookmarks slow down navigation:** [xaos-web](../../crates/xaos-web/src/lib.rs) enables dynamic resolution only in the starting state, and loading either one turns it off. Consider making it a browser preference.
 - **Browser shortcuts may win:** check whether `Cmd/Ctrl+R` reloads the page, and whether `Cmd/Ctrl+1` to `8` switch browser tabs instead of Inspector tabs.
-- **A crash isn't recovered:** the desktop studio reports a crash while drawing and carries on, which WebAssembly can't do because it can't catch panics. Check what the page shows, and that it offers a reload.
+- **A crash isn't recovered:** the desktop GUI reports a crash while drawing and carries on, which WebAssembly can't do because it can't catch panics. Check what the page shows, and that it offers a reload.
 - **The Julia Explorer may freeze the page** with a slow user formula, by a rough estimate for about 0.5 s per mouse movement. See [loose end 17](loose-ends.md#17-the-julia-explorer-preview-can-freeze-the-interface).
 
 ### Shared links
 
-*Moved from loose end 7.* `DEFAULT_POSITION_URL_BASE` in [position_url.rs](../../crates/xaos-core/src/nav/position_url.rs) is `https://xaos.app/`, the original XaoS web app. Pasting such a link into this studio works. Nobody has tested whether that site understands the parameters, and this project's browser build doesn't read position URLs yet. Once the build is hosted and syncs with the page address, change the base URL. Keep decoding `xaos.app` links, since saved bookmarks contain them.
+*Moved from loose end 7.* `DEFAULT_POSITION_URL_BASE` in [position_url.rs](../../crates/xaos-core/src/nav/position_url.rs) is `https://xaos.app/`, the original XaoS web app. Pasting such a link into this GUI works. Nobody has tested whether that site understands the parameters, and this project's browser build doesn't read position URLs yet. Once the build is hosted and syncs with the page address, change the base URL. Keep decoding `xaos.app` links, since saved bookmarks contain them.
 
 ### Checks to pick up
 
-- **Done (2026-12-26):** the maintainer reported that the browser checks look ok. They were those of [loose end 26](loose-ends.md#26-the-browser-studio-hasnt-been-tried-since-the-code-reduction), including the browser check left from the [formula compiler](complete/user-formula-compiler.md#manual-checks-before-merging). The browser and its version weren't recorded.
+- **Done (2026-12-26):** the maintainer reported that the browser checks look ok. They were those of [loose end 26](loose-ends.md#26-the-browser-gui-hasnt-been-tried-since-the-code-reduction), including the browser check left from the [formula compiler](complete/user-formula-compiler.md#manual-checks-before-merging). The browser and its version weren't recorded.
 - **User formula follow-ups:** no browser check is recorded for [their changes](complete/user-formula-follow-ups.md). Try saved formulas, the thumbnails of slow formulas and the error messages for a bad formula.
 - **Every browser:** repeat the checks in Chrome, Firefox and Safari, and record the versions. This belongs to step 3.
 
@@ -146,7 +146,7 @@ Mobile gestures and compact touch layouts belong to the [mobile plan](mobile-tou
 
 ## Single-threaded milestone results (2026-12-22)
 
-- **Shared studio:** `xaos-web` reuses `XaosApp` with WebGL2 display. Menus, Inspector controls, and language selection expose only supported capabilities. English labels and session-local settings/bookmarks are supported in this build.
+- **Shared GUI:** `xaos-web` reuses `XaosApp` with WebGL2 display. Menus, Inspector controls, and language selection expose only supported capabilities. English labels and session-local settings/bookmarks are supported in this build.
 - **Execution:** Native builds retain the persistent calculation pool, render thread, and asynchronous reference-orbit worker. WASM uses a safe serial executor and deferred same-thread orbit jobs. Native `xaos-core` remains dependency-free.
 - **Cooperative resets:** Initial/reset samples resume across animation frames. The last complete texture stays visible; incomplete sample buffers never enter image filters or replace the canvas/thumbnail textures. New camera positions are coalesced until the active frame finishes, while hard invalidation and resize can preempt it.
 - **Stable perturbation and resolution:** Each reset pins its reference orbit, aggregates exhaustion across all its slices, and adopts replacement orbits between complete passes. Dynamic-resolution mapping stays fixed during a reset. Frame-time accounting includes all reset slices when selecting the next resolution.

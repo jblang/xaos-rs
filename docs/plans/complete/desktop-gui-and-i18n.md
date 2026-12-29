@@ -1,4 +1,4 @@
-# Desktop studio and localization
+# Desktop GUI and localization
 
 - **Status:** Completed
 - **XaoS references:** `src/ui/mainwindow.cpp`, `fractalwidget.cpp`, `customdialog.cpp`, `src/ui-hlp/menu.cpp`, `src/util/xmenu.cpp`, `i18n/*.ts`, `catalogs/*.cat`
@@ -6,11 +6,11 @@
 - **Target modules:** Cargo workspace split (`crates/xaos-core`, `crates/xaos-desktop`), establishing `src/gui/` and `src/nav/session.rs`
 - **Cargo features:** `gui` (`eframe`, `egui`, `muda`, `rfd`, `arboard`), `gui-minimal` (`winit`, `softbuffer`), `i18n` (`fluent-bundle`, `unic-langid`, `sys-locale`)
 
-## Scope and modern studio vision
+## Scope and modern GUI vision
 
 `xaos-rs` currently ships a minimal single-window `minifb` frontend with keyboard/mouse bindings and status in the window title bar. Switching to the modern desktop GUI **first** lets every subsequent feature (formulas through the user formula compiler) wire its inspector sections, canvas tools, overlays, commands, and drag-and-drop handlers directly into the real UI as it is built.
 
-Rather than replicating XaoS's 1990s 8-menu cascade or modal dialog hierarchy, this plan defines a **canvas-first, logically organized fractal exploration studio** that takes proven ideas from modern fractal programs (Ultra Fractal, Fraqtive, Gnofract 4D, Mandelbulber, Kalles Fraktaler) and modern creative tools (Blender, Lightroom, Figma):
+Rather than replicating XaoS's 1990s 8-menu cascade or modal dialog hierarchy, this plan defines a **canvas-first, logically organized fractal exploration GUI** that takes proven ideas from modern fractal programs (Ultra Fractal, Fraqtive, Gnofract 4D, Mandelbulber, Kalles Fraktaler) and modern creative tools (Blender, Lightroom, Figma):
 
 - **Canvas-First Exploration & Zen Mode (`Tab` / `F`):** Full-bleed edge-to-edge fractal viewport at native Retina DPI, neutral dark-canvas-first chrome (with OS light/dark theme support so vibrant fractal palettes pop), and a single-key toggle to hide all UI chrome for distraction-free exploration.
 - **Floating Telemetry HUD Pill (Clickable Chips):** Compact translucent pill anchored unobtrusively at the edge of the canvas displaying Magnification (`1.42e48×`), precision engine badge (`f64` / `PERT` + reference-orbit progress), FPS / frame time, Max Iterations, and the active Formula / Palette swatch. Clicking any chip opens the matching Inspector tab directly (inspired by Lightroom/Figma status bars and Kalles Fraktaler's precision telemetry).
@@ -37,7 +37,7 @@ Rather than replicating XaoS's 1990s 8-menu cascade or modal dialog hierarchy, t
 
 ### Incremental UI expansion by subsequent plans
 
-Each later plan plugs into this plan's `CommandRegistry`, `InspectorRegistry`, `CanvasOverlay`, and `DropHandler` traits without restructuring the studio shell:
+Each later plan plugs into this plan's `CommandRegistry`, `InspectorRegistry`, `CanvasOverlay`, and `DropHandler` traits without restructuring the GUI shell:
 
 | Plan | Inspector Tab / Drawer | Canvas Tools & Overlays | Commands / Drop Handlers |
 | --- | --- | --- | --- |
@@ -132,7 +132,7 @@ flowchart TD
 ## Implementation phases
 
 1. Split repository into Cargo workspace (`crates/xaos-core`, `crates/xaos-desktop`); extract `SessionState`, `SessionController`, `CommandRegistry`, `InspectorRegistry` (`InspectorTab`), `CanvasOverlay`, and `DropHandler`.
-2. Stand up `eframe`/`egui` (`wgpu`) studio shell with dedicated render thread, full-bleed HiDPI fractal texture, dark-first theme, Zen Mode (`Tab`/`F`), focus-gated shortcuts, fullscreen, `rfd`/`arboard`, and drag-and-drop hook.
+2. Stand up `eframe`/`egui` (`wgpu`) GUI shell with dedicated render thread, full-bleed HiDPI fractal texture, dark-first theme, Zen Mode (`Tab`/`F`), focus-gated shortcuts, fullscreen, `rfd`/`arboard`, and drag-and-drop hook.
 3. Build `hud.rs` (clickable Telemetry HUD Pill), `tools.rs` (XaoS classic continuous zoom + middle-drag pan, scroll-zoom, rotatable `Shift+Drag` Zoom Box), lean `muda` menu bar (with `egui` fallback), and `Cmd/Ctrl+K` Command Palette.
 4. Populate initial Inspector sidebar sections for existing Mandelbrot features: `view_section.rs`, `calc_section.rs`, and `color_basic.rs`.
 5. Add Fluent `i18n`, import XaoS `.ts`/`.cat` translations, wire Noto CJK/Devanagari/RTL font fallbacks, and implement `--speedtest`.
@@ -149,7 +149,7 @@ flowchart TD
 
 ## Original crate proposals
 
-**Historical design proposals.** This table covers every feature plan, not only the studio. It preserves the original alternatives, including feature names and dependencies that were never adopted. Use the [current feature list](../../architecture.md#cargo-features) and [desktop manifest](../../../crates/xaos-gui/Cargo.toml) for build commands.
+**Historical design proposals.** This table covers every feature plan, not only the GUI. It preserves the original alternatives, including feature names and dependencies that were never adopted. Use the [current feature list](../../architecture.md#cargo-features) and [desktop manifest](../../../crates/xaos-gui/Cargo.toml) for build commands.
 
 | Domain | Recommended Crate(s) | Cargo Feature | Rationale & Key Alternatives |
 | --- | --- | --- | --- |

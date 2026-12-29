@@ -74,7 +74,7 @@ These rows draw only the multibrots and Burning Ship. The other formulas were ti
 - Played the `doubling-descent` zoom at 2x with Manowar and the other formulas on the shared loop: it runs great.
 - Traced orbits with the overlay on the Mandelbrot set and other formulas: it seemed to work on every one.
 - Watched zooms into Manowar on a Retina display: they looked right but didn't always reach 60 frames per second. The old loop wasn't watched for comparison.
-- Got the final build with a list to try in the studio: deep and long zooms, other formulas, rotation, colors and filters, undo and URLs, a restart, the tutorial and an export. They reported that testing was fine, without details for each. The browser wasn't on the list.
+- Got the final build with a list to try in the GUI: deep and long zooms, other formulas, rotation, colors and filters, undo and URLs, a restart, the tutorial and an export. They reported that testing was fine, without details for each. The browser wasn't on the list.
 
 ## How sameness and speed were checked
 
@@ -242,4 +242,4 @@ Looked at and kept, with the reason:
 | Magnet's colors | [Loose end 23](../loose-ends.md#23-magnets-colors-depend-on-the-iteration-limit) |
 | Palette files of XaoS, GIMP and Fractint | [Loose end 24](../loose-ends.md#24-palette-files-of-xaos-gimp-and-fractint-dont-load) |
 | A test that depends on the speed of the computer | [Loose end 25](../loose-ends.md#25-a-test-depends-on-the-speed-of-the-computer) |
-| Trying the browser studio by hand | [Loose end 26](../loose-ends.md#26-the-browser-studio-hasnt-been-tried-since-the-code-reduction) |
+| Trying the browser GUI by hand | [Loose end 26](../loose-ends.md#26-the-browser-gui-hasnt-been-tried-since-the-code-reduction) |

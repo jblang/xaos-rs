@@ -18,7 +18,7 @@ The maintainer chose the first three and their order. Everything after them is r
 | 5 | [Minibrot finder](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 1 | 4 | 2 | 2.0 | One click centers the nearest minibrot, which is tedious by hand. Reuses the orbit worker |
 | 6 | [Sharper dynamic resolution](perturbation-and-hidpi-performance.md#phase-4-fractional-15-dynamicres-rejected-approximations-and-new-benchmarks-pending): performance phase 4 | 2 | 1 | 2.0 | Mostly helps the browser, where dynamic resolution starts enabled |
 | 7 | [Other loose ends](loose-ends.md): 3–6, 13–15, 21–24 and 27 | 2 | 1 | 2.0 | Formatting, CI, manual checks, untranslated messages, a tutorial addition, palette files and small differences from XaoS |
-| 8 | [Touch and small screens](mobile-touch-platform.md#implementation-phases): mobile phases 1–3 | 5 | 3 | 1.7 | Makes the finished browser studio usable on phones without an app store |
+| 8 | [Touch and small screens](mobile-touch-platform.md#implementation-phases): mobile phases 1–3 | 5 | 3 | 1.7 | Makes the finished browser GUI usable on phones without an app store |
 | 9 | [External rays](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 2 | 3 | 2 | 1.5 | Strong teaching tool. Draws through the existing overlays |
 | 10 | [Embeddable canvas](embeddable-canvas.md#implementation-phases): canvas phases 1–4 | 4 | 3 | 1.3 | Lets any web page show and control XaoS, up to a complete web interface |
 | 11 | [Playground and richer PNGs](webgpu-playground-and-executable-pngs.md#phased-implementation-roadmap): playground phases 1, 2 and 4 | 4 | 3 | 1.3 | Embeds, a live script editor, and scripts and formulas inside PNGs. Scenes in PNGs already work on desktop |
@@ -49,14 +49,14 @@ Unfinished plans live in this directory. Finished ones move to `complete/` and s
 | [Mathematics review](mathematics-review.md) | Planned | Questions about the mathematics in the algorithm guide, for a mathematician to review without reading code | None |
 | [Guided code review and Rust learning](guided-code-review-and-rust-learning.md) | Planned | The maintainer builds a working model of each part and learns to read its Rust, going deeper on demand | None |
 | [Perturbation and HiDPI performance](perturbation-and-hidpi-performance.md) | Partially completed | Faster deep zooms on high-resolution displays. Phase 4 is pending | [Performance tuning](complete/performance-tuning.md) |
-| [Browser platform](browser-platform.md) | Open | Shared browser studio, WebGL2 display and cooperative rendering. [Polish, saving, scripting, publishing and workers remain](browser-platform.md#remaining-work) | [Desktop studio](complete/desktop-gui-and-i18n.md), [navigation](complete/navigation-autopilot-and-history.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md), [export](complete/offline-rendering-and-export.md) |
+| [Browser platform](browser-platform.md) | Open | Shared browser GUI, WebGL2 display and cooperative rendering. [Polish, saving, scripting, publishing and workers remain](browser-platform.md#remaining-work) | [Desktop GUI](complete/desktop-gui-and-i18n.md), [navigation](complete/navigation-autopilot-and-history.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md), [export](complete/offline-rendering-and-export.md) |
 | [Embeddable canvas](embeddable-canvas.md) | Partially completed | A JavaScript package for web pages and custom interfaces. The headless library and command line program it builds on are done | [JavaScript scene format](complete/javascript-scene-format.md), [browser](browser-platform.md) |
 | [Engine follow-ups](engine-review-follow-ups.md) | Partially completed | Review findings in the calculation engine: cycle detection in batches, skip tables, missing tests and stale comments, and ideas from the code reduction | [Merge fixes](complete/user-formula-compiler.md#review-before-merging) |
 | [Confidence in deep zoom for user formulas](user-formula-deep-zoom-confidence.md) | Planned | Cheaper tests, derivations for error bounds, wider automatic checks and a comparison of the two deep-zoom engines | [Merge fixes](complete/user-formula-compiler.md#review-before-merging) |
 | [Formula file compatibility](formula-file-compatibility.md) | Planned | Ultra Fractal and Fractint formula files, parameters and coloring | [Formula compiler](complete/user-formula-compiler.md), [browser](browser-platform.md), [coloring](complete/coloring-modes-and-palette-system.md) |
-| [Mobile and touch platform](mobile-touch-platform.md) | Planned | Mobile platforms, touch gestures and responsive controls | [Desktop studio](complete/desktop-gui-and-i18n.md), [navigation](complete/navigation-autopilot-and-history.md), [browser](browser-platform.md) |
-| [Community hub and classroom sharing](community-hub.md) | Planned | Optional community gallery, classroom sharing and LAN discovery | [Desktop studio](complete/desktop-gui-and-i18n.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md), [export](complete/offline-rendering-and-export.md) |
-| [GPU compute backend](gpu-compute-backend.md) | Planned | CPU/GPU scheduling and deep-zoom compute | [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [image filters](complete/image-filter-pipeline.md) |
+| [Mobile and touch platform](mobile-touch-platform.md) | Planned | Mobile platforms, touch gestures and responsive controls | [Desktop GUI](complete/desktop-gui-and-i18n.md), [navigation](complete/navigation-autopilot-and-history.md), [browser](browser-platform.md) |
+| [Community hub and classroom sharing](community-hub.md) | Planned | Optional community gallery, classroom sharing and LAN discovery | [Desktop GUI](complete/desktop-gui-and-i18n.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md), [export](complete/offline-rendering-and-export.md) |
+| [GPU compute backend](gpu-compute-backend.md) | Planned | CPU/GPU scheduling and deep-zoom compute | [Desktop GUI](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [image filters](complete/image-filter-pipeline.md) |
 | [Autodiff perturbation compiler](autodiff-perturbation-compiler.md) | Planned | Autodiff, perturbation and shader generation for user formulas | [Formula engine](complete/formula-engine-and-fractal-library.md), [formula compiler](complete/user-formula-compiler.md), [GPU compute](gpu-compute-backend.md) |
 | [Log-polar cinema and keyframe timeline](log-polar-cinema-and-timeline.md) | Planned | Log-polar cinema export and timeline editor | [Coloring](complete/coloring-modes-and-palette-system.md), [image filters](complete/image-filter-pipeline.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md), [export](complete/offline-rendering-and-export.md) |
 | [Complex dynamics microscope and sonification](complex-dynamics-microscope-and-sonification.md) | Planned | Complex dynamics tools, external rays and sonification | [Formula engine](complete/formula-engine-and-fractal-library.md), [navigation](complete/navigation-autopilot-and-history.md) |
@@ -66,18 +66,18 @@ Unfinished plans live in this directory. Finished ones move to `complete/` and s
 
 | Plan | Status | Scope | Depends on |
 | --- | --- | --- | --- |
-| [Desktop studio and localization](complete/desktop-gui-and-i18n.md) | Completed | Desktop studio, commands, Inspector, localization and render thread | None |
-| [Formula engine and fractal library](complete/formula-engine-and-fractal-library.md) | Completed | 32 built-in formulas, 7 planes, Julia Explorer, orbits and deep zoom | [Desktop studio](complete/desktop-gui-and-i18n.md) |
-| [Coloring modes and palettes](complete/coloring-modes-and-palette-system.md) | Completed | Coloring modes, distance estimation, palettes and gradient editor | [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md) |
-| [Image filter pipeline](complete/image-filter-pipeline.md) | Completed | Rotation, antialiasing, dynamic resolution and image filters | [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md) |
-| [Navigation, autopilot and history](complete/navigation-autopilot-and-history.md) | Completed | Navigation, autopilot, history, bookmarks, overlays, position URLs and preferences | [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [image filters](complete/image-filter-pipeline.md) |
-| [Scripting, scenes and tutorials](complete/js-scripting-json-scenes-and-tutorials.md) | Completed | JavaScript, recording, JSON scenes, bundled examples and tutorials | [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [image filters](complete/image-filter-pipeline.md), [navigation](complete/navigation-autopilot-and-history.md) |
-| [Offline rendering and export](complete/offline-rendering-and-export.md) | Completed | Tiled still images, PNG metadata, resumable animation and video export. See its [format and precision limits](complete/offline-rendering-and-export.md#implementation-notes) | [Desktop studio](complete/desktop-gui-and-i18n.md), [image filters](complete/image-filter-pipeline.md), [navigation](complete/navigation-autopilot-and-history.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md) |
+| [Desktop GUI and localization](complete/desktop-gui-and-i18n.md) | Completed | Desktop GUI, commands, Inspector, localization and render thread | None |
+| [Formula engine and fractal library](complete/formula-engine-and-fractal-library.md) | Completed | 32 built-in formulas, 7 planes, Julia Explorer, orbits and deep zoom | [Desktop GUI](complete/desktop-gui-and-i18n.md) |
+| [Coloring modes and palettes](complete/coloring-modes-and-palette-system.md) | Completed | Coloring modes, distance estimation, palettes and gradient editor | [Desktop GUI](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md) |
+| [Image filter pipeline](complete/image-filter-pipeline.md) | Completed | Rotation, antialiasing, dynamic resolution and image filters | [Desktop GUI](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md) |
+| [Navigation, autopilot and history](complete/navigation-autopilot-and-history.md) | Completed | Navigation, autopilot, history, bookmarks, overlays, position URLs and preferences | [Desktop GUI](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [image filters](complete/image-filter-pipeline.md) |
+| [Scripting, scenes and tutorials](complete/js-scripting-json-scenes-and-tutorials.md) | Completed | JavaScript, recording, JSON scenes, bundled examples and tutorials | [Desktop GUI](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [image filters](complete/image-filter-pipeline.md), [navigation](complete/navigation-autopilot-and-history.md) |
+| [Offline rendering and export](complete/offline-rendering-and-export.md) | Completed | Tiled still images, PNG metadata, resumable animation and video export. See its [format and precision limits](complete/offline-rendering-and-export.md#implementation-notes) | [Desktop GUI](complete/desktop-gui-and-i18n.md), [image filters](complete/image-filter-pipeline.md), [navigation](complete/navigation-autopilot-and-history.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md) |
 | [Code review remediation](complete/code-review-remediation.md) | Completed | First full review of the core and desktop crates | None |
 | [Code review follow-up](complete/code-review-follow-up.md) | Completed | Second review, covering what the first missed or introduced | [Code review](complete/code-review-remediation.md) |
 | [Performance tuning and optimization history](complete/performance-tuning.md) | Completed | Performance history since the Rust rewrite and the first tuning pass | [Code review](complete/code-review-remediation.md), [code review follow-up](complete/code-review-follow-up.md) |
 | [JavaScript scene format](complete/javascript-scene-format.md) | Completed | One scene dictionary for JSON positions and JavaScript animations, a cleaner script API, and XaoS file import | [Scripting](complete/js-scripting-json-scenes-and-tutorials.md), [export](complete/offline-rendering-and-export.md) |
-| [User formula compiler](complete/user-formula-compiler.md) | Completed | XaoS user formulas, a faster interpreter and deep zoom. Native code is deferred | [Desktop studio](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md) |
+| [User formula compiler](complete/user-formula-compiler.md) | Completed | XaoS user formulas, a faster interpreter and deep zoom. Native code is deferred | [Desktop GUI](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md) |
 | [User formula follow-ups](complete/user-formula-follow-ups.md) | Completed | Review findings in imported files, links, error messages, thumbnails and the formula editor, and saved user formulas. Four items moved to the [loose ends](loose-ends.md) | [Merge fixes](complete/user-formula-compiler.md#review-before-merging) |
 | [Code reduction in the core crate](complete/core-code-reduction.md) | Completed | Dead and repeated code in `xaos-core`, about 7,900 lines, and new places for the files of `fractal/`. The rest moved to the [engine follow-ups](engine-review-follow-ups.md) and the [loose ends](loose-ends.md) | None |
 
@@ -87,14 +87,14 @@ Arrows show the main dependencies between feature plans. The index lists every p
 
 ```mermaid
 flowchart TD
-    Core["Core engine"] --> Studio["Desktop studio"]
-    Studio --> Formulas["Formulas"]
+    Core["Core engine"] --> GUI["Desktop GUI"]
+    GUI --> Formulas["Formulas"]
     Formulas --> Coloring["Coloring"]
     Coloring --> Filters["Filters"]
     Filters --> Navigation["Navigation"]
     Navigation --> Scripts["Scripts and scenes"]
     Scripts --> Export["Export"]
-    Export --> Browser["Browser studio"]
+    Export --> Browser["Browser GUI"]
     Export --> Format["JavaScript scenes"]
     Format --> Browser
     Format --> Canvas["Embeddable canvas"]
@@ -120,7 +120,7 @@ This maps upstream subsystems to the Rust implementation or the plan tracking re
 | Upstream paths | Rust coverage |
 | --- | --- |
 | `src/engine/zoom.cpp`, `btrace.cpp`, `src/util/thread.cpp`, `timers.cpp` | [Zoom engine](../../crates/xaos-core/src/zoom), [boundary tracing](../../crates/xaos-core/src/btrace.rs), portable clock and native/serial executors |
-| `src/ui/`, `src/ui-hlp/menu.cpp`, `src/util/xmenu.cpp`, `i18n/` | Desktop studio and localization from the [studio plan](complete/desktop-gui-and-i18n.md) |
+| `src/ui/`, `src/ui-hlp/menu.cpp`, `src/util/xmenu.cpp`, `i18n/` | Desktop GUI and localization from the [GUI plan](complete/desktop-gui-and-i18n.md) |
 | `src/engine/formulas.cpp`, `calculate.h`, `fractal.cpp`, `plane.cpp`, `julia.cpp`, `subwindow.cpp` | [Formula library](../formulas.md), planes and Julia Explorer |
 | `src/util/palette.cpp`, `src/engine/docalc.h` | [Coloring and palettes](complete/coloring-modes-and-palette-system.md) |
 | `src/engine/filter.cpp` and individual effects, `interlace.cpp` | [Filter pipeline](complete/image-filter-pipeline.md) and dynamic resolution |

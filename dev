@@ -3,7 +3,7 @@
 """xaos-rs development tasks. Run from the repository root with Python 3.11+.
 
   ./dev doctor                 Check system packages, Rust, web and video tools
-  ./dev run [args...]          Open the studio, optionally with a file
+  ./dev run [args...]          Open the GUI, optionally with a file
   ./dev cli [args...]          Run the command line program, e.g. render-image
   ./dev test [args...]         Workspace tests (e.g. --release or slow_browser)
   ./dev smoke                  Headless JS, PNG round-trip and animation resume
@@ -47,10 +47,10 @@ DIST = ROOT / "target/web-dist"
 WASM = "wasm32-unknown-unknown"
 # Optional formats are off by default, so workspace-wide commands skip them.
 EXTRA_FORMATS = ("-p", "xaos-headless", "--features", "hdr,extra-formats")
-# Windows, dialogs and the clipboard belong to the studio, and options to the command line.
-NOT_HEADLESS = {"arboard", "clap", "eframe", "egui", "muda", "objc2", "rfd", "wgpu", "winit"}
+# Windows, dialogs and the clipboard belong to the GUI.
+NOT_HEADLESS = {"arboard", "eframe", "egui", "muda", "objc2", "rfd", "wgpu", "winit"}
 APP = ("cargo", "run", "--locked", "--release", "--quiet", "-p", "xaos-gui", "--")
-CLI = ("cargo", "run", "--locked", "--release", "--quiet", "-p", "xaos-cli", "--")
+CLI = ("cargo", "run", "--locked", "--release", "--quiet", "-p", "xaos-headless", "--")
 
 
 def run(*args, cwd=ROOT, capture=False):
@@ -352,15 +352,16 @@ def main(args):
             run("cargo", "check", "--locked", "--workspace", "--all-targets")
             for package, features in (("xaos-gui", ""), ("xaos-gui", "gui"),
                                       ("xaos-gui", "gui,export"), ("xaos-headless", ""),
-                                      ("xaos-headless", "export"), ("xaos-headless", "scripting")):
+                                      ("xaos-headless", "export"), ("xaos-headless", "scripting"),
+                                      ("xaos-headless", "cli")):
                 run("cargo", "check", "--locked", "-p", package, "--no-default-features",
                     "--features", features)
             if dependencies("xaos-core") != {"xaos-core"}:
                 sys.exit("xaos-core must not have native dependencies")
             if found := dependencies("xaos-headless", "--target", "all") & NOT_HEADLESS:
                 sys.exit(f"xaos-headless must not depend on {', '.join(sorted(found))}")
-            if found := dependencies("xaos-cli", "--target", "all") & (NOT_HEADLESS - {"clap"}):
-                sys.exit(f"xaos-cli must not depend on {', '.join(sorted(found))}")
+            if "clap" in dependencies("xaos-gui", "--target", "all"):
+                sys.exit("xaos-gui must not depend on clap, which belongs to xaos-cli")
         run("cargo", "test", "--locked", "--workspace", *rest)
         if task == "check":
             run("cargo", "test", "--locked", *EXTRA_FORMATS, "--test", "export")

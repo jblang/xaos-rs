@@ -6,9 +6,9 @@ Each entry describes the feature as it works today. Where a later change reshape
 
 ## 2026-12-26
 
-- **Separate command line program:** `xaos-cli` renders images and animations, converts files, runs scripts and measures speed, without the studio's window and graphics dependencies. These commands are no longer part of `xaos-rs`, and `--speedtest-full` is now `speedtest --full`.
+- **Separate command line program:** `xaos-cli` renders images and animations, converts files, runs scripts and measures speed, without the GUI's window and graphics dependencies. These commands are no longer part of `xaos-rs`, and `--speedtest-full` is now `speedtest --full`.
 - **JavaScript console:** objects and lists appear as JSON instead of `[object Object]`, in results and in `console.log`.
-- **Screen readers:** the desktop studio describes its controls to them.
+- **Screen readers:** the desktop GUI describes its controls to them.
 - **Easier setup:** `./setup.sh` installs the compiler, libraries and Rust on macOS, Debian, Ubuntu and Fedora. Linux builds no longer need GTK 3, libxdo or pkg-config.
 
 ## 2026-12-24
@@ -18,7 +18,7 @@ Each entry describes the feature as it works today. Where a later change reshape
 - **Faster deep zoom:** quadratic skips speed up deep zooms of the built-in Mandelbrot set, and smaller zoom passes are shared between threads for every formula.
 - **Fixes:** a tutorial zoom that kept resetting, a flash of the previous image before a new scene, cycle detection that differed between single points and groups, and Mandelbrot images with a bailout below 2 that differed from point to point.
 - **One scene format:** saved positions and scripts share the `.xaos` extension and the same names for every setting. A saved position can be pasted into `xaos.setScene` and animated. The older `.xaos.json` files no longer open.
-- **New script API:** `setScene` and `getScene` cover every setting at once, `reset` restores the studio defaults, and the older calls are gone. Recordings use the new calls. The [declarations](types/xaos.d.ts) describe them.
+- **New script API:** `setScene` and `getScene` cover every setting at once, `reset` restores the GUI defaults, and the older calls are gone. Recordings use the new calls. The [declarations](types/xaos.d.ts) describe them.
 - **Files from the original XaoS:** open `.xpf` positions, `.xaf` animations and PNGs saved by XaoS. `./dev run convert` turns them into `.xaos` files.
 - **Closer to XaoS:** filters, palettes, coloring and iteration limits match the original in more cases. `P` generates a random palette.
 - **Tutorials:** rewritten with the new API. The animations tutorial now teaches JavaScript.
@@ -34,8 +34,8 @@ Each entry describes the feature as it works today. Where a later change reshape
 
 ## 2026-12-22
 
-- **Browser studio:** the desktop studio runs in a WebGL2 browser as WebAssembly, on one thread. Navigation, formulas, palettes, effects and the galleries work. Slow redraws are spread over several animation frames, and the last complete image stays on screen until the next is ready. Scripting, export, translations and saved preferences are [desktop only](crates/xaos-web/README.md#rendering-and-current-limits).
-- **Safer preferences:** a `config.toml` that can't be read is no longer overwritten. The studio reports the problem, starts with defaults and keeps the original as `config.toml.invalid`, so bookmarks can be recovered.
+- **Browser GUI:** the desktop GUI runs in a WebGL2 browser as WebAssembly, on one thread. Navigation, formulas, palettes, effects and the galleries work. Slow redraws are spread over several animation frames, and the last complete image stays on screen until the next is ready. Scripting, export, translations and saved preferences are [desktop only](crates/xaos-web/README.md#rendering-and-current-limits).
+- **Safer preferences:** a `config.toml` that can't be read is no longer overwritten. The GUI reports the problem, starts with defaults and keeps the original as `config.toml.invalid`, so bookmarks can be recovered.
 - **Continuous integration:** checks and lints run on Linux, macOS and Windows, with a headless smoke test and the browser build on Linux.
 - **Windows checkout:** the repository can be cloned on Windows.
 - **Task runner:** `./dev` wraps the build, test, lint, benchmark, browser and documentation commands, and `./dev doctor` reports what is missing from a setup.
@@ -44,21 +44,21 @@ Each entry describes the feature as it works today. Where a later change reshape
 ## 2026-12-21
 
 - **Image export:** full-quality PNGs at any size up to 65,536 pixels per side, rendered in tiles so memory stays bounded. Options cover 2× and 4× supersampling and 16-bit channels.
-- **Scenes inside PNGs:** every exported PNG carries its scene. Opening or dropping the file into the studio restores it.
+- **Scenes inside PNGs:** every exported PNG carries its scene. Opening or dropping the file into the GUI restores it.
 - **Animation export:** a script renders to a numbered PNG sequence on a virtual clock, so the timing doesn't depend on rendering speed and repeated renders are identical. An interrupted sequence can be resumed.
 - **Video:** animations can be encoded as MP4 through `ffmpeg`.
 - **Headless rendering:** `render-image` and `render-anim` run without a window, and can be built without the desktop dependencies.
 - **Optional formats:** lossless WebP and EXR output, behind build features.
-- **Export in the studio:** a `Render` tab with resolution, supersampling, frame rate and a preview of the cropped area. Exports run in the background with progress and a cancel button.
-- **Smoother display:** the studio prepares frames ahead of the display refresh, and unchanged parts of the image skip recoloring.
+- **Export in the GUI:** a `Render` tab with resolution, supersampling, frame rate and a preview of the cropped area. Exports run in the background with progress and a cancel button.
+- **Smoother display:** the GUI prepares frames ahead of the display refresh, and unchanged parts of the image skip recoloring.
 
 ## 2026-12-20
 
 Most of the application arrived on this day.
 
-### Studio
+### GUI
 
-- **Desktop application:** a studio window built on `egui`, with rendering on its own thread so the interface stays responsive.
+- **Desktop application:** a GUI window built on `egui`, with rendering on its own thread so the interface stays responsive.
 - **Inspector:** eight tabs for the fractal, calculation, position, color, effects, examples, bookmarks and rendering.
 - **Command Palette:** search every command by name, in the current language.
 - **HUD:** a floating readout of magnification, evaluator, timing, iterations, formula and palette. Its parts open the matching Inspector tab.
@@ -108,7 +108,7 @@ Most of the application arrived on this day.
 - **Scenes:** save and open the complete state as a `.xaos` file, with coordinates kept as decimal strings so deep positions stay exact.
 - **JavaScript:** scripts control the same session as the interface, with `async` and `await` for animations. They run in an embedded engine with limits on loops, recursion and stack depth.
 - **Animation calls:** timed moves of the view, Julia seed and rotation with easing, plus text and line overlays.
-- **JS Console:** an interactive prompt in the studio, and `eval` on the command line.
+- **JS Console:** an interactive prompt in the GUI, and `eval` on the command line.
 - **Recording:** capture a session as a script that replays it.
 - **Tutorials:** the XaoS tutorials, converted to scripts and opened from the Help menu. Playback can pause, restart, seek and change speed.
 - **Examples:** 159 example scenes from XaoS.
@@ -136,4 +136,4 @@ The first commit and a restructuring the same day.
 - **Deep zoom:** arbitrary-precision coordinates, perturbation from a high-precision reference orbit and skipping of iterations, for the Mandelbrot set.
 - **Faster first frames:** boundary tracing fills areas of one color, solid guessing fills between matching neighbors, and mirror symmetry halves the work where it applies.
 - **Zooming out:** a cache of earlier frames fills the border when zooming back out.
-- **A first window:** a Mandelbrot viewer with mouse zooming, a palette, adjustable iterations and adjustable zoom speed. The studio replaced it the next day.
+- **A first window:** a Mandelbrot viewer with mouse zooming, a palette, adjustable iterations and adjustable zoom speed. The GUI replaced it the next day.

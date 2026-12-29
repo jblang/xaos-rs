@@ -46,37 +46,36 @@ Read on 2026-12-23, and updated on 2026-12-26 after the [headless crate](#headle
 | Part | Location | Tied to |
 | --- | --- | --- |
 | Clock, recorder and `ScriptHost` | [xaos-core/scripting](../../crates/xaos-core/src/scripting) | Nothing |
-| Render requests, frames and workers | [render_thread.rs](../../crates/xaos-gui/src/gui/render_thread.rs) and its native and browser versions | Nothing, but they are in the studio's GUI folder |
+| Render requests, frames and workers | [render_thread.rs](../../crates/xaos-gui/src/gui/render_thread.rs) and its native and browser versions | Nothing, but they are in the GUI's folder |
 | Queued commands and cached script state | `HostOp` and `BridgeState` in [boa.rs](../../crates/xaos-headless/src/scripting/boa.rs) | Boa only through the list of waiting promises |
 | Reading arguments and defining calls | The rest of the same module | Boa |
-| Turning session state into render requests | [app.rs](../../crates/xaos-gui/src/gui/app.rs) | The studio application |
+| Turning session state into render requests | [app.rs](../../crates/xaos-gui/src/gui/app.rs) | The GUI application |
 | Mouse gestures | [tools.rs](../../crates/xaos-gui/src/gui/tools.rs) | `egui` |
 
-`xaos-web` contains only a start function that opens the whole studio. A page can't pass it a scene or call it afterwards.
+`xaos-web` contains only a start function that opens the whole GUI. A page can't pass it a scene or call it afterwards.
 
 ## Design
 
 ```mermaid
 flowchart TD
     Player["Player in xaos-core: session, clock, overlays, commands, renderer"]
-    Player --> Headless["xaos-headless: library for Boa scripts and export"]
+    Player --> Headless["xaos-headless: Boa scripts, export and the xaos-cli program"]
     Player --> Canvas["xaos-canvas: native JavaScript bindings for the web"]
-    Headless --> Cli["xaos-cli: command line program"]
-    Headless --> Gui["xaos-gui: studio"]
+    Headless --> Gui["xaos-gui: GUI"]
     Canvas --> Pages["Web pages and custom interfaces"]
-    Gui --> Web["xaos-web: studio in the browser"]
+    Gui --> Web["xaos-web: GUI in the browser"]
     Canvas --> Web
 ```
 
 - **Player:** one Rust object that owns the session, script clock, overlays and renderer. It accepts typed commands, advances by a time step and returns a finished frame. Commands that take time return a ticket, and each binding turns tickets into its own promises. It stays in `xaos-core`, which already has most of the parts, and adds no dependencies.
 - **Boa binding:** the sandboxed engine for saved scripts on desktop, a module of [`xaos-headless`](#headless-crate). It converts Boa values to commands and nothing more.
-- **`xaos-canvas`:** the same conversion for the browser's own JavaScript engine through `wasm-bindgen`. The browser studio uses it too, so Boa never goes into a web build. It adds the canvas, input and events, and doesn't include `egui`, Boa or the studio.
+- **`xaos-canvas`:** the same conversion for the browser's own JavaScript engine through `wasm-bindgen`. The browser GUI uses it too, so Boa never goes into a web build. It adds the canvas, input and events, and doesn't include `egui`, Boa or the GUI.
 - **One declaration file:** `xaos` and `overlay` become named interfaces. Scripts get them as globals, and the package returns them from `createXaos`. Both bindings are tested against the same file.
 - **No shared state:** a page can hold several canvases. The Boa binding finds its current session through a thread-local variable, which the new binding must not copy.
 - **Display:** copy finished frames to the canvas. Draw captions and lines on a second canvas above it, where the browser supplies fonts for every language.
 - **Threads:** start with today's cooperative renderer. Calls that could wait for a worker should be asynchronous from the start, so that [moving rendering to a worker](browser-platform.md#remaining-work) doesn't break pages.
 
-**Trusted and untrusted code:** a page's own code needs no sandbox, and `createXaos` doesn't provide one. Scripts from other people do. The [browser plan](browser-platform.md#isolating-scripts) says how the browser studio isolates them.
+**Trusted and untrusted code:** a page's own code needs no sandbox, and `createXaos` doesn't provide one. Scripts from other people do. The [browser plan](browser-platform.md#isolating-scripts) says how the browser GUI isolates them.
 
 ## Headless crate
 
@@ -87,8 +86,8 @@ The maintainer decided on 2026-12-26 to turn `xaos-boa` into `xaos-headless`, a 
 | `xaos-core` | Engine, session, scenes, script clock | None on native targets, as now |
 | `xaos-headless` | A library: Boa scripts, image and animation export, file loading, translations, tutorials, bundled examples, speed test | Boa, PNG and other formats, caption drawing, translations |
 | `xaos-cli` | The command line program: options, help, progress and printed results | `clap` |
-| `xaos-gui` | Studio, commands, menus, windows, clipboard, icons | Interface toolkits: `egui`, `eframe`, `muda`, `rfd`, `arboard`, `objc2` |
-| `xaos-web` | Start of the browser studio | `eframe` and the browser bindings |
+| `xaos-gui` | GUI, commands, menus, windows, clipboard, icons | Interface toolkits: `egui`, `eframe`, `muda`, `rfd`, `arboard`, `objc2` |
+| `xaos-web` | Start of the browser GUI | `eframe` and the browser bindings |
 
 `xaos-gui` and `xaos-cli` both depend on `xaos-headless`, and not on each other. `./dev check` will verify that neither `xaos-headless` nor `xaos-cli` brings in a window or interface toolkit, in place of today's rule for `xaos-boa`, and that `clap` stays out of the library.
 
@@ -97,19 +96,19 @@ The maintainer decided on 2026-12-26 to turn `xaos-boa` into `xaos-headless`, a 
 - **Translations:** `install_fallback_fonts` in [i18n/mod.rs](../../crates/xaos-headless/src/i18n/mod.rs) uses `egui`, and one test uses `InspectorTab`. Both go to `xaos-gui`. The rest moves, because exported captions are translated.
 - **Commands:** [commands.rs](../../crates/xaos-gui/src/commands.rs) refers to the Inspector's tabs, so it stays in `xaos-gui`.
 - **Speed test:** [speedtest.rs](../../crates/xaos-headless/src/speedtest.rs) needs only the pixel packing from [render_thread.rs](../../crates/xaos-gui/src/gui/render_thread.rs). Both functions move with it.
-- **Command line:** [main.rs](../../crates/xaos-gui/src/main.rs) mixes parsing, headless commands and opening the window, and [export/cli.rs](../../crates/xaos-cli/src/main.rs) holds the rest. The headless commands move to `xaos-cli`. The options that open the studio stay.
+- **Command line:** [main.rs](../../crates/xaos-gui/src/main.rs) mixes parsing, headless commands and opening the window, and [export/cli.rs](../../crates/xaos-headless/src/main.rs) holds the rest. The headless commands move to `xaos-cli`. The options that open the GUI stay.
 - **Scripts:** `Resources` exists because the script crate couldn't see translations and tutorials. Once they share a crate, call them directly and remove it.
 
 **Two programs**, each with its own options:
 
 | Program | Options |
 | --- | --- |
-| `xaos-rs`, from `xaos-gui` | Opens the studio, with a file, `--scene`, `--script`, `--url`, `--goto`, `--zoom-to`, `--x`, `--y`, `--span` or `--zoom` |
+| `xaos-rs`, from `xaos-gui` | Opens the GUI, with a file, `--scene`, `--script`, `--url`, `--goto`, `--zoom-to`, `--x`, `--y`, `--span` or `--zoom` |
 | `xaos-cli` | `render-image`, `render-anim`, `convert`, `eval`, and the speed test |
 
-- **This changes existing commands:** `xaos-rs render-image` becomes `xaos-cli render-image`, and so on. There are no releases yet, so the studio needs no compatibility layer. Update the user guide and the cheat sheet.
-- **Task runner:** `./dev run` keeps opening the studio, and a new `./dev cli` runs the command line program. `./dev smoke` and `./dev bench` use the new program.
-- **Plain `cargo run`** from the repository root needs `default-members` to keep opening the studio.
+- **This changes existing commands:** `xaos-rs render-image` becomes `xaos-cli render-image`, and so on. There are no releases yet, so the GUI needs no compatibility layer. Update the user guide and the cheat sheet.
+- **Task runner:** `./dev run` keeps opening the GUI, and a new `./dev cli` runs the command line program. `./dev smoke` and `./dev bench` use the new program.
+- **Plain `cargo run`** from the repository root needs `default-members` to keep opening the GUI.
 
 **Browser build:** `xaos-gui` still needs translations, tutorials and file loading there, so `xaos-web` uses `xaos-headless` with the Cargo features for Boa and export turned off. Boa must not appear in `cargo tree` for the browser, which `./dev web-check` can verify.
 
@@ -133,7 +132,7 @@ The maintainer decided on 2026-12-26 to turn `xaos-boa` into `xaos-headless`, a 
 
 Fix links in completed plans, because `./dev docs` checks them, but leave their text as a record.
 
-**Done when** `xaos-cli` renders an image and an animation on Linux without a display, its dependency tree has no interface toolkit, the studio and browser studio work as before, and the browser download has not grown.
+**Done when** `xaos-cli` renders an image and an animation on Linux without a display, its dependency tree has no interface toolkit, the GUI and browser GUI work as before, and the browser download has not grown.
 
 **Results, 2026-12-26:** all four steps are done. After each one, `./dev check`, `lint`, `smoke` and `web-check` passed on macOS.
 
@@ -141,7 +140,9 @@ Fix links in completed plans, because `./dev docs` checks them, but leave their 
 - **Tests:** 64 in `xaos-gui`, 53 in `xaos-headless`, 17 for export and 1 in `xaos-cli`. The two old crates had 95, 23 and 17. One test of `playTutorial` with a made-up script was dropped, because another plays a real tutorial.
 - **Browser:** the compressed download is 2,516,882 bytes, 1,016 more than before the split.
 - **CI, 2026-12-27:** check and lint passed on Linux, macOS and Windows. The smoke test rendered an image and an animation with `xaos-cli` on Linux without a display.
-- **By hand, 2026-12-27:** the maintainer reported that the studio and the browser studio both work. The browser and the individual steps weren't recorded.
+- **By hand, 2026-12-27:** the maintainer reported that the GUI and the browser GUI both work. The browser and the individual steps weren't recorded.
+
+**Update, 2026-12-28:** the maintainer merged the `xaos-cli` crate into `xaos-headless`, because a separate crate wasn't worth it for one source file and one dependency. The program keeps its name and commands. `clap` is behind the `cli` feature, which the GUI leaves out, and `./dev check` verifies that. The text above describes the earlier split.
 
 ## What a complete interface needs
 
@@ -164,7 +165,7 @@ Settings, bookmarks and translations stay with the page. It can save scenes wher
 
 ## Implementation phases
 
-1. **Separate the bindings:** first the [headless crate](#headless-crate). Then move the render worker and script commands to the core and build the player. Nothing changes for users except the separate command line program. **Done when** the studio, browser studio and export use the player, and the studio crate contains no code that defines script calls.
+1. **Separate the bindings:** first the [headless crate](#headless-crate). Then move the render worker and script commands to the core and build the player. Nothing changes for users except the separate command line program. **Done when** the GUI, browser GUI and export use the player, and the GUI crate contains no code that defines script calls.
 2. **Canvas package:** add `xaos-canvas` with `createXaos`, the script API, resizing, mouse and touch input, and `dispose`. **Done when** a plain HTML page shows two independent canvases and plays the Julia tutorial.
 3. **Interface support:** add events, catalogs, undo, files and the other calls listed above. **Done when** a small example with its own formula menu, palette picker, undo and PNG download needs no Rust changes.
 4. **Package and documentation:** a TypeScript package that works with common bundlers and from a plain `<script type="module">`, a reference page and examples. **Done when** a new project can install and use it by following the documentation.
@@ -186,7 +187,7 @@ The maintainer decided on 2026-12-26 not to maintain two interfaces. Either `egu
 - **For a web interface:** a smaller download, and normal text, menus and accessibility, including right-to-left languages.
 - **For `egui`:** it exists and works, and the desktop has no web view between the engine and the screen.
 
-**Investigate after phase 3**, when the example shows how much work a web interface is. The maintainer's condition is that Tauri is no slower than `egui`. A full frame of 2560×1600 pixels is 16 MB, so 60 frames per second means moving about 1 GB per second into the web view. Before any interface work, build a prototype that only shows the zooming picture, and compare it with the studio:
+**Investigate after phase 3**, when the example shows how much work a web interface is. The maintainer's condition is that Tauri is no slower than `egui`. A full frame of 2560×1600 pixels is 16 MB, so 60 frames per second means moving about 1 GB per second into the web view. Before any interface work, build a prototype that only shows the zooming picture, and compare it with the GUI:
 
 1. **Ways to show the picture:** send frames to a canvas in the web view, or draw them with `wgpu` in the window behind a transparent web view. The engine stays native in both. Running it as WebAssembly in the web view would give up native speed.
 2. **Measure in release builds, at the same view and window size:** frames per second, frame time including the slowest frames, delay from input to picture, processor use and memory.
@@ -197,7 +198,7 @@ The maintainer decided on 2026-12-26 not to maintain two interfaces. Either `egu
 - **Same results:** run one set of scripts through both bindings and compare the final scenes and selected frames.
 - **Declarations:** compile the declarations, examples and a tutorial with TypeScript. Check that every declared call exists in both bindings.
 - **Independence:** two canvases with different scenes don't affect each other, and `dispose` stops all work.
-- **Studio unchanged:** existing tests, tutorials and exports give the same results after phase 1, and warm benchmarks show no slowdown.
+- **GUI unchanged:** existing tests, tutorials and exports give the same results after phase 1, and warm benchmarks show no slowdown.
 - **Manual:** the maintainer tries the example page with a mouse, a trackpad and a phone.
 
 ## Outside this plan

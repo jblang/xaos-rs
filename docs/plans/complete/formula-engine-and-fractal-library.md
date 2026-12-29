@@ -2,7 +2,7 @@
 
 - **Status:** Completed
 - **XaoS references:** `src/engine/formulas.cpp`, `docalc.h`, `calculate.h`, `fractal.cpp`, `plane.cpp`, `julia.cpp`, `subwindow.cpp`, `include/fractal.h`, `include/formulas.h`, `include/plane.h`
-- **Dependencies:** Current `xaos-rs` core, [Desktop studio and localization](desktop-gui-and-i18n.md) (UI expansion)
+- **Dependencies:** Current `xaos-rs` core, [Desktop GUI and localization](desktop-gui-and-i18n.md) (UI expansion)
 - **Target modules:** `crates/xaos-core/src/fractal/`, `crates/xaos-desktop/src/gui/inspector/formula_section.rs`
 - **Cargo features:** default (pure `std`), optional `simd` (`wide` or `pulp`)
 
@@ -81,15 +81,15 @@ Integration points:
 
 ### UI integration
 
-- Registers formula switching, plane transform, Mandelbrot↔Julia toggle, and Julia Explorer commands in the [desktop studio plan](desktop-gui-and-i18n.md)'s `CommandRegistry`.
-- Plugs `src/gui/inspector/formula_section.rs` into the desktop studio plan's **`Fractal` Inspector tab** via `InspectorRegistry` (thumbnail-backed 31-formula gallery, plane transform & `z0_offset` controls, Julia seed input) and registers the live interactive **Julia Explorer (PiP or Split View)** + **Orbit Inspector** via `CanvasOverlay`.
+- Registers formula switching, plane transform, Mandelbrot↔Julia toggle, and Julia Explorer commands in the [desktop GUI plan](desktop-gui-and-i18n.md)'s `CommandRegistry`.
+- Plugs `src/gui/inspector/formula_section.rs` into the desktop GUI plan's **`Fractal` Inspector tab** via `InspectorRegistry` (thumbnail-backed 31-formula gallery, plane transform & `z0_offset` controls, Julia seed input) and registers the live interactive **Julia Explorer (PiP or Split View)** + **Orbit Inspector** via `CanvasOverlay`.
 
 ## Implementation phases
 
 1. **Refactor core abstraction**: Introduce `FractalSpec`, `FormulaId`, `PlaneTransform`, and `SymmetrySpec`; migrate existing Mandelbrot + perturbation engine behind the new interface with zero behavior regression.
 2. **Add all 7 complex plane transforms** with singularity guards and real-axis symmetry integration.
 3. **Implement all 30 remaining XaoS formulas** in grouped kernel modules (`multibrot`, `newton`, `barnsley`, `classic`, `geometric`), each with scalar + 4-wide SIMD loops and smooth-escape metadata where defined.
-4. **Julia mode, live explorer & `Fractal` tab**: Add `FractalMode::Julia` using `BigFixed` seeds, `z0_offset` (`bre, bim`), the live interactive Julia Explorer (PiP/Split View) + Orbit Inspector, and register `formula_section.rs` in the desktop studio plan's `Fractal` tab.
+4. **Julia mode, live explorer & `Fractal` tab**: Add `FractalMode::Julia` using `BigFixed` seeds, `z0_offset` (`bre, bim`), the live interactive Julia Explorer (PiP/Split View) + Orbit Inspector, and register `formula_section.rs` in the desktop GUI plan's `Fractal` tab.
 5. **Extended perturbation & BLA**: Enable perturbation theory for Julia sets, `mandel3..9`, `mbar`, and bonus `burning_ship`.
 
 ## Testing and verification

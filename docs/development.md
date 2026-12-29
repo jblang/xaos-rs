@@ -23,7 +23,7 @@ The engine exists to zoom deeper, faster and with more formulas. Complexity that
 Either way, complexity must be contained and understandable:
 
 - **Contained:** keep a mechanism in one module behind a small interface, so the code around it can be read without knowing how it works. The [worker pool](../crates/xaos-core/src/zoom/worker_pool.rs) is the model: callers see a parallel loop and never touch its `unsafe` code.
-- **Shared:** logic that the studio, scripts and any later interface all need lives once, below all of them. A new way to drive the engine reuses that code and doesn't get a copy.
+- **Shared:** logic that the GUI, scripts and any later interface all need lives once, below all of them. A new way to drive the engine reuses that code and doesn't get a copy.
 - **Understandable:** say at the top of the module what the obvious way is, which goal the mechanism serves and what it costs. A reader new to Rust and to the algorithm should learn why it exists before reading how it works.
 - **Recorded:** when an alternative was tried, keep the measurement or failing case in the plan for the work.
 
@@ -60,14 +60,14 @@ A field that changes the mapping between screen and complex plane, such as rotat
 
 ### Unsafe code and threads
 
-- In `xaos-core`, `unsafe` belongs only in [worker_pool.rs](../crates/xaos-core/src/zoom/worker_pool.rs), after bounds are checked. The one exception in the studio is the macOS icon call in [platform.rs](../crates/xaos-gui/src/gui/platform.rs).
+- In `xaos-core`, `unsafe` belongs only in [worker_pool.rs](../crates/xaos-core/src/zoom/worker_pool.rs), after bounds are checked. The one exception in the GUI is the macOS icon call in [platform.rs](../crates/xaos-gui/src/gui/platform.rs).
 - Pool changes must preserve the epoch and null-task checks that stop a late-starting worker from running a finished job.
 - Cancelling a render must not publish a partly filled buffer as a finished frame, and must not leave a script waiting forever in `xaos.waitComplete()`.
 - In the browser, a reset can span several animation frames. Keep the previous complete image visible until the new one is ready.
 
 ### Scripting bridge
 
-- Keep windows, dialogs, the clipboard and command line options out of `xaos-headless`, which `./dev check` verifies. The studio uses `ScriptRuntime` without knowing which engine runs scripts.
+- Keep windows, dialogs and the clipboard out of `xaos-headless`, and `clap` out of the GUI. `./dev check` verifies both. Only `main.rs` of `xaos-headless` reads command line options. The GUI uses `ScriptRuntime` without knowing which engine runs scripts.
 - Release every `RefCell` borrow from `with_bridge` before calling a JavaScript function or resolving a promise. The callback can re-enter the bridge and panic.
 - After `run_jobs()`, check the script's top-level promise for rejection. Boa returns `Ok(())` for an unhandled rejection.
 - Take time from `VirtualClock`, never the wall clock. Seeking and export replay scripts from zero.
@@ -113,7 +113,7 @@ Start with a similar feature and follow it through the [module map](architecture
 
 1. Trace `ToggleGrid` through [commands.rs](../crates/xaos-gui/src/commands.rs). Add a `Command`, register its ID, label key and shortcut in `with_defaults`, and check `all_builtin` and `with_browser_defaults`. The browser inherits commands unless explicitly excluded.
 2. Dispatch session changes through `SessionController`. Handle UI-only work via `UiEffect` in [app.rs](../crates/xaos-gui/src/gui/app.rs).
-3. Avoid plain Cmd/Ctrl+C, X and V, which egui turns into clipboard events before the studio sees a key press. With Shift they arrive as keys, but `pressed_keys` ignores C and V while a text field has the focus.
+3. Avoid plain Cmd/Ctrl+C, X and V, which egui turns into clipboard events before the GUI sees a key press. With Shift they arrive as keys, but `pressed_keys` ignores C and V while a text field has the focus.
 4. Run `./dev test commands::tests` and `./dev test i18n`. Verify menu, palette and shortcut behavior, including while typing. Update the [controls](user-guide.md#interactive-controls).
 
 ### Add interface text or a locale
@@ -150,7 +150,7 @@ Read the [export architecture](architecture.md#offline-rendering-and-export) and
 - **Timing:** Test 1, 5, 30 and 60 fps. Use the full virtual frame duration, not the clamps meant for interactive frames. `xaos.waitComplete()` must wait for motion blur to settle.
 - **Resume:** Compare resumed frames byte for byte with an uninterrupted run, including effects switched off and views changed before the checkpoint. Replayed frames may not refresh the pixel buffer, so track which scene the cached pixels show separately from the script's state.
 - **Precision:** Choose it from the spacing between output subsamples, using the core renderer's threshold. Evaluating a small tile of a large poster tests this cheaply.
-- **Overlays:** Match the studio's caption size, padding and panels. Hiding notifications must keep subtitles. Compare full-frame and banded output byte for byte, with text and panels crossing band edges.
+- **Overlays:** Match the GUI's caption size, padding and panels. Hiding notifications must keep subtitles. Compare full-frame and banded output byte for byte, with text and panels crossing band edges.
 - **Old checkpoints:** Increase the renderer revision in `export_animation` when pixels or timing change, so a resumed sequence can't mix versions. Tell users that existing checkpoints need a fresh render.
 
 ### Investigate a partial redraw
@@ -174,7 +174,7 @@ Run `./dev` to list tasks. While editing, use `./dev test FILTER` and confirm th
 
 What the main tasks cover:
 
-- `check` runs the docs check, builds each supported feature combination, confirms that native core has no dependencies and that `xaos-headless` and `xaos-cli` contain no window or interface toolkit, and runs the workspace and export tests, including the optional image formats.
+- `check` runs the docs check, builds each supported feature combination, confirms that native core has no dependencies and that `xaos-headless` contains no window or interface toolkit, and runs the workspace and export tests, including the optional image formats.
 - `lint` runs strict Clippy on the workspace and the optional formats. `web-check` does the same for WASM and for the GUI built with only the `gui` feature, and confirms that the browser build leaves out Boa.
 - `smoke` uses a release build of `xaos-cli` in a temporary folder to evaluate JavaScript, round-trip a PNG scene and restore a missing animation frame.
 

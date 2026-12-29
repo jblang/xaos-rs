@@ -35,7 +35,7 @@ Then open a new terminal in the `xaos-rs` folder and start the app:
 cargo run --release
 ```
 
-The first build downloads dependencies and compiles them before the studio opens. Subsequent runs reuse the build. Use release mode for smooth zooming. Examples and tutorials are bundled, so you can [start exploring](#start-exploring) without an upstream XaoS checkout.
+The first build downloads dependencies and compiles them before the GUI opens. Subsequent runs reuse the build. Use release mode for smooth zooming. Examples and tutorials are bundled, so you can [start exploring](#start-exploring) without an upstream XaoS checkout.
 
 The optional `./dev` task runner uses [Python 3.11+](https://www.python.org/downloads/) and its standard library. Cargo works without Python. Run `./dev doctor` to inspect your setup (`py -3 dev doctor` on Windows with the Python launcher). Only MP4 export needs `ffmpeg` with the libx264 encoder on your PATH. On Linux, open and save dialogs use your desktop's file portal (`xdg-desktop-portal`), or `zenity` if there isn't one.
 
@@ -48,7 +48,7 @@ With rustup and Python installed, run these commands from the repository root. T
 ./dev web
 ```
 
-Open <http://127.0.0.1:8080> in a WebGL2 browser. Press Ctrl+C in the terminal to stop the server. The single-threaded browser studio shares navigation, formula controls, palettes, effects and galleries. Scripting, export and persistent preferences are desktop features. See [browser setup, direct Trunk commands and limitations](crates/xaos-web/README.md).
+Open <http://127.0.0.1:8080> in a WebGL2 browser. Press Ctrl+C in the terminal to stop the server. The single-threaded browser GUI shares navigation, formula controls, palettes, effects and galleries. Scripting, export and persistent preferences are desktop features. See [browser setup, direct Trunk commands and limitations](crates/xaos-web/README.md).
 
 ## Start exploring
 
@@ -73,7 +73,7 @@ Hold the left mouse button to zoom toward the cursor, or scroll to zoom in small
 
 Try **Examples** in the Inspector, choose a thumbnail, press `P` to change its palette and zoom toward a detail. On desktop, press `Cmd/Ctrl+S` to save a scene and `Cmd/Ctrl+O` to reopen it. [Bookmarks and preferences](docs/user-guide.md#bookmarks-and-preferences) are stored separately.
 
-On desktop, open **Help → Tutorials** for a guided introduction. The `Render` tab provides scripts, session recording, full-quality PNG export and offline animation/video rendering. Drop an exported PNG back into the studio to recover its embedded scene.
+On desktop, open **Help → Tutorials** for a guided introduction. The `Render` tab provides scripts, session recording, full-quality PNG export and offline animation/video rendering. Drop an exported PNG back into the GUI to recover its embedded scene.
 
 ## Try an example
 
