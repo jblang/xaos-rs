@@ -122,7 +122,7 @@ A first check by the reviewer on the first row: for `|w| ≤ 1/2` the tight valu
   - **Checks for each formula that compiles:** `iterate` with one, four and eight lanes at fixed points with and without cycle detection, with the single lane ending on the same bits as its lane in the group. Then a 24×16 frame through `ZoomEngine` at one of five centers and a span of `3`, `1e-3`, `1e-20` or `1e-40`, with 150 iterations, a squared bailout of 4 or 100, in parameter and Julia mode.
   - **Cost:** 60,000 formulas and 70,000 frames took 19 s in an optimized build with overflow checks and debug assertions on. A debug build will be much slower, so size the test for the profile it runs in.
 - **Compare random formulas with exact arithmetic.** The review did not do this. For random formulas that have deep zoom, pick a view where iteration counts vary, and compare `evaluate_iterations` with `exact_iterations` as the `compare` helper does. Expect to find cases. For each, decide whether it is a bug, a pixel so close to a boundary that the count changes when it moves by a tiny part of its size, or a formula that should not claim deep zoom. Record every case here with its formula, view and verdict.
-- **Check that the tests notice mistakes.** The [guided review plan](guided-code-review-and-rust-learning.md#checking-the-code-without-reading-all-of-it) names mutation testing with `cargo-mutants` for this, which needs an install the maintainer agrees to. Without the tool, plant these by hand one at a time, run `./dev test user_orbit` and `./dev test user_jumps`, and record which test fails, or that none does:
+- **Check that the tests notice mistakes.** The [development guide](../development.md#check-that-the-tests-notice-mistakes) names mutation testing with `cargo-mutants` for this, which needs an install the maintainer agrees to. Without the tool, plant these by hand one at a time, run `./dev test user_orbit` and `./dev test user_jumps`, and record which test fails, or that none does:
   - `0.83` changed to `0.083` in `user_jumps.rs`
   - `SHARE_Z` changed to `1.5`
   - the `twice` flag of a square's mixed products ignored in `taylor.rs`
@@ -141,7 +141,7 @@ A first check by the reviewer on the first row: for `|w| ≤ 1/2` the tight valu
 
 **Grade:** read. A question to measure, not a task to remove code.
 
-After the merge there are two ways to zoom deep. The built-in formulas use code written by hand for each formula: 3,792 lines in `perturbation.rs` and 790 in `bla.rs`. User formulas use the general method in the three files of this plan, which works from coefficients computed in high precision. The [complexity register](guided-code-review-and-rust-learning.md#complexity-register) lists this as an open row and says to compare the two once user formulas have skips. They have them now.
+After the merge there are two ways to zoom deep. The built-in formulas use code written by hand for each formula: 3,792 lines in `perturbation.rs` and 790 in `bla.rs`. User formulas use the general method in the three files of this plan, which works from coefficients computed in high precision. The [complexity register](../complexity-register.md) lists this as an open row and says to compare the two once user formulas have skips. They have them now.
 
 What is known, from the formula plan and the earlier review:
 

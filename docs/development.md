@@ -27,7 +27,7 @@ Either way, complexity must be contained and understandable:
 - **Understandable:** say at the top of the module what the obvious way is, which goal the mechanism serves and what it costs. A reader new to Rust and to the algorithm should learn why it exists before reading how it works.
 - **Recorded:** when an alternative was tried, keep the measurement or failing case in the plan for the work.
 
-Existing mechanisms are checked against this in the [complexity register](plans/guided-code-review-and-rust-learning.md#complexity-register). Removing a mechanism that can't show its worth is a valid result.
+Existing mechanisms are checked against this in the [complexity register](complexity-register.md). Removing a mechanism that can't show its worth is a valid result.
 
 ### Session state reaches several places
 
@@ -184,6 +184,18 @@ Unit tests sit next to the code they cover. The largest suites are [fractal/test
 
 [CI](../.github/workflows/ci.yml) runs `check` and `lint` on Linux, macOS and Windows, and `smoke`, `web-check` and `web-build` on Linux, for pull requests and pushes to `main`. It calls the same `./dev` tasks, so change a check in `dev`, not in the workflow. Actions are pinned by commit.
 
+### Check that the tests notice mistakes
+
+Passing tests show little if they would also pass on wrong code. Where correctness matters, check the tests too:
+
+- **Break the code by hand:** change one line so that it is wrong and run the tests that should cover it. If none fails, add one. The [learning plan](learning-plan.md) has an example in most lessons.
+- **Break it with a tool:** `cargo-mutants` makes such changes automatically and lists those that no test caught. It hasn't been run here yet.
+- **Miri:** an interpreter that [detects undefined behavior](https://doc.rust-lang.org/book/ch20-01-unsafe-rust.html#using-miri-to-check-unsafe-code), for the worker pool's `unsafe` code. It needs a nightly toolchain and hasn't been run here yet.
+- **Compare two paths:** where two ways of calculating must agree, run both on the same input.
+- **Independent review:** ask an agent that didn't write the code, and give it the code without the author's explanation.
+
+Agree on installing `cargo-mutants` or a nightly toolchain with the maintainer first.
+
 ## Performance comparisons
 
 Run the same release workloads on the same idle machine before and after a change. `./dev bench` and `./dev bench full` discard a warm-up run, print three reports and give the median of each row's first figure. Save the raw reports under `target/` for the secondary figures. Lower is better for ms/frame and higher is better for throughput.
@@ -252,6 +264,8 @@ Put each fact in one place and link to it:
 | [Algorithm guide](algorithms.md) | The mathematics behind each algorithm, without file paths or memory layouts |
 | [Architecture guide](architecture.md) | Module map, data layouts, threads, optimizations, export design, limits and Cargo features |
 | This guide | Rules, common tasks, checks, benchmarks and generated files |
+| [Complexity register](complexity-register.md) | Mechanisms that aren't the obvious way, why they exist and how good the evidence is |
+| [Learning plan](learning-plan.md) | Lessons for learning Rust and the code together |
 | [Dependencies](dependencies.md) | Outside software, what it is used for and its licenses |
 | [Agent workflow guide](agent-workflows.md) | How AI agents scope, verify and hand over work |
 | [Maintainer cheat sheet](cheat-sheet.md) | Commands for the maintainer |

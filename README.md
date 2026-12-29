@@ -97,6 +97,7 @@ You can also open positions and scripts through the file dialog (`Cmd/Ctrl+O`) o
 - [Formula reference](docs/formulas.md): mathematical equations and references for all 32 formulas and 7 planes.
 - [Architecture guide](docs/architecture.md): module map, rendering lifecycle, export design, limits and build features.
 - [Development guide](docs/development.md): engineering rules, [common tasks](docs/development.md#common-development-tasks), checks and benchmarks.
+- [Learning plan](docs/learning-plan.md): lessons that teach Rust with the code in this repository.
 - [Dependencies](docs/dependencies.md): the outside software xaos-rs uses, and why.
 - [Algorithm guide](docs/algorithms.md): mathematical details and engine optimizations.
 - [Changelog](CHANGELOG.md): features added so far, by date.

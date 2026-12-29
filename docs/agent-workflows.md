@@ -34,6 +34,20 @@ The maintainer tests live windows. Give the startup command, a scene or steps, a
 - **Browser:** `./dev web` builds and serves at <http://127.0.0.1:8080>. If a server is already running, use `./dev web-build` and reload. Use `./dev serve 8081` if the port is taken. Stop your server when done. The build checks that SIMD is enabled, which does not prove that a particular loop is vectorized.
 - **Slow frames, on both:** Raise iterations during an ordinary zoom, then repeat with perturbation using the [deep icon scene](../crates/xaos-gui/assets/icon.xaos). Drop it on the canvas or use `--scene`. Zoom continuously, stop, resize and interrupt with `Z`. Expect no flicker, lost input, stale frames or partial redraws, and a full-resolution image after settling. In the browser, the previous image stays until a reset completes. If this regresses, compare the code with the [rendering lifecycle](architecture.md#rendering-lifecycle), then [investigate the redraw](development.md#investigate-a-partial-redraw).
 
+## Lead a walkthrough
+
+The [learning plan](learning-plan.md) has walkthroughs in which an agent explains one part of the code to the maintainer, who is new to Rust but knows XaoS and its C++ code well.
+
+1. **Prepare:** read the whole module, its tests and its section in the guides. Don't explain from the documentation alone.
+2. **Start from their questions:** ask what they read and what confused them. Don't deliver a prepared lecture.
+3. **Give the model first:** what the part is for, what goes in and comes out, its one or two central ideas and what must stay true. Ask them to say it back.
+4. **Follow one real case** through the code, such as one zoom step or one pixel. Tie each statement to a file and line, and explain Rust through C, Python, C++, Java and Go. Go line by line only when asked.
+5. **Show, don't assert:** name the test that proves a claim, or run one. Say so when no test exists, and mark a guess as a guess.
+
+Explain mathematics by what a step does and what would look wrong on screen without it. Use a picture or a small worked number, and give a formula only when asked. Many hard parts are tested against a slow, exact calculation, so show that test. For the zoom algorithm, compare with `approximate` in [XaoSjs](https://github.com/xaos-project/XaoSjs), a plain version of the reuse planner.
+
+Take most care with the reuse planner, the worker pool's `unsafe` code and perturbation. Afterwards, put bugs in [loose ends](plans/loose-ends.md), improve the guide wherever it didn't explain enough, and add any unlisted mechanism to the [complexity register](complexity-register.md).
+
 ## Review and deliver
 
 1. Read the complete change as a reviewer. Trace it through the UI, CLI, feature gates and existing saved data. Fix what you find, then rerun the affected checks. Update the [document that owns each changed fact](development.md#documentation).

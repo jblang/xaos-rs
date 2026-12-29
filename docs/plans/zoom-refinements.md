@@ -379,7 +379,7 @@ These touch zooming but belong where they are:
 - **Colors of `Magnet` that depend on the iteration limit:** [loose end 23](loose-ends.md#23-magnets-colors-depend-on-the-iteration-limit). It is about the formula's numbering, but shows while zooming.
 - **The pointer ignores the pseudo-3D tilt**, so a zoom may aim at the wrong point: [loose end 22](loose-ends.md#22-the-pointer-ignores-the-pseudo-3d-tilt).
 - **Fast zooms into user formulas fall behind:** a known limit in the [formula plan](complete/user-formula-compiler.md). The comparison of the two deep-zoom engines is in the [confidence plan](user-formula-deep-zoom-confidence.md#one-deep-zoom-engine-or-two).
-- **Whether a reuse window of 2 pixels and adaptive guessing beat XaoS's values:** the complexity register of the [guided review](guided-code-review-and-rust-learning.md).
+- **Whether a reuse window of 2 pixels and adaptive guessing beat XaoS's values:** the [complexity register](../complexity-register.md).
 - **Zooming on the graphics card:** the [GPU plan](gpu-compute-backend.md).
 - **Pinching to zoom:** the [mobile plan](mobile-touch-platform.md).
 
