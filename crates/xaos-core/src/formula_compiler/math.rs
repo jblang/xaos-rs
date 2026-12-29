@@ -3,9 +3,6 @@
 // xaos-rs — real-time interactive fractal zoomer
 // Copyright (C) 2026 J.B. Langston
 //
-// Inspired by sffe, the XaoS formula parser by Mateusz Malczak:
-//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/sffe/sffe_cmplx_gsl.cpp
-//
 // This program is free software; you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
 // the Free Software Foundation; either version 2 of the License, or
@@ -260,8 +257,8 @@ impl Complex {
         Self::new(-t.im, t.re)
     }
 
-    // The inverse functions use Kahan's formulas, which stay accurate near the branch
-    // points at ±1.
+    // The inverse functions use the formulas of W. Kahan, "Branch Cuts for Complex Elementary
+    // Functions" (1987), which stay accurate near the branch points at ±1.
 
     pub(super) fn asin(self) -> Self {
         let a = Self::ONE.sub(self).system_sqrt();

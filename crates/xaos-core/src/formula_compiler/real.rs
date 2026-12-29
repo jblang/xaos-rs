@@ -37,6 +37,7 @@ pub(super) const EXP_LIMIT: f64 = 708.0;
 pub(super) const ANGLE_LIMIT: f64 = 1_000_000.0;
 
 /// `ln 2` in two parts. A small integer times the first is exact.
+// These parts and those of π/2 are the same as in Sun's fdlibm.
 const LN_2_PARTS: [f64; 2] = [0.6931471803691238, 1.9082149292705877e-10];
 
 /// `π/2` in three parts, of which the first two have 33 bits.

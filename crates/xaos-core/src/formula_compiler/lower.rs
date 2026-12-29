@@ -3,10 +3,6 @@
 // xaos-rs — real-time interactive fractal zoomer
 // Copyright (C) 2026 J.B. Langston
 //
-// Inspired by sffe, the XaoS formula parser by Mateusz Malczak:
-//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/sffe/sffe.cpp
-//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/sffe/sffe_cmplx_gsl.cpp
-//
 // This program is free software; you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
 // the Free Software Foundation; either version 2 of the License, or
@@ -19,6 +15,12 @@
 //
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
+//
+// Accepts the formula language of sffe, the XaoS formula parser by Mateusz Malczak.
+// The implementation is new. The original:
+//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/sffe/sffe.cpp
+//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/sffe/sffe_cmplx_gsl.cpp
+// XaoS is licensed under the GNU General Public License, version 2 or later.
 
 //! Resolves names, checks arguments and turns the syntax tree into [`FormulaIr`].
 

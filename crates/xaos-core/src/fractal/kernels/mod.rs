@@ -3,17 +3,6 @@
 // xaos-rs — real-time interactive fractal zoomer
 // Copyright (C) 2026 J.B. Langston
 //
-// Ported from XaoS, with changes:
-//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/formulas.cpp
-//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/docalc.h
-//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/calculate.h
-// The original says:
-//   XaoS, a fast portable realtime fractal zoomer
-//   Copyright (C) 1996,1997 by
-//     Jan Hubicka          (hubicka@paru.cas.cz)
-//     Thomas Marsh         (tmarsh@austin.ibm.com)
-// Thanks to everyone who worked on XaoS. See CREDITS.md.
-//
 // This program is free software; you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
 // the Free Software Foundation; either version 2 of the License, or
@@ -26,6 +15,18 @@
 //
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
+//
+// Ported from XaoS, with changes:
+//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/formulas.cpp
+//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/docalc.h
+//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/calculate.h
+//
+//   XaoS, a fast portable realtime fractal zoomer
+//   Copyright (C) 1996,1997 by
+//     Jan Hubicka          (hubicka@paru.cas.cz)
+//     Thomas Marsh         (tmarsh@austin.ibm.com)
+// XaoS is licensed under the GNU General Public License, version 2 or later.
+// Thanks to everyone who worked on XaoS. See CREDITS.md.
 
 //! Zero-dyn-dispatch formula kernels implementing all 31 built-in XaoS formulas
 //! plus bonus `BurningShip`, each with scalar and 4-wide lockstep SIMD loops.
@@ -198,6 +199,7 @@ pub(super) fn trace(p: &KernelParams, x: f64, y: f64, max_steps: usize) -> Orbit
 
 /// Adaptive XaoS-style periodicity detector used by formulas with `has_periodicity`, for `L`
 /// orbits that step together.
+// Fabrice Premel added periodicity checking to XaoS.
 #[derive(Clone, Copy)]
 pub(super) struct PeriodTracker<const L: usize = 1> {
     ref_re: [f64; L],

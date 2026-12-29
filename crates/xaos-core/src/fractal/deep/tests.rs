@@ -3,18 +3,28 @@
 // xaos-rs — real-time interactive fractal zoomer
 // Copyright (C) 2026 J.B. Langston
 //
-// Partly ported from XaoS, with changes:
-//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/formulas.cpp
-// The original says:
-//   XaoS, a fast portable realtime fractal zoomer
-//   Copyright (C) 1996,1997 by
-//     Jan Hubicka          (hubicka@paru.cas.cz)
-//     Thomas Marsh         (tmarsh@austin.ibm.com)
-//
 // This program is free software; you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
 // the Free Software Foundation; either version 2 of the License, or
 // (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+//
+// Partly ported from XaoS, with changes:
+//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/formulas.cpp
+//
+//   XaoS, a fast portable realtime fractal zoomer
+//   Copyright (C) 1996,1997 by
+//     Jan Hubicka          (hubicka@paru.cas.cz)
+//     Thomas Marsh         (tmarsh@austin.ibm.com)
+// XaoS is licensed under the GNU General Public License, version 2 or later.
+// Thanks to everyone who worked on XaoS. See CREDITS.md.
 
 //! Checks deep zooms against exact arithmetic, below the size where squares underflow `f64`.
 //!

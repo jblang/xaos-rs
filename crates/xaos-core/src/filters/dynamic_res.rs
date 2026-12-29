@@ -3,9 +3,6 @@
 // xaos-rs — real-time interactive fractal zoomer
 // Copyright (C) 2026 J.B. Langston
 //
-// Inspired by XaoS:
-//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/interlace.cpp
-//
 // This program is free software; you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
 // the Free Software Foundation; either version 2 of the License, or
@@ -18,6 +15,10 @@
 //
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
+//
+// Inspired by XaoS:
+//   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/engine/interlace.cpp
+// XaoS is licensed under the GNU General Public License, version 2 or later.
 
 //! Coarse-to-fine dynamic interactive resolution controller replacing XaoS's
 //! CRT-era `interlace.cpp`, with parallel bilinear upscaling.

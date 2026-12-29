@@ -357,7 +357,7 @@ impl Program {
             }
         }
 
-        // Brent's method: compare with a saved value, and save again at powers of two.
+        // R. P. Brent's method: compare with a saved value, and save again at powers of two.
         let mut saved = start;
         let mut next_save = 8;
         let mut iteration = 0;

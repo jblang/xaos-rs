@@ -333,6 +333,8 @@ For how formula dispatch, 4-wide lockstep batching, 8× rollback, and separate a
 
 - [Plotting algorithms for the Mandelbrot set — Wikipedia](https://en.wikipedia.org/wiki/Plotting_algorithms_for_the_Mandelbrot_set) — Cardioid/bulb tests, periodicity detection, and distance estimation.
 - [Cycle detection — Wikipedia](https://en.wikipedia.org/wiki/Cycle_detection) — $`O(1)`$-space exponential-window cycle detection.
+- R. P. Brent (1980), *An improved Monte Carlo factorization algorithm*, BIT 20 — The cycle detection that user formulas use.
+- W. Kahan (1987), *Branch Cuts for Complex Elementary Functions, or Much Ado About Nothing's Sign Bit* — The inverse functions of user formulas.
 - [Inigo Quilez, *Distance to Fractals*](https://iquilezles.org/articles/distancefractals/) — Derivation of Hubbard–Douady potential and analytic DE.
 
 ## Arbitrary-precision arithmetic
@@ -560,6 +562,7 @@ For `ReferenceOrbit` storage, `BlaNode`/`RealBlaNode` byte layouts, `ExhaustionT
 - [Claude Heiland-Allen, *Perturbation techniques applied to the Mandelbrot set* (PDF)](https://mathr.co.uk/mandelbrot/perturbation.pdf) — Reference orbits, deltas, and glitches.
 - [Claude Heiland-Allen (2021), *Deep zoom theory and practice*](https://mathr.co.uk/blog/2021-05-14_deep_zoom_theory_and_practice.html) — Floating-point underflow and rescaling.
 - [Claude Heiland-Allen (2022), *Deep zoom theory and practice (again)*](https://mathr.co.uk/blog/2022-02-21_deep_zoom_theory_and_practice_again.html) — Zhuoran rebasing and BLA merging.
+- [Zhuoran, *Another solution to perturbation glitches*](https://fractalforums.org/fractal-mathematics-and-new-theories/28/another-solution-to-perturbation-glitches/4360/msg29835#msg29835) — The original proposal of rebasing, which also hints at BLA.
 
 ## Smooth coloring and palettes
 
@@ -611,6 +614,7 @@ For palette LUT layout, `SampleAux` allocation, `OnceLock` sRGB decoding, Lemire
 - [Inigo Quilez, *Smooth iteration count for the Mandelbrot set*](https://iquilezles.org/articles/msetsmooth/) — Practical smooth coloring notes.
 - [Björn Ottosson, *A perceptual color space for image processing (Oklab)*](https://bottosson.github.io/posts/oklab/) — Definition of Oklab and Oklch.
 - [Daniel Lemire, Owen Kaser, Nathan Kurz (2019), *Faster Remainder by Direct Computation* (arXiv:1902.01961)](https://arxiv.org/abs/1902.01961) — Division-free remainder computation.
+- [Guy Steele, Doug Lea, Christine Flood (2014), *Fast Splittable Pseudorandom Number Generators*](https://doi.org/10.1145/2714064.2660195) — SplitMix64, used in [Sebastiano Vigna's form](https://prng.di.unimi.it/splitmix64.c).
 
 ## Keyframes, zoom motion and adaptive iterations
 

@@ -6,7 +6,23 @@ Files ported from XaoS or inspired by it link to the originals. xaos-rs is a sep
 
 The random numbers behind the classic palettes come from software developed by the University of California, Berkeley. The original notice is in [generate.rs](crates/xaos-core/src/palette/generate.rs).
 
+Samuel Bizien added the Beryl formula to XaoS. The original list below doesn't mention this.
+
+The tutorials and most of their Czech, French, German, Hungarian, Italian, Portuguese, Romanian, Russian and Spanish translations come from the [XaoS message catalogs](https://github.com/xaos-project/XaoS/tree/1c4bedad5cd3c285a484839c1ab19d4776b72649/catalogs), with changes:
+
+> Copyright (C) 1997 by Jan Hubicka
+
+The catalogs credit Tim Goodwin, David Meleedy and Nix for corrections, and these translators:
+
+- **French:** Eric Courteau and JP Demailly
+- **German:** Jens Kilian
+- **Hungarian:** Zoltán Kovács
+- **Portuguese:** Zélia Maria Horta Garcia, with a contribution by Lúcio Henrique de Araújo
+- **Spanish:** César Pérez
+
 The following list of contributors is reproduced from the [original XaoS credits](https://github.com/xaos-project/XaoS/blob/master/CREDITS.md).
+
+The [algorithm guide](docs/algorithms.md) cites the sources of methods that don't come from XaoS, such as those for deep zoom.
 
 See [dependencies](docs/dependencies.md) for the software that xaos-rs uses, with its licenses.
 

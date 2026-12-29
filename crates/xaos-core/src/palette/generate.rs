@@ -3,10 +3,23 @@
 // xaos-rs — real-time interactive fractal zoomer
 // Copyright (C) 2026 J.B. Langston
 //
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program; if not, see <https://www.gnu.org/licenses/>.
+//
 // Partly ported from XaoS, with changes:
 //   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/util/palette.cpp
 //   https://github.com/xaos-project/XaoS/blob/1c4bedad5cd3c285a484839c1ab19d4776b72649/src/util/random.cpp
-// The original random.cpp says:
+//
 //   Copyright (c) 1983 Regents of the University of California.
 //   All rights reserved.
 //
@@ -21,20 +34,18 @@
 //   THIS SOFTWARE IS PROVIDED ``AS IS'' AND WITHOUT ANY EXPRESS OR
 //   IMPLIED WARRANTIES, INCLUDING, WITHOUT LIMITATION, THE IMPLIED
 //   WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE.
+//
+//   The code is taken from GNU C library. Goal is to provide same
+//   random numbers at all platforms to make possible save random
+//   palette just by saving random seed
+//
+//   Very simplified because I don't need to have numbers "very random"
+//
+//   This is derived from the Berkeley source:
+//        @(#)random.c    5.5 (Berkeley) 7/6/88
+//   It was reworked for the GNU C Library by Roland McGrath.
+//
 // Thanks to everyone who worked on XaoS. See CREDITS.md.
-//
-// This program is free software; you can redistribute it and/or modify
-// it under the terms of the GNU General Public License as published by
-// the Free Software Foundation; either version 2 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License
-// along with this program; if not, see <https://www.gnu.org/licenses/>.
 
 //! Seeded procedural palette generators: exact XaoS legacy algorithms `0`, `1`, `2`
 //! (`XaoS/src/util/palette.cpp` + `random.cpp`) and a modern contrast-guaranteed

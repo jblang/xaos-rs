@@ -229,12 +229,13 @@ The importers read an optional upstream checkout at `XaoS/`, which Git ignores a
 
 ## Credit
 
-When a file builds on XaoS, say so below the copyright line and link the original. When in doubt, give the credit. See [dp.rs](../crates/xaos-core/src/zoom/dp.rs) for an example.
+Start every source file with the standard GPL notice, as in [bigfixed.rs](../crates/xaos-core/src/bigfixed.rs). When a file builds on XaoS, say so below the notice, link the original and state that XaoS is licensed under the GPL. When in doubt, give the credit. See [dp.rs](../crates/xaos-core/src/zoom/dp.rs) for an example.
 
-- **Ported code, formulas or data:** write "Ported from XaoS" or "Partly ported from XaoS". Copy the original's copyright lines if it has any, but skip the GPL text. Otherwise thank the contributors and point to [CREDITS.md](../CREDITS.md).
+- **Ported code, formulas or data:** write "Ported from XaoS" or "Partly ported from XaoS". Copy the original's copyright lines if it has any, but skip the GPL text. Thank the contributors and point to [CREDITS.md](../CREDITS.md).
 - **Same idea, new code:** write "Inspired by XaoS".
 - **Links:** use a fixed commit so they keep working.
 - **Code XaoS took from elsewhere:** check its license. The Berkeley notice in [generate.rs](../crates/xaos-core/src/palette/generate.rs) has to stay in full.
+- **Methods from elsewhere:** name the author in the code, as in [bla.rs](../crates/xaos-core/src/fractal/deep/bla.rs), and put the full reference under "Further reading" in the [algorithm guide](algorithms.md).
 
 ## Documentation
 
