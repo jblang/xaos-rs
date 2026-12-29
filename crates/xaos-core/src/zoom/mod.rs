@@ -896,7 +896,9 @@ impl ZoomEngine {
         if !self.has_valid_frame {
             return limit;
         }
-        let columns = if self.worker_pool.num_threads() == 1 { 32 } else { 64 };
+        // A zoom would stutter if this took long, as it can with user formulas.
+        let coarse = may_fall || self.worker_pool.num_threads() == 1;
+        let columns = if coarse { 32 } else { 64 };
         let step = (self.width / columns).max(1);
         let (mut total, mut late, mut inside) = (0, 0, Vec::new());
         let mut unchecked = false;

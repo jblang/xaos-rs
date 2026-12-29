@@ -47,12 +47,12 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [10. Check on Linux](#10-check-on-linux) | Finishing confirmed, a difference during the zoom is open |
 | [11. The scroll wheel zooms in jumps](#11-the-scroll-wheel-zooms-in-jumps) | Fixed, the co-maintainer's answer is open |
 | [12. A zoom takes two undo steps](#12-a-zoom-takes-two-undo-steps) | Open, reproduced in a test |
-| [13. Newly found bands fill in from top to bottom](#13-newly-found-bands-fill-in-from-top-to-bottom) | Fixed, confirmed by the maintainer on the Mac |
+| [13. Newly found bands fill in from top to bottom](#13-newly-found-bands-fill-in-from-top-to-bottom) | Fixed, confirmed by the maintainer on the Mac and on Linux |
 | [14. A first picture drawn in steps can keep shifted lines](#14-a-first-picture-drawn-in-steps-can-keep-shifted-lines) | Open, reproduced under load |
-| [15. The automatic limit is often too low](#15-the-automatic-limit-is-often-too-low) | Fixed, confirmed by the maintainer on the Mac |
-| [16. Deep pictures were drawn three times](#16-deep-pictures-were-drawn-three-times) | Fixed, confirmed by the maintainer on the Mac |
-| [17. Black areas wait until the zoom has caught up](#17-black-areas-wait-until-the-zoom-has-caught-up) | Fixed, confirmed by the maintainer on the Mac |
-| [18. Inside colors mixed two iteration limits](#18-inside-colors-mixed-two-iteration-limits) | Fixed, confirmed by the maintainer on the Mac |
+| [15. The automatic limit is often too low](#15-the-automatic-limit-is-often-too-low) | Fixed, confirmed by the maintainer on the Mac and on Linux |
+| [16. Deep pictures were drawn three times](#16-deep-pictures-were-drawn-three-times) | Fixed, confirmed by the maintainer on the Mac and on Linux |
+| [17. Black areas wait until the zoom has caught up](#17-black-areas-wait-until-the-zoom-has-caught-up) | Fixed, confirmed by the maintainer on the Mac and on Linux |
+| [18. Inside colors mixed two iteration limits](#18-inside-colors-mixed-two-iteration-limits) | Fixed, confirmed by the maintainer on the Mac and on Linux |
 
 ## Open work
 
@@ -177,6 +177,8 @@ On the computer that showed the first problem, open `0Rfel1` and `Mand9`, zoom i
 
 **Reported 2026-12-28:** the co-maintainer compiled the pushed code. It is much better, and the computation seems to finish after zooming in. During the zoom, something is still missing compared with XaoS. A video is to follow. The branch was shared after `f9caee5` was pushed, so the tested code should include the order of importance from `06068b7`. The cause is still to be found.
 
+**2026-12-28:** the maintainer tried `1c531fa`, with items 13 and 15–18, on a Fedora computer with a Core i5-8400 and explored many different areas. Overall it runs great: a smooth experience on a fairly slow and old computer, without having to think about iterations. Chaotic areas are kind of slow, "but not that bad". Nothing was measured. The [x86-64 plan](x86-64-performance.md) is about the speed of the calculation, which limits those areas. The co-maintainer hasn't tried it yet.
+
 ### 11. The scroll wheel zooms in jumps
 
 **Found 2026-12-28** in a recording by the co-maintainer, who said that something is missing during a zoom compared with XaoS. Whether this is what they meant isn't confirmed.
@@ -200,6 +202,10 @@ On the computer that showed the first problem, open `0Rfel1` and `Mand9`, zoom i
 | macOS | 0.5% | Felt about right to the maintainer, who will use it for a while and try other platforms before deciding. It may be a matter of taste |
 | Linux | 3% | The maintainer likes it on the Fedora desktop |
 | Windows | 3% | Untested, taken from Linux because both report notches |
+
+**Tried again by the maintainer on Linux, 2026-12-28:** following the wheel at 3% was a really good experience: rev up the free-spinning wheel and let its momentum guide the zoom. Doing that for long with the notches engaged would get tiring.
+
+**Idea, the maintainer is thinking about it, so don't build it yet:** one slider from tight to floaty in place of both settings, set by taste. This would replace the decision above to keep only the choice between two modes.
 
 **Check:** with a mouse that has a wheel, turn it several times with short pauses. The zoom should glide without stopping in between. Then check that it doesn't go on for too long after the last notch, and that turning back reverses it. Turn on "Zoom follows the mouse wheel" in Preferences and try the wheel with notches and spinning freely. It should follow the wheel at once, without jumps.
 
@@ -289,6 +295,17 @@ The complete pass takes 11–15% longer, which was worth it. In the replay of th
 - Two thresholds, 2% for a rise and 0.5% for a fall, are first guesses.
 
 `the_automatic_limit_follows_the_picture`, `an_automatic_limit_rises_to_what_the_picture_needs` and the unit test in [limit.rs](../../crates/xaos-core/src/zoom/limit.rs) cover it.
+
+**User formulas, same day:** a temporary test zoomed into six views of five user formulas at 2560×1600 on the Mac, with twice the speed of a held button, before and after items 13–18. They stay responsive but get coarser, because the higher limits show more detail:
+
+| Formula | Longest frame, before | After | Widest blocks, before | After | Limit, before | After |
+| --- | --- | --- | --- | --- | --- | --- |
+| `z^2+c`, the place of item 17 | 31 ms | 52 ms | 1.3 px | 7.9 px | 1,645 | 48,000 |
+| `z^2+c+0.1*sin(z)` | 57 ms | 91 ms | 5.7 px | 9.4 px | 1,781 | 6,000 |
+| `sin(z)*c`, starting at 1 | 71 ms | 65 ms | 3.9 px | 7.6 px | 1,781 | 3,000 |
+| `z^3+c` | 29 ms | 36 ms | 1.9 px | 2.9 px | 1,781 | 4,500 |
+
+`tan(z-1)^2+c+1` stayed fast. The first needs more than 20 s to become sharp, and the second about 19 s or more. At first, one test of the limit held up a zoom by up to 81 ms. During a zoom it now uses a quarter of the points, and takes at most 21 ms. In the fast zoom of item 17, 21% was black near the end instead of 15%, in one run each, so it may find a limit a little later.
 
 **Check (maintainer):** zoom into the places where the limit had to be raised by hand. After stopping, the missing detail should appear by itself, in one step.
 

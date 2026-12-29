@@ -673,7 +673,7 @@ On the screen, the automatic limit is rounded up to the next of the steps $`\mat
 
 The depth alone doesn't tell what a picture needs. Near spirals and tips the need grows by a fixed amount with each doubling of the zoom, but between touching bulbs it doubles, and a small copy of the set multiplies it. So the formula is only the start, and `find_iteration_limit` in [zoom/limit.rs](../crates/xaos-core/src/zoom/limit.rs) looks at the picture:
 
-1. Take a coarse grid of points, about 64 across (32 with a single thread), and keep those that are inside.
+1. Take a coarse grid of points, about 64 across (32 with a single thread or during a zoom), and keep those that are inside.
 2. Double the limit and calculate them again. Go on while at least 2% of the grid newly escapes. If the whole picture is inside, go on up to the cap, and any point that escapes counts.
 3. Raise the limit once, to the last one that was worth it.
 
