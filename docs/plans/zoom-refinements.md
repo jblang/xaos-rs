@@ -55,7 +55,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [17. Black areas wait until the zoom has caught up](#17-black-areas-wait-until-the-zoom-has-caught-up) | Fixed, confirmed by the maintainer on the Mac and on Linux |
 | [18. Inside colors mixed two iteration limits](#18-inside-colors-mixed-two-iteration-limits) | Fixed, confirmed by the maintainer on the Mac and on Linux |
 | [19. The frame rate of a zoom jumps](#19-the-frame-rate-of-a-zoom-jumps) | Fixed, confirmed by the maintainer on the Mac. Much better on Windows at 4K, not perfect |
-| [20. Zooms are jerky on an older Linux computer](#20-zooms-are-jerky-on-an-older-linux-computer) | Three causes changed and measured. Waits for the maintainer's check |
+| [20. Zooms are jerky on an older Linux computer](#20-zooms-are-jerky-on-an-older-linux-computer) | Much better, not perfect, confirmed by the maintainer |
 | [21. Check the clock and the frame pacing on macOS and Windows](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) | Not started. Steps for both systems |
 
 ## Code review before merging
@@ -199,7 +199,7 @@ If time gets short, 1 and 5 matter most: they are the decisions about design and
 3. **Code review:** fix findings 1–6, make the mark of finding 8 explicit, and decide 7 after the check on Windows. **Order changed 2026-12-29:** the maintainer tests on Windows first. Findings 4–6 change the wheel, the frame pacing and what happens when the window loses focus, so try those there again briefly after the fixes.
 4. **The maintainer's review** of [five parts](#what-the-maintainer-reads-before-merging).
 5. **Remove dynamic resolution** ([item 8](#8-keep-or-remove-dynamic-resolution)).
-6. **Jerky zooms on the older Linux computer:** three causes are changed. The maintainer's check is left ([item 20](#20-zooms-are-jerky-on-an-older-linux-computer)).
+6. **Jerky zooms on the older Linux computer:** done. The maintainer finds it definitely better, not perfect ([item 20](#20-zooms-are-jerky-on-an-older-linux-computer)).
 
 **Approved by the co-maintainer, 2026-12-29:** see [item 10](#10-check-on-linux). **Checked in the browser by the maintainer, 2026-12-28:** it runs pretty well for a single thread and no worse than before, but struggles a lot in the place of item 17. Builds and measurements ran on the same computer for part of that time, so it may have looked slower than it is. That isn't a blocker. What is left there moved to the [browser plan](browser-platform.md#zooming).
 
@@ -611,7 +611,9 @@ The clock stayed at 2.8 GHz in the second run of the first row. In the place of 
 
 A first version fell to 25 pictures per second in the easy place. It also counted missed refreshes during which the picture should stay anyway, and the clock counted drawings of the interface instead of refreshes, so steps came late after a miss.
 
-**Check (maintainer):** maximized on the Linux computer, hold the button to zoom in and out, in an easy place and in that of item 17. The rate may fall once from 75 to 37.5 pictures per second and should then stay there. The changed rate control needs a check on macOS and Windows too, see [item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows). The browser build wasn't compiled, because its tools aren't installed there.
+**Checked by the maintainer, 2026-12-29,** on the Linux computer with `315919c`: not perfect, but definitely better than before. They doubt that more can be asked of a computer this old.
+
+**What to expect:** maximized on the Linux computer, hold the button to zoom in and out, in an easy place and in that of item 17. The rate may fall once from 75 to 37.5 pictures per second and should then stay there. The changed rate control needs a check on macOS and Windows too, see [item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows). The browser build wasn't compiled, because its tools aren't installed there.
 
 **Does the clock fall on other systems too?** It was seen only on this computer, so staying awake is limited to Linux as a precaution. `./dev bench clock` compares both ways of waiting. [Item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) tells how to find out.
 
@@ -621,6 +623,19 @@ A first version fell to 25 pictures per second in the easy place. It also counte
 | Stays awake | 9.1, 9.1, 9.5 ms | 3.8 GHz |
 
 The drop comes and goes: in another set, right after the tests, two of the three runs that sleep stayed at 3.8 GHz. So run it at least twice, after a minute of rest, before deciding that a system isn't affected.
+
+**60 Hz measures better than 75 Hz, but doesn't look better.** The maintainer set the display to 59.95 Hz, watched these zooms and found neither rate better than the other. The same zooms at `315919c`, maximized, one run per row:
+
+| | Pictures per second at 75 Hz | At 60 Hz | How long they stayed at 60 Hz |
+| --- | --- | --- | --- |
+| Easy place, first run | 37 | 51 | 1 refresh, 17% of them 2, mostly after the rate fell |
+| Easy place, second run | 37 | 56 | 1 refresh, 7% of them 2 |
+| Into the place of item 17 | 30 | 31 | 2 refreshes after 1.5 s |
+| Out of it | 30 | 30 | 2 refreshes, all 296 |
+
+The interface no longer missed a refresh after a new picture, so uploads fit into 16.7 ms but not into 13.3. Calculation is the limit now: a frame takes 14 ms in the easy place, and about 1 in 20 takes over 19 ms. In the first run, the rate fell to 30 after 8.5 s of zooming.
+
+**What makes those frames late:** mostly the refinement after a rise of the iteration limit. It took 4–5 ms on average in frames of over 16.7 ms, and almost nothing in the others. New lines took 1 ms more. Giving the refinement less time in frames without room could avoid that. Not started, and it may not be noticeable either.
 
 **Left open:** at 1440p, 75 pictures per second are out of reach here while uploads take this long. The graphics chip ran at about 400 of 1,050 MHz.
 
@@ -681,7 +696,7 @@ If the rate falls without need, trace the app as in step 4 of item 20, and print
 
 | Computer and power | Sleeps: time per frame, clock | Stays awake: time per frame, clock | Zoom in the app |
 | --- | --- | --- | --- |
-| Core i5-8400, Linux, balanced | 10.5, 18.7, 12.9 ms, 0.8–3.8 GHz | 9.1, 9.1, 9.5 ms, 3.8 GHz | Steady in traces, waits for the maintainer |
+| Core i5-8400, Linux, balanced | 10.5, 18.7, 12.9 ms, 0.8–3.8 GHz | 9.1, 9.1, 9.5 ms, 3.8 GHz | Definitely better, not perfect |
 | MacBook Air M3, plugged in | | | |
 | MacBook Air M3, on battery | | | |
 | Ryzen 7 5800X3D, Windows | | | |
