@@ -29,7 +29,7 @@ A second, cursory pass on the same day covered the two feature branches, and eac
 
 All dated 2026-12-23:
 
-- **Complexity must earn its place.** Complexity that makes the engine zoom deeper, faster or with more formulas is probably justified. It still has to be contained and understandable. The [development guide](../development.md#complexity-must-earn-its-place) holds the rule and the [complexity register](guided-code-review-and-rust-learning.md#complexity-register) applies it to existing code.
+- **Complexity must earn its place.** Complexity that makes the engine zoom deeper, faster or with more formulas is probably justified. It still has to be contained and understandable. The [development guide](../development.md#complexity-must-earn-its-place) holds the rule and the [complexity register](../complexity-register.md) applies it to existing code.
 - **The core stays free of dependencies** on native targets.
 - **Common code serves both ways of driving the engine:** the GUI, and JavaScript from a script or a web page. Supporting the second must not add a parallel copy of the first.
 - **The `egui` GUI is the browser interface for now.** It is not necessarily the final one.
@@ -47,7 +47,7 @@ The maintainer asked to finish the two outstanding branches as quickly as is pra
 | --- | --- | --- | --- |
 | 1 | Merge `user-formula-compiler` | The four [manual checks](#unmerged-branches) by the maintainer, then merge. Don't wait for the rest of its plan | Wider vectors on x86-64, native code, and perturbation steps 2 to 4 |
 | 2 | Finish `javascript-scene-format` | The maintainer reviews the draft API. Then scene phases 2 to 4, with phase 1 of the embeddable canvas | Scene phases 5 and 7, animation export from phase 6, and canvas phases 2 to 4 |
-| 3 | Consolidation | The [guided code review](guided-code-review-and-rust-learning.md), with the bug fixes in [loose ends](loose-ends.md) as its first exercises | |
+| 3 | Consolidation | The [learning plan](../learning-plan.md), with the bug fixes in [loose ends](loose-ends.md) as its first exercises | |
 
 Notes on the table:
 
@@ -95,7 +95,7 @@ What to know before merging:
 
 - **It changes much more than user formulas.** The branch rewrites the built-in Mandelbrot loop, the skip tables, perturbation and how zoom passes are shared between threads. A regression would show in ordinary zooming of built-in formulas, so manual checks 1 and 2 matter as much as the user formula one.
 - **The built-in skips are measurably inexact.** Against exact arithmetic, `mandel` was wrong in 133 to 302 of 5,760 pixels at spans from `1e-11` to `1e-30`, and the user formula in at most 1. The plan judges the error too small to see. That is a fair call, and it is now a measured one.
-- **There is now a second deep-zoom pixel loop.** `user_orbit.rs` handles polynomial user formulas beside `perturbation.rs` for the built-in ones. It is slower and more accurate. Whether one could serve both is a question for the [complexity register](guided-code-review-and-rust-learning.md#complexity-register), not for this merge.
+- **There is now a second deep-zoom pixel loop.** `user_orbit.rs` handles polynomial user formulas beside `perturbation.rs` for the built-in ones. It is slower and more accurate. Whether one could serve both is a question for the [complexity register](../complexity-register.md), not for this merge.
 - **Deep zoom for user formulas is slow until skips exist.** At `1e-15` the plan records 359 ms per zoom frame against 18.8 ms for the built-in formula. The maintainer tried it and called it usable.
 - **Two things are unmeasured:** speed on x86-64, where the branch has never run, and speed in the browser.
 
@@ -108,7 +108,7 @@ A cursory review of `javascript-scene-format` at `1d270b2` on 2026-12-23. The br
 What is good:
 
 - **It removes complexity.** One dictionary replaces two sets of names, one loader replaces several, and the Python converter is deleted at the end.
-- **It closes a structural gap.** Its completeness test requires that changing any setting changes the saved dictionary, so a new setting can't be forgotten. That is the compiler-style guarantee the [register](guided-code-review-and-rust-learning.md#complexity-register) asks for on `SessionState`.
+- **It closes a structural gap.** Its completeness test requires that changing any setting changes the saved dictionary, so a new setting can't be forgotten. That is the compiler-style guarantee the [register](../complexity-register.md) asks for on `SessionState`.
 - **The draft was checked against today's behavior.** A temporary adapter played the converted tutorial: 319 of 648 frames were identical and the rest differed slightly.
 - **It found real bugs by reading.** One is confirmed below.
 
@@ -140,7 +140,7 @@ An earlier draft of this review proposed the same split in the browser plan. It 
 - **Tests share the code's origin:** the same process wrote both. Two code reviews on 2026-12-20 each found serious problems in code written hours earlier, including concurrency and deep-zoom errors.
 - **Each feature adds to the backlog.** The gap between what exists and what a person has checked grows with every branch.
 
-Consolidation means three things: the maintainer builds a working model of each part and learns to read its Rust through the [guided code review](guided-code-review-and-rust-learning.md), existing complexity is checked against the [register](guided-code-review-and-rust-learning.md#complexity-register), and the [open findings](#open-findings) are settled.
+Consolidation means three things: the maintainer builds a working model of each part and learns to read its Rust through the [learning plan](../learning-plan.md), existing complexity is checked against the [register](../complexity-register.md), and the [open findings](#open-findings) are settled.
 
 ## Strengths to keep
 

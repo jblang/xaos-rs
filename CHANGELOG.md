@@ -30,7 +30,7 @@ Each entry describes the feature as it works today. Where a later change reshape
 
 - **Documentation:** a [development guide](docs/development.md) with engineering rules and worked examples, and guides corrected against the source. Formulas in the guides now render on GitHub.
 - **Credit:** each file that builds on the original XaoS links to its source and quotes its copyright lines. [CREDITS](CREDITS.md) lists the people who made XaoS.
-- **Plans:** a prioritized [roadmap](docs/plans/README.md), a record of the [repository review](docs/plans/repository-review-and-next-steps.md), and plans for a [guided code review](docs/plans/guided-code-review-and-rust-learning.md) and a [mathematics review](docs/plans/mathematics-review.md).
+- **Plans:** a prioritized [roadmap](docs/plans/README.md), a record of the [repository review](docs/plans/repository-review-and-next-steps.md), a plan for a [mathematics review](docs/plans/mathematics-review.md), and a [learning plan](docs/learning-plan.md) for reading the code.
 
 ## 2026-12-22
 
