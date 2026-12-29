@@ -5,7 +5,7 @@
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md). Work on zooming is in the [zoom refinements](zoom-refinements.md).
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md). Items 28–31 became the [zoom refinements](zoom-refinements.md), from which 32–34 came on 2026-12-28.
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -36,6 +36,9 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [25](#25-a-test-depends-on-the-speed-of-the-computer) | A test depends on the speed of the computer | Tooling | Fixed 2026-12-25 |
 | [26](#26-the-browser-studio-hasnt-been-tried-since-the-code-reduction) | The browser studio hasn't been tried since the code reduction | Manual check | Done 2026-12-26 |
 | [27](#27-some-controls-still-move-the-view-while-a-script-runs) | Some controls still move the view while a script runs | Bug | Read in code |
+| [32](#32-some-points-stay-inside-although-they-escape) | Some points stay inside although they escape | Bug | Measured, cause unknown |
+| [33](#33-distance-estimation-is-refined-point-by-point) | Distance estimation is refined point by point | Speed | Idea |
+| [34](#34-an-interrupted-redraw-starts-over) | An interrupted redraw starts over | Speed | Measured |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -93,6 +96,8 @@ The notice (`prefs-load-failed-toast`) was machine-written in all 29 languages a
 At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.github/workflows/ci.yml) [passed](https://github.com/jblang/xaos-rs/actions/runs/51253377843). Both macOS jobs were cancelled while waiting for a runner. `check` and `lint` pass on the maintainer's Mac.
 
 - **macOS has never run in CI.** Confirm it on a later run. If runners stay scarce, consider running macOS only on demand or on a schedule.
+- **The tests take too long** (the maintainer's idea, 2026-12-28, planned after the [zoom refinements](zoom-refinements.md)). Split them into a fast and a comprehensive set. Local checks run only the fast one. Pull requests run the comprehensive one on Linux and Windows, and the fast one on macOS, which has trouble getting a runner. First measure how the time divides between building and the slowest tests.
+- **`./dev run` waits silently** (the maintainer wants both changes, together with the faster tests). It only builds, but `--quiet` hides that, so show Cargo's progress. Then add a build profile for trying things out, without `lto` and with more `codegen-units` than the release build. Measure how much faster it builds and how much slower it zooms. Judge speed and smoothness only with the release build.
 - **Pushes to `main` queue behind each other.** `cancel-in-progress` applies only to pull requests, so one job waiting for a runner holds up the next push. Setting it to `true` lets a new push replace the older run.
 
 ## 5. Formatting has drifted
@@ -301,3 +306,23 @@ Opening a file is fine, because `show_position` stops the script first.
 **Suggested fix:** block the commands in `is_zoom_control_command`, and turn off the coordinate fields and history while a script runs. Choosing a bookmark opens another scene, so let it stop the script, as opening a file does. Extend `zoom_control_commands_are_classified_for_playback_gating`.
 
 **To consider:** settings that aren't part of the view, such as formula, palette and iterations, stay available today. The maintainer thinks they probably should, but hasn't decided. Changing colors during a tutorial is harmless. Changing the formula is more doubtful, because the script's view may then show nothing useful.
+
+## 32. Some points stay inside although they escape
+
+When the [iteration limit at rest](zoom-refinements.md#the-iteration-limit-stays-too-low-at-rest) was measured, 322 points in 17 of 75 pictures were still drawn as inside, although they escape below the limit. The cause wasn't searched for. Detection of repeating orbits is a guess.
+
+**First step:** list the points of one picture and evaluate them with cycle detection off.
+
+## 33. Distance estimation is refined point by point
+
+*From the ideas of the [code reduction](complete/core-code-reduction.md).* With other auxiliary data, groups of four made zooms that calculate inside points again up to twice as fast (ran). Distance estimation still goes point by point in `refine_interior_pixels`. Check first how much of a zoom with distance coloring it takes.
+
+## 34. An interrupted redraw starts over
+
+A redraw that stops for a zoom loses what it calculated. In a slow view, the picture only becomes final after a pause that is long enough.
+
+**Measured 2026-12-28:** in `./dev bench zoom`, the picture became sharp 2.9–3.2 s after zooming in at two deep places. Until then the old picture stays, which is complete apart from pixels that needed a longer reference orbit. So this matters less than it seemed.
+
+**Idea, not tried:** keep the old picture, mark all its lines as needing calculation, and replace them in slices in the [order of importance](../algorithms.md#importance-order-in-frames-with-a-deadline). An interruption would then lose nothing. It also gives up boundary tracing, which makes full pictures faster, so measure what that costs.
+
+**Measured again on 2026-12-28,** after deep pictures were no longer drawn three times: zooming in with short pauses, it took about 0.25 s in 11 of 20 runs, and 1.3–3.0 s in the other 9. The fix for shifted lines of the same day made no difference (4 of 8 without it, 5 of 12 with it).

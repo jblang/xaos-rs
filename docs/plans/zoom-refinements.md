@@ -1,7 +1,7 @@
 # Zoom refinements
 
 - **Date:** 2026-12-28
-- **Status:** Partially completed (the four reported problems are fixed on the branch `zoom-refinements`, and the [open work](#open-work) remains)
+- **Status:** Partially completed (the four reported problems are fixed on the branch `zoom-refinements`, and a [check on Windows and a decision](#open-work) remain)
 - **Baseline commit:** `5fba696` on `main`
 - **Scope:** How the picture behaves while zooming and after it stops: whether it responds at once, which parts get sharp first, and whether it ends up complete. The speed of the formulas themselves is in the [formula refinements](formula-refinements.md).
 
@@ -36,19 +36,19 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [Unfinished pictures are stretched](#unfinished-pictures-are-stretched), and a cross at the cursor | Fixed, confirmed by the maintainer |
 | [1. The first deep picture can't be interrupted](#1-the-first-deep-picture-cant-be-interrupted) | Fixed on the desktop, confirmed by the maintainer |
 | [A picture at rest is redrawn forever](#a-picture-at-rest-is-redrawn-forever) | Fixed, found by the new benchmark |
-| [2. An interrupted redraw starts over](#2-an-interrupted-redraw-starts-over) | Open |
-| [3. Antialiasing holds up a zoom in the browser](#3-antialiasing-holds-up-a-zoom-in-the-browser) | Open, read in code |
-| [4. Some points stay inside although they escape](#4-some-points-stay-inside-although-they-escape) | Open, cause unknown |
-| [5. Spikes when the iteration limit rises](#5-spikes-when-the-iteration-limit-rises) | Open, measured before the fixes |
-| [6. Distance estimation is refined point by point](#6-distance-estimation-is-refined-point-by-point) | Idea |
-| [7. Cycle detection next to a waiting point](#7-cycle-detection-next-to-a-waiting-point) | Reported, not measured |
-| [8. Keep or remove dynamic resolution](#8-keep-or-remove-dynamic-resolution) | Waits for a comparison in the browser |
-| [9. Benchmarks for zooming](#9-benchmarks-for-zooming) | `./dev bench zoom` done, two workloads planned |
+| [2. An interrupted redraw starts over](#2-an-interrupted-redraw-starts-over) | Moved to [loose end 34](loose-ends.md#34-an-interrupted-redraw-starts-over) |
+| [3. Antialiasing holds up a zoom in the browser](#3-antialiasing-holds-up-a-zoom-in-the-browser) | Moved to the [browser plan](browser-platform.md#zooming) |
+| [4. Some points stay inside although they escape](#4-some-points-stay-inside-although-they-escape) | Moved to [loose end 32](loose-ends.md#32-some-points-stay-inside-although-they-escape) |
+| [5. Spikes when the iteration limit rises](#5-spikes-when-the-iteration-limit-rises) | Closed, no longer measured |
+| [6. Distance estimation is refined point by point](#6-distance-estimation-is-refined-point-by-point) | Moved to [loose end 33](loose-ends.md#33-distance-estimation-is-refined-point-by-point) |
+| [7. Cycle detection next to a waiting point](#7-cycle-detection-next-to-a-waiting-point) | Dropped, it gains nothing |
+| [8. Keep or remove dynamic resolution](#8-keep-or-remove-dynamic-resolution) | Moved to the [browser plan](browser-platform.md#zooming) |
+| [9. Benchmarks for zooming](#9-benchmarks-for-zooming) | Done, the two extra workloads are dropped |
 | [10. Check on Linux](#10-check-on-linux) | Finishing confirmed, a difference during the zoom is open |
 | [11. The scroll wheel zooms in jumps](#11-the-scroll-wheel-zooms-in-jumps) | Fixed, the co-maintainer's answer is open |
-| [12. A zoom takes two undo steps](#12-a-zoom-takes-two-undo-steps) | Open, reproduced in a test |
+| [12. A zoom takes two undo steps](#12-a-zoom-takes-two-undo-steps) | Fixed |
 | [13. Newly found bands fill in from top to bottom](#13-newly-found-bands-fill-in-from-top-to-bottom) | Fixed, confirmed by the maintainer on the Mac and on Linux |
-| [14. A first picture drawn in steps can keep shifted lines](#14-a-first-picture-drawn-in-steps-can-keep-shifted-lines) | Open, reproduced under load |
+| [14. A first picture drawn in steps can keep shifted lines](#14-a-first-picture-drawn-in-steps-can-keep-shifted-lines) | Fixed |
 | [15. The automatic limit is often too low](#15-the-automatic-limit-is-often-too-low) | Fixed, confirmed by the maintainer on the Mac and on Linux |
 | [16. Deep pictures were drawn three times](#16-deep-pictures-were-drawn-three-times) | Fixed, confirmed by the maintainer on the Mac and on Linux |
 | [17. Black areas wait until the zoom has caught up](#17-black-areas-wait-until-the-zoom-has-caught-up) | Fixed, confirmed by the maintainer on the Mac and on Linux |
@@ -57,7 +57,12 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 ## Open work
 
-The items are independent.
+**Left before this plan can close:**
+
+1. **Windows:** the maintainer wants to test there first. Check the frame pacing (item 19), the wheel in both modes and its default of 3% (item 11), and one undo per zoom (item 12).
+2. **Wheel settings:** the maintainer decides what replaces the temporary slider (item 11).
+
+The co-maintainer's answers on items 10, 11 and 13 are welcome but don't hold up the plan. **Checked in the browser by the maintainer, 2026-12-28:** it runs pretty well for a single thread and no worse than before, but struggles a lot in the place of item 17. Builds and measurements ran on the same computer for part of that time, so it may have looked slower than it is. That isn't a blocker. What is left there moved to the [browser plan](browser-platform.md#zooming).
 
 ### 1. The first deep picture can't be interrupted
 
@@ -85,21 +90,15 @@ The last row is the worst case: a large solid area, which tracing skips. Appeari
 
 ### 2. An interrupted redraw starts over
 
-A redraw that stops for a zoom loses what it calculated. In a slow view, the picture only becomes final after a pause that is long enough.
-
-**Measured 2026-12-28:** in `./dev bench zoom`, the picture became sharp 2.9–3.2 s after zooming in at two deep places. Until then the old picture stays, which is complete apart from pixels that needed a longer reference orbit. So this matters less than it seemed.
-
-**Idea, not tried:** keep the old picture, mark all its lines as needing calculation, and replace them in slices in the [order of importance](../algorithms.md#importance-order-in-frames-with-a-deadline). An interruption would then lose nothing. It also gives up boundary tracing, which makes full pictures faster, so measure what that costs.
+Moved to [loose end 34](loose-ends.md#34-an-interrupted-redraw-starts-over) on 2026-12-28.
 
 ### 3. Antialiasing holds up a zoom in the browser
 
-The desktop stops antialiasing when a zoom step arrives. The browser runs on one thread, so nothing can ask it to stop in the middle of the pass. It would have to antialias in slices. Moving rendering to a worker is step 4 of the [browser plan](browser-platform.md#remaining-work) and wouldn't solve this alone.
+Moved to the [browser plan](browser-platform.md#zooming) on 2026-12-28.
 
 ### 4. Some points stay inside although they escape
 
-When the [iteration limit at rest](#the-iteration-limit-stays-too-low-at-rest) was measured, 322 points in 17 of 75 pictures were still drawn as inside, although they escape below the limit. The cause wasn't searched for. Detection of repeating orbits is a guess.
-
-**First step:** list the points of one picture and evaluate them with cycle detection off.
+Moved to [loose end 32](loose-ends.md#32-some-points-stay-inside-although-they-escape) on 2026-12-28.
 
 ### 5. Spikes when the iteration limit rises
 
@@ -107,9 +106,11 @@ When the [iteration limit at rest](#the-iteration-limit-stays-too-low-at-rest) w
 
 **First step:** measure again with the studio's budgets. Refinement has worked in slices of 10 ms at rest since `47f1325`, so this may be gone.
 
+**Closed 2026-12-28:** refinement also keeps to a budget during a zoom since item 17. In a held zoom from `1e-40`, the longest frame took 14 ms, and `./dev bench zoom` found no change of the frame rate.
+
 ### 6. Distance estimation is refined point by point
 
-*From the ideas of the [code reduction](complete/core-code-reduction.md).* With other auxiliary data, groups of four made zooms that calculate inside points again up to twice as fast (ran). Distance estimation still goes point by point in `refine_interior_pixels`. Check first how much of a zoom with distance coloring it takes.
+Moved to [loose end 33](loose-ends.md#33-distance-estimation-is-refined-point-by-point) on 2026-12-28.
 
 ### 7. Cycle detection next to a waiting point
 
@@ -125,52 +126,17 @@ In a run of inside points where the previous point is the only neighbor that say
 
 Which points get detection now also depends on how full the batches are, so on the number of lanes and on tiling. Samples differ only where cycle detection reports a cycle that isn't one.
 
-**Suggested fix:** a point waiting in `peri` was put there because a neighbor of its own is inside, so treat `peri.is_last(prev)` as "next to an inside point" and not as unknown.
-
-**Steps:**
-
-1. Build a view where this matters: a thin filament of inside points at a high iteration limit, for example 5,000 iterations around a period-doubling tip. Count how many points run without detection, or time the frame.
-2. Apply the fix in both files and measure again. Compare the samples of both versions.
-3. Run `./dev bench` to confirm that ordinary zooming is not slower.
-
-**Done when:** the before and after numbers are recorded here. If the fix shows no gain on a view built to show it, drop it and say so.
+**Tried 2026-12-28 and dropped:** a point that waits in `peri` counted as inside. A temporary test zoomed 20 steps without a deadline at 1600×1000 pixels, with limits of 5,000 and 20,000, into seven places, including the tip of the period doubling and the spike. No place got faster. Most changed by less than the measurement varies, and the place of item 17 got 2–5% slower. At most 25 points differed.
 
 ### 8. Keep or remove dynamic resolution
 
-**Grade:** read in code on 2026-12-28, not measured. The maintainer sees no difference with the effect on and finds its name misleading, because the zoom engine already adapts its detail to the time it has.
-
-**What it does:** [filters/dynamic_res.rs](../../crates/xaos-core/src/filters/dynamic_res.rs) draws at half or a quarter of the width and height while the view moves, stretches the result to the window, and returns to full resolution at rest. The engine instead keeps the full resolution, calculates the [most important lines](../algorithms.md#importance-order-in-frames-with-a-deadline) in time and fills the gaps from their neighbors.
-
-**Why it may be useless or harmful:**
-
-- **It rarely starts.** With the default target of 16 ms, the average frame has to take more than 18.4 ms. The desktop stopped calculating a moving frame after 20 ms, so only views that used up that time got there. Since [item 19](#19-the-frame-rate-of-a-zoom-jumps) frames are made to fit the display, so on a 60 Hz one it should start even less.
-- **Each change of resolution discards all reusable lines.** `ZoomEngine::resize` calls `forget_frames`, so the whole picture is calculated again, also when the view comes to rest. Without an old picture to return to, a zoom probably can't interrupt that, as in [item 1](#1-the-first-deep-picture-cant-be-interrupted).
-- **It isn't a port of XaoS's interlace filter,** which it replaces. That one calculated every other line of each frame in turn, which blended moving pictures a little.
-
-**Open question:** the browser starts with the effect on, because it draws on one thread. [Loading an example or bookmark turns it off](browser-platform.md), so many browser sessions already run without it.
-
-**Check (maintainer):**
-
-1. Run `./dev web` and open <http://127.0.0.1:8080>.
-2. Go to a slow place, for example the one in [A zoom waits for a redraw](#a-zoom-waits-for-a-redraw).
-3. Zoom in and out, stop, and start again before the picture settles. Do this with Dynamic Resolution on and off under Effects.
-4. Compare how smoothly it moves, how sharp it is in motion, and how long it takes to become sharp at rest. Repeat on the desktop.
-
-**Then:**
-
-- **No benefit in the browser (expected):** remove the effect. Scenes, links and XaoS files that mention it must still open, with the setting ignored.
-- **A benefit in the browser:** keep it there only, as a quality setting with a clearer name, such as "Lower resolution while moving". Decide then whether a step of 1.5× between full and half resolution is worth adding. It was planned in the [HiDPI performance plan](complete/perturbation-and-hidpi-performance.md#phase-4-rejected-approximations) because the jump to half is visibly soft.
+Moved to the [browser plan](browser-platform.md#zooming) on 2026-12-28, because only the browser starts with it on.
 
 ### 9. Benchmarks for zooming
 
 `./dev bench zoom` runs [zoom_lag.rs](../../crates/xaos-gui/src/gui/zoom_lag.rs), which drives the studio's render worker. It reports the longest wait for a new picture in several deep zooms, the time until the picture is sharp, and the size of unfinished blocks at the cursor and overall. It takes about a minute. Before 2026-12-28, the numbers under [Finished](#finished) came from temporary programs.
 
-**Still planned:** two workloads for `--speedtest-full` in [speedtest.rs](../../crates/xaos-headless/src/speedtest.rs). The targets were set in 2026-12 for the maintainer's Mac:
-
-| New Workload | Measures | Target |
-| --- | --- | --- |
-| **`Pert+Rebase (4.67e-13)`** | Moderate-depth unscaled perturbation (`40k` packet grid, `max_iter = 3048`, ~50% post-BLA single steps + 2 Zhuoran rebases) — catches NEON/AVX2 register-spill regressions that `1e-40` (mostly BLA skips) hides. | `≤ 26 ms` (1 thr, `≥ 1.35×` vs. `aba4e24`) |
-| **`Retina DP+Pack (2560x1600)`** | End-to-end 20-frame continuous zoom (`0.976` step) at `span = 4.668987e-13`, combining DP reuse + incremental `resolve_pixels` + identity `pack_truecolor_to_rgba_parallel`. | **`< 14 ms/frame` (`> 70 FPS`)** |
+**Dropped 2026-12-28:** two more workloads for `--speedtest-full`. `./dev bench zoom` covers deep zooms at this size, and what they feel like says more than the average frame.
 
 ### 10. Check on Linux
 
@@ -215,6 +181,10 @@ On the computer that showed the first problem, open `0Rfel1` and `Mand9`, zoom i
 ### 12. A zoom takes two undo steps
 
 **Found 2026-12-28** while testing panning with both buttons. After a zoom with a held button, the first undo takes back only what the zoom coasted after the release, and the second one takes back the zoom. `CanvasTools` closes the undo step at the release, and `SessionController::undo` then stores the rest as a step of its own. Keep the step open until the zoom has come to rest. `left_and_right_switch_between_zooming_and_panning` expects two steps until then.
+
+**Fixed 2026-12-28:** `SessionController::end_gesture` keeps the step open while the zoom coasts. A setting that changes meanwhile isn't part of it. `a_zoom_is_one_undo_step_with_what_it_coasts` and `left_and_right_switch_between_zooming_and_panning` cover it.
+
+**Check (maintainer):** hold the button to zoom, release it and wait. One undo should return to the start.
 
 ### 13. Newly found bands fill in from top to bottom
 
@@ -272,6 +242,10 @@ The complete pass takes 11–15% longer, which was worth it. In the replay of th
 **What differs:** row 0 of the finished picture has the values of row 1, and row 1 those of row 2. Row 2 and column 1 also differ in many places. So lines at the edge stay a pixel off after a first step that calculated only a few lines. They would be hard to see, but a finished picture shouldn't contain them, and the test makes CI unreliable.
 
 **First step:** limit the first step to a few lines in the test, so that it always fails, and look at the positions that the rows are reused from.
+
+**Cause, found the same day:** new lines before the first reused one were spaced from the position of the first line, not from one step before it. If a first step calculated only every eighth line, the ones before it ended up to a pixel off, and later frames reused them. The other edge was right. XaoS's `newpositions` does the same, but there it shows only in motion.
+
+**Fixed** in `interpolate_fresh_coords` in [zoom/dp.rs](../../crates/xaos-core/src/zoom/dp.rs), a deliberate difference from XaoS. In the reproduction, all lines are now in place, and 8 instead of 118 pixels differ, from rounding. `a_picture_that_starts_with_few_lines_ends_with_all_in_place` always failed before.
 
 ### 15. The automatic limit is often too low
 

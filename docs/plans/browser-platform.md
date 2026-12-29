@@ -123,6 +123,41 @@ A worker alone isn't enough, because it could still use the network and the site
 - **A crash isn't recovered:** the desktop studio reports a crash while drawing and carries on, which WebAssembly can't do because it can't catch panics. Check what the page shows, and that it offers a reload.
 - **The Julia Explorer may freeze the page** with a slow user formula, by a rough estimate for about 0.5 s per mouse movement. See [loose end 17](loose-ends.md#17-the-julia-explorer-preview-can-freeze-the-interface).
 
+### Zooming
+
+*Moved from the [zoom refinements](zoom-refinements.md) on 2026-12-28.* The maintainer found that zooming runs pretty well for a single thread, but struggles a lot in chaotic places such as `-0.302798506076897 0.6220923188388028 7.586817e-5`. They plan to give the browser more attention in general.
+
+- **Chaotic places:** a point there takes about 9,100 iterations on average, at a limit of 48,000. Threads from [step 4](#remaining-work) help most. The test that finds the [automatic limit](../algorithms.md#adaptive-iteration-scaling) hasn't been timed with one thread.
+- **Antialiasing holds up a zoom.** The desktop stops it when a zoom step arrives. On one thread nothing can ask it to stop in the middle of the pass, so it would have to work in slices. A worker wouldn't solve this alone.
+- **The first picture can't be interrupted.** The browser finishes it before it takes a new view, and shows nothing until then. The desktop [starts with a coarse one](zoom-refinements.md#1-the-first-deep-picture-cant-be-interrupted).
+- **A wheel jumps in Chrome,** which doesn't say whether a wheel or a trackpad scrolled. The large steps of a wheel could be recognized by their size.
+
+#### Keep or remove dynamic resolution
+
+**Grade:** read in code on 2026-12-28, not measured. The maintainer sees no difference with the effect on and finds its name misleading, because the zoom engine already adapts its detail to the time it has.
+
+**What it does:** [filters/dynamic_res.rs](../../crates/xaos-core/src/filters/dynamic_res.rs) draws at half or a quarter of the width and height while the view moves, stretches the result to the window, and returns to full resolution at rest. The engine instead keeps the full resolution, calculates the [most important lines](../algorithms.md#importance-order-in-frames-with-a-deadline) in time and fills the gaps from their neighbors.
+
+**Why it may be useless or harmful:**
+
+- **It rarely starts.** With the default target of 16 ms, the average frame has to take more than 18.4 ms. The desktop stopped calculating a moving frame after 20 ms, so only views that used up that time got there. Since [frame pacing](../architecture.md#frame-pacing) frames are made to fit the display, so on a 60 Hz one it should start even less.
+- **Each change of resolution discards all reusable lines.** `ZoomEngine::resize` calls `forget_frames`, so the whole picture is calculated again, also when the view comes to rest. Without an old picture to return to, a zoom probably can't interrupt that, like a first picture.
+- **It isn't a port of XaoS's interlace filter,** which it replaces. That one calculated every other line of each frame in turn, which blended moving pictures a little.
+
+**Open question:** the browser starts with the effect on, because it draws on one thread. Loading an example or bookmark turns it off, so many browser sessions already run without it.
+
+**Check (maintainer):**
+
+1. Run `./dev web` and open <http://127.0.0.1:8080>.
+2. Go to a slow place, for example `-0.302798506076897 0.6220923188388028 7.586817e-5`.
+3. Zoom in and out, stop, and start again before the picture settles. Do this with Dynamic Resolution on and off under Effects.
+4. Compare how smoothly it moves, how sharp it is in motion, and how long it takes to become sharp at rest. Repeat on the desktop.
+
+**Then:**
+
+- **No benefit in the browser (expected):** remove the effect. Scenes, links and XaoS files that mention it must still open, with the setting ignored.
+- **A benefit in the browser:** keep it there only, as a quality setting with a clearer name, such as "Lower resolution while moving". Decide then whether a step of 1.5× between full and half resolution is worth adding. It was planned in the [HiDPI performance plan](complete/perturbation-and-hidpi-performance.md#phase-4-rejected-approximations) because the jump to half is visibly soft.
+
 ### Shared links
 
 *Moved from loose end 7.* `DEFAULT_POSITION_URL_BASE` in [position_url.rs](../../crates/xaos-core/src/nav/position_url.rs) is `https://xaos.app/`, the original XaoS web app. Pasting such a link into this studio works. Nobody has tested whether that site understands the parameters, and this project's browser build doesn't read position URLs yet. Once the build is hosted and syncs with the page address, change the base URL. Keep decoding `xaos.app` links, since saved bookmarks contain them.
