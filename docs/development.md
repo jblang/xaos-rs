@@ -260,6 +260,7 @@ Put each fact in one place and link to it:
 | [README](../README.md) | First launch and a short introduction |
 | [Changelog](../CHANGELOG.md) | Features on `main` by the day they arrived. Add an entry when a feature merges |
 | [User guide](user-guide.md) | Controls, CLI options, scenes, scripting and export for users |
+| [FAQ](faq.md) | Short answers to common questions, with links to the details |
 | [Formula reference](formulas.md) | Exact equations, start and stop rules, and the capability table |
 | [Algorithm guide](algorithms.md) | The mathematics behind each algorithm, without file paths or memory layouts |
 | [Architecture guide](architecture.md) | Module map, data layouts, threads, optimizations, export design, limits and Cargo features |
@@ -281,6 +282,12 @@ Keep the style consistent:
 - Label links with a readable name, such as "user guide", instead of a file name.
 - Start labeled list items with `**Label:**`.
 - Name plans by subject, without numbers. Start each with a `- **Status:**` line whose first words are `Open`, `Planned`, `Partially completed` or `Completed`, with any detail in parentheses. Completed plans move to `plans/complete/`. Leave their designs and results as written, but keep their links working.
+
+Diagrams use Mermaid, and follow these rules:
+
+- **Each one earns its place.** It shows something that the text or a simple table doesn't make clear. Remove one that only repeats the steps beside it.
+- **Choose the type for the topic:** a sequence diagram for messages between threads over time, a state diagram for modes and what changes them, a chart for a curve, and a flowchart for real branches and loops. Don't use a flowchart by default. If no type fits, don't use a diagram.
+- **It must display on GitHub.** Newer types may not.
 
 `./dev docs` checks links to files and headings, plan titles, status, location and index rows, table math, `$$` blocks and Mermaid labels. It doesn't check external links. In math, write `\lvert` instead of `|` inside tables, put blank lines around `$$` blocks, and leave no spaces just inside `$...$`. Quote Mermaid labels that contain brackets.
 

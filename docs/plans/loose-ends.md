@@ -5,7 +5,7 @@
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md). Items 28–31 became the [zoom refinements](zoom-refinements.md), from which 32–34 came on 2026-12-28, and 35 and 36 with their review on 2026-12-29.
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md). Items 28–31 became the [zoom refinements](zoom-refinements.md), from which 32–34 came on 2026-12-28, and 35 and 36 with their review on 2026-12-29. 37–41 came the same day from the [repository review](complete/repository-review-and-next-steps.md#open-findings).
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -14,7 +14,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [3](#3-startup-config-notice-has-not-been-seen-in-the-app) | Startup config notice has not been seen in the app | Manual check | Automated tests only |
 | [4](#4-ci-follow-ups) | CI follow-ups | Tooling | macOS jobs never ran |
 | [5](#5-formatting-has-drifted) | Formatting has drifted | Tooling | 71 of 110 Rust files differ |
-| [6](#6-some-messages-are-english-only) | Some messages are English-only | Localization | 44 literal toast calls |
+| [6](#6-some-messages-are-english-only) | Some messages are English-only | Localization | Moved to the translation plan |
 | [7](#7-shared-links-point-to-upstreams-site) | Shared links point to upstream's site | Product decision | Moved to the browser plan |
 | [8](#8-some-shortcuts-dont-reach-the-gui) | Some shortcuts don't reach the GUI | Bug | Fixed 2026-12-26, not tried on Linux or Windows |
 | [9](#9-settled-retries-trace-formulas-that-boundary-tracing-excludes) | Settled retries trace formulas that boundary tracing excludes | Bug | Fixed 2026-12-26 |
@@ -41,6 +41,11 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [34](#34-an-interrupted-redraw-starts-over) | An interrupted redraw starts over | Speed | Measured |
 | [35](#35-the-search-for-the-iteration-limit-can-flip-and-cant-be-stopped) | The search for the iteration limit can flip and can't be stopped | Bug | Flips reproduced |
 | [36](#36-zooms-are-slow-on-displays-below-60-hz) | Zooms are slow on displays below 60 Hz | Bug | Reproduced with a simulated clock |
+| [37](#37-exports-of-built-in-formulas-arent-compared-with-the-screen) | Exports of built-in formulas aren't compared with the screen | Missing test | Read in code |
+| [38](#38-no-test-compares-pictures-with-xaos) | No test compares pictures with XaoS | Decision | Searched, not found |
+| [39](#39-the-worker-pool-hasnt-run-under-miri) | The worker pool hasn't run under Miri | Missing check | Searched, not found |
+| [40](#40-some-speed-claims-have-no-recorded-run) | Some speed claims have no recorded run | Documentation | Read in the documents |
+| [41](#41-most-gui-interaction-has-no-automated-test) | Most GUI interaction has no automated test | Missing tests | Counted |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -110,11 +115,7 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 
 ## 6. Some messages are English-only
 
-[app.rs](../../crates/xaos-gui/src/gui/app.rs) has 44 toast calls with literal English text, such as "Undo" and "Save failed". They bypass `Localizer`, while the rest of the GUI supports 29 languages. Some errors passed through from lower layers are also English.
-
-**Suggested fix:** Reuse existing keys where they fit, such as `prefs-save-failed-toast`. Add the rest to every locale, because the i18n tests require matching keys. Leave detailed error text in English and translate the sentence around it.
-
-**Also unreviewed:** all 29 translations were written by machine, and no native speaker has read any of them. Ask people who read a language to look over its file in [locales](../../crates/xaos-headless/locales). Hungarian is a likely first, since a XaoS maintainer reads it. Record each language here once it has been read.
+**Moved 2026-12-29** to the [translation plan](translations.md#1-translate-the-remaining-english-text), with the checks by native speakers.
 
 ## 7. Shared links point to upstream's site
 
@@ -350,3 +351,33 @@ A redraw that stops for a zoom loses what it calculated. In a slow view, the pic
 `StepClock` in [frame_pace.rs](../../crates/xaos-gui/src/gui/frame_pace.rs) never takes a refresh for longer than 1/60 s. With a simulated clock, a zoom at 50 Hz ran at 0.83 of its speed. If the interface draws at 30 Hz, as over some HDMI cables or perhaps a remote desktop, a slow zoom would show 10 pictures per second instead of 20, because the clock counts refreshes and not time.
 
 **First step:** measure a held zoom at 50 Hz, then allow longer refreshes without mistaking a slow interface for a slow display.
+
+## 37. Exports of built-in formulas aren't compared with the screen
+
+Export calculates every pixel itself and doesn't use `ZoomEngine`, so the two could drift apart without anyone noticing. Two tests in [tiled.rs](../../crates/xaos-headless/src/export/tiled.rs) compare them, both only with user formulas, at 32×32 pixels.
+
+**Suggested fix:** move what these tests share into a helper, as [item 19](#19-the-tiled-export-tests-repeat-their-setup) also wants. Then add a built-in formula, a Julia set, a deep view, other coloring modes and a rotated view. An export samples the centers of pixels and the engine their corners, which the existing tests already allow for.
+
+## 38. No test compares pictures with XaoS
+
+Tests compare the formulas with values from XaoS's code (`xaos_reference_parity_all_32_formulas`), but no test compares a finished picture. Comparisons with XaoS 4.3.8 were made by hand.
+
+**To decide:** whether a few reference pictures from XaoS are worth keeping. They would catch differences in colors and position. Exact equality can't be expected everywhere, because some differences are deliberate, so each picture would need its own tolerance.
+
+## 39. The worker pool hasn't run under Miri
+
+[worker_pool.rs](../../crates/xaos-core/src/zoom/worker_pool.rs) holds the `unsafe` code of the core. Its reasoning is written beside it and tests cover its behavior, but there is no record of a run under Miri, a tool that finds undefined behavior which ordinary tests can miss.
+
+**Suggested fix:** run only the tests of that module under Miri, which needs a nightly toolchain and is slow. Record the result here. If it works well, consider a job in CI that starts on demand.
+
+## 40. Some speed claims have no recorded run
+
+The default speed test uses views of 800×600 pixels, and the full one adds two workloads. Some figures in the documents have no recorded run, for example the "20–40×" in the [performance history](complete/performance-tuning.md#background-i-departures-from-xaos-in-9f63124-and-their-tradeoffs).
+
+**Suggested fix:** nothing to do at once. Before a figure is repeated in the README, on the website or in a release, measure it again as the [development guide](../development.md#performance-comparisons) describes, or leave it out.
+
+## 41. Most GUI interaction has no automated test
+
+`xaos-gui` has 64 tests, 15 of them for the render worker. Clicks, drags and most controls are checked by hand.
+
+**Suggested fix:** add a test with each fix or new control, as the [UI refinements](ui-refinements.md) ask, instead of catching up all at once. The number keys, the menus and the settings tab are good first candidates.

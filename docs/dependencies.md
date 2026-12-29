@@ -1,10 +1,30 @@
 # Dependencies
 
-The outside software that xaos-rs uses directly, and why. Each crate below brings in others, which [Cargo.lock](../Cargo.lock) records with exact versions. A desktop build uses roughly 300 to 370 crates, depending on the platform.
+The outside software that xaos-rs uses directly, and why. Each crate below brings in others, which [Cargo.lock](../Cargo.lock) records with exact versions. The [table below](#how-many-crates) counts them.
 
 The engine, [xaos-core](../crates/xaos-core/Cargo.toml), uses only Rust's standard library, except for one crate in the browser. [xaos-headless](../crates/xaos-headless/Cargo.toml) adds scripts, export, translations and the command line program, without an interface toolkit. `./dev check` enforces both rules. Everything else belongs to the application and can be left out with [Cargo features](architecture.md#cargo-features).
 
 Licenses are as each crate declares them, checked on 2026-12-26. "Or" means that users can choose.
+
+## How many crates
+
+Each cell has the crates that xaos-rs names itself, and in parentheses the additional ones that those bring in. Counted on 2026-12-29 for both desktop programs with default features, and for the browser build.
+
+| Feature | macOS | Windows | Linux | Browser |
+| --- | --- | --- | --- | --- |
+| Engine | None | None | None | 1 (17) |
+| [Interface](#interface) | 8 (174) | 4 (172) | 4 (274) | 2 (96) |
+| [Languages](#languages) | 3 (26) | 3 (26) | 3 (26) | None |
+| [Scripts](#scripts) | 1 (129) | 1 (128) | 1 (129) | None |
+| [Export](#export-and-command-line) | 6 (67) | 6 (66) | 6 (69) | None |
+| [Command line](#export-and-command-line) | 1 (10) | 1 (10) | 1 (10) | None |
+| [Browser](#browser) | None | None | None | 3 (16) |
+| **All, each counted once** | **19 (277)** | **15 (274)** | **15 (354)** | **6 (93)** |
+
+- **The rows add up to more than the last one,** because features share crates. A crate that is direct in one row can be indirect in another.
+- **Linux needs more for its interface,** mostly for Wayland, X11, and the D-Bus connections behind file dialogs and screen readers.
+- **Crates used only while building count too,** such as those that generate code. Two versions of a crate count as two. Crates for tests don't count.
+- **To count again,** use `./dev cargo tree -e normal,build --prefix none -p xaos-gui --target x86_64-unknown-linux-gnu`, leave out repeated lines and the project's own crates, and do the same for `xaos-headless`.
 
 ## Interface
 
