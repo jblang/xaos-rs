@@ -37,16 +37,16 @@ The Book uses the 2024 edition of Rust and this workspace uses 2021. You will no
 | Lesson | Rust | Walkthrough | Review part | Done | Notes |
 | --- | --- | --- | --- | --- | --- |
 | [1. Finding your way](#lesson-1-finding-your-way) | Crates, modules, `use` | One frame from input to screen |  | | |
-| [2. Values, methods and tests](#lesson-2-values-methods-and-tests) | Numbers, structs, methods, tests |  |  | | |
+| [2. Values, methods and tests](#lesson-2-values-methods-and-tests) | Numbers, structs, methods, tests |  | 1 | | |
 | [3. Ownership and borrowing](#lesson-3-ownership-and-borrowing) | Ownership, borrowing, slices | Arbitrary precision |  | | |
-| [4. Enums and patterns](#lesson-4-enums-and-patterns) | Enums, `Option`, `match` |  | 1 | | |
+| [4. Enums and patterns](#lesson-4-enums-and-patterns) | Enums, `Option`, `match` |  | 2 to 5 | | |
 | [5. Collections and errors](#lesson-5-collections-and-errors) | `Vec`, `String`, `Result`, `?` | Viewport. Front of the formula compiler |  | | |
-| [6. The reuse planner](#lesson-6-the-reuse-planner) | Almost nothing new | Reuse planner | 2 | | |
+| [6. The reuse planner](#lesson-6-the-reuse-planner) | Almost nothing new | Reuse planner | 6 | | |
 | [7. Traits, generics and macros](#lesson-7-traits-generics-and-macros) | Traits, generics, macros | Formula kernels |  | | |
 | [8. Lifetimes](#lesson-8-lifetimes) | Lifetimes |  |  | | |
-| [9. Closures and iterators](#lesson-9-closures-and-iterators) | Closures, iterators | Zoom frame | 3 and 6 | | |
-| [10. Smart pointers and trait objects](#lesson-10-smart-pointers-and-trait-objects) | `Box`, `Rc`, `Arc`, `RefCell`, `Drop`, `dyn` | Session and scenes | 4 | | |
-| [11. Threads](#lesson-11-threads) | Threads, channels, mutexes | Render thread | 5 | | |
+| [9. Closures and iterators](#lesson-9-closures-and-iterators) | Closures, iterators | Zoom frame | 7 and 8 | | |
+| [10. Smart pointers and trait objects](#lesson-10-smart-pointers-and-trait-objects) | `Box`, `Rc`, `Arc`, `RefCell`, `Drop`, `dyn` | Session and scenes |  | | |
+| [11. Threads](#lesson-11-threads) | Threads, channels, mutexes | Render thread | 9 | | |
 | [12. Unsafe code](#lesson-12-unsafe-code) | `unsafe` | Worker pool |  | | |
 | [13. Deep zoom](#lesson-13-deep-zoom) | Nothing new | Deep zoom |  | | |
 | [14. The GUI and scripts](#lesson-14-the-gui-and-scripts) | Feature gates, a little `async` | GUI and scripts |  | | |
@@ -131,6 +131,8 @@ The path of a held mouse button, on the desktop:
 
 **Break it:** in `set_speed_multiplier`, assign `mult` without the clamp. Run `./dev test zoom_kinematics`. The test named above fails.
 
+**Then review:** [part 1](#reviewing-the-zoom-refinements) of the zoom refinements, the mark for unchecked points. It is the first real design decision to judge.
+
 ### Lesson 3: Ownership and borrowing
 
 **Goal:** for any function signature, say who owns each argument afterwards. This is the lesson to take slowly.
@@ -182,7 +184,7 @@ The path of a held mouse button, on the desktop:
 
 **Break it:** delete the `TooDeep` arm in `Display`. The compiler reports E0004 and names the missing case.
 
-**Then review:** [part 1](#reviewing-the-zoom-refinements) of the zoom refinements, `frame_pace.rs`.
+**Then review:** [parts 2 to 5](#reviewing-the-zoom-refinements) of the zoom refinements: what buttons and keys do, frame pacing, undo while a zoom coasts, and lines at the edge. After these, the branch can be merged.
 
 ### Lesson 5: Collections and errors
 
@@ -248,7 +250,7 @@ The Book doesn't cover `std::mem::take` and `swap`. `take` moves a value out and
 
 **Walkthrough: reuse planner.** Plan an axis of eight lines by hand for a small zoom, then check it against the code.
 
-**Then review:** [part 2](#reviewing-the-zoom-refinements) of the zoom refinements, two fixes to this file.
+**Then review:** [part 6](#reviewing-the-zoom-refinements) of the zoom refinements, the rule against copied lines. Part 5 is about this file as well.
 
 ### Lesson 7: Traits, generics and macros
 
@@ -318,7 +320,7 @@ The Book doesn't cover `std::mem::take` and `swap`. `take` moves a value out and
 
 **Walkthrough: zoom frame.** How does a plan become copied and newly calculated pixels within a time budget? It covers [zoom/mod.rs](../crates/xaos-core/src/zoom/mod.rs), [transfer.rs](../crates/xaos-core/src/zoom/transfer.rs), [scheduler.rs](../crates/xaos-core/src/zoom/scheduler.rs), [rows.rs](../crates/xaos-core/src/zoom/rows.rs) and [cols.rs](../crates/xaos-core/src/zoom/cols.rs). Treat the worker pool as a parallel `for`. **Hold it after `zoom-refinements` is merged,** because that branch rewrites much of the scheduler.
 
-**Then review:** parts 3 and 6 of the [zoom refinements](#reviewing-the-zoom-refinements), `limit.rs` and the mark for unchecked pixels.
+**Then review:** [parts 7 and 8](#reviewing-the-zoom-refinements) of the zoom refinements, `limit.rs` and `refine.rs`.
 
 ### Lesson 10: Smart pointers and trait objects
 
@@ -345,8 +347,6 @@ The Book doesn't cover `std::mem::take` and `swap`. `take` moves a value out and
 - Say why `JsonValue` in [json.rs](../crates/xaos-core/src/scene/json.rs) can contain itself without a `Box`.
 
 **Walkthrough: session and scenes.** Where does a setting live, and what copies it? Follow one through [session.rs](../crates/xaos-core/src/nav/session.rs) and [dictionary.rs](../crates/xaos-core/src/scene/dictionary.rs). **Break it** there: remove `self.plane == other.plane` from `SessionState::same_snapshot` and run `./dev test nav::session`. `fixed_step_zoom_and_session_undo_redo_work` fails.
-
-**Then review:** [part 4](#reviewing-the-zoom-refinements) of the zoom refinements, undo with coasting.
 
 ### Lesson 11: Threads
 
@@ -379,7 +379,7 @@ The Book doesn't cover `std::mem::take` and `swap`. `take` moves a value out and
 
 **Walkthrough: render thread.** Follow a request that arrives while a frame is being calculated.
 
-**Then review:** [part 5](#reviewing-the-zoom-refinements) of the zoom refinements, interrupting a redraw.
+**Then review:** [part 9](#reviewing-the-zoom-refinements) of the zoom refinements, interrupting a redraw.
 
 ### Lesson 12: Unsafe code
 
@@ -470,21 +470,36 @@ The branch `zoom-refinements` changes how zooming feels. Reviewing it like a pul
 - **A measurement in place of a formula:** the iteration limit now comes from testing points of the picture (`48bce31`).
 - **A mark hidden in sample data:** a `smooth_frac` outside 0 to 1 now means "still to be checked" (`d02c2af`). That keeps samples small, but every reader of the field has to know the rule and the compiler can't help. Question this one most.
 
+**Parts 1–5 come before the merge.** They need only lessons 1–4. Enter the result in the [zoom plan](plans/zoom-refinements.md#what-the-maintainer-reads-before-merging), which also has the findings of an earlier review. Try to find the ones in parts 3 and 4 yourself first. Parts 6–9 can follow after the merge, with their lessons.
+
 | Part | After | Look at | Questions for the review |
 | --- | --- | --- | --- |
-| 1 | Lesson 4 | `crates/xaos-gui/src/gui/frame_pace.rs`, a new file | Why is a steady lower rate better than a higher one that varies? Where do the constants come from? Do the tests describe behavior that you would notice? |
-| 2 | Lesson 6 | `git show c994769`, then the changes to `dp.rs` in `git show 8173d82` | Why does the first line need a start one step to the left? Which test fails without each fix? Does the algorithm guide on the branch say the same as the code? |
-| 3 | Lesson 9 | `crates/xaos-core/src/zoom/limit.rs`, a new file | What does it cost when the picture is entirely inside? Is 2% a measured number? Why is `escapes` an `FnMut` that the test can replace? |
-| 4 | Lesson 10 | `git show 9bdb087`, undo with coasting | Who ends the gesture now, and can one stay open forever? What if a scene is loaded while the zoom coasts? |
-| 5 | Lesson 11 | `git show b2a40a6` and `Stop` in `zoom/mod.rs` | What does the picture show after an interrupted redraw? Can an interrupted buffer be shown as finished? Does the browser have the same rule? |
-| 6 | Lesson 9 | `is_unchecked` in `palette/mod.rs`, and `refine.rs` | Would an `enum` be clearer, and what would it cost? Which readers of `smooth_frac` don't check? |
+| 1 | Lesson 2 | `is_unchecked`, `unchecked_interior`, `preview` and `between` in [palette/mod.rs](../crates/xaos-core/src/palette/mod.rs), about 40 lines | Is the comment enough to use `smooth_frac` correctly? Why does `preview` add 1 and take 1 away from `iter`? Would a field of its own be clearer, and what would it cost? |
+| 2 | Lesson 4 | `CanvasAction` and its function `new` in [tools.rs](../crates/xaos-gui/src/gui/tools.rs), about 30 lines | Does the order of the arms give what the [user guide](user-guide.md#interactive-controls) says? What happens with Ctrl and Alt together, which is what AltGr sends on Windows? Which case would the compiler miss? |
+| 3 | Lesson 4 | [frame_pace.rs](../crates/xaos-gui/src/gui/frame_pace.rs), about 130 lines without its tests | Why is a steady lower rate better than a higher one that varies? Where do the constants come from? Do the tests describe behavior that you would notice? What does `StepClock` do if only the colors move? |
+| 4 | Lesson 4 | `update_open_gesture`, `begin_gesture`, `end_gesture` and the lines with `gesture_coasts` in `step_frame`, all in [session.rs](../crates/xaos-core/src/nav/session.rs) | Who ends the undo step now, and can one stay open forever? What if you change a setting while the zoom coasts? `std::mem::take(&mut flag)` reads the flag and sets it to false |
+| 5 | Lesson 4 | `git show c994769` and `interpolate_fresh_coords` in [dp.rs](../crates/xaos-core/src/zoom/dp.rs) | Compare `newpositions` in XaoS. Do you agree with the difference? Why does the first line need a start one step to the left? |
+| 6 | Lesson 6 | The changes to `dp.rs` in `git show 8173d82` | Which rule of `mkrealloc_table` does this bring back? Does the algorithm guide say the same as the code? |
+| 7 | Lesson 9 | [limit.rs](../crates/xaos-core/src/zoom/limit.rs) | What does it cost when the picture is entirely inside? Is 2% a measured number? Why is `escapes` an `FnMut` that the test can replace? |
+| 8 | Lesson 9 | [refine.rs](../crates/xaos-core/src/zoom/refine.rs) | Why does it end? What would keep it running forever? Which readers of `smooth_frac` don't check the mark? |
+| 9 | Lesson 11 | `git show b2a40a6` and `Stop` in [zoom/mod.rs](../crates/xaos-core/src/zoom/mod.rs) | What does the picture show after an interrupted redraw? Can an interrupted buffer be shown as finished? Does the browser have the same rule? |
+
+**Break it**, one change at a time. Each result was observed at `b74fdb9`:
+
+| Part | Change | Run | Fails |
+| --- | --- | --- | --- |
+| 1 | Remove `\|\| self.smooth_frac >= 1.0` from `is_unchecked` | `./dev test zoom::tests` | Five tests, among them `a_higher_limit_shows_first_where_the_picture_changes` |
+| 2 | Let the arm for `keys.ctrl` always return `Self::ZoomOut` | `./dev test keys_change` | `keys_change_what_the_held_button_does` |
+| 3 | Set `ROOM_FOR` to 0 | `./dev test frame_pace` | `a_lower_rate_is_kept_until_there_is_room` |
+| 4 | In `end_gesture`, set `gesture_coasts` to `false` | `./dev test undo_step` | `a_zoom_is_one_undo_step_with_what_it_coasts` |
+| 5 | Remove `- step` from the start coordinate | `./dev test all_in_place` | `a_picture_that_starts_with_few_lines_ends_with_all_in_place` |
 
 For each part:
 
 1. Read the commit message and say what problem it solves before reading the code. `git show zoom-refinements:PATH` prints a file, and `git diff main...zoom-refinements -- PATH` shows its changes until the branch is merged. `git show HASH` works after that too.
 2. Read the tests before the implementation.
-3. Undo the change in a scratch copy and run its test, which must fail. For `c994769` that is `a_picture_that_starts_with_few_lines_ends_with_all_in_place`.
+3. Break it as the table says, or undo the change in a scratch copy, and run its test, which must fail.
 4. Write comments, each tied to a line: a question, a request or an approval. "I can't follow this" is a valid comment, since the [complexity rule](development.md#complexity-must-earn-its-place) requires code that can be followed.
 5. Have an agent answer them, and fix what turns out to be wrong.
 
-Skip the locale files and skim `tools.rs`. Merge the branch before the walkthrough of lesson 9, because it rewrites much of the scheduler.
+Skip the locale files, and skim `tools.rs` except for part 2. Merge the branch before the walkthrough of lesson 9, because it rewrites much of the scheduler.

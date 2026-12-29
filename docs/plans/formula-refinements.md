@@ -105,10 +105,10 @@ The property also holds for the fast Mandelbrot kernel with four lanes, which is
 
 ## Fragile spots in user formula orbits
 
-Neither is a bug today.
+The first isn't a bug today. The second became a small one with the zoom refinements.
 
 - **`compute_for_formula` returns `None` for two reasons (reported).** In [reference_orbit.rs](../../crates/xaos-core/src/fractal/deep/reference_orbit.rs) (line 444), `None` means cancelled or that `UserOrbit::new` could not build the formula. One caller unwraps it (`zoom/orbit_worker.rs`, line 460) and export would report "Render cancelled". Whether a formula has deep zoom is decided in `UserFormula::compile` with differences in both `z` and `c`, while `UserOrbit::new` builds programs with fewer differences. That is safe only while fewer differences can never make `TaylorProgram::build` fail. About 140,000 random frames in the review hit no panic, which supports it. Fix: either return a `Result` that tells the two apart, or add a test that for many formulas, deep zoom reported by `compile` implies that `UserOrbit::new` succeeds in both modes.
-- **A cancelled user formula orbit is left inconsistent (reported).** `UserOrbit::extend` in [user_orbit.rs](../../crates/xaos-core/src/fractal/deep/user_orbit.rs) (lines 240 to 243) sets the length on cancel and leaves `steps`, the cycle and the jump tables stale. Every caller drops a cancelled orbit. Fix: a comment at the return that says so, or clearing the stale parts. Don't rebuild them there.
+- **A cancelled user formula orbit is left inconsistent (reported).** `UserOrbit::extend` in [user_orbit.rs](../../crates/xaos-core/src/fractal/deep/user_orbit.rs) (lines 240 to 243) sets the length on cancel and leaves `steps`, the cycle and the jump tables stale. When this was written, every caller dropped a cancelled orbit. **Since `b2a40a6` that is no longer true:** a redraw that stops for a zoom keeps the longer orbit for the next frames. The [review of the zoom refinements](zoom-refinements.md#code-review-before-merging) found another jump table there than in a new orbit of the same length (ran, 2026-12-29). Nothing crashed, and lookups are checked. Frames should only be slower until the orbit worker replaces the orbit, but in theory a coefficient that was constant so far would still count as constant. Fix, about 10 lines: rebuild the tables before returning, as the built-in formulas do.
 
 ## One skip-table design
 

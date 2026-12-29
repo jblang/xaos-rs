@@ -1,7 +1,7 @@
 # Zoom refinements
 
 - **Date:** 2026-12-28
-- **Status:** Partially completed (the four reported problems are fixed on the branch `zoom-refinements`, and a [check on Windows and a decision](#open-work) remain)
+- **Status:** Partially completed (the four reported problems are fixed on the branch `zoom-refinements`. [Review findings, a check on Windows and a decision](#open-work) remain)
 - **Baseline commit:** `5fba696` on `main`
 - **Scope:** How the picture behaves while zooming and after it stops: whether it responds at once, which parts get sharp first, and whether it ends up complete. The speed of the formulas themselves is in the [formula refinements](formula-refinements.md).
 
@@ -11,6 +11,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 - [How to work from this plan](#how-to-work-from-this-plan)
 - [Overview](#overview)
+- [Code review before merging](#code-review-before-merging)
 - [Open work](#open-work)
 - [Zoom work in other plans](#zoom-work-in-other-plans)
 - [Finished](#finished)
@@ -55,12 +56,132 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [18. Inside colors mixed two iteration limits](#18-inside-colors-mixed-two-iteration-limits) | Fixed, confirmed by the maintainer on the Mac and on Linux |
 | [19. The frame rate of a zoom jumps](#19-the-frame-rate-of-a-zoom-jumps) | Fixed, confirmed by the maintainer on the Mac |
 
+## Code review before merging
+
+**Reviewed 2026-12-29** at `b74fdb9`, against `4e03ab5` on `main`. An agent wrote most of the branch, so two others that hadn't seen the reasons behind it reviewed the engine and the GUI. Findings 1–6 were then reproduced a second time with separate tests. Nothing was tried in the GUI, on Windows or in a browser for this review.
+
+**Result:** no crash, race or half-drawn picture shown as finished was found. Fix 1–6 before merging. 7 and 8 need a decision. Make each fix a commit of its own with a test, so that it can be read alone.
+
+| Finding | Kind | State |
+| --- | --- | --- |
+| [1. A picture can be redrawn forever after leaving perturbation](#finding-1-a-picture-can-be-redrawn-forever-after-leaving-perturbation) | Bug, older but now easier to hit | Open |
+| [2. Three outside colorings mix two iteration limits](#finding-2-three-outside-colorings-mix-two-iteration-limits) | Bug, older but now easier to hit | Open, needs an OK |
+| [3. Undo takes a change with the zoom](#finding-3-undo-takes-a-change-with-the-zoom) | Bug, new | Open |
+| [4. A turn of the wheel stops steering](#finding-4-a-turn-of-the-wheel-stops-steering) | Bug, new | Open |
+| [5. Colors cycle slowly after a heavy zoom](#finding-5-colors-cycle-slowly-after-a-heavy-zoom) | Bug, new | Open |
+| [6. A zoom goes on after the window loses focus](#finding-6-a-zoom-goes-on-after-the-window-loses-focus) | Bug, mostly older | Open, check on Windows |
+| [7. The temporary wheel setting is saved](#finding-7-the-temporary-wheel-setting-is-saved) | Decision | Open |
+| [8. A mark hidden in sample data](#finding-8-a-mark-hidden-in-sample-data) | Decision | Open |
+
+### Finding 1: A picture can be redrawn forever after leaving perturbation
+
+**Where:** `render_frame_cancellable` and `has_pending_work` in [zoom/mod.rs](../../crates/xaos-core/src/zoom/mod.rs), and [cooperative.rs](../../crates/xaos-core/src/zoom/cooperative.rs).
+
+**Problem:** the engine collects a finished reference orbit, and clears `prev_ref_exhausted` and `prev_orbit_degraded`, only while a view uses perturbation. If a zoom out crosses into plain `f64` while an orbit is still being calculated, nobody collects it. The engine then reports work forever. By reading the code, the processor stays busy and antialiasing never starts. In the browser, the whole picture may be drawn again each time.
+
+**Reproduced:** in a zoom out by 6% per frame, 6 of 40 runs never came to rest if the limit rose on the way, and none with a fixed limit. Jumping to a shallow view while an orbit was being calculated got stuck in 13 of 96 runs. That also happens on `main`, but there the automatic limit doesn't follow the picture.
+
+**Fix, about 6 lines:** in both places that skip the reference orbit, cancel the orbit worker and clear the two flags. With a trial fix, all of these runs came to rest.
+
+### Finding 2: Three outside colorings mix two iteration limits
+
+**Where:** `update_max_iterations_smooth` in [zoom/mod.rs](../../crates/xaos-core/src/zoom/mod.rs), and `smooth_log_position` and `is_reflected` in [transfer.rs](../../crates/xaos-core/src/palette/transfer.rs).
+
+**Problem:** `SmoothLog`, `BinaryDecomposition` and `Biomorphs` calculate colors from the limit. When it rises, points outside keep their old color, while new ones get another. This stays at rest. An export that finds another limit than the screen would also have other colors. This is [item 18](#18-inside-colors-mixed-two-iteration-limits) again, for the outside.
+
+**Reproduced:** after a rise from 500 to 4,000, 19,069 of 19,200 points had an old color with `SmoothLog`, 9,431 with `BinaryDecomposition` and 7,145 with `Biomorphs`. `Iter` and `Smooth` had none.
+
+**Suggested fix, about 5 lines and a changed tooltip:** switch the automatic limit off for these modes too, as the maintainer decided for the inside ones. The tooltip on Auto says "Incoloring needs a fixed iteration limit" in 29 languages and needs a more general text. The alternative, coloring everything again at each rise, makes the whole picture change color during a zoom. **Decide before merging,** because later the change would alter how saved scenes look.
+
+### Finding 3: Undo takes a change with the zoom
+
+**Where:** `step_frame` and `update_open_gesture` in [session.rs](../../crates/xaos-core/src/nav/session.rs).
+
+**Problem:** since [item 12](#12-a-zoom-takes-two-undo-steps), a zoom's undo step stays open while it coasts, for up to about 0.7 s. Each frame stores the whole state in it. Some settings close the step first, but others don't. So change the iterations, a filter or the color cycling right after a zoom, and one undo takes back both. 18 commands do this.
+
+**Reproduced:** with a filter switched on two frames after the release, one undo returned to the start. At rest, it takes back only the filter.
+
+**Fix, 10–15 lines:** while a zoom coasts, update only the viewport of its undo step. Then a new setting can't be forgotten.
+
+### Finding 4: A turn of the wheel stops steering
+
+**Where:** the call of `step_frame` at the end of `handle_input` in [tools.rs](../../crates/xaos-gui/src/gui/tools.rs).
+
+**Problem:** the place where the wheel last turned goes before the pointer, also while a button is held. One accidental notch during a zoom, and the zoom ignores the mouse until the button is pressed again. A wheel that spins freely makes that likely.
+
+**Reproduced:** in a held zoom that follows the mouse from one place to another, a single notch kept it at the first one.
+
+**Fix, 1–2 lines:** use the pointer while a button is held, as the comment on `wheel_focus` already says.
+
+### Finding 5: Colors cycle slowly after a heavy zoom
+
+**Where:** `StepClock` and `FramePace` in [frame_pace.rs](../../crates/xaos-gui/src/gui/frame_pace.rs), and their use in [app.rs](../../crates/xaos-gui/src/gui/app.rs).
+
+**Problem:** a zoom may settle for a new picture at every second or third refresh. Color cycling then takes steps at that rate too, but each one covers only 1/60 s, because the clock counts only a moving view as motion. By reading the code, nothing raises the rate again until the next lighter zoom.
+
+**Reproduced:** cycling ran at 0.50 of its speed with two refreshes and at 0.33 with three.
+
+**Fix, about 5 lines:** count cycling as motion, and hold steps back only while the view moves.
+
+**Fix in the same place, about 3 lines:** the pace is stored as a number of refreshes. If the display changes from 240 to 60 Hz during a slow zoom, a picture can stay for 200 ms, and it takes about 11 s to recover. Lower the number while the interval is too long.
+
+### Finding 6: A zoom goes on after the window loses focus
+
+**Where:** `handle_input` in [tools.rs](../../crates/xaos-gui/src/gui/tools.rs).
+
+**Problem:** if the release of a button never arrives, the action goes on. `egui` forgets keys when the window loses focus, but not buttons. By reading `winit`, that can happen on Windows with Alt+Tab.
+
+**Reproduced** with artificial events: 5 s after the window lost focus, it was still zooming in.
+
+**Fix, 5–10 lines:** end the held action when the window loses focus.
+
+**Check on Windows (maintainer):** hold the left button, press Alt+Tab, release the button over the other window and return. Try it before the fix as well, to learn whether it happens.
+
+### Finding 7: The temporary wheel setting is saved
+
+`wheel_step` is written to `config.toml` with every other preference, even if nobody touched it, and its default depends on the platform. So a better default won't reach anyone who has saved preferences, and a file copied from a Mac makes the wheel very slow on Windows. Unknown keys are ignored, so removing it later is harmless.
+
+**Suggestion:** decide item 11 before merging. If it needs more time, write the key only if it differs from the default (about 3 lines).
+
+### Finding 8: A mark hidden in sample data
+
+`FractalSample` has no field for "still to be checked". A `smooth_frac` outside 0 to 1 means it (`is_unchecked` in [palette/mod.rs](../../crates/xaos-core/src/palette/mod.rs)). It keeps a sample at 8 bytes and moves along with it in a zoom. But the compiler can't remind a reader of the rule, and a kernel that returned 1.0 or more would keep the refinement running forever.
+
+The review found no reader that goes wrong: palettes, filters, antialiasing, autopilot, boundary tracing, keyframes and exports are fine. About 33,700 random shallow sequences of zooms and interruptions left no mark behind.
+
+**Suggestion:** keep it, and add a `debug_assert!` where the refinement stores a result. This is the part of the design that is hardest to change later, so it is the first one for the maintainer to read.
+
+### Moved to other plans
+
+- [Loose end 35](loose-ends.md#35-the-search-for-the-iteration-limit-can-flip-and-cant-be-stopped): the search for the limit can flip between two values and can't be stopped.
+- [Loose end 36](loose-ends.md#36-zooms-are-slow-on-displays-below-60-hz): zooms are slow on displays below 60 Hz.
+- [Loose end 21](loose-ends.md#21-loading-a-url-resets-the-navigation-preferences): undo also reverts the wheel preferences.
+- [Formula refinements](formula-refinements.md#fragile-spots-in-user-formula-orbits): an interrupted orbit of a user formula keeps old tables.
+
+### What the maintainer reads before merging
+
+The maintainer's review of these parts decides whether the branch is merged. All five need only [lessons 1–4](../learning-plan.md#lessons), and each is short. The [learning plan](../learning-plan.md#reviewing-the-zoom-refinements) has the places, questions and experiments.
+
+| Part | After lesson | Why the maintainer should judge it | Approved | Comments |
+| --- | --- | --- | --- | --- |
+| 1. The mark for unchecked points | 2 | Finding 8. Hard to change later | | |
+| 2. What buttons and keys do | 4 | It should say what the maintainer asked for | | |
+| 3. Frame pacing | 4 | It decides how a zoom feels. Contains finding 5 | | |
+| 4. Undo while a zoom coasts | 4 | A small rule with a real gap, finding 3 | | |
+| 5. Lines at the left and top edge | 4 | A deliberate difference from XaoS | | |
+
+If time gets short, 1 and 5 matter most: they are the decisions about design and about XaoS. Enter a comment for whatever is unclear. That counts as a review comment too, and the agent has to answer it.
+
+**Not expected before merging:** the scheduler, the refinement, interrupted redraws and the search for the limit. They need lessons 6–11. Until then, they rest on their tests, the independent review above and what the maintainer and co-maintainer saw in the GUI. The learning plan has them as parts 6–9, for after the merge.
+
 ## Open work
 
 **Left before this plan can close:**
 
 1. **Windows:** the maintainer wants to test there first. Check the frame pacing (item 19), the wheel in both modes and its default of 3% (item 11), and one undo per zoom (item 12).
-2. **Wheel settings:** the maintainer decides what replaces the temporary slider (item 11).
+2. **Wheel settings:** the maintainer decides what replaces the temporary slider (item 11, finding 7).
+3. **Code review:** fix findings 1–6 and decide 2, 7 and 8. Do that before the check on Windows, so that it covers the final code.
+4. **The maintainer's review** of [five parts](#what-the-maintainer-reads-before-merging).
 
 The co-maintainer's answers on items 10, 11 and 13 are welcome but don't hold up the plan. **Checked in the browser by the maintainer, 2026-12-28:** it runs pretty well for a single thread and no worse than before, but struggles a lot in the place of item 17. Builds and measurements ran on the same computer for part of that time, so it may have looked slower than it is. That isn't a blocker. What is left there moved to the [browser plan](browser-platform.md#zooming).
 

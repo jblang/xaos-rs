@@ -5,7 +5,7 @@
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md). Items 28–31 became the [zoom refinements](zoom-refinements.md), from which 32–34 came on 2026-12-28.
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md). Items 28–31 became the [zoom refinements](zoom-refinements.md), from which 32–34 came on 2026-12-28, and 35 and 36 with their review on 2026-12-29.
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -39,6 +39,8 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [32](#32-some-points-stay-inside-although-they-escape) | Some points stay inside although they escape | Bug | Measured, cause unknown |
 | [33](#33-distance-estimation-is-refined-point-by-point) | Distance estimation is refined point by point | Speed | Idea |
 | [34](#34-an-interrupted-redraw-starts-over) | An interrupted redraw starts over | Speed | Measured |
+| [35](#35-the-search-for-the-iteration-limit-can-flip-and-cant-be-stopped) | The search for the iteration limit can flip and can't be stopped | Bug | Flips reproduced |
+| [36](#36-zooms-are-slow-on-displays-below-60-hz) | Zooms are slow on displays below 60 Hz | Bug | Reproduced with a simulated clock |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -240,6 +242,8 @@ Two tests in [tiled.rs](../../crates/xaos-headless/src/export/tiled.rs) (lines 5
 
 `NavigationSettings` (left-drag panning, fixed-step zoom and its factor) is part of `SessionState`, and position URLs don't contain it. Pasting a URL or opening a bookmark calls `restore_state_with_history` with a state decoded on top of `SessionState::default()` (`app.rs`, `bookmarks_section.rs` and `view_section.rs` in the desktop crate), so the preferences return to their defaults until the preferences dialog pushes the saved values again. Undo also restores old values of them, because `same_snapshot` compares them. Opening a XaoS file already works around this in `files.rs` (line 156).
 
+**Seen in the [review of the zoom refinements](zoom-refinements.md#code-review-before-merging), 2026-12-29:** turn on "Zoom follows the mouse wheel", zoom and undo. The preference is off again, while the settings file can still say that it is on. A test confirmed it.
+
 **Suggested fix:** move `NavigationSettings` out of `SessionState` into the controller. Preferences are never part of a scene. Then remove the workaround in `files.rs`.
 
 ## 22. The pointer ignores the pseudo-3D tilt
@@ -326,3 +330,23 @@ A redraw that stops for a zoom loses what it calculated. In a slow view, the pic
 **Idea, not tried:** keep the old picture, mark all its lines as needing calculation, and replace them in slices in the [order of importance](../algorithms.md#importance-order-in-frames-with-a-deadline). An interruption would then lose nothing. It also gives up boundary tracing, which makes full pictures faster, so measure what that costs.
 
 **Measured again on 2026-12-28,** after deep pictures were no longer drawn three times: zooming in with short pauses, it took about 0.25 s in 11 of 20 runs, and 1.3–3.0 s in the other 9. The fix for shifted lines of the same day made no difference (4 of 8 without it, 5 of 12 with it).
+
+## 35. The search for the iteration limit can flip and can't be stopped
+
+*From the [review of the zoom refinements](zoom-refinements.md#code-review-before-merging), 2026-12-29.*
+
+**It flips:** in an almost black view, few points may escape, all of them late. `find_iteration_limit` in [zoom/mod.rs](../../crates/xaos-core/src/zoom/mod.rs) then halves the limit, because so few are late. Now everything is black, and one escaping point is enough to double it again. Repeated in a view that stood still, the search flipped in 87 of 2,800 views near places where bulbs touch, for example between 4,000 and 8,000. In the GUI it runs once per zoom by a factor of 1.25, so it can only flicker and waste work.
+
+**Suggested fix, about 3 lines:** halve only if no point is late, or if some point escapes below half the limit. With a trial fix, none of the 2,800 views flipped.
+
+**It can't be stopped:** the search has no [`Stop`](../../crates/xaos-core/src/zoom/mod.rs), so a new view has to wait for it. That took at most 5 ms in most cases measured, but 190 ms in a deep black view with a cap of 2,000,000, which a scene can set. Adding the parameter is easiest while there are only two callers.
+
+**A rule to state in the code:** after an interrupted redraw, `x_plan` and `y_plan` describe the view that was given up, not the picture. Only the caller's check of `gave_way` keeps the search from using them.
+
+## 36. Zooms are slow on displays below 60 Hz
+
+*From the [review of the zoom refinements](zoom-refinements.md#code-review-before-merging), 2026-12-29.*
+
+`StepClock` in [frame_pace.rs](../../crates/xaos-gui/src/gui/frame_pace.rs) never takes a refresh for longer than 1/60 s. With a simulated clock, a zoom at 50 Hz ran at 0.83 of its speed. If the interface draws at 30 Hz, as over some HDMI cables or perhaps a remote desktop, a slow zoom would show 10 pictures per second instead of 20, because the clock counts refreshes and not time.
+
+**First step:** measure a held zoom at 50 Hz, then allow longer refreshes without mistaking a slow interface for a slow display.
