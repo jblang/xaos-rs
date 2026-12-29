@@ -76,11 +76,29 @@ flowchart TD
 Each step leaves a working browser GUI. The first three make it complete and public. The fourth makes it faster, and the maintainer's [first complaint](#polish) is speed, so consider doing it first. The [polish](#polish) and [checks](#checks-to-pick-up) below go along with whichever step touches the same part.
 
 1. **Saving and sharing:** keep settings and bookmarks across reloads, open and save files, sync the position with the page address, support the clipboard, and read and write PNG scenes. `UserConfig` and [png_io.rs](../../crates/xaos-headless/src/export/png_io.rs) currently work through file paths, so separate their data handling from file access. **Done when** settings survive a reload, and scenes, PNGs and links work both ways between desktop and browser, including at deep zooms.
-2. **Scripts and tutorials:** use the browser's own JavaScript engine through native bindings, which the maintainer chose over Boa on 2026-12-26. It adds almost nothing to the download, and the [canvas package](embeddable-canvas.md#design) shares the bindings. Build the [prototype of the sandbox](#isolating-scripts) first, then replace the stub in [scripting/mod.rs](../../crates/xaos-headless/src/scripting/mod.rs). **Done when** the bundled tutorials play, pause and seek as on desktop, and an endless loop can be stopped.
+2. **Scripts and tutorials:** use the browser's own JavaScript engine through native bindings, which the maintainer chose over Boa on 2026-12-26. It adds almost nothing to the download, and the [canvas package](embeddable-canvas.md#design) shares the bindings. Build the [prototype of the sandbox](#isolating-scripts) first, then replace the stub in [scripting/mod.rs](../../crates/xaos-headless/src/scripting/mod.rs). **Done when** the bundled tutorials play, pause and seek as on desktop, and an endless loop can be stopped. Captions use the [shared renderer](translations.md#one-renderer-for-captions), which needs fonts to download.
 3. **Publishing:** test current Chrome, Firefox and Safari, publish from CI to a static host, and [point shared links at it](#shared-links). Prefer a host that can send COOP and COEP headers, which shared-memory threads need. **Done when** the public page works in all three browsers and opens links copied on desktop.
 4. **Speed:** move rendering to a worker so slow frames don't block the interface, then use several cores where the headers allow it, with a serial fallback. Check the toolchain first, because WASM threads have needed nightly Rust and this project builds on stable. Profile the result, confirm that the main loops use SIMD, and decide whether WebGPU display and a smaller download are worth pursuing. The download was 3.014 MB compressed on 2026-12-23, of which the [formula speed work](complete/user-formula-compiler.md#phase-2-speed) added about 45 KB. **Done when** images match the serial renderer and the measurements are recorded here.
 
-Large tiled stills, animation and video export stay on desktop.
+### What the desktop still has more
+
+The maintainer's goal, stated on 2026-12-29, is that the browser GUI can do everything the desktop GUI can, with `egui`. Read in the code and the [browser page](../../crates/xaos-web/README.md) that day:
+
+| Missing in the browser | Where it is planned |
+| --- | --- |
+| Settings, bookmarks and saved formulas that outlast the session | Step 1 |
+| Opening and saving positions, PNGs and palettes | Step 1. Dropping `.xaos` and palette files works |
+| Copy and paste of coordinates and links, and a page address that follows the view | Step 1 |
+| Scripts, tutorials, recording and the JavaScript console | Step 2 |
+| Speed, and the picture in full pixel density | Step 4 and [polish](#polish) |
+| Image export at any size | Step 1 for the current picture. Larger ones after step 4, so that they don't freeze the page |
+| Animation export | After steps 2 and 4. See below |
+| 28 of the 29 languages | [Translation plan](translations.md#1-translate-the-remaining-english-text). Needs fonts to download |
+| Fullscreen | Not planned yet. Browsers offer it to pages, so it should be small |
+
+**Changed by this goal:** large images, animations and other languages were meant to stay on the desktop.
+
+**Different by nature:** a page has no Quit command and no Mac menu bar, and the browser keeps some shortcuts for itself. `ffmpeg` can't be started from a page, so MP4 export needs another way, or the browser offers only the single frames. Look into what browsers can encode themselves before promising video.
 
 ### Isolating scripts
 
@@ -118,7 +136,7 @@ A worker alone isn't enough, because it could still use the network and the site
 **Read in code, not tried** (the first three were loose end 10):
 
 - **Copying a bookmark's link always fails:** the bookmark menu in [bookmarks_section.rs](../../crates/xaos-gui/src/gui/inspector/bookmarks_section.rs) offers **Copy Position URL**. Hide it until step 1 supports the clipboard.
-- **Examples and bookmarks slow down navigation:** [xaos-web](../../crates/xaos-web/src/lib.rs) enables dynamic resolution only in the starting state, and loading either one turns it off. Consider making it a browser preference.
+- **Examples and bookmarks slow down navigation:** [xaos-web](../../crates/xaos-web/src/lib.rs) enables dynamic resolution only in the starting state, and loading either one turns it off. The effect [will be removed](ui-refinements.md#7-remove-dynamic-resolution), which settles this.
 - **Browser shortcuts may win:** check whether `Cmd/Ctrl+R` reloads the page, and whether `Cmd/Ctrl+1` to `8` switch browser tabs instead of Inspector tabs.
 - **A crash isn't recovered:** the desktop GUI reports a crash while drawing and carries on, which WebAssembly can't do because it can't catch panics. Check what the page shows, and that it offers a reload.
 - **The Julia Explorer may freeze the page** with a slow user formula, by a rough estimate for about 0.5 s per mouse movement. See [loose end 17](loose-ends.md#17-the-julia-explorer-preview-can-freeze-the-interface).
@@ -135,7 +153,7 @@ A worker alone isn't enough, because it could still use the network and the site
 
 ### Outside this plan
 
-Mobile gestures and compact touch layouts belong to the [mobile plan](mobile-touch-platform.md); user-defined formulas belong to the [formula compiler plan](complete/user-formula-compiler.md), and opening formula files to the [formula file plan](formula-file-compatibility.md). The browser interface stays in English for now, because the translation feature is a desktop build option.
+Mobile gestures and compact touch layouts belong to the [mobile plan](mobile-touch-platform.md); user-defined formulas belong to the [formula compiler plan](complete/user-formula-compiler.md), and opening formula files to the [formula file plan](formula-file-compatibility.md). The browser interface is in English for now, because the translation feature is a desktop build option. Translations are part of [matching the desktop](#what-the-desktop-still-has-more).
 
 ## Testing and verification
 

@@ -14,7 +14,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [3](#3-startup-config-notice-has-not-been-seen-in-the-app) | Startup config notice has not been seen in the app | Manual check | Automated tests only |
 | [4](#4-ci-follow-ups) | CI follow-ups | Tooling | macOS jobs never ran |
 | [5](#5-formatting-has-drifted) | Formatting has drifted | Tooling | 71 of 110 Rust files differ |
-| [6](#6-some-messages-are-english-only) | Some messages are English-only | Localization | 44 literal toast calls |
+| [6](#6-some-messages-are-english-only) | Some messages are English-only | Localization | Moved to the translation plan |
 | [7](#7-shared-links-point-to-upstreams-site) | Shared links point to upstream's site | Product decision | Moved to the browser plan |
 | [8](#8-some-shortcuts-dont-reach-the-gui) | Some shortcuts don't reach the GUI | Bug | Fixed 2026-12-26, not tried on Linux or Windows |
 | [9](#9-settled-retries-trace-formulas-that-boundary-tracing-excludes) | Settled retries trace formulas that boundary tracing excludes | Bug | Fixed 2026-12-26 |
@@ -103,11 +103,7 @@ At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.githu
 
 ## 6. Some messages are English-only
 
-[app.rs](../../crates/xaos-gui/src/gui/app.rs) has 44 toast calls with literal English text, such as "Undo" and "Save failed". They bypass `Localizer`, while the rest of the GUI supports 29 languages. Some errors passed through from lower layers are also English.
-
-**Suggested fix:** Reuse existing keys where they fit, such as `prefs-save-failed-toast`. Add the rest to every locale, because the i18n tests require matching keys. Leave detailed error text in English and translate the sentence around it.
-
-**Also unreviewed:** all 29 translations were written by machine, and no native speaker has read any of them. Ask people who read a language to look over its file in [locales](../../crates/xaos-headless/locales). Hungarian is a likely first, since a XaoS maintainer reads it. Record each language here once it has been read.
+**Moved 2026-12-29** to the [translation plan](translations.md#1-translate-the-remaining-english-text), with the checks by native speakers.
 
 ## 7. Shared links point to upstream's site
 

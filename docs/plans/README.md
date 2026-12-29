@@ -44,6 +44,10 @@ Unfinished plans live in this directory. Finished ones move to `complete/` and s
 | --- | --- | --- | --- |
 | [Loose ends](loose-ends.md) | Open | Small fixes that belong to no feature plan | None |
 | [Repository review and next steps](repository-review-and-next-steps.md) | Open | Open review findings and the order of work the maintainer chose on 2026-12-23 | None |
+| [UI refinements](ui-refinements.md) | Planned | Number keys for formulas, resetting a formula, one place for settings, and menus that follow each platform and bring back items of XaoS | None |
+| [CI and releases](ci-and-releases.md) | Planned | Programs to download for macOS, Windows and Linux, built by CI for merges and tags | None |
+| [Documentation site](documentation-site.md) | Planned | The documents as a website, probably with mdBook, opened from the Help menu, a review of the diagrams, and an overview and guides for contributors | None |
+| [Translations](translations.md) | Planned | Text that is still English, checks by people who speak the languages, right-to-left text, and a tool and format for translators | None |
 | [Supply chain and dependencies](supply-chain-and-dependencies.md) | Partially completed | Automatic checks for problems in outside crates, dependencies to drop, the `egui` upgrade and a routine for updates | None |
 | [Development tasks in Rust](cargo-xtask.md) | Planned | Replace the Python task runner with `cargo xtask`, and setup scripts for each platform | None |
 | [Mathematics review](mathematics-review.md) | Planned | Questions about the mathematics in the algorithm guide, for a mathematician to review without reading code | None |
