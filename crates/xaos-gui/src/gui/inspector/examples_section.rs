@@ -20,12 +20,14 @@
 
 use std::sync::{Arc, Mutex};
 
-use egui::{TextEdit, Vec2};
+use egui::TextEdit;
 use xaos_core::nav::SessionController;
 use xaos_core::scene::SceneFile;
 
 use super::export_section::{ScriptUiAction, ScriptUiState};
-use super::scene_gallery::{gallery_layout, thumbnail_card, SceneThumbnails};
+use super::scene_gallery::{
+    card_width, scene_card, thumbnail_size, SceneThumbnails, CARD_SPACING, COLUMNS,
+};
 use xaos_headless::bundled_assets::BUNDLED_EXAMPLES;
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
 
@@ -99,21 +101,22 @@ impl InspectorSection for ExamplesInspectorSection {
             })
             .map(|(index, _)| index)
             .collect();
-        let (columns, card_width) = gallery_layout(ui);
+        let width = card_width(ui);
+        let size = thumbnail_size(ui, width);
         let mut visible = Vec::new();
         egui::Grid::new("examples_gallery_grid")
-            .num_columns(columns)
-            .spacing(Vec2::new(6.0, 6.0))
+            .num_columns(COLUMNS)
+            .spacing(CARD_SPACING)
             .show(ui, |ui| {
                 for (position, &index) in filtered.iter().enumerate() {
                     let ex = &BUNDLED_EXAMPLES[index];
-                    let response = thumbnail_card(
+                    let response = scene_card(
                         ui,
                         &self.thumbnails,
                         ex.id,
                         ex.title,
                         ex.category,
-                        card_width,
+                        width,
                     );
                     if ui.is_rect_visible(response.rect) {
                         visible.push(index);
@@ -124,14 +127,14 @@ impl InspectorSection for ExamplesInspectorSection {
                             json: ex.content.to_string(),
                         });
                     }
-                    if (position + 1) % columns == 0 {
+                    if (position + 1) % COLUMNS == 0 {
                         ui.end_row();
                     }
                 }
             });
         for index in visible {
             let ex = &BUNDLED_EXAMPLES[index];
-            self.thumbnails.request(ui.ctx(), ex.id, || {
+            self.thumbnails.request(ui.ctx(), ex.id, size, || {
                 SceneFile::from_json(ex.content).map(|scene| scene.state)
             });
         }
@@ -148,9 +151,8 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
-    use super::super::scene_gallery::{THUMB_H, THUMB_W};
     use xaos_headless::i18n::Localizer;
-    use egui::{Pos2, Rect};
+    use egui::{Pos2, Rect, Vec2};
 
     fn show_gallery(
         ctx: &egui::Context,
@@ -201,7 +203,8 @@ mod tests {
                     for (texture_id, delta) in changed {
                         if texture_id == texture.id() {
                             let egui::ImageData::Color(image) = &delta.image;
-                            assert_eq!(image.resolution(), [THUMB_W, THUMB_H]);
+                            let [width, height] = image.resolution();
+                            assert!(width > 100 && width * 3 / 4 == height, "{width} x {height}");
                             pixels = image.pixels().to_vec();
                         }
                     }

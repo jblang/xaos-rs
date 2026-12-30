@@ -246,7 +246,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | [gui/inspector/effects_stack.rs](../crates/xaos-gui/src/gui/inspector/effects_stack.rs) | All filter controls, including rotation and antialiasing. |
 | [gui/inspector/history_section.rs](../crates/xaos-gui/src/gui/inspector/history_section.rs) | Undo/redo history list in the Position tab. |
 | [gui/inspector/bookmarks_section.rs](../crates/xaos-gui/src/gui/inspector/bookmarks_section.rs) | Saved-location thumbnail gallery, bookmark persistence, and position URL sharing. |
-| [gui/inspector/scene_gallery.rs](../crates/xaos-gui/src/gui/inspector/scene_gallery.rs) | Shared borderless cards, thumbnail cache and background thumbnail `RenderWorker` for Examples and Bookmarks. |
+| [gui/inspector/scene_gallery.rs](../crates/xaos-gui/src/gui/inspector/scene_gallery.rs) | The cards of all galleries, thumbnails of scenes from a background `RenderWorker`, and `ChoiceGallery`, which shows the active formula with each plane or coloring mode. |
 | [gui/inspector/examples_section.rs](../crates/xaos-gui/src/gui/inspector/examples_section.rs) | Searchable gallery of bundled scenes. |
 | [gui/inspector/export_section.rs](../crates/xaos-gui/src/gui/inspector/export_section.rs) | JavaScript session recorder, script controls, and background offline image/animation export settings. |
 | [gui/inspector/export_crop.rs](../crates/xaos-gui/src/gui/inspector/export_crop.rs) | Previews export framing on the GUI canvas. |

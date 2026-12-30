@@ -7,6 +7,7 @@ Each entry describes the feature as it works today. Where a later change reshape
 ## 2026-12-30
 
 - **Icons:** the Inspector tabs, the HUD and common buttons have icons, which look the same on every system. The pause button is no longer an empty box.
+- **Previews of planes and coloring modes:** cards show the active formula with each choice, like the formula gallery.
 
 ## 2026-12-29
 

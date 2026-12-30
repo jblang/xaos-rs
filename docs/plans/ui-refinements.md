@@ -20,6 +20,7 @@ Most items come from a chat on 2026-12-28 and 29 with Zoltán Kovács, the co-ma
 | [6](#6-the-end-of-the-zoom-has-no-explanation) | The end of the zoom has no explanation | Missing message | Implemented without having been discussed |
 | [7](#7-remove-dynamic-resolution) | Remove dynamic resolution | Removal | Done 2026-12-29 |
 | [8](#8-icons) | Icons | Design | Implemented |
+| [9](#9-previews-of-planes-and-coloring-modes) | Previews of planes and coloring modes | Design | Implemented |
 
 **Checked automatically on 2026-12-29, on a Mac:** all tests of the workspace, `./dev lint`, `./dev docs`, `./dev web-check` and `./dev web-build`. The program also starts and keeps running with the native menu. Nothing was built on Windows or Linux.
 
@@ -292,6 +293,18 @@ Pause and Stop Script need a place on the Mac too, perhaps in View as today.
 
 **Tried by the maintainer on 2026-12-30:** the icons, the HUD and the sizes in the window, with changes after each look. Not tried as far as reported: the browser, Windows and Linux.
 
+## 9. Previews of planes and coloring modes
+
+**Problem:** planes were a list of names, and coloring modes four menus. Names such as `iter+real` say little. The maintainer's wishlist for XaoS had this too.
+
+**Implemented 2026-12-30:** cards like those of the formulas, for the planes, the outside and inside coloring, and both true-color modes. `ChoiceGallery` in [scene_gallery.rs](../../crates/xaos-gui/src/gui/inspector/scene_gallery.rs) draws them.
+
+- **They show the start view of the active formula** in the default palette, as the formula gallery does. The current view would have to be drawn again after every zoom, and often has no inside to color.
+- **Cost:** 31 pictures of 324×243 pixels took 0.12 seconds together on the maintainer's Mac, for the Mandelbrot set, in a release build. A background thread draws only the cards in sight, one after the other.
+- **All galleries share one card,** so the thumbnails of examples and bookmarks now fill the width too. They were 96×72 before.
+- **Each gallery shows two whole rows,** the one of the formulas too, and scrolls by itself. In a low window it shows one (`a_gallery_shows_two_whole_rows_or_one_in_a_low_window`). Half the height of the Inspector was tried first. It cut rows off, and `egui` squeezed galleries further down in a tab to less than a row, because it gives a nested scroll area only the space left in the window.
+- `every_plane_and_coloring_has_its_own_picture` checks that no two pictures of a gallery are the same.
+
 ## Ideas from XaoS's wishlist
 
 The maintainer's wishlist in the [Developer's Guide](https://github.com/xaos-project/XaoS/wiki/Developer's-Guide#future-plans-7) of XaoS was compared with the code on 2026-12-29. None of the ideas below has been decided.
@@ -302,7 +315,6 @@ The maintainer's wishlist in the [Developer's Guide](https://github.com/xaos-pro
 | --- | --- | --- |
 | Favorite palettes | Three presets, and files to save and load. A bookmark keeps a palette only together with its place | Keep named palettes beside the bookmarks and formulas in `UserConfig`, and show them under the presets. [Saved formulas](complete/user-formula-follow-ups.md) are the model. The best of these ideas, because a random palette that one likes is easily lost |
 | Shortcuts of one's own | Fixed in [commands.rs](../../crates/xaos-gui/src/commands.rs) | Every command has an ID, and the registry already refuses duplicates. Needs an editor, storage and a way back to the defaults. Do it after [item 1](#1-number-keys-choose-a-formula) and the [settings tab](#3-settings-are-in-three-places) |
-| Thumbnails for coloring modes | Formulas have thumbnails and palettes a strip of colors. Coloring modes are lists of names such as `iter+real` | Draw the current view small in each mode. The names say little, so this helps beginners most. Measure the cost, because some modes need extra data for each pixel |
 | GIMP gradients (`.ggr`) | Not read. GIMP and Fractint palettes are [loose end 24](loose-ends.md#24-palette-files-of-xaos-gimp-and-fractint-dont-load) | A gradient has stops, so it could fit the gradient editor better than a list of colors. Look up the format, and decide together with that loose end |
 | Animations from blocks, like Scratch or Blockly | Recording and JavaScript. A [timeline](log-polar-cinema-and-timeline.md#part-b-bidirectional-keyframe-dope-sheet--js-synchronizer) is planned | Blockly is a JavaScript library, so it fits a web page around the [canvas package](embeddable-canvas.md) and not `egui`. Interesting for schools, but large. Decide after the timeline |
 

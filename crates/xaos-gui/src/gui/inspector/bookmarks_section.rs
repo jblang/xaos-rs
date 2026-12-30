@@ -20,13 +20,15 @@
 
 use std::sync::{Arc, Mutex};
 
-use egui::{Color32, RichText, TextEdit, Vec2};
+use egui::{Color32, RichText, TextEdit};
 use xaos_core::nav::{
     decode_position_url, encode_position_url, Bookmark, SessionController, UserConfig,
 };
 
 use super::saved_formulas::SavedFormulas;
-use super::scene_gallery::{gallery_layout, thumbnail_card, SceneThumbnails};
+use super::scene_gallery::{
+    card_width, scene_card, thumbnail_size, SceneThumbnails, CARD_SPACING, COLUMNS,
+};
 use crate::gui::hud::format_magnification;
 use crate::gui::icons::{self, IconButton};
 use crate::gui::platform;
@@ -170,21 +172,22 @@ impl InspectorSection for BookmarksInspectorSection {
             .map(|bm| bm.url.as_str())
             .collect();
         self.thumbnails.retain(|key| keys.contains(key));
-        let (columns, card_width) = gallery_layout(ui);
+        let width = card_width(ui);
+        let size = thumbnail_size(ui, width);
         let mut visible = Vec::new();
         egui::Grid::new("bookmarks_gallery_grid")
-            .num_columns(columns)
-            .spacing(Vec2::new(6.0, 6.0))
+            .num_columns(COLUMNS)
+            .spacing(CARD_SPACING)
             .show(ui, |ui| {
                 for (idx, bm) in bookmarks_snapshot.iter().enumerate() {
                     let subtitle = format!("{} · {}", bm.formula_label, bm.zoom_label);
-                    let response = thumbnail_card(
+                    let response = scene_card(
                         ui,
                         &self.thumbnails,
                         &bm.url,
                         &bm.name,
                         &subtitle,
-                        card_width,
+                        width,
                     );
                     if ui.is_rect_visible(response.rect) {
                         visible.push(idx);
@@ -208,7 +211,7 @@ impl InspectorSection for BookmarksInspectorSection {
                             ui.close();
                         }
                     });
-                    if (idx + 1) % columns == 0 {
+                    if (idx + 1) % COLUMNS == 0 {
                         ui.end_row();
                     }
                 }
@@ -216,7 +219,7 @@ impl InspectorSection for BookmarksInspectorSection {
         for idx in visible {
             let bm = &bookmarks_snapshot[idx];
             self.thumbnails
-                .request(ui.ctx(), &bm.url, || decode_position_url(&bm.url));
+                .request(ui.ctx(), &bm.url, size, || decode_position_url(&bm.url));
         }
 
         if let Some(bm) = load_bm {
@@ -271,6 +274,7 @@ impl InspectorSection for BookmarksInspectorSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::Vec2;
     use std::time::{Duration, Instant};
 
     fn show_bookmarks(

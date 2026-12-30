@@ -6,10 +6,10 @@ See the [README](../README.md) for the first launch and basic controls. Run the 
 
 | Area | What you can do |
 | --- | --- |
-| Fractal | Choose among [32 formulas](formulas.md) or [write your own](#write-your-own-formula), switch between parameter and Julia views, select a complex-plane transform, and inspect orbits. Use the live Julia Explorer in picture-in-picture or split view. |
+| Fractal | Choose among [32 formulas](formulas.md) or [write your own](#write-your-own-formula), switch between parameter and Julia views, select a complex-plane transform from previews, and inspect orbits. Use the live Julia Explorer in picture-in-picture or split view. |
 | Calculation | Adjust iterations, bailout, periodicity, solid guessing, and perturbation settings; inspect engine telemetry. |
 | Position | Edit coordinates, navigate history, and configure automatic navigation. |
-| Color | Choose coloring modes and palette presets, edit gradient stops, generate seeded palettes, import/export palettes, and animate colors with live cycling. |
+| Color | Choose coloring modes from previews, choose palette presets, edit gradient stops, generate seeded palettes, import/export palettes, and animate colors with live cycling. |
 | Filters | Enable rotation, antialiasing, edge detection, embossing, pseudo-3D, stereograms, motion blur, and starfield effects. |
 | Examples | Browse rendered thumbnails, filter by title or author, and load bundled example scenes. |
 | Bookmarks | Save the current position and browse saved locations as thumbnail cards. Click to load; right-click to copy the position URL or remove a bookmark. |

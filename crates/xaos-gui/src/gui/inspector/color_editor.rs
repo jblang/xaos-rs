@@ -36,6 +36,7 @@ use xaos_core::palette::{
 use xaos_core::palette::{export_palette_toml, export_xaos_31_stops};
 
 use super::anchor;
+use super::scene_gallery::ChoiceGallery;
 use crate::gui::hud::sample_palette_swatch;
 use crate::gui::icons::{self, IconButton};
 use crate::gui::registry::{
@@ -88,6 +89,7 @@ pub struct ColorEditorSection {
     dragging_stop: Option<usize>,
     seed_draft: u32,
     algo_draft: PaletteAlgorithm,
+    colorings: ChoiceGallery,
     #[cfg(not(target_arch = "wasm32"))]
     io_status: Option<(String, bool)>,
 }
@@ -99,10 +101,21 @@ impl Default for ColorEditorSection {
             dragging_stop: None,
             seed_draft: 1,
             algo_draft: PaletteAlgorithm::OklchHarmonic,
+            colorings: ChoiceGallery::default(),
             #[cfg(not(target_arch = "wasm32"))]
             io_status: None,
         }
     }
+}
+
+/// The heading of a gallery with the name of the active choice, which may be out of sight.
+fn show_choice(ui: &mut egui::Ui, heading: &str, active: &str) -> egui::Response {
+    ui.horizontal_wrapped(|ui| {
+        let label = ui.label(RichText::new(heading).strong());
+        ui.label(active);
+        label
+    })
+    .inner
 }
 
 impl ColorEditorSection {
@@ -768,69 +781,53 @@ impl InspectorSection for ColorEditorSection {
         }
 
         ui.add_space(4.0);
-        let mut selected_out = coloring.out_mode;
-        ui.horizontal(|ui| {
-            let label = ui.label(loc.text_or("color-outcoloring", "Outside Coloring"));
-            anchor::mark_part(ui, InspectorPart::OutsideColoring, &label);
-            egui::ComboBox::from_id_salt("out_color_mode")
-                .selected_text(selected_out.display_name())
-                .show_ui(ui, |ui| {
-                    for mode in OutColorMode::ALL {
-                        ui.selectable_value(&mut selected_out, mode, mode.display_name());
-                    }
-                });
-        });
-        if selected_out != coloring.out_mode {
-            session.set_out_color_mode(selected_out);
-        }
+        self.colorings.update(ui.ctx(), &session.state().formula);
+        let true_color = TrueColorMode::ALL.map(|mode| (mode, mode.display_name()));
 
-        if selected_out == OutColorMode::TrueColor {
-            let mut selected_otc = coloring.out_tcolor;
-            ui.horizontal(|ui| {
-                ui.label(loc.text_or("color-out-truecolor", "Out Truecolor"));
-                egui::ComboBox::from_id_salt("out_tcolor_mode")
-                    .selected_text(selected_otc.display_name())
-                    .show_ui(ui, |ui| {
-                        for mode in TrueColorMode::ALL {
-                            ui.selectable_value(&mut selected_otc, mode, mode.display_name());
-                        }
-                    });
-            });
-            if selected_otc != coloring.out_tcolor {
-                session.set_out_tcolor_mode(selected_otc);
+        let heading = loc.text_or("color-outcoloring", "Outside Coloring");
+        let label = show_choice(ui, &heading, coloring.out_mode.display_name());
+        anchor::mark_part(ui, InspectorPart::OutsideColoring, &label);
+        let modes = OutColorMode::ALL.map(|mode| (mode, mode.display_name()));
+        let choose = SessionController::set_out_color_mode;
+        let clicked = (self.colorings).show(ui, "outside", &modes, coloring.out_mode, choose);
+        if let Some(mode) = clicked {
+            session.set_out_color_mode(mode);
+        }
+        if coloring.out_mode == OutColorMode::TrueColor {
+            let heading = loc.text_or("color-out-truecolor", "Out Truecolor");
+            show_choice(ui, &heading, coloring.out_tcolor.display_name());
+            let choose = |session: &mut SessionController, mode| {
+                session.set_out_color_mode(OutColorMode::TrueColor);
+                session.set_out_tcolor_mode(mode);
+            };
+            let id = "outside-true-color";
+            let clicked = (self.colorings).show(ui, id, &true_color, coloring.out_tcolor, choose);
+            if let Some(mode) = clicked {
+                session.set_out_tcolor_mode(mode);
             }
         }
 
-        let mut selected_in = coloring.in_mode;
-        ui.horizontal(|ui| {
-            let label = ui.label(loc.text_or("color-incoloring", "Inside Coloring"));
-            anchor::mark_part(ui, InspectorPart::InsideColoring, &label);
-            egui::ComboBox::from_id_salt("in_color_mode")
-                .selected_text(selected_in.display_name())
-                .show_ui(ui, |ui| {
-                    for mode in InColorMode::ALL {
-                        ui.selectable_value(&mut selected_in, mode, mode.display_name());
-                    }
-                });
-        });
-        if selected_in != coloring.in_mode {
-            session.set_in_color_mode(selected_in);
+        ui.add_space(4.0);
+        let heading = loc.text_or("color-incoloring", "Inside Coloring");
+        let label = show_choice(ui, &heading, coloring.in_mode.display_name());
+        anchor::mark_part(ui, InspectorPart::InsideColoring, &label);
+        let modes = InColorMode::ALL.map(|mode| (mode, mode.display_name()));
+        let choose = SessionController::set_in_color_mode;
+        let clicked = (self.colorings).show(ui, "inside", &modes, coloring.in_mode, choose);
+        if let Some(mode) = clicked {
+            session.set_in_color_mode(mode);
         }
-
-        if selected_in == InColorMode::TrueColor {
-            let mut selected_itc = coloring.in_tcolor;
-            ui.horizontal(|ui| {
-                ui.label(loc.text_or("color-in-truecolor", "In Truecolor"));
-                egui::ComboBox::from_id_salt("in_tcolor_mode")
-                    .selected_text(selected_itc.display_name())
-                    .show_ui(ui, |ui| {
-                        for mode in TrueColorMode::ALL {
-                            ui.selectable_value(&mut selected_itc, mode, mode.display_name());
-                        }
-                    });
-            });
-            if selected_itc != coloring.in_tcolor {
-                session.set_in_tcolor_mode(selected_itc);
+        if coloring.in_mode == InColorMode::TrueColor {
+            let heading = loc.text_or("color-in-truecolor", "In Truecolor");
+            show_choice(ui, &heading, coloring.in_tcolor.display_name());
+            let choose = |session: &mut SessionController, mode| {
+                session.set_in_color_mode(InColorMode::TrueColor);
+                session.set_in_tcolor_mode(mode);
+            };
+            let id = "inside-true-color";
+            let clicked = (self.colorings).show(ui, id, &true_color, coloring.in_tcolor, choose);
+            if let Some(mode) = clicked {
+                session.set_in_tcolor_mode(mode);
             }
         }
 

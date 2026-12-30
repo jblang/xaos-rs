@@ -23,7 +23,7 @@
 use std::collections::HashMap;
 
 use egui::{
-    Color32, CornerRadius, DragValue, RichText, Sense, TextEdit, TextureHandle, TextureOptions,
+    Color32, DragValue, RichText, TextEdit, TextureHandle, TextureOptions,
     Vec2,
 };
 use xaos_core::bigfixed::BigFixed;
@@ -37,12 +37,15 @@ use xaos_core::time::{Duration, Instant};
 use super::anchor;
 use super::formula_editor::FormulaEditor;
 use super::saved_formulas::SavedFormulas;
+use super::scene_gallery::{
+    card_width, gallery_area, thumbnail_card, thumbnail_size, ChoiceGallery, CARD_SPACING,
+    COLUMNS,
+};
 use crate::gui::icons::{self, IconButton};
 use crate::gui::registry::{InspectorPart, InspectorSection, InspectorTab, InspectorUiContext};
 use xaos_headless::rgba::pack_truecolor_to_rgba;
 use xaos_headless::i18n::Localizer;
 
-const THUMB_ASPECT_RATIO: f32 = 4.0 / 3.0;
 const THUMB_ITERATIONS: u32 = 64;
 /// Time for thumbnails in each frame. The slowest user formula takes about 250 ms for a
 /// 300×225 thumbnail, so it is spread over many frames.
@@ -83,6 +86,7 @@ pub fn parse_julia_seed_inputs(re_str: &str, im_str: &str) -> Result<(BigFixed, 
 pub struct FormulaInspectorSection {
     saved: SavedFormulas,
     thumbnails: Thumbnails,
+    planes: ChoiceGallery,
     editor: FormulaEditor,
     selected_category: Option<FormulaCategory>,
     search_query: String,
@@ -213,6 +217,7 @@ impl FormulaInspectorSection {
         Self {
             saved,
             thumbnails: Thumbnails::default(),
+            planes: ChoiceGallery::default(),
             editor: FormulaEditor::default(),
             selected_category: None,
             search_query: String::new(),
@@ -358,54 +363,19 @@ impl FormulaInspectorSection {
         cards: Vec<Card>,
         card_w: f32,
     ) {
-        let thumb_size = Vec2::new(card_w, card_w / THUMB_ASPECT_RATIO);
         egui::Grid::new(ui.next_auto_id())
-            .num_columns(2)
-            .spacing(Vec2::new(6.0, 6.0))
+            .num_columns(COLUMNS)
+            .spacing(CARD_SPACING)
             .show(ui, |ui| {
                 for (idx, card) in cards.into_iter().enumerate() {
-                    let card_size = Vec2::new(card_w, thumb_size.y + 24.0);
-                    let (rect, resp) = ui.allocate_exact_size(card_size, Sense::click());
-                    let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
-                    if card.selected || resp.hovered() {
-                        let bg = if card.selected {
-                            Color32::from_rgba_unmultiplied(64, 128, 220, 72)
-                        } else {
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 22)
-                        };
-                        painter.rect_filled(rect, CornerRadius::same(6), bg);
-                    }
-                    let thumb_rect = egui::Rect::from_min_size(rect.min, thumb_size);
-                    if let Some(tex) = self.thumbnails.get(&card.key) {
-                        let uv =
-                            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0));
-                        painter.image(tex.id(), thumb_rect, uv, Color32::WHITE);
-                    } else {
-                        painter.rect_filled(
-                            thumb_rect,
-                            CornerRadius::same(2),
-                            Color32::from_rgb(24, 28, 36),
-                        );
-                    }
-                    painter.text(
-                        egui::Pos2::new(rect.center().x, rect.max.y - 10.0),
-                        egui::Align2::CENTER_CENTER,
-                        &card.name,
-                        egui::FontId::proportional(11.5),
-                        if card.selected {
-                            ui.visuals().selection.stroke.color
-                        } else {
-                            ui.visuals().text_color()
-                        },
-                    );
-
+                    let texture = self.thumbnails.get(&card.key);
+                    let resp =
+                        thumbnail_card(ui, texture, &card.name, None, card.selected, card_w);
                     let hover = match &card.formula.as_user() {
                         Some(user) => format!("{}\nz = {}", card.name, user.formula()),
                         None => card.name.clone(),
                     };
-                    let resp = resp
-                        .on_hover_text(hover)
-                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let resp = resp.on_hover_text(hover);
                     // As in XaoS, the active formula goes back to its start view.
                     if resp.clicked() {
                         match &card.kind {
@@ -424,7 +394,7 @@ impl FormulaInspectorSection {
                     if let CardKind::Saved(index, saved) = &card.kind {
                         self.saved_card_menu(&resp, loc, *index, saved);
                     }
-                    if idx % 2 == 1 {
+                    if (idx + 1) % COLUMNS == 0 {
                         ui.end_row();
                     }
                 }
@@ -568,16 +538,16 @@ impl InspectorSection for FormulaInspectorSection {
         let mut missing_examples = self.saved.snapshot();
         let can_restore = SavedFormula::restore_examples(&mut missing_examples) > 0;
 
-        egui::ScrollArea::vertical()
+        // The heading of the first group.
+        let mut heading = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
+        if built_in.is_empty() {
+            heading += 6.0;
+        }
+        gallery_area(ui, heading)
             .id_salt("formula_gallery_scroll")
-            .max_height(260.0)
-            .auto_shrink([false, true])
             .show(ui, |ui| {
-                let card_w = ((ui.available_width() - 6.0) * 0.5).max(1.0);
-                let render_w = (card_w * ui.ctx().pixels_per_point())
-                    .ceil()
-                    .clamp(48.0, 512.0) as usize;
-                let render_h = (render_w as f32 / THUMB_ASPECT_RATIO).round() as usize;
+                let card_w = card_width(ui);
+                let [render_w, render_h] = thumbnail_size(ui, card_w);
                 // Built-in thumbnails are quick, so they come first.
                 let wanted: Vec<&Card> = built_in.iter().chain(&user).collect();
                 self.thumbnails
@@ -870,15 +840,12 @@ impl InspectorSection for FormulaInspectorSection {
         );
         ui.add_space(4.0);
 
-        for plane in PlaneTransform::ALL {
-            let selected = plane == active_plane;
-            if ui
-                .selectable_label(selected, format!("  {}", plane.display_name()))
-                .clicked()
-                && !selected
-            {
-                session.set_plane(plane);
-            }
+        self.planes.update(ui.ctx(), &session.state().formula);
+        let planes = PlaneTransform::ALL.map(|plane| (plane, plane.display_name()));
+        let choose = SessionController::set_plane;
+        let clicked = self.planes.show(ui, "planes", &planes, active_plane, choose);
+        if let Some(plane) = clicked {
+            session.set_plane(plane);
         }
 
         ui.add_space(6.0);
@@ -905,6 +872,7 @@ impl InspectorSection for FormulaInspectorSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::Sense;
 
     #[test]
     fn clicking_the_name_field_keeps_the_rename_menu_open() {
