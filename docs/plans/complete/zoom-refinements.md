@@ -773,7 +773,7 @@ This benchmark opens no window, needs no administrator rights and takes about 45
 
 At 1×, the rate had fallen to 30 in the place of item 17 in all four runs, with 4 to 7 late pictures each.
 
-**Tests:** `the_rate_never_rises_above_the_chosen_one` in [frame_pace.rs](../../../crates/xaos-gui/src/gui/frame_pace.rs), `a_zoom_uses_the_chosen_rate_at_once` in [render_thread.rs](../../../crates/xaos-gui/src/gui/render_thread.rs), and the labels in [prefs_dialog.rs](../../../crates/xaos-gui/src/gui/prefs_dialog.rs).
+**Tests:** `the_rate_never_rises_above_the_chosen_one` in [frame_pace.rs](../../../crates/xaos-gui/src/gui/frame_pace.rs), `a_zoom_uses_the_chosen_rate_at_once` in [render_thread.rs](../../../crates/xaos-gui/src/gui/render_thread.rs), and the labels in [settings.rs](../../../crates/xaos-gui/src/gui/inspector/settings.rs).
 
 **Tried by the maintainer on Windows, 2026-12-29:** both preferences look good.
 

@@ -43,6 +43,9 @@ use crate::commands::{Command, CommandRegistry, KeyCode, Modifiers, Shortcut, Ui
 use xaos_headless::files::{FractalFile, Opened, OPEN_EXTENSIONS};
 use crate::gui::frame_pace::StepClock;
 use crate::gui::hud::{self, HudAction};
+use crate::gui::inspector::settings::{
+    apply_navigation, SettingsSaver, SettingsTab, SettingsTarget,
+};
 use crate::gui::inspector::{self, ScriptUiAction, ScriptUiState};
 use crate::gui::js_console::{show_playback_bar, JsConsoleDrawer, PlaybackAction};
 use crate::gui::menus::{CommandPalette, MenuBarController};
@@ -51,7 +54,6 @@ use crate::gui::overlays::{
     OrbitOverlayState, OverlayRenderState, OverlaySceneOverlay, JULIA_PIP_HEADER_HEIGHT,
 };
 use crate::gui::platform;
-use crate::gui::prefs_dialog;
 use xaos_headless::scripting::ScriptRuntime;
 use crate::gui::registry::{
     CanvasOverlayContext, CanvasRect, DropOutcome, DropRegistry, DroppedFile, InspectorRegistry,
@@ -63,8 +65,6 @@ use crate::gui::theme::{apply_studio_theme, StudioTheme};
 use crate::gui::tools::CanvasTools;
 use crate::gui::fonts::install_fallback_fonts;
 use xaos_headless::i18n::Localizer;
-#[cfg(feature = "i18n")]
-use xaos_headless::i18n::SUPPORTED_LOCALES;
 
 const ZEN_HINT_DURATION: Duration = Duration::from_millis(2500);
 const TOAST_DURATION_SECS: f32 = 3.0;
@@ -250,7 +250,8 @@ pub struct XaosApp {
     localizer: Localizer,
     show_about: bool,
     show_shortcuts: bool,
-    show_preferences: bool,
+    settings_tab: SettingsTab,
+    settings_saver: SettingsSaver,
     last_tick: Instant,
     step_clock: StepClock,
 }
@@ -305,12 +306,7 @@ impl XaosApp {
             Some(st) => SessionController::with_state(st),
             None => SessionController::new(),
         };
-        session.set_left_drag_pan(user_config.left_drag_pan);
-        session.set_fixed_step_zoom(user_config.fixed_step_zoom);
-        session.set_fixed_step_factor(user_config.fixed_step_factor);
-        session.set_wheel_follow(user_config.wheel_follow);
-        session.set_wheel_step(user_config.wheel_step);
-        session.set_autopilot_speed(user_config.autopilot_speed);
+        apply_navigation(&user_config, &mut session);
 
         let mut overlay_scene = OverlayScene::new();
         overlay_scene.grid.enabled = user_config.show_grid;
@@ -465,7 +461,8 @@ impl XaosApp {
             localizer,
             show_about: false,
             show_shortcuts: false,
-            show_preferences: false,
+            settings_tab: SettingsTab::default(),
+            settings_saver: SettingsSaver::default(),
             last_tick: Instant::now(),
             step_clock: StepClock::new(),
         }
@@ -534,6 +531,8 @@ impl XaosApp {
             }
             UiEffect::ToggleHud => {
                 self.hud_visible = !self.hud_visible;
+                self.user_config.show_hud = self.hud_visible;
+                self.settings_saver.changed();
             }
             UiEffect::ToggleJsConsole => {
                 self.js_console.toggle();
@@ -635,9 +634,6 @@ impl XaosApp {
                 }
                 Err(e) => self.show_toast(format!("Paste failed: {e}")),
             },
-            UiEffect::OpenPreferences => {
-                self.show_preferences = !self.show_preferences;
-            }
             UiEffect::InterruptCalculation => {
                 if !self.script_runtime.is_running() {
                     self.render_worker.interrupt();
@@ -654,6 +650,7 @@ impl XaosApp {
             UiEffect::ToggleGrid => {
                 let on = self.overlay_scene.toggle_grid();
                 self.user_config.show_grid = on;
+                self.settings_saver.changed();
                 self.show_toast(if on {
                     "Cartesian grid enabled"
                 } else {
@@ -670,6 +667,7 @@ impl XaosApp {
             UiEffect::ToggleHideMessages => {
                 let hidden = self.overlay_scene.toggle_hide_messages();
                 self.user_config.hide_messages = hidden;
+                self.settings_saver.changed();
                 if !hidden {
                     self.show_toast("Messages shown");
                 }
@@ -1007,6 +1005,26 @@ impl XaosApp {
         }
     }
 
+    /// Writes changed settings, with the current bookmarks and formulas.
+    fn save_settings(&mut self, pointer_down: bool) {
+        let config = &mut self.user_config;
+        let (bookmarks, formulas) = (&self.bookmarks, &self.saved_formulas);
+        let error = self.settings_saver.save_if_due(pointer_down, || {
+            if let Ok(bookmarks) = bookmarks.lock() {
+                config.bookmarks = bookmarks.clone();
+            }
+            config.formulas = formulas.snapshot();
+            save_config(config)
+        });
+        if let Some(error) = error {
+            self.show_toast(self.localizer.text_args(
+                "prefs-save-failed-toast",
+                "Save failed: { $error }",
+                &[("error", &error)],
+            ));
+        }
+    }
+
     /// Ends whatever is moving and shows a saved position.
     fn show_position(&mut self, label: String, mut state: SessionState) {
         self.script_runtime.cancel(&mut self.overlay_scene);
@@ -1144,8 +1162,6 @@ impl XaosApp {
             if key == egui::Key::Escape {
                 if self.command_palette.is_open() {
                     self.command_palette.close();
-                } else if self.show_preferences {
-                    self.show_preferences = false;
                 } else if self.show_about {
                     self.show_about = false;
                 } else if self.show_shortcuts {
@@ -1181,7 +1197,6 @@ impl XaosApp {
             return;
         }
 
-        let ctx = &ui.ctx().clone();
         egui::Panel::right("studio_inspector")
             .resizable(true)
             .default_size(300.0)
@@ -1198,74 +1213,6 @@ impl XaosApp {
                         {
                             self.inspector_open = false;
                         }
-                        let selected_theme_label =
-                            self.localizer.text_or(self.theme.label_key(), self.theme.label());
-                        egui::ComboBox::from_id_salt("studio_theme_picker")
-                            .width(68.0)
-                            .selected_text(selected_theme_label)
-                            .show_ui(ui, |ui| {
-                                for theme in StudioTheme::ALL {
-                                    let lbl =
-                                        self.localizer.text_or(theme.label_key(), theme.label());
-                                    if ui
-                                        .selectable_value(&mut self.theme, theme, lbl)
-                                        .changed()
-                                    {
-                                        apply_studio_theme(ctx, self.theme);
-                                        if let Ok(bm) = self.bookmarks.lock() {
-                                            self.user_config.bookmarks = bm.clone();
-                                        }
-                                        self.user_config.formulas = self.saved_formulas.snapshot();
-                                        self.user_config.theme =
-                                            self.theme.label().to_ascii_lowercase();
-                                        if let Err(error) = save_config(&self.user_config) {
-                                            self.overlay_scene.push_toast(
-                                                self.localizer.text_args(
-                                                    "prefs-save-failed-toast",
-                                                    "Save failed: { $error }",
-                                                    &[("error", &error)],
-                                                ),
-                                                TOAST_DURATION_SECS,
-                                            );
-                                        }
-                                    }
-                                }
-                            });
-                        #[cfg(feature = "i18n")]
-                        {
-                            let active_code = self.localizer.active_locale();
-                            let active_name = self.localizer.active_info().native_name;
-                            egui::ComboBox::from_id_salt("studio_locale_picker")
-                                .width(86.0)
-                                .selected_text(active_name)
-                                .show_ui(ui, |ui| {
-                                    for loc in SUPPORTED_LOCALES {
-                                        if ui
-                                            .selectable_label(loc.code == active_code, loc.native_name)
-                                            .clicked()
-                                        {
-                                            self.localizer.set_locale(loc.code);
-                                            self.menu_bar.rebuild(&self.commands, &self.localizer);
-                                            if let Ok(bm) = self.bookmarks.lock() {
-                                                self.user_config.bookmarks = bm.clone();
-                                            }
-                                            self.user_config.formulas =
-                                                self.saved_formulas.snapshot();
-                                            self.user_config.locale = loc.code.to_string();
-                                            if let Err(error) = save_config(&self.user_config) {
-                                                self.overlay_scene.push_toast(
-                                                    self.localizer.text_args(
-                                                        "prefs-save-failed-toast",
-                                                        "Save failed: { $error }",
-                                                        &[("error", &error)],
-                                                    ),
-                                                    TOAST_DURATION_SECS,
-                                                );
-                                            }
-                                        }
-                                    }
-                                });
-                        }
                     });
                 });
 
@@ -1273,7 +1220,9 @@ impl XaosApp {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
                     for tab in InspectorTab::ALL {
-                        if !self.inspector_registry.has_sections(tab) {
+                        if tab != InspectorTab::Settings
+                            && !self.inspector_registry.has_sections(tab)
+                        {
                             continue;
                         }
                         let selected = self.active_tab == tab;
@@ -1286,7 +1235,29 @@ impl XaosApp {
                 ui.separator();
 
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    if self.inspector_registry.has_sections(self.active_tab) {
+                    if self.active_tab == InspectorTab::Settings {
+                        let target = SettingsTarget {
+                            config: &mut self.user_config,
+                            session: &mut self.session,
+                            overlay_scene: &mut self.overlay_scene,
+                            hud_visible: &mut self.hud_visible,
+                            theme: &mut self.theme,
+                            localizer: &mut self.localizer,
+                        };
+                        let out = self.settings_tab.show(ui, target, self.step_clock.refresh());
+                        if out.changed {
+                            self.settings_saver.changed();
+                        }
+                        if out.locale_changed {
+                            self.menu_bar.rebuild(&self.commands, &self.localizer);
+                        }
+                        if out.reset {
+                            let message = self
+                                .localizer
+                                .text_or("prefs-reset-toast", "Settings reset to defaults");
+                            self.overlay_scene.push_toast(message, TOAST_DURATION_SECS);
+                        }
+                    } else if self.inspector_registry.has_sections(self.active_tab) {
                         let mut ui_ctx = InspectorUiContext::with_egui(
                             self.active_tab,
                             &self.localizer,
@@ -1326,8 +1297,7 @@ impl XaosApp {
         let mut toast_msg = None;
         let modal_open = self.command_palette.is_open()
             || self.show_about
-            || self.show_shortcuts
-            || self.show_preferences;
+            || self.show_shortcuts;
 
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(Color32::BLACK))
@@ -1912,28 +1882,6 @@ impl XaosApp {
             self.dispatch_command(&cmd, ctx, "Command error");
         }
 
-        if let Ok(bm) = self.bookmarks.lock() {
-            self.user_config.bookmarks = bm.clone();
-        }
-        self.user_config.formulas = self.saved_formulas.snapshot();
-        let prefs_out = prefs_dialog::show_preferences_dialog(
-            ctx,
-            &mut self.show_preferences,
-            &mut self.user_config,
-            &mut self.session,
-            &mut self.overlay_scene,
-            &mut self.hud_visible,
-            &mut self.theme,
-            &mut self.localizer,
-            self.step_clock.refresh(),
-        );
-        if prefs_out.locale_changed.is_some() {
-            self.menu_bar.rebuild(&self.commands, &self.localizer);
-        }
-        if let Some(msg) = prefs_out.toast {
-            self.show_toast(msg);
-        }
-
         if self.show_about {
             let mut open = self.show_about;
             let about_title = self.localizer.text_or("ui-about-title", "About xaos-rs");
@@ -2110,6 +2058,10 @@ impl eframe::App for XaosApp {
         #[cfg(feature = "export")]
         self.script_ui_state.lock().unwrap_or_else(|e|e.into_inner()).export.cancel
             .store(true, std::sync::atomic::Ordering::Release);
+        if self.settings_saver.is_unsaved() {
+            self.settings_saver.changed();
+            self.save_settings(false);
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -2229,6 +2181,7 @@ impl eframe::App for XaosApp {
                 .record_snapshot(dt, self.session.state(), phase_set);
         }
         self.render_modals(ctx);
+        self.save_settings(ctx.input(|i| i.pointer.any_down()));
         let interactive_render = interactive || self.script_runtime.is_animating_view();
         self.maybe_submit_render(fb_size, moved, interactive_render);
         self.canvas_reveal

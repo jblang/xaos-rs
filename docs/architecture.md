@@ -230,7 +230,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | [gui/overlays.rs](../crates/xaos-gui/src/gui/overlays.rs) | `egui` painters for `OverlayScene`, plus the orbit inspector and Julia Explorer overlays and their state. |
 | [gui/menus.rs](../crates/xaos-gui/src/gui/menus.rs) | Native macOS menus, the egui menu bar on other platforms, and the Command Palette, all built from the command registry. |
 | [gui/js_console.rs](../crates/xaos-gui/src/gui/js_console.rs) | Interactive JavaScript REPL console backed by an isolated Boa context. |
-| [gui/prefs_dialog.rs](../crates/xaos-gui/src/gui/prefs_dialog.rs) | Preferences dialog: navigation, autopilot speed, HUD, grid, messages, theme and locale. |
+| [gui/inspector/settings.rs](../crates/xaos-gui/src/gui/inspector/settings.rs) | Preferences dialog: navigation, autopilot speed, HUD, grid, messages, theme and locale. |
 | [gui/theme.rs](../crates/xaos-gui/src/gui/theme.rs) | GUI color tokens, spacing, and typography styling. |
 | [gui/platform.rs](../crates/xaos-gui/src/gui/platform.rs) | File dialogs, clipboard and the macOS Dock icon. The browser versions report that these are unavailable. |
 | [gui/inspector/mod.rs](../crates/xaos-gui/src/gui/inspector/mod.rs) | Inspector panel host registering the built-in sections. The browser omits Export. |

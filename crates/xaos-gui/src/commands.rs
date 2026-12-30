@@ -291,7 +291,6 @@ pub enum Command {
     CopyCoordinates,
     PasteCoordinates,
     CopyPositionUrl,
-    OpenPreferences,
     DumpCoordinates,
     ResetView,
     Recalculate,
@@ -364,7 +363,6 @@ impl Command {
             Self::CopyCoordinates,
             Self::PasteCoordinates,
             Self::CopyPositionUrl,
-            Self::OpenPreferences,
             Self::DumpCoordinates,
             Self::ResetView,
             Self::Recalculate,
@@ -483,7 +481,6 @@ pub enum UiEffect {
     CopyCoordinates(String),
     CopyPositionUrl(String),
     RequestPasteCoordinates,
-    OpenPreferences,
     InterruptCalculation,
     ToggleAutopilot(bool),
     ToggleGrid,
@@ -669,14 +666,14 @@ impl CommandRegistry {
             ),
             spec(
                 "edit.preferences",
-                Command::OpenPreferences,
+                Command::FocusInspectorTab(InspectorTab::Settings),
                 "cmd-edit-preferences",
-                "Preferences...",
+                "Settings...",
                 Some(Shortcut::primary(KeyCode::Comma)),
-                vec![],
+                vec![Shortcut::primary(KeyCode::Char('9'))],
                 CommandCategory::Edit,
                 Some(MenuBarGroup::Edit),
-                None,
+                Some(InspectorTab::Settings),
             ),
             // View & Navigation
             spec(
@@ -1684,7 +1681,6 @@ impl CommandRegistry {
                 session.state(),
             ))),
             Command::PasteCoordinates => Ok(UiEffect::RequestPasteCoordinates),
-            Command::OpenPreferences => Ok(UiEffect::OpenPreferences),
             Command::DumpCoordinates => {
                 Ok(UiEffect::DumpCoordinates(session.format_coordinates_dump()))
             }

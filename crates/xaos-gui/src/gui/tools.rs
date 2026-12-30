@@ -437,7 +437,7 @@ impl CanvasTools {
             self.held_action = CanvasAction::new(
                 primary_down && !reserve_primary_click,
                 secondary_down,
-                session.state().navigation.left_drag_pan,
+                session.navigation().left_drag_pan,
                 keys,
             );
         }
@@ -671,7 +671,7 @@ impl CanvasTools {
             }
             self.scroll_gesture_timer = 0.35;
             self.wheel_focus = focus_px.filter(|_| scroll.wheel != 0.0);
-            if scroll.wheel != 0.0 && session.state().navigation.wheel_follow {
+            if scroll.wheel != 0.0 && session.navigation().wheel_follow {
                 self.wheel_zoom = None;
                 let notches = scroll.wheel as f64;
                 // Turning back must not wait for the rest of the other direction.
@@ -704,7 +704,7 @@ impl CanvasTools {
             }
             self.wheel_rest -= notches;
             let anchor = self.wheel_focus.unwrap_or((fb_w as f64 * 0.5, fb_h as f64 * 0.5));
-            let scale = (1.0 - session.state().navigation.wheel_step).powf(notches);
+            let scale = (1.0 - session.navigation().wheel_step).powf(notches);
             session.zoom_scroll(anchor, fb_w, fb_h, scale);
             out.moved = true;
             out.interactive = true;

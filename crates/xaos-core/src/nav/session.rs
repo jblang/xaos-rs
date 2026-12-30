@@ -240,7 +240,9 @@ pub enum JuliaExplorerMode {
     SplitView,
 }
 
-/// Interactive navigation preference settings stored in [`SessionState`].
+/// How the mouse and the wheel navigate. These are preferences of the person and not part of a
+/// position, so [`SessionController`] keeps them apart from [`SessionState`]. Undo, scenes, links
+/// and bookmarks leave them alone.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NavigationSettings {
     /// When `true`, dragging with the primary/left mouse button pans instead of zooming.
@@ -296,7 +298,6 @@ pub struct SessionState {
     pub calculation: CalculationSettings,
     pub palette: PaletteSettings,
     pub filters: FilterConfig,
-    pub navigation: NavigationSettings,
 }
 
 impl Default for SessionState {
@@ -314,7 +315,6 @@ impl Default for SessionState {
             calculation: CalculationSettings::default(),
             palette: PaletteSettings::default(),
             filters: FilterConfig::default(),
-            navigation: NavigationSettings::default(),
         }
     }
 }
@@ -354,7 +354,6 @@ impl SessionState {
             && self.calculation == other.calculation
             && self.palette.same_snapshot(&other.palette)
             && self.filters == other.filters
-            && self.navigation == other.navigation
     }
 
     /// Builds an immutable [`FractalSpec`] describing this session's active fractal.
@@ -448,6 +447,7 @@ fn normalize_angle(angle_rad: f64) -> f64 {
 /// calculation/palette settings, and synchronization with [`ZoomEngine`].
 pub struct SessionController {
     state: SessionState,
+    navigation: NavigationSettings,
     /// See [`Self::unwrapped_angle_rad`], which checks that it still matches `state`.
     unwrapped_angle_rad: f64,
     history: HistoryStack,
@@ -561,6 +561,7 @@ impl SessionController {
         let history = HistoryStack::new(state.clone());
         Self {
             state,
+            navigation: NavigationSettings::default(),
             unwrapped_angle_rad,
             history,
             gesture_coasts: false,
@@ -717,8 +718,8 @@ impl SessionController {
             } else {
                 false
             }
-        } else if self.state.navigation.fixed_step_zoom && (zoom_in ^ zoom_out) {
-            let f = self.state.navigation.fixed_step_factor.clamp(0.5, 0.995);
+        } else if self.navigation.fixed_step_zoom && (zoom_in ^ zoom_out) {
+            let f = self.navigation.fixed_step_factor.clamp(0.5, 0.995);
             let scale_factor = if zoom_in { f } else { 1.0 / f };
             let (dx, dy) = focus_px
                 .filter(|_| width > 0 && height > 0)
@@ -992,25 +993,30 @@ impl SessionController {
         }
     }
 
+    #[inline]
+    pub fn navigation(&self) -> NavigationSettings {
+        self.navigation
+    }
+
     pub fn set_left_drag_pan(&mut self, enabled: bool) {
-        self.state.navigation.left_drag_pan = enabled;
+        self.navigation.left_drag_pan = enabled;
     }
 
     pub fn set_fixed_step_zoom(&mut self, enabled: bool) {
-        self.state.navigation.fixed_step_zoom = enabled;
+        self.navigation.fixed_step_zoom = enabled;
     }
 
     pub fn set_wheel_follow(&mut self, enabled: bool) {
-        self.state.navigation.wheel_follow = enabled;
+        self.navigation.wheel_follow = enabled;
     }
 
     pub fn set_wheel_step(&mut self, step: f64) {
-        self.state.navigation.wheel_step = NavigationSettings::valid_wheel_step(step);
+        self.navigation.wheel_step = NavigationSettings::valid_wheel_step(step);
     }
 
     pub fn set_fixed_step_factor(&mut self, factor: f64) {
         if factor.is_finite() {
-            self.state.navigation.fixed_step_factor = factor.clamp(0.5, 0.995);
+            self.navigation.fixed_step_factor = factor.clamp(0.5, 0.995);
         }
     }
 
@@ -2472,6 +2478,21 @@ mod tests {
         assert_eq!(s1.state().formula, FormulaId::Mandel);
         assert!(s1.redo());
         assert_eq!(s1.state().formula, FormulaId::Mandel3);
+    }
+
+    #[test]
+    fn navigation_preferences_survive_undo_and_other_positions() {
+        let mut session = SessionController::new();
+        session.set_view(BigFixed::zero(2), BigFixed::zero(2), 0.5, 0.5);
+        session.record_history("Zoom");
+        session.set_wheel_follow(true);
+        session.set_left_drag_pan(true);
+        let wanted = session.navigation();
+        assert!(session.undo());
+        assert_eq!(session.navigation(), wanted);
+        session.restore_state_with_history("Bookmark", SessionState::default());
+        session.apply_scene("Scene", SessionState::default());
+        assert_eq!(session.navigation(), wanted);
     }
 
     #[test]

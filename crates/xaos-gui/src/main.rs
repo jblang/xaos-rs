@@ -54,7 +54,7 @@ Controls:
   F11: Fullscreen                Cmd/Ctrl+B: Inspector  Cmd/Ctrl+K: Command Palette
   Cmd/Ctrl+Z / U: Undo           Cmd/Ctrl+Shift+Z / Shift+U: Redo
   Cmd/Ctrl+Shift+J: JS Console   A: Autopilot        G: Cartesian grid
-  V: Hide messages               Z: Interrupt calc   Cmd/Ctrl+,: Preferences
+  V: Hide messages               Z: Interrupt calc   Cmd/Ctrl+,: Settings
   R: Reset                       D: Dump center coords  S: Smooth   C: Cycle
   P/Shift+P: Random/next palette +/-: Iterations        Up/Down: Zoom speed
   Space/Esc: Cancel auto-zoom"

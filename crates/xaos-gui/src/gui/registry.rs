@@ -35,10 +35,12 @@ pub enum InspectorTab {
     Examples,
     Bookmarks,
     Render,
+    /// Drawn by the application itself, because the settings aren't part of the session.
+    Settings,
 }
 
 impl InspectorTab {
-    pub const ALL: [InspectorTab; 8] = [
+    pub const ALL: [InspectorTab; 9] = [
         Self::Fractal,
         Self::Calculation,
         Self::Position,
@@ -47,6 +49,7 @@ impl InspectorTab {
         Self::Examples,
         Self::Bookmarks,
         Self::Render,
+        Self::Settings,
     ];
 
     #[inline]
@@ -60,6 +63,7 @@ impl InspectorTab {
             Self::Examples => "examples",
             Self::Bookmarks => "bookmarks",
             Self::Render => "render",
+            Self::Settings => "settings",
         }
     }
 
@@ -74,6 +78,7 @@ impl InspectorTab {
             Self::Examples => "inspector-tab-examples",
             Self::Bookmarks => "inspector-tab-bookmarks",
             Self::Render => "inspector-tab-render",
+            Self::Settings => "inspector-tab-settings",
         }
     }
 
@@ -88,6 +93,7 @@ impl InspectorTab {
             Self::Examples => "Examples",
             Self::Bookmarks => "Bookmarks",
             Self::Render => "Render",
+            Self::Settings => "Settings",
         }
     }
 }
@@ -161,7 +167,7 @@ impl<'a> InspectorUiContext<'a> {
     }
 }
 
-/// Pluggable section rendered inside one of the eight [`InspectorTab`] panels.
+/// Pluggable section rendered inside one of the [`InspectorTab`] panels.
 pub trait InspectorSection: Send {
     fn id(&self) -> &'static str;
     fn tab(&self) -> InspectorTab;

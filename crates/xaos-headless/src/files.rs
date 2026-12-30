@@ -153,7 +153,6 @@ impl FractalFile {
                 Content::Position(state) => {
                     // These aren't part of a position, so they stay as the user has them.
                     let state = SessionState {
-                        navigation: base.navigation,
                         julia_explorer_mode: base.julia_explorer_mode,
                         orbit_inspector_enabled: base.orbit_inspector_enabled,
                         ..*state
@@ -298,17 +297,17 @@ mod tests {
     }
 
     #[test]
-    fn xaos_positions_keep_the_users_preferences() {
-        let mut base = SessionState::default();
-        base.navigation.fixed_step_zoom = !base.navigation.fixed_step_zoom;
-        base.orbit_inspector_enabled = true;
+    fn xaos_positions_keep_the_explorers() {
+        let base = SessionState {
+            orbit_inspector_enabled: true,
+            ..SessionState::default()
+        };
         let opened =
             FractalFile::from_bytes(b"(initstate)\n(maxiter 300)\n".to_vec(), "a.xpf", &base)
                 .unwrap();
         let FractalFile::Position(scene) = opened.content else {
             panic!("expected a position");
         };
-        assert_eq!(scene.state.navigation, base.navigation);
         assert!(scene.state.orbit_inspector_enabled);
         assert_eq!(scene.state.calculation.manual_max_iterations, Some(300));
     }

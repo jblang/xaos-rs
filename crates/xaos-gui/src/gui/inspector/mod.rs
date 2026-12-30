@@ -33,6 +33,7 @@ pub mod formula_section;
 pub mod history_section;
 pub mod saved_formulas;
 mod scene_gallery;
+pub mod settings;
 pub mod view_section;
 
 pub use bookmarks_section::{BookmarkPersistFn, BookmarksInspectorSection};

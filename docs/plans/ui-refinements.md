@@ -69,7 +69,7 @@ They also save differently. The pickers in the Inspector header save at once, wh
 
 **Decided by the maintainer:** the preferences become a tab of the Inspector, and every change is saved at once.
 
-1. Add a `Settings` tab with the content of [prefs_dialog.rs](../../crates/xaos-gui/src/gui/prefs_dialog.rs) and remove the dialog. `Cmd/Ctrl+,` and the menu open the tab, also if the Inspector is closed.
+1. Add a `Settings` tab with the content of [settings.rs](../../crates/xaos-gui/src/gui/inspector/settings.rs) and remove the dialog. `Cmd/Ctrl+,` and the menu open the tab, also if the Inspector is closed.
 2. Remove the theme and language pickers from the Inspector header, and the **Save Preferences** button.
 3. Save after a slider is released, not on every step of it. If saving fails, show the message once, not for every change.
 4. Keep a **Reset to Defaults** button. It now takes effect at once, so it asks first. As today, it keeps bookmarks and saved formulas.

@@ -36,8 +36,6 @@ pub mod menus;
 #[cfg(feature = "gui")]
 pub mod overlays;
 pub mod platform;
-#[cfg(feature = "gui")]
-pub mod prefs_dialog;
 pub mod registry;
 #[cfg(feature = "gui")]
 pub mod render_thread;
@@ -61,8 +59,6 @@ pub use overlays::{
     julia_pip_card_rect, JuliaExplorerOverlay, JuliaOverlayState, OrbitInspectorOverlay,
     OrbitOverlayState, OverlayRenderState, OverlaySceneOverlay, JULIA_PIP_HEADER_HEIGHT,
 };
-#[cfg(feature = "gui")]
-pub use prefs_dialog::{show_preferences_dialog, PrefsDialogOutput};
 pub use registry::{
     CanvasOverlay, CanvasOverlayContext, CanvasRect, DropHandler, DropOutcome, DropRegistry,
     DroppedFile, InspectorRegistry, InspectorSection, InspectorTab, InspectorUiContext,
