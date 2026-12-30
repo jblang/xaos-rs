@@ -28,6 +28,7 @@ use xaos_core::nav::{
 use super::saved_formulas::SavedFormulas;
 use super::scene_gallery::{gallery_layout, thumbnail_card, SceneThumbnails};
 use crate::gui::hud::format_magnification;
+use crate::gui::icons::{self, IconButton};
 use crate::gui::platform;
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
 use xaos_headless::i18n::Localizer;
@@ -116,13 +117,15 @@ impl InspectorSection for BookmarksInspectorSection {
         ui.add_space(4.0);
 
         ui.horizontal(|ui| {
-            let input_w = (ui.available_width() - 96.0).max(80.0);
+            let button = IconButton::new(icons::SAVE, loc.text_or("bookmarks-save", "Save"));
+            let taken = button.width(ui) + ui.spacing().item_spacing.x;
+            let input_w = (ui.available_width() - taken).max(80.0);
             ui.add(
                 TextEdit::singleline(&mut self.bookmark_name_draft)
                     .hint_text(loc.text_or("bookmarks-name-hint", "Bookmark name..."))
                     .desired_width(input_w),
             );
-            if ui.button(loc.text_or("bookmarks-save", "+ Save")).clicked() {
+            if ui.add(button).clicked() {
                 let raw_name = self.bookmark_name_draft.trim();
                 let formula_label = self.saved_formulas.formula_name(&session.state().formula);
                 let zoom_label = format_magnification(session.viewport().zoom_factor());

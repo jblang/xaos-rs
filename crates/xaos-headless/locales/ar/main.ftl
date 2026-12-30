@@ -298,14 +298,13 @@ hud-tooltip-zoom = فتح تبويب الموضع (التكبير)
 hud-tooltip-engine = فتح تبويب الحساب (محرّك الدقة)
 hud-engine-f64 = f64: أعداد عادية من نحو 16 رقمًا. وهي الأسرع وتكفي حتى تكبير يقارب 1e13.
 hud-engine-pert = PERT: الاضطراب، للتكبير العميق. تُحسب نقطة واحدة بعدد الأرقام اللازم، وتُحسب بقية النقاط كفروق صغيرة عنها.
-hud-tooltip-perf = فتح تبويب الحساب (زمن التصيير)
 hud-tooltip-iter = فتح تبويب الحساب (الحد الأقصى للتكرارات)
 hud-tooltip-formula = فتح تبويب الكسيري (الصيغة والمستوى)
 hud-tooltip-palette = فتح تبويب الألوان (لوحة الألوان)
 hud-autopilot-stop = إيقاف الطيار الآلي (a)
 hud-autozoom-cancel = إلغاء التكبير التلقائي (Space / Esc)
-hud-chip-autopilot = طيار آلي ×
-hud-chip-auto = تلقائي ×
+hud-chip-autopilot = طيار آلي
+hud-chip-auto = تلقائي
 hud-iter-unit = { $count } تكرار
 hud-mouse-zoom-in = تكبير
 hud-mouse-zoom-out = تصغير
@@ -438,7 +437,7 @@ history-undo-tooltip = تراجع (Cmd/Ctrl+Z أو u)
 history-redo-tooltip = إعادة (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = الإشارات المرجعية والمفضلة
 bookmarks-name-hint = اسم الإشارة المرجعية...
-bookmarks-save = + حفظ
+bookmarks-save = حفظ
 bookmarks-saved = حُفظت '{ $name }'
 bookmarks-jump-tooltip = انقر للانتقال إلى الإشارة المرجعية
 bookmarks-remove-tooltip = إزالة الإشارة المرجعية
@@ -448,7 +447,7 @@ bookmarks-removed = أُزيلت الإشارة المرجعية
 
 # --- المفتش: الألوان ---
 color-gradient-editor = محرر التدرّج
-color-add-stop = + إضافة نقطة
+color-add-stop = إضافة نقطة
 color-delete = حذف
 color-reverse = عكس
 color-evenly-space = توزيع متساوٍ
@@ -540,8 +539,8 @@ calc-force-recalculate = فرض إعادة الحساب
 
 # --- المفتش: البرامج النصية والأمثلة ---
 scripts-recording-heading = تسجيل JavaScript ووحدة التحكم
-scripts-stop-save = ■ إيقاف وحفظ ({ $count })
-scripts-record = ● تسجيل .xaos
+scripts-stop-save = إيقاف وحفظ ({ $count })
+scripts-record = تسجيل .xaos
 scripts-play-recorded = تشغيل المسجّل
 scripts-open-js = فتح .xaos...
 scripts-console-tooltip = تبديل وحدة تحكم JS (Cmd/Ctrl+Shift+J)

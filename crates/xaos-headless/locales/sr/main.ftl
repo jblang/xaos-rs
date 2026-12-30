@@ -298,14 +298,13 @@ hud-tooltip-zoom = Отвори картицу Положај (увећање)
 hud-tooltip-engine = Отвори картицу Прорачун (мотор прецизности)
 hud-engine-f64 = f64: обични бројеви са око 16 цифара. Најбржи су и довољни до увећања од око 1e13.
 hud-engine-pert = PERT: пертурбација, за дубоки зум. Једна тачка се рачуна са онолико цифара колико треба, а остале као мале разлике од ње.
-hud-tooltip-perf = Отвори картицу Прорачун (време рендера)
 hud-tooltip-iter = Отвори картицу Прорачун (макс. итерација)
 hud-tooltip-formula = Отвори картицу Фрактал (формула и раван)
 hud-tooltip-palette = Отвори картицу Боја (палета)
 hud-autopilot-stop = Заустави аутопилот (a)
 hud-autozoom-cancel = Откажи ауто-зум (Space / Esc)
-hud-chip-autopilot = АУТОПИЛОТ ×
-hud-chip-auto = АУТО ×
+hud-chip-autopilot = АУТОПИЛОТ
+hud-chip-auto = АУТО
 hud-iter-unit = { $count } итер.
 hud-mouse-zoom-in = Увећање
 hud-mouse-zoom-out = Умањење
@@ -438,7 +437,7 @@ history-undo-tooltip = Поништи (Cmd/Ctrl+Z или u)
 history-redo-tooltip = Понови (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Обележивачи и омиљени
 bookmarks-name-hint = Назив обележивача...
-bookmarks-save = + Сачувај
+bookmarks-save = Сачувај
 bookmarks-saved = Сачувано „{ $name }“
 bookmarks-jump-tooltip = Кликните за скок на обележивач
 bookmarks-remove-tooltip = Уклони обележивач
@@ -448,7 +447,7 @@ bookmarks-removed = Обележивач уклоњен
 
 # --- Инспектор: Боја ---
 color-gradient-editor = Уређивач градијента
-color-add-stop = + Додај тачку
+color-add-stop = Додај тачку
 color-delete = Обриши
 color-reverse = Обрни
 color-evenly-space = Равномерно распореди
@@ -540,8 +539,8 @@ calc-force-recalculate = Принудно прерачунавање
 
 # --- Инспектор: Скрипте и примери ---
 scripts-recording-heading = JavaScript снимање и конзола
-scripts-stop-save = ■ Заустави и сачувај ({ $count })
-scripts-record = ● Сними .xaos
+scripts-stop-save = Заустави и сачувај ({ $count })
+scripts-record = Сними .xaos
 scripts-play-recorded = Пусти снимљено
 scripts-open-js = Отвори .xaos...
 scripts-console-tooltip = Прикажи / сакриј JS конзолу (Cmd/Ctrl+Shift+J)

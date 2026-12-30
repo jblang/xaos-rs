@@ -24,6 +24,7 @@ use xaos_core::nav::SessionController;
 use super::anchor;
 use super::saved_formulas::SavedFormulas;
 use crate::gui::hud::format_magnification;
+use crate::gui::icons::{self, IconButton};
 use crate::gui::registry::{InspectorPart, InspectorSection, InspectorTab, InspectorUiContext};
 
 /// The undo history. A user formula is named by its saved entry or else by its text.
@@ -76,7 +77,7 @@ impl InspectorSection for HistoryInspectorSection {
             if ui
                 .add_enabled(
                     can_undo,
-                    egui::Button::new(loc.text_or("cmd-edit-undo", "Undo")),
+                    IconButton::new(icons::UNDO, loc.text_or("cmd-edit-undo", "Undo")),
                 )
                 .on_hover_text(loc.text_or("history-undo-tooltip", "Undo (Cmd/Ctrl+Z or u)"))
                 .clicked()
@@ -86,7 +87,7 @@ impl InspectorSection for HistoryInspectorSection {
             if ui
                 .add_enabled(
                     can_redo,
-                    egui::Button::new(loc.text_or("cmd-edit-redo", "Redo")),
+                    IconButton::new(icons::REDO, loc.text_or("cmd-edit-redo", "Redo")),
                 )
                 .on_hover_text(
                     loc.text_or("history-redo-tooltip", "Redo (Cmd/Ctrl+Shift+Z)"),

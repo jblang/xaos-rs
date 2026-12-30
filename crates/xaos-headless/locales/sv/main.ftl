@@ -298,14 +298,13 @@ hud-tooltip-zoom = Öppna fliken Position (förstoring)
 hud-tooltip-engine = Öppna fliken Beräkning (precisionsmotor)
 hud-engine-f64 = f64: vanliga tal med omkring 16 siffror. De är snabbast och räcker till en förstoring på omkring 1e13.
 hud-engine-pert = PERT: perturbation, för djupa zoomar. En punkt beräknas med så många siffror som behövs och alla andra som små skillnader från den.
-hud-tooltip-perf = Öppna fliken Beräkning (renderingstid)
 hud-tooltip-iter = Öppna fliken Beräkning (max iterationer)
 hud-tooltip-formula = Öppna fliken Fraktal (formel & plan)
 hud-tooltip-palette = Öppna fliken Färg (palett)
 hud-autopilot-stop = Stoppa autopilot (a)
 hud-autozoom-cancel = Avbryt autozoom (Space / Esc)
-hud-chip-autopilot = AUTOPILOT ×
-hud-chip-auto = AUTO ×
+hud-chip-autopilot = AUTOPILOT
+hud-chip-auto = AUTO
 hud-iter-unit = { $count } iter
 hud-mouse-zoom-in = Zooma in
 hud-mouse-zoom-out = Zooma ut
@@ -438,7 +437,7 @@ history-undo-tooltip = Ångra (Cmd/Ctrl+Z eller u)
 history-redo-tooltip = Gör om (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Bokmärken & Favoriter
 bookmarks-name-hint = Bokmärkesnamn...
-bookmarks-save = + Spara
+bookmarks-save = Spara
 bookmarks-saved = Sparade '{ $name }'
 bookmarks-jump-tooltip = Klicka för att hoppa till bokmärke
 bookmarks-remove-tooltip = Ta bort bokmärke
@@ -448,7 +447,7 @@ bookmarks-removed = Tog bort bokmärke
 
 # --- Inspektör: Färg ---
 color-gradient-editor = Toningsredigerare
-color-add-stop = + Lägg till stopp
+color-add-stop = Lägg till stopp
 color-delete = Ta bort
 color-reverse = Vänd
 color-evenly-space = Fördela jämnt
@@ -540,8 +539,8 @@ calc-force-recalculate = Tvinga omberäkning
 
 # --- Inspektör: Skript & Exempel ---
 scripts-recording-heading = JavaScript-inspelning & Konsol
-scripts-stop-save = ■ Stoppa & Spara ({ $count })
-scripts-record = ● Spela in .xaos
+scripts-stop-save = Stoppa & Spara ({ $count })
+scripts-record = Spela in .xaos
 scripts-play-recorded = Spela upp inspelning
 scripts-open-js = Öppna .xaos...
 scripts-console-tooltip = Växla JS-konsol (Cmd/Ctrl+Shift+J)

@@ -298,14 +298,13 @@ hud-tooltip-zoom = Deschide fila Poziție (mărire)
 hud-tooltip-engine = Deschide fila Calcul (motor de precizie)
 hud-engine-f64 = f64: numere obișnuite cu aproximativ 16 cifre. Sunt cele mai rapide și ajung până la o mărire de aproximativ 1e13.
 hud-engine-pert = PERT: perturbație, pentru zoom adânc. Un punct este calculat cu atâtea cifre câte sunt necesare, iar celelalte ca mici diferențe față de el.
-hud-tooltip-perf = Deschide fila Calcul (timp de randare)
 hud-tooltip-iter = Deschide fila Calcul (max. iterații)
 hud-tooltip-formula = Deschide fila Fractal (formulă și plan)
 hud-tooltip-palette = Deschide fila Culoare (paletă)
 hud-autopilot-stop = Oprire pilot automat (a)
 hud-autozoom-cancel = Anulare zoom automat (Space / Esc)
-hud-chip-autopilot = PILOT AUTOMAT ×
-hud-chip-auto = AUTO ×
+hud-chip-autopilot = PILOT AUTOMAT
+hud-chip-auto = AUTO
 hud-iter-unit = { $count } iter.
 hud-mouse-zoom-in = Mărire
 hud-mouse-zoom-out = Micșorare
@@ -438,7 +437,7 @@ history-undo-tooltip = Anulare (Cmd/Ctrl+Z sau u)
 history-redo-tooltip = Refacere (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Marcaje și favorite
 bookmarks-name-hint = Nume marcaj...
-bookmarks-save = + Salvare
+bookmarks-save = Salvare
 bookmarks-saved = Salvat '{ $name }'
 bookmarks-jump-tooltip = Clic pentru a sări la marcaj
 bookmarks-remove-tooltip = Eliminare marcaj
@@ -448,7 +447,7 @@ bookmarks-removed = Marcaj eliminat
 
 # --- Inspector: Culoare ---
 color-gradient-editor = Editor de gradient
-color-add-stop = + Adăugare punct
+color-add-stop = Adăugare punct
 color-delete = Ștergere
 color-reverse = Inversare
 color-evenly-space = Spațiere uniformă
@@ -540,8 +539,8 @@ calc-force-recalculate = Recalculare forțată
 
 # --- Inspector: Scripturi și exemple ---
 scripts-recording-heading = Înregistrare JavaScript și consolă
-scripts-stop-save = ■ Oprire și salvare ({ $count })
-scripts-record = ● Înregistrare .xaos
+scripts-stop-save = Oprire și salvare ({ $count })
+scripts-record = Înregistrare .xaos
 scripts-play-recorded = Redare înregistrare
 scripts-open-js = Deschidere .xaos...
 scripts-console-tooltip = Comutare consolă JS (Cmd/Ctrl+Shift+J)

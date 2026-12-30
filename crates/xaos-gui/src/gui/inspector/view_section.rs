@@ -29,6 +29,7 @@ use xaos_core::viewport::{Viewport, ZoomKinematics, ZoomTarget};
 use xaos_core::viewport::parse_zoom_target;
 
 use crate::gui::hud::format_magnification;
+use crate::gui::icons::{self, IconButton};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::gui::platform;
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
@@ -207,8 +208,9 @@ impl InspectorSection for ViewInspectorSection {
         self.edit_focus_prev_frame = any_focused;
 
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            if ui.button(loc.text_or("view-jump", "Jump")).clicked() || commit_enter {
+        ui.horizontal_wrapped(|ui| {
+            let button = IconButton::new(icons::GO, loc.text_or("view-jump", "Jump"));
+            if ui.add(button).clicked() || commit_enter {
                 match parse_view_inputs(&self.x_draft, &self.y_draft, &self.span_draft) {
                     Ok((x, y, sp)) => {
                         session.set_view(x, y, sp, sp);
@@ -239,7 +241,7 @@ impl InspectorSection for ViewInspectorSection {
                     Err(e) => self.set_feedback(e, true),
                 }
             }
-            if ui.button(loc.text_or("ui-reset", "Reset")).clicked() {
+            if ui.add(IconButton::new(icons::RESTART, loc.text_or("ui-reset", "Reset"))).clicked() {
                 session.reset_view();
                 let (ncx, ncy) = session.viewport().format_center_coords();
                 let nsp = session.viewport().span_x.min(session.viewport().span_y);
@@ -254,9 +256,12 @@ impl InspectorSection for ViewInspectorSection {
         #[cfg(not(target_arch = "wasm32"))]
         {
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui
-                    .button(loc.text_or("view-copy-coords", "Copy Coords"))
+                    .add(IconButton::new(
+                        icons::COPY,
+                        loc.text_or("view-copy-coords", "Copy Coords"),
+                    ))
                     .clicked()
                 {
                     let compact = session.format_coordinates_compact();
@@ -269,7 +274,7 @@ impl InspectorSection for ViewInspectorSection {
                     }
                 }
                 if ui
-                    .button(loc.text_or("view-copy-url", "Copy URL"))
+                    .add(IconButton::new(icons::COPY, loc.text_or("view-copy-url", "Copy URL")))
                     .clicked()
                 {
                     let url = encode_position_url(session.state());
@@ -282,7 +287,10 @@ impl InspectorSection for ViewInspectorSection {
                     }
                 }
                 if ui
-                    .button(loc.text_or("view-paste-coords", "Paste Coords"))
+                    .add(IconButton::new(
+                        icons::PASTE,
+                        loc.text_or("view-paste-coords", "Paste Coords"),
+                    ))
                     .clicked()
                 {
                     match platform::paste_from_clipboard() {
@@ -341,14 +349,15 @@ impl InspectorSection for ViewInspectorSection {
         );
         ui.add_space(4.0);
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let ap_active = session.autopilot_enabled();
+            let ap_icon = if ap_active { icons::STOP } else { icons::AUTOPILOT };
             let ap_btn_label = if ap_active {
                 loc.text_or("view-autopilot-stop", "Stop Autopilot (a)")
             } else {
                 loc.text_or("view-autopilot-start", "Autopilot (a)")
             };
-            if ui.button(ap_btn_label).clicked() {
+            if ui.add(IconButton::new(ap_icon, ap_btn_label)).clicked() {
                 session.toggle_autopilot();
             }
             let phase_str = match session.autopilot_phase() {

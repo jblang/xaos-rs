@@ -72,11 +72,12 @@ use xaos_headless::rgba::pack_truecolor_to_rgba;
 use crate::gui::theme::{apply_studio_theme, see_through, set_transparency, StudioTheme};
 use crate::gui::tools::CanvasTools;
 use crate::gui::fonts::install_fallback_fonts;
+use crate::gui::icons::{self, IconButton};
 use xaos_headless::i18n::Localizer;
 
 const INSPECTOR_MIN_WIDTH: f32 = 240.0;
-/// The width at first. The names of the tabs then take two lines in most languages.
-const INSPECTOR_WIDTH: f32 = 370.0;
+/// The width at first. Every tab fits, and their names take three lines in most languages.
+const INSPECTOR_WIDTH: f32 = 350.0;
 const INSPECTOR_MARGIN: i8 = 10;
 const ZEN_HINT_DURATION: Duration = Duration::from_millis(2500);
 const TOAST_DURATION_SECS: f32 = 3.0;
@@ -1373,8 +1374,10 @@ impl XaosApp {
                     ui.strong(self.localizer.text_or("ui-inspector", "Inspector"));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .small_button("X")
-                            .on_hover_text(self.localizer.text_or("ui-inspector-close", "Close Inspector"))
+                            .add(IconButton::only(
+                                icons::CLOSE,
+                                self.localizer.text_or("ui-inspector-close", "Close Inspector"),
+                            ))
                             .clicked()
                         {
                             self.inspector_open = false;
@@ -1394,7 +1397,7 @@ impl XaosApp {
                         }
                         let selected = self.active_tab == tab;
                         let label = self.localizer.text_or(tab.title_key(), tab.default_title());
-                        let button = ui.selectable_label(selected, label);
+                        let button = icons::tab_button(ui, selected, icons::of_tab(tab), &label);
                         if button.clicked() {
                             self.active_tab = tab;
                         }
@@ -1827,10 +1830,12 @@ impl XaosApp {
                                             ui.spacing_mut().item_spacing.x = 2.0;
                                             ui.add_space(4.0);
                                             if ui
-                                                .small_button("×")
-                                                .on_hover_text(self.localizer.text_or(
-                                                    "ui-julia-close",
-                                                    "Close Julia Explorer",
+                                                .add(IconButton::only(
+                                                    icons::CLOSE,
+                                                    self.localizer.text_or(
+                                                        "ui-julia-close",
+                                                        "Close Julia Explorer",
+                                                    ),
                                                 ))
                                                 .clicked()
                                             {
@@ -1959,7 +1964,10 @@ impl XaosApp {
                                 );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     ui.add_space(6.0);
-                                    if ui.small_button("×").clicked() {
+                                    let close = self
+                                        .localizer
+                                        .text_or("ui-julia-close", "Close Julia Explorer");
+                                    if ui.add(IconButton::only(icons::CLOSE, close)).clicked() {
                                         self.session.set_julia_explorer_mode(JuliaExplorerMode::Off);
                                     }
                                     if ui
@@ -1989,7 +1997,9 @@ impl XaosApp {
                                     } else {
                                         self.localizer.text_or("ui-julia-lock", "Lock")
                                     };
-                                    if ui.small_button(lock_label).clicked() {
+                                    let lock_icon = if julia_locked { icons::LOCK_OPEN } else { icons::LOCK };
+                                    let lock = IconButton::new(lock_icon, lock_label).small();
+                                    if ui.add(lock).clicked() {
                                         let mut jg = self
                                             .julia_overlay_state
                                             .lock()
@@ -2041,7 +2051,7 @@ impl XaosApp {
                         rect.center(),
                         Align2::CENTER_CENTER,
                         self.localizer.text_or("ui-drop-hint", "Drop file to open"),
-                        FontId::proportional(20.0),
+                        FontId::proportional(22.0),
                         Color32::WHITE,
                     );
                 }
@@ -2060,6 +2070,9 @@ impl XaosApp {
                             .text_or("toast-auto-zoom-cancelled", "Auto-zoom cancelled");
                         self.show_toast(msg);
                     }
+                }
+                HudAction::ToggleStatus => {
+                    self.dispatch_command(&Command::ToggleStatus, ctx, "Command error");
                 }
                 HudAction::StopAutopilot => {
                     self.session.set_autopilot(false);
@@ -2724,63 +2737,96 @@ mod tests {
     fn the_tab_names_fit_into_the_narrowest_inspector() {
         let ctx = egui::Context::default();
         let _ = install_fallback_fonts(&ctx);
+        apply_studio_theme(&ctx, StudioTheme::Dark);
         crate::gui::test_frame(&ctx, egui::RawInput::default(), |ui| {
             let room = INSPECTOR_MIN_WIDTH - 2.0 * f32::from(INSPECTOR_MARGIN);
             for info in xaos_headless::i18n::SUPPORTED_LOCALES {
                 let localizer = Localizer::for_locale(info.code);
                 for tab in InspectorTab::ALL {
                     let label = localizer.text_or(tab.title_key(), tab.default_title());
-                    let width = ui.selectable_label(false, &label).rect.width();
+                    let width = icons::tab_button(ui, false, icons::of_tab(tab), &label).rect.width();
                     assert!(width <= room, "{}: '{label}' takes {width}", info.code);
                 }
             }
         });
     }
 
+    /// Every tab in every language, with the longest numbers and as many controls as possible.
     #[cfg(feature = "i18n")]
     #[test]
-    fn the_color_tab_fits_into_the_inspector_as_it_opens() {
-        use crate::gui::inspector::color_editor::ColorEditorSection;
-        use crate::gui::registry::InspectorSection;
+    fn every_tab_fits_into_the_inspector_as_it_opens() {
         use xaos_core::palette::{InColorMode, OutColorMode};
 
         let ctx = egui::Context::default();
         let _ = install_fallback_fonts(&ctx);
-        let mut session = SessionController::new();
-        // The longest numbers and all pickers.
-        let mut spec = session.active_palette_spec().clone();
-        spec.lut_size = 1024;
-        session.set_custom_palette(spec);
-        session.set_out_color_mode(OutColorMode::TrueColor);
-        session.set_in_color_mode(InColorMode::TrueColor);
+        apply_studio_theme(&ctx, StudioTheme::Dark);
         let room = INSPECTOR_WIDTH - 2.0 * f32::from(INSPECTOR_MARGIN);
+        let mut too_wide = Vec::new();
         for info in xaos_headless::i18n::SUPPORTED_LOCALES {
-            let localizer = Localizer::for_locale(info.code);
-            let mut section = ColorEditorSection::new();
-            crate::gui::test_frame(&ctx, egui::RawInput::default(), |ui| {
-                ui.set_max_width(room);
-                let shown = ui.scope(|ui| {
-                    let mut ui_ctx =
-                        InspectorUiContext::with_egui(InspectorTab::Color, &localizer, ui);
-                    section.show(&mut ui_ctx, &mut session);
-                });
-                let width = shown.response.rect.width();
-                assert!(width <= room + 0.5, "{}: takes {width} of {room}", info.code);
+            let mut localizer = Localizer::for_locale(info.code);
+            let mut session = SessionController::new();
+            let mut spec = session.active_palette_spec().clone();
+            spec.lut_size = 1024;
+            session.set_custom_palette(spec);
+            session.set_out_color_mode(OutColorMode::TrueColor);
+            session.set_in_color_mode(InColorMode::TrueColor);
+            session.set_mode(FractalMode::Julia {
+                seed_re: BigFixed::from_f64(-0.7, 2),
+                seed_im: BigFixed::from_f64(0.27, 2),
             });
+            session.set_z0_offset(0.1, 0.1);
+            session.set_autopilot(true);
+            let mut registry = InspectorRegistry::new();
+            crate::gui::inspector::register_default_sections(&mut registry).unwrap();
+            let mut settings = SettingsTab::default();
+            let mut config = UserConfig::default();
+            let mut overlay_scene = OverlayScene::new();
+            let mut theme = StudioTheme::Dark;
+            for tab in InspectorTab::ALL {
+                let mut width = 0.0;
+                // Tables know their widths in the second frame.
+                for _ in 0..2 {
+                    crate::gui::test_frame(&ctx, egui::RawInput::default(), |ui| {
+                        ui.set_max_width(room);
+                        let shown = ui.scope(|ui| {
+                            if tab == InspectorTab::Settings {
+                                let target = SettingsTarget {
+                                    config: &mut config,
+                                    session: &mut session,
+                                    overlay_scene: &mut overlay_scene,
+                                    hud_visible: &mut true,
+                                    theme: &mut theme,
+                                    localizer: &mut localizer,
+                                };
+                                settings.show(ui, target, Duration::from_millis(16));
+                            } else {
+                                let mut ui_ctx = InspectorUiContext::with_egui(tab, &localizer, ui);
+                                registry.show_tab(tab, &mut ui_ctx, &mut session);
+                            }
+                        });
+                        width = shown.response.rect.width();
+                    });
+                }
+                if width > room + 0.5 {
+                    too_wide.push(format!("{} {} {width}", tab.id(), info.code));
+                }
+            }
         }
+        assert!(too_wide.is_empty(), "wider than {room}: {too_wide:#?}");
     }
 
     #[cfg(feature = "i18n")]
     #[test]
-    fn the_tabs_take_two_lines_in_the_inspector_as_it_opens() {
+    fn the_tabs_take_three_lines_in_the_inspector_as_it_opens() {
         let ctx = egui::Context::default();
         let _ = install_fallback_fonts(&ctx);
+        apply_studio_theme(&ctx, StudioTheme::Dark);
         crate::gui::test_frame(&ctx, egui::RawInput::default(), |ui| {
             for info in xaos_headless::i18n::SUPPORTED_LOCALES {
                 let localizer = Localizer::for_locale(info.code);
                 let widths = InspectorTab::ALL.map(|tab| {
                     let label = localizer.text_or(tab.title_key(), tab.default_title());
-                    ui.selectable_label(false, label).rect.width()
+                    icons::tab_button(ui, false, icons::of_tab(tab), &label).rect.width()
                 });
                 let lines = |room: f32| {
                     let mut lines = 1;
@@ -2795,7 +2841,8 @@ mod tests {
                     lines
                 };
                 // The words of these languages are longer.
-                let most = if ["hy", "ru", "sr", "uk"].contains(&info.code) { 3 } else { 2 };
+                let long = ["de", "hu", "hy", "it", "pl", "ru", "sr", "sv", "uk"];
+                let most = if long.contains(&info.code) { 4 } else { 3 };
                 let room = INSPECTOR_WIDTH - 2.0 * f32::from(INSPECTOR_MARGIN);
                 assert!(lines(room) <= most, "{}: {widths:?}", info.code);
             }

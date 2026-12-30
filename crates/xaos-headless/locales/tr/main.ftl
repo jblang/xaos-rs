@@ -298,14 +298,13 @@ hud-tooltip-zoom = Konum sekmesini aç (büyütme)
 hud-tooltip-engine = Hesaplama sekmesini aç (hassasiyet motoru)
 hud-engine-f64 = f64: yaklaşık 16 basamaklı sıradan sayılar. En hızlısıdır ve yaklaşık 1e13 büyütmeye kadar yeterlidir.
 hud-engine-pert = PERT: derin yakınlaştırma için pertürbasyon. Bir nokta gereken basamak sayısıyla, diğerleri ondan küçük farklar olarak hesaplanır.
-hud-tooltip-perf = Hesaplama sekmesini aç (işleme süresi)
 hud-tooltip-iter = Hesaplama sekmesini aç (maks. iterasyon)
 hud-tooltip-formula = Fraktal sekmesini aç (formül ve düzlem)
 hud-tooltip-palette = Renk sekmesini aç (palet)
 hud-autopilot-stop = Otopilotu durdur (a)
 hud-autozoom-cancel = Otomatik yakınlaştırmayı iptal et (Space / Esc)
-hud-chip-autopilot = OTOPİLOT ×
-hud-chip-auto = OTOMATİK ×
+hud-chip-autopilot = OTOPİLOT
+hud-chip-auto = OTOMATİK
 hud-iter-unit = { $count } iter
 hud-mouse-zoom-in = Yakınlaştır
 hud-mouse-zoom-out = Uzaklaştır
@@ -438,7 +437,7 @@ history-undo-tooltip = Geri Al (Cmd/Ctrl+Z veya u)
 history-redo-tooltip = Yinele (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Yer İmleri ve Sık Kullanılanlar
 bookmarks-name-hint = Yer imi adı...
-bookmarks-save = + Kaydet
+bookmarks-save = Kaydet
 bookmarks-saved = '{ $name }' kaydedildi
 bookmarks-jump-tooltip = Yer imine gitmek için tıklayın
 bookmarks-remove-tooltip = Yer imini kaldır
@@ -448,7 +447,7 @@ bookmarks-removed = Yer imi kaldırıldı
 
 # --- Denetçi: Renk ---
 color-gradient-editor = Gradyan Düzenleyici
-color-add-stop = + Durak Ekle
+color-add-stop = Durak Ekle
 color-delete = Sil
 color-reverse = Ters Çevir
 color-evenly-space = Eşit Aralıkla
@@ -540,8 +539,8 @@ calc-force-recalculate = Yeniden Hesaplamaya Zorla
 
 # --- Denetçi: Betikler ve Örnekler ---
 scripts-recording-heading = JavaScript Kaydı ve Konsol
-scripts-stop-save = ■ Durdur ve Kaydet ({ $count })
-scripts-record = ● .xaos Kaydet
+scripts-stop-save = Durdur ve Kaydet ({ $count })
+scripts-record = .xaos Kaydet
 scripts-play-recorded = Kaydı Oynat
 scripts-open-js = .xaos Aç...
 scripts-console-tooltip = JS Konsolunu Aç / Kapat (Cmd/Ctrl+Shift+J)

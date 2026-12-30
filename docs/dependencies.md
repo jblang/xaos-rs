@@ -39,6 +39,8 @@ Each cell has the crates that xaos-rs names itself, and in parentheses the addit
 
 `egui` also puts its default fonts into the application: Ubuntu Light, Hack, Noto Emoji, emoji-icon-font and its own icons. Their licenses are [in its repository](https://github.com/emilk/egui/tree/main/crates/epaint_default_fonts/fonts).
 
+The icons on buttons and tabs are from Google's [Material Symbols](https://github.com/google/material-design-icons), under [Apache-2.0](../crates/xaos-gui/assets/fonts/MaterialSymbols-LICENSE.txt). The application contains a small font with only the icons that it uses.
+
 ## Languages
 
 | Crate | Used for | Where | License |
@@ -83,6 +85,7 @@ These run on a developer's computer or in CI and aren't part of the application,
 | --- | --- |
 | [Rust](https://www.rust-lang.org/) with Cargo, Clippy and rustfmt | Building, testing and checking |
 | [Python](https://www.python.org/) 3.11 or newer | The `./dev` commands and import tools, with only its standard library |
+| [fontTools](https://github.com/fonttools/fonttools) | Making the icon font again after adding an icon |
 | [Trunk](https://trunkrs.dev/) and wasm-bindgen's command-line tool | Building the browser GUI |
 | [ffmpeg](https://ffmpeg.org/) | MP4 export, optional |
 | [checkout](https://github.com/actions/checkout), [setup-python](https://github.com/actions/setup-python) and [rust-cache](https://github.com/Swatinem/rust-cache) | GitHub Actions in CI, pinned by commit |

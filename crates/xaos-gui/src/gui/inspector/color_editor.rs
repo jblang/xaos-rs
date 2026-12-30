@@ -37,6 +37,7 @@ use xaos_core::palette::{export_palette_toml, export_xaos_31_stops};
 
 use super::anchor;
 use crate::gui::hud::sample_palette_swatch;
+use crate::gui::icons::{self, IconButton};
 use crate::gui::registry::{
     InspectorPart,
     DropHandler, DropOutcome, DroppedFile, InspectorSection, InspectorTab, InspectorUiContext,
@@ -287,7 +288,7 @@ impl ColorEditorSection {
         // Stop action buttons.
         ui.horizontal_wrapped(|ui| {
             if ui
-                .small_button(loc.text_or("color-add-stop", "+ Add Stop"))
+                .add(IconButton::new(icons::ADD, loc.text_or("color-add-stop", "Add Stop")).small())
                 .clicked()
             {
                 let p = spec
@@ -311,7 +312,7 @@ impl ColorEditorSection {
             if ui
                 .add_enabled(
                     can_delete,
-                    egui::Button::new(loc.text_or("color-delete", "Delete")).small(),
+                    IconButton::new(icons::DELETE, loc.text_or("color-delete", "Delete")).small(),
                 )
                 .clicked()
             {
@@ -320,7 +321,10 @@ impl ColorEditorSection {
                 modified = true;
             }
             if ui
-                .small_button(loc.text_or("color-reverse", "Reverse"))
+                .add(
+                    IconButton::new(icons::REVERSE, loc.text_or("color-reverse", "Reverse"))
+                        .small(),
+                )
                 .clicked()
             {
                 for s in &mut spec.stops {
@@ -441,7 +445,7 @@ impl ColorEditorSection {
     ) {
         ui.horizontal_wrapped(|ui| {
             if ui
-                .small_button(loc.text_or("color-load", "Load..."))
+                .add(IconButton::new(icons::OPEN, loc.text_or("color-load", "Load...")).small())
                 .clicked()
             {
                 if let Some(path) = rfd::FileDialog::new()
@@ -472,7 +476,10 @@ impl ColorEditorSection {
                 }
             }
             if ui
-                .small_button(loc.text_or("color-save-toml", "Save TOML..."))
+                .add(
+                    IconButton::new(icons::SAVE, loc.text_or("color-save-toml", "Save TOML..."))
+                        .small(),
+                )
                 .clicked()
             {
                 if let Some(path) = rfd::FileDialog::new()
@@ -598,7 +605,7 @@ impl InspectorSection for ColorEditorSection {
         for (idx, (name, swatch)) in presets.iter().enumerate() {
             let selected = !active_is_procedural && !active_is_custom && idx == active_idx;
             let bar_height = 16.0_f32;
-            let card_height = bar_height + 22.0;
+            let card_height = bar_height + 24.0;
             let width = ui.available_width().max(80.0);
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, card_height), Sense::click());
 
@@ -649,7 +656,7 @@ impl InspectorSection for ColorEditorSection {
                 Pos2::new(rect.min.x + 8.0, bar_rect.max.y + 2.0),
                 egui::Align2::LEFT_TOP,
                 *name,
-                egui::FontId::proportional(11.5),
+                egui::FontId::proportional(13.0),
                 ui.visuals().text_color(),
             );
             if selected {
@@ -657,7 +664,7 @@ impl InspectorSection for ColorEditorSection {
                     Pos2::new(rect.max.x - 8.0, bar_rect.max.y + 2.0),
                     egui::Align2::RIGHT_TOP,
                     loc.text_or("color-active", "Active"),
-                    egui::FontId::proportional(10.5),
+                    egui::FontId::proportional(11.5),
                     ui.visuals().selection.stroke.color,
                 );
             }
@@ -702,7 +709,10 @@ impl InspectorSection for ColorEditorSection {
                 self.selected_stop = 0;
             }
             if ui
-                .small_button(loc.text_or("color-randomize", "Randomize"))
+                .add(
+                    IconButton::new(icons::RANDOM, loc.text_or("color-randomize", "Randomize"))
+                        .small(),
+                )
                 .clicked()
             {
                 self.seed_draft = self.seed_draft.wrapping_add(1).max(1);
@@ -843,14 +853,20 @@ impl InspectorSection for ColorEditorSection {
         ui.horizontal_wrapped(|ui| {
             ui.label(loc.text_or("color-cycle-speed", "Cycle Speed"));
             if ui
-                .small_button(loc.text_or("color-reverse", "Reverse"))
+                .add(
+                    IconButton::new(icons::REVERSE, loc.text_or("color-reverse", "Reverse"))
+                        .small(),
+                )
                 .clicked()
             {
                 session.reverse_palette_cycling();
                 cycle_speed = session.state().palette.cycle_speed;
             }
             if ui
-                .small_button(loc.text_or("color-default", "Default"))
+                .add(
+                    IconButton::new(icons::RESTART, loc.text_or("color-default", "Default"))
+                        .small(),
+                )
                 .clicked()
             {
                 cycle_speed = DEFAULT_PALETTE_CYCLE_SPEED;
@@ -877,7 +893,8 @@ impl InspectorSection for ColorEditorSection {
                 session.shift_palette_steps(8);
                 phase = session.state().palette.phase;
             }
-            if ui.small_button(loc.text_or("ui-reset", "Reset")).clicked() {
+            let button = IconButton::new(icons::RESTART, loc.text_or("ui-reset", "Reset")).small();
+            if ui.add(button).clicked() {
                 phase = 0.0;
                 session.set_palette_phase(0.0);
             }

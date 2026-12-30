@@ -298,14 +298,13 @@ hud-tooltip-zoom = פתח לשונית מיקום (הגדלה)
 hud-tooltip-engine = פתח לשונית חישוב (מנוע דיוק)
 hud-engine-f64 = f64: מספרים רגילים של כ-16 ספרות. הם המהירים ביותר ומספיקים עד הגדלה של כ-1e13.
 hud-engine-pert = PERT: פרטורבציה, לזום עמוק. נקודה אחת מחושבת בכל הספרות הדרושות, וכל השאר כהפרשים קטנים ממנה.
-hud-tooltip-perf = פתח לשונית חישוב (זמן רינדור)
 hud-tooltip-iter = פתח לשונית חישוב (איטרציות מרביות)
 hud-tooltip-formula = פתח לשונית פרקטל (נוסחה ומישור)
 hud-tooltip-palette = פתח לשונית צבע (פלטה)
 hud-autopilot-stop = עצור טייס אוטומטי (a)
 hud-autozoom-cancel = בטל זום אוטומטי (Space / Esc)
-hud-chip-autopilot = טייס אוטומטי ×
-hud-chip-auto = אוטומטי ×
+hud-chip-autopilot = טייס אוטומטי
+hud-chip-auto = אוטומטי
 hud-iter-unit = { $count } איט׳
 hud-mouse-zoom-in = זום פנימה
 hud-mouse-zoom-out = זום החוצה
@@ -438,7 +437,7 @@ history-undo-tooltip = ביטול פעולה (Cmd/Ctrl+Z או u)
 history-redo-tooltip = ביצוע מחדש (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = סימניות ומועדפים
 bookmarks-name-hint = שם סימנייה...
-bookmarks-save = + שמור
+bookmarks-save = שמור
 bookmarks-saved = נשמר '{ $name }'
 bookmarks-jump-tooltip = לחץ לקפיצה לסימנייה
 bookmarks-remove-tooltip = הסר סימנייה
@@ -448,7 +447,7 @@ bookmarks-removed = הסימנייה הוסרה
 
 # --- מפקח: צבע ---
 color-gradient-editor = עורך גרדיאנט
-color-add-stop = + הוסף עצירה
+color-add-stop = הוסף עצירה
 color-delete = מחק
 color-reverse = הפוך
 color-evenly-space = רווח באופן שווה
@@ -540,8 +539,8 @@ calc-force-recalculate = אילוץ חישוב מחדש
 
 # --- מפקח: סקריפטים ודוגמאות ---
 scripts-recording-heading = הקלטת JavaScript ומסוף
-scripts-stop-save = ■ עצור ושמור ({ $count })
-scripts-record = ● הקלט .xaos
+scripts-stop-save = עצור ושמור ({ $count })
+scripts-record = הקלט .xaos
 scripts-play-recorded = הפעל הקלטה
 scripts-open-js = פתח .xaos...
 scripts-console-tooltip = הצג / הסתר מסוף JS (Cmd/Ctrl+Shift+J)

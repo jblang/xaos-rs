@@ -253,7 +253,7 @@ fn build_native_menu(commands: &CommandRegistry, localizer: &Localizer) -> Nativ
 }
 
 /// Space at the left of a drawn menu item, with a checkmark if `checked`.
-fn checkmark(checked: bool) -> egui::Atom<'static> {
+pub(crate) fn checkmark(checked: bool) -> egui::Atom<'static> {
     egui::Atom::paint(Vec2::splat(12.0), move |ui, args| {
         if checked {
             let rect = args.rect.shrink(2.0);

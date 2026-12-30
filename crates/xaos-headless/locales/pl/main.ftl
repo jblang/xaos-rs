@@ -298,14 +298,13 @@ hud-tooltip-zoom = Otwórz kartę Pozycja (powiększenie)
 hud-tooltip-engine = Otwórz kartę Obliczenia (silnik precyzji)
 hud-engine-f64 = f64: zwykłe liczby o około 16 cyfrach. Są najszybsze i wystarczają do powiększenia około 1e13.
 hud-engine-pert = PERT: perturbacja do głębokich przybliżeń. Jeden punkt jest liczony z tyloma cyframi, ile trzeba, a pozostałe jako małe różnice względem niego.
-hud-tooltip-perf = Otwórz kartę Obliczenia (czas renderowania)
 hud-tooltip-iter = Otwórz kartę Obliczenia (maks. liczba iteracji)
 hud-tooltip-formula = Otwórz kartę Fraktal (wzór i płaszczyzna)
 hud-tooltip-palette = Otwórz kartę Kolor (paleta)
 hud-autopilot-stop = Zatrzymaj autopilota (a)
 hud-autozoom-cancel = Anuluj autoprzybliżanie (Space / Esc)
-hud-chip-autopilot = AUTOPILOT ×
-hud-chip-auto = AUTO ×
+hud-chip-autopilot = AUTOPILOT
+hud-chip-auto = AUTO
 hud-iter-unit = { $count } iter.
 hud-mouse-zoom-in = Przybliżanie
 hud-mouse-zoom-out = Oddalanie
@@ -438,7 +437,7 @@ history-undo-tooltip = Cofnij (Cmd/Ctrl+Z lub u)
 history-redo-tooltip = Ponów (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Zakładki i ulubione
 bookmarks-name-hint = Nazwa zakładki...
-bookmarks-save = + Zapisz
+bookmarks-save = Zapisz
 bookmarks-saved = Zapisano „{ $name }”
 bookmarks-jump-tooltip = Kliknij, aby przejść do zakładki
 bookmarks-remove-tooltip = Usuń zakładkę
@@ -448,7 +447,7 @@ bookmarks-removed = Usunięto zakładkę
 
 # --- Inspektor: Kolor ---
 color-gradient-editor = Edytor gradientu
-color-add-stop = + Dodaj punkt
+color-add-stop = Dodaj punkt
 color-delete = Usuń
 color-reverse = Odwróć
 color-evenly-space = Rozłóż równomiernie
@@ -540,8 +539,8 @@ calc-force-recalculate = Wymuś przeliczenie
 
 # --- Inspektor: Skrypty i przykłady ---
 scripts-recording-heading = Nagrywanie JavaScript i konsola
-scripts-stop-save = ■ Zatrzymaj i zapisz ({ $count })
-scripts-record = ● Nagrywaj .xaos
+scripts-stop-save = Zatrzymaj i zapisz ({ $count })
+scripts-record = Nagrywaj .xaos
 scripts-play-recorded = Odtwórz nagranie
 scripts-open-js = Otwórz .xaos...
 scripts-console-tooltip = Przełącz konsolę JS (Cmd/Ctrl+Shift+J)

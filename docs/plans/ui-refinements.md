@@ -19,6 +19,7 @@ Most items come from a chat on 2026-12-28 and 29 with Zoltán Kovács, the co-ma
 | [5](#5-a-link-to-the-project-in-the-help-menu) | A link to the project in the Help menu | Missing feature | Implemented |
 | [6](#6-the-end-of-the-zoom-has-no-explanation) | The end of the zoom has no explanation | Missing message | Implemented without having been discussed |
 | [7](#7-remove-dynamic-resolution) | Remove dynamic resolution | Removal | Done 2026-12-29 |
+| [8](#8-icons) | Icons | Design | Implemented |
 
 **Checked automatically on 2026-12-29, on a Mac:** all tests of the workspace, `./dev lint`, `./dev docs`, `./dev web-check` and `./dev web-build`. The program also starts and keeps running with the native menu. Nothing was built on Windows or Linux.
 
@@ -77,11 +78,11 @@ Zen Mode keeps Tab, and Redo its standard keys. They only lost `F` and Shift+`U`
 - Turning off the setting `transparent_inspector` (**Transparent inspector**, on by default) brings back an Inspector beside the picture. It is opaque then, because nothing lies behind it. `canvas_area` in [app.rs](../../crates/xaos-gui/src/gui/app.rs) decides the size, and `the_picture_makes_room_for_the_inspector_only_if_told_to` checks it.
 - The JS Console floats too, at the bottom. The Inspector ends above it.
 - The menu bar inside the window, on Windows, Linux and in the browser, stays opaque, because it has its own strip and nothing lies behind it.
-- It opens 370 points wide instead of 300. The names of the tabs then take two lines, except in Armenian, Russian, Serbian and Ukrainian, where they take three (`the_tabs_take_two_lines_in_the_inspector_as_it_opens`). The Color tab fits in every language, for which 320 would do. Before, the row with **Interior** and **Density** in the gradient editor needed 346 points in English and 397 in Dutch, whatever the number of stops. **Density** now has its own line, and three rows of small buttons wrap. `the_color_tab_fits_into_the_inspector_as_it_opens` checks all languages.
+- It opens 350 points wide instead of 300, as the maintainer chose. The tabs take three lines in 20 languages and four in the other nine (`the_tabs_take_three_lines_in_the_inspector_as_it_opens`). Everything in the tabs fits in every language, so the Inspector doesn't grow when another tab opens (`every_tab_fits_into_the_inspector_as_it_opens`). For that, several rows of buttons wrap now, and **Density** in the gradient editor has its own line.
 
 ### UI scale
 
-**Implemented 2026-12-30,** at the maintainer's request. The setting `ui_scale`, from 75 to 200 %, scales the whole GUI with egui's zoom factor. Scaling only the fonts would have missed the many sizes that are fixed in the code.
+**Implemented 2026-12-30,** at the maintainer's request. The setting `ui_scale`, from 75 to 200 %, scales the whole GUI with egui's zoom factor. At 100 %, the smallest text has 10 points, as the maintainer wanted, and normal text 14.5. egui's own sizes are 9 and 13. `TEXT_SIZES` in [theme.rs](../../crates/xaos-gui/src/gui/theme.rs) has them. The texts of tutorials keep the size that the script gives them. Scaling only the fonts would have missed the many sizes that are fixed in the code.
 
 - `UiScale` in [settings.rs](../../crates/xaos-gui/src/gui/inspector/settings.rs) applies the slider on release, because it would otherwise move away under the mouse.
 - egui already changed the scale on Cmd/Ctrl with `+`, `-` and `0`, but nothing saved it. The setting now follows these keys.
@@ -271,6 +272,25 @@ Pause and Stop Script need a place on the Mac too, perhaps in View as today.
 **That wait isn't tied to the removal, as far as measured.** On mains power, with the computer kept awake, a longest wait over 50 ms came up in 1 of 10 runs with the effect (53 ms) and in 1 of 10 without it (108 ms). By reading the code, both versions take the same steps while the effect is off. An earlier series of 40 runs each had 0 and 5 such waits, but it ran on battery and the laptop slept around that time, so it doesn't count. Ten runs can't rule out a small difference.
 
 **If it is needed again:** commit `c682f1d` still has it.
+
+## 8. Icons
+
+**Problem:** the pause button of the playback bar was an empty box, because none of the fonts had that symbol. Other buttons used whatever signs the fonts happened to have, such as `X`, `×`, `■` and `●`.
+
+**Implemented 2026-12-30:** icons from Google's Material Symbols, in [icons.rs](../../crates/xaos-gui/src/gui/icons.rs). The program contains its own small font with them, so they look the same everywhere, including in the browser.
+
+- **They replace the signs** for pause, play, restart, record, stop and close, and the arrow for submenus in the popup menus. The signs are gone from the translations.
+- **New ones** are on the Inspector tabs and on common buttons, such as undo, copy, save, open, delete, reset and randomize. All of them keep their labels.
+- **On tabs the icon is before the name.** The maintainer preferred that to an icon above it, and three lines of tabs to a wider Inspector.
+- **Buttons with only an icon are square** (`buttons_with_only_an_icon_are_square`).
+- **Buttons and other controls have half the corner radius** that egui gives them, at the maintainer's request. The HUD and the playback bar stay round.
+- **The chips of the HUD** have icons too. The one for the palette has its strip of colors instead. The one with the render timing now toggles the status overlay instead of opening the Calculation tab (`the_speed_chip_toggles_the_status`).
+- **Menus have no icons,** neither the menu bar nor the ones that open with a right click. The maintainer wants to follow Apple's guidelines there.
+- **The small Julia window** keeps its buttons without icons, except for closing, because it has no room.
+
+**Checked automatically on 2026-12-30, on a Mac:** `the_font_has_every_icon`, all other tests, lint and the browser build. A temporary test also drew two tabs, the playback bar, the HUD and a popup menu into image files, which looked right.
+
+**Tried by the maintainer on 2026-12-30:** the icons, the HUD and the sizes in the window, with changes after each look. Not tried as far as reported: the browser, Windows and Linux.
 
 ## Ideas from XaoS's wishlist
 

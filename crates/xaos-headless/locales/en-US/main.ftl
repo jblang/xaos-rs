@@ -298,14 +298,13 @@ hud-tooltip-zoom = Open Position tab (magnification)
 hud-tooltip-engine = Open Calculation tab (precision engine)
 hud-engine-f64 = f64: ordinary numbers with about 16 digits. They are the fastest and enough up to a magnification of about 1e13.
 hud-engine-pert = PERT: perturbation, for deep zooms. One point is calculated with as many digits as needed, and all others as small differences from it.
-hud-tooltip-perf = Open Calculation tab (render timing)
 hud-tooltip-iter = Open Calculation tab (max iterations)
 hud-tooltip-formula = Open Fractal tab (formula & plane)
 hud-tooltip-palette = Open Color tab (palette)
 hud-autopilot-stop = Stop autopilot (a)
 hud-autozoom-cancel = Cancel auto-zoom (Space / Esc)
-hud-chip-autopilot = AUTOPILOT ×
-hud-chip-auto = AUTO ×
+hud-chip-autopilot = AUTOPILOT
+hud-chip-auto = AUTO
 hud-iter-unit = { $count } iter
 hud-mouse-zoom-in = Zoom in
 hud-mouse-zoom-out = Zoom out
@@ -438,7 +437,7 @@ history-undo-tooltip = Undo (Cmd/Ctrl+Z or u)
 history-redo-tooltip = Redo (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Bookmarks & Favorites
 bookmarks-name-hint = Bookmark name...
-bookmarks-save = + Save
+bookmarks-save = Save
 bookmarks-saved = Saved '{ $name }'
 bookmarks-jump-tooltip = Click to jump to bookmark
 bookmarks-remove-tooltip = Remove bookmark
@@ -448,7 +447,7 @@ bookmarks-removed = Removed bookmark
 
 # --- Inspector: Color ---
 color-gradient-editor = Gradient Editor
-color-add-stop = + Add Stop
+color-add-stop = Add Stop
 color-delete = Delete
 color-reverse = Reverse
 color-evenly-space = Evenly Space
@@ -540,8 +539,8 @@ calc-force-recalculate = Force Recalculate
 
 # --- Inspector: Scripts & Examples ---
 scripts-recording-heading = JavaScript Recording & Console
-scripts-stop-save = ■ Stop & Save ({ $count })
-scripts-record = ● Record .xaos
+scripts-stop-save = Stop & Save ({ $count })
+scripts-record = Record .xaos
 scripts-play-recorded = Play Recorded
 scripts-open-js = Open .xaos...
 scripts-console-tooltip = Toggle JS Console (Cmd/Ctrl+Shift+J)

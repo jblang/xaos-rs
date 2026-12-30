@@ -25,6 +25,7 @@ use xaos_core::nav::{
 };
 
 use super::anchor;
+use crate::gui::icons::{self, IconButton};
 use crate::gui::registry::{InspectorPart, InspectorSection, InspectorTab, InspectorUiContext};
 
 /// The limit of the picture on the screen, which the renderer may have raised.
@@ -82,7 +83,7 @@ impl InspectorSection for CalcInspectorSection {
         anchor::mark_part(ui, InspectorPart::Iterations, &heading);
 
         let is_manual = calc.manual_max_iterations.is_some();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let auto = egui::Button::selectable(
                 !is_manual,
                 loc.text_or("calc-auto-adaptive", "Auto (Adaptive)"),
@@ -134,7 +135,7 @@ impl InspectorSection for CalcInspectorSection {
                 .color(ui.visuals().weak_text_color()),
             );
             let mut mult = session.state().calculation.iter_multiplier;
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(loc.text_or("calc-iteration-bias", "Iteration Bias"));
                 if ui.small_button("1×").clicked() {
                     mult = 1.0;
@@ -161,7 +162,7 @@ impl InspectorSection for CalcInspectorSection {
         ui.add_space(4.0);
 
         let mut bailout = session.state().calculation.bailout_radius_sq;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let label = ui.label(loc.text_or("calc-bailout", "Bailout²"));
             anchor::mark_part(ui, InspectorPart::Bailout, &label);
             for preset in [4.0, 256.0, 1024.0] {
@@ -237,20 +238,21 @@ impl InspectorSection for CalcInspectorSection {
         }
 
         ui.add_space(4.0);
-        Grid::new("calc_telemetry_grid")
+        // A table of its own for each language, or the widths of the last language would make the
+        // Inspector wider when the language changes.
+        Grid::new(("calc_telemetry_grid", loc.active_locale()))
             .num_columns(2)
             .spacing([12.0, 4.0])
             .striped(true)
             .show(ui, |ui| {
                 ui.label(loc.text_or("calc-engine", "Engine"));
-                ui.label(
-                    RichText::new(if stats.used_perturbation {
-                        loc.text_or("calc-engine-pert", "PERT (arbitrary)")
-                    } else {
-                        loc.text_or("calc-engine-simd", "f64 (4-wide SIMD)")
-                    })
-                    .monospace(),
-                );
+                let engine = RichText::new(if stats.used_perturbation {
+                    loc.text_or("calc-engine-pert", "PERT (arbitrary)")
+                } else {
+                    loc.text_or("calc-engine-simd", "f64 (4-wide SIMD)")
+                });
+                // Too long for the column in some languages.
+                ui.add(egui::Label::new(engine.monospace()).wrap());
                 ui.end_row();
 
                 if stats.used_perturbation {
@@ -280,7 +282,10 @@ impl InspectorSection for CalcInspectorSection {
 
         ui.add_space(8.0);
         if ui
-            .button(loc.text_or("calc-force-recalculate", "Force Recalculate"))
+            .add(IconButton::new(
+                icons::REFRESH,
+                loc.text_or("calc-force-recalculate", "Force Recalculate"),
+            ))
             .clicked()
         {
             session.force_recalculate();

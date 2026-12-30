@@ -163,7 +163,7 @@ The GUI also accepts a position URL without `--url`. Coordinates accept decimal 
 | `Cmd/Ctrl+O` / `Cmd/Ctrl+S` | Open a file / save the position. |
 | `Cmd/Ctrl+Q` | Quit. |
 
-The floating HUD shows magnification, evaluator mode (`f64` or `PERT`), render timing, iteration count, formula, and palette information, with indicators for auto-zoom and autopilot. `f64` means ordinary numbers, which are fastest, and `PERT` the perturbation method for deep zooms. Click its chips to open the corresponding Inspector tab or stop automatic navigation. The menus and Command Palette contain further commands without shortcuts, including individual filter toggles and coloring-mode cycling.
+The floating HUD shows magnification, evaluator mode (`f64` or `PERT`), render timing, iteration count, formula, and palette information, with indicators for auto-zoom and autopilot. `f64` means ordinary numbers, which are fastest, and `PERT` the perturbation method for deep zooms. Click its chips to open the corresponding Inspector tab or stop automatic navigation. The one with the render timing toggles the status overlay, like `/`. The menus and Command Palette contain further commands without shortcuts, including individual filter toggles and coloring-mode cycling.
 
 A message appears when a zoom reaches the smallest view there is, a span of `1e-250`. Another one appears when a formula without [deep zoom](formulas.md#formula-summary) gets so deep that its picture turns blocky.
 

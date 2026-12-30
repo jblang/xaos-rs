@@ -298,14 +298,13 @@ hud-tooltip-zoom = Відкрити вкладку «Положення» (зб�
 hud-tooltip-engine = Відкрити вкладку «Обчислення» (рушій точності)
 hud-engine-f64 = f64: звичайні числа, близько 16 цифр. Вони найшвидші, і їх вистачає до збільшення приблизно 1e13.
 hud-engine-pert = PERT: метод збурень для глибокого збільшення. Одна точка обчислюється з потрібною кількістю цифр, а решта — як малі відхилення від неї.
-hud-tooltip-perf = Відкрити вкладку «Обчислення» (час рендерингу)
 hud-tooltip-iter = Відкрити вкладку «Обчислення» (макс. ітерацій)
 hud-tooltip-formula = Відкрити вкладку «Фрактал» (формула та площина)
 hud-tooltip-palette = Відкрити вкладку «Колір» (палітра)
 hud-autopilot-stop = Зупинити автопілот (a)
 hud-autozoom-cancel = Скасувати автозум (Space / Esc)
-hud-chip-autopilot = АВТОПІЛОТ ×
-hud-chip-auto = АВТО ×
+hud-chip-autopilot = АВТОПІЛОТ
+hud-chip-auto = АВТО
 hud-iter-unit = { $count } ітер.
 hud-mouse-zoom-in = Наближення
 hud-mouse-zoom-out = Віддалення
@@ -438,7 +437,7 @@ history-undo-tooltip = Скасувати (Cmd/Ctrl+Z або u)
 history-redo-tooltip = Повторити (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Закладки та улюблені
 bookmarks-name-hint = Назва закладки...
-bookmarks-save = + Зберегти
+bookmarks-save = Зберегти
 bookmarks-saved = Збережено «{ $name }»
 bookmarks-jump-tooltip = Клацніть, щоб перейти до закладки
 bookmarks-remove-tooltip = Видалити закладку
@@ -448,7 +447,7 @@ bookmarks-removed = Закладку видалено
 
 # --- Інспектор: Колір ---
 color-gradient-editor = Редактор градієнта
-color-add-stop = + Додати точку
+color-add-stop = Додати точку
 color-delete = Видалити
 color-reverse = Реверс
 color-evenly-space = Рівномірно
@@ -540,8 +539,8 @@ calc-force-recalculate = Примусово перерахувати
 
 # --- Інспектор: Сценарії та приклади ---
 scripts-recording-heading = Запис JavaScript і консоль
-scripts-stop-save = ■ Зупинити й зберегти ({ $count })
-scripts-record = ● Запис .xaos
+scripts-stop-save = Зупинити й зберегти ({ $count })
+scripts-record = Запис .xaos
 scripts-play-recorded = Відтворити записаний
 scripts-open-js = Відкрити .xaos...
 scripts-console-tooltip = Перемкнути консоль JS (Cmd/Ctrl+Shift+J)

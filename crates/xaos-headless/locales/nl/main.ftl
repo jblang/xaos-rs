@@ -298,14 +298,13 @@ hud-tooltip-zoom = Tabblad Positie openen (vergroting)
 hud-tooltip-engine = Tabblad Berekening openen (precisie-engine)
 hud-engine-f64 = f64: gewone getallen met ongeveer 16 cijfers. Ze zijn het snelst en voldoende tot een vergroting van ongeveer 1e13.
 hud-engine-pert = PERT: perturbatie, voor diepe zooms. Eén punt wordt met zoveel cijfers als nodig berekend, en alle andere als kleine verschillen daarmee.
-hud-tooltip-perf = Tabblad Berekening openen (rendertijd)
 hud-tooltip-iter = Tabblad Berekening openen (max. iteraties)
 hud-tooltip-formula = Tabblad Fractal openen (formule & vlak)
 hud-tooltip-palette = Tabblad Kleur openen (palet)
 hud-autopilot-stop = Autopilot stoppen (a)
 hud-autozoom-cancel = Autozoom annuleren (Space / Esc)
-hud-chip-autopilot = AUTOPILOT ×
-hud-chip-auto = AUTO ×
+hud-chip-autopilot = AUTOPILOT
+hud-chip-auto = AUTO
 hud-iter-unit = { $count } iter
 hud-mouse-zoom-in = Inzoomen
 hud-mouse-zoom-out = Uitzoomen
@@ -438,7 +437,7 @@ history-undo-tooltip = Ongedaan maken (Cmd/Ctrl+Z of u)
 history-redo-tooltip = Opnieuw uitvoeren (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Bladwijzers & Favorieten
 bookmarks-name-hint = Naam van bladwijzer...
-bookmarks-save = + Opslaan
+bookmarks-save = Opslaan
 bookmarks-saved = '{ $name }' opgeslagen
 bookmarks-jump-tooltip = Klik om naar bladwijzer te springen
 bookmarks-remove-tooltip = Bladwijzer verwijderen
@@ -448,7 +447,7 @@ bookmarks-removed = Bladwijzer verwijderd
 
 # --- Inspector: Kleur ---
 color-gradient-editor = Verloopbewerker
-color-add-stop = + Stop toevoegen
+color-add-stop = Stop toevoegen
 color-delete = Verwijderen
 color-reverse = Omkeren
 color-evenly-space = Gelijkmatig verdelen
@@ -540,8 +539,8 @@ calc-force-recalculate = Opnieuw berekenen forceren
 
 # --- Inspector: Scripts & Voorbeelden ---
 scripts-recording-heading = JavaScript-opname & Console
-scripts-stop-save = ■ Stoppen & opslaan ({ $count })
-scripts-record = ● .xaos opnemen
+scripts-stop-save = Stoppen & opslaan ({ $count })
+scripts-record = .xaos opnemen
 scripts-play-recorded = Opname afspelen
 scripts-open-js = .xaos openen...
 scripts-console-tooltip = JS-console in-/uitschakelen (Cmd/Ctrl+Shift+J)

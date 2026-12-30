@@ -4,6 +4,10 @@ Features on `main`, newest first, grouped by the day they arrived. xaos-rs has n
 
 Each entry describes the feature as it works today. Where a later change reshaped an earlier one, the entry sits at the date the feature first appeared. Work on unmerged branches is not listed. See the [roadmap](docs/plans/README.md) for what is planned and the [user guide](docs/user-guide.md) for how to use what is here.
 
+## 2026-12-30
+
+- **Icons:** the Inspector tabs, the HUD and common buttons have icons, which look the same on every system. The pause button is no longer an empty box.
+
 ## 2026-12-29
 
 - **Menus like on other programs:** they follow the habits of macOS, Windows and Linux, have checkmarks and disabled items, and bring back what XaoS had, such as **New**, **Open Random Example** and menus for fractals, colors, calculation and filters. Many items open the Inspector at the right setting. See the [menus](docs/user-guide.md#menus).

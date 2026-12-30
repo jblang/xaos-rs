@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex};
 use egui::{Color32, RichText};
 use xaos_core::nav::SessionController;
 
+use crate::gui::icons::{self, IconButton};
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
 
 /// Action emitted by the Examples and Render tabs and handled on the main app loop.
@@ -142,17 +143,20 @@ impl InspectorSection for ExportInspectorSection {
                 let count_s = rec_events.to_string();
                 let stop_lbl = loc.text_args(
                     "scripts-stop-save",
-                    "■ Stop & Save ({ $count })",
+                    "Stop & Save ({ $count })",
                     &[("count", &count_s)],
                 );
                 if ui
-                    .button(RichText::new(stop_lbl).color(Color32::from_rgb(255, 130, 130)))
+                    .add(
+                        IconButton::new(icons::STOP, stop_lbl)
+                            .color(Color32::from_rgb(255, 130, 130)),
+                    )
                     .clicked()
                 {
                     actions.push(ScriptUiAction::StopAndSaveRecording);
                 }
             } else if ui
-                .button(loc.text_or("scripts-record", "● Record .xaos"))
+                .add(IconButton::new(icons::RECORD, loc.text_or("scripts-record", "Record .xaos")))
                 .clicked()
             {
                 actions.push(ScriptUiAction::StartRecording);
@@ -160,20 +164,26 @@ impl InspectorSection for ExportInspectorSection {
             if ui
                 .add_enabled(
                     has_rec && !is_rec,
-                    egui::Button::new(loc.text_or("scripts-play-recorded", "Play Recorded")),
+                    IconButton::new(
+                        icons::PLAY,
+                        loc.text_or("scripts-play-recorded", "Play Recorded"),
+                    ),
                 )
                 .clicked()
             {
                 actions.push(ScriptUiAction::PlayRecorded);
             }
             if ui
-                .button(loc.text_or("scripts-open-js", "Open .xaos..."))
+                .add(IconButton::new(icons::OPEN, loc.text_or("scripts-open-js", "Open .xaos...")))
                 .clicked()
             {
                 actions.push(ScriptUiAction::OpenScriptDialog);
             }
             if ui
-                .button(loc.text_or("cmd-window-js-console", "JS Console"))
+                .add(IconButton::new(
+                    icons::TERMINAL,
+                    loc.text_or("cmd-window-js-console", "JS Console"),
+                ))
                 .on_hover_text(loc.text_or(
                     "scripts-console-tooltip",
                     "Toggle JS Console (Cmd/Ctrl+Shift+J)",
@@ -244,13 +254,19 @@ impl InspectorSection for ExportInspectorSection {
                     );
                 });
                 if ui
-                    .button(loc.text_or("cmd-file-render-image", "Render Image..."))
+                    .add(IconButton::new(
+                        icons::IMAGE,
+                        loc.text_or("cmd-file-render-image", "Render Image..."),
+                    ))
                     .clicked()
                 {
                     actions.push(ScriptUiAction::ExportImage);
                 }
                 if ui
-                    .button(loc.text_or("cmd-file-render-animation", "Render Animation..."))
+                    .add(IconButton::new(
+                        icons::MOVIE,
+                        loc.text_or("cmd-file-render-animation", "Render Animation..."),
+                    ))
                     .clicked()
                 {
                     actions.push(ScriptUiAction::ExportAnimation);
@@ -259,7 +275,10 @@ impl InspectorSection for ExportInspectorSection {
             if export.running {
                 ui.add(egui::ProgressBar::new(export.progress).animate(true));
                 if ui
-                    .button(loc.text_or("export-cancel", "Cancel render"))
+                    .add(IconButton::new(
+                        icons::CLOSE,
+                        loc.text_or("export-cancel", "Cancel render"),
+                    ))
                     .clicked()
                 {
                     export

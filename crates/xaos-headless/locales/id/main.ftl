@@ -298,14 +298,13 @@ hud-tooltip-zoom = Buka tab Posisi (pembesaran)
 hud-tooltip-engine = Buka tab Perhitungan (mesin presisi)
 hud-engine-f64 = f64: bilangan biasa dengan sekitar 16 digit. Ini yang tercepat dan cukup hingga pembesaran sekitar 1e13.
 hud-engine-pert = PERT: perturbasi, untuk zoom dalam. Satu titik dihitung dengan digit sebanyak yang diperlukan, dan titik lainnya sebagai selisih kecil darinya.
-hud-tooltip-perf = Buka tab Perhitungan (waktu render)
 hud-tooltip-iter = Buka tab Perhitungan (iterasi maks)
 hud-tooltip-formula = Buka tab Fraktal (rumus & bidang)
 hud-tooltip-palette = Buka tab Warna (palet)
 hud-autopilot-stop = Hentikan autopilot (a)
 hud-autozoom-cancel = Batalkan zoom otomatis (Space / Esc)
-hud-chip-autopilot = AUTOPILOT ×
-hud-chip-auto = OTOMATIS ×
+hud-chip-autopilot = AUTOPILOT
+hud-chip-auto = OTOMATIS
 hud-iter-unit = { $count } iter
 hud-mouse-zoom-in = Perbesar
 hud-mouse-zoom-out = Perkecil
@@ -438,7 +437,7 @@ history-undo-tooltip = Urungkan (Cmd/Ctrl+Z atau u)
 history-redo-tooltip = Ulangi (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Markah & Favorit
 bookmarks-name-hint = Nama markah...
-bookmarks-save = + Simpan
+bookmarks-save = Simpan
 bookmarks-saved = Menyimpan '{ $name }'
 bookmarks-jump-tooltip = Klik untuk melompat ke markah
 bookmarks-remove-tooltip = Hapus markah
@@ -448,7 +447,7 @@ bookmarks-removed = Markah dihapus
 
 # --- Inspektor: Warna ---
 color-gradient-editor = Editor Gradien
-color-add-stop = + Tambah Titik
+color-add-stop = Tambah Titik
 color-delete = Hapus
 color-reverse = Balikkan
 color-evenly-space = Jarak Merata
@@ -540,8 +539,8 @@ calc-force-recalculate = Paksa Hitung Ulang
 
 # --- Inspektor: Skrip & Contoh ---
 scripts-recording-heading = Perekaman JavaScript & Konsol
-scripts-stop-save = ■ Hentikan & Simpan ({ $count })
-scripts-record = ● Rekam .xaos
+scripts-stop-save = Hentikan & Simpan ({ $count })
+scripts-record = Rekam .xaos
 scripts-play-recorded = Putar Rekaman
 scripts-open-js = Buka .xaos...
 scripts-console-tooltip = Alihkan Konsol JS (Cmd/Ctrl+Shift+J)

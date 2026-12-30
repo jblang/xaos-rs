@@ -298,14 +298,13 @@ hud-tooltip-zoom = Otvoriť kartu Poloha (zväčšenie)
 hud-tooltip-engine = Otvoriť kartu Výpočet (presnostné jadro)
 hud-engine-f64 = f64: bežné čísla s asi 16 číslicami. Sú najrýchlejšie a stačia do zväčšenia asi 1e13.
 hud-engine-pert = PERT: perturbácia pre hlboké priblíženie. Jeden bod sa počíta s toľkými číslicami, koľko treba, a ostatné ako malé rozdiely od neho.
-hud-tooltip-perf = Otvoriť kartu Výpočet (čas vykreslenia)
 hud-tooltip-iter = Otvoriť kartu Výpočet (max. iterácie)
 hud-tooltip-formula = Otvoriť kartu Fraktál (vzorec a rovina)
 hud-tooltip-palette = Otvoriť kartu Farba (paleta)
 hud-autopilot-stop = Zastaviť autopilota (a)
 hud-autozoom-cancel = Zrušiť automatické priblíženie (Space / Esc)
-hud-chip-autopilot = AUTOPILOT ×
-hud-chip-auto = AUTO ×
+hud-chip-autopilot = AUTOPILOT
+hud-chip-auto = AUTO
 hud-iter-unit = { $count } iter.
 hud-mouse-zoom-in = Priblíženie
 hud-mouse-zoom-out = Oddialenie
@@ -438,7 +437,7 @@ history-undo-tooltip = Späť (Cmd/Ctrl+Z alebo u)
 history-redo-tooltip = Znova (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Záložky a obľúbené
 bookmarks-name-hint = Názov záložky...
-bookmarks-save = + Uložiť
+bookmarks-save = Uložiť
 bookmarks-saved = Uložené '{ $name }'
 bookmarks-jump-tooltip = Kliknutím prejdete na záložku
 bookmarks-remove-tooltip = Odstrániť záložku
@@ -448,7 +447,7 @@ bookmarks-removed = Záložka odstránená
 
 # --- Inšpektor: Farba ---
 color-gradient-editor = Editor prechodu
-color-add-stop = + Pridať bod
+color-add-stop = Pridať bod
 color-delete = Zmazať
 color-reverse = Obrátiť
 color-evenly-space = Rovnomerne rozložiť
@@ -540,8 +539,8 @@ calc-force-recalculate = Vynútiť prepočet
 
 # --- Inšpektor: Skripty a príklady ---
 scripts-recording-heading = Nahrávanie JavaScriptu a konzola
-scripts-stop-save = ■ Zastaviť a uložiť ({ $count })
-scripts-record = ● Nahrávať .xaos
+scripts-stop-save = Zastaviť a uložiť ({ $count })
+scripts-record = Nahrávať .xaos
 scripts-play-recorded = Prehrať nahrané
 scripts-open-js = Otvoriť .xaos...
 scripts-console-tooltip = Prepnúť konzolu JS (Cmd/Ctrl+Shift+J)

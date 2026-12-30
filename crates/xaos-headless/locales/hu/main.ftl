@@ -298,14 +298,13 @@ hud-tooltip-zoom = Pozíció lap megnyitása (nagyítás)
 hud-tooltip-engine = Számítás lap megnyitása (számítási motor)
 hud-engine-f64 = f64: közönséges számok körülbelül 16 számjeggyel. Ezek a leggyorsabbak, és körülbelül 1e13-szoros nagyításig elegendők.
 hud-engine-pert = PERT: perturbáció a mély nagyításhoz. Egy pont annyi számjeggyel készül, amennyi szükséges, a többi pedig ettől való kis eltérésként.
-hud-tooltip-perf = Számítás lap megnyitása (renderelési idő)
 hud-tooltip-iter = Számítás lap megnyitása (max. iteráció)
 hud-tooltip-formula = Fraktál lap megnyitása (képlet és sík)
 hud-tooltip-palette = Színpaletta lap megnyitása (paletta)
 hud-autopilot-stop = Robotpilóta leállítása (a)
 hud-autozoom-cancel = Automatikus nagyítás megszakítása (Space / Esc)
-hud-chip-autopilot = ROBOTPILÓTA ×
-hud-chip-auto = AUTO ×
+hud-chip-autopilot = ROBOTPILÓTA
+hud-chip-auto = AUTO
 hud-iter-unit = { $count } iter.
 hud-mouse-zoom-in = Nagyítás
 hud-mouse-zoom-out = Kicsinyítés
@@ -438,7 +437,7 @@ history-undo-tooltip = Visszavonás (Cmd/Ctrl+Z vagy u)
 history-redo-tooltip = Mégis (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Könyvjelzők és kedvencek
 bookmarks-name-hint = Könyvjelző neve...
-bookmarks-save = + Mentés
+bookmarks-save = Mentés
 bookmarks-saved = Mentve: '{ $name }'
 bookmarks-jump-tooltip = Kattintson a könyvjelzőre ugráshoz
 bookmarks-remove-tooltip = Könyvjelző eltávolítása
@@ -448,7 +447,7 @@ bookmarks-removed = Könyvjelző eltávolítva
 
 # --- Felügyelő: Szín ---
 color-gradient-editor = Színátmenet-szerkesztő
-color-add-stop = + Megálló hozzáadása
+color-add-stop = Megálló hozzáadása
 color-delete = Törlés
 color-reverse = Megfordítás
 color-evenly-space = Egyenletes elosztás
@@ -540,8 +539,8 @@ calc-force-recalculate = Újraszámolás kényszerítése
 
 # --- Felügyelő: Szkriptek és példák ---
 scripts-recording-heading = JavaScript felvétel és konzol
-scripts-stop-save = ■ Leállítás és mentés ({ $count })
-scripts-record = ● Felvétel (.xaos)
+scripts-stop-save = Leállítás és mentés ({ $count })
+scripts-record = Felvétel (.xaos)
 scripts-play-recorded = Felvétel lejátszása
 scripts-open-js = .xaos megnyitása...
 scripts-console-tooltip = JS konzol ki-/bekapcsolása (Cmd/Ctrl+Shift+J)

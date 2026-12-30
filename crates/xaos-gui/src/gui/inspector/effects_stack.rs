@@ -28,6 +28,7 @@ use xaos_core::filters::{AntialiasMode, EdgeMode, FilterConfig, RotateMode};
 use xaos_core::nav::SessionController;
 
 use super::anchor;
+use crate::gui::icons::{self, IconButton};
 use crate::gui::registry::{InspectorPart, InspectorSection, InspectorTab, InspectorUiContext};
 
 /// Blender/Photoshop-style modifier stack for the `Filters` tab.
@@ -101,7 +102,8 @@ impl InspectorSection for EffectsStackSection {
                 if ui
                     .add_enabled(
                         cfg.has_any_active(),
-                        egui::Button::new(loc.text_or("effects-reset-all", "Reset All")).small(),
+                        IconButton::new(icons::RESTART, loc.text_or("effects-reset-all", "Reset All"))
+                            .small(),
                     )
                     .clicked()
                 {
@@ -333,13 +335,19 @@ impl InspectorSection for EffectsStackSection {
                 }
                 ui.horizontal(|ui| {
                     if ui
-                        .small_button(loc.text_or("effects-reset-angle", "Reset Angle"))
+                        .add(
+                            IconButton::new(icons::RESTART, loc.text_or("effects-reset-angle", "Reset Angle"))
+                                .small(),
+                        )
                         .clicked()
                     {
                         cfg.rotate.angle_rad = 0.0;
                     }
                     if ui
-                        .small_button(loc.text_or("effects-stop-spin", "Stop Spin"))
+                        .add(
+                            IconButton::new(icons::STOP, loc.text_or("effects-stop-spin", "Stop Spin"))
+                                .small(),
+                        )
                         .clicked()
                     {
                         cfg.rotate.continuous_speed_rad = 0.0;

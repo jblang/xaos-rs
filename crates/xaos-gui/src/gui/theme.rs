@@ -18,7 +18,7 @@
 
 //! Dark-canvas-first studio theme with OS light/dark support.
 
-use egui::{Color32, CornerRadius, Id, Shadow, Stroke, Theme, Visuals};
+use egui::{Color32, CornerRadius, Id, Shadow, Stroke, TextStyle, Theme, Visuals};
 
 /// The fill of a surface over the picture. `transparency` is in percent.
 pub fn see_through(fill: Color32, transparency: u32) -> Color32 {
@@ -74,7 +74,19 @@ impl StudioTheme {
     }
 }
 
-/// Applies the neutral charcoal dark-first or crisp neutral light theme to `ctx`.
+/// The height of buttons and other controls, also in the HUD.
+pub const CONTROL_HEIGHT: f32 = 22.0;
+
+/// The sizes of text in points. No text is smaller than the first.
+const TEXT_SIZES: [(TextStyle, f32); 5] = [
+    (TextStyle::Small, 10.0),
+    (TextStyle::Body, 14.5),
+    (TextStyle::Button, 14.5),
+    (TextStyle::Monospace, 14.5),
+    (TextStyle::Heading, 20.0),
+];
+
+/// Applies the text sizes and the neutral charcoal dark-first or crisp neutral light theme to `ctx`.
 pub fn apply_studio_theme(ctx: &egui::Context, theme: StudioTheme) {
     let is_dark = match theme {
         StudioTheme::Dark => true,
@@ -108,6 +120,18 @@ pub fn apply_studio_theme(ctx: &egui::Context, theme: StudioTheme) {
         v
     };
 
+    // Half as round as `egui` makes them.
+    let widgets = &mut visuals.widgets;
+    for state in [
+        &mut widgets.noninteractive,
+        &mut widgets.inactive,
+        &mut widgets.hovered,
+        &mut widgets.active,
+        &mut widgets.open,
+    ] {
+        state.corner_radius = CornerRadius::same(state.corner_radius.nw.div_ceil(2));
+    }
+
     let opaque = visuals.window_fill;
     visuals.window_fill = surface_fill(ctx, opaque);
     // This is also the title bar of a window.
@@ -120,11 +144,29 @@ pub fn apply_studio_theme(ctx: &egui::Context, theme: StudioTheme) {
     }
 
     ctx.set_visuals(visuals);
+    ctx.all_styles_mut(|style| {
+        for (name, size) in TEXT_SIZES {
+            if let Some(font) = style.text_styles.get_mut(&name) {
+                font.size = size;
+            }
+        }
+        // Controls grow with their text.
+        style.spacing.interact_size.y = CONTROL_HEIGHT;
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_text_is_smaller_than_10_points() {
+        let ctx = egui::Context::default();
+        apply_studio_theme(&ctx, StudioTheme::Dark);
+        for (name, font) in &ctx.global_style().text_styles {
+            assert!(font.size >= 10.0, "{name:?} has {}", font.size);
+        }
+    }
 
     #[test]
     fn windows_menus_and_other_surfaces_follow_the_transparency() {

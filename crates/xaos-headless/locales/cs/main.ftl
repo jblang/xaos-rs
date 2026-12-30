@@ -298,14 +298,13 @@ hud-tooltip-zoom = Otevřít kartu Poloha (zvětšení)
 hud-tooltip-engine = Otevřít kartu Výpočet (přesnostní jádro)
 hud-engine-f64 = f64: běžná čísla s asi 16 číslicemi. Jsou nejrychlejší a stačí do zvětšení asi 1e13.
 hud-engine-pert = PERT: perturbace pro hluboké přiblížení. Jeden bod se počítá s tolika číslicemi, kolik je třeba, a ostatní jako malé rozdíly od něj.
-hud-tooltip-perf = Otevřít kartu Výpočet (čas vykreslení)
 hud-tooltip-iter = Otevřít kartu Výpočet (max. iterace)
 hud-tooltip-formula = Otevřít kartu Fraktál (vzorec a rovina)
 hud-tooltip-palette = Otevřít kartu Barva (paleta)
 hud-autopilot-stop = Zastavit autopilota (a)
 hud-autozoom-cancel = Zrušit automatické přiblížení (Space / Esc)
-hud-chip-autopilot = AUTOPILOT ×
-hud-chip-auto = AUTO ×
+hud-chip-autopilot = AUTOPILOT
+hud-chip-auto = AUTO
 hud-iter-unit = { $count } iter.
 hud-mouse-zoom-in = Přiblížení
 hud-mouse-zoom-out = Oddálení
@@ -438,7 +437,7 @@ history-undo-tooltip = Zpět (Cmd/Ctrl+Z nebo u)
 history-redo-tooltip = Znovu (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Záložky a oblíbené
 bookmarks-name-hint = Název záložky...
-bookmarks-save = + Uložit
+bookmarks-save = Uložit
 bookmarks-saved = Uloženo '{ $name }'
 bookmarks-jump-tooltip = Kliknutím přejdete na záložku
 bookmarks-remove-tooltip = Odebrat záložku
@@ -448,7 +447,7 @@ bookmarks-removed = Záložka odebrána
 
 # --- Inspektor: Barva ---
 color-gradient-editor = Editor přechodu
-color-add-stop = + Přidat bod
+color-add-stop = Přidat bod
 color-delete = Smazat
 color-reverse = Obrátit
 color-evenly-space = Rovnoměrně rozložit
@@ -540,8 +539,8 @@ calc-force-recalculate = Vynutit přepočet
 
 # --- Inspektor: Skripty a příklady ---
 scripts-recording-heading = Nahrávání JavaScriptu a konzole
-scripts-stop-save = ■ Zastavit a uložit ({ $count })
-scripts-record = ● Nahrávat .xaos
+scripts-stop-save = Zastavit a uložit ({ $count })
+scripts-record = Nahrávat .xaos
 scripts-play-recorded = Přehrát nahrané
 scripts-open-js = Otevřít .xaos...
 scripts-console-tooltip = Přepnout konzoli JS (Cmd/Ctrl+Shift+J)

@@ -298,14 +298,13 @@ hud-tooltip-zoom = 位置タブを開く（倍率）
 hud-tooltip-engine = 計算タブを開く（精度エンジン）
 hud-engine-f64 = f64：約 16 桁の通常の数値。最も速く、倍率およそ 1e13 までは十分です。
 hud-engine-pert = PERT：深いズーム用の摂動法。1 点だけを必要な桁数で計算し、ほかの点はそこからの小さな差として計算します。
-hud-tooltip-perf = 計算タブを開く（描画時間）
 hud-tooltip-iter = 計算タブを開く（最大反復回数）
 hud-tooltip-formula = フラクタルタブを開く（公式と平面）
 hud-tooltip-palette = カラータブを開く（パレット）
 hud-autopilot-stop = オートパイロットを停止 (a)
 hud-autozoom-cancel = 自動ズームをキャンセル (Space / Esc)
-hud-chip-autopilot = オートパイロット ×
-hud-chip-auto = 自動 ×
+hud-chip-autopilot = オートパイロット
+hud-chip-auto = 自動
 hud-iter-unit = { $count } 回
 hud-mouse-zoom-in = 拡大
 hud-mouse-zoom-out = 縮小
@@ -438,7 +437,7 @@ history-undo-tooltip = 元に戻す (Cmd/Ctrl+Z または u)
 history-redo-tooltip = やり直し (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = ブックマークとお気に入り
 bookmarks-name-hint = ブックマーク名...
-bookmarks-save = + 保存
+bookmarks-save = 保存
 bookmarks-saved = '{ $name }' を保存しました
 bookmarks-jump-tooltip = クリックしてブックマークへジャンプ
 bookmarks-remove-tooltip = ブックマークを削除
@@ -448,7 +447,7 @@ bookmarks-removed = ブックマークを削除しました
 
 # --- インスペクタ：カラー ---
 color-gradient-editor = グラデーションエディタ
-color-add-stop = + ストップを追加
+color-add-stop = ストップを追加
 color-delete = 削除
 color-reverse = 反転
 color-evenly-space = 均等配置
@@ -540,8 +539,8 @@ calc-force-recalculate = 強制再計算
 
 # --- インスペクタ：スクリプトと例 ---
 scripts-recording-heading = JavaScript 録画とコンソール
-scripts-stop-save = ■ 停止して保存 ({ $count })
-scripts-record = ● .xaos を録画
+scripts-stop-save = 停止して保存 ({ $count })
+scripts-record = .xaos を録画
 scripts-play-recorded = 録画を再生
 scripts-open-js = .xaos を開く...
 scripts-console-tooltip = JS コンソールを切り替え (Cmd/Ctrl+Shift+J)

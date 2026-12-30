@@ -298,14 +298,13 @@ hud-tooltip-zoom = Mở thẻ Vị trí (độ phóng đại)
 hud-tooltip-engine = Mở thẻ Tính toán (bộ máy độ chính xác)
 hud-engine-f64 = f64: số thông thường với khoảng 16 chữ số. Đây là loại nhanh nhất và đủ dùng đến độ phóng đại khoảng 1e13.
 hud-engine-pert = PERT: phép nhiễu loạn, dành cho phóng sâu. Một điểm được tính với đủ số chữ số cần thiết, các điểm khác được tính theo chênh lệch nhỏ so với nó.
-hud-tooltip-perf = Mở thẻ Tính toán (thời gian kết xuất)
 hud-tooltip-iter = Mở thẻ Tính toán (số lần lặp tối đa)
 hud-tooltip-formula = Mở thẻ Phân dạng (công thức & mặt phẳng)
 hud-tooltip-palette = Mở thẻ Màu sắc (bảng màu)
 hud-autopilot-stop = Dừng tự lái (a)
 hud-autozoom-cancel = Hủy tự động thu phóng (Space / Esc)
-hud-chip-autopilot = TỰ LÁI ×
-hud-chip-auto = TỰ ĐỘNG ×
+hud-chip-autopilot = TỰ LÁI
+hud-chip-auto = TỰ ĐỘNG
 hud-iter-unit = { $count } lặp
 hud-mouse-zoom-in = Phóng to
 hud-mouse-zoom-out = Thu nhỏ
@@ -438,7 +437,7 @@ history-undo-tooltip = Hoàn tác (Cmd/Ctrl+Z hoặc u)
 history-redo-tooltip = Làm lại (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Dấu trang & Yêu thích
 bookmarks-name-hint = Tên dấu trang...
-bookmarks-save = + Lưu
+bookmarks-save = Lưu
 bookmarks-saved = Đã lưu '{ $name }'
 bookmarks-jump-tooltip = Nhấp để nhảy tới dấu trang
 bookmarks-remove-tooltip = Xóa dấu trang
@@ -448,7 +447,7 @@ bookmarks-removed = Đã xóa dấu trang
 
 # --- Trình kiểm tra: Màu sắc ---
 color-gradient-editor = Trình sửa dải màu
-color-add-stop = + Thêm điểm dừng
+color-add-stop = Thêm điểm dừng
 color-delete = Xóa
 color-reverse = Đảo ngược
 color-evenly-space = Dàn đều khoảng cách
@@ -540,8 +539,8 @@ calc-force-recalculate = Ép tính toán lại
 
 # --- Trình kiểm tra: Tập lệnh & Ví dụ ---
 scripts-recording-heading = Ghi JavaScript & Bảng điều khiển
-scripts-stop-save = ■ Dừng & Lưu ({ $count })
-scripts-record = ● Ghi .xaos
+scripts-stop-save = Dừng & Lưu ({ $count })
+scripts-record = Ghi .xaos
 scripts-play-recorded = Phát bản ghi
 scripts-open-js = Mở .xaos...
 scripts-console-tooltip = Bật / Tắt bảng điều khiển JS (Cmd/Ctrl+Shift+J)

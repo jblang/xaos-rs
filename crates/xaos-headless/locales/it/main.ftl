@@ -298,14 +298,13 @@ hud-tooltip-zoom = Apri scheda Posizione (ingrandimento)
 hud-tooltip-engine = Apri scheda Calcolo (motore di precisione)
 hud-engine-f64 = f64: numeri normali di circa 16 cifre. Sono i più veloci e bastano fino a un ingrandimento di circa 1e13.
 hud-engine-pert = PERT: perturbazione, per gli zoom profondi. Un punto viene calcolato con tutte le cifre necessarie e gli altri come piccole differenze da esso.
-hud-tooltip-perf = Apri scheda Calcolo (tempo di rendering)
 hud-tooltip-iter = Apri scheda Calcolo (iterazioni massime)
 hud-tooltip-formula = Apri scheda Frattale (formula e piano)
 hud-tooltip-palette = Apri scheda Colore (tavolozza)
 hud-autopilot-stop = Ferma pilota automatico (a)
 hud-autozoom-cancel = Annulla zoom automatico (Space / Esc)
-hud-chip-autopilot = PILOTA AUTO ×
-hud-chip-auto = AUTO ×
+hud-chip-autopilot = PILOTA AUTO
+hud-chip-auto = AUTO
 hud-iter-unit = { $count } iter
 hud-mouse-zoom-in = Ingrandisci
 hud-mouse-zoom-out = Rimpicciolisci
@@ -438,7 +437,7 @@ history-undo-tooltip = Annulla (Cmd/Ctrl+Z o u)
 history-redo-tooltip = Ripeti (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Segnalibri e preferiti
 bookmarks-name-hint = Nome segnalibro...
-bookmarks-save = + Salva
+bookmarks-save = Salva
 bookmarks-saved = Salvato '{ $name }'
 bookmarks-jump-tooltip = Clicca per andare al segnalibro
 bookmarks-remove-tooltip = Rimuovi segnalibro
@@ -448,7 +447,7 @@ bookmarks-removed = Segnalibro rimosso
 
 # --- Ispettore: Colore ---
 color-gradient-editor = Editor gradiente
-color-add-stop = + Aggiungi stop
+color-add-stop = Aggiungi stop
 color-delete = Elimina
 color-reverse = Inverti
 color-evenly-space = Spazia uniformemente
@@ -540,8 +539,8 @@ calc-force-recalculate = Forza ricalcolo
 
 # --- Ispettore: Script ed esempi ---
 scripts-recording-heading = Registrazione JavaScript e console
-scripts-stop-save = ■ Ferma e salva ({ $count })
-scripts-record = ● Registra .xaos
+scripts-stop-save = Ferma e salva ({ $count })
+scripts-record = Registra .xaos
 scripts-play-recorded = Riproduci registrazione
 scripts-open-js = Apri .xaos...
 scripts-console-tooltip = Attiva/disattiva Console JS (Cmd/Ctrl+Shift+J)

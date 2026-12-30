@@ -298,14 +298,13 @@ hud-tooltip-zoom = 위치 탭 열기 (배율)
 hud-tooltip-engine = 계산 탭 열기 (정밀도 엔진)
 hud-engine-f64 = f64: 약 16자리의 일반 숫자입니다. 가장 빠르며 약 1e13 배율까지 충분합니다.
 hud-engine-pert = PERT: 깊은 확대를 위한 섭동법입니다. 한 점만 필요한 자릿수로 계산하고, 나머지는 그 점과의 작은 차이로 계산합니다.
-hud-tooltip-perf = 계산 탭 열기 (렌더링 시간)
 hud-tooltip-iter = 계산 탭 열기 (최대 반복 횟수)
 hud-tooltip-formula = 프랙탈 탭 열기 (공식 및 평면)
 hud-tooltip-palette = 색상 탭 열기 (팔레트)
 hud-autopilot-stop = 자동 조종 중지 (a)
 hud-autozoom-cancel = 자동 줌 취소 (Space / Esc)
-hud-chip-autopilot = 자동 조종 ×
-hud-chip-auto = 자동 ×
+hud-chip-autopilot = 자동 조종
+hud-chip-auto = 자동
 hud-iter-unit = { $count }회
 hud-mouse-zoom-in = 확대
 hud-mouse-zoom-out = 축소
@@ -438,7 +437,7 @@ history-undo-tooltip = 실행 취소 (Cmd/Ctrl+Z 또는 u)
 history-redo-tooltip = 다시 실행 (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = 북마크 및 즐겨찾기
 bookmarks-name-hint = 북마크 이름...
-bookmarks-save = + 저장
+bookmarks-save = 저장
 bookmarks-saved = '{ $name }' 저장됨
 bookmarks-jump-tooltip = 클릭하여 북마크로 이동
 bookmarks-remove-tooltip = 북마크 제거
@@ -448,7 +447,7 @@ bookmarks-removed = 북마크 제거됨
 
 # --- 검사기: 색상 ---
 color-gradient-editor = 그라디언트 편집기
-color-add-stop = + 중지점 추가
+color-add-stop = 중지점 추가
 color-delete = 삭제
 color-reverse = 반전
 color-evenly-space = 균등 배치
@@ -540,8 +539,8 @@ calc-force-recalculate = 강제 다시 계산
 
 # --- 검사기: 스크립트 및 예제 ---
 scripts-recording-heading = JavaScript 녹화 및 콘솔
-scripts-stop-save = ■ 중지 및 저장 ({ $count })
-scripts-record = ● .xaos 녹화
+scripts-stop-save = 중지 및 저장 ({ $count })
+scripts-record = .xaos 녹화
 scripts-play-recorded = 녹화본 재생
 scripts-open-js = .xaos 열기...
 scripts-console-tooltip = JS 콘솔 전환 (Cmd/Ctrl+Shift+J)

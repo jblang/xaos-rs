@@ -298,14 +298,13 @@ hud-tooltip-zoom = 打开位置选项卡（放大倍率）
 hud-tooltip-engine = 打开计算选项卡（精度引擎）
 hud-engine-f64 = f64：约 16 位数字的普通数值。速度最快，放大到约 1e13 倍以内都够用。
 hud-engine-pert = PERT：用于深度缩放的微扰法。只有一个点按所需位数计算，其余的点按与它的微小差值计算。
-hud-tooltip-perf = 打开计算选项卡（渲染耗时）
 hud-tooltip-iter = 打开计算选项卡（最大迭代次数）
 hud-tooltip-formula = 打开分形选项卡（公式与平面）
 hud-tooltip-palette = 打开颜色选项卡（调色板）
 hud-autopilot-stop = 停止自动演示 (a)
 hud-autozoom-cancel = 取消自动缩放 (Space / Esc)
-hud-chip-autopilot = 自动演示 ×
-hud-chip-auto = 自动 ×
+hud-chip-autopilot = 自动演示
+hud-chip-auto = 自动
 hud-iter-unit = { $count } 次
 hud-mouse-zoom-in = 放大
 hud-mouse-zoom-out = 缩小
@@ -438,7 +437,7 @@ history-undo-tooltip = 撤销 (Cmd/Ctrl+Z 或 u)
 history-redo-tooltip = 重做 (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = 书签与收藏
 bookmarks-name-hint = 书签名称...
-bookmarks-save = + 保存
+bookmarks-save = 保存
 bookmarks-saved = 已保存 '{ $name }'
 bookmarks-jump-tooltip = 点击跳转到书签
 bookmarks-remove-tooltip = 移除书签
@@ -448,7 +447,7 @@ bookmarks-removed = 已移除书签
 
 # --- 检查器：颜色 ---
 color-gradient-editor = 渐变编辑器
-color-add-stop = + 添加色标
+color-add-stop = 添加色标
 color-delete = 删除
 color-reverse = 反转
 color-evenly-space = 均匀分布
@@ -540,8 +539,8 @@ calc-force-recalculate = 强制重新计算
 
 # --- 检查器：脚本与示例 ---
 scripts-recording-heading = JavaScript 录制与控制台
-scripts-stop-save = ■ 停止并保存 ({ $count })
-scripts-record = ● 录制 .xaos
+scripts-stop-save = 停止并保存 ({ $count })
+scripts-record = 录制 .xaos
 scripts-play-recorded = 播放录制
 scripts-open-js = 打开 .xaos...
 scripts-console-tooltip = 切换 JS 控制台 (Cmd/Ctrl+Shift+J)

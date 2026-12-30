@@ -298,14 +298,13 @@ hud-tooltip-zoom = Ouvrir l'onglet Position (grossissement)
 hud-tooltip-engine = Ouvrir l'onglet Calcul (moteur de précision)
 hud-engine-f64 = f64 : nombres ordinaires d'environ 16 chiffres. Ce sont les plus rapides, et ils suffisent jusqu'à un grossissement d'environ 1e13.
 hud-engine-pert = PERT : perturbation, pour les zooms profonds. Un point est calculé avec autant de chiffres que nécessaire, et tous les autres comme de petites différences par rapport à lui.
-hud-tooltip-perf = Ouvrir l'onglet Calcul (temps de rendu)
 hud-tooltip-iter = Ouvrir l'onglet Calcul (itérations max.)
 hud-tooltip-formula = Ouvrir l'onglet Fractale (formule & plan)
 hud-tooltip-palette = Ouvrir l'onglet Couleur (palette)
 hud-autopilot-stop = Arrêter le pilote automatique (a)
 hud-autozoom-cancel = Annuler le zoom automatique (Space / Esc)
-hud-chip-autopilot = PILOTE AUTO ×
-hud-chip-auto = AUTO ×
+hud-chip-autopilot = PILOTE AUTO
+hud-chip-auto = AUTO
 hud-iter-unit = { $count } itér.
 hud-mouse-zoom-in = Zoomer
 hud-mouse-zoom-out = Dézoomer
@@ -438,7 +437,7 @@ history-undo-tooltip = Annuler (Cmd/Ctrl+Z ou u)
 history-redo-tooltip = Rétablir (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Signets & Favoris
 bookmarks-name-hint = Nom du signet...
-bookmarks-save = + Enregistrer
+bookmarks-save = Enregistrer
 bookmarks-saved = « { $name } » enregistré
 bookmarks-jump-tooltip = Cliquer pour aller au signet
 bookmarks-remove-tooltip = Supprimer le signet
@@ -448,7 +447,7 @@ bookmarks-removed = Signet supprimé
 
 # --- Inspecteur : Couleur ---
 color-gradient-editor = Éditeur de dégradé
-color-add-stop = + Ajouter un jalon
+color-add-stop = Ajouter un jalon
 color-delete = Supprimer
 color-reverse = Inverser
 color-evenly-space = Espacer uniformément
@@ -540,8 +539,8 @@ calc-force-recalculate = Forcer le recalcul
 
 # --- Inspecteur : Scripts & Exemples ---
 scripts-recording-heading = Enregistrement JavaScript & Console
-scripts-stop-save = ■ Arrêter & Enregistrer ({ $count })
-scripts-record = ● Enregistrer .xaos
+scripts-stop-save = Arrêter & Enregistrer ({ $count })
+scripts-record = Enregistrer .xaos
 scripts-play-recorded = Lire l'enregistrement
 scripts-open-js = Ouvrir .xaos...
 scripts-console-tooltip = Afficher/masquer la console JS (Cmd/Ctrl+Shift+J)

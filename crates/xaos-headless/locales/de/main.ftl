@@ -298,14 +298,13 @@ hud-tooltip-zoom = Tab „Position“ öffnen (Vergrößerung)
 hud-tooltip-engine = Tab „Berechnung“ öffnen (Präzisions-Engine)
 hud-engine-f64 = f64: gewöhnliche Zahlen mit etwa 16 Stellen. Sie sind am schnellsten und reichen bis zu einer Vergrößerung von etwa 1e13.
 hud-engine-pert = PERT: Perturbation, für tiefe Zooms. Ein Punkt wird mit so vielen Stellen wie nötig berechnet, alle anderen als kleine Abweichungen davon.
-hud-tooltip-perf = Tab „Berechnung“ öffnen (Renderzeit)
 hud-tooltip-iter = Tab „Berechnung“ öffnen (Max. Iterationen)
 hud-tooltip-formula = Tab „Fraktal“ öffnen (Formel & Ebene)
 hud-tooltip-palette = Tab „Farbe“ öffnen (Palette)
 hud-autopilot-stop = Autopilot stoppen (a)
 hud-autozoom-cancel = Auto-Zoom abbrechen (Space / Esc)
-hud-chip-autopilot = AUTOPILOT ×
-hud-chip-auto = AUTO ×
+hud-chip-autopilot = AUTOPILOT
+hud-chip-auto = AUTO
 hud-iter-unit = { $count } Iter.
 hud-mouse-zoom-in = Hineinzoomen
 hud-mouse-zoom-out = Herauszoomen
@@ -438,7 +437,7 @@ history-undo-tooltip = Rückgängig (Cmd/Ctrl+Z oder u)
 history-redo-tooltip = Wiederholen (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Lesezeichen & Favoriten
 bookmarks-name-hint = Lesezeichenname...
-bookmarks-save = + Speichern
+bookmarks-save = Speichern
 bookmarks-saved = „{ $name }“ gespeichert
 bookmarks-jump-tooltip = Klicken, um zum Lesezeichen zu springen
 bookmarks-remove-tooltip = Lesezeichen entfernen
@@ -448,7 +447,7 @@ bookmarks-removed = Lesezeichen entfernt
 
 # --- Inspektor: Farbe ---
 color-gradient-editor = Farbverlauf-Editor
-color-add-stop = + Stopp
+color-add-stop = Stopp
 color-delete = Löschen
 color-reverse = Umkehren
 color-evenly-space = Gleichmäßig verteilen
@@ -540,8 +539,8 @@ calc-force-recalculate = Neuberechnung erzwingen
 
 # --- Inspektor: Skripte & Beispiele ---
 scripts-recording-heading = JavaScript-Aufnahme & Konsole
-scripts-stop-save = ■ Stoppen & Speichern ({ $count })
-scripts-record = ● Aufnehmen (.xaos)
+scripts-stop-save = Stoppen & Speichern ({ $count })
+scripts-record = Aufnehmen (.xaos)
 scripts-play-recorded = Aufnahme abspielen
 scripts-open-js = .xaos öffnen...
 scripts-console-tooltip = JS-Konsole umschalten (Cmd/Ctrl+Shift+J)

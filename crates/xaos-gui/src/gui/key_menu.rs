@@ -20,7 +20,7 @@
 //! The rows are numbered as there: `1` to `9`, then `0`, `A`, `B` and so on. Choosing one closes the
 //! menu.
 
-use egui::{Align, Align2, Event, Key, Layout, RichText, Vec2};
+use egui::{Align, Align2, Event, Key, Layout, Vec2};
 use xaos_core::filters::EdgeMode;
 use xaos_core::fractal::PlaneTransform;
 use xaos_core::nav::SessionController;
@@ -28,6 +28,8 @@ use xaos_core::palette::{InColorMode, OutColorMode, TrueColorMode};
 use xaos_headless::i18n::Localizer;
 
 use crate::commands::{Command, CommandRegistry};
+use crate::gui::icons;
+use crate::gui::menus::checkmark;
 use crate::gui::registry::KeyMenu;
 use crate::menu_layout::{item_state, MenuState};
 
@@ -197,7 +199,7 @@ impl Page {
                     let checked = coloring.out_mode == mode;
                     if mode == OutColorMode::TrueColor {
                         let page = Self::OutsideTrueColor;
-                        row(page.title(localizer) + " ▸", checked, Action::Open(page))
+                        row(page.title(localizer), checked, Action::Open(page))
                     } else {
                         row(mode.display_name().into(), checked, Action::Outside(mode))
                     }
@@ -209,7 +211,7 @@ impl Page {
                     let checked = coloring.in_mode == mode;
                     if mode == InColorMode::TrueColor {
                         let page = Self::InsideTrueColor;
-                        row(page.title(localizer) + " ▸", checked, Action::Open(page))
+                        row(page.title(localizer), checked, Action::Open(page))
                     } else {
                         row(mode.display_name().into(), checked, Action::Inside(mode))
                     }
@@ -409,12 +411,13 @@ impl KeyMenuPopup {
                     .show(ui, |ui| {
                         ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
                             for (index, row) in rows.iter().enumerate() {
-                                let mark = if row.checked { "✔" } else { "  " };
-                                let text = format!("{}  {mark}  {}", row_key(index), row.label);
-                                let button = egui::Button::selectable(
-                                    self.selected == Some(index),
-                                    RichText::new(text),
-                                );
+                                let selected = self.selected == Some(index);
+                                let key = row_key(index).to_string();
+                                let text = (key, checkmark(row.checked), row.label.as_str());
+                                let mut button = egui::Button::selectable(selected, text);
+                                if matches!(row.action, Action::Open(_)) {
+                                    button = button.right_text(icons::SUBMENU);
+                                }
                                 let response = ui.add_enabled(row.enabled, button);
                                 if response.clicked() {
                                     clicked = Some(index);
@@ -550,10 +553,10 @@ mod tests {
         );
         let outside = fixture.labels(Page::Menu(KeyMenu::OutsideColoring));
         assert_eq!(outside[9], "0 Smooth");
-        assert_eq!(outside[11], "B Out Truecolor ▸");
+        assert_eq!(outside[11], "B Out Truecolor");
         assert_eq!(
             fixture.labels(Page::Menu(KeyMenu::InsideColoring))[10],
-            "A In Truecolor ▸"
+            "A In Truecolor"
         );
         assert_eq!(
             fixture.labels(Page::Menu(KeyMenu::Plane)).len(),

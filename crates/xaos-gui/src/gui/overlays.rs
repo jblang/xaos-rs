@@ -112,7 +112,7 @@ impl CanvasOverlay for OverlaySceneOverlay {
         if scene.grid.enabled && !scene.screen_blanked {
             if let Some(ref rect) = rect_opt {
                 let lines = scene.grid.project_rotated(rect, wf, hf, angle_rad);
-                let label_font = FontId::monospace(10.5);
+                let label_font = FontId::monospace(11.5);
                 let label_color = to_color32(scene.grid.label_color, 1.0);
                 for line in lines {
                     let color = if line.is_axis {
@@ -200,7 +200,7 @@ impl CanvasOverlay for OverlaySceneOverlay {
                 let body = lines.join("\n");
                 let galley = painter.layout_no_wrap(
                     body,
-                    FontId::monospace(11.0),
+                    FontId::monospace(12.0),
                     Color32::from_rgb(232, 236, 244),
                 );
                 let pad = Vec2::new(12.0, 8.0);
@@ -303,7 +303,7 @@ impl CanvasOverlay for OverlaySceneOverlay {
             let bg = surface_fill(painter.ctx(), Color32::from_rgb(22, 24, 30)).gamma_multiply(alpha);
             let fg = Color32::from_rgba_unmultiplied(240, 243, 250, (245.0 * alpha) as u8);
             let galley =
-                painter.layout_no_wrap(toast.text.clone(), FontId::proportional(12.5), fg);
+                painter.layout_no_wrap(toast.text.clone(), FontId::proportional(14.0), fg);
             let pad = Vec2::new(12.0, 6.0);
             let size = galley.size() + pad * 2.0;
             let pill = Rect::from_center_size(Pos2::new(free.x + free.width * 0.5, toast_y), size);
@@ -443,7 +443,7 @@ impl CanvasOverlay for OrbitInspectorOverlay {
             "Orbit: {} steps · {status} · ({cx:.4}, {cy:.4})",
             trace.points.len().saturating_sub(1)
         );
-        let font = FontId::monospace(11.0);
+        let font = FontId::monospace(12.0);
         let galley = painter.layout_no_wrap(badge, font, Color32::from_rgb(235, 240, 248));
         let pad = Vec2::new(10.0, 5.0);
         let size = galley.size() + pad * 2.0;
@@ -620,7 +620,7 @@ impl CanvasOverlay for JuliaExplorerOverlay {
                 img_rect.center(),
                 Align2::CENTER_CENTER,
                 "Julia",
-                FontId::proportional(13.0),
+                FontId::proportional(14.5),
                 Color32::from_rgb(180, 190, 210),
             );
         }

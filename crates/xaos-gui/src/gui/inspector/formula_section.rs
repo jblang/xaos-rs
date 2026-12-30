@@ -37,6 +37,7 @@ use xaos_core::time::{Duration, Instant};
 use super::anchor;
 use super::formula_editor::FormulaEditor;
 use super::saved_formulas::SavedFormulas;
+use crate::gui::icons::{self, IconButton};
 use crate::gui::registry::{InspectorPart, InspectorSection, InspectorTab, InspectorUiContext};
 use xaos_headless::rgba::pack_truecolor_to_rgba;
 use xaos_headless::i18n::Localizer;
@@ -363,7 +364,7 @@ impl FormulaInspectorSection {
             .spacing(Vec2::new(6.0, 6.0))
             .show(ui, |ui| {
                 for (idx, card) in cards.into_iter().enumerate() {
-                    let card_size = Vec2::new(card_w, thumb_size.y + 22.0);
+                    let card_size = Vec2::new(card_w, thumb_size.y + 24.0);
                     let (rect, resp) = ui.allocate_exact_size(card_size, Sense::click());
                     let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
                     if card.selected || resp.hovered() {
@@ -387,10 +388,10 @@ impl FormulaInspectorSection {
                         );
                     }
                     painter.text(
-                        egui::Pos2::new(rect.center().x, rect.max.y - 9.0),
+                        egui::Pos2::new(rect.center().x, rect.max.y - 10.0),
                         egui::Align2::CENTER_CENTER,
                         &card.name,
-                        egui::FontId::proportional(10.5),
+                        egui::FontId::proportional(11.5),
                         if card.selected {
                             ui.visuals().selection.stroke.color
                         } else {
@@ -596,8 +597,9 @@ impl InspectorSection for FormulaInspectorSection {
                     self.show_cards(ui, loc, session, user, card_w);
                     if can_restore
                         && ui
-                            .small_button(
-                                loc.text_or("formula-restore-examples", "Restore examples"),
+                            .add(
+                                IconButton::new(icons::RESTART, loc.text_or("formula-restore-examples", "Restore examples"))
+                                    .small(),
                             )
                             .clicked()
                     {
@@ -614,13 +616,15 @@ impl InspectorSection for FormulaInspectorSection {
             let editor = ui.scope(|ui| self.editor.show(ui, loc, session)).response;
             anchor::mark_part(ui, InspectorPart::UserFormula, &editor);
             ui.horizontal(|ui| {
-                let input_w = (ui.available_width() - 64.0).max(80.0);
+                let button = IconButton::new(icons::SAVE, loc.text_or("formula-save", "Save"));
+                let taken = button.width(ui) + ui.spacing().item_spacing.x;
+                let input_w = (ui.available_width() - taken).max(80.0);
                 ui.add(
                     TextEdit::singleline(&mut self.save_name_draft)
                         .hint_text(loc.text_or("formula-save-name-hint", "Name..."))
                         .desired_width(input_w),
                 );
-                if ui.button(loc.text_or("formula-save", "Save")).clicked() {
+                if ui.add(button).clicked() {
                     self.save_active(session, loc);
                 }
             });
@@ -754,7 +758,7 @@ impl InspectorSection for FormulaInspectorSection {
                 .label(RichText::new(loc.text_or("formula-z0-heading", "Initial Value (z₀)")).strong());
             anchor::mark_part(ui, InspectorPart::InitialValue, &heading);
             if (z0_re != 0.0 || z0_im != 0.0)
-                && ui.small_button(loc.text_or("ui-reset", "Reset")).clicked()
+                && ui.add(IconButton::new(icons::RESTART, loc.text_or("ui-reset", "Reset")).small()).clicked()
             {
                 session.reset_z0_offset();
                 z0_re = 0.0;
@@ -848,7 +852,10 @@ impl InspectorSection for FormulaInspectorSection {
             anchor::mark_part(ui, InspectorPart::Plane, &heading);
             if active_plane != PlaneTransform::Mu
                 && ui
-                    .small_button(loc.text_or("formula-plane-reset", "Reset (μ)"))
+                    .add(
+                        IconButton::new(icons::RESTART, loc.text_or("formula-plane-reset", "Reset (μ)"))
+                            .small(),
+                    )
                     .clicked()
             {
                 session.set_plane(PlaneTransform::Mu);

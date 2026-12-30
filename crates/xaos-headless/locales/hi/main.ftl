@@ -298,14 +298,13 @@ hud-tooltip-zoom = स्थिति टैब खोलें (आवर्ध
 hud-tooltip-engine = गणना टैब खोलें (परिशुद्धता इंजन)
 hud-engine-f64 = f64: लगभग 16 अंकों वाली सामान्य संख्याएँ। ये सबसे तेज़ हैं और लगभग 1e13 आवर्धन तक पर्याप्त हैं।
 hud-engine-pert = PERT: पर्टर्बेशन, गहरे ज़ूम के लिए। एक बिंदु की गणना जितने अंक चाहिए उतनों से होती है, और बाकी की उससे छोटे अंतर के रूप में।
-hud-tooltip-perf = गणना टैब खोलें (रेंडर समय)
 hud-tooltip-iter = गणना टैब खोलें (अधिकतम पुनरावृत्ति)
 hud-tooltip-formula = फ्रैक्टल टैब खोलें (सूत्र और तल)
 hud-tooltip-palette = रंग टैब खोलें (पैलेट)
 hud-autopilot-stop = ऑटोपायलट बंद करें (a)
 hud-autozoom-cancel = ऑटो-ज़ूम रद्द करें (Space / Esc)
-hud-chip-autopilot = ऑटोपायलट ×
-hud-chip-auto = ऑटो ×
+hud-chip-autopilot = ऑटोपायलट
+hud-chip-auto = ऑटो
 hud-iter-unit = { $count } बार
 hud-mouse-zoom-in = ज़ूम इन
 hud-mouse-zoom-out = ज़ूम आउट
@@ -438,7 +437,7 @@ history-undo-tooltip = पूर्ववत् करें (Cmd/Ctrl+Z या 
 history-redo-tooltip = फिर से करें (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = बुकमार्क और पसंदीदा
 bookmarks-name-hint = बुकमार्क नाम...
-bookmarks-save = + सहेजें
+bookmarks-save = सहेजें
 bookmarks-saved = '{ $name }' सहेजा गया
 bookmarks-jump-tooltip = बुकमार्क पर जाने के लिए क्लिक करें
 bookmarks-remove-tooltip = बुकमार्क हटाएँ
@@ -448,7 +447,7 @@ bookmarks-removed = बुकमार्क हटाया गया
 
 # --- इंस्पेक्टर: रंग ---
 color-gradient-editor = ग्रेडिएंट संपादक
-color-add-stop = + स्टॉप जोड़ें
+color-add-stop = स्टॉप जोड़ें
 color-delete = हटाएँ
 color-reverse = उलटें
 color-evenly-space = समान दूरी रखें
@@ -540,8 +539,8 @@ calc-force-recalculate = पुनः गणना बाध्य करें
 
 # --- इंस्पेक्टर: स्क्रिप्ट और उदाहरण ---
 scripts-recording-heading = JavaScript रिकॉर्डिंग और कंसोल
-scripts-stop-save = ■ रोकें और सहेजें ({ $count })
-scripts-record = ● .xaos रिकॉर्ड करें
+scripts-stop-save = रोकें और सहेजें ({ $count })
+scripts-record = .xaos रिकॉर्ड करें
 scripts-play-recorded = रिकॉर्डिंग चलाएँ
 scripts-open-js = .xaos खोलें...
 scripts-console-tooltip = JS कंसोल टॉगल करें (Cmd/Ctrl+Shift+J)

@@ -298,14 +298,13 @@ hud-tooltip-zoom = Открыть вкладку «Положение» (уве�
 hud-tooltip-engine = Открыть вкладку «Вычисления» (движок точности)
 hud-engine-f64 = f64: обычные числа, около 16 цифр. Они самые быстрые, и их хватает до увеличения примерно 1e13.
 hud-engine-pert = PERT: метод возмущений для глубокого увеличения. Одна точка вычисляется с нужным числом цифр, а остальные — как малые отклонения от неё.
-hud-tooltip-perf = Открыть вкладку «Вычисления» (время кадра)
 hud-tooltip-iter = Открыть вкладку «Вычисления» (макс. итераций)
 hud-tooltip-formula = Открыть вкладку «Фрактал» (формула и плоскость)
 hud-tooltip-palette = Открыть вкладку «Цвет» (палитра)
 hud-autopilot-stop = Остановить автопилот (a)
 hud-autozoom-cancel = Отменить автозум (Space / Esc)
-hud-chip-autopilot = АВТОПИЛОТ ×
-hud-chip-auto = АВТО ×
+hud-chip-autopilot = АВТОПИЛОТ
+hud-chip-auto = АВТО
 hud-iter-unit = { $count } итер.
 hud-mouse-zoom-in = Приближение
 hud-mouse-zoom-out = Отдаление
@@ -438,7 +437,7 @@ history-undo-tooltip = Отменить (Cmd/Ctrl+Z или u)
 history-redo-tooltip = Повторить (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Закладки и избранное
 bookmarks-name-hint = Название закладки...
-bookmarks-save = + Сохранить
+bookmarks-save = Сохранить
 bookmarks-saved = Сохранено «{ $name }»
 bookmarks-jump-tooltip = Нажмите для перехода к закладке
 bookmarks-remove-tooltip = Удалить закладку
@@ -448,7 +447,7 @@ bookmarks-removed = Закладка удалена
 
 # --- Инспектор: Цвет ---
 color-gradient-editor = Редактор градиента
-color-add-stop = + Добавить точку
+color-add-stop = Добавить точку
 color-delete = Удалить
 color-reverse = Обратить
 color-evenly-space = Распределить равномерно
@@ -540,8 +539,8 @@ calc-force-recalculate = Принудительный пересчёт
 
 # --- Инспектор: Скрипты и примеры ---
 scripts-recording-heading = Запись JavaScript и консоль
-scripts-stop-save = ■ Стоп и сохранить ({ $count })
-scripts-record = ● Записать .xaos
+scripts-stop-save = Стоп и сохранить ({ $count })
+scripts-record = Записать .xaos
 scripts-play-recorded = Воспроизвести запись
 scripts-open-js = Открыть .xaos...
 scripts-console-tooltip = Показать / скрыть консоль JS (Cmd/Ctrl+Shift+J)

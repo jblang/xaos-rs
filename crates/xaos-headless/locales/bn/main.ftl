@@ -298,14 +298,13 @@ hud-tooltip-zoom = অবস্থান ট্যাব খুলুন (বি
 hud-tooltip-engine = গণনা ট্যাব খুলুন (নির্ভুলতা ইঞ্জিন)
 hud-engine-f64 = f64: প্রায় ১৬ অঙ্কের সাধারণ সংখ্যা। এগুলো সবচেয়ে দ্রুত এবং প্রায় 1e13 বিবর্ধন পর্যন্ত যথেষ্ট।
 hud-engine-pert = PERT: পার্টারবেশন, গভীর জুমের জন্য। একটি বিন্দু প্রয়োজনীয় সংখ্যক অঙ্কে গণনা করা হয়, আর বাকিগুলো তার থেকে ছোট পার্থক্য হিসেবে।
-hud-tooltip-perf = গণনা ট্যাব খুলুন (রেন্ডার সময়)
 hud-tooltip-iter = গণনা ট্যাব খুলুন (সর্বোচ্চ পুনরাবৃত্তি)
 hud-tooltip-formula = ফ্র্যাক্টাল ট্যাব খুলুন (সূত্র ও সমতল)
 hud-tooltip-palette = রঙ ট্যাব খুলুন (প্যালেট)
 hud-autopilot-stop = অটোপাইলট বন্ধ করুন (a)
 hud-autozoom-cancel = স্বয়ংক্রিয় জুম বাতিল করুন (Space / Esc)
-hud-chip-autopilot = অটোপাইলট ×
-hud-chip-auto = স্বয়ংক্রিয় ×
+hud-chip-autopilot = অটোপাইলট
+hud-chip-auto = স্বয়ংক্রিয়
 hud-iter-unit = { $count } পুনরাবৃত্তি
 hud-mouse-zoom-in = জুম ইন
 hud-mouse-zoom-out = জুম আউট
@@ -438,7 +437,7 @@ history-undo-tooltip = পূর্বাবস্থায় ফেরান (
 history-redo-tooltip = পুনরায় করুন (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = বুকমার্ক ও পছন্দসমূহ
 bookmarks-name-hint = বুকমার্কের নাম...
-bookmarks-save = + সংরক্ষণ
+bookmarks-save = সংরক্ষণ
 bookmarks-saved = '{ $name }' সংরক্ষিত হয়েছে
 bookmarks-jump-tooltip = বুকমার্কে যেতে ক্লিক করুন
 bookmarks-remove-tooltip = বুকমার্ক সরান
@@ -448,7 +447,7 @@ bookmarks-removed = বুকমার্ক সরানো হয়েছে
 
 # --- ইন্সপেক্টর: রঙ ---
 color-gradient-editor = গ্রেডিয়েন্ট সম্পাদক
-color-add-stop = + স্টপ যোগ করুন
+color-add-stop = স্টপ যোগ করুন
 color-delete = মুছুন
 color-reverse = উল্টান
 color-evenly-space = সমান ব্যবধান
@@ -540,8 +539,8 @@ calc-force-recalculate = পুনরায় গণনা করুন
 
 # --- ইন্সপেক্টর: স্ক্রিপ্ট ও উদাহরণ ---
 scripts-recording-heading = JavaScript রেকর্ডিং ও কনসোল
-scripts-stop-save = ■ বন্ধ ও সংরক্ষণ ({ $count })
-scripts-record = ● .xaos রেকর্ড করুন
+scripts-stop-save = বন্ধ ও সংরক্ষণ ({ $count })
+scripts-record = .xaos রেকর্ড করুন
 scripts-play-recorded = রেকর্ডকৃতটি চালান
 scripts-open-js = .xaos খুলুন...
 scripts-console-tooltip = JS কনসোল চালু/বন্ধ করুন (Cmd/Ctrl+Shift+J)

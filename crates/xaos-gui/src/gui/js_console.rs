@@ -24,6 +24,7 @@ use egui::{
     RichText, ScrollArea, Sense, Stroke, TextEdit,
 };
 
+use crate::gui::icons::{self, IconButton};
 use crate::gui::theme::surface_fill;
 
 use xaos_headless::i18n::Localizer;
@@ -113,14 +114,19 @@ impl JsConsoleDrawer {
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
-                            .small_button("×")
-                            .on_hover_text(localizer.text_or("console-close", "Close JS Console"))
+                            .add(IconButton::only(
+                                icons::CLOSE,
+                                localizer.text_or("console-close", "Close JS Console"),
+                            ))
                             .clicked()
                         {
                             close_clicked = true;
                         }
                         if ui
-                            .small_button(localizer.text_or("console-clear", "Clear"))
+                            .add(
+                                IconButton::new(icons::DELETE, localizer.text_or("console-clear", "Clear"))
+                                    .small(),
+                            )
                             .clicked()
                         {
                             clear_logs = true;
@@ -203,7 +209,7 @@ impl JsConsoleDrawer {
 
                     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                     let run_clicked = ui
-                        .button(localizer.text_or("console-run", "Run"))
+                        .add(IconButton::new(icons::PLAY, localizer.text_or("console-run", "Run")))
                         .clicked();
                     if (enter || run_clicked) && !self.input.trim().is_empty() {
                         let cmd = self.input.trim().to_string();
@@ -256,7 +262,7 @@ pub fn show_playback_bar(
 ) -> Option<PlaybackAction> {
     let mut action = None;
     // As large as the text of the HUD.
-    let text = |text: String| RichText::new(text).size(11.5);
+    let text = |text: String| RichText::new(text).size(13.0);
     let bar_pos = Pos2::new(canvas_rect.center().x, canvas_rect.min.y + 14.0);
 
     let frame = Frame::NONE
@@ -277,18 +283,20 @@ pub fn show_playback_bar(
             frame.show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
-                    let play_label = if paused { "▶" } else { "⏸" };
+                    let play_icon = if paused { icons::PLAY } else { icons::PAUSE };
                     let play_tip = if paused {
                         localizer.text_or("playback-resume", "Resume")
                     } else {
                         localizer.text_or("playback-pause", "Pause")
                     };
-                    if ui.small_button(play_label).on_hover_text(play_tip).clicked() {
+                    if ui.add(IconButton::only(play_icon, play_tip)).clicked() {
                         action = Some(PlaybackAction::TogglePause);
                     }
                     if ui
-                        .small_button("↺")
-                        .on_hover_text(localizer.text_or("playback-restart", "Restart"))
+                        .add(IconButton::only(
+                            icons::RESTART,
+                            localizer.text_or("playback-restart", "Restart"),
+                        ))
                         .clicked()
                     {
                         action = Some(PlaybackAction::Restart);
@@ -345,8 +353,10 @@ pub fn show_playback_bar(
                     }
 
                     if ui
-                        .small_button("×")
-                        .on_hover_text(localizer.text_or("playback-stop", "Stop Script"))
+                        .add(IconButton::only(
+                            icons::STOP,
+                            localizer.text_or("playback-stop", "Stop Script"),
+                        ))
                         .clicked()
                     {
                         action = Some(PlaybackAction::Stop);

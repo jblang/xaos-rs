@@ -163,7 +163,7 @@ pub(super) fn thumbnail_card(
     width: f32,
 ) -> Response {
     let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(width, THUMB_H as f32 + 34.0), Sense::click());
+        ui.allocate_exact_size(Vec2::new(width, THUMB_H as f32 + 37.0), Sense::click());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
         if response.hovered() {
@@ -192,17 +192,17 @@ pub(super) fn thumbnail_card(
             );
         }
         painter.text(
-            Pos2::new(rect.center().x, rect.max.y - 20.0),
+            Pos2::new(rect.center().x, rect.max.y - 22.0),
             Align2::CENTER_CENTER,
             title,
-            FontId::proportional(10.5),
+            FontId::proportional(11.5),
             ui.visuals().text_color(),
         );
         painter.text(
-            Pos2::new(rect.center().x, rect.max.y - 8.0),
+            Pos2::new(rect.center().x, rect.max.y - 9.0),
             Align2::CENTER_CENTER,
             subtitle,
-            FontId::monospace(9.5),
+            FontId::monospace(10.5),
             ui.visuals().weak_text_color(),
         );
     }

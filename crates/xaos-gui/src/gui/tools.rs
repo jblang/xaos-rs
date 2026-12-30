@@ -845,7 +845,7 @@ impl CanvasTools {
                 );
                 let galley = painter.layout_no_wrap(
                     label,
-                    FontId::monospace(11.0),
+                    FontId::monospace(12.0),
                     Color32::from_rgb(242, 245, 250),
                 );
                 let pad = Vec2::new(10.0, 5.0);
@@ -875,7 +875,7 @@ impl CanvasTools {
         if self.rotating_last_angle.is_some() {
             let deg = session.state().angle_rad.to_degrees();
             let text = format!("Angle: {deg:+.1}°");
-            let galley = painter.layout_no_wrap(text, FontId::monospace(12.5), Color32::WHITE);
+            let galley = painter.layout_no_wrap(text, FontId::monospace(14.0), Color32::WHITE);
             let pad = Vec2::new(12.0, 6.0);
             let pill = Rect::from_center_size(rect.center(), galley.size() + pad * 2.0);
             painter.rect_filled(

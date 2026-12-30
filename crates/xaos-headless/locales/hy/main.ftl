@@ -298,14 +298,13 @@ hud-tooltip-zoom = Բացել «Դիրք» ներդիրը (մեծացում)
 hud-tooltip-engine = Բացել «Հաշվարկ» ներդիրը (ճշգրտության շարժիչ)
 hud-engine-f64 = f64՝ սովորական թվեր մոտ 16 թվանշանով։ Դրանք ամենաարագն են և բավարար են մինչև մոտ 1e13 խոշորացում։
 hud-engine-pert = PERT՝ պերտուրբացիա խորը խոշորացման համար։ Մեկ կետը հաշվարկվում է այնքան թվանշանով, որքան անհրաժեշտ է, իսկ մնացածը՝ որպես դրանից փոքր տարբերություններ։
-hud-tooltip-perf = Բացել «Հաշվարկ» ներդիրը (կադրի ժամանակ)
 hud-tooltip-iter = Բացել «Հաշվարկ» ներդիրը (առավել. իտերացիաներ)
 hud-tooltip-formula = Բացել «Ֆրակտալ» ներդիրը (բանաձև և հարթություն)
 hud-tooltip-palette = Բացել «Գույն» ներդիրը (գունապնակ)
 hud-autopilot-stop = Դադարեցնել ավտոպիլոտը (a)
 hud-autozoom-cancel = Չեղարկել ավտո-խոշորացումը (Space / Esc)
-hud-chip-autopilot = ԱՎՏՈՊԻԼՈՏ ×
-hud-chip-auto = ԱՎՏՈ ×
+hud-chip-autopilot = ԱՎՏՈՊԻԼՈՏ
+hud-chip-auto = ԱՎՏՈ
 hud-iter-unit = { $count } իտ.
 hud-mouse-zoom-in = Խոշորացում
 hud-mouse-zoom-out = Փոքրացում
@@ -438,7 +437,7 @@ history-undo-tooltip = Հետարկել (Cmd/Ctrl+Z կամ u)
 history-redo-tooltip = Վերադարձնել (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Էջանիշեր և նախընտրելիներ
 bookmarks-name-hint = Էջանիշի անունը...
-bookmarks-save = + Պահպանել
+bookmarks-save = Պահպանել
 bookmarks-saved = Պահպանվեց՝ «{ $name }»
 bookmarks-jump-tooltip = Սեղմեք՝ էջանիշին անցնելու համար
 bookmarks-remove-tooltip = Հեռացնել էջանիշը
@@ -448,7 +447,7 @@ bookmarks-removed = Էջանիշը հեռացված է
 
 # --- Տեսուչ. Գույն ---
 color-gradient-editor = Գրադիենտի խմբագրիչ
-color-add-stop = + Ավելացնել կետ
+color-add-stop = Ավելացնել կետ
 color-delete = Ջնջել
 color-reverse = Հակադարձել
 color-evenly-space = Հավասարաչափ բաշխել
@@ -540,8 +539,8 @@ calc-force-recalculate = Պարտադիր վերահաշվարկ
 
 # --- Տեսուչ. Սկրիպտներ և օրինակներ ---
 scripts-recording-heading = JavaScript գրանցում և կոնսոլ
-scripts-stop-save = ■ Կանգնեցնել և պահպանել ({ $count })
-scripts-record = ● Գրանցել .xaos
+scripts-stop-save = Կանգնեցնել և պահպանել ({ $count })
+scripts-record = Գրանցել .xaos
 scripts-play-recorded = Նվագարկել գրանցվածը
 scripts-open-js = Բացել .xaos...
 scripts-console-tooltip = Ցուցադրել / թաքցնել JS կոնսոլը (Cmd/Ctrl+Shift+J)

@@ -298,14 +298,13 @@ hud-tooltip-zoom = Abrir aba Posição (ampliação)
 hud-tooltip-engine = Abrir aba Cálculo (motor de precisão)
 hud-engine-f64 = f64: números comuns com cerca de 16 dígitos. São os mais rápidos e bastam até uma ampliação de cerca de 1e13.
 hud-engine-pert = PERT: perturbação, para zooms profundos. Um ponto é calculado com tantos dígitos quanto necessário, e os outros como pequenas diferenças em relação a ele.
-hud-tooltip-perf = Abrir aba Cálculo (tempo de renderização)
 hud-tooltip-iter = Abrir aba Cálculo (iterações máximas)
 hud-tooltip-formula = Abrir aba Fractal (fórmula e plano)
 hud-tooltip-palette = Abrir aba Cor (paleta)
 hud-autopilot-stop = Parar piloto automático (a)
 hud-autozoom-cancel = Cancelar zoom automático (Space / Esc)
-hud-chip-autopilot = PILOTO AUTO ×
-hud-chip-auto = AUTO ×
+hud-chip-autopilot = PILOTO AUTO
+hud-chip-auto = AUTO
 hud-iter-unit = { $count } iter
 hud-mouse-zoom-in = Aproximar
 hud-mouse-zoom-out = Afastar
@@ -438,7 +437,7 @@ history-undo-tooltip = Desfazer (Cmd/Ctrl+Z ou u)
 history-redo-tooltip = Refazer (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Favoritos
 bookmarks-name-hint = Nome do favorito...
-bookmarks-save = + Salvar
+bookmarks-save = Salvar
 bookmarks-saved = Salvo '{ $name }'
 bookmarks-jump-tooltip = Clique para ir ao favorito
 bookmarks-remove-tooltip = Remover favorito
@@ -448,7 +447,7 @@ bookmarks-removed = Favorito removido
 
 # --- Inspetor: Cor ---
 color-gradient-editor = Editor de gradiente
-color-add-stop = + Adicionar parada
+color-add-stop = Adicionar parada
 color-delete = Excluir
 color-reverse = Inverter
 color-evenly-space = Espaçar uniformemente
@@ -540,8 +539,8 @@ calc-force-recalculate = Forçar recálculo
 
 # --- Inspetor: Scripts e exemplos ---
 scripts-recording-heading = Gravação JavaScript e console
-scripts-stop-save = ■ Parar e salvar ({ $count })
-scripts-record = ● Gravar .xaos
+scripts-stop-save = Parar e salvar ({ $count })
+scripts-record = Gravar .xaos
 scripts-play-recorded = Reproduzir gravação
 scripts-open-js = Abrir .xaos...
 scripts-console-tooltip = Alternar Console JS (Cmd/Ctrl+Shift+J)

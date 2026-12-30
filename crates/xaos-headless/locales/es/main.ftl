@@ -298,14 +298,13 @@ hud-tooltip-zoom = Abrir pestaña Posición (aumento)
 hud-tooltip-engine = Abrir pestaña Cálculo (motor de precisión)
 hud-engine-f64 = f64: números normales de unos 16 dígitos. Son los más rápidos y bastan hasta un aumento de 1e13 aproximadamente.
 hud-engine-pert = PERT: perturbación, para zooms profundos. Un punto se calcula con tantos dígitos como haga falta y los demás como pequeñas diferencias respecto a él.
-hud-tooltip-perf = Abrir pestaña Cálculo (tiempo de renderizado)
 hud-tooltip-iter = Abrir pestaña Cálculo (iteraciones máximas)
 hud-tooltip-formula = Abrir pestaña Fractal (fórmula y plano)
 hud-tooltip-palette = Abrir pestaña Color (paleta)
 hud-autopilot-stop = Detener piloto automático (a)
 hud-autozoom-cancel = Cancelar zoom automático (Space / Esc)
-hud-chip-autopilot = PILOTO AUTO ×
-hud-chip-auto = AUTO ×
+hud-chip-autopilot = PILOTO AUTO
+hud-chip-auto = AUTO
 hud-iter-unit = { $count } iter
 hud-mouse-zoom-in = Acercar
 hud-mouse-zoom-out = Alejar
@@ -438,7 +437,7 @@ history-undo-tooltip = Deshacer (Cmd/Ctrl+Z o u)
 history-redo-tooltip = Rehacer (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Marcadores y favoritos
 bookmarks-name-hint = Nombre del marcador...
-bookmarks-save = + Guardar
+bookmarks-save = Guardar
 bookmarks-saved = Guardado '{ $name }'
 bookmarks-jump-tooltip = Haz clic para ir al marcador
 bookmarks-remove-tooltip = Eliminar marcador
@@ -448,7 +447,7 @@ bookmarks-removed = Marcador eliminado
 
 # --- Inspector: Color ---
 color-gradient-editor = Editor de degradado
-color-add-stop = + Añadir parada
+color-add-stop = Añadir parada
 color-delete = Eliminar
 color-reverse = Invertir
 color-evenly-space = Espaciar uniformemente
@@ -540,8 +539,8 @@ calc-force-recalculate = Forzar recálculo
 
 # --- Inspector: Scripts y ejemplos ---
 scripts-recording-heading = Grabación JavaScript y consola
-scripts-stop-save = ■ Detener y guardar ({ $count })
-scripts-record = ● Grabar .xaos
+scripts-stop-save = Detener y guardar ({ $count })
+scripts-record = Grabar .xaos
 scripts-play-recorded = Reproducir grabación
 scripts-open-js = Abrir .xaos...
 scripts-console-tooltip = Alternar consola JS (Cmd/Ctrl+Shift+J)

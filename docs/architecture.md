@@ -226,6 +226,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | [gui/registry.rs](../crates/xaos-gui/src/gui/registry.rs) | `InspectorRegistry` (9 `InspectorTab`s, and the `InspectorPart`s that menu items open), `OverlayRegistry` (`CanvasOverlay`), and `DropRegistry` (`DropHandler`). |
 | [gui/tools.rs](../crates/xaos-gui/src/gui/tools.rs) | Canvas navigation: hold-to-zoom, pan, rotate and the zoom box. |
 | [gui/fonts.rs](../crates/xaos-gui/src/gui/fonts.rs) | Loads system fonts for scripts that `egui`'s own fonts don't cover. |
+| [gui/icons.rs](../crates/xaos-gui/src/gui/icons.rs) | The icons, their font, and the buttons and tabs that show them. |
 | [gui/frame_pace.rs](../crates/xaos-gui/src/gui/frame_pace.rs) | Even rate of new pictures and even steps of a zoom. |
 | [gui/hud.rs](../crates/xaos-gui/src/gui/hud.rs) | Telemetry HUD, Zen Mode hint and status messages. |
 | [gui/overlays.rs](../crates/xaos-gui/src/gui/overlays.rs) | `egui` painters for `OverlayScene`, plus the orbit inspector and Julia Explorer overlays and their state. |

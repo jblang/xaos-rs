@@ -16,16 +16,17 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Fonts for scripts that the interface's own fonts don't cover.
+//! The icons, and fonts for scripts that the interface's own fonts don't cover.
 
 /// Installs available system/local fallback fonts for CJK, Devanagari, Hebrew,
-/// Armenian, Cyrillic, and Vietnamese scripts into `egui`.
+/// Armenian, Cyrillic, and Vietnamese scripts into `egui`, and the icons.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn install_fallback_fonts(ctx: &egui::Context) -> Vec<String> {
     use std::path::Path;
     use std::sync::Arc;
 
     let mut fonts = egui::FontDefinitions::default();
+    crate::gui::icons::add_font(&mut fonts);
     let mut loaded = Vec::new();
 
     // Ordered so fast targeted / OS Unicode fonts load first, keeping startup snappy.
@@ -123,13 +124,14 @@ pub fn install_fallback_fonts(ctx: &egui::Context) -> Vec<String> {
         }
     }
 
-    if !loaded.is_empty() {
-        ctx.set_fonts(fonts);
-    }
+    ctx.set_fonts(fonts);
     loaded
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn install_fallback_fonts(_ctx: &egui::Context) -> Vec<String> {
+pub fn install_fallback_fonts(ctx: &egui::Context) -> Vec<String> {
+    let mut fonts = egui::FontDefinitions::default();
+    crate::gui::icons::add_font(&mut fonts);
+    ctx.set_fonts(fonts);
     Vec::new()
 }

@@ -23,6 +23,7 @@ use egui::Slider;
 use xaos_core::nav::{NavigationSettings, SessionController, UserConfig};
 use xaos_core::overlay::OverlayScene;
 
+use crate::gui::icons::{self, IconButton};
 use crate::gui::theme::{apply_studio_theme, StudioTheme};
 use xaos_headless::i18n::Localizer;
 #[cfg(feature = "i18n")]
@@ -355,7 +356,7 @@ impl SettingsTab {
     fn show_reset(&mut self, ui: &mut egui::Ui, localizer: &Localizer) -> bool {
         let reset = localizer.text_or("prefs-reset", "Reset to Defaults");
         if !self.confirm_reset {
-            self.confirm_reset = ui.button(reset).clicked();
+            self.confirm_reset = ui.add(IconButton::new(icons::RESTART, reset)).clicked();
             return false;
         }
         ui.label(localizer.text_or(
@@ -364,7 +365,7 @@ impl SettingsTab {
         ));
         let mut confirmed = false;
         ui.horizontal_wrapped(|ui| {
-            confirmed = ui.button(reset).clicked();
+            confirmed = ui.add(IconButton::new(icons::RESTART, reset)).clicked();
             let cancelled = ui
                 .button(localizer.text_or("ui-cancel", "Cancel"))
                 .clicked();

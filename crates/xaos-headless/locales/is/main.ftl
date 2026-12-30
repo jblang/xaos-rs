@@ -298,14 +298,13 @@ hud-tooltip-zoom = Opna flipann Staða (stækkun)
 hud-tooltip-engine = Opna flipann Útreikningur (nákvæmnisvél)
 hud-engine-f64 = f64: venjulegar tölur með um 16 tölustöfum. Þær eru hraðastar og duga upp í um 1e13-falda stækkun.
 hud-engine-pert = PERT: truflunaraðferð fyrir djúpan aðdrátt. Einn punktur er reiknaður með eins mörgum tölustöfum og þarf og allir aðrir sem lítil frávik frá honum.
-hud-tooltip-perf = Opna flipann Útreikningur (teiknitími)
 hud-tooltip-iter = Opna flipann Útreikningur (hámarksítranir)
 hud-tooltip-formula = Opna flipann Broti (formúla og slétta)
 hud-tooltip-palette = Opna flipann Litur (litaval)
 hud-autopilot-stop = Stöðva sjálfvirka stillingu (a)
 hud-autozoom-cancel = Hætta við sjálfvirka þysjun (Space / Esc)
-hud-chip-autopilot = SJÁLFVIRKT ×
-hud-chip-auto = AUTO ×
+hud-chip-autopilot = SJÁLFVIRKT
+hud-chip-auto = AUTO
 hud-iter-unit = { $count } ítr.
 hud-mouse-zoom-in = Þysja inn
 hud-mouse-zoom-out = Þysja út
@@ -438,7 +437,7 @@ history-undo-tooltip = Afturkalla (Cmd/Ctrl+Z eða u)
 history-redo-tooltip = Endurgera (Cmd/Ctrl+Shift+Z)
 bookmarks-heading = Bókamerki og eftirlæti
 bookmarks-name-hint = Nafn bókamerkis...
-bookmarks-save = + Vista
+bookmarks-save = Vista
 bookmarks-saved = Vistaði '{ $name }'
 bookmarks-jump-tooltip = Smelltu til að fara í bókamerki
 bookmarks-remove-tooltip = Fjarlægja bókamerki
@@ -448,7 +447,7 @@ bookmarks-removed = Fjarlægði bókamerki
 
 # --- Skoðari: Litur ---
 color-gradient-editor = Litstigaritill
-color-add-stop = + Bæta við punkti
+color-add-stop = Bæta við punkti
 color-delete = Eyða
 color-reverse = Snúa við
 color-evenly-space = Dreifa jafnt
@@ -540,8 +539,8 @@ calc-force-recalculate = Þvinga endurreikning
 
 # --- Skoðari: Skriftur & dæmi ---
 scripts-recording-heading = JavaScript-upptaka og stjórnborð
-scripts-stop-save = ■ Stöðva og vista ({ $count })
-scripts-record = ● Taka upp .xaos
+scripts-stop-save = Stöðva og vista ({ $count })
+scripts-record = Taka upp .xaos
 scripts-play-recorded = Spila upptöku
 scripts-open-js = Opna .xaos...
 scripts-console-tooltip = Víxla JS-stjórnborði (Cmd/Ctrl+Shift+J)
