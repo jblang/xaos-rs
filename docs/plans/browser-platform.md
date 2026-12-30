@@ -136,7 +136,7 @@ A worker alone isn't enough, because it could still use the network and the site
 **Read in code, not tried** (the first three were loose end 10):
 
 - **Copying a bookmark's link always fails:** the bookmark menu in [bookmarks_section.rs](../../crates/xaos-gui/src/gui/inspector/bookmarks_section.rs) offers **Copy Position URL**. Hide it until step 1 supports the clipboard.
-- **Examples and bookmarks slow down navigation:** [xaos-web](../../crates/xaos-web/src/lib.rs) enables dynamic resolution only in the starting state, and loading either one turns it off. The effect [will be removed](ui-refinements.md#7-remove-dynamic-resolution), which settles this.
+- **Examples and bookmarks slow down navigation:** [xaos-web](../../crates/xaos-web/src/lib.rs) enabled dynamic resolution only in the starting state, and loading either one turned it off. Settled 2026-12-29, because the effect [is gone](#dynamic-resolution-was-removed).
 - **Browser shortcuts may win:** check whether `Cmd/Ctrl+R` reloads the page, and whether `Cmd/Ctrl+1` to `8` switch browser tabs instead of Inspector tabs.
 - **A crash isn't recovered:** the desktop GUI reports a crash while drawing and carries on, which WebAssembly can't do because it can't catch panics. Check what the page shows, and that it offers a reload.
 - **The Julia Explorer may freeze the page** with a slow user formula, by a rough estimate for about 0.5 s per mouse movement. See [loose end 17](loose-ends.md#17-the-julia-explorer-preview-can-freeze-the-interface).
@@ -150,21 +150,11 @@ A worker alone isn't enough, because it could still use the network and the site
 - **The first picture can't be interrupted.** The browser finishes it before it takes a new view, and shows nothing until then. The desktop [starts with a coarse one](zoom-refinements.md#1-the-first-deep-picture-cant-be-interrupted).
 - **A wheel jumps in Chrome,** which doesn't say whether a wheel or a trackpad scrolled. The large steps of a wheel could be recognized by their size.
 
-#### Dynamic resolution will be removed
+#### Dynamic resolution was removed
 
-**Decided by the maintainer, 2026-12-29:** the effect goes before `zoom-refinements` is merged, also in the browser. The comparison in the browser that was planned here is no longer needed.
+**Decided by the maintainer and done, 2026-12-29:** see [item 7 of the UI refinements](ui-refinements.md#7-remove-dynamic-resolution). The effect drew at half or a quarter of the width and height while the view moved. The browser started with it on, because it draws on one thread. The comparison in the browser that was planned here is no longer needed.
 
-**Grade of what follows:** read in code on 2026-12-28, not measured. The maintainer sees no difference with the effect on and finds its name misleading, because the zoom engine already adapts its detail to the time it has.
-
-**What it does:** [filters/dynamic_res.rs](../../crates/xaos-core/src/filters/dynamic_res.rs) draws at half or a quarter of the width and height while the view moves, stretches the result to the window, and returns to full resolution at rest. The engine instead keeps the full resolution, calculates the [most important lines](../algorithms.md#importance-order-in-frames-with-a-deadline) in time and fills the gaps from their neighbors.
-
-**Why it may be useless or harmful:**
-
-- **It rarely starts.** With the default target of 16 ms, the average frame has to take more than 18.4 ms. The desktop stopped calculating a moving frame after 20 ms, so only views that used up that time got there. Since [frame pacing](../architecture.md#frame-pacing) frames are made to fit the display, so on a 60 Hz one it should start even less.
-- **Each change of resolution discards all reusable lines.** `ZoomEngine::resize` calls `forget_frames`, so the whole picture is calculated again, also when the view comes to rest. Without an old picture to return to, a zoom probably can't interrupt that, like a first picture.
-- **It isn't a port of XaoS's interlace filter,** which it replaces. That one calculated every other line of each frame in turn, which blended moving pictures a little.
-
-**In the browser:** it starts with the effect on, because it draws on one thread. Loading an example or bookmark turns it off, so many browser sessions already run without it.
+**Why** (read in code on 2026-12-28, not measured): it rarely started, and each change of resolution discarded all reusable lines, also when the view came to rest. The engine already adapts to the time it has by calculating the [most important lines](../algorithms.md#importance-order-in-frames-with-a-deadline) first. It wasn't a port of XaoS's interlace filter, which calculated every other line of each frame in turn.
 
 ### Shared links
 

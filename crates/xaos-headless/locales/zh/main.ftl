@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = 滤镜：切换星空
 cmd-filter-toggle-antialias = 滤镜：切换抗锯齿
 cmd-filter-toggle-blur = 滤镜：切换动态模糊
 cmd-filter-toggle-rotate = 滤镜：切换旋转
-cmd-filter-toggle-dynres = 滤镜：切换动态分辨率
 cmd-filter-reset-all = 滤镜：全部重置
 cmd-filter-cycle-edge = 滤镜：切换边缘模式
 cmd-filter-cycle-rotate = 滤镜：切换旋转模式
@@ -473,9 +472,6 @@ effects-angle = 角度
 effects-spin = 持续旋转
 effects-reset-angle = 重置角度
 effects-stop-spin = 停止旋转
-effects-dynres = 动态分辨率
-effects-max-scale = 最大缩放比
-effects-budget = 预算
 
 # --- 检查器：计算与精度 ---
 calc-iterations = 迭代次数

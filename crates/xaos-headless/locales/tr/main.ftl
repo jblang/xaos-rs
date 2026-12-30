@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = Filtre: Yıldız Alanı
 cmd-filter-toggle-antialias = Filtre: Kenar Yumuşatma
 cmd-filter-toggle-blur = Filtre: Hareket Bulanıklığı
 cmd-filter-toggle-rotate = Filtre: Döndürme
-cmd-filter-toggle-dynres = Filtre: Dinamik Çözünürlük
 cmd-filter-reset-all = Filtreler: Tümünü Sıfırla
 cmd-filter-cycle-edge = Filtre: Kenar Modunu Değiştir
 cmd-filter-cycle-rotate = Filtre: Döndürme Modunu Değiştir
@@ -473,9 +472,6 @@ effects-angle = Açı
 effects-spin = Dönüş
 effects-reset-angle = Açıyı Sıfırla
 effects-stop-spin = Dönüşü Durdur
-effects-dynres = Dinamik Çözünürlük
-effects-max-scale = Maks. Ölçek
-effects-budget = Bütçe
 
 # --- Denetçi: Hesaplama ve Hassasiyet ---
 calc-iterations = İterasyonlar

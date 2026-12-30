@@ -1379,17 +1379,6 @@ impl CommandRegistry {
                 Some(InspectorTab::Effects),
             ),
             spec(
-                "filter.toggle-dynres",
-                Command::ToggleFilter(FilterId::DynamicRes),
-                "cmd-filter-toggle-dynres",
-                "Filter: Toggle Dynamic Resolution",
-                None,
-                vec![],
-                CommandCategory::View,
-                None,
-                Some(InspectorTab::Effects),
-            ),
-            spec(
                 "filter.reset-all",
                 Command::ResetFilters,
                 "cmd-filter-reset-all",

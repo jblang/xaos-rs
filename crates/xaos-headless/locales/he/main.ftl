@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = מסנן: הפעל / כבה שדה כוכבים
 cmd-filter-toggle-antialias = מסנן: הפעל / כבה החלקת קצוות
 cmd-filter-toggle-blur = מסנן: הפעל / כבה טשטוש תנועה
 cmd-filter-toggle-rotate = מסנן: הפעל / כבה סיבוב
-cmd-filter-toggle-dynres = מסנן: הפעל / כבה רזולוציה דינמית
 cmd-filter-reset-all = מסננים: אפס הכול
 cmd-filter-cycle-edge = מסנן: החלף מצב קצוות
 cmd-filter-cycle-rotate = מסנן: החלף מצב סיבוב
@@ -473,9 +472,6 @@ effects-angle = זווית
 effects-spin = סחרור
 effects-reset-angle = אפס זווית
 effects-stop-spin = עצור סחרור
-effects-dynres = רזולוציה דינמית
-effects-max-scale = קנה מידה מרבי
-effects-budget = תקציב
 
 # --- מפקח: חישוב ודיוק ---
 calc-iterations = איטרציות

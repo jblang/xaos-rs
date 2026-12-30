@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = फ़िल्टर: स्टारफ़ील
 cmd-filter-toggle-antialias = फ़िल्टर: एंटी-एलियासिंग टॉगल करें
 cmd-filter-toggle-blur = फ़िल्टर: मोशन ब्लर टॉगल करें
 cmd-filter-toggle-rotate = फ़िल्टर: घूर्णन टॉगल करें
-cmd-filter-toggle-dynres = फ़िल्टर: डायनामिक रेज़ोल्यूशन टॉगल करें
 cmd-filter-reset-all = फ़िल्टर: सभी रीसेट करें
 cmd-filter-cycle-edge = फ़िल्टर: किनारा मोड बदलें
 cmd-filter-cycle-rotate = फ़िल्टर: घूर्णन मोड बदलें
@@ -473,9 +472,6 @@ effects-angle = कोण
 effects-spin = स्पिन
 effects-reset-angle = कोण रीसेट करें
 effects-stop-spin = स्पिन रोकें
-effects-dynres = डायनामिक रेज़ोल्यूशन
-effects-max-scale = अधिकतम स्केल
-effects-budget = बजट
 
 # --- इंस्पेक्टर: गणना और परिशुद्धता ---
 calc-iterations = पुनरावृत्ति

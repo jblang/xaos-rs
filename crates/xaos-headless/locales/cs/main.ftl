@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = Filtr: Přepnout hvězdné pole
 cmd-filter-toggle-antialias = Filtr: Přepnout vyhlazování hran
 cmd-filter-toggle-blur = Filtr: Přepnout pohybové rozostření
 cmd-filter-toggle-rotate = Filtr: Přepnout otočení
-cmd-filter-toggle-dynres = Filtr: Přepnout dynamické rozlišení
 cmd-filter-reset-all = Filtry: Obnovit vše
 cmd-filter-cycle-edge = Filtr: Přepnout režim hran
 cmd-filter-cycle-rotate = Filtr: Přepnout režim otočení
@@ -473,9 +472,6 @@ effects-angle = Úhel
 effects-spin = Rotace
 effects-reset-angle = Obnovit úhel
 effects-stop-spin = Zastavit rotaci
-effects-dynres = Dynamické rozlišení
-effects-max-scale = Max. měřítko
-effects-budget = Rozpočet
 
 # --- Inspektor: Výpočet a přesnost ---
 calc-iterations = Iterace

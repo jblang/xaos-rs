@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = Filtr: przełącz pole gwiazd
 cmd-filter-toggle-antialias = Filtr: przełącz antyaliasing
 cmd-filter-toggle-blur = Filtr: przełącz rozmycie ruchu
 cmd-filter-toggle-rotate = Filtr: przełącz obrót
-cmd-filter-toggle-dynres = Filtr: przełącz dynamiczną rozdzielczość
 cmd-filter-reset-all = Filtry: zresetuj wszystkie
 cmd-filter-cycle-edge = Filtr: zmień tryb krawędzi
 cmd-filter-cycle-rotate = Filtr: zmień tryb obrotu
@@ -473,9 +472,6 @@ effects-angle = Kąt
 effects-spin = Wirowanie
 effects-reset-angle = Resetuj kąt
 effects-stop-spin = Zatrzymaj wirowanie
-effects-dynres = Dynamiczna rozdzielczość
-effects-max-scale = Maks. skala
-effects-budget = Budżet
 
 # --- Inspektor: Obliczenia i precyzja ---
 calc-iterations = Iteracje

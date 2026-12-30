@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = Filter: Prepnúť hviezdne pole
 cmd-filter-toggle-antialias = Filter: Prepnúť vyhladzovanie hrán
 cmd-filter-toggle-blur = Filter: Prepnúť pohybové rozmazanie
 cmd-filter-toggle-rotate = Filter: Prepnúť otočenie
-cmd-filter-toggle-dynres = Filter: Prepnúť dynamické rozlíšenie
 cmd-filter-reset-all = Filtre: Obnoviť všetko
 cmd-filter-cycle-edge = Filter: Prepnúť režim hrán
 cmd-filter-cycle-rotate = Filter: Prepnúť režim otočenia
@@ -473,9 +472,6 @@ effects-angle = Uhol
 effects-spin = Rotácia
 effects-reset-angle = Obnoviť uhol
 effects-stop-spin = Zastaviť rotáciu
-effects-dynres = Dynamické rozlíšenie
-effects-max-scale = Max. mierka
-effects-budget = Rozpočet
 
 # --- Inšpektor: Výpočet a presnosť ---
 calc-iterations = Iterácie

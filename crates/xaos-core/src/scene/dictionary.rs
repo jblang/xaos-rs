@@ -312,7 +312,7 @@ fn encode_gradient(spec: &PaletteSpec) -> JsonValue {
 }
 
 /// The filters in the order in which they are written.
-const FILTERS: [(&str, FilterId); 8] = [
+const FILTERS: [(&str, FilterId); 7] = [
     ("edge", FilterId::Edge),
     ("emboss", FilterId::Emboss),
     ("relief", FilterId::ThreeD),
@@ -320,8 +320,10 @@ const FILTERS: [(&str, FilterId); 8] = [
     ("starfield", FilterId::Starfield),
     ("antialias", FilterId::Antialias),
     ("motionBlur", FilterId::MotionBlur),
-    ("dynamicResolution", FilterId::DynamicRes),
 ];
+
+/// Filters that no longer exist. Older scenes name them, so reading ignores them.
+const RETIRED_FILTERS: [&str; 1] = ["dynamicResolution"];
 
 /// Where a setting of a filter is stored.
 enum FilterSetting<'a> {
@@ -329,8 +331,6 @@ enum FilterSetting<'a> {
     Seed(&'a mut u32),
     EdgeMode(&'a mut EdgeMode),
     AntialiasMode(&'a mut AntialiasMode),
-    Divisor(&'a mut usize),
-    Milliseconds(&'a mut f64),
 }
 
 impl FilterSetting<'_> {
@@ -340,8 +340,6 @@ impl FilterSetting<'_> {
             Self::Seed(value) => number(*value as f64),
             Self::EdgeMode(value) => name_of(EDGE_MODES, *value),
             Self::AntialiasMode(value) => name_of(ANTIALIAS_MODES, *value),
-            Self::Divisor(value) => number(*value as f64),
-            Self::Milliseconds(value) => number(*value),
         }
     }
 
@@ -351,8 +349,6 @@ impl FilterSetting<'_> {
             Self::Seed(value) => *value = node.integer(0, u32::MAX)?,
             Self::EdgeMode(value) => *value = node.choice(EDGE_MODES)?,
             Self::AntialiasMode(value) => *value = node.choice(ANTIALIAS_MODES)?,
-            Self::Divisor(value) => *value = node.integer(1, 64)? as usize,
-            Self::Milliseconds(value) => *value = node.number(0.1, 10_000.0)?,
         }
         Ok(())
     }
@@ -393,13 +389,6 @@ fn filter_settings(f: &mut FilterConfig, id: FilterId) -> Vec<(&'static str, Fil
             ),
         ],
         FilterId::MotionBlur => vec![("decay", Float(&mut f.motion_blur.decay))],
-        FilterId::DynamicRes => vec![
-            ("maxDivisor", Divisor(&mut f.dynamic_res.max_divisor)),
-            (
-                "targetFrameMs",
-                Milliseconds(&mut f.dynamic_res.target_frame_ms),
-            ),
-        ],
         // Rotation is a setting of the view.
         FilterId::Rotate => Vec::new(),
     }
@@ -785,7 +774,9 @@ fn decode_gradient(node: &Node) -> Result<PaletteSpec, String> {
 }
 
 fn merge_filters(node: &Node, filters: &mut FilterConfig) -> Result<(), String> {
-    let entries = node.fields(&FILTERS.map(|(name, _)| name))?;
+    let mut known = FILTERS.map(|(name, _)| name).to_vec();
+    known.extend(RETIRED_FILTERS);
+    let entries = node.fields(&known)?;
     let turns_on = |key| {
         entries
             .get(key)

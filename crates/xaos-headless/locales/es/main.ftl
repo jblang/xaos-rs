@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = Filtro: Alternar campo estelar
 cmd-filter-toggle-antialias = Filtro: Alternar antialiasing
 cmd-filter-toggle-blur = Filtro: Alternar desenfoque de movimiento
 cmd-filter-toggle-rotate = Filtro: Alternar rotación
-cmd-filter-toggle-dynres = Filtro: Alternar resolución dinámica
 cmd-filter-reset-all = Filtros: Restablecer todo
 cmd-filter-cycle-edge = Filtro: Cambiar modo de bordes
 cmd-filter-cycle-rotate = Filtro: Cambiar modo de rotación
@@ -473,9 +472,6 @@ effects-angle = Ángulo
 effects-spin = Giro
 effects-reset-angle = Restablecer ángulo
 effects-stop-spin = Detener giro
-effects-dynres = Resolución dinámica
-effects-max-scale = Escala máx.
-effects-budget = Presupuesto
 
 # --- Inspector: Cálculo y precisión ---
 calc-iterations = Iteraciones

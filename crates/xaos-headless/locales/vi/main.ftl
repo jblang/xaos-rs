@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = Bộ lọc: Bật / Tắt trường sao
 cmd-filter-toggle-antialias = Bộ lọc: Bật / Tắt khử răng cưa
 cmd-filter-toggle-blur = Bộ lọc: Bật / Tắt làm mờ chuyển động
 cmd-filter-toggle-rotate = Bộ lọc: Bật / Tắt xoay
-cmd-filter-toggle-dynres = Bộ lọc: Bật / Tắt độ phân giải động
 cmd-filter-reset-all = Bộ lọc: Đặt lại tất cả
 cmd-filter-cycle-edge = Bộ lọc: Chuyển chế độ cạnh
 cmd-filter-cycle-rotate = Bộ lọc: Chuyển chế độ xoay
@@ -473,9 +472,6 @@ effects-angle = Góc
 effects-spin = Quay liên tục
 effects-reset-angle = Đặt lại góc
 effects-stop-spin = Dừng quay
-effects-dynres = Độ phân giải động
-effects-max-scale = Tỷ lệ tối đa
-effects-budget = Ngân sách
 
 # --- Trình kiểm tra: Tính toán & Độ chính xác ---
 calc-iterations = Số lần lặp

@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = Фильтр: звёздное поле
 cmd-filter-toggle-antialias = Фильтр: сглаживание
 cmd-filter-toggle-blur = Фильтр: размытие в движении
 cmd-filter-toggle-rotate = Фильтр: вращение
-cmd-filter-toggle-dynres = Фильтр: динамическое разрешение
 cmd-filter-reset-all = Фильтры: сбросить все
 cmd-filter-cycle-edge = Фильтр: сменить режим границ
 cmd-filter-cycle-rotate = Фильтр: сменить режим вращения
@@ -473,9 +472,6 @@ effects-angle = Угол
 effects-spin = Вращение
 effects-reset-angle = Сбросить угол
 effects-stop-spin = Остановить вращение
-effects-dynres = Динамическое разрешение
-effects-max-scale = Макс. масштаб
-effects-budget = Бюджет
 
 # --- Инспектор: Вычисления и точность ---
 calc-iterations = Итерации

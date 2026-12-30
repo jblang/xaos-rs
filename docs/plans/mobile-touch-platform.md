@@ -13,7 +13,7 @@ XaoS maintains a separate QML-based mobile frontend (`src/ui-mobile/qml/*.qml`) 
 - **Multi-Touch Navigation:** Pinch-to-zoom centered between fingers, two-finger rotation, one-finger drag pan, double-tap zoom in, and optional press-and-hold continuous zoom (mirroring XaoS's signature hold-to-zoom).
 - **Responsive Compact GUI:** Adapts the desktop 5-tab Inspector sidebar into a collapsible **bottom-sheet drawer** on narrow viewports, with larger thumb-friendly sliders, touch-sized HUD chips, and safe-area inset handling (notches/gesture bars).
 - **Targets:** Works both in **mobile web browsers** (iOS Safari / Android Chrome via the [browser plan](browser-platform.md)) and as **native mobile apps** (Android via `winit` + `android-activity` + `cargo-ndk`; future iOS/iPadOS target).
-- **Battery & Thermal Awareness:** Sensible mobile defaults for `Dynamic Resolution`, frame-budget throttling, and core count so phones stay responsive without overheating.
+- **Battery & Thermal Awareness:** Sensible mobile defaults for frame-budget throttling and core count so phones stay responsive without overheating.
 
 ### Legacy limitations in XaoS
 
@@ -32,7 +32,7 @@ flowchart TD
     Rec --> Ctrl["SessionController (pan, pinch-zoom, rotate, double-tap)"]
     BP{"Viewport Width Breakpoint"} -->|"720 px or wider"| Side["Desktop / Tablet Side Inspector (5 Tabs)"]
     BP -->|"under 720 px"| Sheet["Mobile Bottom-Sheet Drawer + Compact HUD Pill"]
-    Ctrl --> Engine["ZoomEngine (thermal-aware budget + Dynamic Res)"]
+    Ctrl --> Engine["ZoomEngine (thermal-aware budget)"]
     Side --> Engine
     Sheet --> Engine
 ```
@@ -55,7 +55,7 @@ flowchart TD
 
 1. Implement pure-`std` `TouchGestureRecognizer` (`touch.rs`) and wire it into the [browser plan](browser-platform.md) for immediate testing on mobile Safari and Android Chrome.
 2. Add responsive viewport breakpoints, collapsible bottom-sheet Inspector drawer, thumb-friendly control sizing, and safe-area inset support.
-3. Add battery/thermal-aware defaults (dynamic resolution enabled during gestures, capped worker count, suspend/resume pause).
+3. Add battery/thermal-aware defaults (shorter frame budgets, capped worker count, suspend/resume pause).
 4. Create `crates/xaos-mobile` Android target using `android-activity` and `cargo-ndk`; validate APK build and real-device multi-touch UX.
 
 ## Testing and verification

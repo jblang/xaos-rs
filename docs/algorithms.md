@@ -66,7 +66,7 @@ Given `pixel_step = width_complex / width_pixels`:
 - **Perturbation regime** (`pixel_step < 1e-13`, down to span `1e-250`): Evaluates `f64` deltas $\delta z, \delta c$ around a high-precision reference orbit; periodicity checking is disabled.
 - **Adaptive periodicity gating:** Enabled only for non-Julia, non-perturbation, periodicity-capable formulas whose active coloring mode does not depend on exact final orbit state. Interior coloring modes also disable the cardioid and bulb shortcut, so interior samples keep their true final orbit. On the `mu` plane, the cycle tolerance is `pixel_step`. On transformed planes, a $5 \times 5$ finite-difference grid probe measures the minimum mapped step $`\min(\|P(x + \Delta x, y) - P(x, y)\|, \|P(x, y + \Delta y) - P(x, y)\|)`$ across the viewport (accounting for rotation), and the tolerance is the smaller of that and `pixel_step`.
 
-Adaptive solid guessing and dynamic resolution each keep their own exponential moving average of frame duration, with the same weights:
+Adaptive solid guessing keeps an exponential moving average of frame duration:
 
 ```math
 \text{ema}_{\text{new}} = 0.75 \cdot \text{ema}_{\text{old}} + 0.25 \cdot t_{\text{frame}}
@@ -689,7 +689,7 @@ Passive updates fire with asymmetric hysteresis when `target > current + current
 
 ## Sample and image filters
 
-Effects separate into two stages connected by a bidirectional coordinate mapping (`screen ↔ overscan ↔ downsampled ↔ complex`):
+Effects separate into two stages connected by a bidirectional coordinate mapping (`screen ↔ overscan ↔ complex`):
 
 1. **Sample-space stage:** Operates on continuous escape values *before* RGB quantization (`continuous_height` assigns `max_iterations` to interior pixels so the set rises cleanly above exterior contours).
 2. **Image-space stage:** Operates on packed RGB buffers after palette resolution and optional supersampling.
@@ -700,8 +700,7 @@ Effects separate into two stages connected by a bidirectional coordinate mapping
 | **Emboss** | Sample | Gray relief from XaoS. Points get one of 8 gray heights from the current coloring mode, blended in smooth modes. The result is $128$ plus the height 4 pixels away in direction $\theta$ minus the height here, times the strength. With edge detection on, only the edges have a height. |
 | **Starfield** | Sample | Maps a deterministic per-pixel hash against wrapped exterior iteration `(iter % 255) + 1` (preventing deep-zoom star saturation) over a black sky. |
 | **3D heightfield** | Sample | Front-to-back column occlusion projection anchored at bottom row `y = H - 1`, shaded via Blinn-Phong diffuse and specular reflection from finite-difference surface normals. |
-| **Stereogram (SIRDS)** | Sample | Single-image random-dot stereogram as in XaoS, at half resolution. Each dot copies the one a separation to its left, which depends on the palette entry, the eye distance and the size of the view. Dots without a partner get a random dark blue. Forces divisor `1` and exact analytic rotation so horizontal scanlines remain fusible. |
-| **Dynamic resolution** | Mapping + Image | Selects an interactive downsampling divisor (`1`, `2`, `4`) with bilinear upscaling. The divisor doubles when average frame time passes 1.15× the target and halves after 4 frames below 0.55×. |
+| **Stereogram (SIRDS)** | Sample | Single-image random-dot stereogram as in XaoS, at half resolution. Each dot copies the one a separation to its left, which depends on the palette entry, the eye distance and the size of the view. Dots without a partner get a random dark blue. Forces exact analytic rotation so horizontal scanlines remain fusible. |
 | **Antialiasing** | Sample + Resolve | `Adaptive` samples a 2×2 grid only where a pixel's color channels differ from a 4-neighbor or an interior edge crosses. `Ssaa2x2` / `Ssaa4x4` sample every pixel. Subpixels average in **linear RGB** to avoid dark fringe artifacts. |
 | **Rotation** | Mapping / Image | `ExactAnalytic` rotates coordinates directly during iteration with zero resampling blur; `FastBilinear` / Catmull-Rom `FastBicubic` evaluate an even-aligned overscanned square $\lceil \sqrt{w^2 + h^2} \rceil + 2$ and resample back. Once a script morphs the angle, the GUI plays exact rotation as `FastBilinear` until the script ends, since each new angle would otherwise reset the frame. Exports are unaffected. |
 | **Motion blur** | Image | Exponential temporal accumulation of the stored sRGB values, as in XaoS, with a time constant of $0.2 \cdot \text{decay} / 0.55$ seconds, clamped to 0.04–0.6 s. It snaps to the final image after 4 time constants, and resets on hard invalidation, resize, or formula/mode/plane changes. |

@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = Filter: Växla stjärnfält
 cmd-filter-toggle-antialias = Filter: Växla kantutjämning
 cmd-filter-toggle-blur = Filter: Växla rörelseoskärpa
 cmd-filter-toggle-rotate = Filter: Växla rotation
-cmd-filter-toggle-dynres = Filter: Växla dynamisk upplösning
 cmd-filter-reset-all = Filter: Återställ alla
 cmd-filter-cycle-edge = Filter: Byt kantläge
 cmd-filter-cycle-rotate = Filter: Byt rotationsläge
@@ -473,9 +472,6 @@ effects-angle = Vinkel
 effects-spin = Snurr
 effects-reset-angle = Återställ vinkel
 effects-stop-spin = Stoppa snurr
-effects-dynres = Dynamisk upplösning
-effects-max-scale = Max skala
-effects-budget = Budget
 
 # --- Inspektör: Beräkning & Precision ---
 calc-iterations = Iterationer

@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = Sía: Víxla stjörnusviði
 cmd-filter-toggle-antialias = Sía: Víxla afstöllun
 cmd-filter-toggle-blur = Sía: Víxla hreyfiþoku
 cmd-filter-toggle-rotate = Sía: Víxla snúningi
-cmd-filter-toggle-dynres = Sía: Víxla kvikri upplausn
 cmd-filter-reset-all = Síur: Endurstilla allar
 cmd-filter-cycle-edge = Sía: Skipta um jaðarham
 cmd-filter-cycle-rotate = Sía: Skipta um snúningsham
@@ -473,9 +472,6 @@ effects-angle = Horn
 effects-spin = Snúa
 effects-reset-angle = Endurstilla horn
 effects-stop-spin = Stöðva snúning
-effects-dynres = Kvik upplausn
-effects-max-scale = Hámarksskölun
-effects-budget = Tímamörk
 
 # --- Skoðari: Útreikningur & nákvæmni ---
 calc-iterations = Ítranir

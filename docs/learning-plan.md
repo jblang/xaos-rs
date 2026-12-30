@@ -468,23 +468,23 @@ The branch `zoom-refinements` changes how zooming feels. Reviewing it like a pul
 - **A real error in the planner:** copies that fill the gaps of an unfinished frame were taken for finished lines, so they stayed in the picture. XaoS has a rule against this that the port had lost (`8173d82`).
 - **A deliberate difference from XaoS:** new lines at the left and top edge landed up to a pixel off, which XaoS also does (`c994769`).
 - **A measurement in place of a formula:** the iteration limit now comes from testing points of the picture (`48bce31`).
-- **A mark hidden in sample data:** a `smooth_frac` outside 0 to 1 now means "still to be checked" (`d02c2af`). That keeps samples small, but every reader of the field has to know the rule and the compiler can't help. Question this one most.
+- **A mark hidden in sample data:** a `smooth_frac` outside 0 to 1 means "still to be checked" (`d02c2af`). That keeps samples small, but every reader of the field had to know the rule. Since `f22954c`, the field is private to the palette module, so the compiler helps everywhere else. Question this one most.
 
-**Parts 1–5 come before the merge.** They need only lessons 1–4. Enter the result in the [zoom plan](plans/zoom-refinements.md#what-the-maintainer-reads-before-merging), which also has the findings of an earlier review. Try to find the ones in parts 3 and 4 yourself first. Parts 6–9 can follow after the merge, with their lessons.
+**Parts 1–5 come before the merge.** They need only lessons 1–4. Enter the result in the [zoom plan](plans/zoom-refinements.md#what-the-maintainer-reads-before-merging), which also has the findings of an earlier review. The ones in parts 3 and 4 are fixed (`4f77ebd` and `1e40a5a`), so read each fix with its test and ask whether you would have found the bug. Parts 6–9 can follow after the merge, with their lessons.
 
 | Part | After | Look at | Questions for the review |
 | --- | --- | --- | --- |
-| 1 | Lesson 2 | `is_unchecked`, `unchecked_interior`, `preview` and `between` in [palette/mod.rs](../crates/xaos-core/src/palette/mod.rs), about 40 lines | Is the comment enough to use `smooth_frac` correctly? Why does `preview` add 1 and take 1 away from `iter`? Would a field of its own be clearer, and what would it cost? |
+| 1 | Lesson 2 | `is_unchecked`, `unchecked_interior`, `preview` and `between` in [palette/mod.rs](../crates/xaos-core/src/palette/mod.rs), about 40 lines | Is the comment enough to use `smooth_frac` correctly inside this module, and can code outside go wrong now? Why does `preview` add 1 and take 1 away from `iter`? Would a field of its own be clearer, and what would it cost? |
 | 2 | Lesson 4 | `CanvasAction` and its function `new` in [tools.rs](../crates/xaos-gui/src/gui/tools.rs), about 30 lines | Does the order of the arms give what the [user guide](user-guide.md#interactive-controls) says? What happens with Ctrl and Alt together, which is what AltGr sends on Windows? Which case would the compiler miss? |
 | 3 | Lesson 4 | [frame_pace.rs](../crates/xaos-gui/src/gui/frame_pace.rs), about 130 lines without its tests | Why is a steady lower rate better than a higher one that varies? Where do the constants come from? Do the tests describe behavior that you would notice? What does `StepClock` do if only the colors move? |
 | 4 | Lesson 4 | `update_open_gesture`, `begin_gesture`, `end_gesture` and the lines with `gesture_coasts` in `step_frame`, all in [session.rs](../crates/xaos-core/src/nav/session.rs) | Who ends the undo step now, and can one stay open forever? What if you change a setting while the zoom coasts? `std::mem::take(&mut flag)` reads the flag and sets it to false |
 | 5 | Lesson 4 | `git show c994769` and `interpolate_fresh_coords` in [dp.rs](../crates/xaos-core/src/zoom/dp.rs) | Compare `newpositions` in XaoS. Do you agree with the difference? Why does the first line need a start one step to the left? |
 | 6 | Lesson 6 | The changes to `dp.rs` in `git show 8173d82` | Which rule of `mkrealloc_table` does this bring back? Does the algorithm guide say the same as the code? |
 | 7 | Lesson 9 | [limit.rs](../crates/xaos-core/src/zoom/limit.rs) | What does it cost when the picture is entirely inside? Is 2% a measured number? Why is `escapes` an `FnMut` that the test can replace? |
-| 8 | Lesson 9 | [refine.rs](../crates/xaos-core/src/zoom/refine.rs) | Why does it end? What would keep it running forever? Which readers of `smooth_frac` don't check the mark? |
+| 8 | Lesson 9 | [refine.rs](../crates/xaos-core/src/zoom/refine.rs) | Why does it end? What would keep it running forever? Which callers of `smooth_iterations` don't check the mark, and why is that right? |
 | 9 | Lesson 11 | `git show b2a40a6` and `Stop` in [zoom/mod.rs](../crates/xaos-core/src/zoom/mod.rs) | What does the picture show after an interrupted redraw? Can an interrupted buffer be shown as finished? Does the browser have the same rule? |
 
-**Break it**, one change at a time. Each result was observed at `b74fdb9`:
+**Break it**, one change at a time. Each result was observed at `b74fdb9`, before the fixes from the review:
 
 | Part | Change | Run | Fails |
 | --- | --- | --- | --- |

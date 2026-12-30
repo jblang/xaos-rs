@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = Filtru: Comutare câmp de stele
 cmd-filter-toggle-antialias = Filtru: Comutare antialiasing
 cmd-filter-toggle-blur = Filtru: Comutare estompare de mișcare
 cmd-filter-toggle-rotate = Filtru: Comutare rotație
-cmd-filter-toggle-dynres = Filtru: Comutare rezoluție dinamică
 cmd-filter-reset-all = Filtre: Resetare totală
 cmd-filter-cycle-edge = Filtru: Schimbare mod margini
 cmd-filter-cycle-rotate = Filtru: Schimbare mod rotație
@@ -473,9 +472,6 @@ effects-angle = Unghi
 effects-spin = Rotire
 effects-reset-angle = Resetare unghi
 effects-stop-spin = Oprire rotire
-effects-dynres = Rezoluție dinamică
-effects-max-scale = Scară max.
-effects-budget = Buget
 
 # --- Inspector: Calcul și precizie ---
 calc-iterations = Iterații

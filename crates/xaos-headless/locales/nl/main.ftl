@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = Filter: sterrenveld in-/uitschakelen
 cmd-filter-toggle-antialias = Filter: antialiasing in-/uitschakelen
 cmd-filter-toggle-blur = Filter: bewegingsonscherpte in-/uitschakelen
 cmd-filter-toggle-rotate = Filter: rotatie in-/uitschakelen
-cmd-filter-toggle-dynres = Filter: dynamische resolutie in-/uitschakelen
 cmd-filter-reset-all = Filters: alles herstellen
 cmd-filter-cycle-edge = Filter: randmodus wisselen
 cmd-filter-cycle-rotate = Filter: rotatiemodus wisselen
@@ -473,9 +472,6 @@ effects-angle = Hoek
 effects-spin = Draaien
 effects-reset-angle = Hoek herstellen
 effects-stop-spin = Draaien stoppen
-effects-dynres = Dynamische resolutie
-effects-max-scale = Max. schaal
-effects-budget = Budget
 
 # --- Inspector: Berekening & Precisie ---
 calc-iterations = Iteraties

@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = مرشح: تبديل حقل النجوم
 cmd-filter-toggle-antialias = مرشح: تبديل تنعيم الحواف
 cmd-filter-toggle-blur = مرشح: تبديل ضبابية الحركة
 cmd-filter-toggle-rotate = مرشح: تبديل التدوير
-cmd-filter-toggle-dynres = مرشح: تبديل الدقة الديناميكية
 cmd-filter-reset-all = المرشحات: إعادة تعيين الكل
 cmd-filter-cycle-edge = مرشح: تبديل وضع الحواف
 cmd-filter-cycle-rotate = مرشح: تبديل وضع التدوير
@@ -473,9 +472,6 @@ effects-angle = الزاوية
 effects-spin = الدوران المستمر
 effects-reset-angle = إعادة تعيين الزاوية
 effects-stop-spin = إيقاف الدوران
-effects-dynres = الدقة الديناميكية
-effects-max-scale = أقصى مقياس
-effects-budget = الميزانية
 
 # --- المفتش: الحساب والدقة ---
 calc-iterations = التكرارات

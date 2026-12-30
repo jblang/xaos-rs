@@ -109,7 +109,7 @@ impl RenderWorker {
             request.invalidate = false;
             request.iter_biased_down = false;
             request.iter_limit_changed = false;
-            // Interactive passes use dynamic resolution; idle passes restore full detail.
+            // Once the picture is complete, the next passes draw it as at rest.
             request.interactive &=
                 rendered.frame.stats.incomplete && rendered.needs_immediate_refine;
             state.continuation = Some(request);
@@ -294,17 +294,19 @@ mod tests {
     }
 
     #[test]
-    fn slow_browser_reset_keeps_its_dynamic_resolution_mapping_until_complete() {
+    fn slow_browser_reset_of_a_turned_view_keeps_its_size_until_complete() {
         let mut worker = RenderWorker::spawn(64, 256, Arc::new(|| {}));
         worker.frame_budget = Duration::ZERO;
         let mut req = request(1);
         req.width = 64;
         req.height = 256;
-        req.filters.dynamic_res.enabled = true;
-        worker.state.borrow_mut().renderer.ema_frame_ms = 100.0;
+        // The picture is calculated larger, so that its corners are covered.
+        req.filters.rotate.enabled = true;
+        req.filters.rotate.angle_rad = 0.5;
         worker.submit(req);
         let first = worker.take_latest_frame().unwrap();
         assert!(first.stats.incomplete);
+        assert!(first.rgba.as_raw().is_empty());
         let render_size = {
             let state = worker.state.borrow();
             (
@@ -313,8 +315,6 @@ mod tests {
             )
         };
         for _ in 0..20 {
-            // Sustained load must not change dimensions halfway through a reset.
-            worker.state.borrow_mut().renderer.ema_frame_ms = 100.0;
             let frame = worker.take_latest_frame().unwrap();
             let state = worker.state.borrow();
             assert_eq!(
@@ -328,8 +328,9 @@ mod tests {
                 assert_eq!(frame.rgba.as_raw().len(), 64 * 256 * 4);
                 return;
             }
+            assert!(frame.rgba.as_raw().is_empty());
         }
-        panic!("dynamic resolution kept restarting the reset");
+        panic!("reset never completed");
     }
 
     #[test]
@@ -379,7 +380,6 @@ mod tests {
             assert!(frame.frame_ms >= 50.0);
             if !frame.stats.incomplete {
                 let state = worker.state.borrow();
-                assert!(state.renderer.ema_frame_ms >= 50.0);
                 assert_eq!(state.renderer.cooperative_compute_ms, 0.0);
                 return;
             }

@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = 필터: 별자리 전환
 cmd-filter-toggle-antialias = 필터: 안티앨리어싱 전환
 cmd-filter-toggle-blur = 필터: 모션 블러 전환
 cmd-filter-toggle-rotate = 필터: 회전 전환
-cmd-filter-toggle-dynres = 필터: 동적 해상도 전환
 cmd-filter-reset-all = 필터: 모두 초기화
 cmd-filter-cycle-edge = 필터: 윤곽선 모드 순환
 cmd-filter-cycle-rotate = 필터: 회전 모드 순환
@@ -473,9 +472,6 @@ effects-angle = 각도
 effects-spin = 연속 회전
 effects-reset-angle = 각도 초기화
 effects-stop-spin = 회전 중지
-effects-dynres = 동적 해상도
-effects-max-scale = 최대 배율
-effects-budget = 예산
 
 # --- 검사기: 계산 및 정밀도 ---
 calc-iterations = 반복 횟수

@@ -18,7 +18,7 @@ The maintainer chose the first three and their order. Everything after them is r
 | 5 | [Minibrot finder](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 1 | 4 | 2 | 2.0 | One click centers the nearest minibrot, which is tedious by hand. Reuses the orbit worker |
 | 6 | [Other loose ends](loose-ends.md): 3–6, 13–15, 21–24, 27, 32–36 and 42 | 2 | 1 | 2.0 | Formatting, CI, manual checks, untranslated messages, a tutorial addition, palette files and small differences from XaoS |
 | 7 | [Touch and small screens](mobile-touch-platform.md#implementation-phases): mobile phases 1–3 | 5 | 3 | 1.7 | Makes the finished browser GUI usable on phones without an app store |
-| 8 | [Zoom refinements](zoom-refinements.md#open-work): the open work | 3 | 2 | 1.5 | Six review findings, a mark to make explicit and a short check on Windows are left |
+| 8 | [Zoom refinements](zoom-refinements.md#open-work): the open work | 3 | 2 | 1.5 | Only the maintainer's review and a short check of the last fixes are left |
 | 9 | [Frame traces](performance-telemetry.md#implementation-phases): telemetry phases 1–2 | 3 | 2 | 1.5 | Shows why a picture came late. Helps with the jerky zooms on Linux and replaces temporary prints |
 | 10 | [External rays](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 2 | 3 | 2 | 1.5 | Strong teaching tool. Draws through the existing overlays |
 | 11 | [Embeddable canvas](embeddable-canvas.md#implementation-phases): canvas phases 1–4 | 4 | 3 | 1.3 | Lets any web page show and control XaoS, up to a complete web interface |
@@ -45,14 +45,14 @@ Unfinished plans live in this directory. Finished ones move to `complete/` and s
 | Plan | Status | Scope | Depends on |
 | --- | --- | --- | --- |
 | [Loose ends](loose-ends.md) | Open | Small fixes that belong to no feature plan | None |
-| [UI refinements](ui-refinements.md) | Planned | Number keys for formulas, resetting a formula, one place for settings, and menus that follow each platform and bring back items of XaoS | None |
+| [UI refinements](ui-refinements.md) | Partially completed | Number keys for formulas, resetting a formula, one place for settings, and menus that follow each platform and bring back items of XaoS | None |
 | [CI and releases](ci-and-releases.md) | Planned | Programs to download for macOS, Windows and Linux, built by CI for merges and tags | None |
 | [Documentation site](documentation-site.md) | Planned | The documents as a website, probably with mdBook, opened from the Help menu, a review of the diagrams, and an overview and guides for contributors | None |
 | [Translations](translations.md) | Planned | Text that is still English, checks by people who speak the languages, right-to-left text, and a tool and format for translators | None |
 | [Supply chain and dependencies](supply-chain-and-dependencies.md) | Partially completed | Automatic checks for problems in outside crates, dependencies to drop, the `egui` upgrade and a routine for updates | None |
 | [Development tasks in Rust](cargo-xtask.md) | Planned | Replace the Python task runner with `cargo xtask`, and setup scripts for each platform | None |
 | [Mathematics review](mathematics-review.md) | Planned | Questions about the mathematics in the algorithm guide, for a mathematician to review without reading code | None |
-| [Zoom refinements](zoom-refinements.md) | Partially completed | Whether zooming responds at once, what gets sharp first and whether the picture is completed. Waits for the rest of the check on Windows and the fixes from its review | None |
+| [Zoom refinements](zoom-refinements.md) | Partially completed | Whether zooming responds at once, what gets sharp first and whether the picture is completed. Waits for the maintainer's review | None |
 | [Browser platform](browser-platform.md) | Open | Shared browser GUI, WebGL2 display and cooperative rendering. [Polish, saving, scripting, publishing and workers remain](browser-platform.md#remaining-work) | [Desktop GUI](complete/desktop-gui-and-i18n.md), [navigation](complete/navigation-autopilot-and-history.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md), [export](complete/offline-rendering-and-export.md) |
 | [Embeddable canvas](embeddable-canvas.md) | Partially completed | A JavaScript package for web pages and custom interfaces. The headless library and command line program it builds on are done | [JavaScript scene format](complete/javascript-scene-format.md), [browser](browser-platform.md) |
 | [Formula refinements](formula-refinements.md) | Partially completed | Review findings in the formula kernels, deep-zoom orbits and formula compiler: skip tables, missing tests and stale comments, and ideas from the code reduction | [Merge fixes](complete/user-formula-compiler.md#review-before-merging) |
@@ -132,7 +132,7 @@ This maps upstream subsystems to the Rust implementation or the plan tracking re
 | `src/ui/`, `src/ui-hlp/menu.cpp`, `src/util/xmenu.cpp`, `i18n/` | Desktop GUI and localization from the [GUI plan](complete/desktop-gui-and-i18n.md) |
 | `src/engine/formulas.cpp`, `calculate.h`, `fractal.cpp`, `plane.cpp`, `julia.cpp`, `subwindow.cpp` | [Formula library](../formulas.md), planes and Julia Explorer |
 | `src/util/palette.cpp`, `src/engine/docalc.h` | [Coloring and palettes](complete/coloring-modes-and-palette-system.md) |
-| `src/engine/filter.cpp` and individual effects, `interlace.cpp` | [Filter pipeline](complete/image-filter-pipeline.md) and dynamic resolution |
+| `src/engine/filter.cpp` and individual effects, `interlace.cpp` | [Filter pipeline](complete/image-filter-pipeline.md). Interlacing has no counterpart |
 | Indexed display paths including `itersmall.cpp`, `palettef.cpp`, `c256.h`, `hicolor.h` and `true24.h` | Retired in favor of cached samples and truecolor output |
 | `src/ui-hlp/autopilot.cpp`, `ui_helper.cpp`, `wstack.cpp`, `messg.cpp` | [Session, navigation and overlays](complete/navigation-autopilot-and-history.md) |
 | `src/ui-hlp/play.cpp`, `playtext.cpp`, `save.cpp`, `src/util/catalog.cpp`, `tutorial/`, `examples/`, `catalogs/` | [JSON scenes and JavaScript](../user-guide.md#positions-and-scripting) with [offline asset conversion](../development.md#generated-files) |

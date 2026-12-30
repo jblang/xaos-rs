@@ -57,7 +57,6 @@
     "stereogram": false,
     "starfield": false,
     "antialias": false,
-    "motionBlur": false,
-    "dynamicResolution": false
+    "motionBlur": false
   }
 }

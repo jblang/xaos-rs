@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = Szűrő: Csillagmező ki-/bekapcsolása
 cmd-filter-toggle-antialias = Szűrő: Élsimítás ki-/bekapcsolása
 cmd-filter-toggle-blur = Szűrő: Mozgási elmosódás ki-/bekapcsolása
 cmd-filter-toggle-rotate = Szűrő: Forgatás ki-/bekapcsolása
-cmd-filter-toggle-dynres = Szűrő: Dinamikus felbontás ki-/bekapcsolása
 cmd-filter-reset-all = Szűrők: Összes visszaállítása
 cmd-filter-cycle-edge = Szűrő: Élmód váltása
 cmd-filter-cycle-rotate = Szűrő: Forgatási mód váltása
@@ -473,9 +472,6 @@ effects-angle = Szög
 effects-spin = Pörgés
 effects-reset-angle = Szög visszaállítása
 effects-stop-spin = Pörgés leállítása
-effects-dynres = Dinamikus felbontás
-effects-max-scale = Max. skála
-effects-budget = Időkeret
 
 # --- Felügyelő: Számítás és pontosság ---
 calc-iterations = Iterációk

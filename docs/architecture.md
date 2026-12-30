@@ -142,7 +142,6 @@ The [plan](plans/complete/user-formula-compiler.md) covers native code and faste
 | --- | --- |
 | [filters/mod.rs](../crates/xaos-core/src/filters/mod.rs) | `FilterPipeline`, `FilterConfig`, `SampleBufferView`, bidirectional `CoordMapping`, and float/dimension sanitization. |
 | [filters/antialias.rs](../crates/xaos-core/src/filters/antialias.rs) | Contrast and interior-edge detection for `Adaptive`, and linear-RGB averaging. `ZoomEngine` takes the 2×2 or 4×4 subsamples. |
-| [filters/dynamic_res.rs](../crates/xaos-core/src/filters/dynamic_res.rs) | EMA hysteresis divisor controller (`1`/`2`/`4`) and parallel bilinear upscaler with precomputed X weights. |
 | [filters/edge.rs](../crates/xaos-core/src/filters/edge.rs) | Sample-stage `Xaos1`, `Xaos2`, and `Sobel`/Scharr edge detection filters. |
 | [filters/emboss.rs](../crates/xaos-core/src/filters/emboss.rs) | Sample-stage gray relief, as in XaoS. |
 | [filters/motion_blur.rs](../crates/xaos-core/src/filters/motion_blur.rs) | Image-stage single-pass fused linear-RGB exponential accumulation buffer. |
@@ -240,7 +239,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | [gui/inspector/formula_editor.rs](../crates/xaos-gui/src/gui/inspector/formula_editor.rs) | Text fields for the active user formula, with underlined and translated errors. |
 | [gui/inspector/calc_section.rs](../crates/xaos-gui/src/gui/inspector/calc_section.rs) | Iteration limits, bailout, periodicity, solid guessing, forced perturbation, telemetry and recalculation. |
 | [gui/inspector/color_editor.rs](../crates/xaos-gui/src/gui/inspector/color_editor.rs) | Palette presets, procedural generators, gradient stop editor, cycling, `.pal`/`.toml` I/O, coloring modes. |
-| [gui/inspector/effects_stack.rs](../crates/xaos-gui/src/gui/inspector/effects_stack.rs) | All filter controls, including rotation, antialiasing and dynamic resolution. |
+| [gui/inspector/effects_stack.rs](../crates/xaos-gui/src/gui/inspector/effects_stack.rs) | All filter controls, including rotation and antialiasing. |
 | [gui/inspector/history_section.rs](../crates/xaos-gui/src/gui/inspector/history_section.rs) | Undo/redo history list in the Position tab. |
 | [gui/inspector/bookmarks_section.rs](../crates/xaos-gui/src/gui/inspector/bookmarks_section.rs) | Saved-location thumbnail gallery, bookmark persistence, and position URL sharing. |
 | [gui/inspector/scene_gallery.rs](../crates/xaos-gui/src/gui/inspector/scene_gallery.rs) | Shared borderless cards, thumbnail cache and background thumbnail `RenderWorker` for Examples and Bookmarks. |
@@ -252,7 +251,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 
 | Path | Responsibility |
 | --- | --- |
-| [src/lib.rs](../crates/xaos-web/src/lib.rs) | Mounts the shared `XaosApp` on the WebGL2 canvas with dynamic resolution enabled. |
+| [src/lib.rs](../crates/xaos-web/src/lib.rs) | Mounts the shared `XaosApp` on the WebGL2 canvas. |
 | [index.html](../crates/xaos-web/index.html) | Hosts the canvas and loading message. |
 | [Trunk.toml](../crates/xaos-web/Trunk.toml) | Sets the build output and local server address. |
 | [.cargo/config.toml](../crates/xaos-web/.cargo/config.toml) | Enables WASM SIMD when building from the web crate. |
@@ -336,7 +335,7 @@ When the active `ColoringSpec` needs only `FractalSample`, `curr_aux` and `prev_
 
 ## Threads and rendering lifecycle
 
-The graph below describes native rendering. The browser uses the same render-state and frame interfaces, but `render_browser.rs` advances one cooperative pass per animation frame on the UI thread. Its calculation executor is serial. Replacement reference orbits are deferred to a later pass on that same thread, and the first one is computed in place. The browser keeps the last complete image visible during partial resets, coalesces new camera snapshots until the active frame finishes, and pins the reference orbit and resolution mapping throughout that pass. Dynamic-resolution timing includes the total computation of all reset slices.
+The graph below describes native rendering. The browser uses the same render-state and frame interfaces, but `render_browser.rs` advances one cooperative pass per animation frame on the UI thread. Its calculation executor is serial. Replacement reference orbits are deferred to a later pass on that same thread, and the first one is computed in place. The browser keeps the last complete image visible during partial resets, coalesces new camera snapshots until the active frame finishes, and pins the reference orbit throughout that pass. The reported frame time includes the total computation of all reset slices.
 
 ```mermaid
 flowchart LR
@@ -378,7 +377,7 @@ These steps describe desktop rendering. [Differences in the browser](#browser-di
 1. **Apply input to the session.** Mouse gestures, commands, and virtual-clock scripts mutate `SessionController`; `SessionDirtyFlags` records what changed.
 2. **Submit a render snapshot.** `XaosApp::maybe_submit_render` sends a `RenderRequest` containing dimensions, viewport, formula/plane/mode, calculation and palette settings, filter configuration, and a generation counter. During continuous zoom, up to two generations may be in flight (`MAX_IN_FLIGHT_ZOOM_GENS = 2` in `gui/app.rs`), so the worker can start the next frame while the UI thread uploads and presents. Releasing the button or interrupting still stops without overshoot.
 3. **Coalesce pending requests.** `RenderWorker::submit` keeps only the latest pending `RenderRequest`, but preserves the hard-invalidation, iteration-reduction and iteration-change flags of the one it replaces. Hard invalidation, `interrupt()` and shutdown set an `AtomicBool` that aborts the current pass. Ordinary zoom updates let it finish, so continuous zooming stays fluid.
-4. **Prepare engine & coordinate mapping.** The worker applies settings, resolves working dimensions for dynamic resolution and overscanned rotation, resizes buffers if needed, and synchronizes formula, iteration limit, and palette LUT. Automatic iteration changes keep the cached frame, while explicit ones reset it.
+4. **Prepare engine & coordinate mapping.** The worker applies settings, resolves working dimensions for overscanned rotation, resizes buffers if needed, and synchronizes formula, iteration limit, and palette LUT. Automatic iteration changes keep the cached frame, while explicit ones reset it.
 5. **Reuse samples & evaluate missing work.** `ZoomEngine` plans X/Y reuse, copies spans and evaluates the missing rows and columns. The [deadline](#frame-pacing) covers that evaluation, not planning and copying, and gap fill covers whatever is unfinished. If a full reset is needed, one of three paths runs, for at most 50 ms if there is no picture to keep (`FIRST_PICTURE_LIMIT`). After that, the frame turns into a coarse one that later frames refine. The paths are auxiliary evaluation, boundary tracing, or direct four-lane evaluation.
 6. **Resolve colors & run filters.** The engine resolves samples to `TrueColor`. `FilterPipeline` then applies, in order: settled antialiasing, sample-based filters (edge, emboss, starfield, then 3D or stereogram), rotation and upscaling, and motion blur. Sample-based filters read the escape samples but draw onto the colored pixels. The result is packed into RGBA8 with telemetry and any autopilot score.
 7. **Publish & recycle buffers.** The worker swaps the latest `CompletedFrame` into the mailbox and calls `egui::Context::request_repaint`. The frame already has the type that `egui` uploads, so the UI thread converts nothing. It updates the existing texture if the size is the same and `egui` has released the last picture, updates HUD telemetry and autopilot state, and returns that last buffer through `recycle_rgba` to avoid per-frame allocations.
@@ -467,7 +466,7 @@ Kernels that return orbit state or distance estimates are separate functions, in
 - **Linear-time gradient LUT build:** `lut.rs` advances a monotonic segment cursor `seg` across sorted stops in $`O(\mathrm{lut\_size} + \mathrm{n\_stops})`$ time.
 - **Incremental DP `TrueColor` reuse:** While colors stay the same between frames, `ZoomEngine` copies reused `TrueColor` spans alongside samples and resolves only dirty rows/columns. Any palette, phase or coloring change resolves the whole frame, as does distance-estimate coloring. On `discrete_zero_phase` (`OutColorMode::Iter` at phase `0`), it intentionally falls back to sequential parallel `resolve_pixels()` because single-LUT writes beat 4K span-copy bandwidth.
 - **Zero-copy identity filter passthrough:** When no filters are active and `mapping.is_identity_image_stage()` is true, `FilterPipeline::passthrough_if_identity` skips copying `engine.pixels()` through `out_pixels` so RGBA8 packing reads directly from `engine.pixels()`.
-- **Filter fast paths:** Single-pass fused `MotionBlurFilter` (`par_zip_chunks_mut`), precomputed per-column X weights/indices in `DynamicRes`, and automatic skipping of wasted `Antialias`/`Edge`/`Emboss` passes whenever `Stereogram` or `Starfield` overwrite pixels from samples. Emboss and the XaoS edge modes also skip `Antialias`.
+- **Filter fast paths:** Single-pass fused `MotionBlurFilter` (`par_zip_chunks_mut`) and automatic skipping of wasted `Antialias`/`Edge`/`Emboss` passes whenever `Stereogram` or `Starfield` overwrite pixels from samples. Emboss and the XaoS edge modes also skip `Antialias`.
 
 ## Scripting runtime and GUI
 
@@ -499,7 +498,7 @@ Kernels that return orbit state or distance estimates are separate functions, in
 
 ## Offline rendering and export
 
-Export renders at any size without the interactive engine. It shares `SessionController`, the formula and perturbation evaluators, palettes and filters with the GUI, but evaluates every output pixel itself. It never uses `ZoomEngine`, solid guessing, boundary tracing or dynamic resolution. See the [user guide](user-guide.md#offline-rendering-and-export) for options.
+Export renders at any size without the interactive engine. It shares `SessionController`, the formula and perturbation evaluators, palettes and filters with the GUI, but evaluates every output pixel itself. It never uses `ZoomEngine`, solid guessing or boundary tracing. See the [user guide](user-guide.md#offline-rendering-and-export) for options.
 
 ```mermaid
 flowchart LR

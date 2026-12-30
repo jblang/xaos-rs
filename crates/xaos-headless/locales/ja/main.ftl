@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = フィルター：スターフィールドを切�
 cmd-filter-toggle-antialias = フィルター：アンチエイリアスを切り替え
 cmd-filter-toggle-blur = フィルター：モーションブラーを切り替え
 cmd-filter-toggle-rotate = フィルター：回転を切り替え
-cmd-filter-toggle-dynres = フィルター：動的解像度を切り替え
 cmd-filter-reset-all = フィルター：すべてリセット
 cmd-filter-cycle-edge = フィルター：エッジモードを切り替え
 cmd-filter-cycle-rotate = フィルター：回転モードを切り替え
@@ -473,9 +472,6 @@ effects-angle = 角度
 effects-spin = 継続回転
 effects-reset-angle = 角度をリセット
 effects-stop-spin = 回転を停止
-effects-dynres = 動的解像度
-effects-max-scale = 最大スケール
-effects-budget = 予算
 
 # --- インスペクタ：計算と精度 ---
 calc-iterations = 反復回数

@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = Filtre : Activer/désactiver le champ d'étoiles
 cmd-filter-toggle-antialias = Filtre : Activer/désactiver l'anticrénelage
 cmd-filter-toggle-blur = Filtre : Activer/désactiver le flou de mouvement
 cmd-filter-toggle-rotate = Filtre : Activer/désactiver la rotation
-cmd-filter-toggle-dynres = Filtre : Activer/désactiver la résolution dynamique
 cmd-filter-reset-all = Filtres : Tout réinitialiser
 cmd-filter-cycle-edge = Filtre : Changer le mode de contours
 cmd-filter-cycle-rotate = Filtre : Changer le mode de rotation
@@ -473,9 +472,6 @@ effects-angle = Angle
 effects-spin = Tourner
 effects-reset-angle = Réinitialiser l'angle
 effects-stop-spin = Arrêter la rotation
-effects-dynres = Résolution dynamique
-effects-max-scale = Échelle max.
-effects-budget = Budget
 
 # --- Inspecteur : Calcul & Précision ---
 calc-iterations = Itérations

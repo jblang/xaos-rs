@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use xaos_core::time::{Duration, Instant};
 
-use xaos_core::filters::{CoordMapping, FilterConfig, FilterPipeline, RotateMode};
+use xaos_core::filters::{FilterConfig, FilterPipeline, RotateMode};
 use xaos_core::fractal::{Formula, FormulaId, FractalMode, PlaneTransform};
 use xaos_core::nav::{
     score_sample_grid, AutopilotTileScore, CalculationSettings, MAX_ITERATION_LIMIT,
@@ -164,9 +164,9 @@ pub(super) struct RenderState {
     last_plane: PlaneTransform,
     pipeline: FilterPipeline,
     out_pixels: Vec<TrueColor>,
-    ema_frame_ms: f64,
     last_blur_tick: Instant,
-    cooperative_mapping: Option<(u64, CoordMapping)>,
+    /// The request whose slices `cooperative_compute_ms` adds up.
+    cooperative_generation: Option<u64>,
     cooperative_compute_ms: f64,
 }
 
@@ -200,9 +200,8 @@ impl RenderState {
             last_plane: PlaneTransform::Mu,
             pipeline: FilterPipeline::new(),
             out_pixels: vec![0; width * height],
-            ema_frame_ms: 0.0,
             last_blur_tick: Instant::now(),
-            cooperative_mapping: None,
+            cooperative_generation: None,
             cooperative_compute_ms: 0.0,
         }
     }
@@ -276,7 +275,7 @@ impl RenderState {
             || req.invalidate
         {
             self.pipeline.reset_temporal();
-            self.cooperative_mapping = None;
+            self.cooperative_generation = None;
             self.last_screen_size = (w, h);
             self.last_formula = req.formula.clone();
             self.last_mode = req.mode.clone();
@@ -287,23 +286,14 @@ impl RenderState {
         }
 
         self.pipeline.set_config(req.filters);
-        let resume_mapping = if cooperative && !self.engine.has_valid_frame() {
-            self.cooperative_mapping
-                .filter(|(generation, _)| *generation == req.generation)
-        } else {
-            None
-        };
-        let mapping = resume_mapping
-            .map(|(_, mapping)| mapping)
-            .unwrap_or_else(|| {
-                self.pipeline
-                    .prepare_mapping(w, h, req.interactive, self.ema_frame_ms)
-            });
+        let mapping = self.pipeline.prepare_mapping(w, h);
         if cooperative {
-            if resume_mapping.is_none() {
+            let resumes = !self.engine.has_valid_frame()
+                && self.cooperative_generation == Some(req.generation);
+            if !resumes {
                 self.cooperative_compute_ms = 0.0;
             }
-            self.cooperative_mapping = Some((req.generation, mapping));
+            self.cooperative_generation = Some(req.generation);
         }
         if mapping.render_width != self.engine.width()
             || mapping.render_height != self.engine.height()
@@ -373,9 +363,9 @@ impl RenderState {
         }
 
         let mut rect = req.viewport.complex_rect(w, h);
-        if mapping.base_render_width != w || mapping.base_render_height != h {
-            rect.half_width *= mapping.base_render_width as f64 / w as f64;
-            rect.half_height *= mapping.base_render_height as f64 / h as f64;
+        if mapping.render_width != w || mapping.render_height != h {
+            rect.half_width *= mapping.render_width as f64 / w as f64;
+            rect.half_height *= mapping.render_height as f64 / h as f64;
         }
 
         let t0 = Instant::now();
@@ -492,11 +482,6 @@ impl RenderState {
             } else {
                 0.0
             };
-        self.ema_frame_ms = if self.ema_frame_ms == 0.0 {
-            frame_ms
-        } else {
-            self.ema_frame_ms * 0.75 + frame_ms * 0.25
-        };
         self.last_max_iter = stats.max_iterations;
 
         let pack_src = if used_identity_passthrough {
@@ -511,8 +496,7 @@ impl RenderState {
 
         let engine_pending = limit_rises || self.engine.has_pending_work();
         let blur_pending = !self.pipeline.is_temporal_settled();
-        let needs_immediate_refine =
-            req.interactive || stats.incomplete || engine_pending || mapping.dyn_res_divisor > 1;
+        let needs_immediate_refine = req.interactive || stats.incomplete || engine_pending;
         let has_pending_work = needs_immediate_refine || blur_pending;
         let frame = CompletedFrame {
             generation: req.generation,

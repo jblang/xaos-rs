@@ -168,7 +168,6 @@ mod phase0_tests {
             palette: &crate::palette::TrueColorPalette::xaos_default(),
             palette_phase: 0.0,
             view_size: 2.0,
-            pixel_scale: 1,
         };
         let filter = StereogramFilter(StereogramConfig {
             enabled: true,

@@ -28,7 +28,6 @@ use core::f64::consts::TAU;
 use crate::palette::{pack_rgb, TrueColor};
 use crate::zoom::WorkerPool;
 
-use super::dynamic_res::blend_4;
 use super::RotateMode;
 
 /// Even-aligned overscanned square dimension guaranteeing corner coverage at any angle.
@@ -86,6 +85,19 @@ pub fn overscan_to_screen(
     }
     let (sin_a, cos_a) = angle_rad.sin_cos();
     (dcx + dx * cos_a - dy * sin_a, dcy + dx * sin_a + dy * cos_a)
+}
+
+/// Blends the colors at the top left, top right, bottom left and bottom right. `tx` and `ty` are
+/// the distances from the top left, in 1/256.
+#[inline(always)]
+fn blend_4(corners: [TrueColor; 4], tx: u32, ty: u32) -> TrueColor {
+    let (ix, iy) = (256 - tx, 256 - ty);
+    let weights = [ix * iy, tx * iy, ix * ty, tx * ty];
+    let channel = |shift: u32| {
+        let part = |i: usize| ((corners[i] >> shift) & 0xFF) * weights[i];
+        ((part(0) + part(1) + part(2) + part(3)) >> 16) as u8
+    };
+    pack_rgb(channel(16), channel(8), channel(0))
 }
 
 #[inline(always)]

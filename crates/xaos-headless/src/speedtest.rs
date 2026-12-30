@@ -451,7 +451,7 @@ fn run_speedtest_full_with_dims(
     relief_cfg.emboss.enabled = true;
     relief_cfg.threed.enabled = true;
     pipeline.set_config(relief_cfg);
-    let mapping = pipeline.prepare_mapping(w, h, false, 0.0);
+    let mapping = pipeline.prepare_mapping(w, h);
     let filter_iters = 10usize;
     let t_relief = Instant::now();
     for _ in 0..filter_iters {
@@ -464,7 +464,7 @@ fn run_speedtest_full_with_dims(
     stereo_cfg.stereogram.enabled = true;
     pipeline.reset_temporal();
     pipeline.set_config(stereo_cfg);
-    let stereo_map = pipeline.prepare_mapping(w, h, false, 0.0);
+    let stereo_map = pipeline.prepare_mapping(w, h);
     let t_stereo = Instant::now();
     for _ in 0..filter_iters {
         let _ = pipeline.apply_full_frame_dt(&eng_flt, &rect_flt, false, stereo_map, 1.0 / 60.0, &mut out_px);
@@ -478,7 +478,7 @@ fn run_speedtest_full_with_dims(
     aa_blur_cfg.motion_blur.enabled = true;
     pipeline.reset_temporal();
     pipeline.set_config(aa_blur_cfg);
-    let aa_map = pipeline.prepare_mapping(w, h, false, 0.0);
+    let aa_map = pipeline.prepare_mapping(w, h);
     // Seed motion-blur history with a slightly shifted prior frame so settle ticks run unsettled.
     let mut vp_prev = Viewport::mandelbrot_default();
     vp_prev.zoom_toward_target(&target_x, &target_y, 0.96);

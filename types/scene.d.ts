@@ -200,7 +200,6 @@ declare global {
       contrastThreshold?: number;
     };
     motionBlur?: boolean | { decay?: number };
-    dynamicResolution?: boolean | { maxDivisor?: number; targetFrameMs?: number };
   }
 }
 

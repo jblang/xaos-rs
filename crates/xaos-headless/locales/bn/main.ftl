@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = ফিল্টার: নক্ষত্রক্
 cmd-filter-toggle-antialias = ফিল্টার: অ্যান্টি-অ্যালাইজিং চালু/বন্ধ করুন
 cmd-filter-toggle-blur = ফিল্টার: গতি অস্পষ্টতা চালু/বন্ধ করুন
 cmd-filter-toggle-rotate = ফিল্টার: ঘূর্ণন চালু/বন্ধ করুন
-cmd-filter-toggle-dynres = ফিল্টার: গতিশীল রেজোলিউশন চালু/বন্ধ করুন
 cmd-filter-reset-all = ফিল্টার: সব রিসেট করুন
 cmd-filter-cycle-edge = ফিল্টার: প্রান্ত মোড বদলান
 cmd-filter-cycle-rotate = ফিল্টার: ঘূর্ণন মোড বদলান
@@ -473,9 +472,6 @@ effects-angle = কোণ
 effects-spin = অবিরাম ঘূর্ণন
 effects-reset-angle = কোণ রিসেট করুন
 effects-stop-spin = ঘূর্ণন বন্ধ করুন
-effects-dynres = গতিশীল রেজোলিউশন
-effects-max-scale = সর্বোচ্চ স্কেল
-effects-budget = বাজেট
 
 # --- ইন্সপেক্টর: গণনা ও নির্ভুলতা ---
 calc-iterations = পুনরাবৃত্তি

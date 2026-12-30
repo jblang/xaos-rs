@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = Զտիչ: աստղային դաշտ
 cmd-filter-toggle-antialias = Զտիչ: հակաալիասինգ
 cmd-filter-toggle-blur = Զտիչ: շարժման մշուշում
 cmd-filter-toggle-rotate = Զտիչ: պտույտ
-cmd-filter-toggle-dynres = Զտիչ: դինամիկ լուծաչափ
 cmd-filter-reset-all = Զտիչներ: վերակայել բոլորը
 cmd-filter-cycle-edge = Զտիչ: փոխել եզրերի ռեժիմը
 cmd-filter-cycle-rotate = Զտիչ: փոխել պտույտի ռեժիմը
@@ -473,9 +472,6 @@ effects-angle = Անկյուն
 effects-spin = Պտտում
 effects-reset-angle = Վերակայել անկյունը
 effects-stop-spin = Դադարեցնել պտտումը
-effects-dynres = Դինամիկ լուծաչափ
-effects-max-scale = Առավել. մասշտաբ
-effects-budget = Բյուջե
 
 # --- Տեսուչ. Հաշվարկ և ճշգրտություն ---
 calc-iterations = Իտերացիաներ

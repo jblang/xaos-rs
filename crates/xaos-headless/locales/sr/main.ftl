@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = Филтер: звездано поље
 cmd-filter-toggle-antialias = Филтер: антиалијасинг
 cmd-filter-toggle-blur = Филтер: замућење покрета
 cmd-filter-toggle-rotate = Филтер: ротација
-cmd-filter-toggle-dynres = Филтер: динамичка резолуција
 cmd-filter-reset-all = Филтери: ресетуј све
 cmd-filter-cycle-edge = Филтер: промени режим ивица
 cmd-filter-cycle-rotate = Филтер: промени режим ротације
@@ -473,9 +472,6 @@ effects-angle = Угао
 effects-spin = Окретање
 effects-reset-angle = Ресетуј угао
 effects-stop-spin = Заустави окретање
-effects-dynres = Динамичка резолуција
-effects-max-scale = Макс. размера
-effects-budget = Буџет
 
 # --- Инспектор: Прорачун и прецизност ---
 calc-iterations = Итерације

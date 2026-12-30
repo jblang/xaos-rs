@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = Filter: Alihkan Medan Bintang
 cmd-filter-toggle-antialias = Filter: Alihkan Antialiasing
 cmd-filter-toggle-blur = Filter: Alihkan Kabur Gerak
 cmd-filter-toggle-rotate = Filter: Alihkan Rotasi
-cmd-filter-toggle-dynres = Filter: Alihkan Resolusi Dinamis
 cmd-filter-reset-all = Filter: Atur Ulang Semua
 cmd-filter-cycle-edge = Filter: Ganti Mode Tepi
 cmd-filter-cycle-rotate = Filter: Ganti Mode Rotasi
@@ -473,9 +472,6 @@ effects-angle = Sudut
 effects-spin = Putar Terus
 effects-reset-angle = Atur Ulang Sudut
 effects-stop-spin = Hentikan Putaran
-effects-dynres = Resolusi Dinamis
-effects-max-scale = Skala Maks
-effects-budget = Anggaran
 
 # --- Inspektor: Perhitungan & Presisi ---
 calc-iterations = Iterasi

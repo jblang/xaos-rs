@@ -345,28 +345,6 @@ impl InspectorSection for EffectsStackSection {
                 });
             }
         });
-        ui.add_space(4.0);
-
-        // === Dynamic Resolution ===
-        Self::card(ui, cfg.dynamic_res.enabled, |ui| {
-            ui.checkbox(
-                &mut cfg.dynamic_res.enabled,
-                RichText::new(loc.text_or("effects-dynres", "Dynamic Resolution")).strong(),
-            );
-            if cfg.dynamic_res.enabled {
-                ui.horizontal(|ui| {
-                    ui.label(loc.text_or("effects-max-scale", "Max Scale"));
-                    ui.selectable_value(&mut cfg.dynamic_res.max_divisor, 2, "1/2×");
-                    ui.selectable_value(&mut cfg.dynamic_res.max_divisor, 4, "1/4×");
-                });
-                ui.add(
-                    Slider::new(&mut cfg.dynamic_res.target_frame_ms, 8.0_f64..=50.0_f64)
-                        .text(loc.text_or("effects-budget", "Budget"))
-                        .suffix(" ms"),
-                );
-            }
-        });
-
         ui.add_space(8.0);
         ui.separator();
 

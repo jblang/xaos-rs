@@ -341,7 +341,6 @@ impl TiledRenderer {
             palette: &self.palette,
             palette_phase: state.palette.phase,
             view_size: 2.0 * self.rect.half_width.min(self.rect.half_height),
-            pixel_scale: 1,
         };
         let mut scratch = Vec::new();
         let cfg = state.filters;

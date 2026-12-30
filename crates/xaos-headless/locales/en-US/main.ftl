@@ -154,7 +154,6 @@ cmd-filter-toggle-starfield = Filter: Toggle Starfield
 cmd-filter-toggle-antialias = Filter: Toggle Antialiasing
 cmd-filter-toggle-blur = Filter: Toggle Motion Blur
 cmd-filter-toggle-rotate = Filter: Toggle Rotation
-cmd-filter-toggle-dynres = Filter: Toggle Dynamic Resolution
 cmd-filter-reset-all = Filters: Reset All
 cmd-filter-cycle-edge = Filter: Cycle Edge Mode
 cmd-filter-cycle-rotate = Filter: Cycle Rotation Mode
@@ -473,9 +472,6 @@ effects-angle = Angle
 effects-spin = Spin
 effects-reset-angle = Reset Angle
 effects-stop-spin = Stop Spin
-effects-dynres = Dynamic Resolution
-effects-max-scale = Max Scale
-effects-budget = Budget
 
 # --- Inspector: Calculation & Precision ---
 calc-iterations = Iterations

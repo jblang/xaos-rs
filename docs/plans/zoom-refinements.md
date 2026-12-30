@@ -1,7 +1,7 @@
 # Zoom refinements
 
 - **Date:** 2026-12-28
-- **Status:** Partially completed (the four reported problems are fixed on the branch `zoom-refinements`. [The rest of the check on Windows, review findings and decisions](#open-work) remain)
+- **Status:** Partially completed (the four reported problems are fixed on the branch `zoom-refinements`. The findings of the code review are fixed. [The maintainer's review and a short check](#open-work) remain)
 - **Baseline commit:** `5fba696` on `main`
 - **Scope:** How the picture behaves while zooming and after it stops: whether it responds at once, which parts get sharp first, and whether it ends up complete. The speed of the formulas themselves is in the [formula refinements](formula-refinements.md).
 
@@ -43,7 +43,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [5. Spikes when the iteration limit rises](#5-spikes-when-the-iteration-limit-rises) | Closed, no longer measured |
 | [6. Distance estimation is refined point by point](#6-distance-estimation-is-refined-point-by-point) | Moved to [loose end 33](loose-ends.md#33-distance-estimation-is-refined-point-by-point) |
 | [7. Cycle detection next to a waiting point](#7-cycle-detection-next-to-a-waiting-point) | Dropped, it gains nothing |
-| [8. Keep or remove dynamic resolution](#8-keep-or-remove-dynamic-resolution) | Decided: remove before merging. Not started |
+| [8. Keep or remove dynamic resolution](#8-keep-or-remove-dynamic-resolution) | Removed |
 | [9. Benchmarks for zooming](#9-benchmarks-for-zooming) | Done, the two extra workloads are dropped |
 | [10. Check on Linux](#10-check-on-linux) | Confirmed by the co-maintainer |
 | [11. The scroll wheel zooms in jumps](#11-the-scroll-wheel-zooms-in-jumps) | Fixed, confirmed by the co-maintainer |
@@ -63,18 +63,18 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 **Reviewed 2026-12-29** at `b74fdb9`, against `4e03ab5` on `main`. An agent wrote most of the branch, so two others that hadn't seen the reasons behind it reviewed the engine and the GUI. Findings 1–6 were then reproduced a second time with separate tests. Nothing was tried in the GUI, on Windows or in a browser for this review.
 
-**Result:** no crash, race or half-drawn picture shown as finished was found. Fix 1–6 before merging. 7 and 8 need a decision. Make each fix a commit of its own with a test, so that it can be read alone.
+**Result:** no crash, race or half-drawn picture shown as finished was found. 1–6 and 8 were fixed the same day, each in a commit of its own, so that it can be read alone. Each new test was seen to fail before its fix. The fixes haven't been tried in the GUI yet.
 
 | Finding | Kind | State |
 | --- | --- | --- |
-| [1. A picture can be redrawn forever after leaving perturbation](#finding-1-a-picture-can-be-redrawn-forever-after-leaving-perturbation) | Bug, older but now easier to hit | Open |
-| [2. Three outside colorings mix two iteration limits](#finding-2-three-outside-colorings-mix-two-iteration-limits) | Bug, older but now easier to hit | Open, fix decided |
-| [3. Undo takes a change with the zoom](#finding-3-undo-takes-a-change-with-the-zoom) | Bug, new | Open |
-| [4. A turn of the wheel stops steering](#finding-4-a-turn-of-the-wheel-stops-steering) | Bug, new | Open |
-| [5. Colors cycle slowly after a heavy zoom](#finding-5-colors-cycle-slowly-after-a-heavy-zoom) | Bug, new | Open |
-| [6. A zoom goes on after the window loses focus](#finding-6-a-zoom-goes-on-after-the-window-loses-focus) | Bug, mostly older | Open, check on Windows |
+| [1. A picture can be redrawn forever after leaving perturbation](#finding-1-a-picture-can-be-redrawn-forever-after-leaving-perturbation) | Bug, older but now easier to hit | Fixed in `43f13f1` |
+| [2. Three outside colorings mix two iteration limits](#finding-2-three-outside-colorings-mix-two-iteration-limits) | Bug, older but now easier to hit | Fixed in `bf478a3` |
+| [3. Undo takes a change with the zoom](#finding-3-undo-takes-a-change-with-the-zoom) | Bug, new | Fixed in `1e40a5a` |
+| [4. A turn of the wheel stops steering](#finding-4-a-turn-of-the-wheel-stops-steering) | Bug, new | Fixed in `034c241` |
+| [5. Colors cycle slowly after a heavy zoom](#finding-5-colors-cycle-slowly-after-a-heavy-zoom) | Bug, new | Fixed in `4f77ebd` |
+| [6. A zoom goes on after the window loses focus](#finding-6-a-zoom-goes-on-after-the-window-loses-focus) | Bug, mostly older | Fixed in `7f33919`, check on Windows |
 | [7. The temporary wheel setting is saved](#finding-7-the-temporary-wheel-setting-is-saved) | Decision | Moved to [loose end 42](loose-ends.md#42-the-right-wheel-speed-differs-between-computers) |
-| [8. A mark hidden in sample data](#finding-8-a-mark-hidden-in-sample-data) | Decision | Make it explicit if that costs no speed |
+| [8. A mark hidden in sample data](#finding-8-a-mark-hidden-in-sample-data) | Decision | Made explicit in `f22954c`, at no cost |
 
 ### Finding 1: A picture can be redrawn forever after leaving perturbation
 
@@ -84,7 +84,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 **Reproduced:** in a zoom out by 6% per frame, 6 of 40 runs never came to rest if the limit rose on the way, and none with a fixed limit. Jumping to a shallow view while an orbit was being calculated got stuck in 13 of 96 runs. That also happens on `main`, but there the automatic limit doesn't follow the picture.
 
-**Fix, about 6 lines:** in both places that skip the reference orbit, cancel the orbit worker and clear the two flags. With a trial fix, all of these runs came to rest.
+**Fixed 2026-12-29 in `43f13f1`:** both places that skip the reference orbit now cancel the orbit worker. A picture that a weak orbit had left unfinished is drawn once more at rest. `leaving_perturbation_drops_the_orbit_and_comes_to_rest` covers it.
 
 ### Finding 2: Three outside colorings mix two iteration limits
 
@@ -94,9 +94,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 **Reproduced:** after a rise from 500 to 4,000, 19,069 of 19,200 points had an old color with `SmoothLog`, 9,431 with `BinaryDecomposition` and 7,145 with `Biomorphs`. `Iter` and `Smooth` had none.
 
-**Suggested fix, about 5 lines and a changed tooltip:** switch the automatic limit off for these modes too, as the maintainer decided for the inside ones. The tooltip on Auto says "Incoloring needs a fixed iteration limit" in 29 languages and needs a more general text. The alternative, coloring everything again at each rise, makes the whole picture change color during a zoom. It has to happen before merging, because later the change would alter how saved scenes look.
-
-**Decided by the maintainer, 2026-12-29:** switch the automatic limit off for these three modes.
+**Fixed 2026-12-29 in `bf478a3`,** as the maintainer decided that day: choosing one of these modes switches the automatic limit off, as for the inside ones. The tooltip on Auto now says "This coloring needs a fixed iteration limit" in all 29 languages. `outside_coloring_that_depends_on_the_limit_fixes_it_too` covers it. The alternative, coloring everything again at each rise, would have made the whole picture change color during a zoom.
 
 ### Finding 3: Undo takes a change with the zoom
 
@@ -106,7 +104,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 **Reproduced:** with a filter switched on two frames after the release, one undo returned to the start. At rest, it takes back only the filter.
 
-**Fix, 10–15 lines:** while a zoom coasts, update only the viewport of its undo step. Then a new setting can't be forgotten.
+**Fixed 2026-12-29 in `1e40a5a`:** while a zoom coasts, only the viewport of its undo step is updated, so a new setting can't be forgotten. `undo_separates_a_change_from_the_zoom_that_still_coasts` covers it.
 
 ### Finding 4: A turn of the wheel stops steering
 
@@ -116,7 +114,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 **Reproduced:** in a held zoom that follows the mouse from one place to another, a single notch kept it at the first one.
 
-**Fix, 1–2 lines:** use the pointer while a button is held, as the comment on `wheel_focus` already says.
+**Fixed 2026-12-29 in `034c241`:** the pointer goes first while a button is held. `a_held_zoom_follows_the_mouse_after_a_turn_of_the_wheel` covers it.
 
 ### Finding 5: Colors cycle slowly after a heavy zoom
 
@@ -126,9 +124,9 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 **Reproduced:** cycling ran at 0.50 of its speed with two refreshes and at 0.33 with three.
 
-**Fix, about 5 lines:** count cycling as motion, and hold steps back only while the view moves.
+**Fixed 2026-12-29 in `4f77ebd`:** cycling counts as motion, and steps are held back only while the view moves. `colors_cycle_at_full_speed_after_a_slow_zoom` covers it.
 
-**Fix in the same place, about 3 lines:** the pace is stored as a number of refreshes. If the display changes from 240 to 60 Hz during a slow zoom, a picture can stay for 200 ms, and it takes about 11 s to recover. Lower the number while the interval is too long.
+**Fixed in the same commit:** the pace was stored as a number of refreshes. If the display changed from 240 to 60 Hz during a slow zoom, a picture could stay for 200 ms, and it took about 11 s to recover. The number is now lowered while the interval is too long. `a_slower_display_does_not_keep_pictures_for_too_long` covers it.
 
 ### Finding 6: A zoom goes on after the window loses focus
 
@@ -138,9 +136,9 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 **Reproduced** with artificial events: 5 s after the window lost focus, it was still zooming in.
 
-**Fix, 5–10 lines:** end the held action when the window loses focus.
+**Fixed 2026-12-29 in `7f33919`:** the held action ends when the window loses focus. That alone wasn't enough, because `egui` still believed that the button was down, so the next left click panned. A lost button now counts again only after it is pressed or released. `losing_the_window_ends_what_the_buttons_do` covers it.
 
-**Check on Windows (maintainer):** hold the left button, press Alt+Tab, release the button over the other window and return. Try it before the fix as well, to learn whether it happens.
+**Check on Windows (maintainer):** hold the left button, press Alt+Tab, release the button over the other window and return. The zoom should have stopped, and the next left click should zoom.
 
 ### Finding 7: The temporary wheel setting is saved
 
@@ -154,17 +152,17 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 The review found no reader that goes wrong: palettes, filters, antialiasing, autopilot, boundary tracing, keyframes and exports are fine. About 33,700 random shallow sequences of zooms and interruptions left no mark behind.
 
-**Decided by the maintainer, 2026-12-29:** make the mark explicit, if that has no performance penalty. Not started.
+**Decided by the maintainer, 2026-12-29:** make the mark explicit, if that has no performance penalty.
 
-**Suggested way:** keep the 8 bytes and the encoding, but make `smooth_frac` private to `palette/mod.rs`. Other code then goes through functions with clear names, and the compiler refuses to read the raw fraction:
+**Done 2026-12-29 in `f22954c`:** a sample keeps its 8 bytes and its encoding, but `smooth_frac` is private to the palette module. Other code goes through functions with clear names, and the compiler refuses to read the raw fraction:
 
 - `escaped(iter, fraction)` stores a finished point, with a `debug_assert!` that the fraction is from 0 to below 1.
-- `preview` and `unchecked_interior` stay the only ways to create a marked point, and `is_unchecked` the way to ask.
-- `smooth_iterations()` returns `iter` plus the fraction, for coloring and filters. That is right for a preview too, which takes 1 from `iter` and adds it to the fraction.
+- `preview` and `unchecked_interior` are the only ways to create a marked point, and `is_unchecked` the way to ask.
+- `smooth_iterations()` returns `iter` plus the fraction, for coloring and filters. That is right for a preview too.
 
-Outside that module, about seven places in six files use the field, plus tests. A `bool` field or an `enum` would take 12 bytes for each point, and a separate list of marks would have to move along in every zoom.
+A `bool` field or an `enum` would have taken 12 bytes for each point, and a separate list of marks would have to move along in every zoom.
 
-**Done when:** all samples are identical, and `./dev bench` and `./dev bench zoom` are no slower. Otherwise drop the change, record the numbers here and keep only the `debug_assert!`. Also correct the comment on `smooth_frac` in the [architecture](../architecture.md), which doesn't mention the mark, and add the result to the [complexity register](../complexity-register.md).
+**Measured on the Mac:** no penalty. All 183 example scenes, drawn at 240×150 pixels, are byte for byte the same. In 60 alternating runs of the speed test, every result was within 0.7% of the old one, which is what two identical programs differ by. One run each of `./dev bench zoom` showed no clear difference.
 
 ### Moved to other plans
 
@@ -193,12 +191,14 @@ If time gets short, 1 and 5 matter most: they are the decisions about design and
 
 **Left before this plan can close:**
 
-1. **Windows:** check the wheel in XaoS's way, with "Zoom follows the mouse wheel" off (item 11), and one undo per zoom (item 12). The frame pacing is [checked](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows).
-2. **Wheel settings:** nothing before merging. The slider stays for now ([loose end 42](loose-ends.md#42-the-right-wheel-speed-differs-between-computers)).
-3. **Code review:** fix findings 1–6 and make the mark of finding 8 explicit. **Order changed 2026-12-29:** the maintainer tests on Windows first. Findings 4–6 change the wheel, the frame pacing and what happens when the window loses focus, so try those there again briefly after the fixes.
-4. **The maintainer's review** of [five parts](#what-the-maintainer-reads-before-merging).
-5. **Remove dynamic resolution** ([item 8](#8-keep-or-remove-dynamic-resolution)).
-6. **Browser build:** run `./dev web-check` and `./dev web-build`. They haven't run since the two preferences were added.
+1. **The maintainer's review** of [five parts](#what-the-maintainer-reads-before-merging).
+2. **Try the fixes briefly,** because they came after the tests on Windows and Linux:
+   - Turn the wheel by one notch while holding a button to zoom. The zoom should go on following the mouse.
+   - Switch color cycling on after a zoom in a slow place. The colors should move at their usual speed.
+   - On Windows, release a held button in another window, as described under [finding 6](#finding-6-a-zoom-goes-on-after-the-window-loses-focus).
+3. **Windows:** the maintainer finished testing on Windows and Linux on 2026-12-29. Not recorded is whether that included the wheel in XaoS's way, with "Zoom follows the mouse wheel" off (item 11), and one undo per zoom (item 12).
+
+**Done 2026-12-29:** the [review findings](#code-review-before-merging), the removal of [dynamic resolution](#8-keep-or-remove-dynamic-resolution), and the browser build. `./dev web-check` and `./dev web-build` pass with all of it (7,570,908 bytes, 2,539,758 with gzip). The wheel slider stays for now ([loose end 42](loose-ends.md#42-the-right-wheel-speed-differs-between-computers)).
 
 **Approved by the co-maintainer, 2026-12-29:** see [item 10](#10-check-on-linux). **Checked in the browser by the maintainer, 2026-12-28:** it runs pretty well for a single thread and no worse than before, but struggles a lot in the place of item 17. Builds and measurements ran on the same computer for part of that time, so it may have looked slower than it is. That isn't a blocker. What is left there moved to the [browser plan](browser-platform.md#zooming).
 
@@ -268,7 +268,7 @@ Which points get detection now also depends on how full the batches are, so on t
 
 ### 8. Keep or remove dynamic resolution
 
-**Decided by the maintainer, 2026-12-29:** remove it before this branch is merged. The old commits keep the code in case it is needed again. The reasons are in the [browser plan](browser-platform.md#dynamic-resolution-will-be-removed). What to remove and what must keep working is item 7 of the UI refinements plan, `docs/plans/ui-refinements.md` on `main`.
+**Removed 2026-12-29,** as the maintainer decided that day. What went, what still opens and the measurements are in [item 7 of the UI refinements](ui-refinements.md#7-remove-dynamic-resolution), and the reasons in the [browser plan](browser-platform.md#dynamic-resolution-was-removed).
 
 ### 9. Benchmarks for zooming
 
@@ -284,7 +284,7 @@ On the computer that showed the first problem, open `0Rfel1` and `Mand9`, zoom i
 
 **2026-12-28:** the maintainer tried `1c531fa`, with items 13 and 15–18, on a Fedora computer with a Core i5-8400 and explored many different areas. Overall it runs great: a smooth experience on a fairly slow and old computer, without having to think about iterations. Chaotic areas are kind of slow, "but not that bad". Nothing was measured. The [x86-64 plan](x86-64-performance.md) is about the speed of the calculation, which limits those areas. The co-maintainer hasn't tried it yet.
 
-**Approved 2026-12-29:** the co-maintainer tried the pushed branch on Linux, zoomed into the Mandelbrot set until the end at about `2.5e-250`, and wrote that the current version "looks really great" and that they are very happy with it. The day before, they had found that the wheel (item 11) behaves very similarly to the left button. They didn't mention the bands (item 13) again, so that they no longer fill in from the top is confirmed only by the maintainer. The bugs found in the [code review](#code-review-before-merging) came later and are still to be fixed.
+**Approved 2026-12-29:** the co-maintainer tried the pushed branch on Linux, zoomed into the Mandelbrot set until the end at about `2.5e-250`, and wrote that the current version "looks really great" and that they are very happy with it. The day before, they had found that the wheel (item 11) behaves very similarly to the left button. They didn't mention the bands (item 13) again, so that they no longer fill in from the top is confirmed only by the maintainer. The bugs found in the [code review](#code-review-before-merging) came later and were fixed the same day.
 
 ### 11. The scroll wheel zooms in jumps
 
@@ -653,7 +653,7 @@ The interface no longer missed a refresh after a new picture, so uploads fit int
 
 - Merge coloring and packing into one pass, which might save about 2 ms per frame at 4K.
 - If the rate goes back and forth, make `ROOM_FOR` longer first. The removed rule that waited twice as long after each failed try is in `37c030c`.
-- Draw at a lower resolution during a zoom. That costs sharpness, so the maintainer decides. [Item 8](#8-keep-or-remove-dynamic-resolution) removes an earlier version of this.
+- Draw at a lower resolution during a zoom. That costs sharpness, so the maintainer decides. [Item 8](#8-keep-or-remove-dynamic-resolution) removed an earlier version of this.
 
 ### 21. Check the clock and the frame pacing on macOS and Windows
 
