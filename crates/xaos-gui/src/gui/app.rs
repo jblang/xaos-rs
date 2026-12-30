@@ -20,6 +20,7 @@
 
 #[cfg(target_arch = "wasm32")]
 use std::sync::mpsc;
+use std::hash::{BuildHasher, RandomState};
 use std::sync::{Arc, Mutex};
 use xaos_core::time::{Duration, Instant};
 
@@ -39,14 +40,20 @@ use xaos_core::scripting::SessionRecorder;
 use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
 
 use xaos_headless::tutorials::find_tutorial;
-use crate::commands::{Command, CommandRegistry, KeyCode, Modifiers, Shortcut, UiEffect};
+use crate::commands::{
+    adjust_running_speed, Command, CommandRegistry, KeyCode, Modifiers, Shortcut, UiEffect,
+    REPOSITORY_URL,
+};
+use crate::menu_layout::MenuState;
+use xaos_headless::bundled_assets::BUNDLED_EXAMPLES;
 use xaos_headless::files::{FractalFile, Opened, OPEN_EXTENSIONS};
+use crate::gui::depth_notice::{DepthNotice, DepthNotices};
 use crate::gui::frame_pace::StepClock;
 use crate::gui::hud::{self, HudAction};
 use crate::gui::inspector::settings::{
     apply_navigation, SettingsSaver, SettingsTab, SettingsTarget,
 };
-use crate::gui::inspector::{self, ScriptUiAction, ScriptUiState};
+use crate::gui::inspector::{self, anchor, ScriptUiAction, ScriptUiState};
 use crate::gui::js_console::{show_playback_bar, JsConsoleDrawer, PlaybackAction};
 use crate::gui::menus::{CommandPalette, MenuBarController};
 use crate::gui::overlays::{
@@ -57,7 +64,7 @@ use crate::gui::platform;
 use xaos_headless::scripting::ScriptRuntime;
 use crate::gui::registry::{
     CanvasOverlayContext, CanvasRect, DropOutcome, DropRegistry, DroppedFile, InspectorRegistry,
-    InspectorTab, InspectorUiContext, OverlayRegistry,
+    InspectorPart, InspectorTab, InspectorUiContext, OverlayRegistry,
 };
 use crate::gui::render_thread::{PlaybackRotation, RenderRequest, RenderWorker};
 use xaos_headless::rgba::pack_truecolor_to_rgba;
@@ -66,8 +73,12 @@ use crate::gui::tools::CanvasTools;
 use crate::gui::fonts::install_fallback_fonts;
 use xaos_headless::i18n::Localizer;
 
+const INSPECTOR_MIN_WIDTH: f32 = 240.0;
+const INSPECTOR_MARGIN: i8 = 10;
 const ZEN_HINT_DURATION: Duration = Duration::from_millis(2500);
 const TOAST_DURATION_SECS: f32 = 3.0;
+/// Zooming on hides nothing of it, and it comes only once.
+const DEPTH_TOAST_SECS: f32 = 6.0;
 /// Long enough to read the parse error and backup notice shown at startup.
 const CONFIG_ERROR_TOAST_SECS: f32 = 12.0;
 
@@ -154,6 +165,11 @@ pub fn translate_egui_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<
         egui::Key::Minus => KeyCode::Minus,
         egui::Key::Slash => KeyCode::Slash,
         egui::Key::Comma => KeyCode::Comma,
+        egui::Key::Period => KeyCode::Period,
+        egui::Key::Exclamationmark => KeyCode::Exclamation,
+        egui::Key::OpenBracket => KeyCode::OpenBracket,
+        egui::Key::CloseBracket => KeyCode::CloseBracket,
+        egui::Key::F1 => KeyCode::F1,
         egui::Key::F11 => KeyCode::F11,
         _ => return None,
     };
@@ -166,15 +182,14 @@ pub fn translate_egui_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<
     Some(Shortcut::new(mods, key_code))
 }
 
-fn is_zoom_control_command(cmd: &Command) -> bool {
-    matches!(
-        cmd,
-        Command::ResetView
-            | Command::SpeedUp
-            | Command::SpeedDown
-            | Command::ToggleAutopilot
-            | Command::CancelAutoZoom
-    )
+/// Picks one of `count` examples by chance, but not `last`.
+fn random_example(count: usize, last: Option<usize>) -> usize {
+    // The hasher's keys are random on desktop. In the browser they aren't, but the time differs.
+    let random = RandomState::new().hash_one(Instant::now()) as usize;
+    match last.filter(|last| *last < count && count > 1) {
+        Some(last) => (last + 1 + random % (count - 1)) % count,
+        None => random % count.max(1),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -252,6 +267,8 @@ pub struct XaosApp {
     show_shortcuts: bool,
     settings_tab: SettingsTab,
     settings_saver: SettingsSaver,
+    depth_notices: DepthNotices,
+    last_example: Option<usize>,
     last_tick: Instant,
     step_clock: StepClock,
 }
@@ -287,10 +304,7 @@ impl XaosApp {
             localizer.set_locale(&user_config.locale);
         }
 
-        #[cfg(not(target_arch = "wasm32"))]
         let commands = CommandRegistry::with_defaults();
-        #[cfg(target_arch = "wasm32")]
-        let commands = CommandRegistry::with_browser_defaults();
         let menu_bar = MenuBarController::new(&commands, &localizer, &cc.egui_ctx);
 
         let egui_ctx = cc.egui_ctx.clone();
@@ -463,6 +477,8 @@ impl XaosApp {
             show_shortcuts: false,
             settings_tab: SettingsTab::default(),
             settings_saver: SettingsSaver::default(),
+            depth_notices: DepthNotices::default(),
+            last_example: None,
             last_tick: Instant::now(),
             step_clock: StepClock::new(),
         }
@@ -498,7 +514,7 @@ impl XaosApp {
     }
 
     fn dispatch_command(&mut self, cmd: &Command, ctx: &egui::Context, err_prefix: &str) {
-        if self.script_runtime.is_running() && is_zoom_control_command(cmd) {
+        if self.script_runtime.is_running() && cmd.is_blocked_by_script() {
             return;
         }
         match self.commands.dispatch(cmd, &mut self.session) {
@@ -523,10 +539,11 @@ impl XaosApp {
                 ctx.send_viewport_cmd(ViewportCommand::Fullscreen(self.fullscreen));
             }
             UiEffect::ToggleInspector => {
-                self.inspector_open = !self.inspector_open;
-                if self.inspector_open {
-                    self.zen_mode = false;
-                    self.zen_hint_until = None;
+                // Zen Mode hides an open Inspector too.
+                if self.zen_mode || !self.inspector_open {
+                    self.open_inspector(self.active_tab);
+                } else {
+                    self.inspector_open = false;
                 }
             }
             UiEffect::ToggleHud => {
@@ -553,10 +570,30 @@ impl XaosApp {
                 }
             }
             UiEffect::FocusInspectorTab(tab) => {
-                self.active_tab = tab;
-                self.inspector_open = true;
-                self.zen_mode = false;
-                self.zen_hint_until = None;
+                self.open_inspector(tab);
+                anchor::request(ctx, anchor::Target::Tab(tab));
+            }
+            UiEffect::ShowInspectorPart(part) => {
+                if part == InspectorPart::UserFormula
+                    && self.session.state().formula.as_user().is_none()
+                {
+                    // The editor is only there while a user formula is active.
+                    self.session.set_formula(self.session.user_formula());
+                }
+                self.open_inspector(part.tab());
+                anchor::request(ctx, anchor::Target::Part(part));
+            }
+            UiEffect::OpenUrl(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
+            UiEffect::New => {
+                self.show_position("New".to_string(), SessionState::default());
+                self.session.reset_zoom_speed();
+            }
+            UiEffect::OpenRandomExample => {
+                let index = random_example(BUNDLED_EXAMPLES.len(), self.last_example);
+                self.last_example = Some(index);
+                if let Some(example) = BUNDLED_EXAMPLES.get(index) {
+                    self.load_example(example.title, example.content);
+                }
             }
             UiEffect::OpenCommandPalette => {
                 self.command_palette.toggle();
@@ -898,16 +935,7 @@ impl XaosApp {
         };
         for action in actions {
             match action {
-                ScriptUiAction::LoadExample { title, json } => match SceneFile::from_json_over(
-                    &json,
-                    self.session.state(),
-                ) {
-                    Ok(scene) => {
-                        self.show_position(format!("Example: {title}"), scene.state);
-                        self.show_toast(format!("Loaded '{title}'"));
-                    }
-                    Err(e) => self.show_toast(format!("Example error: {e}")),
-                },
+                ScriptUiAction::LoadExample { title, json } => self.load_example(&title, &json),
                 ScriptUiAction::StartRecording | ScriptUiAction::StopAndSaveRecording => {
                     self.toggle_recording();
                 }
@@ -1005,6 +1033,39 @@ impl XaosApp {
         }
     }
 
+    fn load_example(&mut self, title: &str, json: &str) {
+        match SceneFile::from_json_over(json, self.session.state()) {
+            Ok(scene) => {
+                self.show_position(format!("Example: {title}"), scene.state);
+                self.show_toast(format!("Loaded '{title}'"));
+            }
+            Err(e) => self.show_toast(format!("Example error: {e}")),
+        }
+    }
+
+    fn open_inspector(&mut self, tab: InspectorTab) {
+        self.active_tab = tab;
+        self.inspector_open = true;
+        self.zen_mode = false;
+        self.zen_hint_until = None;
+    }
+
+    fn menu_state(&self) -> MenuState {
+        MenuState {
+            script_running: self.script_runtime.is_running(),
+            calculating: self.last_frame_calculating,
+            recording: self.recorder.is_recording(),
+            status: self.overlay_scene.status_mode == StatusMode::Full,
+            hud: self.hud_visible,
+            grid: self.overlay_scene.grid.enabled,
+            hide_messages: self.overlay_scene.hide_messages,
+            inspector: self.inspector_open && !self.zen_mode,
+            zen: self.zen_mode,
+            fullscreen: self.fullscreen,
+            js_console: self.js_console.open,
+        }
+    }
+
     /// Writes changed settings, with the current bookmarks and formulas.
     fn save_settings(&mut self, pointer_down: bool) {
         let config = &mut self.user_config;
@@ -1025,11 +1086,31 @@ impl XaosApp {
         }
     }
 
+    /// Explains the end of the zoom, and why the picture of some formulas turns blocky.
+    fn check_depth(&mut self, width: usize) {
+        if self.script_runtime.is_running() {
+            return;
+        }
+        let message = match self.depth_notices.check(self.session.state(), width) {
+            Some(DepthNotice::End) => self.localizer.text_or(
+                "toast-zoom-end",
+                "This is as deep as the zoom goes",
+            ),
+            Some(DepthNotice::Blocky) => self.localizer.text_or(
+                "toast-zoom-blocky",
+                "This formula turns blocky from here on",
+            ),
+            None => return,
+        };
+        self.overlay_scene.push_toast(message, DEPTH_TOAST_SECS);
+    }
+
     /// Ends whatever is moving and shows a saved position.
     fn show_position(&mut self, label: String, mut state: SessionState) {
         self.script_runtime.cancel(&mut self.overlay_scene);
         state.scripted_julia_seed = None;
         self.tools.cancel_zoom_box();
+        self.session.set_autopilot(false);
         self.session.apply_scene(label, state);
     }
 
@@ -1188,6 +1269,12 @@ impl XaosApp {
                 continue;
             };
             let cmd = spec.command.clone();
+            let faster = shortcut.key == KeyCode::Right;
+            if (faster || shortcut.key == KeyCode::Left)
+                && adjust_running_speed(&mut self.session, faster)
+            {
+                continue;
+            }
             self.dispatch_command(&cmd, ctx, "Command error");
         }
     }
@@ -1197,11 +1284,14 @@ impl XaosApp {
             return;
         }
 
+        let ctx = &ui.ctx().clone();
         egui::Panel::right("studio_inspector")
             .resizable(true)
             .default_size(300.0)
-            .min_size(240.0)
-            .frame(Frame::side_top_panel(ui.style()).inner_margin(Margin::same(10)))
+            .min_size(INSPECTOR_MIN_WIDTH)
+            .frame(
+                Frame::side_top_panel(ui.style()).inner_margin(Margin::same(INSPECTOR_MARGIN)),
+            )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.strong(self.localizer.text_or("ui-inspector", "Inspector"));
@@ -1217,6 +1307,7 @@ impl XaosApp {
                 });
 
                 ui.add_space(6.0);
+                let mut to_start = false;
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
                     for tab in InspectorTab::ALL {
@@ -1227,14 +1318,24 @@ impl XaosApp {
                         }
                         let selected = self.active_tab == tab;
                         let label = self.localizer.text_or(tab.title_key(), tab.default_title());
-                        if ui.selectable_label(selected, label).clicked() {
+                        let button = ui.selectable_label(selected, label);
+                        if button.clicked() {
                             self.active_tab = tab;
+                        }
+                        if selected {
+                            to_start = anchor::wants_start_of(ctx, tab);
+                            anchor::mark(ui, anchor::Target::Tab(tab), &button);
                         }
                     }
                 });
                 ui.separator();
 
-                egui::ScrollArea::vertical().show(ui, |ui| {
+                // Each tab keeps its own place.
+                let mut area = egui::ScrollArea::vertical().id_salt(self.active_tab.id());
+                if to_start {
+                    area = area.vertical_scroll_offset(0.0);
+                }
+                area.show(ui, |ui| {
                     if self.active_tab == InspectorTab::Settings {
                         let target = SettingsTarget {
                             config: &mut self.user_config,
@@ -1847,12 +1948,7 @@ impl XaosApp {
         }
         if let Some(action) = hud_action {
             match action {
-                HudAction::FocusTab(tab) => {
-                    self.active_tab = tab;
-                    self.inspector_open = true;
-                    self.zen_mode = false;
-                    self.zen_hint_until = None;
-                }
+                HudAction::FocusTab(tab) => self.open_inspector(tab),
                 HudAction::CancelAutoZoom => {
                     if self.session.cancel_auto_zoom() {
                         let msg = self
@@ -1892,6 +1988,11 @@ impl XaosApp {
                 .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(ctx, |ui| {
                     ui.heading("xaos-rs");
+                    ui.label(self.localizer.text_args(
+                        "ui-about-version",
+                        "Version { $version }",
+                        &[("version", env!("CARGO_PKG_VERSION"))],
+                    ));
                     ui.label(self.localizer.text_or(
                         "ui-about-subtitle",
                         "Real-time interactive fractal zoomer in Rust",
@@ -1907,9 +2008,10 @@ impl XaosApp {
                     ));
                     ui.label(self.localizer.text_or(
                         "ui-about-controls-3",
-                        "Press Cmd/Ctrl+K for the Command Palette or Tab/F for Zen Mode.",
+                        "Press Cmd/Ctrl+K for the Command Palette or Tab for Zen Mode.",
                     ));
                     ui.add_space(6.0);
+                    ui.hyperlink(REPOSITORY_URL);
                     ui.small(
                         self.localizer
                             .text_or("ui-about-license", "Licensed under GPL-2.0-or-later."),
@@ -2071,17 +2173,23 @@ impl eframe::App for XaosApp {
         self.last_tick = now;
         self.step_clock.tick(dt);
         self.overlay_scene.tick(dt as f32);
+        // The window may also have changed without the command, as with the green button on a Mac.
+        if let Some(fullscreen) = ctx.input(|i| i.viewport().fullscreen) {
+            self.fullscreen = fullscreen;
+        }
 
         self.poll_render_worker(ctx);
         self.poll_native_menus(ctx);
         self.handle_dropped_files(ctx);
         self.handle_keyboard_shortcuts(ctx);
 
+        let menu_state = self.menu_state();
         if let Some(cmd) = self.menu_bar.show_fallback_menu_bar(
             ui,
             &self.commands,
             &self.localizer,
-            self.zen_mode,
+            &self.session,
+            &menu_state,
         ) {
             self.dispatch_command(&cmd, ctx, "Menu command error");
         }
@@ -2181,7 +2289,9 @@ impl eframe::App for XaosApp {
                 .record_snapshot(dt, self.session.state(), phase_set);
         }
         self.render_modals(ctx);
+        self.check_depth(fb_size.0);
         self.save_settings(ctx.input(|i| i.pointer.any_down()));
+        self.menu_bar.update_native(&self.session, &self.menu_state());
         let interactive_render = interactive || self.script_runtime.is_animating_view();
         self.maybe_submit_render(fb_size, moved, interactive_render);
         self.canvas_reveal
@@ -2228,12 +2338,6 @@ mod tests {
             Some("view.toggle-zen")
         );
 
-        let f_key = translate_egui_key(egui::Key::F, none).unwrap();
-        assert_eq!(
-            reg.lookup_shortcut(f_key, false).map(|s| s.id.as_str()),
-            Some("view.toggle-zen")
-        );
-
         let f11 = translate_egui_key(egui::Key::F11, none).unwrap();
         assert_eq!(
             reg.lookup_shortcut(f11, false).map(|s| s.id.as_str()),
@@ -2255,13 +2359,23 @@ mod tests {
         let shift_p = translate_egui_key(egui::Key::P, shift).unwrap();
         assert_eq!(
             reg.lookup_shortcut(shift_p, false).map(|s| s.id.as_str()),
-            Some("color.next-palette")
+            Some("fractal.formula.beryl")
         );
+
+        for (key, id) in [
+            (egui::Key::OpenBracket, "color.prev-palette"),
+            (egui::Key::CloseBracket, "color.next-palette"),
+        ] {
+            let bracket = translate_egui_key(key, none).unwrap();
+            let spec = reg.lookup_shortcut(bracket, false).unwrap();
+            assert_eq!(spec.id, id);
+            assert!(reg.lookup_shortcut(bracket, true).is_none());
+        }
 
         let eq = translate_egui_key(egui::Key::Equals, none).unwrap();
         assert_eq!(
             reg.lookup_shortcut(eq, false).map(|s| s.id.as_str()),
-            Some("calc.iter-up")
+            Some("color.shift-forward")
         );
 
         let plus = translate_egui_key(egui::Key::Plus, none).unwrap();
@@ -2270,7 +2384,7 @@ mod tests {
         let minus = translate_egui_key(egui::Key::Minus, none).unwrap();
         assert_eq!(
             reg.lookup_shortcut(minus, false).map(|s| s.id.as_str()),
-            Some("calc.iter-down")
+            Some("color.shift-backward")
         );
     }
 
@@ -2323,12 +2437,12 @@ mod tests {
     }
 
     #[test]
-    fn a_plus_typed_with_shift_raises_the_iterations() {
+    fn a_plus_typed_with_shift_shifts_the_palette() {
         let registry = CommandRegistry::with_defaults();
         for key in [egui::Key::Plus, egui::Key::Equals] {
             let shortcut = translate_egui_key(key, egui::Modifiers::SHIFT).unwrap();
             let spec = registry.lookup_shortcut(shortcut, false).unwrap();
-            assert_eq!(spec.command, Command::IncreaseIterations);
+            assert_eq!(spec.command, Command::ShiftPaletteForward);
             assert!(registry.lookup_shortcut(shortcut, true).is_none());
         }
     }
@@ -2342,7 +2456,7 @@ mod tests {
         };
         let reg = CommandRegistry::with_defaults();
 
-        for key in [egui::Key::Tab, egui::Key::F, egui::Key::R, egui::Key::P] {
+        for key in [egui::Key::Tab, egui::Key::R, egui::Key::P] {
             let sc = translate_egui_key(key, none).unwrap();
             assert!(
                 reg.lookup_shortcut(sc, true).is_none(),
@@ -2410,6 +2524,36 @@ mod tests {
     }
 
     #[test]
+    fn a_random_example_is_never_the_last_one() {
+        for last in 0..3 {
+            for _ in 0..50 {
+                let next = random_example(3, Some(last));
+                assert!(next < 3 && next != last);
+            }
+        }
+        assert_eq!(random_example(1, Some(0)), 0);
+        assert!(random_example(5, None) < 5);
+    }
+
+    #[cfg(feature = "i18n")]
+    #[test]
+    fn the_tab_names_fit_into_the_narrowest_inspector() {
+        let ctx = egui::Context::default();
+        let _ = install_fallback_fonts(&ctx);
+        crate::gui::test_frame(&ctx, egui::RawInput::default(), |ui| {
+            let room = INSPECTOR_MIN_WIDTH - 2.0 * f32::from(INSPECTOR_MARGIN);
+            for info in xaos_headless::i18n::SUPPORTED_LOCALES {
+                let localizer = Localizer::for_locale(info.code);
+                for tab in InspectorTab::ALL {
+                    let label = localizer.text_or(tab.title_key(), tab.default_title());
+                    let width = ui.selectable_label(false, &label).rect.width();
+                    assert!(width <= room, "{}: '{label}' takes {width}", info.code);
+                }
+            }
+        });
+    }
+
+    #[test]
     fn zoom_control_commands_are_classified_for_playback_gating() {
         for cmd in [
             Command::ResetView,
@@ -2418,7 +2562,7 @@ mod tests {
             Command::ToggleAutopilot,
             Command::CancelAutoZoom,
         ] {
-            assert!(is_zoom_control_command(&cmd), "{cmd:?} should be gated during playback");
+            assert!(cmd.is_blocked_by_script(), "{cmd:?} should be gated during playback");
         }
         for cmd in [
             Command::ToggleZenMode,
@@ -2426,7 +2570,7 @@ mod tests {
             Command::ToggleFullscreen,
             Command::PlayTutorial("intro".to_string()),
         ] {
-            assert!(!is_zoom_control_command(&cmd), "{cmd:?} should remain available during playback");
+            assert!(!cmd.is_blocked_by_script(), "{cmd:?} should remain available during playback");
         }
     }
 }

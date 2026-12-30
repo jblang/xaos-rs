@@ -24,7 +24,8 @@ use xaos_core::nav::{
     SessionController, MAX_ITERATION_LIMIT, MAX_ITER_MULTIPLIER, MIN_ITER_MULTIPLIER,
 };
 
-use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
+use super::anchor;
+use crate::gui::registry::{InspectorPart, InspectorSection, InspectorTab, InspectorUiContext};
 
 /// The limit of the picture on the screen, which the renderer may have raised.
 fn shown_limit(session: &SessionController) -> u32 {
@@ -76,7 +77,9 @@ impl InspectorSection for CalcInspectorSection {
 
         ui.heading(loc.text_or("inspector-section-calc-quality", "Calculation & Precision"));
         ui.add_space(4.0);
-        ui.label(RichText::new(loc.text_or("calc-iterations", "Iterations")).strong());
+        let heading =
+            ui.label(RichText::new(loc.text_or("calc-iterations", "Iterations")).strong());
+        anchor::mark_part(ui, InspectorPart::Iterations, &heading);
 
         let is_manual = calc.manual_max_iterations.is_some();
         ui.horizontal(|ui| {
@@ -159,7 +162,8 @@ impl InspectorSection for CalcInspectorSection {
 
         let mut bailout = session.state().calculation.bailout_radius_sq;
         ui.horizontal(|ui| {
-            ui.label(loc.text_or("calc-bailout", "Bailout²"));
+            let label = ui.label(loc.text_or("calc-bailout", "Bailout²"));
+            anchor::mark_part(ui, InspectorPart::Bailout, &label);
             for preset in [4.0, 256.0, 1024.0] {
                 if ui.small_button(format!("{preset:.0}")).clicked() {
                     bailout = preset;
@@ -175,24 +179,22 @@ impl InspectorSection for CalcInspectorSection {
         }
 
         let mut periodicity = session.state().calculation.use_periodicity;
-        if ui
-            .checkbox(
-                &mut periodicity,
-                loc.text_or("calc-periodicity", "Periodicity Checking"),
-            )
-            .changed()
-        {
+        let switch = ui.checkbox(
+            &mut periodicity,
+            loc.text_or("calc-periodicity", "Periodicity Checking"),
+        );
+        anchor::mark_part(ui, InspectorPart::Periodicity, &switch);
+        if switch.changed() {
             session.set_use_periodicity(periodicity);
         }
 
         let mut adaptive_guess = session.state().calculation.adaptive_solid_guess;
-        if ui
-            .checkbox(
-                &mut adaptive_guess,
-                loc.text_or("calc-adaptive-guess", "Adaptive Solid Guessing"),
-            )
-            .changed()
-        {
+        let switch = ui.checkbox(
+            &mut adaptive_guess,
+            loc.text_or("calc-adaptive-guess", "Adaptive Solid Guessing"),
+        );
+        anchor::mark_part(ui, InspectorPart::SolidGuessing, &switch);
+        if switch.changed() {
             session.set_adaptive_solid_guess(adaptive_guess);
         }
 

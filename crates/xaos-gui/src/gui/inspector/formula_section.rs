@@ -34,9 +34,10 @@ use xaos_core::nav::{JuliaExplorerMode, SavedFormula, SessionController};
 use xaos_core::palette::TrueColorPalette;
 use xaos_core::time::{Duration, Instant};
 
+use super::anchor;
 use super::formula_editor::FormulaEditor;
 use super::saved_formulas::SavedFormulas;
-use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
+use crate::gui::registry::{InspectorPart, InspectorSection, InspectorTab, InspectorUiContext};
 use xaos_headless::rgba::pack_truecolor_to_rgba;
 use xaos_headless::i18n::Localizer;
 
@@ -404,7 +405,8 @@ impl FormulaInspectorSection {
                     let resp = resp
                         .on_hover_text(hover)
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if resp.clicked() && !card.selected {
+                    // As in XaoS, the active formula goes back to its start view.
+                    if resp.clicked() {
                         match &card.kind {
                             CardKind::Saved(_, saved) => session.set_formula_at(
                                 format!("Formula: {}", card.name),
@@ -609,7 +611,8 @@ impl InspectorSection for FormulaInspectorSection {
         ui.add_space(6.0);
         // A click in the gallery may have changed the formula in this frame.
         if session.state().formula.as_user().is_some() {
-            self.editor.show(ui, loc, session);
+            let editor = ui.scope(|ui| self.editor.show(ui, loc, session)).response;
+            anchor::mark_part(ui, InspectorPart::UserFormula, &editor);
             ui.horizontal(|ui| {
                 let input_w = (ui.available_width() - 64.0).max(80.0);
                 ui.add(
@@ -747,7 +750,9 @@ impl InspectorSection for FormulaInspectorSection {
         // --- Initial z0 offset (bre, bim) ---
         let (mut z0_re, mut z0_im) = session.state().z0_offset;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(loc.text_or("formula-z0-heading", "Initial z₀ Offset")).strong());
+            let heading = ui
+                .label(RichText::new(loc.text_or("formula-z0-heading", "Initial Value (z₀)")).strong());
+            anchor::mark_part(ui, InspectorPart::InitialValue, &heading);
             if (z0_re != 0.0 || z0_im != 0.0)
                 && ui.small_button(loc.text_or("ui-reset", "Reset")).clicked()
             {
@@ -838,7 +843,9 @@ impl InspectorSection for FormulaInspectorSection {
         // --- Complex Plane ---
         let active_plane = session.state().plane;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(loc.text_or("formula-plane-heading", "Complex Plane")).strong());
+            let heading = ui
+                .label(RichText::new(loc.text_or("formula-plane-heading", "Complex Plane")).strong());
+            anchor::mark_part(ui, InspectorPart::Plane, &heading);
             if active_plane != PlaneTransform::Mu
                 && ui
                     .small_button(loc.text_or("formula-plane-reset", "Reset (μ)"))
@@ -932,6 +939,73 @@ mod tests {
         assert!(click(name_field, egui::PointerButton::Primary));
         assert!(ctx.egui_wants_keyboard_input());
         assert!(!click(egui::pos2(390.0, 290.0), egui::PointerButton::Primary));
+    }
+
+    #[test]
+    fn clicking_the_active_card_goes_back_to_its_start_view() {
+        let localizer = Localizer::for_locale("en-US");
+        let saved = SavedFormula::examples().remove(0);
+        let mut section =
+            FormulaInspectorSection::new(SavedFormulas::new(vec![saved.clone()], None));
+        for built_in in [true, false] {
+            let mut session = SessionController::new();
+            if built_in {
+                session.set_formula(FormulaId::Newton);
+            } else {
+                session.set_formula_at(
+                    "Saved",
+                    saved.formula().unwrap(),
+                    saved.viewport(),
+                    saved.mode(),
+                    saved.bailout_sq,
+                );
+            }
+            let ctx = egui::Context::default();
+            let mut click = |session: &mut SessionController| {
+                let pos = egui::pos2(50.0, 40.0);
+                let press = |pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                for event in [
+                    egui::Event::PointerMoved(pos),
+                    press(true),
+                    press(false),
+                ] {
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(400.0, 300.0),
+                        )),
+                        events: vec![event],
+                        ..Default::default()
+                    };
+                    crate::gui::test_frame(&ctx, input, |ui| {
+                        let (built_in_cards, user) = section.cards(session);
+                        let cards = built_in_cards.into_iter().chain(user);
+                        let active: Vec<Card> = cards.filter(|card| card.selected).collect();
+                        assert_eq!(active.len(), 1);
+                        let is_built_in = matches!(active[0].kind, CardKind::BuiltIn);
+                        assert_eq!(is_built_in, built_in);
+                        section.show_cards(ui, &localizer, session, active, 150.0);
+                    });
+                }
+            };
+            let start = session.state().clone();
+            let steps = session.history().len();
+            click(&mut session);
+            assert_eq!(session.history().len(), steps, "already at the start view");
+
+            session.set_view(BigFixed::zero(2), BigFixed::zero(2), 0.01, 0.01);
+            session.record_history("Zoom");
+            click(&mut session);
+            assert_eq!(session.viewport().span_x, start.viewport.span_x);
+            assert_eq!(session.history().len(), steps + 2);
+            assert!(session.undo());
+            assert_eq!(session.viewport().span_x, 0.01);
+        }
     }
 
     #[test]

@@ -16,7 +16,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Modifier-style Effects Stack inspector section inside `Effects`,
+//! Modifier-style Effects Stack inspector section inside `Filters`,
 //! covering all 9 filters with visibility toggles, mutual exclusion for
 //! `Pseudo-3D` vs `SIRDS Stereogram`, inline parameter sliders, rotation,
 //! antialiasing, and dynamic interactive resolution controls.
@@ -27,9 +27,10 @@ use egui::{CornerRadius, DragValue, RichText, Slider, Stroke, StrokeKind};
 use xaos_core::filters::{AntialiasMode, EdgeMode, FilterConfig, RotateMode};
 use xaos_core::nav::SessionController;
 
-use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
+use super::anchor;
+use crate::gui::registry::{InspectorPart, InspectorSection, InspectorTab, InspectorUiContext};
 
-/// Blender/Photoshop-style modifier stack for the `Effects` tab.
+/// Blender/Photoshop-style modifier stack for the `Filters` tab.
 pub struct EffectsStackSection;
 
 impl Default for EffectsStackSection {
@@ -70,15 +71,15 @@ impl InspectorSection for EffectsStackSection {
     }
 
     fn tab(&self) -> InspectorTab {
-        InspectorTab::Effects
+        InspectorTab::Filters
     }
 
     fn title_key(&self) -> &'static str {
-        "inspector-section-effects-stack"
+        "inspector-tab-filters"
     }
 
     fn default_title(&self) -> &'static str {
-        "Effects Stack"
+        "Filters"
     }
 
     fn order(&self) -> i32 {
@@ -95,7 +96,7 @@ impl InspectorSection for EffectsStackSection {
         let orig = cfg;
 
         ui.horizontal(|ui| {
-            ui.heading(loc.text_or("inspector-section-effects-stack", "Effects Stack"));
+            ui.heading(loc.text_or("inspector-tab-filters", "Filters"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .add_enabled(
@@ -297,10 +298,11 @@ impl InspectorSection for EffectsStackSection {
 
         // === Rotation ===
         Self::card(ui, cfg.rotate.enabled, |ui| {
-            ui.checkbox(
+            let switch = ui.checkbox(
                 &mut cfg.rotate.enabled,
                 RichText::new(loc.text_or("effects-rotation", "Rotation")).strong(),
             );
+            anchor::mark_part(ui, InspectorPart::Rotation, &switch);
             if cfg.rotate.enabled {
                 ui.horizontal_wrapped(|ui| {
                     for mode in RotateMode::ALL {

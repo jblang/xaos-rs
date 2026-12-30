@@ -35,8 +35,10 @@ use xaos_core::palette::{
 #[cfg(not(target_arch = "wasm32"))]
 use xaos_core::palette::{export_palette_toml, export_xaos_31_stops};
 
+use super::anchor;
 use crate::gui::hud::sample_palette_swatch;
 use crate::gui::registry::{
+    InspectorPart,
     DropHandler, DropOutcome, DroppedFile, InspectorSection, InspectorTab, InspectorUiContext,
 };
 use xaos_headless::i18n::Localizer;
@@ -757,7 +759,8 @@ impl InspectorSection for ColorEditorSection {
         ui.add_space(4.0);
         let mut selected_out = coloring.out_mode;
         ui.horizontal(|ui| {
-            ui.label(loc.text_or("color-outcoloring", "Outcoloring"));
+            let label = ui.label(loc.text_or("color-outcoloring", "Outside Coloring"));
+            anchor::mark_part(ui, InspectorPart::OutsideColoring, &label);
             egui::ComboBox::from_id_salt("out_color_mode")
                 .selected_text(selected_out.display_name())
                 .show_ui(ui, |ui| {
@@ -789,7 +792,8 @@ impl InspectorSection for ColorEditorSection {
 
         let mut selected_in = coloring.in_mode;
         ui.horizontal(|ui| {
-            ui.label(loc.text_or("color-incoloring", "Incoloring"));
+            let label = ui.label(loc.text_or("color-incoloring", "Inside Coloring"));
+            anchor::mark_part(ui, InspectorPart::InsideColoring, &label);
             egui::ComboBox::from_id_salt("in_color_mode")
                 .selected_text(selected_in.display_name())
                 .show_ui(ui, |ui| {
@@ -826,7 +830,7 @@ impl InspectorSection for ColorEditorSection {
         if ui
             .checkbox(
                 &mut cycle_enabled,
-                loc.text_or("color-live-cycling", "Live Palette Cycling (C / Shift+C)"),
+                loc.text_or("color-live-cycling", "Live Palette Cycling (Y / Shift+Y)"),
             )
             .changed()
         {

@@ -796,7 +796,7 @@ impl SessionController {
         }
     }
 
-    fn turns_continuously(&self) -> bool {
+    pub fn turns_continuously(&self) -> bool {
         let rotate = &self.state.filters.rotate;
         rotate.enabled && rotate.continuous_speed_rad.abs() > 1e-6
     }
@@ -1361,6 +1361,8 @@ impl SessionController {
         bailout_sq: Option<f64>,
         label: String,
     ) {
+        // Whatever isn't in the history yet stays an undo step of its own.
+        self.history.push("Edit", self.state.clone());
         self.remember_user_formula();
         self.state.viewport = viewport;
         self.state.formula = formula;
@@ -2493,6 +2495,25 @@ mod tests {
         session.restore_state_with_history("Bookmark", SessionState::default());
         session.apply_scene("Scene", SessionState::default());
         assert_eq!(session.navigation(), wanted);
+    }
+
+    #[test]
+    fn choosing_the_active_formula_again_is_one_undo_step() {
+        let mut session = SessionController::new();
+        session.set_formula(FormulaId::Newton);
+        let steps = session.history().len();
+        session.set_formula(FormulaId::Newton);
+        assert_eq!(session.history().len(), steps, "nothing had changed");
+
+        session.set_view(BigFixed::zero(2), BigFixed::zero(2), 0.5, 0.5);
+        session.record_history("Zoom");
+        // Not in the history yet.
+        session.set_bailout_radius_sq(100.0);
+        session.set_formula(FormulaId::Newton);
+        assert!(session.viewport().span_x > 1.0);
+        assert!(session.undo());
+        assert_eq!(session.viewport().span_x, 0.5);
+        assert_eq!(session.state().calculation.bailout_radius_sq, 100.0);
     }
 
     #[test]

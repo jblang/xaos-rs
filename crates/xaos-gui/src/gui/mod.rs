@@ -26,6 +26,8 @@ pub mod fonts;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod frame_pace;
 #[cfg(feature = "gui")]
+mod depth_notice;
+#[cfg(feature = "gui")]
 pub mod hud;
 #[cfg(feature = "gui")]
 pub mod inspector;
@@ -61,7 +63,7 @@ pub use overlays::{
 };
 pub use registry::{
     CanvasOverlay, CanvasOverlayContext, CanvasRect, DropHandler, DropOutcome, DropRegistry,
-    DroppedFile, InspectorRegistry, InspectorSection, InspectorTab, InspectorUiContext,
+    DroppedFile, InspectorRegistry, InspectorPart, InspectorSection, InspectorTab, InspectorUiContext,
     OverlayRegistry, RegistryError,
 };
 #[cfg(feature = "gui")]

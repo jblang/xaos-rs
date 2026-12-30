@@ -36,6 +36,14 @@ pub fn set_application_icon(png_bytes: &[u8]) {
     unsafe { app.setApplicationIconImage(Some(&image)) };
 }
 
+/// Keeps macOS from adding its items for window tabs to the menus. The program has one window, so
+/// they would do nothing useful. Call this before the window is created.
+#[cfg(all(feature = "gui", target_os = "macos"))]
+pub fn disable_window_tabs() {
+    let main_thread = objc2::MainThreadMarker::new().expect("setup runs on the main thread");
+    objc2_app_kit::NSWindow::setAllowsAutomaticWindowTabbing(false, main_thread);
+}
+
 /// Copies `text` to the OS clipboard when the `clipboard` feature is enabled.
 pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
     #[cfg(all(feature = "clipboard", not(target_arch = "wasm32")))]

@@ -21,9 +21,10 @@
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Sense, Stroke, Vec2};
 use xaos_core::nav::SessionController;
 
+use super::anchor;
 use super::saved_formulas::SavedFormulas;
 use crate::gui::hud::format_magnification;
-use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
+use crate::gui::registry::{InspectorPart, InspectorSection, InspectorTab, InspectorUiContext};
 
 /// The undo history. A user formula is named by its saved entry or else by its text.
 #[derive(Default)]
@@ -61,7 +62,9 @@ impl InspectorSection for HistoryInspectorSection {
         };
         ui.add_space(10.0);
         ui.separator();
-        ui.label(RichText::new(loc.text_or("history-heading", "Undo / Redo History")).strong());
+        let heading =
+            ui.label(RichText::new(loc.text_or("history-heading", "Undo / Redo History")).strong());
+        anchor::mark_part(ui, InspectorPart::History, &heading);
         ui.add_space(4.0);
 
         let can_undo = session.can_undo();
@@ -86,7 +89,7 @@ impl InspectorSection for HistoryInspectorSection {
                     egui::Button::new(loc.text_or("cmd-edit-redo", "Redo")),
                 )
                 .on_hover_text(
-                    loc.text_or("history-redo-tooltip", "Redo (Cmd/Ctrl+Shift+Z or Shift+U)"),
+                    loc.text_or("history-redo-tooltip", "Redo (Cmd/Ctrl+Shift+Z)"),
                 )
                 .clicked()
             {

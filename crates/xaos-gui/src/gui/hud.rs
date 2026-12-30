@@ -280,6 +280,18 @@ pub fn show_telemetry_hud(
                         "hud-tooltip-engine",
                         "Open Calculation tab (precision engine)",
                     );
+                    let meaning = if stats.used_perturbation {
+                        localizer.text_or(
+                            "hud-engine-pert",
+                            "PERT: perturbation. One point is calculated with as many digits as needed, and all others as differences from it.",
+                        )
+                    } else {
+                        localizer.text_or(
+                            "hud-engine-f64",
+                            "f64: ordinary numbers with about 16 digits. They are fastest and enough up to a magnification of about 1e13.",
+                        )
+                    };
+                    let engine_tip = format!("{meaning}\n{engine_tip}");
                     if hud_chip(ui, &engine_label, &engine_tip, engine_accent) {
                         action = Some(HudAction::FocusTab(InspectorTab::Calculation));
                     }
@@ -352,7 +364,7 @@ pub fn paint_zen_hint(
     let alpha = (rem / 0.6).clamp(0.0, 1.0);
     let bg = Color32::from_rgba_unmultiplied(18, 19, 24, (190.0 * alpha) as u8);
     let fg = Color32::from_rgba_unmultiplied(235, 238, 245, (235.0 * alpha) as u8);
-    let text = localizer.text_or("ui-zen-hint", "Zen Mode — press Tab or F to restore UI");
+    let text = localizer.text_or("ui-zen-hint", "Zen Mode — press Tab to restore UI");
     let galley = painter.layout_no_wrap(text, FontId::proportional(13.0), fg);
     let pad = Vec2::new(14.0, 7.0);
     let pill_size = galley.size() + pad * 2.0;

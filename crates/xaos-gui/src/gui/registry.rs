@@ -31,7 +31,7 @@ pub enum InspectorTab {
     Calculation,
     Position,
     Color,
-    Effects,
+    Filters,
     Examples,
     Bookmarks,
     Render,
@@ -45,7 +45,7 @@ impl InspectorTab {
         Self::Calculation,
         Self::Position,
         Self::Color,
-        Self::Effects,
+        Self::Filters,
         Self::Examples,
         Self::Bookmarks,
         Self::Render,
@@ -59,7 +59,7 @@ impl InspectorTab {
             Self::Calculation => "calculation",
             Self::Position => "position",
             Self::Color => "color",
-            Self::Effects => "effects",
+            Self::Filters => "filters",
             Self::Examples => "examples",
             Self::Bookmarks => "bookmarks",
             Self::Render => "render",
@@ -74,7 +74,7 @@ impl InspectorTab {
             Self::Calculation => "inspector-tab-calculation",
             Self::Position => "inspector-tab-position",
             Self::Color => "inspector-tab-color",
-            Self::Effects => "inspector-tab-effects",
+            Self::Filters => "inspector-tab-filters",
             Self::Examples => "inspector-tab-examples",
             Self::Bookmarks => "inspector-tab-bookmarks",
             Self::Render => "inspector-tab-render",
@@ -89,11 +89,55 @@ impl InspectorTab {
             Self::Calculation => "Calculation",
             Self::Position => "Position",
             Self::Color => "Color",
-            Self::Effects => "Effects",
+            Self::Filters => "Filters",
             Self::Examples => "Examples",
             Self::Bookmarks => "Bookmarks",
             Self::Render => "Render",
             Self::Settings => "Settings",
+        }
+    }
+}
+
+/// A part of an Inspector tab that a menu item can open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InspectorPart {
+    History,
+    UserFormula,
+    Plane,
+    InitialValue,
+    OutsideColoring,
+    InsideColoring,
+    Iterations,
+    Bailout,
+    SolidGuessing,
+    Periodicity,
+    Rotation,
+}
+
+impl InspectorPart {
+    pub const ALL: [InspectorPart; 11] = [
+        Self::History,
+        Self::UserFormula,
+        Self::Plane,
+        Self::InitialValue,
+        Self::OutsideColoring,
+        Self::InsideColoring,
+        Self::Iterations,
+        Self::Bailout,
+        Self::SolidGuessing,
+        Self::Periodicity,
+        Self::Rotation,
+    ];
+
+    pub const fn tab(self) -> InspectorTab {
+        match self {
+            Self::History => InspectorTab::Position,
+            Self::UserFormula | Self::Plane | Self::InitialValue => InspectorTab::Fractal,
+            Self::OutsideColoring | Self::InsideColoring => InspectorTab::Color,
+            Self::Iterations | Self::Bailout | Self::SolidGuessing | Self::Periodicity => {
+                InspectorTab::Calculation
+            }
+            Self::Rotation => InspectorTab::Filters,
         }
     }
 }
@@ -205,8 +249,7 @@ impl InspectorRegistry {
             return Err(RegistryError::DuplicateSectionId(id.to_string()));
         }
         self.sections.push(section);
-        self.sections
-            .sort_by_key(|s| (s.tab(), s.order(), s.id()));
+        self.sections.sort_by_key(|s| (s.tab(), s.order(), s.id()));
         Ok(())
     }
 
@@ -524,10 +567,7 @@ impl DropRegistry {
         Self::default()
     }
 
-    pub fn register_handler(
-        &mut self,
-        handler: Box<dyn DropHandler>,
-    ) -> Result<(), RegistryError> {
+    pub fn register_handler(&mut self, handler: Box<dyn DropHandler>) -> Result<(), RegistryError> {
         let id = handler.id();
         if id.trim().is_empty() {
             return Err(RegistryError::EmptyId);
@@ -536,8 +576,11 @@ impl DropRegistry {
             return Err(RegistryError::DuplicateDropHandlerId(id.to_string()));
         }
         self.handlers.push(handler);
-        self.handlers
-            .sort_by(|a, b| b.priority().cmp(&a.priority()).then_with(|| a.id().cmp(b.id())));
+        self.handlers.sort_by(|a, b| {
+            b.priority()
+                .cmp(&a.priority())
+                .then_with(|| a.id().cmp(b.id()))
+        });
         Ok(())
     }
 
@@ -846,7 +889,9 @@ mod tests {
                 exts: &["js"],
                 handle: true,
             })),
-            Err(RegistryError::DuplicateDropHandlerId("script-js".to_string()))
+            Err(RegistryError::DuplicateDropHandlerId(
+                "script-js".to_string()
+            ))
         );
         assert_eq!(
             reg.handler_ids(),
