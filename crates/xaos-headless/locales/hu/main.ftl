@@ -480,7 +480,7 @@ effects-budget = Időkeret
 # --- Felügyelő: Számítás és pontosság ---
 calc-iterations = Iterációk
 calc-auto-adaptive = Automatikus (adaptív)
-calc-auto-incoloring = A belső színezéshez rögzített iterációs korlát kell
+calc-auto-fixed-limit = Ehhez a színezéshez rögzített iterációs korlát kell
 calc-manual = Kézi
 calc-max = Max
 calc-effective-limit = Tényleges korlát: { $count } iter.

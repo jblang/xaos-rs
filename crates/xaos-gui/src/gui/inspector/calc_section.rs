@@ -87,8 +87,8 @@ impl InspectorSection for CalcInspectorSection {
             if ui
                 .add_enabled(!session.needs_fixed_limit(), auto)
                 .on_disabled_hover_text(loc.text_or(
-                    "calc-auto-incoloring",
-                    "Incoloring needs a fixed iteration limit",
+                    "calc-auto-fixed-limit",
+                    "This coloring needs a fixed iteration limit",
                 ))
                 .clicked()
                 && is_manual

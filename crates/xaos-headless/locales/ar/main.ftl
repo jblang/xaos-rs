@@ -480,7 +480,7 @@ effects-budget = الميزانية
 # --- المفتش: الحساب والدقة ---
 calc-iterations = التكرارات
 calc-auto-adaptive = تلقائي (تكيّفي)
-calc-auto-incoloring = يتطلب التلوين الداخلي حدًا ثابتًا للتكرارات
+calc-auto-fixed-limit = يتطلب هذا التلوين حدًا ثابتًا للتكرارات
 calc-manual = يدوي
 calc-max = الحد الأقصى
 calc-effective-limit = الحد الفعلي: { $count } تكرار

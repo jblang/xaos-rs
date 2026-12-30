@@ -480,7 +480,7 @@ effects-budget = Bütçe
 # --- Denetçi: Hesaplama ve Hassasiyet ---
 calc-iterations = İterasyonlar
 calc-auto-adaptive = Otomatik (Uyarlanabilir)
-calc-auto-incoloring = İç renklendirme sabit bir iterasyon sınırı gerektirir
+calc-auto-fixed-limit = Bu renklendirme sabit bir iterasyon sınırı gerektirir
 calc-manual = El İle
 calc-max = Maks.
 calc-effective-limit = Etkin sınır: { $count } iter

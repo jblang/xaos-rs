@@ -480,7 +480,7 @@ effects-budget = 예산
 # --- 검사기: 계산 및 정밀도 ---
 calc-iterations = 반복 횟수
 calc-auto-adaptive = 자동 (적응형)
-calc-auto-incoloring = 내부 채색에는 고정된 반복 한도가 필요합니다
+calc-auto-fixed-limit = 이 채색에는 고정된 반복 한도가 필요합니다
 calc-manual = 수동
 calc-max = 최대
 calc-effective-limit = 유효 한도: { $count }회

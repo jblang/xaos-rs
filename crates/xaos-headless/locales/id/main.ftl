@@ -480,7 +480,7 @@ effects-budget = Anggaran
 # --- Inspektor: Perhitungan & Presisi ---
 calc-iterations = Iterasi
 calc-auto-adaptive = Otomatis (Adaptif)
-calc-auto-incoloring = Pewarnaan dalam memerlukan batas iterasi tetap
+calc-auto-fixed-limit = Pewarnaan ini memerlukan batas iterasi tetap
 calc-manual = Manual
 calc-max = Maks
 calc-effective-limit = Batas efektif: { $count } iter

@@ -480,7 +480,7 @@ effects-budget = 予算
 # --- インスペクタ：計算と精度 ---
 calc-iterations = 反復回数
 calc-auto-adaptive = 自動（アダプティブ）
-calc-auto-incoloring = 内部着色には固定の反復上限が必要です
+calc-auto-fixed-limit = この着色には固定の反復上限が必要です
 calc-manual = 手動
 calc-max = 最大
 calc-effective-limit = 実効上限：{ $count } 回

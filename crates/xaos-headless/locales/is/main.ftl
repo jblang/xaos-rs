@@ -480,7 +480,7 @@ effects-budget = Tímamörk
 # --- Skoðari: Útreikningur & nákvæmni ---
 calc-iterations = Ítranir
 calc-auto-adaptive = Sjálfvirkt (Aðlögunarhæft)
-calc-auto-incoloring = Innlitun þarf föst mörk á ítrunum
+calc-auto-fixed-limit = Þessi litun þarf föst mörk á ítrunum
 calc-manual = Handvirkt
 calc-max = Hám.
 calc-effective-limit = Virk mörk: { $count } ítr.

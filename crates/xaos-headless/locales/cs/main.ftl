@@ -480,7 +480,7 @@ effects-budget = Rozpočet
 # --- Inspektor: Výpočet a přesnost ---
 calc-iterations = Iterace
 calc-auto-adaptive = Automatické (adaptivní)
-calc-auto-incoloring = Vnitřní vybarvování vyžaduje pevný limit iterací
+calc-auto-fixed-limit = Toto vybarvování vyžaduje pevný limit iterací
 calc-manual = Ruční
 calc-max = Max
 calc-effective-limit = Efektivní limit: { $count } iter.

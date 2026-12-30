@@ -480,7 +480,7 @@ effects-budget = Բյուջե
 # --- Տեսուչ. Հաշվարկ և ճշգրտություն ---
 calc-iterations = Իտերացիաներ
 calc-auto-adaptive = Ավտո (ադապտիվ)
-calc-auto-incoloring = Ներքին գունավորման համար անհրաժեշտ է իտերացիաների ֆիքսված սահման
+calc-auto-fixed-limit = Այս գունավորման համար անհրաժեշտ է իտերացիաների ֆիքսված սահման
 calc-manual = Ձեռքով
 calc-max = Առավել.
 calc-effective-limit = Գործող սահման՝ { $count } իտ.

@@ -605,6 +605,19 @@ impl ColoringSpec {
         self.in_mode.needs_aux()
     }
 
+    /// Whether the color of a point can change when the iteration limit does, even though the point
+    /// itself stays the same. Inside modes show where an orbit is when it reaches the limit. Three
+    /// outside modes calculate with the limit.
+    pub const fn depends_on_limit(&self) -> bool {
+        self.in_mode.needs_aux()
+            || matches!(
+                self.out_mode,
+                OutColorMode::SmoothLog
+                    | OutColorMode::BinaryDecomposition
+                    | OutColorMode::Biomorphs
+            )
+    }
+
     /// Returns `true` when the fast zero-aux path (`Iter` / `Smooth` + `Zero`, no DE) applies.
     #[inline(always)]
     pub const fn is_fast_path(&self) -> bool {

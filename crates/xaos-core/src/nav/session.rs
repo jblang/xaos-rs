@@ -320,13 +320,13 @@ impl Default for SessionState {
 }
 
 impl SessionState {
-    /// Inside coloring modes show where an orbit is when it reaches the iteration limit. So each
-    /// change of the limit changes all colors inside, and an automatic limit would change them in
-    /// every zoom. This replaces it with a fixed one: `shown`, or what the depth asks for. Returns
-    /// the new limit, or `None` if nothing had to change.
-    fn fix_limit_for_inside_colors(&mut self, shown: Option<u32>) -> Option<u32> {
+    /// Some coloring modes depend on the iteration limit, see [`ColoringSpec::depends_on_limit`]. An
+    /// automatic limit would change their colors in every zoom. This replaces it with a fixed one:
+    /// `shown`, or what the depth asks for. Returns the new limit, or `None` if nothing had to
+    /// change.
+    fn fix_limit_for_coloring(&mut self, shown: Option<u32>) -> Option<u32> {
         let automatic = self.calculation.manual_max_iterations.is_none();
-        if !automatic || !self.palette.coloring.in_mode.needs_aux() {
+        if !automatic || !self.palette.coloring.depends_on_limit() {
             return None;
         }
         let limit = shown.unwrap_or_else(|| self.calculation.effective_max_iterations(&self.viewport));
@@ -463,8 +463,8 @@ pub struct SessionController {
     active_palette_name: String,
     palette_version: u64,
     last_stats: FrameStats,
-    /// The limit that replaced the automatic one for an inside coloring mode.
-    limit_for_inside_colors: Option<u32>,
+    /// The limit that replaced the automatic one for a coloring mode that depends on it.
+    limit_for_coloring: Option<u32>,
     last_frame_ms: f64,
     /// Most recent user formula that is no longer active.
     last_user_formula: Option<Formula>,
@@ -550,7 +550,7 @@ impl SessionController {
         let preset_count = presets.len().max(1);
         state.palette.preset_index %= preset_count;
         let unwrapped_angle_rad = sync_rotation_fields(&mut state);
-        let limit_for_inside_colors = state.fix_limit_for_inside_colors(None);
+        let limit_for_coloring = state.fix_limit_for_coloring(None);
 
         let (active_palette_spec, active_palette_cache) =
             rebuild_palette_from_settings(&state.palette, &presets);
@@ -574,7 +574,7 @@ impl SessionController {
             active_palette_name,
             palette_version: 1,
             last_stats: FrameStats::default(),
-            limit_for_inside_colors,
+            limit_for_coloring,
             last_frame_ms: 0.0,
             last_user_formula: None,
         }
@@ -1266,8 +1266,8 @@ impl SessionController {
         self.auto_zoom = None;
         self.state.calculation.iter_multiplier = 1.0;
         self.state.calculation.manual_max_iterations = None;
-        let fixed_limit = self.state.fix_limit_for_inside_colors(None);
-        self.limit_for_inside_colors = fixed_limit.or(self.limit_for_inside_colors);
+        let fixed_limit = self.state.fix_limit_for_coloring(None);
+        self.limit_for_coloring = fixed_limit.or(self.limit_for_coloring);
         self.state.palette.phase = 0.0;
         self.state.palette.cycle_enabled = false;
         self.dirty.invalidate_engine = true;
@@ -1568,8 +1568,8 @@ impl SessionController {
     fn change_iterations(&mut self, change: impl FnOnce(&mut CalculationSettings)) {
         let prev = self.effective_max_iterations();
         change(&mut self.state.calculation);
-        if let Some(limit) = self.state.fix_limit_for_inside_colors(None) {
-            self.limit_for_inside_colors = Some(limit);
+        if let Some(limit) = self.state.fix_limit_for_coloring(None) {
+            self.limit_for_coloring = Some(limit);
         }
         let next = self.effective_max_iterations();
         self.dirty.iter_biased_down |= next < prev;
@@ -1746,9 +1746,9 @@ impl SessionController {
         }
     }
 
-    /// Whether the coloring of the inside rules out an automatic iteration limit.
+    /// Whether the coloring rules out an automatic iteration limit.
     pub fn needs_fixed_limit(&self) -> bool {
-        self.state.palette.coloring.in_mode.needs_aux()
+        self.state.palette.coloring.depends_on_limit()
     }
 
     /// Fixes the limit at its present value if the new coloring needs that. Otherwise, the limit
@@ -1756,10 +1756,10 @@ impl SessionController {
     fn fix_or_free_limit(&mut self) {
         let shown = self.last_stats.max_iterations;
         let shown = (shown > 0 && !self.dirty.invalidate_engine).then_some(shown);
-        if let Some(limit) = self.state.fix_limit_for_inside_colors(shown) {
-            self.limit_for_inside_colors = Some(limit);
+        if let Some(limit) = self.state.fix_limit_for_coloring(shown) {
+            self.limit_for_coloring = Some(limit);
         } else if !self.needs_fixed_limit() {
-            let fixed = self.limit_for_inside_colors.take();
+            let fixed = self.limit_for_coloring.take();
             if fixed.is_some() && fixed == self.state.calculation.manual_max_iterations {
                 self.state.calculation.manual_max_iterations = None;
                 self.dirty.calc_settings_changed = true;
@@ -1843,8 +1843,8 @@ impl SessionController {
     pub fn restore_state(&mut self, mut state: SessionState) {
         state.palette.preset_index %= self.presets.len();
         self.unwrapped_angle_rad = sync_rotation_fields(&mut state);
-        let fixed_limit = state.fix_limit_for_inside_colors(None);
-        self.limit_for_inside_colors = fixed_limit.or(self.limit_for_inside_colors);
+        let fixed_limit = state.fix_limit_for_coloring(None);
+        self.limit_for_coloring = fixed_limit.or(self.limit_for_coloring);
         self.remember_user_formula();
         self.state = state;
         self.rebuild_active_palette();
@@ -1868,8 +1868,8 @@ impl SessionController {
         let old_limit = self.effective_max_iterations();
         state.palette.preset_index %= self.presets.len();
         self.unwrapped_angle_rad = sync_rotation_fields(&mut state);
-        let fixed_limit = state.fix_limit_for_inside_colors(None);
-        self.limit_for_inside_colors = fixed_limit.or(self.limit_for_inside_colors);
+        let fixed_limit = state.fix_limit_for_coloring(None);
+        self.limit_for_coloring = fixed_limit.or(self.limit_for_coloring);
         self.remember_user_formula();
         let old = std::mem::replace(&mut self.state, state);
         let new = &self.state;
@@ -2597,6 +2597,27 @@ mod tests {
         assert_eq!(manual(&session), manual(&loaded));
         session.apply_scene("Scene", state);
         assert_eq!(manual(&session), manual(&loaded));
+    }
+
+    #[test]
+    fn outside_coloring_that_depends_on_the_limit_fixes_it_too() {
+        use OutColorMode::{BinaryDecomposition, Biomorphs, SmoothLog};
+        for mode in OutColorMode::ALL {
+            let mut session = SessionController::new();
+            session.set_out_color_mode(mode);
+            let fixed = session.state().calculation.manual_max_iterations.is_some();
+            let expected = matches!(mode, SmoothLog | BinaryDecomposition | Biomorphs);
+            assert_eq!(fixed, expected, "{mode:?}");
+            assert_eq!(session.needs_fixed_limit(), expected, "{mode:?}");
+        }
+        // It stays fixed as long as one of the two colorings needs that.
+        let mut session = SessionController::new();
+        session.set_out_color_mode(SmoothLog);
+        session.set_in_color_mode(InColorMode::ZMag);
+        session.set_out_color_mode(OutColorMode::Smooth);
+        assert!(session.state().calculation.manual_max_iterations.is_some());
+        session.set_in_color_mode(InColorMode::Zero);
+        assert_eq!(session.state().calculation.manual_max_iterations, None);
     }
 
     #[test]

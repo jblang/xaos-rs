@@ -480,7 +480,7 @@ effects-budget = Budget
 # --- Inspektör: Beräkning & Precision ---
 calc-iterations = Iterationer
 calc-auto-adaptive = Auto (Adaptiv)
-calc-auto-incoloring = Infärgning kräver en fast iterationsgräns
+calc-auto-fixed-limit = Den här färgningen kräver en fast iterationsgräns
 calc-manual = Manuell
 calc-max = Max
 calc-effective-limit = Effektiv gräns: { $count } iter

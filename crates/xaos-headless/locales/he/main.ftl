@@ -480,7 +480,7 @@ effects-budget = תקציב
 # --- מפקח: חישוב ודיוק ---
 calc-iterations = איטרציות
 calc-auto-adaptive = אוטומטי (אדפטיבי)
-calc-auto-incoloring = צביעה פנימית דורשת מגבלת איטרציות קבועה
+calc-auto-fixed-limit = צביעה זו דורשת מגבלת איטרציות קבועה
 calc-manual = ידני
 calc-max = מרבי
 calc-effective-limit = מגבלה אפקטיבית: { $count } איט׳
