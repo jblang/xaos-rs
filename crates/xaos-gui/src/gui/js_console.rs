@@ -20,9 +20,11 @@
 //! playback bar (Play/Pause, Restart, Speed, Scrub, Stop).
 
 use egui::{
-    Align, Area, Color32, CornerRadius, Frame, Id, Key, Layout, Margin, Order, Pos2, Rect,
-    RichText, ScrollArea, Stroke, TextEdit,
+    Align, Align2, Area, Color32, CornerRadius, Frame, Id, Key, Layout, Margin, Order, Pos2, Rect,
+    RichText, ScrollArea, Sense, Stroke, TextEdit,
 };
+
+use crate::gui::theme::surface_fill;
 
 use xaos_headless::i18n::Localizer;
 
@@ -44,6 +46,8 @@ pub struct JsConsoleDrawer {
     history: Vec<String>,
     history_pos: Option<usize>,
     focus_input: bool,
+    /// Where it was in the last frame.
+    rect: Option<Rect>,
 }
 
 impl JsConsoleDrawer {
@@ -58,28 +62,43 @@ impl JsConsoleDrawer {
         }
     }
 
-    /// Renders the console drawer. Returns `(submitted_code, clear_logs_clicked)`.
+    /// The part of the window that it covers.
+    pub fn rect(&self) -> Option<Rect> {
+        self.rect.filter(|_| self.open)
+    }
+
+    /// Renders the console drawer at the bottom of `area`, over what is there already. Returns
+    /// `(submitted_code, clear_logs_clicked)`.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
+        area: Rect,
         logs: &[String],
         localizer: &Localizer,
     ) -> (Option<String>, bool) {
         if !self.open {
+            self.rect = None;
             return (None, false);
+        }
+        let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(area));
+        if let Some(rect) = self.rect {
+            // Keeps clicks and the wheel between the controls away from the canvas.
+            let id = Id::unique("js_console_background");
+            ui.interact(rect, id, Sense::click_and_drag());
         }
         let mut submitted = None;
         let mut clear_logs = false;
         let mut close_clicked = false;
 
-        egui::Panel::bottom("js_console_drawer")
+        let fill = surface_fill(ui.ctx(), Color32::from_rgb(16, 18, 24));
+        let shown = egui::Panel::bottom("js_console_drawer")
             .resizable(true)
             .default_size(180.0)
             .min_size(110.0)
             .max_size(420.0)
             .frame(
                 Frame::side_top_panel(ui.style())
-                    .fill(Color32::from_rgb(16, 18, 24))
+                    .fill(fill)
                     .inner_margin(Margin::symmetric(10, 6)),
             )
             .show(ui, |ui| {
@@ -197,8 +216,15 @@ impl JsConsoleDrawer {
                 });
             });
 
+        let rect = Some(shown.response.rect);
+        if self.rect != rect {
+            // What stays clear of the console has to move.
+            self.rect = rect;
+            ui.ctx().request_repaint();
+        }
         if close_clicked {
             self.open = false;
+            ui.ctx().request_repaint();
         }
         (submitted, clear_logs)
     }
@@ -229,10 +255,12 @@ pub fn show_playback_bar(
     localizer: &Localizer,
 ) -> Option<PlaybackAction> {
     let mut action = None;
-    let bar_pos = Pos2::new(canvas_rect.center().x - 240.0, canvas_rect.min.y + 14.0);
+    // As large as the text of the HUD.
+    let text = |text: String| RichText::new(text).size(11.5);
+    let bar_pos = Pos2::new(canvas_rect.center().x, canvas_rect.min.y + 14.0);
 
     let frame = Frame::NONE
-        .fill(Color32::from_rgba_unmultiplied(16, 18, 24, 224))
+        .fill(surface_fill(ctx, Color32::from_rgb(16, 18, 24)))
         .stroke(Stroke::new(
             1.0_f32,
             Color32::from_rgba_unmultiplied(255, 255, 255, 42),
@@ -242,6 +270,7 @@ pub fn show_playback_bar(
 
     Area::new(Id::unique("script_playback_bar"))
         .order(Order::Foreground)
+        .pivot(Align2::CENTER_TOP)
         .fixed_pos(bar_pos)
         .constrain_to(canvas_rect.shrink(6.0))
         .show(ctx, |ui| {
@@ -265,8 +294,7 @@ pub fn show_playback_bar(
                         action = Some(PlaybackAction::Restart);
                     }
                     ui.label(
-                        RichText::new(title)
-                            .small()
+                        text(title.to_string())
                             .strong()
                             .color(Color32::from_rgb(235, 240, 248)),
                     );
@@ -294,9 +322,8 @@ pub fn show_playback_bar(
                         _ => format_mm_ss(elapsed_secs),
                     };
                     ui.label(
-                        RichText::new(time_label)
+                        text(time_label)
                             .monospace()
-                            .small()
                             .color(Color32::from_rgb(210, 218, 232)),
                     );
                     ui.separator();
@@ -312,7 +339,7 @@ pub fn show_playback_bar(
                         } else {
                             "4×"
                         };
-                        if ui.selectable_label(active, RichText::new(lbl).small()).clicked() {
+                        if ui.selectable_label(active, text(lbl.to_string())).clicked() {
                             action = Some(PlaybackAction::SetSpeed(spd));
                         }
                     }
@@ -329,4 +356,78 @@ pub fn show_playback_bar(
         });
 
     action
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gui::theme::{set_transparency, StudioTheme};
+
+    /// Draws one frame in a window of 1280 × 800 pixels, and returns the opacity of the fills.
+    fn frame(ctx: &egui::Context, contents: impl FnMut(&mut egui::Ui)) -> Vec<u8> {
+        let size = egui::vec2(1280.0, 800.0) / ctx.zoom_factor();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            // New areas fade in.
+            time: Some(ctx.input(|i| i.time) + 1.0),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, contents);
+        // `egui` panics if texture changes are dropped without being handled.
+        output.textures_delta.clear();
+        let fills = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.rect.width() > 300.0 => Some(rect.fill.a()),
+            _ => None,
+        });
+        fills.filter(|alpha| *alpha > 0).collect()
+    }
+
+    #[test]
+    fn the_playback_bar_follows_the_scale_and_the_transparency() {
+        let ctx = egui::Context::default();
+        let localizer = Localizer::for_locale("en-US");
+        let look = |scale, transparency| {
+            ctx.set_zoom_factor(scale);
+            set_transparency(&ctx, StudioTheme::Dark, transparency);
+            let mut fills = Vec::new();
+            for _ in 0..4 {
+                fills = frame(&ctx, |ui| {
+                    let ctx = ui.ctx().clone();
+                    let rect = ui.max_rect();
+                    show_playback_bar(&ctx, rect, "Intro", 3.0, Some(60.0), false, 1.0, &localizer);
+                });
+            }
+            let bar = ctx.memory(|memory| memory.area_rect(Id::unique("script_playback_bar")));
+            let pixels = bar.unwrap().size() * ctx.pixels_per_point();
+            (pixels, fills)
+        };
+        let (normal, opaque) = look(1.0, 0);
+        let (large, clear) = look(2.0, 80);
+        assert!((large / normal - egui::vec2(2.0, 2.0)).length() < 0.05, "{normal} {large}");
+        assert_eq!(opaque, [255]);
+        assert_eq!(clear, [51]);
+    }
+
+    #[test]
+    fn the_console_lies_over_the_bottom_of_its_area() {
+        let ctx = egui::Context::default();
+        set_transparency(&ctx, StudioTheme::Dark, 80);
+        let localizer = Localizer::for_locale("en-US");
+        let mut console = JsConsoleDrawer::new();
+        console.toggle();
+        let mut area = Rect::NOTHING;
+        let mut fills = Vec::new();
+        for _ in 0..3 {
+            fills = frame(&ctx, |ui| {
+                area = ui.available_rect_before_wrap();
+                console.show(ui, area, &[], &localizer);
+                assert_eq!(ui.available_rect_before_wrap(), area, "it takes no space");
+            });
+        }
+        let rect = console.rect().unwrap();
+        assert!(rect.max.y >= area.max.y - 1.0 && rect.min.y > area.center().y, "{rect:?}");
+        assert!(fills.contains(&51), "{fills:?}");
+        console.toggle();
+        assert_eq!(console.rect(), None);
+    }
 }

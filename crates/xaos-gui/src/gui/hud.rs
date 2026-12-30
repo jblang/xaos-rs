@@ -30,6 +30,7 @@ use xaos_core::nav::SessionController;
 use xaos_core::palette::TrueColorPalette;
 
 use crate::gui::registry::InspectorTab;
+use crate::gui::theme::surface_fill;
 use crate::gui::tools::CanvasAction;
 use xaos_headless::i18n::Localizer;
 
@@ -203,7 +204,7 @@ pub fn show_telemetry_hud(
     let anchor_pos = Pos2::new(canvas_rect.min.x + 14.0, canvas_rect.max.y - 44.0);
 
     let frame = Frame::NONE
-        .fill(Color32::from_rgba_unmultiplied(16, 18, 24, 210))
+        .fill(surface_fill(ctx, Color32::from_rgb(16, 18, 24)))
         .stroke(Stroke::new(
             1.0_f32,
             Color32::from_rgba_unmultiplied(255, 255, 255, 34),
@@ -362,7 +363,7 @@ pub fn paint_zen_hint(
     }
     let rem = until.duration_since(now).as_secs_f32();
     let alpha = (rem / 0.6).clamp(0.0, 1.0);
-    let bg = Color32::from_rgba_unmultiplied(18, 19, 24, (190.0 * alpha) as u8);
+    let bg = surface_fill(painter.ctx(), Color32::from_rgb(18, 19, 24)).gamma_multiply(alpha);
     let fg = Color32::from_rgba_unmultiplied(235, 238, 245, (235.0 * alpha) as u8);
     let text = localizer.text_or("ui-zen-hint", "Zen Mode — press Tab to restore UI");
     let galley = painter.layout_no_wrap(text, FontId::proportional(13.0), fg);
@@ -390,7 +391,7 @@ pub fn paint_status_toast(
     }
     let rem = until.duration_since(now).as_secs_f32();
     let alpha = (rem / 0.5).clamp(0.0, 1.0);
-    let bg = Color32::from_rgba_unmultiplied(22, 24, 30, (215.0 * alpha) as u8);
+    let bg = surface_fill(painter.ctx(), Color32::from_rgb(22, 24, 30)).gamma_multiply(alpha);
     let fg = Color32::from_rgba_unmultiplied(240, 243, 250, (245.0 * alpha) as u8);
     let galley = painter.layout_no_wrap(msg.to_string(), FontId::proportional(12.5), fg);
     let pad = Vec2::new(12.0, 6.0);

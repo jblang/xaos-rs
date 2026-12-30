@@ -29,6 +29,7 @@ use xaos_core::nav::{SessionController, ZoomBoxCommit};
 use xaos_core::viewport::Viewport;
 
 use crate::gui::registry::CanvasOverlayContext;
+use crate::gui::theme::surface_fill;
 
 /// How long the zoom goes on after the last notch of a mouse wheel, as in XaoS. It bridges the
 /// pauses between turns of the wheel, so that they add up to one smooth zoom.
@@ -690,7 +691,9 @@ impl CanvasTools {
                 self.wheel_zoom = None;
                 self.wheel_rest = 0.0;
                 let anchor = focus_px.unwrap_or((fb_w as f64 * 0.5, fb_h as f64 * 0.5));
-                let scale = (0.9985_f64).powf(scroll.trackpad as f64);
+                // The UI scale makes the points larger, but the fingers move as far.
+                let moved = scroll.trackpad * ctx.zoom_factor();
+                let scale = (0.9985_f64).powf(moved as f64);
                 session.zoom_scroll(anchor, fb_w, fb_h, scale);
                 out.moved = true;
                 out.interactive = true;
@@ -857,7 +860,7 @@ impl CanvasTools {
                 painter.rect_filled(
                     badge_rect,
                     CornerRadius::same(8),
-                    Color32::from_rgba_unmultiplied(16, 18, 24, 215),
+                    surface_fill(painter.ctx(), Color32::from_rgb(16, 18, 24)),
                 );
                 painter.rect_stroke(
                     badge_rect,
@@ -878,7 +881,7 @@ impl CanvasTools {
             painter.rect_filled(
                 pill,
                 CornerRadius::same(10),
-                Color32::from_rgba_unmultiplied(16, 18, 24, 215),
+                surface_fill(painter.ctx(), Color32::from_rgb(16, 18, 24)),
             );
             painter.galley(pill.min + pad, galley, Color32::WHITE);
         }

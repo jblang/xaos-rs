@@ -33,6 +33,7 @@ use xaos_core::viewport::ComplexRect;
 
 use crate::gui::hud::format_magnification;
 use crate::gui::registry::{CanvasOverlay, CanvasOverlayContext, CanvasRect};
+use crate::gui::theme::surface_fill;
 
 #[inline]
 fn to_color32(c: OverlayColor, alpha_scale: f32) -> Color32 {
@@ -93,6 +94,7 @@ impl CanvasOverlay for OverlaySceneOverlay {
         };
 
         let cr = ctx.canvas_rect;
+        let free = ctx.free_rect;
         let wf = cr.width as f64;
         let hf = cr.height as f64;
         let angle_rad = session.state().filters.effective_rotation_rad();
@@ -209,7 +211,7 @@ impl CanvasOverlay for OverlaySceneOverlay {
                 painter.rect_filled(
                     box_rect,
                     CornerRadius::same(10),
-                    Color32::from_rgba_unmultiplied(14, 16, 22, 222),
+                    surface_fill(painter.ctx(), Color32::from_rgb(14, 16, 22)),
                 );
                 painter.rect_stroke(
                     box_rect,
@@ -227,9 +229,20 @@ impl CanvasOverlay for OverlaySceneOverlay {
                 continue;
             }
             let fg = to_color32(sub.color, sub.alpha);
-            let font_size = sub.display_font_size();
-            let font = FontId::proportional(font_size);
             let text_lines: Vec<&str> = sub.text.split('\n').collect();
+            let mut font_size = sub.display_font_size();
+            let widest = text_lines
+                .iter()
+                .map(|line| {
+                    let font = FontId::proportional(font_size);
+                    let galley = painter.layout_no_wrap((*line).to_string(), font, fg);
+                    galley.size().x
+                })
+                .fold(1.0_f32, f32::max);
+            // With a large UI scale, a long line would not fit.
+            let room = (free.width - 52.0).max(1.0);
+            font_size *= (room / widest).min(1.0);
+            let font = FontId::proportional(font_size);
             let galleys: Vec<_> = text_lines
                 .iter()
                 .map(|line| painter.layout_no_wrap((*line).to_string(), font.clone(), fg))
@@ -249,28 +262,24 @@ impl CanvasOverlay for OverlaySceneOverlay {
             let size = Vec2::new(max_w, total_h) + pad * 2.0;
 
             let raw_x = match sub.h_align {
-                TextAlignH::Left => cr.x + 24.0,
-                TextAlignH::Center => cr.x + (cr.width - size.x) * 0.5,
-                TextAlignH::Right => cr.x + cr.width - size.x - 24.0,
+                TextAlignH::Left => free.x + 24.0,
+                TextAlignH::Center => free.x + (free.width - size.x) * 0.5,
+                TextAlignH::Right => free.x + free.width - size.x - 24.0,
             };
             let raw_y = match sub.v_align {
                 TextAlignV::Top => cr.y + 32.0,
-                TextAlignV::Center => cr.y + (cr.height - size.y) * 0.5,
-                TextAlignV::Bottom => cr.y + cr.height - size.y - 84.0,
+                TextAlignV::Center => free.y + (free.height - size.y) * 0.5,
+                TextAlignV::Bottom => free.y + free.height - size.y - 84.0,
             };
-            let max_x = (cr.x + cr.width - size.x - 8.0).max(cr.x + 8.0);
-            let max_y = (cr.y + cr.height - size.y - 8.0).max(cr.y + 8.0);
-            let x = raw_x.clamp(cr.x + 8.0, max_x);
+            let max_x = (free.x + free.width - size.x - 8.0).max(free.x + 8.0);
+            let max_y = (free.y + free.height - size.y - 8.0).max(cr.y + 8.0);
+            let x = raw_x.clamp(free.x + 8.0, max_x);
             let y = raw_y.clamp(cr.y + 8.0, max_y);
 
             let pill = Rect::from_min_size(Pos2::new(x, y), size);
             if !scene.screen_blanked {
-                let bg = Color32::from_rgba_unmultiplied(
-                    12,
-                    14,
-                    20,
-                    (205.0 * sub.alpha.clamp(0.0, 1.0)) as u8,
-                );
+                let bg = surface_fill(painter.ctx(), Color32::from_rgb(12, 14, 20))
+                    .gamma_multiply(sub.alpha.clamp(0.0, 1.0));
                 painter.rect_filled(pill, CornerRadius::same(10), bg);
             }
             let origin = pill.min + pad;
@@ -288,16 +297,16 @@ impl CanvasOverlay for OverlaySceneOverlay {
 
         // 5. Expiring toast message queue (respects hide_messages).
         let visible_toasts = scene.toasts.visible(scene.hide_messages);
-        let mut toast_y = cr.y + cr.height - 68.0;
+        let mut toast_y = free.y + free.height - 68.0;
         for toast in visible_toasts.iter().rev() {
             let alpha = toast.alpha();
-            let bg = Color32::from_rgba_unmultiplied(22, 24, 30, (215.0 * alpha) as u8);
+            let bg = surface_fill(painter.ctx(), Color32::from_rgb(22, 24, 30)).gamma_multiply(alpha);
             let fg = Color32::from_rgba_unmultiplied(240, 243, 250, (245.0 * alpha) as u8);
             let galley =
                 painter.layout_no_wrap(toast.text.clone(), FontId::proportional(12.5), fg);
             let pad = Vec2::new(12.0, 6.0);
             let size = galley.size() + pad * 2.0;
-            let pill = Rect::from_center_size(Pos2::new(cr.x + cr.width * 0.5, toast_y), size);
+            let pill = Rect::from_center_size(Pos2::new(free.x + free.width * 0.5, toast_y), size);
             painter.rect_filled(pill, CornerRadius::same(8), bg);
             painter.galley(pill.min + pad, galley, fg);
             toast_y -= size.y + 6.0;
@@ -440,7 +449,7 @@ impl CanvasOverlay for OrbitInspectorOverlay {
         let size = galley.size() + pad * 2.0;
         let pill_rect = Rect::from_min_size(
             Pos2::new(
-                ctx.canvas_rect.x + ctx.canvas_rect.width - size.x - 14.0,
+                ctx.free_rect.x + ctx.free_rect.width - size.x - 14.0,
                 ctx.canvas_rect.y + 14.0,
             ),
             size,
@@ -448,7 +457,7 @@ impl CanvasOverlay for OrbitInspectorOverlay {
         painter.rect_filled(
             pill_rect,
             CornerRadius::same(10),
-            Color32::from_rgba_unmultiplied(16, 18, 24, 215),
+            surface_fill(painter.ctx(), Color32::from_rgb(16, 18, 24)),
         );
         painter.rect_stroke(
             pill_rect,
@@ -584,7 +593,7 @@ impl CanvasOverlay for JuliaExplorerOverlay {
             return;
         }
 
-        let card_rect = julia_pip_card_rect(ctx.canvas_rect, top_left);
+        let card_rect = julia_pip_card_rect(ctx.free_rect, top_left);
         let img_rect = Rect::from_min_max(
             Pos2::new(card_rect.min.x, card_rect.min.y + JULIA_PIP_HEADER_HEIGHT),
             card_rect.max,
@@ -597,7 +606,7 @@ impl CanvasOverlay for JuliaExplorerOverlay {
         painter.rect_filled(
             card_rect,
             CornerRadius::same(10),
-            Color32::from_rgba_unmultiplied(16, 18, 24, 232),
+            surface_fill(painter.ctx(), Color32::from_rgb(16, 18, 24)),
         );
         if let Some(tex_id) = tex_opt {
             painter.image(

@@ -349,6 +349,8 @@ impl CanvasRect {
 /// Context passed to [`CanvasOverlay::paint`] with HiDPI logical/physical coordinate helpers.
 pub struct CanvasOverlayContext<'a> {
     pub canvas_rect: CanvasRect,
+    /// The part of the canvas that the Inspector doesn't cover, for what must stay visible.
+    pub free_rect: CanvasRect,
     pub framebuffer_size: (usize, usize),
     pub pixels_per_point: f32,
     pub zen_mode: bool,
@@ -368,6 +370,7 @@ impl<'a> CanvasOverlayContext<'a> {
     ) -> Self {
         Self {
             canvas_rect,
+            free_rect: canvas_rect,
             framebuffer_size,
             pixels_per_point,
             zen_mode,
@@ -389,6 +392,7 @@ impl<'a> CanvasOverlayContext<'a> {
     ) -> Self {
         Self {
             canvas_rect,
+            free_rect: canvas_rect,
             framebuffer_size,
             pixels_per_point,
             zen_mode,

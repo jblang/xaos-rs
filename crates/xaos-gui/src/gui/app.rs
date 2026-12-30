@@ -51,7 +51,7 @@ use crate::gui::depth_notice::{DepthNotice, DepthNotices};
 use crate::gui::frame_pace::StepClock;
 use crate::gui::hud::{self, HudAction};
 use crate::gui::inspector::settings::{
-    apply_navigation, SettingsSaver, SettingsTab, SettingsTarget,
+    apply_navigation, SettingsSaver, SettingsTab, SettingsTarget, UiScale,
 };
 use crate::gui::inspector::{self, anchor, ScriptUiAction, ScriptUiState};
 use crate::gui::js_console::{show_playback_bar, JsConsoleDrawer, PlaybackAction};
@@ -69,12 +69,14 @@ use crate::gui::registry::{
 };
 use crate::gui::render_thread::{PlaybackRotation, RenderRequest, RenderWorker};
 use xaos_headless::rgba::pack_truecolor_to_rgba;
-use crate::gui::theme::{apply_studio_theme, StudioTheme};
+use crate::gui::theme::{apply_studio_theme, see_through, set_transparency, StudioTheme};
 use crate::gui::tools::CanvasTools;
 use crate::gui::fonts::install_fallback_fonts;
 use xaos_headless::i18n::Localizer;
 
 const INSPECTOR_MIN_WIDTH: f32 = 240.0;
+/// The width at first. The names of the tabs then take two lines in most languages.
+const INSPECTOR_WIDTH: f32 = 370.0;
 const INSPECTOR_MARGIN: i8 = 10;
 const ZEN_HINT_DURATION: Duration = Duration::from_millis(2500);
 const TOAST_DURATION_SECS: f32 = 3.0;
@@ -183,6 +185,47 @@ pub fn translate_egui_key(key: egui::Key, modifiers: egui::Modifiers) -> Option<
     Some(Shortcut::new(mods, key_code))
 }
 
+/// Shows the Inspector at the right of `area`, over what is there already, and returns its place.
+/// `last_rect` is its place in the last frame.
+fn floating_inspector(
+    ui: &mut egui::Ui,
+    area: Rect,
+    last_rect: Option<Rect>,
+    transparency: u32,
+    contents: impl FnOnce(&mut egui::Ui),
+) -> Rect {
+    let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(area));
+    if let Some(rect) = last_rect {
+        // Keeps clicks and the wheel between the controls away from the canvas.
+        ui.interact(
+            rect,
+            Id::unique("inspector_background"),
+            Sense::click_and_drag(),
+        );
+    }
+    let mut frame = Frame::side_top_panel(ui.style()).inner_margin(Margin::same(INSPECTOR_MARGIN));
+    frame.fill = see_through(frame.fill, transparency);
+    egui::Panel::right("studio_inspector")
+        .resizable(true)
+        .default_size(INSPECTOR_WIDTH)
+        .min_size(INSPECTOR_MIN_WIDTH)
+        .frame(frame)
+        .show(ui, contents)
+        .response
+        .rect
+}
+
+/// The part of `total` for the picture and the Julia pane. They end at the Inspector if they have
+/// to make room for it, but stay wide enough to see something in a narrow window.
+fn canvas_area(total: Rect, inspector: Option<Rect>, make_room: bool) -> Rect {
+    let mut area = total;
+    if let Some(inspector) = inspector.filter(|_| make_room) {
+        let least = (total.min.x + 120.0).min(total.max.x);
+        area.max.x = inspector.min.x.clamp(least, total.max.x);
+    }
+    area
+}
+
 /// Picks one of `count` examples by chance, but not `last`.
 fn random_example(count: usize, last: Option<usize>) -> usize {
     // The hasher's keys are random on desktop. In the browser they aren't, but the time differs.
@@ -261,6 +304,8 @@ pub struct XaosApp {
     zen_hint_until: Option<Instant>,
     fullscreen: bool,
     inspector_open: bool,
+    /// Where the Inspector was in the last frame, if it was there. It floats over the canvas.
+    inspector_rect: Option<Rect>,
     active_tab: InspectorTab,
     hud_visible: bool,
     theme: StudioTheme,
@@ -269,6 +314,7 @@ pub struct XaosApp {
     show_shortcuts: bool,
     settings_tab: SettingsTab,
     settings_saver: SettingsSaver,
+    ui_scale: UiScale,
     depth_notices: DepthNotices,
     last_example: Option<usize>,
     last_tick: Instant,
@@ -323,6 +369,7 @@ impl XaosApp {
             None => SessionController::new(),
         };
         apply_navigation(&user_config, &mut session);
+        let ui_scale = UiScale::new(&cc.egui_ctx, &user_config);
 
         let mut overlay_scene = OverlayScene::new();
         overlay_scene.grid.enabled = user_config.show_grid;
@@ -472,6 +519,7 @@ impl XaosApp {
             zen_hint_until: None,
             fullscreen: false,
             inspector_open: false,
+            inspector_rect: None,
             active_tab: InspectorTab::Position,
             hud_visible,
             theme,
@@ -480,6 +528,7 @@ impl XaosApp {
             show_shortcuts: false,
             settings_tab: SettingsTab::default(),
             settings_saver: SettingsSaver::default(),
+            ui_scale,
             depth_notices: DepthNotices::default(),
             last_example: None,
             last_tick: Instant::now(),
@@ -1302,20 +1351,24 @@ impl XaosApp {
         }
     }
 
-    fn render_inspector_sidebar(&mut self, ui: &mut egui::Ui) {
+    /// Shows the Inspector over the canvas, at the right of `area`. It must come after the canvas.
+    fn render_inspector_sidebar(&mut self, ui: &mut egui::Ui, area: Rect) {
         if self.zen_mode || !self.inspector_open {
+            if self.inspector_rect.take().is_some() {
+                // The canvas was laid out for an open Inspector.
+                ui.ctx().request_repaint();
+            }
             return;
         }
 
         let ctx = &ui.ctx().clone();
-        egui::Panel::right("studio_inspector")
-            .resizable(true)
-            .default_size(300.0)
-            .min_size(INSPECTOR_MIN_WIDTH)
-            .frame(
-                Frame::side_top_panel(ui.style()).inner_margin(Margin::same(INSPECTOR_MARGIN)),
-            )
-            .show(ui, |ui| {
+        // Beside the picture there is nothing to show through.
+        let transparency = if self.user_config.transparent_inspector {
+            self.user_config.transparency
+        } else {
+            0
+        };
+        let rect = floating_inspector(ui, area, self.inspector_rect, transparency, |ui| {
                 ui.horizontal(|ui| {
                     ui.strong(self.localizer.text_or("ui-inspector", "Inspector"));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1404,7 +1457,13 @@ impl XaosApp {
                         );
                     }
                 });
-            });
+        });
+        let rect = Some(rect);
+        if self.inspector_rect != rect {
+            // What stays clear of the Inspector has to move.
+            self.inspector_rect = rect;
+            ctx.request_repaint();
+        }
     }
 
     fn render_canvas_panel(
@@ -1427,18 +1486,28 @@ impl XaosApp {
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(Color32::BLACK))
             .show(ui, |ui| {
-                let total_rect = ui.max_rect();
+                let make_room = !self.user_config.transparent_inspector;
+                let total_rect = canvas_area(ui.max_rect(), self.inspector_rect, make_room);
+                let free_right = (self.inspector_rect)
+                    .map_or(total_rect.max.x, |inspector| inspector.min.x);
+                let free_bottom = (self.js_console.rect())
+                    .map_or(total_rect.max.y, |console| console.min.y);
                 let split_active = !self.zen_mode
                     && self.session.state().julia_explorer_mode == JuliaExplorerMode::SplitView;
                 let (rect, split_rect_opt) = if split_active && total_rect.width() >= 480.0 {
                     let split_w = (total_rect.width() * 0.42).clamp(220.0, 520.0);
+                    // The Inspector covers a part of the Julia pane. The picture gives way only if
+                    // too little of the pane is left.
+                    let split_x = (total_rect.max.x - split_w)
+                        .min(free_right - 220.0)
+                        .max(total_rect.min.x + 120.0);
                     let main_rect = Rect::from_min_max(
                         total_rect.min,
-                        Pos2::new(total_rect.max.x - split_w, total_rect.max.y),
+                        Pos2::new(split_x, total_rect.max.y),
                     );
                     let split_rect = Rect::from_min_max(
-                        Pos2::new(main_rect.max.x, total_rect.min.y),
-                        total_rect.max,
+                        Pos2::new(split_x, total_rect.min.y),
+                        Pos2::new(free_right.max(split_x + 1.0), free_bottom),
                     );
                     (main_rect, Some(split_rect))
                 } else {
@@ -1446,11 +1515,15 @@ impl XaosApp {
                 };
 
                 let response = ui.interact(rect, Id::unique("fractal_main_canvas"), Sense::click_and_drag());
-                main_canvas_rect = rect;
+                let mut free_rect = rect;
+                free_rect.max.x = rect.max.x.min(free_right);
+                free_rect.max.y = rect.max.y.min(free_bottom);
+                main_canvas_rect = free_rect;
                 let ppp = ctx.pixels_per_point().max(0.5);
-                // Keep the fractal at CSS resolution on high-DPI browsers; UI stays sharp.
+                // Keep the fractal at CSS resolution on high-DPI browsers; UI stays sharp. A larger
+                // UI scale makes a point larger than a CSS pixel.
                 #[cfg(target_arch = "wasm32")]
-                let ppp = ppp.min(1.0);
+                let ppp = ppp.min(ctx.zoom_factor());
                 let fb_w = (rect.width() * ppp).round().max(1.0) as usize;
                 let fb_h = (rect.height() * ppp).round().max(1.0) as usize;
                 fb_size = (fb_w, fb_h);
@@ -1478,6 +1551,13 @@ impl XaosApp {
                     &painter,
                 );
 
+                overlay_ctx.free_rect = CanvasRect::new(
+                    free_rect.min.x,
+                    free_rect.min.y,
+                    free_rect.width(),
+                    free_rect.height(),
+                );
+
                 // Track hovered complex coordinate for Julia mode toggle, Julia Explorer, and Orbit Inspector.
                 let complex_rect = self.session.viewport().complex_rect(fb_w, fb_h);
                 let pointer_pos = ctx.input(|i| i.pointer.hover_pos());
@@ -1485,7 +1565,7 @@ impl XaosApp {
                     && self.session.state().julia_explorer_mode == JuliaExplorerMode::Pip;
                 let pip_card_rect = pip_mode.then(|| {
                     let state = self.julia_overlay_state.lock().unwrap_or_else(|e| e.into_inner());
-                    julia_pip_card_rect(canvas_rect, state.pip_top_left)
+                    julia_pip_card_rect(overlay_ctx.free_rect, state.pip_top_left)
                 });
                 let pip_hovered = pip_card_rect
                     .zip(pointer_pos)
@@ -1493,7 +1573,7 @@ impl XaosApp {
 
                 let mut hovered_f64 = None;
                 if let Some(pos) = pointer_pos {
-                    if rect.contains(pos) && !pip_hovered {
+                    if free_rect.contains(pos) && !pip_hovered {
                         let (px, py) = overlay_ctx.logical_to_physical(pos.x, pos.y);
                         let (vx, vy) = self.session.viewport().pixel_offset(px, py, fb_w, fb_h);
                         let angle = self.session.state().filters.effective_rotation_rad();
@@ -1926,7 +2006,7 @@ impl XaosApp {
                 if !self.zen_mode && self.hud_visible {
                     hud_action = hud::show_telemetry_hud(
                         ctx,
-                        rect,
+                        free_rect,
                         &self.session,
                         &self.localizer,
                         &self.saved_formulas,
@@ -1937,7 +2017,7 @@ impl XaosApp {
                 // Auto-fading Zen Mode restore hint.
                 if self.zen_mode {
                     if let Some(until) = self.zen_hint_until {
-                        if !hud::paint_zen_hint(&painter, rect, until, &self.localizer) {
+                        if !hud::paint_zen_hint(&painter, free_rect, until, &self.localizer) {
                             self.zen_hint_until = None;
                         }
                     }
@@ -2213,6 +2293,10 @@ impl eframe::App for XaosApp {
             self.fullscreen = fullscreen;
         }
 
+        if self.ui_scale.sync(ctx, &mut self.user_config) {
+            self.settings_saver.changed();
+        }
+        set_transparency(ctx, self.theme, self.user_config.transparency);
         self.poll_render_worker(ctx);
         self.poll_native_menus(ctx);
         self.handle_dropped_files(ctx);
@@ -2229,11 +2313,12 @@ impl eframe::App for XaosApp {
             self.dispatch_command(&cmd, ctx, "Menu command error");
         }
 
-        self.render_inspector_sidebar(ui);
+        let canvas_area = ui.available_rect_before_wrap();
+        let (fb_size, main_canvas_rect, moved, interactive) = self.render_canvas_panel(ui, dt);
         if self.js_console.open {
             let logs = self.script_runtime.logs();
             let (submitted, clear_logs) =
-                self.js_console.show(ui, &logs, &self.localizer);
+                self.js_console.show(ui, canvas_area, &logs, &self.localizer);
             if clear_logs {
                 self.script_runtime.clear_logs();
             }
@@ -2246,7 +2331,11 @@ impl eframe::App for XaosApp {
                 );
             }
         }
-        let (fb_size, main_canvas_rect, moved, interactive) = self.render_canvas_panel(ui, dt);
+        let mut inspector_area = canvas_area;
+        if let Some(console) = self.js_console.rect() {
+            inspector_area.max.y = console.min.y.max(canvas_area.min.y);
+        }
+        self.render_inspector_sidebar(ui, inspector_area);
         if self.script_runtime.is_running() {
             let title = self
                 .script_runtime
@@ -2424,6 +2513,66 @@ mod tests {
     }
 
     #[test]
+    fn the_inspector_covers_the_canvas_without_moving_it() {
+        let ctx = egui::Context::default();
+        let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let mut inspector: Option<Rect> = None;
+        // Where the canvas is, and whether it has the pointer.
+        let mut frame = |open: bool, pointer: Pos2| {
+            let input = egui::RawInput {
+                screen_rect: Some(window),
+                events: vec![egui::Event::PointerMoved(pointer)],
+                ..Default::default()
+            };
+            let mut canvas = None;
+            crate::gui::test_frame(&ctx, input, |ui| {
+                let area = ui.available_rect_before_wrap();
+                egui::CentralPanel::default()
+                    .frame(Frame::NONE)
+                    .show(ui, |ui| {
+                        let rect = ui.max_rect();
+                        let id = Id::unique("test_canvas");
+                        let response = ui.interact(rect, id, Sense::click_and_drag());
+                        canvas = Some((rect, response.hovered()));
+                    });
+                inspector = open.then(|| {
+                    floating_inspector(ui, area, inspector, 25, |ui| {
+                        ui.label("Text");
+                    })
+                });
+            });
+            (canvas.unwrap(), inspector)
+        };
+        let (left, right) = (Pos2::new(100.0, 400.0), Pos2::new(700.0, 400.0));
+        frame(false, right);
+        let ((closed, hovered), _) = frame(false, right);
+        assert!(hovered);
+        for _ in 0..3 {
+            frame(true, right);
+        }
+        let ((open, hovered), rect) = frame(true, right);
+        assert_eq!(open, closed);
+        assert!(rect.unwrap().contains(right), "{rect:?}");
+        assert!(!hovered, "the canvas must not react under the Inspector");
+        frame(true, left);
+        let ((_, hovered), _) = frame(true, left);
+        assert!(hovered);
+    }
+
+    #[test]
+    fn the_picture_makes_room_for_the_inspector_only_if_told_to() {
+        let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let inspector = |left| Some(Rect::from_min_max(Pos2::new(left, 0.0), window.max));
+        assert_eq!(canvas_area(window, inspector(500.0), false), window);
+        assert_eq!(canvas_area(window, None, true), window);
+        let beside = canvas_area(window, inspector(500.0), true);
+        assert_eq!(beside, window.with_max_x(500.0));
+        // An Inspector as wide as the window leaves a strip.
+        let strip = canvas_area(window, inspector(0.0), true);
+        assert_eq!(strip.width(), 120.0);
+    }
+
+    #[test]
     fn copy_and_paste_with_shift_reach_the_coordinate_commands() {
         let command = egui::Modifiers {
             ctrl: true,
@@ -2584,6 +2733,71 @@ mod tests {
                     let width = ui.selectable_label(false, &label).rect.width();
                     assert!(width <= room, "{}: '{label}' takes {width}", info.code);
                 }
+            }
+        });
+    }
+
+    #[cfg(feature = "i18n")]
+    #[test]
+    fn the_color_tab_fits_into_the_inspector_as_it_opens() {
+        use crate::gui::inspector::color_editor::ColorEditorSection;
+        use crate::gui::registry::InspectorSection;
+        use xaos_core::palette::{InColorMode, OutColorMode};
+
+        let ctx = egui::Context::default();
+        let _ = install_fallback_fonts(&ctx);
+        let mut session = SessionController::new();
+        // The longest numbers and all pickers.
+        let mut spec = session.active_palette_spec().clone();
+        spec.lut_size = 1024;
+        session.set_custom_palette(spec);
+        session.set_out_color_mode(OutColorMode::TrueColor);
+        session.set_in_color_mode(InColorMode::TrueColor);
+        let room = INSPECTOR_WIDTH - 2.0 * f32::from(INSPECTOR_MARGIN);
+        for info in xaos_headless::i18n::SUPPORTED_LOCALES {
+            let localizer = Localizer::for_locale(info.code);
+            let mut section = ColorEditorSection::new();
+            crate::gui::test_frame(&ctx, egui::RawInput::default(), |ui| {
+                ui.set_max_width(room);
+                let shown = ui.scope(|ui| {
+                    let mut ui_ctx =
+                        InspectorUiContext::with_egui(InspectorTab::Color, &localizer, ui);
+                    section.show(&mut ui_ctx, &mut session);
+                });
+                let width = shown.response.rect.width();
+                assert!(width <= room + 0.5, "{}: takes {width} of {room}", info.code);
+            });
+        }
+    }
+
+    #[cfg(feature = "i18n")]
+    #[test]
+    fn the_tabs_take_two_lines_in_the_inspector_as_it_opens() {
+        let ctx = egui::Context::default();
+        let _ = install_fallback_fonts(&ctx);
+        crate::gui::test_frame(&ctx, egui::RawInput::default(), |ui| {
+            for info in xaos_headless::i18n::SUPPORTED_LOCALES {
+                let localizer = Localizer::for_locale(info.code);
+                let widths = InspectorTab::ALL.map(|tab| {
+                    let label = localizer.text_or(tab.title_key(), tab.default_title());
+                    ui.selectable_label(false, label).rect.width()
+                });
+                let lines = |room: f32| {
+                    let mut lines = 1;
+                    let mut x = 0.0;
+                    for width in widths {
+                        if x > 0.0 && x + width > room {
+                            lines += 1;
+                            x = 0.0;
+                        }
+                        x += width + 4.0;
+                    }
+                    lines
+                };
+                // The words of these languages are longer.
+                let most = if ["hy", "ru", "sr", "uk"].contains(&info.code) { 3 } else { 2 };
+                let room = INSPECTOR_WIDTH - 2.0 * f32::from(INSPECTOR_MARGIN);
+                assert!(lines(room) <= most, "{}: {widths:?}", info.code);
             }
         });
     }

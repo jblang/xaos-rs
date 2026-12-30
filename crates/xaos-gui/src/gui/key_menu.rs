@@ -395,11 +395,14 @@ impl KeyMenuPopup {
         let mut clicked = None;
         let title = page.title(localizer);
         let window = egui::Window::new(&title)
+            .title_bar(false)
             .id(egui::Id::unique("key_menu"))
             .collapsible(false)
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
+                ui.vertical_centered(|ui| ui.strong(&title));
+                ui.separator();
                 let height = (ctx.content_rect().height() - 80.0).max(120.0);
                 egui::ScrollArea::vertical()
                     .max_height(height)

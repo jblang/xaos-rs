@@ -18,7 +18,32 @@
 
 //! Dark-canvas-first studio theme with OS light/dark support.
 
-use egui::{Color32, CornerRadius, Stroke, Theme, Visuals};
+use egui::{Color32, CornerRadius, Id, Shadow, Stroke, Theme, Visuals};
+
+/// The fill of a surface over the picture. `transparency` is in percent.
+pub fn see_through(fill: Color32, transparency: u32) -> Color32 {
+    fill.gamma_multiply(1.0 - transparency.min(100) as f32 / 100.0)
+}
+
+fn transparency_id() -> Id {
+    Id::unique("ui_transparency")
+}
+
+/// Sets how much of the picture shows through everything that lies over it, in percent.
+pub fn set_transparency(ctx: &egui::Context, theme: StudioTheme, percent: u32) {
+    let last = ctx.data(|data| data.get_temp::<u32>(transparency_id()));
+    if last != Some(percent) {
+        ctx.data_mut(|data| data.insert_temp(transparency_id(), percent));
+        apply_studio_theme(ctx, theme);
+    }
+}
+
+/// The fill of a surface over the picture, with the transparency from the settings. Windows, menus
+/// and tooltips have it from the theme already.
+pub fn surface_fill(ctx: &egui::Context, fill: Color32) -> Color32 {
+    let percent = ctx.data(|data| data.get_temp(transparency_id()));
+    see_through(fill, percent.unwrap_or(0))
+}
 
 /// Theme mode for the studio chrome.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -57,7 +82,7 @@ pub fn apply_studio_theme(ctx: &egui::Context, theme: StudioTheme) {
         StudioTheme::System => !matches!(ctx.system_theme(), Some(Theme::Light)),
     };
 
-    let visuals = if is_dark {
+    let mut visuals = if is_dark {
         let mut v = Visuals::dark();
         v.panel_fill = Color32::from_rgb(20, 21, 25);
         v.window_fill = Color32::from_rgb(24, 26, 31);
@@ -83,5 +108,43 @@ pub fn apply_studio_theme(ctx: &egui::Context, theme: StudioTheme) {
         v
     };
 
+    let opaque = visuals.window_fill;
+    visuals.window_fill = surface_fill(ctx, opaque);
+    // This is also the title bar of a window.
+    let title = &mut visuals.widgets.open.weak_bg_fill;
+    *title = surface_fill(ctx, *title);
+    if visuals.window_fill != opaque {
+        // A shadow would show through and darken the window.
+        visuals.window_shadow = Shadow::NONE;
+        visuals.popup_shadow = Shadow::NONE;
+    }
+
     ctx.set_visuals(visuals);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_menus_and_other_surfaces_follow_the_transparency() {
+        let ctx = egui::Context::default();
+        let theme = StudioTheme::Dark;
+        let alphas = |percent| {
+            set_transparency(&ctx, theme, percent);
+            let visuals = ctx.global_style().visuals.clone();
+            [
+                visuals.window_fill,
+                visuals.widgets.open.weak_bg_fill,
+                surface_fill(&ctx, Color32::from_rgb(16, 18, 24)),
+            ]
+            .map(|fill| fill.a())
+        };
+        assert_eq!(alphas(0), [255; 3]);
+        assert!(alphas(80).iter().all(|alpha| (50..=52).contains(alpha)));
+        // The fill doesn't fade more with every change.
+        apply_studio_theme(&ctx, theme);
+        assert!(alphas(25).iter().all(|alpha| (190..=192).contains(alpha)));
+        assert_eq!(alphas(0), [255; 3]);
+    }
 }

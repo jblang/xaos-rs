@@ -408,7 +408,8 @@ impl ColorEditorSection {
                 spec.interior_rgb = intr;
                 modified = true;
             }
-            ui.add_space(8.0);
+        });
+        ui.horizontal(|ui| {
             ui.label(loc.text_or("color-density", "Density"));
             let mut lut_size = spec.lut_size as u32;
             let suffix = format!(" {}", loc.text_or("color-steps-unit", "steps"));
@@ -690,7 +691,7 @@ impl InspectorSection for ColorEditorSection {
                 }
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(loc.text_or("color-seed", "Seed"));
             ui.add(DragValue::new(&mut self.seed_draft).range(0..=u32::MAX));
             if ui
@@ -839,7 +840,7 @@ impl InspectorSection for ColorEditorSection {
 
         ui.add_space(4.0);
         let mut cycle_speed = session.state().palette.cycle_speed;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(loc.text_or("color-cycle-speed", "Cycle Speed"));
             if ui
                 .small_button(loc.text_or("color-reverse", "Reverse"))
@@ -866,7 +867,7 @@ impl InspectorSection for ColorEditorSection {
         ui.add_space(4.0);
         let pattern_len = session.active_palette().pattern_len() as f32;
         let mut phase = session.state().palette.phase;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(loc.text_or("color-phase-offset", "Phase Offset"));
             if ui.small_button("-8").clicked() {
                 session.shift_palette_steps(-8);

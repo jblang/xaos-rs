@@ -94,6 +94,44 @@ impl SettingsSaver {
     }
 }
 
+/// Keeps the scale of the GUI and the setting for it the same.
+#[derive(Debug)]
+pub struct UiScale {
+    /// The scale in percent that was last set or seen.
+    known: u32,
+}
+
+impl UiScale {
+    /// Starts with the scale from `config`.
+    pub fn new(ctx: &egui::Context, config: &UserConfig) -> Self {
+        // A browser has its own zoom with these keys.
+        #[cfg(target_arch = "wasm32")]
+        ctx.options_mut(|options| options.zoom_with_keyboard = false);
+        ctx.set_zoom_factor(config.ui_scale as f32 / 100.0);
+        Self {
+            known: config.ui_scale,
+        }
+    }
+
+    /// Applies a changed setting, but only after the mouse button is released: otherwise the
+    /// slider would move away under the mouse. If `egui` changed the scale, on Cmd/Ctrl with `+`,
+    /// `-` or `0`, the setting follows. Returns whether it did.
+    pub fn sync(&mut self, ctx: &egui::Context, config: &mut UserConfig) -> bool {
+        let shown = (ctx.zoom_factor() * 100.0).round() as u32;
+        let by_key = shown != self.known;
+        if by_key {
+            self.known = shown;
+            let (least, most) = UserConfig::UI_SCALE.into_inner();
+            config.ui_scale = shown.clamp(least, most);
+        }
+        if config.ui_scale != self.known && !ctx.input(|i| i.pointer.any_down()) {
+            self.known = config.ui_scale;
+            ctx.set_zoom_factor(config.ui_scale as f32 / 100.0);
+        }
+        by_key
+    }
+}
+
 /// A rate for zooms as a share of the display's rate, for example `1/2 · 37.5 FPS`.
 #[cfg(not(target_arch = "wasm32"))]
 fn zoom_rate_label(refreshes: u32, refresh: std::time::Duration) -> String {
@@ -258,6 +296,23 @@ impl SettingsTab {
             config.hide_messages = overlay_scene.hide_messages;
             out.changed = true;
         }
+        out.changed |= labeled_slider(
+            ui,
+            localizer.text_or("prefs-ui-scale", "UI scale"),
+            Slider::new(&mut config.ui_scale, UserConfig::UI_SCALE)
+                .suffix(" %")
+                // While somebody types 150, the 1 must not count.
+                .update_while_editing(false),
+        );
+        out.changed |= labeled_slider(
+            ui,
+            localizer.text_or("prefs-transparency", "Transparency"),
+            Slider::new(&mut config.transparency, UserConfig::TRANSPARENCY).suffix(" %"),
+        );
+        let transparent = localizer.text_or("prefs-transparent-inspector", "Transparent inspector");
+        out.changed |= ui
+            .checkbox(&mut config.transparent_inspector, transparent)
+            .changed();
 
         ui.add_space(8.0);
         ui.separator();
@@ -419,6 +474,57 @@ mod tests {
         assert_eq!(change(Err("full")), (None, true));
         assert_eq!(change(Ok(())), (None, false));
         assert_eq!(change(Err("full")), (Some("full".to_string()), true));
+    }
+
+    #[test]
+    fn the_ui_scale_follows_the_slider_on_release_and_the_keys_at_once() {
+        let ctx = egui::Context::default();
+        let mut config = UserConfig {
+            ui_scale: 120,
+            ..UserConfig::default()
+        };
+        let mut size = UiScale::new(&ctx, &config);
+        let mut frame = |config: &mut UserConfig, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut by_key = false;
+            crate::gui::test_frame(&ctx, input, |ui| by_key = size.sync(ui.ctx(), config));
+            (by_key, (ctx.zoom_factor() * 100.0).round() as u32)
+        };
+        let button = |pressed| egui::Event::PointerButton {
+            pos: egui::pos2(10.0, 10.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        assert_eq!(frame(&mut config, vec![]), (false, 120));
+
+        frame(&mut config, vec![button(true)]);
+        config.ui_scale = 173;
+        assert_eq!(frame(&mut config, vec![]), (false, 120));
+        frame(&mut config, vec![button(false)]);
+        assert_eq!(frame(&mut config, vec![]), (false, 173));
+
+        frame(&mut config, vec![key(egui::Key::Num0)]);
+        assert_eq!(frame(&mut config, vec![]), (true, 100));
+        assert_eq!(config.ui_scale, 100);
+
+        // The keys stop where the slider does.
+        for _ in 0..10 {
+            frame(&mut config, vec![key(egui::Key::Minus)]);
+            frame(&mut config, vec![]);
+        }
+        assert_eq!(frame(&mut config, vec![]), (false, 75));
+        assert_eq!(config.ui_scale, 75);
     }
 
     /// Shows the tab in one frame, after clicking at `click` if given.
