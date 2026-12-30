@@ -253,6 +253,8 @@ impl CanvasAction {
 pub struct CanvasTools {
     /// What the left and the right button do while they are held on the canvas.
     held_action: Option<CanvasAction>,
+    /// Which of the left, right and middle button were down when the window lost focus.
+    lost_buttons: [bool; 3],
     dragging_pan: bool,
     zoom_in_held: bool,
     zoom_out_held: bool,
@@ -400,6 +402,28 @@ impl CanvasTools {
                     Scroll::read(i),
                 )
             });
+
+        // A release over another window may never arrive, and `egui` forgets only keys by itself. So
+        // what is held ends when the window loses focus, and a button counts again when it is
+        // pressed or released.
+        let lost_window = ctx.input(|i| {
+            (i.events.iter()).any(|event| matches!(event, egui::Event::WindowFocused(false)))
+        });
+        if lost_window {
+            self.held_action = None;
+        }
+        let buttons = [
+            (&mut primary_pressed, &mut primary_down),
+            (&mut secondary_pressed, &mut secondary_down),
+            (&mut middle_pressed, &mut middle_down),
+        ];
+        for (lost, (pressed, down)) in self.lost_buttons.iter_mut().zip(buttons) {
+            *lost = *down && (lost_window || (*lost && !*pressed));
+            if *lost {
+                *pressed = false;
+                *down = false;
+            }
+        }
 
         // The keys and the buttons decide together, also when one of them changes during a hold.
         let before = self.held_action;
@@ -1171,6 +1195,36 @@ mod tests {
             let (with, without) = (ends_at(true, follow), ends_at(false, follow));
             let distance = (with.0 - without.0).hypot(with.1 - without.1);
             assert!(distance < 0.02, "follow: {follow}, {with:?} {without:?}");
+        }
+    }
+
+    #[test]
+    fn losing_the_window_ends_what_the_buttons_do() {
+        use egui::PointerButton::{Middle, Primary, Secondary};
+        for button in [Primary, Secondary, Middle] {
+            let mut studio = <(egui::Context, CanvasTools, SessionController)>::default();
+            frame_with(&mut studio, POINTER, &[]);
+            let start = frame_with(&mut studio, POINTER, &[]);
+            frame_with(&mut studio, POINTER, &[press(button, true)]);
+            for _ in 0..10 {
+                frame_with(&mut studio, POINTER, &[]);
+            }
+            // The release goes to another window and never arrives.
+            frame_with(&mut studio, POINTER, &[egui::Event::WindowFocused(false)]);
+            assert_eq!(studio.1.action(), None, "{button:?}");
+            for _ in 0..90 {
+                frame_with(&mut studio, POINTER, &[]);
+            }
+            let rested = frame_with(&mut studio, Pos2::new(700.0, 100.0), &[]);
+            let center = studio.2.viewport().center_x.to_f64();
+            assert_eq!(frame_with(&mut studio, POINTER, &[]), rested, "{button:?}");
+            assert_eq!(studio.2.viewport().center_x.to_f64(), center, "{button:?}");
+            assert!(!studio.1.is_animating(), "{button:?}");
+
+            // A new press works again.
+            frame_with(&mut studio, POINTER, &[egui::Event::WindowFocused(true)]);
+            frame_with(&mut studio, POINTER, &[press(Primary, false), press(Primary, true)]);
+            assert!(frame_with(&mut studio, POINTER, &[]) < rested, "{button:?}, from {start}");
         }
     }
 
