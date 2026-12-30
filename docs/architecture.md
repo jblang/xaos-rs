@@ -397,6 +397,8 @@ A picture that is slightly late waits for the next refresh of the display. If th
 - The preference **Zoom frame rate** (`zoom_refreshes`) sets for how many refreshes each picture stays at least, from 1 to 4. The rate can still fall below that in hard places, but never rises above it. A change takes effect with the next step of a zoom.
 - With the preference **Keep the processor awake while zooming** (`stay_awake`) and at least 4 threads, the render thread doesn't sleep between the frames of a zoom, until 60 ms after its last step or a little longer than the next one takes. Otherwise some processors take the pauses as a reason to lower their clock. It is on by default on Linux only.
 - Both preferences describe the computer and not the picture. So they are only in `UserConfig`, not in scenes, links or undo. The browser has neither.
+- Only a moving view waits for its turn. Color cycling at rest takes a step at each refresh and keeps its speed when frames are late.
+- After a change to a display with a lower refresh rate, pictures stay for fewer refreshes, so that none stays for more than about 50 ms.
 - Frames that go on with an unfinished picture at rest don't count. They calculate for up to 50 ms (`CONTINUED_SLICE`), because showing a large picture leaves most threads idle for 10 ms or more, and end early as soon as any request waits.
 
 ### Browser differences

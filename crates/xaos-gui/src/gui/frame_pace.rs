@@ -125,6 +125,11 @@ impl FramePace {
 
     /// Learns from a frame that took `total`. An `unfinished` one used all of its `budget`.
     pub fn record(&mut self, refresh: f64, total: f64, budget: f64, unfinished: bool) {
+        // After a change to a slower display, as many refreshes would take too long.
+        let most = ((LONGEST_INTERVAL / refresh) as u32).max(self.fewest);
+        if self.refreshes > most {
+            self.change_rate(most);
+        }
         // A finished frame may have used less than its budget, so its overhead is at least this.
         let overhead = (total - budget).max(0.0);
         if unfinished || overhead > self.overhead {
@@ -168,7 +173,10 @@ pub(super) struct StepClock {
     waited: f64,
     /// Time that earlier steps left out.
     behind: f64,
+    /// Whether the view moves. Only then does it matter how evenly pictures follow each other.
     moving: bool,
+    /// Whether anything goes on by itself, so that steps have to cover all the time.
+    running: bool,
     /// For how many refreshes each picture of a zoom should stay.
     stay: u32,
     /// For how many refreshes the current picture has stayed.
@@ -196,6 +204,7 @@ impl StepClock {
             waited: 0.0,
             behind: 0.0,
             moving: false,
+            running: false,
             stay: 1,
             shown_for: 0,
             missed: 0.0,
@@ -264,21 +273,24 @@ impl StepClock {
 
     /// How much time the next step covers, or `None` if the picture should stay longer than now.
     pub fn step_time(&self, refreshes: u32) -> Option<f64> {
+        // Nobody notices whether colors change evenly, so they don't wait for a slow zoom's rate.
+        let refreshes = if self.moving { refreshes } else { 1 };
         (self.ticks >= refreshes).then(|| {
-            if self.moving {
+            if self.running {
                 let due = self.behind + self.waited;
                 let usual = f64::from(refreshes) * self.refresh;
                 due.min(usual + (due - usual).max(0.0) * Self::CATCH_UP)
             } else {
-                // The time before a zoom begins isn't part of it.
+                // The time before something starts isn't part of it.
                 self.waited.min(Self::USUAL_REFRESH)
             }
         })
     }
 
-    /// Call after a step that covered `time`, with whether the view `moved`.
-    pub fn stepped(&mut self, moved: bool, time: f64) {
-        self.behind = if moved && self.moving {
+    /// Call after a step that covered `time`, with whether the view `moved` and whether effects
+    /// such as color cycling run.
+    pub fn stepped(&mut self, moved: bool, effects: bool, time: f64) {
+        self.behind = if (moved || effects) && self.running {
             (self.behind + self.waited - time).clamp(0.0, Self::LONGEST_BEHIND)
         } else {
             0.0
@@ -286,6 +298,7 @@ impl StepClock {
         self.ticks = 0;
         self.waited = 0.0;
         self.moving = moved;
+        self.running = moved || effects;
     }
 }
 
@@ -435,7 +448,7 @@ mod tests {
         let late_after = |every: usize, stay: u32| {
             let mut clock = StepClock::new();
             clock.set_stay(stay);
-            clock.stepped(true, REFRESH);
+            clock.stepped(true, false, REFRESH);
             (1..300).find(|tick| {
                 clock.tick(if tick % every == 0 { 2.0 } else { 1.0 } * REFRESH);
                 clock.take_display_late()
@@ -451,7 +464,7 @@ mod tests {
         let mut clock = StepClock::new();
         clock.set_stay(2);
         assert!(clock.may_show(), "nothing waits at rest");
-        clock.stepped(true, REFRESH);
+        clock.stepped(true, false, REFRESH);
         clock.shown();
         clock.tick(REFRESH);
         assert!(!clock.may_show());
@@ -459,7 +472,7 @@ mod tests {
         assert!(clock.may_show());
         clock.shown();
         // A missed refresh counts as well, also for the next step.
-        clock.stepped(true, REFRESH);
+        clock.stepped(true, false, REFRESH);
         clock.tick(2.0 * REFRESH);
         assert!(clock.may_show());
         assert!(clock.step_time(2).is_some());
@@ -473,7 +486,7 @@ mod tests {
                 clock.tick(REFRESH);
             }
             let time = clock.step_time(1).unwrap();
-            clock.stepped(true, time);
+            clock.stepped(true, false, time);
             time / REFRESH
         };
         assert!((0..5).all(|_| (step(1) - 1.0).abs() < 1e-6));
@@ -495,11 +508,48 @@ mod tests {
             (first - REFRESH).abs() < 1e-9,
             "the pause before doesn't count"
         );
-        clock.stepped(true, first);
+        clock.stepped(true, false, first);
         clock.tick(REFRESH * 1.1);
         assert_eq!(clock.step_time(2), None);
         clock.tick(REFRESH * 0.9);
         assert!((clock.step_time(2).unwrap() - 2.0 * REFRESH).abs() < 1e-9);
+    }
+
+    #[test]
+    fn colors_cycle_at_full_speed_after_a_slow_zoom() {
+        for refreshes in 1..=3 {
+            let mut clock = StepClock::new();
+            clock.set_stay(refreshes);
+            let mut covered = 0.0;
+            for tick in 0..300 {
+                clock.tick(REFRESH);
+                assert!(clock.may_show());
+                // The render thread is busy every third time.
+                if let Some(time) = clock.step_time(refreshes).filter(|_| tick % 3 != 0) {
+                    clock.stepped(false, true, time);
+                    covered += time;
+                }
+            }
+            let speed = covered / (300.0 * REFRESH);
+            assert!((speed - 1.0).abs() < 0.02, "{refreshes} refreshes: {speed}");
+        }
+    }
+
+    #[test]
+    fn a_slower_display_does_not_keep_pictures_for_too_long() {
+        let mut pace = FramePace::new();
+        let fast = 1.0 / 240.0;
+        for _ in 0..2_000 {
+            let budget = pace.budget(fast).as_secs_f64();
+            pace.record(fast, budget + 0.060, budget, true);
+        }
+        assert_eq!(pace.refreshes(), 12);
+        pace.record(REFRESH, 0.040, 0.02, true);
+        assert_eq!(pace.refreshes(), 3);
+        // Somebody may choose a rate that is lower still.
+        pace.set_fewest_refreshes(4);
+        pace.record(REFRESH, 0.040, 0.02, true);
+        assert_eq!(pace.refreshes(), 4);
     }
 
     #[test]

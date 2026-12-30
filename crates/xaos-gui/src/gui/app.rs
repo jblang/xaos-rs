@@ -1558,7 +1558,8 @@ impl XaosApp {
                     step_time,
                 );
                 if let Some(covered) = covered {
-                    self.step_clock.stepped(tool_res.moved, covered);
+                    let effects = self.session.effects_running();
+                    self.step_clock.stepped(tool_res.moved, effects, covered);
                 }
                 moved = tool_res.moved;
                 interactive = tool_res.interactive;
