@@ -227,7 +227,7 @@ The maintainer's wishlist in the [Developer's Guide](https://github.com/xaos-pro
 
 | Topic | Where it is |
 | --- | --- |
-| Smooth wheel zoom, bands that fill in from top to bottom, coarse first pictures, a test on Windows | The zoom refinements plan on the branch `zoom-refinements`. Zoltán tried the pushed branch on 2026-12-29 and is very happy with it |
+| Smooth wheel zoom, bands that fill in from top to bottom, coarse first pictures, a test on Windows | [Zoom refinements](complete/zoom-refinements.md). Zoltán tried the pushed branch on 2026-12-29 and is very happy with it |
 | Tutorials and more threads in the browser | [Browser plan](browser-platform.md#remaining-work), steps 2 and 4 |
 | Deep zoom for more formulas | [Perturbation for more formulas](perturbation-for-more-formulas.md) |
 | Translations, their format and tools | [Translation plan](translations.md) |

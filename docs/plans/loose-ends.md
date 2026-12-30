@@ -5,7 +5,7 @@
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md). Items 28–31 became the [zoom refinements](zoom-refinements.md), from which 32–34 came on 2026-12-28, and 35 and 36 with their review on 2026-12-29. 37–41 came the same day from the [repository review](complete/repository-review-and-next-steps.md#open-findings), and 42 from the zoom refinements.
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md). Items 28–31 became the [zoom refinements](complete/zoom-refinements.md), from which 32–34 came on 2026-12-28, and 35 and 36 with their review on 2026-12-29. 37–41 came the same day from the [repository review](complete/repository-review-and-next-steps.md#open-findings), and 42 from the zoom refinements.
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -47,6 +47,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [40](#40-some-speed-claims-have-no-recorded-run) | Some speed claims have no recorded run | Documentation | Read in the documents |
 | [41](#41-most-gui-interaction-has-no-automated-test) | Most GUI interaction has no automated test | Missing tests | Counted |
 | [42](#42-the-right-wheel-speed-differs-between-computers) | The right wheel speed differs between computers | Decision | Tried by the maintainer, cause unknown |
+| [43](#43-the-zoom-refinements-need-a-review-and-a-short-check) | The zoom refinements need a review and a short check | Manual check | Automated tests only |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -104,7 +105,7 @@ The notice (`prefs-load-failed-toast`) was machine-written in all 29 languages a
 At the baseline commit, all Linux, Windows and web jobs in [ci.yml](../../.github/workflows/ci.yml) [passed](https://github.com/jblang/xaos-rs/actions/runs/51253377843). Both macOS jobs were cancelled while waiting for a runner. `check` and `lint` pass on the maintainer's Mac.
 
 - **macOS has never run in CI.** Confirm it on a later run. If runners stay scarce, consider running macOS only on demand or on a schedule.
-- **The tests take too long** (the maintainer's idea, 2026-12-28, planned after the [zoom refinements](zoom-refinements.md)). Split them into a fast and a comprehensive set. Local checks run only the fast one. Pull requests run the comprehensive one on Linux and Windows, and the fast one on macOS, which has trouble getting a runner. First measure how the time divides between building and the slowest tests.
+- **The tests take too long** (the maintainer's idea, 2026-12-28, planned after the [zoom refinements](complete/zoom-refinements.md)). Split them into a fast and a comprehensive set. Local checks run only the fast one. Pull requests run the comprehensive one on Linux and Windows, and the fast one on macOS, which has trouble getting a runner. First measure how the time divides between building and the slowest tests.
 - **`./dev run` takes long to build** after a change (the maintainer wants to address it together with the faster tests). It shows Cargo's progress since 2026-12-28. Add a build profile for trying things out, without `lto` and with more `codegen-units` than the release build. Measure how much faster it builds and how much slower it zooms. Judge speed and smoothness only with the release build.
 - **Pushes to `main` queue behind each other.** `cancel-in-progress` applies only to pull requests, so one job waiting for a runner holds up the next push. Setting it to `true` lets a new push replace the older run.
 
@@ -244,7 +245,7 @@ Two tests in [tiled.rs](../../crates/xaos-headless/src/export/tiled.rs) (lines 5
 
 `NavigationSettings` (left-drag panning, fixed-step zoom and its factor) is part of `SessionState`, and position URLs don't contain it. Pasting a URL or opening a bookmark calls `restore_state_with_history` with a state decoded on top of `SessionState::default()` (`app.rs`, `bookmarks_section.rs` and `view_section.rs` in the desktop crate), so the preferences return to their defaults until the preferences dialog pushes the saved values again. Undo also restores old values of them, because `same_snapshot` compares them. Opening a XaoS file already works around this in `files.rs` (line 156).
 
-**Seen in the [review of the zoom refinements](zoom-refinements.md#code-review-before-merging), 2026-12-29:** turn on "Zoom follows the mouse wheel", zoom and undo. The preference is off again, while the settings file can still say that it is on. A test confirmed it.
+**Seen in the [review of the zoom refinements](complete/zoom-refinements.md#code-review-before-merging), 2026-12-29:** turn on "Zoom follows the mouse wheel", zoom and undo. The preference is off again, while the settings file can still say that it is on. A test confirmed it.
 
 **Suggested fix:** move `NavigationSettings` out of `SessionState` into the controller. Preferences are never part of a scene. Then remove the workaround in `files.rs`.
 
@@ -315,7 +316,7 @@ Opening a file is fine, because `show_position` stops the script first.
 
 ## 32. Some points stay inside although they escape
 
-When the [iteration limit at rest](zoom-refinements.md#the-iteration-limit-stays-too-low-at-rest) was measured, 322 points in 17 of 75 pictures were still drawn as inside, although they escape below the limit. The cause wasn't searched for. Detection of repeating orbits is a guess.
+When the [iteration limit at rest](complete/zoom-refinements.md#the-iteration-limit-stays-too-low-at-rest) was measured, 322 points in 17 of 75 pictures were still drawn as inside, although they escape below the limit. The cause wasn't searched for. Detection of repeating orbits is a guess.
 
 **First step:** list the points of one picture and evaluate them with cycle detection off.
 
@@ -335,7 +336,7 @@ A redraw that stops for a zoom loses what it calculated. In a slow view, the pic
 
 ## 35. The search for the iteration limit can flip and can't be stopped
 
-*From the [review of the zoom refinements](zoom-refinements.md#code-review-before-merging), 2026-12-29.*
+*From the [review of the zoom refinements](complete/zoom-refinements.md#code-review-before-merging), 2026-12-29.*
 
 **It flips:** in an almost black view, few points may escape, all of them late. `find_iteration_limit` in [zoom/mod.rs](../../crates/xaos-core/src/zoom/mod.rs) then halves the limit, because so few are late. Now everything is black, and one escaping point is enough to double it again. Repeated in a view that stood still, the search flipped in 87 of 2,800 views near places where bulbs touch, for example between 4,000 and 8,000. In the GUI it runs once per zoom by a factor of 1.25, so it can only flicker and waste work.
 
@@ -347,7 +348,7 @@ A redraw that stops for a zoom loses what it calculated. In a slow view, the pic
 
 ## 36. Zooms are slow on displays below 60 Hz
 
-*From the [review of the zoom refinements](zoom-refinements.md#code-review-before-merging), 2026-12-29.*
+*From the [review of the zoom refinements](complete/zoom-refinements.md#code-review-before-merging), 2026-12-29.*
 
 `StepClock` in [frame_pace.rs](../../crates/xaos-gui/src/gui/frame_pace.rs) never takes a refresh for longer than 1/60 s. With a simulated clock, a zoom at 50 Hz ran at 0.83 of its speed. If the interface draws at 30 Hz, as over some HDMI cables or perhaps a remote desktop, a slow zoom would show 10 pictures per second instead of 20, because the clock counts refreshes and not time.
 
@@ -385,7 +386,7 @@ The default speed test uses views of 800×600 pixels, and the full one adds two 
 
 ## 42. The right wheel speed differs between computers
 
-*From the [zoom refinements](zoom-refinements.md#11-the-scroll-wheel-zooms-in-jumps), 2026-12-29.*
+*From the [zoom refinements](complete/zoom-refinements.md#11-the-scroll-wheel-zooms-in-jumps), 2026-12-29.*
 
 With "Zoom follows the mouse wheel" on, the maintainer needs a different **Zoom per notch** on each computer:
 
@@ -405,3 +406,16 @@ With "Zoom follows the mouse wheel" on, the maintainer needs a different **Zoom 
 
 - What replaces the slider, if anything. The first plan was to detect the platform and keep only the choice between the two modes. That doesn't work if the mouse makes the difference. Another idea is one slider from tight to floaty in place of both settings.
 - Whether to save `wheel_step` only if it differs from the default. Today it is saved with every other preference, so a better default reaches nobody who has saved them, and a file copied from a Mac makes the wheel very slow elsewhere. That takes about 3 lines.
+
+## 43. The zoom refinements need a review and a short check
+
+*From the [zoom refinements](complete/zoom-refinements.md#open-work), 2026-12-29.* The maintainer merges first and fixes other problems as they come up.
+
+**Try in the GUI,** because the last fixes came after the tests on Windows and Linux:
+
+- Turn the wheel by one notch while holding a button to zoom. The zoom should go on following the mouse.
+- Switch color cycling on after a zoom in a slow place. The colors should move at their usual speed.
+- On Windows, hold the left button, press Alt+Tab, release the button over the other window and return. The zoom should have stopped, and the next left click should zoom.
+- On Windows, zoom with the wheel while "Zoom follows the mouse wheel" is off, and undo a whole zoom in one step. The maintainer finished testing on Windows, but whether that included these two isn't recorded.
+
+**Read:** the [five parts](complete/zoom-refinements.md#what-the-maintainer-reads-before-merging) picked for the maintainer, with the questions in the [learning plan](../learning-plan.md#reviewing-the-zoom-refinements). Parts 1 and 5 matter most.

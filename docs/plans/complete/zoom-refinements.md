@@ -1,9 +1,9 @@
 # Zoom refinements
 
 - **Date:** 2026-12-28
-- **Status:** Partially completed (the four reported problems are fixed on the branch `zoom-refinements`. The findings of the code review are fixed. [The maintainer's review and a short check](#open-work) remain)
+- **Status:** Completed (2026-12-29). The maintainer's review and a short check of the last fixes moved to [loose end 43](../loose-ends.md#43-the-zoom-refinements-need-a-review-and-a-short-check)
 - **Baseline commit:** `5fba696` on `main`
-- **Scope:** How the picture behaves while zooming and after it stops: whether it responds at once, which parts get sharp first, and whether it ends up complete. The speed of the formulas themselves is in the [formula refinements](formula-refinements.md).
+- **Scope:** How the picture behaves while zooming and after it stops: whether it responds at once, which parts get sharp first, and whether it ends up complete. The speed of the formulas themselves is in the [formula refinements](../formula-refinements.md).
 
 It started with a report by the co-maintainer that calculation stops before every detail is final. The first fixes led to further findings. They were loose ends 28–31 until this plan replaced them on 2026-12-28, together with the zoom work that other plans still had open.
 
@@ -25,7 +25,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 - **Follow the original XaoS when in doubt.** Its order of calculation and its treatment of copies turned out to matter. Record where this version differs on purpose.
 - **Measure the wait, not only the frame time.** Run `./dev bench zoom` before and after a change. When adding to it, include scrolling in bursts, which moves the view without waiting for frames, and a view deep enough for perturbation. Holding the button alone missed the worst lag.
 - **Test in release builds too.** One endless refinement showed only there.
-- **Speed:** the rules for measuring in the [formula refinements](formula-refinements.md#how-to-work-from-this-plan) apply.
+- **Speed:** the rules for measuring in the [formula refinements](../formula-refinements.md#how-to-work-from-this-plan) apply.
 
 ## Overview
 
@@ -37,11 +37,11 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [Unfinished pictures are stretched](#unfinished-pictures-are-stretched), and a cross at the cursor | Fixed, confirmed by the maintainer |
 | [1. The first deep picture can't be interrupted](#1-the-first-deep-picture-cant-be-interrupted) | Fixed on the desktop, confirmed by the maintainer |
 | [A picture at rest is redrawn forever](#a-picture-at-rest-is-redrawn-forever) | Fixed, found by the new benchmark |
-| [2. An interrupted redraw starts over](#2-an-interrupted-redraw-starts-over) | Moved to [loose end 34](loose-ends.md#34-an-interrupted-redraw-starts-over) |
-| [3. Antialiasing holds up a zoom in the browser](#3-antialiasing-holds-up-a-zoom-in-the-browser) | Moved to the [browser plan](browser-platform.md#zooming) |
-| [4. Some points stay inside although they escape](#4-some-points-stay-inside-although-they-escape) | Moved to [loose end 32](loose-ends.md#32-some-points-stay-inside-although-they-escape) |
+| [2. An interrupted redraw starts over](#2-an-interrupted-redraw-starts-over) | Moved to [loose end 34](../loose-ends.md#34-an-interrupted-redraw-starts-over) |
+| [3. Antialiasing holds up a zoom in the browser](#3-antialiasing-holds-up-a-zoom-in-the-browser) | Moved to the [browser plan](../browser-platform.md#zooming) |
+| [4. Some points stay inside although they escape](#4-some-points-stay-inside-although-they-escape) | Moved to [loose end 32](../loose-ends.md#32-some-points-stay-inside-although-they-escape) |
 | [5. Spikes when the iteration limit rises](#5-spikes-when-the-iteration-limit-rises) | Closed, no longer measured |
-| [6. Distance estimation is refined point by point](#6-distance-estimation-is-refined-point-by-point) | Moved to [loose end 33](loose-ends.md#33-distance-estimation-is-refined-point-by-point) |
+| [6. Distance estimation is refined point by point](#6-distance-estimation-is-refined-point-by-point) | Moved to [loose end 33](../loose-ends.md#33-distance-estimation-is-refined-point-by-point) |
 | [7. Cycle detection next to a waiting point](#7-cycle-detection-next-to-a-waiting-point) | Dropped, it gains nothing |
 | [8. Keep or remove dynamic resolution](#8-keep-or-remove-dynamic-resolution) | Removed |
 | [9. Benchmarks for zooming](#9-benchmarks-for-zooming) | Done, the two extra workloads are dropped |
@@ -73,12 +73,12 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [4. A turn of the wheel stops steering](#finding-4-a-turn-of-the-wheel-stops-steering) | Bug, new | Fixed in `034c241` |
 | [5. Colors cycle slowly after a heavy zoom](#finding-5-colors-cycle-slowly-after-a-heavy-zoom) | Bug, new | Fixed in `4f77ebd` |
 | [6. A zoom goes on after the window loses focus](#finding-6-a-zoom-goes-on-after-the-window-loses-focus) | Bug, mostly older | Fixed in `7f33919`, check on Windows |
-| [7. The temporary wheel setting is saved](#finding-7-the-temporary-wheel-setting-is-saved) | Decision | Moved to [loose end 42](loose-ends.md#42-the-right-wheel-speed-differs-between-computers) |
+| [7. The temporary wheel setting is saved](#finding-7-the-temporary-wheel-setting-is-saved) | Decision | Moved to [loose end 42](../loose-ends.md#42-the-right-wheel-speed-differs-between-computers) |
 | [8. A mark hidden in sample data](#finding-8-a-mark-hidden-in-sample-data) | Decision | Made explicit in `f22954c`, at no cost |
 
 ### Finding 1: A picture can be redrawn forever after leaving perturbation
 
-**Where:** `render_frame_cancellable` and `has_pending_work` in [zoom/mod.rs](../../crates/xaos-core/src/zoom/mod.rs), and [cooperative.rs](../../crates/xaos-core/src/zoom/cooperative.rs).
+**Where:** `render_frame_cancellable` and `has_pending_work` in [zoom/mod.rs](../../../crates/xaos-core/src/zoom/mod.rs), and [cooperative.rs](../../../crates/xaos-core/src/zoom/cooperative.rs).
 
 **Problem:** the engine collects a finished reference orbit, and clears `prev_ref_exhausted` and `prev_orbit_degraded`, only while a view uses perturbation. If a zoom out crosses into plain `f64` while an orbit is still being calculated, nobody collects it. The engine then reports work forever. By reading the code, the processor stays busy and antialiasing never starts. In the browser, the whole picture may be drawn again each time.
 
@@ -88,7 +88,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 ### Finding 2: Three outside colorings mix two iteration limits
 
-**Where:** `update_max_iterations_smooth` in [zoom/mod.rs](../../crates/xaos-core/src/zoom/mod.rs), and `smooth_log_position` and `is_reflected` in [transfer.rs](../../crates/xaos-core/src/palette/transfer.rs).
+**Where:** `update_max_iterations_smooth` in [zoom/mod.rs](../../../crates/xaos-core/src/zoom/mod.rs), and `smooth_log_position` and `is_reflected` in [transfer.rs](../../../crates/xaos-core/src/palette/transfer.rs).
 
 **Problem:** `SmoothLog`, `BinaryDecomposition` and `Biomorphs` calculate colors from the limit. When it rises, points outside keep their old color, while new ones get another. This stays at rest. An export that finds another limit than the screen would also have other colors. This is [item 18](#18-inside-colors-mixed-two-iteration-limits) again, for the outside.
 
@@ -98,7 +98,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 ### Finding 3: Undo takes a change with the zoom
 
-**Where:** `step_frame` and `update_open_gesture` in [session.rs](../../crates/xaos-core/src/nav/session.rs).
+**Where:** `step_frame` and `update_open_gesture` in [session.rs](../../../crates/xaos-core/src/nav/session.rs).
 
 **Problem:** since [item 12](#12-a-zoom-takes-two-undo-steps), a zoom's undo step stays open while it coasts, for up to about 0.7 s. Each frame stores the whole state in it. Some settings close the step first, but others don't. So change the iterations, a filter or the color cycling right after a zoom, and one undo takes back both. 18 commands do this.
 
@@ -108,7 +108,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 ### Finding 4: A turn of the wheel stops steering
 
-**Where:** the call of `step_frame` at the end of `handle_input` in [tools.rs](../../crates/xaos-gui/src/gui/tools.rs).
+**Where:** the call of `step_frame` at the end of `handle_input` in [tools.rs](../../../crates/xaos-gui/src/gui/tools.rs).
 
 **Problem:** the place where the wheel last turned goes before the pointer, also while a button is held. One accidental notch during a zoom, and the zoom ignores the mouse until the button is pressed again. A wheel that spins freely makes that likely.
 
@@ -118,7 +118,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 ### Finding 5: Colors cycle slowly after a heavy zoom
 
-**Where:** `StepClock` and `FramePace` in [frame_pace.rs](../../crates/xaos-gui/src/gui/frame_pace.rs), and their use in [app.rs](../../crates/xaos-gui/src/gui/app.rs).
+**Where:** `StepClock` and `FramePace` in [frame_pace.rs](../../../crates/xaos-gui/src/gui/frame_pace.rs), and their use in [app.rs](../../../crates/xaos-gui/src/gui/app.rs).
 
 **Problem:** a zoom may settle for a new picture at every second or third refresh. Color cycling then takes steps at that rate too, but each one covers only 1/60 s, because the clock counts only a moving view as motion. By reading the code, nothing raises the rate again until the next lighter zoom.
 
@@ -130,7 +130,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 ### Finding 6: A zoom goes on after the window loses focus
 
-**Where:** `handle_input` in [tools.rs](../../crates/xaos-gui/src/gui/tools.rs).
+**Where:** `handle_input` in [tools.rs](../../../crates/xaos-gui/src/gui/tools.rs).
 
 **Problem:** if the release of a button never arrives, the action goes on. `egui` forgets keys when the window loses focus, but not buttons. By reading `winit`, that can happen on Windows with Alt+Tab.
 
@@ -144,11 +144,11 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 `wheel_step` is written to `config.toml` with every other preference, even if nobody touched it, and its default depends on the platform. So a better default won't reach anyone who has saved preferences, and a file copied from a Mac makes the wheel very slow on Windows. Unknown keys are ignored, so removing it later is harmless.
 
-**Decided by the maintainer after testing on Windows, 2026-12-29:** the slider stays for now. The rest moved to [loose end 42](loose-ends.md#42-the-right-wheel-speed-differs-between-computers).
+**Decided by the maintainer after testing on Windows, 2026-12-29:** the slider stays for now. The rest moved to [loose end 42](../loose-ends.md#42-the-right-wheel-speed-differs-between-computers).
 
 ### Finding 8: A mark hidden in sample data
 
-`FractalSample` has no field for "still to be checked". A `smooth_frac` outside 0 to 1 means it (`is_unchecked` in [palette/mod.rs](../../crates/xaos-core/src/palette/mod.rs)). It keeps a sample at 8 bytes and moves along with it in a zoom. But the compiler can't remind a reader of the rule, and a kernel that returned 1.0 or more would keep the refinement running forever.
+`FractalSample` has no field for "still to be checked". A `smooth_frac` outside 0 to 1 means it (`is_unchecked` in [palette/mod.rs](../../../crates/xaos-core/src/palette/mod.rs)). It keeps a sample at 8 bytes and moves along with it in a zoom. But the compiler can't remind a reader of the rule, and a kernel that returned 1.0 or more would keep the refinement running forever.
 
 The review found no reader that goes wrong: palettes, filters, antialiasing, autopilot, boundary tracing, keyframes and exports are fine. About 33,700 random shallow sequences of zooms and interruptions left no mark behind.
 
@@ -166,14 +166,14 @@ A `bool` field or an `enum` would have taken 12 bytes for each point, and a sepa
 
 ### Moved to other plans
 
-- [Loose end 35](loose-ends.md#35-the-search-for-the-iteration-limit-can-flip-and-cant-be-stopped): the search for the limit can flip between two values and can't be stopped.
-- [Loose end 36](loose-ends.md#36-zooms-are-slow-on-displays-below-60-hz): zooms are slow on displays below 60 Hz.
-- [Loose end 21](loose-ends.md#21-loading-a-url-resets-the-navigation-preferences): undo also reverts the wheel preferences.
-- [Formula refinements](formula-refinements.md#fragile-spots-in-user-formula-orbits): an interrupted orbit of a user formula keeps old tables.
+- [Loose end 35](../loose-ends.md#35-the-search-for-the-iteration-limit-can-flip-and-cant-be-stopped): the search for the limit can flip between two values and can't be stopped.
+- [Loose end 36](../loose-ends.md#36-zooms-are-slow-on-displays-below-60-hz): zooms are slow on displays below 60 Hz.
+- [Loose end 21](../loose-ends.md#21-loading-a-url-resets-the-navigation-preferences): undo also reverts the wheel preferences.
+- [Formula refinements](../formula-refinements.md#fragile-spots-in-user-formula-orbits): an interrupted orbit of a user formula keeps old tables.
 
 ### What the maintainer reads before merging
 
-The maintainer's review of these parts decides whether the branch is merged. All five need only [lessons 1–4](../learning-plan.md#lessons), and each is short. The [learning plan](../learning-plan.md#reviewing-the-zoom-refinements) has the places, questions and experiments.
+The maintainer decided on 2026-12-29 to merge first, so this review comes [afterwards](../loose-ends.md#43-the-zoom-refinements-need-a-review-and-a-short-check). All five need only [lessons 1–4](../../learning-plan.md#lessons), and each is short. The [learning plan](../../learning-plan.md#reviewing-the-zoom-refinements) has the places, questions and experiments.
 
 | Part | After lesson | Why the maintainer should judge it | Approved | Comments |
 | --- | --- | --- | --- | --- |
@@ -189,24 +189,15 @@ If time gets short, 1 and 5 matter most: they are the decisions about design and
 
 ## Open work
 
-**Decided by the maintainer, 2026-12-29:** merge now and fix other problems as they come up. What follows no longer holds up the merge.
+**Decided by the maintainer, 2026-12-29:** merge now and fix other problems as they come up. The maintainer's review and a short check of the last fixes moved to [loose end 43](../loose-ends.md#43-the-zoom-refinements-need-a-review-and-a-short-check).
 
-**Left before this plan can close:**
+**Done 2026-12-29:** the [review findings](#code-review-before-merging), the removal of [dynamic resolution](#8-keep-or-remove-dynamic-resolution), and the browser build. `./dev web-check` and `./dev web-build` pass with all of it (7,570,908 bytes, 2,539,758 with gzip). The wheel slider stays for now ([loose end 42](../loose-ends.md#42-the-right-wheel-speed-differs-between-computers)).
 
-1. **The maintainer's review** of [five parts](#what-the-maintainer-reads-before-merging).
-2. **Try the fixes briefly,** because they came after the tests on Windows and Linux:
-   - Turn the wheel by one notch while holding a button to zoom. The zoom should go on following the mouse.
-   - Switch color cycling on after a zoom in a slow place. The colors should move at their usual speed.
-   - On Windows, release a held button in another window, as described under [finding 6](#finding-6-a-zoom-goes-on-after-the-window-loses-focus).
-3. **Windows:** the maintainer finished testing on Windows and Linux on 2026-12-29. Not recorded is whether that included the wheel in XaoS's way, with "Zoom follows the mouse wheel" off (item 11), and one undo per zoom (item 12).
-
-**Done 2026-12-29:** the [review findings](#code-review-before-merging), the removal of [dynamic resolution](#8-keep-or-remove-dynamic-resolution), and the browser build. `./dev web-check` and `./dev web-build` pass with all of it (7,570,908 bytes, 2,539,758 with gzip). The wheel slider stays for now ([loose end 42](loose-ends.md#42-the-right-wheel-speed-differs-between-computers)).
-
-**Approved by the co-maintainer, 2026-12-29:** see [item 10](#10-check-on-linux). **Checked in the browser by the maintainer, 2026-12-28:** it runs pretty well for a single thread and no worse than before, but struggles a lot in the place of item 17. Builds and measurements ran on the same computer for part of that time, so it may have looked slower than it is. That isn't a blocker. What is left there moved to the [browser plan](browser-platform.md#zooming).
+**Approved by the co-maintainer, 2026-12-29:** see [item 10](#10-check-on-linux). **Checked in the browser by the maintainer, 2026-12-28:** it runs pretty well for a single thread and no worse than before, but struggles a lot in the place of item 17. Builds and measurements ran on the same computer for part of that time, so it may have looked slower than it is. That isn't a blocker. What is left there moved to the [browser plan](../browser-platform.md#zooming).
 
 ### 1. The first deep picture can't be interrupted
 
-**Fixed 2026-12-28 on the desktop.** The maintainer tried it in the GUI and found it much better. `a_first_picture_that_gives_way_is_replaced_by_a_coarse_one` in [zoom/tests.rs](../../crates/xaos-core/src/zoom/tests.rs) covers it.
+**Fixed 2026-12-28 on the desktop.** The maintainer tried it in the GUI and found it much better. `a_first_picture_that_gives_way_is_replaced_by_a_coarse_one` in [zoom/tests.rs](../../../crates/xaos-core/src/zoom/tests.rs) covers it.
 
 **Problem:** after a jump to a deep view, by opening a scene or entering coordinates, a zoom had to wait for the first picture, because there was no older one to zoom from.
 
@@ -230,19 +221,19 @@ The last row is the worst case: a large solid area, which tracing skips. Appeari
 
 ### 2. An interrupted redraw starts over
 
-Moved to [loose end 34](loose-ends.md#34-an-interrupted-redraw-starts-over) on 2026-12-28.
+Moved to [loose end 34](../loose-ends.md#34-an-interrupted-redraw-starts-over) on 2026-12-28.
 
 ### 3. Antialiasing holds up a zoom in the browser
 
-Moved to the [browser plan](browser-platform.md#zooming) on 2026-12-28.
+Moved to the [browser plan](../browser-platform.md#zooming) on 2026-12-28.
 
 ### 4. Some points stay inside although they escape
 
-Moved to [loose end 32](loose-ends.md#32-some-points-stay-inside-although-they-escape) on 2026-12-28.
+Moved to [loose end 32](../loose-ends.md#32-some-points-stay-inside-although-they-escape) on 2026-12-28.
 
 ### 5. Spikes when the iteration limit rises
 
-*From the [HiDPI performance plan](complete/perturbation-and-hidpi-performance.md#quadratic-skips-2026-12-23).* The largest spikes of a deep zoom were frames where the limit rises by 25%. At `2.9e-33` the whole screen was inside color, so all 1.6 million points were calculated again (179 ms after the quadratic skips, without a frame budget).
+*From the [HiDPI performance plan](perturbation-and-hidpi-performance.md#quadratic-skips-2026-12-23).* The largest spikes of a deep zoom were frames where the limit rises by 25%. At `2.9e-33` the whole screen was inside color, so all 1.6 million points were calculated again (179 ms after the quadratic skips, without a frame budget).
 
 **First step:** measure again with the GUI's budgets. Refinement has worked in slices of 10 ms at rest since `47f1325`, so this may be gone.
 
@@ -250,15 +241,15 @@ Moved to [loose end 32](loose-ends.md#32-some-points-stay-inside-although-they-e
 
 ### 6. Distance estimation is refined point by point
 
-Moved to [loose end 33](loose-ends.md#33-distance-estimation-is-refined-point-by-point) on 2026-12-28.
+Moved to [loose end 33](../loose-ends.md#33-distance-estimation-is-refined-point-by-point) on 2026-12-28.
 
 ### 7. Cycle detection next to a waiting point
 
-*From the [review of the formula branch](complete/user-formula-compiler.md#review-before-merging). Line numbers refer to commit `bcad8e7`.*
+*From the [review of the formula branch](user-formula-compiler.md#review-before-merging). Line numbers refer to commit `bcad8e7`.*
 
 **Grade:** reported. Reasoned from the code, not measured.
 
-**Where:** [zoom/rows.rs](../../crates/xaos-core/src/zoom/rows.rs) (lines 196 to 205) and [zoom/cols.rs](../../crates/xaos-core/src/zoom/cols.rs) (lines 239 to 248).
+**Where:** [zoom/rows.rs](../../../crates/xaos-core/src/zoom/rows.rs) (lines 196 to 205) and [zoom/cols.rs](../../../crates/xaos-core/src/zoom/cols.rs) (lines 239 to 248).
 
 A new point is tested for cycles only if a neighbor is inside the set, because only points inside repeat. One of those neighbors is the previous point of the same row or column. Points are collected in two batches, one evaluated with cycle detection (`peri`) and one without (`batch`). Since the branch, a previous point that is still waiting in either batch counts as "not known to be inside".
 
@@ -270,11 +261,11 @@ Which points get detection now also depends on how full the batches are, so on t
 
 ### 8. Keep or remove dynamic resolution
 
-**Removed 2026-12-29,** as the maintainer decided that day. What went, what still opens and the measurements are in [item 7 of the UI refinements](ui-refinements.md#7-remove-dynamic-resolution), and the reasons in the [browser plan](browser-platform.md#dynamic-resolution-was-removed).
+**Removed 2026-12-29,** as the maintainer decided that day. What went, what still opens and the measurements are in [item 7 of the UI refinements](../ui-refinements.md#7-remove-dynamic-resolution), and the reasons in the [browser plan](../browser-platform.md#dynamic-resolution-was-removed).
 
 ### 9. Benchmarks for zooming
 
-`./dev bench zoom` runs [zoom_lag.rs](../../crates/xaos-gui/src/gui/zoom_lag.rs), which drives the GUI's render worker. It reports the longest wait for a new picture in several deep zooms, the time until the picture is sharp, and the size of unfinished blocks at the cursor and overall. It takes about a minute. Before 2026-12-28, the numbers under [Finished](#finished) came from temporary programs.
+`./dev bench zoom` runs [zoom_lag.rs](../../../crates/xaos-gui/src/gui/zoom_lag.rs), which drives the GUI's render worker. It reports the longest wait for a new picture in several deep zooms, the time until the picture is sharp, and the size of unfinished blocks at the cursor and overall. It takes about a minute. Before 2026-12-28, the numbers under [Finished](#finished) came from temporary programs.
 
 **Dropped 2026-12-28:** two more workloads for `--speedtest-full`. `./dev bench zoom` covers deep zooms at this size, and what they feel like says more than the average frame.
 
@@ -284,7 +275,7 @@ On the computer that showed the first problem, open `0Rfel1` and `Mand9`, zoom i
 
 **Reported 2026-12-28:** the co-maintainer compiled the pushed code. It is much better, and the computation seems to finish after zooming in. During the zoom, something is still missing compared with XaoS. A video is to follow. The branch was shared after `f9caee5` was pushed, so the tested code should include the order of importance from `06068b7`. The cause is still to be found.
 
-**2026-12-28:** the maintainer tried `1c531fa`, with items 13 and 15–18, on a Fedora computer with a Core i5-8400 and explored many different areas. Overall it runs great: a smooth experience on a fairly slow and old computer, without having to think about iterations. Chaotic areas are kind of slow, "but not that bad". Nothing was measured. The [x86-64 plan](x86-64-performance.md) is about the speed of the calculation, which limits those areas. The co-maintainer hasn't tried it yet.
+**2026-12-28:** the maintainer tried `1c531fa`, with items 13 and 15–18, on a Fedora computer with a Core i5-8400 and explored many different areas. Overall it runs great: a smooth experience on a fairly slow and old computer, without having to think about iterations. Chaotic areas are kind of slow, "but not that bad". Nothing was measured. The [x86-64 plan](../x86-64-performance.md) is about the speed of the calculation, which limits those areas. The co-maintainer hasn't tried it yet.
 
 **Approved 2026-12-29:** the co-maintainer tried the pushed branch on Linux, zoomed into the Mandelbrot set until the end at about `2.5e-250`, and wrote that the current version "looks really great" and that they are very happy with it. The day before, they had found that the wheel (item 11) behaves very similarly to the left button. They didn't mention the bands (item 13) again, so that they no longer fill in from the top is confirmed only by the maintainer. The bugs found in the [code review](#code-review-before-merging) came later and were fixed the same day.
 
@@ -294,7 +285,7 @@ On the computer that showed the first problem, open `0Rfel1` and `Mand9`, zoom i
 
 **Evidence:** the first 27 s are zoomed with the scroll wheel, in steps of 5.8% (a factor of 0.942). Several steps come within about 0.1 s, followed by a pause of about 0.3 s. The view stands still 85% of that time. The last 9 s contain long smooth zooms of 0.7–3.1 s, as with a held button.
 
-**Cause:** `CanvasTools` in [tools.rs](../../crates/xaos-gui/src/gui/tools.rs) applies each notch of the wheel at once. In XaoS, the wheel acts like a held mouse button until 1 s after the last notch (`mouseButtons` and `wheelEvent` in `src/ui/mainwindow.cpp`), so the picture glides and the pauses between turns of the wheel disappear.
+**Cause:** `CanvasTools` in [tools.rs](../../../crates/xaos-gui/src/gui/tools.rs) applies each notch of the wheel at once. In XaoS, the wheel acts like a held mouse button until 1 s after the last notch (`mouseButtons` and `wheelEvent` in `src/ui/mainwindow.cpp`), so the picture glides and the pauses between turns of the wheel disappear.
 
 **Changed 2026-12-28 in `b43d699`:** notches of a wheel now drive the zoom of a held button until 1 s after the last one, so they speed up and slow down as in XaoS. A click, turning back or leaving the canvas ends it sooner. Trackpads send many small steps in points and still move the view directly. `a_wheel_zooms_smoothly_and_a_trackpad_directly` repeats the pattern of the recording: no frame changes the view by more than 1%, and there is no gap.
 
@@ -304,7 +295,7 @@ On the computer that showed the first problem, open `0Rfel1` and `Mand9`, zoom i
 
 **Tried by the maintainer on the Mac:** the controls feel good. Linux is next.
 
-**Decided by the maintainer:** the slider is temporary. It helps to find a good value for each platform. Then remove it and `wheel_step`, detect the platform, and keep only the choice between the two modes, smooth or notched. **Put off 2026-12-29:** the slider stays for now, see [loose end 42](loose-ends.md#42-the-right-wheel-speed-differs-between-computers).
+**Decided by the maintainer:** the slider is temporary. It helps to find a good value for each platform. Then remove it and `wheel_step`, detect the platform, and keep only the choice between the two modes, smooth or notched. **Put off 2026-12-29:** the slider stays for now, see [loose end 42](../loose-ends.md#42-the-right-wheel-speed-differs-between-computers).
 
 | Platform | Default | Evidence |
 | --- | --- | --- |
@@ -332,7 +323,7 @@ On the computer that showed the first problem, open `0Rfel1` and `Mand9`, zoom i
 
 **Reported 2026-12-28** by the co-maintainer, who finds it distracting. It may be what was missing for them during a zoom (items 10 and 11), but that isn't confirmed.
 
-**Cause:** when the automatic iteration limit rises, `refine_interior_pixels` in [refine.rs](../../crates/xaos-core/src/zoom/refine.rs) calculates every inside point again, row by row from the top, for about 10 ms per frame. Boundary tracing isn't involved. The [fix for the limit at rest](#the-iteration-limit-stays-too-low-at-rest) made it more common, because the limit now also rises when a zoom stops. XaoS has no example to follow, because its limit doesn't change by itself.
+**Cause:** when the automatic iteration limit rises, `refine_interior_pixels` in [refine.rs](../../../crates/xaos-core/src/zoom/refine.rs) calculates every inside point again, row by row from the top, for about 10 ms per frame. Boundary tracing isn't involved. The [fix for the limit at rest](#the-iteration-limit-stays-too-low-at-rest) made it more common, because the limit now also rises when a zoom stops. XaoS has no example to follow, because its limit doesn't change by itself.
 
 **Measured** with a temporary test on the maintainer's Mac at 2560×1600, raising the limit by 24% to its target. "From the edge" counts what is left if a point is calculated only when a neighbor is outside the set, and then its neighbors in turn.
 
@@ -354,7 +345,7 @@ Seven other places with an edge took 4–38 ms in all, and the edge led to at le
 
 The co-maintainer's computer is probably slower, so it should be worse there. A solution has to be compared with these numbers.
 
-**Changed 2026-12-28:** the refinement now [starts where the change is most visible](../algorithms.md#time-sliced-interior-refinement): a coarse grid with a preview, then the edge of the inside area, then finer grids in a scattered order. Calculating outward from the cursor was considered. It would still have spent most of its time on points that don't change, and a front would have remained.
+**Changed 2026-12-28:** the refinement now [starts where the change is most visible](../../algorithms.md#time-sliced-interior-refinement): a coarse grid with a preview, then the edge of the inside area, then finer grids in a scattered order. Calculating outward from the cursor was considered. It would still have spent most of its time on points that don't change, and a front would have remained.
 
 **Measured** in the same way, for a rise by 24%. "Shown" is when 90% of the changed points are no longer black, some of them as a coarse preview.
 
@@ -387,7 +378,7 @@ The complete pass takes 11–15% longer, which was worth it. In the replay of th
 
 **Cause, found the same day:** new lines before the first reused one were spaced from the position of the first line, not from one step before it. If a first step calculated only every eighth line, the ones before it ended up to a pixel off, and later frames reused them. The other edge was right. XaoS's `newpositions` does the same, but there it shows only in motion.
 
-**Fixed** in `interpolate_fresh_coords` in [zoom/dp.rs](../../crates/xaos-core/src/zoom/dp.rs), a deliberate difference from XaoS. In the reproduction, all lines are now in place, and 8 instead of 118 pixels differ, from rounding. `a_picture_that_starts_with_few_lines_ends_with_all_in_place` always failed before.
+**Fixed** in `interpolate_fresh_coords` in [zoom/dp.rs](../../../crates/xaos-core/src/zoom/dp.rs), a deliberate difference from XaoS. In the reproduction, all lines are now in place, and 8 instead of 118 pixels differ, from rounding. `a_picture_that_starts_with_few_lines_ends_with_all_in_place` always failed before.
 
 ### 15. The automatic limit is often too low
 
@@ -403,7 +394,7 @@ The complete pass takes 11–15% longer, which was worth it. In the replay of th
 
 **Rejected: a steeper formula**, 250 instead of 40 per doubling of the depth. It still missed the seahorse valley and gave deep places far more than they need. The maintainer tried it and found that pictures take longer to sharpen. Most of that turned out to be item 16.
 
-**Changed 2026-12-28:** the formula is only the start, in steps of 1.5. Then the limit [follows the picture](../algorithms.md#adaptive-iteration-scaling), on the screen and in exports. The manual limit goes up to 2,000,000. The automatic one still ends at 50,000.
+**Changed 2026-12-28:** the formula is only the start, in steps of 1.5. Then the limit [follows the picture](../../algorithms.md#adaptive-iteration-scaling), on the screen and in exports. The manual limit goes up to 2,000,000. The automatic one still ends at 50,000.
 
 **Measured** on the maintainer's Mac:
 
@@ -411,7 +402,7 @@ The complete pass takes 11–15% longer, which was worth it. In the replay of th
 - In the replay of the recording at 2560×1600, the limit rose 4 times instead of 47, and a fill was running for 12.1 instead of 23.7 of the 39 s. The longest fill got longer, 8.4 instead of 5.0 s, because the last limit is 12,000. That is mostly time for points that stay black, since a fill starts with what changes.
 - Two thresholds, 2% for a rise and 0.5% for a fall, are first guesses.
 
-`the_automatic_limit_follows_the_picture`, `an_automatic_limit_rises_to_what_the_picture_needs` and the unit test in [limit.rs](../../crates/xaos-core/src/zoom/limit.rs) cover it.
+`the_automatic_limit_follows_the_picture`, `an_automatic_limit_rises_to_what_the_picture_needs` and the unit test in [limit.rs](../../../crates/xaos-core/src/zoom/limit.rs) cover it.
 
 **User formulas, same day:** a temporary test zoomed into six views of five user formulas at 2560×1600 on the Mac, with twice the speed of a held button, before and after items 13–18. They stay responsive but get coarser, because the higher limits show more detail:
 
@@ -436,7 +427,7 @@ The complete pass takes 11–15% longer, which was worth it. In the replay of th
 
 **Changed:** the rule that user formulas already had now holds for the built-in ones too, except in Julia mode. A redraw needs a point that never escapes, or one that takes four times as long as the reference. The deep place is sharp after 1.3–1.6 s with any limit. In `./dev bench zoom`, a deep zoom is sharp 0.05–1.5 s after short pauses, 0.15 s after long ones and 0.24–0.28 s after zooming out (two runs), instead of 4.7, 5.1 and 5.6 s. `points_that_live_a_little_longer_than_the_reference_cause_no_redraw` covers it.
 
-**Not covered:** Burning Ship and `Mbar` follow the new rule as well. Their redraws were compared with exact arithmetic [earlier](loose-ends.md#9-settled-retries-trace-formulas-that-boundary-tracing-excludes), in 13 views and with the same result, but not again now.
+**Not covered:** Burning Ship and `Mbar` follow the new rule as well. Their redraws were compared with exact arithmetic [earlier](../loose-ends.md#9-settled-retries-trace-formulas-that-boundary-tracing-excludes), in 13 views and with the same result, but not again now.
 
 ### 17. Black areas wait until the zoom has caught up
 
@@ -446,7 +437,7 @@ The complete pass takes 11–15% longer, which was worth it. In the replay of th
 
 **The place is expensive:** the high limit is needed. With 1,500 iterations 77% of the picture is black, with 12,000 30%, and with 48,000 3%. A point outside then takes 9,100 iterations on average.
 
-**Changed:** a frame that can't finish its lines now gives a [third of its time](../algorithms.md#time-sliced-interior-refinement) to the refinement.
+**Changed:** a frame that can't finish its lines now gives a [third of its time](../../algorithms.md#time-sliced-interior-refinement) to the refinement.
 
 **Measured** with a temporary test on the maintainer's Mac at 2560×1600, zooming in from the home view with the budgets of the GUI. "Black" is the share of the picture that is black but shouldn't be. The fast zoom has 4 times the speed of a held button.
 
@@ -476,7 +467,7 @@ With batches of a fixed size, the held zoom had only 2.3% black, but its frames 
 
 **First attempt, replaced the same day:** with these modes the limit depended only on the depth, stayed the same during a zoom, and changed at rest together with the whole picture. It worked, but needed special cases in the renderer, the engine and the export.
 
-**Changed**, as the maintainer proposed: these modes [switch the automatic limit off](../algorithms.md#adaptive-iteration-scaling). The session replaces it with a fixed one, which the Inspector shows as Manual, and `+` and `-` change it. The special cases are gone. A deep zoom now needs a higher limit by hand.
+**Changed**, as the maintainer proposed: these modes [switch the automatic limit off](../../algorithms.md#adaptive-iteration-scaling). The session replaces it with a fixed one, which the Inspector shows as Manual, and `+` and `-` change it. The special cases are gone. A deep zoom now needs a higher limit by hand.
 
 `inside_coloring_fixes_the_automatic_limit` covers it. The new tooltip was translated without a check by native speakers.
 
@@ -493,7 +484,7 @@ With batches of a fixed size, the held zoom had only 2.3% black, but its frames 
 - Zooming out at a high limit ignored the deadline. The two outermost rows were calculated first, by a single thread, and then at least 8 lines at once. At a limit of 50,000 a frame took about 100 ms.
 - An unfinished frame was continued at once, so the next step of the zoom had to wait.
 
-**Changed:** [frame pacing](../architecture.md#frame-pacing) fits the deadline to the display and changes the rate with hysteresis. Steps cover the time that passed. With a deadline, the outermost lines have no pass of their own, both edges come first in the queue, and slow lines are calculated in smaller groups.
+**Changed:** [frame pacing](../../architecture.md#frame-pacing) fits the deadline to the display and changes the rate with hysteresis. Steps cover the time that passed. With a deadline, the outermost lines have no pass of their own, both edges come first in the queue, and slow lines are calculated in smaller groups.
 
 **Measured** in single runs. "Changes" tells how often per second a picture stayed longer or shorter than the one before:
 
@@ -505,7 +496,7 @@ With batches of a fixed size, the held zoom had only 2.3% black, but its frames 
 
 Half the time per frame costs little detail, because there are more frames. The largest difference was at the place of item 17 zooming in, where blocks are 1.46 pixels wide on average instead of 1.31. Near the cursor nothing changed.
 
-`./dev bench zoom` now reports both numbers. The tests in [frame_pace.rs](../../crates/xaos-gui/src/gui/frame_pace.rs), `a_zoom_keeps_its_speed_at_a_lower_frame_rate` and `both_edges_come_first_if_new_parts_appear_there` cover the change.
+`./dev bench zoom` now reports both numbers. The tests in [frame_pace.rs](../../../crates/xaos-gui/src/gui/frame_pace.rs), `a_zoom_keeps_its_speed_at_a_lower_frame_rate` and `both_edges_come_first_if_new_parts_appear_there` cover the change.
 
 **Left open:** the simulation leaves out the graphics card and most of the interface. Steps of a trackpad or wheel aren't held back to a lower rate, so there the rate could still change if frames need more than one refresh. The place of item 17 still switches between 60 and 30 pictures per second now and then.
 
@@ -526,7 +517,7 @@ The zoom was still jerky now and then at `-0.7362420518579317 -0.167282062929314
 
 - Whenever the view had shrunk to 0.6 of its size, about once per second, the engine copied all samples for a keyframe. At 4K that took 22 ms. Zooms never use these copies, only large jumps do, so they are now made at rest.
 - After such a hitch, one step covered all the lost time, which looked like a surge. Now the next steps share it.
-- The rate fell after a few frames that were 0.2 ms late, and rose again after a second. The maintainer asked for 60 pictures per second as long as possible, and then for 30 until 60 is reliable. [Frame pacing](../architecture.md#frame-pacing) has the new rules.
+- The rate fell after a few frames that were 0.2 ms late, and rose again after a second. The maintainer asked for 60 pictures per second as long as possible, and then for 30 until 60 is reliable. [Frame pacing](../../architecture.md#frame-pacing) has the new rules.
 - One thread filled the gaps of unfinished frames, which took 3.2 ms in dense places. Now all threads do it, in 0.8 ms.
 
 | Zoom in there from a span of 0.05, 18 s at 3840×2123 | Before | After (three runs) |
@@ -599,7 +590,7 @@ The clock stayed at 2.8 GHz in the second run of the first row. In the place of 
 - **Showing a picture takes longer than one refresh at this size.** At one picture per refresh, the interface missed 55% of the refreshes that followed a new picture. `FramePace` didn't notice and kept that rate for over 5 s. At two refreshes per picture, it missed 2–3%.
 - **Pictures appeared as soon as they were ready.** At two refreshes per picture, frames took 14–15 ms, about one refresh of 13.3 ms. So pictures stayed for 1, 2 or 3 refreshes at random.
 
-**Changed:** the render thread stays awake during a zoom on Linux, refreshes that are missed too often lower the rate, and pictures that are ready early wait for their turn. [Frame pacing](../architecture.md#frame-pacing) has the rules, and the tests in [frame_pace.rs](../../crates/xaos-gui/src/gui/frame_pace.rs) cover the last two.
+**Changed:** the render thread stays awake during a zoom on Linux, refreshes that are missed too often lower the rate, and pictures that are ready early wait for their turn. [Frame pacing](../../architecture.md#frame-pacing) has the rules, and the tests in [frame_pace.rs](../../../crates/xaos-gui/src/gui/frame_pace.rs) cover the last two.
 
 **Measured with all three changes,** in the real app, maximized, zooming by itself for 11 s:
 
@@ -645,10 +636,10 @@ The interface no longer missed a refresh after a new picture, so uploads fit int
 1. Record the processor, graphics card, display resolution and refresh rate, kind of session and commit.
 2. The maintainer holds a zoom at the usual window size and then in a window of about a quarter of that area, in an easy place and in that of item 17. If only the small window is smooth, it is a matter of speed. If both are equally jerky in an easy place, suspect the desktop.
 3. Run `./dev bench zoom` with nothing else running. It leaves out the graphics card and most of the interface. If it is steady while the app is jerky, the cause is in one of those.
-4. If that doesn't settle it, trace the real app. If phases 1 and 2 of [performance telemetry](performance-telemetry.md#implementation-phases) are done, use `--trace`. Otherwise use temporary code, which isn't committed:
+4. If that doesn't settle it, trace the real app. If phases 1 and 2 of [performance telemetry](../performance-telemetry.md#implementation-phases) are done, use `--trace`. Otherwise use temporary code, which isn't committed:
    - Let the app zoom by itself from 2.5 s after the start and close after about 17 s. Tell the maintainer before a window opens. `--goto RE IM SPAN` chooses the place.
-   - In [app.rs](../../crates/xaos-gui/src/gui/app.rs), print for each frame of the interface the time since the last one, the time in `poll_render_worker`, `cpu_usage` from `eframe`, and whether a new picture arrived. For each step of the zoom, print the time that it covers.
-   - In [render_native.rs](../../crates/xaos-gui/src/gui/render_native.rs), print what goes into `pace.record` and the resulting `refreshes`.
+   - In [app.rs](../../../crates/xaos-gui/src/gui/app.rs), print for each frame of the interface the time since the last one, the time in `poll_render_worker`, `cpu_usage` from `eframe`, and whether a new picture arrived. For each step of the zoom, print the time that it covers.
+   - In [render_native.rs](../../../crates/xaos-gui/src/gui/render_native.rs), print what goes into `pace.record` and the resulting `refreshes`.
    - Compare the refreshes between pictures with the target. If pictures are late although the frames were on time, the render thread isn't the cause.
 
 **Possible fixes, depending on the cause:**
@@ -693,7 +684,7 @@ This benchmark opens no window, needs no administrator rights and takes about 45
 
 "Late" are pictures that stayed for more refreshes than the target. The maintainer watched each run, and also zoomed by hand, because the script doesn't test the mouse.
 
-**If the rate falls without need,** print when `FramePace::display_is_late` is called. `TOO_MANY_MISSED` and `TRUST_DISPLAY_FOR` in [frame_pace.rs](../../crates/xaos-gui/src/gui/frame_pace.rs) set how easily it falls and for how long.
+**If the rate falls without need,** print when `FramePace::display_is_late` is called. `TOO_MANY_MISSED` and `TRUST_DISPLAY_FOR` in [frame_pace.rs](../../../crates/xaos-gui/src/gui/frame_pace.rs) set how easily it falls and for how long.
 
 **Step 4: record the results** in this table, with the date and commit, and what the maintainer saw in step 3. Put the table from the script and the computer from step 1 below it, as for the MacBook Air.
 
@@ -756,7 +747,7 @@ This benchmark opens no window, needs no administrator rights and takes about 45
 - A change takes effect in the next frame. With fewer than 4 threads, the checkbox is disabled.
 - `./dev bench clock` still compares both ways, whatever the setting is.
 - **Tried by the maintainer on the Linux computer, 2026-12-29,** both ways at 1×: zooms may have been slightly better with it, but not enough to be sure. It stays for now, because it does no harm. The gain measured in [item 20](#20-zooms-are-jerky-on-an-older-linux-computer) was larger, but from before the other two changes to the frame pacing, and the drop of the clock comes and goes.
-- [Frame pacing](../architecture.md#frame-pacing) and the [user guide](../user-guide.md#bookmarks-and-preferences) describe it. It moves along when the dialog becomes a [tab](ui-refinements.md#3-settings-are-in-three-places).
+- [Frame pacing](../../architecture.md#frame-pacing) and the [user guide](../../user-guide.md#bookmarks-and-preferences) describe it. It moves along when the dialog becomes a [tab](../ui-refinements.md#3-settings-are-in-three-places).
 
 **Browser build:** the change touched a function that only the browser uses. `./dev web-check` passed on the MacBook Air on 2026-12-29, at `315919c`.
 
@@ -764,7 +755,7 @@ This benchmark opens no window, needs no administrator rights and takes about 45
 
 **Built 2026-12-29.** This was an idea in the UI refinements plan, meant for later. The maintainer moved it here.
 
-**Problem:** when a computer can't keep up, [frame pacing](../architecture.md#frame-pacing) lowers the rate of a zoom. The maintainer finds each change jarring and would like none at all. On their older Linux computer they saw no difference between about 37 and over 50 pictures per second ([item 20](#20-zooms-are-jerky-on-an-older-linux-computer)). On Windows at 4K, the hitches in the place of item 17 came at the change from 60 to 30 ([item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows)).
+**Problem:** when a computer can't keep up, [frame pacing](../../architecture.md#frame-pacing) lowers the rate of a zoom. The maintainer finds each change jarring and would like none at all. On their older Linux computer they saw no difference between about 37 and over 50 pictures per second ([item 20](#20-zooms-are-jerky-on-an-older-linux-computer)). On Windows at 4K, the hitches in the place of item 17 came at the change from 60 to 30 ([item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows)).
 
 **Changed:** the slider "Zoom frame rate" in the preferences offers 1/4, 1/3, 1/2 and 1× the rate of the display, as the maintainer asked. It shows the resulting rate, for example "1/2 · 37.5 FPS" at 75 Hz. A zoom starts at the chosen rate and never goes above it. The default is 1×.
 
@@ -782,7 +773,7 @@ This benchmark opens no window, needs no administrator rights and takes about 45
 
 At 1×, the rate had fallen to 30 in the place of item 17 in all four runs, with 4 to 7 late pictures each.
 
-**Tests:** `the_rate_never_rises_above_the_chosen_one` in [frame_pace.rs](../../crates/xaos-gui/src/gui/frame_pace.rs), `a_zoom_uses_the_chosen_rate_at_once` in [render_thread.rs](../../crates/xaos-gui/src/gui/render_thread.rs), and the labels in [prefs_dialog.rs](../../crates/xaos-gui/src/gui/prefs_dialog.rs).
+**Tests:** `the_rate_never_rises_above_the_chosen_one` in [frame_pace.rs](../../../crates/xaos-gui/src/gui/frame_pace.rs), `a_zoom_uses_the_chosen_rate_at_once` in [render_thread.rs](../../../crates/xaos-gui/src/gui/render_thread.rs), and the labels in [prefs_dialog.rs](../../../crates/xaos-gui/src/gui/prefs_dialog.rs).
 
 **Tried by the maintainer on Windows, 2026-12-29:** both preferences look good.
 
@@ -792,13 +783,13 @@ At 1×, the rate had fallen to 30 in the place of item 17 in all four runs, with
 
 These touch zooming but belong where they are:
 
-- **Speed in the browser, its threads and its pixel density:** the [browser plan](browser-platform.md#remaining-work).
-- **Colors of `Magnet` that depend on the iteration limit:** [loose end 23](loose-ends.md#23-magnets-colors-depend-on-the-iteration-limit). It is about the formula's numbering, but shows while zooming.
-- **The pointer ignores the pseudo-3D tilt**, so a zoom may aim at the wrong point: [loose end 22](loose-ends.md#22-the-pointer-ignores-the-pseudo-3d-tilt).
-- **Fast zooms into user formulas fall behind:** a known limit in the [formula plan](complete/user-formula-compiler.md). The comparison of the two deep-zoom engines is in the [confidence plan](user-formula-deep-zoom-confidence.md#one-deep-zoom-engine-or-two).
-- **Whether a reuse window of 2 pixels and adaptive guessing beat XaoS's values:** the [complexity register](../complexity-register.md).
-- **Zooming on the graphics card:** the [GPU plan](gpu-compute-backend.md).
-- **Pinching to zoom:** the [mobile plan](mobile-touch-platform.md).
+- **Speed in the browser, its threads and its pixel density:** the [browser plan](../browser-platform.md#remaining-work).
+- **Colors of `Magnet` that depend on the iteration limit:** [loose end 23](../loose-ends.md#23-magnets-colors-depend-on-the-iteration-limit). It is about the formula's numbering, but shows while zooming.
+- **The pointer ignores the pseudo-3D tilt**, so a zoom may aim at the wrong point: [loose end 22](../loose-ends.md#22-the-pointer-ignores-the-pseudo-3d-tilt).
+- **Fast zooms into user formulas fall behind:** a known limit in the [formula plan](user-formula-compiler.md). The comparison of the two deep-zoom engines is in the [confidence plan](../user-formula-deep-zoom-confidence.md#one-deep-zoom-engine-or-two).
+- **Whether a reuse window of 2 pixels and adaptive guessing beat XaoS's values:** the [complexity register](../../complexity-register.md).
+- **Zooming on the graphics card:** the [GPU plan](../gpu-compute-backend.md).
+- **Pinching to zoom:** the [mobile plan](../mobile-touch-platform.md).
 
 ## Finished
 
@@ -806,7 +797,7 @@ These touch zooming but belong where they are:
 
 **Commit:** `8173d82`
 
-**Fixed 2026-12-28.** `plan_axis_approximation` in [zoom/dp.rs](../../crates/xaos-core/src/zoom/dp.rs) reuses only one of several old lines with the same coordinate. `planning_reuses_only_one_of_several_lines_at_the_same_place` and `a_zoom_with_interrupted_frames_settles_without_copied_lines` failed before the change and pass after it.
+**Fixed 2026-12-28.** `plan_axis_approximation` in [zoom/dp.rs](../../../crates/xaos-core/src/zoom/dp.rs) reuses only one of several old lines with the same coordinate. `planning_reuses_only_one_of_several_lines_at_the_same_place` and `a_zoom_with_interrupted_frames_settles_without_copied_lines` failed before the change and pass after it.
 
 **Reported:** the co-maintainer saw on Linux that calculation stops before every detail is final, for example in the `0Rfel1` and `Mand9` scenes. The maintainer couldn't reproduce it on a Mac. In the co-maintainer's screenshot, 47 of 889 neighboring pairs of columns and 9 of 267 pairs of rows in the picture are identical.
 
@@ -822,7 +813,7 @@ These touch zooming but belong where they are:
 
 **Commit:** `47f1325`, corrected in `119b499`
 
-**Fixed 2026-12-28.** In [render_thread.rs](../../crates/xaos-gui/src/gui/render_thread.rs), a frame at rest raises the automatic limit to its target. `a_picture_at_rest_reaches_the_automatic_iteration_limit` failed before the change and passes after it. It covers the desktop and browser render paths, with and without perturbation.
+**Fixed 2026-12-28.** In [render_thread.rs](../../../crates/xaos-gui/src/gui/render_thread.rs), a frame at rest raises the automatic limit to its target. `a_picture_at_rest_reaches_the_automatic_iteration_limit` failed before the change and passes after it. It covers the desktop and browser render paths, with and without perturbation.
 
 **Problem:** while zooming, the automatic limit only rises once it is more than 25% too low. The settled pass used the same margin, so the picture kept the old limit and drew some points as inside that escape later. Opening the same view again showed them. Scenes with their own limit, such as `0Rfel1` and `Mand9`, aren't affected.
 
@@ -836,7 +827,7 @@ These touch zooming but belong where they are:
 
 **Commit:** `b2a40a6`
 
-**Fixed 2026-12-28.** On the desktop, a zoom step now stops a settled pass that redraws the whole picture or antialiases it. `a_redraw_that_gives_way_keeps_the_old_picture` in [zoom/tests.rs](../../crates/xaos-core/src/zoom/tests.rs) and `a_zoom_step_stops_antialiasing_but_not_the_calculation` in [render_thread.rs](../../crates/xaos-gui/src/gui/render_thread.rs) cover it.
+**Fixed 2026-12-28.** On the desktop, a zoom step now stops a settled pass that redraws the whole picture or antialiases it. `a_redraw_that_gives_way_keeps_the_old_picture` in [zoom/tests.rs](../../../crates/xaos-core/src/zoom/tests.rs) and `a_zoom_step_stops_antialiasing_but_not_the_calculation` in [render_thread.rs](../../../crates/xaos-gui/src/gui/render_thread.rs) cover it.
 
 **Reported:** the maintainer saw the zoom level change while the picture stood still, once a zoom was deep enough for perturbation, for example at -0.6621139213014425546826073, -0.3493092222267224621657082 with a span of 3.07e-17.
 
@@ -852,13 +843,13 @@ These touch zooming but belong where they are:
 
 **Commits:** `23e0017`, and `06068b7` for the follow-up
 
-**Fixed 2026-12-28.** With a deadline, `calculate_interleaved` in [zoom/scheduler.rs](../../crates/xaos-core/src/zoom/scheduler.rs) takes turns between small groups of rows and columns. The next group comes from the direction with the larger share left.
+**Fixed 2026-12-28.** With a deadline, `calculate_interleaved` in [zoom/scheduler.rs](../../../crates/xaos-core/src/zoom/scheduler.rs) takes turns between small groups of rows and columns. The next group comes from the direction with the larger share left.
 
 **Problem:** the maintainer saw the pixels of unfinished pictures stretched horizontally. Each pass calculated all its rows before its columns, so the time often ran out before the columns. With auxiliary coloring, all rows of the picture came first.
 
 **Measured:** in interrupted zooms, unfinished blocks were up to 2.3 times as wide as high before the change, and 1.0 times after it.
 
-**Follow-up, same day:** the maintainer then saw a cross of bigger pixels at the cursor. All lines were worth the same, but gaps at the cursor stay there while others leave the picture. Frames with a deadline now use [XaoS's order](../algorithms.md#importance-order-in-frames-with-a-deadline), which closes gaps at the cursor first. The maintainer confirmed in the GUI that it looks right.
+**Follow-up, same day:** the maintainer then saw a cross of bigger pixels at the cursor. All lines were worth the same, but gaps at the cursor stay there while others leave the picture. Frames with a deadline now use [XaoS's order](../../algorithms.md#importance-order-in-frames-with-a-deadline), which closes gaps at the cursor first. The maintainer confirmed in the GUI that it looks right.
 
 **Measured:** zooms of 60 frames at 1600×1000 pixels in Seahorse Valley and `Mand9`, with budgets of 1 and 4 ms, with and without auxiliary coloring. Zooming in, blocks within 40 pixels of the cursor's row and column were up to 2.3 pixels wide on average before the follow-up, and 1.0 after it. In the whole picture, their average size was at most 2.0 by 2.2 pixels.
 
@@ -868,7 +859,7 @@ These touch zooming but belong where they are:
 
 **Commit:** `138827c`
 
-**Fixed 2026-12-28.** `a_view_without_a_long_enough_orbit_is_not_redrawn_forever` in [zoom/tests.rs](../../crates/xaos-core/src/zoom/tests.rs) covers the desktop and browser paths.
+**Fixed 2026-12-28.** `a_view_without_a_long_enough_orbit_is_not_redrawn_forever` in [zoom/tests.rs](../../../crates/xaos-core/src/zoom/tests.rs) covers the desktop and browser paths.
 
 **Found by:** the first run of `./dev bench zoom`, which waited in vain for a finished picture.
 

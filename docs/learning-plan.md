@@ -184,7 +184,7 @@ The path of a held mouse button, on the desktop:
 
 **Break it:** delete the `TooDeep` arm in `Display`. The compiler reports E0004 and names the missing case.
 
-**Then review:** [parts 2 to 5](#reviewing-the-zoom-refinements) of the zoom refinements: what buttons and keys do, frame pacing, undo while a zoom coasts, and lines at the edge. After these, the branch can be merged.
+**Then review:** [parts 2 to 5](#reviewing-the-zoom-refinements) of the zoom refinements: what buttons and keys do, frame pacing, undo while a zoom coasts, and lines at the edge.
 
 ### Lesson 5: Collections and errors
 
@@ -470,7 +470,7 @@ The branch `zoom-refinements` changes how zooming feels. Reviewing it like a pul
 - **A measurement in place of a formula:** the iteration limit now comes from testing points of the picture (`48bce31`).
 - **A mark hidden in sample data:** a `smooth_frac` outside 0 to 1 means "still to be checked" (`d02c2af`). That keeps samples small, but every reader of the field had to know the rule. Since `f22954c`, the field is private to the palette module, so the compiler helps everywhere else. Question this one most.
 
-**Parts 1–5 come before the merge.** They need only lessons 1–4. Enter the result in the [zoom plan](plans/zoom-refinements.md#what-the-maintainer-reads-before-merging), which also has the findings of an earlier review. The ones in parts 3 and 4 are fixed (`4f77ebd` and `1e40a5a`), so read each fix with its test and ask whether you would have found the bug. Parts 6–9 can follow after the merge, with their lessons.
+**Start with parts 1–5.** They need only lessons 1–4. The maintainer decided on 2026-12-29 to merge first and review afterwards. Enter the result in the [zoom plan](plans/complete/zoom-refinements.md#what-the-maintainer-reads-before-merging), which also has the findings of an earlier review. The ones in parts 3 and 4 are fixed (`4f77ebd` and `1e40a5a`), so read each fix with its test and ask whether you would have found the bug. Parts 6–9 follow with their lessons.
 
 | Part | After | Look at | Questions for the review |
 | --- | --- | --- | --- |

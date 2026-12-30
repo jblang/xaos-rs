@@ -16,23 +16,22 @@ The maintainer chose the first three and their order. Everything after them is r
 | --- | --- | --- | --- | --- | --- |
 | 4 | [Supply chain](supply-chain-and-dependencies.md#implementation-phases): supply chain phases 1, 3 and 4 | 3 | 1 | 3.0 | Reports problems in outside crates by itself. Dropping GTK and upgrading `egui` are done |
 | 5 | [Minibrot finder](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 1 | 4 | 2 | 2.0 | One click centers the nearest minibrot, which is tedious by hand. Reuses the orbit worker |
-| 6 | [Other loose ends](loose-ends.md): 3–6, 13–15, 21–24, 27, 32–36 and 42 | 2 | 1 | 2.0 | Formatting, CI, manual checks, untranslated messages, a tutorial addition, palette files and small differences from XaoS |
+| 6 | [Other loose ends](loose-ends.md): 3–6, 13–15, 21–24, 27, 32–36, 42 and 43 | 2 | 1 | 2.0 | Formatting, CI, manual checks, untranslated messages, a tutorial addition, palette files and small differences from XaoS |
 | 7 | [Touch and small screens](mobile-touch-platform.md#implementation-phases): mobile phases 1–3 | 5 | 3 | 1.7 | Makes the finished browser GUI usable on phones without an app store |
-| 8 | [Zoom refinements](zoom-refinements.md#open-work): the open work | 3 | 2 | 1.5 | Only the maintainer's review and a short check of the last fixes are left |
-| 9 | [Frame traces](performance-telemetry.md#implementation-phases): telemetry phases 1–2 | 3 | 2 | 1.5 | Shows why a picture came late. Helps with the jerky zooms on Linux and replaces temporary prints |
-| 10 | [External rays](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 2 | 3 | 2 | 1.5 | Strong teaching tool. Draws through the existing overlays |
-| 11 | [Embeddable canvas](embeddable-canvas.md#implementation-phases): canvas phases 1–4 | 4 | 3 | 1.3 | Lets any web page show and control XaoS, up to a complete web interface |
-| 12 | [Playground and richer PNGs](webgpu-playground-and-executable-pngs.md#phased-implementation-roadmap): playground phases 1, 2 and 4 | 4 | 3 | 1.3 | Embeds, a live script editor, and scripts and formulas inside PNGs. Scenes in PNGs already work on desktop |
-| 13 | [Fast zoom videos](log-polar-cinema-and-timeline.md#phased-implementation-roadmap): cinema phases 1–2 | 4 | 3 | 1.3 | Reuses samples across frames, so long deep-zoom videos should render much faster |
-| 14 | [GPU rendering](gpu-compute-backend.md#phased-implementation-roadmap-and-effort-estimates): GPU phases 1–2 | 4 | 4 | 1.0 | Helps high iteration counts and large images most. Ordinary CPU zooming is already fast |
-| 15 | [Orbit sound and tutorials](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phases 3–4 | 2 | 2 | 1.0 | Fun and educational, but few sessions would use it |
-| 16 | [Metrics dashboard](performance-telemetry.md#implementation-phases): telemetry phases 3–4 | 1 | 1 | 1.0 | Mostly for fun. Prometheus and Grafana show the internals over a whole session. Needs telemetry phases 1–2 |
-| 17 | [Timeline editor](log-polar-cinema-and-timeline.md#phased-implementation-roadmap): cinema phases 3–4 | 3 | 4 | 0.8 | Editing scripts from a timeline without losing hand-written code is the hard part |
-| 18 | [Browser GPU rendering](webgpu-playground-and-executable-pngs.md#phased-implementation-roadmap): playground phase 3 | 3 | 4 | 0.8 | Needs GPU phases 1–2 |
-| 19 | [Native Android app](mobile-touch-platform.md#implementation-phases): mobile phase 4 | 2 | 3 | 0.7 | The browser version covers most of the need after phases 1–3 |
-| 20 | [Full GPU coverage](gpu-compute-backend.md#phased-implementation-roadmap-and-effort-estimates): GPU phases 3–4 | 3 | 5 | 0.6 | Every formula, coloring mode and filter has to be written again and kept matching the CPU |
-| 21 | [Compiled deep zoom](autodiff-perturbation-compiler.md#phased-implementation-roadmap): autodiff phase 4 | 2 | 4 | 0.5 | Only speeds up autodiff phases 1–3. Needs the GPU backend for shaders |
-| 22 | [Community hub](community-hub.md) | 2 | 4 | 0.5 | Needs a hosted service with accounts. Links and PNGs already allow sharing without one |
+| 8 | [Frame traces](performance-telemetry.md#implementation-phases): telemetry phases 1–2 | 3 | 2 | 1.5 | Shows why a picture came late. Helps with the jerky zooms on Linux and replaces temporary prints |
+| 9 | [External rays](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 2 | 3 | 2 | 1.5 | Strong teaching tool. Draws through the existing overlays |
+| 10 | [Embeddable canvas](embeddable-canvas.md#implementation-phases): canvas phases 1–4 | 4 | 3 | 1.3 | Lets any web page show and control XaoS, up to a complete web interface |
+| 11 | [Playground and richer PNGs](webgpu-playground-and-executable-pngs.md#phased-implementation-roadmap): playground phases 1, 2 and 4 | 4 | 3 | 1.3 | Embeds, a live script editor, and scripts and formulas inside PNGs. Scenes in PNGs already work on desktop |
+| 12 | [Fast zoom videos](log-polar-cinema-and-timeline.md#phased-implementation-roadmap): cinema phases 1–2 | 4 | 3 | 1.3 | Reuses samples across frames, so long deep-zoom videos should render much faster |
+| 13 | [GPU rendering](gpu-compute-backend.md#phased-implementation-roadmap-and-effort-estimates): GPU phases 1–2 | 4 | 4 | 1.0 | Helps high iteration counts and large images most. Ordinary CPU zooming is already fast |
+| 14 | [Orbit sound and tutorials](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phases 3–4 | 2 | 2 | 1.0 | Fun and educational, but few sessions would use it |
+| 15 | [Metrics dashboard](performance-telemetry.md#implementation-phases): telemetry phases 3–4 | 1 | 1 | 1.0 | Mostly for fun. Prometheus and Grafana show the internals over a whole session. Needs telemetry phases 1–2 |
+| 16 | [Timeline editor](log-polar-cinema-and-timeline.md#phased-implementation-roadmap): cinema phases 3–4 | 3 | 4 | 0.8 | Editing scripts from a timeline without losing hand-written code is the hard part |
+| 17 | [Browser GPU rendering](webgpu-playground-and-executable-pngs.md#phased-implementation-roadmap): playground phase 3 | 3 | 4 | 0.8 | Needs GPU phases 1–2 |
+| 18 | [Native Android app](mobile-touch-platform.md#implementation-phases): mobile phase 4 | 2 | 3 | 0.7 | The browser version covers most of the need after phases 1–3 |
+| 19 | [Full GPU coverage](gpu-compute-backend.md#phased-implementation-roadmap-and-effort-estimates): GPU phases 3–4 | 3 | 5 | 0.6 | Every formula, coloring mode and filter has to be written again and kept matching the CPU |
+| 20 | [Compiled deep zoom](autodiff-perturbation-compiler.md#phased-implementation-roadmap): autodiff phase 4 | 2 | 4 | 0.5 | Only speeds up autodiff phases 1–3. Needs the GPU backend for shaders |
+| 21 | [Community hub](community-hub.md) | 2 | 4 | 0.5 | Needs a hosted service with accounts. Links and PNGs already allow sharing without one |
 
 Ties go to the higher payoff. [Speed on x86-64](x86-64-performance.md) gets its rank after its first two steps, which measure what it can gain.
 
@@ -52,7 +51,6 @@ Unfinished plans live in this directory. Finished ones move to `complete/` and s
 | [Supply chain and dependencies](supply-chain-and-dependencies.md) | Partially completed | Automatic checks for problems in outside crates, dependencies to drop, the `egui` upgrade and a routine for updates | None |
 | [Development tasks in Rust](cargo-xtask.md) | Planned | Replace the Python task runner with `cargo xtask`, and setup scripts for each platform | None |
 | [Mathematics review](mathematics-review.md) | Planned | Questions about the mathematics in the algorithm guide, for a mathematician to review without reading code | None |
-| [Zoom refinements](zoom-refinements.md) | Partially completed | Whether zooming responds at once, what gets sharp first and whether the picture is completed. Waits for the maintainer's review | None |
 | [Browser platform](browser-platform.md) | Open | Shared browser GUI, WebGL2 display and cooperative rendering. [Polish, saving, scripting, publishing and workers remain](browser-platform.md#remaining-work) | [Desktop GUI](complete/desktop-gui-and-i18n.md), [navigation](complete/navigation-autopilot-and-history.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md), [export](complete/offline-rendering-and-export.md) |
 | [Embeddable canvas](embeddable-canvas.md) | Partially completed | A JavaScript package for web pages and custom interfaces. The headless library and command line program it builds on are done | [JavaScript scene format](complete/javascript-scene-format.md), [browser](browser-platform.md) |
 | [Formula refinements](formula-refinements.md) | Partially completed | Review findings in the formula kernels, deep-zoom orbits and formula compiler: skip tables, missing tests and stale comments, and ideas from the code reduction | [Merge fixes](complete/user-formula-compiler.md#review-before-merging) |
@@ -84,11 +82,12 @@ Unfinished plans live in this directory. Finished ones move to `complete/` and s
 | [Code review follow-up](complete/code-review-follow-up.md) | Completed | Second review, covering what the first missed or introduced | [Code review](complete/code-review-remediation.md) |
 | [Repository review and next steps](complete/repository-review-and-next-steps.md) | Completed | Review of the whole repository on 2026-12-23 and the order of work chosen then. Open findings moved to the [loose ends](loose-ends.md) | None |
 | [Performance tuning and optimization history](complete/performance-tuning.md) | Completed | Performance history since the Rust rewrite and the first tuning pass | [Code review](complete/code-review-remediation.md), [code review follow-up](complete/code-review-follow-up.md) |
-| [Perturbation and HiDPI performance](complete/perturbation-and-hidpi-performance.md) | Completed | Faster deep zooms on high-resolution displays. Open work moved to the [zoom refinements](zoom-refinements.md) | [Performance tuning](complete/performance-tuning.md) |
+| [Perturbation and HiDPI performance](complete/perturbation-and-hidpi-performance.md) | Completed | Faster deep zooms on high-resolution displays. Open work moved to the [zoom refinements](complete/zoom-refinements.md) | [Performance tuning](complete/performance-tuning.md) |
 | [JavaScript scene format](complete/javascript-scene-format.md) | Completed | One scene dictionary for JSON positions and JavaScript animations, a cleaner script API, and XaoS file import | [Scripting](complete/js-scripting-json-scenes-and-tutorials.md), [export](complete/offline-rendering-and-export.md) |
 | [User formula compiler](complete/user-formula-compiler.md) | Completed | XaoS user formulas, a faster interpreter and deep zoom. Native code is deferred | [Desktop GUI](complete/desktop-gui-and-i18n.md), [formula engine](complete/formula-engine-and-fractal-library.md), [coloring](complete/coloring-modes-and-palette-system.md), [scripting](complete/js-scripting-json-scenes-and-tutorials.md) |
 | [User formula follow-ups](complete/user-formula-follow-ups.md) | Completed | Review findings in imported files, links, error messages, thumbnails and the formula editor, and saved user formulas. Four items moved to the [loose ends](loose-ends.md) | [Merge fixes](complete/user-formula-compiler.md#review-before-merging) |
 | [Code reduction in the core crate](complete/core-code-reduction.md) | Completed | Dead and repeated code in `xaos-core`, about 7,900 lines, and new places for the files of `fractal/`. The rest moved to the [formula refinements](formula-refinements.md) and the [loose ends](loose-ends.md) | None |
+| [Zoom refinements](complete/zoom-refinements.md) | Completed | Whether zooming responds at once, what gets sharp first and whether the picture is completed. A review and a short check moved to the [loose ends](loose-ends.md#43-the-zoom-refinements-need-a-review-and-a-short-check) | None |
 
 ## Dependency graph
 

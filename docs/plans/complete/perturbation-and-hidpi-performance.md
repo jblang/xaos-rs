@@ -1,7 +1,7 @@
 # Perturbation and HiDPI performance
 
 - **Date:** 2026-12-21
-- **Status:** Completed (Phases 1–3 in commit `7c64aa0`, *Implement Phases 1-3 of performance-tuning-2*). On 2026-12-28 the open work moved to the [zoom refinements](../zoom-refinements.md) and the [formula refinements](../formula-refinements.md#leads-from-the-quadratic-skips)
+- **Status:** Completed (Phases 1–3 in commit `7c64aa0`, *Implement Phases 1-3 of performance-tuning-2*). On 2026-12-28 the open work moved to the [zoom refinements](zoom-refinements.md) and the [formula refinements](../formula-refinements.md#leads-from-the-quadratic-skips)
 - **Baseline commit:** `aba4e24` (`Eliminate continuous zoom chugging after perturbation activates`, following `237e99e` `Implement performance tuning plan (phases 1-4)`)
 - **Related docs:** [Architecture guide](../../architecture.md) · [Algorithm guide](../../algorithms.md) · [First performance pass](performance-tuning.md) · [GPU compute backend](../gpu-compute-backend.md)
 
@@ -83,7 +83,7 @@ Inspecting the emitted `aarch64` assembly (`rustc -O --emit=asm`) for `Perturbat
 | Phase 1 | Zero-spill 4→2→1 NEON cascade + interleaved orbit + inline BLA | **`~4.5–5.5 ms/frame`** (`17.3 ms → ~12 ms` eval) | Completed (`7c64aa0`) |
 | Phase 2 | Double-buffered vsync render-ahead pipelining | **`~2–3 ms/frame`** effective vsync headroom (`0 ms` idle gap) | Completed (`7c64aa0`) |
 | Phase 3 | Incremental DP `TrueColor` reuse + zero-copy identity pack | **`~1.2–1.5 ms/frame`** (`0.85 ms → <0.08 ms` resolve, `0 ms` filter copy) | Completed (`7c64aa0`) |
-| Phase 4 | Fractional `1.5×` `DynamicRes` + new `--speedtest-full` guardrails | Opt-in `2.25×` fewer px + regression coverage | Moved to the [zoom refinements](../zoom-refinements.md#open-work) |
+| Phase 4 | Fractional `1.5×` `DynamicRes` + new `--speedtest-full` guardrails | Opt-in `2.25×` fewer px + regression coverage | Moved to the [zoom refinements](zoom-refinements.md#open-work) |
 | **Combined (Phases 1–3)** | Native `1×` `2560×1600` Retina perturbation zoom | **`~22.3 ms → ~17.7–18.6 ms/frame` (faster than `f64` @ every res)** | Completed (`7c64aa0`) |
 
 ## Phase 1: zero-spill 4→2→1 SIMD perturbation, interleaved orbits and inline BLA *(Completed in `7c64aa0`)*
@@ -204,7 +204,7 @@ When no filters are active and `mapping.is_identity_image_stage()` is true, `app
 
 ## Phase 4: rejected approximations
 
-The `1.5×` step of dynamic resolution and the two benchmarks planned for this phase are now in the [zoom refinements](../zoom-refinements.md#open-work).
+The `1.5×` step of dynamic resolution and the two benchmarks planned for this phase are now in the [zoom refinements](zoom-refinements.md#open-work).
 
 ### Evaluated and intentionally rejected approximations
 
@@ -328,4 +328,4 @@ Measured on 2026-12-23 at the same location, against exact arithmetic. Pixels wh
 
 ### Remaining leads
 
-Spikes when the iteration limit rises are in the [zoom refinements](../zoom-refinements.md#5-spikes-when-the-iteration-limit-rises). The rest is in the [formula refinements](../formula-refinements.md#leads-from-the-quadratic-skips).
+Spikes when the iteration limit rises are in the [zoom refinements](zoom-refinements.md#5-spikes-when-the-iteration-limit-rises). The rest is in the [formula refinements](../formula-refinements.md#leads-from-the-quadratic-skips).

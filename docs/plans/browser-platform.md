@@ -143,11 +143,11 @@ A worker alone isn't enough, because it could still use the network and the site
 
 ### Zooming
 
-*Moved from the [zoom refinements](zoom-refinements.md) on 2026-12-28.* The maintainer found that zooming runs pretty well for a single thread, but struggles a lot in chaotic places such as `-0.302798506076897 0.6220923188388028 7.586817e-5`. They plan to give the browser more attention in general.
+*Moved from the [zoom refinements](complete/zoom-refinements.md) on 2026-12-28.* The maintainer found that zooming runs pretty well for a single thread, but struggles a lot in chaotic places such as `-0.302798506076897 0.6220923188388028 7.586817e-5`. They plan to give the browser more attention in general.
 
 - **Chaotic places:** a point there takes about 9,100 iterations on average, at a limit of 48,000. Threads from [step 4](#remaining-work) help most. The test that finds the [automatic limit](../algorithms.md#adaptive-iteration-scaling) hasn't been timed with one thread.
 - **Antialiasing holds up a zoom.** The desktop stops it when a zoom step arrives. On one thread nothing can ask it to stop in the middle of the pass, so it would have to work in slices. A worker wouldn't solve this alone.
-- **The first picture can't be interrupted.** The browser finishes it before it takes a new view, and shows nothing until then. The desktop [starts with a coarse one](zoom-refinements.md#1-the-first-deep-picture-cant-be-interrupted).
+- **The first picture can't be interrupted.** The browser finishes it before it takes a new view, and shows nothing until then. The desktop [starts with a coarse one](complete/zoom-refinements.md#1-the-first-deep-picture-cant-be-interrupted).
 - **A wheel jumps in Chrome,** which doesn't say whether a wheel or a trackpad scrolled. The large steps of a wheel could be recognized by their size.
 
 #### Dynamic resolution was removed

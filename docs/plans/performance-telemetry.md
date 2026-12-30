@@ -2,7 +2,7 @@
 
 - **Status:** Planned (nothing is built)
 - **XaoS references:** None
-- **Dependencies:** None. Phases 1 and 2 help with [jerky zooms on an older Linux computer](zoom-refinements.md#20-zooms-are-jerky-on-an-older-linux-computer)
+- **Dependencies:** None. Phases 1 and 2 help with [jerky zooms on an older Linux computer](complete/zoom-refinements.md#20-zooms-are-jerky-on-an-older-linux-computer)
 - **Target modules:** `crates/xaos-core/src/{zoom,filters}/`, new `crates/xaos-headless/src/telemetry/`, `crates/xaos-gui/src/gui/`, new `tools/metrics/`
 
 ## Goal
@@ -147,7 +147,7 @@ The dashboard needs Prometheus and Grafana on the same computer. XaoS needs neit
 ## Implementation phases
 
 1. **Recorder and stage times:** extend `FrameStats`, add the recorder and record both threads. Keep the ignored antialiasing numbers. Measure the cost before going on.
-2. **Trace:** `--trace`, the file format and a section in the development guide. Then use it for step 4 of [item 20](zoom-refinements.md#20-zooms-are-jerky-on-an-older-linux-computer) instead of temporary prints.
+2. **Trace:** `--trace`, the file format and a section in the development guide. Then use it for step 4 of [item 20](complete/zoom-refinements.md#20-zooms-are-jerky-on-an-older-linux-computer) instead of temporary prints.
 3. **Endpoint:** totals, text format and `--metrics-port`.
 4. **Dashboard:** the files in `tools/metrics/`, tried on a real deep zoom.
 
