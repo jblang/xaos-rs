@@ -189,6 +189,8 @@ If time gets short, 1 and 5 matter most: they are the decisions about design and
 
 ## Open work
 
+**Decided by the maintainer, 2026-12-29:** merge now and fix other problems as they come up. What follows no longer holds up the merge.
+
 **Left before this plan can close:**
 
 1. **The maintainer's review** of [five parts](#what-the-maintainer-reads-before-merging).
