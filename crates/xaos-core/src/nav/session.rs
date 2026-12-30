@@ -772,7 +772,13 @@ impl SessionController {
             moved = true;
         }
         if moved && self.history.is_gesture_open() {
-            self.history.update_gesture(self.state.clone());
+            let mut state = self.state.clone();
+            if self.gesture_coasts {
+                // Whatever else changed since the zoom was released isn't part of its undo step.
+                state = (*self.history.current().state).clone();
+                state.viewport = self.state.viewport.clone();
+            }
+            self.history.update_gesture(state);
         }
         if self.gesture_coasts && !self.kinematics.is_moving() {
             self.gesture_coasts = false;
@@ -2091,6 +2097,44 @@ mod tests {
         assert!(session.undo());
         assert!(session.state().calculation.use_periodicity);
         assert!(session.viewport().span_x < rested);
+    }
+
+    #[test]
+    fn undo_separates_a_change_from_the_zoom_that_still_coasts() {
+        type Change = fn(&mut SessionController);
+        let changes: [Change; 4] = [
+            |session| session.set_filter_enabled(FilterId::Edge, true),
+            |session| session.state.palette.cycle_enabled = true,
+            |session| session.set_adaptive_solid_guess(false),
+            |session| session.shift_palette_steps(5),
+        ];
+        for (index, change) in changes.into_iter().enumerate() {
+            let mut session = SessionController::new();
+            let start = session.viewport().span_x;
+            let run = |session: &mut SessionController, held: bool, frames: usize| {
+                for _ in 0..frames {
+                    session.step_frame(held, false, None, 800, 600, 1.0 / 60.0);
+                }
+            };
+            session.begin_gesture("Zoom");
+            run(&mut session, true, 30);
+            session.end_gesture();
+            run(&mut session, false, 2);
+            let before = session.state().clone();
+            change(&mut session);
+            let changed = !session.state().same_snapshot(&before);
+            run(&mut session, false, 120);
+            let rested = session.viewport().span_x;
+            assert!(rested < before.viewport.span_x);
+            if changed {
+                assert!(session.undo());
+                assert_eq!(session.viewport().span_x, rested, "change {index}");
+                assert!(session.state().filters == before.filters);
+                assert!(session.state().calculation == before.calculation);
+            }
+            assert!(session.undo());
+            assert_eq!(session.viewport().span_x, start, "change {index}");
+        }
     }
 
     #[test]
