@@ -76,10 +76,8 @@ impl InspectorSection for CalcInspectorSection {
         let calc = session.state().calculation;
         let stats = session.last_stats();
 
-        ui.heading(loc.text_or("inspector-section-calc-quality", "Calculation & Precision"));
-        ui.add_space(4.0);
         let heading =
-            ui.label(RichText::new(loc.text_or("calc-iterations", "Iterations")).strong());
+            ui.heading(loc.text_or("calc-iterations", "Iterations"));
         anchor::mark_part(ui, InspectorPart::Iterations, &heading);
 
         let is_manual = calc.manual_max_iterations.is_some();
@@ -156,9 +154,7 @@ impl InspectorSection for CalcInspectorSection {
 
         ui.add_space(8.0);
         ui.separator();
-        ui.label(
-            RichText::new(loc.text_or("calc-escape-heading", "Escape & Acceleration")).strong(),
-        );
+        ui.heading(loc.text_or("calc-escape-heading", "Escape & Acceleration"));
         ui.add_space(4.0);
 
         let mut bailout = session.state().calculation.bailout_radius_sq;
@@ -220,10 +216,7 @@ impl InspectorSection for CalcInspectorSection {
 
         ui.add_space(8.0);
         ui.separator();
-        ui.label(
-            RichText::new(loc.text_or("calc-perturbation-heading", "Perturbation & Telemetry"))
-                .strong(),
-        );
+        ui.heading(loc.text_or("calc-perturbation-heading", "Perturbation & Telemetry"));
         ui.add_space(4.0);
 
         let mut force_pert = session.state().calculation.force_perturbation;

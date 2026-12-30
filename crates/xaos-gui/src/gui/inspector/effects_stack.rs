@@ -97,7 +97,6 @@ impl InspectorSection for EffectsStackSection {
         let orig = cfg;
 
         ui.horizontal(|ui| {
-            ui.heading(loc.text_or("inspector-tab-filters", "Filters"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .add_enabled(
@@ -125,7 +124,7 @@ impl InspectorSection for EffectsStackSection {
         Self::card(ui, cfg.edge.enabled, |ui| {
             ui.checkbox(
                 &mut cfg.edge.enabled,
-                RichText::new(loc.text_or("effects-edge", "Edge Detection")).strong(),
+                RichText::new(loc.text_or("effects-edge", "Edge Detection")).heading(),
             );
             if cfg.edge.enabled {
                 ui.horizontal(|ui| {
@@ -152,7 +151,7 @@ impl InspectorSection for EffectsStackSection {
         Self::card(ui, cfg.emboss.enabled, |ui| {
             ui.checkbox(
                 &mut cfg.emboss.enabled,
-                RichText::new(loc.text_or("effects-emboss", "Emboss")).strong(),
+                RichText::new(loc.text_or("effects-emboss", "Emboss")).heading(),
             );
             if cfg.emboss.enabled {
                 ui.add(
@@ -172,7 +171,7 @@ impl InspectorSection for EffectsStackSection {
         Self::card(ui, cfg.starfield.enabled, |ui| {
             ui.checkbox(
                 &mut cfg.starfield.enabled,
-                RichText::new(loc.text_or("effects-starfield", "Starfield")).strong(),
+                RichText::new(loc.text_or("effects-starfield", "Starfield")).heading(),
             );
             if cfg.starfield.enabled {
                 ui.add(
@@ -194,7 +193,7 @@ impl InspectorSection for EffectsStackSection {
             if ui
                 .checkbox(
                     &mut on,
-                    RichText::new(loc.text_or("effects-threed", "Pseudo-3D Heightmap")).strong(),
+                    RichText::new(loc.text_or("effects-threed", "Pseudo-3D Heightmap")).heading(),
                 )
                 .changed()
             {
@@ -229,7 +228,7 @@ impl InspectorSection for EffectsStackSection {
             if ui
                 .checkbox(
                     &mut on,
-                    RichText::new(loc.text_or("effects-stereogram", "SIRDS Stereogram")).strong(),
+                    RichText::new(loc.text_or("effects-stereogram", "SIRDS Stereogram")).heading(),
                 )
                 .changed()
             {
@@ -259,7 +258,7 @@ impl InspectorSection for EffectsStackSection {
         Self::card(ui, cfg.antialias.enabled, |ui| {
             ui.checkbox(
                 &mut cfg.antialias.enabled,
-                RichText::new(loc.text_or("effects-antialias", "Antialiasing (Settled)")).strong(),
+                RichText::new(loc.text_or("effects-antialias", "Antialiasing (Settled)")).heading(),
             );
             if cfg.antialias.enabled {
                 let adaptive_lbl = loc.text_or("effects-adaptive", "Adaptive");
@@ -287,7 +286,7 @@ impl InspectorSection for EffectsStackSection {
             ui.checkbox(
                 &mut cfg.motion_blur.enabled,
                 RichText::new(loc.text_or("effects-motion-blur", "Motion Blur (Linear RGB)"))
-                    .strong(),
+                    .heading(),
             );
             if cfg.motion_blur.enabled {
                 ui.add(
@@ -302,7 +301,7 @@ impl InspectorSection for EffectsStackSection {
         Self::card(ui, cfg.rotate.enabled, |ui| {
             let switch = ui.checkbox(
                 &mut cfg.rotate.enabled,
-                RichText::new(loc.text_or("effects-rotation", "Rotation")).strong(),
+                RichText::new(loc.text_or("effects-rotation", "Rotation")).heading(),
             );
             anchor::mark_part(ui, InspectorPart::Rotation, &switch);
             if cfg.rotate.enabled {

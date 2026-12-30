@@ -33,7 +33,7 @@ use xaos_core::viewport::ComplexRect;
 
 use crate::gui::hud::format_magnification;
 use crate::gui::registry::{CanvasOverlay, CanvasOverlayContext, CanvasRect};
-use crate::gui::theme::surface_fill;
+use crate::gui::theme::{surface_fill, CONTROL_SIZE, NOTE_SIZE};
 
 #[inline]
 fn to_color32(c: OverlayColor, alpha_scale: f32) -> Color32 {
@@ -112,7 +112,7 @@ impl CanvasOverlay for OverlaySceneOverlay {
         if scene.grid.enabled && !scene.screen_blanked {
             if let Some(ref rect) = rect_opt {
                 let lines = scene.grid.project_rotated(rect, wf, hf, angle_rad);
-                let label_font = FontId::monospace(11.5);
+                let label_font = FontId::monospace(NOTE_SIZE);
                 let label_color = to_color32(scene.grid.label_color, 1.0);
                 for line in lines {
                     let color = if line.is_axis {
@@ -200,8 +200,8 @@ impl CanvasOverlay for OverlaySceneOverlay {
                 let body = lines.join("\n");
                 let galley = painter.layout_no_wrap(
                     body,
-                    FontId::monospace(12.0),
-                    Color32::from_rgb(232, 236, 244),
+                    FontId::monospace(CONTROL_SIZE),
+                    Color32::WHITE,
                 );
                 let pad = Vec2::new(12.0, 8.0);
                 let box_rect = Rect::from_min_size(
@@ -241,7 +241,7 @@ impl CanvasOverlay for OverlaySceneOverlay {
                 .fold(1.0_f32, f32::max);
             // With a large UI scale, a long line would not fit.
             let room = (free.width - 52.0).max(1.0);
-            font_size *= (room / widest).min(1.0);
+            font_size = (font_size * (room / widest).min(1.0)).max(NOTE_SIZE);
             let font = FontId::proportional(font_size);
             let galleys: Vec<_> = text_lines
                 .iter()
@@ -301,9 +301,9 @@ impl CanvasOverlay for OverlaySceneOverlay {
         for toast in visible_toasts.iter().rev() {
             let alpha = toast.alpha();
             let bg = surface_fill(painter.ctx(), Color32::from_rgb(22, 24, 30)).gamma_multiply(alpha);
-            let fg = Color32::from_rgba_unmultiplied(240, 243, 250, (245.0 * alpha) as u8);
+            let fg = Color32::from_white_alpha((255.0 * alpha) as u8);
             let galley =
-                painter.layout_no_wrap(toast.text.clone(), FontId::proportional(14.0), fg);
+                painter.layout_no_wrap(toast.text.clone(), FontId::proportional(CONTROL_SIZE), fg);
             let pad = Vec2::new(12.0, 6.0);
             let size = galley.size() + pad * 2.0;
             let pill = Rect::from_center_size(Pos2::new(free.x + free.width * 0.5, toast_y), size);
@@ -443,8 +443,8 @@ impl CanvasOverlay for OrbitInspectorOverlay {
             "Orbit: {} steps · {status} · ({cx:.4}, {cy:.4})",
             trace.points.len().saturating_sub(1)
         );
-        let font = FontId::monospace(12.0);
-        let galley = painter.layout_no_wrap(badge, font, Color32::from_rgb(235, 240, 248));
+        let font = FontId::monospace(CONTROL_SIZE);
+        let galley = painter.layout_no_wrap(badge, font, Color32::WHITE);
         let pad = Vec2::new(10.0, 5.0);
         let size = galley.size() + pad * 2.0;
         let pill_rect = Rect::from_min_size(
@@ -620,8 +620,8 @@ impl CanvasOverlay for JuliaExplorerOverlay {
                 img_rect.center(),
                 Align2::CENTER_CENTER,
                 "Julia",
-                FontId::proportional(14.5),
-                Color32::from_rgb(180, 190, 210),
+                FontId::proportional(CONTROL_SIZE),
+                Color32::WHITE,
             );
         }
         painter.rect_stroke(

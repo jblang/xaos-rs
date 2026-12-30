@@ -29,6 +29,7 @@ use xaos_core::fractal::Formula;
 use xaos_core::nav::{PaletteSettings, SessionController, SessionState};
 
 use crate::gui::render_thread::{RenderRequest, RenderWorker};
+use crate::gui::theme::{CONTROL_SIZE, NOTE_SIZE};
 
 pub(crate) const ASPECT_RATIO: f32 = 4.0 / 3.0;
 /// Cards in a row, and the space between them.
@@ -158,9 +159,9 @@ impl SceneThumbnails {
 /// The space for the text below a thumbnail.
 pub(crate) fn text_height(subtitle: bool) -> f32 {
     if subtitle {
-        37.0
+        39.0
     } else {
-        24.0
+        25.0
     }
 }
 
@@ -221,10 +222,10 @@ pub(crate) fn thumbnail_card(
             ui.visuals().text_color()
         };
         painter.text(
-            Pos2::new(rect.center().x, thumb_rect.max.y + 14.0),
+            Pos2::new(rect.center().x, thumb_rect.max.y + 13.0),
             Align2::CENTER_CENTER,
             title,
-            FontId::proportional(11.5),
+            FontId::proportional(CONTROL_SIZE),
             title_color,
         );
         if let Some(subtitle) = subtitle {
@@ -232,7 +233,7 @@ pub(crate) fn thumbnail_card(
                 Pos2::new(rect.center().x, rect.max.y - 9.0),
                 Align2::CENTER_CENTER,
                 subtitle,
-                FontId::monospace(10.5),
+                FontId::monospace(NOTE_SIZE),
                 ui.visuals().weak_text_color(),
             );
         }

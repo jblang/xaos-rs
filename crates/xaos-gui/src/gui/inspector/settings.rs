@@ -226,9 +226,6 @@ impl SettingsTab {
         } = target;
         let mut out = SettingsOutput::default();
 
-        ui.heading(localizer.text_or("inspector-tab-settings", "Settings"));
-        ui.add_space(4.0);
-
         ui.label(localizer.text_or("prefs-theme", "Theme"));
         let selected_theme = localizer.text_or(theme.label_key(), theme.label());
         egui::ComboBox::from_id_salt("settings_theme")
@@ -265,7 +262,7 @@ impl SettingsTab {
 
         ui.add_space(8.0);
         ui.separator();
-        ui.strong(localizer.text_or("prefs-section-navigation", "Navigation"));
+        ui.heading(localizer.text_or("prefs-section-navigation", "Navigation"));
         ui.add_space(2.0);
         out.changed |= show_navigation(ui, config, localizer);
         #[cfg(target_arch = "wasm32")]
@@ -277,7 +274,7 @@ impl SettingsTab {
 
         ui.add_space(8.0);
         ui.separator();
-        ui.strong(localizer.text_or("prefs-section-display", "Display & Overlays"));
+        ui.heading(localizer.text_or("prefs-section-display", "Display & Overlays"));
         ui.add_space(2.0);
         let hud = localizer.text_or("prefs-show-hud", "Show telemetry HUD pill");
         if ui.checkbox(hud_visible, hud).changed() {

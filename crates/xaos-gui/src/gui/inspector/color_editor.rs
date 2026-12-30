@@ -40,6 +40,7 @@ use super::choice_row::choice_row;
 use crate::gui::coloring::ColoringChoice;
 use crate::gui::hud::sample_palette_swatch;
 use crate::gui::icons::{self, IconButton};
+use crate::gui::theme::{CONTROL_SIZE, NOTE_SIZE};
 use crate::gui::registry::{
     InspectorPart,
     DropHandler, DropOutcome, DroppedFile, InspectorSection, InspectorTab, InspectorUiContext, KeyMenu,
@@ -142,7 +143,7 @@ impl ColorEditorSection {
         session: &mut SessionController,
         loc: &Localizer,
     ) {
-        ui.label(RichText::new(loc.text_or("color-gradient-editor", "Gradient Editor")).strong());
+        ui.heading(loc.text_or("color-gradient-editor", "Gradient Editor"));
         ui.add_space(4.0);
 
         let mut spec = session.active_palette_spec().clone();
@@ -440,7 +441,7 @@ impl ColorEditorSection {
 
     #[cfg(target_arch = "wasm32")]
     fn draw_file_io(&mut self, ui: &mut egui::Ui, _session: &mut SessionController, _loc: &Localizer) {
-        ui.weak("Drop a .pal or .toml palette onto the canvas to load it.");
+        crate::gui::theme::note(ui, "Drop a .pal or .toml palette onto the canvas to load it.");
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -571,17 +572,12 @@ impl InspectorSection for ColorEditorSection {
             return;
         };
 
-        ui.heading(loc.text_or("inspector-section-color-basic", "Palette & Coloring"));
-        ui.add_space(4.0);
-
         // === Visual Gradient Editor ===
         self.draw_gradient_editor(ui, session, loc);
 
         ui.add_space(6.0);
         ui.separator();
-        ui.label(
-            RichText::new(loc.text_or("color-interpolation-space", "Interpolation Space")).strong(),
-        );
+        ui.heading(loc.text_or("color-interpolation-space", "Interpolation Space"));
         let active_space = session.state().palette.interpolation;
         ui.horizontal_wrapped(|ui| {
             for space in InterpolationSpace::ALL {
@@ -597,7 +593,7 @@ impl InspectorSection for ColorEditorSection {
 
         ui.add_space(6.0);
         ui.separator();
-        ui.label(RichText::new(loc.text_or("color-presets", "Presets")).strong());
+        ui.heading(loc.text_or("color-presets", "Presets"));
         ui.add_space(4.0);
 
         let active_is_procedural = session.state().palette.procedural_seed.is_some();
@@ -613,7 +609,7 @@ impl InspectorSection for ColorEditorSection {
         for (idx, (name, swatch)) in presets.iter().enumerate() {
             let selected = !active_is_procedural && !active_is_custom && idx == active_idx;
             let bar_height = 16.0_f32;
-            let card_height = bar_height + 24.0;
+            let card_height = bar_height + 25.0;
             let width = ui.available_width().max(80.0);
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, card_height), Sense::click());
 
@@ -664,7 +660,7 @@ impl InspectorSection for ColorEditorSection {
                 Pos2::new(rect.min.x + 8.0, bar_rect.max.y + 2.0),
                 egui::Align2::LEFT_TOP,
                 *name,
-                egui::FontId::proportional(13.0),
+                egui::FontId::proportional(CONTROL_SIZE),
                 ui.visuals().text_color(),
             );
             if selected {
@@ -672,7 +668,7 @@ impl InspectorSection for ColorEditorSection {
                     Pos2::new(rect.max.x - 8.0, bar_rect.max.y + 2.0),
                     egui::Align2::RIGHT_TOP,
                     loc.text_or("color-active", "Active"),
-                    egui::FontId::proportional(11.5),
+                    egui::FontId::proportional(NOTE_SIZE),
                     ui.visuals().selection.stroke.color,
                 );
             }
@@ -692,10 +688,7 @@ impl InspectorSection for ColorEditorSection {
 
         ui.add_space(6.0);
         ui.separator();
-        ui.label(
-            RichText::new(loc.text_or("color-procedural-heading", "Procedural Generator & File I/O"))
-                .strong(),
-        );
+        ui.heading(loc.text_or("color-procedural-heading", "Procedural Generator & File I/O"));
         ui.horizontal_wrapped(|ui| {
             for algo in PaletteAlgorithm::ALL {
                 if ui
@@ -733,12 +726,7 @@ impl InspectorSection for ColorEditorSection {
 
         ui.add_space(6.0);
         ui.separator();
-        ui.label(
-            RichText::new(
-                loc.text_or("color-coloring-heading", "Coloring & Distance Estimation"),
-            )
-            .strong(),
-        );
+        ui.heading(loc.text_or("color-coloring-heading", "Coloring & Distance Estimation"));
         ui.add_space(4.0);
 
         let mut smooth = session.state().palette.smooth_coloring;
@@ -797,7 +785,7 @@ impl InspectorSection for ColorEditorSection {
 
         ui.add_space(6.0);
         ui.separator();
-        ui.label(RichText::new(loc.text_or("color-cycling-heading", "Cycling & Phase")).strong());
+        ui.heading(loc.text_or("color-cycling-heading", "Cycling & Phase"));
         let mut cycle_enabled = session.state().palette.cycle_enabled;
         if ui
             .checkbox(

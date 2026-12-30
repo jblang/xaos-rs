@@ -31,7 +31,7 @@ use xaos_core::palette::TrueColorPalette;
 
 use crate::gui::icons;
 use crate::gui::registry::InspectorTab;
-use crate::gui::theme::{surface_fill, CONTROL_HEIGHT};
+use crate::gui::theme::{surface_fill, CONTROL_HEIGHT, CONTROL_SIZE};
 use crate::gui::tools::CanvasAction;
 use xaos_headless::i18n::Localizer;
 
@@ -75,7 +75,7 @@ pub fn sample_palette_swatch(palette: &TrueColorPalette, steps: usize) -> Vec<Co
 
 /// Text of the HUD.
 fn hud_text(text: &str, color: Color32) -> RichText {
-    RichText::new(text).monospace().size(13.0).color(color)
+    RichText::new(text).monospace().size(CONTROL_SIZE).color(color)
 }
 
 /// A chip with an icon before its label, and with a cross after it if a click ends something.
@@ -87,7 +87,7 @@ fn hud_chip(
     accent: Option<Color32>,
     closes: bool,
 ) -> bool {
-    let text_color = accent.unwrap_or_else(|| Color32::from_rgb(232, 236, 244));
+    let text_color = accent.unwrap_or(Color32::WHITE);
     let mut atoms = egui::Atoms::new((hud_text(icon, text_color), hud_text(label, text_color)));
     if closes {
         atoms.push_right(hud_text(icons::CLOSE, text_color));
@@ -122,8 +122,8 @@ fn palette_chip(
     let gap = 5.0_f32;
     let text_galley = ui.painter().layout_no_wrap(
         name.to_string(),
-        FontId::monospace(13.0),
-        Color32::from_rgb(232, 236, 244),
+        FontId::monospace(CONTROL_SIZE),
+        Color32::WHITE,
     );
     let desired = Vec2::new(swatch_w + gap + text_galley.size().x + 12.0, CONTROL_HEIGHT);
     let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
@@ -164,7 +164,7 @@ fn palette_chip(
         rect.center().y - text_galley.size().y * 0.5,
     );
     ui.painter()
-        .galley(text_pos, text_galley, Color32::from_rgb(232, 236, 244));
+        .galley(text_pos, text_galley, Color32::WHITE);
 
     resp.clicked()
 }
@@ -387,9 +387,9 @@ pub fn paint_zen_hint(
     let rem = until.duration_since(now).as_secs_f32();
     let alpha = (rem / 0.6).clamp(0.0, 1.0);
     let bg = surface_fill(painter.ctx(), Color32::from_rgb(18, 19, 24)).gamma_multiply(alpha);
-    let fg = Color32::from_rgba_unmultiplied(235, 238, 245, (235.0 * alpha) as u8);
+    let fg = Color32::from_white_alpha((255.0 * alpha) as u8);
     let text = localizer.text_or("ui-zen-hint", "Zen Mode — press Tab to restore UI");
-    let galley = painter.layout_no_wrap(text, FontId::proportional(14.5), fg);
+    let galley = painter.layout_no_wrap(text, FontId::proportional(CONTROL_SIZE), fg);
     let pad = Vec2::new(14.0, 7.0);
     let pill_size = galley.size() + pad * 2.0;
     let pill_rect = Rect::from_center_size(
@@ -415,8 +415,8 @@ pub fn paint_status_toast(
     let rem = until.duration_since(now).as_secs_f32();
     let alpha = (rem / 0.5).clamp(0.0, 1.0);
     let bg = surface_fill(painter.ctx(), Color32::from_rgb(22, 24, 30)).gamma_multiply(alpha);
-    let fg = Color32::from_rgba_unmultiplied(240, 243, 250, (245.0 * alpha) as u8);
-    let galley = painter.layout_no_wrap(msg.to_string(), FontId::proportional(14.0), fg);
+    let fg = Color32::from_white_alpha((255.0 * alpha) as u8);
+    let galley = painter.layout_no_wrap(msg.to_string(), FontId::proportional(CONTROL_SIZE), fg);
     let pad = Vec2::new(12.0, 6.0);
     let pill_size = galley.size() + pad * 2.0;
     let pill_rect = Rect::from_center_size(

@@ -79,6 +79,14 @@ Zen Mode keeps Tab, and Redo its standard keys. They only lost `F` and Shift+`U`
 
 Later on 2026-12-30, the maintainer chose `F` for the formulas and `I` for the inside coloring, which XaoS has on `F`. The planes, on `I` in XaoS, moved to `N`, which the maintainer agreed to.
 
+### Headings in the Inspector
+
+**Implemented 2026-12-30,** at the maintainer's request. The tabs no longer repeat their title at the top. The sections in them have its size instead, and each filter's switch too. `every_tab_fits_into_the_inspector_as_it_opens` checks that the larger headings fit in every language.
+
+### Brighter text
+
+**Implemented 2026-12-30,** at the maintainer's request. `egui` draws labels, buttons and side notes in several grays, which are hard to read, above all over the picture. The theme now makes it white, or black in the light theme. Notes, hints in empty fields and other side information are gray, but clearly lighter than before: 180 of 255 instead of about 84 (`text_is_white_or_black_and_notes_are_light_gray`). They were white at first, which made them stand out as much as the settings. Colors with a meaning, such as errors, stay.
+
 ### The Inspector floats
 
 **Implemented 2026-12-30,** at the maintainer's request. The Inspector no longer takes its space from the picture, but lies over it, and the picture shows through it and through the menus by key. One setting, `transparency`, applies to everything over the picture: the Inspector, the JS Console, windows, menus, tooltips, the HUD, the playback bar, messages, subtitles and the badges of the tools. `surface_fill` in [theme.rs](../../crates/xaos-gui/src/gui/theme.rs) gives the fill, and the theme uses it for windows and menus. The maintainer chose 25 % as the default. The menus and dialogs that XaoS drew itself until 3.7 had 50 %: `uih_darkrectangle` in `src/ui-hlp/wstack.c` halved every pixel below them.
@@ -88,11 +96,11 @@ Later on 2026-12-30, the maintainer chose `F` for the formulas and `I` for the i
 - Turning off the setting `transparent_inspector` (**Transparent inspector**, on by default) brings back an Inspector beside the picture. It is opaque then, because nothing lies behind it. `canvas_area` in [app.rs](../../crates/xaos-gui/src/gui/app.rs) decides the size, and `the_picture_makes_room_for_the_inspector_only_if_told_to` checks it.
 - The JS Console floats too, at the bottom. The Inspector ends above it.
 - The menu bar inside the window, on Windows, Linux and in the browser, stays opaque, because it has its own strip and nothing lies behind it.
-- It opens 350 points wide instead of 300, as the maintainer chose. The tabs take at most four lines (`the_tabs_take_three_lines_in_the_inspector_as_it_opens`). Everything in the tabs fits in every language, so the Inspector doesn't grow when another tab opens (`every_tab_fits_into_the_inspector_as_it_opens`). For that, several rows of buttons wrap now, and **Density** in the gradient editor has its own line.
+- It opens 350 points wide instead of 300, as the maintainer chose. With the text sizes [below](#ui-scale), the tabs take three lines in 22 languages, English among them, and two in the other seven (`the_tabs_take_at_most_three_lines_in_the_inspector_as_it_opens`). Everything in the tabs fits in every language, so the Inspector doesn't grow when another tab opens (`every_tab_fits_into_the_inspector_as_it_opens`). For that, several rows of buttons wrap now, and **Density** in the gradient editor has its own line.
 
 ### UI scale
 
-**Implemented 2026-12-30,** at the maintainer's request. The setting `ui_scale`, from 75 to 200 %, scales the whole GUI with egui's zoom factor. At 100 %, the smallest text has 10 points, as the maintainer wanted, and normal text 14.5. egui's own sizes are 9 and 13. `TEXT_SIZES` in [theme.rs](../../crates/xaos-gui/src/gui/theme.rs) has them. The texts of tutorials keep the size that the script gives them. Scaling only the fonts would have missed the many sizes that are fixed in the code.
+**Implemented 2026-12-30,** at the maintainer's request. The setting `ui_scale`, from 75 to 200 %, scales the whole GUI with egui's zoom factor. At 100 %, headings have 16 points, controls and their labels 14, and notes 12, as the maintainer chose after trying 12, 10 and 8, and then 14, 12 and 10. Nothing else is allowed, except in the texts of scripts, which are never smaller than notes. [theme.rs](../../crates/xaos-gui/src/gui/theme.rs) has the sizes, and `all_text_has_one_of_the_three_sizes` finds others in the code. Before, there were ten sizes from 10 to 22 points. Controls became lower, 21 points instead of 22. The texts of tutorials keep the size that the script gives them. Scaling only the fonts would have missed the many sizes that are fixed in the code.
 
 - `UiScale` in [settings.rs](../../crates/xaos-gui/src/gui/inspector/settings.rs) applies the slider on release, because it would otherwise move away under the mouse.
 - egui already changed the scale on Cmd/Ctrl with `+`, `-` and `0`, but nothing saved it. The setting now follows these keys.

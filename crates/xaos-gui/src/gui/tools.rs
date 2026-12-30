@@ -29,7 +29,7 @@ use xaos_core::nav::{SessionController, ZoomBoxCommit};
 use xaos_core::viewport::Viewport;
 
 use crate::gui::registry::CanvasOverlayContext;
-use crate::gui::theme::surface_fill;
+use crate::gui::theme::{surface_fill, CONTROL_SIZE};
 
 /// How long the zoom goes on after the last notch of a mouse wheel, as in XaoS. It bridges the
 /// pauses between turns of the wheel, so that they add up to one smooth zoom.
@@ -845,8 +845,8 @@ impl CanvasTools {
                 );
                 let galley = painter.layout_no_wrap(
                     label,
-                    FontId::monospace(12.0),
-                    Color32::from_rgb(242, 245, 250),
+                    FontId::monospace(CONTROL_SIZE),
+                    Color32::WHITE,
                 );
                 let pad = Vec2::new(10.0, 5.0);
                 let size = galley.size() + pad * 2.0;
@@ -875,7 +875,7 @@ impl CanvasTools {
         if self.rotating_last_angle.is_some() {
             let deg = session.state().angle_rad.to_degrees();
             let text = format!("Angle: {deg:+.1}°");
-            let galley = painter.layout_no_wrap(text, FontId::monospace(14.0), Color32::WHITE);
+            let galley = painter.layout_no_wrap(text, FontId::monospace(CONTROL_SIZE), Color32::WHITE);
             let pad = Vec2::new(12.0, 6.0);
             let pill = Rect::from_center_size(rect.center(), galley.size() + pad * 2.0);
             painter.rect_filled(

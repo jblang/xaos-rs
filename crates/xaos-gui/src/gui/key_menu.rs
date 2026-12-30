@@ -41,6 +41,7 @@ use crate::gui::inspector::scene_gallery::{
 use crate::gui::inspector::SavedFormulas;
 use crate::gui::menus::checkmark;
 use crate::gui::registry::KeyMenu;
+use crate::gui::theme::CONTROL_SIZE;
 use crate::menu_layout::{item_state, MenuState};
 
 /// How wide a card is, unless not even two of them fit beside each other.
@@ -347,7 +348,7 @@ fn draw_key(ui: &egui::Ui, card: &Response, key: char) {
         badge.center(),
         Align2::CENTER_CENTER,
         key,
-        FontId::proportional(13.0),
+        FontId::proportional(CONTROL_SIZE),
         Color32::WHITE,
     );
 }
@@ -740,7 +741,7 @@ impl KeyMenuPopup {
                     ui.set_width(layout.size().x);
                 }
                 let top = ui.cursor().top();
-                ui.vertical_centered(|ui| ui.strong(&title));
+                ui.vertical_centered(|ui| ui.heading(&title));
                 ui.separator();
                 if page.has_search() {
                     let header = if page == KeyMenu::Formula {

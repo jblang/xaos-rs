@@ -64,7 +64,7 @@ impl InspectorSection for HistoryInspectorSection {
         ui.add_space(10.0);
         ui.separator();
         let heading =
-            ui.label(RichText::new(loc.text_or("history-heading", "Undo / Redo History")).strong());
+            ui.heading(loc.text_or("history-heading", "Undo / Redo History"));
         anchor::mark_part(ui, InspectorPart::History, &heading);
         ui.add_space(4.0);
 
@@ -159,8 +159,7 @@ impl InspectorSection for HistoryInspectorSection {
                             .circle_filled(dot_rect.center(), 3.5_f32, dot_color);
                         ui.label(
                             RichText::new(format!("#{} {label}", idx + 1))
-                                .color(fg)
-                                .small(),
+                                .color(fg),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(
@@ -171,7 +170,7 @@ impl InspectorSection for HistoryInspectorSection {
                                 .monospace()
                                 .small()
                                 .color(if active {
-                                    Color32::from_rgba_unmultiplied(230, 240, 255, 220)
+                                    Color32::WHITE
                                 } else {
                                     ui.visuals().weak_text_color()
                                 }),

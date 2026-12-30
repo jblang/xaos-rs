@@ -32,6 +32,7 @@ use crate::gui::hud::format_magnification;
 use crate::gui::icons::{self, IconButton};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::gui::platform;
+use crate::gui::theme::note;
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
 
 /// Parses decimal `Center X`, `Center Y`, and `Span` strings into exact `BigFixed`
@@ -134,7 +135,6 @@ impl InspectorSection for ViewInspectorSection {
             self.sync_from_session(&cx, &cy, span);
         }
 
-        ui.heading(loc.text_or("inspector-section-position", "Position & Coordinates"));
         ui.horizontal(|ui| {
             let zoom_s = format_magnification(session.viewport().zoom_factor());
             ui.label(
@@ -148,8 +148,8 @@ impl InspectorSection for ViewInspectorSection {
             );
             ui.separator();
             let limbs_s = session.viewport().center_x.frac_limbs().to_string();
-            ui.colored_label(
-                ui.visuals().weak_text_color(),
+            note(
+                ui,
                 loc.text_args("view-limbs", "{ $count } limbs", &[("count", &limbs_s)]),
             );
         });
@@ -158,11 +158,7 @@ impl InspectorSection for ViewInspectorSection {
         let mut commit_enter = false;
         let mut any_focused = false;
 
-        ui.label(
-            RichText::new(loc.text_or("view-center-x", "Center X"))
-                .small()
-                .color(ui.visuals().weak_text_color()),
-        );
+        ui.label(loc.text_or("view-center-x", "Center X"));
         let rx = ui.add(
             TextEdit::singleline(&mut self.x_draft)
                 .font(egui::TextStyle::Monospace)
@@ -174,11 +170,7 @@ impl InspectorSection for ViewInspectorSection {
         }
 
         ui.add_space(3.0);
-        ui.label(
-            RichText::new(loc.text_or("view-center-y", "Center Y"))
-                .small()
-                .color(ui.visuals().weak_text_color()),
-        );
+        ui.label(loc.text_or("view-center-y", "Center Y"));
         let ry = ui.add(
             TextEdit::singleline(&mut self.y_draft)
                 .font(egui::TextStyle::Monospace)
@@ -190,11 +182,7 @@ impl InspectorSection for ViewInspectorSection {
         }
 
         ui.add_space(3.0);
-        ui.label(
-            RichText::new(loc.text_or("view-span", "Span"))
-                .small()
-                .color(ui.visuals().weak_text_color()),
-        );
+        ui.label(loc.text_or("view-span", "Span"));
         let rs = ui.add(
             TextEdit::singleline(&mut self.span_draft)
                 .font(egui::TextStyle::Monospace)
@@ -344,9 +332,7 @@ impl InspectorSection for ViewInspectorSection {
 
         ui.add_space(8.0);
         ui.separator();
-        ui.label(
-            RichText::new(loc.text_or("prefs-section-navigation", "Navigation")).strong(),
-        );
+        ui.heading(loc.text_or("prefs-section-navigation", "Navigation"));
         ui.add_space(4.0);
 
         ui.horizontal_wrapped(|ui| {

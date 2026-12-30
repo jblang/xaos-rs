@@ -555,8 +555,8 @@ impl CommandPalette {
 
                 if matches.is_empty() {
                     ui.add_space(8.0);
-                    ui.colored_label(
-                        ui.visuals().weak_text_color(),
+                    crate::gui::theme::note(
+                        ui,
                         localizer.text_or("ui-command-palette-empty", "No matching commands."),
                     );
                 } else {
@@ -574,7 +574,7 @@ impl CommandPalette {
                                 ui.visuals().text_color()
                             };
                             let weak_color = if is_selected {
-                                Color32::from_rgba_unmultiplied(235, 240, 255, 200)
+                                Color32::WHITE
                             } else {
                                 ui.visuals().weak_text_color()
                             };

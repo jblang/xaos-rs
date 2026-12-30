@@ -25,7 +25,7 @@ use egui::{
 };
 
 use crate::gui::icons::{self, IconButton};
-use crate::gui::theme::surface_fill;
+use crate::gui::theme::{surface_fill, CONTROL_SIZE, NOTE_ON_DARK};
 
 use xaos_headless::i18n::Localizer;
 
@@ -104,12 +104,12 @@ impl JsConsoleDrawer {
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.strong(
+                    ui.heading(
                         RichText::new(localizer.text_or("console-title", "JS Console"))
-                            .color(Color32::from_rgb(225, 232, 245)),
+                            .color(Color32::WHITE),
                     );
                     ui.colored_label(
-                        ui.visuals().weak_text_color(),
+                        NOTE_ON_DARK,
                         RichText::new("xaos · overlay · ease · sleep · t").monospace().small(),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -143,7 +143,7 @@ impl JsConsoleDrawer {
                     .show(ui, |ui| {
                         if logs.is_empty() {
                             ui.colored_label(
-                                ui.visuals().weak_text_color(),
+                                NOTE_ON_DARK,
                                 RichText::new(localizer.text_or(
                                     "console-empty-hint",
                                     "Try: xaos.selectFormula(\"burningship\")  or  xaos.getScene().view",
@@ -163,9 +163,9 @@ impl JsConsoleDrawer {
                             } else if line.starts_with("<-") {
                                 Color32::from_rgb(150, 225, 170)
                             } else {
-                                Color32::from_rgb(224, 228, 238)
+                                Color32::WHITE
                             };
-                            ui.label(RichText::new(line).monospace().small().color(color));
+                            ui.label(RichText::new(line).monospace().color(color));
                         }
                     });
 
@@ -262,7 +262,7 @@ pub fn show_playback_bar(
 ) -> Option<PlaybackAction> {
     let mut action = None;
     // As large as the text of the HUD.
-    let text = |text: String| RichText::new(text).size(13.0);
+    let text = |text: String| RichText::new(text).size(CONTROL_SIZE);
     let bar_pos = Pos2::new(canvas_rect.center().x, canvas_rect.min.y + 14.0);
 
     let frame = Frame::NONE
@@ -304,7 +304,7 @@ pub fn show_playback_bar(
                     ui.label(
                         text(title.to_string())
                             .strong()
-                            .color(Color32::from_rgb(235, 240, 248)),
+                            .color(Color32::WHITE),
                     );
                     ui.separator();
 
@@ -332,7 +332,7 @@ pub fn show_playback_bar(
                     ui.label(
                         text(time_label)
                             .monospace()
-                            .color(Color32::from_rgb(210, 218, 232)),
+                            .color(Color32::WHITE),
                     );
                     ui.separator();
 

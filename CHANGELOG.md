@@ -11,6 +11,7 @@ Each entry describes the feature as it works today. Where a later change reshape
 - **Number keys:** each one steps through the formulas of a category, such as `1` for the powers of the Mandelbrot set and `0` for your own. Shift with a letter no longer chooses a formula.
 - **Formula gallery:** it opens in the middle of the window with `F`. It is sorted by the same categories. The Inspector has a list instead of a gallery, with a star after your own formulas and a **Browse** button that opens the previews.
 - **Examples:** they open in the middle of the window with `Shift+X` and are no longer a tab of the Inspector. `Cmd/Ctrl` with `6`, `7` and `8` now open Bookmarks, Render and Settings.
+- **Text:** the text of the GUI is white, or black in the light theme, instead of gray. Notes are light gray. There are three sizes now: 16 points for headings, 14 for controls and 12 for notes, before the UI scale.
 - **Saving formulas:** the name, **Save** and a new delete button are right below the formula list. The same name overwrites a formula, and a new one adds a copy.
 - **One list for coloring modes:** the outside and the inside each have a single list with the palette and the true-color modes, which have a star. Choosing a palette mode switches true color off. The menus of `C` and `I` can show all modes or only one kind.
 

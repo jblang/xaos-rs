@@ -115,9 +115,6 @@ impl InspectorSection for BookmarksInspectorSection {
         };
         self.thumbnails.poll(ui.ctx());
 
-        ui.heading(loc.text_or("bookmarks-heading", "Bookmarks & Favorites"));
-        ui.add_space(4.0);
-
         ui.horizontal(|ui| {
             let button = IconButton::new(icons::SAVE, loc.text_or("bookmarks-save", "Save"));
             let taken = button.width(ui) + ui.spacing().item_spacing.x;

@@ -70,7 +70,9 @@ use crate::gui::registry::{
 };
 use crate::gui::render_thread::{PlaybackRotation, RenderRequest, RenderWorker};
 use xaos_headless::rgba::pack_truecolor_to_rgba;
-use crate::gui::theme::{apply_studio_theme, see_through, set_transparency, StudioTheme};
+use crate::gui::theme::{
+    apply_studio_theme, note, see_through, set_transparency, StudioTheme, HEADING_SIZE,
+};
 use crate::gui::tools::CanvasTools;
 use crate::gui::fonts::install_fallback_fonts;
 use crate::gui::icons::{self, IconButton};
@@ -1379,7 +1381,7 @@ impl XaosApp {
         };
         let rect = floating_inspector(ui, area, self.inspector_rect, transparency, |ui| {
                 ui.horizontal(|ui| {
-                    ui.strong(self.localizer.text_or("ui-inspector", "Inspector"));
+                    ui.heading(self.localizer.text_or("ui-inspector", "Inspector"));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .add(IconButton::only(
@@ -1461,8 +1463,8 @@ impl XaosApp {
                             .localizer
                             .text_or(self.active_tab.title_key(), self.active_tab.default_title());
                         ui.add_space(12.0);
-                        ui.colored_label(
-                            ui.visuals().weak_text_color(),
+                        note(
+                            ui,
                             self.localizer.text_args(
                                 "ui-inspector-empty-tab",
                                 "{ $tab } controls will be added in upcoming phases.",
@@ -1833,7 +1835,7 @@ impl XaosApp {
                                         ))
                                         .monospace()
                                         .small()
-                                        .color(Color32::from_rgb(220, 226, 238)),
+                                        .color(Color32::WHITE),
                                     );
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
@@ -1971,7 +1973,7 @@ impl XaosApp {
                                     ))
                                     .monospace()
                                     .small()
-                                    .color(Color32::from_rgb(230, 234, 244)),
+                                    .color(Color32::WHITE),
                                 );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     ui.add_space(6.0);
@@ -2062,7 +2064,7 @@ impl XaosApp {
                         rect.center(),
                         Align2::CENTER_CENTER,
                         self.localizer.text_or("ui-drop-hint", "Drop file to open"),
-                        FontId::proportional(22.0),
+                        FontId::proportional(HEADING_SIZE),
                         Color32::WHITE,
                     );
                 }
@@ -2840,7 +2842,7 @@ mod tests {
 
     #[cfg(feature = "i18n")]
     #[test]
-    fn the_tabs_take_three_lines_in_the_inspector_as_it_opens() {
+    fn the_tabs_take_at_most_three_lines_in_the_inspector_as_it_opens() {
         let ctx = egui::Context::default();
         let _ = install_fallback_fonts(&ctx);
         apply_studio_theme(&ctx, StudioTheme::Dark);
@@ -2863,11 +2865,8 @@ mod tests {
                     }
                     lines
                 };
-                // The words of these languages are longer.
-                let long = ["de", "hu", "hy", "it", "pl", "ru", "sr", "sv", "uk"];
-                let most = if long.contains(&info.code) { 4 } else { 3 };
                 let room = INSPECTOR_WIDTH - 2.0 * f32::from(INSPECTOR_MARGIN);
-                assert!(lines(room) <= most, "{}: {widths:?}", info.code);
+                assert!(lines(room) <= 3, "{}: {widths:?}", info.code);
             }
         });
     }

@@ -28,6 +28,7 @@ use xaos_core::formula_compiler::{
 use xaos_core::fractal::Formula;
 use xaos_core::nav::SessionController;
 
+use crate::gui::theme::note;
 use xaos_headless::i18n::Localizer;
 
 const ERROR_COLOR: Color32 = Color32::from_rgb(255, 130, 120);
@@ -105,14 +106,14 @@ impl FormulaEditor {
                 .small_button(loc.text_or("formula-user-apply", "Apply"))
                 .clicked();
             if !applied {
-                ui.weak(loc.text_or("formula-user-not-applied", "Not applied"));
+                note(ui, loc.text_or("formula-user-not-applied", "Not applied"));
             }
         });
         if apply {
             self.apply(session);
         }
         if let Some(error) = &self.error {
-            ui.colored_label(ERROR_COLOR, error_text(loc, &error.kind));
+            ui.colored_label(ERROR_COLOR, RichText::new(error_text(loc, &error.kind)).small());
         }
         let active = session.state().formula.as_user();
         if active.is_some_and(|user| !user.supports_deep_zoom()) {
@@ -122,7 +123,7 @@ impl FormulaEditor {
                 NO_DEEP_ZOOM,
                 &[("functions", &functions)],
             );
-            ui.weak(hint);
+            note(ui, hint);
         }
     }
 
