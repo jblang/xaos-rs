@@ -53,22 +53,31 @@ Most items come from a chat on 2026-12-28 and 29 with Zoltán Kovács, the co-ma
 
 **Done when:** a test checks all ten keys, they do nothing while a text field has the focus or a script runs, and the [controls](../user-guide.md#interactive-controls) list them.
 
+**Changed on 2026-12-30,** at the maintainer's request. Each number key now steps through a category of formulas, and `0` through the user formulas. Shift+`A` to Shift+`V` have no use anymore and are free for other commands. The maintainer agreed to the [categories](../user-guide.md#formulas-by-number), which replace the five of the gallery. The gallery is sorted by them, so its keys differ from XaoS too.
+
+- `FormulaId::ALL` has the order. `formula_registry_metadata_is_complete_and_unique` checks that it follows the categories.
+- A press in another category always begins with the first formula, so that the result doesn't depend on what was used before. `0` begins with the last used user formula.
+- The key of the active formula no longer goes back to its start view. Shift+`Z` does, and so does choosing the formula in the gallery.
+- `number_keys_step_through_the_categories` and `the_key_for_user_formulas_steps_through_all` replace `the_formulas_have_the_keys_of_xaos`.
+
 ### The other keys of XaoS
 
 The maintainer decided on 2026-12-29 that all other keys of XaoS apply here too, and a day later that keys which would only show the Inspector don't. **Implemented on 2026-12-30.** `letters_and_signs_have_the_uses_of_xaos` covers the keys and `left_and_right_change_the_speed_of_what_runs` the arrows. The [controls](../user-guide.md#interactive-controls) list them. Nobody has tried them in the window yet.
 
-- `S`, `E`, `C`, `F` and `I` open a numbered menu in the middle of the window, in [key_menu.rs](../../crates/xaos-gui/src/gui/key_menu.rs). XaoS opens it at the mouse pointer. The rows keep their numbers from `buildMenu` in `src/ui/mainwindow.cpp`, without gaps: Sobel edge detection and rotation fill the places of the interlace filter and the palette emulator, and Copy Position URL that of Replay. `keys_choose_and_close` and `rows_have_the_keys_of_xaos` cover it.
+- `S`, `E`, `F`, `C`, `I` and `N` open a numbered menu in the middle of the window, in [key_menu.rs](../../crates/xaos-gui/src/gui/key_menu.rs). XaoS opens it at the mouse pointer. The rows keep their numbers from `buildMenu` in `src/ui/mainwindow.cpp`, without gaps: Sobel edge detection and rotation fill the places of the interlace filter and the palette emulator, and Copy Position URL that of Replay. `keys_choose_and_close` and `rows_have_the_keys_of_xaos` cover it.
 - `O` opens the rotation menu in XaoS. Here that is mostly one switch, which is in the filters menu, so `O` keeps the Orbit Inspector.
 - `B` and `X` open a dialog in XaoS. Here they could only show the Inspector, so they have other uses: `B` toggles motion blur and `X` opens a random example.
-- `T` starts and stops the continuous rotation, at first with the 10° per second of XaoS, `W` the 3D heightmap, and `.` pauses a script. XaoS doesn't use these keys. The maintainer agreed to them on 2026-12-30. `N` and `Q` are still free.
+- `T` starts and stops the continuous rotation, at first with the 10° per second of XaoS, `W` the 3D heightmap, and `.` pauses a script. XaoS doesn't use these keys. The maintainer agreed to them on 2026-12-30. `Q` is still free.
 - `!` toggles the JS Console, which replaces XaoS's command prompt.
 - `+` and `-` shift the palette by 8 steps, like the existing commands. XaoS shifts by 1.
 
-Reset View moved from `R` to Shift+`Z`, for resetting the zoom, which the maintainer chose on 2026-12-30. Smooth coloring lost `S` and is `C` `0` now. Next Complex Plane lost `I`, which lists all planes. Dump Center Coordinates lost `D` and has no key now, as `Cmd/Ctrl+Shift+C` copies the coordinates.
+Reset View moved from `R` to Shift+`Z`, for resetting the zoom, which the maintainer chose on 2026-12-30. Smooth coloring lost `S` and is `C` `0` now. Next Complex Plane lost its key, and `N` lists all planes. Dump Center Coordinates lost `D` and has no key now, as `Cmd/Ctrl+Shift+C` copies the coordinates.
 
 The maintainer chose `[` and `]` for the previous and next palette on 2026-12-30, instead of Shift+`P` for the next one. XaoS has neither command.
 
 Zen Mode keeps Tab, and Redo its standard keys. They only lost `F` and Shift+`U`.
+
+Later on 2026-12-30, the maintainer chose `F` for the formulas and `I` for the inside coloring, which XaoS has on `F`. The planes, on `I` in XaoS, moved to `N`, which the maintainer agreed to.
 
 ### The Inspector floats
 
@@ -79,7 +88,7 @@ Zen Mode keeps Tab, and Redo its standard keys. They only lost `F` and Shift+`U`
 - Turning off the setting `transparent_inspector` (**Transparent inspector**, on by default) brings back an Inspector beside the picture. It is opaque then, because nothing lies behind it. `canvas_area` in [app.rs](../../crates/xaos-gui/src/gui/app.rs) decides the size, and `the_picture_makes_room_for_the_inspector_only_if_told_to` checks it.
 - The JS Console floats too, at the bottom. The Inspector ends above it.
 - The menu bar inside the window, on Windows, Linux and in the browser, stays opaque, because it has its own strip and nothing lies behind it.
-- It opens 350 points wide instead of 300, as the maintainer chose. The tabs take three lines in 20 languages and four in the other nine (`the_tabs_take_three_lines_in_the_inspector_as_it_opens`). Everything in the tabs fits in every language, so the Inspector doesn't grow when another tab opens (`every_tab_fits_into_the_inspector_as_it_opens`). For that, several rows of buttons wrap now, and **Density** in the gradient editor has its own line.
+- It opens 350 points wide instead of 300, as the maintainer chose. The tabs take at most four lines (`the_tabs_take_three_lines_in_the_inspector_as_it_opens`). Everything in the tabs fits in every language, so the Inspector doesn't grow when another tab opens (`every_tab_fits_into_the_inspector_as_it_opens`). For that, several rows of buttons wrap now, and **Density** in the gradient editor has its own line.
 
 ### UI scale
 
@@ -297,13 +306,22 @@ Pause and Stop Script need a place on the Mac too, perhaps in View as today.
 
 **Problem:** planes were a list of names, and coloring modes four menus. Names such as `iter+real` say little. The maintainer's wishlist for XaoS had this too.
 
-**Implemented 2026-12-30:** cards like those of the formulas, for the planes, the outside and inside coloring, and both true-color modes. `ChoiceGallery` in [scene_gallery.rs](../../crates/xaos-gui/src/gui/inspector/scene_gallery.rs) draws them.
+**Implemented 2026-12-30:** cards like those of the formulas, for the planes and for the outside and inside coloring. `ChoiceGallery` in [scene_gallery.rs](../../crates/xaos-gui/src/gui/inspector/scene_gallery.rs) draws their pictures.
 
-- **They show the start view of the active formula** in the default palette, as the formula gallery does. The current view would have to be drawn again after every zoom, and often has no inside to color.
+- **They show the start view of the active formula,** as the formula gallery does. The current view would have to be drawn again after every zoom, and often has no inside to color.
 - **Cost:** 31 pictures of 324×243 pixels took 0.12 seconds together on the maintainer's Mac, for the Mandelbrot set, in a release build. A background thread draws only the cards in sight, one after the other.
+- **All previews use the current palette** and its phase, at the maintainer's request. At first they had the default one. Examples and bookmarks keep their own. The coloring mode stays the default, except in the previews of coloring modes. While the colors cycle, the previews start at the first color, because following them would draw them all the time (`thumbnails_follow_the_palette_but_not_its_cycling`). Old formula previews stay until the new ones are ready.
 - **All galleries share one card,** so the thumbnails of examples and bookmarks now fill the width too. They were 96×72 before.
-- **Each gallery shows two whole rows,** the one of the formulas too, and scrolls by itself. In a low window it shows one (`a_gallery_shows_two_whole_rows_or_one_in_a_low_window`). Half the height of the Inspector was tried first. It cut rows off, and `egui` squeezed galleries further down in a tab to less than a row, because it gives a nested scroll area only the space left in the window.
-- `every_plane_and_coloring_has_its_own_picture` checks that no two pictures of a gallery are the same.
+- **Galleries in the Inspector were tried and dropped** on the same day. They scrolled inside a tab that scrolls too, which the maintainer didn't like, whether they were half as high as the Inspector or showed two rows. The Inspector has drop-down lists now, each with a **Browse** button that opens the popup menu with the cards (`choice_row.rs`). The built-in and the user formulas had a list each for a while. They share one again, with a star after the user formulas.
+- **The popup menus of `F`, `C`, `I` and `N` have the cards,** with their keys in the corners. File and Filters stay lists. The cards are 160 points wide in all of them. The popup fills the part of the picture that the Inspector and the JS Console leave free, up to the last whole column and row, and scrolls if there are more. If all cards fit, `imbalance` picks a grid of about four columns for three rows instead, such as 4 × 2 for the planes. If fewer than two columns or one row fit there, it takes the window instead (`as_many_whole_columns_and_rows_as_fit_are_in_sight`, `the_popups_show_all_cards_or_fill_the_free_part`). The search and the categories are measured, because they take one or more lines. At first the popup was too low, because `egui` gives a scroll area in a window only the default height of the window. Cards that shrank to fit were tried first, but the maintainer wanted the same size for the formulas and the coloring modes, and as many as there is room for. The arrow keys move in both directions.
+- **The formula gallery moved into its popup** with its search, its categories and the menu to rename and delete saved formulas ([formula_gallery.rs](../../crates/xaos-gui/src/gui/inspector/formula_gallery.rs)). Letters choose a formula there, so the search field only gets them after a click or `/`.
+- **The name, Save and Delete are right below the formula list,** at the maintainer's request. Both buttons act on the name in the field: saving overwrites the entry with that name or adds one, and deleting goes on to the next formula. Before, saving found the entry by the text of the formula, so an edited formula always became a new one and a copy under a second name wasn't possible. Now two entries can have the same text, and `SavedFormulas` remembers which one was chosen (`saving_under_the_same_name_overwrites_and_under_a_new_one_adds`, `deleting_goes_on_to_the_next_formula_and_can_be_undone`, `deleting_leaves_an_edited_or_the_only_formula_on_screen`).
+- **The default user formula of XaoS isn't offered anymore.** It is Burning Ship written as text, so the list had a second one without a name. `0` and "Formula: User Formula" start with the first saved formula. The default remains for XaoS files without a formula, and for a list without any (`the_default_of_xaos_is_only_offered_without_other_formulas`).
+- **The menu bar opens them too:** Formula Gallery and Complex Plane in **Fractal**, and both colorings in **Color**. The last three opened the Inspector before. The Command Palette still has the commands for that. User Formula and Initial Value left the menu bar, because the maintainer found them unnecessary there. The Command Palette keeps them.
+- **All popup menus open in the middle of the part of the picture** that the Inspector and the JS Console leave free, or of the window in a direction in which they don't fit there (`the_popup_is_in_the_middle_of_the_free_part_if_it_fits`).
+- **The palette and true-color modes share one list** for each side, with a star for true color ([coloring.rs](../../crates/xaos-gui/src/gui/coloring.rs)). XaoS has a palette mode that switches on a second menu, where "Disabled" switches it off again. That needed four lists and a choice without a use. Choosing a palette mode is enough. Only the files of XaoS still know "Disabled", and such a scene shows the palette mode that it looks like. The popups filter by kind, and the filter doesn't change the keys or the size (`the_filter_of_the_coloring_modes_keeps_their_keys`).
+- **To do later: the same for scripts and commands.** The maintainer wants the coloring calls of the JavaScript interface combined in the same way, because the distinction only matters for importing files of XaoS. The commands "Next Out Truecolor Mode" and "Next In Truecolor Mode" belong to this too. Decide then what happens to scripts and scenes that use the old calls.
+- `menus_with_previews_fit_into_the_window`, `every_card_has_its_own_preview`, `arrow_keys_follow_the_cards` and `formulas_have_keys_and_a_search` cover the rest.
 
 ## Ideas from XaoS's wishlist
 

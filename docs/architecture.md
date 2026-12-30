@@ -226,6 +226,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | [gui/registry.rs](../crates/xaos-gui/src/gui/registry.rs) | `InspectorRegistry` (9 `InspectorTab`s, and the `InspectorPart`s that menu items open), `OverlayRegistry` (`CanvasOverlay`), and `DropRegistry` (`DropHandler`). |
 | [gui/tools.rs](../crates/xaos-gui/src/gui/tools.rs) | Canvas navigation: hold-to-zoom, pan, rotate and the zoom box. |
 | [gui/fonts.rs](../crates/xaos-gui/src/gui/fonts.rs) | Loads system fonts for scripts that `egui`'s own fonts don't cover. |
+| [gui/coloring.rs](../crates/xaos-gui/src/gui/coloring.rs) | The palette and true-color modes as one list for the outside and one for the inside. |
 | [gui/icons.rs](../crates/xaos-gui/src/gui/icons.rs) | The icons, their font, and the buttons and tabs that show them. |
 | [gui/frame_pace.rs](../crates/xaos-gui/src/gui/frame_pace.rs) | Even rate of new pictures and even steps of a zoom. |
 | [gui/hud.rs](../crates/xaos-gui/src/gui/hud.rs) | Telemetry HUD, Zen Mode hint and status messages. |
@@ -239,7 +240,9 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | [gui/platform.rs](../crates/xaos-gui/src/gui/platform.rs) | File dialogs, clipboard and the macOS Dock icon. The browser versions report that these are unavailable. |
 | [gui/inspector/mod.rs](../crates/xaos-gui/src/gui/inspector/mod.rs) | Inspector panel host registering the built-in sections. The browser omits Export. |
 | [gui/inspector/view_section.rs](../crates/xaos-gui/src/gui/inspector/view_section.rs) | Coordinates, span, zoom, rotation, and viewport controls. |
-| [gui/inspector/formula_section.rs](../crates/xaos-gui/src/gui/inspector/formula_section.rs) | Formula selector, Parameter/Julia mode, plane transform, and `z0_offset`. |
+| [gui/inspector/formula_section.rs](../crates/xaos-gui/src/gui/inspector/formula_section.rs) | Formula list, user formula editor, Parameter/Julia mode, plane transform, and `z0_offset`. |
+| [gui/inspector/formula_gallery.rs](../crates/xaos-gui/src/gui/inspector/formula_gallery.rs) | Formula cards with their thumbnails, search and categories, shown by the popup menu for formulas. |
+| [gui/inspector/choice_row.rs](../crates/xaos-gui/src/gui/inspector/choice_row.rs) | Drop-down list with a button that opens the popup menu with previews. |
 | [gui/inspector/formula_editor.rs](../crates/xaos-gui/src/gui/inspector/formula_editor.rs) | Text fields for the active user formula, with underlined and translated errors. |
 | [gui/inspector/calc_section.rs](../crates/xaos-gui/src/gui/inspector/calc_section.rs) | Iteration limits, bailout, periodicity, solid guessing, forced perturbation, telemetry and recalculation. |
 | [gui/inspector/color_editor.rs](../crates/xaos-gui/src/gui/inspector/color_editor.rs) | Palette presets, procedural generators, gradient stop editor, cycling, `.pal`/`.toml` I/O, coloring modes. |

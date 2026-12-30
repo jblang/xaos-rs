@@ -28,22 +28,28 @@ use egui::{
 use xaos_core::nav::{SessionController, DEFAULT_PALETTE_CYCLE_SPEED};
 use xaos_core::palette::{
     oklab_to_oklch, oklch_to_rgb, parse_palette_auto,
-    rgb_to_oklab, unpack_rgb, GradientStop, InColorMode, InterpolationSpace, OutColorMode,
-    PaletteAlgorithm, PaletteSpec, TrueColorMode,
+    rgb_to_oklab, unpack_rgb, GradientStop, InterpolationSpace, OutColorMode,
+    PaletteAlgorithm, PaletteSpec,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
 use xaos_core::palette::{export_palette_toml, export_xaos_31_stops};
 
 use super::anchor;
-use super::scene_gallery::ChoiceGallery;
+use super::choice_row::choice_row;
+use crate::gui::coloring::ColoringChoice;
 use crate::gui::hud::sample_palette_swatch;
 use crate::gui::icons::{self, IconButton};
 use crate::gui::registry::{
     InspectorPart,
-    DropHandler, DropOutcome, DroppedFile, InspectorSection, InspectorTab, InspectorUiContext,
+    DropHandler, DropOutcome, DroppedFile, InspectorSection, InspectorTab, InspectorUiContext, KeyMenu,
 };
 use xaos_headless::i18n::Localizer;
+
+fn labeled(choices: Vec<ColoringChoice>) -> Vec<(ColoringChoice, String)> {
+    let label = |choice: ColoringChoice| (choice, choice.label());
+    choices.into_iter().map(label).collect()
+}
 
 /// Drag-and-drop handler importing `.pal` and `.toml` palette files directly into the session.
 pub struct PaletteDropHandler;
@@ -89,7 +95,6 @@ pub struct ColorEditorSection {
     dragging_stop: Option<usize>,
     seed_draft: u32,
     algo_draft: PaletteAlgorithm,
-    colorings: ChoiceGallery,
     #[cfg(not(target_arch = "wasm32"))]
     io_status: Option<(String, bool)>,
 }
@@ -101,21 +106,10 @@ impl Default for ColorEditorSection {
             dragging_stop: None,
             seed_draft: 1,
             algo_draft: PaletteAlgorithm::OklchHarmonic,
-            colorings: ChoiceGallery::default(),
             #[cfg(not(target_arch = "wasm32"))]
             io_status: None,
         }
     }
-}
-
-/// The heading of a gallery with the name of the active choice, which may be out of sight.
-fn show_choice(ui: &mut egui::Ui, heading: &str, active: &str) -> egui::Response {
-    ui.horizontal_wrapped(|ui| {
-        let label = ui.label(RichText::new(heading).strong());
-        ui.label(active);
-        label
-    })
-    .inner
 }
 
 impl ColorEditorSection {
@@ -572,6 +566,7 @@ impl InspectorSection for ColorEditorSection {
 
     fn show(&mut self, ctx: &mut InspectorUiContext<'_>, session: &mut SessionController) {
         let loc = ctx.localizer;
+        let open_menu = &mut ctx.open_menu;
         let Some(ui) = ctx.ui.as_deref_mut() else {
             return;
         };
@@ -781,54 +776,23 @@ impl InspectorSection for ColorEditorSection {
         }
 
         ui.add_space(4.0);
-        self.colorings.update(ui.ctx(), &session.state().formula);
-        let true_color = TrueColorMode::ALL.map(|mode| (mode, mode.display_name()));
-
-        let heading = loc.text_or("color-outcoloring", "Outside Coloring");
-        let label = show_choice(ui, &heading, coloring.out_mode.display_name());
+        let label = ui.label(loc.text_or("color-outcoloring", "Outside Coloring"));
         anchor::mark_part(ui, InspectorPart::OutsideColoring, &label);
-        let modes = OutColorMode::ALL.map(|mode| (mode, mode.display_name()));
-        let choose = SessionController::set_out_color_mode;
-        let clicked = (self.colorings).show(ui, "outside", &modes, coloring.out_mode, choose);
-        if let Some(mode) = clicked {
-            session.set_out_color_mode(mode);
-        }
-        if coloring.out_mode == OutColorMode::TrueColor {
-            let heading = loc.text_or("color-out-truecolor", "Out Truecolor");
-            show_choice(ui, &heading, coloring.out_tcolor.display_name());
-            let choose = |session: &mut SessionController, mode| {
-                session.set_out_color_mode(OutColorMode::TrueColor);
-                session.set_out_tcolor_mode(mode);
-            };
-            let id = "outside-true-color";
-            let clicked = (self.colorings).show(ui, id, &true_color, coloring.out_tcolor, choose);
-            if let Some(mode) = clicked {
-                session.set_out_tcolor_mode(mode);
-            }
+        let active = ColoringChoice::active_outside(&coloring);
+        let choices = labeled(ColoringChoice::outside());
+        let menu = KeyMenu::OutsideColoring;
+        if let Some(choice) = choice_row(ui, loc, &choices, active, menu, open_menu) {
+            choice.choose(session);
         }
 
         ui.add_space(4.0);
-        let heading = loc.text_or("color-incoloring", "Inside Coloring");
-        let label = show_choice(ui, &heading, coloring.in_mode.display_name());
+        let label = ui.label(loc.text_or("color-incoloring", "Inside Coloring"));
         anchor::mark_part(ui, InspectorPart::InsideColoring, &label);
-        let modes = InColorMode::ALL.map(|mode| (mode, mode.display_name()));
-        let choose = SessionController::set_in_color_mode;
-        let clicked = (self.colorings).show(ui, "inside", &modes, coloring.in_mode, choose);
-        if let Some(mode) = clicked {
-            session.set_in_color_mode(mode);
-        }
-        if coloring.in_mode == InColorMode::TrueColor {
-            let heading = loc.text_or("color-in-truecolor", "In Truecolor");
-            show_choice(ui, &heading, coloring.in_tcolor.display_name());
-            let choose = |session: &mut SessionController, mode| {
-                session.set_in_color_mode(InColorMode::TrueColor);
-                session.set_in_tcolor_mode(mode);
-            };
-            let id = "inside-true-color";
-            let clicked = (self.colorings).show(ui, id, &true_color, coloring.in_tcolor, choose);
-            if let Some(mode) = clicked {
-                session.set_in_tcolor_mode(mode);
-            }
+        let active = ColoringChoice::active_inside(&coloring);
+        let choices = labeled(ColoringChoice::inside());
+        let menu = KeyMenu::InsideColoring;
+        if let Some(choice) = choice_row(ui, loc, &choices, active, menu, open_menu) {
+            choice.choose(session);
         }
 
         ui.add_space(6.0);

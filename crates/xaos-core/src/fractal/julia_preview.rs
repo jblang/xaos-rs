@@ -87,7 +87,7 @@ pub fn render_formula_thumbnail(
     let mut spec = FractalSpec::for_formula(formula);
     spec.max_iterations = max_iterations;
     let mut job = ThumbnailJob::new(spec, &viewport, width, height);
-    job.draw_rows(height, palette);
+    job.draw_rows(height, palette, 0.0);
     job.into_pixels()
 }
 
@@ -133,8 +133,9 @@ impl ThumbnailJob {
         (self.width, self.height)
     }
 
-    /// Draws up to `rows` more rows. Returns true when the thumbnail is complete.
-    pub fn draw_rows(&mut self, rows: usize, palette: &TrueColorPalette) -> bool {
+    /// Draws up to `rows` more rows, with the palette shifted by `phase`, which is less than its
+    /// length. Returns true when the thumbnail is complete.
+    pub fn draw_rows(&mut self, rows: usize, palette: &TrueColorPalette, phase: f32) -> bool {
         if self.is_done() {
             return true;
         }
@@ -150,14 +151,14 @@ impl ThumbnailJob {
                 let cx4 = [x0, x0 + step_x, x0 + 2.0 * step_x, x0 + 3.0 * step_x];
                 let s4 = evaluator.evaluate_4_samples(cx4, [cy; 4], false);
                 for lane in 0..4 {
-                    row[x + lane] = palette.color_of_prewrapped(s4[lane], false, 0.0);
+                    row[x + lane] = palette.color_of_prewrapped(s4[lane], false, phase);
                 }
                 x += 4;
             }
             while x < width {
                 let cx = self.left + x as f64 * step_x;
                 let s = evaluator.evaluate_sample(cx, cy, false);
-                row[x] = palette.color_of_prewrapped(s, false, 0.0);
+                row[x] = palette.color_of_prewrapped(s, false, phase);
                 x += 1;
             }
         }

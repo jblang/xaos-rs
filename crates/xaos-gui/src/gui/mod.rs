@@ -30,6 +30,8 @@ mod frame_pace;
 #[cfg(feature = "gui")]
 mod depth_notice;
 #[cfg(feature = "gui")]
+mod coloring;
+#[cfg(feature = "gui")]
 mod key_menu;
 #[cfg(feature = "gui")]
 pub mod hud;

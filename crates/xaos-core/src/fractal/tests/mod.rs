@@ -50,6 +50,10 @@ fn formula_registry_metadata_is_complete_and_unique() {
     use std::collections::HashSet;
 
     assert_eq!(FormulaId::ALL.len(), 32);
+    // By category, so that the gallery and the number keys have the same order.
+    let mut categories: Vec<_> = FormulaId::ALL.map(|id| id.meta().category).to_vec();
+    categories.dedup();
+    assert_eq!(categories, FormulaCategory::ALL);
     let mut names = HashSet::new();
     for id in FormulaId::ALL {
         let meta = id.meta();
@@ -204,7 +208,7 @@ fn a_thumbnail_drawn_in_slices_equals_one_drawn_at_once() {
     spec.max_iterations = 64;
     let mut job = ThumbnailJob::new(spec, &formula.default_viewport(), 37, 23);
     let mut calls = 0;
-    while !job.draw_rows(5, &palette) {
+    while !job.draw_rows(5, &palette, 0.0) {
         calls += 1;
     }
     assert_eq!(calls, 4);

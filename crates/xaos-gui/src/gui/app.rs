@@ -50,6 +50,7 @@ use xaos_headless::files::{FractalFile, Opened, OPEN_EXTENSIONS};
 use crate::gui::depth_notice::{DepthNotice, DepthNotices};
 use crate::gui::frame_pace::StepClock;
 use crate::gui::hud::{self, HudAction};
+use crate::gui::inspector::formula_gallery::choose_user_formula;
 use crate::gui::inspector::settings::{
     apply_navigation, SettingsSaver, SettingsTab, SettingsTarget, UiScale,
 };
@@ -487,7 +488,7 @@ impl XaosApp {
             playback_rotation: PlaybackRotation::default(),
             menu_bar,
             command_palette: CommandPalette::new(),
-            key_menu: KeyMenuPopup::default(),
+            key_menu: KeyMenuPopup::new(saved_formulas.clone()),
             tools: CanvasTools::new(),
             canvas_texture: None,
             canvas_image: None,
@@ -631,12 +632,15 @@ impl XaosApp {
                     && self.session.state().formula.as_user().is_none()
                 {
                     // The editor is only there while a user formula is active.
-                    self.session.set_formula(self.session.user_formula());
+                    choose_user_formula(&self.saved_formulas, &mut self.session, false);
                 }
                 self.open_inspector(part.tab());
                 anchor::request(ctx, anchor::Target::Part(part));
             }
             UiEffect::ShowKeyMenu(menu) => self.key_menu.open(ctx, menu),
+            UiEffect::UserFormula { next } => {
+                choose_user_formula(&self.saved_formulas, &mut self.session, next);
+            }
             UiEffect::OpenUrl(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
             UiEffect::New => {
                 self.show_position("New".to_string(), SessionState::default());
@@ -1280,7 +1284,8 @@ impl XaosApp {
     fn handle_keyboard_shortcuts(&mut self, ctx: &egui::Context) {
         if self.key_menu.is_open() {
             // Shortcuts such as Cmd+K leave the menu and do what they always do.
-            if ctx.input(|i| i.modifiers.command) {
+            // In its search field they edit the text.
+            if ctx.input(|i| i.modifiers.command) && !ctx.text_edit_focused() {
                 self.key_menu.close();
             } else {
                 let state = self.menu_state();
@@ -1445,6 +1450,9 @@ impl XaosApp {
                         );
                         self.inspector_registry
                             .show_tab(self.active_tab, &mut ui_ctx, &mut self.session);
+                        if let Some(menu) = ui_ctx.open_menu {
+                            self.key_menu.open(ctx, menu);
+                        }
                     } else {
                         let tab_label = self
                             .localizer
@@ -2087,7 +2095,8 @@ impl XaosApp {
         (fb_size, main_canvas_rect, moved, interactive)
     }
 
-    fn render_modals(&mut self, ctx: &egui::Context) {
+    /// `picture` is where the picture is, also below the Inspector and the JS Console.
+    fn render_modals(&mut self, ctx: &egui::Context, picture: Rect) {
         if let Some(cmd) = self
             .command_palette
             .show(ctx, &self.commands, &self.localizer)
@@ -2096,12 +2105,20 @@ impl XaosApp {
         }
 
         let state = self.menu_state();
+        let mut free = picture;
+        if let Some(inspector) = self.inspector_rect {
+            free.max.x = free.max.x.min(inspector.min.x);
+        }
+        if let Some(console) = self.js_console.rect() {
+            free.max.y = free.max.y.min(console.min.y);
+        }
         if let Some(cmd) = self.key_menu.show(
             ctx,
             &self.commands,
             &self.localizer,
             &mut self.session,
             &state,
+            free,
         ) {
             self.dispatch_command(&cmd, ctx, "Command error");
         }
@@ -2425,7 +2442,7 @@ impl eframe::App for XaosApp {
             self.recorder
                 .record_snapshot(dt, self.session.state(), phase_set);
         }
-        self.render_modals(ctx);
+        self.render_modals(ctx, canvas_area);
         self.check_depth(fb_size.0);
         self.save_settings(ctx.input(|i| i.pointer.any_down()));
         self.menu_bar.update_native(&self.session, &self.menu_state());
@@ -2493,10 +2510,10 @@ mod tests {
             Some("view.toggle-inspector")
         );
 
-        let shift_p = translate_egui_key(egui::Key::P, shift).unwrap();
+        let shift_z = translate_egui_key(egui::Key::Z, shift).unwrap();
         assert_eq!(
-            reg.lookup_shortcut(shift_p, false).map(|s| s.id.as_str()),
-            Some("fractal.formula.beryl")
+            reg.lookup_shortcut(shift_z, false).map(|s| s.id.as_str()),
+            Some("view.reset")
         );
 
         for (key, id) in [

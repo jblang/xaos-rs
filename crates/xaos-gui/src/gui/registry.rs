@@ -147,15 +147,17 @@ impl InspectorPart {
 pub enum KeyMenu {
     File,
     Filters,
+    Formula,
     OutsideColoring,
     InsideColoring,
     Plane,
 }
 
 impl KeyMenu {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::File,
         Self::Filters,
+        Self::Formula,
         Self::OutsideColoring,
         Self::InsideColoring,
         Self::Plane,
@@ -169,6 +171,7 @@ impl KeyMenu {
             Self::OutsideColoring => ("color-outcoloring", "Outside Coloring"),
             Self::InsideColoring => ("color-incoloring", "Inside Coloring"),
             Self::Plane => ("formula-plane-heading", "Complex Plane"),
+            Self::Formula => ("formula-gallery-heading", "Formula Gallery"),
         }
     }
 }
@@ -200,6 +203,8 @@ pub struct InspectorUiContext<'a> {
     pub active_tab: InspectorTab,
     pub locale: &'a str,
     pub localizer: &'a Localizer,
+    /// A section sets it to open a menu.
+    pub open_menu: Option<KeyMenu>,
     #[cfg(feature = "gui")]
     pub ui: Option<&'a mut egui::Ui>,
 }
@@ -211,6 +216,7 @@ impl<'a> InspectorUiContext<'a> {
             active_tab,
             locale: localizer.active_locale(),
             localizer,
+            open_menu: None,
             #[cfg(feature = "gui")]
             ui: None,
         }
@@ -227,6 +233,7 @@ impl<'a> InspectorUiContext<'a> {
             active_tab,
             locale: localizer.active_locale(),
             localizer,
+            open_menu: None,
             ui: Some(ui),
         }
     }

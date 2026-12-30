@@ -24,6 +24,7 @@
 pub(crate) mod anchor;
 pub mod bookmarks_section;
 pub mod calc_section;
+mod choice_row;
 pub mod color_editor;
 pub mod effects_stack;
 pub mod examples_section;
@@ -31,10 +32,11 @@ pub mod export_section;
 #[cfg(feature = "export")]
 pub mod export_crop;
 mod formula_editor;
+pub(crate) mod formula_gallery;
 pub mod formula_section;
 pub mod history_section;
 pub mod saved_formulas;
-mod scene_gallery;
+pub(crate) mod scene_gallery;
 pub mod settings;
 pub mod view_section;
 

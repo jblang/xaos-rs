@@ -7,7 +7,11 @@ Each entry describes the feature as it works today. Where a later change reshape
 ## 2026-12-30
 
 - **Icons:** the Inspector tabs, the HUD and common buttons have icons, which look the same on every system. The pause button is no longer an empty box.
-- **Previews of planes and coloring modes:** cards show the active formula with each choice, like the formula gallery.
+- **Previews of planes and coloring modes:** the menus of the `C`, `I` and `N` keys show the active formula with each choice, in the current palette. The formula gallery uses the current palette too.
+- **Number keys:** each one steps through the formulas of a category, such as `1` for the powers of the Mandelbrot set and `0` for your own. Shift with a letter no longer chooses a formula.
+- **Formula gallery:** it opens in the middle of the window with `F`. It is sorted by the same categories. The Inspector has a list instead of a gallery, with a star after your own formulas and a **Browse** button that opens the previews.
+- **Saving formulas:** the name, **Save** and a new delete button are right below the formula list. The same name overwrites a formula, and a new one adds a copy.
+- **One list for coloring modes:** the outside and the inside each have a single list with the palette and the true-color modes, which have a star. Choosing a palette mode switches true color off. The menus of `C` and `I` can show all modes or only one kind.
 
 ## 2026-12-29
 

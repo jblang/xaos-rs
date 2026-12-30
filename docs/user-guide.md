@@ -6,10 +6,10 @@ See the [README](../README.md) for the first launch and basic controls. Run the 
 
 | Area | What you can do |
 | --- | --- |
-| Fractal | Choose among [32 formulas](formulas.md) or [write your own](#write-your-own-formula), switch between parameter and Julia views, select a complex-plane transform from previews, and inspect orbits. Use the live Julia Explorer in picture-in-picture or split view. |
+| Fractal | Choose among [32 formulas](formulas.md) or [write your own](#write-your-own-formula), switch between parameter and Julia views, select a complex-plane transform, and inspect orbits. Use the live Julia Explorer in picture-in-picture or split view. |
 | Calculation | Adjust iterations, bailout, periodicity, solid guessing, and perturbation settings; inspect engine telemetry. |
 | Position | Edit coordinates, navigate history, and configure automatic navigation. |
-| Color | Choose coloring modes from previews, choose palette presets, edit gradient stops, generate seeded palettes, import/export palettes, and animate colors with live cycling. |
+| Color | Choose coloring modes and palette presets, edit gradient stops, generate seeded palettes, import/export palettes, and animate colors with live cycling. |
 | Filters | Enable rotation, antialiasing, edge detection, embossing, pseudo-3D, stereograms, motion blur, and starfield effects. |
 | Examples | Browse rendered thumbnails, filter by title or author, and load bundled example scenes. |
 | Bookmarks | Save the current position and browse saved locations as thumbnail cards. Click to load; right-click to copy the position URL or remove a bookmark. |
@@ -20,7 +20,7 @@ The desktop interface provides nine Inspector tabs, [menus](#menus), a searchabl
 
 ## Write your own formula
 
-1. In the `Fractal` tab, choose a card under **User formulas** in the gallery, or run "Formula: User Formula" from the Command Palette.
+1. In the `Fractal` tab, choose one with a star from the **Formula** list, or run "Formula: User Formula" from the Command Palette.
 2. Edit the two fields. `z =` computes the next `z`, and `z₀ =` is the start of each orbit.
 3. Press Enter or select **Apply**. The view stays where it is, and undo restores the previous formula. "Not applied" beside the button means the fields differ from the formula on screen.
 
@@ -28,9 +28,9 @@ If the text has an error, the editor underlines it and the last valid image stay
 
 ### Save a formula
 
-Type a name beside **Save** and select it. Like a built-in formula, a saved one has its own view, bailout and mode: the gallery keeps the current ones, with the seed in Julia mode, and choosing the card brings them back. Click the card of the active formula, saved or built in, to go back to its start view. One undo returns to where you were. Saving a formula that is already saved updates them. Right-click a card to rename or delete it. The GUI, the history and new bookmarks call a saved formula by its name, and an unsaved one by its text.
+Type a name in the field below the **Formula** list and select **Save**. Like a built-in formula, a saved one has its own view, bailout and mode: the gallery keeps the current ones, with the seed in Julia mode, and choosing it brings them back. Choose the active formula again, saved or built in, to go back to its start view. One undo returns to where you were. The field has the name of the active formula, also while you edit its text. Saving under the same name overwrites the saved formula, and a new name saves another one. Text that you typed but didn't apply is applied first. The button with the trash can deletes the saved formula with the name in the field. If it is on screen, the next one takes its place. If you deleted it by mistake, undo and select **Save**. You can also right-click a card in the [gallery](#menus-by-key) to rename or delete it. The GUI, the history and new bookmarks call a saved formula by its name, and an unsaved one by its text.
 
-The gallery starts with the formulas in the tables below, except the two that are built in, and with those of the example files that come with XaoS. **Restore examples** brings back the ones you deleted. Saved formulas are kept with the settings on the desktop. The browser forgets them when the page closes. The [formula reference](formulas.md#user-formulas) lists the variables, functions and differences from the original XaoS.
+The gallery starts with the formulas in the tables below, except the two that are built in, and with those of the example files that come with XaoS. **Restore examples** in its **User** category brings back the ones you deleted. Saved formulas are kept with the settings on the desktop. The browser forgets them when the page closes. The [formula reference](formulas.md#user-formulas) lists the variables, functions and differences from the original XaoS.
 
 Scenes, links and recordings contain the text of the formula. User formulas render more slowly than built-in ones. Formulas made only of `+`, `-`, `*`, positive whole powers and division by constants, such as `z^3-z+c`, zoom as deep as the built-in ones and support distance estimation, but a full deep image can take a second or more. Formulas that also use other division, `exp`, `sin`, `cos`, `sinh`, `cosh`, `re`, `im` or absolute values of real numbers, such as Magnet, `c*sin(z)` or Burning Ship, zoom as deep, often more slowly, and have no distance estimation. All others become blocky beyond a magnification of about 1e13, and the editor says so.
 
@@ -120,8 +120,7 @@ The GUI also accepts a position URL without `--url`. Coordinates accept decimal 
 | Press or release Ctrl, Cmd or Alt while holding the left or right button | Switch at once between zooming in, zooming out, panning and rotating. It all stays one undo step. Shift has no effect then. |
 | Up / Down | Increase / decrease zoom speed. |
 | Left / Right | Decrease / increase the iteration limit. While the palette cycles, they change its speed instead, and otherwise the speed of a continuous rotation. |
-| `1` to `9` and `0` | Choose a formula, as in XaoS: Mandelbrot, Mandelbrot³ to Mandelbrot⁶, Newton (z³ - 1), Newton (z⁴ - 1), Barnsley 1, 2 and 3. Pressing the key of the active formula goes back to its start view. |
-| Shift+`A` to Shift+`V` | Choose one of the other formulas, in the order of XaoS. The Command Palette shows the key of each. Shift+`V` is the user formula. |
+| `1` to `9` and `0` | Step through the [formulas of a category](#formulas-by-number). |
 | `R` or `Cmd/Ctrl+R` | Recalculate. |
 | `Z` | Interrupt calculation. |
 | Shift+`Z` | Reset the view. |
@@ -135,7 +134,7 @@ The GUI also accepts a position URL without `--url`. Coordinates accept decimal 
 | `[` / `]` | Previous / next palette preset. |
 | `+` or `=` / `-` | Shift the palette forward / backward. |
 | `Y` / Shift+`Y` | Toggle / reverse palette cycling. |
-| `S`, `E`, `C`, `F` or `I` | Open a [menu in the middle of the window](#menus-by-key): File, Filters, Outside Coloring, Inside Coloring or Complex Plane. |
+| `S`, `E`, `F`, `C`, `I` or `N` | Open a [menu in the middle of the window](#menus-by-key): File, Filters, Formula Gallery, Outside Coloring, Inside Coloring or Complex Plane. |
 | `K` | Toggle periodicity checking. |
 | `M` | Switch between the parameter view and a Julia set. |
 | `J` | Toggle the live Julia Explorer. |
@@ -173,15 +172,38 @@ While a script or tutorial plays, it controls the camera. Canvas mouse input is 
 
 The menus follow the habits of each system. macOS has the native menu bar, with **Settings**, **About** and **Quit** in the application menu and the Command Palette and JS Console in **Window**. On Windows and Linux, these are in **Tools**, **Exit** is in **File** and **About** in **Help**. The browser GUI has the Windows menus without the commands it [doesn't support](../crates/xaos-web/README.md#rendering-and-current-limits).
 
-Switches have a checkmark while they are on, and items that can't be used at the moment are disabled. Items such as **Fractal → Complex Plane** or **Calculation → Bailout²** open the Inspector at that setting and highlight it briefly. **Fractal → User Formula** also chooses the last user formula if none is active, because its editor is only shown then.
+Switches have a checkmark while they are on, and items that can't be used at the moment are disabled. **Formula Gallery** and **Complex Plane** in **Fractal**, and **Outside Coloring** and **Inside Coloring** in **Color**, open the [menus with previews](#menus-by-key). Items such as **Calculation → Bailout²** open the Inspector at that setting and highlight it briefly.
 
 The entries for help and the FAQ open these documents on GitHub in the web browser.
 
+### Formulas by number
+
+Each number key chooses the first formula of a category. Press it again for the next one. After the last, it starts over. The formula opens at its start view.
+
+| Key | Category | Formulas |
+| --- | --- | --- |
+| `1` | Mandelbrot Powers | Mandelbrot, Mandelbrot³, ⁴, ⁵, ⁶ and ⁹ |
+| `2` | Mandelbrot Variants | Mandelbar, Burning Ship, Lambda, Triceratops |
+| `3` | Memory | Phoenix, Manowar, Spider, Octo. Each step also uses a value that an earlier one left. |
+| `4` | Magnet | Magnet 1, Magnet 2 |
+| `5` | Other | Catseye, Beryl |
+| `6` | Newton | Newton (z³ - 1), Newton (z⁴ - 1) |
+| `7` | Sierpinski | Sierpinski, Golden Sierpinski, Sierpinski Carpet, Carpet 4 |
+| `8` | Barnsley | Barnsley 1, 2 and 3, Symmetric Barnsley |
+| `9` | Snowflakes & Circles | Koch Snowflake, Hornflake, Circle 7, Clock |
+| `0` | User formulas | The one used last, or else the first [saved one](#save-a-formula), then the others |
+
+In XaoS, each number and letter chooses one formula. `1`, `6` and `8` still begin with the same ones.
+
 ### Menus by key
 
-As in XaoS, some keys open a menu in the middle of the window. Its rows have the keys `1` to `9`, then `0`, `A`, `B` and so on. For example, `C` `7` chooses biomorphs outside the set, and `E` `4` switches the starfield. You can also click a row, or use the arrow keys and Enter. Choosing a row closes the menu, except for the true-color rows, which open a second list. Esc goes back or closes the menu, and so does a click outside.
+As in XaoS, some keys open a menu in the middle of the window, or of the part beside the Inspector if it fits there. Its rows have the keys `1` to `9`, then `0`, `A`, `B` and so on. For example, `C` `7` chooses biomorphs outside the set, and `E` `4` switches the starfield. You can also click a row, or use the arrow keys and Enter. The formulas, coloring modes and planes are cards with previews, and the key is in the corner of each. The previews use the current palette. While its colors cycle, they stay at the first color. **Browse** beside a list in the Inspector opens the same cards. Choosing a row closes the menu, and so does Esc or a click outside.
 
-The rows have the same keys as in XaoS as far as both programs have the same entries. Sobel edge detection and rotation take the places of the interlace filter and the palette emulator, which xaos-rs doesn't have. Smooth coloring is `C` `0`, and `C` `1` turns it off.
+A star after a name marks a user formula or a true-color mode. In the menus for coloring, **All**, **Palette** and **Truecolor** choose which modes are shown. The keys stay the same.
+
+The formula gallery also has the [categories](#formulas-by-number) and a search. Click its field or press `/` to type, and Enter to choose the first formula found. Here each number or letter chooses one formula. The order is that of the categories, not of XaoS.
+
+XaoS opens the inside coloring with `F` and the planes with `I`, and has no key for a list of formulas. The rows have the same keys as in XaoS as far as both programs have the same entries. Sobel edge detection and rotation take the places of the interlace filter and the palette emulator, which xaos-rs doesn't have. Smooth coloring is `C` `0`, and `C` `1` turns it off.
 
 ### Julia Explorer
 

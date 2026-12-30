@@ -1303,10 +1303,15 @@ impl SessionController {
 
     /// The active user formula, or else the last one used, or else the default.
     pub fn user_formula(&self) -> Formula {
+        self.used_user_formula().unwrap_or_else(Formula::default_user)
+    }
+
+    /// The active user formula, or else the last one used, if there was one.
+    pub fn used_user_formula(&self) -> Option<Formula> {
         if self.state.formula.as_user().is_some() {
-            return self.state.formula.clone();
+            return Some(self.state.formula.clone());
         }
-        self.last_user_formula.clone().unwrap_or_else(Formula::default_user)
+        self.last_user_formula.clone()
     }
 
     /// Replaces the text of the active user formula and keeps the view, mode and all other

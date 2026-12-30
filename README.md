@@ -63,8 +63,8 @@ Hold the left mouse button to zoom toward the cursor, or scroll to zoom in small
 | Ctrl+left mouse (hold) / Cmd+left-drag (macOS) | Zoom out / pan. |
 | `P` / `D` | Random / default palette. |
 | `Y` | Toggle palette cycling. |
-| `S` / `E` / `C` / `F` / `I` | Open a menu, as in XaoS: file, filters, outside coloring, inside coloring or plane. |
-| `1` to `9`, `0`, Shift+`A` to `V` | Choose a formula, as in XaoS. |
+| `S` / `E` / `F` / `C` / `I` / `N` | Open a menu: file, filters, formulas, outside coloring, inside coloring or plane. |
+| `1` to `9`, `0` | Step through the formulas of a [category](docs/user-guide.md#formulas-by-number). |
 | Shift+`Z` | Reset the view. |
 | `Cmd/Ctrl+Z` / `Cmd/Ctrl+Shift+Z` | Undo / redo. |
 | `Cmd/Ctrl+B` | Toggle the Inspector. |

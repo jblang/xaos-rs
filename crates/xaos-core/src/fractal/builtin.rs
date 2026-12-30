@@ -32,34 +32,66 @@ use super::FractalMode;
 use crate::bigfixed::BigFixed;
 use crate::viewport::Viewport;
 
-/// Logical grouping for the formula gallery.
+/// The groups of formulas in the gallery. The number keys step through them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FormulaCategory {
-    Multibrot,
+    /// `z^n + c`.
+    Powers,
+    /// Other quadratic formulas.
+    Variants,
+    /// Each step also uses a value that an earlier one left, besides `z`.
+    Memory,
+    Magnet,
+    Other,
     Newton,
+    Sierpinski,
     Barnsley,
-    Classic,
-    Geometric,
+    /// Snowflakes and circles.
+    Shapes,
     /// Written by the user. Holds no built-in formula, so it is not in [`Self::ALL`].
     User,
 }
 
 impl FormulaCategory {
-    pub const ALL: [FormulaCategory; 5] = [
-        Self::Multibrot,
+    /// In the order of the number keys `1` to `9`.
+    pub const ALL: [FormulaCategory; 9] = [
+        Self::Powers,
+        Self::Variants,
+        Self::Memory,
+        Self::Magnet,
+        Self::Other,
         Self::Newton,
+        Self::Sierpinski,
         Self::Barnsley,
-        Self::Classic,
-        Self::Geometric,
+        Self::Shapes,
     ];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Powers => "powers",
+            Self::Variants => "variants",
+            Self::Memory => "memory",
+            Self::Magnet => "magnet",
+            Self::Other => "other",
+            Self::Newton => "newton",
+            Self::Sierpinski => "sierpinski",
+            Self::Barnsley => "barnsley",
+            Self::Shapes => "shapes",
+            Self::User => "user",
+        }
+    }
 
     pub const fn display_name(self) -> &'static str {
         match self {
-            Self::Multibrot => "Multibrot",
+            Self::Powers => "Mandelbrot Powers",
+            Self::Variants => "Mandelbrot Variants",
+            Self::Memory => "Memory",
+            Self::Magnet => "Magnet",
+            Self::Other => "Other",
             Self::Newton => "Newton",
+            Self::Sierpinski => "Sierpinski",
             Self::Barnsley => "Barnsley",
-            Self::Classic => "Classic",
-            Self::Geometric => "Geometric / IFS",
+            Self::Shapes => "Snowflakes & Circles",
             Self::User => "User",
         }
     }
@@ -104,6 +136,7 @@ pub enum FormulaId {
 }
 
 impl FormulaId {
+    /// By category, in the order of [`FormulaCategory::ALL`].
     pub const ALL: [FormulaId; 32] = [
         Self::Mandel,
         Self::Mandel3,
@@ -111,28 +144,28 @@ impl FormulaId {
         Self::Mandel5,
         Self::Mandel6,
         Self::Mandel9,
-        Self::BurningShip,
-        Self::Newton,
-        Self::Newton4,
-        Self::Barnsley,
-        Self::Barnsley2,
-        Self::Barnsley3,
-        Self::Symbarn,
-        Self::Octo,
-        Self::Phoenix,
-        Self::Magnet,
-        Self::Magnet2,
-        Self::Trice,
-        Self::Catseye,
         Self::Mbar,
+        Self::BurningShip,
         Self::Mlambda,
+        Self::Trice,
+        Self::Phoenix,
         Self::Manowar,
         Self::Spider,
+        Self::Octo,
+        Self::Magnet,
+        Self::Magnet2,
+        Self::Catseye,
         Self::Beryl,
+        Self::Newton,
+        Self::Newton4,
         Self::Sier,
         Self::Goldsier,
         Self::Carpet,
         Self::Carpet4,
+        Self::Barnsley,
+        Self::Barnsley2,
+        Self::Barnsley3,
+        Self::Symbarn,
         Self::Koch,
         Self::Hornflake,
         Self::Circle7,
@@ -180,6 +213,7 @@ impl FormulaId {
             // Added to XaoS by Zoltán Kovács.
             Self::Mandel9 => MULTIBROT.named("mandel9", "Mandelbrot⁹"),
             Self::BurningShip => FormulaMeta {
+                category: FormulaCategory::Variants,
                 default_view: v(-0.4, -0.5, 3.2, 3.2),
                 ..MULTIBROT.named("burningship", "Burning Ship")
             },
@@ -210,16 +244,19 @@ impl FormulaId {
                 ..BARNSLEY.named("symbarn", "Symmetric Barnsley")
             },
             Self::Octo => FormulaMeta {
+                category: FormulaCategory::Memory,
                 start_zero: true,
                 ..CLASSIC.named("octo", "Octo")
             },
             Self::Phoenix => FormulaMeta {
+                category: FormulaCategory::Memory,
                 has_periodicity: true,
                 default_is_julia: true,
                 default_seed: (0.56667, -0.5),
                 ..CLASSIC.named("phoenix", "Phoenix")
             },
             Self::Magnet => FormulaMeta {
+                category: FormulaCategory::Magnet,
                 default_view: v(1.5, 0.0, 3.0, 4.4),
                 has_periodicity: true,
                 start_zero: true,
@@ -227,6 +264,7 @@ impl FormulaId {
             },
             // Added to XaoS by Andreas Madritsch.
             Self::Magnet2 => FormulaMeta {
+                category: FormulaCategory::Magnet,
                 default_view: v(1.0, 0.0, 3.0, 3.2),
                 has_periodicity: true,
                 start_zero: true,
@@ -234,6 +272,7 @@ impl FormulaId {
             },
             // Added to XaoS by Árpád Fekete.
             Self::Trice => FormulaMeta {
+                category: FormulaCategory::Variants,
                 default_view: v(0.0, 0.0, 2.5, 4.5),
                 has_periodicity: true,
                 ..CLASSIC.named("trice", "Triceratops")
@@ -246,6 +285,7 @@ impl FormulaId {
             },
             // Added to XaoS by Árpád Fekete.
             Self::Mbar => FormulaMeta {
+                category: FormulaCategory::Variants,
                 default_view: v(0.0, 0.0, 2.5, 3.5),
                 supports_perturbation: true,
                 has_periodicity: true,
@@ -253,15 +293,20 @@ impl FormulaId {
             },
             // Added to XaoS by Árpád Fekete, from Fractint.
             Self::Mlambda => FormulaMeta {
+                category: FormulaCategory::Variants,
                 default_view: v(0.0, 0.0, 2.5, 5.5),
                 default_is_julia: true,
                 default_seed: (0.5, 0.0),
                 ..CLASSIC.named("mlambda", "Lambda")
             },
             // Added to XaoS by Árpád Fekete, from Fractint.
-            Self::Manowar => CLASSIC.named("manowar", "Manowar"),
+            Self::Manowar => FormulaMeta {
+                category: FormulaCategory::Memory,
+                ..CLASSIC.named("manowar", "Manowar")
+            },
             // Added to XaoS by Árpád Fekete, from Fractint.
             Self::Spider => FormulaMeta {
+                category: FormulaCategory::Memory,
                 default_view: v(0.0, 0.0, 2.5, 4.5),
                 ..CLASSIC.named("spider", "Spider")
             },
@@ -274,24 +319,28 @@ impl FormulaId {
             },
             // Added to XaoS by Árpád Fekete, with the method from Fractint.
             Self::Sier => FormulaMeta {
+                category: FormulaCategory::Sierpinski,
                 default_view: v(0.5, 0.43, 1.5, 1.0),
                 default_seed: (0.5, 0.8660254),
                 ..GEOMETRIC.named("sier", "Sierpinski")
             },
             // Added to XaoS by Árpád Fekete.
             Self::Goldsier => FormulaMeta {
+                category: FormulaCategory::Sierpinski,
                 default_view: v(0.5, 0.43, 1.5, 1.0),
                 default_seed: (0.5, 0.8660254),
                 ..GEOMETRIC.named("goldsier", "Golden Sierpinski")
             },
             // Added to XaoS by Árpád Fekete, with the method from Fractint.
             Self::Carpet => FormulaMeta {
+                category: FormulaCategory::Sierpinski,
                 default_view: v(0.5, 0.5, 1.5, 1.5),
                 default_seed: (1.0, 1.0),
                 ..GEOMETRIC.named("carpet", "Sierpinski Carpet")
             },
             // Added to XaoS by Zoltán Kovács, based on Árpád Fekete's carpet.
             Self::Carpet4 => FormulaMeta {
+                category: FormulaCategory::Sierpinski,
                 default_view: v(0.5, 0.5, 1.5, 1.5),
                 default_seed: (1.0, 1.0),
                 ..GEOMETRIC.named("carpet4", "Carpet 4")
@@ -319,7 +368,7 @@ impl FormulaId {
 const CLASSIC: FormulaMeta = FormulaMeta {
     shortname: "",
     display_name: "",
-    category: FormulaCategory::Classic,
+    category: FormulaCategory::Other,
     default_view: v(0.0, 0.0, 2.5, 2.5),
     default_bailout_sq: 4.0,
     supports_perturbation: false,
@@ -332,7 +381,7 @@ const CLASSIC: FormulaMeta = FormulaMeta {
 };
 
 const MULTIBROT: FormulaMeta = FormulaMeta {
-    category: FormulaCategory::Multibrot,
+    category: FormulaCategory::Powers,
     supports_perturbation: true,
     has_periodicity: true,
     ..CLASSIC
@@ -355,7 +404,7 @@ const BARNSLEY: FormulaMeta = FormulaMeta {
 };
 
 const GEOMETRIC: FormulaMeta = FormulaMeta {
-    category: FormulaCategory::Geometric,
+    category: FormulaCategory::Shapes,
     supports_julia: false,
     default_is_julia: true,
     ..CLASSIC

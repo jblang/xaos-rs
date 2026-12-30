@@ -830,7 +830,7 @@ fn slowest_user_thumbnail() {
     let mut slowest = 0.0f64;
     loop {
         let time = Instant::now();
-        let done = job.draw_rows(1, &palette);
+        let done = job.draw_rows(1, &palette, 0.0);
         slowest = slowest.max(time.elapsed().as_secs_f64() * 1000.0);
         if done {
             break;

@@ -25,7 +25,7 @@ use std::fmt;
 use std::hash::{BuildHasher, RandomState};
 
 use xaos_core::filters::{AntialiasMode, EdgeMode, FilterId, RotateMode};
-use xaos_core::fractal::{Formula, FormulaId, PlaneTransform};
+use xaos_core::fractal::{Formula, FormulaCategory, FormulaId, PlaneTransform};
 use xaos_core::nav::{encode_position_url, SessionController};
 use xaos_core::palette::{InterpolationSpace, PaletteAlgorithm};
 use xaos_core::time::Instant;
@@ -337,6 +337,8 @@ pub enum Command {
     SetFormula(FormulaId),
     /// Selects the user formula used last, or the default one.
     SetUserFormula,
+    /// Steps through the formulas of a category.
+    NextFormula(FormulaCategory),
     SetPlane(PlaneTransform),
     ToggleJuliaMode,
     ToggleJuliaExplorer,
@@ -445,6 +447,10 @@ impl Command {
             cmds.push(Self::SetFormula(formula));
         }
         cmds.push(Self::SetUserFormula);
+        for category in FormulaCategory::ALL {
+            cmds.push(Self::NextFormula(category));
+        }
+        cmds.push(Self::NextFormula(FormulaCategory::User));
         for plane in PlaneTransform::ALL {
             cmds.push(Self::SetPlane(plane));
         }
@@ -479,54 +485,22 @@ impl Command {
                 | Self::SpeedDown
                 | Self::SetFormula(_)
                 | Self::SetUserFormula
+                | Self::NextFormula(_)
                 | Self::ShowInspectorPart(InspectorPart::UserFormula)
                 | Self::ToggleJuliaMode
         )
     }
 }
 
-/// The key of a formula, as in XaoS: a number, or a letter with Shift.
-fn formula_key(formula: FormulaId) -> Option<Shortcut> {
-    let key = match formula {
-        FormulaId::Mandel => '1',
-        FormulaId::Mandel3 => '2',
-        FormulaId::Mandel4 => '3',
-        FormulaId::Mandel5 => '4',
-        FormulaId::Mandel6 => '5',
-        FormulaId::Newton => '6',
-        FormulaId::Newton4 => '7',
-        FormulaId::Barnsley => '8',
-        FormulaId::Barnsley2 => '9',
-        FormulaId::Barnsley3 => '0',
-        FormulaId::Octo => 'A',
-        FormulaId::Phoenix => 'B',
-        FormulaId::Magnet => 'C',
-        FormulaId::Magnet2 => 'D',
-        FormulaId::Trice => 'E',
-        FormulaId::Catseye => 'F',
-        FormulaId::Mbar => 'G',
-        FormulaId::Mlambda => 'H',
-        FormulaId::Manowar => 'I',
-        FormulaId::Spider => 'J',
-        FormulaId::Sier => 'K',
-        FormulaId::Carpet => 'L',
-        FormulaId::Koch => 'M',
-        FormulaId::Hornflake => 'N',
-        FormulaId::Mandel9 => 'O',
-        FormulaId::Beryl => 'P',
-        FormulaId::Goldsier => 'Q',
-        FormulaId::Circle7 => 'R',
-        FormulaId::Clock => 'S',
-        FormulaId::Symbarn => 'T',
-        FormulaId::Carpet4 => 'U',
-        // Not in XaoS.
-        FormulaId::BurningShip => return None,
-    };
-    Some(if key.is_ascii_digit() {
-        Shortcut::single(KeyCode::Char(key))
-    } else {
-        Shortcut::shift(KeyCode::Char(key))
-    })
+/// The formula that a number key chooses after `active`: the next one in the category, or the first
+/// one after the last or after a formula of another category.
+fn next_formula(category: FormulaCategory, active: &Formula) -> Option<FormulaId> {
+    let formulas: Vec<FormulaId> = (FormulaId::ALL.into_iter())
+        .filter(|id| id.meta().category == category)
+        .collect();
+    let position = formulas.iter().position(|id| *active == *id);
+    let next = position.map_or(0, |position| (position + 1) % formulas.len().max(1));
+    formulas.get(next).copied()
 }
 
 /// Lets Left and Right change the speed of what is running, as in XaoS: of the palette cycling, or
@@ -618,6 +592,11 @@ pub enum UiEffect {
     FocusInspectorTab(InspectorTab),
     ShowInspectorPart(InspectorPart),
     ShowKeyMenu(KeyMenu),
+    /// Steps through the user formulas, which the application keeps.
+    /// Chooses the user formula used last, or the one after the active one.
+    UserFormula {
+        next: bool,
+    },
     OpenUrl(String),
     New,
     OpenRandomExample,
@@ -640,7 +619,9 @@ pub enum UiEffect {
     PlayTutorial(String),
     ToggleJuliaMode,
     Quit,
-    CustomAction { id: String },
+    CustomAction {
+        id: String,
+    },
 }
 
 /// Errors produced by [`CommandRegistry`].
@@ -1678,18 +1659,17 @@ impl CommandRegistry {
             reg.register_available(item);
         }
         let user_meta = Formula::default_user().meta();
-        let user_key = Shortcut::shift(KeyCode::char('V'));
         let formulas = FormulaId::ALL
-            .map(|id| (id.meta(), Command::SetFormula(id), formula_key(id)))
+            .map(|id| (id.meta(), Command::SetFormula(id)))
             .into_iter()
-            .chain([(user_meta, Command::SetUserFormula, Some(user_key))]);
-        for (meta, command, key) in formulas {
+            .chain([(user_meta, Command::SetUserFormula)]);
+        for (meta, command) in formulas {
             let item = CommandSpec {
                 id: format!("fractal.formula.{}", meta.shortname),
                 command,
                 label_key: format!("cmd-fractal-formula-{}", meta.shortname),
                 default_label: format!("Formula: {}", meta.display_name),
-                shortcut: key,
+                shortcut: None,
                 alt_shortcuts: Vec::new(),
                 category: CommandCategory::Fractal,
                 inspector_tab: Some(InspectorTab::Fractal),
@@ -1697,12 +1677,29 @@ impl CommandRegistry {
             };
             reg.register_available(item);
         }
+        let categories = FormulaCategory::ALL
+            .into_iter()
+            .chain([FormulaCategory::User]);
+        for (category, key) in categories.zip("1234567890".chars()) {
+            reg.register_available(CommandSpec {
+                id: format!("fractal.next-{}", category.id()),
+                command: Command::NextFormula(category),
+                label_key: format!("cmd-fractal-next-{}", category.id()),
+                default_label: format!("Formula: {} (next)", category.display_name()),
+                shortcut: Some(Shortcut::single(KeyCode::Char(key))),
+                alt_shortcuts: Vec::new(),
+                category: CommandCategory::Fractal,
+                inspector_tab: Some(InspectorTab::Fractal),
+                params: Vec::new(),
+            });
+        }
         for (menu, id, name, key) in [
             (KeyMenu::File, "file", "File", 'S'),
             (KeyMenu::Filters, "filters", "Filters", 'E'),
+            (KeyMenu::Formula, "formula", "Formula Gallery", 'F'),
             (KeyMenu::OutsideColoring, "outside", "Outside Coloring", 'C'),
-            (KeyMenu::InsideColoring, "inside", "Inside Coloring", 'F'),
-            (KeyMenu::Plane, "plane", "Complex Plane", 'I'),
+            (KeyMenu::InsideColoring, "inside", "Inside Coloring", 'I'),
+            (KeyMenu::Plane, "plane", "Complex Plane", 'N'),
         ] {
             reg.register_available(CommandSpec {
                 id: format!("menu.{id}"),
@@ -2061,8 +2058,12 @@ impl CommandRegistry {
                 session.set_formula(*formula);
                 Ok(UiEffect::None)
             }
-            Command::SetUserFormula => {
-                session.set_formula(session.user_formula());
+            Command::SetUserFormula => Ok(UiEffect::UserFormula { next: false }),
+            Command::NextFormula(FormulaCategory::User) => Ok(UiEffect::UserFormula { next: true }),
+            Command::NextFormula(category) => {
+                if let Some(formula) = next_formula(*category, &session.state().formula) {
+                    session.set_formula(formula);
+                }
                 Ok(UiEffect::None)
             }
             Command::SetPlane(plane) => {
@@ -2366,7 +2367,7 @@ mod tests {
         let grid_g = Shortcut::single(KeyCode::char('g'));
         let recalc_r = Shortcut::single(KeyCode::char('r'));
         let cmd_k = Shortcut::primary(KeyCode::char('k'));
-        let shift_p = Shortcut::shift(KeyCode::char('p'));
+        let shift_z = Shortcut::shift(KeyCode::char('z'));
 
         assert!(reg.lookup_shortcut(tab, false).is_some());
         assert!(reg.lookup_shortcut(grid_g, false).is_some());
@@ -2379,61 +2380,50 @@ mod tests {
             reg.lookup_shortcut(cmd_k, true).map(|s| s.id.as_str()),
             Some("window.command-palette")
         );
-        assert!(reg.lookup_shortcut(shift_p, false).is_some());
-        assert!(reg.lookup_shortcut(shift_p, true).is_none());
+        assert!(reg.lookup_shortcut(shift_z, false).is_some());
+        assert!(reg.lookup_shortcut(shift_z, true).is_none());
     }
 
     #[test]
-    fn the_formulas_have_the_keys_of_xaos() {
-        let keys = [
-            ('1', "mandel"),
-            ('2', "mandel3"),
-            ('3', "mandel4"),
-            ('4', "mandel5"),
-            ('5', "mandel6"),
-            ('6', "newton"),
-            ('7', "newton4"),
-            ('8', "barnsley"),
-            ('9', "barnsley2"),
-            ('0', "barnsley3"),
-            ('A', "octo"),
-            ('B', "phoenix"),
-            ('C', "magnet"),
-            ('D', "magnet2"),
-            ('E', "trice"),
-            ('F', "catseye"),
-            ('G', "mbar"),
-            ('H', "mlambda"),
-            ('I', "manowar"),
-            ('J', "spider"),
-            ('K', "sier"),
-            ('L', "carpet"),
-            ('M', "koch"),
-            ('N', "hornflake"),
-            ('O', "mandel9"),
-            ('P', "beryl"),
-            ('Q', "goldsier"),
-            ('R', "circle7"),
-            ('S', "clock"),
-            ('T', "symbarn"),
-            ('U', "carpet4"),
-            ('V', "user"),
+    fn number_keys_step_through_the_categories() {
+        let keys: [(char, &[&str]); 9] = [
+            (
+                '1',
+                &[
+                    "mandel", "mandel3", "mandel4", "mandel5", "mandel6", "mandel9",
+                ],
+            ),
+            ('2', &["mbar", "burningship", "mlambda", "trice"]),
+            ('3', &["phoenix", "manowar", "spider", "octo"]),
+            ('4', &["magnet", "magnet2"]),
+            ('5', &["catseye", "beryl"]),
+            ('6', &["newton", "newton4"]),
+            ('7', &["sier", "goldsier", "carpet", "carpet4"]),
+            ('8', &["barnsley", "barnsley2", "barnsley3", "symbarn"]),
+            ('9', &["koch", "hornflake", "circle7", "clock"]),
         ];
         for platform in Platform::ALL {
             let reg = CommandRegistry::for_platform(platform);
-            for (key, name) in keys {
-                let shortcut = if key.is_ascii_digit() {
-                    Shortcut::single(KeyCode::Char(key))
-                } else {
-                    Shortcut::shift(KeyCode::Char(key))
-                };
+            let mut session = SessionController::new();
+            session.set_formula(session.user_formula());
+            let press = |key, session: &mut SessionController| {
+                let shortcut = Shortcut::single(KeyCode::Char(key));
                 let spec = reg.lookup_shortcut(shortcut, false).unwrap();
-                assert_eq!(spec.id, format!("fractal.formula.{name}"));
                 assert!(spec.command.is_blocked_by_script());
                 assert!(reg.lookup_shortcut(shortcut, true).is_none());
-                let mut session = SessionController::new();
-                reg.dispatch(&spec.command, &mut session).unwrap();
-                assert_eq!(session.state().formula.meta().shortname, name);
+                reg.dispatch(&spec.command, session).unwrap()
+            };
+            for (key, names) in keys {
+                for name in names.iter().chain(names.first()) {
+                    press(key, &mut session);
+                    assert_eq!(session.state().formula.meta().shortname, *name);
+                }
+            }
+            let next = UiEffect::UserFormula { next: true };
+            assert_eq!(press('0', &mut session), next);
+            for letter in 'A'..='V' {
+                let shortcut = Shortcut::shift(KeyCode::Char(letter));
+                assert!(reg.lookup_shortcut(shortcut, false).is_none());
             }
             // The tabs keep their keys.
             for (key, tab) in ('1'..='9').zip(InspectorTab::ALL) {
@@ -2466,10 +2456,14 @@ mod tests {
             ),
             (
                 single(KeyCode::char('F')),
-                Command::ShowKeyMenu(KeyMenu::InsideColoring),
+                Command::ShowKeyMenu(KeyMenu::Formula),
             ),
             (
                 single(KeyCode::char('I')),
+                Command::ShowKeyMenu(KeyMenu::InsideColoring),
+            ),
+            (
+                single(KeyCode::char('N')),
                 Command::ShowKeyMenu(KeyMenu::Plane),
             ),
             (single(KeyCode::char('G')), Command::ToggleGrid),

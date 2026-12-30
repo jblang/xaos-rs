@@ -144,6 +144,13 @@ impl FormulaEditor {
         self.formula.trim() == user.formula().trim() && self.initial.trim() == user.initial().trim()
     }
 
+    /// Applies what was typed. Returns `false` if it has an error.
+    pub(super) fn apply_drafts(&mut self, session: &mut SessionController) -> bool {
+        self.sync(&session.state().formula);
+        self.apply(session);
+        self.error.is_none()
+    }
+
     fn apply(&mut self, session: &mut SessionController) {
         // Applying the same text with other spaces would only add an undo step.
         if session

@@ -191,13 +191,11 @@ pub fn menus(platform: Platform) -> Vec<Menu> {
         "Fractal",
         vec![
             Named(
-                "inspector.tab-fractal",
+                "menu.formula",
                 "formula-gallery-heading",
                 "Formula Gallery",
             ),
-            Cmd("fractal.show-user-formula"),
-            Cmd("fractal.show-plane"),
-            Cmd("fractal.show-initial-value"),
+            Named("menu.plane", "formula-plane-heading", "Complex Plane"),
             Separator,
             Named("fractal.toggle-julia", "menu-julia-mode", "Julia Mode"),
             Named(
@@ -218,8 +216,8 @@ pub fn menus(platform: Platform) -> Vec<Menu> {
         "cmd-category-color",
         "Color",
         vec![
-            Cmd("color.show-outside"),
-            Cmd("color.show-inside"),
+            Named("menu.outside", "color-outcoloring", "Outside Coloring"),
+            Named("menu.inside", "color-incoloring", "Inside Coloring"),
             Named(
                 "color.toggle-smooth",
                 "color-smooth-coloring",

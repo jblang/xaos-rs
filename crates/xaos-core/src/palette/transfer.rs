@@ -542,9 +542,13 @@ impl TrueColorMode {
         }
     }
 
+    /// The next mode. It leaves out [`Self::Disabled`], which is only for the files of XaoS.
     #[inline]
     pub fn next(self) -> Self {
-        Self::ALL[(self.index() + 1) % Self::ALL.len()]
+        match Self::ALL[(self.index() + 1) % Self::ALL.len()] {
+            Self::Disabled => Self::Disabled.next(),
+            next => next,
+        }
     }
 }
 

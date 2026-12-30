@@ -26,20 +26,18 @@ use egui::{
     TextureOptions, Vec2,
 };
 use xaos_core::fractal::Formula;
-use xaos_core::nav::{SessionController, SessionState};
+use xaos_core::nav::{PaletteSettings, SessionController, SessionState};
 
 use crate::gui::render_thread::{RenderRequest, RenderWorker};
 
-const ASPECT_RATIO: f32 = 4.0 / 3.0;
+pub(crate) const ASPECT_RATIO: f32 = 4.0 / 3.0;
 /// Cards in a row, and the space between them.
 pub(super) const COLUMNS: usize = 2;
-pub(super) const CARD_SPACING: Vec2 = Vec2::splat(6.0);
-/// Rows in sight in a gallery that scrolls by itself.
-const ROWS: usize = 2;
+pub(crate) const CARD_SPACING: Vec2 = Vec2::splat(6.0);
 
 /// Previews of whole scenes, each with a key for its content.
 #[derive(Default)]
-pub(super) struct SceneThumbnails {
+pub(crate) struct SceneThumbnails {
     textures: HashMap<String, Result<TextureHandle, String>>,
     worker: Option<RenderWorker>,
     pending: Option<(String, u64)>,
@@ -157,24 +155,8 @@ impl SceneThumbnails {
     }
 }
 
-/// A gallery that scrolls by itself and shows [`ROWS`] rows, or one if the tab is too low. It is
-/// as high wherever it is in the tab. `ui` has to be directly in the scrolling part of the tab,
-/// the cards have no subtitles, and `extra` is the height of a heading above them.
-pub(super) fn gallery_area(ui: &egui::Ui, extra: f32) -> egui::ScrollArea {
-    let card = card_width(ui) / ASPECT_RATIO + text_height(false);
-    let height = |rows: usize| extra + (card + CARD_SPACING.y) * rows as f32 - CARD_SPACING.y;
-    // Some of the tab has to stay free, to see what is around the gallery and to scroll the tab.
-    let fits = height(ROWS) <= ui.clip_rect().height() * 0.7;
-    let height = height(if fits { ROWS } else { 1 });
-    egui::ScrollArea::vertical()
-        .max_height(height)
-        // Without this, `egui` squeezes the gallery into what is left below it in the tab.
-        .min_scrolled_height(height)
-        .auto_shrink([false, true])
-}
-
 /// The space for the text below a thumbnail.
-fn text_height(subtitle: bool) -> f32 {
+pub(crate) fn text_height(subtitle: bool) -> f32 {
     if subtitle {
         37.0
     } else {
@@ -189,7 +171,7 @@ pub(super) fn card_width(ui: &egui::Ui) -> f32 {
 }
 
 /// The pixels of a thumbnail that fills a card.
-pub(super) fn thumbnail_size(ui: &egui::Ui, card_width: f32) -> [usize; 2] {
+pub(crate) fn thumbnail_size(ui: &egui::Ui, card_width: f32) -> [usize; 2] {
     let width = (card_width * ui.ctx().pixels_per_point())
         .ceil()
         .clamp(48.0, 512.0);
@@ -197,7 +179,7 @@ pub(super) fn thumbnail_size(ui: &egui::Ui, card_width: f32) -> [usize; 2] {
 }
 
 /// A card with a thumbnail as wide as itself, and a title and maybe a subtitle below it.
-pub(super) fn thumbnail_card(
+pub(crate) fn thumbnail_card(
     ui: &mut egui::Ui,
     texture: Option<&TextureHandle>,
     title: &str,
@@ -280,177 +262,75 @@ pub(super) fn scene_card(
 }
 
 /// Thumbnails of the active formula with each choice of a setting, such as the plane. They show
-/// the start view of the formula in the default palette, as the formula gallery does, so they
+/// the start view of the formula in the [`preview_palette`], as the formula gallery does, so they
 /// don't change with every zoom.
 #[derive(Default)]
-pub(super) struct ChoiceGallery {
+pub(crate) struct ChoiceGallery {
     thumbnails: SceneThumbnails,
     formula: Option<Formula>,
+    palette: PaletteSettings,
+}
+
+/// The colors for previews: the active palette, but the default coloring mode. While the colors
+/// cycle, they start at the first one, because following them would never end.
+pub(crate) fn preview_palette(session: &SessionController) -> PaletteSettings {
+    let active = &session.state().palette;
+    let default = PaletteSettings::default();
+    PaletteSettings {
+        smooth_coloring: default.smooth_coloring,
+        coloring: default.coloring,
+        cycle_enabled: default.cycle_enabled,
+        cycle_speed: default.cycle_speed,
+        phase: if active.cycle_enabled {
+            default.phase
+        } else {
+            active.phase
+        },
+        ..active.clone()
+    }
 }
 
 impl ChoiceGallery {
-    /// Call it once in each frame before [`Self::show`].
-    pub(super) fn update(&mut self, ctx: &egui::Context, formula: &Formula) {
-        if self.formula.as_ref() != Some(formula) {
+    /// Call it once in each frame before anything else.
+    pub(crate) fn update(&mut self, ctx: &egui::Context, session: &SessionController) {
+        let formula = &session.state().formula;
+        let palette = preview_palette(session);
+        if self.formula.as_ref() != Some(formula) || self.palette != palette {
             self.formula = Some(formula.clone());
+            self.palette = palette;
             self.thumbnails.retain(|_| false);
         }
         self.thumbnails.poll(ctx);
     }
 
-    /// Shows a card for each of `choices` and returns the one that was clicked. `id` tells the
-    /// galleries of a tab apart, and `choose` makes the choice for the thumbnail.
-    pub(super) fn show<T: Copy + PartialEq>(
+    pub(crate) fn texture(&self, key: &str) -> Option<&TextureHandle> {
+        self.thumbnails.texture(key)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_pending(&self) -> bool {
+        self.thumbnails.is_pending()
+    }
+
+    /// Asks for the thumbnail of a choice, which `choose` makes. Only one is drawn at a time, so
+    /// call it in each frame.
+    pub(crate) fn request(
         &mut self,
-        ui: &mut egui::Ui,
-        id: &str,
-        choices: &[(T, &str)],
-        selected: T,
-        choose: impl Fn(&mut SessionController, T),
-    ) -> Option<T> {
-        let mut clicked = None;
-        let key = |name: &str| format!("{id}\u{1}{name}");
-        gallery_area(ui, 0.0)
-            .id_salt((id, "scroll"))
-            .show(ui, |ui| {
-                let width = card_width(ui);
-                let size = thumbnail_size(ui, width);
-                let mut visible = Vec::new();
-                egui::Grid::new((id, "grid"))
-                    .num_columns(COLUMNS)
-                    .spacing(CARD_SPACING)
-                    .show(ui, |ui| {
-                        for (position, &(choice, name)) in choices.iter().enumerate() {
-                            let texture = self.thumbnails.texture(&key(name));
-                            let active = choice == selected;
-                            let card = thumbnail_card(ui, texture, name, None, active, width);
-                            if ui.is_rect_visible(card.rect) {
-                                visible.push((choice, name));
-                            }
-                            if card.on_hover_text(name).clicked() {
-                                clicked = Some(choice);
-                            }
-                            if (position + 1) % COLUMNS == 0 {
-                                ui.end_row();
-                            }
-                        }
-                    });
-                for (choice, name) in visible {
-                    let formula = self.formula.clone().unwrap_or_default();
-                    self.thumbnails.request(ui.ctx(), &key(name), size, || {
-                        let mut session = SessionController::new();
-                        session.set_formula(formula);
-                        choose(&mut session, choice);
-                        Ok(session.state().clone())
-                    });
-                }
-            });
-        clicked
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::HashSet;
-    use std::time::{Duration, Instant};
-    use xaos_core::fractal::{FormulaId, PlaneTransform};
-    use xaos_core::palette::{InColorMode, OutColorMode};
-
-    /// Draws all cards and returns how many different pictures they show.
-    fn pictures<T: Copy + PartialEq>(
-        choices: &[(T, &str)],
-        choose: impl Fn(&mut SessionController, T) + Copy,
-    ) -> usize {
-        let ctx = egui::Context::default();
-        let mut gallery = ChoiceGallery::default();
-        let mut pixels = HashMap::new();
-        // One at a time, so that every card is in sight.
-        for choice in choices {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            loop {
-                let changed = crate::gui::test_frame(&ctx, egui::RawInput::default(), |ui| {
-                    ui.set_max_width(200.0);
-                    gallery.update(ui.ctx(), &FormulaId::Mandel.into());
-                    gallery.show(ui, "test", &[*choice], choice.0, choose);
-                });
-                let texture = gallery
-                    .thumbnails
-                    .texture(&format!("test\u{1}{}", choice.1));
-                if let Some(texture) = texture {
-                    for (id, delta) in changed {
-                        if id == texture.id() {
-                            let egui::ImageData::Color(image) = &delta.image;
-                            assert_eq!(image.resolution(), [97, 73]);
-                            pixels.insert(choice.1, image.pixels().to_vec());
-                        }
-                    }
-                    if !gallery.thumbnails.is_pending() {
-                        break;
-                    }
-                }
-                assert!(Instant::now() < deadline, "no picture of {}", choice.1);
-                std::thread::sleep(Duration::from_millis(2));
-            }
-        }
-        assert_eq!(pixels.len(), choices.len());
-        pixels.into_values().collect::<HashSet<_>>().len()
-    }
-
-    /// The height of a gallery and of a card in it, `above` points down in a tab.
-    fn heights(window: f32, above: f32) -> (f32, f32) {
-        let ctx = egui::Context::default();
-        let planes = PlaneTransform::ALL.map(|plane| (plane, plane.display_name()));
-        let mut gallery = ChoiceGallery::default();
-        let mut heights = (0.0, 0.0);
-        for _ in 0..2 {
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(350.0, window))),
+        ctx: &egui::Context,
+        key: &str,
+        size: [usize; 2],
+        choose: impl FnOnce(&mut SessionController),
+    ) {
+        let formula = self.formula.clone().unwrap_or_default();
+        let palette = self.palette.clone();
+        self.thumbnails.request(ctx, key, size, || {
+            let mut session = SessionController::with_state(SessionState {
+                palette,
                 ..Default::default()
-            };
-            crate::gui::test_frame(&ctx, input, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.add_space(above);
-                    gallery.update(ui.ctx(), &FormulaId::Mandel.into());
-                    let plane = PlaneTransform::Mu;
-                    let choose = SessionController::set_plane;
-                    let shown = ui.scope(|ui| gallery.show(ui, "test", &planes, plane, choose));
-                    let card = card_width(ui) / ASPECT_RATIO + text_height(false);
-                    heights = (shown.response.rect.height(), card);
-                });
             });
-        }
-        heights
-    }
-
-    #[test]
-    fn a_gallery_shows_two_whole_rows_or_one_in_a_low_window() {
-        // Also far down in the tab, where little or nothing is left of the window.
-        for above in [0.0, 600.0, 780.0, 2000.0] {
-            let (height, card) = heights(800.0, above);
-            let rows = 2.0 * card + CARD_SPACING.y;
-            assert!((height - rows).abs() < 1.5, "{above}: {height}, not {rows}");
-            let (height, card) = heights(350.0, above);
-            assert!((height - card).abs() < 1.5, "{above}: {height}, not {card}");
-        }
-    }
-
-    #[test]
-    fn every_plane_and_coloring_has_its_own_picture() {
-        let planes = PlaneTransform::ALL.map(|plane| (plane, plane.display_name()));
-        assert_eq!(
-            pictures(&planes, |s, plane| s.set_plane(plane)),
-            planes.len()
-        );
-        let outside = OutColorMode::ALL.map(|mode| (mode, mode.display_name()));
-        assert_eq!(
-            pictures(&outside, |s, mode| s.set_out_color_mode(mode)),
-            outside.len()
-        );
-        let inside = InColorMode::ALL.map(|mode| (mode, mode.display_name()));
-        assert_eq!(
-            pictures(&inside, |s, mode| s.set_in_color_mode(mode)),
-            inside.len()
-        );
+            session.set_formula(formula);
+            choose(&mut session);
+            Ok(session.state().clone())
+        });
     }
 }

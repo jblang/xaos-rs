@@ -16,41 +16,27 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! `Fractal` inspector section: thumbnail-backed formula gallery, user formula editor,
+//! `Fractal` inspector section: list of formulas, user formula editor,
 //! Parameter/Julia mode with `BigFixed` seeds, initial `z0_offset`, live
 //! Julia Explorer / Orbit Inspector toggles, and complex plane selector.
 
-use std::collections::HashMap;
-
 use egui::{
-    Color32, DragValue, RichText, TextEdit, TextureHandle, TextureOptions,
-    Vec2,
+    Color32, DragValue, RichText, TextEdit, Ui, Vec2,
 };
 use xaos_core::bigfixed::BigFixed;
-use xaos_core::fractal::{
-    Formula, FormulaCategory, FormulaId, FractalMode, FractalSpec, PlaneTransform, ThumbnailJob,
-};
-use xaos_core::nav::{JuliaExplorerMode, SavedFormula, SessionController};
-use xaos_core::palette::TrueColorPalette;
-use xaos_core::time::{Duration, Instant};
+use xaos_core::fractal::{Formula, FractalMode, PlaneTransform};
+use xaos_core::nav::{JuliaExplorerMode, SessionController};
 
 use super::anchor;
+use super::choice_row::{browse_row, choice_row};
 use super::formula_editor::FormulaEditor;
+use super::formula_gallery::{delete_formula, formula_cards, save_failed};
 use super::saved_formulas::SavedFormulas;
-use super::scene_gallery::{
-    card_width, gallery_area, thumbnail_card, thumbnail_size, ChoiceGallery, CARD_SPACING,
-    COLUMNS,
-};
 use crate::gui::icons::{self, IconButton};
-use crate::gui::registry::{InspectorPart, InspectorSection, InspectorTab, InspectorUiContext};
-use xaos_headless::rgba::pack_truecolor_to_rgba;
+use crate::gui::registry::{
+    InspectorPart, InspectorSection, InspectorTab, InspectorUiContext, KeyMenu,
+};
 use xaos_headless::i18n::Localizer;
-
-const THUMB_ITERATIONS: u32 = 64;
-/// Time for thumbnails in each frame. The slowest user formula takes about 250 ms for a
-/// 300×225 thumbnail, so it is spread over many frames.
-const THUMB_BUDGET: Duration = Duration::from_millis(8);
-const THUMB_ROWS_PER_STEP: usize = 1;
 
 const JULIA_PRESETS: [(&str, f64, f64); 4] = [
     ("Dendrite", 0.0, 1.0),
@@ -58,14 +44,6 @@ const JULIA_PRESETS: [(&str, f64, f64); 4] = [
     ("San Marco", -0.75, 0.0),
     ("Siegel", -0.391, -0.587),
 ];
-
-fn save_failed(loc: &Localizer, error: &str) -> String {
-    loc.text_args(
-        "formula-save-failed",
-        "Couldn't save: { $error }",
-        &[("error", error)],
-    )
-}
 
 /// Parses decimal Julia seed strings into exact high-precision [`BigFixed`] values.
 pub fn parse_julia_seed_inputs(re_str: &str, im_str: &str) -> Result<(BigFixed, BigFixed), String> {
@@ -81,18 +59,14 @@ pub fn parse_julia_seed_inputs(re_str: &str, im_str: &str) -> Result<(BigFixed, 
     Ok((re, im))
 }
 
-/// Formula gallery, Julia seed editor, `z0_offset`, explorers, and plane controls
+/// Formula list, Julia seed editor, `z0_offset`, explorers, and plane controls
 /// for the `Fractal` Inspector tab.
 pub struct FormulaInspectorSection {
     saved: SavedFormulas,
-    thumbnails: Thumbnails,
-    planes: ChoiceGallery,
     editor: FormulaEditor,
-    selected_category: Option<FormulaCategory>,
-    search_query: String,
     save_name_draft: String,
-    /// The saved formula being renamed, by position, and the draft of its name.
-    rename: Option<(usize, String)>,
+    /// The formula that the name was filled in for, and the name of its entry.
+    named: Option<(Formula, Option<String>)>,
     feedback: Option<(String, bool)>,
     seed_re_draft: String,
     seed_im_draft: String,
@@ -107,122 +81,13 @@ impl Default for FormulaInspectorSection {
     }
 }
 
-/// What a card in the gallery selects.
-enum CardKind {
-    BuiltIn,
-    /// A saved formula, by position in the list.
-    Saved(usize, SavedFormula),
-    /// The active or last user formula, which isn't saved.
-    Unsaved,
-}
-
-struct Card {
-    /// Identifies the thumbnail. It changes with anything the thumbnail shows.
-    key: String,
-    name: String,
-    formula: Formula,
-    selected: bool,
-    kind: CardKind,
-}
-
-impl Card {
-    /// The thumbnail, not drawn yet. A saved formula is shown with its view and bailout.
-    fn job(&self, width: usize, height: usize) -> ThumbnailJob {
-        let mut spec = FractalSpec::for_formula(self.formula.clone());
-        spec.max_iterations = THUMB_ITERATIONS;
-        let viewport = match &self.kind {
-            CardKind::Saved(_, saved) => {
-                spec.bailout_sq = saved.bailout_sq;
-                spec.mode = saved.mode();
-                saved.viewport()
-            }
-            _ => self.formula.default_viewport(),
-        };
-        ThumbnailJob::new(spec, &viewport, width, height)
-    }
-}
-
-/// Thumbnails of the cards, drawn a few rows at a time within a budget per frame, so that a
-/// slow user formula doesn't hold up the interface.
-#[derive(Default)]
-struct Thumbnails {
-    textures: HashMap<String, TextureHandle>,
-    /// The thumbnail being drawn, by key.
-    pending: Option<(String, ThumbnailJob)>,
-    rgba_scratch: Vec<u8>,
-    palette: Option<TrueColorPalette>,
-}
-
-impl Thumbnails {
-    fn get(&self, key: &str) -> Option<&TextureHandle> {
-        self.textures.get(key)
-    }
-
-    /// Draws the missing thumbnails of `cards` in order, or those of another size. A texture
-    /// of the old size stays until the new one is ready.
-    fn warm_refs(&mut self, ctx: &egui::Context, cards: &[&Card], width: usize, height: usize) {
-        let missing = |textures: &HashMap<String, TextureHandle>, card: &Card| {
-            textures
-                .get(&card.key)
-                .is_none_or(|tex| tex.resolution() != [width, height])
-        };
-        let wanted = |key: &str, job: &ThumbnailJob| {
-            job.size() == (width, height) && cards.iter().any(|card| card.key == key)
-        };
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|(key, job)| !wanted(key, job))
-        {
-            self.pending = None;
-        }
-        let start = Instant::now();
-        let palette = self
-            .palette
-            .get_or_insert_with(TrueColorPalette::xaos_default);
-        loop {
-            if self.pending.is_none() {
-                let Some(card) = cards.iter().find(|card| missing(&self.textures, card)) else {
-                    return;
-                };
-                self.pending = Some((card.key.clone(), card.job(width, height)));
-            }
-            let (key, job) = self.pending.as_mut().expect("a thumbnail is pending");
-            while !job.draw_rows(THUMB_ROWS_PER_STEP, palette) {
-                if start.elapsed() > THUMB_BUDGET {
-                    ctx.request_repaint();
-                    return;
-                }
-            }
-            pack_truecolor_to_rgba(job.pixels(), &mut self.rgba_scratch);
-            let image =
-                egui::ColorImage::from_rgba_unmultiplied([width, height], &self.rgba_scratch);
-            let tex = ctx.load_texture(
-                format!("formula_thumb_{key}"),
-                image,
-                TextureOptions::LINEAR,
-            );
-            self.textures.insert(key.clone(), tex);
-            self.pending = None;
-            if start.elapsed() > THUMB_BUDGET {
-                ctx.request_repaint();
-                return;
-            }
-        }
-    }
-}
-
 impl FormulaInspectorSection {
     pub fn new(saved: SavedFormulas) -> Self {
         Self {
             saved,
-            thumbnails: Thumbnails::default(),
-            planes: ChoiceGallery::default(),
             editor: FormulaEditor::default(),
-            selected_category: None,
-            search_query: String::new(),
             save_name_draft: String::new(),
-            rename: None,
+            named: None,
             feedback: None,
             seed_re_draft: String::new(),
             seed_im_draft: String::new(),
@@ -232,112 +97,44 @@ impl FormulaInspectorSection {
         }
     }
 
-    /// The cards that the category and the search leave, built-in formulas first.
-    fn cards(&self, session: &SessionController) -> (Vec<Card>, Vec<Card>) {
-        let query = self.search_query.trim().to_lowercase();
-        let found = |texts: &[&str]| {
-            query.is_empty()
-                || texts
-                    .iter()
-                    .any(|text| text.to_lowercase().contains(&query))
-        };
-        let active = &session.state().formula;
-        let built_in = FormulaId::ALL
-            .into_iter()
-            .filter(|id| {
-                self.selected_category
-                    .is_none_or(|cat| id.meta().category == cat)
-            })
-            .map(Formula::from)
-            .filter(|formula| {
-                let meta = formula.meta();
-                found(&[meta.display_name, meta.shortname])
-            })
-            .map(|formula| Card {
-                key: formula.meta().shortname.to_string(),
-                name: formula.meta().display_name.to_string(),
-                selected: *active == formula,
-                formula,
-                kind: CardKind::BuiltIn,
-            })
-            .collect();
-        if self
-            .selected_category
-            .is_some_and(|cat| cat != FormulaCategory::User)
-        {
-            return (built_in, Vec::new());
+    /// The name to save the active formula as.
+    fn save_name(&self, session: &SessionController) -> String {
+        match self.save_name_draft.trim() {
+            "" => self.saved.formula_name(&session.state().formula),
+            name => name.to_string(),
         }
-
-        let saved = self.saved.snapshot();
-        let mut user = Vec::new();
-        let unsaved = session.user_formula();
-        let unsaved_user = unsaved.as_user().expect("a user formula");
-        if !saved.iter().any(|entry| entry.shows(unsaved_user)) {
-            let text = unsaved_user.formula();
-            if found(&[text]) {
-                user.push(Card {
-                    key: format!("user\u{1}{text}\u{1}{}", unsaved_user.initial()),
-                    name: self.saved.formula_name(&unsaved),
-                    selected: *active == unsaved,
-                    formula: unsaved.clone(),
-                    kind: CardKind::Unsaved,
-                });
-            }
-        }
-        for (index, entry) in saved.into_iter().enumerate() {
-            if !found(&[&entry.name, &entry.expression]) {
-                continue;
-            }
-            let Ok(formula) = entry.formula() else {
-                continue;
-            };
-            // Everything the thumbnail shows, but not the name.
-            let key = format!(
-                "saved{:?}",
-                (
-                    &entry.expression,
-                    &entry.initial,
-                    &entry.x,
-                    &entry.y,
-                    entry.span,
-                    entry.span_y,
-                    entry.bailout_sq,
-                    &entry.julia,
-                )
-            );
-            user.push(Card {
-                key,
-                name: entry.name.clone(),
-                selected: active.as_user().is_some_and(|user| entry.shows(user)),
-                formula,
-                kind: CardKind::Saved(index, entry),
-            });
-        }
-        (built_in, user)
     }
 
-    /// Saves the active user formula with the view and bailout, or updates its entry.
-    fn save_active(&mut self, session: &SessionController, loc: &Localizer) {
-        let state = session.state();
-        let draft = self.save_name_draft.trim().to_string();
-        let Some(user) = state.formula.as_user() else {
+    /// Fills in the name when another formula or entry is active. A formula `edited` here keeps
+    /// the name, so that saving it updates its entry.
+    fn sync_name(&mut self, session: &SessionController, edited: bool) {
+        let formula = &session.state().formula;
+        let name = self.saved.name_of(formula);
+        let active = Some((formula.clone(), name.clone()));
+        if self.named == active {
             return;
-        };
-        let name = if draft.is_empty() {
-            self.saved.formula_name(&state.formula)
-        } else {
-            draft
-        };
-        let Some(entry) = SavedFormula::from_state(&name, state) else {
+        }
+        self.named = active;
+        self.feedback = None;
+        if name.is_none() && edited {
             return;
-        };
-        let result = self
-            .saved
-            .update(|list| match list.iter_mut().find(|e| e.shows(user)) {
-                Some(existing) => *existing = entry,
-                None => list.push(entry),
-            });
-        self.save_name_draft.clear();
+        }
+        // An undo after deleting offers the old name again.
+        let name = name.or_else(|| self.saved.deleted_name(formula));
+        self.save_name_draft = name.unwrap_or_default();
+    }
+
+    /// Saves the active user formula with the view and bailout, in place of the entry with the
+    /// same name if there is one. Text that isn't applied yet is applied first.
+    fn save_active(&mut self, session: &mut SessionController, loc: &Localizer) {
+        let applied = self.editor.apply_drafts(session);
+        self.sync_name(session, true);
+        if !applied {
+            return;
+        }
+        let name = self.save_name(session);
+        let result = self.saved.save(&name, session.state());
+        self.sync_name(session, false);
         self.feedback = Some(match result {
             Ok(()) => (
                 loc.text_args("formula-saved", "Saved as { $name }", &[("name", &name)]),
@@ -347,109 +144,55 @@ impl FormulaInspectorSection {
         });
     }
 
-    /// Applies a change to the saved list and reports a failure to save it.
-    fn change_saved(&mut self, loc: &Localizer, change: impl FnOnce(&mut Vec<SavedFormula>)) {
-        if let Err(error) = self.saved.update(change) {
-            self.feedback = Some((save_failed(loc, &error), true));
-        }
+    /// Deletes the entry that has the name in the field.
+    fn delete_named(&mut self, session: &mut SessionController, loc: &Localizer) {
+        let name = self.save_name(session);
+        let Some((index, entry)) = self.saved.named(&name, &session.state().formula) else {
+            return;
+        };
+        let result = delete_formula(&self.saved, index, &entry, session);
+        self.sync_name(session, false);
+        self.feedback = result.err().map(|error| (save_failed(loc, &error), true));
     }
 
-    /// Shows a group of cards in two columns.
-    fn show_cards(
-        &mut self,
-        ui: &mut egui::Ui,
-        loc: &Localizer,
-        session: &mut SessionController,
-        cards: Vec<Card>,
-        card_w: f32,
-    ) {
-        egui::Grid::new(ui.next_auto_id())
-            .num_columns(COLUMNS)
-            .spacing(CARD_SPACING)
-            .show(ui, |ui| {
-                for (idx, card) in cards.into_iter().enumerate() {
-                    let texture = self.thumbnails.get(&card.key);
-                    let resp =
-                        thumbnail_card(ui, texture, &card.name, None, card.selected, card_w);
-                    let hover = match &card.formula.as_user() {
-                        Some(user) => format!("{}\nz = {}", card.name, user.formula()),
-                        None => card.name.clone(),
-                    };
-                    let resp = resp.on_hover_text(hover);
-                    // As in XaoS, the active formula goes back to its start view.
-                    if resp.clicked() {
-                        match &card.kind {
-                            CardKind::Saved(_, saved) => session.set_formula_at(
-                                format!("Formula: {}", card.name),
-                                card.formula.clone(),
-                                saved.viewport(),
-                                saved.mode(),
-                                saved.bailout_sq,
-                            ),
-                            CardKind::BuiltIn | CardKind::Unsaved => {
-                                session.set_formula(card.formula.clone());
-                            }
-                        }
-                    }
-                    if let CardKind::Saved(index, saved) = &card.kind {
-                        self.saved_card_menu(&resp, loc, *index, saved);
-                    }
-                    if (idx + 1) % COLUMNS == 0 {
-                        ui.end_row();
-                    }
+    /// The name of the active user formula, and the buttons to save and delete it.
+    fn show_name_row(&mut self, ui: &mut Ui, loc: &Localizer, session: &mut SessionController) {
+        ui.horizontal(|ui| {
+            let button = IconButton::new(icons::SAVE, loc.text_or("formula-save", "Save"));
+            // The delete button is square.
+            let delete_width = ui.spacing().interact_size.y;
+            let gaps = 2.0 * ui.spacing().item_spacing.x;
+            let taken = button.width(ui) + delete_width + gaps;
+            let input_w = (ui.available_width() - taken).max(80.0);
+            let hint = match session.state().formula.as_user() {
+                // The name it gets without one.
+                Some(user) if !user.formula().trim().is_empty() => {
+                    self.saved.formula_name(&session.state().formula)
                 }
-            });
-    }
-
-    /// Renames or deletes a saved formula from its context menu.
-    fn saved_card_menu(
-        &mut self,
-        resp: &egui::Response,
-        loc: &Localizer,
-        index: usize,
-        saved: &SavedFormula,
-    ) {
-        let mut change: Option<Option<String>> = None;
-        // By default, any click closes a menu, including one in the name field.
-        let menu = egui::Popup::context_menu(resp)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        menu.show(|ui| {
-            if self.rename.as_ref().is_none_or(|(i, _)| *i != index) {
-                self.rename = Some((index, saved.name.clone()));
+                _ => loc.text_or("formula-save-name-hint", "Name..."),
+            };
+            ui.add(
+                TextEdit::singleline(&mut self.save_name_draft)
+                    .hint_text(hint)
+                    .desired_width(input_w),
+            );
+            if ui.add(button).clicked() {
+                self.save_active(session, loc);
             }
-            if let Some((_, draft)) = self.rename.as_mut() {
-                let edit = ui.add(TextEdit::singleline(draft).desired_width(160.0));
-                let entered = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if ui.button(loc.text_or("formula-rename", "Rename")).clicked() || entered {
-                    change = Some(Some(draft.trim().to_string()));
-                    ui.close();
-                }
-            }
-            if ui.button(loc.text_or("formula-delete", "Delete")).clicked() {
-                change = Some(None);
-                ui.close();
+            let name = self.save_name(session);
+            let saved = self.saved.named(&name, &session.state().formula).is_some();
+            let label = loc.text_or("formula-delete", "Delete");
+            let delete = IconButton::only(icons::DELETE, label);
+            if ui.add_enabled(saved, delete).clicked() {
+                self.delete_named(session, loc);
             }
         });
-        let expected = saved.clone();
-        // The list may have changed since the cards were built, so the entry is checked.
-        match change {
-            Some(Some(name)) if !name.is_empty() => {
-                self.change_saved(loc, |list| {
-                    if list.get(index) == Some(&expected) {
-                        list[index].name = name;
-                    }
-                });
-                self.rename = None;
+        if let Some((message, error)) = &self.feedback {
+            if *error {
+                ui.colored_label(Color32::from_rgb(255, 130, 120), message);
+            } else {
+                ui.weak(message);
             }
-            Some(None) => {
-                self.change_saved(loc, |list| {
-                    if list.get(index) == Some(&expected) {
-                        list.remove(index);
-                    }
-                });
-                self.rename = None;
-            }
-            _ => {}
         }
     }
 
@@ -485,126 +228,35 @@ impl InspectorSection for FormulaInspectorSection {
 
     fn show(&mut self, ctx: &mut InspectorUiContext<'_>, session: &mut SessionController) {
         let loc = ctx.localizer;
+        let open_menu = &mut ctx.open_menu;
         let Some(ui) = ctx.ui.as_deref_mut() else {
             return;
         };
 
-        let active_formula = session.state().formula.clone();
-
-        ui.heading(loc.text_or("formula-gallery-heading", "Formula Gallery"));
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(loc.text_or("formula-active", "Active:")).strong());
-            ui.label(self.saved.formula_name(&active_formula));
-        });
-        ui.add_space(4.0);
-
-        ui.add(
-            TextEdit::singleline(&mut self.search_query)
-                .hint_text(loc.text_or("formula-search-hint", "Search formulas..."))
-                .desired_width(f32::INFINITY),
-        );
-        ui.add_space(3.0);
-
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
-            if ui
-                .selectable_label(
-                    self.selected_category.is_none(),
-                    loc.text_or("formula-category-all", "All"),
-                )
-                .clicked()
-            {
-                self.selected_category = None;
-            }
-            for cat in FormulaCategory::ALL.into_iter().chain([FormulaCategory::User]) {
-                let short = match cat {
-                    FormulaCategory::Geometric => "IFS",
-                    other => other.display_name(),
-                };
-                if ui
-                    .selectable_label(self.selected_category == Some(cat), short)
-                    .clicked()
-                {
-                    self.selected_category = Some(cat);
+        let cards = formula_cards(&self.saved, session);
+        let mut chosen = None;
+        let id = "formula-heading";
+        ui.label(RichText::new(loc.text_or(id, "Formula")).strong());
+        let active = cards.iter().find(|card| card.selected);
+        let active = active.map(|card| card.label()).unwrap_or_default();
+        browse_row(ui, loc, id, &active, KeyMenu::Formula, open_menu, |ui| {
+            for card in &cards {
+                if ui.selectable_label(card.selected, card.label()).clicked() {
+                    chosen = Some(card);
                 }
             }
         });
-        ui.add_space(4.0);
-
-        let (built_in, user) = self.cards(session);
-        let show_user = self
-            .selected_category
-            .is_none_or(|cat| cat == FormulaCategory::User);
-        let mut missing_examples = self.saved.snapshot();
-        let can_restore = SavedFormula::restore_examples(&mut missing_examples) > 0;
-
-        // The heading of the first group.
-        let mut heading = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
-        if built_in.is_empty() {
-            heading += 6.0;
+        if let Some(card) = chosen {
+            card.choose(&self.saved, session);
         }
-        gallery_area(ui, heading)
-            .id_salt("formula_gallery_scroll")
-            .show(ui, |ui| {
-                let card_w = card_width(ui);
-                let [render_w, render_h] = thumbnail_size(ui, card_w);
-                // Built-in thumbnails are quick, so they come first.
-                let wanted: Vec<&Card> = built_in.iter().chain(&user).collect();
-                self.thumbnails
-                    .warm_refs(ui.ctx(), &wanted, render_w, render_h);
-
-                if !built_in.is_empty() {
-                    ui.label(
-                        RichText::new(loc.text_or("formula-group-built-in", "Built-in")).strong(),
-                    );
-                    self.show_cards(ui, loc, session, built_in, card_w);
-                }
-                if show_user {
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(loc.text_or("formula-group-user", "User formulas")).strong(),
-                    );
-                    self.show_cards(ui, loc, session, user, card_w);
-                    if can_restore
-                        && ui
-                            .add(
-                                IconButton::new(icons::RESTART, loc.text_or("formula-restore-examples", "Restore examples"))
-                                    .small(),
-                            )
-                            .clicked()
-                    {
-                        self.change_saved(loc, |list| {
-                            SavedFormula::restore_examples(list);
-                        });
-                    }
-                }
-            });
-
-        ui.add_space(6.0);
-        // A click in the gallery may have changed the formula in this frame.
+        // A click in the list may have changed the formula in this frame.
+        self.sync_name(session, false);
         if session.state().formula.as_user().is_some() {
+            self.show_name_row(ui, loc, session);
+            ui.add_space(6.0);
             let editor = ui.scope(|ui| self.editor.show(ui, loc, session)).response;
             anchor::mark_part(ui, InspectorPart::UserFormula, &editor);
-            ui.horizontal(|ui| {
-                let button = IconButton::new(icons::SAVE, loc.text_or("formula-save", "Save"));
-                let taken = button.width(ui) + ui.spacing().item_spacing.x;
-                let input_w = (ui.available_width() - taken).max(80.0);
-                ui.add(
-                    TextEdit::singleline(&mut self.save_name_draft)
-                        .hint_text(loc.text_or("formula-save-name-hint", "Name..."))
-                        .desired_width(input_w),
-                );
-                if ui.add(button).clicked() {
-                    self.save_active(session, loc);
-                }
-            });
-        }
-        if let Some((message, error)) = &self.feedback {
-            if *error {
-                ui.colored_label(Color32::from_rgb(255, 130, 120), message);
-            } else {
-                ui.weak(message);
-            }
+            self.sync_name(session, true);
         }
 
         ui.add_space(8.0);
@@ -649,7 +301,7 @@ impl InspectorSection for FormulaInspectorSection {
             let mut focused = false;
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Re").small().monospace());
+                ui.label(RichText::new("Re").monospace());
                 let r_re = ui.add(
                     TextEdit::singleline(&mut self.seed_re_draft)
                         .font(egui::TextStyle::Monospace)
@@ -661,7 +313,7 @@ impl InspectorSection for FormulaInspectorSection {
                 }
             });
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Im").small().monospace());
+                ui.label(RichText::new("Im").monospace());
                 let r_im = ui.add(
                     TextEdit::singleline(&mut self.seed_im_draft)
                         .font(egui::TextStyle::Monospace)
@@ -723,9 +375,8 @@ impl InspectorSection for FormulaInspectorSection {
 
         // --- Initial z0 offset (bre, bim) ---
         let (mut z0_re, mut z0_im) = session.state().z0_offset;
-        ui.horizontal(|ui| {
-            let heading = ui
-                .label(RichText::new(loc.text_or("formula-z0-heading", "Initial Value (z₀)")).strong());
+        ui.horizontal_wrapped(|ui| {
+            let heading = ui.label(RichText::new(loc.text_or("formula-z0-heading", "Initial Value (z₀)")).strong());
             anchor::mark_part(ui, InspectorPart::InitialValue, &heading);
             if (z0_re != 0.0 || z0_im != 0.0)
                 && ui.add(IconButton::new(icons::RESTART, loc.text_or("ui-reset", "Reset")).small()).clicked()
@@ -765,10 +416,7 @@ impl InspectorSection for FormulaInspectorSection {
         ui.separator();
 
         // --- Interactive Explorers ---
-        ui.label(
-            RichText::new(loc.text_or("formula-explorers-heading", "Interactive Explorers"))
-                .strong(),
-        );
+        ui.label(RichText::new(loc.text_or("formula-explorers-heading", "Interactive Explorers")).strong());
         let explorer_mode = session.state().julia_explorer_mode;
         ui.horizontal(|ui| {
             ui.label(loc.text_or("formula-explorer-julia", "Julia:"));
@@ -816,9 +464,8 @@ impl InspectorSection for FormulaInspectorSection {
 
         // --- Complex Plane ---
         let active_plane = session.state().plane;
-        ui.horizontal(|ui| {
-            let heading = ui
-                .label(RichText::new(loc.text_or("formula-plane-heading", "Complex Plane")).strong());
+        ui.horizontal_wrapped(|ui| {
+            let heading = ui.label(RichText::new(loc.text_or("formula-plane-heading", "Complex Plane")).strong());
             anchor::mark_part(ui, InspectorPart::Plane, &heading);
             if active_plane != PlaneTransform::Mu
                 && ui
@@ -831,20 +478,9 @@ impl InspectorSection for FormulaInspectorSection {
                 session.set_plane(PlaneTransform::Mu);
             }
         });
-        ui.colored_label(
-            ui.visuals().weak_text_color(),
-            loc.text_or(
-                "formula-plane-shortcut",
-                "Shortcut: I cycles planes • Cmd/Ctrl+K to search",
-            ),
-        );
-        ui.add_space(4.0);
-
-        self.planes.update(ui.ctx(), &session.state().formula);
         let planes = PlaneTransform::ALL.map(|plane| (plane, plane.display_name()));
-        let choose = SessionController::set_plane;
-        let clicked = self.planes.show(ui, "planes", &planes, active_plane, choose);
-        if let Some(plane) = clicked {
+        let menu = KeyMenu::Plane;
+        if let Some(plane) = choice_row(ui, loc, &planes, active_plane, menu, open_menu) {
             session.set_plane(plane);
         }
 
@@ -872,115 +508,154 @@ impl InspectorSection for FormulaInspectorSection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::Sense;
 
-    #[test]
-    fn clicking_the_name_field_keeps_the_rename_menu_open() {
-        let ctx = egui::Context::default();
-        let localizer = Localizer::for_locale("en-US");
-        let mut section = FormulaInspectorSection::new(SavedFormulas::default());
-        let saved = SavedFormula::examples().remove(0);
-        let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0));
-        let card = egui::Rect::from_min_size(egui::pos2(20.0, 20.0), egui::vec2(100.0, 40.0));
-        let mut frame = |events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                screen_rect: Some(area),
-                events,
-                ..Default::default()
+    struct Fixture {
+        saved: SavedFormulas,
+        section: FormulaInspectorSection,
+        session: SessionController,
+        localizer: Localizer,
+    }
+
+    impl Fixture {
+        /// Has the examples, and the one at `index` on screen.
+        fn new(index: usize) -> Self {
+            let saved = SavedFormulas::default();
+            let mut fixture = Self {
+                section: FormulaInspectorSection::new(saved.clone()),
+                saved,
+                session: SessionController::new(),
+                localizer: Localizer::for_locale("en-US"),
             };
-            let mut open = false;
-            crate::gui::test_frame(&ctx, input, |ui| {
-                let card = ui.interact(card, egui::Id::unique("card"), Sense::click());
-                section.saved_card_menu(&card, &localizer, 0, &saved);
-                open = card.context_menu_opened();
-            });
-            open
-        };
-        let mut click = |pos, button| {
-            let press = |pressed| egui::Event::PointerButton {
-                pos,
-                button,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            };
-            frame(vec![egui::Event::PointerMoved(pos)]);
-            frame(vec![press(true)]);
-            frame(vec![press(false)]);
-            frame(vec![])
-        };
-        let corner = egui::pos2(60.0, 40.0);
-        assert!(click(corner, egui::PointerButton::Secondary));
-        let name_field = corner + egui::vec2(40.0, 16.0);
-        assert!(click(name_field, egui::PointerButton::Primary));
-        assert!(ctx.egui_wants_keyboard_input());
-        assert!(!click(egui::pos2(390.0, 290.0), egui::PointerButton::Primary));
+            let name = fixture.names()[index].clone();
+            fixture.choose(&name);
+            fixture
+        }
+
+        fn names(&self) -> Vec<String> {
+            let list = self.saved.snapshot().into_iter();
+            list.map(|entry| entry.name).collect()
+        }
+
+        fn choose(&mut self, name: &str) {
+            let cards = formula_cards(&self.saved, &self.session);
+            let card = cards.iter().find(|card| card.name == name).unwrap();
+            card.choose(&self.saved, &mut self.session);
+            self.section.sync_name(&self.session, false);
+        }
+
+        /// The name in the list. Only one entry may be selected.
+        fn selected(&self) -> String {
+            let mut cards = formula_cards(&self.saved, &self.session);
+            cards.retain(|card| card.selected);
+            assert_eq!(cards.len(), 1);
+            cards.remove(0).name
+        }
+
+        fn edit(&mut self, text: &str) {
+            let formula = Formula::user(text, "0").unwrap();
+            assert!(self.session.edit_user_formula(formula));
+            self.section.sync_name(&self.session, true);
+        }
+
+        fn save(&mut self) {
+            self.section.save_active(&mut self.session, &self.localizer);
+        }
+
+        fn delete(&mut self) {
+            self.section.delete_named(&mut self.session, &self.localizer);
+        }
     }
 
     #[test]
-    fn clicking_the_active_card_goes_back_to_its_start_view() {
-        let localizer = Localizer::for_locale("en-US");
-        let saved = SavedFormula::examples().remove(0);
-        let mut section =
-            FormulaInspectorSection::new(SavedFormulas::new(vec![saved.clone()], None));
-        for built_in in [true, false] {
-            let mut session = SessionController::new();
-            if built_in {
-                session.set_formula(FormulaId::Newton);
-            } else {
-                session.set_formula_at(
-                    "Saved",
-                    saved.formula().unwrap(),
-                    saved.viewport(),
-                    saved.mode(),
-                    saved.bailout_sq,
-                );
-            }
-            let ctx = egui::Context::default();
-            let mut click = |session: &mut SessionController| {
-                let pos = egui::pos2(50.0, 40.0);
-                let press = |pressed| egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed,
-                    modifiers: egui::Modifiers::NONE,
-                };
-                for event in [
-                    egui::Event::PointerMoved(pos),
-                    press(true),
-                    press(false),
-                ] {
-                    let input = egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(
-                            egui::Pos2::ZERO,
-                            egui::vec2(400.0, 300.0),
-                        )),
-                        events: vec![event],
-                        ..Default::default()
-                    };
-                    crate::gui::test_frame(&ctx, input, |ui| {
-                        let (built_in_cards, user) = section.cards(session);
-                        let cards = built_in_cards.into_iter().chain(user);
-                        let active: Vec<Card> = cards.filter(|card| card.selected).collect();
-                        assert_eq!(active.len(), 1);
-                        let is_built_in = matches!(active[0].kind, CardKind::BuiltIn);
-                        assert_eq!(is_built_in, built_in);
-                        section.show_cards(ui, &localizer, session, active, 150.0);
-                    });
-                }
-            };
-            let start = session.state().clone();
-            let steps = session.history().len();
-            click(&mut session);
-            assert_eq!(session.history().len(), steps, "already at the start view");
+    fn saving_under_the_same_name_overwrites_and_under_a_new_one_adds() {
+        let mut fixture = Fixture::new(1);
+        let names = fixture.names();
+        assert_eq!(fixture.section.save_name_draft, names[1]);
 
-            session.set_view(BigFixed::zero(2), BigFixed::zero(2), 0.01, 0.01);
-            session.record_history("Zoom");
-            click(&mut session);
-            assert_eq!(session.viewport().span_x, start.viewport.span_x);
-            assert_eq!(session.history().len(), steps + 2);
-            assert!(session.undo());
-            assert_eq!(session.viewport().span_x, 0.01);
-        }
+        // An edited formula keeps its name.
+        fixture.edit("z^3+c+1");
+        assert_eq!(fixture.section.save_name_draft, names[1]);
+        fixture.save();
+        assert_eq!(fixture.names(), names);
+        assert_eq!(fixture.saved.snapshot()[1].expression, "z^3+c+1");
+        assert_eq!(fixture.selected(), names[1]);
+
+        // The same formula under another name is a copy, and the active one.
+        fixture.section.save_name_draft = " Copy ".into();
+        fixture.save();
+        assert_eq!(fixture.names().len(), names.len() + 1);
+        assert_eq!(fixture.names().last().unwrap(), "Copy");
+        assert_eq!(fixture.selected(), "Copy");
+        assert_eq!(fixture.section.save_name_draft, "Copy");
+        // Both can be chosen, although they have the same text.
+        fixture.choose(&names[1]);
+        assert_eq!(fixture.selected(), names[1]);
+        assert_eq!(fixture.section.save_name_draft, names[1]);
+
+        // Another formula has nothing to do with the name that was there.
+        fixture.session.set_formula(Formula::user("z^5+c", "0").unwrap());
+        fixture.section.sync_name(&fixture.session, false);
+        assert_eq!(fixture.section.save_name_draft, "");
+        fixture.save();
+        assert_eq!(fixture.names().last().unwrap(), "z^5+c");
+    }
+
+    #[test]
+    fn deleting_goes_on_to_the_next_formula_and_can_be_undone() {
+        let mut fixture = Fixture::new(1);
+        let names = fixture.names();
+        fixture.delete();
+        assert!(!fixture.names().contains(&names[1]));
+        assert_eq!(fixture.selected(), names[2]);
+        assert_eq!(fixture.section.save_name_draft, names[2]);
+
+        // Undo shows it again, and saving brings it back under its name.
+        assert!(fixture.session.undo());
+        fixture.section.sync_name(&fixture.session, false);
+        assert_eq!(fixture.section.save_name_draft, names[1]);
+        fixture.save();
+        assert_eq!(fixture.selected(), names[1]);
+        assert_eq!(fixture.names().len(), names.len());
+
+        // It is the last one in the list now, so the one before it follows.
+        fixture.delete();
+        assert_eq!(&fixture.selected(), names.last().unwrap());
+
+        // A deleted formula isn't offered again after a built-in one.
+        fixture.session.set_formula(xaos_core::fractal::FormulaId::Mandel);
+        let user = |fixture: &Fixture| {
+            let cards = formula_cards(&fixture.saved, &fixture.session);
+            cards.iter().filter(|card| !card.is_built_in()).count()
+        };
+        let count = user(&fixture);
+        let (index, entry) = (0, fixture.saved.snapshot().remove(0));
+        fixture.session.set_formula(entry.formula().unwrap());
+        fixture.session.set_formula(xaos_core::fractal::FormulaId::Mandel);
+        delete_formula(&fixture.saved, index, &entry, &mut fixture.session).unwrap();
+        assert_eq!(user(&fixture), count - 1);
+    }
+
+    #[test]
+    fn deleting_leaves_an_edited_or_the_only_formula_on_screen() {
+        let mut fixture = Fixture::new(1);
+        let names = fixture.names();
+        fixture.edit("z^3+c+1");
+        let edited = fixture.session.state().formula.clone();
+        fixture.delete();
+        assert!(!fixture.names().contains(&names[1]));
+        assert_eq!(fixture.session.state().formula, edited);
+
+        fixture.choose(&names[0]);
+        fixture.saved.update(|list| list.truncate(1)).unwrap();
+        let only = fixture.session.state().formula.clone();
+        fixture.delete();
+        assert!(fixture.names().is_empty());
+        assert_eq!(fixture.session.state().formula, only);
+        assert_eq!(fixture.section.save_name_draft, names[0]);
+        // There is nothing left to delete.
+        fixture.delete();
+        fixture.save();
+        assert_eq!(fixture.names(), [names[0].clone()]);
     }
 
     #[test]

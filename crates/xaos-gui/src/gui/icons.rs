@@ -63,7 +63,6 @@ pub const SAVE: &str = "\u{e161}";
 pub const SETTINGS: &str = "\u{e8b8}";
 pub const SPEED: &str = "\u{e9e4}";
 pub const STOP: &str = "\u{e047}";
-pub const SUBMENU: &str = "\u{e5cc}"; // chevron_right
 pub const TERMINAL: &str = "\u{eb8e}";
 pub const UNDO: &str = "\u{e166}";
 pub const VIDEO_CAMERA: &str = "\u{e04b}"; // videocam
