@@ -367,7 +367,7 @@ Done on 2026-12-23, ahead of the importer at the maintainer's request. The 29 tu
 **Differences that remain:**
 
 - Color cycling drifts, since XaoS counts frames and the rewrite uses time. This is intended.
-- The tutorials don't mention XaoS's interlace, palette emulator and true color filters. [Dynamic resolution](../../algorithms.md) replaces the first, and the other two worked around the displays of the time. The note about setting the screen size for stereograms names the "Eye Sep" setting instead of a command-line option of the original, with new machine translations.
+- The tutorials don't mention XaoS's interlace, palette emulator and true color filters. Dynamic resolution replaced the first until it was [removed](../ui-refinements.md#7-remove-dynamic-resolution), and the other two worked around the displays of the time. The note about setting the screen size for stereograms names the "Eye Sep" setting instead of a command-line option of the original, with new machine translations.
 - The perturbation tutorial glides to the perturbed Mandelbrot set in about 4 seconds. XaoS draws three values in between as fast as it can, which is too quick to see now.
 - Slideshows show each still picture for 3 seconds (maintainer, 2026-12-24). XaoS mostly shows them for 2, and the galaxy in `mset` for 1. Quick sequences of iteration limits, captions that set their own reading time, and stops before or after a zoom keep XaoS's timing.
 - `smooth` coloring of `magnet` and `magnet2` gives other colors where points converge. XaoS uses constants meant for escaping points there, which moves the colors by about 3 entries. The fraction stored with each sample can't hold that.

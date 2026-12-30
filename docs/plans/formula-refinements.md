@@ -1,20 +1,20 @@
-# Engine follow-ups
+# Formula refinements
 
 - **Date:** 2026-12-24
 - **Status:** Partially completed (low bailouts are fixed, and cancelling a render is tested)
 - **Baseline commit:** `bcad8e7` on `user-formula-compiler`
-- **Scope:** What the [review of the formula branch](complete/user-formula-compiler.md#review-before-merging) found in the calculation engine: `fractal/`, `zoom/` and the formula compiler. None of it blocks the merge. Some of it is older than the branch and was only noticed now. Its duplicated and dead code was dealt with in the [code reduction plan](complete/core-code-reduction.md) on 2026-12-25.
+- **Scope:** What the [review of the formula branch](complete/user-formula-compiler.md#review-before-merging) found in the code that calculates points: the formula kernels, the deep-zoom orbits and their skip tables, and the formula compiler. Findings about zooming moved to the [zoom refinements](complete/zoom-refinements.md) on 2026-12-28, when this plan got its present name. None of it blocks the merge. Some of it is older than the branch and was only noticed now. Its duplicated and dead code was dealt with in the [code reduction plan](complete/core-code-reduction.md) on 2026-12-25.
 
 ## Contents
 
 - [How to work from this plan](#how-to-work-from-this-plan)
 - [Low bailouts in the general kernels](#low-bailouts-in-the-general-kernels)
-- [Cycle detection next to a waiting point](#cycle-detection-next-to-a-waiting-point)
 - [Copies and rebuilds of skip tables](#copies-and-rebuilds-of-skip-tables)
 - [A placeholder formula in user formula orbits](#a-placeholder-formula-in-user-formula-orbits)
 - [Eight lanes as a stand-in for a property](#eight-lanes-as-a-stand-in-for-a-property)
 - [Fragile spots in user formula orbits](#fragile-spots-in-user-formula-orbits)
 - [One skip-table design](#one-skip-table-design)
+- [Leads from the quadratic skips](#leads-from-the-quadratic-skips)
 - [Missing tests](#missing-tests)
 - [Stale comments](#stale-comments)
 - [Ideas from the code reduction](#ideas-from-the-code-reduction)
@@ -69,28 +69,6 @@ Every formula in the table gave 0 at squared bailout 4. The grid is the one in t
 
 **Done when:** the extended test passes for every formula, or the maintainer has decided that low bailouts are out of scope, with that decision and the table above recorded in the [formula reference](../formulas.md).
 
-## Cycle detection next to a waiting point
-
-**Grade:** reported. Reasoned from the code, not measured.
-
-**Where:** [zoom/rows.rs](../../crates/xaos-core/src/zoom/rows.rs) (lines 196 to 205) and [zoom/cols.rs](../../crates/xaos-core/src/zoom/cols.rs) (lines 239 to 248).
-
-A new point is tested for cycles only if a neighbor is inside the set, because only points inside repeat. One of those neighbors is the previous point of the same row or column. Points are collected in two batches, one evaluated with cycle detection (`peri`) and one without (`batch`). Since the branch, a previous point that is still waiting in either batch counts as "not known to be inside".
-
-In a run of inside points where the previous point is the only neighbor that says "inside", for example a feature thinner than the gap between rows that are already calculated, the first point goes to `peri` and waits. The next four see a waiting neighbor, go to the batch without detection and run to the iteration limit. Four of every five points, or eight of nine with eight lanes, then cost the full limit. `main` tested all but the first.
-
-Which points get detection now also depends on how full the batches are, so on the number of lanes and on tiling. Samples differ only where cycle detection reports a cycle that isn't one.
-
-**Suggested fix:** a point waiting in `peri` was put there because a neighbor of its own is inside, so treat `peri.is_last(prev)` as "next to an inside point" and not as unknown.
-
-**Steps:**
-
-1. Build a view where this matters: a thin filament of inside points at a high iteration limit, for example 5,000 iterations around a period-doubling tip. Count how many points run without detection, or time the frame.
-2. Apply the fix in both files and measure again. Compare the samples of both versions.
-3. Run `./dev bench` to confirm that ordinary zooming is not slower.
-
-**Done when:** the before and after numbers are recorded here. If the fix shows no gain on a view built to show it, drop it and say so.
-
 ## Copies and rebuilds of skip tables
 
 - **Extending a user formula orbit copies tables that are then rebuilt (reported).** `ReferenceOrbit::clone_without_bla` in [reference_orbit.rs](../../crates/xaos-core/src/fractal/deep/reference_orbit.rs) (line 494) exists so that the skip tables of built-in formulas aren't copied before `extend` replaces them. For a user formula it clones the whole `UserOrbit`, including `jumps`, `fold_jumps` and `steps`. A `Jump` takes 96 bytes and there is about one per step. It runs on the render thread before the extension is handed to the worker (`zoom/mod.rs`, line 1333). Fix: give `UserOrbit` a clone that leaves those three empty and use it here. Check that nothing reads them between the clone and the rebuild.
@@ -127,10 +105,10 @@ The property also holds for the fast Mandelbrot kernel with four lanes, which is
 
 ## Fragile spots in user formula orbits
 
-Neither is a bug today.
+The first isn't a bug today. The second became a small one with the zoom refinements.
 
 - **`compute_for_formula` returns `None` for two reasons (reported).** In [reference_orbit.rs](../../crates/xaos-core/src/fractal/deep/reference_orbit.rs) (line 444), `None` means cancelled or that `UserOrbit::new` could not build the formula. One caller unwraps it (`zoom/orbit_worker.rs`, line 460) and export would report "Render cancelled". Whether a formula has deep zoom is decided in `UserFormula::compile` with differences in both `z` and `c`, while `UserOrbit::new` builds programs with fewer differences. That is safe only while fewer differences can never make `TaylorProgram::build` fail. About 140,000 random frames in the review hit no panic, which supports it. Fix: either return a `Result` that tells the two apart, or add a test that for many formulas, deep zoom reported by `compile` implies that `UserOrbit::new` succeeds in both modes.
-- **A cancelled user formula orbit is left inconsistent (reported).** `UserOrbit::extend` in [user_orbit.rs](../../crates/xaos-core/src/fractal/deep/user_orbit.rs) (lines 240 to 243) sets the length on cancel and leaves `steps`, the cycle and the jump tables stale. Every caller drops a cancelled orbit. Fix: a comment at the return that says so, or clearing the stale parts. Don't rebuild them there.
+- **A cancelled user formula orbit is left inconsistent (reported).** `UserOrbit::extend` in [user_orbit.rs](../../crates/xaos-core/src/fractal/deep/user_orbit.rs) (lines 240 to 243) sets the length on cancel and leaves `steps`, the cycle and the jump tables stale. When this was written, every caller dropped a cancelled orbit. **Since `b2a40a6` that is no longer true:** a redraw that stops for a zoom keeps the longer orbit for the next frames. The [review of the zoom refinements](complete/zoom-refinements.md#code-review-before-merging) found another jump table there than in a new orbit of the same length (ran, 2026-12-29). Nothing crashed, and lookups are checked. Frames should only be slower until the orbit worker replaces the orbit, but in theory a coefficient that was constant so far would still count as constant. Fix, about 10 lines: rebuild the tables before returning, as the built-in formulas do.
 
 ## One skip-table design
 
@@ -154,6 +132,13 @@ The decision of 2026-12-23 stands: built-in formulas keep their own steps.
 - **Eyes.** The maintainer looks at a few deep views before and after.
 
 **Done when:** the result is recorded here, pass or fail, with the numbers.
+
+## Leads from the quadratic skips
+
+Moved here on 2026-12-28 from the [HiDPI performance plan](complete/perturbation-and-hidpi-performance.md#quadratic-skips-2026-12-23).
+
+- `RealBlaTable` (`Mbar`, `BurningShip`) still uses linear skips and a merge safety of `0.49`. The Mandelbrot family gained from quadratic skips and an uneven merge safety.
+- The speed of the quadratic skips on x86-64 and the picture by eye have no recorded check.
 
 ## Missing tests
 
@@ -185,7 +170,7 @@ The [code reduction](complete/core-code-reduction.md) left these on 2026-12-25, 
 | 6 | Cheaper inside points for Burning Ship | Cycle detection saves only about a third of their time (890 instead of 1,415 ns a point near the hull), but almost 90% for Mandel3 (289 instead of 2,335 ns). They are why Burning Ship zooms slowly (ran, 2026-12-25) | Whether its orbits really settle late, or the tolerance and the points it saves for comparison don't suit it. XaoS's own detection is the reference |
 | 7 | The four-point deep-zoom loop of `mandel` for the other built-in formulas | `evaluate_4_samples_unscaled` tracks its points without a bitmask. Sending `mandel` through the loop of the others made four points 71% slower (ran), so the others may gain from its design | It can change samples, because the loops round and split a group differently, so it needs a yes. [Four points](complete/core-code-reduction.md#four-points) has the measurement |
 | 8 | One function for `evaluate_4_samples_unscaled` and `finish_2_lanes_unscaled`, generic over the number of points | They do the same operations in the same order, so samples would stay the same. The one idea here that removes code | Speed at `1e-40` and `1e-180` |
-| 9 | Distance estimation in groups of four when inside points are calculated again | With other auxiliary data, groups made such zooms up to twice as fast (ran). Distance estimation still goes point by point in `refine_interior_pixels` | How much of a zoom with distance coloring it takes |
+| 9 | Distance estimation in groups of four when inside points are calculated again | Moved to [loose end 33](loose-ends.md#33-distance-estimation-is-refined-point-by-point) | |
 | 10 | A standing benchmark for the deep zoom of user formulas | Nothing times its innermost loop. Without it, `times`, `plus` and `over` in `user_orbit.rs` can't be replaced by the shared complex arithmetic (about 15 lines) | Share the views with the [comparison of the two engines](user-formula-deep-zoom-confidence.md) |
 
 Not proposed: moving the multibrots and Burning Ship into the shared loop. Their loops are tuned by hand and tied to cycle detection and distance estimation, and the shared loop already costs the fastest formulas 1 to 3 ns per group.

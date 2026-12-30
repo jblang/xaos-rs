@@ -152,6 +152,8 @@ impl AxisPlan {
 
 #[derive(Default)]
 pub(super) struct DpWorkspace {
+    /// The old lines that can be reused, in order: one for each coordinate.
+    distinct_old: Vec<usize>,
     fixed_old_pos: Vec<i32>,
     best_prev: Vec<u32>,
     best_curr: Vec<u32>,
@@ -200,6 +202,10 @@ fn fresh_node_idx(size: usize, new_idx: usize) -> usize {
 }
 
 /// Core dynamic programming algorithm (`mkrealloc_table` in `src/engine/zoom.cpp`).
+///
+/// Filling the gaps of an interrupted frame leaves lines that are copies of a neighbor and have
+/// its coordinate. As in XaoS, only one of them can be reused. The others would pass for finished
+/// lines and stay in the picture after the zoom stops.
 pub(super) fn plan_axis_approximation(
     old_coords: &[f64],
     plan: &mut AxisPlan,
@@ -222,8 +228,17 @@ pub(super) fn plan_axis_approximation(
 
     let min_fixed = (i32::MIN + 1) as f64;
     let max_fixed = (i32::MAX - 1) as f64;
-    for k in (0..size).rev() {
-        let scaled = (old_coords[k] - new_begin) * to_fixed;
+    workspace.distinct_old.clear();
+    workspace
+        .distinct_old
+        .extend((0..size).filter(|&k| k == 0 || old_coords[k] != old_coords[k - 1]));
+    let distinct_old = &workspace.distinct_old;
+    let distinct = distinct_old.len();
+
+    // Below, an old line is known by its place in `distinct_old`. The places left over keep the
+    // `i32::MAX` of `prepare`, which is out of reach.
+    for k in (0..distinct).rev() {
+        let scaled = (old_coords[distinct_old[k]] - new_begin) * to_fixed;
         let mut fixed = if scaled.is_finite() {
             scaled.clamp(min_fixed, max_fixed) as i32
         } else if scaled.is_sign_negative() {
@@ -231,12 +246,11 @@ pub(super) fn plan_axis_approximation(
         } else {
             i32::MAX - 1
         };
-        if k + 1 < size && fixed > workspace.fixed_old_pos[k + 1] {
+        if k + 1 < distinct && fixed > workspace.fixed_old_pos[k + 1] {
             fixed = workspace.fixed_old_pos[k + 1];
         }
         workspace.fixed_old_pos[k] = fixed;
     }
-    workspace.fixed_old_pos[size] = i32::MAX;
 
     let fixed_old = &workspace.fixed_old_pos;
     let nodes = &mut workspace.dp_nodes;
@@ -425,7 +439,7 @@ pub(super) fn plan_axis_approximation(
 
     // === BACKWARD PASS ===
     let fresh_threshold = (size << RING_SHIFT) as u32;
-    let mode = if fixed_old[0] > 0 && fixed_old[size - 1] < (size as i32) * FIXED_POINT_SCALE {
+    let mode = if fixed_old[0] > 0 && fixed_old[distinct - 1] < (size as i32) * FIXED_POINT_SCALE {
         InterpolationMode::ZoomOut
     } else if new_begin > old_coords[0] && new_end < old_coords[size - 1] {
         InterpolationMode::ZoomIn
@@ -450,8 +464,7 @@ pub(super) fn plan_axis_approximation(
             plan.needs_calc[idx] = true;
             plan.needs_pixels[idx] = true;
         } else {
-            let old_idx = (curr_node as usize) >> RING_SHIFT;
-            debug_assert!(old_idx < size);
+            let old_idx = distinct_old[(curr_node as usize) >> RING_SHIFT];
             plan.coords[idx] = old_coords[old_idx];
             plan.source_index[idx] = old_idx;
             plan.needs_calc[idx] = false;
@@ -479,6 +492,7 @@ pub(super) fn plan_axis_approximation(
 
 fn interpolate_fresh_coords(plan: &mut AxisPlan, new_begin: f64, new_end: f64) {
     let size = plan.len();
+    let step = (new_end - new_begin) / size as f64;
     let mut idx = 0;
 
     while idx < size {
@@ -499,7 +513,9 @@ fn interpolate_fresh_coords(plan: &mut AxisPlan, new_begin: f64, new_end: f64) {
             plan.coords[run_end]
         };
         let mut start_coord = if run_start == 0 {
-            new_begin.min(end_coord)
+            // One step before the first line, as `new_end` is one after the last. XaoS starts at the
+            // first line, which moves new lines at this edge by up to a pixel.
+            (new_begin - step).min(end_coord)
         } else {
             plan.coords[run_start - 1]
         };

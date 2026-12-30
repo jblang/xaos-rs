@@ -1,7 +1,7 @@
 # UI refinements
 
 - **Date:** 2026-12-29
-- **Status:** Planned (nothing here is started)
+- **Status:** Partially completed (item 7 is done)
 - **Baseline commit:** `af7eb0e` on `main`
 - **XaoS references:** `uih_registermenus` in `src/ui-hlp/menu.cpp` (number keys) and `set_formula` in `src/engine/fractal.cpp` (choosing a formula)
 - **Scope:** Small changes to the menus, shortcuts, settings and messages of the GUI. How zooming feels belongs to the zoom refinements, and translations to the [translation plan](translations.md).
@@ -18,9 +18,9 @@ Most items come from a chat on 2026-12-28 and 29 with Zoltán Kovács, the co-ma
 | [4](#4-the-menu-layout) | The menu layout | Design | Direction decided 2026-12-29, layout proposed |
 | [5](#5-a-link-to-the-project-in-the-help-menu) | A link to the project in the Help menu | Missing feature | Agreed |
 | [6](#6-the-end-of-the-zoom-has-no-explanation) | The end of the zoom has no explanation | Missing message | Idea from this review, not discussed |
-| [7](#7-remove-dynamic-resolution) | Remove dynamic resolution | Removal | Decided 2026-12-29, before the zoom refinements are merged |
+| [7](#7-remove-dynamic-resolution) | Remove dynamic resolution | Removal | Done 2026-12-29 |
 
-**Order:** 7 comes first, before `zoom-refinements` is merged. Items 1, 2, 5 and most of 4 are quick and don't depend on each other. The menus don't have to wait for 3: until the settings tab exists, their item opens the dialog. The maintainer may add more ideas.
+**Order:** 7 is done. Items 1, 2, 5 and most of 4 are quick and don't depend on each other. The menus don't have to wait for 3: until the settings tab exists, their item opens the dialog. The maintainer may add more ideas.
 
 ## 1. Number keys choose a formula
 
@@ -77,7 +77,7 @@ They also save differently. The pickers in the Inspector header save at once, wh
 
 **Check:** nine tabs have to fit at the smallest width of the Inspector, also in long languages.
 
-**Wait for:** the branch `zoom-refinements`, which adds the wheel settings to the dialog. Its plan also has an open decision about them. The [navigation preferences](loose-ends.md#21-loading-a-url-resets-the-navigation-preferences) that reset when a link is opened are best fixed first, or the tab would show values that aren't saved.
+**Wait for:** the branch `zoom-refinements`, which adds the wheel settings to the dialog. What replaces their slider is [loose end 42](loose-ends.md#42-the-right-wheel-speed-differs-between-computers). The [navigation preferences](loose-ends.md#21-loading-a-url-resets-the-navigation-preferences) that reset when a link is opened are best fixed first, or the tab would show values that aren't saved.
 
 **Done when:** each setting has one home besides its command, a changed setting survives a restart on the desktop, and the [user guide](../user-guide.md#bookmarks-and-preferences) describes the tab. In the browser, settings still last only for the session.
 
@@ -183,21 +183,19 @@ Pause and Stop Script need a place on the Mac too, perhaps in View as today.
 
 ## 7. Remove dynamic resolution
 
-**Decided by the maintainer (2026-12-29):** remove the effect before `zoom-refinements` is merged. Not started. This settles "Keep or remove dynamic resolution" in the browser plan on that branch, so the comparison in the browser described there is no longer needed.
+**Done 2026-12-29 on `zoom-refinements`,** as the maintainer decided that day.
 
-**Why:** the maintainer sees no difference with it on, and the zoom engine already adapts its detail to the time it has. By reading the code, it rarely starts, and each change of resolution discards all reusable lines.
+**Why:** the maintainer saw no difference with it on, and the zoom engine already adapts its detail to the time it has. By reading the code, it rarely started, and each change of resolution discarded all reusable lines.
 
-**What goes:**
+**What went:** the effect with its settings, its card and command, four labels in all 29 languages, its entry in `types/scene.d.ts`, and `"dynamicResolution": false` in 185 bundled `.xaos` files. The maintainer's own five scenes, `jbl-2612-*`, still contain that line. `CoordMapping` now has one size for the calculated picture instead of two. The [mobile plan](mobile-touch-platform.md) and phase 4 of the [HiDPI plan](complete/perturbation-and-hidpi-performance.md) built on the effect. The mobile plan now names shorter frame budgets instead.
 
-- **Core:** `filters/dynamic_res.rs`, its settings and its `FilterId`. Rotation uses `blend_4` from that file, so move it to `rotate.rs`. The separate "base" and "render" sizes in `CoordMapping`, `pixel_scale` in `SampleBufferView` and the average frame time in `render_thread.rs` serve only this effect.
-- **GUI and browser:** the card under Effects, the command, and the line in `xaos-web` that turns it on at the start.
-- **Text and files:** four labels in all 29 languages, the entry in `types/scene.d.ts`, `"dynamicResolution": false` in 187 bundled `.xaos` files, and the mentions in the documents. The [mobile plan](mobile-touch-platform.md) and phase 4 of the [HiDPI plan](perturbation-and-hidpi-performance.md) build on the effect and need another answer or none.
+**What still opens:** scenes with `dynamicResolution`, links with `dynres` and XaoS files with `interlace`. The setting is ignored and no longer saved. A test covers each of the three.
 
-**What must keep working:** scenes with `dynamicResolution`, links with `dynres` and XaoS files with `interlace` still open, and the setting is ignored. Scenes reject unknown settings, so this name needs an exception.
+**Checked:** a slow first picture in the browser still appears only when it is complete (`slow_browser_resets_do_not_publish_top_only_images`, and `slow_browser_reset_of_a_turned_view_keeps_its_size_until_complete` for a turned view). `./dev bench zoom`, twice for each version on the Mac, showed no clear difference, except for one wait of 138 ms while scrolling with short pauses.
 
-**If it is needed again:** commit `c682f1d` on `zoom-refinements` still has it.
+**That wait isn't tied to the removal, as far as measured.** On mains power, with the computer kept awake, a longest wait over 50 ms came up in 1 of 10 runs with the effect (53 ms) and in 1 of 10 without it (108 ms). By reading the code, both versions take the same steps while the effect is off. An earlier series of 40 runs each had 0 and 5 such waits, but it ran on battery and the laptop slept around that time, so it doesn't count. Ten runs can't rule out a small difference.
 
-**Done when:** tests open an old scene, link and XaoS file that use the setting, a slow first picture in the browser still appears only when it is complete, and `./dev bench zoom` is no worse than before.
+**If it is needed again:** commit `c682f1d` still has it.
 
 ## Ideas from XaoS's wishlist
 
@@ -229,7 +227,7 @@ The maintainer's wishlist in the [Developer's Guide](https://github.com/xaos-pro
 
 | Topic | Where it is |
 | --- | --- |
-| Smooth wheel zoom, bands that fill in from top to bottom, coarse first pictures, a test on Windows | The zoom refinements plan on the branch `zoom-refinements`. Zoltán tried the pushed branch on 2026-12-29 and is very happy with it |
+| Smooth wheel zoom, bands that fill in from top to bottom, coarse first pictures, a test on Windows | [Zoom refinements](complete/zoom-refinements.md). Zoltán tried the pushed branch on 2026-12-29 and is very happy with it |
 | Tutorials and more threads in the browser | [Browser plan](browser-platform.md#remaining-work), steps 2 and 4 |
 | Deep zoom for more formulas | [Perturbation for more formulas](perturbation-for-more-formulas.md) |
 | Translations, their format and tools | [Translation plan](translations.md) |

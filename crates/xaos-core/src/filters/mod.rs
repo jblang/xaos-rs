@@ -17,11 +17,9 @@
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
 //! Two-stage composable image filter pipeline (samples → `resolve_pixels` → images)
-//! with bidirectional pointer coordinate mapping, overscanned/analytic rotation, and
-//! dynamic interactive resolution scaling.
+//! with bidirectional pointer coordinate mapping and overscanned/analytic rotation.
 
 pub mod antialias;
-pub mod dynamic_res;
 pub mod edge;
 pub mod emboss;
 pub mod motion_blur;
@@ -40,7 +38,6 @@ use crate::viewport::ComplexRect;
 use crate::zoom::{WorkerPool, ZoomEngine};
 
 pub use antialias::AntialiasStats;
-pub use dynamic_res::DynamicResController;
 pub use edge::EdgeFilter;
 pub use emboss::EmbossFilter;
 pub use motion_blur::MotionBlurFilter;
@@ -68,11 +65,10 @@ pub enum FilterId {
     Antialias,
     MotionBlur,
     Rotate,
-    DynamicRes,
 }
 
 impl FilterId {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 8] = [
         Self::Edge,
         Self::Emboss,
         Self::ThreeD,
@@ -81,7 +77,6 @@ impl FilterId {
         Self::Antialias,
         Self::MotionBlur,
         Self::Rotate,
-        Self::DynamicRes,
     ];
 }
 
@@ -267,23 +262,6 @@ impl Default for RotateConfig {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DynamicResConfig {
-    pub enabled: bool,
-    pub max_divisor: usize,
-    pub target_frame_ms: f64,
-}
-
-impl Default for DynamicResConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            max_divisor: 4,
-            target_frame_ms: 16.0,
-        }
-    }
-}
-
 /// Complete declarative filter pipeline configuration.
 ///
 /// Enforces mutual exclusion between full-frame heightfield projections
@@ -299,7 +277,6 @@ pub struct FilterConfig {
     pub antialias: AntialiasConfig,
     pub motion_blur: MotionBlurConfig,
     pub rotate: RotateConfig,
-    pub dynamic_res: DynamicResConfig,
 }
 
 impl FilterConfig {
@@ -346,7 +323,6 @@ impl FilterConfig {
             FilterId::Antialias => self.antialias.enabled = enabled,
             FilterId::MotionBlur => self.motion_blur.enabled = enabled,
             FilterId::Rotate => self.rotate.enabled = enabled,
-            FilterId::DynamicRes => self.dynamic_res.enabled = enabled,
         }
     }
 
@@ -361,7 +337,6 @@ impl FilterConfig {
             FilterId::Antialias => self.antialias.enabled,
             FilterId::MotionBlur => self.motion_blur.enabled,
             FilterId::Rotate => self.rotate.enabled,
-            FilterId::DynamicRes => self.dynamic_res.enabled,
         }
     }
 
@@ -414,8 +389,6 @@ pub struct SampleBufferView<'a> {
     pub palette_phase: f32,
     /// Size of the view in the complex plane: the smaller of width and height.
     pub view_size: f64,
-    /// Screen pixels per sample along each axis, above 1 while the resolution is reduced.
-    pub pixel_scale: usize,
 }
 
 impl<'a> SampleBufferView<'a> {
@@ -501,31 +474,28 @@ impl<'a> SampleBufferView<'a> {
 
     /// Returns a continuous scalar height/potential at linear pixel index `idx`
     /// (`max_iterations` for interior points matching XaoS `3d.cpp`/`stereogram.cpp`,
-    /// and `iter + smooth_frac` for exterior points).
+    /// and the smooth iterations for exterior points).
     #[inline(always)]
     pub fn continuous_height(&self, idx: usize) -> f32 {
         let s = self.samples[idx];
         if s.is_interior() {
             self.max_iterations as f32
         } else {
-            s.iter as f32 + s.smooth_frac
+            s.smooth_iterations() as f32
         }
     }
 }
 
-/// Exact bidirectional coordinate mapping describing active overscan rotation,
-/// exact analytic rotation, and dynamic resolution scaling for the current frame.
+/// Exact bidirectional coordinate mapping describing active overscan rotation
+/// and exact analytic rotation for the current frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CoordMapping {
     pub screen_width: usize,
     pub screen_height: usize,
-    pub base_render_width: usize,
-    pub base_render_height: usize,
     pub render_width: usize,
     pub render_height: usize,
     pub overscan_rotation_rad: f64,
     pub exact_rotation_rad: f64,
-    pub dyn_res_divisor: usize,
     pub threed_sin_elev: f64,
 }
 
@@ -537,32 +507,19 @@ impl CoordMapping {
         Self {
             screen_width: w,
             screen_height: h,
-            base_render_width: w,
-            base_render_height: h,
             render_width: w,
             render_height: h,
             overscan_rotation_rad: 0.0,
             exact_rotation_rad: 0.0,
-            dyn_res_divisor: 1,
             threed_sin_elev: 1.0,
         }
     }
 
-    pub fn from_config(
-        screen_w: usize,
-        screen_h: usize,
-        config: &FilterConfig,
-        dyn_res_divisor: usize,
-    ) -> Self {
+    pub fn from_config(screen_w: usize, screen_h: usize, config: &FilterConfig) -> Self {
         let sw = screen_w.max(1);
         let sh = screen_h.max(1);
         // SIRDS requires strictly horizontal, unblurred scanlines.
         let force_sirds = config.uses_stereogram();
-        let div = if force_sirds {
-            1
-        } else {
-            dyn_res_divisor.clamp(1, 4)
-        };
         let overscan_rot = if !force_sirds && config.uses_overscan_rotation() {
             config.effective_rotation_rad()
         } else {
@@ -574,13 +531,12 @@ impl CoordMapping {
             0.0
         };
 
-        let (base_w, base_h) = if overscan_rot != 0.0 {
+        let (rw, rh) = if overscan_rot != 0.0 {
             let sq = rotate::overscan_size(sw, sh);
             (sq, sq)
         } else {
             (sw, sh)
         };
-        let (rw, rh) = dynamic_res::render_dimensions(base_w, base_h, div);
         let threed_sin_elev = if config.threed.enabled {
             finite_or(config.threed.elevation_deg, 35.0)
                 .clamp(10.0, 80.0)
@@ -593,26 +549,21 @@ impl CoordMapping {
         Self {
             screen_width: sw,
             screen_height: sh,
-            base_render_width: base_w,
-            base_render_height: base_h,
             render_width: rw,
             render_height: rh,
             overscan_rotation_rad: overscan_rot,
             exact_rotation_rad: exact_rot,
-            dyn_res_divisor: div,
             threed_sin_elev,
         }
     }
 
-    /// Computes the overscan-scaled `ComplexRect` matching `base_render_width x base_render_height`.
+    /// Computes the overscan-scaled `ComplexRect` matching `render_width x render_height`.
     #[inline]
     pub fn render_complex_rect(&self, screen_rect: &ComplexRect) -> ComplexRect {
         let mut rect = screen_rect.clone();
-        if self.base_render_width != self.screen_width
-            || self.base_render_height != self.screen_height
-        {
-            rect.half_width *= self.base_render_width as f64 / self.screen_width.max(1) as f64;
-            rect.half_height *= self.base_render_height as f64 / self.screen_height.max(1) as f64;
+        if self.render_width != self.screen_width || self.render_height != self.screen_height {
+            rect.half_width *= self.render_width as f64 / self.screen_width.max(1) as f64;
+            rect.half_height *= self.render_height as f64 / self.screen_height.max(1) as f64;
         }
         rect
     }
@@ -626,32 +577,27 @@ impl CoordMapping {
         } else {
             sy
         };
-        let (bx, by) = rotate::screen_to_overscan(
+        rotate::screen_to_overscan(
             sx,
             sy_adj,
             self.screen_width,
             self.screen_height,
-            self.base_render_width,
-            self.base_render_height,
+            self.render_width,
+            self.render_height,
             self.overscan_rotation_rad,
-        );
-        let scale_x = self.render_width as f64 / self.base_render_width as f64;
-        let scale_y = self.render_height as f64 / self.base_render_height as f64;
-        (bx * scale_x, by * scale_y)
+        )
     }
 
     /// Exact inverse of [`Self::screen_to_render`].
     #[inline]
     pub fn render_to_screen(&self, rx: f64, ry: f64) -> (f64, f64) {
-        let inv_x = self.base_render_width as f64 / self.render_width as f64;
-        let inv_y = self.base_render_height as f64 / self.render_height as f64;
         let (sx, by) = rotate::overscan_to_screen(
-            rx * inv_x,
-            ry * inv_y,
+            rx,
+            ry,
             self.screen_width,
             self.screen_height,
-            self.base_render_width,
-            self.base_render_height,
+            self.render_width,
+            self.render_height,
             self.overscan_rotation_rad,
         );
         let sy = if self.threed_sin_elev < 1.0 {
@@ -673,14 +619,14 @@ impl CoordMapping {
         screen_half_width: f64,
         screen_half_height: f64,
     ) -> (f64, f64) {
-        let hw = screen_half_width * (self.base_render_width as f64 / self.screen_width.max(1) as f64);
+        let hw = screen_half_width * (self.render_width as f64 / self.screen_width.max(1) as f64);
         let hh =
-            screen_half_height * (self.base_render_height as f64 / self.screen_height.max(1) as f64);
+            screen_half_height * (self.render_height as f64 / self.screen_height.max(1) as f64);
         self.screen_to_complex_offset(sx, sy, hw, hh)
     }
 
     /// Maps a screen pixel `(sx, sy)` directly to an unrotated complex offset `(dx, dy)`
-    /// relative to the viewport center, accounting for overscan, dynamic-res, AND exact rotation.
+    /// relative to the viewport center, accounting for overscan and exact rotation.
     #[inline]
     pub fn screen_to_complex_offset(
         &self,
@@ -793,11 +739,10 @@ pub(crate) fn compute_log_height_plane(
     });
 }
 
-/// Stateful host orchestrating sample-space and image-space filters, dynamic resolution,
+/// Stateful host orchestrating sample-space and image-space filters
 /// and exact bidirectional pointer coordinate transforms.
 pub struct FilterPipeline {
     config: FilterConfig,
-    dyn_res: DynamicResController,
     motion_blur: MotionBlurFilter,
     render_buf: Vec<TrueColor>,
     scratch: Vec<TrueColor>,
@@ -818,7 +763,6 @@ impl FilterPipeline {
     pub fn new() -> Self {
         Self {
             config: FilterConfig::default(),
-            dyn_res: DynamicResController::new(),
             motion_blur: MotionBlurFilter::default(),
             render_buf: Vec::new(),
             scratch: Vec::new(),
@@ -847,24 +791,13 @@ impl FilterPipeline {
     }
 
     pub fn reset_temporal(&mut self) {
-        self.dyn_res.reset();
         self.motion_blur.reset();
         self.pre_blur_cache = None;
     }
 
-    /// Computes the render-target [`CoordMapping`] for the upcoming frame, updating the
-    /// dynamic-resolution hysteresis controller when `interactive` is true.
-    pub fn prepare_mapping(
-        &mut self,
-        screen_w: usize,
-        screen_h: usize,
-        interactive: bool,
-        ema_frame_ms: f64,
-    ) -> CoordMapping {
-        let div = self
-            .dyn_res
-            .update(&self.config.dynamic_res, interactive, ema_frame_ms);
-        let mapping = CoordMapping::from_config(screen_w, screen_h, &self.config, div);
+    /// Computes the render-target [`CoordMapping`] for the upcoming frame.
+    pub fn prepare_mapping(&mut self, screen_w: usize, screen_h: usize) -> CoordMapping {
+        let mapping = CoordMapping::from_config(screen_w, screen_h, &self.config);
         self.last_mapping = mapping;
         mapping
     }
@@ -968,7 +901,7 @@ impl FilterPipeline {
     /// Executes the full two-stage filter pipeline against `engine`'s latest frame:
     /// 1. Settled AA (`Adaptive` / `Ssaa2x2` / `Ssaa4x4`) or raw `engine.pixels()`
     /// 2. Sample-space filters (`Edge`, `Emboss`, `Starfield`, `ThreeD`/`Stereogram`)
-    /// 3. Geometric image stage (`Rotate` bilinear/bicubic + `DynamicRes` upscale)
+    /// 3. Geometric image stage (`Rotate` bilinear/bicubic)
     /// 4. Temporal `MotionBlur`
     ///
     /// `dt_secs` is the time since the last frame. It sets how far motion blur converges.
@@ -1087,7 +1020,6 @@ impl FilterPipeline {
             palette: engine.palette(),
             palette_phase: engine.palette_phase(),
             view_size: 2.0 * rect.half_width.min(rect.half_height),
-            pixel_scale: mapping.dyn_res_divisor.max(1),
         };
         let mut render_buf = core::mem::take(&mut self.render_buf);
         self.apply_sample_stage(&view, &mut render_buf, pool);
@@ -1118,8 +1050,8 @@ impl FilterPipeline {
         aa_stats
     }
 
-    /// Runs the image-space stage (fast bilinear/bicubic rotation and/or dynamic-resolution
-    /// upsampling) writing `mapping.screen_width * mapping.screen_height` pixels into `out_pixels`.
+    /// Runs the image-space stage (fast bilinear/bicubic rotation), writing
+    /// `mapping.screen_width * mapping.screen_height` pixels into `out_pixels`.
     pub fn apply_image_stage(
         &mut self,
         mapping: CoordMapping,
@@ -1139,44 +1071,13 @@ impl FilterPipeline {
         let out_pixels = &mut out_pixels[..expected_out];
 
         if mapping.overscan_rotation_rad != 0.0 {
-            let need_upscale = mapping.render_width != mapping.base_render_width
-                || mapping.render_height != mapping.base_render_height;
-            let (src, src_size): (&[TrueColor], _) = if need_upscale {
-                let base_len = mapping.base_render_width * mapping.base_render_height;
-                self.scratch.resize(base_len, 0);
-                dynamic_res::upscale_bilinear(
-                    mapping.render_width,
-                    mapping.render_height,
-                    render_pixels,
-                    mapping.base_render_width,
-                    mapping.base_render_height,
-                    &mut self.scratch,
-                    pool,
-                );
-                let size = (mapping.base_render_width, mapping.base_render_height);
-                (&self.scratch, size)
-            } else {
-                (render_pixels, (mapping.render_width, mapping.render_height))
-            };
             rotate::rotate_image(
                 self.config.rotate.mode,
-                src,
-                src_size,
+                render_pixels,
+                (mapping.render_width, mapping.render_height),
                 out_pixels,
                 (mapping.screen_width, mapping.screen_height),
                 mapping.overscan_rotation_rad,
-                pool,
-            );
-        } else if mapping.render_width != mapping.screen_width
-            || mapping.render_height != mapping.screen_height
-        {
-            dynamic_res::upscale_bilinear(
-                mapping.render_width,
-                mapping.render_height,
-                render_pixels,
-                mapping.screen_width,
-                mapping.screen_height,
-                out_pixels,
                 pool,
             );
         } else if render_pixels.len() == out_pixels.len() {
@@ -1197,7 +1098,7 @@ mod tests {
     use crate::zoom::ZoomEngine;
 
     #[test]
-    fn coordinate_mapping_round_trips_under_rotation_overscan_and_dynres() {
+    fn coordinate_mapping_round_trips_under_rotation_and_overscan() {
         let angles_deg = [0.0_f64, 15.0, 37.0, 90.0, 135.0, 180.0, 245.0, 359.0];
         let sizes = [(800usize, 600usize), (1920, 1080), (320, 500)];
         let modes = [
@@ -1205,38 +1106,35 @@ mod tests {
             RotateMode::FastBicubic,
             RotateMode::ExactAnalytic,
         ];
-        let divs = [1usize, 2, 4];
 
         for &(sw, sh) in &sizes {
             for &angle_deg in &angles_deg {
                 for &mode in &modes {
-                    for &div in &divs {
-                        let mut cfg = FilterConfig::default();
-                        cfg.rotate.enabled = true;
-                        cfg.rotate.mode = mode;
-                        cfg.rotate.angle_rad = angle_deg.to_radians();
-                        let m = CoordMapping::from_config(sw, sh, &cfg, div);
+                    let mut cfg = FilterConfig::default();
+                    cfg.rotate.enabled = true;
+                    cfg.rotate.mode = mode;
+                    cfg.rotate.angle_rad = angle_deg.to_radians();
+                    let m = CoordMapping::from_config(sw, sh, &cfg);
 
-                        for &(sx, sy) in &[
-                            (0.0, 0.0),
-                            (sw as f64 * 0.5, sh as f64 * 0.5),
-                            (sw as f64 * 0.23, sh as f64 * 0.71),
-                            (sw as f64 - 1.0, sh as f64 - 1.0),
-                        ] {
-                            let (rx, ry) = m.screen_to_render(sx, sy);
-                            let (bx, by) = m.render_to_screen(rx, ry);
-                            assert!(
-                                (bx - sx).abs() < 1e-9 && (by - sy).abs() < 1e-9,
-                                "screen<->render failed for ({sw}x{sh}, {angle_deg}°, {mode:?}, div={div}): ({sx},{sy}) -> ({bx},{by})"
-                            );
+                    for &(sx, sy) in &[
+                        (0.0, 0.0),
+                        (sw as f64 * 0.5, sh as f64 * 0.5),
+                        (sw as f64 * 0.23, sh as f64 * 0.71),
+                        (sw as f64 - 1.0, sh as f64 - 1.0),
+                    ] {
+                        let (rx, ry) = m.screen_to_render(sx, sy);
+                        let (bx, by) = m.render_to_screen(rx, ry);
+                        assert!(
+                            (bx - sx).abs() < 1e-9 && (by - sy).abs() < 1e-9,
+                            "screen<->render failed for ({sw}x{sh}, {angle_deg}°, {mode:?}): ({sx},{sy}) -> ({bx},{by})"
+                        );
 
-                            let (dx, dy) = m.screen_to_complex_offset(sx, sy, 1.5, 1.1);
-                            let (cx, cy) = m.complex_offset_to_screen(dx, dy, 1.5, 1.1);
-                            assert!(
-                                (cx - sx).abs() < 1e-9 && (cy - sy).abs() < 1e-9,
-                                "screen<->complex failed for ({sw}x{sh}, {angle_deg}°, {mode:?}, div={div}): ({sx},{sy}) -> ({cx},{cy})"
-                            );
-                        }
+                        let (dx, dy) = m.screen_to_complex_offset(sx, sy, 1.5, 1.1);
+                        let (cx, cy) = m.complex_offset_to_screen(dx, dy, 1.5, 1.1);
+                        assert!(
+                            (cx - sx).abs() < 1e-9 && (cy - sy).abs() < 1e-9,
+                            "screen<->complex failed for ({sw}x{sh}, {angle_deg}°, {mode:?}): ({sx},{sy}) -> ({cx},{cy})"
+                        );
                     }
                 }
 
@@ -1245,16 +1143,16 @@ mod tests {
                 cfg_bi.rotate.enabled = true;
                 cfg_bi.rotate.mode = RotateMode::FastBilinear;
                 cfg_bi.rotate.angle_rad = angle_deg.to_radians();
-                let m_bi = CoordMapping::from_config(sw, sh, &cfg_bi, 1);
+                let m_bi = CoordMapping::from_config(sw, sh, &cfg_bi);
 
                 let mut cfg_ex = cfg_bi;
                 cfg_ex.rotate.mode = RotateMode::ExactAnalytic;
-                let m_ex = CoordMapping::from_config(sw, sh, &cfg_ex, 1);
+                let m_ex = CoordMapping::from_config(sw, sh, &cfg_ex);
 
                 let hw = 1.5_f64;
                 let hh = hw * sh as f64 / sw as f64;
-                let bi_hw = hw * m_bi.base_render_width as f64 / sw as f64;
-                let bi_hh = hh * m_bi.base_render_height as f64 / sh as f64;
+                let bi_hw = hw * m_bi.render_width as f64 / sw as f64;
+                let bi_hh = hh * m_bi.render_height as f64 / sh as f64;
                 for &(sx, sy) in &[
                     (0.0, 0.0),
                     (sw as f64 * 0.5, sh as f64 * 0.5),
@@ -1444,12 +1342,12 @@ mod tests {
         fcfg.rotate.angle_rad = angle;
         let mut pipe = FilterPipeline::new();
         pipe.set_config(fcfg);
-        let m = pipe.prepare_mapping(w, h, false, 0.0);
+        let m = pipe.prepare_mapping(w, h);
 
         let mut e_bi = ZoomEngine::new(m.render_width, m.render_height, cfg, pal.clone());
         let mut r_bi = vp.complex_rect(w, h);
-        r_bi.half_width *= m.base_render_width as f64 / w as f64;
-        r_bi.half_height *= m.base_render_height as f64 / h as f64;
+        r_bi.half_width *= m.render_width as f64 / w as f64;
+        r_bi.half_height *= m.render_height as f64 / h as f64;
         let _ = e_bi.render_frame(r_bi.clone(), None);
         let mut out_bi = vec![0u32; w * h];
         pipe.apply_full_frame_dt(&e_bi, &r_bi, false, m, 1.0 / 30.0, &mut out_bi);
@@ -1474,36 +1372,6 @@ mod tests {
             mean_diff < 6.0,
             "ExactAnalytic vs FastBilinear mean RGB diff too high at -30.559°: {mean_diff:.2}"
         );
-    }
-
-    #[test]
-    fn dynamic_res_controller_hysteresis_and_bilinear_upscale() {
-        let mut ctrl = DynamicResController::new();
-        let cfg = DynamicResConfig {
-            enabled: true,
-            max_divisor: 4,
-            target_frame_ms: 16.0,
-        };
-
-        assert_eq!(ctrl.update(&cfg, true, 10.0), 1);
-        assert_eq!(ctrl.update(&cfg, true, 25.0), 2);
-        assert_eq!(ctrl.update(&cfg, true, 25.0), 4);
-        assert_eq!(ctrl.update(&cfg, true, 25.0), 4);
-
-        // 4 consecutive fast frames step down 4 -> 2 -> 1.
-        for _ in 0..3 {
-            assert_eq!(ctrl.update(&cfg, true, 4.0), 4);
-        }
-        assert_eq!(ctrl.update(&cfg, true, 4.0), 2);
-        // Settled frame snaps immediately to 1.
-        assert_eq!(ctrl.update(&cfg, false, 30.0), 1);
-
-        let pool = WorkerPool::new(4);
-        let solid = pack_rgb(42, 173, 229);
-        let src = vec![solid; 26 * 19];
-        let mut dst = vec![0u32; 101 * 73];
-        dynamic_res::upscale_bilinear(26, 19, &src, 101, 73, &mut dst, &pool);
-        assert!(dst.iter().all(|&p| p == solid));
     }
 
     #[test]
@@ -1532,7 +1400,6 @@ mod tests {
             palette: engine.palette(),
             palette_phase: 0.0,
             view_size: 2.0,
-            pixel_scale: 1,
         };
         let base_px = engine.pixels().to_vec();
 
@@ -1680,7 +1547,7 @@ mod tests {
         let _ = engine.render_frame(rect.clone(), None);
 
         let mut pipe = FilterPipeline::new();
-        let id_map = pipe.prepare_mapping(w, h, false, 0.0);
+        let id_map = pipe.prepare_mapping(w, h);
         let mut out = vec![0u32; w * h];
         let _ = pipe.apply_full_frame_dt(&engine, &rect, false, id_map, 1.0 / 30.0, &mut out);
         assert_eq!(out, engine.pixels());
@@ -1726,11 +1593,11 @@ mod tests {
         cfg.rotate.angle_rad = 0.35;
         cfg.rotate.mode = RotateMode::FastBilinear;
         pipe.set_config(cfg);
-        let rot_map = pipe.prepare_mapping(w, h, false, 0.0);
+        let rot_map = pipe.prepare_mapping(w, h);
         engine.resize(rot_map.render_width, rot_map.render_height);
         let mut rot_rect = rect;
-        rot_rect.half_width *= rot_map.base_render_width as f64 / w as f64;
-        rot_rect.half_height *= rot_map.base_render_height as f64 / h as f64;
+        rot_rect.half_width *= rot_map.render_width as f64 / w as f64;
+        rot_rect.half_height *= rot_map.render_height as f64 / h as f64;
         let _ = engine.render_frame(rot_rect.clone(), None);
         let _ = pipe.apply_full_frame_dt(&engine, &rot_rect, false, rot_map, 1.0 / 30.0, &mut out);
         assert!(out.iter().all(|&c| c <= 0x00FF_FFFF));
@@ -1891,14 +1758,13 @@ mod tests {
             palette,
             palette_phase: 0.0,
             view_size: 2.0,
-            pixel_scale: 1,
         }
     }
 
     #[test]
     fn emboss_blends_the_gray_heights_of_xaos() {
         let palette = TrueColorPalette::xaos_default();
-        let sample = |iter, smooth_frac| FractalSample { iter, smooth_frac };
+        let sample = FractalSample::escaped;
         let samples = [
             FractalSample::interior(),
             sample(0, 0.0),
@@ -2068,7 +1934,7 @@ mod tests {
         cfg.motion_blur.decay = 0.55;
         let mut pipe = FilterPipeline::new();
         pipe.set_config(cfg);
-        let mapping = pipe.prepare_mapping(w, h, false, 0.0);
+        let mapping = pipe.prepare_mapping(w, h);
         let mut out = vec![0u32; w * h];
 
         // Seed motion blur with frame A.

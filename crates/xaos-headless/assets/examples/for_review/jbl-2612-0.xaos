@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "filigree-brot"
+  },
+  "formula": "mandel",
+  "julia": null,
+  "plane": "mu",
+  "z0Offset": {
+    "re": 0,
+    "im": 0
+  },
+  "view": {
+    "x": "-0.037638095248903176360330856621539290013260875083336793851193460599900307952896919490415369524607157270160868",
+    "y": "-0.64890881321971850541635802369104401335641190162730348452638651601327737843578123670418041137792754006213811",
+    "span": 1.0420515790939049e-84
+  },
+  "rotation": {
+    "angle": 0,
+    "speed": 0,
+    "quality": "bilinear"
+  },
+  "calculation": {
+    "maxIterations": null,
+    "iterationMultiplier": 1,
+    "automaticIterations": {
+      "min": 1000,
+      "max": 50000
+    },
+    "bailoutSquared": 4,
+    "periodicity": true,
+    "solidGuess": "adaptive",
+    "forcePerturbation": false
+  },
+  "coloring": {
+    "outside": "iter",
+    "inside": "zero",
+    "outsideTrueColor": "product-sine-angle",
+    "insideTrueColor": "product-sine-angle",
+    "distanceShading": false
+  },
+  "palette": {
+    "random": {
+      "algorithm": "xaos-2",
+      "seed": 1402933401
+    },
+    "interpolation": "srgb",
+    "phase": 0,
+    "cycleSpeed": 0,
+    "limitColors": false
+  },
+  "filters": {
+    "edge": false,
+    "emboss": false,
+    "relief": false,
+    "stereogram": false,
+    "starfield": false,
+    "antialias": false,
+    "motionBlur": false,
+    "dynamicResolution": false
+  }
+}

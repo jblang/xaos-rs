@@ -10,7 +10,7 @@ See the [README](../README.md) for the first launch and basic controls. Run the 
 | Calculation | Adjust iterations, bailout, periodicity, solid guessing, and perturbation settings; inspect engine telemetry. |
 | Position | Edit coordinates, navigate history, and configure automatic navigation. |
 | Color | Choose coloring modes and palette presets, edit gradient stops, generate seeded palettes, import/export palettes, and animate colors with live cycling. |
-| Effects | Enable rotation, antialiasing, dynamic resolution, edge detection, embossing, pseudo-3D, stereograms, motion blur, and starfield effects. |
+| Effects | Enable rotation, antialiasing, edge detection, embossing, pseudo-3D, stereograms, motion blur, and starfield effects. |
 | Examples | Browse rendered thumbnails, filter by title or author, and load bundled example scenes. |
 | Bookmarks | Save the current position and browse saved locations as thumbnail cards. Click to load; right-click to copy the position URL or remove a bookmark. |
 | Render | Record JavaScript sessions, run scripts, render full-quality PNGs, and render animation sequences or MP4 video. |
@@ -104,15 +104,19 @@ The GUI also accepts a position URL without `--url`. Coordinates accept decimal 
 
 ## Interactive controls
 
-`Cmd/Ctrl` means Command on macOS and Control elsewhere. Mouse controls below describe the default navigation settings; Preferences also offers left-drag panning and fixed-step zoom.
+`Cmd/Ctrl` means Command on macOS and Control elsewhere. Mouse controls below describe the default navigation settings; Preferences also offers left-drag panning, fixed-step zoom and a zoom that follows the mouse wheel. It goes as far as the wheel turns, so turning faster zooms faster, and suits wheels that spin freely. **Zoom per notch** sets how far. On a Mac it starts lower, because macOS counts a quick turn as many notches.
 
 | Input | Action |
 | --- | --- |
 | Left / right mouse (hold) | Zoom in / out toward the cursor. |
-| Middle-drag | Pan. |
-| Scroll | Zoom toward the cursor. |
+| Middle-drag, or drag with left and right held together | Pan. Lift one of the two buttons to zoom with the other, and press it again to go on panning. |
+| Ctrl+left / right mouse (hold) | Zoom out / in, the other way around. |
+| Cmd+left-drag or right-drag (macOS) | Pan, like the middle button. |
+| Mouse wheel | Zoom smoothly toward the place where you turned the wheel, until one second after the last notch. Moving the mouse does not change the place. Click or turn the wheel back to stop sooner. |
+| Scroll on a trackpad | Zoom toward the cursor as far as the fingers move. |
 | Shift+drag | Draw a zoom box. Drag inside to move it or use its handles to resize or rotate. Press Enter or double-click inside to commit, or click outside to cancel. |
-| Alt+drag | Rotate the view. |
+| Alt+left-drag or right-drag | Rotate the view. |
+| Press or release Ctrl, Cmd or Alt while holding the left or right button | Switch at once between zooming in, zooming out, panning and rotating. It all stays one undo step. Shift has no effect then. |
 | Up / Down | Increase / decrease zoom speed. |
 | `=` or `+` / `-` | Increase / decrease the iteration limit. |
 | `R` | Reset the view. |
@@ -132,7 +136,7 @@ The GUI also accepts a position URL without `--url`. Coordinates accept decimal 
 | `O` | Toggle the orbit inspector. |
 | `I` | Next complex-plane transform. |
 | `G` | Toggle the Cartesian grid. |
-| `L` | Toggle the telemetry HUD. |
+| `L` | Toggle the telemetry HUD. While you hold a mouse button, its last entry names what the mouse does. |
 | `/` | Toggle the status overlay. |
 | `V` | Toggle hidden messages. |
 | `D` | Dump high-precision center coordinates to stdout. |
@@ -158,7 +162,7 @@ While a script or tutorial plays, it controls the camera. Canvas mouse input, `R
 Press `J` to see the Julia set for the point under the cursor. While the explorer is open in the parameter view:
 
 - Click the main canvas to lock the seed, and click again to resume following the cursor. The preview's **Lock/Unlock** button does the same.
-- Left-hold zoom and left-drag panning are unavailable, because left click controls the seed. Use the scroll wheel, right-hold or middle-drag.
+- Left-hold zoom and panning with the left button, alone, with the right one or with a key, are unavailable, because left click controls the seed. Use the scroll wheel, right-hold or middle-drag.
 - **Move** switches the floating preview between the bottom-right and top-left corners. **Split** and **PiP** change its layout.
 - **Adopt** opens the previewed Julia set in the main view.
 
@@ -171,6 +175,11 @@ On desktop, open Preferences (`Cmd/Ctrl+,`) to see the path to `config.toml`. It
 | macOS | `~/Library/Application Support/xaos-rs/config.toml` |
 | Linux | `$XDG_CONFIG_HOME/xaos-rs/config.toml` if set, otherwise `~/.config/xaos-rs/config.toml` |
 | Windows | `%APPDATA%\xaos-rs\config.toml` |
+
+Two preferences on the desktop help if zooms aren't steady:
+
+- **Zoom frame rate** shows new pictures at the full rate of your display, or at 1/2, 1/3 or 1/4 of it. If the rate keeps changing during zooms, choose a lower one that your computer can hold. Zooms keep their speed. In very difficult places, the rate can still fall further.
+- **Keep the processor awake while zooming** can make zooms smoother on computers that slow their processor down in short pauses, but uses more power. It is on by default on Linux, and needs a processor with at least 4 threads.
 
 Changes in the Preferences dialog take effect permanently when you choose **Save Preferences**. The theme and language pickers in the Inspector header save immediately. To reset settings and keep bookmarks, choose **Reset Defaults** and then **Save Preferences**. To back up or transfer both, close the GUI and copy `config.toml`. Keep a copy of any existing destination file before restoring a backup, then reopen the GUI. The file may be absent until you save preferences or change bookmarks.
 

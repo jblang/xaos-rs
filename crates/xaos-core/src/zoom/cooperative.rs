@@ -25,7 +25,10 @@ use crate::palette::FractalSample;
 use crate::time::{Duration, Instant};
 use crate::viewport::ComplexRect;
 
-use super::{build_pixel_evaluator, refine_interior_pixels, FrameStats, RenderPassCtx, ZoomEngine};
+use super::{
+    build_pixel_evaluator, refine_interior_pixels, FrameStats, Refinement, RenderPassCtx, Stop,
+    ZoomEngine,
+};
 
 /// One reset pass owns its reference orbit until all rows have been evaluated.
 pub(super) struct ResetProgress {
@@ -94,9 +97,11 @@ impl ZoomEngine {
                     orbit.c_im.sub_to_f64(&rect.origin_y),
                 )
             } else {
-                self.ensure_reference_orbit(&rect, true)
+                self.ensure_reference_orbit(&rect, true, None)
+                    .expect("nothing stops this")
             }
         } else {
+            self.leave_perturbation();
             (0.0, 0.0)
         };
         if progress.is_none() {
@@ -142,7 +147,11 @@ impl ZoomEngine {
                 max_iterations: self.spec.max_iterations,
                 pool: &self.worker_pool,
                 evaluator: &evaluator,
-                cancel,
+                stop: Stop {
+                    flag: cancel,
+                    deadline: None,
+                },
+                time_up: None,
             },
             start_row,
             &self.x_plan.coords,
@@ -161,13 +170,18 @@ impl ZoomEngine {
         } else {
             // Request a replacement only after finishing this pass. Otherwise every
             // arriving reference restarts a slow reset at its first row.
-            if let Some(deepest) = progress.exhaustion.take() {
-                self.request_deeper_orbit(&rect, deepest);
+            // As in `render_full_with_retry`, two more orbits must do.
+            match progress.exhaustion.take() {
+                Some(deepest) if self.orbit_retries < 2 => {
+                    self.orbit_retries += 1;
+                    self.request_deeper_orbit(&rect, deepest);
+                }
+                _ => self.orbit_retries = 0,
             }
             self.cooperative_reset = None;
             self.needs_full_reset = false;
             self.pending_iter_increase = false;
-            self.refine_next_row = 0;
+            self.refinement = Refinement::default();
             self.resolve_pixels();
             self.save_frame_state(&rect);
             self.needs_settled_reset = self.prev_ref_exhausted || self.prev_orbit_degraded;

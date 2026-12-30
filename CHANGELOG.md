@@ -4,6 +4,16 @@ Features on `main`, newest first, grouped by the day they arrived. xaos-rs has n
 
 Each entry describes the feature as it works today. Where a later change reshaped an earlier one, the entry sits at the date the feature first appeared. Work on unmerged branches is not listed. See the [roadmap](docs/plans/README.md) for what is planned and the [user guide](docs/user-guide.md) for how to use what is here.
 
+## 2026-12-29
+
+- **Zooming responds at once:** a new zoom interrupts redrawing and antialiasing, and slow or deep views appear coarse first and sharpen from the cursor outward. Pictures at rest are always completed.
+- **Steady zooms:** pictures come at an even rate, even in slow places. Preferences limit the frame rate and keep the processor awake during a zoom.
+- **Mouse wheel:** zooms smoothly, as in the original XaoS. A preference makes the zoom follow the wheel instead.
+- **Mouse buttons:** left and right together pan, Ctrl zooms the other way and Cmd pans on a Mac. Keys switch between them during a hold.
+- **Automatic iteration limit:** found from the picture, so fewer details are missing. Colorings that depend on the limit fix it.
+- **Undo:** takes back a zoom together with what it coasts, in one step.
+- **Dynamic resolution is gone:** zooms adapt their detail without it. Scenes, links and XaoS files that use it still open.
+
 ## 2026-12-26
 
 - **Separate command line program:** `xaos-cli` renders images and animations, converts files, runs scripts and measures speed, without the GUI's window and graphics dependencies. These commands are no longer part of `xaos-rs`, and `--speedtest-full` is now `speedtest --full`.
@@ -91,7 +101,6 @@ Most of the application arrived on this day.
 - **Filters:** edge detection, embossing, pseudo-3D, stereograms, starfield and motion blur.
 - **Rotation:** exact rotation of the view, by dragging or automatically.
 - **Antialiasing:** supersampling in the interactive view.
-- **Dynamic resolution:** renders at half or quarter resolution and scales the result up when frames are slow.
 
 ### Navigation
 

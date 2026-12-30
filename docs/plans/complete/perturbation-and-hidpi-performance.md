@@ -1,9 +1,9 @@
 # Perturbation and HiDPI performance
 
 - **Date:** 2026-12-21
-- **Status:** Partially completed (Phases 1–3 implemented in commit `7c64aa0`, *Implement Phases 1-3 of performance-tuning-2*; Phase 4 pending)
+- **Status:** Completed (Phases 1–3 in commit `7c64aa0`, *Implement Phases 1-3 of performance-tuning-2*). On 2026-12-28 the open work moved to the [zoom refinements](zoom-refinements.md) and the [formula refinements](../formula-refinements.md#leads-from-the-quadratic-skips)
 - **Baseline commit:** `aba4e24` (`Eliminate continuous zoom chugging after perturbation activates`, following `237e99e` `Implement performance tuning plan (phases 1-4)`)
-- **Related docs:** [Architecture guide](../architecture.md) · [Algorithm guide](../algorithms.md) · [First performance pass](complete/performance-tuning.md) · [GPU compute backend](gpu-compute-backend.md)
+- **Related docs:** [Architecture guide](../../architecture.md) · [Algorithm guide](../../algorithms.md) · [First performance pass](performance-tuning.md) · [GPU compute backend](../gpu-compute-backend.md)
 
 This plan targets the remaining gap between moderate-depth perturbation zooming and native `f64` SIMD zooming on Retina/HiDPI displays—eliminating the **60 → 30 FPS vsync cliff** while preserving bit-exact iteration counts, native `1×` resolution when idle, and all core `xaos-core` invariants.
 
@@ -13,7 +13,7 @@ This plan targets the remaining gap between moderate-depth perturbation zooming 
 - [Phase 1: zero-spill 4→2→1 SIMD perturbation, interleaved orbits and inline BLA (Completed in `7c64aa0`)](#phase-1-zero-spill-421-simd-perturbation-interleaved-orbits-and-inline-bla-completed-in-7c64aa0)
 - [Phase 2: double-buffered vsync render-ahead pipelining (Completed in `7c64aa0`)](#phase-2-double-buffered-vsync-render-ahead-pipelining-completed-in-7c64aa0)
 - [Phase 3: incremental DP `TrueColor` reuse and zero-copy identity filter packing (Completed in `7c64aa0`)](#phase-3-incremental-dp-truecolor-reuse-and-zero-copy-identity-filter-packing-completed-in-7c64aa0)
-- [Phase 4: fractional `1.5×` `DynamicRes`, rejected approximations and new benchmarks (Pending)](#phase-4-fractional-15-dynamicres-rejected-approximations-and-new-benchmarks-pending)
+- [Phase 4: rejected approximations](#phase-4-rejected-approximations)
 - [Core performance invariants and verification gates](#core-performance-invariants-and-verification-gates)
 - [Implementation results (`7c64aa0`)](#implementation-results-7c64aa0)
 
@@ -83,7 +83,7 @@ Inspecting the emitted `aarch64` assembly (`rustc -O --emit=asm`) for `Perturbat
 | Phase 1 | Zero-spill 4→2→1 NEON cascade + interleaved orbit + inline BLA | **`~4.5–5.5 ms/frame`** (`17.3 ms → ~12 ms` eval) | Completed (`7c64aa0`) |
 | Phase 2 | Double-buffered vsync render-ahead pipelining | **`~2–3 ms/frame`** effective vsync headroom (`0 ms` idle gap) | Completed (`7c64aa0`) |
 | Phase 3 | Incremental DP `TrueColor` reuse + zero-copy identity pack | **`~1.2–1.5 ms/frame`** (`0.85 ms → <0.08 ms` resolve, `0 ms` filter copy) | Completed (`7c64aa0`) |
-| Phase 4 | Fractional `1.5×` `DynamicRes` + new `--speedtest-full` guardrails | Opt-in `2.25×` fewer px + regression coverage | Pending |
+| Phase 4 | Fractional `1.5×` `DynamicRes` + new `--speedtest-full` guardrails | Opt-in `2.25×` fewer px + regression coverage | Moved to the [zoom refinements](zoom-refinements.md#open-work) |
 | **Combined (Phases 1–3)** | Native `1×` `2560×1600` Retina perturbation zoom | **`~22.3 ms → ~17.7–18.6 ms/frame` (faster than `f64` @ every res)** | Completed (`7c64aa0`) |
 
 ## Phase 1: zero-spill 4→2→1 SIMD perturbation, interleaved orbits and inline BLA *(Completed in `7c64aa0`)*
@@ -202,17 +202,9 @@ When no filters are active and `mapping.is_identity_image_stage()` is true, `app
    - If `pipeline.passthrough_if_identity(mapping)` returns `true`, skip `out_pixels.resize(...)` and `apply_full_frame_dt_cancellable(...)` entirely, and call `pack_truecolor_to_rgba_parallel(engine.pixels(), &mut rgba, engine.worker_pool())` directly (saving one full-frame read+write pass and keeping `out_pixels` unallocated on default views).
 3. Audit `pack_truecolor_slice` assembly on `aarch64` / `x86_64` to verify the 8-pixel unrolled `((px << 8) | 0xFF).to_be_bytes()` loop auto-vectorizes cleanly to SIMD `shl` + `orr` + `rev` stores.
 
-## Phase 4: fractional `1.5×` `DynamicRes`, rejected approximations and new benchmarks *(Pending)*
+## Phase 4: rejected approximations
 
-### Intermediate `1.5×` (`2/3` scale) `DynamicRes` step
-
-**Files:** `crates/xaos-core/src/filters/{dynamic_res,mod}.rs`
-
-When users opt into `DynamicRes` (for ultra-deep `50k+` iter spots or 5K/6K displays), jumping directly from `1×` to `2×` cuts pixel count by `4×` (`2560×1600 → 1280×800`) and causes noticeable softening.
-
-- Extend `DynamicResController` from integer divisors `{1, 2, 4}` to rational scales **`{1.0× (1/1), 1.5× (2/3), 2.0× (1/2), 4.0× (1/4)}`**.
-- At `2560×1600`, `1.5×` renders **`1707×1067`** (`1.82M` px = **`2.25×` fewer pixels**, cutting a `22 ms` frame to `~10 ms`) with substantially sharper detail than `2.0×`, snapping immediately back to native `1.0×` when settled (`INTERACTIVE_SETTLE_DELAY = 45 ms`).
-- Keep `DynamicRes` opt-in (`enabled: false` by default) so Phases 1–3 deliver native `1×` 60 FPS without resolution scaling.
+The `1.5×` step of dynamic resolution and the two benchmarks planned for this phase are now in the [zoom refinements](zoom-refinements.md#open-work).
 
 ### Evaluated and intentionally rejected approximations
 
@@ -223,17 +215,6 @@ Recorded here so future tuning passes do not re-investigate dead ends:
 | **`f32` (`fp32`) perturbation inner loop** | `27.9 ms` vs. `Lockstep64`'s `25.3 ms`, **`404 / 40,000` iter mismatches** (`max_smooth_diff = 0.84`) | Visible band jitter on smooth coloring and **slower** than register-clean `f64` NEON due to precision-related extra steps/conversions. |
 | **Viewport-bound triangle-inequality BLA without `r_c`** (`(y.r_z - \|B_x\|·dc_bound) / \|A_x\|`) | `43.9 ms` vs. `36.0 ms`, tree collapsed `9 → 6` levels, **`309 / 40,000` iter mismatches** | Worst-case corner `dc_bound` kills upper BLA levels that interior/center pixels could safely use. |
 | **Naive `f64` perturbation periodicity** (`\|z_n - z_ref\| < pixel_step` or `\|\prod 2 z_m\| < eps`) | False black interior pixels on exterior passes near `z = 0`; precision loss below `1e-15` | `Z_n + δz_n` loses relative accuracy past `f64` ULP of `Z_n = O(1)`; neighbor solid guessing already skips ~95% of interior pixels in `O(1)`. If dense deep-minibrot interior speedup is needed later, implement exact hyperbolic-ball / reference-attractor detection as its own isolated feature. |
-
-### New `--speedtest-full` regression guardrails
-
-**File:** `crates/xaos-headless/src/speedtest.rs`
-
-Add two workloads to `--speedtest-full` (leaving default `--speedtest` fast and directly comparable to `7ede824` / `aba4e24`):
-
-| New Workload | Measures | Target |
-| --- | --- | --- |
-| **`Pert+Rebase (4.67e-13)`** | Moderate-depth unscaled perturbation (`40k` packet grid, `max_iter = 3048`, ~50% post-BLA single steps + 2 Zhuoran rebases) — catches NEON/AVX2 register-spill regressions that `1e-40` (mostly BLA skips) hides. | `≤ 26 ms` (1 thr, `≥ 1.35×` vs. `aba4e24`) |
-| **`Retina DP+Pack (2560x1600)`** | End-to-end 20-frame continuous zoom (`0.976` step) at `span = 4.668987e-13`, combining DP reuse + incremental `resolve_pixels` + identity `pack_truecolor_to_rgba_parallel`. | **`< 14 ms/frame` (`> 70 FPS`)** |
 
 ## Core performance invariants and verification gates
 
@@ -254,7 +235,7 @@ Every phase in this plan must preserve:
 
 ## Implementation results (`7c64aa0`)
 
-Phases 1–3 landed in commit `7c64aa0` (*Implement Phases 1-3 of performance-tuning-2*, 11 files changed, `+1,607 / -644` including this plan). **Phase 4 (`1.5×` `DynamicRes` and the two new `--speedtest-full` workloads) remains pending.**
+Phases 1–3 landed in commit `7c64aa0` (*Implement Phases 1-3 of performance-tuning-2*, 11 files changed, `+1,607 / -644` including this plan). Phase 4 was still open then.
 
 ### Key implementation notes
 
@@ -347,5 +328,4 @@ Measured on 2026-12-23 at the same location, against exact arithmetic. Pixels wh
 
 ### Remaining leads
 
-- The largest spikes are frames where the iteration limit rises by 25%. At `2.9e-33` the whole screen was inside color, so all 1.6 million points were computed again (360 ms before, 179 ms after, without a frame budget).
-- `RealBlaTable` (`Mbar`, `BurningShip`) still uses linear skips and a merge safety of `0.49`.
+Spikes when the iteration limit rises are in the [zoom refinements](zoom-refinements.md#5-spikes-when-the-iteration-limit-rises). The rest is in the [formula refinements](../formula-refinements.md#leads-from-the-quadratic-skips).

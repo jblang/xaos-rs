@@ -233,7 +233,7 @@ Rough sizes from the second agent.
 
 The [formula compiler plan](user-formula-compiler.md) was archived with two items open. Neither blocks anything.
 
-- **Wider vectors on x86-64:** [step 6](user-formula-compiler.md#wider-vectors-on-x86-64-step-6) needs an x86-64 machine to measure on.
+- **Wider vectors on x86-64:** [step 6](user-formula-compiler.md#wider-vectors-on-x86-64-step-6) moved to the plan for [speed on x86-64](../x86-64-performance.md).
 - **Native code:** [deferred](user-formula-compiler.md#native-code) on 2026-12-23 because the interpreter is fast enough. The [code generator bakeoff](user-formula-compiler.md#code-generator-bakeoff) records the options if it comes back.
 
 ## Checks

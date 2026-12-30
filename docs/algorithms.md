@@ -66,7 +66,7 @@ Given `pixel_step = width_complex / width_pixels`:
 - **Perturbation regime** (`pixel_step < 1e-13`, down to span `1e-250`): Evaluates `f64` deltas $\delta z, \delta c$ around a high-precision reference orbit; periodicity checking is disabled.
 - **Adaptive periodicity gating:** Enabled only for non-Julia, non-perturbation, periodicity-capable formulas whose active coloring mode does not depend on exact final orbit state. Interior coloring modes also disable the cardioid and bulb shortcut, so interior samples keep their true final orbit. On the `mu` plane, the cycle tolerance is `pixel_step`. On transformed planes, a $5 \times 5$ finite-difference grid probe measures the minimum mapped step $`\min(\|P(x + \Delta x, y) - P(x, y)\|, \|P(x, y + \Delta y) - P(x, y)\|)`$ across the viewport (accounting for rotation), and the tolerance is the smaller of that and `pixel_step`.
 
-Adaptive solid guessing and dynamic resolution each keep their own exponential moving average of frame duration, with the same weights:
+Adaptive solid guessing keeps an exponential moving average of frame duration:
 
 ```math
 \text{ema}_{\text{new}} = 0.75 \cdot \text{ema}_{\text{old}} + 0.25 \cdot t_{\text{frame}}
@@ -95,6 +95,8 @@ Given sorted previous-frame coordinates `old_coords[0..size]` (shifted relative 
 3. Within the reuse window `MAX_REUSE_OFFSET = 2` pixels (`MAX_REUSE_FIXED = 128`):
    - **Reuse** old line $k$ at new slot $i$: squared positional error cost $(p_k - q_i)^2$.
    - **Calculate fresh** at new slot $i$: constant penalty `FRESH_CALC_COST` $`= 128^2 = 16\,384`$.
+
+Of several old lines with the same coordinate, only the first can be reused. The others are copies made by [gap filling](#nearest-neighbor-gap-filling), and reusing them would leave the copies in the picture after the zoom stops. XaoS has the same rule, but compares the quantized positions and keeps the last line.
 
 Thus, reusing a previous line is strictly cheaper whenever its distance to the ideal pixel coordinate is less than 2 pixels; beyond that threshold, computing a fresh line is optimal.
 
@@ -154,8 +156,22 @@ After DP identifies reusable rows and columns, contiguous clean spans can be cop
 
    $`\displaystyle \text{stride} = \begin{cases} 1 & \text{if } \mathrm{guess\_range} = 0 \text{ or } \mathrm{max\_dirty\_run} \le 1 \\ \mathrm{clamp}(2 \cdot \mathrm{guess\_range},\ 1,\ \min(\mathrm{max\_dirty\_run} + 1,\ 16)) & \text{otherwise} \end{cases}`$
 
-   When a deadline is set and the result would be 1, a frame with at least 24 dirty rows or columns uses stride 4, so an interrupted frame is still covered evenly. Passes start at offset `0`, then bisect the remaining offsets so coarse scaffolding fills the entire frame early.
-3. **Interleaved sweeps:** Each pass evaluates pending dirty rows and then pending dirty columns, marking them clean after each sweep so later passes enjoy progressively tighter neighbor bounds. Frames with auxiliary channels skip interleaving: they evaluate all dirty rows, then all dirty columns.
+   Passes start at offset `0`, then bisect the remaining offsets so coarse scaffolding fills the entire frame early.
+3. **Interleaved sweeps:** Each pass evaluates its pending dirty rows and then its columns, marking them clean so later ones enjoy progressively tighter neighbor bounds.
+
+This order applies to frames without a deadline.
+
+### Importance order in frames with a deadline
+
+A frame with a deadline may not finish, so it calculates the most important lines first, as `addprices` and `newpositions` do in XaoS:
+
+- **Gap:** each run of dirty lines is bisected again and again. A line is worth the size of the gap that it closes. If nothing beyond a run is calculated, its last line comes first.
+- **Zooming in:** the worth is divided by 1 plus the distance in pixels that the line moved, so lines near the cursor come first. They hardly move, so a gap left there stays and grows, while other gaps leave the picture.
+- **Zooming out:** the worth is multiplied by that distance, because new parts appear at the edges.
+
+Rows and columns are calculated in small groups. The next group comes from the direction whose first line is worth more, so that unfinished pictures aren't stretched in one direction. The first group, and any after a tie, comes from the direction with the larger share left. Otherwise, one direction could wait forever if frames only have time for one group.
+
+XaoS decides for each direction whether the view zooms, from its outermost lines. After an unfinished frame these can be copies, and then the worths of rows and columns can't be compared. Here the scales of the two views decide.
 
 ### Solid guessing and neighbor-gated periodicity
 
@@ -197,7 +213,19 @@ flowchart TD
 
 ### Time-sliced interior refinement
 
-When adaptive `max_iterations` **increases** during zooming, cached pixels remain valid rather than resetting the frame. Once any required reference orbit is ready, only interior pixels are re-evaluated in progressive horizontal slices under a per-frame refinement cap (resuming at the next row on subsequent frames). When `max_iterations` **decreases**, cached exterior samples exceeding the new limit clamp back to interior.
+When adaptive `max_iterations` **increases** during zooming, cached pixels remain valid rather than resetting the frame. Once any required reference orbit is ready, only interior pixels are re-evaluated, in slices under a per-frame refinement cap. When `max_iterations` **decreases**, cached exterior samples exceeding the new limit clamp back to interior.
+
+Usually few pixels change, and most of them lie next to pixels that escaped before. So `Refinement` starts where the change is most visible:
+
+1. **Coarse grid:** every 4th point in both directions. Where one escapes, the pixels around it show its color as a preview. This also covers views that were inside all over.
+2. **Edge:** interior pixels next to escaped ones, and from each that escapes on to its neighbors.
+3. **The rest:** grids of 2 and 1 pixels, with their rows in a scattered order so that no front moves over the picture. Finer points correct the previews.
+
+A pixel that is still to be checked is marked in its sample, by a `smooth_frac` outside `[0, 1)`. Only the palette module can read or write that field, and `is_unchecked` tells other code about the mark. The marks move along with reused pixels, so the refinement continues while the view moves, and it ends when no mark is left.
+
+During a zoom, new lines come first and the refinement gets what is left of the first `10 ms`. If there are too many lines to finish, as in chaotic places, it still gets a third of the frame's time (`REFINE_SHARE`), so black areas don't have to wait for the last line. The points are calculated in batches, which shrink as the limit rises, so that a frame ends on time.
+
+At rest, each frame refines for about `10 ms` (`SETTLED_REFINE_SLICE` on the desktop, `MAX_REFINE_TIME` in the browser) and is then shown, so a new zoom never waits for the whole pass. On the desktop, frames that only go on with an earlier one take up to `50 ms` (`CONTINUED_SLICE`), but end early for any new request. Antialiasing waits until the samples are final.
 
 ### Nearest-neighbor gap filling
 
@@ -205,7 +233,7 @@ If an interactive deadline interrupts rendering before every dirty line finishes
 
 1. Each dirty column run `[run_start, run_end)` between clean neighbors `lx` and `rx` splits at the coordinate midpoint $0.5 \cdot (c_{lx} + c_{rx})$; the left half copies from `lx` and the right half from `rx` (edge runs copy from their single neighbor).
 2. Each dirty row run copies from whichever adjacent clean row (`uy` or `dy`) is closer in coordinate space.
-3. The filled line's recorded coordinate is updated to the **copied source coordinate**, keeping the next frame's DP error model exact. If no clean source exists anywhere on an axis, a full reset is requested.
+3. The filled line's recorded coordinate is updated to the **copied source coordinate**, keeping the next frame's DP error model exact. The equal coordinates also mark the line as a copy, so the next frame calculates it unless it is interrupted again. If no clean source exists anywhere on an axis, a full reset is requested.
 
 For the dual stack batch queues, horizontal row tiling, coalesced span copying, and column-major stripe buffers used to execute this schedule efficiently, see [cache locality and memory bandwidth](architecture.md#cache-locality-and-memory-bandwidth).
 
@@ -541,7 +569,7 @@ Whole cycles are then skipped, so the last value and the colors stay the same.
 
 ### Pixels that outlive the reference
 
-When the reference escapes first, a pixel goes on from the start of the reference. For user formulas that changes it no more than a tiny move does. The frame is only drawn again with another reference if a pixel never escapes, or runs at least four times as long. In chaotic views some pixels always run a little longer, whichever reference is used.
+When the reference escapes first, a pixel goes on from the start of the reference. Outside Julia mode that changes it no more than a tiny move does. The frame is only drawn again with another reference if a pixel never escapes, or runs at least four times as long. In chaotic views some pixels always run a little longer, whichever reference is used. Built-in formulas in Julia mode go on in plain `f64`, so there every such pixel asks for another reference.
 
 ### Reference orbit selection and exhaustion criterion
 
@@ -550,7 +578,7 @@ To locate a deep, long-lived reference orbit:
 1. Evaluate the viewport center orbit; if it does not escape, keep it.
 2. Otherwise, probe a $9 \times 9$ grid spanning `±0.85` half-extents (rotated by the viewport angle) via perturbation, then, if the best candidate still escapes, refine with a local $5 \times 5$ grid spanning `±0.2` half-extents around it.
 
-A pixel marks the current reference orbit **exhausted** when it hits `ref_idx == ref_max` or satisfies `iter >= ref_max + max(ref_max / 4, 32)` on an escaped orbit, recording the deepest candidate offset to seed the next orbit. Interactive frames hand that point to a background computation and keep drawing with the current orbit. Settled frames recompute and retry, up to 3 times. Direct full resets don't track exhaustion, so a later pass has to find it.
+A pixel marks the current reference orbit **exhausted** when it hits `ref_idx == ref_max` or satisfies `iter >= ref_max + max(ref_max / 4, 32)` on an escaped orbit, recording the deepest candidate offset to seed the next orbit. Outside Julia mode it must also meet the condition of the [section above](#pixels-that-outlive-the-reference). Interactive frames hand that point to a background computation and keep drawing with the current orbit. Settled frames recompute and retry, up to 3 times. The last picture then stands, because more redraws of the same view would try the same orbits. Direct full resets don't track exhaustion, so a later pass has to find it.
 
 Once the reference passes a formula-specific magnitude far outside the set, its last steps use plain `f64`.
 
@@ -622,7 +650,7 @@ For palette LUT layout, `SampleAux` allocation, `OnceLock` sRGB decoding, Lemire
 
 A small rolling ring of prior frames accelerates rapid outward zooms:
 
-- **Recording:** Stores a snapshot whenever the cache is empty, `rect.half_width <= 0.55 * last.half_width`, or normalized scale/origin mismatch exceeds `0.6`.
+- **Recording:** Only when the view is at rest, because copying a 4K picture takes longer than a frame of a zoom has. Stores a snapshot whenever the cache is empty, `rect.half_width <= 0.55 * last.half_width`, or normalized scale/origin mismatch exceeds `0.6`.
 - **Restoration:** Triggered on large outward jumps (`rect.half_width > 1.12 * prev_half_width`), selecting the lowest-mismatch snapshot with matching `max_iterations`, exact rotation angle, compatible auxiliary/DE layout, scale ratio in `[0.90, 1.10]`, and origin offset $\le 0.25$ half-extents.
 
 For ring capacity and memory-eviction bounds, see [operational limits](architecture.md#capacity-limits).
@@ -643,11 +671,25 @@ With `depth_bits = max(1, zoom_factor).log2()`:
 \text{target} = \mathrm{clamp}\!\left(\mathrm{base\_min} + 40 \cdot \mathrm{depth\_bits} + 0.2 \cdot \mathrm{depth\_bits}^2,\ \mathrm{base\_min},\ \mathrm{max\_cap}\right)
 ```
 
-Defaults are `DEFAULT_BASE_MIN_ITER = 1_000`, `DEFAULT_MAX_ITER_CAP = 50_000`, and manual bias multiplier `0.25x..=8.0x`. The cap applies to the automatic limit only. A manual limit can be up to `MAX_ITERATION_LIMIT = 2_000_000`, which bounds the memory a deep zoom reserves. Passive updates fire with asymmetric hysteresis when `target > current + current / 4` (`+25%`) or `target < current - current / 3` (`-33%`).
+Defaults are `DEFAULT_BASE_MIN_ITER = 1_000`, `DEFAULT_MAX_ITER_CAP = 50_000`, and manual bias multiplier `0.25x..=8.0x`. The cap applies to the automatic limit only. A manual limit and the multiplier can go up to `MAX_ITERATION_LIMIT = 2_000_000`, which bounds the memory a deep zoom reserves.
+
+On the screen, the automatic limit is rounded up to the next of the steps $`\mathrm{base\_min} \cdot 1.5^k`$ (`stepped_max_iterations`). Each rise changes the visible picture, so a few larger ones at fixed depths disturb less than many small ones.
+
+The depth alone doesn't tell what a picture needs. Near spirals and tips the need grows by a fixed amount with each doubling of the zoom, but between touching bulbs it doubles, and a small copy of the set multiplies it. So the formula is only the start, and `find_iteration_limit` in [zoom/limit.rs](../crates/xaos-core/src/zoom/limit.rs) looks at the picture:
+
+1. Take a coarse grid of points, about 64 across (32 with a single thread or during a zoom), and keep those that are inside.
+2. Double the limit and calculate them again. Go on while at least 2% of the grid newly escapes. If the whole picture is inside, go on up to the cap, and any point that escapes counts.
+3. Raise the limit once, to the last one that was worth it.
+
+A view at rest is tested once, after it is finished. A zoom is tested each time it covers a factor of 1.25, by one doubling. It also halves the limit again if fewer than 0.5% of the points needed more than a quarter of it. A manual limit or a bias below 1 switches the test off. Exports start from the formula's target and do the same for each picture or frame.
+
+**Coloring modes that depend on the limit switch the automatic limit off** (`ColoringSpec::depends_on_limit`). Inside modes show where an orbit is when it reaches the limit, and `SmoothLog`, `BinaryDecomposition` and `Biomorphs` calculate outside colors with it. So every change of the limit changes their colors, and a picture that mixes two limits shows stripes and dots. Choosing such a mode fixes the limit at its present value (`fix_limit_for_coloring` in [nav/session.rs](../crates/xaos-core/src/nav/session.rs)). It becomes automatic again when neither coloring needs that, unless it was changed meanwhile. Scenes and links that combine these modes with an automatic limit get the formula's target for their depth when they are loaded, on the screen and in exports.
+
+Passive updates fire with asymmetric hysteresis when `target > current + current / 4` (`+25%`) or `target < current - current / 3` (`-33%`). When the view comes to rest, a limit that is below the target rises to it, and [refinement](#time-sliced-interior-refinement) recalculates the interior pixels. A limit above the target stays, because it only shows more detail.
 
 ## Sample and image filters
 
-Effects separate into two stages connected by a bidirectional coordinate mapping (`screen ↔ overscan ↔ downsampled ↔ complex`):
+Effects separate into two stages connected by a bidirectional coordinate mapping (`screen ↔ overscan ↔ complex`):
 
 1. **Sample-space stage:** Operates on continuous escape values *before* RGB quantization (`continuous_height` assigns `max_iterations` to interior pixels so the set rises cleanly above exterior contours).
 2. **Image-space stage:** Operates on packed RGB buffers after palette resolution and optional supersampling.
@@ -658,8 +700,7 @@ Effects separate into two stages connected by a bidirectional coordinate mapping
 | **Emboss** | Sample | Gray relief from XaoS. Points get one of 8 gray heights from the current coloring mode, blended in smooth modes. The result is $128$ plus the height 4 pixels away in direction $\theta$ minus the height here, times the strength. With edge detection on, only the edges have a height. |
 | **Starfield** | Sample | Maps a deterministic per-pixel hash against wrapped exterior iteration `(iter % 255) + 1` (preventing deep-zoom star saturation) over a black sky. |
 | **3D heightfield** | Sample | Front-to-back column occlusion projection anchored at bottom row `y = H - 1`, shaded via Blinn-Phong diffuse and specular reflection from finite-difference surface normals. |
-| **Stereogram (SIRDS)** | Sample | Single-image random-dot stereogram as in XaoS, at half resolution. Each dot copies the one a separation to its left, which depends on the palette entry, the eye distance and the size of the view. Dots without a partner get a random dark blue. Forces divisor `1` and exact analytic rotation so horizontal scanlines remain fusible. |
-| **Dynamic resolution** | Mapping + Image | Selects an interactive downsampling divisor (`1`, `2`, `4`) with bilinear upscaling. The divisor doubles when average frame time passes 1.15× the target and halves after 4 frames below 0.55×. |
+| **Stereogram (SIRDS)** | Sample | Single-image random-dot stereogram as in XaoS, at half resolution. Each dot copies the one a separation to its left, which depends on the palette entry, the eye distance and the size of the view. Dots without a partner get a random dark blue. Forces exact analytic rotation so horizontal scanlines remain fusible. |
 | **Antialiasing** | Sample + Resolve | `Adaptive` samples a 2×2 grid only where a pixel's color channels differ from a 4-neighbor or an interior edge crosses. `Ssaa2x2` / `Ssaa4x4` sample every pixel. Subpixels average in **linear RGB** to avoid dark fringe artifacts. |
 | **Rotation** | Mapping / Image | `ExactAnalytic` rotates coordinates directly during iteration with zero resampling blur; `FastBilinear` / Catmull-Rom `FastBicubic` evaluate an even-aligned overscanned square $\lceil \sqrt{w^2 + h^2} \rceil + 2$ and resample back. Once a script morphs the angle, the GUI plays exact rotation as `FastBilinear` until the script ends, since each new angle would otherwise reset the frame. Exports are unaffected. |
 | **Motion blur** | Image | Exponential temporal accumulation of the stored sRGB values, as in XaoS, with a time constant of $0.2 \cdot \text{decay} / 0.55$ seconds, clamped to 0.04–0.6 s. It snaps to the final image after 4 time constants, and resets on hard invalidation, resize, or formula/mode/plane changes. |
@@ -725,6 +766,7 @@ For operational capacity limits (frame budget, thread count, keyframe bytes, JSO
 | `FIXED_POINT_SCALE` | `64` | 1/64-pixel quantization for axis DP. |
 | `MAX_REUSE_OFFSET` | `2` px | Maximum line shift before fresh calculation (`FRESH_CALC_COST = 128²`). |
 | `DEFAULT_SOLID_GUESS_RANGE` | `3` | Symmetric clean-neighbor search radius for solid guessing. |
+| `SLOW_LIMIT` | `6000` | Iteration limit above which a frame with a deadline calculates fewer lines, down to two, before it looks at the clock. |
 | `MIN_PARALLEL_ROWS` / `MIN_PARALLEL_COLS` | `4` / `2` | Fewest new rows or columns in one pass that are shared between threads. Above 1,500 iterations, one is enough. |
 | `PERTURBATION_PIXEL_STEP_THRESHOLD` | `1e-13` | Switch from standard `f64` evaluation to perturbation theory. |
 | `BLA_EPS` | `1e-7` | Relative error allowed per BLA leaf or merge. |

@@ -27,6 +27,8 @@
   ./dev check                  Native builds, core dependencies, tests and docs
   ./dev lint                   Strict Clippy, all targets, plus EXR and WebP
   ./dev bench [full]           Warm up, then report three runs and medians
+  ./dev bench zoom             Longest waits and coarseness while zooming
+  ./dev bench clock            Whether pauses slow the processor while zooming
   ./dev web-setup              Install WASM target and Cargo tools, fetch crates
   ./dev web-check              WASM builds, strict web and native GUI Clippy
   ./dev web-build              Offline release bundle, gzip and SIMD check
@@ -66,7 +68,7 @@ WASM = "wasm32-unknown-unknown"
 EXTRA_FORMATS = ("-p", "xaos-headless", "--features", "hdr,extra-formats")
 # Windows, dialogs and the clipboard belong to the GUI.
 NOT_HEADLESS = {"arboard", "eframe", "egui", "muda", "objc2", "rfd", "wgpu", "winit"}
-APP = ("cargo", "run", "--locked", "--release", "--quiet", "-p", "xaos-gui", "--")
+APP = ("cargo", "run", "--locked", "--release", "-p", "xaos-gui", "--")
 CLI = ("cargo", "run", "--locked", "--release", "--quiet", "-p", "xaos-headless", "--")
 
 
@@ -343,7 +345,7 @@ def main(args):
         return
     task, *rest = args
     if task in ("icon", "serve", "bench"):
-        if len(rest) > 1 or (task == "bench" and rest and rest != ["full"]):
+        if len(rest) > 1 or (task == "bench" and rest and rest not in (["full"], ["zoom"], ["clock"])):
             sys.exit(__doc__)
     elif rest and task not in ("run", "cli", "test", "cargo"):
         sys.exit(__doc__)
@@ -386,7 +388,12 @@ def main(args):
         run("cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings")
         run("cargo", "clippy", "--locked", *EXTRA_FORMATS, "--all-targets", "--", "-D", "warnings")
     elif task == "bench":
-        benchmark(bool(rest))
+        if rest in (["zoom"], ["clock"]):
+            test = "zoom_lag::zoom_lag" if rest == ["zoom"] else "zoom_lag::zoom_clock"
+            run("cargo", "test", "--locked", "--release", "-p", "xaos-gui", "--lib",
+                test, "--", "--ignored", "--nocapture")
+        else:
+            benchmark(bool(rest))
     elif task == "web-setup":
         web_setup()
     elif task == "web-check":

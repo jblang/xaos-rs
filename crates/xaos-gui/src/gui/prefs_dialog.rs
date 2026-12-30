@@ -20,7 +20,7 @@
 //! settings to `config.toml`.
 
 use egui::{Align2, RichText, Slider, Vec2};
-use xaos_core::nav::{default_config_path, SessionController, UserConfig};
+use xaos_core::nav::{default_config_path, NavigationSettings, SessionController, UserConfig};
 use xaos_core::overlay::OverlayScene;
 
 use crate::gui::theme::{apply_studio_theme, StudioTheme};
@@ -38,6 +38,64 @@ pub struct PrefsDialogOutput {
     pub toast: Option<String>,
 }
 
+/// A rate for zooms as a share of the display's rate, for example `1/2 · 37.5 FPS`.
+#[cfg(not(target_arch = "wasm32"))]
+fn zoom_rate_label(refreshes: u32, refresh: std::time::Duration) -> String {
+    // A common display at 59.94 Hz counts as 60, and the measured time varies a little.
+    let display = (1.0 / refresh.as_secs_f64()).round();
+    let rate = (display / f64::from(refreshes) * 10.0).round() / 10.0;
+    let share = match refreshes {
+        1 => "1×".to_string(),
+        n => format!("1/{n}"),
+    };
+    format!("{share} · {rate} FPS")
+}
+
+/// Shows the settings for how zooms are drawn. A browser has no thread to keep awake and no frame
+/// pacing, so they are left out there.
+#[cfg(not(target_arch = "wasm32"))]
+fn show_zoom_rendering(
+    ui: &mut egui::Ui,
+    config: &mut UserConfig,
+    localizer: &Localizer,
+    refresh: std::time::Duration,
+) {
+    use crate::gui::render_thread::RenderWorker;
+
+    let (least, most) = UserConfig::ZOOM_REFRESHES.into_inner();
+    // The fastest rate is on the right.
+    let mut position = most - config.zoom_refreshes.clamp(least, most);
+    ui.horizontal(|ui| {
+        let hint = localizer.text_or(
+            "prefs-zoom-rate-hint",
+            "A lower rate can look steadier if the computer can't always keep up. It may still \
+             fall further in difficult places.",
+        );
+        if ui
+            .add(Slider::new(&mut position, 0..=most - least).show_value(false))
+            .on_hover_text(&hint)
+            .changed()
+        {
+            config.zoom_refreshes = most - position;
+        }
+        ui.label(zoom_rate_label(config.zoom_refreshes, refresh));
+        ui.label(localizer.text_or("prefs-zoom-rate", "Zoom frame rate"))
+            .on_hover_text(hint);
+    });
+
+    ui.add_enabled(
+        RenderWorker::can_stay_awake(),
+        egui::Checkbox::new(
+            &mut config.stay_awake,
+            localizer.text_or("prefs-stay-awake", "Keep the processor awake while zooming"),
+        ),
+    )
+    .on_hover_text(localizer.text_or(
+        "prefs-stay-awake-hint",
+        "Can make zooms smoother on some computers, but uses more power.",
+    ));
+}
+
 /// Renders the modal Preferences dialog (`Cmd/Ctrl+,`).
 #[allow(clippy::too_many_arguments)]
 pub fn show_preferences_dialog(
@@ -49,6 +107,7 @@ pub fn show_preferences_dialog(
     hud_visible: &mut bool,
     theme: &mut StudioTheme,
     localizer: &mut Localizer,
+    refresh: std::time::Duration,
 ) -> PrefsDialogOutput {
     let mut out = PrefsDialogOutput::default();
     if !*open {
@@ -110,6 +169,41 @@ pub fn show_preferences_dialog(
                 }
             }
 
+            let mut wheel_follow = session.state().navigation.wheel_follow;
+            if ui
+                .checkbox(
+                    &mut wheel_follow,
+                    localizer.text_or("prefs-wheel-follow", "Zoom follows the mouse wheel"),
+                )
+                .on_hover_text(localizer.text_or(
+                    "prefs-wheel-follow-hint",
+                    "Turning the wheel faster zooms faster. When disabled, each turn keeps zooming \
+                     at a steady speed for a second, as in the original XaoS.",
+                ))
+                .changed()
+            {
+                session.set_wheel_follow(wheel_follow);
+                config.wheel_follow = wheel_follow;
+            }
+
+            if wheel_follow {
+                let mut percent = session.state().navigation.wheel_step * 100.0;
+                let steps = NavigationSettings::WHEEL_STEPS;
+                if ui
+                    .add(
+                        Slider::new(&mut percent, steps.start() * 100.0..=steps.end() * 100.0)
+                            .text(localizer.text_or("prefs-wheel-step", "Zoom per notch"))
+                            .suffix(" %")
+                            .logarithmic(true)
+                            .fixed_decimals(1),
+                    )
+                    .changed()
+                {
+                    session.set_wheel_step(percent / 100.0);
+                    config.wheel_step = percent / 100.0;
+                }
+            }
+
             let mut ap_speed = session.autopilot_config().zoom_speed;
             if ui
                 .add(
@@ -121,6 +215,11 @@ pub fn show_preferences_dialog(
                 session.set_autopilot_speed(ap_speed);
                 config.autopilot_speed = ap_speed;
             }
+
+            #[cfg(target_arch = "wasm32")]
+            let _ = refresh;
+            #[cfg(not(target_arch = "wasm32"))]
+            show_zoom_rendering(ui, config, localizer, refresh);
 
             ui.add_space(8.0);
             ui.separator();
@@ -254,6 +353,8 @@ pub fn show_preferences_dialog(
                     session.set_left_drag_pan(config.left_drag_pan);
                     session.set_fixed_step_zoom(config.fixed_step_zoom);
                     session.set_fixed_step_factor(config.fixed_step_factor);
+                    session.set_wheel_follow(config.wheel_follow);
+                    session.set_wheel_step(config.wheel_step);
                     session.set_autopilot_speed(config.autopilot_speed);
                     *hud_visible = config.show_hud;
                     overlay_scene.grid.enabled = config.show_grid;
@@ -274,4 +375,35 @@ pub fn show_preferences_dialog(
 
     *open = win_open;
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_rates_are_shares_of_the_rate_of_the_display() {
+        let labels = |hertz: f64| {
+            let refresh = std::time::Duration::from_secs_f64(1.0 / hertz);
+            [1, 2, 3, 4].map(|refreshes| zoom_rate_label(refreshes, refresh))
+        };
+        assert_eq!(
+            labels(59.94),
+            [
+                "1× · 60 FPS",
+                "1/2 · 30 FPS",
+                "1/3 · 20 FPS",
+                "1/4 · 15 FPS"
+            ]
+        );
+        assert_eq!(
+            labels(75.0),
+            [
+                "1× · 75 FPS",
+                "1/2 · 37.5 FPS",
+                "1/3 · 25 FPS",
+                "1/4 · 18.8 FPS"
+            ]
+        );
+    }
 }

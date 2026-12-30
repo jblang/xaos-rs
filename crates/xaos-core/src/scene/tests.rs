@@ -131,7 +131,6 @@ const CHANGES: &[Change] = &[
     |s| s.filters.starfield.enabled = true,
     |s| s.filters.antialias.enabled = true,
     |s| s.filters.motion_blur.enabled = true,
-    |s| s.filters.dynamic_res.enabled = true,
 ];
 
 /// Changes to the settings of filters, which only matter while the filter is on.
@@ -149,8 +148,6 @@ const FILTER_CHANGES: &[Change] = &[
     |s| s.filters.antialias.mode = AntialiasMode::Ssaa2x2,
     |s| s.filters.antialias.contrast_threshold = 0.35,
     |s| s.filters.motion_blur.decay = 0.35,
-    |s| s.filters.dynamic_res.max_divisor = 3,
-    |s| s.filters.dynamic_res.target_frame_ms = 12.5,
 ];
 
 const STEREOGRAM_CHANGES: &[Change] = &[
@@ -201,7 +198,6 @@ fn filters_on() -> SessionState {
     state.filters.starfield.enabled = true;
     state.filters.antialias.enabled = true;
     state.filters.motion_blur.enabled = true;
-    state.filters.dynamic_res.enabled = true;
     state.filters.set_threed_enabled(true);
     state
 }
@@ -471,5 +467,16 @@ fn iteration_limits_in_scenes_are_bounded() {
         let scene = format!(r#"{{"version":1,"calculation":{calculation}}}"#);
         let problem = SceneFile::from_json(&scene).unwrap_err();
         assert!(problem.contains("2000000"), "{problem}");
+    }
+}
+
+#[test]
+fn scenes_with_the_retired_dynamic_resolution_still_open() {
+    for setting in ["true", "false", r#"{"maxDivisor":2,"targetFrameMs":20}"#] {
+        let scene =
+            format!(r#"{{"version":1,"filters":{{"edge":true,"dynamicResolution":{setting}}}}}"#);
+        let state = SceneFile::from_json(&scene).unwrap().state;
+        assert!(state.filters.edge.enabled);
+        assert!(!json(&state).contains("dynamicResolution"));
     }
 }

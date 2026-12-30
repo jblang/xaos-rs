@@ -28,16 +28,15 @@
 
 //! Binary-subdivision interleaved scheduler powered by the persistent [`WorkerPool`].
 //!
-//! Always runs multithreaded + 4-wide SIMD even when many lines are dirty (eliminating the
-//! legacy single-threaded scalar priority-queue cliff) while still checking frame deadlines
-//! between passes and between row/column sweeps.
+//! Frames with a deadline calculate the most important lines first, as XaoS does, but in groups that
+//! run multithreaded + 4-wide SIMD, and check the deadline between groups.
 
 use crate::time::Instant;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::palette::{FractalSample, SampleAux};
 
-use super::cols::{calculate_columns_batch, ColSpec};
+use super::cols::{calculate_columns_batch, cols_per_check, ColSpec};
 use super::dp::AxisPlan;
 use super::rows::{
     calculate_aux_rows, calculate_row, compute_row_samples_tile_into, find_symmetric_neighbors,
@@ -45,12 +44,40 @@ use super::rows::{
 };
 use super::{FrameStats, RenderPassCtx};
 
+/// Rows or columns that are calculated together.
+pub(super) struct LineGroup {
+    are_rows: bool,
+    /// Where the group ends in the queue. It starts where the one before it ends.
+    end: usize,
+}
+
+/// How the view moved along an axis since the last frame.
+#[derive(Clone, Copy)]
+pub(super) struct AxisMotion {
+    /// The center of the old view, seen from that of the new one.
+    pub old_center: f64,
+    /// The size of the old view divided by that of the new one, so more than 1 zooming in.
+    pub zoom: f64,
+}
+
+impl AxisMotion {
+    /// How far the line that is now at `coord` moved. This doesn't use the coordinates of the old
+    /// lines, because some of them are copies after an unfinished frame.
+    fn distance(self, coord: f64) -> f64 {
+        (self.old_center + coord * (self.zoom - 1.0)).abs()
+    }
+}
+
 /// Reusable scratch buffers for [`calculate_interleaved`] eliminating per-pass heap allocations.
 #[derive(Default)]
 pub(super) struct SchedulerScratch {
     pub sample_slab: Vec<FractalSample>,
-    pub pending_rows: Vec<usize>,
-    pub pending_cols: Vec<usize>,
+    /// The lines of all `groups`, one group after the other.
+    pub queue: Vec<usize>,
+    pub groups: Vec<LineGroup>,
+    pub row_prices: Vec<(f64, usize)>,
+    pub col_prices: Vec<(f64, usize)>,
+    pub wanted_rows: Vec<bool>,
     pub row_neighbors: Vec<(usize, Option<usize>, Option<usize>)>,
     pub col_specs: Vec<ColSpec>,
 }
@@ -73,8 +100,142 @@ fn max_consecutive_true(flags: &[bool]) -> usize {
 
 /// Whether a pass should stop for `deadline`. It needs two calculated lines in each direction
 /// first, because filling the gaps interpolates between them.
-pub(super) fn is_late(deadline: Option<Instant>, columns: usize, rows: usize) -> bool {
-    columns >= 2 && rows >= 2 && deadline.is_some_and(|deadline| Instant::now() >= deadline)
+pub(super) fn is_late(
+    ctx: RenderPassCtx<'_>,
+    deadline: Option<Instant>,
+    columns: usize,
+    rows: usize,
+) -> bool {
+    let time_up = || ctx.time_up.is_some_and(|flag| flag.load(Ordering::Relaxed));
+    columns >= 2
+        && rows >= 2
+        && deadline.is_some_and(|deadline| time_up() || Instant::now() >= deadline)
+}
+
+/// The iteration limit above which a few lines can take longer than a frame has.
+const SLOW_LIMIT: u32 = 6000;
+
+/// Reduces the number of lines that are calculated before the next look at the clock if a single
+/// one can take long.
+pub(super) fn fewer_if_slow(ctx: RenderPassCtx<'_>, lines: usize) -> usize {
+    (lines * SLOW_LIMIT as usize / ctx.max_iterations.max(SLOW_LIMIT) as usize).max(2)
+}
+
+/// How many rows a pass with a deadline calculates before it looks at the clock.
+fn rows_per_check(ctx: RenderPassCtx<'_>) -> usize {
+    if ctx.max_iterations >= 1500 {
+        fewer_if_slow(ctx, ctx.pool.num_threads().max(8))
+    } else {
+        (ctx.pool.num_threads() * 4).max(32)
+    }
+}
+
+/// Lists the lines that are still to be calculated, the most important first, as `addprices` and
+/// `newpositions` do in XaoS. Unlike there, both directions always measure the zoom alike, so that
+/// their prices can be compared.
+///
+/// Each line gets a price: the size of the gap that it closes if each gap is bisected again and
+/// again. Zooming in, lines near the cursor are worth more. They hardly move, so a gap that is
+/// left there stays and grows, while others leave the picture. Zooming out, lines far from it are
+/// worth more, because that is where new parts appear. The prices are on a logarithmic scale.
+fn price_lines(
+    needs_calc: &[bool],
+    coords: &[f64],
+    motion: AxisMotion,
+    out: &mut Vec<(f64, usize)>,
+) {
+    fn bisect(mut start: usize, end: usize, price: &mut impl FnMut(usize, usize)) {
+        while start < end {
+            let middle = start + (end - start) / 2;
+            price(middle, end);
+            bisect(start, middle, price);
+            start = middle + 1;
+        }
+    }
+
+    out.clear();
+    let len = needs_calc.len();
+    let step = ((coords[len - 1] - coords[0]) / (len.max(2) - 1) as f64).abs();
+    let weight = |line: usize| {
+        let moved = motion.distance(coords[line]) / step;
+        if (motion.zoom - 1.0).abs() < 1e-9 {
+            1.0
+        } else if motion.zoom > 1.0 {
+            1.0 / (1.0 + moved)
+        } else {
+            moved
+        }
+    };
+    let mut start = 0;
+    while start < len {
+        if !needs_calc[start] {
+            start += 1;
+            continue;
+        }
+        let run = needs_calc[start..]
+            .iter()
+            .take_while(|&&needed| needed)
+            .count();
+        let next_start = start + run;
+        let mut end = next_start;
+        if start == 0 && run < len {
+            // The same at the other edge.
+            out.push((f64::INFINITY, 0));
+            start = 1;
+        }
+        if end == len {
+            // Nothing closes the gap at the edge, so its last line comes first.
+            end -= 1;
+            out.push((f64::INFINITY, end));
+        }
+        bisect(start, end, &mut |line, next| {
+            let gap = (coords[next] - coords[line]).abs() / step;
+            // Rounding errors must not decide between gaps that are worth the same.
+            out.push((((gap * weight(line)).log2() * 64.0).round(), line));
+        });
+        start = next_start;
+    }
+    out.sort_unstable_by(|a, b| {
+        // Spread lines of the same price over the picture.
+        b.0.total_cmp(&a.0)
+            .then(a.1.reverse_bits().cmp(&b.1.reverse_bits()))
+    });
+}
+
+/// Fills the queue from both price lists. The next group comes from the direction whose first line
+/// is worth more, so that rows and columns get equally dense by the deadline. Otherwise the copies
+/// that fill the gaps would stretch the unfinished picture in one direction.
+///
+/// The first group, and any after a tie, comes from the direction with the larger share left. A
+/// frame may only have time for one group, and one direction could always be worth more.
+fn queue_by_price(
+    (width, height): (usize, usize),
+    rows_at_once: usize,
+    cols_at_once: usize,
+    scratch: &mut SchedulerScratch,
+) {
+    let (mut rows, mut cols) = (&scratch.row_prices[..], &scratch.col_prices[..]);
+    while !rows.is_empty() || !cols.is_empty() {
+        let are_rows = match (rows.first(), cols.first()) {
+            (Some(row), Some(col)) if scratch.groups.is_empty() || row.0 == col.0 => {
+                rows.len() * width >= cols.len() * height
+            }
+            (Some(row), Some(col)) => row.0 > col.0,
+            (row, _) => row.is_some(),
+        };
+        let (lines, at_once) = if are_rows {
+            (&mut rows, rows_at_once)
+        } else {
+            (&mut cols, cols_at_once)
+        };
+        let (group, rest) = lines.split_at(at_once.min(lines.len()));
+        *lines = rest;
+        scratch.queue.extend(group.iter().map(|&(_, line)| line));
+        scratch.groups.push(LineGroup {
+            are_rows,
+            end: scratch.queue.len(),
+        });
+    }
 }
 
 /// Fewest rows worth sharing between threads.
@@ -102,7 +263,7 @@ fn calculate_rows_batch(
             if ctx.is_cancelled() {
                 return true;
             }
-            if i > 0 && is_late(deadline, clean_xs.len(), clean_ys_len) {
+            if i > 0 && is_late(ctx, deadline, clean_xs.len(), clean_ys_len) {
                 return true;
             }
             calculate_row(ctx, ry, samples, x_plan, y_plan, clean_xs, stats);
@@ -114,11 +275,7 @@ fn calculate_rows_batch(
     let x_coords = &x_plan.coords;
     let y_coords = &y_plan.coords;
     let chunk_rows = if deadline.is_some() {
-        if ctx.max_iterations >= 1500 {
-            num_threads.max(8)
-        } else {
-            (num_threads * 4).max(32)
-        }
+        rows_per_check(ctx)
     } else {
         pending_rows.len()
     };
@@ -129,7 +286,7 @@ fn calculate_rows_batch(
         if ctx.is_cancelled() {
             return true;
         }
-        if row_chunk_start > 0 && is_late(deadline, clean_xs.len(), clean_y_count) {
+        if row_chunk_start > 0 && is_late(ctx, deadline, clean_xs.len(), clean_y_count) {
             return true;
         }
         let row_chunk_end = (row_chunk_start + chunk_rows).min(pending_rows.len());
@@ -138,9 +295,15 @@ fn calculate_rows_batch(
         let split_tiles = clean_xs.len() >= 256
             && (chunk.len() < num_threads
                 || (ctx.max_iterations >= 1500 && chunk.len() < num_threads * 3));
+        // With few expensive rows, small tiles keep threads from waiting for the slowest one.
+        let most_tiles = if ctx.max_iterations > SLOW_LIMIT {
+            16
+        } else {
+            4
+        };
         let tiles_per_row = if split_tiles {
             ((num_threads * 4 + chunk.len() - 1) / chunk.len())
-                .clamp(2, (clean_xs.len() / 64).min(4))
+                .clamp(2, (clean_xs.len() / 64).min(most_tiles))
         } else {
             1
         };
@@ -224,138 +387,122 @@ fn calculate_rows_batch(
     false
 }
 
+/// Calculates `rows` in the clean columns, with auxiliary data.
 #[allow(clippy::too_many_arguments)]
-fn calculate_interleaved_aux(
+fn calculate_aux_row_group(
     ctx: RenderPassCtx<'_>,
+    rows: &[usize],
+    samples: &mut [FractalSample],
+    aux: &mut SampleAux,
+    x_plan: &AxisPlan,
+    y_plan: &mut AxisPlan,
+    clean_xs: &[usize],
+    wanted: &mut Vec<bool>,
+    stats: &mut FrameStats,
+) {
+    wanted.clear();
+    wanted.resize(ctx.height, false);
+    for &row in rows {
+        wanted[row] = true;
+    }
+    if !clean_xs.is_empty() {
+        stats.pixels_evaluated += calculate_aux_rows(
+            ctx,
+            0..ctx.height,
+            |row| wanted[row],
+            clean_xs,
+            &x_plan.coords,
+            &y_plan.coords,
+            samples,
+            aux,
+        );
+    }
+    for &row in rows {
+        y_plan.needs_calc[row] = false;
+        y_plan.needs_pixels[row] = false;
+    }
+}
+
+/// Calculates `columns` in the clean rows, with auxiliary data.
+fn calculate_aux_column_group(
+    ctx: RenderPassCtx<'_>,
+    columns: &[usize],
     samples: &mut [FractalSample],
     aux: &mut SampleAux,
     x_plan: &mut AxisPlan,
-    y_plan: &mut AxisPlan,
-    clean_xs: &mut Vec<usize>,
-    clean_ys: &mut Vec<usize>,
-    pending_cols: &mut Vec<usize>,
-    deadline: Option<Instant>,
+    y_plan: &AxisPlan,
     stats: &mut FrameStats,
-) -> bool {
-    let width = ctx.width;
-    let height = ctx.height;
-    rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
-    rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
-
-    let chunk_rows = if deadline.is_some() {
-        (ctx.pool.num_threads() * 4).max(32)
-    } else {
-        height.max(1)
-    };
-
-    // Pass 1: Dirty rows across clean columns (row-major, zero-mutex).
-    if clean_xs.is_empty() {
-        // Large horizontal/diagonal pan invalidated all columns: mark rows clean so Pass 2
-        // evaluates every pixel in row-major order instead of skipping the entire frame.
-        for ry in 0..height {
-            y_plan.needs_calc[ry] = false;
-            y_plan.needs_pixels[ry] = false;
-        }
-        rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
-    } else {
-        let mut clean_y_count = clean_ys.len();
-        let mut cur_y = 0usize;
-        while cur_y < height {
-            if ctx.is_cancelled() {
-                rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
-                return true;
-            }
-            if cur_y > 0 && is_late(deadline, clean_xs.len(), clean_y_count) {
-                rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
-                return true;
-            }
-            let end_y = (cur_y + chunk_rows).min(height);
-            if !y_plan.needs_calc[cur_y..end_y].iter().any(|&dirty| dirty) {
-                cur_y = end_y;
-                continue;
-            }
-            stats.pixels_evaluated += calculate_aux_rows(
-                ctx,
-                cur_y..end_y,
-                |ry| y_plan.needs_calc[ry],
-                clean_xs,
-                &x_plan.coords,
-                &y_plan.coords,
-                samples,
-                aux,
-            );
-            for ry in cur_y..end_y {
-                if y_plan.needs_calc[ry] {
-                    if y_plan.needs_pixels[ry] {
-                        clean_y_count += 1;
-                    }
-                    y_plan.needs_calc[ry] = false;
-                    y_plan.needs_pixels[ry] = false;
-                }
-            }
-            cur_y = end_y;
-        }
-        rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
+) {
+    // Row by row, which suits the cache.
+    stats.pixels_evaluated += calculate_aux_rows(
+        ctx,
+        0..ctx.height,
+        |row| !y_plan.needs_pixels[row],
+        columns,
+        &x_plan.coords,
+        &y_plan.coords,
+        samples,
+        aux,
+    );
+    for &column in columns {
+        x_plan.needs_calc[column] = false;
+        x_plan.needs_pixels[column] = false;
     }
-
-    // Pass 2: Dirty columns across all clean rows (row-major sweep for cache locality).
-    pending_cols.clear();
-    pending_cols.extend((0..width).filter(|&x| x_plan.needs_calc[x]));
-    if !pending_cols.is_empty() && !clean_ys.is_empty() {
-        let col_chunk_len = if deadline.is_some() {
-            (ctx.pool.num_threads() * 16).max(32)
-        } else {
-            pending_cols.len()
-        };
-        let mut clean_x_count = clean_xs.len();
-        let mut col_start = 0usize;
-        while col_start < pending_cols.len() {
-            if ctx.is_cancelled() {
-                rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
-                return true;
-            }
-            if col_start > 0 && is_late(deadline, clean_x_count, clean_ys.len()) {
-                rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
-                return true;
-            }
-            let col_end = (col_start + col_chunk_len).min(pending_cols.len());
-            let pcols = &pending_cols[col_start..col_end];
-            let mut cur_y = 0usize;
-            while cur_y < height {
-                if ctx.is_cancelled() {
-                    rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
-                    return true;
-                }
-                let end_y = (cur_y + chunk_rows).min(height);
-                stats.pixels_evaluated += calculate_aux_rows(
-                    ctx,
-                    cur_y..end_y,
-                    |ry| !y_plan.needs_pixels[ry],
-                    pcols,
-                    &x_plan.coords,
-                    &y_plan.coords,
-                    samples,
-                    aux,
-                );
-                cur_y = end_y;
-            }
-            for &x in pcols {
-                if x_plan.needs_pixels[x] {
-                    clean_x_count += 1;
-                }
-                x_plan.needs_calc[x] = false;
-                x_plan.needs_pixels[x] = false;
-            }
-            col_start = col_end;
-        }
-        rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
-    }
-
-    false
 }
 
-/// Evaluates all newly needed rows and columns in binary-subdivision stride order
-/// (`stride = 1` when `guess_range == 0` for exact zero-guessing frames).
+/// Fills the queue in passes over every `stride`th line, so that later passes find calculated lines
+/// close enough on both sides for solid guessing. Each pass has all its rows before its columns.
+fn queue_by_stride(
+    guess_range: usize,
+    x_plan: &AxisPlan,
+    y_plan: &AxisPlan,
+    scratch: &mut SchedulerScratch,
+) {
+    let max_dirty_run =
+        max_consecutive_true(&y_plan.needs_pixels).max(max_consecutive_true(&x_plan.needs_pixels));
+    let stride = if guess_range == 0 || max_dirty_run <= 1 {
+        1
+    } else {
+        (guess_range * 2).min(max_dirty_run + 1).clamp(1, 16)
+    };
+    let mut visited = [false; 16];
+    let mut order = [0usize; 16];
+    order[0] = 0;
+    visited[0] = true;
+    let mut count = 1usize;
+
+    while count < stride {
+        for i in 0..stride {
+            if !visited[i] {
+                let mut end = i;
+                while end < stride && !visited[end] {
+                    end += 1;
+                }
+                let mid = (end + i) / 2;
+                visited[mid] = true;
+                order[count] = mid;
+                count += 1;
+            }
+        }
+    }
+
+    for &offset in &order[..stride] {
+        for (are_rows, plan) in [(true, y_plan), (false, x_plan)] {
+            let lines = (offset..plan.len()).step_by(stride);
+            scratch
+                .queue
+                .extend(lines.filter(|&line| plan.needs_calc[line]));
+            let end = scratch.queue.len();
+            if end > scratch.groups.last().map_or(0, |group| group.end) {
+                scratch.groups.push(LineGroup { are_rows, end });
+            }
+        }
+    }
+}
+
+/// Evaluates all newly needed rows and columns: with a deadline the most important first, and
+/// otherwise in binary-subdivision stride order (`stride = 1` when `guess_range == 0` for exact
+/// zero-guessing frames).
 ///
 /// Returns `true` if `deadline` expired before finishing all rows and columns.
 #[allow(clippy::too_many_arguments)]
@@ -368,24 +515,12 @@ pub(super) fn calculate_interleaved(
     clean_xs: &mut Vec<usize>,
     clean_ys: &mut Vec<usize>,
     zoom_out_border_first: bool,
+    x_motion: AxisMotion,
+    y_motion: AxisMotion,
     deadline: Option<Instant>,
     scratch: &mut SchedulerScratch,
     stats: &mut FrameStats,
 ) -> bool {
-    if aux.is_active() {
-        return calculate_interleaved_aux(
-            ctx,
-            samples,
-            aux,
-            x_plan,
-            y_plan,
-            clean_xs,
-            clean_ys,
-            &mut scratch.pending_cols,
-            deadline,
-            stats,
-        );
-    }
     let width = ctx.width;
     let height = ctx.height;
     rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
@@ -394,13 +529,14 @@ pub(super) fn calculate_interleaved(
     if ctx.is_cancelled() {
         return true;
     }
-    if is_late(deadline, clean_xs.len(), clean_ys.len()) {
+    if is_late(ctx, deadline, clean_xs.len(), clean_ys.len()) {
         return true;
     }
 
     // Zoom-out border-first pass: seed outermost dirty rows/cols so newly exposed edge bands
     // have clean neighbors on both sides for solid guessing.
-    if zoom_out_border_first && ctx.guess_range > 0 {
+    // With a deadline, these lines come first in the queue anyway.
+    if zoom_out_border_first && ctx.guess_range > 0 && deadline.is_none() {
         let mut y_changed = false;
         for &edge_y in &[0usize, height.saturating_sub(1)] {
             if y_plan.needs_calc[edge_y] {
@@ -440,63 +576,52 @@ pub(super) fn calculate_interleaved(
         }
     }
 
-    let max_dirty_run =
-        max_consecutive_true(&y_plan.needs_pixels).max(max_consecutive_true(&x_plan.needs_pixels));
-    let mut stride = if ctx.guess_range == 0 || max_dirty_run <= 1 {
-        1
+    scratch.queue.clear();
+    scratch.groups.clear();
+    if deadline.is_some() {
+        price_lines(
+            &y_plan.needs_calc,
+            &y_plan.coords,
+            y_motion,
+            &mut scratch.row_prices,
+        );
+        price_lines(
+            &x_plan.needs_calc,
+            &x_plan.coords,
+            x_motion,
+            &mut scratch.col_prices,
+        );
+        queue_by_price(
+            (width, height),
+            rows_per_check(ctx),
+            cols_per_check(ctx),
+            scratch,
+        );
     } else {
-        (ctx.guess_range * 2).min(max_dirty_run + 1).clamp(1, 16)
-    };
-    if deadline.is_some() && stride == 1 {
-        let dirty_rows = y_plan.needs_calc.iter().filter(|&&d| d).count();
-        let dirty_cols = x_plan.needs_calc.iter().filter(|&&d| d).count();
-        if dirty_rows >= 24 || dirty_cols >= 24 {
-            stride = 4;
-        }
-    }
-    let mut visited = [false; 16];
-    let mut order = [0usize; 16];
-    order[0] = 0;
-    visited[0] = true;
-    let mut count = 1usize;
-
-    while count < stride {
-        for i in 0..stride {
-            if !visited[i] {
-                let mut end = i;
-                while end < stride && !visited[end] {
-                    end += 1;
-                }
-                let mid = (end + i) / 2;
-                visited[mid] = true;
-                order[count] = mid;
-                count += 1;
-            }
-        }
+        queue_by_stride(ctx.guess_range, x_plan, y_plan, scratch);
     }
 
-    for (pass_idx, &offset) in order[..stride].iter().enumerate() {
-        if ctx.is_cancelled() {
-            return true;
+    let queue = core::mem::take(&mut scratch.queue);
+    let groups = core::mem::take(&mut scratch.groups);
+    let mut start = 0;
+    let mut stopped = false;
+    for group in &groups {
+        if ctx.is_cancelled() || (start > 0 && is_late(ctx, deadline, clean_xs.len(), clean_ys.len())) {
+            stopped = true;
+            break;
         }
-        if pass_idx > 0 && is_late(deadline, clean_xs.len(), clean_ys.len()) {
-            return true;
-        }
-
-        scratch.pending_rows.clear();
-        let mut y = offset;
-        while y < height {
-            if y_plan.needs_calc[y] {
-                scratch.pending_rows.push(y);
-            }
-            y += stride;
-        }
-        if !scratch.pending_rows.is_empty() {
-            let timed_out = {
-                let pending_rows = core::mem::take(&mut scratch.pending_rows);
-                let res = calculate_rows_batch(
+        let lines = &queue[start..group.end];
+        start = group.end;
+        if group.are_rows {
+            if aux.is_active() {
+                let wanted = &mut scratch.wanted_rows;
+                calculate_aux_row_group(
+                    ctx, lines, samples, aux, x_plan, y_plan, clean_xs, wanted, stats,
+                );
+            } else {
+                stopped = calculate_rows_batch(
                     ctx,
-                    &pending_rows,
+                    lines,
                     samples,
                     x_plan,
                     y_plan,
@@ -506,46 +631,159 @@ pub(super) fn calculate_interleaved(
                     scratch,
                     stats,
                 );
-                scratch.pending_rows = pending_rows;
-                res
-            };
+            }
             rebuild_clean_indices(&y_plan.needs_pixels, clean_ys);
-            if timed_out {
-                return true;
+        } else {
+            if aux.is_active() {
+                calculate_aux_column_group(ctx, lines, samples, aux, x_plan, y_plan, stats);
+            } else {
+                stopped = calculate_columns_batch(
+                    ctx,
+                    lines,
+                    samples,
+                    x_plan,
+                    y_plan,
+                    clean_ys,
+                    clean_xs.len(),
+                    deadline,
+                    &mut scratch.sample_slab,
+                    &mut scratch.col_specs,
+                    stats,
+                );
             }
-        }
-
-        if is_late(deadline, clean_xs.len(), clean_ys.len()) {
-            return true;
-        }
-
-        scratch.pending_cols.clear();
-        let mut x = offset;
-        while x < width {
-            if x_plan.needs_calc[x] {
-                scratch.pending_cols.push(x);
-            }
-            x += stride;
-        }
-        if !scratch.pending_cols.is_empty() {
-            let timed_out = calculate_columns_batch(
-                ctx,
-                &scratch.pending_cols,
-                samples,
-                x_plan,
-                y_plan,
-                clean_ys,
-                clean_xs.len(),
-                deadline,
-                &mut scratch.sample_slab,
-                &mut scratch.col_specs,
-                stats,
-            );
             rebuild_clean_indices(&x_plan.needs_pixels, clean_xs);
-            if timed_out {
-                return true;
-            }
+        }
+        if stopped {
+            break;
         }
     }
-    false
+    scratch.queue = queue;
+    scratch.groups = groups;
+    stopped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A picture of 101 lines that zoomed around line `cursor`, with every line but each tenth
+    /// left to calculate.
+    fn prices(cursor: f64, zoom: f64) -> Vec<(f64, usize)> {
+        let needs_calc: Vec<bool> = (0..101).map(|line| line % 10 != 0).collect();
+        let coords: Vec<f64> = (-50..=50).map(f64::from).collect();
+        // The line at the cursor stays where it is.
+        let old_center = (cursor - 50.0) * (1.0 - zoom);
+        let mut prices = Vec::new();
+        price_lines(
+            &needs_calc,
+            &coords,
+            AxisMotion { old_center, zoom },
+            &mut prices,
+        );
+        let mut lines: Vec<usize> = prices.iter().map(|&(_, line)| line).collect();
+        lines.sort_unstable();
+        assert!(lines
+            .iter()
+            .copied()
+            .eq((0..101).filter(|&line| needs_calc[line])));
+        prices
+    }
+
+    #[test]
+    fn gaps_at_the_cursor_are_closed_first_when_zooming_in() {
+        let distance = |lines: &[(f64, usize)]| {
+            lines
+                .iter()
+                .map(|&(_, line)| line.abs_diff(35))
+                .sum::<usize>()
+                / lines.len()
+        };
+        let zooming_in = prices(35.0, 1.1);
+        assert_eq!(zooming_in[0].1, 35);
+        assert!(distance(&zooming_in[..20]) < distance(&zooming_in[70..]));
+        let zooming_out = prices(35.0, 0.9);
+        assert!(distance(&zooming_out[..20]) > distance(&zooming_out[70..]));
+    }
+
+    #[test]
+    fn a_view_that_does_not_zoom_closes_the_widest_gaps_first() {
+        let prices = prices(50.0, 1.0);
+        assert!(prices[..10].iter().all(|&(_, line)| line % 10 == 5));
+        assert!(prices.windows(2).all(|pair| pair[0].0 >= pair[1].0));
+        let on_the_left = prices[..10].iter().filter(|&&(_, line)| line < 50).count();
+        assert_eq!(on_the_left, 5);
+        assert!((8..=12).contains(&prices[..20].iter().filter(|p| p.1 < 50).count()));
+    }
+
+    #[test]
+    fn the_edge_comes_first_if_nothing_beyond_it_is_calculated() {
+        let coords: Vec<f64> = (0..8).map(f64::from).collect();
+        let motion = AxisMotion {
+            old_center: 0.0,
+            zoom: 1.0,
+        };
+        let mut prices = Vec::new();
+        price_lines(
+            &[false, false, true, true, true, true, true, true],
+            &coords,
+            motion,
+            &mut prices,
+        );
+        assert_eq!(prices[0].1, 7);
+        assert_eq!(prices.len(), 6);
+    }
+
+    #[test]
+    fn both_edges_come_first_if_new_parts_appear_there() {
+        let coords: Vec<f64> = (-4..=4).map(f64::from).collect();
+        let motion = AxisMotion {
+            old_center: 0.0,
+            zoom: 0.5,
+        };
+        let needs_calc = [true, true, true, false, false, false, true, true, true];
+        let mut prices = Vec::new();
+        price_lines(&needs_calc, &coords, motion, &mut prices);
+        let mut lines: Vec<usize> = prices.iter().map(|&(_, line)| line).collect();
+        lines[..2].sort_unstable();
+        assert_eq!(lines[..2], [0, 8]);
+        lines.sort_unstable();
+        assert_eq!(lines, [0, 1, 2, 6, 7, 8]);
+    }
+
+    #[test]
+    fn rows_and_columns_with_equal_gaps_take_turns() {
+        let mut scratch = SchedulerScratch::default();
+        scratch.row_prices = prices(50.0, 1.0);
+        scratch.col_prices = scratch.row_prices.clone();
+        queue_by_price((101, 101), 5, 5, &mut scratch);
+        assert_eq!(scratch.queue.len(), 180);
+        let mut ahead = 0i32;
+        for group in &scratch.groups {
+            ahead += if group.are_rows { 1 } else { -1 };
+            assert!(ahead.abs() <= 1, "one direction is {ahead} groups ahead");
+        }
+        assert_eq!(ahead, 0);
+    }
+
+    /// A frame may only have time for its first group.
+    #[test]
+    fn the_direction_with_more_left_goes_first_if_both_miss_their_edge() {
+        let edge = |left: usize| {
+            let coords: Vec<f64> = (0..100).map(f64::from).collect();
+            let needs_calc: Vec<bool> = (0..100).map(|line| line >= 100 - left).collect();
+            let mut prices = Vec::new();
+            let motion = AxisMotion {
+                old_center: 0.0,
+                zoom: 0.9,
+            };
+            price_lines(&needs_calc, &coords, motion, &mut prices);
+            prices
+        };
+        for (rows, cols) in [(5, 40), (40, 5)] {
+            let mut scratch = SchedulerScratch::default();
+            (scratch.row_prices, scratch.col_prices) = (edge(rows), edge(cols));
+            queue_by_price((100, 100), 8, 8, &mut scratch);
+            assert_eq!(scratch.groups[0].are_rows, rows > cols);
+        }
+    }
 }

@@ -55,7 +55,7 @@ A field that changes the mapping between screen and complex plane, such as rotat
 - Every formula has scalar, four-lane and auxiliary versions. They must return the same iteration counts.
 - In lane loops, write escape tests as `!(r2 < bailout)` so `NaN` counts as escaped. Use a `NaN`-propagating maximum when combining lanes.
 - Perturbation hands points from four lanes to two and to one. Carry the loop state along, including `hit_exhausted`.
-- Don't relax `PERTURBATION_PIXEL_STEP_THRESHOLD` or the BLA validity radii for speed. Read the [rejected approximations](plans/perturbation-and-hidpi-performance.md#evaluated-and-intentionally-rejected-approximations) first.
+- Don't relax `PERTURBATION_PIXEL_STEP_THRESHOLD` or the BLA validity radii for speed. Read the [rejected approximations](plans/complete/perturbation-and-hidpi-performance.md#evaluated-and-intentionally-rejected-approximations) first.
 - Coloring that needs orbit data must opt in to `SampleAux`. Default coloring must not allocate it.
 
 ### Unsafe code and threads
@@ -219,7 +219,11 @@ The standard workloads render at 800×600. Reading the results:
 - **For hot lane loops**, inspect the assembly for vector instructions and stack spills. Confirm that iteration counts still match the scalar or `BigFixed` reference.
 - **Without `./dev`**, run `xaos-cli speedtest` or `xaos-cli speedtest --full`.
 
-Investigate slower or noisy rows together with image parity, allocations and CPU load. The [first](plans/complete/performance-tuning.md) and [second](plans/perturbation-and-hidpi-performance.md) tuning reports hold earlier baselines and decisions.
+`./dev bench zoom` measures how a zoom feels instead of frame times. It drives the GUI's render worker at 2560×1600 pixels, zooms into a deep view and reports the longest wait for a new picture, the time until the picture is sharp, the size of unfinished blocks, and how evenly held zooms run. It runs once, for about a minute. Compare waits of tens of milliseconds only roughly.
+
+`./dev bench clock` shows whether the pauses between the frames of a zoom make the processor lower its clock. For about 45 seconds, it runs the same zoom with a render thread that sleeps in the pauses and with one that stays awake. If the clock is clearly higher and the frames are faster when it stays awake, the system benefits from [staying awake](architecture.md#frame-pacing). The clock is an estimate for the render thread's core. The drop comes and goes, so run it at least twice, after a minute of rest and with nothing else running. On a laptop, try it both plugged in and on battery.
+
+Investigate slower or noisy rows together with image parity, allocations and CPU load. The [first](plans/complete/performance-tuning.md) and [second](plans/complete/perturbation-and-hidpi-performance.md) tuning reports hold earlier baselines and decisions.
 
 ### Noise that looks like a regression
 

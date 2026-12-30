@@ -404,6 +404,286 @@ fn interrupted_render_and_gap_fill_leave_no_dirty_slots() {
 }
 
 #[test]
+fn planning_reuses_only_one_of_several_lines_at_the_same_place() {
+    let size = 16;
+    // Lines 4 to 6 and 11 to 12 were filled in with copies of 3 and 10.
+    let old: Vec<f64> = [0, 1, 2, 3, 3, 3, 3, 7, 8, 9, 10, 10, 10, 13, 14, 15]
+        .map(f64::from)
+        .to_vec();
+    let mut plan = AxisPlan::with_len(size);
+    let mut workspace = DpWorkspace::default();
+    plan_axis_approximation(&old, &mut plan, 0.0, size as f64, None, &mut workspace);
+
+    let fresh: Vec<usize> = (0..size).filter(|&i| plan.needs_calc[i]).collect();
+    assert_eq!(fresh, [4, 5, 6, 11, 12]);
+    for i in 0..size {
+        assert_eq!(plan.coords[i], i as f64);
+        if !plan.needs_calc[i] {
+            assert_eq!(old[plan.source_index[i]], plan.coords[i]);
+        }
+    }
+}
+
+#[test]
+fn a_zoom_with_interrupted_frames_settles_without_copied_lines() {
+    let (width, height) = (200, 150);
+    let budget = Some(Duration::ZERO);
+    let config = mandelbrot(200, 4.0, false);
+    let exact = MandelbrotEvaluator::new(config, 0.0);
+    // The second one needs auxiliary data, which has its own scheduler.
+    for out_mode in [OutColorMode::Iter, OutColorMode::Potential] {
+        for factor in [0.97, 1.03] {
+            let palette = TrueColorPalette::xaos_default();
+            let mut engine = ZoomEngine::new(width, height, config, palette);
+            engine.set_coloring(coloring(out_mode, InColorMode::Zero));
+            engine.set_solid_guess_range(0);
+            let mut viewport = Viewport::mandelbrot_default();
+            engine.render_frame(viewport.complex_rect(width, height), None);
+
+            let mut interrupted = 0;
+            for _ in 0..20 {
+                viewport.zoom_toward(-0.743643887037151, 0.13182590420533, factor);
+                let stats = engine.render_frame(viewport.complex_rect(width, height), budget);
+                interrupted += usize::from(stats.incomplete);
+            }
+            assert!(interrupted > 0);
+
+            // The view rests. As in the GUI, the slices go on until one is complete. They need
+            // some time, because a pass without any stops before its first line.
+            let rect = viewport.complex_rect(width, height);
+            let slice = Some(Duration::from_millis(1));
+            let slices =
+                (1..=width + height).find(|_| !engine.render_frame(rect.clone(), slice).incomplete);
+            assert!(slices.is_some(), "the slices never finish");
+
+            for coords in [&engine.x_plan().coords, &engine.y_plan().coords] {
+                let copies = coords.windows(2).filter(|w| w[0] >= w[1]).count();
+                assert_eq!(copies, 0, "zoom by {factor}");
+            }
+            engine.render_frame(rect.clone(), None);
+            let (x0, y0) = (rect.origin_x.to_f64(), rect.origin_y.to_f64());
+            for (i, sample) in engine.samples().iter().enumerate() {
+                let x = x0 + engine.x_plan().coords[i % width];
+                let y = y0 + engine.y_plan().coords[i / width];
+                assert_eq!(sample.iter, exact.evaluate_sample(x, y, false).iter);
+            }
+        }
+    }
+}
+
+/// Raises the limit in a view, refines it for one slice without time, and compares with the
+/// complete refinement. Returns the share of the changed pixels that already look right, for the
+/// top and the bottom half, and how many points were calculated in that slice and afterwards.
+fn after_first_slice(x: f64, y: f64, span: f64, limits: (u32, u32)) -> ([f64; 2], [usize; 2]) {
+    let (width, height) = (640, 480);
+    let limbs = BigFixed::required_frac_limbs(span);
+    let (x, y) = (BigFixed::from_f64(x, limbs), BigFixed::from_f64(y, limbs));
+    let view = Viewport::at_high_precision(x, y, span).complex_rect(width, height);
+    let palette = TrueColorPalette::xaos_default();
+    let mut engine = ZoomEngine::new(width, height, mandelbrot(limits.0, 4.0, true), palette);
+    engine.render_frame(view.clone(), None);
+    let before = engine.samples().to_vec();
+
+    engine.set_refine_slice(Some(Duration::ZERO));
+    engine.update_max_iterations_smooth(limits.1);
+    // The grid takes five batches of 4,096 points. The sixth starts the edge.
+    let first = (0..6).map(|_| engine.render_frame(view.clone(), None).pixels_evaluated).sum();
+    let shown = engine.samples().to_vec();
+    let mut rest = 0;
+    while engine.has_pending_work() {
+        rest += engine.render_frame(view.clone(), None).pixels_evaluated;
+    }
+    let done = engine.samples();
+    assert!(done.iter().all(|s| !s.is_unchecked()));
+
+    let half = |points: std::ops::Range<usize>| {
+        let changed = points.filter(|&i| before[i].is_interior() && !done[i].is_interior());
+        let changed: Vec<usize> = changed.collect();
+        assert!(changed.len() > 100, "only {} points changed", changed.len());
+        let right = changed.iter().filter(|&&i| !shown[i].is_interior()).count();
+        right as f64 / changed.len() as f64
+    };
+    let middle = width * height / 2;
+    ([half(0..middle), half(middle..width * height)], [first, rest])
+}
+
+/// In a chaotic place no frame of a zoom gets all its lines done. Black areas must fill in anyway.
+#[test]
+fn a_zoom_that_cannot_keep_up_still_fills_in_black_areas() {
+    let (w, h) = (640, 400);
+    let center = |s: &str| BigFixed::from_decimal_str(s, 4).unwrap();
+    let mut view = Viewport::at_high_precision(
+        center("-0.302798506076897"),
+        center("0.6220923188388028"),
+        1e-4,
+    );
+    let config = mandelbrot(1_500, 4.0, true);
+    let mut engine = ZoomEngine::new(w, h, config, TrueColorPalette::xaos_default());
+    engine.render_frame(view.complex_rect(w, h), None);
+    engine.update_max_iterations_smooth(24_000);
+    view.zoom_toward_offset(0.0, 0.0, 0.9);
+    let budget = Some(Duration::from_micros(100));
+    let stats = engine.render_frame(view.complex_rect(w, h), budget);
+    assert!(stats.incomplete);
+    // Previews of points that turned out to escape.
+    let previews = engine.samples().iter().filter(|s| s.is_unchecked() && !s.is_interior());
+    assert!(previews.count() > 0);
+}
+
+/// A frame that goes on with an earlier one may take long, but must end as soon as it is told to.
+#[test]
+fn a_frame_whose_time_is_up_can_be_shown_and_continued() {
+    let (w, h) = (320, 200);
+    let center = |s: &str| BigFixed::from_decimal_str(s, 4).unwrap();
+    let (x, y) = (center("-0.302798506076897"), center("0.6220923188388028"));
+    let mut view = Viewport::at_high_precision(x, y, 1e-4);
+    let mut engine =
+        ZoomEngine::new(w, h, mandelbrot(1_500, 4.0, true), TrueColorPalette::xaos_default());
+    engine.render_frame(view.complex_rect(w, h), None);
+    view.zoom_toward_offset(0.0, 0.0, 0.8);
+
+    let long = Some(Duration::from_secs(600));
+    let time_up = Arc::new(AtomicBool::new(true));
+    engine.set_time_up_flag(Some(Arc::clone(&time_up)));
+    let stats = engine.render_frame(view.complex_rect(w, h), long);
+    assert!(stats.incomplete && engine.has_valid_frame(), "the budget wasn't cut short");
+    time_up.store(false, Ordering::Relaxed);
+    assert!(!engine.render_frame(view.complex_rect(w, h), long).incomplete);
+
+    // The same for the refinement of a picture at rest.
+    engine.set_refine_slice(long);
+    engine.update_max_iterations_smooth(6_000);
+    time_up.store(true, Ordering::Relaxed);
+    engine.render_frame(view.complex_rect(w, h), None);
+    assert!(engine.has_pending_work(), "the slice wasn't cut short");
+    time_up.store(false, Ordering::Relaxed);
+    engine.render_frame(view.complex_rect(w, h), None);
+    assert!(!engine.has_pending_work());
+}
+
+#[test]
+fn gaps_are_filled_alike_with_any_number_of_threads() {
+    let (width, height) = (900, 600);
+    let fill = |threads: usize| {
+        let mut samples: Vec<FractalSample> = (0..width * height)
+            .map(|i| FractalSample::exterior_discrete(i as u32))
+            .collect();
+        let mut pixels: Vec<u32> = (0..(width * height) as u32).collect();
+        let mut plans = [AxisPlan::with_len(width), AxisPlan::with_len(height)];
+        for (axis, plan) in plans.iter_mut().enumerate() {
+            for i in 0..plan.len() {
+                plan.coords[i] = i as f64;
+                plan.needs_pixels[i] = i * (7 + axis) % 11 < 4 || (200..260).contains(&i);
+            }
+        }
+        let [mut x_plan, mut y_plan] = plans;
+        assert!(fill_uncalculated_gaps(
+            width,
+            height,
+            &mut samples,
+            &mut SampleAux::new(),
+            Some(&mut pixels),
+            &mut x_plan,
+            &mut y_plan,
+            &mut Vec::new(),
+            &WorkerPool::new(threads),
+        ));
+        assert!(!x_plan.needs_pixels.contains(&true) && !y_plan.needs_pixels.contains(&true));
+        for (sample, &pixel) in samples.iter().zip(&pixels) {
+            assert_eq!(sample.iter, pixel, "samples and pixels differ");
+        }
+        (pixels, x_plan.coords, y_plan.coords)
+    };
+    let (pixels, xs, ys) = fill(1);
+    for (i, &pixel) in pixels.iter().enumerate() {
+        let source = ys[i / width] as usize * width + xs[i % width] as usize;
+        assert_eq!(pixel as usize, source, "pixel {i}");
+    }
+    assert!((pixels, xs, ys) == fill(5));
+}
+
+/// Copying a large picture makes a zoom stutter, so keyframes wait until the view is at rest.
+#[test]
+fn a_moving_view_records_no_keyframes() {
+    let palette = TrueColorPalette::xaos_default();
+    let mut engine = ZoomEngine::new(160, 120, mandelbrot(200, 4.0, true), palette);
+    let mut view = Viewport::mandelbrot_default();
+    engine.render_frame(view.complex_rect(160, 120), None);
+    let before = engine.keyframe_count();
+    let budget = Some(Duration::from_secs(60));
+    for _ in 0..60 {
+        view.zoom_toward_offset(0.0, 0.0, 0.97);
+        assert!(!engine.render_frame(view.complex_rect(160, 120), budget).incomplete);
+    }
+    assert_eq!(engine.keyframe_count(), before);
+    engine.render_frame(view.complex_rect(160, 120), None);
+    assert_eq!(engine.keyframe_count(), before + 1);
+}
+
+#[test]
+fn a_higher_limit_shows_first_where_the_picture_changes() {
+    // Black all over at first. The preview covers the whole view.
+    let (shown, points) = after_first_slice(-0.834946353, 0.204650286, 1e-7, (1400, 2600));
+    assert!(shown.iter().all(|&share| share > 0.8), "{shown:?} {points:?}");
+    assert!(points[0] < points[1] / 10, "{points:?}");
+
+    // Thin new bands around a large inside area. Most are reached from the edge.
+    let (shown, points) = after_first_slice(-0.743643887037151, 0.13182590420533, 1e-5, (900, 1800));
+    assert!(shown.iter().all(|&share| share > 0.5), "{shown:?} {points:?}");
+}
+
+#[test]
+fn a_view_that_moves_during_a_refinement_is_refined_completely() {
+    let (width, height) = (160, 128);
+    let (old_limit, new_limit) = (60, 600);
+    let view = |frame: i32| {
+        let limbs = BigFixed::required_frac_limbs(1e-6);
+        let (x, y) = (-0.743643887037151, 0.13182590420533);
+        let (x, y) = (BigFixed::from_f64(x, limbs), BigFixed::from_f64(y, limbs));
+        Viewport::at_high_precision(x, y, 0.05 * 0.97_f64.powi(frame)).complex_rect(width, height)
+    };
+    // A budget, as in the browser, and none, as on the desktop.
+    for rest_budget in [None, Some(Duration::from_millis(12))] {
+        let palette = TrueColorPalette::xaos_default();
+        let config = mandelbrot(old_limit, 4.0, false);
+        let mut engine = ZoomEngine::new(width, height, config, palette);
+        engine.set_solid_guess_range(0);
+        engine.set_refine_slice(Some(Duration::ZERO));
+        engine.render_frame(view(0), None);
+
+        // Without time, each frame refines only its first rows.
+        engine.update_max_iterations_smooth(new_limit);
+        engine.render_frame(view(0), None);
+        assert!(engine.has_pending_work(), "a frame at rest gives way");
+        for frame in 1..=6 {
+            engine.render_frame(view(frame), None);
+        }
+
+        // The last movement is too small to need new rows or columns.
+        let mut rest = view(6);
+        rest.half_width *= 1.0 + 1e-12;
+        rest.half_height *= 1.0 + 1e-12;
+        let frames = (1..100).find(|_| {
+            engine.render_frame(rest.clone(), rest_budget);
+            !engine.has_pending_work()
+        });
+        assert!(frames.is_some(), "the refinement never ends");
+
+        let exact = MandelbrotEvaluator::new(mandelbrot(new_limit, 4.0, false), 0.0);
+        let (x0, y0) = (rest.origin_x.to_f64(), rest.origin_y.to_f64());
+        for (i, sample) in engine.samples().iter().enumerate() {
+            let x = x0 + engine.x_plan().coords[i % width];
+            let y = y0 + engine.y_plan().coords[i / width];
+            assert_eq!(
+                sample.iter,
+                exact.evaluate_sample(x, y, false).iter,
+                "point {i}"
+            );
+        }
+    }
+}
+
+#[test]
 #[ignore] // Run explicitly with `cargo test --release -- --ignored --nocapture`
 fn benchmark_800x600_zoom_and_perturbation() {
     let palette = TrueColorPalette::xaos_default();
@@ -779,7 +1059,8 @@ fn parallel_column_pass_ignores_stale_band_boundary_rows() {
         max_iterations: config.max_iterations,
         pool: &pool,
         evaluator: &eval,
-        cancel: None,
+        stop: Stop::default(),
+        time_up: None,
     };
 
     let mut x_plan = AxisPlan::with_len(width);
@@ -1578,17 +1859,17 @@ fn incomplete_budgeted_perturbation_frame_still_dispatches_orbit_recovery() {
         half_height: span * 0.625 * 0.5,
     };
 
-    let cfg = mandelbrot(3048, 256.0, true);
+    let cfg = mandelbrot(1200, 256.0, true);
     let mut engine = ZoomEngine::new(640, 400, cfg, TrueColorPalette::xaos_default());
     // Seed initial valid frame first, then replace cached_orbit with a shallow escaped center
-    // orbit (len ~785, well below best_iter ~1375) so r0's synchronous retry doesn't upgrade it.
+    // orbit (len ~785, while some points never escape below the limit) so r0's synchronous retry doesn't upgrade it.
     let _ = engine.render_frame(r0, None);
     let shallow = ReferenceOrbit::compute_for_formula(
         PerturbFormula::Mandel,
         &FractalMode::Parameter,
         &cx,
         &cy,
-        3048,
+        1200,
         256.0,
         None,
     )
@@ -1768,7 +2049,7 @@ fn cooperative_reset_yields_and_matches_complete_samples_and_auxiliary_coloring(
         for (actual, expected) in sliced.samples().iter().zip(complete.samples()) {
             assert_eq!(actual.iter, expected.iter);
             assert!(
-                (actual.smooth_frac - expected.smooth_frac).abs() < 1e-5,
+                (actual.fraction() - expected.fraction()).abs() < 1e-5,
                 "mode {mode:?}: actual {actual:?}, expected {expected:?}"
             );
         }
@@ -1809,6 +2090,41 @@ fn cooperative_reset_discards_partial_rows_after_view_or_formula_changes_and_can
     let frame = engine.render_frame_cooperative(rect, Duration::ZERO, None);
     assert!(frame.incomplete);
     assert_eq!((frame.width, frame.height), (32, 24));
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn leaving_perturbation_drops_the_orbit_and_comes_to_rest() {
+    let shallow = Viewport::mandelbrot_default().complex_rect(48, 40);
+    for cooperative in [false, true] {
+        let mut engine = ZoomEngine::new(
+            48,
+            40,
+            MandelbrotConfig::default(),
+            TrueColorPalette::xaos_default(),
+        );
+        engine.set_force_perturbation(true);
+        let deep = engine.render_frame(shallow.clone(), None);
+        assert!(deep.used_perturbation);
+        let orbit = engine.cached_orbit.as_ref().unwrap().clone_without_bla();
+        // The orbit was too weak, and a better one is still on its way.
+        engine.force_perturbation = false;
+        engine.prev_ref_exhausted = true;
+        engine.prev_orbit_degraded = true;
+        engine.orbit_worker = OrbitWorker::with_ready_result(orbit);
+        for _ in 0..100 {
+            let frame = if cooperative {
+                engine.render_frame_cooperative(shallow.clone(), Duration::ZERO, None)
+            } else {
+                engine.render_frame(shallow.clone(), None)
+            };
+            assert!(!frame.used_perturbation);
+            if !engine.has_pending_work() {
+                break;
+            }
+        }
+        assert!(!engine.has_pending_work(), "cooperative: {cooperative}");
+    }
 }
 
 #[test]
@@ -2114,17 +2430,18 @@ fn a_frame_cancelled_between_orbit_attempts_leaves_nothing_behind() {
     let first = view.complex_rect(w, h);
     view.zoom_toward_offset(0.0, 0.0, 0.9);
     let second = view.complex_rect(w, h);
-    let shallow = ReferenceOrbit::compute(&first.origin_x, &first.origin_y, 3048, 4.0);
+    let shallow = ReferenceOrbit::compute(&first.origin_x, &first.origin_y, 1000, 4.0);
     assert!(shallow.escaped);
 
     for out_mode in [OutColorMode::Iter, OutColorMode::Potential] {
-        for (reset, attempt) in [(true, 1), (false, 0), (false, 1)] {
+        for (reset, attempt) in [(true, 1), (false, 0)] {
             let palette = TrueColorPalette::xaos_default();
-            let mut engine = ZoomEngine::new(w, h, mandelbrot(3048, 4.0, false), palette);
+            let mut engine = ZoomEngine::new(w, h, mandelbrot(1000, 4.0, false), palette);
             engine.set_solid_guess_range(0);
             engine.set_coloring(coloring(out_mode, InColorMode::Zero));
             engine.render_frame(first.clone(), None);
-            // Its first attempt now runs out of orbit, whatever the first frame found.
+            // Its first attempt now runs out of orbit, whatever the first frame found. Some points
+            // never escape below this limit, so they need a better one.
             engine.cached_orbit = Some(shallow.clone());
             if reset {
                 engine.drop_frame();
@@ -2145,6 +2462,249 @@ fn a_frame_cancelled_between_orbit_attempts_leaves_nothing_behind() {
             assert_eq!(exact_mismatches(&engine, &second, 7, 4), 0, "{case}");
         }
     }
+}
+
+/// A newer view stops a redraw at each attempt to find a long enough orbit. The picture from
+/// before must still be there, and the redraw must happen later.
+#[test]
+fn a_redraw_that_gives_way_keeps_the_old_picture() {
+    let (w, h) = (84usize, 63usize);
+    let center = |s: &str| BigFixed::from_decimal_str(s, 4).unwrap();
+    let view = Viewport::at_high_precision(
+        center("-1.156961128768182253413"),
+        center("-0.302246083762273795121"),
+        4.668987e-13,
+    );
+    let rect = view.complex_rect(w, h);
+    let mut closer = view.clone();
+    closer.zoom_toward_offset(0.0, 0.0, 0.9);
+    let closer = closer.complex_rect(w, h);
+    let shallow = ReferenceOrbit::compute(&rect.origin_x, &rect.origin_y, 1000, 4.0);
+    assert!(shallow.escaped);
+
+    for out_mode in [OutColorMode::Iter, OutColorMode::Potential] {
+        for (redraw, attempt) in [(true, 0), (true, 1), (false, 0)] {
+            let case = format!("{out_mode:?}, redraw {redraw}, attempt {attempt}");
+            let palette = TrueColorPalette::xaos_default();
+            let mut engine = ZoomEngine::new(w, h, mandelbrot(1000, 4.0, false), palette);
+            engine.set_solid_guess_range(0);
+            engine.set_coloring(coloring(out_mode, InColorMode::Zero));
+            engine.render_frame(rect.clone(), None);
+            let old = (engine.samples().to_vec(), engine.pixels().to_vec());
+            engine.cached_orbit = Some(shallow.clone());
+            engine.needs_settled_reset = redraw;
+
+            // The test hook sets the flag that the pass looks at, which is the newer view's.
+            let waiting = Arc::new(AtomicBool::new(false));
+            engine.set_newer_view_flag(Some(Arc::clone(&waiting)));
+            engine.cancel_before_attempt = Some(attempt);
+            let view = if redraw { &rect } else { &closer };
+            engine.render_frame(view.clone(), None);
+            engine.cancel_before_attempt = None;
+            assert!(waiting.load(Ordering::Relaxed), "{case}: no such attempt");
+            assert!(engine.has_valid_frame() && engine.has_pending_work(), "{case}");
+            assert_eq!(engine.gave_way(), redraw, "{case}");
+            if redraw {
+                assert!(engine.samples() == old.0 && engine.pixels() == old.1, "{case}");
+            }
+
+            // The waiting view reuses the picture instead of starting from nothing.
+            let stats = engine.render_frame(closer.clone(), Some(Duration::from_secs(5)));
+            assert!(stats.pixels_evaluated < w * h / 2, "{case}: {}", stats.pixels_evaluated);
+
+            waiting.store(false, Ordering::Relaxed);
+            for _ in 0..8 {
+                engine.render_frame(closer.clone(), None);
+            }
+            assert!(!engine.gave_way(), "{case}");
+            engine.set_coloring(coloring(OutColorMode::Iter, InColorMode::Zero));
+            assert_eq!(exact_mismatches(&engine, &closer, 7, 4), 0, "{case}");
+        }
+    }
+}
+
+/// Nobody waits for another view here, but the first picture takes longer than allowed.
+#[test]
+fn a_slow_first_picture_appears_coarse_and_is_completed() {
+    let (w, h) = (84usize, 63usize);
+    let rect = Viewport::mandelbrot_default().complex_rect(w, h);
+    for (id, out_mode) in [
+        (FormulaId::Mandel, OutColorMode::Iter),
+        (FormulaId::Mandel, OutColorMode::Potential),
+        (FormulaId::Magnet, OutColorMode::Iter),
+    ] {
+        let case = format!("{id:?}, {out_mode:?}");
+        let mut spec = FractalSpec::for_formula(id);
+        spec.max_iterations = 3_000;
+        spec.use_periodicity = false;
+        let draw = |limit, frames: usize| {
+            let palette = TrueColorPalette::xaos_default();
+            let mut engine = ZoomEngine::with_spec(w, h, spec.clone(), palette);
+            engine.set_solid_guess_range(0);
+            engine.set_coloring(coloring(out_mode, InColorMode::Zero));
+            engine.set_first_picture_limit(limit);
+            let first = engine.render_frame(rect.clone(), None);
+            assert!(engine.has_valid_frame() && !engine.gave_way(), "{case}");
+            for _ in 0..frames {
+                engine.render_frame(rect.clone(), Some(Duration::from_secs(5)));
+            }
+            let iterations: Vec<u32> = engine.samples().iter().map(|s| s.iter).collect();
+            (first.incomplete, first.used_btrace, iterations)
+        };
+        let (incomplete, _, complete) = draw(None, 0);
+        assert!(!incomplete, "{case}");
+        // Drawing it in steps may finish within the first one on a fast computer.
+        let (_, traced, in_steps) = draw(Some(Duration::ZERO), 3);
+        assert!(!traced, "{case}");
+        // The lines may lie a rounding error away from those of the complete picture.
+        let differ = complete.iter().zip(&in_steps).filter(|(a, b)| a != b).count();
+        assert!(differ < w * h / 50, "{case}: {differ} pixels differ");
+        let (incomplete, _, in_time) = draw(Some(Duration::from_secs(600)), 0);
+        assert!(!incomplete && in_time == complete, "{case}");
+    }
+}
+
+/// A computer that manages only a few lines at first must still end up with every line in place.
+#[test]
+fn a_picture_that_starts_with_few_lines_ends_with_all_in_place() {
+    let (w, h) = (84usize, 63usize);
+    let rect = Viewport::mandelbrot_default().complex_rect(w, h);
+    let spec = FractalSpec::for_formula(FormulaId::Magnet);
+    let mut engine = ZoomEngine::with_spec(w, h, spec, TrueColorPalette::xaos_default());
+    engine.start_coarse = true;
+    let first = engine.render_frame(rect.clone(), Some(Duration::ZERO));
+    assert!(first.incomplete);
+    let second = engine.render_frame(rect.clone(), Some(Duration::from_secs(60)));
+    assert!(!second.incomplete);
+    for (plan, half) in [
+        (&engine.x_plan, rect.half_width),
+        (&engine.y_plan, rect.half_height),
+    ] {
+        let step = 2.0 * half / plan.len() as f64;
+        for (line, coord) in plan.coords.iter().enumerate() {
+            let off = (coord + half) / step - line as f64;
+            assert!(off.abs() < 1e-6, "line {line} is {off} lines off");
+        }
+    }
+}
+
+/// Without an old picture to go back to, the newer view starts with a few lines and gets more in
+/// each frame.
+#[test]
+fn a_first_picture_that_gives_way_is_replaced_by_a_coarse_one() {
+    let (w, h) = (84usize, 63usize);
+    let center = |s: &str| BigFixed::from_decimal_str(s, 4).unwrap();
+    let deep = Viewport::at_high_precision(
+        center("-1.156961128768182253413"),
+        center("-0.302246083762273795121"),
+        4.668987e-13,
+    );
+    // Traced, with perturbation, with auxiliary data, and calculated in rows.
+    for (id, view, out_mode) in [
+        (FormulaId::Mandel, Viewport::mandelbrot_default(), OutColorMode::Iter),
+        (FormulaId::Mandel, deep, OutColorMode::Iter),
+        (FormulaId::Mandel, Viewport::mandelbrot_default(), OutColorMode::Potential),
+        (FormulaId::Magnet, Viewport::mandelbrot_default(), OutColorMode::Iter),
+    ] {
+        let case = format!("{id:?}, {out_mode:?}, {}", view.span_x);
+        let mut spec = FractalSpec::for_formula(id);
+        spec.max_iterations = 3_048;
+        spec.use_periodicity = false;
+        let mut engine = ZoomEngine::with_spec(w, h, spec, TrueColorPalette::xaos_default());
+        engine.set_solid_guess_range(0);
+        engine.set_coloring(coloring(out_mode, InColorMode::Zero));
+        let waiting = Arc::new(AtomicBool::new(true));
+        engine.set_newer_view_flag(Some(Arc::clone(&waiting)));
+
+        engine.render_frame(view.complex_rect(w, h), None);
+        assert!(engine.gave_way() && !engine.has_valid_frame(), "{case}");
+
+        let mut closer = view.clone();
+        closer.zoom_toward_offset(0.0, 0.0, 0.9);
+        let closer = closer.complex_rect(w, h);
+        let mut stats = engine.render_frame(closer.clone(), Some(Duration::ZERO));
+        assert!(stats.incomplete && engine.has_valid_frame(), "{case}");
+        assert!(!engine.gave_way() && !stats.used_btrace, "{case}");
+
+        waiting.store(false, Ordering::Relaxed);
+        for _ in 0..200 {
+            if !stats.incomplete {
+                break;
+            }
+            stats = engine.render_frame(closer.clone(), Some(Duration::from_millis(2)));
+        }
+        assert!(!stats.incomplete, "{case}: never finished");
+        for _ in 0..8 {
+            engine.render_frame(closer.clone(), None);
+        }
+        engine.set_coloring(coloring(OutColorMode::Iter, InColorMode::Zero));
+        if id == FormulaId::Mandel {
+            assert_eq!(exact_mismatches(&engine, &closer, 7, 4), 0, "{case}");
+        } else {
+            let exact = FormulaEvaluator::from_spec(&engine.spec, 0.0);
+            let (left, top) = (closer.origin_x.to_f64(), closer.origin_y.to_f64());
+            for (i, sample) in engine.samples().iter().enumerate() {
+                let x = left + engine.x_plan().coords[i % w];
+                let y = top + engine.y_plan().coords[i / w];
+                assert_eq!(sample.iter, exact.evaluate_sample(x, y, false).iter, "{case}: {i}");
+            }
+        }
+    }
+}
+
+/// Some pixels of this view need a longer orbit than any that is tried. That must not lead to
+/// one redraw after another.
+#[test]
+fn a_view_without_a_long_enough_orbit_is_not_redrawn_forever() {
+    let (w, h) = (128usize, 96usize);
+    let center = |s: &str| BigFixed::from_decimal_str(s, 4).unwrap();
+    let view = Viewport::at_high_precision(
+        center("-0.6621139213014425546826073"),
+        center("-0.3493092222267224621657082"),
+        2e-14,
+    );
+    let rect = view.complex_rect(w, h);
+    let new_engine = || {
+        let config = mandelbrot(3_277, 4.0, false);
+        ZoomEngine::new(w, h, config, TrueColorPalette::xaos_default())
+    };
+
+    let mut engine = new_engine();
+    engine.render_frame(rect.clone(), None);
+    assert!(engine.cached_orbit.as_ref().unwrap().escaped);
+    assert!(!engine.has_pending_work());
+
+    // In the browser, longer orbits come from the orbit worker.
+    let mut engine = new_engine();
+    let mut pictures = 0;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while pictures == 0 || engine.has_pending_work() {
+        assert!(pictures < 6 && Instant::now() < deadline, "{pictures} pictures");
+        let stats = engine.render_frame_cooperative(rect.clone(), Duration::from_secs(5), None);
+        pictures += usize::from(!stats.incomplete && stats.rows_calculated == h);
+    }
+}
+
+/// Here every reference escapes before some of the points. That used to draw the view three times,
+/// five times as slow at full size and no closer to exact arithmetic.
+#[test]
+fn points_that_live_a_little_longer_than_the_reference_cause_no_redraw() {
+    let (w, h) = (128usize, 96usize);
+    let center = |s: &str| BigFixed::from_decimal_str(s, 4).unwrap();
+    let view = Viewport::at_high_precision(
+        center("-0.6621139213014425546826073"),
+        center("-0.3493092222267224621657082"),
+        3e-17,
+    );
+    let config = mandelbrot(5_063, 4.0, false);
+    let mut engine = ZoomEngine::new(w, h, config, TrueColorPalette::xaos_default());
+    let stats = engine.render_frame(view.complex_rect(w, h), None);
+    let orbit = engine.cached_orbit.as_ref().unwrap();
+    assert!(orbit.escaped);
+    let longest = engine.samples().iter().map(|sample| sample.iter).max();
+    assert!(longest.unwrap() as usize > orbit.len());
+    assert!(stats.pixels_evaluated < 2 * w * h, "{}", stats.pixels_evaluated);
+    assert!(!engine.has_pending_work());
 }
 
 /// Another thread cancels at different moments of the frame. The next frame must be the same as
@@ -2178,7 +2738,8 @@ fn a_frame_cancelled_midway_leaves_nothing_behind() {
         for reset in [true, false] {
             let give_up = Instant::now() + Duration::from_secs(20);
             let mut hits = 0;
-            let mut tries = 0u32;
+            // Other tests can make frames much slower or faster than the one that was timed.
+            let mut delay = frame_time / 2;
             while hits < 3 {
                 assert!(
                     Instant::now() < give_up,
@@ -2189,8 +2750,6 @@ fn a_frame_cancelled_midway_leaves_nothing_behind() {
                     engine.render_frame(first.clone(), None);
                 }
                 let cancel = AtomicBool::new(false);
-                let delay = frame_time * (tries % 8) / 8;
-                tries += 1;
                 let stats = std::thread::scope(|scope| {
                     scope.spawn(|| {
                         std::thread::sleep(delay);
@@ -2200,7 +2759,13 @@ fn a_frame_cancelled_midway_leaves_nothing_behind() {
                 });
                 // If the flag was set before the start, the engine keeps the old frame and reuses it.
                 let midway = stats.pixels_evaluated > 0 || !(reset || engine.has_valid_frame());
-                if !stats.incomplete || !midway {
+                if !stats.incomplete {
+                    delay = delay * 2 / 3;
+                    continue;
+                }
+                // Too early, or a later moment for the next time.
+                delay = delay * 5 / 4 + Duration::from_micros(20);
+                if !midway {
                     continue;
                 }
                 hits += 1;

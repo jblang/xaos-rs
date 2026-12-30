@@ -605,6 +605,19 @@ impl ColoringSpec {
         self.in_mode.needs_aux()
     }
 
+    /// Whether the color of a point can change when the iteration limit does, even though the point
+    /// itself stays the same. Inside modes show where an orbit is when it reaches the limit. Three
+    /// outside modes calculate with the limit.
+    pub const fn depends_on_limit(&self) -> bool {
+        self.in_mode.needs_aux()
+            || matches!(
+                self.out_mode,
+                OutColorMode::SmoothLog
+                    | OutColorMode::BinaryDecomposition
+                    | OutColorMode::Biomorphs
+            )
+    }
+
     /// Returns `true` when the fast zero-aux path (`Iter` / `Smooth` + `Zero`, no DE) applies.
     #[inline(always)]
     pub const fn is_fast_path(&self) -> bool {
@@ -916,7 +929,7 @@ fn smooth_log_position(
     cycle: f64,
     xaos_log: bool,
 ) -> f64 {
-    let raw = (sample.iter as f64 + sample.smooth_frac as f64).max(0.0);
+    let raw = sample.smooth_iterations().max(0.0);
     let max = max_iterations.max(1) as f64;
     if xaos_log {
         let raw_fp = (raw * 256.0).max(1.0);
@@ -986,7 +999,7 @@ pub fn palette_position(
     let iter = sample.iter;
     match coloring.out_mode {
         OutColorMode::Iter | OutColorMode::DistanceEst => (1 + iter % cycle) as f64,
-        OutColorMode::Smooth => wrap(iter as f64 + sample.smooth_frac as f64),
+        OutColorMode::Smooth => wrap(sample.smooth_iterations()),
         OutColorMode::SmoothLog => wrap(smooth_log_position(
             sample,
             max_iterations,

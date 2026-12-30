@@ -207,7 +207,7 @@ mod tests {
     }
 
     fn same(a: FractalSample, b: FractalSample) -> bool {
-        a.iter == b.iter && a.smooth_frac.to_bits() == b.smooth_frac.to_bits()
+        a.to_bits() == b.to_bits()
     }
 
     #[test]

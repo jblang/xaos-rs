@@ -44,10 +44,10 @@ impl EmbossFilter {
     pub const HALO: usize = 8;
 
     /// Where the compared point is. 45 degrees gives XaoS's direction, down and to the right.
-    fn offset(&self, pixel_scale: usize) -> (isize, isize) {
+    fn offset(&self) -> (isize, isize) {
         let angle = finite_or(self.0.angle_deg, 45.0);
         let (sin, cos) = angle.to_radians().sin_cos();
-        let distance = (DISTANCE / pixel_scale.max(1) as f32).max(1.0) * core::f32::consts::SQRT_2;
+        let distance = DISTANCE * core::f32::consts::SQRT_2;
         (
             (distance * cos).round() as isize,
             (distance * sin).round() as isize,
@@ -93,7 +93,7 @@ impl EmbossFilter {
             heights[y * w + x] as i32
         };
 
-        let (dx, dy) = self.offset(src.pixel_scale);
+        let (dx, dy) = self.offset();
         let strength = finite_or(self.0.strength, 1.0).clamp(0.0, 2.0);
         // XaoS calculates a wider picture for the points beyond the border. This repeats the last
         // points that have a partner instead.

@@ -241,9 +241,6 @@ pub fn encode_position_url_with_base(base: &str, state: &SessionState) -> String
     if state.filters.motion_blur.enabled {
         active_filters.push(format!("blur:{:.3}", state.filters.motion_blur.decay));
     }
-    if state.filters.dynamic_res.enabled {
-        active_filters.push(format!("dynres:{}", state.filters.dynamic_res.max_divisor));
-    }
     if !active_filters.is_empty() {
         params.push(("filters", active_filters.join(",")));
     }
@@ -678,12 +675,7 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
                     state.filters.motion_blur.enabled = true;
                     read_number(parts.next(), &mut state.filters.motion_blur.decay);
                 }
-                "dynres" => {
-                    state.filters.dynamic_res.enabled = true;
-                    if let Some(d) = parts.next().and_then(|v| v.parse::<usize>().ok()) {
-                        state.filters.dynamic_res.max_divisor = d.clamp(1, 4);
-                    }
-                }
+                // Among them is `dynres`, the retired dynamic resolution.
                 _ => {}
             }
         }
@@ -951,5 +943,17 @@ mod tests {
         assert!(dec.filters.emboss.enabled);
         assert!(dec.filters.antialias.enabled);
         assert_eq!(dec.filters.antialias.mode, crate::filters::AntialiasMode::Ssaa2x2);
+    }
+
+    #[test]
+    fn links_with_the_retired_dynamic_resolution_still_open() {
+        let state = SessionState::default();
+        let mut with_blur = state.clone();
+        with_blur.filters.motion_blur.enabled = true;
+        let link = encode_position_url(&with_blur);
+        assert!(link.contains("filters=blur"), "{link}");
+        let old = link.replace("filters=blur", "filters=dynres:4,blur");
+        let opened = decode_position_url(&old).unwrap();
+        assert_eq!(opened.filters, with_blur.filters);
     }
 }

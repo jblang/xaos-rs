@@ -141,7 +141,22 @@ impl CalculationSettings {
         }
         let adaptive = viewport.adaptive_max_iterations(self.base_min_iterations, cap);
         ((adaptive as f64) * self.iter_multiplier)
-            .clamp(MIN_EFFECTIVE_ITERATIONS as f64, cap as f64) as u32
+            .clamp(MIN_EFFECTIVE_ITERATIONS as f64, MAX_ITERATION_LIMIT as f64) as u32
+    }
+
+    /// The limit for pictures on the screen. The automatic limit rises in steps of 50% there, at
+    /// the same depths every time, because each rise changes the picture that is shown.
+    pub fn stepped_max_iterations(&self, viewport: &Viewport) -> u32 {
+        let limit = self.effective_max_iterations(viewport);
+        let cap = self.max_iterations_cap.max(limit).min(MAX_ITERATION_LIMIT);
+        if self.manual_max_iterations.is_some() {
+            return limit;
+        }
+        let first = (self.base_min_iterations.max(1) as f64 * self.iter_multiplier).max(1.0);
+        let steps = (limit as f64 / first).log(1.5);
+        // Without the margin, rounding could turn a limit exactly at a step into the next one.
+        let step = first * 1.5_f64.powf((steps - 1e-6).ceil().max(0.0));
+        (step.round() as u32).clamp(limit, cap)
     }
 
     /// Builds a [`MandelbrotConfig`] matching these settings for `viewport`.
@@ -234,6 +249,23 @@ pub struct NavigationSettings {
     pub fixed_step_zoom: bool,
     /// Per-frame zoom ratio applied when `fixed_step_zoom` is enabled (`0.5..=0.995`).
     pub fixed_step_factor: f64,
+    /// When `true`, the zoom goes as far as the mouse wheel turns. Otherwise the wheel works like
+    /// a held button for a while, as in XaoS.
+    pub wheel_follow: bool,
+    /// How much closer each notch gets when `wheel_follow` is enabled (`0.001..=0.2`).
+    pub wheel_step: f64,
+}
+
+impl NavigationSettings {
+    pub const WHEEL_STEPS: std::ops::RangeInclusive<f64> = 0.001..=0.2;
+
+    pub(crate) fn valid_wheel_step(step: f64) -> f64 {
+        if step.is_finite() {
+            step.clamp(*Self::WHEEL_STEPS.start(), *Self::WHEEL_STEPS.end())
+        } else {
+            Self::default().wheel_step
+        }
+    }
 }
 
 impl Default for NavigationSettings {
@@ -242,6 +274,9 @@ impl Default for NavigationSettings {
             left_drag_pan: false,
             fixed_step_zoom: false,
             fixed_step_factor: 0.96,
+            wheel_follow: false,
+            // macOS speeds up scrolling itself, so that a quick turn counts as many notches.
+            wheel_step: if cfg!(target_os = "macos") { 0.005 } else { 0.03 },
         }
     }
 }
@@ -285,6 +320,20 @@ impl Default for SessionState {
 }
 
 impl SessionState {
+    /// Some coloring modes depend on the iteration limit, see [`ColoringSpec::depends_on_limit`]. An
+    /// automatic limit would change their colors in every zoom. This replaces it with a fixed one:
+    /// `shown`, or what the depth asks for. Returns the new limit, or `None` if nothing had to
+    /// change.
+    fn fix_limit_for_coloring(&mut self, shown: Option<u32>) -> Option<u32> {
+        let automatic = self.calculation.manual_max_iterations.is_none();
+        if !automatic || !self.palette.coloring.depends_on_limit() {
+            return None;
+        }
+        let limit = shown.unwrap_or_else(|| self.calculation.effective_max_iterations(&self.viewport));
+        self.calculation.manual_max_iterations = Some(limit);
+        Some(limit)
+    }
+
     /// Structural snapshot equality used by `HistoryStack` for deduplication.
     pub fn same_snapshot(&self, other: &Self) -> bool {
         fn rel_close(a: f64, b: f64) -> bool {
@@ -402,6 +451,8 @@ pub struct SessionController {
     /// See [`Self::unwrapped_angle_rad`], which checks that it still matches `state`.
     unwrapped_angle_rad: f64,
     history: HistoryStack,
+    /// The open undo step ends when the zoom has come to rest.
+    gesture_coasts: bool,
     autopilot: Autopilot,
     kinematics: ZoomKinematics,
     auto_zoom: Option<ZoomTarget>,
@@ -412,6 +463,8 @@ pub struct SessionController {
     active_palette_name: String,
     palette_version: u64,
     last_stats: FrameStats,
+    /// The limit that replaced the automatic one for a coloring mode that depends on it.
+    limit_for_coloring: Option<u32>,
     last_frame_ms: f64,
     /// Most recent user formula that is no longer active.
     last_user_formula: Option<Formula>,
@@ -497,6 +550,7 @@ impl SessionController {
         let preset_count = presets.len().max(1);
         state.palette.preset_index %= preset_count;
         let unwrapped_angle_rad = sync_rotation_fields(&mut state);
+        let limit_for_coloring = state.fix_limit_for_coloring(None);
 
         let (active_palette_spec, active_palette_cache) =
             rebuild_palette_from_settings(&state.palette, &presets);
@@ -509,6 +563,7 @@ impl SessionController {
             state,
             unwrapped_angle_rad,
             history,
+            gesture_coasts: false,
             autopilot: Autopilot::new(),
             kinematics: ZoomKinematics::new(),
             auto_zoom: None,
@@ -519,6 +574,7 @@ impl SessionController {
             active_palette_name,
             palette_version: 1,
             last_stats: FrameStats::default(),
+            limit_for_coloring,
             last_frame_ms: 0.0,
             last_user_formula: None,
         }
@@ -621,38 +677,25 @@ impl SessionController {
             self.autopilot.set_enabled(false);
         }
 
-        let step_dt = dt_secs.clamp(0.0, 1.0 / 60.0);
+        // As in XaoS, a zoom keeps its speed if frames take long. A very long one doesn't jump.
+        let step_dt = dt_secs.clamp(0.0, 0.1);
         let mut auto_zoom_finished = false;
-        let mut moved = if !self.last_stats.incomplete {
-            if let Some(target) = self.auto_zoom.clone() {
-                if let Some(scale_factor) = self.kinematics.step(true, false, step_dt) {
-                    if let Some(target_span) = target.target_span {
-                        if self.state.viewport.span_x * scale_factor <= target_span {
-                            let clamped_scale =
-                                (target_span / self.state.viewport.span_x).clamp(0.01, 1.0);
-                            self.state.viewport.zoom_toward_target(
-                                &target.x,
-                                &target.y,
-                                clamped_scale,
-                            );
-                            let target_frac = BigFixed::required_frac_limbs(target_span);
-                            self.state.viewport.center_x = target.x.with_precision(target_frac);
-                            self.state.viewport.center_y = target.y.with_precision(target_frac);
-                            self.kinematics.stop();
-                            auto_zoom_finished = true;
-                            true
-                        } else {
-                            self.state.viewport.zoom_toward_target(
-                                &target.x,
-                                &target.y,
-                                scale_factor,
-                            );
-                            true
-                        }
-                    } else if self.state.viewport.span_x <= Viewport::MIN_SPAN {
+        // An unfinished frame must not hold up the zoom. The caller limits how many frames wait.
+        let mut moved = if let Some(target) = self.auto_zoom.clone() {
+            if let Some(scale_factor) = self.kinematics.step(true, false, step_dt) {
+                if let Some(target_span) = target.target_span {
+                    if self.state.viewport.span_x * scale_factor <= target_span {
+                        let clamped_scale =
+                            (target_span / self.state.viewport.span_x).clamp(0.01, 1.0);
+                        self.state
+                            .viewport
+                            .zoom_toward_target(&target.x, &target.y, clamped_scale);
+                        let target_frac = BigFixed::required_frac_limbs(target_span);
+                        self.state.viewport.center_x = target.x.with_precision(target_frac);
+                        self.state.viewport.center_y = target.y.with_precision(target_frac);
                         self.kinematics.stop();
                         auto_zoom_finished = true;
-                        false
+                        true
                     } else {
                         self.state.viewport.zoom_toward_target(
                             &target.x,
@@ -661,47 +704,54 @@ impl SessionController {
                         );
                         true
                     }
-                } else {
+                } else if self.state.viewport.span_x <= Viewport::MIN_SPAN {
+                    self.kinematics.stop();
+                    auto_zoom_finished = true;
                     false
-                }
-            } else if self.state.navigation.fixed_step_zoom && (zoom_in ^ zoom_out) {
-                let f = self.state.navigation.fixed_step_factor.clamp(0.5, 0.995);
-                let scale_factor = if zoom_in { f } else { 1.0 / f };
-                let (dx, dy) = focus_px
-                    .filter(|_| width > 0 && height > 0)
-                    .map(|(mx, my)| {
-                        let (vx, vy) = self.state.viewport.pixel_offset(mx, my, width, height);
-                        self.rotate_screen_offset(vx, vy)
-                    })
-                    .unwrap_or((0.0, 0.0));
-                self.state.viewport.zoom_toward_offset(dx, dy, scale_factor);
-                true
-            } else if let Some(scale_factor) = self.kinematics.step(zoom_in, zoom_out, step_dt) {
-                let (dx, dy) = focus_px
-                    .filter(|_| width > 0 && height > 0)
-                    .map(|(mx, my)| {
-                        let (vx, vy) = self.state.viewport.pixel_offset(mx, my, width, height);
-                        self.rotate_screen_offset(vx, vy)
-                    })
-                    .unwrap_or((0.0, 0.0));
-                self.state.viewport.zoom_toward_offset(dx, dy, scale_factor);
-                true
-            } else if self.autopilot.is_enabled() {
-                let rot_angle = if self.state.filters.uses_exact_rotation() {
-                    self.state.filters.effective_rotation_rad()
                 } else {
-                    0.0
-                };
-                self.autopilot.step_viewport_rotated(
-                    &mut self.state.viewport,
-                    width,
-                    height,
-                    step_dt,
-                    rot_angle,
-                )
+                    self.state
+                        .viewport
+                        .zoom_toward_target(&target.x, &target.y, scale_factor);
+                    true
+                }
             } else {
                 false
             }
+        } else if self.state.navigation.fixed_step_zoom && (zoom_in ^ zoom_out) {
+            let f = self.state.navigation.fixed_step_factor.clamp(0.5, 0.995);
+            let scale_factor = if zoom_in { f } else { 1.0 / f };
+            let (dx, dy) = focus_px
+                .filter(|_| width > 0 && height > 0)
+                .map(|(mx, my)| {
+                    let (vx, vy) = self.state.viewport.pixel_offset(mx, my, width, height);
+                    self.rotate_screen_offset(vx, vy)
+                })
+                .unwrap_or((0.0, 0.0));
+            self.state.viewport.zoom_toward_offset(dx, dy, scale_factor);
+            true
+        } else if let Some(scale_factor) = self.kinematics.step(zoom_in, zoom_out, step_dt) {
+            let (dx, dy) = focus_px
+                .filter(|_| width > 0 && height > 0)
+                .map(|(mx, my)| {
+                    let (vx, vy) = self.state.viewport.pixel_offset(mx, my, width, height);
+                    self.rotate_screen_offset(vx, vy)
+                })
+                .unwrap_or((0.0, 0.0));
+            self.state.viewport.zoom_toward_offset(dx, dy, scale_factor);
+            true
+        } else if self.autopilot.is_enabled() {
+            let rot_angle = if self.state.filters.uses_exact_rotation() {
+                self.state.filters.effective_rotation_rad()
+            } else {
+                0.0
+            };
+            self.autopilot.step_viewport_rotated(
+                &mut self.state.viewport,
+                width,
+                height,
+                step_dt,
+                rot_angle,
+            )
         } else {
             false
         };
@@ -721,8 +771,18 @@ impl SessionController {
             self.advance_rotation(clamped_dt);
             moved = true;
         }
-        if moved {
-            self.update_open_gesture();
+        if moved && self.history.is_gesture_open() {
+            let mut state = self.state.clone();
+            if self.gesture_coasts {
+                // Whatever else changed since the zoom was released isn't part of its undo step.
+                state = (*self.history.current().state).clone();
+                state.viewport = self.state.viewport.clone();
+            }
+            self.history.update_gesture(state);
+        }
+        if self.gesture_coasts && !self.kinematics.is_moving() {
+            self.gesture_coasts = false;
+            self.history.end_gesture();
         }
 
         let palette_cycled = clamped_dt > 0.0 && self.advance_palette(clamped_dt);
@@ -940,6 +1000,14 @@ impl SessionController {
         self.state.navigation.fixed_step_zoom = enabled;
     }
 
+    pub fn set_wheel_follow(&mut self, enabled: bool) {
+        self.state.navigation.wheel_follow = enabled;
+    }
+
+    pub fn set_wheel_step(&mut self, step: f64) {
+        self.state.navigation.wheel_step = NavigationSettings::valid_wheel_step(step);
+    }
+
     pub fn set_fixed_step_factor(&mut self, factor: f64) {
         if factor.is_finite() {
             self.state.navigation.fixed_step_factor = factor.clamp(0.5, 0.995);
@@ -964,17 +1032,26 @@ impl SessionController {
     }
 
     fn update_open_gesture(&mut self) {
+        if std::mem::take(&mut self.gesture_coasts) {
+            // This change has nothing to do with the zoom that still coasts.
+            self.history.end_gesture();
+        }
         if self.history.is_gesture_open() {
             self.history.update_gesture(self.state.clone());
         }
     }
 
     pub fn begin_gesture(&mut self, label: impl Into<String>) {
+        self.gesture_coasts = false;
         self.history.begin_gesture(label);
     }
 
+    /// Ends an undo step. If the zoom still coasts, what it covers until it rests is part of it.
     pub fn end_gesture(&mut self) {
-        self.history.end_gesture();
+        self.gesture_coasts = self.history.is_gesture_open() && self.kinematics.is_moving();
+        if !self.gesture_coasts {
+            self.history.end_gesture();
+        }
     }
 
     pub fn record_history(&mut self, label: impl Into<String>) {
@@ -1195,6 +1272,8 @@ impl SessionController {
         self.auto_zoom = None;
         self.state.calculation.iter_multiplier = 1.0;
         self.state.calculation.manual_max_iterations = None;
+        let fixed_limit = self.state.fix_limit_for_coloring(None);
+        self.limit_for_coloring = fixed_limit.or(self.limit_for_coloring);
         self.state.palette.phase = 0.0;
         self.state.palette.cycle_enabled = false;
         self.dirty.invalidate_engine = true;
@@ -1456,9 +1535,15 @@ impl SessionController {
         self.kinematics.reset_speed();
     }
 
-    /// Scales the adaptive iteration multiplier and clears any manual iteration override.
+    /// Scales the adaptive iteration multiplier and clears any manual iteration override. With an
+    /// inside coloring mode, which needs a fixed limit, it scales that limit instead.
     pub fn scale_iter_multiplier(&mut self, factor: f64) {
         if !factor.is_finite() || factor <= 0.0 {
+            return;
+        }
+        if self.needs_fixed_limit() {
+            let limit = (self.effective_max_iterations() as f64 * factor).round();
+            self.set_manual_max_iterations(Some(limit as u32));
             return;
         }
         self.change_iterations(|calculation| {
@@ -1489,6 +1574,9 @@ impl SessionController {
     fn change_iterations(&mut self, change: impl FnOnce(&mut CalculationSettings)) {
         let prev = self.effective_max_iterations();
         change(&mut self.state.calculation);
+        if let Some(limit) = self.state.fix_limit_for_coloring(None) {
+            self.limit_for_coloring = Some(limit);
+        }
         let next = self.effective_max_iterations();
         self.dirty.iter_biased_down |= next < prev;
         self.dirty.iter_limit_changed |= next != prev;
@@ -1657,9 +1745,31 @@ impl SessionController {
         if self.state.palette.coloring != coloring || self.state.palette.smooth_coloring != smooth {
             self.state.palette.coloring = coloring;
             self.state.palette.smooth_coloring = smooth;
+            self.fix_or_free_limit();
             self.dirty.smooth_changed = true;
             self.dirty.needs_redraw = true;
             self.update_open_gesture();
+        }
+    }
+
+    /// Whether the coloring rules out an automatic iteration limit.
+    pub fn needs_fixed_limit(&self) -> bool {
+        self.state.palette.coloring.depends_on_limit()
+    }
+
+    /// Fixes the limit at its present value if the new coloring needs that. Otherwise, the limit
+    /// becomes automatic again, unless somebody changed it since it was fixed.
+    fn fix_or_free_limit(&mut self) {
+        let shown = self.last_stats.max_iterations;
+        let shown = (shown > 0 && !self.dirty.invalidate_engine).then_some(shown);
+        if let Some(limit) = self.state.fix_limit_for_coloring(shown) {
+            self.limit_for_coloring = Some(limit);
+        } else if !self.needs_fixed_limit() {
+            let fixed = self.limit_for_coloring.take();
+            if fixed.is_some() && fixed == self.state.calculation.manual_max_iterations {
+                self.state.calculation.manual_max_iterations = None;
+                self.dirty.calc_settings_changed = true;
+            }
         }
     }
 
@@ -1739,6 +1849,8 @@ impl SessionController {
     pub fn restore_state(&mut self, mut state: SessionState) {
         state.palette.preset_index %= self.presets.len();
         self.unwrapped_angle_rad = sync_rotation_fields(&mut state);
+        let fixed_limit = state.fix_limit_for_coloring(None);
+        self.limit_for_coloring = fixed_limit.or(self.limit_for_coloring);
         self.remember_user_formula();
         self.state = state;
         self.rebuild_active_palette();
@@ -1762,6 +1874,8 @@ impl SessionController {
         let old_limit = self.effective_max_iterations();
         state.palette.preset_index %= self.presets.len();
         self.unwrapped_angle_rad = sync_rotation_fields(&mut state);
+        let fixed_limit = state.fix_limit_for_coloring(None);
+        self.limit_for_coloring = fixed_limit.or(self.limit_for_coloring);
         self.remember_user_formula();
         let old = std::mem::replace(&mut self.state, state);
         let new = &self.state;
@@ -1930,6 +2044,114 @@ impl SessionController {
 mod tests {
     use super::*;
     use crate::viewport::parse_zoom_target;
+
+    #[test]
+    fn a_zoom_keeps_its_speed_at_a_lower_frame_rate() {
+        let zoomed = |rate: u32| {
+            let mut session = SessionController::new();
+            let start = session.viewport().span_x;
+            for _ in 0..2 * rate {
+                session.step_frame(true, false, None, 800, 600, 1.0 / f64::from(rate));
+            }
+            (start / session.viewport().span_x).ln()
+        };
+        let ratio = zoomed(20) / zoomed(60);
+        assert!((0.95..1.05).contains(&ratio), "{ratio}");
+    }
+
+    #[test]
+    fn a_zoom_is_one_undo_step_with_what_it_coasts() {
+        let mut session = SessionController::new();
+        let start = session.viewport().span_x;
+        let run = |session: &mut SessionController, held: bool, frames: usize| {
+            for _ in 0..frames {
+                session.step_frame(held, false, None, 800, 600, 1.0 / 60.0);
+            }
+            session.viewport().span_x
+        };
+        session.begin_gesture("Zoom");
+        let released = run(&mut session, true, 30);
+        session.end_gesture();
+        let rested = run(&mut session, false, 120);
+        assert!(rested < released && !session.kinematics().is_moving());
+        assert!(session.undo());
+        assert_eq!(session.viewport().span_x, start);
+        assert!(!session.can_undo() && session.redo());
+        assert_eq!(session.viewport().span_x, rested);
+
+        // Undoing while it coasts takes back the zoom, and stops it.
+        session.begin_gesture("Zoom");
+        run(&mut session, true, 30);
+        session.end_gesture();
+        run(&mut session, false, 2);
+        assert!(session.undo());
+        assert_eq!(run(&mut session, false, 10), rested);
+
+        // Another change while it coasts isn't part of the zoom.
+        session.begin_gesture("Zoom");
+        run(&mut session, true, 30);
+        session.end_gesture();
+        run(&mut session, false, 2);
+        session.set_use_periodicity(false);
+        run(&mut session, false, 120);
+        assert!(session.undo());
+        assert!(session.state().calculation.use_periodicity);
+        assert!(session.viewport().span_x < rested);
+    }
+
+    #[test]
+    fn undo_separates_a_change_from_the_zoom_that_still_coasts() {
+        type Change = fn(&mut SessionController);
+        let changes: [Change; 4] = [
+            |session| session.set_filter_enabled(FilterId::Edge, true),
+            |session| session.state.palette.cycle_enabled = true,
+            |session| session.set_adaptive_solid_guess(false),
+            |session| session.shift_palette_steps(5),
+        ];
+        for (index, change) in changes.into_iter().enumerate() {
+            let mut session = SessionController::new();
+            let start = session.viewport().span_x;
+            let run = |session: &mut SessionController, held: bool, frames: usize| {
+                for _ in 0..frames {
+                    session.step_frame(held, false, None, 800, 600, 1.0 / 60.0);
+                }
+            };
+            session.begin_gesture("Zoom");
+            run(&mut session, true, 30);
+            session.end_gesture();
+            run(&mut session, false, 2);
+            let before = session.state().clone();
+            change(&mut session);
+            let changed = !session.state().same_snapshot(&before);
+            run(&mut session, false, 120);
+            let rested = session.viewport().span_x;
+            assert!(rested < before.viewport.span_x);
+            if changed {
+                assert!(session.undo());
+                assert_eq!(session.viewport().span_x, rested, "change {index}");
+                assert!(session.state().filters == before.filters);
+                assert!(session.state().calculation == before.calculation);
+            }
+            assert!(session.undo());
+            assert_eq!(session.viewport().span_x, start, "change {index}");
+        }
+    }
+
+    #[test]
+    fn an_unfinished_frame_does_not_hold_up_the_zoom() {
+        let mut session = SessionController::new();
+        let unfinished = FrameStats {
+            incomplete: true,
+            ..FrameStats::default()
+        };
+        session.record_frame_stats(unfinished, 20.0);
+        let span = session.viewport().span_x;
+        // The zoom needs a moment to pick up speed.
+        for _ in 0..5 {
+            session.step_frame(true, false, Some((50.0, 50.0)), 100, 100, 1.0 / 60.0);
+        }
+        assert!(session.viewport().span_x < span);
+    }
 
     #[test]
     fn session_pan_and_scroll_zoom_preserve_deep_bigfixed_precision() {
@@ -2376,6 +2598,101 @@ mod tests {
         assert!(s3.can_undo());
         assert!(s3.undo());
         assert!((s3.state().angle_rad - orig_angle).abs() < 1e-12);
+    }
+
+    #[test]
+    fn inside_coloring_fixes_the_automatic_limit() {
+        let manual = |session: &SessionController| session.state().calculation.manual_max_iterations;
+        let mut session = SessionController::new();
+        session.dirty.clear();
+        let shown = FrameStats {
+            max_iterations: 6_000,
+            ..FrameStats::default()
+        };
+        session.record_frame_stats(shown, 1.0);
+
+        // The limit on the screen stays, and is automatic again afterwards.
+        session.set_in_color_mode(InColorMode::ZMag);
+        assert_eq!(manual(&session), Some(6_000));
+        assert!(!session.dirty.iter_limit_changed);
+        session.set_in_color_mode(InColorMode::CosMag);
+        assert_eq!(manual(&session), Some(6_000));
+        session.set_in_color_mode(InColorMode::Zero);
+        assert_eq!(manual(&session), None);
+
+        // Nothing makes it automatic in between, and a changed limit stays.
+        session.set_in_color_mode(InColorMode::ZMag);
+        session.scale_iter_multiplier(1.5);
+        assert_eq!(manual(&session), Some(9_000));
+        session.set_in_color_mode(InColorMode::Zero);
+        assert_eq!(manual(&session), Some(9_000));
+        session.set_in_color_mode(InColorMode::ZMag);
+        session.set_manual_max_iterations(None);
+        assert!(manual(&session).is_some());
+        session.reset_view();
+        assert!(manual(&session).is_some());
+
+        // Scenes and links without a fixed limit get the same one everywhere.
+        let mut state = SessionState::default();
+        state.palette.coloring.in_mode = InColorMode::ZMag;
+        let loaded = SessionController::with_state(state.clone());
+        assert_eq!(manual(&loaded), Some(loaded.effective_max_iterations()));
+        session.restore_state(state.clone());
+        assert_eq!(manual(&session), manual(&loaded));
+        session.apply_scene("Scene", state);
+        assert_eq!(manual(&session), manual(&loaded));
+    }
+
+    #[test]
+    fn outside_coloring_that_depends_on_the_limit_fixes_it_too() {
+        use OutColorMode::{BinaryDecomposition, Biomorphs, SmoothLog};
+        for mode in OutColorMode::ALL {
+            let mut session = SessionController::new();
+            session.set_out_color_mode(mode);
+            let fixed = session.state().calculation.manual_max_iterations.is_some();
+            let expected = matches!(mode, SmoothLog | BinaryDecomposition | Biomorphs);
+            assert_eq!(fixed, expected, "{mode:?}");
+            assert_eq!(session.needs_fixed_limit(), expected, "{mode:?}");
+        }
+        // It stays fixed as long as one of the two colorings needs that.
+        let mut session = SessionController::new();
+        session.set_out_color_mode(SmoothLog);
+        session.set_in_color_mode(InColorMode::ZMag);
+        session.set_out_color_mode(OutColorMode::Smooth);
+        assert!(session.state().calculation.manual_max_iterations.is_some());
+        session.set_in_color_mode(InColorMode::Zero);
+        assert_eq!(session.state().calculation.manual_max_iterations, None);
+    }
+
+    #[test]
+    fn the_automatic_limit_on_the_screen_rises_in_few_steps() {
+        let limits = |calculation: CalculationSettings| -> Vec<u32> {
+            let mut limits: Vec<u32> = (0..=400)
+                .map(|step| {
+                    let limbs = BigFixed::required_frac_limbs(1e-45);
+                    let zero = BigFixed::from_f64(0.0, limbs);
+                    let span = Viewport::DEFAULT_SPAN * 0.8_f64.powi(step);
+                    let view = Viewport::at_high_precision(zero.clone(), zero, span);
+                    let exact = calculation.effective_max_iterations(&view);
+                    let limit = calculation.stepped_max_iterations(&view);
+                    assert!(limit >= exact && limit as f64 <= exact as f64 * 1.5 + 1.0);
+                    limit
+                })
+                .collect();
+            assert!(limits.is_sorted());
+            limits.dedup();
+            limits
+        };
+        let mut calculation = CalculationSettings::default();
+        assert_eq!(limits(calculation)[..4], [1000, 1500, 2250, 3375]);
+        assert!(limits(calculation).len() <= 10);
+
+        // The cap is for the automatic limit. The iteration bias goes beyond it.
+        assert!(limits(calculation).last().unwrap() <= &DEFAULT_MAX_ITER_CAP);
+        calculation.iter_multiplier = 8.0;
+        assert!(limits(calculation).last().unwrap() > &DEFAULT_MAX_ITER_CAP);
+        calculation.manual_max_iterations = Some(1_000_000);
+        assert_eq!(limits(calculation), [1_000_000]);
     }
 
     #[test]

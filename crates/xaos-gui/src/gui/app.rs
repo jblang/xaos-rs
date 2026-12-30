@@ -41,6 +41,7 @@ use xaos_core::viewport::{parse_zoom_target, ZoomTarget};
 use xaos_headless::tutorials::find_tutorial;
 use crate::commands::{Command, CommandRegistry, KeyCode, Modifiers, Shortcut, UiEffect};
 use xaos_headless::files::{FractalFile, Opened, OPEN_EXTENSIONS};
+use crate::gui::frame_pace::StepClock;
 use crate::gui::hud::{self, HudAction};
 use crate::gui::inspector::{self, ScriptUiAction, ScriptUiState};
 use crate::gui::js_console::{show_playback_bar, JsConsoleDrawer, PlaybackAction};
@@ -210,6 +211,8 @@ pub struct XaosApp {
     command_palette: CommandPalette,
     tools: CanvasTools,
     canvas_texture: Option<TextureHandle>,
+    /// The last picture given to egui, for reuse.
+    canvas_image: Option<Arc<egui::ColorImage>>,
     julia_renderer: JuliaPreviewRenderer,
     julia_texture: Option<TextureHandle>,
     julia_rgba_scratch: Vec<u8>,
@@ -249,6 +252,7 @@ pub struct XaosApp {
     show_shortcuts: bool,
     show_preferences: bool,
     last_tick: Instant,
+    step_clock: StepClock,
 }
 
 /// Saves preferences on desktop. Browser sessions are deliberately in-memory only.
@@ -304,6 +308,8 @@ impl XaosApp {
         session.set_left_drag_pan(user_config.left_drag_pan);
         session.set_fixed_step_zoom(user_config.fixed_step_zoom);
         session.set_fixed_step_factor(user_config.fixed_step_factor);
+        session.set_wheel_follow(user_config.wheel_follow);
+        session.set_wheel_step(user_config.wheel_step);
         session.set_autopilot_speed(user_config.autopilot_speed);
 
         let mut overlay_scene = OverlayScene::new();
@@ -423,6 +429,7 @@ impl XaosApp {
             command_palette: CommandPalette::new(),
             tools: CanvasTools::new(),
             canvas_texture: None,
+            canvas_image: None,
             julia_renderer: JuliaPreviewRenderer::new(),
             julia_texture: None,
             julia_rgba_scratch: Vec::new(),
@@ -460,6 +467,7 @@ impl XaosApp {
             show_shortcuts: false,
             show_preferences: false,
             last_tick: Instant::now(),
+            step_clock: StepClock::new(),
         }
     }
 
@@ -1008,7 +1016,13 @@ impl XaosApp {
     }
 
     fn poll_render_worker(&mut self, ctx: &egui::Context) {
+        if !self.step_clock.may_show() {
+            // Come back even if the zoom ends now.
+            ctx.request_repaint();
+            return;
+        }
         if let Some(frame) = self.render_worker.take_latest_frame() {
+            self.step_clock.shown();
             self.last_completed_gen = self.last_completed_gen.max(frame.generation);
             self.last_frame_has_pending_work = frame.has_pending_work;
             self.last_frame_calculating = frame.calculation_pending;
@@ -1032,14 +1046,22 @@ impl XaosApp {
             if let Some((best, score)) = frame.autopilot_score {
                 self.session.observe_autopilot_score(best, score);
             }
-            let expected_len = frame.width.saturating_mul(frame.height).saturating_mul(4);
-            if expected_len > 0 && frame.rgba.len() == expected_len {
-                let image = egui::ColorImage::from_rgba_unmultiplied(
-                    [frame.width, frame.height],
-                    &frame.rgba,
-                );
+            let resolution = [frame.width, frame.height];
+            if frame.rgba.pixels().is_empty() || frame.rgba.resolution() != resolution {
+                self.render_worker.recycle_rgba(frame.rgba);
+            } else {
+                let image = Arc::new(frame.rgba);
+                let last = self.canvas_image.replace(Arc::clone(&image));
+                // Once egui has uploaded an image, nothing else holds it.
+                let uploaded = last.and_then(|last| Arc::try_unwrap(last).ok());
                 if let Some(tex) = self.canvas_texture.as_mut() {
-                    tex.set(image, TextureOptions::LINEAR);
+                    // Replacing the whole texture would create a new one each time. But updates of
+                    // a part pile up while the window isn't drawn.
+                    if uploaded.is_some() && tex.resolution() == resolution {
+                        tex.set_partial([0, 0], image, TextureOptions::LINEAR);
+                    } else {
+                        tex.set(image, TextureOptions::LINEAR);
+                    }
                 } else {
                     self.canvas_texture = Some(ctx.load_texture(
                         "fractal_canvas",
@@ -1048,8 +1070,10 @@ impl XaosApp {
                     ));
                 }
                 self.canvas_reveal.frame_shown(frame.generation);
+                if let Some(uploaded) = uploaded {
+                    self.render_worker.recycle_rgba(uploaded);
+                }
             }
-            self.render_worker.recycle_rgba(frame.rgba);
         }
     }
 
@@ -1496,31 +1520,47 @@ impl XaosApp {
                     jg.pip_texture_id = Some(tex_id);
                 }
 
-                let tools_dt = if self.script_runtime.is_running() {
-                    if self.script_runtime.is_paused() {
-                        0.0
-                    } else {
-                        dt * self.script_runtime.speed()
-                    }
+                let speed = if !self.script_runtime.is_running() {
+                    1.0
+                } else if self.script_runtime.is_paused() {
+                    0.0
                 } else {
-                    dt
+                    self.script_runtime.speed()
                 };
                 // Allow 1 active render + at most 1 pre-stepped queued frame so worker threads
                 // start frame N+1 immediately while the UI uploads/presents frame N.
                 const MAX_IN_FLIGHT_ZOOM_GENS: u64 = 2;
                 let render_in_flight =
                     self.request_gen.saturating_sub(self.last_completed_gen) >= MAX_IN_FLIGHT_ZOOM_GENS;
+                #[cfg(not(target_arch = "wasm32"))]
+                (self.render_worker).set_zoom_preferences(
+                    self.user_config.stay_awake,
+                    self.user_config.zoom_refreshes,
+                );
+                let late = self.step_clock.take_display_late();
+                let refreshes =
+                    (self.render_worker).sync_to_display(self.step_clock.refresh(), late);
+                self.step_clock.set_stay(refreshes);
+                let covered = self
+                    .step_clock
+                    .step_time(refreshes)
+                    .filter(|_| !render_in_flight);
+                let step_time = covered.map(|time| time * speed);
                 let tool_res = self.tools.handle_input(
                     ctx,
                     rect,
                     &response,
                     &overlay_ctx,
                     &mut self.session,
-                    tools_dt,
+                    dt * speed,
                     modal_open || pip_hovered || self.script_runtime.is_running(),
                     julia_click_enabled,
-                    render_in_flight,
+                    step_time,
                 );
+                if let Some(covered) = covered {
+                    let effects = self.session.effects_running();
+                    self.step_clock.stepped(tool_res.moved, effects, covered);
+                }
                 moved = tool_res.moved;
                 interactive = tool_res.interactive;
                 if let Some(t) = tool_res.toast {
@@ -1795,6 +1835,7 @@ impl XaosApp {
                         &self.session,
                         &self.localizer,
                         &self.saved_formulas,
+                        self.tools.action(),
                     );
                 }
 
@@ -1884,6 +1925,7 @@ impl XaosApp {
             &mut self.hud_visible,
             &mut self.theme,
             &mut self.localizer,
+            self.step_clock.refresh(),
         );
         if prefs_out.locale_changed.is_some() {
             self.menu_bar.rebuild(&self.commands, &self.localizer);
@@ -2075,6 +2117,7 @@ impl eframe::App for XaosApp {
         let now = Instant::now();
         let dt = now.duration_since(self.last_tick).as_secs_f64().min(0.1);
         self.last_tick = now;
+        self.step_clock.tick(dt);
         self.overlay_scene.tick(dt as f32);
 
         self.poll_render_worker(ctx);

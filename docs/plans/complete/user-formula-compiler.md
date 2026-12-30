@@ -139,6 +139,8 @@ After each step, `iterate_with` copies the result into the register for `z` and 
 
 #### Wider vectors on x86-64 (step 6)
 
+Moved to the plan for [speed on x86-64](../x86-64-performance.md) on 2026-12-28. This was the original design:
+
 Native builds target the baseline x86-64 processor, whose vectors hold two `f64` values. Most desktops have AVX2, which holds four. Rust can compile the same loop a second time for AVX2 and choose at run time, with no code generator.
 
 - **Preview first:** On the maintainer's Intel or AMD machine, run `function_speed`, `formula_speed` and `user_formula_frame_speed` as usual and again with `RUSTFLAGS="-C target-feature=+avx2"`. Drop this step if the second run isn't clearly faster.
@@ -525,7 +527,7 @@ Frame times for all three steps together, at 800×600 on all threads of an Apple
 
 Full redraws gain only while the view is centered on the axis. Zoom frames gain from symmetry only while the axis is near the view, which is the case for the first part of this test. Not measured on x86-64 or in the browser.
 
-**Zooming in as deep as `f64` allows (2026-12-23):** Mean frame times on an M3 at 1600×1000 with 8 threads, 5% zoom per frame, no frame budget and the adaptive iteration limit starting at 1,000. The target is `-0.74515809129`, `-0.11257494291`, the same as for [deep zooms](../perturbation-and-hidpi-performance.md#quadratic-skips-2026-12-23). Both formulas evaluate the same points below a span of 1e-3.
+**Zooming in as deep as `f64` allows (2026-12-23):** Mean frame times on an M3 at 1600×1000 with 8 threads, 5% zoom per frame, no frame budget and the adaptive iteration limit starting at 1,000. The target is `-0.74515809129`, `-0.11257494291`, the same as for [deep zooms](perturbation-and-hidpi-performance.md#quadratic-skips-2026-12-23). Both formulas evaluate the same points below a span of 1e-3.
 
 | Span | Built-in `mandel` | User formula `z^2+c` |
 | --- | --- | --- |
@@ -608,7 +610,7 @@ Speed at `-0.74515809…`, `-0.11257494…` without skips, on an M3 at 1600×100
 | 1e-30 | 11.4 / 171 | 605 / 10,349 |
 | 1e-37 | 1.1 / 3 | 37.9 / 18,925 |
 
-The user formula was slower but more accurate there. See [accuracy of the built-in skips](../perturbation-and-hidpi-performance.md#accuracy-of-the-skips).
+The user formula was slower but more accurate there. See [accuracy of the built-in skips](perturbation-and-hidpi-performance.md#accuracy-of-the-skips).
 
 Cost follows the iterations per pixel, not the depth. One 1600×1000 image took 0.3 s for `z^2+c` around `c = i` at 1e-40, 1.8 s for `z^3+z^2+c` at 6e-24, and 5.0 s for the location above at 1e-15.
 
@@ -981,7 +983,7 @@ Also compare eight lanes: call `MandelbrotEvaluator::evaluate_8_samples` directl
 
 At 0.9 a frame is about 3.5 times slower, because points inside the set no longer stop at a cycle and the main cardioid test doesn't apply. That was the price expected, and low bailouts are rare. The 4% at the default bailouts is code layout, not work: a version whose new branch never runs measured the same, and a direct loop over the evaluator showed no change. The desktop speedtest agreed: four-lane throughput about 2,200 Miter/s for both builds in steady runs, continuous zoom 0.58–0.64 ms per frame for both, in alternating rounds. The first `./dev bench` runs had suggested a 15–40% loss in four-lane throughput, which was noise. See [noise that looks like a regression](../../development.md#noise-that-looks-like-a-regression).
 
-**Left for later:** the general kernels and the Mandelbrot path with auxiliary data have the same weakness on `main` and on the branch. That is in the [engine follow-ups](../engine-review-follow-ups.md#low-bailouts-in-the-general-kernels).
+**Left for later:** the general kernels and the Mandelbrot path with auxiliary data have the same weakness on `main` and on the branch. That is in the [formula refinements](../formula-refinements.md#low-bailouts-in-the-general-kernels).
 
 ### Fix: opening a scene forgets the user formula
 
@@ -1166,7 +1168,7 @@ None of these blocks the merge.
 | Plan | Holds |
 | --- | --- |
 | [User formula follow-ups](user-formula-follow-ups.md) | Imported files and links that carry a bad or missing formula, error messages, thumbnails on the interface thread, translations and editor details |
-| [Engine follow-ups](../engine-review-follow-ups.md) | Low bailouts in the general kernels, cycle detection in batches, copies and rebuilds of skip tables, duplicated code and stale comments |
+| [Formula refinements](../formula-refinements.md) | Low bailouts in the general kernels, cycle detection in batches, copies and rebuilds of skip tables, duplicated code and stale comments |
 | [Confidence in deep zoom for user formulas](../user-formula-deep-zoom-confidence.md) | The cost of the tests, the unexplained error bounds, wider automatic checks and the question of one deep-zoom engine or two |
 
 ## Outside this plan

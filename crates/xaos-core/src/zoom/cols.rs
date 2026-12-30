@@ -42,6 +42,15 @@ use super::rows::{find_symmetric_neighbors, LaneBatch};
 use super::scheduler::is_late;
 use super::{FrameStats, RenderPassCtx};
 
+/// How many columns a pass with a deadline calculates before it looks at the clock.
+pub(super) fn cols_per_check(ctx: RenderPassCtx<'_>) -> usize {
+    if ctx.max_iterations >= 1500 {
+        super::scheduler::fewer_if_slow(ctx, 8)
+    } else {
+        32
+    }
+}
+
 /// Fewest columns worth sharing between threads.
 const MIN_PARALLEL_COLS: usize = 2;
 
@@ -123,14 +132,7 @@ fn calculate_columns_stripe(
                         evaluated += peri.flush_if_last(prev_ci, col_out, dx, true, evaluator);
                         let p_u = col_out[prev_ci];
                         if p_u.iter == p_r.iter {
-                            col_out[local_ci] = if p_r.is_interior() {
-                                p_r
-                            } else {
-                                FractalSample {
-                                    iter: p_r.iter,
-                                    smooth_frac: 0.5 * (p_l.smooth_frac + p_r.smooth_frac),
-                                }
-                            };
+                            col_out[local_ci] = FractalSample::between(p_l, p_r);
                             guessed += 1;
                             continue;
                         }
@@ -227,11 +229,7 @@ pub(super) fn calculate_columns_batch(
         && (specs.len() >= MIN_PARALLEL_COLS || (!specs.is_empty() && ctx.max_iterations >= 1500));
 
     let col_chunk = if deadline.is_some() {
-        if ctx.max_iterations >= 1500 {
-            8
-        } else {
-            32
-        }
+        cols_per_check(ctx)
     } else {
         specs.len()
     };
@@ -257,7 +255,7 @@ pub(super) fn calculate_columns_batch(
         if ctx.is_cancelled() {
             return true;
         }
-        if chunk_start > 0 && is_late(deadline, clean_x_count, n_clean) {
+        if chunk_start > 0 && is_late(ctx, deadline, clean_x_count, n_clean) {
             return true;
         }
         let chunk_end = (chunk_start + col_chunk).min(specs.len());

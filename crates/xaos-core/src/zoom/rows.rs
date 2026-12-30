@@ -198,14 +198,7 @@ fn compute_row_samples_inner<const TILE_LOCAL: bool>(
                         peri.flush_if_last(prev_slot, out, y_coord, use_periodicity, evaluator);
                     let p_l = out[prev_slot];
                     if p_l.iter == p_d.iter {
-                        out[slot] = if p_d.is_interior() {
-                            p_d
-                        } else {
-                            FractalSample {
-                                iter: p_d.iter,
-                                smooth_frac: 0.5 * (p_u.smooth_frac + p_d.smooth_frac),
-                            }
-                        };
+                        out[slot] = FractalSample::between(p_u, p_d);
                         guessed += 1;
                         continue;
                     }

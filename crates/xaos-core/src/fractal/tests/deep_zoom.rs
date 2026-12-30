@@ -773,10 +773,10 @@ fn pass2_phase5_evaluate_4_samples_general_const_matches_scalar() {
                     );
                     if !s1.is_interior() {
                         assert!(
-                            (out4[lane].smooth_frac - s1.smooth_frac).abs() < 1e-5,
-                            "{pf:?} julia={is_julia} span={span:e} lane={lane} smooth_frac mismatch: {} vs {}",
-                            out4[lane].smooth_frac,
-                            s1.smooth_frac
+                            (out4[lane].fraction() - s1.fraction()).abs() < 1e-5,
+                            "{pf:?} julia={is_julia} span={span:e} lane={lane} fraction mismatch: {} vs {}",
+                            out4[lane].fraction(),
+                            s1.fraction()
                         );
                     }
                 }
@@ -826,7 +826,7 @@ fn deep_4wide_matches_scalar_mixed_packets_and_nan_lanes() {
             let exp = eval.evaluate_sample(dx[lane], dy[lane]);
             assert_eq!(got[lane].iter, exp.iter, "mixed deep iter mismatch lane={lane}");
             if !exp.is_interior() {
-                assert!((got[lane].smooth_frac - exp.smooth_frac).abs() < 1e-5);
+                assert!((got[lane].fraction() - exp.fraction()).abs() < 1e-5);
             }
         }
     }

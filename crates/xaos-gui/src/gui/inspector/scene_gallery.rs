@@ -73,11 +73,8 @@ impl SceneThumbnails {
             if frame.generation == *generation {
                 if let Some(error) = &frame.error {
                     self.textures.insert(key.clone(), Err(error.clone()));
-                } else if !frame.rgba.is_empty() {
-                    let image = egui::ColorImage::from_rgba_unmultiplied(
-                        [frame.width, frame.height],
-                        &frame.rgba,
-                    );
+                } else if !frame.rgba.pixels().is_empty() {
+                    let image = frame.rgba;
                     if let Some(Ok(texture)) = self.textures.get_mut(key) {
                         texture.set(image, TextureOptions::LINEAR);
                     } else {
@@ -94,7 +91,6 @@ impl SceneThumbnails {
                 }
             }
         }
-        worker.recycle_rgba(frame.rgba);
     }
 
     /// Starts at most one visible preview at a time, decoding only uncached content.

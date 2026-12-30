@@ -58,7 +58,6 @@
       "seed": 1
     },
     "antialias": false,
-    "motionBlur": false,
-    "dynamicResolution": false
+    "motionBlur": false
   }
 }

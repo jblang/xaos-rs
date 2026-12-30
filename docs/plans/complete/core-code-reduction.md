@@ -118,7 +118,7 @@ About 710 lines of code and tests are gone (`6735cdf`, `bcfdb5f`, `475c6a1`, `66
 
 ### Four points
 
-**Dropped:** using the loop of the other formulas for `mandel` too. Four points became 71% slower and the whole frame at `1e-40` 6.7%. It also changed samples. `mandel`'s own loop tracks its points without a bitmask, which spilled registers in every step ([root cause](../perturbation-and-hidpi-performance.md#root-cause-evidence-in-arm64-codegen)).
+**Dropped:** using the loop of the other formulas for `mandel` too. Four points became 71% slower and the whole frame at `1e-40` 6.7%. It also changed samples. `mandel`'s own loop tracks its points without a bitmask, which spilled registers in every step ([root cause](perturbation-and-hidpi-performance.md#root-cause-evidence-in-arm64-codegen)).
 
 ### The rescaled loops
 
@@ -233,9 +233,9 @@ Looked at and kept, with the reason:
 
 | What | Now in |
 | --- | --- |
-| One skip-table design for built-in and user formulas | [Engine follow-ups](../engine-review-follow-ups.md#one-skip-table-design) |
-| Ideas for kernels, four-point deep zoom, distance estimation and missing benchmarks | [Engine follow-ups](../engine-review-follow-ups.md#ideas-from-the-code-reduction) |
-| Tests for cancelling a render | [Engine follow-ups](../engine-review-follow-ups.md#missing-tests) |
+| One skip-table design for built-in and user formulas | [Formula refinements](../formula-refinements.md#one-skip-table-design) |
+| Ideas for kernels, four-point deep zoom, distance estimation and missing benchmarks | [Formula refinements](../formula-refinements.md#ideas-from-the-code-reduction) |
+| Tests for cancelling a render | [Formula refinements](../formula-refinements.md#missing-tests) |
 | Settled retries trace formulas that boundary tracing excludes | [Loose end 9](../loose-ends.md#9-settled-retries-trace-formulas-that-boundary-tracing-excludes) |
 | Navigation preferences lost when a URL is loaded | [Loose end 21](../loose-ends.md#21-loading-a-url-resets-the-navigation-preferences) |
 | The pointer and the pseudo-3D tilt | [Loose end 22](../loose-ends.md#22-the-pointer-ignores-the-pseudo-3d-tilt) |

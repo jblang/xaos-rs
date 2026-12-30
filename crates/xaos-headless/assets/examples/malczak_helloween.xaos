@@ -64,7 +64,6 @@
       "mode": "adaptive",
       "contrastThreshold": 0.08
     },
-    "motionBlur": false,
-    "dynamicResolution": false
+    "motionBlur": false
   }
 }

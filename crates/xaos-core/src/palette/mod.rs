@@ -65,8 +65,10 @@ pub use transfer::{
 pub struct FractalSample {
     /// Escape iteration count, or [`Self::INTERIOR`] for non-escaping points.
     pub iter: u32,
-    /// Normalized fractional escape count in `[0.0, 1.0)` for C¹ smooth coloring.
-    pub smooth_frac: f32,
+    /// Normalized fractional escape count in `[0.0, 1.0)` for C¹ smooth coloring. Values outside
+    /// this range mark a sample that is still to be checked, see [`Self::is_unchecked`]. The field is
+    /// private, so that other modules can't read a mark as a fraction or set one by accident.
+    smooth_frac: f32,
 }
 
 impl FractalSample {
@@ -81,17 +83,95 @@ impl FractalSample {
         }
     }
 
+    /// A finished point outside, with a `fraction` from 0 to below 1.
+    #[inline(always)]
+    pub const fn escaped(iter: u32, fraction: f32) -> Self {
+        // Anything else would be a mark, and the refinement would never end.
+        debug_assert!(0.0 <= fraction && fraction < 1.0);
+        Self {
+            iter,
+            smooth_frac: fraction,
+        }
+    }
+
+    /// The fraction of a point outside, without the mark of a preview.
+    #[inline(always)]
+    pub fn fraction(self) -> f32 {
+        if self.smooth_frac >= 1.0 {
+            self.smooth_frac - 1.0
+        } else {
+            self.smooth_frac
+        }
+    }
+
+    /// The iterations of a point outside with the fraction, for coloring and filters. A preview
+    /// has the value of the point it was copied from, if coloring is smooth.
+    #[inline(always)]
+    pub fn smooth_iterations(self) -> f64 {
+        self.iter as f64 + self.smooth_frac as f64
+    }
+
+    /// Both fields as they are stored, to compare samples exactly.
+    #[cfg(test)]
+    pub(crate) fn to_bits(self) -> (u32, u32) {
+        (self.iter, self.smooth_frac.to_bits())
+    }
+
     #[inline(always)]
     pub const fn is_interior(self) -> bool {
         self.iter == Self::INTERIOR
     }
 
+    /// A point that didn't escape below an earlier, lower iteration limit.
+    pub const fn unchecked_interior() -> Self {
+        Self {
+            iter: Self::INTERIOR,
+            smooth_frac: -1.0,
+        }
+    }
+
+    /// Whether the sample was calculated with an earlier iteration limit, or is only a preview
+    /// copied from a point nearby. The mark is part of the sample, so it moves along in a zoom.
+    #[inline(always)]
+    pub fn is_unchecked(self) -> bool {
+        self.smooth_frac < 0.0 || self.smooth_frac >= 1.0
+    }
+
+    /// A preview for a neighbor that is still to be checked. With `smooth` coloring it has the
+    /// color of this sample, and the other modes use only `iter`.
+    pub fn preview(self, smooth: bool) -> Self {
+        if self.is_interior() {
+            Self::unchecked_interior()
+        } else {
+            Self {
+                iter: self.iter - u32::from(smooth && self.iter > 0),
+                smooth_frac: self.smooth_frac + 1.0,
+            }
+        }
+    }
+
+    /// Guesses the sample between two that have the same `iter`.
+    #[inline(always)]
+    pub fn between(a: Self, b: Self) -> Self {
+        if a.is_interior() || a.is_unchecked() || b.is_unchecked() {
+            if b.is_unchecked() { b } else { a }
+        } else {
+            Self {
+                iter: a.iter,
+                smooth_frac: 0.5 * (a.smooth_frac + b.smooth_frac),
+            }
+        }
+    }
+
+    /// Goes from `a` to `b`, finished points outside with the same `iter`, as `t` goes from 0 to 1.
+    #[inline(always)]
+    pub fn fade(a: Self, b: Self, t: f32) -> Self {
+        Self::escaped(a.iter, a.smooth_frac + (b.smooth_frac - a.smooth_frac) * t)
+    }
+
     #[inline(always)]
     pub const fn exterior_discrete(iter: u32) -> Self {
-        Self {
-            iter,
-            smooth_frac: 0.0,
-        }
+        Self::escaped(iter, 0.0)
     }
 
     /// Precomputes the bailout term used by [`Self::exterior_smooth_with_log`].
@@ -108,10 +188,7 @@ impl FractalSample {
         }
         let log_z = (0.5 * z_mag2.log2()).max(1.0).log2();
         let frac = (1.0 + log_bailout - log_z).clamp(0.0, 0.999_999) as f32;
-        Self {
-            iter,
-            smooth_frac: frac,
-        }
+        Self::escaped(iter, frac)
     }
 
     /// Computes a normalized fractional escape count for degree-`p` multibrot formulas
@@ -128,10 +205,7 @@ impl FractalSample {
         }
         let log_z = (0.5 * z_mag2.log2()).max(1.0).log2();
         let frac = (1.0 + (log_bailout - log_z) * inv_log2_degree).clamp(0.0, 0.999_999) as f32;
-        Self {
-            iter,
-            smooth_frac: frac,
-        }
+        Self::escaped(iter, frac)
     }
 
     /// Implements XaoS's general `SMOOTHOUTPUT` (`log(threshold / prev) / log(curr / prev)`),
@@ -155,10 +229,7 @@ impl FractalSample {
             return Self::exterior_discrete(iter);
         }
         let frac = ((t / p).ln() / denom).clamp(0.0, 0.999_999) as f32;
-        Self {
-            iter,
-            smooth_frac: frac,
-        }
+        Self::escaped(iter, frac)
     }
 }
 

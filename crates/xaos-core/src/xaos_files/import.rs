@@ -910,8 +910,9 @@ impl<'a> Importer<'a> {
             "starfield" => filters.starfield.enabled = on,
             "anti" => filters.antialias.enabled = on,
             "blur" => filters.motion_blur.enabled = on,
-            "interlace" => filters.dynamic_res.enabled = on,
             "palette" => self.state.palette.xaos_c256 = on,
+            // It only made slow computers draw faster.
+            "interlace" => {}
             // XaoS ignores it too, since it is always on now.
             "truecolor" => {}
             _ => return Err(format!("unknown filter '{name}'")),

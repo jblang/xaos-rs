@@ -216,7 +216,8 @@ impl Viewport {
         Self::DEFAULT_SPAN / self.span_x.max(Self::MIN_SPAN)
     }
 
-    /// Adaptive iteration limit scaling smoothly with zoom depth.
+    /// Adaptive iteration limit scaling smoothly with zoom depth. Many places need more, which
+    /// [`find_iteration_limit`](crate::zoom::find_iteration_limit) finds out.
     pub fn adaptive_max_iterations(&self, base_min: u32, max_cap: u32) -> u32 {
         let depth_bits = self.zoom_factor().max(1.0).log2();
         let target = base_min as f64 + depth_bits * 40.0 + depth_bits * depth_bits * 0.2;

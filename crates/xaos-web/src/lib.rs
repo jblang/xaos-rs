@@ -39,16 +39,7 @@ pub async fn start() -> Result<(), JsValue> {
                 webgl_context_option: eframe::WebGlContextOption::WebGl2,
                 ..Default::default()
             },
-            Box::new(|cc| {
-                let mut state = xaos_core::nav::SessionState::default();
-                state.filters.dynamic_res.enabled = true;
-                Ok(Box::new(xaos_gui::gui::XaosApp::new(
-                    cc,
-                    None,
-                    Some(state),
-                    None,
-                )))
-            }),
+            Box::new(|cc| Ok(Box::new(xaos_gui::gui::XaosApp::new(cc, None, None, None)))),
         )
         .await;
     if let Some(loading) = document.get_element_by_id("loading") {
