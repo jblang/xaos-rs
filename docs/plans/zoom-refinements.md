@@ -73,7 +73,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [4. A turn of the wheel stops steering](#finding-4-a-turn-of-the-wheel-stops-steering) | Bug, new | Open |
 | [5. Colors cycle slowly after a heavy zoom](#finding-5-colors-cycle-slowly-after-a-heavy-zoom) | Bug, new | Open |
 | [6. A zoom goes on after the window loses focus](#finding-6-a-zoom-goes-on-after-the-window-loses-focus) | Bug, mostly older | Open, check on Windows |
-| [7. The temporary wheel setting is saved](#finding-7-the-temporary-wheel-setting-is-saved) | Decision | Waits for the check on Windows |
+| [7. The temporary wheel setting is saved](#finding-7-the-temporary-wheel-setting-is-saved) | Decision | Moved to [loose end 42](loose-ends.md#42-the-right-wheel-speed-differs-between-computers) |
 | [8. A mark hidden in sample data](#finding-8-a-mark-hidden-in-sample-data) | Decision | Make it explicit if that costs no speed |
 
 ### Finding 1: A picture can be redrawn forever after leaving perturbation
@@ -146,9 +146,7 @@ It started with a report by the co-maintainer that calculation stops before ever
 
 `wheel_step` is written to `config.toml` with every other preference, even if nobody touched it, and its default depends on the platform. So a better default won't reach anyone who has saved preferences, and a file copied from a Mac makes the wheel very slow on Windows. Unknown keys are ignored, so removing it later is harmless.
 
-**The maintainer decides after testing on Windows (2026-12-29).**
-
-**Suggestion:** decide item 11 before merging. If it needs more time, write the key only if it differs from the default (about 3 lines).
+**Decided by the maintainer after testing on Windows, 2026-12-29:** the slider stays for now. The rest moved to [loose end 42](loose-ends.md#42-the-right-wheel-speed-differs-between-computers).
 
 ### Finding 8: A mark hidden in sample data
 
@@ -195,9 +193,9 @@ If time gets short, 1 and 5 matter most: they are the decisions about design and
 
 **Left before this plan can close:**
 
-1. **Windows:** check the wheel in both modes and its default of 3% (item 11), and one undo per zoom (item 12). The frame pacing is [checked](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows).
-2. **Wheel settings:** the maintainer decides what replaces the temporary slider (item 11, finding 7).
-3. **Code review:** fix findings 1–6, make the mark of finding 8 explicit, and decide 7 after the check on Windows. **Order changed 2026-12-29:** the maintainer tests on Windows first. Findings 4–6 change the wheel, the frame pacing and what happens when the window loses focus, so try those there again briefly after the fixes.
+1. **Windows:** check the wheel in XaoS's way, with "Zoom follows the mouse wheel" off (item 11), and one undo per zoom (item 12). The frame pacing is [checked](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows).
+2. **Wheel settings:** nothing before merging. The slider stays for now ([loose end 42](loose-ends.md#42-the-right-wheel-speed-differs-between-computers)).
+3. **Code review:** fix findings 1–6 and make the mark of finding 8 explicit. **Order changed 2026-12-29:** the maintainer tests on Windows first. Findings 4–6 change the wheel, the frame pacing and what happens when the window loses focus, so try those there again briefly after the fixes.
 4. **The maintainer's review** of [five parts](#what-the-maintainer-reads-before-merging).
 5. **Remove dynamic resolution** ([item 8](#8-keep-or-remove-dynamic-resolution)).
 6. **Browser build:** run `./dev web-check` and `./dev web-build`. They haven't run since the two preferences were added.
@@ -304,13 +302,13 @@ On the computer that showed the first problem, open `0Rfel1` and `Mand9`, zoom i
 
 **Tried by the maintainer on the Mac:** the controls feel good. Linux is next.
 
-**Decided by the maintainer:** the slider is temporary. It helps to find a good value for each platform. Then remove it and `wheel_step`, detect the platform, and keep only the choice between the two modes, smooth or notched.
+**Decided by the maintainer:** the slider is temporary. It helps to find a good value for each platform. Then remove it and `wheel_step`, detect the platform, and keep only the choice between the two modes, smooth or notched. **Put off 2026-12-29:** the slider stays for now, see [loose end 42](loose-ends.md#42-the-right-wheel-speed-differs-between-computers).
 
 | Platform | Default | Evidence |
 | --- | --- | --- |
 | macOS | 0.5% | Felt about right to the maintainer, who will use it for a while and try other platforms before deciding. It may be a matter of taste |
 | Linux | 3% | The maintainer likes it on the Fedora desktop |
-| Windows | 3% | Untested, taken from Linux because both report notches |
+| Windows | 3% | Taken from Linux because both report notches. The maintainer found 10% comfortable, and the cause is unknown |
 
 **Tried again by the maintainer on Linux, 2026-12-28:** following the wheel at 3% was a really good experience: rev up the free-spinning wheel and let its momentum guide the zoom. Doing that for long with the notches engaged would get tiring.
 

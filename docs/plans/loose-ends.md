@@ -5,7 +5,7 @@
 - **Baseline commit:** `41bcc0e` (`Rename kernels/aux.rs so the repository checks out on Windows`)
 - **Scope:** Small fixes left over from a repository review. Features stay in the [feature plans](README.md#plan-index).
 
-Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md). Items 28–31 became the [zoom refinements](zoom-refinements.md), from which 32–34 came on 2026-12-28, and 35 and 36 with their review on 2026-12-29. 37–41 came the same day from the [repository review](complete/repository-review-and-next-steps.md#open-findings).
+Items can be done independently. The [roadmap priorities](README.md#priorities) say when to do them. When one is finished, record the commit and evidence under it. Line numbers refer to the baseline commit. Item 11 was added on 2026-12-23, 16–19 on 2026-12-25 from the [user formula follow-ups](complete/user-formula-follow-ups.md), 20–26 on 2026-12-25 from the [code reduction](complete/core-code-reduction.md). Items 28–31 became the [zoom refinements](zoom-refinements.md), from which 32–34 came on 2026-12-28, and 35 and 36 with their review on 2026-12-29. 37–41 came the same day from the [repository review](complete/repository-review-and-next-steps.md#open-findings), and 42 from the zoom refinements.
 
 | # | Item | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -46,6 +46,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [39](#39-the-worker-pool-hasnt-run-under-miri) | The worker pool hasn't run under Miri | Missing check | Searched, not found |
 | [40](#40-some-speed-claims-have-no-recorded-run) | Some speed claims have no recorded run | Documentation | Read in the documents |
 | [41](#41-most-gui-interaction-has-no-automated-test) | Most GUI interaction has no automated test | Missing tests | Counted |
+| [42](#42-the-right-wheel-speed-differs-between-computers) | The right wheel speed differs between computers | Decision | Tried by the maintainer, cause unknown |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -381,3 +382,26 @@ The default speed test uses views of 800×600 pixels, and the full one adds two 
 `xaos-gui` has 64 tests, 15 of them for the render worker. Clicks, drags and most controls are checked by hand.
 
 **Suggested fix:** add a test with each fix or new control, as the [UI refinements](ui-refinements.md) ask, instead of catching up all at once. The number keys, the menus and the settings tab are good first candidates.
+
+## 42. The right wheel speed differs between computers
+
+*From the [zoom refinements](zoom-refinements.md#11-the-scroll-wheel-zooms-in-jumps), 2026-12-29.*
+
+With "Zoom follows the mouse wheel" on, the maintainer needs a different **Zoom per notch** on each computer:
+
+| Platform | Default | Comfortable for the maintainer |
+| --- | --- | --- |
+| macOS | 0.5% | About 0.5% |
+| Linux (Fedora) | 3% | 3% |
+| Windows | 3% | 10%. The wheel seems slower than on Linux |
+
+**Cause unknown:** the mouse or the system. By reading `winit` 0.30.13, both Windows and Linux on Wayland report one step per notch, so the code shows no reason for the difference. The mice may differ in notches per turn, in how freely they spin, or in the settings of their driver. On Windows it was a Logitech mouse. Which one was used on Linux isn't recorded.
+
+**To find out:** use the same mouse on both computers. If the difference stays, it is the system. Otherwise compare what one full turn of each wheel adds to `wheel_rest` in [tools.rs](../../crates/xaos-gui/src/gui/tools.rs).
+
+**Decided by the maintainer, 2026-12-29:** the slider stays for now. The default on Windows is still 3%, because 10% might suit only this mouse.
+
+**Still to decide:**
+
+- What replaces the slider, if anything. The first plan was to detect the platform and keep only the choice between the two modes. That doesn't work if the mouse makes the difference. Another idea is one slider from tight to floaty in place of both settings.
+- Whether to save `wheel_step` only if it differs from the default. Today it is saved with every other preference, so a better default reaches nobody who has saved them, and a file copied from a Mac makes the wheel very slow elsewhere. That takes about 3 lines.

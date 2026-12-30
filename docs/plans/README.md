@@ -16,9 +16,9 @@ The maintainer chose the first three and their order. Everything after them is r
 | --- | --- | --- | --- | --- | --- |
 | 4 | [Supply chain](supply-chain-and-dependencies.md#implementation-phases): supply chain phases 1, 3 and 4 | 3 | 1 | 3.0 | Reports problems in outside crates by itself. Dropping GTK and upgrading `egui` are done |
 | 5 | [Minibrot finder](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 1 | 4 | 2 | 2.0 | One click centers the nearest minibrot, which is tedious by hand. Reuses the orbit worker |
-| 6 | [Other loose ends](loose-ends.md): 3–6, 13–15, 21–24, 27 and 32–36 | 2 | 1 | 2.0 | Formatting, CI, manual checks, untranslated messages, a tutorial addition, palette files and small differences from XaoS |
+| 6 | [Other loose ends](loose-ends.md): 3–6, 13–15, 21–24, 27, 32–36 and 42 | 2 | 1 | 2.0 | Formatting, CI, manual checks, untranslated messages, a tutorial addition, palette files and small differences from XaoS |
 | 7 | [Touch and small screens](mobile-touch-platform.md#implementation-phases): mobile phases 1–3 | 5 | 3 | 1.7 | Makes the finished browser GUI usable on phones without an app store |
-| 8 | [Zoom refinements](zoom-refinements.md#open-work): the open work | 3 | 2 | 1.5 | Six review findings and a decision about the wheel are left |
+| 8 | [Zoom refinements](zoom-refinements.md#open-work): the open work | 3 | 2 | 1.5 | Six review findings, a mark to make explicit and a short check on Windows are left |
 | 9 | [Frame traces](performance-telemetry.md#implementation-phases): telemetry phases 1–2 | 3 | 2 | 1.5 | Shows why a picture came late. Helps with the jerky zooms on Linux and replaces temporary prints |
 | 10 | [External rays](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 2 | 3 | 2 | 1.5 | Strong teaching tool. Draws through the existing overlays |
 | 11 | [Embeddable canvas](embeddable-canvas.md#implementation-phases): canvas phases 1–4 | 4 | 3 | 1.3 | Lets any web page show and control XaoS, up to a complete web interface |

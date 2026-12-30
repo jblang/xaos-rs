@@ -77,7 +77,7 @@ They also save differently. The pickers in the Inspector header save at once, wh
 
 **Check:** nine tabs have to fit at the smallest width of the Inspector, also in long languages.
 
-**Wait for:** the branch `zoom-refinements`, which adds the wheel settings to the dialog. Its plan also has an open decision about them. The [navigation preferences](loose-ends.md#21-loading-a-url-resets-the-navigation-preferences) that reset when a link is opened are best fixed first, or the tab would show values that aren't saved.
+**Wait for:** the branch `zoom-refinements`, which adds the wheel settings to the dialog. What replaces their slider is [loose end 42](loose-ends.md#42-the-right-wheel-speed-differs-between-computers). The [navigation preferences](loose-ends.md#21-loading-a-url-resets-the-navigation-preferences) that reset when a link is opened are best fixed first, or the tab would show values that aren't saved.
 
 **Done when:** each setting has one home besides its command, a changed setting survives a restart on the desktop, and the [user guide](../user-guide.md#bookmarks-and-preferences) describes the tab. In the browser, settings still last only for the session.
 
