@@ -311,16 +311,16 @@ fn pole_and_singularity_safety_rational_and_newton_formulas() {
         for &(x, y) in &poles {
             let s = eval.evaluate_sample(x, y, false);
             assert!(
-                s.smooth_frac.is_finite() && (0.0..1.0).contains(&s.smooth_frac),
-                "{id:?} scalar pole ({x}, {y}) produced bad smooth_frac {}",
-                s.smooth_frac
+                s.fraction().is_finite() && !s.is_unchecked(),
+                "{id:?} scalar pole ({x}, {y}) produced bad fraction {}",
+                s.fraction()
             );
             let s4 = eval.evaluate_4_samples([x, x + 0.01, x, x - 0.01], [y; 4], false);
             for sample in s4 {
                 assert!(
-                    sample.smooth_frac.is_finite() && (0.0..1.0).contains(&sample.smooth_frac),
-                    "{id:?} 4-wide pole ({x}, {y}) produced bad smooth_frac {}",
-                    sample.smooth_frac
+                    sample.fraction().is_finite() && !sample.is_unchecked(),
+                    "{id:?} 4-wide pole ({x}, {y}) produced bad fraction {}",
+                    sample.fraction()
                 );
             }
         }
@@ -369,7 +369,7 @@ fn simd_4_aux_and_periodicity_match_scalar_lane_for_lane() {
                     let s1 = ev.evaluate_sample(xs[lane], ys[lane], check_peri);
                     let (a1s, a1) = ev.evaluate_sample_with_aux(xs[lane], ys[lane], check_peri);
                     assert_eq!(s4[lane].iter, s1.iter, "{formula:?} julia={is_julia} peri={check_peri} lane={lane}");
-                    assert!((s4[lane].smooth_frac - s1.smooth_frac).abs() < 1e-5);
+                    assert!((s4[lane].fraction() - s1.fraction()).abs() < 1e-5);
                     assert_eq!(a4[lane].0.iter, a1s.iter, "{formula:?} aux julia={is_julia} peri={check_peri} lane={lane}");
                     assert_eq!(a4[lane].1.z_re.to_bits(), a1.z_re.to_bits());
                     assert_eq!(a4[lane].1.z_im.to_bits(), a1.z_im.to_bits());
@@ -392,7 +392,7 @@ fn magnet_postcalc_matches_xaos_for_escape_and_aux() {
         let s_inf = eval.evaluate_sample(1.4, -1.3, false);
         let (s_inf_aux, a_inf) = eval.evaluate_sample_with_aux(1.4, -1.3, false);
         assert_eq!(s_inf.iter, s_inf_aux.iter, "{id:?} scalar vs aux iter mismatch");
-        assert!((s_inf.smooth_frac - s_inf_aux.smooth_frac).abs() < 1e-6);
+        assert!((s_inf.fraction() - s_inf_aux.fraction()).abs() < 1e-6);
         let (exp_iter, exp_zr, exp_zi) = match id {
             FormulaId::Magnet => (86, -12.716_408_f32, 0.616_732_7_f32),
             FormulaId::Magnet2 => (89, 2.211_165_f32, 3.172_272_5_f32),
@@ -495,7 +495,7 @@ fn single_points_match_groups_at_any_iteration_limit() {
                         let one = x.map(|x| eval.evaluate_sample(x, y, check));
                         assert_eq!(one, four, "{id:?} {limit} {check} at {x:?}, {y}");
                         for s in one {
-                            assert!((0.0..1.0).contains(&s.smooth_frac), "{id:?} {limit} {s:?}");
+                            assert!(s.fraction().is_finite() && !s.is_unchecked(), "{id:?} {limit} {s:?}");
                         }
                     }
                 }
@@ -589,7 +589,7 @@ fn four_points_match_one_with_low_bailouts() {
 /// Asking for the last `z` or the distance must not change the picture.
 #[test]
 fn auxiliary_output_keeps_the_plain_samples() {
-    let bits = |s: FractalSample| (s.iter, s.smooth_frac.to_bits());
+    let bits = FractalSample::to_bits;
     let mut failures = Vec::new();
     for id in FormulaId::ALL {
         let view = id.meta().default_view;

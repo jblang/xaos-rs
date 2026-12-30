@@ -280,10 +280,12 @@ Each pixel in `ZoomEngine` is stored as an 8-byte `#[repr(C)]` value rather than
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FractalSample {
-    pub iter: u32,        // INTERIOR = u32::MAX
-    pub smooth_frac: f32, // normalized fractional escape in [0.0, 0.999999]
+    pub iter: u32,    // INTERIOR = u32::MAX
+    smooth_frac: f32, // normalized fractional escape in [0.0, 0.999999], or a mark
 }
 ```
+
+A `smooth_frac` outside `[0, 1)` marks a sample that is [still to be checked](algorithms.md#time-sliced-interior-refinement). The field is private to the palette module. Other code creates finished points with `escaped`, asks with `is_unchecked` and reads `smooth_iterations` or `fraction`, so it can't mistake a mark for a fraction.
 
 Separating integer `iter` from `smooth_frac` preserves full mantissa precision at high iteration counts where a single `f32` would collapse. `ZoomEngine` maintains `curr_samples` and `prev_samples` `Vec<FractalSample>` buffers and swaps them each frame in $O(1)$ without reallocating. It also keeps double-buffered `curr_pixels` / `prev_pixels` (`Vec<TrueColor>`) plus reusable `dirty_rows` / `dirty_cols` masks so incremental DP reuse can copy already-colored pixels on eligible frames.
 

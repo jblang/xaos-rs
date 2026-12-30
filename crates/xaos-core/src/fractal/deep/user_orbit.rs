@@ -2678,7 +2678,7 @@ mod tests {
                 let close = |a: f32, b: f32| (a - b).abs() < 1e-3 * a.abs().max(1.0);
                 let near = |a: &(FractalSample, AuxSample), b: &(FractalSample, AuxSample)| {
                     a.0.iter == b.0.iter
-                        && close(a.0.smooth_frac, b.0.smooth_frac)
+                        && close(a.0.fraction(), b.0.fraction())
                         && close(a.1.z_re, b.1.z_re)
                         && close(a.1.z_im, b.1.z_im)
                         && close(a.1.c_re, b.1.c_re)

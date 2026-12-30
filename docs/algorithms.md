@@ -221,7 +221,7 @@ Usually few pixels change, and most of them lie next to pixels that escaped befo
 2. **Edge:** interior pixels next to escaped ones, and from each that escapes on to its neighbors.
 3. **The rest:** grids of 2 and 1 pixels, with their rows in a scattered order so that no front moves over the picture. Finer points correct the previews.
 
-A pixel that is still to be checked is marked in its sample, by a `smooth_frac` outside `[0, 1)`. The marks move along with reused pixels, so the refinement continues while the view moves, and it ends when no mark is left.
+A pixel that is still to be checked is marked in its sample, by a `smooth_frac` outside `[0, 1)`. Only the palette module can read or write that field, and `is_unchecked` tells other code about the mark. The marks move along with reused pixels, so the refinement continues while the view moves, and it ends when no mark is left.
 
 During a zoom, new lines come first and the refinement gets what is left of the first `10 ms`. If there are too many lines to finish, as in chaotic places, it still gets a third of the frame's time (`REFINE_SHARE`), so black areas don't have to wait for the last line. The points are calculated in batches, which shrink as the limit rises, so that a frame ends on time.
 

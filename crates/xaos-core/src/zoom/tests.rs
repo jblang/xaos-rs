@@ -2049,7 +2049,7 @@ fn cooperative_reset_yields_and_matches_complete_samples_and_auxiliary_coloring(
         for (actual, expected) in sliced.samples().iter().zip(complete.samples()) {
             assert_eq!(actual.iter, expected.iter);
             assert!(
-                (actual.smooth_frac - expected.smooth_frac).abs() < 1e-5,
+                (actual.fraction() - expected.fraction()).abs() < 1e-5,
                 "mode {mode:?}: actual {actual:?}, expected {expected:?}"
             );
         }

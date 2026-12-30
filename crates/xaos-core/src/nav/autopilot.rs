@@ -79,7 +79,7 @@ pub struct AutopilotTileScore {
 }
 
 /// Scores every coarse tile in `samples` using escape-iteration Shannon entropy,
-/// interior/exterior boundary density, and `smooth_frac` variance.
+/// interior/exterior boundary density, and the variance of the fractions.
 ///
 /// Completely independent of the active color palette.
 pub fn score_sample_grid(
@@ -121,7 +121,7 @@ pub fn score_sample_grid(
                         hist[64] += 1;
                     } else {
                         hist[(s.iter & 63) as usize] += 1;
-                        let f = s.smooth_frac as f64;
+                        let f = s.fraction() as f64;
                         smooth_sum += f;
                         smooth_sq_sum += f * f;
                         ext_count += 1;

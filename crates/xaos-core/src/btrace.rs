@@ -194,7 +194,7 @@ impl Stripe<'_> {
             self.evaluate_and_queue(unknown[..len].iter().copied());
         }
 
-        // Fill what the boundaries enclose from left to right, with a linear `smooth_frac`
+        // Fill what the boundaries enclose from left to right, with a linear fraction
         // between equal ends, so that smooth gradients have no seams.
         let mut filled = 0;
         for y in 0..height {
@@ -227,8 +227,7 @@ impl Stripe<'_> {
                     let inv_span = 1.0 / (span.len() + 1) as f32;
                     for (k, sample) in span.iter_mut().enumerate() {
                         let t = (k + 1) as f32 * inv_span;
-                        sample.smooth_frac =
-                            left.smooth_frac + (right.smooth_frac - left.smooth_frac) * t;
+                        *sample = FractalSample::fade(left, right, t);
                     }
                 }
             }

@@ -501,14 +501,14 @@ impl<'a> SampleBufferView<'a> {
 
     /// Returns a continuous scalar height/potential at linear pixel index `idx`
     /// (`max_iterations` for interior points matching XaoS `3d.cpp`/`stereogram.cpp`,
-    /// and `iter + smooth_frac` for exterior points).
+    /// and the smooth iterations for exterior points).
     #[inline(always)]
     pub fn continuous_height(&self, idx: usize) -> f32 {
         let s = self.samples[idx];
         if s.is_interior() {
             self.max_iterations as f32
         } else {
-            s.iter as f32 + s.smooth_frac
+            s.smooth_iterations() as f32
         }
     }
 }
@@ -1898,7 +1898,7 @@ mod tests {
     #[test]
     fn emboss_blends_the_gray_heights_of_xaos() {
         let palette = TrueColorPalette::xaos_default();
-        let sample = |iter, smooth_frac| FractalSample { iter, smooth_frac };
+        let sample = FractalSample::escaped;
         let samples = [
             FractalSample::interior(),
             sample(0, 0.0),

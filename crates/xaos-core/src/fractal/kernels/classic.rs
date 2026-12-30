@@ -332,10 +332,7 @@ macro_rules! escapes_or_converges {
             if mag >= MAGNET_INF_BAILOUT {
                 let s =
                     FractalSample::exterior_smooth_ratio(iter, o.prev_mag, mag, MAGNET_INF_BAILOUT);
-                return FractalSample {
-                    iter,
-                    smooth_frac: (1.0 - s.smooth_frac).clamp(0.0, 0.999_999),
-                };
+                return FractalSample::escaped(iter, (1.0 - s.fraction()).clamp(0.0, 0.999_999));
             }
             FractalSample::exterior_discrete(iter)
         }
