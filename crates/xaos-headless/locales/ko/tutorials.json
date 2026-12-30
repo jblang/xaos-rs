@@ -10,7 +10,7 @@
   "generates an \"unzoom\" movie,": "\"축소\" 영상이 만들어지고,",
   "and this modification, a \"zoom\" movie.": "이렇게 수정하면\n\"확대\" 영상이 됩니다.",
   "You can also write completely\nnew animations and effects.": "완전히 새로운 애니메이션과 효과를\n직접 작성할 수도 있습니다.",
-  "XaoS also comes with\nmany example positions, which you\ncan open from the Examples tab.": "XaoS에는 예제 위치도 많이\n포함되어 있으며, 예제 탭에서\n열 수 있습니다.",
+  "XaoS also comes with\nmany example positions, which you\ncan open from the File menu.": "XaoS에는 예제 위치도 많이\n포함되어 있으며, 파일 메뉴에서\n열 수 있습니다.",
   "You can also open position and\nanimation files from older\nversions of XaoS.": "이전 버전의 XaoS에서 만든\n위치 파일과 애니메이션 파일도\n열 수 있습니다.",
   "The only limits are your\nimagination, and the JavaScript\ncommands described in the docs.": "한계는 여러분의 상상력과\n문서에 설명된\nJavaScript 명령뿐입니다.",
   "An introduction to fractals\n\nChapter 5-Barnsley's formula": "프랙탈 입문\n\n5장 - 반슬리의 공식",

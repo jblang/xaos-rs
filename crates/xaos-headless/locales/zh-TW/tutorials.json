@@ -10,7 +10,7 @@
   "generates an \"unzoom\" movie,": "就能產生「縮小」影片，",
   "and this modification, a \"zoom\" movie.": "而像這樣修改，則產生「放大」影片。",
   "You can also write completely\nnew animations and effects.": "您也可以撰寫全新的\n動畫與視覺效果。",
-  "XaoS also comes with\nmany example positions, which you\ncan open from the Examples tab.": "XaoS 也內建許多範例位置，\n可從「範例」分頁開啟。",
+  "XaoS also comes with\nmany example positions, which you\ncan open from the File menu.": "XaoS 也內建許多範例位置，\n可從「檔案」選單開啟。",
   "You can also open position and\nanimation files from older\nversions of XaoS.": "您也可以開啟舊版 XaoS 的\n位置檔與動畫檔。",
   "The only limits are your\nimagination, and the JavaScript\ncommands described in the docs.": "唯一的限制只有您的想像力，\n以及說明文件中介紹的\nJavaScript 命令。",
   "An introduction to fractals\n\nChapter 5-Barnsley's formula": "碎形簡介\n\n第 5 章－巴恩斯利（Barnsley）公式",

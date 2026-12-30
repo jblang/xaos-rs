@@ -10,7 +10,7 @@
   "generates an \"unzoom\" movie,": "Doit générer un zoom arrière",
   "and this modification, a \"zoom\" movie.": "Et celle-ci un zoom avant",
   "You can also write completely\nnew animations and effects.": "Vous pouvez aussi écrire des animations\nou effets complètement nouveaux",
-  "XaoS also comes with\nmany example positions, which you\ncan open from the Examples tab.": "XaoS est aussi fourni avec de\nnombreuses positions d'exemple,\nà ouvrir depuis l'onglet Exemples.",
+  "XaoS also comes with\nmany example positions, which you\ncan open from the File menu.": "XaoS est aussi fourni avec de\nnombreuses positions d'exemple,\nà ouvrir depuis le menu Fichier.",
   "You can also open position and\nanimation files from older\nversions of XaoS.": "Vous pouvez aussi ouvrir des fichiers\nde position et d'animation d'anciennes\nversions de XaoS.",
   "The only limits are your\nimagination, and the JavaScript\ncommands described in the docs.": "Les seules limites sont votre\nimagination et les commandes\nJavaScript décrites dans la\ndocumentation.",
   "An introduction to fractals\n\nChapter 5-Barnsley's formula": "Une introduction aux fractales\n\nChapitre 5 - la formule de Barnsley",
