@@ -1,7 +1,7 @@
 # Zoom refinements
 
 - **Date:** 2026-12-28
-- **Status:** Partially completed (the four reported problems are fixed on the branch `zoom-refinements`. [Checks on macOS and Windows, review findings and decisions](#open-work) remain)
+- **Status:** Partially completed (the four reported problems are fixed on the branch `zoom-refinements`. [The rest of the check on Windows, review findings and decisions](#open-work) remain)
 - **Baseline commit:** `5fba696` on `main`
 - **Scope:** How the picture behaves while zooming and after it stops: whether it responds at once, which parts get sharp first, and whether it ends up complete. The speed of the formulas themselves is in the [formula refinements](formula-refinements.md).
 
@@ -56,8 +56,8 @@ It started with a report by the co-maintainer that calculation stops before ever
 | [18. Inside colors mixed two iteration limits](#18-inside-colors-mixed-two-iteration-limits) | Fixed, confirmed by the maintainer on the Mac and on Linux |
 | [19. The frame rate of a zoom jumps](#19-the-frame-rate-of-a-zoom-jumps) | Fixed, confirmed by the maintainer on the Mac. Much better on Windows at 4K, not perfect |
 | [20. Zooms are jerky on an older Linux computer](#20-zooms-are-jerky-on-an-older-linux-computer) | Much better, not perfect, confirmed by the maintainer |
-| [21. Check the clock and the frame pacing on macOS and Windows](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) | Checked on the Mac and Windows. The preference is built and confirmed by the maintainer on Windows |
-| [22. A setting for a steady frame rate](#22-a-setting-for-a-steady-frame-rate) | Built, confirmed by the maintainer on Windows |
+| [21. Check the clock and the frame pacing on macOS and Windows](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows) | Closed. Checked on the Mac and Windows, and staying awake is a preference |
+| [22. A setting for a steady frame rate](#22-a-setting-for-a-steady-frame-rate) | Built, confirmed by the maintainer on Windows and Linux |
 
 ## Code review before merging
 
@@ -195,12 +195,12 @@ If time gets short, 1 and 5 matter most: they are the decisions about design and
 
 **Left before this plan can close:**
 
-1. **Windows:** check the wheel in both modes and its default of 3% (item 11), and one undo per zoom (item 12). The rest of the check is in [item 21](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows). Also try the two new preferences on Linux ([item 22](#22-a-setting-for-a-steady-frame-rate)).
+1. **Windows:** check the wheel in both modes and its default of 3% (item 11), and one undo per zoom (item 12). The frame pacing is [checked](#21-check-the-clock-and-the-frame-pacing-on-macos-and-windows).
 2. **Wheel settings:** the maintainer decides what replaces the temporary slider (item 11, finding 7).
 3. **Code review:** fix findings 1–6, make the mark of finding 8 explicit, and decide 7 after the check on Windows. **Order changed 2026-12-29:** the maintainer tests on Windows first. Findings 4–6 change the wheel, the frame pacing and what happens when the window loses focus, so try those there again briefly after the fixes.
 4. **The maintainer's review** of [five parts](#what-the-maintainer-reads-before-merging).
 5. **Remove dynamic resolution** ([item 8](#8-keep-or-remove-dynamic-resolution)).
-6. **Jerky zooms on the older Linux computer:** done. The maintainer finds it definitely better, not perfect ([item 20](#20-zooms-are-jerky-on-an-older-linux-computer)).
+6. **Browser build:** run `./dev web-check` and `./dev web-build`. They haven't run since the two preferences were added.
 
 **Approved by the co-maintainer, 2026-12-29:** see [item 10](#10-check-on-linux). **Checked in the browser by the maintainer, 2026-12-28:** it runs pretty well for a single thread and no worse than before, but struggles a lot in the place of item 17. Builds and measurements ran on the same computer for part of that time, so it may have looked slower than it is. That isn't a blocker. What is left there moved to the [browser plan](browser-platform.md#zooming).
 
@@ -659,7 +659,7 @@ The interface no longer missed a refresh after a new picture, so uploads fit int
 
 ### 21. Check the clock and the frame pacing on macOS and Windows
 
-**Added 2026-12-29.** The MacBook Air and the Windows computer are done. The preference of step 5 is built, and the maintainer confirmed it on Windows.
+**Added and closed 2026-12-29.** Zooms were checked on the MacBook Air and on Windows, and staying awake is a preference now.
 
 **Background:** [item 20](#20-zooms-are-jerky-on-an-older-linux-computer) made zooms steady on an older Linux computer with three changes:
 
@@ -683,12 +683,7 @@ This benchmark opens no window, needs no administrator rights and takes about 45
 - **Faster at the same clock:** something else helps, such as waking up sooner. Say so instead of calling it the clock.
 - **The clock is an estimate** from multiplications that wait for each other, on the core of the render thread. On a Mac, a low value can also mean that the thread ran on an efficiency core. For a second opinion, watch `sudo powermetrics --samplers cpu_power` on a Mac, or the speed in the Task Manager on Windows.
 
-**Step 3: watch and measure zooms in the real app.** This makes the same eight runs as on the Mac:
-
-- macOS and Linux: `python3 tools/zoom-trace/run.py`
-- Windows: `py -3 tools/zoom-trace/run.py`
-
-[run.py](../../tools/zoom-trace/run.py) builds `315919c` with [temporary code](../../tools/zoom-trace/trace.patch) in a separate worktree, `target/zoom-trace`. The first build took over 2 minutes on the Mac. Then a maximized window opens for each run, zooms into the center for 10 s, rests for 2 s, zooms out for 10 s and closes itself. All eight take about 4 minutes. Close other programs first, watch, and don't touch the computer meanwhile. Each window should be in the foreground 100% of the time.
+**Step 3: watch and measure zooms in the real app.** A script built `315919c` with temporary code. For each run, a maximized window zoomed into the center for 10 s, rested for 2 s, zoomed out for 10 s and closed itself. The script and its patch are deleted now. They are in `tools/zoom-trace` at `0e56e1b`, if they are needed again.
 
 | Name | Place | Order of the runs |
 | --- | --- | --- |
@@ -696,15 +691,9 @@ This benchmark opens no window, needs no administrator rights and takes about 45
 | `item19` | `-0.7362420518579317 -0.1672820629293146 0.05` | Stays awake, sleeps |
 | `item17`, which is hard | `-0.302798506076897 0.6220923188388028 0.05` | Sleeps, stays awake, stays awake, sleeps |
 
-Add a name to run only that place, for example to repeat one that varies. At the end it prints a table for step 4. "Late" are pictures that stayed for more refreshes than the target. `clean` instead of a name removes the worktree.
+"Late" are pictures that stayed for more refreshes than the target. The maintainer watched each run, and also zoomed by hand, because the script doesn't test the mouse.
 
-**The maintainer notes** for each run whether it looked smooth and whether anything jumped or surged. Then hold the mouse button by hand in one place too, with `./dev run --goto` or `py -3 dev run --goto` and the place, because the self-driven zoom doesn't test the mouse.
-
-**Signs of a problem:** the target rises to 2 or more early in a zoom that used to stay at 60 pictures per second. After that it stays there until the size of the picture changes or a zoom starts at least a minute later. On Windows at 4K before the change, 4, 1 and 2 of about 1,090 pictures were late in the place of item 19. For a comparison by eye, `110abce` is the last commit without the change. The script can't measure that one.
-
-If the rate falls without need, print when `FramePace::display_is_late` is called. `TOO_MANY_MISSED` and `TRUST_DISPLAY_FOR` in [frame_pace.rs](../../crates/xaos-gui/src/gui/frame_pace.rs) set how easily it falls and for how long.
-
-When this item is closed, delete `tools/zoom-trace`.
+**If the rate falls without need,** print when `FramePace::display_is_late` is called. `TOO_MANY_MISSED` and `TRUST_DISPLAY_FOR` in [frame_pace.rs](../../crates/xaos-gui/src/gui/frame_pace.rs) set how easily it falls and for how long.
 
 **Step 4: record the results** in this table, with the date and commit, and what the maintainer saw in step 3. Put the table from the script and the computer from step 1 below it, as for the MacBook Air.
 
@@ -766,6 +755,7 @@ When this item is closed, delete `tools/zoom-trace`.
 - It is saved as `stay_awake` in `config.toml`, not in scenes, links or undo, because it describes the computer and not the picture.
 - A change takes effect in the next frame. With fewer than 4 threads, the checkbox is disabled.
 - `./dev bench clock` still compares both ways, whatever the setting is.
+- **Tried by the maintainer on the Linux computer, 2026-12-29,** both ways at 1×: zooms may have been slightly better with it, but not enough to be sure. It stays for now, because it does no harm. The gain measured in [item 20](#20-zooms-are-jerky-on-an-older-linux-computer) was larger, but from before the other two changes to the frame pacing, and the drop of the clock comes and goes.
 - [Frame pacing](../architecture.md#frame-pacing) and the [user guide](../user-guide.md#bookmarks-and-preferences) describe it. It moves along when the dialog becomes a [tab](ui-refinements.md#3-settings-are-in-three-places).
 
 **Browser build:** the change touched a function that only the browser uses. `./dev web-check` passed on the MacBook Air on 2026-12-29, at `315919c`.
@@ -796,7 +786,7 @@ At 1×, the rate had fallen to 30 in the place of item 17 in all four runs, with
 
 **Tried by the maintainer on Windows, 2026-12-29:** both preferences look good.
 
-**Check (maintainer):** on the Linux computer, see whether 1/2 stays steady in the place of item 17.
+**Tried by the maintainer on the Linux computer, 2026-12-29:** zooming at 1/2, 30 pictures per second, was smooth. The place wasn't recorded.
 
 ## Zoom work in other plans
 
