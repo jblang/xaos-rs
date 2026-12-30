@@ -708,7 +708,7 @@ impl CommandRegistry {
                 Some(Shortcut::single(KeyCode::char('X'))),
                 vec![],
                 CommandCategory::File,
-                Some(InspectorTab::Examples),
+                None,
             ),
             spec(
                 "file.open",
@@ -1019,21 +1019,11 @@ impl CommandRegistry {
                 Some(InspectorTab::Filters),
             ),
             spec(
-                "inspector.tab-examples",
-                Command::FocusInspectorTab(InspectorTab::Examples),
-                "cmd-inspector-tab-examples",
-                "Show Examples Tab",
-                Some(Shortcut::primary(KeyCode::Char('6'))),
-                vec![],
-                CommandCategory::Window,
-                Some(InspectorTab::Examples),
-            ),
-            spec(
                 "inspector.tab-bookmarks",
                 Command::FocusInspectorTab(InspectorTab::Bookmarks),
                 "cmd-inspector-tab-bookmarks",
                 "Show Bookmarks Tab",
-                Some(Shortcut::primary(KeyCode::Char('7'))),
+                Some(Shortcut::primary(KeyCode::Char('6'))),
                 vec![],
                 CommandCategory::Window,
                 Some(InspectorTab::Bookmarks),
@@ -1043,7 +1033,7 @@ impl CommandRegistry {
                 Command::FocusInspectorTab(InspectorTab::Render),
                 "cmd-inspector-tab-render",
                 "Show Render Tab",
-                Some(Shortcut::primary(KeyCode::Char('8'))),
+                Some(Shortcut::primary(KeyCode::Char('7'))),
                 vec![],
                 CommandCategory::Window,
                 Some(InspectorTab::Render),
@@ -1054,7 +1044,7 @@ impl CommandRegistry {
                 "cmd-inspector-tab-settings",
                 "Show Settings Tab",
                 Some(Shortcut::primary(KeyCode::Comma)),
-                vec![Shortcut::primary(KeyCode::Char('9'))],
+                vec![Shortcut::primary(KeyCode::Char('8'))],
                 CommandCategory::Window,
                 Some(InspectorTab::Settings),
             ),
@@ -1700,13 +1690,20 @@ impl CommandRegistry {
             (KeyMenu::OutsideColoring, "outside", "Outside Coloring", 'C'),
             (KeyMenu::InsideColoring, "inside", "Inside Coloring", 'I'),
             (KeyMenu::Plane, "plane", "Complex Plane", 'N'),
+            // Shift, because `X` opens one of them by chance.
+            (KeyMenu::Examples, "examples", "Examples", 'X'),
         ] {
+            let key = KeyCode::Char(key);
+            let shortcut = match menu {
+                KeyMenu::Examples => Shortcut::shift(key),
+                _ => Shortcut::single(key),
+            };
             reg.register_available(CommandSpec {
                 id: format!("menu.{id}"),
                 command: Command::ShowKeyMenu(menu),
                 label_key: format!("cmd-menu-{id}"),
                 default_label: format!("Menu: {name}"),
-                shortcut: Some(Shortcut::single(KeyCode::Char(key))),
+                shortcut: Some(shortcut),
                 alt_shortcuts: Vec::new(),
                 category: CommandCategory::View,
                 inspector_tab: None,
@@ -2426,7 +2423,7 @@ mod tests {
                 assert!(reg.lookup_shortcut(shortcut, false).is_none());
             }
             // The tabs keep their keys.
-            for (key, tab) in ('1'..='9').zip(InspectorTab::ALL) {
+            for (key, tab) in ('1'..='8').zip(InspectorTab::ALL) {
                 let spec = reg.lookup_shortcut(Shortcut::primary(KeyCode::Char(key)), true);
                 match spec {
                     Some(spec) => assert_eq!(spec.command, Command::FocusInspectorTab(tab)),
@@ -2503,6 +2500,9 @@ mod tests {
             // Not a key of XaoS. It must stay apart from Z and from Redo.
             let reset = reg.lookup_shortcut(Shortcut::shift(KeyCode::char('Z')), false);
             assert_eq!(reset.map(|s| &s.command), Some(&Command::ResetView));
+            let examples = reg.lookup_shortcut(Shortcut::shift(KeyCode::char('X')), false);
+            let command = Command::ShowKeyMenu(KeyMenu::Examples);
+            assert_eq!(examples.map(|s| &s.command), Some(&command));
             // Not keys of XaoS, or for a dialog there.
             for (key, command) in [
                 (

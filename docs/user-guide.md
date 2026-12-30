@@ -11,12 +11,11 @@ See the [README](../README.md) for the first launch and basic controls. Run the 
 | Position | Edit coordinates, navigate history, and configure automatic navigation. |
 | Color | Choose coloring modes and palette presets, edit gradient stops, generate seeded palettes, import/export palettes, and animate colors with live cycling. |
 | Filters | Enable rotation, antialiasing, edge detection, embossing, pseudo-3D, stereograms, motion blur, and starfield effects. |
-| Examples | Browse rendered thumbnails, filter by title or author, and load bundled example scenes. |
 | Bookmarks | Save the current position and browse saved locations as thumbnail cards. Click to load; right-click to copy the position URL or remove a bookmark. |
 | Render | Record JavaScript sessions, run scripts, render full-quality PNGs, and render animation sequences or MP4 video. |
 | Settings | Choose theme and language, how the mouse and wheel zoom, the frame rate of zooms and what is shown over the picture. See [bookmarks and settings](#bookmarks-and-settings). |
 
-The desktop interface provides nine Inspector tabs, [menus](#menus), a searchable Command Palette, fullscreen and Zen modes, and settings that are kept. Translations include 29 locales with English fallback.
+The desktop interface provides eight Inspector tabs, [menus](#menus), a searchable Command Palette, fullscreen and Zen modes, and settings that are kept. Translations include 29 locales with English fallback.
 
 ## Write your own formula
 
@@ -139,6 +138,7 @@ The GUI also accepts a position URL without `--url`. Coordinates accept decimal 
 | `M` | Switch between the parameter view and a Julia set. |
 | `J` | Toggle the live Julia Explorer. |
 | `X` | Open a random example. |
+| `Shift+X` | Browse the [examples](#menus-by-key). |
 | `B` / `T` / `W` | Toggle motion blur / continuous rotation / the pseudo-3D heightmap. |
 | `.` | Pause or resume the running script or tutorial. |
 | `O` | Toggle the orbit inspector. |
@@ -151,11 +151,11 @@ The GUI also accepts a position URL without `--url`. Coordinates accept decimal 
 | Tab | Toggle Zen Mode. |
 | F11 | Toggle fullscreen. |
 | `Cmd/Ctrl+B` | Toggle the Inspector. |
-| `Cmd/Ctrl+1` through `Cmd/Ctrl+8` | Open an Inspector tab in the order listed above. |
+| `Cmd/Ctrl+1` through `Cmd/Ctrl+7` | Open an Inspector tab in the order listed above. |
 | `Cmd/Ctrl+K` | Open the Command Palette. |
 | `Cmd/Ctrl+Shift+J` or `!` | Toggle the JS Console. |
 | `Cmd/Ctrl+/` | Show all keyboard shortcuts. |
-| `Cmd/Ctrl+,` or `Cmd/Ctrl+9` | Open the settings. |
+| `Cmd/Ctrl+,` or `Cmd/Ctrl+8` | Open the settings. |
 | `Cmd/Ctrl` with `+`, `-` or `0` | Larger, smaller or normal UI scale. In a browser, these keys zoom the whole page instead. |
 | `H`, or F1 on Windows and Linux | Open this guide in the web browser. |
 | `Cmd/Ctrl+N` | Go back to the start settings. It can be undone. In the browser GUI, use **File → New**. |
@@ -200,6 +200,8 @@ In XaoS, each number and letter chooses one formula. `1`, `6` and `8` still begi
 As in XaoS, some keys open a menu in the middle of the window, or of the part beside the Inspector if it fits there. Its rows have the keys `1` to `9`, then `0`, `A`, `B` and so on. For example, `C` `7` chooses biomorphs outside the set, and `E` `4` switches the starfield. You can also click a row, or use the arrow keys and Enter. The formulas, coloring modes and planes are cards with previews, and the key is in the corner of each. The previews use the current palette. While its colors cycle, they stay at the first color. **Browse** beside a list in the Inspector opens the same cards. Choosing a row closes the menu, and so does Esc or a click outside.
 
 A star after a name marks a user formula or a true-color mode. In the menus for coloring, **All**, **Palette** and **Truecolor** choose which modes are shown. The keys stay the same.
+
+`Shift+X` or **File → Examples** shows the bundled scenes in their own colors, with the author below the title. The buttons at the top show all of them or those of one author. There are too many for keys, so use the arrow keys, or press `/` and type a title or an author.
 
 The formula gallery also has the [categories](#formulas-by-number) and a search. Click its field or press `/` to type, and Enter to choose the first formula found. Here each number or letter chooses one formula. The order is that of the categories, not of XaoS.
 

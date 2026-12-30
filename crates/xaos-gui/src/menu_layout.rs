@@ -123,11 +123,7 @@ pub fn menus(platform: Platform) -> Vec<Menu> {
         Cmd("file.new"),
         Cmd("file.open"),
         Separator,
-        Named(
-            "inspector.tab-examples",
-            "inspector-tab-examples",
-            "Examples",
-        ),
+        Named("menu.examples", "examples-heading", "Examples"),
         Cmd("file.random-example"),
         Separator,
         Cmd("file.save-position"),

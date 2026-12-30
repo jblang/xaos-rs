@@ -32,7 +32,6 @@ pub enum InspectorTab {
     Position,
     Color,
     Filters,
-    Examples,
     Bookmarks,
     Render,
     /// Drawn by the application itself, because the settings aren't part of the session.
@@ -40,13 +39,12 @@ pub enum InspectorTab {
 }
 
 impl InspectorTab {
-    pub const ALL: [InspectorTab; 9] = [
+    pub const ALL: [InspectorTab; 8] = [
         Self::Fractal,
         Self::Calculation,
         Self::Position,
         Self::Color,
         Self::Filters,
-        Self::Examples,
         Self::Bookmarks,
         Self::Render,
         Self::Settings,
@@ -60,7 +58,6 @@ impl InspectorTab {
             Self::Position => "position",
             Self::Color => "color",
             Self::Filters => "filters",
-            Self::Examples => "examples",
             Self::Bookmarks => "bookmarks",
             Self::Render => "render",
             Self::Settings => "settings",
@@ -75,7 +72,6 @@ impl InspectorTab {
             Self::Position => "inspector-tab-position",
             Self::Color => "inspector-tab-color",
             Self::Filters => "inspector-tab-filters",
-            Self::Examples => "inspector-tab-examples",
             Self::Bookmarks => "inspector-tab-bookmarks",
             Self::Render => "inspector-tab-render",
             Self::Settings => "inspector-tab-settings",
@@ -90,7 +86,6 @@ impl InspectorTab {
             Self::Position => "Position",
             Self::Color => "Color",
             Self::Filters => "Filters",
-            Self::Examples => "Examples",
             Self::Bookmarks => "Bookmarks",
             Self::Render => "Render",
             Self::Settings => "Settings",
@@ -151,16 +146,18 @@ pub enum KeyMenu {
     OutsideColoring,
     InsideColoring,
     Plane,
+    Examples,
 }
 
 impl KeyMenu {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::File,
         Self::Filters,
         Self::Formula,
         Self::OutsideColoring,
         Self::InsideColoring,
         Self::Plane,
+        Self::Examples,
     ];
 
     /// The key and the English text of the title.
@@ -172,6 +169,7 @@ impl KeyMenu {
             Self::InsideColoring => ("color-incoloring", "Inside Coloring"),
             Self::Plane => ("formula-plane-heading", "Complex Plane"),
             Self::Formula => ("formula-gallery-heading", "Formula Gallery"),
+            Self::Examples => ("examples-heading", "Examples"),
         }
     }
 }

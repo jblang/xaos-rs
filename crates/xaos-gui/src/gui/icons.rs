@@ -77,7 +77,6 @@ pub const fn of_tab(tab: InspectorTab) -> &'static str {
         InspectorTab::Position => POSITION,
         InspectorTab::Color => PALETTE,
         InspectorTab::Filters => FILTERS,
-        InspectorTab::Examples => PHOTOS,
         InspectorTab::Bookmarks => BOOKMARK,
         InspectorTab::Render => VIDEO_CAMERA,
         InspectorTab::Settings => SETTINGS,

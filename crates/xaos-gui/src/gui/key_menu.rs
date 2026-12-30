@@ -28,10 +28,12 @@ use egui::{
 use xaos_core::filters::EdgeMode;
 use xaos_core::fractal::PlaneTransform;
 use xaos_core::nav::SessionController;
+use xaos_headless::bundled_assets::BUNDLED_EXAMPLES;
 use xaos_headless::i18n::Localizer;
 
 use crate::commands::{Command, CommandRegistry};
 use crate::gui::coloring::ColoringChoice;
+use crate::gui::inspector::example_gallery::ExampleGallery;
 use crate::gui::inspector::formula_gallery::{Card, FormulaGallery};
 use crate::gui::inspector::scene_gallery::{
     text_height, thumbnail_card, thumbnail_size, ChoiceGallery, ASPECT_RATIO, CARD_SPACING,
@@ -52,6 +54,8 @@ enum Action {
     Formula(Box<Card>),
     Edge(EdgeMode),
     Coloring(ColoringChoice),
+    /// A bundled example, by position.
+    Example(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -69,7 +73,7 @@ impl Action {
         match self {
             Self::Run(Command::SetPlane(plane)) => session.set_plane(*plane),
             Self::Coloring(choice) => choice.choose(session),
-            Self::Run(_) | Self::Edge(_) | Self::Formula(_) => {}
+            Self::Run(_) | Self::Edge(_) | Self::Formula(_) | Self::Example(_) => {}
         }
     }
 }
@@ -190,7 +194,7 @@ impl KeyMenu {
 
     /// Whether the menu has a search field.
     fn has_search(self) -> bool {
-        self == KeyMenu::Formula
+        matches!(self, KeyMenu::Formula | KeyMenu::Examples)
     }
 
     /// Whether the choices are the coloring modes of one side.
@@ -229,8 +233,8 @@ impl KeyMenu {
             })
         };
         let mut rows: Vec<Row> = match self {
-            // The gallery has them.
-            Self::Formula => Vec::new(),
+            // Their galleries have them.
+            Self::Formula | Self::Examples => Vec::new(),
             KeyMenu::File => [
                 command("file.new", None),
                 command("file.open", None),
@@ -353,6 +357,9 @@ fn draw_key(ui: &egui::Ui, card: &Response, key: char) {
 pub struct KeyMenuPopup {
     page: Option<KeyMenu>,
     formulas: FormulaGallery,
+    examples: ExampleGallery,
+    /// The example that was chosen, until the application takes it.
+    chosen_example: Option<usize>,
     /// Shows only the coloring modes with true color, or only the others.
     true_color: Option<bool>,
     selected: Option<usize>,
@@ -387,9 +394,15 @@ impl KeyMenuPopup {
             }
         });
         self.formulas.reset();
+        self.examples.reset();
         self.true_color = None;
         self.go_to(menu);
         self.just_opened = true;
+    }
+
+    /// The example that was chosen in this frame, by position.
+    pub fn take_example(&mut self) -> Option<usize> {
+        self.chosen_example.take()
     }
 
     pub fn close(&mut self) {
@@ -433,6 +446,19 @@ impl KeyMenuPopup {
         session: &SessionController,
         state: &MenuState,
     ) -> (Vec<Row>, usize) {
+        if page == KeyMenu::Examples {
+            let enabled = item_state(&Command::OpenRandomExample, session, state).enabled;
+            // There are too many for keys.
+            let row = |index: usize| Row {
+                key: None,
+                label: BUNDLED_EXAMPLES[index].title.to_string(),
+                checked: false,
+                enabled,
+                action: Action::Example(index),
+            };
+            let rows = self.examples.matches().map(row).collect();
+            return (rows, BUNDLED_EXAMPLES.len());
+        }
         if page != KeyMenu::Formula {
             let mut rows = page.rows(commands, localizer, session, state);
             let count = rows.len();
@@ -472,6 +498,7 @@ impl KeyMenuPopup {
                 session.set_filters(filters);
             }
             Action::Coloring(choice) => choice.choose(session),
+            Action::Example(index) => self.chosen_example = Some(*index),
         }
         None
     }
@@ -523,7 +550,11 @@ impl KeyMenuPopup {
                 }
                 Key::Enter => self.selected,
                 Key::Slash if page.has_search() => {
-                    self.formulas.focus_search();
+                    if page == KeyMenu::Formula {
+                        self.formulas.focus_search();
+                    } else {
+                        self.examples.focus_search();
+                    }
                     None
                 }
                 _ => char_of_key(key)
@@ -610,11 +641,16 @@ impl KeyMenuPopup {
                     let id = preview_id(page, &row.label);
                     let texture = match &row.action {
                         Action::Formula(card) => self.formulas.texture(card),
+                        Action::Example(index) => self.examples.texture(*index),
                         _ => self.previews.texture(&id),
+                    };
+                    let author = match &row.action {
+                        Action::Example(index) => Some(BUNDLED_EXAMPLES[*index].category),
+                        _ => None,
                     };
                     let card = ui
                         .add_enabled_ui(row.enabled, |ui| {
-                            thumbnail_card(ui, texture, &row.label, None, row.checked, width)
+                            thumbnail_card(ui, texture, &row.label, author, row.checked, width)
                         })
                         .inner;
                     if let Some(key) = row.key {
@@ -638,6 +674,14 @@ impl KeyMenuPopup {
                             let card = card.on_hover_text(formula.tooltip());
                             self.formulas
                                 .show_card_menu(&card, localizer, formula, session);
+                        }
+                        Action::Example(index) => {
+                            if ui.is_rect_visible(card.rect) {
+                                self.examples.request(ui.ctx(), *index, size);
+                            }
+                            // A long title doesn't fit into the card.
+                            let author = author.unwrap_or_default();
+                            card.on_hover_text(format!("{} · {author}", row.label));
                         }
                         action => {
                             let preview = |session: &mut _| action.preview(session);
@@ -673,9 +717,12 @@ impl KeyMenuPopup {
         let around = MARGIN + frame + Vec2::new(0.0, header_height);
         let window_size = ctx.content_rect().size();
         let space = card_space(free.size(), window_size, around);
-        let layout = (page.has_previews()).then(|| CardLayout::new(count, space, false));
-        if layout.is_some() && !page.has_search() {
-            self.previews.update(ctx, session);
+        let subtitle = page == KeyMenu::Examples;
+        let layout = (page.has_previews()).then(|| CardLayout::new(count, space, subtitle));
+        match page {
+            KeyMenu::Examples => self.examples.poll(ctx),
+            _ if layout.is_some() && !page.has_search() => self.previews.update(ctx, session),
+            _ => {}
         }
         let id = egui::Id::unique(("key_menu", layout.is_some()));
         // Its size in the last frame. `egui` doesn't show it in the first one, without a size.
@@ -696,7 +743,11 @@ impl KeyMenuPopup {
                 ui.vertical_centered(|ui| ui.strong(&title));
                 ui.separator();
                 if page.has_search() {
-                    let header = self.formulas.show_header(ui, localizer);
+                    let header = if page == KeyMenu::Formula {
+                        self.formulas.show_header(ui, localizer)
+                    } else {
+                        self.examples.show_header(ui, localizer)
+                    };
                     if header.changed {
                         self.selected = None;
                         ctx.request_repaint();
@@ -1026,7 +1077,7 @@ mod tests {
             let window = Vec2::new(size.0, size.1);
             for page in GALLERIES
                 .into_iter()
-                .chain([KeyMenu::Formula])
+                .chain([KeyMenu::Formula, KeyMenu::Examples])
             {
                 fixture.popup.go_to(page);
                 for _ in 0..3 {
@@ -1101,7 +1152,7 @@ mod tests {
                 let free = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(free.0, free.1));
                 for page in GALLERIES
                     .into_iter()
-                    .chain([KeyMenu::Formula])
+                    .chain([KeyMenu::Formula, KeyMenu::Examples])
                 {
                     fixture.popup.go_to(page);
                     for _ in 0..4 {
@@ -1112,7 +1163,7 @@ mod tests {
                         free.contains_rect(rect),
                         "{locale} {page:?} {free:?}: {rect:?}"
                     );
-                    let height = row_height(CARD_WIDTH, false);
+                    let height = row_height(CARD_WIDTH, page == KeyMenu::Examples);
                     let card = Vec2::new(CARD_WIDTH, height) + CARD_SPACING;
                     let left = free.size() - MARGIN - rect.size();
                     let count = fixture.count(page);
@@ -1210,6 +1261,29 @@ mod tests {
         assert_eq!(go(Some(3), Key::ArrowUp, 11), 7);
         assert_eq!(go(Some(0), Key::ArrowLeft, 11), 10);
         assert_eq!(go(Some(10), Key::ArrowRight, 11), 0);
+    }
+
+    #[test]
+    fn examples_are_chosen_by_click_arrows_or_search() {
+        let mut fixture = Fixture::new();
+        let page = KeyMenu::Examples;
+        assert_eq!(fixture.count(page), BUNDLED_EXAMPLES.len());
+        // Letters choose nothing, because there are more examples than letters.
+        fixture.choose(page, &[Key::X]);
+        assert!(fixture.popup.is_open());
+        assert_eq!(fixture.popup.take_example(), None);
+        fixture.choose(page, &[Key::ArrowRight, Key::ArrowRight, Key::Enter]);
+        assert!(!fixture.popup.is_open());
+        assert_eq!(fixture.popup.take_example(), Some(1));
+        assert_eq!(fixture.popup.take_example(), None);
+
+        fixture.choose(page, &[Key::Slash]);
+        fixture.press(Key::S, false);
+        assert!(fixture.ctx.text_edit_focused());
+        fixture.type_text("paisleypillow");
+        fixture.press(Key::Enter, false);
+        let index = fixture.popup.take_example().expect("an example");
+        assert_eq!(BUNDLED_EXAMPLES[index].id, "langston_paisleypillow");
     }
 
     #[test]

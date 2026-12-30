@@ -26,13 +26,9 @@ use xaos_core::nav::SessionController;
 use crate::gui::icons::{self, IconButton};
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
 
-/// Action emitted by the Examples and Render tabs and handled on the main app loop.
+/// Action emitted by the Render tab and handled on the main app loop.
 #[derive(Clone, Debug)]
 pub enum ScriptUiAction {
-    LoadExample {
-        title: String,
-        json: String,
-    },
     StartRecording,
     StopAndSaveRecording,
     PlayRecorded,
@@ -44,7 +40,7 @@ pub enum ScriptUiAction {
     ExportAnimation,
 }
 
-/// Shared state synchronizing the Examples and Render tabs with `XaosApp`.
+/// Shared state synchronizing the Render tab with `XaosApp`.
 #[derive(Clone, Debug, Default)]
 pub struct ScriptUiState {
     pub is_recording: bool,

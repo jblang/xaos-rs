@@ -3,7 +3,7 @@
 A Rust fractal explorer with smooth real-time zooming, 32 built-in formulas, deep zoom, visual effects, and interactive tutorials, based on [XaoS](https://github.com/xaos-project/XaoS) with some new features:
 
 - **Much deeper zooms:** Explore supported formulas down to spans around `1e-250` with arbitrary-precision coordinates, perturbation theory, and BLA acceleration.
-- **A modern exploration workspace:** An Inspector with nine tabs, a searchable Command Palette, a clickable HUD, and thumbnail galleries for formulas, examples, and bookmarks.
+- **A modern exploration workspace:** An Inspector with eight tabs, a searchable Command Palette, a clickable HUD, and thumbnail galleries for formulas, examples, and bookmarks.
 - **Advanced color palettes:** Edit gradient stops, interpolate in Oklch, generate seeded palettes, and recolor cached fractal samples live.
 - **JavaScript automation:** Write `async`/`await` animations, use an interactive console, record sessions, and save JSON scenes with exact coordinates.
 
@@ -74,7 +74,7 @@ Hold the left mouse button to zoom toward the cursor, or scroll to zoom in small
 | Space | Stop auto-zoom. |
 | `Cmd/Ctrl+Q` | Quit. |
 
-Try **Examples** in the Inspector, choose a thumbnail, press `P` to change its palette and zoom toward a detail. On desktop, press `Cmd/Ctrl+S` to save a scene and `Cmd/Ctrl+O` to reopen it. [Bookmarks and settings](docs/user-guide.md#bookmarks-and-settings) are stored separately.
+Press `Shift+X` for the examples, choose a thumbnail, press `P` to change its palette and zoom toward a detail. On desktop, press `Cmd/Ctrl+S` to save a scene and `Cmd/Ctrl+O` to reopen it. [Bookmarks and settings](docs/user-guide.md#bookmarks-and-settings) are stored separately.
 
 On desktop, open **Help → Tutorials** for a guided introduction. The `Render` tab provides scripts, session recording, full-quality PNG export and offline animation/video rendering. Drop an exported PNG back into the GUI to recover its embedded scene.
 

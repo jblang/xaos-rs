@@ -16,7 +16,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Inspector sections for Fractal, Calculation, Position, Color, Filters, Examples, Bookmarks and Export,
+//! Inspector sections for Fractal, Calculation, Position, Color, Filters, Bookmarks and Export,
 //! and the settings, which the application shows itself.
 //!
 //! Subsequent plans (02–08) plug additional sections directly into [`InspectorRegistry`].
@@ -27,7 +27,7 @@ pub mod calc_section;
 mod choice_row;
 pub mod color_editor;
 pub mod effects_stack;
-pub mod examples_section;
+pub(crate) mod example_gallery;
 pub mod export_section;
 #[cfg(feature = "export")]
 pub mod export_crop;
@@ -44,7 +44,6 @@ pub use bookmarks_section::{BookmarkPersistFn, BookmarksInspectorSection};
 pub use calc_section::CalcInspectorSection;
 pub use color_editor::{ColorEditorSection, PaletteDropHandler};
 pub use effects_stack::EffectsStackSection;
-pub use examples_section::ExamplesInspectorSection;
 pub use export_section::{ExportInspectorSection, ScriptUiAction, ScriptUiState};
 pub use formula_section::FormulaInspectorSection;
 pub use history_section::HistoryInspectorSection;
@@ -102,9 +101,10 @@ pub fn register_default_sections_with_state(
     registry.register_section(Box::new(ColorEditorSection::new()))?;
     registry.register_section(Box::new(EffectsStackSection::new()))?;
     registry.register_section(Box::new(CalcInspectorSection::new()))?;
-    registry.register_section(Box::new(ExamplesInspectorSection::new(Arc::clone(&script_ui))))?;
     #[cfg(not(target_arch = "wasm32"))]
     registry.register_section(Box::new(ExportInspectorSection::new(script_ui)))?;
+    #[cfg(target_arch = "wasm32")]
+    let _ = script_ui;
     Ok(())
 }
 
@@ -118,13 +118,12 @@ mod tests {
         let mut reg = InspectorRegistry::new();
         register_default_sections(&mut reg).expect("default sections must register cleanly");
 
-        assert_eq!(reg.len(), 9);
+        assert_eq!(reg.len(), 8);
         assert!(reg.has_sections(InspectorTab::Fractal));
         assert!(reg.has_sections(InspectorTab::Calculation));
         assert!(reg.has_sections(InspectorTab::Position));
         assert!(reg.has_sections(InspectorTab::Color));
         assert!(reg.has_sections(InspectorTab::Filters));
-        assert!(reg.has_sections(InspectorTab::Examples));
         assert!(reg.has_sections(InspectorTab::Bookmarks));
         assert!(reg.has_sections(InspectorTab::Render));
         assert_eq!(
@@ -136,7 +135,6 @@ mod tests {
                 "position.history",
                 "color.editor",
                 "effects.stack",
-                "examples.gallery",
                 "bookmarks.gallery",
                 "export.recording",
             ]

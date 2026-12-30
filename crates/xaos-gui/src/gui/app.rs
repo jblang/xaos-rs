@@ -647,11 +647,7 @@ impl XaosApp {
                 self.session.reset_zoom_speed();
             }
             UiEffect::OpenRandomExample => {
-                let index = random_example(BUNDLED_EXAMPLES.len(), self.last_example);
-                self.last_example = Some(index);
-                if let Some(example) = BUNDLED_EXAMPLES.get(index) {
-                    self.load_example(example.title, example.content);
-                }
+                self.load_example(random_example(BUNDLED_EXAMPLES.len(), self.last_example));
             }
             UiEffect::OpenCommandPalette => {
                 self.command_palette.toggle();
@@ -993,7 +989,6 @@ impl XaosApp {
         };
         for action in actions {
             match action {
-                ScriptUiAction::LoadExample { title, json } => self.load_example(&title, &json),
                 ScriptUiAction::StartRecording | ScriptUiAction::StopAndSaveRecording => {
                     self.toggle_recording();
                 }
@@ -1091,8 +1086,13 @@ impl XaosApp {
         }
     }
 
-    fn load_example(&mut self, title: &str, json: &str) {
-        match SceneFile::from_json_over(json, self.session.state()) {
+    fn load_example(&mut self, index: usize) {
+        let Some(example) = BUNDLED_EXAMPLES.get(index) else {
+            return;
+        };
+        self.last_example = Some(index);
+        let title = example.title;
+        match SceneFile::from_json_over(example.content, self.session.state()) {
             Ok(scene) => {
                 self.show_position(format!("Example: {title}"), scene.state);
                 self.show_toast(format!("Loaded '{title}'"));
@@ -1297,6 +1297,9 @@ impl XaosApp {
                     &state,
                 ) {
                     self.dispatch_command(&cmd, ctx, "Command error");
+                }
+                if let Some(index) = self.key_menu.take_example() {
+                    self.load_example(index);
                 }
                 return;
             }
@@ -2121,6 +2124,9 @@ impl XaosApp {
             free,
         ) {
             self.dispatch_command(&cmd, ctx, "Command error");
+        }
+        if let Some(index) = self.key_menu.take_example() {
+            self.load_example(index);
         }
 
         if self.show_about {
