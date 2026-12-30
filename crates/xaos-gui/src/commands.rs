@@ -30,7 +30,7 @@ use xaos_core::nav::{encode_position_url, SessionController};
 use xaos_core::palette::{InterpolationSpace, PaletteAlgorithm};
 use xaos_core::time::Instant;
 
-use crate::gui::{InspectorPart, InspectorTab};
+use crate::gui::{InspectorPart, InspectorTab, KeyMenu};
 use xaos_headless::tutorials::tutorials;
 
 const SPEED_STEP_FACTOR: f64 = 1.25;
@@ -361,6 +361,7 @@ pub enum Command {
     FocusInspectorTab(InspectorTab),
     /// Opens a tab of the Inspector at one of its parts.
     ShowInspectorPart(InspectorPart),
+    ShowKeyMenu(KeyMenu),
     OpenCommandPalette,
     ShowAbout,
     ShowShortcuts,
@@ -452,6 +453,9 @@ impl Command {
         }
         for part in InspectorPart::ALL {
             cmds.push(Self::ShowInspectorPart(part));
+        }
+        for menu in KeyMenu::ALL {
+            cmds.push(Self::ShowKeyMenu(menu));
         }
         for tutorial in tutorials() {
             cmds.push(Self::PlayTutorial(tutorial.id.to_string()));
@@ -613,6 +617,7 @@ pub enum UiEffect {
     StopScript,
     FocusInspectorTab(InspectorTab),
     ShowInspectorPart(InspectorPart),
+    ShowKeyMenu(KeyMenu),
     OpenUrl(String),
     New,
     OpenRandomExample,
@@ -1692,6 +1697,25 @@ impl CommandRegistry {
             };
             reg.register_available(item);
         }
+        for (menu, id, name, key) in [
+            (KeyMenu::File, "file", "File", 'S'),
+            (KeyMenu::Filters, "filters", "Filters", 'E'),
+            (KeyMenu::OutsideColoring, "outside", "Outside Coloring", 'C'),
+            (KeyMenu::InsideColoring, "inside", "Inside Coloring", 'F'),
+            (KeyMenu::Plane, "plane", "Complex Plane", 'I'),
+        ] {
+            reg.register_available(CommandSpec {
+                id: format!("menu.{id}"),
+                command: Command::ShowKeyMenu(menu),
+                label_key: format!("cmd-menu-{id}"),
+                default_label: format!("Menu: {name}"),
+                shortcut: Some(Shortcut::single(KeyCode::Char(key))),
+                alt_shortcuts: Vec::new(),
+                category: CommandCategory::View,
+                inspector_tab: None,
+                params: Vec::new(),
+            });
+        }
         for plane in PlaneTransform::ALL {
             let item = CommandSpec {
                 id: format!("fractal.plane-{}", plane.id()),
@@ -2121,6 +2145,7 @@ impl CommandRegistry {
             Command::StopScript => Ok(UiEffect::StopScript),
             Command::FocusInspectorTab(tab) => Ok(UiEffect::FocusInspectorTab(*tab)),
             Command::ShowInspectorPart(part) => Ok(UiEffect::ShowInspectorPart(*part)),
+            Command::ShowKeyMenu(menu) => Ok(UiEffect::ShowKeyMenu(*menu)),
             Command::OpenCommandPalette => Ok(UiEffect::OpenCommandPalette),
             Command::ShowAbout => Ok(UiEffect::ShowAbout),
             Command::ShowShortcuts => Ok(UiEffect::ShowShortcuts),
@@ -2427,6 +2452,26 @@ mod tests {
         let keys = [
             (single(KeyCode::char('A')), Command::ToggleAutopilot),
             (single(KeyCode::char('D')), Command::DefaultPalette),
+            (
+                single(KeyCode::char('S')),
+                Command::ShowKeyMenu(KeyMenu::File),
+            ),
+            (
+                single(KeyCode::char('E')),
+                Command::ShowKeyMenu(KeyMenu::Filters),
+            ),
+            (
+                single(KeyCode::char('C')),
+                Command::ShowKeyMenu(KeyMenu::OutsideColoring),
+            ),
+            (
+                single(KeyCode::char('F')),
+                Command::ShowKeyMenu(KeyMenu::InsideColoring),
+            ),
+            (
+                single(KeyCode::char('I')),
+                Command::ShowKeyMenu(KeyMenu::Plane),
+            ),
             (single(KeyCode::char('G')), Command::ToggleGrid),
             (single(KeyCode::char('H')), Command::OpenHelp),
             (single(KeyCode::char('J')), Command::ToggleJuliaExplorer),

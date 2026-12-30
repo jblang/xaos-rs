@@ -28,6 +28,8 @@ mod frame_pace;
 #[cfg(feature = "gui")]
 mod depth_notice;
 #[cfg(feature = "gui")]
+mod key_menu;
+#[cfg(feature = "gui")]
 pub mod hud;
 #[cfg(feature = "gui")]
 pub mod inspector;
@@ -62,6 +64,7 @@ pub use overlays::{
     OrbitOverlayState, OverlayRenderState, OverlaySceneOverlay, JULIA_PIP_HEADER_HEIGHT,
 };
 pub use registry::{
+    KeyMenu,
     CanvasOverlay, CanvasOverlayContext, CanvasRect, DropHandler, DropOutcome, DropRegistry,
     DroppedFile, InspectorRegistry, InspectorPart, InspectorSection, InspectorTab, InspectorUiContext,
     OverlayRegistry, RegistryError,

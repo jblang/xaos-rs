@@ -55,6 +55,7 @@ use crate::gui::inspector::settings::{
 };
 use crate::gui::inspector::{self, anchor, ScriptUiAction, ScriptUiState};
 use crate::gui::js_console::{show_playback_bar, JsConsoleDrawer, PlaybackAction};
+use crate::gui::key_menu::KeyMenuPopup;
 use crate::gui::menus::{CommandPalette, MenuBarController};
 use crate::gui::overlays::{
     julia_pip_card_rect, JuliaExplorerOverlay, JuliaOverlayState, OrbitInspectorOverlay,
@@ -224,6 +225,7 @@ pub struct XaosApp {
     playback_rotation: PlaybackRotation,
     menu_bar: MenuBarController,
     command_palette: CommandPalette,
+    key_menu: KeyMenuPopup,
     tools: CanvasTools,
     canvas_texture: Option<TextureHandle>,
     /// The last picture given to egui, for reuse.
@@ -437,6 +439,7 @@ impl XaosApp {
             playback_rotation: PlaybackRotation::default(),
             menu_bar,
             command_palette: CommandPalette::new(),
+            key_menu: KeyMenuPopup::default(),
             tools: CanvasTools::new(),
             canvas_texture: None,
             canvas_image: None,
@@ -583,6 +586,7 @@ impl XaosApp {
                 self.open_inspector(part.tab());
                 anchor::request(ctx, anchor::Target::Part(part));
             }
+            UiEffect::ShowKeyMenu(menu) => self.key_menu.open(ctx, menu),
             UiEffect::OpenUrl(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
             UiEffect::New => {
                 self.show_position("New".to_string(), SessionState::default());
@@ -1224,6 +1228,25 @@ impl XaosApp {
     }
 
     fn handle_keyboard_shortcuts(&mut self, ctx: &egui::Context) {
+        if self.key_menu.is_open() {
+            // Shortcuts such as Cmd+K leave the menu and do what they always do.
+            if ctx.input(|i| i.modifiers.command) {
+                self.key_menu.close();
+            } else {
+                let state = self.menu_state();
+                if let Some(cmd) = self.key_menu.handle_keys(
+                    ctx,
+                    &self.commands,
+                    &self.localizer,
+                    &mut self.session,
+                    &state,
+                ) {
+                    self.dispatch_command(&cmd, ctx, "Command error");
+                }
+                return;
+            }
+        }
+
         let text_input_focused = ctx.egui_wants_keyboard_input();
 
         // Consume Tab before egui uses it for widget focus traversal when no text input is focused.
@@ -1397,6 +1420,7 @@ impl XaosApp {
         let mut hud_action = None;
         let mut toast_msg = None;
         let modal_open = self.command_palette.is_open()
+            || self.key_menu.is_open()
             || self.show_about
             || self.show_shortcuts;
 
@@ -1975,6 +1999,17 @@ impl XaosApp {
             .command_palette
             .show(ctx, &self.commands, &self.localizer)
         {
+            self.dispatch_command(&cmd, ctx, "Command error");
+        }
+
+        let state = self.menu_state();
+        if let Some(cmd) = self.key_menu.show(
+            ctx,
+            &self.commands,
+            &self.localizer,
+            &mut self.session,
+            &state,
+        ) {
             self.dispatch_command(&cmd, ctx, "Command error");
         }
 

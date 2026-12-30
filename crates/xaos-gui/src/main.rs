@@ -60,6 +60,7 @@ Controls:
   Left/Right: Iterations, or the speed of cycling or rotation while it runs
   Up/Down: Zoom speed            K: Periodicity      H: Help
   X: Random example   B/T/W: Motion blur/rotation/3D   .: Pause script
+  S/E/C/F/I: Menus for file, filters, outside, inside, plane
   [/]: Previous/next palette     Shift+Z: Reset view
   Space/Esc: Cancel auto-zoom"
     );

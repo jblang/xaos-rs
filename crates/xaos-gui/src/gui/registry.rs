@@ -142,6 +142,37 @@ impl InspectorPart {
     }
 }
 
+/// A menu that a key opens in the middle of the window, as in XaoS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KeyMenu {
+    File,
+    Filters,
+    OutsideColoring,
+    InsideColoring,
+    Plane,
+}
+
+impl KeyMenu {
+    pub const ALL: [Self; 5] = [
+        Self::File,
+        Self::Filters,
+        Self::OutsideColoring,
+        Self::InsideColoring,
+        Self::Plane,
+    ];
+
+    /// The key and the English text of the title.
+    pub const fn title(self) -> (&'static str, &'static str) {
+        match self {
+            Self::File => ("menu-file", "File"),
+            Self::Filters => ("inspector-tab-filters", "Filters"),
+            Self::OutsideColoring => ("color-outcoloring", "Outside Coloring"),
+            Self::InsideColoring => ("color-incoloring", "Inside Coloring"),
+            Self::Plane => ("formula-plane-heading", "Complex Plane"),
+        }
+    }
+}
+
 /// Errors produced when registering inspector sections, canvas overlays, or drop handlers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RegistryError {
