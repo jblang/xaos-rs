@@ -16,7 +16,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Inspector sections for Fractal, Calculation, Position, Color, Filters, Bookmarks and Export,
+//! Inspector sections for Fractal, Calculation, Position, Color, Filters, History, Bookmarks and Export,
 //! and the settings, which the application shows itself.
 //!
 //! Subsequent plans (02–08) plug additional sections directly into [`InspectorRegistry`].
@@ -124,6 +124,7 @@ mod tests {
         assert!(reg.has_sections(InspectorTab::Position));
         assert!(reg.has_sections(InspectorTab::Color));
         assert!(reg.has_sections(InspectorTab::Filters));
+        assert!(reg.has_sections(InspectorTab::History));
         assert!(reg.has_sections(InspectorTab::Bookmarks));
         assert!(reg.has_sections(InspectorTab::Render));
         assert_eq!(
@@ -132,9 +133,9 @@ mod tests {
                 "fractal.formula",
                 "calc.quality",
                 "view.coordinates",
-                "position.history",
                 "color.editor",
                 "effects.stack",
+                "history.list",
                 "bookmarks.gallery",
                 "export.recording",
             ]

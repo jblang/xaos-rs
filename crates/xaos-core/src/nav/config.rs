@@ -327,6 +327,8 @@ pub struct UserConfig {
     pub transparency: u32,
     /// Whether the Inspector lies over the picture. Otherwise the picture makes room for it.
     pub transparent_inspector: bool,
+    /// Whether the undo history shows a picture of each step.
+    pub history_previews: bool,
     /// The scale of the GUI in percent.
     pub ui_scale: u32,
     pub bookmarks: Vec<Bookmark>,
@@ -351,6 +353,7 @@ impl Default for UserConfig {
             hide_messages: false,
             transparency: 25,
             transparent_inspector: true,
+            history_previews: false,
             ui_scale: 100,
             bookmarks: Self::default_bookmarks(),
             formulas: SavedFormula::examples(),
@@ -477,6 +480,8 @@ impl UserConfig {
         out.push_str(&format!("transparency = {transparency}\n"));
         let transparent = self.transparent_inspector;
         out.push_str(&format!("transparent_inspector = {transparent}\n"));
+        let previews = self.history_previews;
+        out.push_str(&format!("history_previews = {previews}\n"));
         let ui_scale = Self::valid_ui_scale(self.ui_scale.into());
         out.push_str(&format!("ui_scale = {ui_scale}\n"));
         out.push_str(&format!("show_grid = {}\n", self.show_grid));
@@ -655,6 +660,7 @@ impl UserConfig {
                     "transparent_inspector" => {
                         cfg.transparent_inspector = parse_bool(val, lineno)?;
                     }
+                    "history_previews" => cfg.history_previews = parse_bool(val, lineno)?,
                     "show_grid" => cfg.show_grid = parse_bool(val, lineno)?,
                     "hide_messages" => cfg.hide_messages = parse_bool(val, lineno)?,
                     _ => {}
@@ -980,6 +986,7 @@ mod tests {
             show_hud: false,
             transparency: 40,
             transparent_inspector: false,
+            history_previews: true,
             ui_scale: 130,
             show_grid: true,
             hide_messages: true,

@@ -1019,11 +1019,21 @@ impl CommandRegistry {
                 Some(InspectorTab::Filters),
             ),
             spec(
+                "inspector.tab-history",
+                Command::FocusInspectorTab(InspectorTab::History),
+                "cmd-inspector-tab-history",
+                "Show History Tab",
+                Some(Shortcut::primary(KeyCode::Char('6'))),
+                vec![],
+                CommandCategory::Window,
+                Some(InspectorTab::History),
+            ),
+            spec(
                 "inspector.tab-bookmarks",
                 Command::FocusInspectorTab(InspectorTab::Bookmarks),
                 "cmd-inspector-tab-bookmarks",
                 "Show Bookmarks Tab",
-                Some(Shortcut::primary(KeyCode::Char('6'))),
+                Some(Shortcut::primary(KeyCode::Char('7'))),
                 vec![],
                 CommandCategory::Window,
                 Some(InspectorTab::Bookmarks),
@@ -1033,7 +1043,7 @@ impl CommandRegistry {
                 Command::FocusInspectorTab(InspectorTab::Render),
                 "cmd-inspector-tab-render",
                 "Show Render Tab",
-                Some(Shortcut::primary(KeyCode::Char('7'))),
+                Some(Shortcut::primary(KeyCode::Char('8'))),
                 vec![],
                 CommandCategory::Window,
                 Some(InspectorTab::Render),
@@ -1044,19 +1054,9 @@ impl CommandRegistry {
                 "cmd-inspector-tab-settings",
                 "Show Settings Tab",
                 Some(Shortcut::primary(KeyCode::Comma)),
-                vec![Shortcut::primary(KeyCode::Char('8'))],
+                vec![Shortcut::primary(KeyCode::Char('9'))],
                 CommandCategory::Window,
                 Some(InspectorTab::Settings),
-            ),
-            spec(
-                "edit.show-history",
-                Command::ShowInspectorPart(InspectorPart::History),
-                "history-heading",
-                "Undo / Redo History",
-                None,
-                vec![],
-                CommandCategory::Edit,
-                Some(InspectorPart::History.tab()),
             ),
             spec(
                 "fractal.show-user-formula",
@@ -2423,7 +2423,7 @@ mod tests {
                 assert!(reg.lookup_shortcut(shortcut, false).is_none());
             }
             // The tabs keep their keys.
-            for (key, tab) in ('1'..='8').zip(InspectorTab::ALL) {
+            for (key, tab) in ('1'..='9').zip(InspectorTab::ALL) {
                 let spec = reg.lookup_shortcut(Shortcut::primary(KeyCode::Char(key)), true);
                 match spec {
                     Some(spec) => assert_eq!(spec.command, Command::FocusInspectorTab(tab)),

@@ -247,7 +247,7 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | [gui/inspector/calc_section.rs](../crates/xaos-gui/src/gui/inspector/calc_section.rs) | Iteration limits, bailout, periodicity, solid guessing, forced perturbation, telemetry and recalculation. |
 | [gui/inspector/color_editor.rs](../crates/xaos-gui/src/gui/inspector/color_editor.rs) | Palette presets, procedural generators, gradient stop editor, cycling, `.pal`/`.toml` I/O, coloring modes. |
 | [gui/inspector/effects_stack.rs](../crates/xaos-gui/src/gui/inspector/effects_stack.rs) | All filter controls, including rotation and antialiasing. |
-| [gui/inspector/history_section.rs](../crates/xaos-gui/src/gui/inspector/history_section.rs) | Undo/redo history list in the Position tab. |
+| [gui/inspector/history_section.rs](../crates/xaos-gui/src/gui/inspector/history_section.rs) | Undo/redo history list in the History tab. |
 | [gui/inspector/bookmarks_section.rs](../crates/xaos-gui/src/gui/inspector/bookmarks_section.rs) | Saved-location thumbnail gallery, bookmark persistence, and position URL sharing. |
 | [gui/inspector/scene_gallery.rs](../crates/xaos-gui/src/gui/inspector/scene_gallery.rs) | The cards of all galleries, thumbnails of scenes from a background `RenderWorker`, and `ChoiceGallery`, which shows the active formula with each plane or coloring mode. |
 | [gui/inspector/example_gallery.rs](../crates/xaos-gui/src/gui/inspector/example_gallery.rs) | The bundled scenes in their popup menu, with a search. |
@@ -499,7 +499,7 @@ Kernels that return orbit state or distance estimates are separate functions, in
 - **Commands (`commands.rs`):** The `CommandRegistry` supplies labels, shortcuts and dispatch across native `muda` menus on macOS, the egui menu bar elsewhere, keyboard handlers, and the `Cmd/Ctrl+K` command palette. Printable keys, with or without Shift, don't trigger commands while a text input has focus.
 - **Menus (`menu_layout.rs`):** `menus` lists the menus of a platform as command IDs, and `item_state` says whether an item is enabled or checked. The native menu and the drawn one use both, so they can't differ. The native one is updated at the end of each frame.
 - **Extension registries (`gui/registry.rs`):**
-  - `InspectorRegistry`: Registers eight sections across seven desktop tabs. WASM omits Export. The application draws the eighth tab, `Settings`, itself, because settings aren't part of the session.
+  - `InspectorRegistry`: Registers eight sections across eight desktop tabs. WASM omits Export. The application draws the ninth tab, `Settings`, itself, because settings aren't part of the session.
   - `OverlayRegistry`: Pluggable `CanvasOverlay` painters over the fractal canvas.
   - `DropRegistry`: Routes `.pal` / `.toml` files to `PaletteDropHandler`. `XaosApp::dispatch_dropped_file` first opens positions, scripts and exported PNGs with `FractalFile` in [files.rs](../crates/xaos-headless/src/files.rs), which the command line uses too.
 - **Localization (`i18n/mod.rs`):** Loads Fluent (`main.ftl`) bundles for 29 locales, detects the system locale and falls back to `en-US`, then to the English text at the call site. Without the `i18n` feature, a stub returns that call-site text. Changing the locale at runtime rebuilds the native macOS menu. Some toast messages are [still English-only](plans/loose-ends.md#6-some-messages-are-english-only). See [how to add text or a locale](development.md#add-interface-text-or-a-locale).

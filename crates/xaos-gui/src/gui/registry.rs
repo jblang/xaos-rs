@@ -32,6 +32,7 @@ pub enum InspectorTab {
     Position,
     Color,
     Filters,
+    History,
     Bookmarks,
     Render,
     /// Drawn by the application itself, because the settings aren't part of the session.
@@ -39,12 +40,13 @@ pub enum InspectorTab {
 }
 
 impl InspectorTab {
-    pub const ALL: [InspectorTab; 8] = [
+    pub const ALL: [InspectorTab; 9] = [
         Self::Fractal,
         Self::Calculation,
         Self::Position,
         Self::Color,
         Self::Filters,
+        Self::History,
         Self::Bookmarks,
         Self::Render,
         Self::Settings,
@@ -58,6 +60,7 @@ impl InspectorTab {
             Self::Position => "position",
             Self::Color => "color",
             Self::Filters => "filters",
+            Self::History => "history",
             Self::Bookmarks => "bookmarks",
             Self::Render => "render",
             Self::Settings => "settings",
@@ -72,6 +75,7 @@ impl InspectorTab {
             Self::Position => "inspector-tab-position",
             Self::Color => "inspector-tab-color",
             Self::Filters => "inspector-tab-filters",
+            Self::History => "inspector-tab-history",
             Self::Bookmarks => "inspector-tab-bookmarks",
             Self::Render => "inspector-tab-render",
             Self::Settings => "inspector-tab-settings",
@@ -86,6 +90,7 @@ impl InspectorTab {
             Self::Position => "Position",
             Self::Color => "Color",
             Self::Filters => "Filters",
+            Self::History => "History",
             Self::Bookmarks => "Bookmarks",
             Self::Render => "Render",
             Self::Settings => "Settings",
@@ -96,7 +101,6 @@ impl InspectorTab {
 /// A part of an Inspector tab that a menu item can open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InspectorPart {
-    History,
     UserFormula,
     Plane,
     InitialValue,
@@ -110,8 +114,7 @@ pub enum InspectorPart {
 }
 
 impl InspectorPart {
-    pub const ALL: [InspectorPart; 11] = [
-        Self::History,
+    pub const ALL: [InspectorPart; 10] = [
         Self::UserFormula,
         Self::Plane,
         Self::InitialValue,
@@ -126,7 +129,6 @@ impl InspectorPart {
 
     pub const fn tab(self) -> InspectorTab {
         match self {
-            Self::History => InspectorTab::Position,
             Self::UserFormula | Self::Plane | Self::InitialValue => InspectorTab::Fractal,
             Self::OutsideColoring | Self::InsideColoring => InspectorTab::Color,
             Self::Iterations | Self::Bailout | Self::SolidGuessing | Self::Periodicity => {
@@ -203,6 +205,8 @@ pub struct InspectorUiContext<'a> {
     pub localizer: &'a Localizer,
     /// A section sets it to open a menu.
     pub open_menu: Option<KeyMenu>,
+    /// The setting of that name, which the history changes.
+    pub history_previews: bool,
     #[cfg(feature = "gui")]
     pub ui: Option<&'a mut egui::Ui>,
 }
@@ -215,6 +219,7 @@ impl<'a> InspectorUiContext<'a> {
             locale: localizer.active_locale(),
             localizer,
             open_menu: None,
+            history_previews: false,
             #[cfg(feature = "gui")]
             ui: None,
         }
@@ -232,6 +237,7 @@ impl<'a> InspectorUiContext<'a> {
             locale: localizer.active_locale(),
             localizer,
             open_menu: None,
+            history_previews: false,
             ui: Some(ui),
         }
     }

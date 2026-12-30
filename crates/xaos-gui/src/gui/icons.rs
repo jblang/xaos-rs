@@ -39,6 +39,7 @@ pub const ENGINE: &str = "\u{e322}"; // memory
 pub const FILTERS: &str = "\u{e663}"; // auto_fix_high
 pub const FRACTAL: &str = "\u{f866}"; // function
 pub const GO: &str = "\u{e5c8}"; // arrow_forward
+pub const HISTORY: &str = "\u{e8b3}";
 pub const IMAGE: &str = "\u{e3f4}";
 pub const ITERATIONS: &str = "\u{e040}"; // repeat
 pub const LOCK: &str = "\u{e899}";
@@ -77,6 +78,7 @@ pub const fn of_tab(tab: InspectorTab) -> &'static str {
         InspectorTab::Position => POSITION,
         InspectorTab::Color => PALETTE,
         InspectorTab::Filters => FILTERS,
+        InspectorTab::History => HISTORY,
         InspectorTab::Bookmarks => BOOKMARK,
         InspectorTab::Render => VIDEO_CAMERA,
         InspectorTab::Settings => SETTINGS,

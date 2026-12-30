@@ -144,7 +144,7 @@ pub fn menus(platform: Platform) -> Vec<Menu> {
         vec![
             Cmd("edit.undo"),
             Cmd("edit.redo"),
-            Cmd("edit.show-history"),
+            Named("inspector.tab-history", "inspector-tab-history", "History"),
             Separator,
             Cmd("edit.copy-coords"),
             Cmd("edit.paste-coords"),

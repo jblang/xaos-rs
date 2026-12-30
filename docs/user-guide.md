@@ -8,14 +8,15 @@ See the [README](../README.md) for the first launch and basic controls. Run the 
 | --- | --- |
 | Fractal | Choose among [32 formulas](formulas.md) or [write your own](#write-your-own-formula), switch between parameter and Julia views, select a complex-plane transform, and inspect orbits. Use the live Julia Explorer in picture-in-picture or split view. |
 | Calculation | Adjust iterations, bailout, periodicity, solid guessing, and perturbation settings; inspect engine telemetry. |
-| Position | Edit coordinates, navigate history, and configure automatic navigation. |
+| Position | Edit coordinates and configure automatic navigation. |
 | Color | Choose coloring modes and palette presets, edit gradient stops, generate seeded palettes, import/export palettes, and animate colors with live cycling. |
 | Filters | Enable rotation, antialiasing, edge detection, embossing, pseudo-3D, stereograms, motion blur, and starfield effects. |
+| History | Undo and redo, or click a step to go back to it. **Show previews** shows a picture of each step. |
 | Bookmarks | Save the current position and browse saved locations as thumbnail cards. Click to load; right-click to copy the position URL or remove a bookmark. |
 | Render | Record JavaScript sessions, run scripts, render full-quality PNGs, and render animation sequences or MP4 video. |
 | Settings | Choose theme and language, how the mouse and wheel zoom, the frame rate of zooms and what is shown over the picture. See [bookmarks and settings](#bookmarks-and-settings). |
 
-The desktop interface provides eight Inspector tabs, [menus](#menus), a searchable Command Palette, fullscreen and Zen modes, and settings that are kept. Translations include 29 locales with English fallback.
+The desktop interface provides nine Inspector tabs, [menus](#menus), a searchable Command Palette, fullscreen and Zen modes, and settings that are kept. Translations include 29 locales with English fallback.
 
 ## Write your own formula
 
@@ -151,11 +152,11 @@ The GUI also accepts a position URL without `--url`. Coordinates accept decimal 
 | Tab | Toggle Zen Mode. |
 | F11 | Toggle fullscreen. |
 | `Cmd/Ctrl+B` | Toggle the Inspector. |
-| `Cmd/Ctrl+1` through `Cmd/Ctrl+7` | Open an Inspector tab in the order listed above. |
+| `Cmd/Ctrl+1` through `Cmd/Ctrl+8` | Open an Inspector tab in the order listed above. |
 | `Cmd/Ctrl+K` | Open the Command Palette. |
 | `Cmd/Ctrl+Shift+J` or `!` | Toggle the JS Console. |
 | `Cmd/Ctrl+/` | Show all keyboard shortcuts. |
-| `Cmd/Ctrl+,` or `Cmd/Ctrl+8` | Open the settings. |
+| `Cmd/Ctrl+,` or `Cmd/Ctrl+9` | Open the settings. |
 | `Cmd/Ctrl` with `+`, `-` or `0` | Larger, smaller or normal UI scale. In a browser, these keys zoom the whole page instead. |
 | `H`, or F1 on Windows and Linux | Open this guide in the web browser. |
 | `Cmd/Ctrl+N` | Go back to the start settings. It can be undone. In the browser GUI, use **File → New**. |

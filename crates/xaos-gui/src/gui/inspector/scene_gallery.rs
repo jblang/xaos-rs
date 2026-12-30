@@ -179,6 +179,34 @@ pub(crate) fn thumbnail_size(ui: &egui::Ui, card_width: f32) -> [usize; 2] {
     [width as usize, (width / ASPECT_RATIO).round() as usize]
 }
 
+fn paint_background(painter: &egui::Painter, rect: Rect, selected: bool, hovered: bool) {
+    if selected || hovered {
+        let fill = if selected {
+            Color32::from_rgba_unmultiplied(64, 128, 220, 72)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 22)
+        };
+        painter.rect_filled(rect, CornerRadius::same(6), fill);
+    }
+}
+
+fn paint_thumbnail(painter: &egui::Painter, texture: Option<&TextureHandle>, thumb_rect: Rect) {
+    if let Some(texture) = texture {
+        painter.image(
+            texture.id(),
+            thumb_rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else {
+        painter.rect_filled(
+            thumb_rect,
+            CornerRadius::same(2),
+            Color32::from_rgb(24, 28, 36),
+        );
+    }
+}
+
 /// A card with a thumbnail as wide as itself, and a title and maybe a subtitle below it.
 pub(crate) fn thumbnail_card(
     ui: &mut egui::Ui,
@@ -193,29 +221,9 @@ pub(crate) fn thumbnail_card(
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
-        if selected || response.hovered() {
-            let fill = if selected {
-                Color32::from_rgba_unmultiplied(64, 128, 220, 72)
-            } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 22)
-            };
-            painter.rect_filled(rect, CornerRadius::same(6), fill);
-        }
+        paint_background(&painter, rect, selected, response.hovered());
         let thumb_rect = Rect::from_min_size(rect.min, thumb_size);
-        if let Some(texture) = texture {
-            painter.image(
-                texture.id(),
-                thumb_rect,
-                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        } else {
-            painter.rect_filled(
-                thumb_rect,
-                CornerRadius::same(2),
-                Color32::from_rgb(24, 28, 36),
-            );
-        }
+        paint_thumbnail(&painter, texture, thumb_rect);
         let title_color = if selected {
             ui.visuals().selection.stroke.color
         } else {
@@ -260,6 +268,65 @@ pub(super) fn scene_card(
         _ => format!("{title} · {subtitle}"),
     };
     response.on_hover_text(tooltip)
+}
+
+/// A scene from [`SceneThumbnails`] in a row of its own, with the text beside the thumbnail, which
+/// is `width` wide.
+pub(super) fn scene_row(
+    ui: &mut egui::Ui,
+    thumbnails: &SceneThumbnails,
+    key: &str,
+    title: &str,
+    subtitle: &str,
+    selected: bool,
+    width: f32,
+) -> Response {
+    const MARGIN: f32 = 4.0;
+    let thumb_size = Vec2::new(width, width / ASPECT_RATIO);
+    let size = Vec2::new(ui.available_width(), thumb_size.y + 2.0 * MARGIN);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
+        paint_background(&painter, rect, selected, response.hovered());
+        let thumb_rect = Rect::from_min_size(rect.min + Vec2::splat(MARGIN), thumb_size);
+        paint_thumbnail(&painter, thumbnails.texture(key), thumb_rect);
+
+        let left = thumb_rect.max.x + 2.0 * MARGIN;
+        let room = (rect.max.x - MARGIN - left).max(1.0);
+        let color = ui.visuals().text_color();
+        let title = painter.layout(
+            title.to_owned(),
+            FontId::proportional(CONTROL_SIZE),
+            if selected {
+                ui.visuals().selection.stroke.color
+            } else {
+                color
+            },
+            room,
+        );
+        let subtitle = painter.layout(
+            subtitle.to_owned(),
+            FontId::monospace(NOTE_SIZE),
+            ui.visuals().weak_text_color(),
+            room,
+        );
+        // In the middle, or from the top if a long formula doesn't fit.
+        let height = title.size().y + MARGIN + subtitle.size().y;
+        let top = (rect.center().y - height / 2.0).max(thumb_rect.min.y);
+        let below = top + title.size().y + MARGIN;
+        painter.galley(Pos2::new(left, top), title, color);
+        painter.galley(Pos2::new(left, below), subtitle, color);
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, title)
+    });
+    let tooltip = match thumbnails.textures.get(key) {
+        Some(Err(error)) => format!("{title} · {subtitle}\n{error}"),
+        _ => format!("{title} · {subtitle}"),
+    };
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tooltip)
 }
 
 /// Thumbnails of the active formula with each choice of a setting, such as the plane. They show
