@@ -729,11 +729,15 @@ impl CanvasTools {
         let wheel = self.wheel_zoom.filter(|_| !button_held);
         let zoom_in = self.zoom_in_held || wheel.is_some_and(|w| w.zoom_in);
         let zoom_out = self.zoom_out_held || wheel.is_some_and(|w| !w.zoom_in);
+        if button_held && self.wheel_rest == 0.0 {
+            self.wheel_focus = None;
+        }
         if let Some(step_time) = step_time {
             let tick = session.step_frame(
                 zoom_in,
                 zoom_out,
-                self.wheel_focus.or(focus_px),
+                // A single notch during a hold must not keep the zoom from following the mouse.
+                self.wheel_focus.filter(|_| !button_held).or(focus_px),
                 fb_w,
                 fb_h,
                 step_time,
@@ -1105,6 +1109,68 @@ mod tests {
             let start = point(&studio.2, moved);
             scroll(&mut studio, &[0], line, 1.0, 180, moved);
             assert!(distance(point(&studio.2, moved), start) < 1e-9, "follow: {follow}");
+        }
+    }
+
+    /// Runs one frame with the pointer at `at` and returns the size of the view afterwards.
+    fn frame_with(
+        (ctx, tools, session): &mut (egui::Context, CanvasTools, SessionController),
+        at: Pos2,
+        events: &[egui::Event],
+    ) -> f64 {
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let overlay_ctx = CanvasOverlayContext::headless(
+            CanvasRect::new(0.0, 0.0, 800.0, 600.0), (800, 600), 1.0, false, "en-US",
+        );
+        let events = [&[egui::Event::PointerMoved(at)], events].concat();
+        let input = egui::RawInput { screen_rect: Some(rect), events, ..Default::default() };
+        crate::gui::test_frame(ctx, input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let id = egui::Id::unique("held_canvas");
+                let response = ui.interact(rect, id, egui::Sense::click_and_drag());
+                tools.handle_input(
+                    ctx, rect, &response, &overlay_ctx, session, 1.0 / 60.0, false, false,
+                    Some(1.0 / 60.0),
+                );
+            });
+        });
+        session.viewport().span_x
+    }
+
+    fn press(button: egui::PointerButton, pressed: bool) -> egui::Event {
+        let modifiers = egui::Modifiers::NONE;
+        egui::Event::PointerButton { pos: POINTER, button, pressed, modifiers }
+    }
+
+    #[test]
+    fn a_held_zoom_follows_the_mouse_after_a_turn_of_the_wheel() {
+        let to = Pos2::new(700.0, 100.0);
+        let ends_at = |notch: bool, follow: bool| {
+            let mut studio = <(egui::Context, CanvasTools, SessionController)>::default();
+            studio.2.set_wheel_follow(follow);
+            // A notch that changes nothing but the place of the zoom.
+            studio.2.set_wheel_step(0.001);
+            frame_with(&mut studio, POINTER, &[]);
+            frame_with(&mut studio, POINTER, &[]);
+            frame_with(&mut studio, POINTER, &[press(egui::PointerButton::Primary, true)]);
+            let line = egui::MouseWheelUnit::Line;
+            let turn = scroll_event(line, 1.0, egui::Modifiers::NONE);
+            frame_with(&mut studio, POINTER, if notch { std::slice::from_ref(&turn) } else { &[] });
+            for _ in 0..60 {
+                frame_with(&mut studio, to, &[]);
+            }
+            // It also coasts towards the mouse.
+            frame_with(&mut studio, to, &[press(egui::PointerButton::Primary, false)]);
+            for _ in 0..60 {
+                frame_with(&mut studio, to, &[]);
+            }
+            let view = studio.2.viewport();
+            (view.center_x.to_f64(), view.center_y.to_f64())
+        };
+        for follow in [false, true] {
+            let (with, without) = (ends_at(true, follow), ends_at(false, follow));
+            let distance = (with.0 - without.0).hypot(with.1 - without.1);
+            assert!(distance < 0.02, "follow: {follow}, {with:?} {without:?}");
         }
     }
 
