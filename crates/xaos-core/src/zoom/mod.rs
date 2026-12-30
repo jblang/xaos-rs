@@ -1040,14 +1040,21 @@ impl ZoomEngine {
         self.orbit_worker.cancel_in_flight();
     }
 
-    /// Call after getting a new reference orbit. If the last frame suffered from the old one, it
-    /// is drawn again by the next frame without a budget, which may be this one.
+    /// Call when the reference orbit was replaced or isn't needed anymore. If the last frame
+    /// suffered from it, it is drawn again by the next frame without a budget, which may be this one.
     fn redraw_after_weak_orbit(&mut self) {
         if self.prev_ref_exhausted || self.prev_orbit_degraded {
             self.needs_settled_reset = true;
         }
         self.prev_ref_exhausted = false;
         self.prev_orbit_degraded = false;
+    }
+
+    /// Call when a view doesn't need a reference orbit. Nobody would collect one that is still being
+    /// calculated, so the engine would report pending work forever.
+    fn leave_perturbation(&mut self) {
+        self.orbit_worker.cancel_in_flight();
+        self.redraw_after_weak_orbit();
     }
 
     /// Keeps a finished frame for jumping back out. Only call it when the view doesn't move, because
@@ -1549,6 +1556,7 @@ impl ZoomEngine {
             stats.ref_orbit_len = self.cached_orbit.as_ref().map_or(0, |o| o.len());
             off
         } else {
+            self.leave_perturbation();
             (0.0, 0.0)
         };
         let mut keeps_old_picture = false;

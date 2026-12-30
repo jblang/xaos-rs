@@ -101,6 +101,7 @@ impl ZoomEngine {
                     .expect("nothing stops this")
             }
         } else {
+            self.leave_perturbation();
             (0.0, 0.0)
         };
         if progress.is_none() {

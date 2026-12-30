@@ -2094,6 +2094,41 @@ fn cooperative_reset_discards_partial_rows_after_view_or_formula_changes_and_can
 
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
+fn leaving_perturbation_drops_the_orbit_and_comes_to_rest() {
+    let shallow = Viewport::mandelbrot_default().complex_rect(48, 40);
+    for cooperative in [false, true] {
+        let mut engine = ZoomEngine::new(
+            48,
+            40,
+            MandelbrotConfig::default(),
+            TrueColorPalette::xaos_default(),
+        );
+        engine.set_force_perturbation(true);
+        let deep = engine.render_frame(shallow.clone(), None);
+        assert!(deep.used_perturbation);
+        let orbit = engine.cached_orbit.as_ref().unwrap().clone_without_bla();
+        // The orbit was too weak, and a better one is still on its way.
+        engine.force_perturbation = false;
+        engine.prev_ref_exhausted = true;
+        engine.prev_orbit_degraded = true;
+        engine.orbit_worker = OrbitWorker::with_ready_result(orbit);
+        for _ in 0..100 {
+            let frame = if cooperative {
+                engine.render_frame_cooperative(shallow.clone(), Duration::ZERO, None)
+            } else {
+                engine.render_frame(shallow.clone(), None)
+            };
+            assert!(!frame.used_perturbation);
+            if !engine.has_pending_work() {
+                break;
+            }
+        }
+        assert!(!engine.has_pending_work(), "cooperative: {cooperative}");
+    }
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
 fn cooperative_perturbation_pass_pins_reference_until_all_rows_finish() {
     let mut engine = ZoomEngine::new(
         48,
