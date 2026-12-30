@@ -29,7 +29,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [18](#18-saved-formulas-freeze-the-examples) | Saved formulas freeze the examples | Design | Seen in the maintainer's preferences |
 | [19](#19-the-tiled-export-tests-repeat-their-setup) | The tiled-export tests repeat their setup | Cleanup | Read in code |
 | [20](#20-a-multi-byte-palette-colour-in-a-url-panics) | A multi-byte palette colour in a URL panics | Bug | Fixed 2026-12-25 |
-| [21](#21-loading-a-url-resets-the-navigation-preferences) | Loading a URL resets the navigation preferences | Bug | Read in code, not seen in the app |
+| [21](#21-loading-a-url-resets-the-navigation-preferences) | Loading a URL resets the navigation preferences | Bug | Fixed 2026-12-29 |
 | [22](#22-the-pointer-ignores-the-pseudo-3d-tilt) | The pointer ignores the pseudo-3D tilt | Difference from XaoS | Read in code, not seen in the app |
 | [23](#23-magnets-colors-depend-on-the-iteration-limit) | Magnet's colors depend on the iteration limit | Possible bug | Thumbnail seen by the maintainer, zoom read in code |
 | [24](#24-palette-files-of-xaos-gimp-and-fractint-dont-load) | Palette files of XaoS, GIMP and Fractint don't load | Missing format | XaoS's format tried and rejected |
@@ -247,7 +247,7 @@ Two tests in [tiled.rs](../../crates/xaos-headless/src/export/tiled.rs) (lines 5
 
 **Seen in the [review of the zoom refinements](complete/zoom-refinements.md#code-review-before-merging), 2026-12-29:** turn on "Zoom follows the mouse wheel", zoom and undo. The preference is off again, while the settings file can still say that it is on. A test confirmed it.
 
-**Suggested fix:** move `NavigationSettings` out of `SessionState` into the controller. Preferences are never part of a scene. Then remove the workaround in `files.rs`.
+**Fixed 2026-12-29** with the [settings tab](ui-refinements.md#3-settings-are-in-three-places): `SessionController` keeps `NavigationSettings` beside `SessionState`, and the workaround in `files.rs` is gone. `navigation_preferences_survive_undo_and_other_positions` covers undo, bookmarks, links and scenes.
 
 ## 22. The pointer ignores the pseudo-3D tilt
 
@@ -382,7 +382,7 @@ The default speed test uses views of 800×600 pixels, and the full one adds two 
 
 `xaos-gui` has 64 tests, 15 of them for the render worker. Clicks, drags and most controls are checked by hand.
 
-**Suggested fix:** add a test with each fix or new control, as the [UI refinements](ui-refinements.md) ask, instead of catching up all at once. The number keys, the menus and the settings tab are good first candidates.
+**Suggested fix:** add a test with each fix or new control, as the [UI refinements](ui-refinements.md) ask, instead of catching up all at once. The number keys, the menus and the settings tab have tests since 2026-12-29.
 
 ## 42. The right wheel speed differs between computers
 

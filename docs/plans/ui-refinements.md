@@ -1,7 +1,7 @@
 # UI refinements
 
 - **Date:** 2026-12-29
-- **Status:** Partially completed (item 7 is done)
+- **Status:** Partially completed (everything is implemented, [manual checks remain](#what-remains))
 - **Baseline commit:** `af7eb0e` on `main`
 - **XaoS references:** `uih_registermenus` in `src/ui-hlp/menu.cpp` (number keys) and `set_formula` in `src/engine/fractal.cpp` (choosing a formula)
 - **Scope:** Small changes to the menus, shortcuts, settings and messages of the GUI. How zooming feels belongs to the zoom refinements, and translations to the [translation plan](translations.md).
@@ -12,15 +12,22 @@ Most items come from a chat on 2026-12-28 and 29 with Zoltán Kovács, the co-ma
 
 | # | Item | Kind | State |
 | --- | --- | --- | --- |
-| [1](#1-number-keys-choose-a-formula) | Number keys choose a formula | Difference from XaoS | Agreed |
-| [2](#2-choosing-the-active-formula-again-resets-it) | Choosing the active formula again resets it | Difference from XaoS | Agreed |
-| [3](#3-settings-are-in-three-places) | Settings are in three places | Design | Decided 2026-12-29 |
-| [4](#4-the-menu-layout) | The menu layout | Design | Direction decided 2026-12-29, layout proposed |
-| [5](#5-a-link-to-the-project-in-the-help-menu) | A link to the project in the Help menu | Missing feature | Agreed |
-| [6](#6-the-end-of-the-zoom-has-no-explanation) | The end of the zoom has no explanation | Missing message | Idea from this review, not discussed |
+| [1](#1-number-keys-choose-a-formula) | Number keys choose a formula, and the other keys of XaoS | Difference from XaoS | Implemented |
+| [2](#2-choosing-the-active-formula-again-resets-it) | Choosing the active formula again resets it | Difference from XaoS | Implemented |
+| [3](#3-settings-are-in-three-places) | Settings are in three places | Design | Implemented |
+| [4](#4-the-menu-layout) | The menu layout | Design | Implemented as proposed, with the changes listed there |
+| [5](#5-a-link-to-the-project-in-the-help-menu) | A link to the project in the Help menu | Missing feature | Implemented |
+| [6](#6-the-end-of-the-zoom-has-no-explanation) | The end of the zoom has no explanation | Missing message | Implemented without having been discussed |
 | [7](#7-remove-dynamic-resolution) | Remove dynamic resolution | Removal | Done 2026-12-29 |
 
-**Order:** 7 is done. Items 1, 2, 5 and most of 4 are quick and don't depend on each other. The menus don't have to wait for 3: until the settings tab exists, their item opens the dialog. The maintainer may add more ideas.
+**Checked automatically on 2026-12-29, on a Mac:** all tests of the workspace, `./dev lint`, `./dev docs`, `./dev web-check` and `./dev web-build`. The program also starts and keeps running with the native menu. Nothing was built on Windows or Linux.
+
+### What remains
+
+- The maintainer tries everything in the window: the native menu on the Mac, the drawn one on Windows and Linux, and the browser. The tests only check what can be checked without a window.
+- Speakers of the languages check the translations, which nobody has reviewed. That belongs to the [translation plan](translations.md).
+- The messages of item 6 were not discussed. If they aren't wanted, remove `depth_notice.rs` and its call in `app.rs`.
+- Menus don't open with Alt: `egui` 0.38 has no underlined letters or keys for menus. Adding them would be work of its own.
 
 ## 1. Number keys choose a formula
 
@@ -37,10 +44,52 @@ Most items come from a chat on 2026-12-28 and 29 with Zoltán Kovács, the co-ma
 | `5` | `mandel6` | `0` | `barnsley3` |
 
 - **Assign them by formula, not by position.** `FormulaId::ALL` has another order: `mandel9` is its sixth entry.
-- **Letters stay as they are.** XaoS goes on with `A`, `B` and so on for the other formulas. Here those letters have other uses.
+- **Letters stay as they are.** XaoS goes on with `A`, `B` and so on for the other formulas. Here those letters have other uses. (Changed on 2026-12-29, see [below](#the-other-keys-of-xaos).)
 - **Where:** the formula commands in `CommandRegistry::with_defaults` in [commands.rs](../../crates/xaos-gui/src/commands.rs) have `shortcut: None`. The Command Palette and the shortcut list take shortcuts from there.
 
+**Implemented 2026-12-29.** The keys, the text fields and scripts are covered by `the_formulas_have_the_keys_of_xaos`.
+
 **Done when:** a test checks all ten keys, they do nothing while a text field has the focus or a script runs, and the [controls](../user-guide.md#interactive-controls) list them.
+
+### The other keys of XaoS
+
+The maintainer decided on 2026-12-29 that all other keys of XaoS apply here too, and a day later that keys which would only show the Inspector don't. **Implemented on 2026-12-30.** `letters_and_signs_have_the_uses_of_xaos` covers the keys and `left_and_right_change_the_speed_of_what_runs` the arrows. The [controls](../user-guide.md#interactive-controls) list them. Nobody has tried them in the window yet.
+
+- `S`, `E`, `C`, `F` and `I` open a numbered menu in the middle of the window, in [key_menu.rs](../../crates/xaos-gui/src/gui/key_menu.rs). XaoS opens it at the mouse pointer. The rows keep their numbers from `buildMenu` in `src/ui/mainwindow.cpp`, without gaps: Sobel edge detection and rotation fill the places of the interlace filter and the palette emulator, and Copy Position URL that of Replay. `keys_choose_and_close` and `rows_have_the_keys_of_xaos` cover it.
+- `O` opens the rotation menu in XaoS. Here that is mostly one switch, which is in the filters menu, so `O` keeps the Orbit Inspector.
+- `B` and `X` open a dialog in XaoS. Here they could only show the Inspector, so they have other uses: `B` toggles motion blur and `X` opens a random example.
+- `T` starts and stops the continuous rotation, at first with the 10° per second of XaoS, `W` the 3D heightmap, and `.` pauses a script. XaoS doesn't use these keys. The maintainer agreed to them on 2026-12-30. `N` and `Q` are still free.
+- `!` toggles the JS Console, which replaces XaoS's command prompt.
+- `+` and `-` shift the palette by 8 steps, like the existing commands. XaoS shifts by 1.
+
+Reset View moved from `R` to Shift+`Z`, for resetting the zoom, which the maintainer chose on 2026-12-30. Smooth coloring lost `S` and is `C` `0` now. Next Complex Plane lost `I`, which lists all planes. Dump Center Coordinates lost `D` and has no key now, as `Cmd/Ctrl+Shift+C` copies the coordinates.
+
+The maintainer chose `[` and `]` for the previous and next palette on 2026-12-30, instead of Shift+`P` for the next one. XaoS has neither command.
+
+Zen Mode keeps Tab, and Redo its standard keys. They only lost `F` and Shift+`U`.
+
+### The Inspector floats
+
+**Implemented 2026-12-30,** at the maintainer's request. The Inspector no longer takes its space from the picture, but lies over it, and the picture shows through it and through the menus by key. One setting, `transparency`, applies to everything over the picture: the Inspector, the JS Console, windows, menus, tooltips, the HUD, the playback bar, messages, subtitles and the badges of the tools. `surface_fill` in [theme.rs](../../crates/xaos-gui/src/gui/theme.rs) gives the fill, and the theme uses it for windows and menus. The maintainer chose 25 % as the default. The menus and dialogs that XaoS drew itself until 3.7 had 50 %: `uih_darkrectangle` in `src/ui-hlp/wstack.c` halved every pixel below them.
+
+- What has to stay visible uses `CanvasOverlayContext::free_rect`, the part of the canvas that the Inspector doesn't cover: the HUD, the Julia preview, the orbit label, the playback bar, messages and subtitles.
+- In the split view, the Inspector covers a part of the Julia pane, which becomes narrower. The picture gives way only if less than 220 points of the pane are left.
+- Turning off the setting `transparent_inspector` (**Transparent inspector**, on by default) brings back an Inspector beside the picture. It is opaque then, because nothing lies behind it. `canvas_area` in [app.rs](../../crates/xaos-gui/src/gui/app.rs) decides the size, and `the_picture_makes_room_for_the_inspector_only_if_told_to` checks it.
+- The JS Console floats too, at the bottom. The Inspector ends above it.
+- The menu bar inside the window, on Windows, Linux and in the browser, stays opaque, because it has its own strip and nothing lies behind it.
+- It opens 370 points wide instead of 300. The names of the tabs then take two lines, except in Armenian, Russian, Serbian and Ukrainian, where they take three (`the_tabs_take_two_lines_in_the_inspector_as_it_opens`). The Color tab fits in every language, for which 320 would do. Before, the row with **Interior** and **Density** in the gradient editor needed 346 points in English and 397 in Dutch, whatever the number of stops. **Density** now has its own line, and three rows of small buttons wrap. `the_color_tab_fits_into_the_inspector_as_it_opens` checks all languages.
+
+### UI scale
+
+**Implemented 2026-12-30,** at the maintainer's request. The setting `ui_scale`, from 75 to 200 %, scales the whole GUI with egui's zoom factor. Scaling only the fonts would have missed the many sizes that are fixed in the code.
+
+- `UiScale` in [settings.rs](../../crates/xaos-gui/src/gui/inspector/settings.rs) applies the slider on release, because it would otherwise move away under the mouse.
+- egui already changed the scale on Cmd/Ctrl with `+`, `-` and `0`, but nothing saved it. The setting now follows these keys.
+- The playback bar did scale, but its text was smaller than the rest. It now has the size of the HUD's.
+- Long subtitles shrink to the width of the picture.
+- The picture keeps its resolution, also in the browser, and a trackpad zooms as fast as before.
+- `the_ui_scale_follows_the_slider_on_release_and_the_keys_at_once` checks the slider and the keys. Nobody has looked at the sizes in the window yet.
+- `the_inspector_covers_the_canvas_without_moving_it` checks the size of the canvas, and that it doesn't react under the Inspector. Nobody has looked at it in the window yet.
 
 ## 2. Choosing the active formula again resets it
 
@@ -49,6 +98,8 @@ Most items come from a chat on 2026-12-28 and 29 with Zoltán Kovács, the co-ma
 **Cause:** `show_cards` in [formula_section.rs](../../crates/xaos-gui/src/gui/inspector/formula_section.rs) ignores a click on a selected card. `SessionController::set_formula` itself has no such check, so the Command Palette already resets the view.
 
 **Change:** remove the check for all three kinds of cards. A built-in or unsaved formula gets its default view, and a saved one gets the view, mode and bailout it was saved with. The reset is one undo step, so a click by mistake loses nothing. `R` keeps working too.
+
+**Implemented 2026-12-29.** A click at the start view adds no undo step. A change that wasn't in the history yet, such as another bailout, becomes a step of its own, so the undo brings it back too. `clicking_the_active_card_goes_back_to_its_start_view` clicks both kinds of cards.
 
 **Check first:** a second click on a formula that is already at its start view should not add an undo step.
 
@@ -69,17 +120,25 @@ They also save differently. The pickers in the Inspector header save at once, wh
 
 **Decided by the maintainer:** the preferences become a tab of the Inspector, and every change is saved at once.
 
-1. Add a `Settings` tab with the content of [settings.rs](../../crates/xaos-gui/src/gui/inspector/settings.rs) and remove the dialog. `Cmd/Ctrl+,` and the menu open the tab, also if the Inspector is closed.
+1. Add a `Settings` tab with the content of [prefs_dialog.rs](../../crates/xaos-gui/src/gui/inspector/settings.rs) and remove the dialog. `Cmd/Ctrl+,` and the menu open the tab, also if the Inspector is closed.
 2. Remove the theme and language pickers from the Inspector header, and the **Save Preferences** button.
 3. Save after a slider is released, not on every step of it. If saving fails, show the message once, not for every change.
 4. Keep a **Reset to Defaults** button. It now takes effect at once, so it asks first. As today, it keeps bookmarks and saved formulas.
 5. Keep the switches for the HUD, grid and messages in the View menu too. They are commands with shortcuts, which people also use while exploring. Decide whether these switches save as well. Today only the dialog does.
 
+**Implemented 2026-12-29.** Details that the list left open:
+
+- The switches in the View menu save as well.
+- A failure to save is shown once, until saving works again. The program tries again with the next change and when it closes.
+- The tabs still wrap into several rows. A test checks that the longest name fits into the narrowest Inspector in every language.
+- Without a saved language, a reset goes back to the language of the system.
+- Loose end 21 is fixed, so links, bookmarks and undo leave the settings alone.
+
 **Check:** nine tabs have to fit at the smallest width of the Inspector, also in long languages.
 
 **Wait for:** the branch `zoom-refinements`, which adds the wheel settings to the dialog. What replaces their slider is [loose end 42](loose-ends.md#42-the-right-wheel-speed-differs-between-computers). The [navigation preferences](loose-ends.md#21-loading-a-url-resets-the-navigation-preferences) that reset when a link is opened are best fixed first, or the tab would show values that aren't saved.
 
-**Done when:** each setting has one home besides its command, a changed setting survives a restart on the desktop, and the [user guide](../user-guide.md#bookmarks-and-preferences) describes the tab. In the browser, settings still last only for the session.
+**Done when:** each setting has one home besides its command, a changed setting survives a restart on the desktop, and the [user guide](../user-guide.md#bookmarks-and-settings) describes the tab. In the browser, settings still last only for the session.
 
 ## 4. The menu layout
 
@@ -122,10 +181,20 @@ Microsoft's [page on menus](https://learn.microsoft.com/en-us/windows/win32/uxgu
 | Calculation | *Iterations*, *Bailout*, *Solid Guessing*, *Periodicity*, Recalculate, Interrupt |
 | Filters | A switch for each filter, *Rotation*, *Filter Settings*, Turn Off All |
 | Tools (Windows and Linux) | Command Palette, JS Console, Pause and Stop Script, Settings |
-| Window (Mac) | Minimize, Zoom, Command Palette, JS Console, Bring All to Front |
+| Window (Mac) | Minimize, Zoom, Command Palette, JS Console |
 | Help | xaos-rs Help, Tutorials, Frequently Asked Questions, Keyboard Shortcuts, xaos-rs on GitHub, About (not on the Mac) |
 
 Pause and Stop Script need a place on the Mac too, perhaps in View as today.
+
+**Implemented 2026-12-29,** as in the table, except:
+
+- An item is called what the heading in the Inspector is called, such as "Formula Gallery" for *Formula* and "Complex Plane" for *Plane*. The headings became "Initial Value (z₀)", "Outside Coloring" and "Inside Coloring" in English.
+- "Color Cycling" is "Palette Cycling", like the other labels of it.
+- "Show or Hide Inspector" is a switch called "Inspector" with a checkmark.
+- Pause and Stop Script are in View on the Mac.
+- On the Mac, the system adds a search field to Help.
+- "Bring All to Front" is left out, as it does nothing with one window. The system also added items for window tabs to Window. The program now turns window tabs off, and the maintainer confirmed on 2026-12-29 that those items are gone. The system's "Remove Window from Set" did nothing either when the maintainer tried it. Window is therefore no longer registered as the system's Window menu. That should keep the item out, along with the system's items for arranging windows, such as Fill and Center; it has yet to be confirmed.
+- `Cmd/Ctrl+N` belongs to **New**, except in the browser, which opens a window with it.
 
 ### What happens to the items of XaoS
 
@@ -161,11 +230,15 @@ Pause and Stop Script need a place on the Mac too, perhaps in View as today.
 
 **Decided by the maintainer (2026-12-29):** "Settings" on every platform, and "Filters" as in XaoS. The tabs should follow, so that a menu item and what it opens have the same name: "Effects" becomes "Filters", and the new tab of [item 3](#3-settings-are-in-three-places) is called "Settings". Both names need all 29 languages.
 
+**Implemented 2026-12-29.** The menus are a table in [menu_layout.rs](../../crates/xaos-gui/src/menu_layout.rs), which both kinds of menu bar use. Both steps above are done, except for Alt. A running script now also blocks undo, redo, pasting, choosing a formula and the Julia mode, while New, Open and Open Random Example end it.
+
 **Done when:** tests check that every command in a menu exists, that no shortcut is used twice on any platform, and which items each platform has. The maintainer has tried the menus on all three systems, and the [user guide](../user-guide.md) describes them.
 
 ## 5. A link to the project in the Help menu
 
 **Change:** add **xaos-rs on GitHub** to the Help menu, which opens <https://github.com/jblang/xaos-rs> in the browser. Show the address and the version in the About window too, which has neither. Entries for help and the [FAQ](../faq.md) belong to the [documentation site plan](documentation-site.md#the-help-menu).
+
+**Implemented 2026-12-29.** The address is `REPOSITORY_URL` in [commands.rs](../../crates/xaos-gui/src/commands.rs). A test checks the addresses, but nobody has clicked the links yet.
 
 **Note:** the repository may move to the XaoS project later, so keep the address in one constant.
 
@@ -178,6 +251,8 @@ Pause and Stop Script need a place on the Mac too, perhaps in View as today.
 **Now:** the zoom stops at `Viewport::MIN_SPAN` (`1e-250`) without a message. For formulas [without deep zoom](../formulas.md#formula-summary), the picture turns blocky. Only the editor for user formulas says so, and image export reports an error. The HUD shows `f64` or `PERT`, which means little to someone who doesn't know the terms.
 
 **Idea:** show a short message once when the zoom reaches `MIN_SPAN`, and one when a formula without deep zoom passes the depth where blocks appear. A hint on the `f64` and `PERT` chip could explain the terms.
+
+**Implemented 2026-12-29:** both messages and the hint. Each message comes once, and again only after the view has been at least ten times larger than at its limit. "Blocky" starts where neighboring pixels are closer than ordinary numbers near 1 can tell apart, a magnification of about 1e13 in a window of usual size. Scripts show neither message. The depth limit is unchanged.
 
 **Question the maintainer promised to look into:** does a deeper limit cost speed? What the documents say so far: differences are plain `f64` values and work down to [about `1e-260`](../algorithms.md#deltas-too-small-to-square). Their exponent ends near `1e-308`, so a small extension may be cheap. Going much deeper would need numbers with a larger exponent, which are slower. None of this has been measured. Do it only if somebody wants to go deeper, because Zoltán also found that the pictures lose their appeal at that depth.
 

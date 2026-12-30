@@ -10,12 +10,13 @@ See the [README](../README.md) for the first launch and basic controls. Run the 
 | Calculation | Adjust iterations, bailout, periodicity, solid guessing, and perturbation settings; inspect engine telemetry. |
 | Position | Edit coordinates, navigate history, and configure automatic navigation. |
 | Color | Choose coloring modes and palette presets, edit gradient stops, generate seeded palettes, import/export palettes, and animate colors with live cycling. |
-| Effects | Enable rotation, antialiasing, edge detection, embossing, pseudo-3D, stereograms, motion blur, and starfield effects. |
+| Filters | Enable rotation, antialiasing, edge detection, embossing, pseudo-3D, stereograms, motion blur, and starfield effects. |
 | Examples | Browse rendered thumbnails, filter by title or author, and load bundled example scenes. |
 | Bookmarks | Save the current position and browse saved locations as thumbnail cards. Click to load; right-click to copy the position URL or remove a bookmark. |
 | Render | Record JavaScript sessions, run scripts, render full-quality PNGs, and render animation sequences or MP4 video. |
+| Settings | Choose theme and language, how the mouse and wheel zoom, the frame rate of zooms and what is shown over the picture. See [bookmarks and settings](#bookmarks-and-settings). |
 
-The desktop interface provides eight Inspector tabs, menus (native on macOS), a searchable Command Palette, fullscreen and Zen modes, and persistent preferences. Translations include 29 locales with English fallback.
+The desktop interface provides nine Inspector tabs, [menus](#menus), a searchable Command Palette, fullscreen and Zen modes, and settings that are kept. Translations include 29 locales with English fallback.
 
 ## Write your own formula
 
@@ -27,9 +28,9 @@ If the text has an error, the editor underlines it and the last valid image stay
 
 ### Save a formula
 
-Type a name beside **Save** and select it. Like a built-in formula, a saved one has its own view, bailout and mode: the gallery keeps the current ones, with the seed in Julia mode, and choosing the card brings them back. Saving a formula that is already saved updates them. Right-click a card to rename or delete it. The GUI, the history and new bookmarks call a saved formula by its name, and an unsaved one by its text.
+Type a name beside **Save** and select it. Like a built-in formula, a saved one has its own view, bailout and mode: the gallery keeps the current ones, with the seed in Julia mode, and choosing the card brings them back. Click the card of the active formula, saved or built in, to go back to its start view. One undo returns to where you were. Saving a formula that is already saved updates them. Right-click a card to rename or delete it. The GUI, the history and new bookmarks call a saved formula by its name, and an unsaved one by its text.
 
-The gallery starts with the formulas in the tables below, except the two that are built in, and with those of the example files that come with XaoS. **Restore examples** brings back the ones you deleted. Saved formulas are kept in the preferences on the desktop. The browser forgets them when the page closes. The [formula reference](formulas.md#user-formulas) lists the variables, functions and differences from the original XaoS.
+The gallery starts with the formulas in the tables below, except the two that are built in, and with those of the example files that come with XaoS. **Restore examples** brings back the ones you deleted. Saved formulas are kept with the settings on the desktop. The browser forgets them when the page closes. The [formula reference](formulas.md#user-formulas) lists the variables, functions and differences from the original XaoS.
 
 Scenes, links and recordings contain the text of the formula. User formulas render more slowly than built-in ones. Formulas made only of `+`, `-`, `*`, positive whole powers and division by constants, such as `z^3-z+c`, zoom as deep as the built-in ones and support distance estimation, but a full deep image can take a second or more. Formulas that also use other division, `exp`, `sin`, `cos`, `sinh`, `cosh`, `re`, `im` or absolute values of real numbers, such as Magnet, `c*sin(z)` or Burning Ship, zoom as deep, often more slowly, and have no distance estimation. All others become blocky beyond a magnification of about 1e13, and the editor says so.
 
@@ -104,7 +105,7 @@ The GUI also accepts a position URL without `--url`. Coordinates accept decimal 
 
 ## Interactive controls
 
-`Cmd/Ctrl` means Command on macOS and Control elsewhere. Mouse controls below describe the default navigation settings; Preferences also offers left-drag panning, fixed-step zoom and a zoom that follows the mouse wheel. It goes as far as the wheel turns, so turning faster zooms faster, and suits wheels that spin freely. **Zoom per notch** sets how far. On a Mac it starts lower, because macOS counts a quick turn as many notches.
+`Cmd/Ctrl` means Command on macOS and Control elsewhere. Mouse controls below describe the default navigation settings; the `Settings` tab also offers left-drag panning, fixed-step zoom and a zoom that follows the mouse wheel. It goes as far as the wheel turns, so turning faster zooms faster, and suits wheels that spin freely. **Zoom per notch** sets how far. On a Mac it starts lower, because macOS counts a quick turn as many notches.
 
 | Input | Action |
 | --- | --- |
@@ -118,44 +119,69 @@ The GUI also accepts a position URL without `--url`. Coordinates accept decimal 
 | Alt+left-drag or right-drag | Rotate the view. |
 | Press or release Ctrl, Cmd or Alt while holding the left or right button | Switch at once between zooming in, zooming out, panning and rotating. It all stays one undo step. Shift has no effect then. |
 | Up / Down | Increase / decrease zoom speed. |
-| `=` or `+` / `-` | Increase / decrease the iteration limit. |
-| `R` | Reset the view. |
-| `Cmd/Ctrl+R` | Force recalculation. |
+| Left / Right | Decrease / increase the iteration limit. While the palette cycles, they change its speed instead, and otherwise the speed of a continuous rotation. |
+| `1` to `9` and `0` | Choose a formula, as in XaoS: Mandelbrot, Mandelbrot³ to Mandelbrot⁶, Newton (z³ - 1), Newton (z⁴ - 1), Barnsley 1, 2 and 3. Pressing the key of the active formula goes back to its start view. |
+| Shift+`A` to Shift+`V` | Choose one of the other formulas, in the order of XaoS. The Command Palette shows the key of each. Shift+`V` is the user formula. |
+| `R` or `Cmd/Ctrl+R` | Recalculate. |
 | `Z` | Interrupt calculation. |
+| Shift+`Z` | Reset the view. |
 | Space | Cancel auto-zoom. |
 | Esc | Close a dialog or zoom box, leave Zen Mode, or cancel auto-zoom. |
 | `A` | Toggle autopilot. |
 | `Cmd/Ctrl+Z` or `U` | Undo. |
-| `Cmd/Ctrl+Shift+Z` or Shift+`U` | Redo. |
-| `S` | Toggle smooth coloring (off by default). |
-| `C` / Shift+`C` | Toggle / reverse palette cycling. |
+| `Cmd/Ctrl+Shift+Z`, or `Ctrl+Y` on Windows and Linux | Redo. |
+| `D` | Default palette. |
 | `P` | Generate a random palette with one of XaoS's three algorithms. Undo steps back through them. |
-| Shift+`P` | Next palette preset. |
+| `[` / `]` | Previous / next palette preset. |
+| `+` or `=` / `-` | Shift the palette forward / backward. |
+| `Y` / Shift+`Y` | Toggle / reverse palette cycling. |
+| `S`, `E`, `C`, `F` or `I` | Open a [menu in the middle of the window](#menus-by-key): File, Filters, Outside Coloring, Inside Coloring or Complex Plane. |
+| `K` | Toggle periodicity checking. |
 | `M` | Switch between the parameter view and a Julia set. |
 | `J` | Toggle the live Julia Explorer. |
+| `X` | Open a random example. |
+| `B` / `T` / `W` | Toggle motion blur / continuous rotation / the pseudo-3D heightmap. |
+| `.` | Pause or resume the running script or tutorial. |
 | `O` | Toggle the orbit inspector. |
-| `I` | Next complex-plane transform. |
 | `G` | Toggle the Cartesian grid. |
 | `L` | Toggle the telemetry HUD. While you hold a mouse button, its last entry names what the mouse does. |
 | `/` | Toggle the status overlay. |
 | `V` | Toggle hidden messages. |
-| `D` | Dump high-precision center coordinates to stdout. |
 | `Cmd/Ctrl+Shift+C` / `Cmd/Ctrl+Shift+V` | Copy / paste coordinates. Paste also accepts a position URL. |
 | `Cmd/Ctrl+Shift+U` | Copy a shareable position URL. |
-| Tab or `F` | Toggle Zen Mode. |
+| Tab | Toggle Zen Mode. |
 | F11 | Toggle fullscreen. |
 | `Cmd/Ctrl+B` | Toggle the Inspector. |
 | `Cmd/Ctrl+1` through `Cmd/Ctrl+8` | Open an Inspector tab in the order listed above. |
 | `Cmd/Ctrl+K` | Open the Command Palette. |
-| `Cmd/Ctrl+Shift+J` | Toggle the JS Console. |
+| `Cmd/Ctrl+Shift+J` or `!` | Toggle the JS Console. |
 | `Cmd/Ctrl+/` | Show all keyboard shortcuts. |
-| `Cmd/Ctrl+,` | Open Preferences. |
+| `Cmd/Ctrl+,` or `Cmd/Ctrl+9` | Open the settings. |
+| `Cmd/Ctrl` with `+`, `-` or `0` | Larger, smaller or normal UI scale. In a browser, these keys zoom the whole page instead. |
+| `H`, or F1 on Windows and Linux | Open this guide in the web browser. |
+| `Cmd/Ctrl+N` | Go back to the start settings. It can be undone. In the browser GUI, use **File → New**. |
 | `Cmd/Ctrl+O` / `Cmd/Ctrl+S` | Open a file / save the position. |
 | `Cmd/Ctrl+Q` | Quit. |
 
-The floating HUD shows magnification, evaluator mode (`f64` or `PERT`), render timing, iteration count, formula, and palette information, with indicators for auto-zoom and autopilot. Click its chips to open the corresponding Inspector tab or stop automatic navigation. The menus and Command Palette contain further commands without shortcuts, including individual filter toggles, coloring-mode cycling and random palettes.
+The floating HUD shows magnification, evaluator mode (`f64` or `PERT`), render timing, iteration count, formula, and palette information, with indicators for auto-zoom and autopilot. `f64` means ordinary numbers, which are fastest, and `PERT` the perturbation method for deep zooms. Click its chips to open the corresponding Inspector tab or stop automatic navigation. The menus and Command Palette contain further commands without shortcuts, including individual filter toggles and coloring-mode cycling.
 
-While a script or tutorial plays, it controls the camera. Canvas mouse input, `R`, `A`, `Z`, Space and the zoom-speed keys are ignored until it finishes or you stop it.
+A message appears when a zoom reaches the smallest view there is, a span of `1e-250`. Another one appears when a formula without [deep zoom](formulas.md#formula-summary) gets so deep that its picture turns blocky.
+
+While a script or tutorial plays, it controls the camera. Canvas mouse input is ignored until it finishes or you stop it, and so are `A`, `Z`, Shift+`Z`, `M`, Space, undo and redo, pasted coordinates and the keys for the zoom speed and the formulas. Their menu items are disabled. **New**, **Open** and **Open Random Example** end the script.
+
+### Menus
+
+The menus follow the habits of each system. macOS has the native menu bar, with **Settings**, **About** and **Quit** in the application menu and the Command Palette and JS Console in **Window**. On Windows and Linux, these are in **Tools**, **Exit** is in **File** and **About** in **Help**. The browser GUI has the Windows menus without the commands it [doesn't support](../crates/xaos-web/README.md#rendering-and-current-limits).
+
+Switches have a checkmark while they are on, and items that can't be used at the moment are disabled. Items such as **Fractal → Complex Plane** or **Calculation → Bailout²** open the Inspector at that setting and highlight it briefly. **Fractal → User Formula** also chooses the last user formula if none is active, because its editor is only shown then.
+
+The entries for help and the FAQ open these documents on GitHub in the web browser.
+
+### Menus by key
+
+As in XaoS, some keys open a menu in the middle of the window. Its rows have the keys `1` to `9`, then `0`, `A`, `B` and so on. For example, `C` `7` chooses biomorphs outside the set, and `E` `4` switches the starfield. You can also click a row, or use the arrow keys and Enter. Choosing a row closes the menu, except for the true-color rows, which open a second list. Esc goes back or closes the menu, and so does a click outside.
+
+The rows have the same keys as in XaoS as far as both programs have the same entries. Sobel edge detection and rotation take the places of the interlace filter and the palette emulator, which xaos-rs doesn't have. Smooth coloring is `C` `0`, and `C` `1` turns it off.
 
 ### Julia Explorer
 
@@ -166,9 +192,11 @@ Press `J` to see the Julia set for the point under the cursor. While the explore
 - **Move** switches the floating preview between the bottom-right and top-left corners. **Split** and **PiP** change its layout.
 - **Adopt** opens the previewed Julia set in the main view.
 
-## Bookmarks and preferences
+## Bookmarks and settings
 
-On desktop, open Preferences (`Cmd/Ctrl+,`) to see the path to `config.toml`. It stores bookmarks and preferences together. Files you save with **Save Position** live wherever you chose to save them.
+The `Settings` tab (`Cmd/Ctrl+,`) contains everything that belongs to you and not to a picture: theme, language, navigation, and what is shown over the picture. Opening a scene, a link or a bookmark never changes them, and neither does undo.
+
+On desktop, every change is saved at once, and a slider when you release it. The end of the tab shows the path to `config.toml`, which stores bookmarks, saved formulas and settings together. Files you save with **Save Position** live wherever you chose to save them.
 
 | Platform | Configuration file |
 | --- | --- |
@@ -176,16 +204,20 @@ On desktop, open Preferences (`Cmd/Ctrl+,`) to see the path to `config.toml`. It
 | Linux | `$XDG_CONFIG_HOME/xaos-rs/config.toml` if set, otherwise `~/.config/xaos-rs/config.toml` |
 | Windows | `%APPDATA%\xaos-rs\config.toml` |
 
-Two preferences on the desktop help if zooms aren't steady:
+**UI scale** makes the whole GUI smaller or larger, from 75 to 200 %, except the menu bar of macOS. The slider takes effect when you release it. The picture keeps its resolution.
+
+With **Transparent inspector**, which is on at first, the Inspector floats over the right side of the picture, so the picture keeps its size when it opens. Without it, the Inspector is opaque and the picture becomes narrower while it is open. **Transparency** sets how much of the picture shows through everything that lies over it, such as the Inspector, the HUD, windows, menus, messages, the playback bar and the JS Console, from 0 to 80 %. It starts at 25 %. If the text is hard to read, choose less. Without **Transparent inspector**, this applies to everything but the Inspector.
+
+Two settings on the desktop help if zooms aren't steady:
 
 - **Zoom frame rate** shows new pictures at the full rate of your display, or at 1/2, 1/3 or 1/4 of it. If the rate keeps changing during zooms, choose a lower one that your computer can hold. Zooms keep their speed. In very difficult places, the rate can still fall further.
 - **Keep the processor awake while zooming** can make zooms smoother on computers that slow their processor down in short pauses, but uses more power. It is on by default on Linux, and needs a processor with at least 4 threads.
 
-Changes in the Preferences dialog take effect permanently when you choose **Save Preferences**. The theme and language pickers in the Inspector header save immediately. To reset settings and keep bookmarks, choose **Reset Defaults** and then **Save Preferences**. To back up or transfer both, close the GUI and copy `config.toml`. Keep a copy of any existing destination file before restoring a backup, then reopen the GUI. The file may be absent until you save preferences or change bookmarks.
+The switches for the HUD, the grid and the messages are also in the **View** menu, and saved from there too. **Reset to Defaults** asks first and keeps bookmarks and saved formulas. To back up or transfer everything, close the GUI and copy `config.toml`. Keep a copy of any existing destination file before restoring a backup, then reopen the GUI. The file may be absent until you change a setting or a bookmark.
 
 If `config.toml` can't be parsed, for example after a hand edit, the GUI reports the error and starts with defaults. The next save first copies the original to `config.toml.invalid` (or `config.toml.invalid-1`, and so on) in the same folder. Fix that copy and restore it to recover your bookmarks.
 
-In the [browser GUI](../crates/xaos-web/README.md#rendering-and-current-limits), bookmarks and preferences last only for the current session. Reloading the page clears changes.
+In the [browser GUI](../crates/xaos-web/README.md#rendering-and-current-limits), bookmarks and settings last only for the current session. Reloading the page clears changes.
 
 ## Positions and scripting
 
@@ -197,7 +229,7 @@ A `.xaos` file holds either a position or a script. The contents decide how it o
 
 The file can be edited. The [scene declarations](../types/scene.d.ts) list the settings and their allowed values. Settings you remove keep the value they had before the file was opened, and a mistake gives an error that names the setting. Positions saved as `.xaos.json` by earlier versions no longer open.
 
-Use a saved position when you need an exact copy. A position URL is shorter and omits fine-tuning such as solid guessing, filter seeds and 3D lighting. Neither one stores your navigation preferences.
+Use a saved position when you need an exact copy. A position URL is shorter and omits fine-tuning such as solid guessing, filter seeds and 3D lighting. Neither one stores your settings.
 
 ### Original XaoS files
 

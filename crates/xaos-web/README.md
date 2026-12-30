@@ -35,7 +35,7 @@ env PATH="$(dirname "$(rustup which cargo)"):$PATH" trunk serve --release
 
 - Hold left/right mouse to zoom in/out; dragging with the middle or both buttons pans, Ctrl+left zooms out, Cmd+left pans on a Mac, and the wheel zooms toward the cursor.
 - `Cmd/Ctrl+B` opens the Inspector; choose formulas, planes, Julia mode, palettes, effects, examples, and bookmarks there.
-- `Cmd/Ctrl+K` opens the Command Palette, `R` resets the view, and Tab or `F` toggles Zen Mode.
+- `Cmd/Ctrl+K` opens the Command Palette, Shift+`Z` resets the view, and Tab toggles Zen Mode.
 - Drop `.xaos` positions or `.pal`/`.toml` palettes onto the canvas to load them.
 
 The fractal uses CSS pixel resolution on high-DPI displays; the UI retains native display resolution.
@@ -46,7 +46,7 @@ The browser renderer consumes the same immutable `RenderRequest` snapshots and p
 
 The budget is not a hard limit. Individual sample rows, reference-orbit setup, image filters, and texture uploads can take longer, especially at high iteration counts, deep zooms, or large resolutions. Worker-based rendering remains future work.
 
-This build uses English labels. Preferences and bookmarks last for the current session. Browser-native scripting/tutorials, file pickers and downloads, PNG metadata import/export, clipboard commands, URL synchronization, and mobile gestures are deferred; their commands are omitted from the browser menus. **Copy Position URL** still appears on bookmark cards but doesn't work here.
+This build uses English labels. Settings and bookmarks last for the current session. Browser-native scripting/tutorials, file pickers and downloads, PNG metadata import/export, clipboard commands, URL synchronization, and mobile gestures are deferred; their commands are omitted from the browser menus. **Copy Position URL** still appears on bookmark cards but doesn't work here.
 
 The browser may handle some shortcuts itself, such as `Cmd/Ctrl+R` to reload the page, which loses the session. Use the menus instead.
 

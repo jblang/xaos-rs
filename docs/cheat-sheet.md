@@ -47,7 +47,7 @@ These examples use bundled files. Replace the input with your own file when read
 ## When something breaks
 
 - **Rust or a system library is missing:** Run `./setup.sh`, or `./setup.sh --check` to only look. On Windows see [first desktop launch](../README.md#first-desktop-launch). Then reopen your terminal and run `./dev doctor`. Skip the browser tools and ffmpeg for ordinary desktop exploration.
-- **I want my bookmarks back:** Open Preferences to find the configuration file. See [backups and resets](user-guide.md#bookmarks-and-preferences).
+- **I want my bookmarks back:** Open the `Settings` tab to find the configuration file. See [backups and resets](user-guide.md#bookmarks-and-settings).
 - **Cargo prints rustup help:** Use `./dev cargo test -p xaos-core` or prefix any Cargo command with `rustup run stable`.
 - **Missing WASM tools or version mismatch:** Run `./dev doctor` then `./dev web-setup`. If an offline build needs more crates, run `./dev cargo fetch --locked` while online. [Web setup](../crates/xaos-web/README.md#run)
 - **Tests failed:** Copy a distinctive test name into `./dev test NAME -- --nocapture`. Check that at least one test ran. For a crash, try `RUST_BACKTRACE=1 ./dev run`.

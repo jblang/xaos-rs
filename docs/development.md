@@ -105,16 +105,17 @@ Start with a similar feature and follow it through the [module map](architecture
 ### Add a filter
 
 1. Trace `Emboss` through [filters/mod.rs](../crates/xaos-core/src/filters/mod.rs). Decide whether it reads fractal samples (`apply_samples`) or finished pixels (the arms of `apply_image_stage`). Add its `FilterId`, configuration and place in the pipeline order.
-2. Store it in scenes and URLs, and add the Effects controls, command and script name.
+2. Store it in scenes and URLs, and add the controls in the `Filters` tab, command and script name.
 3. Add it to [tiled.rs](../crates/xaos-headless/src/export/tiled.rs) separately, because export applies filters to tiles itself. A filter that reads neighbors needs enough halo. One that depends on position needs absolute coordinates. One that spans rows or columns needs its own strip layout.
 4. Run `./dev test filters` and the export tests. Extend the tests that compare different tile sizes.
 
 ### Add a command and shortcut
 
-1. Trace `ToggleGrid` through [commands.rs](../crates/xaos-gui/src/commands.rs). Add a `Command`, register its ID, label key and shortcut in `with_defaults`, and check `all_builtin` and `with_browser_defaults`. The browser inherits commands unless explicitly excluded.
-2. Dispatch session changes through `SessionController`. Handle UI-only work via `UiEffect` in [app.rs](../crates/xaos-gui/src/gui/app.rs).
-3. Avoid plain Cmd/Ctrl+C, X and V, which egui turns into clipboard events before the GUI sees a key press. With Shift they arrive as keys, but `pressed_keys` ignores C and V while a text field has the focus.
-4. Run `./dev test commands::tests` and `./dev test i18n`. Verify menu, palette and shortcut behavior, including while typing. Update the [controls](user-guide.md#interactive-controls).
+1. Trace `ToggleGrid` through [commands.rs](../crates/xaos-gui/src/commands.rs). Add a `Command`, register its ID, label key and shortcut in `for_platform`, and add it to `all_builtin`. The browser has every command that `register_available` doesn't exclude. If a script should block it, add it to `is_blocked_by_script`.
+2. To show it in a menu, add its ID to `menus` in [menu_layout.rs](../crates/xaos-gui/src/menu_layout.rs), for each platform that differs. A switch also needs its state in `item_state`, or it gets no checkmark.
+3. Dispatch session changes through `SessionController`. Handle UI-only work via `UiEffect` in [app.rs](../crates/xaos-gui/src/gui/app.rs).
+4. Avoid plain Cmd/Ctrl+C, X and V, which egui turns into clipboard events before the GUI sees a key press. With Shift they arrive as keys, but `pressed_keys` ignores C and V while a text field has the focus.
+5. Run `./dev test commands::tests`, `./dev test menu_layout` and `./dev test i18n`. Verify menu, palette and shortcut behavior, including while typing. Update the [controls](user-guide.md#interactive-controls).
 
 ### Add interface text or a locale
 

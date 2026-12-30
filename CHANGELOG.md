@@ -6,9 +6,15 @@ Each entry describes the feature as it works today. Where a later change reshape
 
 ## 2026-12-29
 
+- **Menus like on other programs:** they follow the habits of macOS, Windows and Linux, have checkmarks and disabled items, and bring back what XaoS had, such as **New**, **Open Random Example** and menus for fractals, colors, calculation and filters. Many items open the Inspector at the right setting. See the [menus](docs/user-guide.md#menus).
+- **Settings tab:** replaces the preferences dialog and saves every change at once. Links, bookmarks and undo no longer change settings.
+- **Number keys choose formulas,** as in XaoS, and clicking the active formula goes back to its start view.
+- **Help menu:** opens the user guide, the FAQ and the project on GitHub.
+- **Messages at the limits of a zoom:** one at its end, and one where a formula turns blocky.
+- **Filters:** the new name of the `Effects` tab, as in XaoS.
 - **Zooming responds at once:** a new zoom interrupts redrawing and antialiasing, and slow or deep views appear coarse first and sharpen from the cursor outward. Pictures at rest are always completed.
-- **Steady zooms:** pictures come at an even rate, even in slow places. Preferences limit the frame rate and keep the processor awake during a zoom.
-- **Mouse wheel:** zooms smoothly, as in the original XaoS. A preference makes the zoom follow the wheel instead.
+- **Steady zooms:** pictures come at an even rate, even in slow places. Settings limit the frame rate and keep the processor awake during a zoom.
+- **Mouse wheel:** zooms smoothly, as in the original XaoS. A setting makes the zoom follow the wheel instead.
 - **Mouse buttons:** left and right together pan, Ctrl zooms the other way and Cmd pans on a Mac. Keys switch between them during a hold.
 - **Automatic iteration limit:** found from the picture, so fewer details are missing. Colorings that depend on the limit fix it.
 - **Undo:** takes back a zoom together with what it coasts, in one step.
