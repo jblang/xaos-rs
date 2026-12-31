@@ -443,7 +443,7 @@ mod tests {
     #[test]
     fn links_and_scenes_follow_one_rule_for_user_formulas() {
         let link = |query: &str| decode_position_url(&format!("?x=0&y=0&span=4&{query}"));
-        let error = |query: &str| link(query).unwrap_err();
+        let error = |query: &str| link(query).unwrap_err().to_string();
         // A missing initial value means `0`, as in XaoS.
         let formula = link("formula=user&expr=z%5E3%2Bc").unwrap().formula;
         assert_eq!(formula, user("z^3+c", UserFormula::DEFAULT_INITIAL));
@@ -451,7 +451,7 @@ mod tests {
         assert!(error("formula=USER").contains("'expr'"));
         assert!(error("expr=z%5E3%2Bc").contains("'expr' is only for formula=user"));
         assert!(error("formula=mandel&init=1").contains("'init' is only for formula=user"));
-        assert!(error("formula=nonsense").contains("unknown formula 'nonsense'"));
+        assert!(error("formula=nonsense").contains("invalid formula 'nonsense'"));
         // A plain `+` is a space in links, so it must be written `%2B`. Unwritten, the space
         // multiplies.
         let formula = link("formula=user&expr=z^2+c").unwrap().formula;

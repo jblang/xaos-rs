@@ -27,6 +27,7 @@ use egui::{
 };
 use xaos_core::nav::{SessionController, ZoomBoxCommit};
 use xaos_core::viewport::Viewport;
+use xaos_headless::i18n::Localizer;
 
 use crate::gui::registry::CanvasOverlayContext;
 use crate::gui::theme::{surface_fill, CONTROL_SIZE};
@@ -218,7 +219,8 @@ pub struct ToolStepResult {
     pub moved: bool,
     pub interactive: bool,
     pub auto_zoom_finished: bool,
-    pub toast: Option<String>,
+    /// Whether the picture was zoomed to the zoom box.
+    pub zoom_box_used: bool,
 }
 
 /// What the held mouse buttons do to the picture.
@@ -497,7 +499,7 @@ impl CanvasTools {
                     session.commit_zoom_box(commit);
                     session.end_gesture();
                     out.moved = true;
-                    out.toast = Some("Zoomed to selection".to_string());
+                    out.zoom_box_used = true;
                 }
             }
             self.zoom_in_held = false;
@@ -785,7 +787,13 @@ impl CanvasTools {
     }
 
     /// Paints active tool overlays (rotatable Zoom Box and rotation angle badge).
-    pub fn paint(&self, painter: &egui::Painter, rect: Rect, session: &SessionController) {
+    pub fn paint(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        session: &SessionController,
+        localizer: &Localizer,
+    ) {
         let aspect = (rect.width() / rect.height().max(1.0)).max(1e-4);
 
         if let Some(zb) = &self.zoom_box {
@@ -840,9 +848,11 @@ impl CanvasTools {
                 // Floating ratio / angle / hint badge.
                 let zoom_ratio = rect.width() / (2.0 * zb.half_width).max(1.0);
                 let deg = zb.angle_rad.to_degrees();
-                let label = format!(
-                    "{zoom_ratio:.2}×  ·  {deg:+.1}°  ·  Enter / Double-click to zoom  ·  Esc to cancel"
+                let hint = localizer.text_or(
+                    "zoom-box-hint",
+                    "Enter / Double-click to zoom · Esc to cancel",
                 );
+                let label = format!("{zoom_ratio:.2}× · {deg:+.1}° · {hint}");
                 let galley = painter.layout_no_wrap(
                     label,
                     FontId::monospace(CONTROL_SIZE),
@@ -874,7 +884,7 @@ impl CanvasTools {
 
         if self.rotating_last_angle.is_some() {
             let deg = session.state().angle_rad.to_degrees();
-            let text = format!("Angle: {deg:+.1}°");
+            let text = format!("{}: {deg:+.1}°", localizer.text_or("effects-angle", "Angle"));
             let galley = painter.layout_no_wrap(text, FontId::monospace(CONTROL_SIZE), Color32::WHITE);
             let pad = Vec2::new(12.0, 6.0);
             let pill = Rect::from_center_size(rect.center(), galley.size() + pad * 2.0);

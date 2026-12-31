@@ -224,7 +224,7 @@ fn visible_span(text: &str, span: Range<usize>) -> Range<usize> {
     start..end
 }
 
-fn error_text(loc: &Localizer, kind: &FormulaErrorKind) -> String {
+pub(super) fn error_text(loc: &Localizer, kind: &FormulaErrorKind) -> String {
     use FormulaErrorKind as Kind;
     let suggest = |message: String, name: Option<&str>| match name {
         Some(name) => {

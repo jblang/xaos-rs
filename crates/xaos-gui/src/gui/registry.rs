@@ -366,6 +366,8 @@ pub struct CanvasOverlayContext<'a> {
     pub pixels_per_point: f32,
     pub zen_mode: bool,
     pub locale: &'a str,
+    /// For overlays that show text. English without it.
+    pub localizer: Option<&'a Localizer>,
     #[cfg(feature = "gui")]
     pub painter: Option<&'a egui::Painter>,
 }
@@ -386,6 +388,7 @@ impl<'a> CanvasOverlayContext<'a> {
             pixels_per_point,
             zen_mode,
             locale,
+            localizer: None,
             #[cfg(feature = "gui")]
             painter: None,
         }
@@ -408,6 +411,7 @@ impl<'a> CanvasOverlayContext<'a> {
             pixels_per_point,
             zen_mode,
             locale,
+            localizer: None,
             painter: Some(painter),
         }
     }
@@ -578,6 +582,7 @@ impl DroppedFile {
 /// Result returned by a [`DropHandler`] when processing a dropped file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DropOutcome {
+    /// The name of what was loaded, if it isn't that of the file.
     Handled(Option<String>),
     Ignored,
 }

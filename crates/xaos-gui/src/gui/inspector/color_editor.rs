@@ -85,7 +85,7 @@ impl DropHandler for PaletteDropHandler {
         let spec = parse_palette_auto(&text)?;
         let name = spec.name.clone();
         session.set_custom_palette(spec);
-        Ok(DropOutcome::Handled(Some(format!("Loaded palette: {name}"))))
+        Ok(DropOutcome::Handled(Some(name)))
     }
 }
 
@@ -440,8 +440,14 @@ impl ColorEditorSection {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn draw_file_io(&mut self, ui: &mut egui::Ui, _session: &mut SessionController, _loc: &Localizer) {
-        crate::gui::theme::note(ui, "Drop a .pal or .toml palette onto the canvas to load it.");
+    fn draw_file_io(&mut self, ui: &mut egui::Ui, _session: &mut SessionController, loc: &Localizer) {
+        crate::gui::theme::note(
+            ui,
+            loc.text_or(
+                "color-drop-hint",
+                "Drop a .pal or .toml palette onto the canvas to load it.",
+            ),
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -461,7 +467,7 @@ impl ColorEditorSection {
                     .pick_file()
                 {
                     match std::fs::read_to_string(&path)
-                        .map_err(|e| format!("Read failed: {e}"))
+                        .map_err(|e| e.to_string())
                         .and_then(|txt| parse_palette_auto(&txt))
                     {
                         Ok(spec) => {
@@ -478,7 +484,12 @@ impl ColorEditorSection {
                             ));
                         }
                         Err(err) => {
-                            self.io_status = Some((err, true));
+                            let message = loc.text_args(
+                                "toast-open-failed",
+                                "Can't open file: { $error }",
+                                &[("error", &err)],
+                            );
+                            self.io_status = Some((message, true));
                         }
                     }
                 }
@@ -504,7 +515,11 @@ impl ColorEditorSection {
                             ));
                         }
                         Err(e) => {
-                            self.io_status = Some((format!("Save failed: {e}"), true));
+                            self.io_status = Some((loc.text_args(
+                                "prefs-save-failed-toast",
+                                "Save failed: { $error }",
+                                &[("error", &e.to_string())],
+                            ), true));
                         }
                     }
                 }
@@ -527,7 +542,11 @@ impl ColorEditorSection {
                             ));
                         }
                         Err(e) => {
-                            self.io_status = Some((format!("Export failed: {e}"), true));
+                            self.io_status = Some((loc.text_args(
+                                "prefs-save-failed-toast",
+                                "Save failed: { $error }",
+                                &[("error", &e.to_string())],
+                            ), true));
                         }
                     }
                 }

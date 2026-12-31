@@ -30,6 +30,7 @@ use xaos_core::overlay::{
     OverlayColor, OverlayScene, StatusMode, StatusTelemetry, TextAlignH, TextAlignV,
 };
 use xaos_core::viewport::ComplexRect;
+use xaos_headless::i18n::Localizer;
 
 use crate::gui::hud::format_magnification;
 use crate::gui::registry::{CanvasOverlay, CanvasOverlayContext, CanvasRect};
@@ -43,12 +44,65 @@ fn to_color32(c: OverlayColor, alpha_scale: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r, c.g, c.b, a)
 }
 
+/// The rows of the status overlay: a label and its value.
+pub fn status_rows(telemetry: &StatusTelemetry, loc: &Localizer) -> Vec<(String, String)> {
+    let short = |number: &str| match number.get(..28) {
+        Some(start) if number.len() > 28 => format!("{start}…"),
+        _ => number.to_owned(),
+    };
+    let engine = if telemetry.used_perturbation {
+        format!("Perturbation+BLA ({} ref pts)", telemetry.ref_orbit_len)
+    } else {
+        "f64 SIMD".to_string()
+    };
+    let count = telemetry.max_iterations.to_string();
+    let iterations = loc.text_args("hud-iter-unit", "{ $count } iter", &[("count", &count)]);
+    let percent = format!("{:.1}", telemetry.reuse_percent);
+    let reuse = loc.text_args("status-reuse", "reuse { $percent }%", &[("percent", &percent)]);
+    vec![
+        (
+            loc.text_or("formula-heading", "Formula"),
+            format!("{} [{}] · {}", telemetry.formula, telemetry.mode, telemetry.plane),
+        ),
+        (
+            loc.text_or("status-center", "Center"),
+            format!("({}, {})", short(&telemetry.center_x), short(&telemetry.center_y)),
+        ),
+        (
+            loc.text_or("view-span", "Span"),
+            format!("{:.3e}  ({})", telemetry.span, format_magnification(telemetry.zoom_factor)),
+        ),
+        (
+            loc.text_or("calc-engine", "Engine"),
+            format!("{engine} · {iterations}"),
+        ),
+        (
+            loc.text_or("status-perf", "Perf"),
+            format!("{:.2} ms · {reuse}", telemetry.frame_ms),
+        ),
+        (
+            loc.text_or("status-state", "State"),
+            format!(
+                "{} {}/{} · {} {} · {} {}",
+                loc.text_or("inspector-tab-history", "History"),
+                telemetry.history_pos,
+                telemetry.history_len,
+                loc.text_or("inspector-tab-filters", "Filters"),
+                telemetry.active_filters,
+                loc.text_or("menu-autopilot", "Autopilot"),
+                telemetry.autopilot_phase
+            ),
+        ),
+    ]
+}
+
 /// Shared state driving [`OverlaySceneOverlay`].
 #[derive(Clone, Debug, Default)]
 pub struct OverlayRenderState {
     pub scene: OverlayScene,
     pub last_rect: Option<ComplexRect>,
-    pub telemetry: StatusTelemetry,
+    /// The labels and values of the status overlay, in the language of the GUI.
+    pub status: Vec<(String, String)>,
 }
 
 /// Non-destructive GPU overlay rendering [`OverlayScene`]: `BigFixed`-anchored
@@ -84,12 +138,12 @@ impl CanvasOverlay for OverlaySceneOverlay {
         let Some(painter) = ctx.painter else {
             return;
         };
-        let (scene, rect_opt, telemetry) = {
+        let (scene, rect_opt, status) = {
             let guard = self.shared.lock().unwrap_or_else(|e| e.into_inner());
             (
                 guard.scene.clone(),
                 guard.last_rect.clone(),
-                guard.telemetry.clone(),
+                guard.status.clone(),
             )
         };
 
@@ -168,45 +222,26 @@ impl CanvasOverlay for OverlaySceneOverlay {
         match scene.status_mode {
             StatusMode::None => {}
             StatusMode::Full => {
-                let eng = if telemetry.used_perturbation {
-                    format!("Perturbation+BLA ({} ref pts)", telemetry.ref_orbit_len)
-                } else {
-                    "f64 SIMD".to_string()
-                };
-                let cx_short = if telemetry.center_x.len() > 28 {
-                    format!("{}…", &telemetry.center_x[..28])
-                } else {
-                    telemetry.center_x.clone()
-                };
-                let cy_short = if telemetry.center_y.len() > 28 {
-                    format!("{}…", &telemetry.center_y[..28])
-                } else {
-                    telemetry.center_y.clone()
-                };
-                let lines = [
-                    format!("Formula  : {} [{}] · {}", telemetry.formula, telemetry.mode, telemetry.plane),
-                    format!("Center   : ({cx_short}, {cy_short})"),
-                    format!("Span     : {:.3e}  ({})", telemetry.span, format_magnification(telemetry.zoom_factor)),
-                    format!("Engine   : {eng} · {} iter", telemetry.max_iterations),
-                    format!("Perf     : {:.2} ms · DP reuse {:.1}%", telemetry.frame_ms, telemetry.reuse_percent),
-                    format!(
-                        "State    : History {}/{} · Filters {} · Autopilot {}",
-                        telemetry.history_pos,
-                        telemetry.history_len,
-                        telemetry.active_filters,
-                        telemetry.autopilot_phase
-                    ),
-                ];
-                let body = lines.join("\n");
-                let galley = painter.layout_no_wrap(
-                    body,
-                    FontId::monospace(CONTROL_SIZE),
-                    Color32::WHITE,
-                );
+                let font = FontId::monospace(CONTROL_SIZE);
+                let layout =
+                    |text: &str| painter.layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE);
+                let rows: Vec<_> = status
+                    .iter()
+                    .map(|(label, value)| (layout(label), layout(value)))
+                    .collect();
+                // The labels are as wide as the longest one, which depends on the language.
+                let width = |galley: &egui::Galley| galley.size().x;
+                let values_x = rows.iter().map(|row| width(&row.0)).fold(0.0, f32::max) + 14.0;
+                let values_width = rows.iter().map(|row| width(&row.1)).fold(0.0, f32::max);
+                let row_height = rows
+                    .iter()
+                    .map(|row| row.0.size().y.max(row.1.size().y))
+                    .fold(0.0, f32::max);
+                let size = Vec2::new(values_x + values_width, row_height * rows.len() as f32);
                 let pad = Vec2::new(12.0, 8.0);
                 let box_rect = Rect::from_min_size(
                     Pos2::new(cr.x + 14.0, cr.y + 14.0),
-                    galley.size() + pad * 2.0,
+                    size + pad * 2.0,
                 );
                 painter.rect_filled(
                     box_rect,
@@ -219,7 +254,11 @@ impl CanvasOverlay for OverlaySceneOverlay {
                     Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 42)),
                     StrokeKind::Inside,
                 );
-                painter.galley(box_rect.min + pad, galley, Color32::WHITE);
+                for (line, (label, value)) in rows.into_iter().enumerate() {
+                    let start = box_rect.min + pad + Vec2::new(0.0, line as f32 * row_height);
+                    painter.galley(start, label, Color32::WHITE);
+                    painter.galley(start + Vec2::new(values_x, 0.0), value, Color32::WHITE);
+                }
             }
         }
 
@@ -323,6 +362,23 @@ pub const JULIA_PIP_MARGIN: f32 = 14.0;
 pub struct OrbitOverlayState {
     pub cursor_complex: Option<(f64, f64)>,
     pub last_rect: Option<ComplexRect>,
+}
+
+/// The length of an orbit and what becomes of it.
+fn orbit_label(localizer: &Localizer, steps: usize, escaped: bool, converged: bool) -> String {
+    let steps = localizer.text_args(
+        "orbit-steps",
+        "Orbit: { $count } steps",
+        &[("count", &steps.to_string())],
+    );
+    let end = if escaped {
+        localizer.text_or("orbit-escaped", "escaped")
+    } else if converged {
+        localizer.text_or("orbit-converged", "converged")
+    } else {
+        localizer.text_or("orbit-bounded", "bounded")
+    };
+    format!("{steps} · {end}")
 }
 
 /// Interactive overlay tracing the hovered pixel's complex orbit over the canvas.
@@ -432,17 +488,12 @@ impl CanvasOverlay for OrbitInspectorOverlay {
             );
         }
 
-        let status = if trace.escaped {
-            "escaped"
-        } else if trace.converged {
-            "converged"
-        } else {
-            "bounded"
+        let steps = trace.points.len().saturating_sub(1);
+        let label = match ctx.localizer {
+            Some(localizer) => orbit_label(localizer, steps, trace.escaped, trace.converged),
+            None => format!("Orbit: {steps}"),
         };
-        let badge = format!(
-            "Orbit: {} steps · {status} · ({cx:.4}, {cy:.4})",
-            trace.points.len().saturating_sub(1)
-        );
+        let badge = format!("{label} · ({cx:.4}, {cy:.4})");
         let font = FontId::monospace(CONTROL_SIZE);
         let galley = painter.layout_no_wrap(badge, font, Color32::WHITE);
         let pad = Vec2::new(10.0, 5.0);
@@ -645,6 +696,31 @@ mod tests {
     use super::*;
     use crate::gui::registry::OverlayRegistry;
 
+    #[cfg(feature = "i18n")]
+    #[test]
+    fn the_status_overlay_is_translated() {
+        let telemetry = StatusTelemetry {
+            center_x: "-0.75".to_string(),
+            center_y: "0.1234567890123456789012345678901234567890".to_string(),
+            ..Default::default()
+        };
+        let rows = |code| status_rows(&telemetry, &Localizer::for_locale(code));
+        let labels = |code| rows(code).into_iter().map(|row| row.0).collect::<Vec<_>>();
+        let english = ["Formula", "Center", "Span", "Engine", "Perf", "State"];
+        assert_eq!(labels("en-US"), english);
+        let hungarian = [
+            "Képlet",
+            "Középpont",
+            "Tartomány",
+            "Motor",
+            "Teljesítmény",
+            "Állapot",
+        ];
+        assert_eq!(labels("hu"), hungarian);
+        assert!(rows("hu")[5].1.starts_with("Előzmények 0/0 · Szűrők 0"));
+        assert_eq!(rows("hu")[1].1, "(-0.75, 0.12345678901234567890123456…)");
+    }
+
     #[test]
     fn julia_click_lock_freezes_coordinates_until_the_next_click() {
         let mut state = JuliaOverlayState::default();
@@ -661,6 +737,14 @@ mod tests {
         assert_eq!(state.seed, (0.3, 0.5));
         state.update_hover_seed(Some((0.1, 0.2)), false);
         assert_eq!(state.seed, (0.1, 0.2));
+    }
+
+    #[cfg(feature = "i18n")]
+    #[test]
+    fn the_orbit_label_is_translated() {
+        let label = |locale| orbit_label(&Localizer::for_locale(locale), 12, true, false);
+        assert_eq!(label("en-US"), "Orbit: 12 steps · escaped");
+        assert_eq!(label("de"), "Orbit: 12 Schritte · entkommen");
     }
 
     #[test]

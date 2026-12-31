@@ -37,7 +37,10 @@ use crate::gui::theme::note;
 use crate::gui::registry::{
     InspectorPart, InspectorSection, InspectorTab, InspectorUiContext, KeyMenu,
 };
+use xaos_core::position_error::{parse_coordinates, PositionError};
 use xaos_headless::i18n::Localizer;
+
+use super::position_errors::position_error_text;
 
 const JULIA_PRESETS: [(&str, f64, f64); 4] = [
     ("Dendrite", 0.0, 1.0),
@@ -47,17 +50,8 @@ const JULIA_PRESETS: [(&str, f64, f64); 4] = [
 ];
 
 /// Parses decimal Julia seed strings into exact high-precision [`BigFixed`] values.
-pub fn parse_julia_seed_inputs(re_str: &str, im_str: &str) -> Result<(BigFixed, BigFixed), String> {
-    let re_s = re_str.trim();
-    let im_s = im_str.trim();
-    if re_s.is_empty() || im_s.is_empty() {
-        return Err("Seed Re and Im must both be provided".to_string());
-    }
-    let frac = BigFixed::required_frac_limbs_for_decimal(re_s)
-        .max(BigFixed::required_frac_limbs_for_decimal(im_s));
-    let re = BigFixed::from_decimal_str(re_s, frac)?;
-    let im = BigFixed::from_decimal_str(im_s, frac)?;
-    Ok((re, im))
+pub fn parse_julia_seed_inputs(re_str: &str, im_str: &str) -> Result<(BigFixed, BigFixed), PositionError> {
+    parse_coordinates(("Re", re_str.trim()), ("Im", im_str.trim()), None)
 }
 
 /// Formula list, Julia seed editor, `z0_offset`, explorers, and plane controls
@@ -342,7 +336,7 @@ impl InspectorSection for FormulaInspectorSection {
                                 false,
                             ));
                         }
-                        Err(e) => self.seed_feedback = Some((e, true)),
+                        Err(e) => self.seed_feedback = Some((position_error_text(loc, &e), true)),
                     }
                 }
             });

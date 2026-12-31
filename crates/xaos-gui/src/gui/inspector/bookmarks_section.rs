@@ -25,6 +25,7 @@ use xaos_core::nav::{
     decode_position_url, encode_position_url, Bookmark, SessionController, UserConfig,
 };
 
+use super::position_errors::link_error;
 use super::saved_formulas::SavedFormulas;
 use super::scene_gallery::{
     card_width, scene_card, thumbnail_size, SceneThumbnails, CARD_SPACING, COLUMNS,
@@ -216,7 +217,9 @@ impl InspectorSection for BookmarksInspectorSection {
         for idx in visible {
             let bm = &bookmarks_snapshot[idx];
             self.thumbnails
-                .request(ui.ctx(), &bm.url, size, || decode_position_url(&bm.url));
+                .request(ui.ctx(), &bm.url, size, || {
+                    decode_position_url(&bm.url).map_err(String::from)
+                });
         }
 
         if let Some(bm) = load_bm {
@@ -232,7 +235,7 @@ impl InspectorSection for BookmarksInspectorSection {
                         false,
                     );
                 }
-                Err(e) => self.set_feedback(format!("Invalid bookmark URL: {e}"), true),
+                Err(e) => self.set_feedback(link_error(loc, &e), true),
             }
         }
         if let Some(url) = copy_url {

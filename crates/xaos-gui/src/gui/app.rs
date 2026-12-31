@@ -54,13 +54,14 @@ use crate::gui::inspector::formula_gallery::choose_user_formula;
 use crate::gui::inspector::settings::{
     apply_navigation, SettingsSaver, SettingsTab, SettingsTarget, UiScale,
 };
-use crate::gui::inspector::{self, anchor, ScriptUiAction, ScriptUiState};
+use crate::gui::inspector::position_errors::{coordinates_error, link_error};
+use crate::gui::inspector::{self, anchor, error_message, target_message, ScriptUiAction, ScriptUiState};
 use crate::gui::js_console::{show_playback_bar, JsConsoleDrawer, PlaybackAction};
 use crate::gui::key_menu::KeyMenuPopup;
 use crate::gui::menus::{CommandPalette, MenuBarController};
 use crate::gui::overlays::{
     julia_pip_card_rect, JuliaExplorerOverlay, JuliaOverlayState, OrbitInspectorOverlay,
-    OrbitOverlayState, OverlayRenderState, OverlaySceneOverlay, JULIA_PIP_HEADER_HEIGHT,
+    status_rows, OrbitOverlayState, OverlayRenderState, OverlaySceneOverlay, JULIA_PIP_HEADER_HEIGHT,
 };
 use crate::gui::platform;
 use xaos_headless::scripting::ScriptRuntime;
@@ -389,7 +390,8 @@ impl XaosApp {
         }
 
         if let Some(target) = initial_target {
-            let msg = session.apply_target(target);
+            let msg = target_message(&target, &localizer);
+            session.apply_target(target);
             overlay_scene.push_toast(msg, TOAST_DURATION_SECS);
         }
 
@@ -432,7 +434,7 @@ impl XaosApp {
         let overlay_render_state = Arc::new(Mutex::new(OverlayRenderState {
             scene: overlay_scene.clone(),
             last_rect: None,
-            telemetry: StatusTelemetry::default(),
+            status: Vec::new(),
         }));
         let mut overlay_registry = OverlayRegistry::new();
         overlay_registry
@@ -471,9 +473,11 @@ impl XaosApp {
                 &mut overlay_scene,
                 localizer.active_locale(),
             ) {
-                overlay_scene.push_toast(format!("Script error: {e}"), TOAST_DURATION_SECS);
+                overlay_scene.push_toast(error_message(&localizer, &e), TOAST_DURATION_SECS);
             } else {
-                overlay_scene.push_toast(format!("Playing '{title}'"), TOAST_DURATION_SECS);
+                let message =
+                    localizer.text_args("scripts-playing", "Playing: { $name }", &[("name", &title)]);
+                overlay_scene.push_toast(message, TOAST_DURATION_SECS);
             }
         }
 
@@ -544,6 +548,56 @@ impl XaosApp {
         self.overlay_scene.push_toast(msg, TOAST_DURATION_SECS);
     }
 
+    /// Shows the translation of a message without arguments.
+    fn show_text(&mut self, key: &str, english: &str) {
+        self.show_toast(self.localizer.text_or(key, english));
+    }
+
+    /// The details of an error stay in English.
+    fn show_error(&mut self, error: impl std::fmt::Display) {
+        self.show_toast(error_message(&self.localizer, &error));
+    }
+
+    fn show_loaded(&mut self, name: &str) {
+        self.show_toast(self.localizer.text_args(
+            "bookmarks-loaded",
+            "Loaded '{ $name }'",
+            &[("name", name)],
+        ));
+    }
+
+    fn show_saved(&mut self, path: &std::path::Path) {
+        self.show_toast(self.localizer.text_args(
+            "bookmarks-saved",
+            "Saved '{ $name }'",
+            &[("name", &path.display().to_string())],
+        ));
+    }
+
+    fn show_save_failed(&mut self, error: impl std::fmt::Display) {
+        self.show_toast(self.localizer.text_args(
+            "prefs-save-failed-toast",
+            "Save failed: { $error }",
+            &[("error", &error.to_string())],
+        ));
+    }
+
+    fn show_open_failed(&mut self, error: &str) {
+        self.show_toast(self.localizer.text_args(
+            "toast-open-failed",
+            "Can't open file: { $error }",
+            &[("error", error)],
+        ));
+    }
+
+    fn show_playing(&mut self, name: &str) {
+        self.show_toast(self.localizer.text_args(
+            "scripts-playing",
+            "Playing: { $name }",
+            &[("name", name)],
+        ));
+    }
+
     /// Lists what an imported file lost in the console, and shows the first of it.
     fn report_warnings(&mut self, warnings: &[String]) {
         for warning in warnings {
@@ -553,12 +607,17 @@ impl XaosApp {
             [] => {}
             [only] => self.show_toast(only.clone()),
             [first, rest @ ..] => {
-                let place = if cfg!(feature = "scripting") {
-                    " in the JavaScript console"
+                let count = rest.len().to_string();
+                let more = if cfg!(feature = "scripting") {
+                    self.localizer.text_args(
+                        "toast-more-warnings",
+                        "{ $count } more in the JavaScript console",
+                        &[("count", &count)],
+                    )
                 } else {
-                    ""
+                    format!("+{count}")
                 };
-                self.show_toast(format!("{first}\n({} more{place})", rest.len()));
+                self.show_toast(format!("{first}\n({more})"));
             }
         }
     }
@@ -569,13 +628,13 @@ impl XaosApp {
         self.session.set_autopilot(false);
     }
 
-    fn dispatch_command(&mut self, cmd: &Command, ctx: &egui::Context, err_prefix: &str) {
+    fn dispatch_command(&mut self, cmd: &Command, ctx: &egui::Context) {
         if self.script_runtime.is_running() && cmd.is_blocked_by_script() {
             return;
         }
         match self.commands.dispatch(cmd, &mut self.session) {
             Ok(effect) => self.apply_ui_effect(effect, ctx),
-            Err(e) => self.show_toast(format!("{err_prefix}: {e}")),
+            Err(e) => self.show_error(e),
         }
     }
 
@@ -622,7 +681,7 @@ impl XaosApp {
                 if self.script_runtime.is_running() {
                     self.script_runtime.cancel(&mut self.overlay_scene);
                     self.session.set_scripted_julia_seed(None);
-                    self.show_toast("Script stopped");
+                    self.show_text("toast-script-stopped", "Script stopped");
                 }
             }
             UiEffect::FocusInspectorTab(tab) => {
@@ -676,32 +735,32 @@ impl XaosApp {
                         .to_json()
                     };
                     match std::fs::write(&path, contents) {
-                        Ok(()) => self.show_toast(format!("Saved {}", path.display())),
-                        Err(e) => self.show_toast(format!("Save failed: {e}")),
+                        Ok(()) => self.show_saved(&path),
+                        Err(e) => self.show_save_failed(e),
                     }
                 }
             }
             UiEffect::UndoResult(ok) => {
                 if ok {
-                    self.show_toast("Undo");
+                    self.show_text("cmd-edit-undo", "Undo");
                 } else {
-                    self.show_toast("Nothing to undo");
+                    self.show_text("toast-undo-empty", "Nothing to undo");
                 }
             }
             UiEffect::RedoResult(ok) => {
                 if ok {
-                    self.show_toast("Redo");
+                    self.show_text("cmd-edit-redo", "Redo");
                 } else {
-                    self.show_toast("Nothing to redo");
+                    self.show_text("toast-redo-empty", "Nothing to redo");
                 }
             }
             UiEffect::CopyCoordinates(text) => match platform::copy_to_clipboard(&text) {
-                Ok(()) => self.show_toast("Coordinates copied to clipboard"),
-                Err(e) => self.show_toast(format!("Copy failed: {e}")),
+                Ok(()) => self.show_text("view-feedback-copied", "Copied to clipboard"),
+                Err(e) => self.show_error(e),
             },
             UiEffect::CopyPositionUrl(url) => match platform::copy_to_clipboard(&url) {
-                Ok(()) => self.show_toast("Position URL copied to clipboard"),
-                Err(e) => self.show_toast(format!("Copy URL failed: {e}")),
+                Ok(()) => self.show_text("view-feedback-url-copied", "Position URL copied"),
+                Err(e) => self.show_error(e),
             },
             UiEffect::RequestPasteCoordinates => match platform::paste_from_clipboard() {
                 Ok(text) => {
@@ -711,63 +770,66 @@ impl XaosApp {
                             Ok(state) => {
                                 self.session
                                     .restore_state_with_history("Paste Position URL", state);
-                                self.show_toast("Loaded position URL");
+                                self.show_text("view-feedback-url-loaded", "Loaded position URL");
                             }
-                            Err(e) => self.show_toast(format!("Invalid position URL: {e}")),
+                            Err(e) => self.show_toast(link_error(&self.localizer, &e)),
                         }
                     } else {
                         match parse_zoom_target(trimmed) {
                             Ok(target) => {
-                                let msg = self.session.apply_target(target);
+                                let msg = target_message(&target, &self.localizer);
+                                self.session.apply_target(target);
                                 self.show_toast(msg);
                             }
-                            Err(e) => self.show_toast(format!("Invalid clipboard coords: {e}")),
+                            Err(e) => self.show_toast(coordinates_error(&self.localizer, &e)),
                         }
                     }
                 }
-                Err(e) => self.show_toast(format!("Paste failed: {e}")),
+                Err(e) => self.show_error(e),
             },
             UiEffect::InterruptCalculation => {
                 if !self.script_runtime.is_running() {
                     self.render_worker.interrupt();
-                    self.show_toast("Calculation interrupted");
+                    self.show_text("toast-interrupted", "Calculation interrupted");
                 }
             }
             UiEffect::ToggleAutopilot(enabled) => {
-                self.show_toast(if enabled {
-                    "Autopilot enabled"
+                if enabled {
+                    self.show_text("toast-autopilot-enabled", "Autopilot enabled");
                 } else {
-                    "Autopilot stopped"
-                });
+                    self.show_text("toast-autopilot-stopped", "Autopilot stopped");
+                }
             }
             UiEffect::ToggleGrid => {
                 let on = self.overlay_scene.toggle_grid();
                 self.user_config.show_grid = on;
                 self.settings_saver.changed();
-                self.show_toast(if on {
-                    "Cartesian grid enabled"
+                if on {
+                    self.show_text("toast-grid-on", "Cartesian grid enabled");
                 } else {
-                    "Cartesian grid hidden"
-                });
+                    self.show_text("toast-grid-off", "Cartesian grid hidden");
+                }
             }
             UiEffect::ToggleStatus => {
                 let mode = self.overlay_scene.toggle_status();
-                self.show_toast(match mode {
-                    StatusMode::Full => "Status overlay enabled",
-                    _ => "Status overlay hidden",
-                });
+                match mode {
+                    StatusMode::Full => {
+                        self.show_text("toast-status-on", "Status overlay enabled");
+                    }
+                    _ => self.show_text("toast-status-off", "Status overlay hidden"),
+                }
             }
             UiEffect::ToggleHideMessages => {
                 let hidden = self.overlay_scene.toggle_hide_messages();
                 self.user_config.hide_messages = hidden;
                 self.settings_saver.changed();
                 if !hidden {
-                    self.show_toast("Messages shown");
+                    self.show_text("toast-messages-on", "Messages shown");
                 }
             }
             UiEffect::DumpCoordinates(text) => {
                 println!("{text}");
-                self.show_toast("Center coordinates printed to stdout");
+                self.show_text("toast-coordinates-printed", "Center coordinates printed to stdout");
             }
             UiEffect::ShowAbout => {
                 self.show_about = !self.show_about;
@@ -777,17 +839,18 @@ impl XaosApp {
             }
             UiEffect::PlayTutorial(id) => {
                 if let Some(tutorial) = find_tutorial(&id) {
-                    let title = tutorial.title;
+                    let title =
+                        (self.localizer).text_or(&format!("tutorial-item-{id}"), tutorial.title);
                     self.stop_interactive_zoom_for_playback();
                     match self.script_runtime.load_script(
-                        title,
+                        title.clone(),
                         tutorial.script,
                         &mut self.session,
                         &mut self.overlay_scene,
                         self.localizer.active_locale(),
                     ) {
-                        Ok(()) => self.show_toast(format!("Tutorial: {title}")),
-                        Err(e) => self.show_toast(format!("Tutorial error: {e}")),
+                        Ok(()) => self.show_playing(&title),
+                        Err(e) => self.show_error(e),
                     }
                 } else {
                     self.show_toast(format!("Unknown tutorial '{id}'"));
@@ -797,12 +860,17 @@ impl XaosApp {
                 self.session
                     .toggle_julia_mode(self.last_hover_complex.clone());
                 let msg = match &self.session.state().mode {
-                    FractalMode::Parameter => "Switched to Parameter mode".to_string(),
-                    FractalMode::Julia { seed_re, seed_im } => format!(
-                        "Switched to Julia mode (c = {:.4} {:+.4}i)",
-                        seed_re.to_f64(),
-                        seed_im.to_f64()
-                    ),
+                    FractalMode::Parameter => self
+                        .localizer
+                        .text_or("toast-parameter-mode", "Switched to Parameter mode"),
+                    FractalMode::Julia { seed_re, seed_im } => {
+                        let seed = format!("{:.4} {:+.4}i", seed_re.to_f64(), seed_im.to_f64());
+                        self.localizer.text_args(
+                            "toast-julia-mode",
+                            "Switched to Julia mode (c = { $seed })",
+                            &[("seed", &seed)],
+                        )
+                    }
                 };
                 self.show_toast(msg);
             }
@@ -835,7 +903,7 @@ impl XaosApp {
             .export
             .clone();
         if settings.running {
-            self.show_toast("A render is already running");
+            self.show_text("toast-render-running", "A render is already running");
             return;
         }
         let mut image = settings.image.clone();
@@ -862,7 +930,7 @@ impl XaosApp {
                     Some(content)
                 }
                 Err(error) => {
-                    self.show_toast(format!("Cannot read script: {error}"));
+                    self.show_open_failed(&error);
                     return;
                 }
             }
@@ -908,9 +976,16 @@ impl XaosApp {
             let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
             g.export.running = true;
             g.export.progress = 0.0;
-            g.export.message = "Starting render…".into();
+            g.export.message = self
+                .localizer
+                .text_or("toast-render-starting", "Starting render...");
             g.export.cancel = Arc::clone(&cancel);
         }
+        let saved = self.localizer.text_args(
+            "bookmarks-saved",
+            "Saved '{ $name }'",
+            &[("name", &output.display().to_string())],
+        );
         let repaint = ctx.clone();
         let worker_shared = Arc::clone(&shared);
         let spawned = std::thread::Builder::new()
@@ -921,7 +996,10 @@ impl XaosApp {
                     g.export.progress = p
                         .total
                         .map_or(0.0, |total| p.completed as f32 / total.max(1) as f32);
-                    g.export.message = format!("{}: {}", p.message, p.completed);
+                    g.export.message = match p.total {
+                        Some(total) => format!("{} / {total}", p.completed),
+                        None => p.completed.to_string(),
+                    };
                     repaint.request_repaint();
                 };
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -950,7 +1028,7 @@ impl XaosApp {
                 g.export.message = match result {
                     Ok(()) => {
                         g.export.progress = 1.0;
-                        format!("Saved {}", output.display())
+                        saved
                     }
                     Err(error) => error,
                 };
@@ -959,7 +1037,7 @@ impl XaosApp {
         if let Err(error) = spawned {
             let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
             g.export.running = false;
-            g.export.message = format!("Cannot start render: {error}");
+            g.export.message = error_message(&self.localizer, &error);
         }
     }
 
@@ -969,15 +1047,15 @@ impl XaosApp {
             self.last_recorded_script = Some(script.clone());
             if let Some(path) = platform::save_script_dialog() {
                 match std::fs::write(&path, &script) {
-                    Ok(()) => self.show_toast(format!("Saved recording to {}", path.display())),
-                    Err(e) => self.show_toast(format!("Save failed: {e}")),
+                    Ok(()) => self.show_saved(&path),
+                    Err(e) => self.show_save_failed(e),
                 }
             } else {
-                self.show_toast("Recording stopped (ready to play)");
+                self.show_text("toast-recording-stopped", "Recording stopped (ready to play)");
             }
         } else {
             self.recorder.start(self.session.state());
-            self.show_toast("Recording session...");
+            self.show_text("toast-recording", "Recording session...");
         }
     }
 
@@ -997,15 +1075,16 @@ impl XaosApp {
                 ScriptUiAction::PlayRecorded => {
                     if let Some(src) = self.last_recorded_script.clone() {
                         self.stop_interactive_zoom_for_playback();
+                        let title = self.localizer.text_or("playback-default-title", "Script");
                         match self.script_runtime.load_script(
-                            "Recorded Session",
+                            title.clone(),
                             src,
                             &mut self.session,
                             &mut self.overlay_scene,
                             self.localizer.active_locale(),
                         ) {
-                            Ok(()) => self.show_toast("Playing recorded session"),
-                            Err(e) => self.show_toast(format!("Playback error: {e}")),
+                            Ok(()) => self.show_playing(&title),
+                            Err(e) => self.show_error(e),
                         }
                     }
                 }
@@ -1044,13 +1123,17 @@ impl XaosApp {
             return;
         }
         match self.drop_registry.dispatch_drop(file, &mut self.session) {
-            Ok(DropOutcome::Handled(msg_opt)) => {
-                self.show_toast(msg_opt.unwrap_or_else(|| format!("Opened {}", file.name)));
+            Ok(DropOutcome::Handled(name)) => {
+                self.show_loaded(name.as_deref().unwrap_or(&file.name));
             }
             Ok(DropOutcome::Ignored) => {
-                self.show_toast(format!("Unsupported file type: {}", file.name));
+                self.show_toast(self.localizer.text_args(
+                    "toast-unsupported",
+                    "Unsupported file type: { $name }",
+                    &[("name", &file.name)],
+                ));
             }
-            Err(e) => self.show_toast(format!("Drop error: {e}")),
+            Err(e) => self.show_open_failed(&e),
         }
     }
 
@@ -1069,7 +1152,7 @@ impl XaosApp {
             Ok(FractalFile::Position(scene)) => {
                 let title = scene.meta.title.unwrap_or_else(|| file.name.clone());
                 self.show_position(format!("Scene: {title}"), scene.state);
-                self.show_toast(format!("Loaded '{title}'"));
+                self.show_loaded(&title);
             }
             Ok(FractalFile::Script(source)) => {
                 self.stop_interactive_zoom_for_playback();
@@ -1080,11 +1163,11 @@ impl XaosApp {
                     &mut self.overlay_scene,
                     self.localizer.active_locale(),
                 ) {
-                    Ok(()) => self.show_toast(format!("Running '{}'", file.name)),
-                    Err(e) => self.show_toast(format!("Script error: {e}")),
+                    Ok(()) => self.show_playing(&file.name),
+                    Err(e) => self.show_error(e),
                 }
             }
-            Err(e) => self.show_toast(format!("Can't open file: {e}")),
+            Err(e) => self.show_open_failed(&e),
         }
     }
 
@@ -1097,9 +1180,9 @@ impl XaosApp {
         match SceneFile::from_json_over(example.content, self.session.state()) {
             Ok(scene) => {
                 self.show_position(format!("Example: {title}"), scene.state);
-                self.show_toast(format!("Loaded '{title}'"));
+                self.show_loaded(title);
             }
-            Err(e) => self.show_toast(format!("Example error: {e}")),
+            Err(e) => self.show_error(e),
         }
     }
 
@@ -1245,11 +1328,11 @@ impl XaosApp {
                 .find(|s| s.id == id)
                 .map(|s| s.command.clone())
             {
-                self.dispatch_command(&cmd, ctx, "Menu command error");
+                self.dispatch_command(&cmd, ctx);
             } else {
                 match self.commands.dispatch_by_id(&id, &mut self.session) {
                     Ok(effect) => self.apply_ui_effect(effect, ctx),
-                    Err(e) => self.show_toast(format!("Menu command error: {e}")),
+                    Err(e) => self.show_error(e),
                 }
             }
         }
@@ -1277,7 +1360,7 @@ impl XaosApp {
             while let Ok(read) = self.browser_drops.1.try_recv() {
                 match read {
                     Ok(file) => self.dispatch_dropped_file(&file),
-                    Err(error) => self.show_toast(format!("Drop error: {error}")),
+                    Err(error) => self.show_open_failed(&error.to_string()),
                 }
             }
         }
@@ -1298,7 +1381,7 @@ impl XaosApp {
                     &mut self.session,
                     &state,
                 ) {
-                    self.dispatch_command(&cmd, ctx, "Command error");
+                    self.dispatch_command(&cmd, ctx);
                 }
                 if let Some(index) = self.key_menu.take_example() {
                     self.load_example(index);
@@ -1316,7 +1399,7 @@ impl XaosApp {
             let tab_sc = Shortcut::single(KeyCode::Tab);
             if let Some(spec) = self.commands.lookup_shortcut(tab_sc, false) {
                 let cmd = spec.command.clone();
-                self.dispatch_command(&cmd, ctx, "Command error");
+                self.dispatch_command(&cmd, ctx);
             }
         }
 
@@ -1331,12 +1414,12 @@ impl XaosApp {
                 } else if self.show_shortcuts {
                     self.show_shortcuts = false;
                 } else if self.tools.cancel_zoom_box() {
-                    self.show_toast("Zoom box cancelled");
+                    self.show_text("toast-zoom-box-cancelled", "Zoom box cancelled");
                 } else if self.zen_mode {
                     self.zen_mode = false;
                     self.zen_hint_until = None;
                 } else if self.session.cancel_auto_zoom() {
-                    self.show_toast("Auto-zoom cancelled");
+                    self.show_text("toast-auto-zoom-cancelled", "Auto-zoom cancelled");
                 }
                 continue;
             }
@@ -1358,7 +1441,7 @@ impl XaosApp {
             {
                 continue;
             }
-            self.dispatch_command(&cmd, ctx, "Command error");
+            self.dispatch_command(&cmd, ctx);
         }
     }
 
@@ -1572,6 +1655,7 @@ impl XaosApp {
                     &painter,
                 );
 
+                overlay_ctx.localizer = Some(&self.localizer);
                 overlay_ctx.free_rect = CanvasRect::new(
                     free_rect.min.x,
                     free_rect.min.y,
@@ -1759,8 +1843,11 @@ impl XaosApp {
                 }
                 moved = tool_res.moved;
                 interactive = tool_res.interactive;
-                if let Some(t) = tool_res.toast {
-                    toast_msg = Some(t);
+                if tool_res.zoom_box_used {
+                    toast_msg = Some(
+                        self.localizer
+                            .text_or("toast-zoomed-selection", "Zoomed to selection"),
+                    );
                 } else if tool_res.auto_zoom_finished {
                     let zoom_s = format!("{:.2e}×", self.session.viewport().zoom_factor());
                     toast_msg = Some(self.localizer.text_args(
@@ -1782,18 +1869,20 @@ impl XaosApp {
                         let stats = self.session.last_stats();
                         let (cx, cy) = self.session.viewport().format_center_coords();
                         let ap_phase = match self.session.autopilot_phase() {
-                            AutopilotPhase::Idle => "Idle",
-                            AutopilotPhase::HuntingZoomIn => "Hunting",
-                            AutopilotPhase::BackingOut => "Backing Out",
+                            AutopilotPhase::Idle => ("view-autopilot-idle", "Idle"),
+                            AutopilotPhase::HuntingZoomIn => ("view-autopilot-hunting", "Hunting"),
+                            AutopilotPhase::BackingOut => {
+                                ("view-autopilot-backing-out", "Backing Out")
+                            }
                         };
-                        og.telemetry = StatusTelemetry {
+                        let telemetry = StatusTelemetry {
                             formula: self
                                 .saved_formulas
                                 .formula_name(&self.session.state().formula),
                             mode: if self.session.state().mode.is_julia() {
                                 "Julia".to_string()
                             } else {
-                                "Parameter".to_string()
+                                self.localizer.text_or("formula-mode-parameter", "Parameter")
                             },
                             plane: self.session.state().plane.display_name().to_string(),
                             center_x: cx,
@@ -1805,7 +1894,7 @@ impl XaosApp {
                             ref_orbit_len: stats.ref_orbit_len,
                             frame_ms: self.session.last_frame_ms(),
                             reuse_percent: stats.reuse_percent(),
-                            autopilot_phase: ap_phase.to_string(),
+                            autopilot_phase: self.localizer.text_or(ap_phase.0, ap_phase.1),
                             active_filters: xaos_core::filters::FilterId::ALL
                                 .iter()
                                 .filter(|&&id| self.session.state().filters.is_enabled(id))
@@ -1813,12 +1902,14 @@ impl XaosApp {
                             history_pos: self.session.history().cursor() + 1,
                             history_len: self.session.history().len(),
                         };
+                        og.status = status_rows(&telemetry, &self.localizer);
                     }
                 }
 
                 self.overlay_registry
                     .paint_all(&mut overlay_ctx, &self.session);
-                self.tools.paint(&painter, rect, &self.session);
+                self.tools
+                    .paint(&painter, rect, &self.session, &self.localizer);
 
                 // Floating PiP header controls.
                 if let Some(card_rect) = pip_card_rect {
@@ -2090,7 +2181,7 @@ impl XaosApp {
                     }
                 }
                 HudAction::ToggleStatus => {
-                    self.dispatch_command(&Command::ToggleStatus, ctx, "Command error");
+                    self.dispatch_command(&Command::ToggleStatus, ctx);
                 }
                 HudAction::StopAutopilot => {
                     self.session.set_autopilot(false);
@@ -2105,13 +2196,13 @@ impl XaosApp {
         (fb_size, main_canvas_rect, moved, interactive)
     }
 
-    /// `picture` is where the picture is, also below the Inspector and the JS Console.
+    /// `picture` is where the picture is, also below the Inspector, the JS Console and the HUD.
     fn render_modals(&mut self, ctx: &egui::Context, picture: Rect) {
         if let Some(cmd) = self
             .command_palette
             .show(ctx, &self.commands, &self.localizer)
         {
-            self.dispatch_command(&cmd, ctx, "Command error");
+            self.dispatch_command(&cmd, ctx);
         }
 
         let state = self.menu_state();
@@ -2135,7 +2226,7 @@ impl XaosApp {
             &state,
             free,
         ) {
-            self.dispatch_command(&cmd, ctx, "Command error");
+            self.dispatch_command(&cmd, ctx);
         }
         if let Some(index) = self.key_menu.take_example() {
             self.load_example(index);
@@ -2358,7 +2449,7 @@ impl eframe::App for XaosApp {
             &self.session,
             &menu_state,
         ) {
-            self.dispatch_command(&cmd, ctx, "Menu command error");
+            self.dispatch_command(&cmd, ctx);
         }
 
         let canvas_area = ui.available_rect_before_wrap();

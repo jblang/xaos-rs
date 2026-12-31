@@ -4,6 +4,11 @@ Features on `main`, newest first, grouped by the day they arrived. xaos-rs has n
 
 Each entry describes the feature as it works today. Where a later change reshaped an earlier one, the entry sits at the date the feature first appeared. Work on unmerged branches is not listed. See the [roadmap](docs/plans/README.md) for what is planned and the [user guide](docs/user-guide.md) for how to use what is here.
 
+## 2026-12-31
+
+- **Translations:** messages, the undo history, the Render tab, the status overlay and hints on the picture appear in the chosen language instead of English.
+- **Mistakes in coordinates and links:** the message names the wrong value, also in the other languages.
+
 ## 2026-12-30
 
 - **Icons:** the Inspector tabs, the HUD and common buttons have icons, which look the same on every system. The pause button is no longer an empty box.

@@ -23,6 +23,7 @@ use std::sync::Arc;
 
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Sense, Stroke, Vec2};
 use xaos_core::nav::{SessionController, SessionState};
+use xaos_headless::i18n::Localizer;
 
 use super::saved_formulas::SavedFormulas;
 use super::scene_gallery::{card_width, scene_row, thumbnail_size, SceneThumbnails};
@@ -42,6 +43,49 @@ pub struct HistoryInspectorSection {
     /// memory until the thumbnails are gone. Otherwise a new step could get the address of an old
     /// one, and its picture.
     steps: Vec<Arc<SessionState>>,
+}
+
+/// The name of a step in the chosen language. The session names its steps in English. Other names,
+/// such as those of formulas and scenes, stay as they are.
+fn step_label(label: &str, loc: &Localizer) -> String {
+    if loc.active_locale() == "en-US" {
+        return label.to_string();
+    }
+    let kinds = [
+        ("Formula: ", "formula-heading"),
+        ("Scene: ", "menu-file"),
+        ("Example: ", "examples-heading"),
+        ("Bookmark: ", "inspector-tab-bookmarks"),
+    ];
+    for (prefix, key) in kinds {
+        if let Some(name) = label.strip_prefix(prefix) {
+            return format!(
+                "{}: {name}",
+                loc.text_or(key, prefix.trim_end_matches(": "))
+            );
+        }
+    }
+    let key = match label {
+        "Initial" => "history-initial",
+        "Edit" => "history-edit",
+        "Zoom" | "Scroll Zoom" => "history-zoom",
+        "Zoom Box" => "hud-mouse-zoom-box",
+        "Pan" => "hud-mouse-pan",
+        "Rotate" => "hud-mouse-rotate",
+        "Jump to Target" => "view-jump",
+        "Reset View" => "cmd-view-reset",
+        "Edit Formula" => "formula-heading",
+        "Parameter Mode" => "formula-mode-parameter",
+        "Julia Mode" => "menu-julia-mode",
+        "z0 Offset" => "formula-z0-heading",
+        "Bailout" => "calc-bailout",
+        "Default Palette" => "cmd-color-default-palette",
+        "Random Palette" => "cmd-color-random-palette",
+        "New" => "cmd-file-new",
+        "Paste Position URL" => "view-paste-coords",
+        _ => return label.to_string(),
+    };
+    loc.text_or(key, label)
 }
 
 fn preview_key(state: &Arc<SessionState>) -> String {
@@ -64,7 +108,12 @@ impl HistoryInspectorSection {
     }
 
     /// Shows the steps with thumbnails, one below the other, the newest one first. Returns the one that was clicked.
-    fn show_previews(&mut self, ui: &mut egui::Ui, session: &SessionController) -> Option<usize> {
+    fn show_previews(
+        &mut self,
+        ui: &mut egui::Ui,
+        session: &SessionController,
+        loc: &Localizer,
+    ) -> Option<usize> {
         let history = session.history();
         let entries = history.entries();
         self.thumbnails.poll(ui.ctx());
@@ -81,7 +130,7 @@ impl HistoryInspectorSection {
                 ui,
                 &self.thumbnails,
                 &preview_key(&entry.state),
-                &format!("#{} {}", idx + 1, entry.label),
+                &format!("#{} {}", idx + 1, step_label(&entry.label, loc)),
                 &format!("{formula} · {zoom}"),
                 idx == history.cursor(),
                 width,
@@ -174,7 +223,7 @@ impl InspectorSection for HistoryInspectorSection {
         ui.checkbox(&mut ctx.history_previews, label);
         ui.add_space(4.0);
         if ctx.history_previews {
-            if let Some(idx) = self.show_previews(ui, session) {
+            if let Some(idx) = self.show_previews(ui, session, loc) {
                 session.jump_to_history(idx);
             }
             return;
@@ -190,7 +239,7 @@ impl InspectorSection for HistoryInspectorSection {
             .map(|(idx, e)| {
                 (
                     idx,
-                    e.label.clone(),
+                    step_label(&e.label, loc),
                     self.saved.formula_name(&e.state.formula),
                     e.state.viewport.zoom_factor(),
                     idx == cursor,
@@ -268,7 +317,6 @@ impl InspectorSection for HistoryInspectorSection {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
-    use xaos_headless::i18n::Localizer;
 
     fn show(
         ctx: &egui::Context,
@@ -313,6 +361,27 @@ mod tests {
                 _ => assert!(Instant::now() < deadline, "timed out"),
             }
             std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[cfg(feature = "i18n")]
+    #[test]
+    fn steps_have_names_in_the_chosen_language() {
+        let (en, hu) = (Localizer::for_locale("en-US"), Localizer::for_locale("hu"));
+        assert_eq!(step_label("Scroll Zoom", &en), "Scroll Zoom");
+        assert_eq!(step_label("Scroll Zoom", &hu), "Nagyítás");
+        assert_eq!(step_label("Formula: Octo", &hu), "Képlet: Octo");
+        assert_eq!(step_label("Something new", &hu), "Something new");
+
+        // The names that the session gives by itself.
+        let mut session = SessionController::new();
+        session.begin_gesture("Pan");
+        session.end_gesture();
+        session.toggle_julia_mode(None);
+        session.toggle_julia_mode(None);
+        session.reset_view();
+        for entry in session.history().entries() {
+            assert_ne!(step_label(&entry.label, &hu), entry.label);
         }
     }
 

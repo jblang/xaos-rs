@@ -192,7 +192,8 @@ fn parse_args() -> Result<Launch, String> {
         spec.push(' ');
         spec.push_str(&sp);
     }
-    parse_zoom_target(&spec).map(|target| Launch {
+    let target = parse_zoom_target(&spec)?;
+    Ok(Launch {
         target: Some(target),
         state: url_state,
         script,

@@ -35,6 +35,7 @@ mod formula_editor;
 pub(crate) mod formula_gallery;
 pub mod formula_section;
 pub mod history_section;
+pub mod position_errors;
 pub mod saved_formulas;
 pub(crate) mod scene_gallery;
 pub mod settings;
@@ -48,7 +49,7 @@ pub use export_section::{ExportInspectorSection, ScriptUiAction, ScriptUiState};
 pub use formula_section::FormulaInspectorSection;
 pub use history_section::HistoryInspectorSection;
 pub use saved_formulas::{SavedFormulas, SavedFormulasPersistFn};
-pub use view_section::ViewInspectorSection;
+pub use view_section::{error_message, target_message, ViewInspectorSection};
 
 use std::sync::{Arc, Mutex};
 use xaos_core::nav::{Bookmark, UserConfig};

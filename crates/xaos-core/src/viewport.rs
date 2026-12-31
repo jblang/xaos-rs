@@ -29,6 +29,7 @@
 // Thanks to everyone who worked on XaoS. See CREDITS.md.
 
 use crate::bigfixed::BigFixed;
+use crate::position_error::{parse_coordinates, parse_span, PositionError};
 
 /// Axis-aligned rectangle in the complex plane with an arbitrary-precision origin
 /// and fast `f64` relative half-extents (`[-half_width, +half_width]`, `[-half_height, +half_height]`).
@@ -83,11 +84,11 @@ pub struct ZoomTarget {
 /// - `<x> <y> [span]` (smooth auto-zoom)
 /// - `jump <x> <y> [span]` or `goto <x> <y> [span]` (instant jump)
 /// - labeled/comma-separated copy-pastes like `x = -0.75, y = 0, span = 1e-40`
-pub fn parse_zoom_target(input: &str) -> Result<ZoomTarget, String> {
+pub fn parse_zoom_target(input: &str) -> Result<ZoomTarget, PositionError> {
     let normalized = input.replace([',', '='], " ");
     let raw_tokens: Vec<&str> = normalized.split_whitespace().collect();
     if raw_tokens.is_empty() {
-        return Err("empty target".to_string());
+        return Err(PositionError::Empty);
     }
 
     let mut jump = false;
@@ -125,34 +126,17 @@ pub fn parse_zoom_target(input: &str) -> Result<ZoomTarget, String> {
     let mut pos_iter = positional.into_iter();
     let x_s = x_str
         .or_else(|| pos_iter.next())
-        .ok_or_else(|| "missing x coordinate".to_string())?;
+        .ok_or_else(|| PositionError::missing("x"))?;
     let y_s = y_str
         .or_else(|| pos_iter.next())
-        .ok_or_else(|| "missing y coordinate".to_string())?;
+        .ok_or_else(|| PositionError::missing("y"))?;
     let span_s = span_str.or_else(|| pos_iter.next());
     if let Some(extra) = pos_iter.next() {
-        return Err(format!("unexpected extra token '{extra}'"));
+        return Err(PositionError::Unexpected(extra.to_string()));
     }
 
-    let target_span = match span_s {
-        Some(s) => {
-            let v: f64 = s.parse().map_err(|_| format!("invalid span value '{s}'"))?;
-            if !(v.is_finite() && v > 0.0) {
-                return Err(format!("span must be a positive finite number, got '{s}'"));
-            }
-            Some(v.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN))
-        }
-        None => None,
-    };
-
-    let mut frac = BigFixed::required_frac_limbs_for_decimal(x_s)
-        .max(BigFixed::required_frac_limbs_for_decimal(y_s));
-    if let Some(sp) = target_span {
-        frac = frac.max(BigFixed::required_frac_limbs(sp));
-    }
-
-    let x = BigFixed::from_decimal_str(x_s, frac)?;
-    let y = BigFixed::from_decimal_str(y_s, frac)?;
+    let target_span = span_s.map(|s| parse_span("span", s)).transpose()?;
+    let (x, y) = parse_coordinates(("x", x_s), ("y", y_s), target_span)?;
 
     Ok(ZoomTarget {
         x,
