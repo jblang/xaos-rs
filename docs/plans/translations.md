@@ -51,7 +51,8 @@ Record each check here, with the commit that was read. "Impression" means that s
 | Language | Checked by | Result |
 | --- | --- | --- |
 | Hungarian | Zoltán Kovács, 2026-12-29 | Impression: about 99% accurate |
-| Hungarian | Zoltán Kovács, 2026-12-31 | Impression, with three corrections: the word order of "Loaded", the message when `A` stops the autopilot, and the labels of the status overlay. The last two were English texts in the code. All three are corrected, but Zoltán hasn't seen the new words yet |
+| Hungarian | Zoltán Kovács, 2026-12-31 | Impression, with three corrections: the word order of "Loaded", the message when `A` stops the autopilot, and the labels of the status overlay. The last two were English texts in the code. All three are corrected |
+| Hungarian | Zoltán Kovács, 2026-12-31 | Got a list of the texts added that day and answered three questions: "Teljesítmény" for "Perf" is right ("Telj." if it must be short), an orbit that escapes is "nem korlátos", because "végtelenbe tart" is mathematically imprecise, and names in parentheses in error messages are fine. He had no other corrections, which the maintainer takes as confirmation of the rest |
 | The other 27 | Nobody | |
 
 Suggested proofreaders. Nobody has been asked yet. Activity is from the history and credits of XaoS on 2026-12-29:
@@ -75,10 +76,9 @@ Ask for Hebrew and Arabic only after the [text order](#4-make-right-to-left-lang
 
 **Next steps:**
 
-1. Ask Zoltán about the new Hungarian texts, such as "Teljesítmény" for "Perf", and about the messages and the Render tab, translated on 2026-12-31.
-2. Write a short page for translators: where the files are, how to try a change, what must stay as it is (placeholders such as `{ $error }`, line breaks in captions) and how to send it, also for people who don't use Git.
-3. Start with the people at the top of the list, who were active recently, and with volunteers the maintainer finds.
-4. Mark which texts a person has checked, so that a later machine translation doesn't replace them. This depends on the [format](#3-choose-a-tool-and-a-format).
+1. Write a short page for translators: where the files are, how to try a change, what must stay as it is (placeholders such as `{ $error }`, line breaks in captions) and how to send it, also for people who don't use Git.
+2. Start with the people at the top of the list, who were active recently, and with volunteers the maintainer finds.
+3. Mark which texts a person has checked, so that a later machine translation doesn't replace them. This depends on the [format](#3-choose-a-tool-and-a-format).
 
 **Never run the old import tool on the live files.** It overwrites them. See the [development guide](../development.md#generated-files).
 
