@@ -2122,6 +2122,11 @@ impl XaosApp {
         if let Some(console) = self.js_console.rect() {
             free.max.y = free.max.y.min(console.min.y);
         }
+        if self.hud_visible && !self.zen_mode {
+            if let Some(hud) = hud::telemetry_hud_rect(ctx) {
+                free.max.y = free.max.y.min(hud.min.y);
+            }
+        }
         if let Some(cmd) = self.key_menu.show(
             ctx,
             &self.commands,

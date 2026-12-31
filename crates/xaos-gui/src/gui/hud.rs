@@ -178,6 +178,15 @@ fn chip_divider(ui: &mut egui::Ui) {
     );
 }
 
+fn hud_id() -> Id {
+    Id::unique("telemetry_hud_pill")
+}
+
+/// Where the HUD was when it was last drawn.
+pub fn telemetry_hud_rect(ctx: &egui::Context) -> Option<Rect> {
+    ctx.memory(|memory| memory.area_rect(hud_id()))
+}
+
 /// Shows the floating clickable Telemetry HUD pill anchored at the bottom-left of `canvas_rect`.
 pub fn show_telemetry_hud(
     ctx: &egui::Context,
@@ -229,7 +238,7 @@ pub fn show_telemetry_hud(
         .corner_radius(CornerRadius::same(14))
         .inner_margin(Margin::symmetric(8, 4));
 
-    Area::new(Id::unique("telemetry_hud_pill"))
+    Area::new(hud_id())
         .order(Order::Foreground)
         .fixed_pos(anchor_pos)
         .constrain_to(canvas_rect.shrink(6.0))
@@ -512,6 +521,9 @@ mod tests {
             places
         };
         let before = places(Pos2::new(600.0, 20.0));
+        let hud = telemetry_hud_rect(&ctx).expect("the HUD was drawn");
+        assert!(hud.min.y > 200.0 && hud.max.y < 300.0, "{hud:?}");
+        assert!(before.iter().all(|place| hud.contains(*place)), "{hud:?}");
         assert!(before.len() >= 11, "{before:?}");
         for place in &before {
             assert_eq!(places(*place + Vec2::splat(3.0)), before);
