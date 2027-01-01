@@ -16,7 +16,7 @@ The maintainer chose the first three and their order. Everything after them is r
 | --- | --- | --- | --- | --- | --- |
 | 4 | [Supply chain](supply-chain-and-dependencies.md#implementation-phases): supply chain phases 1, 3 and 4 | 3 | 1 | 3.0 | Reports problems in outside crates by itself. Dropping GTK and upgrading `egui` are done |
 | 5 | [Minibrot finder](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 1 | 4 | 2 | 2.0 | One click centers the nearest minibrot, which is tedious by hand. Reuses the orbit worker |
-| 6 | [Other loose ends](loose-ends.md): 3–6, 13–15, 22–24, 27, 32–36, 42 and 43 | 2 | 1 | 2.0 | Formatting, CI, manual checks, untranslated messages, a tutorial addition, palette files and small differences from XaoS |
+| 6 | [Other loose ends](loose-ends.md): 3–6, 13–15, 22–24, 27, 32–36 and 42–45 | 2 | 1 | 2.0 | Formatting, CI, manual checks, untranslated messages, a tutorial addition, palette files and small differences from XaoS |
 | 7 | [Touch and small screens](mobile-touch-platform.md#implementation-phases): mobile phases 1–3 | 5 | 3 | 1.7 | Makes the finished browser GUI usable on phones without an app store |
 | 8 | [Frame traces](performance-telemetry.md#implementation-phases): telemetry phases 1–2 | 3 | 2 | 1.5 | Shows why a picture came late. Helps with the jerky zooms on Linux and replaces temporary prints |
 | 9 | [External rays](complex-dynamics-microscope-and-sonification.md#phased-implementation-roadmap): dynamics phase 2 | 3 | 2 | 1.5 | Strong teaching tool. Draws through the existing overlays |
@@ -44,7 +44,6 @@ Unfinished plans live in this directory. Finished ones move to `complete/` and s
 | Plan | Status | Scope | Depends on |
 | --- | --- | --- | --- |
 | [Loose ends](loose-ends.md) | Open | Small fixes that belong to no feature plan | None |
-| [UI refinements](ui-refinements.md) | Partially completed | Number keys for formulas, resetting a formula, one place for settings, and menus that follow each platform and bring back items of XaoS | None |
 | [CI and releases](ci-and-releases.md) | Planned | Programs to download for macOS, Windows and Linux, built by CI for merges and tags | None |
 | [Documentation site](documentation-site.md) | Planned | The documents as a website, probably with mdBook, opened from the Help menu, a review of the diagrams, and an overview and guides for contributors | None |
 | [Translations](translations.md) | Partially completed | The rest of the English text, checks by people who speak the languages, right-to-left text, and a tool and format for translators | None |
@@ -88,6 +87,7 @@ Unfinished plans live in this directory. Finished ones move to `complete/` and s
 | [User formula follow-ups](complete/user-formula-follow-ups.md) | Completed | Review findings in imported files, links, error messages, thumbnails and the formula editor, and saved user formulas. Four items moved to the [loose ends](loose-ends.md) | [Merge fixes](complete/user-formula-compiler.md#review-before-merging) |
 | [Code reduction in the core crate](complete/core-code-reduction.md) | Completed | Dead and repeated code in `xaos-core`, about 7,900 lines, and new places for the files of `fractal/`. The rest moved to the [formula refinements](formula-refinements.md) and the [loose ends](loose-ends.md) | None |
 | [Zoom refinements](complete/zoom-refinements.md) | Completed | Whether zooming responds at once, what gets sharp first and whether the picture is completed. A review and a short check moved to the [loose ends](loose-ends.md#43-the-zoom-refinements-need-a-review-and-a-short-check) | None |
+| [UI refinements](complete/ui-refinements.md) | Completed | Number keys for formulas, one place for settings, menus that follow each platform, icons, and previews of formulas, planes and coloring modes. The coloring calls of scripts and some ideas moved to the [loose ends](loose-ends.md) | None |
 
 ## Dependency graph
 
