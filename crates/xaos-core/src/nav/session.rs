@@ -1268,9 +1268,14 @@ impl SessionController {
         self.state.filters.rotate.continuous_speed_rad = 0.0;
     }
 
-    /// Resets view, zoom speed, iteration bias, and palette cycling to defaults.
+    /// Resets view, zoom speed, iteration bias, and palette cycling to defaults. The view is the
+    /// one of the current plane, see [`FractalSpec::default_view`].
     pub fn reset_view(&mut self) {
-        self.state.viewport = self.state.formula.default_viewport();
+        self.state.viewport = if self.state.plane == PlaneTransform::Mu {
+            self.state.formula.default_viewport()
+        } else {
+            self.state.fractal_spec().default_view()
+        };
         self.state.scripted_julia_seed = None;
         self.reset_rotation();
         self.kinematics.stop();
@@ -1331,14 +1336,19 @@ impl SessionController {
         true
     }
 
-    /// Selects the active fractal formula with its own viewport, mode and bailout.
+    /// Selects the active fractal formula with its own viewport, mode and bailout. The plane stays,
+    /// and the viewport is the one for it, see [`FractalSpec::default_view`].
     ///
     /// XaoS keeps the bailout. Older links and scenes often have 256, where Barnsley 1 is black,
     /// so here every formula starts with its own.
     pub fn set_formula(&mut self, formula: impl Into<Formula>) {
         let formula = formula.into();
         let meta = formula.meta();
-        let viewport = formula.default_viewport();
+        let viewport = FractalSpec {
+            plane: self.state.plane,
+            ..FractalSpec::for_formula(formula.clone())
+        }
+        .default_view();
         let label = format!("Formula: {}", meta.display_name);
         let bailout_sq = Some(meta.default_bailout_sq);
         self.switch_formula(formula, viewport, meta.default_mode(), bailout_sq, label);
@@ -1388,9 +1398,18 @@ impl SessionController {
     }
 
     /// Selects the active complex plane transform and schedules a full recalculation.
+    ///
+    /// XaoS keeps the coordinates, which are a different place on another plane. Here the view
+    /// becomes the default one of the new plane, see [`FractalSpec::default_view`].
     pub fn set_plane(&mut self, plane: PlaneTransform) {
         if self.state.plane != plane {
+            // Whatever isn't in the history yet stays an undo step of its own.
+            self.history.push("Edit", self.state.clone());
             self.state.plane = plane;
+            self.state.viewport = self.state.fractal_spec().default_view();
+            self.kinematics.stop();
+            self.auto_zoom = None;
+            self.autopilot.set_enabled(false);
             self.dirty.invalidate_engine = true;
             self.dirty.calc_settings_changed = true;
             self.dirty.needs_redraw = true;
@@ -1419,17 +1438,7 @@ impl SessionController {
         }
         self.state.mode = mode;
         if was_julia != is_julia {
-            let meta = self.state.formula.meta();
-            self.state.viewport = if is_julia && !meta.default_is_julia {
-                Viewport {
-                    center_x: BigFixed::zero(2),
-                    center_y: BigFixed::zero(2),
-                    span_x: 3.2,
-                    span_y: 3.2,
-                }
-            } else {
-                self.state.formula.default_viewport()
-            };
+            self.state.viewport = self.state.fractal_spec().default_view();
             self.reset_rotation();
         }
         self.kinematics.stop();
@@ -2485,6 +2494,45 @@ mod tests {
         assert_eq!(s1.state().formula, FormulaId::Mandel);
         assert!(s1.redo());
         assert_eq!(s1.state().formula, FormulaId::Mandel3);
+    }
+
+    #[test]
+    fn a_plane_starts_with_its_own_default_view() {
+        let view = |session: &SessionController| {
+            let view = session.viewport();
+            (view.center_x.to_f64(), view.center_y.to_f64(), view.span_x)
+        };
+        let mut session = SessionController::new();
+        let normal = view(&session);
+        session.set_plane(PlaneTransform::Lambda);
+        let lambda = view(&session);
+        assert_eq!((lambda.0, lambda.1), (1.0, 0.0));
+        assert!(lambda.2 > 6.0, "{lambda:?}");
+        assert!(session.undo());
+        assert_eq!(view(&session), normal);
+        assert!(session.redo());
+        assert_eq!(view(&session), lambda);
+        session.set_plane(PlaneTransform::Mu);
+        assert_eq!(view(&session), normal);
+
+        // After a zoom too, and undo leads back to it.
+        session.state.viewport.zoom_toward_offset(0.1, 0.1, 0.5);
+        let zoomed = view(&session);
+        session.set_plane(PlaneTransform::Lambda);
+        assert_eq!(view(&session), lambda);
+        assert!(session.undo());
+        assert_eq!(view(&session), zoomed);
+        assert!(session.redo());
+
+        session.state.viewport.zoom_toward_offset(0.1, 0.1, 0.5);
+        session.reset_view();
+        assert_eq!(view(&session), lambda);
+
+        session.set_formula(FormulaId::Mandel3);
+        assert_eq!(
+            view(&session).2,
+            session.state.fractal_spec().default_view().span_x
+        );
     }
 
     #[test]

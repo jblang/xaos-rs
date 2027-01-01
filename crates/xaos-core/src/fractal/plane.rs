@@ -139,6 +139,38 @@ impl PlaneTransform {
         };
         (out.0.is_finite() && out.1.is_finite()).then_some(out)
     }
+
+    /// The points that [`Self::apply`] maps to `(x, y)`. The `lambda` planes have two.
+    pub fn sources(self, x: f64, y: f64) -> [Option<(f64, f64)>; 2] {
+        // `c = z/2 - z^2/4` has the solutions `1 ± sqrt(1 - 4c)`.
+        let (root_x, root_y) = complex_sqrt(1.0 - 4.0 * x, -4.0 * y);
+        match self {
+            Self::Mu => [Some((x, y)), None],
+            Self::InvMu => [complex_recip(x, y), None],
+            Self::InvMuPlusQuarter => [complex_recip(x - 0.25, y), None],
+            Self::InvMuMinusFeigenbaum => [complex_recip(x + FEIGENBAUM_POINT, y), None],
+            Self::Lambda => [
+                Some((1.0 + root_x, root_y)),
+                Some((1.0 - root_x, -root_y)),
+            ],
+            Self::InvLambda => [
+                complex_recip(1.0 + root_x, root_y),
+                complex_recip(1.0 - root_x, -root_y),
+            ],
+            Self::InvLambdaMinusOne => [
+                complex_recip(root_x, root_y),
+                complex_recip(-root_x, -root_y),
+            ],
+        }
+    }
+}
+
+/// The square root with a real part that isn't negative.
+fn complex_sqrt(x: f64, y: f64) -> (f64, f64) {
+    let length = x.hypot(y);
+    let re = ((length + x) / 2.0).max(0.0).sqrt();
+    let im = ((length - x) / 2.0).max(0.0).sqrt();
+    (re, im.copysign(y))
 }
 
 #[inline(always)]
@@ -187,6 +219,20 @@ mod tests {
 
     fn approx(a: f64, b: f64, tol: f64) -> bool {
         (a - b).abs() <= tol
+    }
+
+    #[test]
+    fn sources_lead_back_to_the_point() {
+        for plane in PlaneTransform::ALL {
+            for (x, y) in [(0.3, 0.2), (-1.7, -0.4), (0.9, 0.0), (-2.0, 0.0)] {
+                let sources = plane.sources(x, y);
+                assert!(sources[0].is_some(), "{plane:?}");
+                for (sx, sy) in sources.into_iter().flatten() {
+                    let (px, py) = plane.apply(sx, sy).unwrap();
+                    assert!(approx(px, x, 1e-12) && approx(py, y, 1e-12), "{plane:?}");
+                }
+            }
+        }
     }
 
     #[test]

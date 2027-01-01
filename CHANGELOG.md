@@ -4,6 +4,11 @@ Features on `main`, newest first, grouped by the day they arrived. xaos-rs has n
 
 Each entry describes the feature as it works today. Where a later change reshaped an earlier one, the entry sits at the date the feature first appeared. Work on unmerged branches is not listed. See the [roadmap](docs/plans/README.md) for what is planned and the [user guide](docs/user-guide.md) for how to use what is here.
 
+## 2027-01-01
+
+- **Default views of the complex planes:** each plane starts with a view that fits the fractal. Choosing a plane or a formula and resetting the view use it.
+- **Previews of planes:** they show the current scene, including its coloring, Julia seed and filters, on each plane.
+
 ## 2026-12-31
 
 - **Translations:** messages, the undo history, the Render tab, the status overlay and hints on the picture appear in the chosen language instead of English.

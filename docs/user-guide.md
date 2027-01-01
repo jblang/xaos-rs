@@ -123,7 +123,7 @@ The GUI also accepts a position URL without `--url`. Coordinates accept decimal 
 | `1` to `9` and `0` | Step through the [formulas of a category](#formulas-by-number). |
 | `R` or `Cmd/Ctrl+R` | Recalculate. |
 | `Z` | Interrupt calculation. |
-| Shift+`Z` | Reset the view. |
+| Shift+`Z` | Reset the view to the default one of the formula and the plane. |
 | Space | Cancel auto-zoom. |
 | Esc | Close a dialog or zoom box, leave Zen Mode, or cancel auto-zoom. |
 | `A` | Toggle autopilot. |
@@ -198,7 +198,7 @@ In XaoS, each number and letter chooses one formula. `1`, `6` and `8` still begi
 
 ### Menus by key
 
-As in XaoS, some keys open a menu in the middle of the window, or of the part beside the Inspector if it fits there. Its rows have the keys `1` to `9`, then `0`, `A`, `B` and so on. For example, `C` `7` chooses biomorphs outside the set, and `E` `4` switches the starfield. You can also click a row, or use the arrow keys and Enter. The formulas, coloring modes and planes are cards with previews, and the key is in the corner of each. The previews use the current palette. While its colors cycle, they stay at the first color. **Browse** beside a list in the Inspector opens the same cards. Choosing a row closes the menu, and so does Esc or a click outside.
+As in XaoS, some keys open a menu in the middle of the window, or of the part beside the Inspector if it fits there. Its rows have the keys `1` to `9`, then `0`, `A`, `B` and so on. For example, `C` `7` chooses biomorphs outside the set, and `E` `4` switches the starfield. You can also click a row, or use the arrow keys and Enter. The formulas, coloring modes and planes are cards with previews, and the key is in the corner of each. The previews use the current palette, and those of the planes show the current scene on each plane. While the colors cycle, they stay at the first color. **Browse** beside a list in the Inspector opens the same cards. Choosing a row closes the menu, and so does Esc or a click outside.
 
 A star after a name marks a user formula or a true-color mode. In the menus for coloring, **All**, **Palette** and **Truecolor** choose which modes are shown. The keys stay the same.
 

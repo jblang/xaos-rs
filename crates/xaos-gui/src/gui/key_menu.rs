@@ -36,7 +36,8 @@ use crate::gui::coloring::ColoringChoice;
 use crate::gui::inspector::example_gallery::ExampleGallery;
 use crate::gui::inspector::formula_gallery::{Card, FormulaGallery};
 use crate::gui::inspector::scene_gallery::{
-    text_height, thumbnail_card, thumbnail_size, ChoiceGallery, ASPECT_RATIO, CARD_SPACING,
+    text_height, thumbnail_card, thumbnail_size, ChoiceGallery, PlaneGallery, ASPECT_RATIO,
+    CARD_SPACING,
 };
 use crate::gui::inspector::SavedFormulas;
 use crate::gui::menus::checkmark;
@@ -72,7 +73,6 @@ impl Action {
     /// Makes the choice of a card in `session`, which is only for its thumbnail.
     fn preview(&self, session: &mut SessionController) {
         match self {
-            Self::Run(Command::SetPlane(plane)) => session.set_plane(*plane),
             Self::Coloring(choice) => choice.choose(session),
             Self::Run(_) | Self::Edge(_) | Self::Formula(_) | Self::Example(_) => {}
         }
@@ -369,6 +369,7 @@ pub struct KeyMenuPopup {
     /// Cards in a row, or 1 in a list. The arrow keys need it.
     columns: usize,
     previews: ChoiceGallery,
+    planes: PlaneGallery,
     /// The height of what is above the cards of each menu, when it was last drawn.
     header_heights: HashMap<KeyMenu, f32>,
     /// Keeps the click that opened the menu from closing it.
@@ -643,6 +644,7 @@ impl KeyMenuPopup {
                     let texture = match &row.action {
                         Action::Formula(card) => self.formulas.texture(card),
                         Action::Example(index) => self.examples.texture(*index),
+                        Action::Run(Command::SetPlane(_)) => self.planes.texture(&id),
                         _ => self.previews.texture(&id),
                     };
                     let author = match &row.action {
@@ -684,6 +686,9 @@ impl KeyMenuPopup {
                             let author = author.unwrap_or_default();
                             card.on_hover_text(format!("{} · {author}", row.label));
                         }
+                        Action::Run(Command::SetPlane(plane)) => {
+                            self.planes.request(ui.ctx(), &id, size, *plane);
+                        }
                         action => {
                             let preview = |session: &mut _| action.preview(session);
                             self.previews.request(ui.ctx(), &id, size, preview);
@@ -722,6 +727,7 @@ impl KeyMenuPopup {
         let layout = (page.has_previews()).then(|| CardLayout::new(count, space, subtitle));
         match page {
             KeyMenu::Examples => self.examples.poll(ctx),
+            KeyMenu::Plane => self.planes.update(ctx, session),
             _ if layout.is_some() && !page.has_search() => self.previews.update(ctx, session),
             _ => {}
         }
@@ -814,6 +820,21 @@ mod tests {
     use crate::gui::test_frame;
     use xaos_core::fractal::FormulaId;
     use xaos_core::palette::{InColorMode, OutColorMode, TrueColorMode};
+
+    impl KeyMenuPopup {
+        fn is_pending(&self) -> bool {
+            self.previews.is_pending() || self.planes.is_pending()
+        }
+
+        /// The preview of a plane or a coloring mode.
+        fn picture(&self, page: KeyMenu, label: &str) -> Option<&egui::TextureHandle> {
+            let id = preview_id(page, label);
+            match page {
+                KeyMenu::Plane => self.planes.texture(&id),
+                _ => self.previews.texture(&id),
+            }
+        }
+    }
 
     struct Fixture {
         ctx: egui::Context,
@@ -1216,15 +1237,15 @@ mod tests {
             let count = fixture.labels(page).len();
             let mut pictures = HashMap::new();
             let mut names = HashSet::new();
-            while names.len() < count || fixture.popup.previews.is_pending() {
+            while names.len() < count || fixture.popup.is_pending() {
                 assert!(Instant::now() < deadline, "{page:?}: {names:?}");
                 for (id, delta) in fixture.draw(Vec2::new(800.0, 600.0)) {
                     let egui::ImageData::Color(image) = &delta.image;
                     pictures.insert(id, image.pixels().to_vec());
                 }
-                let previews = &fixture.popup.previews;
+                let popup = &fixture.popup;
                 names = (fixture.labels(page).iter())
-                    .filter_map(|label| previews.texture(&preview_id(page, &label[2..])))
+                    .filter_map(|label| popup.picture(page, &label[2..]))
                     .map(|texture| texture.id())
                     .collect();
                 std::thread::sleep(Duration::from_millis(2));
@@ -1232,7 +1253,7 @@ mod tests {
             // By label, so that a failure tells which are the same.
             let mut seen: HashMap<&Vec<Color32>, String> = HashMap::new();
             for label in fixture.labels(page) {
-                let texture = (fixture.popup.previews).texture(&preview_id(page, &label[2..]));
+                let texture = fixture.popup.picture(page, &label[2..]);
                 let picture = &pictures[&texture.unwrap().id()];
                 if let Some(same) = seen.insert(picture, label.clone()) {
                     // The inside color of the default palette is black too.
@@ -1241,6 +1262,50 @@ mod tests {
                     assert_eq!(found, black, "these look the same");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn plane_previews_follow_the_scene_but_not_the_view() {
+        use std::time::{Duration, Instant};
+        let mut fixture = Fixture::new();
+        fixture.popup.go_to(KeyMenu::Plane);
+        let size = Vec2::new(800.0, 600.0);
+        let count = PlaneTransform::ALL.len();
+        let draw_all = |fixture: &mut Fixture| {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                fixture.draw(size);
+                let labels = fixture.labels(KeyMenu::Plane);
+                let drawn = (labels.iter())
+                    .filter(|label| fixture.popup.picture(KeyMenu::Plane, &label[2..]).is_some())
+                    .count();
+                if drawn == count && !fixture.popup.is_pending() {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "{drawn} of {count}");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        let kept = |fixture: &mut Fixture| {
+            fixture.popup.planes.update(&fixture.ctx, &fixture.session);
+            let first = PlaneTransform::ALL[0].display_name();
+            fixture.popup.picture(KeyMenu::Plane, first).is_some()
+        };
+        draw_all(&mut fixture);
+        fixture.session.zoom_scroll((100.0, 100.0), 800, 600, 0.5);
+        fixture.session.set_plane(PlaneTransform::Lambda);
+        assert!(kept(&mut fixture), "the view and the plane don't matter");
+
+        let changes: [fn(&mut SessionController); 3] = [
+            |session| session.set_angle_rad(0.5),
+            |session| session.set_bailout_radius_sq(64.0),
+            |session| session.toggle_julia_mode(None),
+        ];
+        for (index, change) in changes.into_iter().enumerate() {
+            draw_all(&mut fixture);
+            change(&mut fixture.session);
+            assert!(!kept(&mut fixture), "change {index}");
         }
     }
 

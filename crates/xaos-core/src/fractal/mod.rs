@@ -32,6 +32,7 @@
 
 mod builtin;
 mod deep;
+mod default_view;
 mod formula;
 mod groups;
 pub mod julia_preview;

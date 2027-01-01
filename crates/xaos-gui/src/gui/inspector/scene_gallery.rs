@@ -25,7 +25,7 @@ use egui::{
     Align2, Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, TextureHandle,
     TextureOptions, Vec2,
 };
-use xaos_core::fractal::Formula;
+use xaos_core::fractal::{Formula, PlaneTransform};
 use xaos_core::nav::{PaletteSettings, SessionController, SessionState};
 
 use crate::gui::render_thread::{RenderRequest, RenderWorker};
@@ -355,6 +355,65 @@ pub(crate) fn preview_palette(session: &SessionController) -> PaletteSettings {
             active.phase
         },
         ..active.clone()
+    }
+}
+
+/// Thumbnails of the complex planes. They show the current scene with everything but the view, which
+/// is the default one of each plane, so they don't change with every zoom.
+#[derive(Default)]
+pub(crate) struct PlaneGallery {
+    thumbnails: SceneThumbnails,
+    scene: Option<SessionState>,
+}
+
+impl PlaneGallery {
+    /// Call it once in each frame before anything else.
+    pub(crate) fn update(&mut self, ctx: &egui::Context, session: &SessionController) {
+        let mut scene = session.state().clone();
+        scene.plane = PlaneTransform::Mu;
+        scene.viewport = scene.formula.default_viewport();
+        // Following what moves by itself would never end.
+        if scene.palette.cycle_enabled {
+            scene.palette.cycle_enabled = false;
+            scene.palette.phase = 0.0;
+        }
+        let rotate = &mut scene.filters.rotate;
+        if rotate.enabled && rotate.continuous_speed_rad != 0.0 {
+            rotate.continuous_speed_rad = 0.0;
+            rotate.angle_rad = 0.0;
+            scene.angle_rad = 0.0;
+        }
+        if !(self.scene.as_ref()).is_some_and(|last| last.same_snapshot(&scene)) {
+            self.scene = Some(scene);
+            self.thumbnails.retain(|_| false);
+        }
+        self.thumbnails.poll(ctx);
+    }
+
+    pub(crate) fn texture(&self, key: &str) -> Option<&TextureHandle> {
+        self.thumbnails.texture(key)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_pending(&self) -> bool {
+        self.thumbnails.is_pending()
+    }
+
+    /// Asks for the thumbnail of `plane`. Only one is drawn at a time, so call it in each frame.
+    pub(crate) fn request(
+        &mut self,
+        ctx: &egui::Context,
+        key: &str,
+        size: [usize; 2],
+        plane: PlaneTransform,
+    ) {
+        let scene = &self.scene;
+        self.thumbnails.request(ctx, key, size, || {
+            let mut state = scene.clone().unwrap_or_default();
+            state.plane = plane;
+            state.viewport = state.fractal_spec().default_view();
+            Ok(state)
+        });
     }
 }
 
