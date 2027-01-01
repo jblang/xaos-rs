@@ -19,25 +19,14 @@
 //! The formula gallery, which the popup menu for formulas shows, with a search, categories, and
 //! the saved user formulas.
 
-use std::collections::HashMap;
-
-use egui::{Color32, TextEdit, TextureHandle, TextureOptions, Vec2};
-use xaos_core::fractal::{Formula, FormulaCategory, FormulaId, FractalSpec, ThumbnailJob};
-use xaos_core::nav::{PaletteSettings, SavedFormula, SessionController};
-use xaos_core::palette::TrueColorPalette;
-use xaos_core::time::{Duration, Instant};
+use egui::{Color32, TextEdit, Vec2};
+use xaos_core::fractal::{Formula, FormulaCategory, FormulaId};
+use xaos_core::nav::{SavedFormula, SessionController};
 use xaos_headless::i18n::Localizer;
-use xaos_headless::rgba::pack_truecolor_to_rgba;
 
 use super::saved_formulas::SavedFormulas;
-use super::scene_gallery::preview_palette;
 use crate::gui::icons::{self, IconButton};
 use crate::gui::key_menu::row_key;
-
-const THUMB_ITERATIONS: u32 = 64;
-/// Time for thumbnails in each frame. The slowest user formula takes about 250 ms for a
-/// 300×225 thumbnail, so it is spread over many frames.
-const THUMB_BUDGET: Duration = Duration::from_millis(8);
 
 pub(super) fn save_failed(loc: &Localizer, error: &str) -> String {
     loc.text_args(
@@ -94,17 +83,22 @@ impl Card {
 
     /// Selects the formula. As in XaoS, the active one goes back to its start view.
     pub(super) fn choose(&self, list: &SavedFormulas, session: &mut SessionController) {
+        if let CardKind::Saved(_, saved) = &self.kind {
+            list.set_chosen(saved);
+        }
+        self.apply(session);
+    }
+
+    /// Selects the formula in `session` only, which may be one for a thumbnail.
+    pub(crate) fn apply(&self, session: &mut SessionController) {
         match &self.kind {
-            CardKind::Saved(_, saved) => {
-                list.set_chosen(saved);
-                session.set_formula_at(
-                    format!("Formula: {}", self.name),
-                    self.formula.clone(),
-                    saved.viewport(),
-                    saved.mode(),
-                    saved.bailout_sq,
-                );
-            }
+            CardKind::Saved(_, saved) => session.set_formula_at(
+                format!("Formula: {}", self.name),
+                self.formula.clone(),
+                saved.viewport(),
+                saved.mode(),
+                saved.bailout_sq,
+            ),
             CardKind::BuiltIn | CardKind::Unsaved => session.set_formula(self.formula.clone()),
         }
     }
@@ -126,20 +120,6 @@ impl Card {
                 .any(|text| text.to_lowercase().contains(query))
     }
 
-    /// The thumbnail, not drawn yet. A saved formula is shown with its view and bailout.
-    fn job(&self, width: usize, height: usize) -> ThumbnailJob {
-        let mut spec = FractalSpec::for_formula(self.formula.clone());
-        spec.max_iterations = THUMB_ITERATIONS;
-        let viewport = match &self.kind {
-            CardKind::Saved(_, saved) => {
-                spec.bailout_sq = saved.bailout_sq;
-                spec.mode = saved.mode();
-                saved.viewport()
-            }
-            _ => self.formula.default_viewport(),
-        };
-        ThumbnailJob::new(spec, &viewport, width, height)
-    }
 }
 
 /// All formulas, the built-in ones first.
@@ -266,90 +246,6 @@ pub(super) fn delete_formula(
     result
 }
 
-/// Thumbnails of the cards, drawn a few rows at a time within a budget per frame, so that a
-/// slow user formula doesn't hold up the interface.
-#[derive(Default)]
-struct Thumbnails {
-    /// Each with the version of the palette it was drawn in.
-    textures: HashMap<String, (TextureHandle, u32)>,
-    /// The thumbnail being drawn, by key.
-    pending: Option<(String, ThumbnailJob)>,
-    rgba_scratch: Vec<u8>,
-    /// The palette for all, and the settings it came from.
-    palette: Option<(PaletteSettings, TrueColorPalette)>,
-    palette_version: u32,
-}
-
-impl Thumbnails {
-    fn get(&self, key: &str) -> Option<&TextureHandle> {
-        self.textures.get(key).map(|(texture, _)| texture)
-    }
-
-    /// Uses the active palette from now on.
-    fn update_palette(&mut self, session: &SessionController) {
-        let settings = preview_palette(session);
-        if (self.palette.as_ref()).is_none_or(|(old, _)| *old != settings) {
-            self.palette = Some((settings, session.active_palette().clone()));
-            self.palette_version += 1;
-            self.pending = None;
-        }
-    }
-
-    /// Draws the missing thumbnails of `cards` in order, or those of another size or palette. An
-    /// old texture stays until the new one is ready.
-    fn warm_refs(&mut self, ctx: &egui::Context, cards: &[&Card], width: usize, height: usize) {
-        let version = self.palette_version;
-        let missing = |textures: &HashMap<String, (TextureHandle, u32)>, card: &Card| {
-            textures.get(&card.id).is_none_or(|(texture, drawn_in)| {
-                texture.resolution() != [width, height] || *drawn_in != version
-            })
-        };
-        let wanted = |key: &str, job: &ThumbnailJob| {
-            job.size() == (width, height) && cards.iter().any(|card| card.id == key)
-        };
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|(key, job)| !wanted(key, job))
-        {
-            self.pending = None;
-        }
-        let start = Instant::now();
-        let Some((settings, palette)) = &self.palette else {
-            return;
-        };
-        loop {
-            if self.pending.is_none() {
-                let Some(card) = cards.iter().find(|card| missing(&self.textures, card)) else {
-                    return;
-                };
-                self.pending = Some((card.id.clone(), card.job(width, height)));
-            }
-            let (key, job) = self.pending.as_mut().expect("a thumbnail is pending");
-            while !job.draw_rows(1, palette, settings.phase) {
-                if start.elapsed() > THUMB_BUDGET {
-                    ctx.request_repaint();
-                    return;
-                }
-            }
-            pack_truecolor_to_rgba(job.pixels(), &mut self.rgba_scratch);
-            let image =
-                egui::ColorImage::from_rgba_unmultiplied([width, height], &self.rgba_scratch);
-            let tex = ctx.load_texture(
-                format!("formula_thumb_{key}"),
-                image,
-                TextureOptions::LINEAR,
-            );
-            self.textures.insert(key.clone(), (tex, version));
-            self.pending = None;
-            if start.elapsed() > THUMB_BUDGET {
-                ctx.request_repaint();
-                return;
-            }
-        }
-    }
-}
-
 /// What happened in the header of the gallery.
 #[derive(Default)]
 pub(crate) struct HeaderResponse {
@@ -380,11 +276,10 @@ pub(super) fn search_field(
     }
 }
 
-/// The formulas that the category and the search leave, and their thumbnails.
+/// The formulas that the category and the search leave.
 #[derive(Default)]
 pub(crate) struct FormulaGallery {
     saved: SavedFormulas,
-    thumbnails: Thumbnails,
     category: Option<FormulaCategory>,
     query: String,
     focus_search: bool,
@@ -425,22 +320,6 @@ impl FormulaGallery {
 
     pub(crate) fn choose(&self, card: &Card, session: &mut SessionController) {
         card.choose(&self.saved, session);
-    }
-
-    pub(crate) fn texture(&self, card: &Card) -> Option<&TextureHandle> {
-        self.thumbnails.get(&card.id)
-    }
-
-    /// Draws thumbnails for a while. Call it in each frame.
-    pub(crate) fn warm(
-        &mut self,
-        ctx: &egui::Context,
-        cards: &[&Card],
-        size: [usize; 2],
-        session: &SessionController,
-    ) {
-        self.thumbnails.update_palette(session);
-        self.thumbnails.warm_refs(ctx, cards, size[0], size[1]);
     }
 
     /// The search field and the categories.
@@ -676,50 +555,6 @@ mod tests {
         assert!((gallery.cards(&session).0.iter()).all(|card| card.label().ends_with(" *")));
         gallery.reset();
         assert_eq!(names(&gallery).len(), count);
-    }
-
-    #[test]
-    fn thumbnails_follow_the_palette_but_not_its_cycling() {
-        let ctx = egui::Context::default();
-        let mut gallery = FormulaGallery::default();
-        let mut session = SessionController::new();
-        let cards = formula_cards(&SavedFormulas::default(), &session);
-        let mandel = &cards[0];
-        // Returns whether the thumbnail was drawn again, and its colors.
-        let mut draw = |session: &SessionController| {
-            let mut pictures = Vec::new();
-            for _ in 0..200 {
-                let input = egui::RawInput::default();
-                let changes = crate::gui::test_frame(&ctx, input, |ui| {
-                    gallery.warm(ui.ctx(), &[mandel], [48, 36], session);
-                });
-                let id = gallery.texture(mandel).map(|texture| texture.id());
-                pictures.extend(
-                    changes
-                        .into_iter()
-                        .filter(|(change, _)| Some(*change) == id),
-                );
-                if gallery.thumbnails.pending.is_none() {
-                    break;
-                }
-            }
-            pictures.pop().map(|(_, delta)| {
-                let egui::ImageData::Color(image) = &delta.image;
-                image.pixels().to_vec()
-            })
-        };
-        let first = draw(&session).expect("a picture");
-        assert_eq!(draw(&session), None, "nothing changed");
-        session.next_palette();
-        let second = draw(&session).expect("a new palette");
-        assert_ne!(first, second);
-        session.set_palette_phase(5.0);
-        assert_ne!(draw(&session).expect("a shifted palette"), second);
-
-        session.set_palette_cycling(true);
-        assert_eq!(draw(&session), Some(second));
-        session.set_palette_phase(9.0);
-        assert_eq!(draw(&session), None, "the colors cycle");
     }
 
     #[test]

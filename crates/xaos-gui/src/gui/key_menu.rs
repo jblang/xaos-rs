@@ -36,8 +36,8 @@ use crate::gui::coloring::ColoringChoice;
 use crate::gui::inspector::example_gallery::ExampleGallery;
 use crate::gui::inspector::formula_gallery::{Card, FormulaGallery};
 use crate::gui::inspector::scene_gallery::{
-    text_height, thumbnail_card, thumbnail_size, ChoiceGallery, PlaneGallery, ASPECT_RATIO,
-    CARD_SPACING,
+    formula_scene, plane_scene, still_scene, text_height, thumbnail_card, thumbnail_size, ChoiceGallery,
+    ASPECT_RATIO, CARD_SPACING,
 };
 use crate::gui::inspector::SavedFormulas;
 use crate::gui::menus::checkmark;
@@ -73,8 +73,10 @@ impl Action {
     /// Makes the choice of a card in `session`, which is only for its thumbnail.
     fn preview(&self, session: &mut SessionController) {
         match self {
+            Self::Run(Command::SetPlane(plane)) => session.set_plane(*plane),
             Self::Coloring(choice) => choice.choose(session),
-            Self::Run(_) | Self::Edge(_) | Self::Formula(_) | Self::Example(_) => {}
+            Self::Formula(card) => card.apply(session),
+            Self::Run(_) | Self::Edge(_) | Self::Example(_) => {}
         }
     }
 }
@@ -369,7 +371,8 @@ pub struct KeyMenuPopup {
     /// Cards in a row, or 1 in a list. The arrow keys need it.
     columns: usize,
     previews: ChoiceGallery,
-    planes: PlaneGallery,
+    planes: ChoiceGallery,
+    formula_previews: ChoiceGallery,
     /// The height of what is above the cards of each menu, when it was last drawn.
     header_heights: HashMap<KeyMenu, f32>,
     /// Keeps the click that opened the menu from closing it.
@@ -397,6 +400,9 @@ impl KeyMenuPopup {
         });
         self.formulas.reset();
         self.examples.reset();
+        self.previews.open();
+        self.planes.open();
+        self.formula_previews.open();
         self.true_color = None;
         self.go_to(menu);
         self.just_opened = true;
@@ -626,15 +632,6 @@ impl KeyMenuPopup {
         self.columns = columns;
         let size = thumbnail_size(ui, width);
         let mut clicked = None;
-        let formulas: Vec<&Card> = (rows.iter())
-            .filter_map(|row| match &row.action {
-                Action::Formula(card) => Some(&**card),
-                _ => None,
-            })
-            .collect();
-        if !formulas.is_empty() {
-            self.formulas.warm(ui.ctx(), &formulas, size, session);
-        }
         ui.spacing_mut().item_spacing = CARD_SPACING;
         for (line, cards) in rows.chunks(columns).enumerate() {
             ui.horizontal(|ui| {
@@ -642,7 +639,7 @@ impl KeyMenuPopup {
                     let index = line * columns + column;
                     let id = preview_id(page, &row.label);
                     let texture = match &row.action {
-                        Action::Formula(card) => self.formulas.texture(card),
+                        Action::Formula(card) => self.formula_previews.texture(&card.id),
                         Action::Example(index) => self.examples.texture(*index),
                         Action::Run(Command::SetPlane(_)) => self.planes.texture(&id),
                         _ => self.previews.texture(&id),
@@ -674,6 +671,11 @@ impl KeyMenuPopup {
                     }
                     match &row.action {
                         Action::Formula(formula) => {
+                            if ui.is_rect_visible(card.rect) {
+                                let preview = |session: &mut _| row.action.preview(session);
+                                (self.formula_previews)
+                                    .request(ui.ctx(), &formula.id, size, preview);
+                            }
                             let card = card.on_hover_text(formula.tooltip());
                             self.formulas
                                 .show_card_menu(&card, localizer, formula, session);
@@ -686,12 +688,13 @@ impl KeyMenuPopup {
                             let author = author.unwrap_or_default();
                             card.on_hover_text(format!("{} · {author}", row.label));
                         }
-                        Action::Run(Command::SetPlane(plane)) => {
-                            self.planes.request(ui.ctx(), &id, size, *plane);
-                        }
                         action => {
                             let preview = |session: &mut _| action.preview(session);
-                            self.previews.request(ui.ctx(), &id, size, preview);
+                            let previews = match page {
+                                KeyMenu::Plane => &mut self.planes,
+                                _ => &mut self.previews,
+                            };
+                            previews.request(ui.ctx(), &id, size, preview);
                         }
                     }
                 }
@@ -727,8 +730,13 @@ impl KeyMenuPopup {
         let layout = (page.has_previews()).then(|| CardLayout::new(count, space, subtitle));
         match page {
             KeyMenu::Examples => self.examples.poll(ctx),
-            KeyMenu::Plane => self.planes.update(ctx, session),
-            _ if layout.is_some() && !page.has_search() => self.previews.update(ctx, session),
+            KeyMenu::Plane => self.planes.update(ctx, session, plane_scene(session)),
+            KeyMenu::Formula => {
+                (self.formula_previews).update(ctx, session, formula_scene(session));
+            }
+            _ if layout.is_some() => {
+                self.previews.update(ctx, session, still_scene(session));
+            }
             _ => {}
         }
         let id = egui::Id::unique(("key_menu", layout.is_some()));
@@ -823,7 +831,9 @@ mod tests {
 
     impl KeyMenuPopup {
         fn is_pending(&self) -> bool {
-            self.previews.is_pending() || self.planes.is_pending()
+            [&self.previews, &self.planes, &self.formula_previews]
+                .iter()
+                .any(|gallery| gallery.is_pending())
         }
 
         /// The preview of a plane or a coloring mode.
@@ -1265,48 +1275,163 @@ mod tests {
         }
     }
 
+    /// A scene that differs from a new one in everything that a choice may keep or reset.
+    fn changed_session() -> SessionController {
+        let mut session = SessionController::new();
+        session.set_formula(FormulaId::Mandel3);
+        session.set_plane(PlaneTransform::Lambda);
+        session.toggle_julia_mode(None);
+        session.next_palette();
+        session.set_palette_phase(5.0);
+        session.set_bailout_radius_sq(64.0);
+        session.set_angle_rad(0.5);
+        let mut filters = session.state().filters;
+        filters.edge.mode = EdgeMode::Sobel;
+        session.set_filters(filters);
+        let mut state = session.state().clone();
+        state.z0_offset = (0.1, 0.2);
+        state.palette.coloring.out_mode = OutColorMode::BinaryDecomposition;
+        state.viewport.zoom_toward_offset(0.1, 0.1, 0.25);
+        SessionController::with_state(state)
+    }
+
     #[test]
-    fn plane_previews_follow_the_scene_but_not_the_view() {
+    fn previews_show_what_a_click_leads_to() {
+        use crate::gui::inspector::scene_gallery::{chosen_scene, shown_limit};
+        let mut fixture = Fixture::new();
+        let state = MenuState::default();
+        for page in GALLERIES.into_iter().chain([KeyMenu::Formula]) {
+            fixture.session = changed_session();
+            let (commands, localizer) = (&fixture.commands, &fixture.localizer);
+            let (rows, _) = (fixture.popup).rows(page, commands, localizer, &fixture.session, &state);
+            assert!(rows.len() > 5, "{page:?}");
+            for row in rows {
+                let mut session = changed_session();
+                let scene = match page {
+                    KeyMenu::Plane => plane_scene(&session),
+                    KeyMenu::Formula => formula_scene(&session),
+                    _ => still_scene(&session),
+                };
+                let preview = chosen_scene(scene, shown_limit(&session), |session| {
+                    row.action.preview(session);
+                });
+                if let Some(command) = fixture.popup.choose(&row, &mut session) {
+                    let Command::SetPlane(plane) = command else {
+                        panic!("{command:?}");
+                    };
+                    session.set_plane(plane);
+                }
+                let clicked = session.state();
+                assert!(preview.same_snapshot(clicked), "{page:?}, {}", row.label);
+            }
+        }
+    }
+
+    #[test]
+    fn formulas_in_sight_have_previews_that_follow_the_palette() {
         use std::time::{Duration, Instant};
         let mut fixture = Fixture::new();
-        fixture.popup.go_to(KeyMenu::Plane);
-        let size = Vec2::new(800.0, 600.0);
-        let count = PlaneTransform::ALL.len();
-        let draw_all = |fixture: &mut Fixture| {
+        fixture.popup.go_to(KeyMenu::Formula);
+        let mut draw_all = |session: SessionController| {
+            fixture.session = session;
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let mut drawn = 0;
+            let mut idle = 0;
+            // Between two previews nothing is pending for a frame.
+            while idle < 5 {
+                assert!(Instant::now() < deadline, "{drawn} previews");
+                drawn += fixture.draw(Vec2::new(800.0, 600.0)).len();
+                idle = if fixture.popup.is_pending() { 0 } else { idle + 1 };
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let (cards, _) = fixture.popup.formulas.cards(&fixture.session);
+            let gallery = &fixture.popup.formula_previews;
+            let ready = cards.iter().filter(|card| gallery.texture(&card.id).is_some());
+            (ready.count(), drawn)
+        };
+        let start = Instant::now();
+        let (ready, drawn) = draw_all(SessionController::new());
+        println!("{ready} previews in {:?}", start.elapsed());
+        assert!(ready >= 8 && drawn >= ready, "{ready}");
+        assert_eq!(draw_all(SessionController::new()), (ready, 0), "nothing changed");
+        let mut session = SessionController::new();
+        session.set_palette_cycling(true);
+        session.set_palette_phase(9.0);
+        assert_eq!(draw_all(session), (ready, 0), "the colors cycle");
+        let mut session = SessionController::new();
+        session.next_palette();
+        let (again, drawn) = draw_all(session);
+        assert!(again == ready && drawn >= ready, "another palette");
+    }
+
+    #[test]
+    fn previews_follow_the_scene() {
+        use std::time::{Duration, Instant};
+        let mut fixture = Fixture::new();
+        // Draws all previews of a menu.
+        let draw_all = |fixture: &mut Fixture, page| {
+            fixture.popup.go_to(page);
             let deadline = Instant::now() + Duration::from_secs(30);
+            let count = fixture.labels(page).len();
             loop {
-                fixture.draw(size);
-                let labels = fixture.labels(KeyMenu::Plane);
+                fixture.draw(Vec2::new(800.0, 600.0));
+                let labels = fixture.labels(page);
                 let drawn = (labels.iter())
-                    .filter(|label| fixture.popup.picture(KeyMenu::Plane, &label[2..]).is_some())
+                    .filter(|label| fixture.popup.picture(page, &label[2..]).is_some())
                     .count();
                 if drawn == count && !fixture.popup.is_pending() {
                     return;
                 }
-                assert!(Instant::now() < deadline, "{drawn} of {count}");
+                assert!(Instant::now() < deadline, "{page:?}: {drawn} of {count}");
                 std::thread::sleep(Duration::from_millis(2));
             }
         };
-        let kept = |fixture: &mut Fixture| {
-            fixture.popup.planes.update(&fixture.ctx, &fixture.session);
-            let first = PlaneTransform::ALL[0].display_name();
-            fixture.popup.picture(KeyMenu::Plane, first).is_some()
+        // Whether the previews stay in the next frame.
+        let kept = |fixture: &mut Fixture, page| {
+            let (popup, session) = (&mut fixture.popup, &fixture.session);
+            match page {
+                KeyMenu::Plane => (popup.planes).update(&fixture.ctx, session, plane_scene(session)),
+                _ => (popup.previews).update(&fixture.ctx, session, still_scene(session)),
+            }
+            let first = fixture.labels(page)[0][2..].to_string();
+            fixture.popup.picture(page, &first).is_some()
         };
-        draw_all(&mut fixture);
-        fixture.session.zoom_scroll((100.0, 100.0), 800, 600, 0.5);
-        fixture.session.set_plane(PlaneTransform::Lambda);
-        assert!(kept(&mut fixture), "the view and the plane don't matter");
+        let zoom = |session: &mut SessionController| {
+            session.zoom_scroll((100.0, 100.0), 800, 600, 0.5);
+            session.end_gesture();
+        };
 
-        let changes: [fn(&mut SessionController); 3] = [
+        draw_all(&mut fixture, KeyMenu::Plane);
+        zoom(&mut fixture.session);
+        assert!(kept(&mut fixture, KeyMenu::Plane), "they have their own view");
+        fixture.session.set_plane(PlaneTransform::Lambda);
+        assert!(kept(&mut fixture, KeyMenu::Plane), "they have their own plane");
+
+        let changes: [fn(&mut SessionController); 4] = [
             |session| session.set_angle_rad(0.5),
             |session| session.set_bailout_radius_sq(64.0),
             |session| session.toggle_julia_mode(None),
+            |session| session.set_formula(FormulaId::Mandel3),
         ];
-        for (index, change) in changes.into_iter().enumerate() {
-            draw_all(&mut fixture);
-            change(&mut fixture.session);
-            assert!(!kept(&mut fixture), "change {index}");
+        for page in [KeyMenu::Plane, KeyMenu::OutsideColoring] {
+            for (index, change) in changes.into_iter().enumerate() {
+                fixture.session = SessionController::new();
+                draw_all(&mut fixture, page);
+                assert!(kept(&mut fixture, page));
+                change(&mut fixture.session);
+                assert!(!kept(&mut fixture, page), "{page:?}: change {index}");
+            }
         }
+
+        // The coloring modes show the current view, but wait for the end of a movement.
+        let page = KeyMenu::OutsideColoring;
+        draw_all(&mut fixture, page);
+        fixture.session.begin_gesture("Zoom");
+        fixture.session.zoom_scroll((100.0, 100.0), 800, 600, 0.5);
+        assert!(kept(&mut fixture, page), "during a zoom");
+        fixture.session.end_gesture();
+        assert!(!fixture.session.kinematics().is_moving());
+        assert!(!kept(&mut fixture, page), "after a zoom");
     }
 
     #[test]

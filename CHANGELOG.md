@@ -7,7 +7,7 @@ Each entry describes the feature as it works today. Where a later change reshape
 ## 2027-01-01
 
 - **Default views of the complex planes:** each plane starts with a view that fits the fractal. Choosing a plane or a formula and resetting the view use it.
-- **Previews of planes:** they show the current scene, including its coloring, Julia seed and filters, on each plane.
+- **Previews show what you get:** those of formulas, planes and coloring modes use the current settings, such as the filters, the plane and the coloring, and change only what choosing them changes.
 
 ## 2026-12-31
 

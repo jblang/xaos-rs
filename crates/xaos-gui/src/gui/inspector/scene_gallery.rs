@@ -20,18 +20,22 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use egui::{
     Align2, Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, TextureHandle,
     TextureOptions, Vec2,
 };
-use xaos_core::fractal::{Formula, PlaneTransform};
-use xaos_core::nav::{PaletteSettings, SessionController, SessionState};
+use xaos_core::filters::RotateConfig;
+use xaos_core::fractal::PlaneTransform;
+use xaos_core::nav::{SessionController, SessionState};
 
 use crate::gui::render_thread::{RenderRequest, RenderWorker};
 use crate::gui::theme::{CONTROL_SIZE, NOTE_SIZE};
 
 pub(crate) const ASPECT_RATIO: f32 = 4.0 / 3.0;
+/// How often a gallery looks whether a movement has ended.
+const MOVING_DELAY: Duration = Duration::from_millis(100);
 /// Cards in a row, and the space between them.
 pub(super) const COLUMNS: usize = 2;
 pub(crate) const CARD_SPACING: Vec2 = Vec2::splat(6.0);
@@ -329,104 +333,91 @@ pub(super) fn scene_row(
         .on_hover_text(tooltip)
 }
 
-/// Thumbnails of the active formula with each choice of a setting, such as the plane. They show
-/// the start view of the formula in the [`preview_palette`], as the formula gallery does, so they
-/// don't change with every zoom.
+/// Thumbnails of the current scene, each with another choice, such as a coloring mode.
 #[derive(Default)]
 pub(crate) struct ChoiceGallery {
     thumbnails: SceneThumbnails,
-    formula: Option<Formula>,
-    palette: PaletteSettings,
-}
-
-/// The colors for previews: the active palette, but the default coloring mode. While the colors
-/// cycle, they start at the first one, because following them would never end.
-pub(crate) fn preview_palette(session: &SessionController) -> PaletteSettings {
-    let active = &session.state().palette;
-    let default = PaletteSettings::default();
-    PaletteSettings {
-        smooth_coloring: default.smooth_coloring,
-        coloring: default.coloring,
-        cycle_enabled: default.cycle_enabled,
-        cycle_speed: default.cycle_speed,
-        phase: if active.cycle_enabled {
-            default.phase
-        } else {
-            active.phase
-        },
-        ..active.clone()
-    }
-}
-
-/// Thumbnails of the complex planes. They show the current scene with everything but the view, which
-/// is the default one of each plane, so they don't change with every zoom.
-#[derive(Default)]
-pub(crate) struct PlaneGallery {
-    thumbnails: SceneThumbnails,
     scene: Option<SessionState>,
+    /// The iteration limit on screen.
+    shown_limit: u32,
+    opened: bool,
 }
 
-impl PlaneGallery {
-    /// Call it once in each frame before anything else.
-    pub(crate) fn update(&mut self, ctx: &egui::Context, session: &SessionController) {
-        let mut scene = session.state().clone();
-        scene.plane = PlaneTransform::Mu;
-        scene.viewport = scene.formula.default_viewport();
-        // Following what moves by itself would never end.
-        if scene.palette.cycle_enabled {
-            scene.palette.cycle_enabled = false;
-            scene.palette.phase = 0.0;
-        }
-        let rotate = &mut scene.filters.rotate;
-        if rotate.enabled && rotate.continuous_speed_rad != 0.0 {
-            rotate.continuous_speed_rad = 0.0;
-            rotate.angle_rad = 0.0;
-            scene.angle_rad = 0.0;
-        }
-        if !(self.scene.as_ref()).is_some_and(|last| last.same_snapshot(&scene)) {
-            self.scene = Some(scene);
-            self.thumbnails.retain(|_| false);
-        }
-        self.thumbnails.poll(ctx);
+/// The current scene with everything that moves by itself standing still, because following it
+/// would never end.
+pub(crate) fn still_scene(session: &SessionController) -> SessionState {
+    let mut scene = session.state().clone();
+    if scene.palette.cycle_enabled {
+        scene.palette.cycle_enabled = false;
+        scene.palette.phase = 0.0;
     }
+    // Another coloring mode may make the limit automatic again.
+    if session.limit_is_for_coloring() {
+        scene.calculation.manual_max_iterations = None;
+    }
+    let rotate = &mut scene.filters.rotate;
+    if rotate.enabled && rotate.continuous_speed_rad != 0.0 {
+        rotate.continuous_speed_rad = 0.0;
+        rotate.angle_rad = 0.0;
+        scene.angle_rad = 0.0;
+    }
+    scene
+}
 
-    pub(crate) fn texture(&self, key: &str) -> Option<&TextureHandle> {
-        self.thumbnails.texture(key)
-    }
+/// The scene for the thumbnails of the complex planes. Each has its own default view, so they don't
+/// change with every zoom.
+pub(crate) fn plane_scene(session: &SessionController) -> SessionState {
+    let mut scene = still_scene(session);
+    scene.plane = PlaneTransform::Mu;
+    scene.viewport = scene.fractal_spec().default_view();
+    scene
+}
 
-    #[cfg(test)]
-    pub(crate) fn is_pending(&self) -> bool {
-        self.thumbnails.is_pending()
-    }
-
-    /// Asks for the thumbnail of `plane`. Only one is drawn at a time, so call it in each frame.
-    pub(crate) fn request(
-        &mut self,
-        ctx: &egui::Context,
-        key: &str,
-        size: [usize; 2],
-        plane: PlaneTransform,
-    ) {
-        let scene = &self.scene;
-        self.thumbnails.request(ctx, key, size, || {
-            let mut state = scene.clone().unwrap_or_default();
-            state.plane = plane;
-            state.viewport = state.fractal_spec().default_view();
-            Ok(state)
-        });
-    }
+/// The scene for the thumbnails of the formulas. It leaves out what choosing one replaces, so they
+/// don't change with it.
+pub(crate) fn formula_scene(session: &SessionController) -> SessionState {
+    let mut scene = still_scene(session);
+    let default = SessionState::default();
+    scene.formula = default.formula;
+    scene.mode = default.mode;
+    scene.viewport = default.viewport;
+    scene.z0_offset = default.z0_offset;
+    scene.angle_rad = default.angle_rad;
+    scene.filters.rotate = RotateConfig {
+        mode: scene.filters.rotate.mode,
+        ..default.filters.rotate
+    };
+    scene.calculation.bailout_radius_sq = default.calculation.bailout_radius_sq;
+    scene
 }
 
 impl ChoiceGallery {
-    /// Call it once in each frame before anything else.
-    pub(crate) fn update(&mut self, ctx: &egui::Context, session: &SessionController) {
-        let formula = &session.state().formula;
-        let palette = preview_palette(session);
-        if self.formula.as_ref() != Some(formula) || self.palette != palette {
-            self.formula = Some(formula.clone());
-            self.palette = palette;
+    /// Call it when the gallery opens. It shows the scene of this moment then, even in a zoom.
+    pub(crate) fn open(&mut self) {
+        self.opened = true;
+    }
+
+    /// Call it once in each frame before anything else. During a zoom or another movement, the
+    /// thumbnails keep the scene that they have.
+    pub(crate) fn update(
+        &mut self,
+        ctx: &egui::Context,
+        session: &SessionController,
+        scene: SessionState,
+    ) {
+        let moving = session.history().is_gesture_open()
+            || session.kinematics().is_moving()
+            || session.autopilot_enabled();
+        let follow = std::mem::take(&mut self.opened) || self.scene.is_none() || !moving;
+        let changed = !(self.scene.as_ref()).is_some_and(|last| last.same_snapshot(&scene));
+        if follow && changed {
+            self.scene = Some(scene);
             self.thumbnails.retain(|_| false);
+        } else if changed {
+            // To notice the end of the movement.
+            ctx.request_repaint_after(MOVING_DELAY);
         }
+        self.shown_limit = shown_limit(session);
         self.thumbnails.poll(ctx);
     }
 
@@ -448,16 +439,33 @@ impl ChoiceGallery {
         size: [usize; 2],
         choose: impl FnOnce(&mut SessionController),
     ) {
-        let formula = self.formula.clone().unwrap_or_default();
-        let palette = self.palette.clone();
+        let (scene, shown_limit) = (&self.scene, self.shown_limit);
         self.thumbnails.request(ctx, key, size, || {
-            let mut session = SessionController::with_state(SessionState {
-                palette,
-                ..Default::default()
-            });
-            session.set_formula(formula);
-            choose(&mut session);
-            Ok(session.state().clone())
+            let scene = scene.clone().unwrap_or_default();
+            Ok(chosen_scene(scene, shown_limit, choose))
         });
     }
+}
+
+/// The iteration limit on screen, or 0 before the first picture.
+pub(crate) fn shown_limit(session: &SessionController) -> u32 {
+    let fixed = session.state().calculation.manual_max_iterations;
+    fixed.unwrap_or(session.last_stats().max_iterations)
+}
+
+/// What `choose` makes of `scene`. `shown_limit` is the iteration limit on screen, or 0.
+pub(crate) fn chosen_scene(
+    scene: SessionState,
+    shown_limit: u32,
+    choose: impl FnOnce(&mut SessionController),
+) -> SessionState {
+    let automatic = scene.calculation.manual_max_iterations.is_none();
+    let mut session = SessionController::with_state(scene);
+    choose(&mut session);
+    // Choosing such a coloring mode fixes the limit that is on screen.
+    let depends_on_limit = session.state().palette.coloring.depends_on_limit();
+    if automatic && depends_on_limit && shown_limit > 0 {
+        session.set_manual_max_iterations(Some(shown_limit));
+    }
+    session.state().clone()
 }

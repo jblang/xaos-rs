@@ -266,7 +266,7 @@ The core already has the port. `CoordMapping` in [filters/mod.rs](../../crates/x
 
 `Magnet` and `Magnet2` number the points that escape to infinity down from the limit: `max_iterations - steps - 1`, in `escapes_or_converges!` in [kernels/classic.rs](../../crates/xaos-core/src/fractal/kernels/classic.rs). XaoS does the same with `iter = maxiter - iter + 1`. So every escaping area changes its palette colors when the limit changes. Renders of the default view at 100, 200 and 1,000 iterations on 2026-12-25 had dark green, olive and blue-violet discs.
 
-- **Thumbnails (seen by the maintainer 2026-12-25):** the gallery draws them with 64 iterations, so the two Magnet cards don't match the picture they select, which uses 1,000. The maintainer decided against a special case for them.
+- **Thumbnails (seen by the maintainer 2026-12-25):** the gallery drew them with 64 iterations, so the two Magnet cards didn't match the picture they select. Since 2027-01-01 the previews use the settings of the session, so they have the same limit.
 - **Zooming (read in code, not seen):** the automatic limit rises with depth, and `update_max_iterations_smooth` keeps the pixels on screen with the count they have. Escaping areas could then change color or show two colors side by side. XaoS has a fixed limit, 1,000 by default, so it doesn't have the problem.
 
 **Suggested fix:**

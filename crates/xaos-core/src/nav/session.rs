@@ -1400,22 +1400,21 @@ impl SessionController {
     /// Selects the active complex plane transform and schedules a full recalculation.
     ///
     /// XaoS keeps the coordinates, which are a different place on another plane. Here the view
-    /// becomes the default one of the new plane, see [`FractalSpec::default_view`].
+    /// becomes the default one of the plane, see [`FractalSpec::default_view`], also if the plane
+    /// is already active, like that of a formula.
     pub fn set_plane(&mut self, plane: PlaneTransform) {
-        if self.state.plane != plane {
-            // Whatever isn't in the history yet stays an undo step of its own.
-            self.history.push("Edit", self.state.clone());
-            self.state.plane = plane;
-            self.state.viewport = self.state.fractal_spec().default_view();
-            self.kinematics.stop();
-            self.auto_zoom = None;
-            self.autopilot.set_enabled(false);
-            self.dirty.invalidate_engine = true;
-            self.dirty.calc_settings_changed = true;
-            self.dirty.needs_redraw = true;
-            self.history
-                .push(format!("Plane: {}", plane.display_name()), self.state.clone());
-        }
+        // Whatever isn't in the history yet stays an undo step of its own.
+        self.history.push("Edit", self.state.clone());
+        self.state.plane = plane;
+        self.state.viewport = self.state.fractal_spec().default_view();
+        self.kinematics.stop();
+        self.auto_zoom = None;
+        self.autopilot.set_enabled(false);
+        self.dirty.invalidate_engine = true;
+        self.dirty.calc_settings_changed = true;
+        self.dirty.needs_redraw = true;
+        self.history
+            .push(format!("Plane: {}", plane.display_name()), self.state.clone());
     }
 
     /// Cycles to the next complex plane transform in [`PlaneTransform::ALL`].
@@ -1772,6 +1771,13 @@ impl SessionController {
             self.dirty.needs_redraw = true;
             self.update_open_gesture();
         }
+    }
+
+    /// Whether the fixed limit only replaces the automatic one for the coloring mode. Another mode
+    /// makes it automatic again.
+    pub fn limit_is_for_coloring(&self) -> bool {
+        self.limit_for_coloring.is_some()
+            && self.limit_for_coloring == self.state.calculation.manual_max_iterations
     }
 
     /// Whether the coloring rules out an automatic iteration limit.
