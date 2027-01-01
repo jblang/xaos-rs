@@ -8,6 +8,7 @@ Each entry describes the feature as it works today. Where a later change reshape
 
 - **Default views of the complex planes:** each plane starts with a view that fits the fractal. Choosing a plane or a formula and resetting the view use it.
 - **Previews show what you get:** those of formulas, planes and coloring modes use the current settings, such as the filters, the plane and the coloring, and change only what choosing them changes.
+- **Video:** `ffmpeg` may also be in the same folder as xaos-rs. If there is one, the `Render` tab encodes an MP4 by default.
 
 ## 2026-12-31
 

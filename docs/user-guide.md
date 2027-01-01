@@ -358,4 +358,4 @@ A sequence writes `frame0000.png` and so on, plus `xaos-render.json`, which reco
 - Resume continues from the first missing or damaged frame. It replays the script from the beginning, and with motion blur it also recalculates earlier frames, so it can take a while to reach new output.
 - Exporting into a folder that already contains a render requires `--resume`.
 
-MP4 output needs `ffmpeg` with libx264 on your PATH and an even width and height. It can't be resumed, and the file appears only after encoding succeeds. For long renders, export a PNG sequence and encode it afterwards.
+MP4 output needs `ffmpeg` with libx264, and an even width and height. xaos-rs looks for it in its own folder first and then on your PATH. If it is there when the GUI starts, **Encode MP4 with ffmpeg** in the `Render` tab is on. It can't be resumed, and the file appears only after encoding succeeds. For long renders, export a PNG sequence and encode it afterwards.

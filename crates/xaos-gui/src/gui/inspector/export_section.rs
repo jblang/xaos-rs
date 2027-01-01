@@ -57,6 +57,7 @@ pub struct ScriptUiState {
 pub struct OfflineExportUi {
     pub image: xaos_headless::export::ImageExportOptions,
     pub fps: f64,
+    /// On by default if there is an ffmpeg.
     pub video: bool,
     pub resume: bool,
     pub crop_preview: bool,
@@ -71,7 +72,7 @@ impl Default for OfflineExportUi {
         Self {
             image: Default::default(),
             fps: 60.0,
-            video: false,
+            video: xaos_headless::export::video::find_ffmpeg().is_some(),
             resume: false,
             crop_preview: false,
             running: false,
