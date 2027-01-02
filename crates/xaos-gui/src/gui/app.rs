@@ -2948,8 +2948,21 @@ mod tests {
         let _ = install_fallback_fonts(&ctx);
         apply_studio_theme(&ctx, StudioTheme::Dark);
         crate::gui::test_frame(&ctx, egui::RawInput::default(), |ui| {
+            let font = egui::TextStyle::Button.resolve(ui.style());
+            let mut measured = Vec::new();
             for info in xaos_headless::i18n::SUPPORTED_LOCALES {
                 let localizer = Localizer::for_locale(info.code);
+                let labels = InspectorTab::ALL
+                    .map(|tab| localizer.text_or(tab.title_key(), tab.default_title()));
+                // Without a font for the language, as on CI, this would measure the boxes that
+                // stand for missing letters.
+                let has_font = labels.iter().flat_map(|label| label.chars()).all(|letter| {
+                    letter.is_whitespace() || ui.fonts_mut(|fonts| fonts.has_glyph(&font, letter))
+                });
+                if !has_font {
+                    continue;
+                }
+                measured.push(info.code);
                 let widths = InspectorTab::ALL.map(|tab| {
                     let label = localizer.text_or(tab.title_key(), tab.default_title());
                     icons::tab_button(ui, false, icons::of_tab(tab), &label).rect.width()
@@ -2970,6 +2983,10 @@ mod tests {
                 // Long names need one line more in these languages.
                 let most = if ["hy", "sr", "uk"].contains(&info.code) { 4 } else { 3 };
                 assert!(lines(room) <= most, "{}: {widths:?}", info.code);
+            }
+            // The fonts of the interface itself have these letters.
+            for code in ["en-US", "de", "hu", "uk"] {
+                assert!(measured.contains(&code), "{code} was not measured: {measured:?}");
             }
         });
     }
