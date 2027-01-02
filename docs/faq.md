@@ -39,7 +39,7 @@ Not yet. For now, build it yourself as the [README](../README.md#run) describes.
 
 ### Can I copy that file to another computer?
 
-Yes, if it has the same kind of system and processor. The examples, tutorials and translations are inside the file. On Linux it also needs a few libraries for windows and graphics, which most desktop systems already have. [setup.sh](../setup.sh) lists them. An older Linux system than the one it was built on may refuse to start it. Video export needs `ffmpeg`.
+Yes, if it has the same kind of system and processor. The examples, tutorials and translations are inside the file. On Linux it also needs a few libraries for windows and graphics, which most desktop systems already have. [setup.sh](../setup.sh) lists them. An older Linux system than the one it was built on may refuse to start it. Video export needs `ffmpeg`, on the PATH or in the same folder as the program.
 
 ### Why does the build download hundreds of packages?
 

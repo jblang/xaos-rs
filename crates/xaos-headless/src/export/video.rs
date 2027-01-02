@@ -18,8 +18,40 @@
 
 //! Optional external ffmpeg encoder. Arguments never pass through a shell.
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+
+/// The ffmpeg beside this program, or else the first one on the PATH.
+pub fn find_ffmpeg() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok();
+    let beside = program.as_deref().and_then(Path::parent);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    find_in(
+        beside
+            .map(Path::to_path_buf)
+            .into_iter()
+            .chain(std::env::split_paths(&path)),
+    )
+}
+
+fn find_in(folders: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
+    let name = format!("ffmpeg{}", std::env::consts::EXE_SUFFIX);
+    let mut files = folders.into_iter().map(|folder| folder.join(&name));
+    files.find(|file| is_program(file))
+}
+
+fn is_program(file: &Path) -> bool {
+    let Ok(metadata) = file.metadata() else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    metadata.is_file()
+}
 
 pub struct VideoPipe {
     child: Child,
@@ -31,7 +63,9 @@ impl VideoPipe {
         if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
             return Err("H.264 video requires even width and height".into());
         }
-        Self::spawn(std::ffi::OsStr::new("ffmpeg"), path, width, height, fps)
+        // Without one, starting it explains what is missing.
+        let program = find_ffmpeg().unwrap_or_else(|| "ffmpeg".into());
+        Self::spawn(program.as_os_str(), path, width, height, fps)
     }
     fn spawn(
         program: &std::ffi::OsStr,
@@ -112,6 +146,22 @@ impl Drop for VideoPipe {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+    #[test]
+    fn ffmpeg_is_the_first_program_of_that_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let folders = ["missing", "folder", "text", "first", "second"].map(|f| dir.path().join(f));
+        let [_, folder, text, first, second] = &folders;
+        std::fs::create_dir_all(folder.join("ffmpeg")).unwrap();
+        for (folder, mode) in [(text, 0o644), (first, 0o755), (second, 0o755)] {
+            std::fs::create_dir(folder).unwrap();
+            let file = folder.join("ffmpeg");
+            std::fs::write(&file, "").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        assert_eq!(find_in(folders.clone()), Some(first.join("ffmpeg")));
+        assert_eq!(find_in(folders[..3].to_vec()), None);
+    }
+
     #[test]
     fn video_pipe_streams_rgba_and_reports_encoder_errors() {
         let dir = tempfile::tempdir().unwrap();

@@ -16,8 +16,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Lean native OS menu bar (`muda` on macOS, automatic `egui` fallback elsewhere)
-//! and keyboard-navigable fuzzy Command Palette (`Cmd/Ctrl+K`).
+//! Shows the menus of [`crate::menu_layout`] (`muda` on macOS, drawn by `egui` elsewhere)
+//! and the keyboard-navigable fuzzy Command Palette (`Cmd/Ctrl+K`).
 
 use std::sync::mpsc;
 
@@ -25,19 +25,23 @@ use egui::{Align, Align2, Color32, CornerRadius, Key, Layout, RichText, Vec2};
 #[cfg(target_os = "macos")]
 use muda::accelerator::{Accelerator, Code, Modifiers as MudaMods};
 
-use crate::commands::{Command, CommandRegistry, MenuBarGroup};
+use crate::commands::{Command, CommandRegistry};
 #[cfg(target_os = "macos")]
 use crate::commands::{KeyCode, Shortcut};
+use crate::menu_layout::{item_state, menus, ItemState, MenuItem, MenuState};
+#[cfg(target_os = "macos")]
+use crate::menu_layout::{MenuRole, SystemItem};
+use xaos_core::nav::SessionController;
 use xaos_headless::i18n::Localizer;
 use xaos_headless::tutorials::{Tutorial, TutorialMenuEntry, TUTORIAL_MENU_GROUPS};
 
 /// Converts a [`Shortcut`] to a native `muda` accelerator.
 ///
-/// Unmodified single-key shortcuts (except `F11`) intentionally return `None` so the OS
-/// menu bar never intercepts plain letters, `Tab`, or `Space` while typing in text fields.
+/// Plain keys, also with Shift, return `None`, so that the menu bar never takes them away from a
+/// text field.
 #[cfg(target_os = "macos")]
 pub fn shortcut_to_muda_accelerator(sc: Shortcut) -> Option<Accelerator> {
-    if sc.is_single_key() && sc.key != KeyCode::F11 {
+    if sc.could_be_typed() {
         return None;
     }
 
@@ -82,6 +86,7 @@ pub fn shortcut_to_muda_accelerator(sc: Shortcut) -> Option<Accelerator> {
         KeyCode::Comma => Code::Comma,
         KeyCode::Plus => Code::Equal,
         KeyCode::Minus => Code::Minus,
+        KeyCode::F1 => Code::F1,
         KeyCode::F11 => Code::F11,
         _ => return None,
     };
@@ -100,94 +105,189 @@ pub fn shortcut_to_muda_accelerator(sc: Shortcut) -> Option<Accelerator> {
     Some(Accelerator::new(Some(mods), code))
 }
 
-/// Manages the lean native `muda` OS menu bar (or falls back to an `egui` top bar).
+/// Shows the menu bar, with `muda` on the Mac and with `egui` elsewhere.
 pub struct MenuBarController {
     native_active: bool,
     rx: Option<mpsc::Receiver<String>>,
     #[cfg(target_os = "macos")]
-    _menu: Option<muda::Menu>,
+    native: NativeMenu,
+}
+
+/// An item of the native menu that follows the state of the application.
+#[cfg(target_os = "macos")]
+enum NativeItem {
+    Plain(muda::MenuItem),
+    Switch(muda::CheckMenuItem),
 }
 
 #[cfg(target_os = "macos")]
-fn build_native_menu(commands: &CommandRegistry, localizer: &Localizer) -> muda::Menu {
-    use muda::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+impl NativeItem {
+    fn set_state(&self, state: ItemState) {
+        match self {
+            Self::Plain(item) => {
+                if item.is_enabled() != state.enabled {
+                    item.set_enabled(state.enabled);
+                }
+            }
+            Self::Switch(item) => {
+                if item.is_enabled() != state.enabled {
+                    item.set_enabled(state.enabled);
+                }
+                // A click also changes the checkmark, whether or not the command did anything.
+                let checked = state.checked.unwrap_or(false);
+                if item.is_checked() != checked {
+                    item.set_checked(checked);
+                }
+            }
+        }
+    }
+}
 
-    let menu = Menu::new();
+#[cfg(target_os = "macos")]
+struct NativeMenu {
+    menu: muda::Menu,
+    items: Vec<(Command, NativeItem)>,
+    help: Option<muda::Submenu>,
+}
 
-    // Idiomatic macOS Application menu.
-    let app_menu = Submenu::new("xaos-rs", true);
-    let about_accel = commands
-        .get_by_id("help.about")
-        .and_then(|s| s.shortcut)
-        .and_then(shortcut_to_muda_accelerator);
-    let quit_accel = commands
-        .get_by_id("file.quit")
-        .and_then(|s| s.shortcut)
-        .and_then(shortcut_to_muda_accelerator);
-    let about_label = localizer.text_or("cmd-help-about", "About xaos-rs");
-    let quit_label = localizer.text_or("ui-quit-app", "Quit xaos-rs");
-    let _ = app_menu.append(&MenuItem::with_id("help.about", about_label, true, about_accel));
-    let _ = app_menu.append(&PredefinedMenuItem::separator());
-    let _ = app_menu.append(&PredefinedMenuItem::hide(None));
-    let _ = app_menu.append(&PredefinedMenuItem::hide_others(None));
-    let _ = app_menu.append(&PredefinedMenuItem::show_all(None));
-    let _ = app_menu.append(&PredefinedMenuItem::separator());
-    let _ = app_menu.append(&MenuItem::with_id("file.quit", quit_label, true, quit_accel));
-    let _ = menu.append(&app_menu);
+#[cfg(target_os = "macos")]
+impl NativeMenu {
+    /// Puts the menus into the menu bar of the Mac.
+    fn install(&self) {
+        self.menu.init_for_nsapp();
+        // The Mac adds a search field to Help. The Window menu isn't registered in the same way: the
+        // Mac would add "Remove Window from Set", which does nothing here, along with its items for
+        // arranging windows.
+        if let Some(help) = &self.help {
+            help.set_as_help_menu_for_nsapp();
+        }
+    }
+}
 
-    // Lean OS menu bar groups derived directly from CommandRegistry.
-    for group in MenuBarGroup::ALL {
-        let group_key = format!("menu-{}", group.label().to_ascii_lowercase());
-        let group_label = localizer.text_or(&group_key, group.label());
-        let submenu = Submenu::new(group_label, true);
-        let mut added = false;
-        if cfg!(feature = "scripting") && group == MenuBarGroup::Help {
-            let tutorials_label = localizer.text_or("menu-tutorials", "Tutorials");
-            let tutorials_menu = Submenu::new(tutorials_label, true);
-            for tgroup in TUTORIAL_MENU_GROUPS {
-                let tgroup_key = format!("tutorial-group-{}", tgroup.id);
-                let tgroup_title = localizer.text_or(&tgroup_key, tgroup.title);
-                let tsub = Submenu::new(tgroup_title, true);
-                for entry in tgroup.items {
-                    match *entry {
-                        TutorialMenuEntry::Separator => {
-                            let _ = tsub.append(&PredefinedMenuItem::separator());
-                        }
-                        TutorialMenuEntry::Item(Tutorial { id, title, .. }) => {
-                            let item_key = format!("tutorial-item-{id}");
-                            let item_title = localizer.text_or(&item_key, title);
-                            let item = MenuItem::with_id(
-                                format!("help.tutorial.{id}"),
-                                item_title,
-                                true,
-                                None,
-                            );
-                            let _ = tsub.append(&item);
+#[cfg(target_os = "macos")]
+fn native_system_item(item: SystemItem, localizer: &Localizer) -> muda::PredefinedMenuItem {
+    use muda::PredefinedMenuItem;
+    let (key, text) = item.label();
+    let label = localizer.text_or(key, text);
+    let label = Some(label.as_str());
+    match item {
+        SystemItem::Hide => PredefinedMenuItem::hide(label),
+        SystemItem::HideOthers => PredefinedMenuItem::hide_others(label),
+        SystemItem::ShowAll => PredefinedMenuItem::show_all(label),
+        SystemItem::Minimize => PredefinedMenuItem::minimize(label),
+        SystemItem::Zoom => PredefinedMenuItem::maximize(label),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn native_tutorials_menu(localizer: &Localizer) -> muda::Submenu {
+    use muda::{MenuItem, PredefinedMenuItem, Submenu};
+    let tutorials = Submenu::new(localizer.text_or("menu-tutorials", "Tutorials"), true);
+    for group in TUTORIAL_MENU_GROUPS {
+        let key = format!("tutorial-group-{}", group.id);
+        let submenu = Submenu::new(localizer.text_or(&key, group.title), true);
+        for entry in group.items {
+            match *entry {
+                TutorialMenuEntry::Separator => {
+                    let _ = submenu.append(&PredefinedMenuItem::separator());
+                }
+                TutorialMenuEntry::Item(Tutorial { id, title, .. }) => {
+                    let label = localizer.text_or(&format!("tutorial-item-{id}"), title);
+                    let id = format!("help.tutorial.{id}");
+                    let _ = submenu.append(&MenuItem::with_id(id, label, true, None));
+                }
+            }
+        }
+        let _ = tutorials.append(&submenu);
+    }
+    tutorials
+}
+
+#[cfg(target_os = "macos")]
+fn build_native_menu(commands: &CommandRegistry, localizer: &Localizer) -> NativeMenu {
+    use muda::{CheckMenuItem, PredefinedMenuItem, Submenu};
+
+    // Only switches have a checkmark, and which commands are switches never changes.
+    let (session, state) = (SessionController::new(), MenuState::default());
+    let mut native = NativeMenu {
+        menu: muda::Menu::new(),
+        items: Vec::new(),
+        help: None,
+    };
+    for menu in menus(commands.platform()) {
+        let submenu = Submenu::new(menu.localized_title(localizer), true);
+        for item in menu.available(commands, localizer) {
+            let _ = match item {
+                MenuItem::Command { spec, label } => {
+                    let accelerator = spec.shortcut.and_then(shortcut_to_muda_accelerator);
+                    let state = item_state(&spec.command, &session, &state);
+                    let (added, item) = if let Some(checked) = state.checked {
+                        let item = CheckMenuItem::with_id(
+                            &spec.id,
+                            label,
+                            state.enabled,
+                            checked,
+                            accelerator,
+                        );
+                        (submenu.append(&item), NativeItem::Switch(item))
+                    } else {
+                        let item =
+                            muda::MenuItem::with_id(&spec.id, label, state.enabled, accelerator);
+                        (submenu.append(&item), NativeItem::Plain(item))
+                    };
+                    native.items.push((spec.command.clone(), item));
+                    added
+                }
+                MenuItem::Separator => submenu.append(&PredefinedMenuItem::separator()),
+                MenuItem::Tutorials => submenu.append(&native_tutorials_menu(localizer)),
+                MenuItem::System(item) => submenu.append(&native_system_item(item, localizer)),
+            };
+        }
+        let _ = native.menu.append(&submenu);
+        match menu.role {
+            MenuRole::Help => native.help = Some(submenu),
+            MenuRole::Application | MenuRole::Other => {}
+        }
+    }
+    native
+}
+
+/// Space at the left of a drawn menu item, with a checkmark if `checked`.
+pub(crate) fn checkmark(checked: bool) -> egui::Atom<'static> {
+    egui::Atom::paint(Vec2::splat(12.0), move |ui, args| {
+        if checked {
+            let rect = args.rect.shrink(2.0);
+            let points = [(0.0, 0.55), (0.35, 0.9), (1.0, 0.1)]
+                .map(|(x, y)| rect.min + rect.size() * Vec2::new(x, y));
+            let stroke = egui::Stroke::new(1.5, args.fallback_text_color);
+            ui.painter().line(points.to_vec(), stroke);
+        }
+    })
+}
+
+/// Draws the tutorials and returns the command of the one that was clicked.
+fn show_tutorials_menu(ui: &mut egui::Ui, localizer: &Localizer) -> Option<Command> {
+    let mut triggered = None;
+    for group in TUTORIAL_MENU_GROUPS {
+        let key = format!("tutorial-group-{}", group.id);
+        ui.menu_button(localizer.text_or(&key, group.title), |ui| {
+            for entry in group.items {
+                match *entry {
+                    TutorialMenuEntry::Separator => {
+                        ui.separator();
+                    }
+                    TutorialMenuEntry::Item(Tutorial { id, title, .. }) => {
+                        let label = localizer.text_or(&format!("tutorial-item-{id}"), title);
+                        if ui.button(label).clicked() {
+                            triggered = Some(Command::PlayTutorial(id.to_string()));
+                            ui.close();
                         }
                     }
                 }
-                let _ = tutorials_menu.append(&tsub);
             }
-            let _ = submenu.append(&tutorials_menu);
-            let _ = submenu.append(&PredefinedMenuItem::separator());
-            added = true;
-        }
-        for spec in commands.menu_items(group) {
-            if spec.id == "file.quit" || spec.id == "help.about" {
-                continue;
-            }
-            let accel = spec.shortcut.and_then(shortcut_to_muda_accelerator);
-            let label = localizer.text_or(&spec.label_key, &spec.default_label);
-            let item = MenuItem::with_id(&spec.id, label, true, accel);
-            let _ = submenu.append(&item);
-            added = true;
-        }
-        if added {
-            let _ = menu.append(&submenu);
-        }
+        });
     }
-
-    menu
+    triggered
 }
 
 impl MenuBarController {
@@ -196,8 +296,8 @@ impl MenuBarController {
         {
             use muda::MenuEvent;
 
-            let menu = build_native_menu(commands, localizer);
-            menu.init_for_nsapp();
+            let native = build_native_menu(commands, localizer);
+            native.install();
 
             let (tx, rx) = mpsc::channel::<String>();
             let ctx_cb = egui_ctx.clone();
@@ -209,7 +309,7 @@ impl MenuBarController {
             Self {
                 native_active: true,
                 rx: Some(rx),
-                _menu: Some(menu),
+                native,
             }
         }
         #[cfg(not(target_os = "macos"))]
@@ -226,13 +326,25 @@ impl MenuBarController {
     pub fn rebuild(&mut self, commands: &CommandRegistry, localizer: &Localizer) {
         #[cfg(target_os = "macos")]
         {
-            let menu = build_native_menu(commands, localizer);
-            menu.init_for_nsapp();
-            self._menu = Some(menu);
+            self.native = build_native_menu(commands, localizer);
+            self.native.install();
         }
         #[cfg(not(target_os = "macos"))]
         {
             let _ = (commands, localizer);
+        }
+    }
+
+    /// Updates the checkmarks and disabled items of the native menu. The drawn one looks at the
+    /// state while it is open.
+    pub fn update_native(&self, session: &SessionController, state: &MenuState) {
+        #[cfg(target_os = "macos")]
+        for (command, item) in &self.native.items {
+            item.set_state(item_state(command, session, state));
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (session, state);
         }
     }
 
@@ -252,73 +364,79 @@ impl MenuBarController {
         ids
     }
 
-    /// Renders a compact `egui` fallback menu bar when native menus are unavailable
-    /// (and hidden during Zen Mode).
+    /// Draws the menu bar where there is no native one, except in Zen Mode.
     pub fn show_fallback_menu_bar(
         &self,
         ui: &mut egui::Ui,
         commands: &CommandRegistry,
         localizer: &Localizer,
-        zen_mode: bool,
+        session: &SessionController,
+        state: &MenuState,
     ) -> Option<Command> {
-        if self.native_active || zen_mode {
+        if self.native_active || state.zen {
             return None;
         }
         let mut triggered = None;
         egui::Panel::top("studio_fallback_menu").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
-                for group in MenuBarGroup::ALL {
-                    let group_key = format!("menu-{}", group.label().to_ascii_lowercase());
-                    let group_label = localizer.text_or(&group_key, group.label());
-                    ui.menu_button(group_label, |ui| {
-                        if cfg!(feature = "scripting") && group == MenuBarGroup::Help {
-                            let tutorials_label = localizer.text_or("menu-tutorials", "Tutorials");
-                            ui.menu_button(tutorials_label, |ui| {
-                                for tgroup in TUTORIAL_MENU_GROUPS {
-                                    let tgroup_key = format!("tutorial-group-{}", tgroup.id);
-                                    let tgroup_title = localizer.text_or(&tgroup_key, tgroup.title);
-                                    ui.menu_button(tgroup_title, |ui| {
-                                        for entry in tgroup.items {
-                                            match *entry {
-                                                TutorialMenuEntry::Separator => {
-                                                    ui.separator();
-                                                }
-                                                TutorialMenuEntry::Item(Tutorial { id, title, .. }) => {
-                                                    let item_key = format!("tutorial-item-{id}");
-                                                    let item_title =
-                                                        localizer.text_or(&item_key, title);
-                                                    if ui.button(item_title).clicked() {
-                                                        triggered = Some(Command::PlayTutorial(
-                                                            id.to_string(),
-                                                        ));
-                                                        ui.close();
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    });
-                                }
-                            });
-                            ui.separator();
-                        }
-                        for spec in commands.menu_items(group) {
-                            let label = localizer.text_or(&spec.label_key, &spec.default_label);
-                            let shortcut = spec
-                                .shortcut
-                                .map(|s| s.display_label())
-                                .unwrap_or_default();
-                            let btn = egui::Button::new(label).shortcut_text(shortcut);
-                            if ui.add(btn).clicked() {
-                                triggered = Some(spec.command.clone());
-                                ui.close();
-                            }
-                        }
-                    });
-                }
+                triggered = show_drawn_menus(ui, commands, localizer, session, state);
             });
         });
         triggered
     }
+}
+
+fn show_drawn_menus(
+    ui: &mut egui::Ui,
+    commands: &CommandRegistry,
+    localizer: &Localizer,
+    session: &SessionController,
+    state: &MenuState,
+) -> Option<Command> {
+    let mut triggered = None;
+    for menu in menus(commands.platform()) {
+        ui.menu_button(menu.localized_title(localizer), |ui| {
+            let items = menu.available(commands, localizer);
+            let state_of = |command: &Command| item_state(command, session, state);
+            // The labels line up if any of them can have a checkmark.
+            let has_switches = items.iter().any(|item| {
+                matches!(item, MenuItem::Command { spec, .. }
+                    if state_of(&spec.command).checked.is_some())
+            });
+            for item in items {
+                match item {
+                    MenuItem::Command { spec, label } => {
+                        let ItemState { enabled, checked } = state_of(&spec.command);
+                        let button = if has_switches {
+                            egui::Button::new((checkmark(checked == Some(true)), label))
+                        } else {
+                            egui::Button::new(label)
+                        };
+                        let shortcut = spec.shortcut.map(|s| s.display_label());
+                        let button = button.shortcut_text(shortcut.unwrap_or_default());
+                        if ui.add_enabled(enabled, button).clicked() {
+                            triggered = Some(spec.command.clone());
+                            ui.close();
+                        }
+                    }
+                    MenuItem::Separator => {
+                        ui.separator();
+                    }
+                    MenuItem::Tutorials => {
+                        let title = localizer.text_or("menu-tutorials", "Tutorials");
+                        ui.menu_button(title, |ui| {
+                            if let Some(command) = show_tutorials_menu(ui, localizer) {
+                                triggered = Some(command);
+                            }
+                        });
+                    }
+                    // The Mac has a native menu.
+                    MenuItem::System(_) => {}
+                }
+            }
+        });
+    }
+    triggered
 }
 
 /// Keyboard-navigable fuzzy Command Palette (`Cmd/Ctrl+K`).
@@ -437,8 +555,8 @@ impl CommandPalette {
 
                 if matches.is_empty() {
                     ui.add_space(8.0);
-                    ui.colored_label(
-                        ui.visuals().weak_text_color(),
+                    crate::gui::theme::note(
+                        ui,
                         localizer.text_or("ui-command-palette-empty", "No matching commands."),
                     );
                 } else {
@@ -456,7 +574,7 @@ impl CommandPalette {
                                 ui.visuals().text_color()
                             };
                             let weak_color = if is_selected {
-                                Color32::from_rgba_unmultiplied(235, 240, 255, 200)
+                                Color32::WHITE
                             } else {
                                 ui.visuals().weak_text_color()
                             };
@@ -530,6 +648,8 @@ mod tests {
         assert!(shortcut_to_muda_accelerator(Shortcut::single(KeyCode::char('R'))).is_none());
         assert!(shortcut_to_muda_accelerator(Shortcut::single(KeyCode::char('F'))).is_none());
         assert!(shortcut_to_muda_accelerator(Shortcut::single(KeyCode::Space)).is_none());
+        // Otherwise the menu would take a capital letter away from a text field.
+        assert!(shortcut_to_muda_accelerator(Shortcut::shift(KeyCode::char('C'))).is_none());
 
         assert!(shortcut_to_muda_accelerator(Shortcut::single(KeyCode::F11)).is_some());
         assert!(shortcut_to_muda_accelerator(Shortcut::primary(KeyCode::char('K'))).is_some());
@@ -537,6 +657,70 @@ mod tests {
             shortcut_to_muda_accelerator(Shortcut::primary_shift(KeyCode::char('C'))).is_some()
         );
         assert!(shortcut_to_muda_accelerator(Shortcut::primary(KeyCode::Slash)).is_some());
+    }
+
+    /// The menus of Windows and Linux are drawn the same way on every system.
+    #[test]
+    fn drawn_menus_open_and_return_the_clicked_command() {
+        use crate::commands::Platform;
+        let commands = CommandRegistry::for_platform(Platform::WindowsLinux);
+        let localizer = Localizer::for_locale("en-US");
+        let click = |script_running| {
+            let ctx = egui::Context::default();
+            let session = SessionController::new();
+            let state = MenuState {
+                script_running,
+                ..Default::default()
+            };
+            let mut seen = Vec::new();
+            let mut time = 0.0;
+            let mut frame = |events| {
+                time += 0.1;
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(900.0, 700.0),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                };
+                let mut clicked = None;
+                crate::gui::test_frame(&ctx, input, |ui| {
+                    egui::MenuBar::new().ui(ui, |ui| {
+                        clicked =
+                            show_drawn_menus(ui, &commands, &localizer, &session, &state);
+                    });
+                });
+                seen.extend(clicked);
+            };
+            let mut click = |x, y| {
+                let pos = egui::pos2(x, y);
+                let press = |pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                frame(vec![egui::Event::PointerMoved(pos)]);
+                frame(vec![press(true)]);
+                frame(vec![press(false)]);
+                frame(vec![]);
+            };
+            // Opens the View menu, looks for an item at each height, and closes the menu again.
+            for y in (30..400).step_by(8) {
+                click(100.0, 10.0);
+                click(130.0, y as f32);
+                click(880.0, 690.0);
+            }
+            seen
+        };
+        let at_rest = click(false);
+        assert!(at_rest.contains(&Command::ResetView), "{at_rest:?}");
+        assert!(at_rest.contains(&Command::ToggleHud), "{at_rest:?}");
+        let with_script = click(true);
+        assert!(!with_script.contains(&Command::ResetView));
+        assert!(with_script.contains(&Command::ToggleHud));
     }
 
     #[test]

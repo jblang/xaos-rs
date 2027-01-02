@@ -117,7 +117,7 @@ The maintainer wants to cover what the [Developer's Guide](https://github.com/xa
 | Files and animation (listed there, but never written) | [Positions and scripting](../user-guide.md#positions-and-scripting) | Nothing |
 | Function registry | [Commands](../architecture.md#ui-registries-and-localization) | That one list of commands feeds the menus, shortcuts and Command Palette, as the registry did |
 | User interface | [GUI modules](../architecture.md#gui-shell-gui-and-inspector-guiinspector) | How one frame passes through the GUI |
-| Future plans, after each section | [Roadmap](README.md) | Nothing. See also the [old wishlist](ui-refinements.md#ideas-from-xaoss-wishlist) |
+| Future plans, after each section | [Roadmap](README.md) | Nothing. See also the [old wishlist](complete/ui-refinements.md#ideas-from-xaoss-wishlist) |
 
 **Suggestion: one new page, `docs/overview.md`,** which can be read in about half an hour and links to the references:
 
@@ -190,7 +190,7 @@ From easiest to hardest. “New” means that no steps exist yet:
 | Add a formula | Yes | A formula in the shared loop, see below |
 | Add a command or shortcut | Yes | The present steps are nearly enough. Add an example |
 | Add a coloring mode | Yes | New. The formulas for color are in [transfer.rs](../../crates/xaos-core/src/palette/transfer.rs). Scenes, links and the color editor need the mode too |
-| Add a filter | Yes, the most work | `Emboss` appears in nine source files besides tests and benchmarks: its own, the pipeline, scenes, links, import, commands, the Effects tab, export and the script declarations. Explain halo and tiles for export |
+| Add a filter | Yes, the most work | `Emboss` appears in nine source files besides tests and benchmarks: its own, the pipeline, scenes, links, import, commands, the Filters tab, export and the script declarations. Explain halo and tiles for export |
 
 Planes, deep zoom for a formula, image settings, the JavaScript API and export stay as short steps. They touch too much for a first contribution.
 
@@ -233,15 +233,15 @@ Publish one version, that of `main`, until there are releases. After that, peopl
 
 ## The Help menu
 
-Part of the [menu work](ui-refinements.md#4-the-menu-layout). It should have:
+Part of the [menu work](complete/ui-refinements.md#4-the-menu-layout), and there since 2026-12-29, with links to GitHub:
 
 - **xaos-rs Help**, which opens the user guide, with `F1` on Windows and Linux.
 - **Frequently Asked Questions**.
-- **xaos-rs on GitHub**, which is [planned already](ui-refinements.md#5-a-link-to-the-project-in-the-help-menu) and doesn't depend on the site.
+- **[xaos-rs on GitHub](complete/ui-refinements.md#5-a-link-to-the-project-in-the-help-menu)**, which doesn't depend on the site.
 
 Keep the addresses in one place in the code, and use a few fixed ones such as `/help/controls` that forward to the real page. Programs in use keep their old links for years, while headings change. A test should compare these addresses with the built site.
 
-Until the site exists, the entries can open the documents on GitHub. A small help button on each Inspector tab, which opens the matching section, could follow later. Help without a connection isn't planned: the tutorials and the shortcut list are in the program.
+Until the site exists, the entries open the documents on GitHub. `REPOSITORY_URL` and `document_url` in [commands.rs](../../crates/xaos-gui/src/commands.rs) hold the addresses. A small help button on each Inspector tab, which opens the matching section, could follow later. Help without a connection isn't planned: the tutorials and the shortcut list are in the program.
 
 ## Implementation phases
 

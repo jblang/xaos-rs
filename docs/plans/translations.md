@@ -1,7 +1,7 @@
 # Translations
 
 - **Date:** 2026-12-29
-- **Status:** Planned (nothing here is started)
+- **Status:** Partially completed
 - **Baseline commit:** `af7eb0e` on `main`
 - **XaoS references:** `i18n/*.ts` (interface, Qt Linguist) and `catalogs/*.cat` (tutorials)
 - **Scope:** Make translations complete, have people check them, and make it easy to correct them. The steps for adding a text or a language are in the [development guide](../development.md#add-interface-text-or-a-locale).
@@ -12,7 +12,7 @@ The app has 29 languages, including English.
 
 | Text | Format | Size | Where the translations come from |
 | --- | --- | --- | --- |
-| Interface | [Fluent](https://projectfluent.org/), `main.ftl` for each language, looked up by a key | 481 messages | Mostly machine-written, because the wording differs from XaoS |
+| Interface | [Fluent](https://projectfluent.org/), `main.ftl` for each language, looked up by a key | 590 messages | Mostly machine-written, because the wording differs from XaoS |
 | Tutorials | `tutorials.json` for each language except English, looked up by the English text | 372 captions | XaoS's catalogs for nine languages, listed in the [credits](../../CREDITS.md), with changes. Machine-written for the others |
 
 Tests check that every language has every key and caption. They can't tell whether a translation is good or fits on the screen.
@@ -28,11 +28,21 @@ Four things are missing:
 
 *From [loose end 6](loose-ends.md#6-some-messages-are-english-only).*
 
-- **Messages:** 44 calls in [app.rs](../../crates/xaos-gui/src/gui/app.rs) show English text, such as "Undo" and "Save failed", without going through `Localizer`. Reuse existing keys where they fit, such as `prefs-save-failed-toast`, and add the rest to every language. Leave detailed error text in English and translate the sentence around it.
-- **Undo history:** `SessionController` in `xaos-core` writes its labels in English, such as "Edit Formula", and the history list shows them as they are. The core must not depend on the translations, so it should store what happened and let the GUI find the words. Scope this before starting, because it changes the type of the label.
+**Done on 2026-12-31 for the desktop:**
+
+- **Messages:** those of commands, files, recording, playback and rendering, the hint of the zoom box, the orbit label and the status overlay go through `Localizer`. Mistakes in coordinates, spans, Julia seeds and position links are explained in the chosen language: the core returns a `PositionError`, and [position_errors.rs](../../crates/xaos-gui/src/gui/inspector/position_errors.rs) finds the words. Details of other errors, such as those of files, scripts and the system, stay in English after a translated "Error:" or a similar text.
+- **Render tab:** its texts and three items of the File menu had keys, but all 28 languages contained the English text. They are translated now.
+- **Undo history:** `SessionController` still names its steps in English, because the core must not depend on the translations. `step_label` in [history_section.rs](../../crates/xaos-gui/src/gui/inspector/history_section.rs) translates the names it knows and shows others as they are, so a new name in the core also needs a line there. Storing what happened instead of a name wouldn't gain enough to change the type.
+
+The new texts are machine-written and unchecked. Nobody has looked at them in the window yet.
+
+**Still English:** the names of planes, coloring modes, interpolation spaces, palette algorithms and rotation modes, which come from the core, the titles and filters of file dialogs, details of errors in files, scripts and the system, the command line, and terms such as PERT and SSAA.
+
+**Still to do:**
+
 - **Browser:** its build is English only. Translations need the `i18n` feature there, which is off. Check first how much it adds to the download. There is no size limit, but the number should be known. Fonts matter more: the desktop takes those for Chinese, Japanese, Hindi and others from the system, which a web page can't.
 
-**Done when:** in another language, no message or history entry of an ordinary session is English, apart from error details and names.
+**Done when:** in the browser too, in another language, no message or history entry of an ordinary session is English, apart from error details and names.
 
 ## 2. Have people check the translations
 
@@ -40,7 +50,9 @@ Record each check here, with the commit that was read. "Impression" means that s
 
 | Language | Checked by | Result |
 | --- | --- | --- |
-| Hungarian | Zoltán Kovács, 2026-12-29 | Impression: about 99% accurate. No list of corrections yet |
+| Hungarian | Zoltán Kovács, 2026-12-29 | Impression: about 99% accurate |
+| Hungarian | Zoltán Kovács, 2026-12-31 | Impression, with three corrections: the word order of "Loaded", the message when `A` stops the autopilot, and the labels of the status overlay. The last two were English texts in the code. All three are corrected |
+| Hungarian | Zoltán Kovács, 2026-12-31 | Got a list of the texts added that day and answered three questions: "Teljesítmény" for "Perf" is right ("Telj." if it must be short), an orbit that escapes is "nem korlátos", because "végtelenbe tart" is mathematically imprecise, and names in parentheses in error messages are fine. He had no other corrections, which the maintainer takes as confirmation of the rest |
 | The other 27 | Nobody | |
 
 Suggested proofreaders. Nobody has been asked yet. Activity is from the history and credits of XaoS on 2026-12-29:
@@ -64,10 +76,9 @@ Ask for Hebrew and Arabic only after the [text order](#4-make-right-to-left-lang
 
 **Next steps:**
 
-1. Ask Zoltán for the corrections behind the missing 1%.
-2. Write a short page for translators: where the files are, how to try a change, what must stay as it is (placeholders such as `{ $error }`, line breaks in captions) and how to send it, also for people who don't use Git.
-3. Start with the people at the top of the list, who were active recently, and with volunteers the maintainer finds.
-4. Mark which texts a person has checked, so that a later machine translation doesn't replace them. This depends on the [format](#3-choose-a-tool-and-a-format).
+1. Write a short page for translators: where the files are, how to try a change, what must stay as it is (placeholders such as `{ $error }`, line breaks in captions) and how to send it, also for people who don't use Git.
+2. Start with the people at the top of the list, who were active recently, and with volunteers the maintainer finds.
+3. Mark which texts a person has checked, so that a later machine translation doesn't replace them. This depends on the [format](#3-choose-a-tool-and-a-format).
 
 **Never run the old import tool on the live files.** It overwrites them. See the [development guide](../development.md#generated-files).
 
@@ -106,7 +117,7 @@ Arabic and Hebrew are the two right-to-left languages here.
 | Captions in exported pictures and videos | Right in one test | `cosmic-text` handles both directions. On 2026-12-29, a Hebrew and an Arabic caption with “XaoS” and a number came out in the right order on macOS. No reader of either language has checked it |
 | The menu bar on the Mac | Probably right | Drawn by the system |
 
-This affects most of the interface: about 370 of the 481 messages in each of the two languages have several words. The layout isn't mirrored either: the Inspector and the alignment of its text stay as in English. `Localizer::is_rtl` exists, but only tests use it.
+This affects most of the interface: about 370 of the 481 messages at the time in each of the two languages have several words. The layout isn't mirrored either: the Inspector and the alignment of its text stay as in English. `Localizer::is_rtl` exists, but only tests use it.
 
 **Steps:**
 

@@ -50,13 +50,18 @@ To render, convert or run scripts without a window, use xaos-cli.
 Controls:
   Left/Right hold: Zoom in/out   Middle-drag: Pan    Scroll: Zoom toward cursor
   Ctrl+Left/Right hold: Zoom out/in   Left+Right drag, Cmd+Drag (macOS): Pan
-  Shift+Drag: Rotatable Zoom Box Alt+Drag: Rotate    Tab / F: Zen Mode
+  Shift+Drag: Rotatable Zoom Box Alt+Drag: Rotate    Tab: Zen Mode
   F11: Fullscreen                Cmd/Ctrl+B: Inspector  Cmd/Ctrl+K: Command Palette
-  Cmd/Ctrl+Z / U: Undo           Cmd/Ctrl+Shift+Z / Shift+U: Redo
+  Cmd/Ctrl+Z / U: Undo           Cmd/Ctrl+Shift+Z: Redo
   Cmd/Ctrl+Shift+J: JS Console   A: Autopilot        G: Cartesian grid
-  V: Hide messages               Z: Interrupt calc   Cmd/Ctrl+,: Preferences
-  R: Reset                       D: Dump center coords  S: Smooth   C: Cycle
-  P/Shift+P: Random/next palette +/-: Iterations        Up/Down: Zoom speed
+  V: Hide messages               Z: Interrupt calc   Cmd/Ctrl+,: Settings
+  0-9, Shift+A to V: Formulas    R: Recalculate
+  D/P: Default/random palette    +/-: Shift palette  Y/Shift+Y: Cycle/reverse
+  Left/Right: Iterations, or the speed of cycling or rotation while it runs
+  Up/Down: Zoom speed            K: Periodicity      H: Help
+  X: Random example   B/T/W: Motion blur/rotation/3D   .: Pause script
+  S/E/C/F/I: Menus for file, filters, outside, inside, plane
+  [/]: Previous/next palette     Shift+Z: Reset view
   Space/Esc: Cancel auto-zoom"
     );
 }
@@ -187,7 +192,8 @@ fn parse_args() -> Result<Launch, String> {
         spec.push(' ');
         spec.push_str(&sp);
     }
-    parse_zoom_target(&spec).map(|target| Launch {
+    let target = parse_zoom_target(&spec)?;
+    Ok(Launch {
         target: Some(target),
         state: url_state,
         script,
@@ -200,6 +206,9 @@ fn main() -> eframe::Result<()> {
         print_usage();
         std::process::exit(2);
     });
+
+    #[cfg(target_os = "macos")]
+    xaos_gui::gui::platform::disable_window_tabs();
 
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,

@@ -361,15 +361,14 @@ fn get_scene(_args: Args, ctx: &mut Context) -> JsResult<JsValue> {
 }
 
 fn reset(_args: Args, _ctx: &mut Context) -> JsResult<JsValue> {
-    let navigation = with_bridge(|b| {
+    with_bridge(|b| {
         b.clock.halt_zoom();
-        Ok(b.current_state().navigation)
+        Ok(())
     })?;
-    let state = SessionState {
-        navigation,
-        ..SessionState::default()
-    };
-    show(SceneFile::from_session_state(state, SceneMeta::default()))
+    show(SceneFile::from_session_state(
+        SessionState::default(),
+        SceneMeta::default(),
+    ))
 }
 
 fn select_formula(args: Args, ctx: &mut Context) -> JsResult<JsValue> {

@@ -24,14 +24,42 @@ use xaos_core::bigfixed::BigFixed;
 use xaos_core::nav::{AutopilotPhase, SessionController};
 #[cfg(not(target_arch = "wasm32"))]
 use xaos_core::nav::{decode_position_url, encode_position_url, looks_like_position_url};
-use xaos_core::viewport::{Viewport, ZoomKinematics, ZoomTarget};
+use xaos_core::position_error::{parse_coordinates, parse_span, PositionError};
+use xaos_core::viewport::{ZoomKinematics, ZoomTarget};
 #[cfg(not(target_arch = "wasm32"))]
 use xaos_core::viewport::parse_zoom_target;
+use xaos_headless::i18n::Localizer;
 
+use super::position_errors::position_error_text;
+#[cfg(not(target_arch = "wasm32"))]
+use super::position_errors::{coordinates_error, link_error};
 use crate::gui::hud::format_magnification;
+use crate::gui::icons::{self, IconButton};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::gui::platform;
+use crate::gui::theme::note;
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
+
+/// A translated text around the details of an error, which stay in English.
+pub fn error_message(localizer: &Localizer, error: &dyn std::fmt::Display) -> String {
+    localizer.text_args(
+        "toast-error",
+        "Error: { $error }",
+        &[("error", &error.to_string())],
+    )
+}
+
+/// What to say when the view goes to `target`.
+pub fn target_message(target: &ZoomTarget, localizer: &Localizer) -> String {
+    if target.jump {
+        localizer.text_or("view-feedback-jumped", "Jumped to coordinates")
+    } else {
+        localizer.text_or(
+            "toast-auto-zoom",
+            "Auto-zooming to target... Space to cancel",
+        )
+    }
+}
 
 /// Parses decimal `Center X`, `Center Y`, and `Span` strings into exact `BigFixed`
 /// coordinates and a clamped span.
@@ -39,29 +67,15 @@ pub fn parse_view_inputs(
     x_str: &str,
     y_str: &str,
     span_str: &str,
-) -> Result<(BigFixed, BigFixed, f64), String> {
-    let x_s = x_str.trim();
-    let y_s = y_str.trim();
-    let sp_s = span_str.trim();
-    if x_s.is_empty() || y_s.is_empty() || sp_s.is_empty() {
-        return Err("X, Y, and Span must all be provided".to_string());
-    }
-
-    let raw_span: f64 = sp_s
-        .parse()
-        .map_err(|_| format!("invalid span value '{sp_s}'"))?;
-    if !(raw_span.is_finite() && raw_span > 0.0) {
-        return Err(format!("span must be positive and finite, got '{sp_s}'"));
-    }
-    let span = raw_span.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
-
-    let frac = BigFixed::required_frac_limbs_for_decimal(x_s)
-        .max(BigFixed::required_frac_limbs_for_decimal(y_s))
-        .max(BigFixed::required_frac_limbs(span));
-
-    let x = BigFixed::from_decimal_str(x_s, frac)?;
-    let y = BigFixed::from_decimal_str(y_s, frac)?;
-    Ok((x, y, span))
+) -> Result<(BigFixed, BigFixed, f64), PositionError> {
+    let span = parse_span("span", span_str.trim());
+    // Name the first field that is wrong, from the top.
+    let (x, y) = parse_coordinates(
+        ("x", x_str.trim()),
+        ("y", y_str.trim()),
+        span.as_ref().ok().copied(),
+    )?;
+    Ok((x, y, span?))
 }
 
 /// Inspector section for exact `BigFixed` coordinates, clipboard actions, and view controls.
@@ -133,7 +147,6 @@ impl InspectorSection for ViewInspectorSection {
             self.sync_from_session(&cx, &cy, span);
         }
 
-        ui.heading(loc.text_or("inspector-section-position", "Position & Coordinates"));
         ui.horizontal(|ui| {
             let zoom_s = format_magnification(session.viewport().zoom_factor());
             ui.label(
@@ -147,8 +160,8 @@ impl InspectorSection for ViewInspectorSection {
             );
             ui.separator();
             let limbs_s = session.viewport().center_x.frac_limbs().to_string();
-            ui.colored_label(
-                ui.visuals().weak_text_color(),
+            note(
+                ui,
                 loc.text_args("view-limbs", "{ $count } limbs", &[("count", &limbs_s)]),
             );
         });
@@ -157,11 +170,7 @@ impl InspectorSection for ViewInspectorSection {
         let mut commit_enter = false;
         let mut any_focused = false;
 
-        ui.label(
-            RichText::new(loc.text_or("view-center-x", "Center X"))
-                .small()
-                .color(ui.visuals().weak_text_color()),
-        );
+        ui.label(loc.text_or("view-center-x", "Center X"));
         let rx = ui.add(
             TextEdit::singleline(&mut self.x_draft)
                 .font(egui::TextStyle::Monospace)
@@ -173,11 +182,7 @@ impl InspectorSection for ViewInspectorSection {
         }
 
         ui.add_space(3.0);
-        ui.label(
-            RichText::new(loc.text_or("view-center-y", "Center Y"))
-                .small()
-                .color(ui.visuals().weak_text_color()),
-        );
+        ui.label(loc.text_or("view-center-y", "Center Y"));
         let ry = ui.add(
             TextEdit::singleline(&mut self.y_draft)
                 .font(egui::TextStyle::Monospace)
@@ -189,11 +194,7 @@ impl InspectorSection for ViewInspectorSection {
         }
 
         ui.add_space(3.0);
-        ui.label(
-            RichText::new(loc.text_or("view-span", "Span"))
-                .small()
-                .color(ui.visuals().weak_text_color()),
-        );
+        ui.label(loc.text_or("view-span", "Span"));
         let rs = ui.add(
             TextEdit::singleline(&mut self.span_draft)
                 .font(egui::TextStyle::Monospace)
@@ -207,8 +208,9 @@ impl InspectorSection for ViewInspectorSection {
         self.edit_focus_prev_frame = any_focused;
 
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            if ui.button(loc.text_or("view-jump", "Jump")).clicked() || commit_enter {
+        ui.horizontal_wrapped(|ui| {
+            let button = IconButton::new(icons::GO, loc.text_or("view-jump", "Jump"));
+            if ui.add(button).clicked() || commit_enter {
                 match parse_view_inputs(&self.x_draft, &self.y_draft, &self.span_draft) {
                     Ok((x, y, sp)) => {
                         session.set_view(x, y, sp, sp);
@@ -219,7 +221,7 @@ impl InspectorSection for ViewInspectorSection {
                             false,
                         );
                     }
-                    Err(e) => self.set_feedback(e, true),
+                    Err(e) => self.set_feedback(position_error_text(loc, &e), true),
                 }
             }
             if ui
@@ -228,18 +230,20 @@ impl InspectorSection for ViewInspectorSection {
             {
                 match parse_view_inputs(&self.x_draft, &self.y_draft, &self.span_draft) {
                     Ok((x, y, sp)) => {
-                        let msg = session.apply_target(ZoomTarget {
+                        let target = ZoomTarget {
                             x,
                             y,
                             target_span: Some(sp),
                             jump: false,
-                        });
+                        };
+                        let msg = target_message(&target, loc);
+                        session.apply_target(target);
                         self.set_feedback(msg, false);
                     }
-                    Err(e) => self.set_feedback(e, true),
+                    Err(e) => self.set_feedback(position_error_text(loc, &e), true),
                 }
             }
-            if ui.button(loc.text_or("ui-reset", "Reset")).clicked() {
+            if ui.add(IconButton::new(icons::RESTART, loc.text_or("ui-reset", "Reset"))).clicked() {
                 session.reset_view();
                 let (ncx, ncy) = session.viewport().format_center_coords();
                 let nsp = session.viewport().span_x.min(session.viewport().span_y);
@@ -254,9 +258,12 @@ impl InspectorSection for ViewInspectorSection {
         #[cfg(not(target_arch = "wasm32"))]
         {
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui
-                    .button(loc.text_or("view-copy-coords", "Copy Coords"))
+                    .add(IconButton::new(
+                        icons::COPY,
+                        loc.text_or("view-copy-coords", "Copy Coords"),
+                    ))
                     .clicked()
                 {
                     let compact = session.format_coordinates_compact();
@@ -269,7 +276,7 @@ impl InspectorSection for ViewInspectorSection {
                     }
                 }
                 if ui
-                    .button(loc.text_or("view-copy-url", "Copy URL"))
+                    .add(IconButton::new(icons::COPY, loc.text_or("view-copy-url", "Copy URL")))
                     .clicked()
                 {
                     let url = encode_position_url(session.state());
@@ -282,7 +289,10 @@ impl InspectorSection for ViewInspectorSection {
                     }
                 }
                 if ui
-                    .button(loc.text_or("view-paste-coords", "Paste Coords"))
+                    .add(IconButton::new(
+                        icons::PASTE,
+                        loc.text_or("view-paste-coords", "Paste Coords"),
+                    ))
                     .clicked()
                 {
                     match platform::paste_from_clipboard() {
@@ -303,18 +313,19 @@ impl InspectorSection for ViewInspectorSection {
                                             false,
                                         );
                                     }
-                                    Err(e) => self.set_feedback(format!("Invalid URL: {e}"), true),
+                                    Err(e) => self.set_feedback(link_error(loc, &e), true),
                                 }
                             } else {
                                 match parse_zoom_target(trimmed) {
                                     Ok(target) => {
-                                        let msg = session.apply_target(target);
+                                        let msg = target_message(&target, loc);
+                                        session.apply_target(target);
                                         let (ncx, ncy) = session.viewport().format_center_coords();
                                         let nsp = session.viewport().span_x.min(session.viewport().span_y);
                                         self.sync_from_session(&ncx, &ncy, nsp);
                                         self.set_feedback(msg, false);
                                     }
-                                    Err(e) => self.set_feedback(format!("Invalid clipboard: {e}"), true),
+                                    Err(e) => self.set_feedback(coordinates_error(loc, &e), true),
                                 }
                             }
                         }
@@ -336,19 +347,18 @@ impl InspectorSection for ViewInspectorSection {
 
         ui.add_space(8.0);
         ui.separator();
-        ui.label(
-            RichText::new(loc.text_or("prefs-section-navigation", "Navigation")).strong(),
-        );
+        ui.heading(loc.text_or("prefs-section-navigation", "Navigation"));
         ui.add_space(4.0);
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let ap_active = session.autopilot_enabled();
+            let ap_icon = if ap_active { icons::STOP } else { icons::AUTOPILOT };
             let ap_btn_label = if ap_active {
                 loc.text_or("view-autopilot-stop", "Stop Autopilot (a)")
             } else {
                 loc.text_or("view-autopilot-start", "Autopilot (a)")
             };
-            if ui.button(ap_btn_label).clicked() {
+            if ui.add(IconButton::new(ap_icon, ap_btn_label)).clicked() {
                 session.toggle_autopilot();
             }
             let phase_str = match session.autopilot_phase() {

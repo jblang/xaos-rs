@@ -322,6 +322,15 @@ pub struct UserConfig {
     pub show_hud: bool,
     pub show_grid: bool,
     pub hide_messages: bool,
+    /// How much of the picture shows through the Inspector, the HUD and the menus that a key
+    /// opens, in percent.
+    pub transparency: u32,
+    /// Whether the Inspector lies over the picture. Otherwise the picture makes room for it.
+    pub transparent_inspector: bool,
+    /// Whether the undo history shows a picture of each step.
+    pub history_previews: bool,
+    /// The scale of the GUI in percent.
+    pub ui_scale: u32,
     pub bookmarks: Vec<Bookmark>,
     pub formulas: Vec<SavedFormula>,
 }
@@ -342,6 +351,10 @@ impl Default for UserConfig {
             show_hud: true,
             show_grid: false,
             hide_messages: false,
+            transparency: 25,
+            transparent_inspector: true,
+            history_previews: false,
+            ui_scale: 100,
             bookmarks: Self::default_bookmarks(),
             formulas: SavedFormula::examples(),
         }
@@ -380,6 +393,24 @@ fn make_starter_bookmark(name: &str, x_s: &str, y_s: &str, span: f64) -> Bookmar
 impl UserConfig {
     /// The choices for `zoom_refreshes`: the full rate of the display down to a quarter of it.
     pub const ZOOM_REFRESHES: std::ops::RangeInclusive<u32> = 1..=4;
+
+    /// The choices for the transparency in percent. Text would be lost with more.
+    pub const TRANSPARENCY: std::ops::RangeInclusive<u32> = 0..=80;
+
+    /// The choices for the scale of the GUI in percent. The settings stay usable at both ends.
+    pub const UI_SCALE: std::ops::RangeInclusive<u32> = 75..=200;
+
+    fn valid_ui_scale(percent: f64) -> u32 {
+        let (least, most) = Self::UI_SCALE.into_inner();
+        // As below, any number is safe to cast.
+        (percent as u32).clamp(least, most)
+    }
+
+    fn valid_transparency(percent: f64) -> u32 {
+        let (least, most) = Self::TRANSPARENCY.into_inner();
+        // As below, any number is safe to cast.
+        (percent as u32).clamp(least, most)
+    }
 
     fn valid_zoom_refreshes(refreshes: f64) -> u32 {
         let (least, most) = Self::ZOOM_REFRESHES.into_inner();
@@ -445,6 +476,14 @@ impl UserConfig {
         out.push_str(&format!("theme = \"{}\"\n", escape_toml(&self.theme)));
         out.push_str(&format!("locale = \"{}\"\n", escape_toml(&self.locale)));
         out.push_str(&format!("show_hud = {}\n", self.show_hud));
+        let transparency = Self::valid_transparency(self.transparency.into());
+        out.push_str(&format!("transparency = {transparency}\n"));
+        let transparent = self.transparent_inspector;
+        out.push_str(&format!("transparent_inspector = {transparent}\n"));
+        let previews = self.history_previews;
+        out.push_str(&format!("history_previews = {previews}\n"));
+        let ui_scale = Self::valid_ui_scale(self.ui_scale.into());
+        out.push_str(&format!("ui_scale = {ui_scale}\n"));
         out.push_str(&format!("show_grid = {}\n", self.show_grid));
         out.push_str(&format!("hide_messages = {}\n", self.hide_messages));
         // Before the tables, where it would belong to the last one.
@@ -612,6 +651,16 @@ impl UserConfig {
                     "theme" => cfg.theme = parse_string(val, lineno)?,
                     "locale" => cfg.locale = parse_string(val, lineno)?,
                     "show_hud" => cfg.show_hud = parse_bool(val, lineno)?,
+                    "transparency" => {
+                        cfg.transparency = Self::valid_transparency(parse_f64(val, lineno)?);
+                    }
+                    "ui_scale" => {
+                        cfg.ui_scale = Self::valid_ui_scale(parse_f64(val, lineno)?);
+                    }
+                    "transparent_inspector" => {
+                        cfg.transparent_inspector = parse_bool(val, lineno)?;
+                    }
+                    "history_previews" => cfg.history_previews = parse_bool(val, lineno)?,
                     "show_grid" => cfg.show_grid = parse_bool(val, lineno)?,
                     "hide_messages" => cfg.hide_messages = parse_bool(val, lineno)?,
                     _ => {}
@@ -935,6 +984,10 @@ mod tests {
             theme: "light".to_string(),
             locale: "ja".to_string(),
             show_hud: false,
+            transparency: 40,
+            transparent_inspector: false,
+            history_previews: true,
+            ui_scale: 130,
             show_grid: true,
             hide_messages: true,
             ..UserConfig::default()

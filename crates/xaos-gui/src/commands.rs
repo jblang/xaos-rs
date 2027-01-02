@@ -25,43 +25,42 @@ use std::fmt;
 use std::hash::{BuildHasher, RandomState};
 
 use xaos_core::filters::{AntialiasMode, EdgeMode, FilterId, RotateMode};
-use xaos_core::fractal::{Formula, FormulaId, PlaneTransform};
+use xaos_core::fractal::{Formula, FormulaCategory, FormulaId, PlaneTransform};
 use xaos_core::nav::{encode_position_url, SessionController};
 use xaos_core::palette::{InterpolationSpace, PaletteAlgorithm};
 use xaos_core::time::Instant;
 
-use crate::gui::InspectorTab;
+use crate::gui::{InspectorPart, InspectorTab, KeyMenu};
 use xaos_headless::tutorials::tutorials;
 
 const SPEED_STEP_FACTOR: f64 = 1.25;
 const ITER_STEP_FACTOR: f64 = 1.25;
 
-/// Lean native OS menu bar groups.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum MenuBarGroup {
-    File,
-    Edit,
-    View,
-    Window,
-    Help,
+/// Where the project lives. The links in the Help menu start here, in case it moves.
+pub const REPOSITORY_URL: &str = "https://github.com/jblang/xaos-rs";
+
+fn document_url(name: &str) -> String {
+    format!("{REPOSITORY_URL}/blob/main/docs/{name}")
 }
 
-impl MenuBarGroup {
-    pub const ALL: [MenuBarGroup; 5] = [
-        Self::File,
-        Self::Edit,
-        Self::View,
-        Self::Window,
-        Self::Help,
-    ];
+/// Where the GUI runs. The menus and a few shortcuts follow the habits of each platform.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Platform {
+    Mac,
+    WindowsLinux,
+    Browser,
+}
 
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::File => "File",
-            Self::Edit => "Edit",
-            Self::View => "View",
-            Self::Window => "Window",
-            Self::Help => "Help",
+impl Platform {
+    pub const ALL: [Platform; 3] = [Self::Mac, Self::WindowsLinux, Self::Browser];
+
+    pub const fn current() -> Self {
+        if cfg!(target_arch = "wasm32") {
+            Self::Browser
+        } else if cfg!(target_os = "macos") {
+            Self::Mac
+        } else {
+            Self::WindowsLinux
         }
     }
 }
@@ -162,6 +161,11 @@ pub enum KeyCode {
     Minus,
     Slash,
     Comma,
+    Period,
+    Exclamation,
+    OpenBracket,
+    CloseBracket,
+    F1,
     F11,
 }
 
@@ -186,6 +190,11 @@ impl KeyCode {
             Self::Minus => "-".to_string(),
             Self::Slash => "/".to_string(),
             Self::Comma => ",".to_string(),
+            Self::Period => ".".to_string(),
+            Self::Exclamation => "!".to_string(),
+            Self::OpenBracket => "[".to_string(),
+            Self::CloseBracket => "]".to_string(),
+            Self::F1 => "F1".to_string(),
             Self::F11 => "F11".to_string(),
         }
     }
@@ -231,11 +240,13 @@ impl Shortcut {
         Self::new(Modifiers::SHIFT, key)
     }
 
-    /// Returns `true` for unmodified single-key shortcuts (including `Tab`) that must be
-    /// suppressed whenever a text field has keyboard focus.
+    /// Whether a text field could take this for typing. Function keys and combinations with
+    /// `Cmd`, `Ctrl` or `Alt` never are.
     #[inline]
-    pub const fn is_single_key(&self) -> bool {
-        !self.modifiers.primary && !self.modifiers.alt && !self.modifiers.shift
+    pub const fn could_be_typed(&self) -> bool {
+        !self.modifiers.primary
+            && !self.modifiers.alt
+            && !matches!(self.key, KeyCode::F1 | KeyCode::F11)
     }
 
     /// Formats a portable display label for menus and the Command Palette.
@@ -283,7 +294,10 @@ pub struct CommandParamSpec {
 /// Unified command identifier covering the built-ins and custom extensions.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Command {
+    /// Goes back to the start settings, as `xaos.reset()` does in scripts.
+    New,
     OpenFile,
+    OpenRandomExample,
     SavePosition,
     Quit,
     Undo,
@@ -291,7 +305,6 @@ pub enum Command {
     CopyCoordinates,
     PasteCoordinates,
     CopyPositionUrl,
-    OpenPreferences,
     DumpCoordinates,
     ResetView,
     Recalculate,
@@ -310,6 +323,7 @@ pub enum Command {
     ReversePaletteCycling,
     ShiftPaletteForward,
     ShiftPaletteBackward,
+    DefaultPalette,
     RandomPalette,
     CycleInterpolationSpace,
     NextOutColorMode,
@@ -323,6 +337,8 @@ pub enum Command {
     SetFormula(FormulaId),
     /// Selects the user formula used last, or the default one.
     SetUserFormula,
+    /// Steps through the formulas of a category.
+    NextFormula(FormulaCategory),
     SetPlane(PlaneTransform),
     ToggleJuliaMode,
     ToggleJuliaExplorer,
@@ -345,9 +361,15 @@ pub enum Command {
     ToggleScriptPause,
     StopScript,
     FocusInspectorTab(InspectorTab),
+    /// Opens a tab of the Inspector at one of its parts.
+    ShowInspectorPart(InspectorPart),
+    ShowKeyMenu(KeyMenu),
     OpenCommandPalette,
     ShowAbout,
     ShowShortcuts,
+    OpenHelp,
+    OpenFaq,
+    OpenRepository,
     PlayTutorial(String),
     Custom(String),
 }
@@ -356,7 +378,9 @@ impl Command {
     /// Returns every built-in (non-`Custom`) command variant.
     pub fn all_builtin() -> Vec<Command> {
         let mut cmds = vec![
+            Self::New,
             Self::OpenFile,
+            Self::OpenRandomExample,
             Self::SavePosition,
             Self::Quit,
             Self::Undo,
@@ -364,7 +388,6 @@ impl Command {
             Self::CopyCoordinates,
             Self::PasteCoordinates,
             Self::CopyPositionUrl,
-            Self::OpenPreferences,
             Self::DumpCoordinates,
             Self::ResetView,
             Self::Recalculate,
@@ -383,6 +406,7 @@ impl Command {
             Self::ReversePaletteCycling,
             Self::ShiftPaletteForward,
             Self::ShiftPaletteBackward,
+            Self::DefaultPalette,
             Self::RandomPalette,
             Self::CycleInterpolationSpace,
             Self::NextOutColorMode,
@@ -415,22 +439,114 @@ impl Command {
             Self::OpenCommandPalette,
             Self::ShowAbout,
             Self::ShowShortcuts,
+            Self::OpenHelp,
+            Self::OpenFaq,
+            Self::OpenRepository,
         ];
         for formula in FormulaId::ALL {
             cmds.push(Self::SetFormula(formula));
         }
         cmds.push(Self::SetUserFormula);
+        for category in FormulaCategory::ALL {
+            cmds.push(Self::NextFormula(category));
+        }
+        cmds.push(Self::NextFormula(FormulaCategory::User));
         for plane in PlaneTransform::ALL {
             cmds.push(Self::SetPlane(plane));
         }
         for tab in InspectorTab::ALL {
             cmds.push(Self::FocusInspectorTab(tab));
         }
+        for part in InspectorPart::ALL {
+            cmds.push(Self::ShowInspectorPart(part));
+        }
+        for menu in KeyMenu::ALL {
+            cmds.push(Self::ShowKeyMenu(menu));
+        }
         for tutorial in tutorials() {
             cmds.push(Self::PlayTutorial(tutorial.id.to_string()));
         }
         cmds
     }
+
+    /// Whether a running script leaves this command without effect, because the script decides
+    /// what is shown.
+    pub fn is_blocked_by_script(&self) -> bool {
+        matches!(
+            self,
+            Self::Undo
+                | Self::Redo
+                | Self::PasteCoordinates
+                | Self::ResetView
+                | Self::InterruptCalculation
+                | Self::CancelAutoZoom
+                | Self::ToggleAutopilot
+                | Self::SpeedUp
+                | Self::SpeedDown
+                | Self::SetFormula(_)
+                | Self::SetUserFormula
+                | Self::NextFormula(_)
+                | Self::ShowInspectorPart(InspectorPart::UserFormula)
+                | Self::ToggleJuliaMode
+        )
+    }
+}
+
+/// The formula that a number key chooses after `active`: the next one in the category, or the first
+/// one after the last or after a formula of another category.
+fn next_formula(category: FormulaCategory, active: &Formula) -> Option<FormulaId> {
+    let formulas: Vec<FormulaId> = (FormulaId::ALL.into_iter())
+        .filter(|id| id.meta().category == category)
+        .collect();
+    let position = formulas.iter().position(|id| *active == *id);
+    let next = position.map_or(0, |position| (position + 1) % formulas.len().max(1));
+    formulas.get(next).copied()
+}
+
+/// Lets Left and Right change the speed of what is running, as in XaoS: of the palette cycling, or
+/// else of the continuous rotation. Returns false if neither runs. The keys then change the
+/// iterations.
+pub fn adjust_running_speed(session: &mut SessionController, faster: bool) -> bool {
+    let step = if faster { 1.0 } else { -1.0 };
+    let palette = &session.state().palette;
+    if palette.cycle_enabled {
+        let speed = palette.cycle_speed + step;
+        session.set_palette_cycle_speed(speed);
+        return true;
+    }
+    let mut filters = session.state().filters;
+    let rotate = &mut filters.rotate;
+    if !rotate.enabled || rotate.continuous_speed_rad.abs() <= 1e-6 {
+        return false;
+    }
+    let mut degrees = rotate.continuous_speed_rad.to_degrees() + f64::from(step);
+    if degrees.abs() < 1e-3 {
+        // At zero the rotation would be off, and the next press would change the iterations.
+        degrees += f64::from(step);
+    }
+    rotate.continuous_speed_rad = degrees.clamp(-90.0, 90.0).to_radians();
+    session.set_filters(filters);
+    true
+}
+
+/// Starts the continuous rotation at the default speed of XaoS, or stops it at the angle it has
+/// reached. The filter alone would do nothing, as its speed is 0 at first.
+fn toggle_rotation(session: &mut SessionController) {
+    let mut filters = session.state().filters;
+    let rotate = &mut filters.rotate;
+    if session.turns_continuously() {
+        rotate.continuous_speed_rad = 0.0;
+        rotate.mode = RotateMode::ExactAnalytic;
+    } else {
+        if rotate.continuous_speed_rad.abs() <= 1e-6 {
+            rotate.continuous_speed_rad = 10_f64.to_radians();
+        }
+        if rotate.mode == RotateMode::ExactAnalytic {
+            rotate.mode = RotateMode::FastBilinear;
+        }
+        rotate.enabled = true;
+    }
+    session.set_filters(filters);
 }
 
 /// Picks a seed and one of XaoS's three palette algorithms, like its `randompalette`.
@@ -457,7 +573,6 @@ pub struct CommandSpec {
     pub shortcut: Option<Shortcut>,
     pub alt_shortcuts: Vec<Shortcut>,
     pub category: CommandCategory,
-    pub menu_group: Option<MenuBarGroup>,
     pub inspector_tab: Option<InspectorTab>,
     pub params: Vec<CommandParamSpec>,
 }
@@ -475,6 +590,16 @@ pub enum UiEffect {
     ToggleScriptPause,
     StopScript,
     FocusInspectorTab(InspectorTab),
+    ShowInspectorPart(InspectorPart),
+    ShowKeyMenu(KeyMenu),
+    /// Steps through the user formulas, which the application keeps.
+    /// Chooses the user formula used last, or the one after the active one.
+    UserFormula {
+        next: bool,
+    },
+    OpenUrl(String),
+    New,
+    OpenRandomExample,
     OpenCommandPalette,
     OpenFileDialog,
     SavePositionDialog,
@@ -483,7 +608,6 @@ pub enum UiEffect {
     CopyCoordinates(String),
     CopyPositionUrl(String),
     RequestPasteCoordinates,
-    OpenPreferences,
     InterruptCalculation,
     ToggleAutopilot(bool),
     ToggleGrid,
@@ -495,7 +619,9 @@ pub enum UiEffect {
     PlayTutorial(String),
     ToggleJuliaMode,
     Quit,
-    CustomAction { id: String },
+    CustomAction {
+        id: String,
+    },
 }
 
 /// Errors produced by [`CommandRegistry`].
@@ -527,6 +653,7 @@ pub type CommandHandler = Box<dyn Fn(&mut SessionController) -> Result<UiEffect,
 /// Central registry of built-in and plugin-registered studio commands.
 #[derive(Default)]
 pub struct CommandRegistry {
+    platform: Option<Platform>,
     specs: Vec<CommandSpec>,
     id_to_index: HashMap<String, usize>,
     shortcut_to_index: HashMap<Shortcut, usize>,
@@ -538,11 +665,51 @@ impl CommandRegistry {
         Self::default()
     }
 
-    /// Creates a registry populated with all built-in studio commands.
+    /// The commands and shortcuts of the platform this was built for.
     pub fn with_defaults() -> Self {
-        let mut reg = Self::new();
+        Self::for_platform(Platform::current())
+    }
+
+    /// The commands and shortcuts of `platform`.
+    pub fn for_platform(platform: Platform) -> Self {
+        let redo_with_shift = Shortcut::primary_shift(KeyCode::char('Z'));
+        let (redo, redo_alt) = match platform {
+            Platform::Mac => (redo_with_shift, None),
+            _ => (Shortcut::primary(KeyCode::char('Y')), Some(redo_with_shift)),
+        };
+        let help_key = Shortcut::single(KeyCode::char('H'));
+        let (help, help_alt) = match platform {
+            Platform::WindowsLinux => (Shortcut::single(KeyCode::F1), Some(help_key)),
+            _ => (help_key, None),
+        };
+        let browser = platform == Platform::Browser;
+        let mut reg = Self {
+            platform: Some(platform),
+            ..Self::default()
+        };
         let builtins = [
             // File
+            spec(
+                "file.new",
+                Command::New,
+                "cmd-file-new",
+                "New",
+                // A page can't have this one, because browsers open a window.
+                (!browser).then_some(Shortcut::primary(KeyCode::char('N'))),
+                vec![],
+                CommandCategory::File,
+                None,
+            ),
+            spec(
+                "file.random-example",
+                Command::OpenRandomExample,
+                "cmd-file-random-example",
+                "Open Random Example",
+                Some(Shortcut::single(KeyCode::char('X'))),
+                vec![],
+                CommandCategory::File,
+                None,
+            ),
             spec(
                 "file.open",
                 Command::OpenFile,
@@ -551,7 +718,6 @@ impl CommandRegistry {
                 Some(Shortcut::primary(KeyCode::char('O'))),
                 vec![],
                 CommandCategory::File,
-                Some(MenuBarGroup::File),
                 None,
             ),
             spec(
@@ -562,7 +728,6 @@ impl CommandRegistry {
                 Some(Shortcut::primary(KeyCode::char('S'))),
                 vec![],
                 CommandCategory::File,
-                Some(MenuBarGroup::File),
                 None,
             ),
             #[cfg(feature = "export")]
@@ -574,19 +739,6 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::File,
-                Some(MenuBarGroup::File),
-                Some(InspectorTab::Render),
-            ),
-            #[cfg(feature = "export")]
-            spec(
-                "file.render",
-                Command::FocusInspectorTab(InspectorTab::Render),
-                "cmd-file-render",
-                "Render...",
-                None,
-                vec![],
-                CommandCategory::File,
-                Some(MenuBarGroup::File),
                 Some(InspectorTab::Render),
             ),
             spec(
@@ -597,7 +749,6 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::File,
-                Some(MenuBarGroup::File),
                 Some(InspectorTab::Render),
             ),
             spec(
@@ -608,7 +759,6 @@ impl CommandRegistry {
                 Some(Shortcut::primary(KeyCode::char('Q'))),
                 vec![],
                 CommandCategory::File,
-                Some(MenuBarGroup::File),
                 None,
             ),
             // Edit
@@ -620,7 +770,6 @@ impl CommandRegistry {
                 Some(Shortcut::primary(KeyCode::char('Z'))),
                 vec![Shortcut::single(KeyCode::char('U'))],
                 CommandCategory::Edit,
-                Some(MenuBarGroup::Edit),
                 Some(InspectorTab::Position),
             ),
             spec(
@@ -628,10 +777,9 @@ impl CommandRegistry {
                 Command::Redo,
                 "cmd-edit-redo",
                 "Redo",
-                Some(Shortcut::primary_shift(KeyCode::char('Z'))),
-                vec![Shortcut::shift(KeyCode::char('U'))],
+                Some(redo),
+                redo_alt.into_iter().collect(),
                 CommandCategory::Edit,
-                Some(MenuBarGroup::Edit),
                 Some(InspectorTab::Position),
             ),
             spec(
@@ -642,7 +790,6 @@ impl CommandRegistry {
                 Some(Shortcut::primary_shift(KeyCode::char('C'))),
                 vec![],
                 CommandCategory::Edit,
-                Some(MenuBarGroup::Edit),
                 Some(InspectorTab::Position),
             ),
             spec(
@@ -653,7 +800,6 @@ impl CommandRegistry {
                 Some(Shortcut::primary_shift(KeyCode::char('V'))),
                 vec![],
                 CommandCategory::Edit,
-                Some(MenuBarGroup::Edit),
                 Some(InspectorTab::Position),
             ),
             spec(
@@ -664,19 +810,7 @@ impl CommandRegistry {
                 Some(Shortcut::primary_shift(KeyCode::char('U'))),
                 vec![],
                 CommandCategory::Edit,
-                Some(MenuBarGroup::Edit),
                 Some(InspectorTab::Position),
-            ),
-            spec(
-                "edit.preferences",
-                Command::OpenPreferences,
-                "cmd-edit-preferences",
-                "Preferences...",
-                Some(Shortcut::primary(KeyCode::Comma)),
-                vec![],
-                CommandCategory::Edit,
-                Some(MenuBarGroup::Edit),
-                None,
             ),
             // View & Navigation
             spec(
@@ -684,10 +818,9 @@ impl CommandRegistry {
                 Command::ResetView,
                 "cmd-view-reset",
                 "Reset View",
-                Some(Shortcut::single(KeyCode::char('R'))),
+                Some(Shortcut::shift(KeyCode::char('Z'))),
                 vec![],
                 CommandCategory::View,
-                Some(MenuBarGroup::View),
                 Some(InspectorTab::Position),
             ),
             spec(
@@ -695,10 +828,9 @@ impl CommandRegistry {
                 Command::Recalculate,
                 "cmd-view-recalculate",
                 "Recalculate",
-                Some(Shortcut::primary(KeyCode::char('R'))),
-                vec![],
+                Some(Shortcut::single(KeyCode::char('R'))),
+                vec![Shortcut::primary(KeyCode::char('R'))],
                 CommandCategory::Calculation,
-                Some(MenuBarGroup::View),
                 Some(InspectorTab::Calculation),
             ),
             spec(
@@ -709,7 +841,6 @@ impl CommandRegistry {
                 Some(Shortcut::single(KeyCode::char('A'))),
                 vec![],
                 CommandCategory::Navigation,
-                Some(MenuBarGroup::View),
                 Some(InspectorTab::Position),
             ),
             spec(
@@ -720,7 +851,6 @@ impl CommandRegistry {
                 Some(Shortcut::single(KeyCode::char('G'))),
                 vec![],
                 CommandCategory::View,
-                Some(MenuBarGroup::View),
                 Some(InspectorTab::Position),
             ),
             spec(
@@ -731,7 +861,6 @@ impl CommandRegistry {
                 Some(Shortcut::single(KeyCode::Slash)),
                 vec![],
                 CommandCategory::View,
-                Some(MenuBarGroup::View),
                 Some(InspectorTab::Position),
             ),
             spec(
@@ -742,7 +871,6 @@ impl CommandRegistry {
                 Some(Shortcut::single(KeyCode::char('V'))),
                 vec![],
                 CommandCategory::View,
-                Some(MenuBarGroup::View),
                 Some(InspectorTab::Position),
             ),
             spec(
@@ -753,7 +881,6 @@ impl CommandRegistry {
                 Some(Shortcut::single(KeyCode::char('Z'))),
                 vec![],
                 CommandCategory::Calculation,
-                None,
                 Some(InspectorTab::Calculation),
             ),
             spec(
@@ -762,9 +889,8 @@ impl CommandRegistry {
                 "cmd-view-toggle-zen",
                 "Toggle Zen Mode",
                 Some(Shortcut::single(KeyCode::Tab)),
-                vec![Shortcut::single(KeyCode::char('F'))],
+                vec![],
                 CommandCategory::View,
-                Some(MenuBarGroup::View),
                 None,
             ),
             spec(
@@ -775,7 +901,6 @@ impl CommandRegistry {
                 Some(Shortcut::primary(KeyCode::char('B'))),
                 vec![],
                 CommandCategory::View,
-                Some(MenuBarGroup::View),
                 None,
             ),
             spec(
@@ -786,7 +911,6 @@ impl CommandRegistry {
                 Some(Shortcut::single(KeyCode::char('L'))),
                 vec![],
                 CommandCategory::View,
-                Some(MenuBarGroup::View),
                 None,
             ),
             // Window
@@ -798,7 +922,6 @@ impl CommandRegistry {
                 Some(Shortcut::primary(KeyCode::char('K'))),
                 vec![],
                 CommandCategory::Window,
-                Some(MenuBarGroup::Window),
                 None,
             ),
             spec(
@@ -807,9 +930,12 @@ impl CommandRegistry {
                 "cmd-window-js-console",
                 "JS Console",
                 Some(Shortcut::primary_shift(KeyCode::char('J'))),
-                vec![],
+                // Typed with Shift on most keyboards.
+                vec![
+                    Shortcut::shift(KeyCode::Exclamation),
+                    Shortcut::single(KeyCode::Exclamation),
+                ],
                 CommandCategory::Window,
-                Some(MenuBarGroup::Window),
                 Some(InspectorTab::Render),
             ),
             spec(
@@ -817,10 +943,9 @@ impl CommandRegistry {
                 Command::ToggleScriptPause,
                 "cmd-animate-toggle-pause",
                 "Play / Pause Script",
-                None,
+                Some(Shortcut::single(KeyCode::Period)),
                 vec![],
                 CommandCategory::View,
-                Some(MenuBarGroup::View),
                 Some(InspectorTab::Render),
             ),
             spec(
@@ -831,7 +956,6 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::View,
-                Some(MenuBarGroup::View),
                 Some(InspectorTab::Render),
             ),
             spec(
@@ -842,7 +966,6 @@ impl CommandRegistry {
                 Some(Shortcut::single(KeyCode::F11)),
                 vec![],
                 CommandCategory::Window,
-                Some(MenuBarGroup::Window),
                 None,
             ),
             spec(
@@ -853,7 +976,6 @@ impl CommandRegistry {
                 Some(Shortcut::primary(KeyCode::Char('1'))),
                 vec![],
                 CommandCategory::Window,
-                Some(MenuBarGroup::Window),
                 Some(InspectorTab::Fractal),
             ),
             spec(
@@ -864,7 +986,6 @@ impl CommandRegistry {
                 Some(Shortcut::primary(KeyCode::Char('2'))),
                 vec![],
                 CommandCategory::Window,
-                Some(MenuBarGroup::Window),
                 Some(InspectorTab::Calculation),
             ),
             spec(
@@ -875,7 +996,6 @@ impl CommandRegistry {
                 Some(Shortcut::primary(KeyCode::Char('3'))),
                 vec![],
                 CommandCategory::Window,
-                Some(MenuBarGroup::Window),
                 Some(InspectorTab::Position),
             ),
             spec(
@@ -886,30 +1006,27 @@ impl CommandRegistry {
                 Some(Shortcut::primary(KeyCode::Char('4'))),
                 vec![],
                 CommandCategory::Window,
-                Some(MenuBarGroup::Window),
                 Some(InspectorTab::Color),
             ),
             spec(
-                "inspector.tab-effects",
-                Command::FocusInspectorTab(InspectorTab::Effects),
-                "cmd-inspector-tab-effects",
-                "Show Effects Tab",
+                "inspector.tab-filters",
+                Command::FocusInspectorTab(InspectorTab::Filters),
+                "cmd-inspector-tab-filters",
+                "Show Filters Tab",
                 Some(Shortcut::primary(KeyCode::Char('5'))),
                 vec![],
                 CommandCategory::Window,
-                Some(MenuBarGroup::Window),
-                Some(InspectorTab::Effects),
+                Some(InspectorTab::Filters),
             ),
             spec(
-                "inspector.tab-examples",
-                Command::FocusInspectorTab(InspectorTab::Examples),
-                "cmd-inspector-tab-examples",
-                "Show Examples Tab",
+                "inspector.tab-history",
+                Command::FocusInspectorTab(InspectorTab::History),
+                "cmd-inspector-tab-history",
+                "Show History Tab",
                 Some(Shortcut::primary(KeyCode::Char('6'))),
                 vec![],
                 CommandCategory::Window,
-                Some(MenuBarGroup::Window),
-                Some(InspectorTab::Examples),
+                Some(InspectorTab::History),
             ),
             spec(
                 "inspector.tab-bookmarks",
@@ -919,7 +1036,6 @@ impl CommandRegistry {
                 Some(Shortcut::primary(KeyCode::Char('7'))),
                 vec![],
                 CommandCategory::Window,
-                Some(MenuBarGroup::Window),
                 Some(InspectorTab::Bookmarks),
             ),
             spec(
@@ -930,8 +1046,117 @@ impl CommandRegistry {
                 Some(Shortcut::primary(KeyCode::Char('8'))),
                 vec![],
                 CommandCategory::Window,
-                Some(MenuBarGroup::Window),
                 Some(InspectorTab::Render),
+            ),
+            spec(
+                "inspector.tab-settings",
+                Command::FocusInspectorTab(InspectorTab::Settings),
+                "cmd-inspector-tab-settings",
+                "Show Settings Tab",
+                Some(Shortcut::primary(KeyCode::Comma)),
+                vec![Shortcut::primary(KeyCode::Char('9'))],
+                CommandCategory::Window,
+                Some(InspectorTab::Settings),
+            ),
+            spec(
+                "fractal.show-user-formula",
+                Command::ShowInspectorPart(InspectorPart::UserFormula),
+                "menu-user-formula",
+                "User Formula",
+                None,
+                vec![],
+                CommandCategory::Fractal,
+                Some(InspectorPart::UserFormula.tab()),
+            ),
+            spec(
+                "fractal.show-plane",
+                Command::ShowInspectorPart(InspectorPart::Plane),
+                "formula-plane-heading",
+                "Complex Plane",
+                None,
+                vec![],
+                CommandCategory::Fractal,
+                Some(InspectorPart::Plane.tab()),
+            ),
+            spec(
+                "fractal.show-initial-value",
+                Command::ShowInspectorPart(InspectorPart::InitialValue),
+                "formula-z0-heading",
+                "Initial Value (z₀)",
+                None,
+                vec![],
+                CommandCategory::Fractal,
+                Some(InspectorPart::InitialValue.tab()),
+            ),
+            spec(
+                "color.show-outside",
+                Command::ShowInspectorPart(InspectorPart::OutsideColoring),
+                "color-outcoloring",
+                "Outside Coloring",
+                None,
+                vec![],
+                CommandCategory::Color,
+                Some(InspectorPart::OutsideColoring.tab()),
+            ),
+            spec(
+                "color.show-inside",
+                Command::ShowInspectorPart(InspectorPart::InsideColoring),
+                "color-incoloring",
+                "Inside Coloring",
+                None,
+                vec![],
+                CommandCategory::Color,
+                Some(InspectorPart::InsideColoring.tab()),
+            ),
+            spec(
+                "calc.show-iterations",
+                Command::ShowInspectorPart(InspectorPart::Iterations),
+                "calc-iterations",
+                "Iterations",
+                None,
+                vec![],
+                CommandCategory::Calculation,
+                Some(InspectorPart::Iterations.tab()),
+            ),
+            spec(
+                "calc.show-bailout",
+                Command::ShowInspectorPart(InspectorPart::Bailout),
+                "calc-bailout",
+                "Bailout²",
+                None,
+                vec![],
+                CommandCategory::Calculation,
+                Some(InspectorPart::Bailout.tab()),
+            ),
+            spec(
+                "calc.show-solid-guessing",
+                Command::ShowInspectorPart(InspectorPart::SolidGuessing),
+                "calc-adaptive-guess",
+                "Adaptive Solid Guessing",
+                None,
+                vec![],
+                CommandCategory::Calculation,
+                Some(InspectorPart::SolidGuessing.tab()),
+            ),
+            spec(
+                "calc.show-periodicity",
+                Command::ShowInspectorPart(InspectorPart::Periodicity),
+                "calc-periodicity",
+                "Periodicity Checking",
+                None,
+                vec![],
+                CommandCategory::Calculation,
+                Some(InspectorPart::Periodicity.tab()),
+            ),
+            spec(
+                "filter.show-rotation",
+                Command::ShowInspectorPart(InspectorPart::Rotation),
+                "effects-rotation",
+                "Rotation",
+                None,
+                vec![],
+                CommandCategory::View,
+                Some(InspectorPart::Rotation.tab()),
             ),
             #[cfg(feature = "export")]
             spec(
@@ -942,7 +1167,6 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::File,
-                None,
                 Some(InspectorTab::Render),
             ),
             #[cfg(feature = "export")]
@@ -954,10 +1178,39 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::File,
-                None,
                 Some(InspectorTab::Render),
             ),
             // Help
+            spec(
+                "help.docs",
+                Command::OpenHelp,
+                "cmd-help-docs",
+                "xaos-rs Help",
+                Some(help),
+                help_alt.into_iter().collect(),
+                CommandCategory::Help,
+                None,
+            ),
+            spec(
+                "help.faq",
+                Command::OpenFaq,
+                "cmd-help-faq",
+                "Frequently Asked Questions",
+                None,
+                vec![],
+                CommandCategory::Help,
+                None,
+            ),
+            spec(
+                "help.github",
+                Command::OpenRepository,
+                "cmd-help-github",
+                "xaos-rs on GitHub",
+                None,
+                vec![],
+                CommandCategory::Help,
+                None,
+            ),
             spec(
                 "help.shortcuts",
                 Command::ShowShortcuts,
@@ -966,7 +1219,6 @@ impl CommandRegistry {
                 Some(Shortcut::primary(KeyCode::Slash)),
                 vec![],
                 CommandCategory::Help,
-                Some(MenuBarGroup::Help),
                 None,
             ),
             spec(
@@ -977,7 +1229,6 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::Help,
-                Some(MenuBarGroup::Help),
                 None,
             ),
             // Palette-only navigation, color, and calculation commands
@@ -986,10 +1237,9 @@ impl CommandRegistry {
                 Command::DumpCoordinates,
                 "cmd-nav-dump-coords",
                 "Dump Center Coordinates",
-                Some(Shortcut::single(KeyCode::char('D'))),
+                None,
                 vec![],
                 CommandCategory::Navigation,
-                None,
                 Some(InspectorTab::Position),
             ),
             spec(
@@ -1000,7 +1250,6 @@ impl CommandRegistry {
                 Some(Shortcut::single(KeyCode::Space)),
                 vec![],
                 CommandCategory::Navigation,
-                None,
                 Some(InspectorTab::Position),
             ),
             spec(
@@ -1011,7 +1260,6 @@ impl CommandRegistry {
                 Some(Shortcut::single(KeyCode::Up)),
                 vec![],
                 CommandCategory::Navigation,
-                None,
                 Some(InspectorTab::Position),
             ),
             spec(
@@ -1022,7 +1270,6 @@ impl CommandRegistry {
                 Some(Shortcut::single(KeyCode::Down)),
                 vec![],
                 CommandCategory::Navigation,
-                None,
                 Some(InspectorTab::Position),
             ),
             spec(
@@ -1030,11 +1277,9 @@ impl CommandRegistry {
                 Command::IncreaseIterations,
                 "cmd-calc-iter-up",
                 "Increase Max Iterations",
-                Some(Shortcut::single(KeyCode::Plus)),
-                // On many keyboards `+` is typed with Shift.
-                vec![Shortcut::shift(KeyCode::Plus)],
+                Some(Shortcut::single(KeyCode::Right)),
+                vec![],
                 CommandCategory::Calculation,
-                None,
                 Some(InspectorTab::Calculation),
             ),
             spec(
@@ -1042,10 +1287,9 @@ impl CommandRegistry {
                 Command::DecreaseIterations,
                 "cmd-calc-iter-down",
                 "Decrease Max Iterations",
-                Some(Shortcut::single(KeyCode::Minus)),
+                Some(Shortcut::single(KeyCode::Left)),
                 vec![],
                 CommandCategory::Calculation,
-                None,
                 Some(InspectorTab::Calculation),
             ),
             spec(
@@ -1053,10 +1297,9 @@ impl CommandRegistry {
                 Command::ToggleSmoothColoring,
                 "cmd-color-toggle-smooth",
                 "Toggle Smooth Coloring",
-                Some(Shortcut::single(KeyCode::char('S'))),
+                None,
                 vec![],
                 CommandCategory::Color,
-                None,
                 Some(InspectorTab::Color),
             ),
             spec(
@@ -1064,10 +1307,9 @@ impl CommandRegistry {
                 Command::TogglePaletteCycling,
                 "cmd-color-toggle-cycle",
                 "Toggle Palette Cycling",
-                Some(Shortcut::single(KeyCode::char('C'))),
+                Some(Shortcut::single(KeyCode::char('Y'))),
                 vec![],
                 CommandCategory::Color,
-                None,
                 Some(InspectorTab::Color),
             ),
             spec(
@@ -1075,10 +1317,9 @@ impl CommandRegistry {
                 Command::ReversePaletteCycling,
                 "cmd-color-reverse-cycle",
                 "Reverse Palette Cycling",
-                Some(Shortcut::shift(KeyCode::char('C'))),
+                Some(Shortcut::shift(KeyCode::char('Y'))),
                 vec![],
                 CommandCategory::Color,
-                None,
                 Some(InspectorTab::Color),
             ),
             spec(
@@ -1086,10 +1327,10 @@ impl CommandRegistry {
                 Command::ShiftPaletteForward,
                 "cmd-color-shift-forward",
                 "Shift Palette Forward (+8)",
-                None,
-                vec![],
+                Some(Shortcut::single(KeyCode::Plus)),
+                // On many keyboards `+` is typed with Shift.
+                vec![Shortcut::shift(KeyCode::Plus)],
                 CommandCategory::Color,
-                None,
                 Some(InspectorTab::Color),
             ),
             spec(
@@ -1097,10 +1338,19 @@ impl CommandRegistry {
                 Command::ShiftPaletteBackward,
                 "cmd-color-shift-backward",
                 "Shift Palette Backward (-8)",
-                None,
+                Some(Shortcut::single(KeyCode::Minus)),
                 vec![],
                 CommandCategory::Color,
-                None,
+                Some(InspectorTab::Color),
+            ),
+            spec(
+                "color.default-palette",
+                Command::DefaultPalette,
+                "cmd-color-default-palette",
+                "Default Palette",
+                Some(Shortcut::single(KeyCode::char('D'))),
+                vec![],
+                CommandCategory::Color,
                 Some(InspectorTab::Color),
             ),
             spec(
@@ -1111,7 +1361,6 @@ impl CommandRegistry {
                 Some(Shortcut::single(KeyCode::char('P'))),
                 vec![],
                 CommandCategory::Color,
-                None,
                 Some(InspectorTab::Color),
             ),
             spec(
@@ -1122,7 +1371,6 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::Color,
-                None,
                 Some(InspectorTab::Color),
             ),
             spec(
@@ -1133,7 +1381,6 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::Color,
-                None,
                 Some(InspectorTab::Color),
             ),
             spec(
@@ -1144,7 +1391,6 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::Color,
-                None,
                 Some(InspectorTab::Color),
             ),
             spec(
@@ -1155,7 +1401,6 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::Color,
-                None,
                 Some(InspectorTab::Color),
             ),
             spec(
@@ -1166,7 +1411,6 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::Color,
-                None,
                 Some(InspectorTab::Color),
             ),
             spec(
@@ -1177,7 +1421,6 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::Color,
-                None,
                 Some(InspectorTab::Color),
             ),
             spec(
@@ -1185,10 +1428,9 @@ impl CommandRegistry {
                 Command::NextPalette,
                 "cmd-color-next-palette",
                 "Next Palette",
-                Some(Shortcut::shift(KeyCode::char('P'))),
+                Some(Shortcut::single(KeyCode::CloseBracket)),
                 vec![],
                 CommandCategory::Color,
-                None,
                 Some(InspectorTab::Color),
             ),
             spec(
@@ -1196,10 +1438,9 @@ impl CommandRegistry {
                 Command::PrevPalette,
                 "cmd-color-prev-palette",
                 "Previous Palette",
-                None,
+                Some(Shortcut::single(KeyCode::OpenBracket)),
                 vec![],
                 CommandCategory::Color,
-                None,
                 Some(InspectorTab::Color),
             ),
             spec(
@@ -1207,10 +1448,9 @@ impl CommandRegistry {
                 Command::NextPlane,
                 "cmd-fractal-next-plane",
                 "Next Complex Plane",
-                Some(Shortcut::single(KeyCode::char('I'))),
+                None,
                 vec![],
                 CommandCategory::Fractal,
-                None,
                 Some(InspectorTab::Fractal),
             ),
             spec(
@@ -1221,7 +1461,6 @@ impl CommandRegistry {
                 Some(Shortcut::single(KeyCode::char('M'))),
                 vec![],
                 CommandCategory::Fractal,
-                None,
                 Some(InspectorTab::Fractal),
             ),
             spec(
@@ -1232,7 +1471,6 @@ impl CommandRegistry {
                 Some(Shortcut::single(KeyCode::char('J'))),
                 vec![],
                 CommandCategory::Fractal,
-                None,
                 Some(InspectorTab::Fractal),
             ),
             spec(
@@ -1243,7 +1481,6 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::Fractal,
-                None,
                 Some(InspectorTab::Fractal),
             ),
             spec(
@@ -1254,7 +1491,6 @@ impl CommandRegistry {
                 Some(Shortcut::single(KeyCode::char('O'))),
                 vec![],
                 CommandCategory::Fractal,
-                None,
                 Some(InspectorTab::Fractal),
             ),
             spec(
@@ -1265,7 +1501,6 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::Fractal,
-                None,
                 Some(InspectorTab::Fractal),
             ),
             spec(
@@ -1276,7 +1511,6 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::Calculation,
-                None,
                 Some(InspectorTab::Calculation),
             ),
             spec(
@@ -1284,10 +1518,9 @@ impl CommandRegistry {
                 Command::TogglePeriodicity,
                 "cmd-calc-toggle-periodicity",
                 "Toggle Periodicity Checking",
-                None,
+                Some(Shortcut::single(KeyCode::char('K'))),
                 vec![],
                 CommandCategory::Calculation,
-                None,
                 Some(InspectorTab::Calculation),
             ),
             spec(
@@ -1298,8 +1531,7 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::View,
-                None,
-                Some(InspectorTab::Effects),
+                Some(InspectorTab::Filters),
             ),
             spec(
                 "filter.toggle-emboss",
@@ -1309,19 +1541,17 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::View,
-                None,
-                Some(InspectorTab::Effects),
+                Some(InspectorTab::Filters),
             ),
             spec(
                 "filter.toggle-3d",
                 Command::ToggleFilter(FilterId::ThreeD),
                 "cmd-filter-toggle-3d",
                 "Filter: Toggle Pseudo-3D",
-                None,
+                Some(Shortcut::single(KeyCode::char('W'))),
                 vec![],
                 CommandCategory::View,
-                None,
-                Some(InspectorTab::Effects),
+                Some(InspectorTab::Filters),
             ),
             spec(
                 "filter.toggle-stereogram",
@@ -1331,8 +1561,7 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::View,
-                None,
-                Some(InspectorTab::Effects),
+                Some(InspectorTab::Filters),
             ),
             spec(
                 "filter.toggle-starfield",
@@ -1342,8 +1571,7 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::View,
-                None,
-                Some(InspectorTab::Effects),
+                Some(InspectorTab::Filters),
             ),
             spec(
                 "filter.toggle-antialias",
@@ -1353,30 +1581,27 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::View,
-                None,
-                Some(InspectorTab::Effects),
+                Some(InspectorTab::Filters),
             ),
             spec(
                 "filter.toggle-blur",
                 Command::ToggleFilter(FilterId::MotionBlur),
                 "cmd-filter-toggle-blur",
                 "Filter: Toggle Motion Blur",
-                None,
+                Some(Shortcut::single(KeyCode::char('B'))),
                 vec![],
                 CommandCategory::View,
-                None,
-                Some(InspectorTab::Effects),
+                Some(InspectorTab::Filters),
             ),
             spec(
                 "filter.toggle-rotate",
                 Command::ToggleFilter(FilterId::Rotate),
                 "cmd-filter-toggle-rotate",
                 "Filter: Toggle Rotation",
-                None,
+                Some(Shortcut::single(KeyCode::char('T'))),
                 vec![],
                 CommandCategory::View,
-                None,
-                Some(InspectorTab::Effects),
+                Some(InspectorTab::Filters),
             ),
             spec(
                 "filter.reset-all",
@@ -1386,8 +1611,7 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::View,
-                None,
-                Some(InspectorTab::Effects),
+                Some(InspectorTab::Filters),
             ),
             spec(
                 "filter.cycle-edge",
@@ -1397,8 +1621,7 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::View,
-                None,
-                Some(InspectorTab::Effects),
+                Some(InspectorTab::Filters),
             ),
             spec(
                 "filter.cycle-rotate",
@@ -1408,8 +1631,7 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::View,
-                None,
-                Some(InspectorTab::Effects),
+                Some(InspectorTab::Filters),
             ),
             spec(
                 "filter.cycle-aa",
@@ -1419,14 +1641,12 @@ impl CommandRegistry {
                 None,
                 vec![],
                 CommandCategory::View,
-                None,
-                Some(InspectorTab::Effects),
+                Some(InspectorTab::Filters),
             ),
         ];
 
         for item in builtins {
-            reg.register(item)
-                .expect("built-in command registry must be valid");
+            reg.register_available(item);
         }
         let user_meta = Formula::default_user().meta();
         let formulas = FormulaId::ALL
@@ -1442,12 +1662,53 @@ impl CommandRegistry {
                 shortcut: None,
                 alt_shortcuts: Vec::new(),
                 category: CommandCategory::Fractal,
-                menu_group: None,
                 inspector_tab: Some(InspectorTab::Fractal),
                 params: Vec::new(),
             };
-            reg.register(item)
-                .expect("built-in formula command must be valid");
+            reg.register_available(item);
+        }
+        let categories = FormulaCategory::ALL
+            .into_iter()
+            .chain([FormulaCategory::User]);
+        for (category, key) in categories.zip("1234567890".chars()) {
+            reg.register_available(CommandSpec {
+                id: format!("fractal.next-{}", category.id()),
+                command: Command::NextFormula(category),
+                label_key: format!("cmd-fractal-next-{}", category.id()),
+                default_label: format!("Formula: {} (next)", category.display_name()),
+                shortcut: Some(Shortcut::single(KeyCode::Char(key))),
+                alt_shortcuts: Vec::new(),
+                category: CommandCategory::Fractal,
+                inspector_tab: Some(InspectorTab::Fractal),
+                params: Vec::new(),
+            });
+        }
+        for (menu, id, name, key) in [
+            (KeyMenu::File, "file", "File", 'S'),
+            (KeyMenu::Filters, "filters", "Filters", 'E'),
+            (KeyMenu::Formula, "formula", "Formula Gallery", 'F'),
+            (KeyMenu::OutsideColoring, "outside", "Outside Coloring", 'C'),
+            (KeyMenu::InsideColoring, "inside", "Inside Coloring", 'I'),
+            (KeyMenu::Plane, "plane", "Complex Plane", 'N'),
+            // Shift, because `X` opens one of them by chance.
+            (KeyMenu::Examples, "examples", "Examples", 'X'),
+        ] {
+            let key = KeyCode::Char(key);
+            let shortcut = match menu {
+                KeyMenu::Examples => Shortcut::shift(key),
+                _ => Shortcut::single(key),
+            };
+            reg.register_available(CommandSpec {
+                id: format!("menu.{id}"),
+                command: Command::ShowKeyMenu(menu),
+                label_key: format!("cmd-menu-{id}"),
+                default_label: format!("Menu: {name}"),
+                shortcut: Some(shortcut),
+                alt_shortcuts: Vec::new(),
+                category: CommandCategory::View,
+                inspector_tab: None,
+                params: Vec::new(),
+            });
         }
         for plane in PlaneTransform::ALL {
             let item = CommandSpec {
@@ -1458,12 +1719,10 @@ impl CommandRegistry {
                 shortcut: None,
                 alt_shortcuts: Vec::new(),
                 category: CommandCategory::Fractal,
-                menu_group: None,
                 inspector_tab: Some(InspectorTab::Fractal),
                 params: Vec::new(),
             };
-            reg.register(item)
-                .expect("built-in plane command must be valid");
+            reg.register_available(item);
         }
         for tutorial in tutorials() {
             let item = CommandSpec {
@@ -1474,45 +1733,43 @@ impl CommandRegistry {
                 shortcut: None,
                 alt_shortcuts: Vec::new(),
                 category: CommandCategory::Help,
-                menu_group: None,
                 inspector_tab: None,
                 params: Vec::new(),
             };
-            reg.register(item)
-                .expect("built-in tutorial command must be valid");
+            reg.register_available(item);
         }
         reg
     }
 
-    /// Commands supported by the initial browser studio.
-    pub fn with_browser_defaults() -> Self {
-        let mut registry = Self::new();
-        for spec in Self::with_defaults().specs {
-            if matches!(
-                spec.command,
-                Command::OpenFile
-                    | Command::SavePosition
-                    | Command::Quit
-                    | Command::CopyCoordinates
-                    | Command::PasteCoordinates
-                    | Command::CopyPositionUrl
-                    | Command::DumpCoordinates
-                    | Command::ToggleFullscreen
-                    | Command::ToggleJsConsole
-                    | Command::ToggleRecording
-                    | Command::ToggleScriptPause
-                    | Command::StopScript
-                    | Command::PlayTutorial(_)
-                    | Command::FocusInspectorTab(InspectorTab::Render)
-                    | Command::Custom(_)
-            ) {
-                continue;
-            }
-            registry
-                .register(spec)
-                .expect("browser commands must register cleanly");
+    /// Registers a built-in command, unless the browser can't do it.
+    fn register_available(&mut self, spec: CommandSpec) {
+        let missing_in_browser = matches!(
+            spec.command,
+            Command::OpenFile
+                | Command::SavePosition
+                | Command::Quit
+                | Command::CopyCoordinates
+                | Command::PasteCoordinates
+                | Command::CopyPositionUrl
+                | Command::DumpCoordinates
+                | Command::ToggleFullscreen
+                | Command::ToggleJsConsole
+                | Command::ToggleRecording
+                | Command::ToggleScriptPause
+                | Command::StopScript
+                | Command::PlayTutorial(_)
+                | Command::FocusInspectorTab(InspectorTab::Render)
+                | Command::Custom(_)
+        );
+        if self.platform != Some(Platform::Browser) || !missing_in_browser {
+            self.register(spec)
+                .expect("built-in command registry must be valid");
         }
-        registry
+    }
+
+    /// The platform whose shortcuts and menus the commands follow.
+    pub fn platform(&self) -> Platform {
+        self.platform.unwrap_or(Platform::current())
     }
 
     pub fn register(&mut self, spec: CommandSpec) -> Result<(), CommandError> {
@@ -1578,23 +1835,12 @@ impl CommandRegistry {
         shortcut: Shortcut,
         text_input_focused: bool,
     ) -> Option<&CommandSpec> {
-        if text_input_focused
-            && !shortcut.modifiers.primary
-            && !shortcut.modifiers.alt
-            && shortcut.key != KeyCode::F11
-        {
+        if text_input_focused && shortcut.could_be_typed() {
             return None;
         }
         self.shortcut_to_index
             .get(&shortcut)
             .map(|&idx| &self.specs[idx])
-    }
-
-    pub fn menu_items(&self, group: MenuBarGroup) -> Vec<&CommandSpec> {
-        self.specs
-            .iter()
-            .filter(|s| s.menu_group == Some(group))
-            .collect()
     }
 
     /// Fuzzy-searches registered commands across localized and English label, id, and category.
@@ -1652,8 +1898,8 @@ impl CommandRegistry {
             .filter_map(|(idx, s)| {
                 let label_score = fuzzy_score(&q, &s.default_label.to_ascii_lowercase());
                 let id_score = fuzzy_score(&q, &s.id.to_ascii_lowercase());
-                let cat_score = fuzzy_score(&q, &s.category.label().to_ascii_lowercase())
-                    .map(|v| v - 5);
+                let cat_score =
+                    fuzzy_score(&q, &s.category.label().to_ascii_lowercase()).map(|v| v - 5);
                 let best = [label_score, id_score, cat_score]
                     .into_iter()
                     .flatten()
@@ -1672,7 +1918,9 @@ impl CommandRegistry {
         session: &mut SessionController,
     ) -> Result<UiEffect, CommandError> {
         match cmd {
+            Command::New => Ok(UiEffect::New),
             Command::OpenFile => Ok(UiEffect::OpenFileDialog),
+            Command::OpenRandomExample => Ok(UiEffect::OpenRandomExample),
             Command::SavePosition => Ok(UiEffect::SavePositionDialog),
             Command::Quit => Ok(UiEffect::Quit),
             Command::Undo => Ok(UiEffect::UndoResult(session.undo())),
@@ -1684,7 +1932,6 @@ impl CommandRegistry {
                 session.state(),
             ))),
             Command::PasteCoordinates => Ok(UiEffect::RequestPasteCoordinates),
-            Command::OpenPreferences => Ok(UiEffect::OpenPreferences),
             Command::DumpCoordinates => {
                 Ok(UiEffect::DumpCoordinates(session.format_coordinates_dump()))
             }
@@ -1744,6 +1991,13 @@ impl CommandRegistry {
                 session.shift_palette_steps(-8);
                 Ok(UiEffect::None)
             }
+            Command::DefaultPalette => {
+                session.record_history("Edit");
+                session.set_palette_preset(0);
+                session.set_palette_phase(0.0);
+                session.record_history("Default Palette");
+                Ok(UiEffect::None)
+            }
             Command::RandomPalette => {
                 // Each palette is its own undo step, so one that was passed by can be recovered.
                 session.record_history("Edit");
@@ -1801,8 +2055,12 @@ impl CommandRegistry {
                 session.set_formula(*formula);
                 Ok(UiEffect::None)
             }
-            Command::SetUserFormula => {
-                session.set_formula(session.user_formula());
+            Command::SetUserFormula => Ok(UiEffect::UserFormula { next: false }),
+            Command::NextFormula(FormulaCategory::User) => Ok(UiEffect::UserFormula { next: true }),
+            Command::NextFormula(category) => {
+                if let Some(formula) = next_formula(*category, &session.state().formula) {
+                    session.set_formula(formula);
+                }
                 Ok(UiEffect::None)
             }
             Command::SetPlane(plane) => {
@@ -1832,6 +2090,10 @@ impl CommandRegistry {
             }
             Command::TogglePeriodicity => {
                 session.toggle_periodicity();
+                Ok(UiEffect::None)
+            }
+            Command::ToggleFilter(FilterId::Rotate) => {
+                toggle_rotation(session);
                 Ok(UiEffect::None)
             }
             Command::ToggleFilter(id) => {
@@ -1880,9 +2142,14 @@ impl CommandRegistry {
             Command::ToggleScriptPause => Ok(UiEffect::ToggleScriptPause),
             Command::StopScript => Ok(UiEffect::StopScript),
             Command::FocusInspectorTab(tab) => Ok(UiEffect::FocusInspectorTab(*tab)),
+            Command::ShowInspectorPart(part) => Ok(UiEffect::ShowInspectorPart(*part)),
+            Command::ShowKeyMenu(menu) => Ok(UiEffect::ShowKeyMenu(*menu)),
             Command::OpenCommandPalette => Ok(UiEffect::OpenCommandPalette),
             Command::ShowAbout => Ok(UiEffect::ShowAbout),
             Command::ShowShortcuts => Ok(UiEffect::ShowShortcuts),
+            Command::OpenHelp => Ok(UiEffect::OpenUrl(document_url("user-guide.md"))),
+            Command::OpenFaq => Ok(UiEffect::OpenUrl(document_url("faq.md"))),
+            Command::OpenRepository => Ok(UiEffect::OpenUrl(REPOSITORY_URL.to_string())),
             Command::PlayTutorial(id) => Ok(UiEffect::PlayTutorial(id.clone())),
             Command::Custom(id) => {
                 if let Some(handler) = self.custom_handlers.get(id) {
@@ -1959,7 +2226,6 @@ fn spec(
     shortcut: Option<Shortcut>,
     alt_shortcuts: Vec<Shortcut>,
     category: CommandCategory,
-    menu_group: Option<MenuBarGroup>,
     inspector_tab: Option<InspectorTab>,
 ) -> CommandSpec {
     CommandSpec {
@@ -1970,7 +2236,6 @@ fn spec(
         shortcut,
         alt_shortcuts,
         category,
-        menu_group,
         inspector_tab,
         params: Vec::new(),
     }
@@ -2016,16 +2281,11 @@ mod tests {
 
     #[test]
     fn default_command_registry_validates_with_no_duplicate_shortcuts_or_ids() {
-        let reg = CommandRegistry::with_defaults();
-        assert!(reg.validate().is_ok(), "errors: {:?}", reg.validate());
-
-        // Every lean menu group has at least one item.
-        for group in MenuBarGroup::ALL {
-            assert!(
-                !reg.menu_items(group).is_empty(),
-                "menu group {group:?} should not be empty"
-            );
+        for platform in [Platform::Mac, Platform::WindowsLinux] {
+            let reg = CommandRegistry::for_platform(platform);
+            assert_eq!(reg.validate(), Ok(()), "{platform:?}");
         }
+        let reg = CommandRegistry::with_defaults();
 
         // Every InspectorTab has a focus command.
         for tab in InspectorTab::ALL {
@@ -2055,7 +2315,6 @@ mod tests {
             vec![],
             CommandCategory::View,
             None,
-            None,
         );
         assert_eq!(
             reg.register(dup_id),
@@ -2070,7 +2329,6 @@ mod tests {
             Some(Shortcut::single(KeyCode::char('r'))),
             vec![],
             CommandCategory::View,
-            None,
             None,
         );
         assert_eq!(
@@ -2087,15 +2345,14 @@ mod tests {
             "cmd-dup-alt",
             "Duplicate Alt",
             None,
-            vec![Shortcut::single(KeyCode::char('f'))],
+            vec![Shortcut::single(KeyCode::char('g'))],
             CommandCategory::View,
-            None,
             None,
         );
         assert_eq!(
             reg.register(dup_alt),
             Err(CommandError::DuplicateShortcut(Shortcut::single(
-                KeyCode::Char('F')
+                KeyCode::Char('G')
             )))
         );
     }
@@ -2104,24 +2361,272 @@ mod tests {
     fn command_registry_focus_gating_suppresses_single_key_shortcuts() {
         let reg = CommandRegistry::with_defaults();
         let tab = Shortcut::single(KeyCode::Tab);
-        let zen_f = Shortcut::single(KeyCode::char('f'));
-        let reset_r = Shortcut::single(KeyCode::char('r'));
+        let grid_g = Shortcut::single(KeyCode::char('g'));
+        let recalc_r = Shortcut::single(KeyCode::char('r'));
         let cmd_k = Shortcut::primary(KeyCode::char('k'));
-        let shift_p = Shortcut::shift(KeyCode::char('p'));
+        let shift_z = Shortcut::shift(KeyCode::char('z'));
 
         assert!(reg.lookup_shortcut(tab, false).is_some());
-        assert!(reg.lookup_shortcut(zen_f, false).is_some());
-        assert!(reg.lookup_shortcut(reset_r, false).is_some());
+        assert!(reg.lookup_shortcut(grid_g, false).is_some());
+        assert!(reg.lookup_shortcut(recalc_r, false).is_some());
         assert!(reg.lookup_shortcut(tab, true).is_none());
-        assert!(reg.lookup_shortcut(zen_f, true).is_none());
-        assert!(reg.lookup_shortcut(reset_r, true).is_none());
+        assert!(reg.lookup_shortcut(grid_g, true).is_none());
+        assert!(reg.lookup_shortcut(recalc_r, true).is_none());
 
         assert_eq!(
             reg.lookup_shortcut(cmd_k, true).map(|s| s.id.as_str()),
             Some("window.command-palette")
         );
-        assert!(reg.lookup_shortcut(shift_p, false).is_some());
-        assert!(reg.lookup_shortcut(shift_p, true).is_none());
+        assert!(reg.lookup_shortcut(shift_z, false).is_some());
+        assert!(reg.lookup_shortcut(shift_z, true).is_none());
+    }
+
+    #[test]
+    fn number_keys_step_through_the_categories() {
+        let keys: [(char, &[&str]); 9] = [
+            (
+                '1',
+                &[
+                    "mandel", "mandel3", "mandel4", "mandel5", "mandel6", "mandel9",
+                ],
+            ),
+            ('2', &["mbar", "burningship", "mlambda", "trice"]),
+            ('3', &["phoenix", "manowar", "spider", "octo"]),
+            ('4', &["magnet", "magnet2"]),
+            ('5', &["catseye", "beryl"]),
+            ('6', &["newton", "newton4"]),
+            ('7', &["sier", "goldsier", "carpet", "carpet4"]),
+            ('8', &["barnsley", "barnsley2", "barnsley3", "symbarn"]),
+            ('9', &["koch", "hornflake", "circle7", "clock"]),
+        ];
+        for platform in Platform::ALL {
+            let reg = CommandRegistry::for_platform(platform);
+            let mut session = SessionController::new();
+            session.set_formula(session.user_formula());
+            let press = |key, session: &mut SessionController| {
+                let shortcut = Shortcut::single(KeyCode::Char(key));
+                let spec = reg.lookup_shortcut(shortcut, false).unwrap();
+                assert!(spec.command.is_blocked_by_script());
+                assert!(reg.lookup_shortcut(shortcut, true).is_none());
+                reg.dispatch(&spec.command, session).unwrap()
+            };
+            for (key, names) in keys {
+                for name in names.iter().chain(names.first()) {
+                    press(key, &mut session);
+                    assert_eq!(session.state().formula.meta().shortname, *name);
+                }
+            }
+            let next = UiEffect::UserFormula { next: true };
+            assert_eq!(press('0', &mut session), next);
+            for letter in 'A'..='V' {
+                let shortcut = Shortcut::shift(KeyCode::Char(letter));
+                assert!(reg.lookup_shortcut(shortcut, false).is_none());
+            }
+            // The tabs keep their keys.
+            for (key, tab) in ('1'..='9').zip(InspectorTab::ALL) {
+                let spec = reg.lookup_shortcut(Shortcut::primary(KeyCode::Char(key)), true);
+                match spec {
+                    Some(spec) => assert_eq!(spec.command, Command::FocusInspectorTab(tab)),
+                    None => assert_eq!((platform, tab), (Platform::Browser, InspectorTab::Render)),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn letters_and_signs_have_the_uses_of_xaos() {
+        let single = Shortcut::single;
+        let keys = [
+            (single(KeyCode::char('A')), Command::ToggleAutopilot),
+            (single(KeyCode::char('D')), Command::DefaultPalette),
+            (
+                single(KeyCode::char('S')),
+                Command::ShowKeyMenu(KeyMenu::File),
+            ),
+            (
+                single(KeyCode::char('E')),
+                Command::ShowKeyMenu(KeyMenu::Filters),
+            ),
+            (
+                single(KeyCode::char('C')),
+                Command::ShowKeyMenu(KeyMenu::OutsideColoring),
+            ),
+            (
+                single(KeyCode::char('F')),
+                Command::ShowKeyMenu(KeyMenu::Formula),
+            ),
+            (
+                single(KeyCode::char('I')),
+                Command::ShowKeyMenu(KeyMenu::InsideColoring),
+            ),
+            (
+                single(KeyCode::char('N')),
+                Command::ShowKeyMenu(KeyMenu::Plane),
+            ),
+            (single(KeyCode::char('G')), Command::ToggleGrid),
+            (single(KeyCode::char('H')), Command::OpenHelp),
+            (single(KeyCode::char('J')), Command::ToggleJuliaExplorer),
+            (single(KeyCode::char('K')), Command::TogglePeriodicity),
+            (single(KeyCode::char('L')), Command::ToggleHud),
+            (single(KeyCode::char('M')), Command::ToggleJuliaMode),
+            (single(KeyCode::char('P')), Command::RandomPalette),
+            (single(KeyCode::char('R')), Command::Recalculate),
+            (single(KeyCode::char('U')), Command::Undo),
+            (single(KeyCode::char('V')), Command::ToggleHideMessages),
+            (single(KeyCode::char('Y')), Command::TogglePaletteCycling),
+            (
+                Shortcut::shift(KeyCode::char('Y')),
+                Command::ReversePaletteCycling,
+            ),
+            (single(KeyCode::char('Z')), Command::InterruptCalculation),
+            (single(KeyCode::Slash), Command::ToggleStatus),
+            (single(KeyCode::Plus), Command::ShiftPaletteForward),
+            (single(KeyCode::Minus), Command::ShiftPaletteBackward),
+            (single(KeyCode::Right), Command::IncreaseIterations),
+            (single(KeyCode::Left), Command::DecreaseIterations),
+            (
+                Shortcut::shift(KeyCode::Exclamation),
+                Command::ToggleJsConsole,
+            ),
+        ];
+        for platform in Platform::ALL {
+            let reg = CommandRegistry::for_platform(platform);
+            for (key, command) in &keys {
+                let found = reg.lookup_shortcut(*key, false).map(|s| &s.command);
+                let missing = platform == Platform::Browser && *command == Command::ToggleJsConsole;
+                assert_eq!(found, (!missing).then_some(command), "{key:?} {platform:?}");
+                assert!(reg.lookup_shortcut(*key, true).is_none(), "{key:?}");
+            }
+            // Not a key of XaoS. It must stay apart from Z and from Redo.
+            let reset = reg.lookup_shortcut(Shortcut::shift(KeyCode::char('Z')), false);
+            assert_eq!(reset.map(|s| &s.command), Some(&Command::ResetView));
+            let examples = reg.lookup_shortcut(Shortcut::shift(KeyCode::char('X')), false);
+            let command = Command::ShowKeyMenu(KeyMenu::Examples);
+            assert_eq!(examples.map(|s| &s.command), Some(&command));
+            // Not keys of XaoS, or for a dialog there.
+            for (key, command) in [
+                (
+                    KeyCode::char('B'),
+                    Command::ToggleFilter(FilterId::MotionBlur),
+                ),
+                (KeyCode::char('T'), Command::ToggleFilter(FilterId::Rotate)),
+                (KeyCode::char('W'), Command::ToggleFilter(FilterId::ThreeD)),
+                (KeyCode::char('X'), Command::OpenRandomExample),
+                (KeyCode::Period, Command::ToggleScriptPause),
+            ] {
+                let found = reg.lookup_shortcut(Shortcut::single(key), false);
+                let missing =
+                    platform == Platform::Browser && command == Command::ToggleScriptPause;
+                assert_eq!(found.map(|s| &s.command), (!missing).then_some(&command));
+            }
+        }
+    }
+
+    #[test]
+    fn the_rotation_command_turns_and_stops_the_picture() {
+        let reg = CommandRegistry::with_defaults();
+        let mut session = SessionController::new();
+        let toggle = Command::ToggleFilter(FilterId::Rotate);
+        reg.dispatch(&toggle, &mut session).unwrap();
+        assert!(session.turns_continuously());
+        let speed = session.state().filters.rotate.continuous_speed_rad;
+        assert_eq!(speed.to_degrees().round(), 10.0);
+
+        // It stops where it is, and also starts from a view that was turned by hand.
+        let mut filters = session.state().filters;
+        filters.rotate.angle_rad = 0.5;
+        session.set_filters(filters);
+        reg.dispatch(&toggle, &mut session).unwrap();
+        assert!(!session.turns_continuously());
+        assert_eq!(session.state().angle_rad, 0.5);
+        assert!(session.state().filters.rotate.enabled);
+        reg.dispatch(&toggle, &mut session).unwrap();
+        assert!(session.turns_continuously());
+    }
+
+    #[test]
+    fn left_and_right_change_the_speed_of_what_runs() {
+        let mut session = SessionController::new();
+        assert!(!adjust_running_speed(&mut session, true));
+
+        let mut filters = session.state().filters;
+        filters.rotate.enabled = true;
+        filters.rotate.continuous_speed_rad = 1.0_f64.to_radians();
+        session.set_filters(filters);
+        let degrees = |session: &SessionController| {
+            let speed = session.state().filters.rotate.continuous_speed_rad;
+            speed.to_degrees().round()
+        };
+        assert!(adjust_running_speed(&mut session, true));
+        assert_eq!(degrees(&session), 2.0);
+        for expected in [1.0, -1.0, -2.0] {
+            assert!(adjust_running_speed(&mut session, false));
+            assert_eq!(degrees(&session), expected);
+        }
+
+        // The cycling comes first.
+        session.set_palette_cycling(true);
+        let speed = session.state().palette.cycle_speed;
+        assert!(adjust_running_speed(&mut session, false));
+        assert_eq!(session.state().palette.cycle_speed, speed - 1.0);
+        assert_eq!(degrees(&session), -2.0);
+    }
+
+    #[test]
+    fn redo_help_and_settings_have_the_keys_of_each_platform() {
+        let redo = [
+            Shortcut::primary(KeyCode::char('Y')),
+            Shortcut::primary_shift(KeyCode::char('Z')),
+        ];
+        for platform in Platform::ALL {
+            let reg = CommandRegistry::for_platform(platform);
+            let mac = platform == Platform::Mac;
+            let command = |sc| reg.lookup_shortcut(sc, true).map(|s| s.command.clone());
+            assert_eq!(command(redo[0]), (!mac).then_some(Command::Redo));
+            assert_eq!(command(redo[1]), Some(Command::Redo));
+            let shown = reg.get_by_command(&Command::Redo).unwrap().shortcut;
+            assert_eq!(shown, Some(redo[usize::from(mac)]));
+            // Works while a text field has the focus.
+            assert_eq!(
+                command(Shortcut::single(KeyCode::F1)),
+                (platform == Platform::WindowsLinux).then_some(Command::OpenHelp)
+            );
+            assert_eq!(
+                command(Shortcut::primary(KeyCode::Comma)),
+                Some(Command::FocusInspectorTab(InspectorTab::Settings))
+            );
+        }
+    }
+
+    #[test]
+    fn help_links_lead_to_the_repository() {
+        let reg = CommandRegistry::with_defaults();
+        let mut session = SessionController::new();
+        for (command, end) in [
+            (Command::OpenHelp, "/blob/main/docs/user-guide.md"),
+            (Command::OpenFaq, "/blob/main/docs/faq.md"),
+            (Command::OpenRepository, ""),
+        ] {
+            assert_eq!(
+                reg.dispatch(&command, &mut session),
+                Ok(UiEffect::OpenUrl(format!("{REPOSITORY_URL}{end}")))
+            );
+        }
+    }
+
+    #[test]
+    fn the_default_palette_is_one_undo_step() {
+        let reg = CommandRegistry::with_defaults();
+        let mut session = SessionController::new();
+        session.set_palette_preset(1);
+        session.set_palette_phase(5.0);
+        reg.dispatch(&Command::DefaultPalette, &mut session)
+            .unwrap();
+        assert_eq!(session.state().palette.preset_index, 0);
+        assert_eq!(session.state().palette.phase, 0.0);
+        assert!(session.undo());
+        assert_eq!(session.state().palette.preset_index, 1);
+        assert_eq!(session.state().palette.phase, 5.0);
     }
 
     #[test]
@@ -2135,11 +2640,17 @@ mod tests {
 
         let mut session = SessionController::new();
         assert!(!session.state().palette.smooth_coloring);
-        assert_eq!(session.state().palette.coloring.out_mode, OutColorMode::Iter);
+        assert_eq!(
+            session.state().palette.coloring.out_mode,
+            OutColorMode::Iter
+        );
         reg.dispatch(&Command::ToggleSmoothColoring, &mut session)
             .unwrap();
         assert!(session.state().palette.smooth_coloring);
-        assert_eq!(session.state().palette.coloring.out_mode, OutColorMode::Smooth);
+        assert_eq!(
+            session.state().palette.coloring.out_mode,
+            OutColorMode::Smooth
+        );
         reg.dispatch(&Command::ToggleSmoothColoring, &mut session)
             .unwrap();
         assert!(!session.state().palette.smooth_coloring);
@@ -2164,7 +2675,6 @@ mod tests {
             vec![],
             CommandCategory::Calculation,
             None,
-            None,
         );
         reg.register_with_handler(
             custom_spec,
@@ -2178,7 +2688,9 @@ mod tests {
         .unwrap();
 
         assert!(session.state().calculation.use_periodicity);
-        let eff = reg.dispatch_by_id("custom.test-action", &mut session).unwrap();
+        let eff = reg
+            .dispatch_by_id("custom.test-action", &mut session)
+            .unwrap();
         assert_eq!(
             eff,
             UiEffect::CustomAction {
@@ -2240,7 +2752,9 @@ mod tests {
         let reg = CommandRegistry::with_defaults();
         let mut session = SessionController::new();
 
-        let eff = reg.dispatch(&Command::ToggleJuliaMode, &mut session).unwrap();
+        let eff = reg
+            .dispatch(&Command::ToggleJuliaMode, &mut session)
+            .unwrap();
         assert_eq!(eff, UiEffect::ToggleJuliaMode);
 
         reg.dispatch_by_id("fractal.toggle-julia-explorer", &mut session)
@@ -2262,7 +2776,8 @@ mod tests {
         assert!(session.state().orbit_inspector_enabled);
 
         session.set_z0_offset(0.25, -0.15);
-        reg.dispatch_by_id("fractal.reset-z0", &mut session).unwrap();
+        reg.dispatch_by_id("fractal.reset-z0", &mut session)
+            .unwrap();
         assert_eq!(session.state().z0_offset, (0.0, 0.0));
     }
 
@@ -2371,7 +2886,8 @@ mod tests {
         let reg = CommandRegistry::with_defaults();
         let mut session = SessionController::new();
 
-        reg.dispatch_by_id("filter.toggle-3d", &mut session).unwrap();
+        reg.dispatch_by_id("filter.toggle-3d", &mut session)
+            .unwrap();
         assert!(session.state().filters.threed.enabled);
         assert!(!session.state().filters.stereogram.enabled);
 
@@ -2380,14 +2896,13 @@ mod tests {
         assert!(session.state().filters.stereogram.enabled);
         assert!(!session.state().filters.threed.enabled);
 
-        reg.dispatch_by_id("filter.cycle-edge", &mut session).unwrap();
+        reg.dispatch_by_id("filter.cycle-edge", &mut session)
+            .unwrap();
         assert_eq!(session.state().filters.edge.mode, EdgeMode::Xaos1);
 
-        reg.dispatch_by_id("filter.cycle-rotate", &mut session).unwrap();
-        assert_eq!(
-            session.state().filters.rotate.mode,
-            RotateMode::FastBicubic
-        );
+        reg.dispatch_by_id("filter.cycle-rotate", &mut session)
+            .unwrap();
+        assert_eq!(session.state().filters.rotate.mode, RotateMode::FastBicubic);
 
         reg.dispatch_by_id("filter.cycle-aa", &mut session).unwrap();
         assert_eq!(
@@ -2395,7 +2910,8 @@ mod tests {
             AntialiasMode::Ssaa2x2
         );
 
-        reg.dispatch_by_id("filter.reset-all", &mut session).unwrap();
+        reg.dispatch_by_id("filter.reset-all", &mut session)
+            .unwrap();
         assert!(!session.state().filters.has_any_active());
     }
 
@@ -2419,7 +2935,7 @@ mod browser_command_tests {
 
     #[test]
     fn browser_commands_keep_navigation_and_exclude_unavailable_platform_actions() {
-        let registry = CommandRegistry::with_browser_defaults();
+        let registry = CommandRegistry::for_platform(Platform::Browser);
         assert!(registry.get_by_command(&Command::ResetView).is_some());
         assert!(registry.get_by_command(&Command::ToggleInspector).is_some());
         assert!(registry
@@ -2448,7 +2964,7 @@ mod browser_command_tests {
 
 #[cfg(all(test, feature = "i18n"))]
 mod translation_tests {
-    use super::{CommandRegistry, MenuBarGroup};
+    use super::CommandRegistry;
     use crate::gui::registry::InspectorTab;
     use xaos_headless::i18n::Localizer;
 
@@ -2471,13 +2987,6 @@ mod translation_tests {
                 "missing en-US key '{}' for tab {:?}",
                 tab.title_key(),
                 tab
-            );
-        }
-        for group in MenuBarGroup::ALL {
-            let key = format!("menu-{}", group.label().to_ascii_lowercase());
-            assert!(
-                loc.has_key_in_english(&key),
-                "missing en-US key '{key}' for menu group {group:?}"
             );
         }
         for key in [

@@ -22,12 +22,13 @@
 use std::str::FromStr;
 
 use crate::bigfixed::BigFixed;
-use crate::formula_compiler::FormulaField;
+use crate::formula_compiler::{FormulaField, UserFormula};
 use crate::fractal::{Formula, FractalMode, PlaneTransform};
 use crate::palette::{
     hex_rgb, InColorMode, InterpolationSpace, OutColorMode, PaletteAlgorithm, TrueColorMode,
     TrueColorPalette,
 };
+use crate::position_error::{parse_coordinates, parse_span, PositionError};
 use crate::viewport::Viewport;
 
 use super::{SessionState, MAX_ITERATION_LIMIT};
@@ -57,7 +58,7 @@ fn percent_encode(input: &str) -> String {
 }
 
 /// Decodes a percent-encoded query component (also converting `+` to space).
-fn percent_decode(input: &str) -> Result<String, String> {
+fn percent_decode(input: &str) -> Result<String, PositionError> {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -69,12 +70,10 @@ fn percent_decode(input: &str) -> Result<String, String> {
             }
             b'%' => {
                 if i + 2 >= bytes.len() {
-                    return Err("truncated percent escape in URL".to_string());
+                    return Err(PositionError::DamagedLink);
                 }
-                let hi = from_hex(bytes[i + 1])
-                    .ok_or_else(|| "invalid hex digit in URL escape".to_string())?;
-                let lo = from_hex(bytes[i + 2])
-                    .ok_or_else(|| "invalid hex digit in URL escape".to_string())?;
+                let hi = from_hex(bytes[i + 1]).ok_or(PositionError::DamagedLink)?;
+                let lo = from_hex(bytes[i + 2]).ok_or(PositionError::DamagedLink)?;
                 out.push((hi << 4) | lo);
                 i += 3;
             }
@@ -84,7 +83,7 @@ fn percent_decode(input: &str) -> Result<String, String> {
             }
         }
     }
-    String::from_utf8(out).map_err(|_| "invalid UTF-8 in URL query".to_string())
+    String::from_utf8(out).map_err(|_| PositionError::DamagedLink)
 }
 
 #[inline]
@@ -299,7 +298,7 @@ fn decode_formula(
     name: Option<&str>,
     expression: Option<&str>,
     initial: Option<&str>,
-) -> Result<Formula, String> {
+) -> Result<Formula, PositionError> {
     let is_user =
         name.is_some_and(|name| name.trim().eq_ignore_ascii_case(Formula::USER_SHORTNAME));
     if !is_user {
@@ -307,24 +306,31 @@ fn decode_formula(
             .iter()
             .find_map(|(value, key)| value.map(|_| key))
         {
-            return Err(format!("'{key}' is only for formula=user"));
+            return Err(PositionError::OnlyForUserFormula(key));
         }
-        return name.map_or(Ok(Formula::default()), Formula::built_in_named);
+        return name.map_or(Ok(Formula::default()), |name| {
+            Formula::built_in_named(name).map_err(|_| PositionError::invalid("formula", name))
+        });
     }
-    let expression = expression.ok_or("formula=user needs the formula in 'expr'")?;
-    Formula::from_text(expression, initial).map_err(|(field, problem)| {
-        let key = match field {
-            FormulaField::Formula => "expr",
-            FormulaField::Initial => "init",
+    let expression = expression.ok_or_else(|| PositionError::missing("expr"))?;
+    let initial = initial.unwrap_or(UserFormula::DEFAULT_INITIAL);
+    Formula::user(expression, initial).map_err(|error| {
+        let (key, text) = match error.field {
+            FormulaField::Formula => ("expr", expression),
+            FormulaField::Initial => ("init", initial),
         };
-        format!("invalid user formula in '{key}': {problem}")
+        PositionError::UserFormula {
+            key,
+            description: error.describe(text),
+            error,
+        }
     })
 }
 
-fn number<T: FromStr>(key: &str, value: &str) -> Result<T, String> {
+fn number<T: FromStr>(key: &str, value: &str) -> Result<T, PositionError> {
     value
         .parse()
-        .map_err(|_| format!("invalid {key} '{value}'"))
+        .map_err(|_| PositionError::invalid(key, value))
 }
 
 fn is_on(value: &str) -> bool {
@@ -340,10 +346,10 @@ fn read_number(text: Option<&str>, setting: &mut f32) {
 
 /// Decodes a position URL or bare query string into a [`SessionState`],
 /// preserving arbitrary-precision [`BigFixed`] coordinates down to `1e-250`.
-pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
+pub fn decode_position_url(input: &str) -> Result<SessionState, PositionError> {
     let query = extract_query(input);
     if query.is_empty() {
-        return Err("position URL query string is empty".to_string());
+        return Err(PositionError::Empty);
     }
 
     let mut x_str: Option<String> = None;
@@ -429,35 +435,16 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
         }
     }
 
-    let x_s = x_str.ok_or_else(|| "missing required 'x' parameter".to_string())?;
-    let y_s = y_str.ok_or_else(|| "missing required 'y' parameter".to_string())?;
-    let span_s = span_str.ok_or_else(|| "missing required 'span' parameter".to_string())?;
-
-    let raw_span: f64 = span_s
-        .parse()
-        .map_err(|_| format!("invalid span '{span_s}'"))?;
-    if !(raw_span.is_finite() && raw_span > 0.0) {
-        return Err(format!("span must be positive and finite, got '{span_s}'"));
-    }
-    let span_x = raw_span.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN);
-    let span_y = if let Some(sy_s) = spany_str {
-        let sy: f64 = sy_s
-            .parse()
-            .map_err(|_| format!("invalid spany '{sy_s}'"))?;
-        if !(sy.is_finite() && sy > 0.0) {
-            return Err(format!("spany must be positive and finite, got '{sy_s}'"));
-        }
-        sy.clamp(Viewport::MIN_SPAN, Viewport::MAX_SPAN)
-    } else {
-        span_x
+    let x_s = x_str.ok_or_else(|| PositionError::missing("x"))?;
+    let y_s = y_str.ok_or_else(|| PositionError::missing("y"))?;
+    let span_s = span_str.ok_or_else(|| PositionError::missing("span"))?;
+    let span_x = parse_span("span", &span_s)?;
+    let span_y = match spany_str {
+        Some(text) => parse_span("spany", &text)?,
+        None => span_x,
     };
-
     let min_span = span_x.min(span_y);
-    let frac = BigFixed::required_frac_limbs_for_decimal(&x_s)
-        .max(BigFixed::required_frac_limbs_for_decimal(&y_s))
-        .max(BigFixed::required_frac_limbs(min_span));
-    let center_x = BigFixed::from_decimal_str(&x_s, frac)?;
-    let center_y = BigFixed::from_decimal_str(&y_s, frac)?;
+    let (center_x, center_y) = parse_coordinates(("x", &x_s), ("y", &y_s), Some(min_span))?;
 
     let mut state = SessionState {
         viewport: Viewport {
@@ -477,21 +464,16 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
 
     if let Some(ms) = mode_str {
         if ms.eq_ignore_ascii_case("julia") {
-            let re_s = jre_str.ok_or_else(|| "julia mode missing 'jre'".to_string())?;
-            let im_s = jim_str.ok_or_else(|| "julia mode missing 'jim'".to_string())?;
-            let jfrac = BigFixed::required_frac_limbs_for_decimal(&re_s)
-                .max(BigFixed::required_frac_limbs_for_decimal(&im_s))
-                .max(2);
-            state.mode = FractalMode::Julia {
-                seed_re: BigFixed::from_decimal_str(&re_s, jfrac)?,
-                seed_im: BigFixed::from_decimal_str(&im_s, jfrac)?,
-            };
+            let re_s = jre_str.ok_or_else(|| PositionError::missing("jre"))?;
+            let im_s = jim_str.ok_or_else(|| PositionError::missing("jim"))?;
+            let (seed_re, seed_im) = parse_coordinates(("jre", &re_s), ("jim", &im_s), None)?;
+            state.mode = FractalMode::Julia { seed_re, seed_im };
         }
     }
 
     if let Some(ps) = plane_str {
         state.plane = PlaneTransform::from_id(&ps)
-            .ok_or_else(|| format!("unknown plane '{ps}'"))?;
+            .ok_or_else(|| PositionError::invalid("plane", &ps))?;
     }
 
     if let Some(deg) = angle_deg {
@@ -565,9 +547,8 @@ pub fn decode_position_url(input: &str) -> Result<SessionState, String> {
             let mut parts = rest.split(':');
             let seed = parts
                 .next()
-                .ok_or_else(|| "missing procedural palette seed".to_string())?
-                .parse::<u32>()
-                .map_err(|_| "invalid procedural palette seed".to_string())?;
+                .and_then(|seed| seed.parse::<u32>().ok())
+                .ok_or_else(|| PositionError::invalid("palette", &pal))?;
             let algo_idx = parts
                 .next()
                 .and_then(|s| s.parse::<usize>().ok())

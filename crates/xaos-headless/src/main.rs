@@ -74,7 +74,7 @@ enum Task {
         max_frames: u64,
         #[arg(long)]
         resume: bool,
-        /// Pipe frames to ffmpeg instead of writing PNGs. Requires ffmpeg on PATH.
+        /// Pipe frames to ffmpeg instead of writing PNGs. Requires ffmpeg on PATH or beside this program.
         #[arg(long)]
         video: Option<PathBuf>,
         #[arg(long, default_value = "en-US")]

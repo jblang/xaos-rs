@@ -47,7 +47,7 @@ You can also [write your own formula](user-guide.md#write-your-own-formula). See
 
 ## User formulas
 
-The formula ID `user` stands for a formula written in the language of the original XaoS. It has two expressions: the **formula** computes the next $z$, and the **initial value** computes the first one. The defaults are `(abs(re(z))+i*abs(im(z)))^2+c` and `0`. An orbit escapes when $\lvert z \rvert^2$ reaches the bailout, 4 by default, or is no longer a number.
+The formula ID `user` stands for a formula written in the language of the original XaoS. It has two expressions: the **formula** computes the next $z$, and the **initial value** computes the first one. The defaults, which XaoS files can leave out, are `(abs(re(z))+i*abs(im(z)))^2+c` and `0`. An orbit escapes when $\lvert z \rvert^2$ reaches the bailout, 4 by default, or is no longer a number.
 
 User formulas work in every plane, in Julia mode and with every coloring mode. Distance estimation needs a formula with deep zoom and without `re`, `im`, `abs`, `rabs`, `exp`, `sin`, `cos`, `sinh`, `cosh` and division by anything that contains `z` or `c`. User formulas have no boundary tracing.
 
@@ -104,38 +104,38 @@ IDs match the `shortname` strings accepted by saved positions and `xaos.selectFo
 
 | ID | Display Name | Category | Default Mode (Seed) | Default $R^2$ | Perturb + BLA | Analytic DE | `btrace` | Periodicity | Smooth Mode |
 | --- | --- | --- | --- | --- | :---: | :---: | :---: | :---: | --- |
-| `mandel` | Mandelbrot | Multibrot | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $2$ |
-| `mandel3` | Mandelbrot³ | Multibrot | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $3$ |
-| `mandel4` | Mandelbrot⁴ | Multibrot | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $4$ |
-| `mandel5` | Mandelbrot⁵ | Multibrot | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $5$ |
-| `mandel6` | Mandelbrot⁶ | Multibrot | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $6$ |
-| `mandel9` | Mandelbrot⁹ | Multibrot | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $9$ |
-| `burningship` | Burning Ship | Multibrot | Param | `4` | Yes ($\mathbb{R}^{2\times 2}$) | No | No | Yes | Degree $2$ |
+| `mandel` | Mandelbrot | Mandelbrot Powers | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $2$ |
+| `mandel3` | Mandelbrot³ | Mandelbrot Powers | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $3$ |
+| `mandel4` | Mandelbrot⁴ | Mandelbrot Powers | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $4$ |
+| `mandel5` | Mandelbrot⁵ | Mandelbrot Powers | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $5$ |
+| `mandel6` | Mandelbrot⁶ | Mandelbrot Powers | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $6$ |
+| `mandel9` | Mandelbrot⁹ | Mandelbrot Powers | Param | `4` | Yes ($\mathbb{C}$) | Yes | Yes | Yes | Degree $9$ |
+| `mbar` | Mandelbar | Mandelbrot Variants | Param | `4` | Yes ($\mathbb{R}^{2\times 2}$) | No | No | Yes | Degree $2$ |
+| `burningship` | Burning Ship | Mandelbrot Variants | Param | `4` | Yes ($\mathbb{R}^{2\times 2}$) | No | No | Yes | Degree $2$ |
+| `mlambda` | Lambda | Mandelbrot Variants | Julia ($0.5$) | `4` | No | No | No | No | Log-ratio |
+| `trice` | Triceratops | Mandelbrot Variants | Param | `4` | No | No | No | Yes | Log-ratio |
+| `phoenix` | Phoenix | Memory | Julia ($0.56667 - 0.5i$) | `4` | No | No | No | Yes | Log-ratio |
+| `manowar` | Manowar | Memory | Param | `4` | No | No | No | No | Log-ratio |
+| `spider` | Spider | Memory | Param | `4` | No | No | No | No | Log-ratio |
+| `octo` | Octo | Memory | Param | `4` | No | No | No | No | Log-ratio |
+| `magnet` | Magnet 1 | Magnet | Param | `4` | No | No | No | Yes | Log-ratio |
+| `magnet2` | Magnet 2 | Magnet | Param | `4` | No | No | No | Yes | Log-ratio |
+| `catseye` | Catseye | Other | Param | `4` | No | No | No | Yes | Log-ratio |
+| `beryl` | Beryl | Other | Julia ($1$) | `4` (fixed) | No | No | No | No | Discrete |
 | `newton` | Newton ($z^3 - 1$) | Newton | Param | `4` | No | No | No | No | Log-ratio |
 | `newton4` | Newton ($z^4 - 1$) | Newton | Param | `4` | No | No | No | No | Log-ratio |
+| `sier` | Sierpinski | Sierpinski | Julia ($0.5 + 0.8660254i$) | `4` (fixed) | No | No | No | No | Discrete |
+| `goldsier` | Golden Sierpinski | Sierpinski | Julia ($0.5 + 0.8660254i$) | `4` (fixed) | No | No | No | No | Discrete |
+| `carpet` | Sierpinski Carpet | Sierpinski | Julia ($1 + i$) | `4` (fixed) | No | No | No | No | Discrete |
+| `carpet4` | Carpet 4 | Sierpinski | Julia ($1 + i$) | `4` (fixed) | No | No | No | No | Discrete |
 | `barnsley` | Barnsley 1 | Barnsley | Julia ($-0.6 + 1.1i$) | `4` | No | No | No | No | Log-ratio |
 | `barnsley2` | Barnsley 2 | Barnsley | Julia ($-0.6 + 1.1i$) | `4` | No | No | No | No | Log-ratio |
 | `barnsley3` | Barnsley 3 | Barnsley | Julia ($0.4i$) | `4` | No | No | No | No | Log-ratio |
 | `symbarn` | Symmetric Barnsley | Barnsley | Julia ($1.3 + 1.3i$) | `4` (scaled) | No | No | No | No | Log-ratio |
-| `mbar` | Mandelbar | Classic | Param | `4` | Yes ($\mathbb{R}^{2\times 2}$) | No | No | Yes | Degree $2$ |
-| `mlambda` | Lambda | Classic | Julia ($0.5$) | `4` | No | No | No | No | Log-ratio |
-| `phoenix` | Phoenix | Classic | Julia ($0.56667 - 0.5i$) | `4` | No | No | No | Yes | Log-ratio |
-| `manowar` | Manowar | Classic | Param | `4` | No | No | No | No | Log-ratio |
-| `spider` | Spider | Classic | Param | `4` | No | No | No | No | Log-ratio |
-| `octo` | Octo | Classic | Param | `4` | No | No | No | No | Log-ratio |
-| `trice` | Triceratops | Classic | Param | `4` | No | No | No | Yes | Log-ratio |
-| `catseye` | Catseye | Classic | Param | `4` | No | No | No | Yes | Log-ratio |
-| `magnet` | Magnet 1 | Classic | Param | `4` | No | No | No | Yes | Log-ratio |
-| `magnet2` | Magnet 2 | Classic | Param | `4` | No | No | No | Yes | Log-ratio |
-| `beryl` | Beryl | Classic | Julia ($1$) | `4` (fixed) | No | No | No | No | Discrete |
-| `sier` | Sierpinski | Geometric / IFS | Julia ($0.5 + 0.8660254i$) | `4` (fixed) | No | No | No | No | Discrete |
-| `goldsier` | Golden Sierpinski | Geometric / IFS | Julia ($0.5 + 0.8660254i$) | `4` (fixed) | No | No | No | No | Discrete |
-| `carpet` | Sierpinski Carpet | Geometric / IFS | Julia ($1 + i$) | `4` (fixed) | No | No | No | No | Discrete |
-| `carpet4` | Carpet 4 | Geometric / IFS | Julia ($1 + i$) | `4` (fixed) | No | No | No | No | Discrete |
-| `koch` | Koch Snowflake | Geometric / IFS | Param | `4` (fixed) | No | No | No | No | Discrete |
-| `hornflake` | Hornflake | Geometric / IFS | Param | `4` (fixed) | No | No | No | No | Discrete |
-| `circle7` | Circle 7 | Geometric / IFS | Julia ($0$) | `4` (fixed) | No | No | No | No | Discrete |
-| `clock` | Clock | Geometric / IFS | Julia ($0$) | `4` (fixed) | No | No | No | No | Discrete |
+| `koch` | Koch Snowflake | Snowflakes & Circles | Param | `4` (fixed) | No | No | No | No | Discrete |
+| `hornflake` | Hornflake | Snowflakes & Circles | Param | `4` (fixed) | No | No | No | No | Discrete |
+| `circle7` | Circle 7 | Snowflakes & Circles | Julia ($0$) | `4` (fixed) | No | No | No | No | Discrete |
+| `clock` | Clock | Snowflakes & Circles | Julia ($0$) | `4` (fixed) | No | No | No | No | Discrete |
 
 ## Multibrots and folded powers
 

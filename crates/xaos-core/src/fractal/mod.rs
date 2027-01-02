@@ -32,6 +32,7 @@
 
 mod builtin;
 mod deep;
+mod default_view;
 mod formula;
 mod groups;
 pub mod julia_preview;
@@ -50,9 +51,7 @@ pub use deep::{
     OrbitFormula, PerturbFormula, PerturbationEvaluator, RealBlaNode, RealBlaTable, ReferenceOrbit,
 };
 pub use formula::Formula;
-pub use julia_preview::{
-    render_formula_thumbnail, render_julia_disc, JuliaPreviewRenderer, ThumbnailJob,
-};
+pub use julia_preview::{render_julia_disc, JuliaPreviewRenderer};
 pub use kernels::{FormulaEvaluator, KernelParams};
 pub use orbit_trace::{trace_orbit, OrbitTrace};
 pub use plane::PlaneTransform;

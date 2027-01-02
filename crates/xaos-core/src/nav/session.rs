@@ -240,7 +240,9 @@ pub enum JuliaExplorerMode {
     SplitView,
 }
 
-/// Interactive navigation preference settings stored in [`SessionState`].
+/// How the mouse and the wheel navigate. These are preferences of the person and not part of a
+/// position, so [`SessionController`] keeps them apart from [`SessionState`]. Undo, scenes, links
+/// and bookmarks leave them alone.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NavigationSettings {
     /// When `true`, dragging with the primary/left mouse button pans instead of zooming.
@@ -296,7 +298,6 @@ pub struct SessionState {
     pub calculation: CalculationSettings,
     pub palette: PaletteSettings,
     pub filters: FilterConfig,
-    pub navigation: NavigationSettings,
 }
 
 impl Default for SessionState {
@@ -314,7 +315,6 @@ impl Default for SessionState {
             calculation: CalculationSettings::default(),
             palette: PaletteSettings::default(),
             filters: FilterConfig::default(),
-            navigation: NavigationSettings::default(),
         }
     }
 }
@@ -354,7 +354,6 @@ impl SessionState {
             && self.calculation == other.calculation
             && self.palette.same_snapshot(&other.palette)
             && self.filters == other.filters
-            && self.navigation == other.navigation
     }
 
     /// Builds an immutable [`FractalSpec`] describing this session's active fractal.
@@ -448,6 +447,7 @@ fn normalize_angle(angle_rad: f64) -> f64 {
 /// calculation/palette settings, and synchronization with [`ZoomEngine`].
 pub struct SessionController {
     state: SessionState,
+    navigation: NavigationSettings,
     /// See [`Self::unwrapped_angle_rad`], which checks that it still matches `state`.
     unwrapped_angle_rad: f64,
     history: HistoryStack,
@@ -561,6 +561,7 @@ impl SessionController {
         let history = HistoryStack::new(state.clone());
         Self {
             state,
+            navigation: NavigationSettings::default(),
             unwrapped_angle_rad,
             history,
             gesture_coasts: false,
@@ -717,8 +718,8 @@ impl SessionController {
             } else {
                 false
             }
-        } else if self.state.navigation.fixed_step_zoom && (zoom_in ^ zoom_out) {
-            let f = self.state.navigation.fixed_step_factor.clamp(0.5, 0.995);
+        } else if self.navigation.fixed_step_zoom && (zoom_in ^ zoom_out) {
+            let f = self.navigation.fixed_step_factor.clamp(0.5, 0.995);
             let scale_factor = if zoom_in { f } else { 1.0 / f };
             let (dx, dy) = focus_px
                 .filter(|_| width > 0 && height > 0)
@@ -795,7 +796,7 @@ impl SessionController {
         }
     }
 
-    fn turns_continuously(&self) -> bool {
+    pub fn turns_continuously(&self) -> bool {
         let rotate = &self.state.filters.rotate;
         rotate.enabled && rotate.continuous_speed_rad.abs() > 1e-6
     }
@@ -992,25 +993,30 @@ impl SessionController {
         }
     }
 
+    #[inline]
+    pub fn navigation(&self) -> NavigationSettings {
+        self.navigation
+    }
+
     pub fn set_left_drag_pan(&mut self, enabled: bool) {
-        self.state.navigation.left_drag_pan = enabled;
+        self.navigation.left_drag_pan = enabled;
     }
 
     pub fn set_fixed_step_zoom(&mut self, enabled: bool) {
-        self.state.navigation.fixed_step_zoom = enabled;
+        self.navigation.fixed_step_zoom = enabled;
     }
 
     pub fn set_wheel_follow(&mut self, enabled: bool) {
-        self.state.navigation.wheel_follow = enabled;
+        self.navigation.wheel_follow = enabled;
     }
 
     pub fn set_wheel_step(&mut self, step: f64) {
-        self.state.navigation.wheel_step = NavigationSettings::valid_wheel_step(step);
+        self.navigation.wheel_step = NavigationSettings::valid_wheel_step(step);
     }
 
     pub fn set_fixed_step_factor(&mut self, factor: f64) {
         if factor.is_finite() {
-            self.state.navigation.fixed_step_factor = factor.clamp(0.5, 0.995);
+            self.navigation.fixed_step_factor = factor.clamp(0.5, 0.995);
         }
     }
 
@@ -1262,9 +1268,14 @@ impl SessionController {
         self.state.filters.rotate.continuous_speed_rad = 0.0;
     }
 
-    /// Resets view, zoom speed, iteration bias, and palette cycling to defaults.
+    /// Resets view, zoom speed, iteration bias, and palette cycling to defaults. The view is the
+    /// one of the current plane, see [`FractalSpec::default_view`].
     pub fn reset_view(&mut self) {
-        self.state.viewport = self.state.formula.default_viewport();
+        self.state.viewport = if self.state.plane == PlaneTransform::Mu {
+            self.state.formula.default_viewport()
+        } else {
+            self.state.fractal_spec().default_view()
+        };
         self.state.scripted_julia_seed = None;
         self.reset_rotation();
         self.kinematics.stop();
@@ -1297,10 +1308,15 @@ impl SessionController {
 
     /// The active user formula, or else the last one used, or else the default.
     pub fn user_formula(&self) -> Formula {
+        self.used_user_formula().unwrap_or_else(Formula::default_user)
+    }
+
+    /// The active user formula, or else the last one used, if there was one.
+    pub fn used_user_formula(&self) -> Option<Formula> {
         if self.state.formula.as_user().is_some() {
-            return self.state.formula.clone();
+            return Some(self.state.formula.clone());
         }
-        self.last_user_formula.clone().unwrap_or_else(Formula::default_user)
+        self.last_user_formula.clone()
     }
 
     /// Replaces the text of the active user formula and keeps the view, mode and all other
@@ -1320,14 +1336,19 @@ impl SessionController {
         true
     }
 
-    /// Selects the active fractal formula with its own viewport, mode and bailout.
+    /// Selects the active fractal formula with its own viewport, mode and bailout. The plane stays,
+    /// and the viewport is the one for it, see [`FractalSpec::default_view`].
     ///
     /// XaoS keeps the bailout. Older links and scenes often have 256, where Barnsley 1 is black,
     /// so here every formula starts with its own.
     pub fn set_formula(&mut self, formula: impl Into<Formula>) {
         let formula = formula.into();
         let meta = formula.meta();
-        let viewport = formula.default_viewport();
+        let viewport = FractalSpec {
+            plane: self.state.plane,
+            ..FractalSpec::for_formula(formula.clone())
+        }
+        .default_view();
         let label = format!("Formula: {}", meta.display_name);
         let bailout_sq = Some(meta.default_bailout_sq);
         self.switch_formula(formula, viewport, meta.default_mode(), bailout_sq, label);
@@ -1355,6 +1376,8 @@ impl SessionController {
         bailout_sq: Option<f64>,
         label: String,
     ) {
+        // Whatever isn't in the history yet stays an undo step of its own.
+        self.history.push("Edit", self.state.clone());
         self.remember_user_formula();
         self.state.viewport = viewport;
         self.state.formula = formula;
@@ -1375,15 +1398,23 @@ impl SessionController {
     }
 
     /// Selects the active complex plane transform and schedules a full recalculation.
+    ///
+    /// XaoS keeps the coordinates, which are a different place on another plane. Here the view
+    /// becomes the default one of the plane, see [`FractalSpec::default_view`], also if the plane
+    /// is already active, like that of a formula.
     pub fn set_plane(&mut self, plane: PlaneTransform) {
-        if self.state.plane != plane {
-            self.state.plane = plane;
-            self.dirty.invalidate_engine = true;
-            self.dirty.calc_settings_changed = true;
-            self.dirty.needs_redraw = true;
-            self.history
-                .push(format!("Plane: {}", plane.display_name()), self.state.clone());
-        }
+        // Whatever isn't in the history yet stays an undo step of its own.
+        self.history.push("Edit", self.state.clone());
+        self.state.plane = plane;
+        self.state.viewport = self.state.fractal_spec().default_view();
+        self.kinematics.stop();
+        self.auto_zoom = None;
+        self.autopilot.set_enabled(false);
+        self.dirty.invalidate_engine = true;
+        self.dirty.calc_settings_changed = true;
+        self.dirty.needs_redraw = true;
+        self.history
+            .push(format!("Plane: {}", plane.display_name()), self.state.clone());
     }
 
     /// Cycles to the next complex plane transform in [`PlaneTransform::ALL`].
@@ -1406,17 +1437,7 @@ impl SessionController {
         }
         self.state.mode = mode;
         if was_julia != is_julia {
-            let meta = self.state.formula.meta();
-            self.state.viewport = if is_julia && !meta.default_is_julia {
-                Viewport {
-                    center_x: BigFixed::zero(2),
-                    center_y: BigFixed::zero(2),
-                    span_x: 3.2,
-                    span_y: 3.2,
-                }
-            } else {
-                self.state.formula.default_viewport()
-            };
+            self.state.viewport = self.state.fractal_spec().default_view();
             self.reset_rotation();
         }
         self.kinematics.stop();
@@ -1750,6 +1771,13 @@ impl SessionController {
             self.dirty.needs_redraw = true;
             self.update_open_gesture();
         }
+    }
+
+    /// Whether the fixed limit only replaces the automatic one for the coloring mode. Another mode
+    /// makes it automatic again.
+    pub fn limit_is_for_coloring(&self) -> bool {
+        self.limit_for_coloring.is_some()
+            && self.limit_for_coloring == self.state.calculation.manual_max_iterations
     }
 
     /// Whether the coloring rules out an automatic iteration limit.
@@ -2472,6 +2500,79 @@ mod tests {
         assert_eq!(s1.state().formula, FormulaId::Mandel);
         assert!(s1.redo());
         assert_eq!(s1.state().formula, FormulaId::Mandel3);
+    }
+
+    #[test]
+    fn a_plane_starts_with_its_own_default_view() {
+        let view = |session: &SessionController| {
+            let view = session.viewport();
+            (view.center_x.to_f64(), view.center_y.to_f64(), view.span_x)
+        };
+        let mut session = SessionController::new();
+        let normal = view(&session);
+        session.set_plane(PlaneTransform::Lambda);
+        let lambda = view(&session);
+        assert_eq!((lambda.0, lambda.1), (1.0, 0.0));
+        assert!(lambda.2 > 6.0, "{lambda:?}");
+        assert!(session.undo());
+        assert_eq!(view(&session), normal);
+        assert!(session.redo());
+        assert_eq!(view(&session), lambda);
+        session.set_plane(PlaneTransform::Mu);
+        assert_eq!(view(&session), normal);
+
+        // After a zoom too, and undo leads back to it.
+        session.state.viewport.zoom_toward_offset(0.1, 0.1, 0.5);
+        let zoomed = view(&session);
+        session.set_plane(PlaneTransform::Lambda);
+        assert_eq!(view(&session), lambda);
+        assert!(session.undo());
+        assert_eq!(view(&session), zoomed);
+        assert!(session.redo());
+
+        session.state.viewport.zoom_toward_offset(0.1, 0.1, 0.5);
+        session.reset_view();
+        assert_eq!(view(&session), lambda);
+
+        session.set_formula(FormulaId::Mandel3);
+        assert_eq!(
+            view(&session).2,
+            session.state.fractal_spec().default_view().span_x
+        );
+    }
+
+    #[test]
+    fn navigation_preferences_survive_undo_and_other_positions() {
+        let mut session = SessionController::new();
+        session.set_view(BigFixed::zero(2), BigFixed::zero(2), 0.5, 0.5);
+        session.record_history("Zoom");
+        session.set_wheel_follow(true);
+        session.set_left_drag_pan(true);
+        let wanted = session.navigation();
+        assert!(session.undo());
+        assert_eq!(session.navigation(), wanted);
+        session.restore_state_with_history("Bookmark", SessionState::default());
+        session.apply_scene("Scene", SessionState::default());
+        assert_eq!(session.navigation(), wanted);
+    }
+
+    #[test]
+    fn choosing_the_active_formula_again_is_one_undo_step() {
+        let mut session = SessionController::new();
+        session.set_formula(FormulaId::Newton);
+        let steps = session.history().len();
+        session.set_formula(FormulaId::Newton);
+        assert_eq!(session.history().len(), steps, "nothing had changed");
+
+        session.set_view(BigFixed::zero(2), BigFixed::zero(2), 0.5, 0.5);
+        session.record_history("Zoom");
+        // Not in the history yet.
+        session.set_bailout_radius_sq(100.0);
+        session.set_formula(FormulaId::Newton);
+        assert!(session.viewport().span_x > 1.0);
+        assert!(session.undo());
+        assert_eq!(session.viewport().span_x, 0.5);
+        assert_eq!(session.state().calculation.bailout_radius_sq, 100.0);
     }
 
     #[test]

@@ -28,18 +28,29 @@ use egui::{
 use xaos_core::nav::{SessionController, DEFAULT_PALETTE_CYCLE_SPEED};
 use xaos_core::palette::{
     oklab_to_oklch, oklch_to_rgb, parse_palette_auto,
-    rgb_to_oklab, unpack_rgb, GradientStop, InColorMode, InterpolationSpace, OutColorMode,
-    PaletteAlgorithm, PaletteSpec, TrueColorMode,
+    rgb_to_oklab, unpack_rgb, GradientStop, InterpolationSpace, OutColorMode,
+    PaletteAlgorithm, PaletteSpec,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
 use xaos_core::palette::{export_palette_toml, export_xaos_31_stops};
 
+use super::anchor;
+use super::choice_row::choice_row;
+use crate::gui::coloring::ColoringChoice;
 use crate::gui::hud::sample_palette_swatch;
+use crate::gui::icons::{self, IconButton};
+use crate::gui::theme::{CONTROL_SIZE, NOTE_SIZE};
 use crate::gui::registry::{
-    DropHandler, DropOutcome, DroppedFile, InspectorSection, InspectorTab, InspectorUiContext,
+    InspectorPart,
+    DropHandler, DropOutcome, DroppedFile, InspectorSection, InspectorTab, InspectorUiContext, KeyMenu,
 };
 use xaos_headless::i18n::Localizer;
+
+fn labeled(choices: Vec<ColoringChoice>) -> Vec<(ColoringChoice, String)> {
+    let label = |choice: ColoringChoice| (choice, choice.label());
+    choices.into_iter().map(label).collect()
+}
 
 /// Drag-and-drop handler importing `.pal` and `.toml` palette files directly into the session.
 pub struct PaletteDropHandler;
@@ -74,7 +85,7 @@ impl DropHandler for PaletteDropHandler {
         let spec = parse_palette_auto(&text)?;
         let name = spec.name.clone();
         session.set_custom_palette(spec);
-        Ok(DropOutcome::Handled(Some(format!("Loaded palette: {name}"))))
+        Ok(DropOutcome::Handled(Some(name)))
     }
 }
 
@@ -132,7 +143,7 @@ impl ColorEditorSection {
         session: &mut SessionController,
         loc: &Localizer,
     ) {
-        ui.label(RichText::new(loc.text_or("color-gradient-editor", "Gradient Editor")).strong());
+        ui.heading(loc.text_or("color-gradient-editor", "Gradient Editor"));
         ui.add_space(4.0);
 
         let mut spec = session.active_palette_spec().clone();
@@ -285,7 +296,7 @@ impl ColorEditorSection {
         // Stop action buttons.
         ui.horizontal_wrapped(|ui| {
             if ui
-                .small_button(loc.text_or("color-add-stop", "+ Add Stop"))
+                .add(IconButton::new(icons::ADD, loc.text_or("color-add-stop", "Add Stop")).small())
                 .clicked()
             {
                 let p = spec
@@ -309,7 +320,7 @@ impl ColorEditorSection {
             if ui
                 .add_enabled(
                     can_delete,
-                    egui::Button::new(loc.text_or("color-delete", "Delete")).small(),
+                    IconButton::new(icons::DELETE, loc.text_or("color-delete", "Delete")).small(),
                 )
                 .clicked()
             {
@@ -318,7 +329,10 @@ impl ColorEditorSection {
                 modified = true;
             }
             if ui
-                .small_button(loc.text_or("color-reverse", "Reverse"))
+                .add(
+                    IconButton::new(icons::REVERSE, loc.text_or("color-reverse", "Reverse"))
+                        .small(),
+                )
                 .clicked()
             {
                 for s in &mut spec.stops {
@@ -406,7 +420,8 @@ impl ColorEditorSection {
                 spec.interior_rgb = intr;
                 modified = true;
             }
-            ui.add_space(8.0);
+        });
+        ui.horizontal(|ui| {
             ui.label(loc.text_or("color-density", "Density"));
             let mut lut_size = spec.lut_size as u32;
             let suffix = format!(" {}", loc.text_or("color-steps-unit", "steps"));
@@ -425,8 +440,14 @@ impl ColorEditorSection {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn draw_file_io(&mut self, ui: &mut egui::Ui, _session: &mut SessionController, _loc: &Localizer) {
-        ui.weak("Drop a .pal or .toml palette onto the canvas to load it.");
+    fn draw_file_io(&mut self, ui: &mut egui::Ui, _session: &mut SessionController, loc: &Localizer) {
+        crate::gui::theme::note(
+            ui,
+            loc.text_or(
+                "color-drop-hint",
+                "Drop a .pal or .toml palette onto the canvas to load it.",
+            ),
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -438,7 +459,7 @@ impl ColorEditorSection {
     ) {
         ui.horizontal_wrapped(|ui| {
             if ui
-                .small_button(loc.text_or("color-load", "Load..."))
+                .add(IconButton::new(icons::OPEN, loc.text_or("color-load", "Load...")).small())
                 .clicked()
             {
                 if let Some(path) = rfd::FileDialog::new()
@@ -446,7 +467,7 @@ impl ColorEditorSection {
                     .pick_file()
                 {
                     match std::fs::read_to_string(&path)
-                        .map_err(|e| format!("Read failed: {e}"))
+                        .map_err(|e| e.to_string())
                         .and_then(|txt| parse_palette_auto(&txt))
                     {
                         Ok(spec) => {
@@ -463,13 +484,21 @@ impl ColorEditorSection {
                             ));
                         }
                         Err(err) => {
-                            self.io_status = Some((err, true));
+                            let message = loc.text_args(
+                                "toast-open-failed",
+                                "Can't open file: { $error }",
+                                &[("error", &err)],
+                            );
+                            self.io_status = Some((message, true));
                         }
                     }
                 }
             }
             if ui
-                .small_button(loc.text_or("color-save-toml", "Save TOML..."))
+                .add(
+                    IconButton::new(icons::SAVE, loc.text_or("color-save-toml", "Save TOML..."))
+                        .small(),
+                )
                 .clicked()
             {
                 if let Some(path) = rfd::FileDialog::new()
@@ -486,7 +515,11 @@ impl ColorEditorSection {
                             ));
                         }
                         Err(e) => {
-                            self.io_status = Some((format!("Save failed: {e}"), true));
+                            self.io_status = Some((loc.text_args(
+                                "prefs-save-failed-toast",
+                                "Save failed: { $error }",
+                                &[("error", &e.to_string())],
+                            ), true));
                         }
                     }
                 }
@@ -509,7 +542,11 @@ impl ColorEditorSection {
                             ));
                         }
                         Err(e) => {
-                            self.io_status = Some((format!("Export failed: {e}"), true));
+                            self.io_status = Some((loc.text_args(
+                                "prefs-save-failed-toast",
+                                "Save failed: { $error }",
+                                &[("error", &e.to_string())],
+                            ), true));
                         }
                     }
                 }
@@ -549,21 +586,17 @@ impl InspectorSection for ColorEditorSection {
 
     fn show(&mut self, ctx: &mut InspectorUiContext<'_>, session: &mut SessionController) {
         let loc = ctx.localizer;
+        let open_menu = &mut ctx.open_menu;
         let Some(ui) = ctx.ui.as_deref_mut() else {
             return;
         };
-
-        ui.heading(loc.text_or("inspector-section-color-basic", "Palette & Coloring"));
-        ui.add_space(4.0);
 
         // === Visual Gradient Editor ===
         self.draw_gradient_editor(ui, session, loc);
 
         ui.add_space(6.0);
         ui.separator();
-        ui.label(
-            RichText::new(loc.text_or("color-interpolation-space", "Interpolation Space")).strong(),
-        );
+        ui.heading(loc.text_or("color-interpolation-space", "Interpolation Space"));
         let active_space = session.state().palette.interpolation;
         ui.horizontal_wrapped(|ui| {
             for space in InterpolationSpace::ALL {
@@ -579,7 +612,7 @@ impl InspectorSection for ColorEditorSection {
 
         ui.add_space(6.0);
         ui.separator();
-        ui.label(RichText::new(loc.text_or("color-presets", "Presets")).strong());
+        ui.heading(loc.text_or("color-presets", "Presets"));
         ui.add_space(4.0);
 
         let active_is_procedural = session.state().palette.procedural_seed.is_some();
@@ -595,7 +628,7 @@ impl InspectorSection for ColorEditorSection {
         for (idx, (name, swatch)) in presets.iter().enumerate() {
             let selected = !active_is_procedural && !active_is_custom && idx == active_idx;
             let bar_height = 16.0_f32;
-            let card_height = bar_height + 22.0;
+            let card_height = bar_height + 25.0;
             let width = ui.available_width().max(80.0);
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, card_height), Sense::click());
 
@@ -646,7 +679,7 @@ impl InspectorSection for ColorEditorSection {
                 Pos2::new(rect.min.x + 8.0, bar_rect.max.y + 2.0),
                 egui::Align2::LEFT_TOP,
                 *name,
-                egui::FontId::proportional(11.5),
+                egui::FontId::proportional(CONTROL_SIZE),
                 ui.visuals().text_color(),
             );
             if selected {
@@ -654,7 +687,7 @@ impl InspectorSection for ColorEditorSection {
                     Pos2::new(rect.max.x - 8.0, bar_rect.max.y + 2.0),
                     egui::Align2::RIGHT_TOP,
                     loc.text_or("color-active", "Active"),
-                    egui::FontId::proportional(10.5),
+                    egui::FontId::proportional(NOTE_SIZE),
                     ui.visuals().selection.stroke.color,
                 );
             }
@@ -674,10 +707,7 @@ impl InspectorSection for ColorEditorSection {
 
         ui.add_space(6.0);
         ui.separator();
-        ui.label(
-            RichText::new(loc.text_or("color-procedural-heading", "Procedural Generator & File I/O"))
-                .strong(),
-        );
+        ui.heading(loc.text_or("color-procedural-heading", "Procedural Generator & File I/O"));
         ui.horizontal_wrapped(|ui| {
             for algo in PaletteAlgorithm::ALL {
                 if ui
@@ -688,7 +718,7 @@ impl InspectorSection for ColorEditorSection {
                 }
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(loc.text_or("color-seed", "Seed"));
             ui.add(DragValue::new(&mut self.seed_draft).range(0..=u32::MAX));
             if ui
@@ -699,7 +729,10 @@ impl InspectorSection for ColorEditorSection {
                 self.selected_stop = 0;
             }
             if ui
-                .small_button(loc.text_or("color-randomize", "Randomize"))
+                .add(
+                    IconButton::new(icons::RANDOM, loc.text_or("color-randomize", "Randomize"))
+                        .small(),
+                )
                 .clicked()
             {
                 self.seed_draft = self.seed_draft.wrapping_add(1).max(1);
@@ -712,12 +745,7 @@ impl InspectorSection for ColorEditorSection {
 
         ui.add_space(6.0);
         ui.separator();
-        ui.label(
-            RichText::new(
-                loc.text_or("color-coloring-heading", "Coloring & Distance Estimation"),
-            )
-            .strong(),
-        );
+        ui.heading(loc.text_or("color-coloring-heading", "Coloring & Distance Estimation"));
         ui.add_space(4.0);
 
         let mut smooth = session.state().palette.smooth_coloring;
@@ -755,78 +783,33 @@ impl InspectorSection for ColorEditorSection {
         }
 
         ui.add_space(4.0);
-        let mut selected_out = coloring.out_mode;
-        ui.horizontal(|ui| {
-            ui.label(loc.text_or("color-outcoloring", "Outcoloring"));
-            egui::ComboBox::from_id_salt("out_color_mode")
-                .selected_text(selected_out.display_name())
-                .show_ui(ui, |ui| {
-                    for mode in OutColorMode::ALL {
-                        ui.selectable_value(&mut selected_out, mode, mode.display_name());
-                    }
-                });
-        });
-        if selected_out != coloring.out_mode {
-            session.set_out_color_mode(selected_out);
+        let label = ui.label(loc.text_or("color-outcoloring", "Outside Coloring"));
+        anchor::mark_part(ui, InspectorPart::OutsideColoring, &label);
+        let active = ColoringChoice::active_outside(&coloring);
+        let choices = labeled(ColoringChoice::outside());
+        let menu = KeyMenu::OutsideColoring;
+        if let Some(choice) = choice_row(ui, loc, &choices, active, menu, open_menu) {
+            choice.choose(session);
         }
 
-        if selected_out == OutColorMode::TrueColor {
-            let mut selected_otc = coloring.out_tcolor;
-            ui.horizontal(|ui| {
-                ui.label(loc.text_or("color-out-truecolor", "Out Truecolor"));
-                egui::ComboBox::from_id_salt("out_tcolor_mode")
-                    .selected_text(selected_otc.display_name())
-                    .show_ui(ui, |ui| {
-                        for mode in TrueColorMode::ALL {
-                            ui.selectable_value(&mut selected_otc, mode, mode.display_name());
-                        }
-                    });
-            });
-            if selected_otc != coloring.out_tcolor {
-                session.set_out_tcolor_mode(selected_otc);
-            }
-        }
-
-        let mut selected_in = coloring.in_mode;
-        ui.horizontal(|ui| {
-            ui.label(loc.text_or("color-incoloring", "Incoloring"));
-            egui::ComboBox::from_id_salt("in_color_mode")
-                .selected_text(selected_in.display_name())
-                .show_ui(ui, |ui| {
-                    for mode in InColorMode::ALL {
-                        ui.selectable_value(&mut selected_in, mode, mode.display_name());
-                    }
-                });
-        });
-        if selected_in != coloring.in_mode {
-            session.set_in_color_mode(selected_in);
-        }
-
-        if selected_in == InColorMode::TrueColor {
-            let mut selected_itc = coloring.in_tcolor;
-            ui.horizontal(|ui| {
-                ui.label(loc.text_or("color-in-truecolor", "In Truecolor"));
-                egui::ComboBox::from_id_salt("in_tcolor_mode")
-                    .selected_text(selected_itc.display_name())
-                    .show_ui(ui, |ui| {
-                        for mode in TrueColorMode::ALL {
-                            ui.selectable_value(&mut selected_itc, mode, mode.display_name());
-                        }
-                    });
-            });
-            if selected_itc != coloring.in_tcolor {
-                session.set_in_tcolor_mode(selected_itc);
-            }
+        ui.add_space(4.0);
+        let label = ui.label(loc.text_or("color-incoloring", "Inside Coloring"));
+        anchor::mark_part(ui, InspectorPart::InsideColoring, &label);
+        let active = ColoringChoice::active_inside(&coloring);
+        let choices = labeled(ColoringChoice::inside());
+        let menu = KeyMenu::InsideColoring;
+        if let Some(choice) = choice_row(ui, loc, &choices, active, menu, open_menu) {
+            choice.choose(session);
         }
 
         ui.add_space(6.0);
         ui.separator();
-        ui.label(RichText::new(loc.text_or("color-cycling-heading", "Cycling & Phase")).strong());
+        ui.heading(loc.text_or("color-cycling-heading", "Cycling & Phase"));
         let mut cycle_enabled = session.state().palette.cycle_enabled;
         if ui
             .checkbox(
                 &mut cycle_enabled,
-                loc.text_or("color-live-cycling", "Live Palette Cycling (C / Shift+C)"),
+                loc.text_or("color-live-cycling", "Live Palette Cycling (Y / Shift+Y)"),
             )
             .changed()
         {
@@ -835,17 +818,23 @@ impl InspectorSection for ColorEditorSection {
 
         ui.add_space(4.0);
         let mut cycle_speed = session.state().palette.cycle_speed;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(loc.text_or("color-cycle-speed", "Cycle Speed"));
             if ui
-                .small_button(loc.text_or("color-reverse", "Reverse"))
+                .add(
+                    IconButton::new(icons::REVERSE, loc.text_or("color-reverse", "Reverse"))
+                        .small(),
+                )
                 .clicked()
             {
                 session.reverse_palette_cycling();
                 cycle_speed = session.state().palette.cycle_speed;
             }
             if ui
-                .small_button(loc.text_or("color-default", "Default"))
+                .add(
+                    IconButton::new(icons::RESTART, loc.text_or("color-default", "Default"))
+                        .small(),
+                )
                 .clicked()
             {
                 cycle_speed = DEFAULT_PALETTE_CYCLE_SPEED;
@@ -862,7 +851,7 @@ impl InspectorSection for ColorEditorSection {
         ui.add_space(4.0);
         let pattern_len = session.active_palette().pattern_len() as f32;
         let mut phase = session.state().palette.phase;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(loc.text_or("color-phase-offset", "Phase Offset"));
             if ui.small_button("-8").clicked() {
                 session.shift_palette_steps(-8);
@@ -872,7 +861,8 @@ impl InspectorSection for ColorEditorSection {
                 session.shift_palette_steps(8);
                 phase = session.state().palette.phase;
             }
-            if ui.small_button(loc.text_or("ui-reset", "Reset")).clicked() {
+            let button = IconButton::new(icons::RESTART, loc.text_or("ui-reset", "Reset")).small();
+            if ui.add(button).clicked() {
                 phase = 0.0;
                 session.set_palette_phase(0.0);
             }

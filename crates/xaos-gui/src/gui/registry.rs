@@ -31,22 +31,25 @@ pub enum InspectorTab {
     Calculation,
     Position,
     Color,
-    Effects,
-    Examples,
+    Filters,
+    History,
     Bookmarks,
     Render,
+    /// Drawn by the application itself, because the settings aren't part of the session.
+    Settings,
 }
 
 impl InspectorTab {
-    pub const ALL: [InspectorTab; 8] = [
+    pub const ALL: [InspectorTab; 9] = [
         Self::Fractal,
         Self::Calculation,
         Self::Position,
         Self::Color,
-        Self::Effects,
-        Self::Examples,
+        Self::Filters,
+        Self::History,
         Self::Bookmarks,
         Self::Render,
+        Self::Settings,
     ];
 
     #[inline]
@@ -56,10 +59,11 @@ impl InspectorTab {
             Self::Calculation => "calculation",
             Self::Position => "position",
             Self::Color => "color",
-            Self::Effects => "effects",
-            Self::Examples => "examples",
+            Self::Filters => "filters",
+            Self::History => "history",
             Self::Bookmarks => "bookmarks",
             Self::Render => "render",
+            Self::Settings => "settings",
         }
     }
 
@@ -70,10 +74,11 @@ impl InspectorTab {
             Self::Calculation => "inspector-tab-calculation",
             Self::Position => "inspector-tab-position",
             Self::Color => "inspector-tab-color",
-            Self::Effects => "inspector-tab-effects",
-            Self::Examples => "inspector-tab-examples",
+            Self::Filters => "inspector-tab-filters",
+            Self::History => "inspector-tab-history",
             Self::Bookmarks => "inspector-tab-bookmarks",
             Self::Render => "inspector-tab-render",
+            Self::Settings => "inspector-tab-settings",
         }
     }
 
@@ -84,10 +89,89 @@ impl InspectorTab {
             Self::Calculation => "Calculation",
             Self::Position => "Position",
             Self::Color => "Color",
-            Self::Effects => "Effects",
-            Self::Examples => "Examples",
+            Self::Filters => "Filters",
+            Self::History => "History",
             Self::Bookmarks => "Bookmarks",
             Self::Render => "Render",
+            Self::Settings => "Settings",
+        }
+    }
+}
+
+/// A part of an Inspector tab that a menu item can open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InspectorPart {
+    UserFormula,
+    Plane,
+    InitialValue,
+    OutsideColoring,
+    InsideColoring,
+    Iterations,
+    Bailout,
+    SolidGuessing,
+    Periodicity,
+    Rotation,
+}
+
+impl InspectorPart {
+    pub const ALL: [InspectorPart; 10] = [
+        Self::UserFormula,
+        Self::Plane,
+        Self::InitialValue,
+        Self::OutsideColoring,
+        Self::InsideColoring,
+        Self::Iterations,
+        Self::Bailout,
+        Self::SolidGuessing,
+        Self::Periodicity,
+        Self::Rotation,
+    ];
+
+    pub const fn tab(self) -> InspectorTab {
+        match self {
+            Self::UserFormula | Self::Plane | Self::InitialValue => InspectorTab::Fractal,
+            Self::OutsideColoring | Self::InsideColoring => InspectorTab::Color,
+            Self::Iterations | Self::Bailout | Self::SolidGuessing | Self::Periodicity => {
+                InspectorTab::Calculation
+            }
+            Self::Rotation => InspectorTab::Filters,
+        }
+    }
+}
+
+/// A menu that a key opens in the middle of the window, as in XaoS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KeyMenu {
+    File,
+    Filters,
+    Formula,
+    OutsideColoring,
+    InsideColoring,
+    Plane,
+    Examples,
+}
+
+impl KeyMenu {
+    pub const ALL: [Self; 7] = [
+        Self::File,
+        Self::Filters,
+        Self::Formula,
+        Self::OutsideColoring,
+        Self::InsideColoring,
+        Self::Plane,
+        Self::Examples,
+    ];
+
+    /// The key and the English text of the title.
+    pub const fn title(self) -> (&'static str, &'static str) {
+        match self {
+            Self::File => ("menu-file", "File"),
+            Self::Filters => ("inspector-tab-filters", "Filters"),
+            Self::OutsideColoring => ("color-outcoloring", "Outside Coloring"),
+            Self::InsideColoring => ("color-incoloring", "Inside Coloring"),
+            Self::Plane => ("formula-plane-heading", "Complex Plane"),
+            Self::Formula => ("formula-gallery-heading", "Formula Gallery"),
+            Self::Examples => ("examples-heading", "Examples"),
         }
     }
 }
@@ -119,6 +203,10 @@ pub struct InspectorUiContext<'a> {
     pub active_tab: InspectorTab,
     pub locale: &'a str,
     pub localizer: &'a Localizer,
+    /// A section sets it to open a menu.
+    pub open_menu: Option<KeyMenu>,
+    /// The setting of that name, which the history changes.
+    pub history_previews: bool,
     #[cfg(feature = "gui")]
     pub ui: Option<&'a mut egui::Ui>,
 }
@@ -130,6 +218,8 @@ impl<'a> InspectorUiContext<'a> {
             active_tab,
             locale: localizer.active_locale(),
             localizer,
+            open_menu: None,
+            history_previews: false,
             #[cfg(feature = "gui")]
             ui: None,
         }
@@ -146,6 +236,8 @@ impl<'a> InspectorUiContext<'a> {
             active_tab,
             locale: localizer.active_locale(),
             localizer,
+            open_menu: None,
+            history_previews: false,
             ui: Some(ui),
         }
     }
@@ -161,7 +253,7 @@ impl<'a> InspectorUiContext<'a> {
     }
 }
 
-/// Pluggable section rendered inside one of the eight [`InspectorTab`] panels.
+/// Pluggable section rendered inside one of the [`InspectorTab`] panels.
 pub trait InspectorSection: Send {
     fn id(&self) -> &'static str;
     fn tab(&self) -> InspectorTab;
@@ -199,8 +291,7 @@ impl InspectorRegistry {
             return Err(RegistryError::DuplicateSectionId(id.to_string()));
         }
         self.sections.push(section);
-        self.sections
-            .sort_by_key(|s| (s.tab(), s.order(), s.id()));
+        self.sections.sort_by_key(|s| (s.tab(), s.order(), s.id()));
         Ok(())
     }
 
@@ -269,10 +360,14 @@ impl CanvasRect {
 /// Context passed to [`CanvasOverlay::paint`] with HiDPI logical/physical coordinate helpers.
 pub struct CanvasOverlayContext<'a> {
     pub canvas_rect: CanvasRect,
+    /// The part of the canvas that the Inspector doesn't cover, for what must stay visible.
+    pub free_rect: CanvasRect,
     pub framebuffer_size: (usize, usize),
     pub pixels_per_point: f32,
     pub zen_mode: bool,
     pub locale: &'a str,
+    /// For overlays that show text. English without it.
+    pub localizer: Option<&'a Localizer>,
     #[cfg(feature = "gui")]
     pub painter: Option<&'a egui::Painter>,
 }
@@ -288,10 +383,12 @@ impl<'a> CanvasOverlayContext<'a> {
     ) -> Self {
         Self {
             canvas_rect,
+            free_rect: canvas_rect,
             framebuffer_size,
             pixels_per_point,
             zen_mode,
             locale,
+            localizer: None,
             #[cfg(feature = "gui")]
             painter: None,
         }
@@ -309,10 +406,12 @@ impl<'a> CanvasOverlayContext<'a> {
     ) -> Self {
         Self {
             canvas_rect,
+            free_rect: canvas_rect,
             framebuffer_size,
             pixels_per_point,
             zen_mode,
             locale,
+            localizer: None,
             painter: Some(painter),
         }
     }
@@ -483,6 +582,7 @@ impl DroppedFile {
 /// Result returned by a [`DropHandler`] when processing a dropped file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DropOutcome {
+    /// The name of what was loaded, if it isn't that of the file.
     Handled(Option<String>),
     Ignored,
 }
@@ -518,10 +618,7 @@ impl DropRegistry {
         Self::default()
     }
 
-    pub fn register_handler(
-        &mut self,
-        handler: Box<dyn DropHandler>,
-    ) -> Result<(), RegistryError> {
+    pub fn register_handler(&mut self, handler: Box<dyn DropHandler>) -> Result<(), RegistryError> {
         let id = handler.id();
         if id.trim().is_empty() {
             return Err(RegistryError::EmptyId);
@@ -530,8 +627,11 @@ impl DropRegistry {
             return Err(RegistryError::DuplicateDropHandlerId(id.to_string()));
         }
         self.handlers.push(handler);
-        self.handlers
-            .sort_by(|a, b| b.priority().cmp(&a.priority()).then_with(|| a.id().cmp(b.id())));
+        self.handlers.sort_by(|a, b| {
+            b.priority()
+                .cmp(&a.priority())
+                .then_with(|| a.id().cmp(b.id()))
+        });
         Ok(())
     }
 
@@ -840,7 +940,9 @@ mod tests {
                 exts: &["js"],
                 handle: true,
             })),
-            Err(RegistryError::DuplicateDropHandlerId("script-js".to_string()))
+            Err(RegistryError::DuplicateDropHandlerId(
+                "script-js".to_string()
+            ))
         );
         assert_eq!(
             reg.handler_ids(),

@@ -335,6 +335,12 @@ Before iterating, each viewport coordinate $\mu = x + iy$ maps into the formula 
 
 Complex reciprocals use **Smith's overflow-safe algorithm** (normalizing by $`\max(|x|, |y|)`$) to prevent intermediate overflow when $|x| > 10^{154}$. Finite inputs landing on a pole ($\max(|x|, |y|) < 10^{-12}$ or non-finite output) return exterior iteration `0` for divergent formulas and interior for convergent formulas (`Newton`, `Newton4`).
 
+**Default views:** XaoS has one default view for each formula, which fits the `mu` plane. On the other planes `FractalSpec::default_view` ([default_view.rs](../crates/xaos-core/src/fractal/default_view.rs)) finds the edge between inside and outside on a grid of 129×129 points, in an area 1.2 times as large as the normal default view, and takes each point of the edge back through the plane:
+
+- The view is the box around these points with a margin of 10%.
+- On some planes the set reaches to infinity, such as the Mandelbrot set on `inv-mu-plus-quarter`, whose cusp at $c = 1/4$ has no finite source. If the box is more than 4 times as large as without the outer 5% of the points at each end, those are left out.
+- With fewer than 100 points on the edge, as for Newton or a Julia set of separate points, the view is the normal one.
+
 ### Analytic distance estimation
 
 For conformal polynomial formulas (`Mandel`, `Mandel3..6`, `Mandel9`), stepping the complex derivative alongside the orbit:

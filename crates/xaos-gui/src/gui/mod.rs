@@ -23,8 +23,16 @@ pub mod app;
 #[cfg(feature = "gui")]
 pub mod fonts;
 #[cfg(feature = "gui")]
+pub mod icons;
+#[cfg(feature = "gui")]
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod frame_pace;
+#[cfg(feature = "gui")]
+mod depth_notice;
+#[cfg(feature = "gui")]
+mod coloring;
+#[cfg(feature = "gui")]
+mod key_menu;
 #[cfg(feature = "gui")]
 pub mod hud;
 #[cfg(feature = "gui")]
@@ -36,8 +44,6 @@ pub mod menus;
 #[cfg(feature = "gui")]
 pub mod overlays;
 pub mod platform;
-#[cfg(feature = "gui")]
-pub mod prefs_dialog;
 pub mod registry;
 #[cfg(feature = "gui")]
 pub mod render_thread;
@@ -61,11 +67,10 @@ pub use overlays::{
     julia_pip_card_rect, JuliaExplorerOverlay, JuliaOverlayState, OrbitInspectorOverlay,
     OrbitOverlayState, OverlayRenderState, OverlaySceneOverlay, JULIA_PIP_HEADER_HEIGHT,
 };
-#[cfg(feature = "gui")]
-pub use prefs_dialog::{show_preferences_dialog, PrefsDialogOutput};
 pub use registry::{
+    KeyMenu,
     CanvasOverlay, CanvasOverlayContext, CanvasRect, DropHandler, DropOutcome, DropRegistry,
-    DroppedFile, InspectorRegistry, InspectorSection, InspectorTab, InspectorUiContext,
+    DroppedFile, InspectorRegistry, InspectorPart, InspectorSection, InspectorTab, InspectorUiContext,
     OverlayRegistry, RegistryError,
 };
 #[cfg(feature = "gui")]

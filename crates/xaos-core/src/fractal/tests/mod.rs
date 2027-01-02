@@ -50,6 +50,10 @@ fn formula_registry_metadata_is_complete_and_unique() {
     use std::collections::HashSet;
 
     assert_eq!(FormulaId::ALL.len(), 32);
+    // By category, so that the gallery and the number keys have the same order.
+    let mut categories: Vec<_> = FormulaId::ALL.map(|id| id.meta().category).to_vec();
+    categories.dedup();
+    assert_eq!(categories, FormulaCategory::ALL);
     let mut names = HashSet::new();
     for id in FormulaId::ALL {
         let meta = id.meta();
@@ -174,41 +178,6 @@ fn zoom_engine_renders_and_dp_zooms_all_32_formulas() {
             st1.reuse_percent()
         );
     }
-}
-
-#[test]
-fn formula_thumbnail_renders_non_uniform_images_for_all_32_formulas() {
-    use std::collections::HashSet;
-
-    let palette = TrueColorPalette::xaos_default();
-    assert!(render_formula_thumbnail(FormulaId::Mandel, 0, 24, 64, &palette).is_empty());
-
-    for id in FormulaId::ALL {
-        let pixels = render_formula_thumbnail(id, 32, 24, 64, &palette);
-        assert_eq!(pixels.len(), 32 * 24, "{id:?} thumbnail size mismatch");
-        let distinct: HashSet<u32> = pixels.into_iter().collect();
-        assert!(
-            distinct.len() >= 2,
-            "{id:?} thumbnail produced fewer than 2 distinct colors ({})",
-            distinct.len()
-        );
-    }
-}
-
-#[test]
-fn a_thumbnail_drawn_in_slices_equals_one_drawn_at_once() {
-    let palette = TrueColorPalette::xaos_default();
-    let formula = Formula::user("c*sin(z)", "pi_2").unwrap();
-    let whole = render_formula_thumbnail(formula.clone(), 37, 23, 64, &palette);
-    let mut spec = FractalSpec::for_formula(formula.clone());
-    spec.max_iterations = 64;
-    let mut job = ThumbnailJob::new(spec, &formula.default_viewport(), 37, 23);
-    let mut calls = 0;
-    while !job.draw_rows(5, &palette) {
-        calls += 1;
-    }
-    assert_eq!(calls, 4);
-    assert_eq!(job.into_pixels(), whole);
 }
 
 #[test]

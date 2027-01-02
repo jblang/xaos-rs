@@ -20,14 +20,18 @@
 
 use std::sync::{Arc, Mutex};
 
-use egui::{Color32, RichText, TextEdit, Vec2};
+use egui::{Color32, RichText, TextEdit};
 use xaos_core::nav::{
     decode_position_url, encode_position_url, Bookmark, SessionController, UserConfig,
 };
 
+use super::position_errors::link_error;
 use super::saved_formulas::SavedFormulas;
-use super::scene_gallery::{gallery_layout, thumbnail_card, SceneThumbnails};
+use super::scene_gallery::{
+    card_width, scene_card, thumbnail_size, SceneThumbnails, CARD_SPACING, COLUMNS,
+};
 use crate::gui::hud::format_magnification;
+use crate::gui::icons::{self, IconButton};
 use crate::gui::platform;
 use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
 use xaos_headless::i18n::Localizer;
@@ -112,17 +116,16 @@ impl InspectorSection for BookmarksInspectorSection {
         };
         self.thumbnails.poll(ui.ctx());
 
-        ui.heading(loc.text_or("bookmarks-heading", "Bookmarks & Favorites"));
-        ui.add_space(4.0);
-
         ui.horizontal(|ui| {
-            let input_w = (ui.available_width() - 96.0).max(80.0);
+            let button = IconButton::new(icons::SAVE, loc.text_or("bookmarks-save", "Save"));
+            let taken = button.width(ui) + ui.spacing().item_spacing.x;
+            let input_w = (ui.available_width() - taken).max(80.0);
             ui.add(
                 TextEdit::singleline(&mut self.bookmark_name_draft)
                     .hint_text(loc.text_or("bookmarks-name-hint", "Bookmark name..."))
                     .desired_width(input_w),
             );
-            if ui.button(loc.text_or("bookmarks-save", "+ Save")).clicked() {
+            if ui.add(button).clicked() {
                 let raw_name = self.bookmark_name_draft.trim();
                 let formula_label = self.saved_formulas.formula_name(&session.state().formula);
                 let zoom_label = format_magnification(session.viewport().zoom_factor());
@@ -167,21 +170,22 @@ impl InspectorSection for BookmarksInspectorSection {
             .map(|bm| bm.url.as_str())
             .collect();
         self.thumbnails.retain(|key| keys.contains(key));
-        let (columns, card_width) = gallery_layout(ui);
+        let width = card_width(ui);
+        let size = thumbnail_size(ui, width);
         let mut visible = Vec::new();
         egui::Grid::new("bookmarks_gallery_grid")
-            .num_columns(columns)
-            .spacing(Vec2::new(6.0, 6.0))
+            .num_columns(COLUMNS)
+            .spacing(CARD_SPACING)
             .show(ui, |ui| {
                 for (idx, bm) in bookmarks_snapshot.iter().enumerate() {
                     let subtitle = format!("{} · {}", bm.formula_label, bm.zoom_label);
-                    let response = thumbnail_card(
+                    let response = scene_card(
                         ui,
                         &self.thumbnails,
                         &bm.url,
                         &bm.name,
                         &subtitle,
-                        card_width,
+                        width,
                     );
                     if ui.is_rect_visible(response.rect) {
                         visible.push(idx);
@@ -205,7 +209,7 @@ impl InspectorSection for BookmarksInspectorSection {
                             ui.close();
                         }
                     });
-                    if (idx + 1) % columns == 0 {
+                    if (idx + 1) % COLUMNS == 0 {
                         ui.end_row();
                     }
                 }
@@ -213,7 +217,9 @@ impl InspectorSection for BookmarksInspectorSection {
         for idx in visible {
             let bm = &bookmarks_snapshot[idx];
             self.thumbnails
-                .request(ui.ctx(), &bm.url, || decode_position_url(&bm.url));
+                .request(ui.ctx(), &bm.url, size, || {
+                    decode_position_url(&bm.url).map_err(String::from)
+                });
         }
 
         if let Some(bm) = load_bm {
@@ -229,7 +235,7 @@ impl InspectorSection for BookmarksInspectorSection {
                         false,
                     );
                 }
-                Err(e) => self.set_feedback(format!("Invalid bookmark URL: {e}"), true),
+                Err(e) => self.set_feedback(link_error(loc, &e), true),
             }
         }
         if let Some(url) = copy_url {
@@ -268,6 +274,7 @@ impl InspectorSection for BookmarksInspectorSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::Vec2;
     use std::time::{Duration, Instant};
 
     fn show_bookmarks(

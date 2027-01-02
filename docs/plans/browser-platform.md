@@ -152,7 +152,7 @@ A worker alone isn't enough, because it could still use the network and the site
 
 #### Dynamic resolution was removed
 
-**Decided by the maintainer and done, 2026-12-29:** see [item 7 of the UI refinements](ui-refinements.md#7-remove-dynamic-resolution). The effect drew at half or a quarter of the width and height while the view moved. The browser started with it on, because it draws on one thread. The comparison in the browser that was planned here is no longer needed.
+**Decided by the maintainer and done, 2026-12-29:** see [item 7 of the UI refinements](complete/ui-refinements.md#7-remove-dynamic-resolution). The effect drew at half or a quarter of the width and height while the view moved. The browser started with it on, because it draws on one thread. The comparison in the browser that was planned here is no longer needed.
 
 **Why** (read in code on 2026-12-28, not measured): it rarely started, and each change of resolution discarded all reusable lines, also when the view came to rest. The engine already adapts to the time it has by calculating the [most important lines](../algorithms.md#importance-order-in-frames-with-a-deadline) first. It wasn't a port of XaoS's interlace filter, which calculated every other line of each frame in turn.
 

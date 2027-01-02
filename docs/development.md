@@ -90,7 +90,7 @@ Start with a similar feature and follow it through the [module map](architecture
 
 ### Add a built-in formula
 
-1. Trace `Mandel3` in [the registry](../crates/xaos-core/src/fractal/builtin.rs) and [kernels](../crates/xaos-core/src/fractal/kernels). Add the ID to `FormulaId::ALL` and choose a stable short name, which saved scenes depend on. Implement scalar, four-lane and auxiliary evaluation.
+1. Trace `Mandel3` in [the registry](../crates/xaos-core/src/fractal/builtin.rs) and [kernels](../crates/xaos-core/src/fractal/kernels). Add the ID to `FormulaId::ALL` beside the others of its category, which the number keys step through, and choose a stable short name, which saved scenes depend on. Implement scalar, four-lane and auxiliary evaluation.
 2. Check symmetry, orbit tracing, Julia behavior and thumbnail rendering. Enable perturbation only with matching reference, delta and BLA support.
 3. Extend [fractal tests](../crates/xaos-core/src/fractal/tests) with independent reference points. Run `./dev test fractal::tests`, then open the formula in the gallery and round-trip a saved scene.
 4. Add its equation and capability row to the [formula reference](formulas.md), and update the formula count wherever it appears.
@@ -105,16 +105,17 @@ Start with a similar feature and follow it through the [module map](architecture
 ### Add a filter
 
 1. Trace `Emboss` through [filters/mod.rs](../crates/xaos-core/src/filters/mod.rs). Decide whether it reads fractal samples (`apply_samples`) or finished pixels (the arms of `apply_image_stage`). Add its `FilterId`, configuration and place in the pipeline order.
-2. Store it in scenes and URLs, and add the Effects controls, command and script name.
+2. Store it in scenes and URLs, and add the controls in the `Filters` tab, command and script name.
 3. Add it to [tiled.rs](../crates/xaos-headless/src/export/tiled.rs) separately, because export applies filters to tiles itself. A filter that reads neighbors needs enough halo. One that depends on position needs absolute coordinates. One that spans rows or columns needs its own strip layout.
 4. Run `./dev test filters` and the export tests. Extend the tests that compare different tile sizes.
 
 ### Add a command and shortcut
 
-1. Trace `ToggleGrid` through [commands.rs](../crates/xaos-gui/src/commands.rs). Add a `Command`, register its ID, label key and shortcut in `with_defaults`, and check `all_builtin` and `with_browser_defaults`. The browser inherits commands unless explicitly excluded.
-2. Dispatch session changes through `SessionController`. Handle UI-only work via `UiEffect` in [app.rs](../crates/xaos-gui/src/gui/app.rs).
-3. Avoid plain Cmd/Ctrl+C, X and V, which egui turns into clipboard events before the GUI sees a key press. With Shift they arrive as keys, but `pressed_keys` ignores C and V while a text field has the focus.
-4. Run `./dev test commands::tests` and `./dev test i18n`. Verify menu, palette and shortcut behavior, including while typing. Update the [controls](user-guide.md#interactive-controls).
+1. Trace `ToggleGrid` through [commands.rs](../crates/xaos-gui/src/commands.rs). Add a `Command`, register its ID, label key and shortcut in `for_platform`, and add it to `all_builtin`. The browser has every command that `register_available` doesn't exclude. If a script should block it, add it to `is_blocked_by_script`.
+2. To show it in a menu, add its ID to `menus` in [menu_layout.rs](../crates/xaos-gui/src/menu_layout.rs), for each platform that differs. A switch also needs its state in `item_state`, or it gets no checkmark.
+3. Dispatch session changes through `SessionController`. Handle UI-only work via `UiEffect` in [app.rs](../crates/xaos-gui/src/gui/app.rs).
+4. Avoid plain Cmd/Ctrl+C, X and V, which egui turns into clipboard events before the GUI sees a key press. With Shift they arrive as keys, but `pressed_keys` ignores C and V while a text field has the focus.
+5. Run `./dev test commands::tests`, `./dev test menu_layout` and `./dev test i18n`. Verify menu, palette and shortcut behavior, including while typing. Update the [controls](user-guide.md#interactive-controls).
 
 ### Add interface text or a locale
 
@@ -239,6 +240,7 @@ These have each looked like a slowdown of 4–40% and turned out to be noise or 
 - **Icon:** `./dev icon "path/to/saved.xaos"` renders both sizes, then replaces the bundled scene and PNGs. `./dev icon` alone regenerates them from the bundled scene. Check the 1024×1024 square and the padded transparent version, then rebuild the desktop binary.
 - **Examples:** the positions in `assets/examples/` are ordinary files now. They match what the [importer](../crates/xaos-core/src/xaos_files/mod.rs) makes of XaoS's `.xpf` files. To add one, run `./dev cli convert FILE.xpf -o FILE.xaos`, add a `meta` title and author, and list it in `bundled_assets.rs`.
 - **Locales:** Never run `python3 tools/import_xaos_i18n.py` against the live `locales/` folder. It cuts `en-US/main.ftl` down to an old subset and restores keys that the tests reject. Import into a disposable folder and merge by hand.
+- **Icon font:** `crates/xaos-gui/assets/fonts/MaterialSymbols-subset.ttf` has only the icons listed in [icons.rs](../crates/xaos-gui/src/gui/icons.rs). To add one, find its code in the `.codepoints` file [beside Google's font](https://github.com/google/material-design-icons/tree/master/variablefont), add it to `icons.rs`, and run `python3 tools/subset_icons.py` with the path of `MaterialSymbolsRounded[FILL,GRAD,opsz,wght].ttf`. It needs `fontTools`, best installed in a virtual environment. `the_font_has_every_icon` fails if the font wasn't made again.
 - **Credits:** `./dev credits` copies the list of contributors from upstream and keeps the local introduction. Review the change to [CREDITS.md](../CREDITS.md).
 
 The importers read an optional upstream checkout at `XaoS/`, which Git ignores and nothing else needs. Treat it as read-only, and record its revision with `git -C XaoS rev-parse HEAD`. They overwrite files, so start with clean destination paths, then review counts, deletions and hand-made differences before staging.

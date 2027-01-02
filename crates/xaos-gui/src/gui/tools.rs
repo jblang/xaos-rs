@@ -27,8 +27,10 @@ use egui::{
 };
 use xaos_core::nav::{SessionController, ZoomBoxCommit};
 use xaos_core::viewport::Viewport;
+use xaos_headless::i18n::Localizer;
 
 use crate::gui::registry::CanvasOverlayContext;
+use crate::gui::theme::{surface_fill, CONTROL_SIZE};
 
 /// How long the zoom goes on after the last notch of a mouse wheel, as in XaoS. It bridges the
 /// pauses between turns of the wheel, so that they add up to one smooth zoom.
@@ -217,7 +219,8 @@ pub struct ToolStepResult {
     pub moved: bool,
     pub interactive: bool,
     pub auto_zoom_finished: bool,
-    pub toast: Option<String>,
+    /// Whether the picture was zoomed to the zoom box.
+    pub zoom_box_used: bool,
 }
 
 /// What the held mouse buttons do to the picture.
@@ -437,7 +440,7 @@ impl CanvasTools {
             self.held_action = CanvasAction::new(
                 primary_down && !reserve_primary_click,
                 secondary_down,
-                session.state().navigation.left_drag_pan,
+                session.navigation().left_drag_pan,
                 keys,
             );
         }
@@ -496,7 +499,7 @@ impl CanvasTools {
                     session.commit_zoom_box(commit);
                     session.end_gesture();
                     out.moved = true;
-                    out.toast = Some("Zoomed to selection".to_string());
+                    out.zoom_box_used = true;
                 }
             }
             self.zoom_in_held = false;
@@ -671,7 +674,7 @@ impl CanvasTools {
             }
             self.scroll_gesture_timer = 0.35;
             self.wheel_focus = focus_px.filter(|_| scroll.wheel != 0.0);
-            if scroll.wheel != 0.0 && session.state().navigation.wheel_follow {
+            if scroll.wheel != 0.0 && session.navigation().wheel_follow {
                 self.wheel_zoom = None;
                 let notches = scroll.wheel as f64;
                 // Turning back must not wait for the rest of the other direction.
@@ -690,7 +693,9 @@ impl CanvasTools {
                 self.wheel_zoom = None;
                 self.wheel_rest = 0.0;
                 let anchor = focus_px.unwrap_or((fb_w as f64 * 0.5, fb_h as f64 * 0.5));
-                let scale = (0.9985_f64).powf(scroll.trackpad as f64);
+                // The UI scale makes the points larger, but the fingers move as far.
+                let moved = scroll.trackpad * ctx.zoom_factor();
+                let scale = (0.9985_f64).powf(moved as f64);
                 session.zoom_scroll(anchor, fb_w, fb_h, scale);
                 out.moved = true;
                 out.interactive = true;
@@ -704,7 +709,7 @@ impl CanvasTools {
             }
             self.wheel_rest -= notches;
             let anchor = self.wheel_focus.unwrap_or((fb_w as f64 * 0.5, fb_h as f64 * 0.5));
-            let scale = (1.0 - session.state().navigation.wheel_step).powf(notches);
+            let scale = (1.0 - session.navigation().wheel_step).powf(notches);
             session.zoom_scroll(anchor, fb_w, fb_h, scale);
             out.moved = true;
             out.interactive = true;
@@ -782,7 +787,13 @@ impl CanvasTools {
     }
 
     /// Paints active tool overlays (rotatable Zoom Box and rotation angle badge).
-    pub fn paint(&self, painter: &egui::Painter, rect: Rect, session: &SessionController) {
+    pub fn paint(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        session: &SessionController,
+        localizer: &Localizer,
+    ) {
         let aspect = (rect.width() / rect.height().max(1.0)).max(1e-4);
 
         if let Some(zb) = &self.zoom_box {
@@ -837,13 +848,15 @@ impl CanvasTools {
                 // Floating ratio / angle / hint badge.
                 let zoom_ratio = rect.width() / (2.0 * zb.half_width).max(1.0);
                 let deg = zb.angle_rad.to_degrees();
-                let label = format!(
-                    "{zoom_ratio:.2}×  ·  {deg:+.1}°  ·  Enter / Double-click to zoom  ·  Esc to cancel"
+                let hint = localizer.text_or(
+                    "zoom-box-hint",
+                    "Enter / Double-click to zoom · Esc to cancel",
                 );
+                let label = format!("{zoom_ratio:.2}× · {deg:+.1}° · {hint}");
                 let galley = painter.layout_no_wrap(
                     label,
-                    FontId::monospace(11.0),
-                    Color32::from_rgb(242, 245, 250),
+                    FontId::monospace(CONTROL_SIZE),
+                    Color32::WHITE,
                 );
                 let pad = Vec2::new(10.0, 5.0);
                 let size = galley.size() + pad * 2.0;
@@ -857,7 +870,7 @@ impl CanvasTools {
                 painter.rect_filled(
                     badge_rect,
                     CornerRadius::same(8),
-                    Color32::from_rgba_unmultiplied(16, 18, 24, 215),
+                    surface_fill(painter.ctx(), Color32::from_rgb(16, 18, 24)),
                 );
                 painter.rect_stroke(
                     badge_rect,
@@ -871,14 +884,14 @@ impl CanvasTools {
 
         if self.rotating_last_angle.is_some() {
             let deg = session.state().angle_rad.to_degrees();
-            let text = format!("Angle: {deg:+.1}°");
-            let galley = painter.layout_no_wrap(text, FontId::monospace(12.5), Color32::WHITE);
+            let text = format!("{}: {deg:+.1}°", localizer.text_or("effects-angle", "Angle"));
+            let galley = painter.layout_no_wrap(text, FontId::monospace(CONTROL_SIZE), Color32::WHITE);
             let pad = Vec2::new(12.0, 6.0);
             let pill = Rect::from_center_size(rect.center(), galley.size() + pad * 2.0);
             painter.rect_filled(
                 pill,
                 CornerRadius::same(10),
-                Color32::from_rgba_unmultiplied(16, 18, 24, 215),
+                surface_fill(painter.ctx(), Color32::from_rgb(16, 18, 24)),
             );
             painter.galley(pill.min + pad, galley, Color32::WHITE);
         }

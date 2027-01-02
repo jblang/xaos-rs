@@ -24,7 +24,9 @@ use xaos_core::nav::{
     SessionController, MAX_ITERATION_LIMIT, MAX_ITER_MULTIPLIER, MIN_ITER_MULTIPLIER,
 };
 
-use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
+use super::anchor;
+use crate::gui::icons::{self, IconButton};
+use crate::gui::registry::{InspectorPart, InspectorSection, InspectorTab, InspectorUiContext};
 
 /// The limit of the picture on the screen, which the renderer may have raised.
 fn shown_limit(session: &SessionController) -> u32 {
@@ -74,12 +76,12 @@ impl InspectorSection for CalcInspectorSection {
         let calc = session.state().calculation;
         let stats = session.last_stats();
 
-        ui.heading(loc.text_or("inspector-section-calc-quality", "Calculation & Precision"));
-        ui.add_space(4.0);
-        ui.label(RichText::new(loc.text_or("calc-iterations", "Iterations")).strong());
+        let heading =
+            ui.heading(loc.text_or("calc-iterations", "Iterations"));
+        anchor::mark_part(ui, InspectorPart::Iterations, &heading);
 
         let is_manual = calc.manual_max_iterations.is_some();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let auto = egui::Button::selectable(
                 !is_manual,
                 loc.text_or("calc-auto-adaptive", "Auto (Adaptive)"),
@@ -131,7 +133,7 @@ impl InspectorSection for CalcInspectorSection {
                 .color(ui.visuals().weak_text_color()),
             );
             let mut mult = session.state().calculation.iter_multiplier;
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(loc.text_or("calc-iteration-bias", "Iteration Bias"));
                 if ui.small_button("1×").clicked() {
                     mult = 1.0;
@@ -152,14 +154,13 @@ impl InspectorSection for CalcInspectorSection {
 
         ui.add_space(8.0);
         ui.separator();
-        ui.label(
-            RichText::new(loc.text_or("calc-escape-heading", "Escape & Acceleration")).strong(),
-        );
+        ui.heading(loc.text_or("calc-escape-heading", "Escape & Acceleration"));
         ui.add_space(4.0);
 
         let mut bailout = session.state().calculation.bailout_radius_sq;
-        ui.horizontal(|ui| {
-            ui.label(loc.text_or("calc-bailout", "Bailout²"));
+        ui.horizontal_wrapped(|ui| {
+            let label = ui.label(loc.text_or("calc-bailout", "Bailout²"));
+            anchor::mark_part(ui, InspectorPart::Bailout, &label);
             for preset in [4.0, 256.0, 1024.0] {
                 if ui.small_button(format!("{preset:.0}")).clicked() {
                     bailout = preset;
@@ -175,24 +176,22 @@ impl InspectorSection for CalcInspectorSection {
         }
 
         let mut periodicity = session.state().calculation.use_periodicity;
-        if ui
-            .checkbox(
-                &mut periodicity,
-                loc.text_or("calc-periodicity", "Periodicity Checking"),
-            )
-            .changed()
-        {
+        let switch = ui.checkbox(
+            &mut periodicity,
+            loc.text_or("calc-periodicity", "Periodicity Checking"),
+        );
+        anchor::mark_part(ui, InspectorPart::Periodicity, &switch);
+        if switch.changed() {
             session.set_use_periodicity(periodicity);
         }
 
         let mut adaptive_guess = session.state().calculation.adaptive_solid_guess;
-        if ui
-            .checkbox(
-                &mut adaptive_guess,
-                loc.text_or("calc-adaptive-guess", "Adaptive Solid Guessing"),
-            )
-            .changed()
-        {
+        let switch = ui.checkbox(
+            &mut adaptive_guess,
+            loc.text_or("calc-adaptive-guess", "Adaptive Solid Guessing"),
+        );
+        anchor::mark_part(ui, InspectorPart::SolidGuessing, &switch);
+        if switch.changed() {
             session.set_adaptive_solid_guess(adaptive_guess);
         }
 
@@ -217,10 +216,7 @@ impl InspectorSection for CalcInspectorSection {
 
         ui.add_space(8.0);
         ui.separator();
-        ui.label(
-            RichText::new(loc.text_or("calc-perturbation-heading", "Perturbation & Telemetry"))
-                .strong(),
-        );
+        ui.heading(loc.text_or("calc-perturbation-heading", "Perturbation & Telemetry"));
         ui.add_space(4.0);
 
         let mut force_pert = session.state().calculation.force_perturbation;
@@ -235,20 +231,21 @@ impl InspectorSection for CalcInspectorSection {
         }
 
         ui.add_space(4.0);
-        Grid::new("calc_telemetry_grid")
+        // A table of its own for each language, or the widths of the last language would make the
+        // Inspector wider when the language changes.
+        Grid::new(("calc_telemetry_grid", loc.active_locale()))
             .num_columns(2)
             .spacing([12.0, 4.0])
             .striped(true)
             .show(ui, |ui| {
                 ui.label(loc.text_or("calc-engine", "Engine"));
-                ui.label(
-                    RichText::new(if stats.used_perturbation {
-                        loc.text_or("calc-engine-pert", "PERT (arbitrary)")
-                    } else {
-                        loc.text_or("calc-engine-simd", "f64 (4-wide SIMD)")
-                    })
-                    .monospace(),
-                );
+                let engine = RichText::new(if stats.used_perturbation {
+                    loc.text_or("calc-engine-pert", "PERT (arbitrary)")
+                } else {
+                    loc.text_or("calc-engine-simd", "f64 (4-wide SIMD)")
+                });
+                // Too long for the column in some languages.
+                ui.add(egui::Label::new(engine.monospace()).wrap());
                 ui.end_row();
 
                 if stats.used_perturbation {
@@ -278,7 +275,10 @@ impl InspectorSection for CalcInspectorSection {
 
         ui.add_space(8.0);
         if ui
-            .button(loc.text_or("calc-force-recalculate", "Force Recalculate"))
+            .add(IconButton::new(
+                icons::REFRESH,
+                loc.text_or("calc-force-recalculate", "Force Recalculate"),
+            ))
             .clicked()
         {
             session.force_recalculate();

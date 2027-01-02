@@ -4,11 +4,40 @@ Features on `main`, newest first, grouped by the day they arrived. xaos-rs has n
 
 Each entry describes the feature as it works today. Where a later change reshaped an earlier one, the entry sits at the date the feature first appeared. Work on unmerged branches is not listed. See the [roadmap](docs/plans/README.md) for what is planned and the [user guide](docs/user-guide.md) for how to use what is here.
 
+## 2027-01-01
+
+- **Default views of the complex planes:** each plane starts with a view that fits the fractal. Choosing a plane or a formula and resetting the view use it.
+- **Previews show what you get:** those of formulas, planes and coloring modes use the current settings, such as the filters, the plane and the coloring, and change only what choosing them changes.
+- **Video:** `ffmpeg` may also be in the same folder as xaos-rs. If there is one, the `Render` tab encodes an MP4 by default.
+
+## 2026-12-31
+
+- **Translations:** messages, the undo history, the Render tab, the status overlay and hints on the picture appear in the chosen language instead of English.
+- **Mistakes in coordinates and links:** the message names the wrong value, also in the other languages.
+
+## 2026-12-30
+
+- **Icons:** the Inspector tabs, the HUD and common buttons have icons, which look the same on every system. The pause button is no longer an empty box.
+- **Previews of planes and coloring modes:** the menus of the `C`, `I` and `N` keys show the active formula with each choice, in the current palette. The formula gallery uses the current palette too.
+- **Number keys:** each one steps through the formulas of a category, such as `1` for the powers of the Mandelbrot set and `0` for your own. Shift with a letter no longer chooses a formula.
+- **Formula gallery:** it opens in the middle of the window with `F`. It is sorted by the same categories. The Inspector has a list instead of a gallery, with a star after your own formulas and a **Browse** button that opens the previews.
+- **Examples:** they open in the middle of the window with `Shift+X` and are no longer a tab of the Inspector.
+- **Text:** the text of the GUI is white, or black in the light theme, instead of gray. Notes are light gray. There are three sizes now: 16 points for headings, 14 for controls and 12 for notes, before the UI scale.
+- **History:** it has its own tab in the Inspector, with `Cmd/Ctrl+6`, instead of a section below the position. **Show previews** shows a picture of each step.
+- **Saving formulas:** the name, **Save** and a new delete button are right below the formula list. The same name overwrites a formula, and a new one adds a copy.
+- **One list for coloring modes:** the outside and the inside each have a single list with the palette and the true-color modes, which have a star. Choosing a palette mode switches true color off. The menus of `C` and `I` can show all modes or only one kind.
+
 ## 2026-12-29
 
+- **Menus like on other programs:** they follow the habits of macOS, Windows and Linux, have checkmarks and disabled items, and bring back what XaoS had, such as **New**, **Open Random Example** and menus for fractals, colors, calculation and filters. Many items open the Inspector at the right setting. See the [menus](docs/user-guide.md#menus).
+- **Settings tab:** replaces the preferences dialog and saves every change at once. Links, bookmarks and undo no longer change settings.
+- **Number keys choose formulas,** as in XaoS, and clicking the active formula goes back to its start view.
+- **Help menu:** opens the user guide, the FAQ and the project on GitHub.
+- **Messages at the limits of a zoom:** one at its end, and one where a formula turns blocky.
+- **Filters:** the new name of the `Effects` tab, as in XaoS.
 - **Zooming responds at once:** a new zoom interrupts redrawing and antialiasing, and slow or deep views appear coarse first and sharpen from the cursor outward. Pictures at rest are always completed.
-- **Steady zooms:** pictures come at an even rate, even in slow places. Preferences limit the frame rate and keep the processor awake during a zoom.
-- **Mouse wheel:** zooms smoothly, as in the original XaoS. A preference makes the zoom follow the wheel instead.
+- **Steady zooms:** pictures come at an even rate, even in slow places. Settings limit the frame rate and keep the processor awake during a zoom.
+- **Mouse wheel:** zooms smoothly, as in the original XaoS. A setting makes the zoom follow the wheel instead.
 - **Mouse buttons:** left and right together pan, Ctrl zooms the other way and Cmd pans on a Mac. Keys switch between them during a hold.
 - **Automatic iteration limit:** found from the picture, so fewer details are missing. Colorings that depend on the limit fix it.
 - **Undo:** takes back a zoom together with what it coasts, in one step.

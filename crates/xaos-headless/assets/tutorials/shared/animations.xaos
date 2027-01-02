@@ -120,7 +120,7 @@ await sleep(1);
 
 overlay.hideFractal();
 await overlay.showCaption(
-  "XaoS also comes with\nmany example positions, which you\ncan open from the Examples tab.",
+  "XaoS also comes with\nmany example positions, which you\ncan open from the File menu.",
   { position: "center" }
 );
 await overlay.showCaption(

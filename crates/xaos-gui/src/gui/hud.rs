@@ -29,7 +29,9 @@ use egui::{
 use xaos_core::nav::SessionController;
 use xaos_core::palette::TrueColorPalette;
 
+use crate::gui::icons;
 use crate::gui::registry::InspectorTab;
+use crate::gui::theme::{surface_fill, CONTROL_HEIGHT, CONTROL_SIZE};
 use crate::gui::tools::CanvasAction;
 use xaos_headless::i18n::Localizer;
 
@@ -39,6 +41,7 @@ pub enum HudAction {
     FocusTab(InspectorTab),
     CancelAutoZoom,
     StopAutopilot,
+    ToggleStatus,
 }
 
 /// Formats zoom magnification cleanly (`1.00×`..`999.99×`, then scientific notation).
@@ -70,18 +73,33 @@ pub fn sample_palette_swatch(palette: &TrueColorPalette, steps: usize) -> Vec<Co
         .collect()
 }
 
-fn hud_chip(ui: &mut egui::Ui, label: &str, tooltip: &str, accent: Option<Color32>) -> bool {
-    let text_color = accent.unwrap_or_else(|| Color32::from_rgb(232, 236, 244));
-    let rich = RichText::new(label)
-        .monospace()
-        .size(11.5)
-        .color(text_color);
-    let button = egui::Button::new(rich)
+/// Text of the HUD.
+fn hud_text(text: &str, color: Color32) -> RichText {
+    RichText::new(text).monospace().size(CONTROL_SIZE).color(color)
+}
+
+/// A chip with an icon before its label, and with a cross after it if a click ends something.
+fn hud_chip(
+    ui: &mut egui::Ui,
+    icon: &str,
+    label: &str,
+    tooltip: &str,
+    accent: Option<Color32>,
+    closes: bool,
+) -> bool {
+    let text_color = accent.unwrap_or(Color32::WHITE);
+    let mut atoms = egui::Atoms::new((hud_text(icon, text_color), hud_text(label, text_color)));
+    if closes {
+        atoms.push_right(hud_text(icons::CLOSE, text_color));
+    }
+    let button = egui::Button::new(atoms)
+        .gap(4.0)
         .fill(Color32::TRANSPARENT)
-        .stroke(Stroke::NONE)
         .corner_radius(CornerRadius::same(8))
-        .min_size(Vec2::new(0.0, 20.0));
+        .min_size(Vec2::new(0.0, CONTROL_HEIGHT));
     let resp = ui.add(button).on_hover_text(tooltip);
+    // Screen readers get the label without the icons.
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     if resp.hovered() {
         ui.painter().rect_filled(
             resp.rect,
@@ -104,10 +122,10 @@ fn palette_chip(
     let gap = 5.0_f32;
     let text_galley = ui.painter().layout_no_wrap(
         name.to_string(),
-        FontId::monospace(11.5),
-        Color32::from_rgb(232, 236, 244),
+        FontId::monospace(CONTROL_SIZE),
+        Color32::WHITE,
     );
-    let desired = Vec2::new(swatch_w + gap + text_galley.size().x + 12.0, 20.0);
+    let desired = Vec2::new(swatch_w + gap + text_galley.size().x + 12.0, CONTROL_HEIGHT);
     let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
     let resp = resp.on_hover_text(tooltip);
 
@@ -146,7 +164,7 @@ fn palette_chip(
         rect.center().y - text_galley.size().y * 0.5,
     );
     ui.painter()
-        .galley(text_pos, text_galley, Color32::from_rgb(232, 236, 244));
+        .galley(text_pos, text_galley, Color32::WHITE);
 
     resp.clicked()
 }
@@ -158,6 +176,15 @@ fn chip_divider(ui: &mut egui::Ui) {
         CornerRadius::ZERO,
         Color32::from_rgba_unmultiplied(255, 255, 255, 36),
     );
+}
+
+fn hud_id() -> Id {
+    Id::unique("telemetry_hud_pill")
+}
+
+/// Where the HUD was when it was last drawn.
+pub fn telemetry_hud_rect(ctx: &egui::Context) -> Option<Rect> {
+    ctx.memory(|memory| memory.area_rect(hud_id()))
 }
 
 /// Shows the floating clickable Telemetry HUD pill anchored at the bottom-left of `canvas_rect`.
@@ -203,7 +230,7 @@ pub fn show_telemetry_hud(
     let anchor_pos = Pos2::new(canvas_rect.min.x + 14.0, canvas_rect.max.y - 44.0);
 
     let frame = Frame::NONE
-        .fill(Color32::from_rgba_unmultiplied(16, 18, 24, 210))
+        .fill(surface_fill(ctx, Color32::from_rgb(16, 18, 24)))
         .stroke(Stroke::new(
             1.0_f32,
             Color32::from_rgba_unmultiplied(255, 255, 255, 34),
@@ -211,7 +238,7 @@ pub fn show_telemetry_hud(
         .corner_radius(CornerRadius::same(14))
         .inner_margin(Margin::symmetric(8, 4));
 
-    Area::new(Id::unique("telemetry_hud_pill"))
+    Area::new(hud_id())
         .order(Order::Foreground)
         .fixed_pos(anchor_pos)
         .constrain_to(canvas_rect.shrink(6.0))
@@ -219,6 +246,11 @@ pub fn show_telemetry_hud(
             frame.show(ui, |ui| {
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
+                    // Not with `Button::stroke`, which would make the chips narrower under the mouse.
+                    let widgets = &mut ui.visuals_mut().widgets;
+                    for state in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
+                        state.bg_stroke = Stroke::NONE;
+                    }
 
                     let formula = &session.state().formula;
                     let mut formula_label = if *formula == xaos_core::fractal::FormulaId::Mandel {
@@ -240,7 +272,7 @@ pub fn show_telemetry_hud(
                         "hud-tooltip-formula",
                         "Open Fractal tab (formula & plane)",
                     );
-                    if hud_chip(ui, &formula_label, &formula_tip, None) {
+                    if hud_chip(ui, icons::FRACTAL, &formula_label, &formula_tip, None, false) {
                         action = Some(HudAction::FocusTab(InspectorTab::Fractal));
                     }
                     chip_divider(ui);
@@ -256,7 +288,7 @@ pub fn show_telemetry_hud(
                         "hud-tooltip-zoom",
                         "Open Position tab (magnification)",
                     );
-                    if hud_chip(ui, &zoom_label, &zoom_tip, None) {
+                    if hud_chip(ui, icons::ZOOM_IN, &zoom_label, &zoom_tip, None, false) {
                         action = Some(HudAction::FocusTab(InspectorTab::Position));
                     }
                     chip_divider(ui);
@@ -264,50 +296,65 @@ pub fn show_telemetry_hud(
                         "hud-tooltip-iter",
                         "Open Calculation tab (max iterations)",
                     );
-                    if hud_chip(ui, &iter_label, &iter_tip, None) {
+                    if hud_chip(ui, icons::ITERATIONS, &iter_label, &iter_tip, None, false) {
                         action = Some(HudAction::FocusTab(InspectorTab::Calculation));
                     }
                     chip_divider(ui);
-                    let perf_tip = localizer.text_or(
-                        "hud-tooltip-perf",
-                        "Open Calculation tab (render timing)",
-                    );
-                    if hud_chip(ui, &perf_label, &perf_tip, None) {
-                        action = Some(HudAction::FocusTab(InspectorTab::Calculation));
+                    let perf_tip = localizer
+                        .text_or("cmd-view-toggle-status", "Toggle Status Overlay")
+                        + " (/)";
+                    if hud_chip(ui, icons::SPEED, &perf_label, &perf_tip, None, false) {
+                        action = Some(HudAction::ToggleStatus);
                     }
                     chip_divider(ui);
                     let engine_tip = localizer.text_or(
                         "hud-tooltip-engine",
                         "Open Calculation tab (precision engine)",
                     );
-                    if hud_chip(ui, &engine_label, &engine_tip, engine_accent) {
+                    let meaning = if stats.used_perturbation {
+                        localizer.text_or(
+                            "hud-engine-pert",
+                            "PERT: perturbation. One point is calculated with as many digits as needed, and all others as differences from it.",
+                        )
+                    } else {
+                        localizer.text_or(
+                            "hud-engine-f64",
+                            "f64: ordinary numbers with about 16 digits. They are fastest and enough up to a magnification of about 1e13.",
+                        )
+                    };
+                    let engine_tip = format!("{meaning}\n{engine_tip}");
+                    if hud_chip(ui, icons::ENGINE, &engine_label, &engine_tip, engine_accent, false) {
                         action = Some(HudAction::FocusTab(InspectorTab::Calculation));
                     }
                     if session.autopilot_enabled() {
                         chip_divider(ui);
-                        let ap_label = localizer.text_or("hud-chip-autopilot", "AUTOPILOT ×");
+                        let ap_label = localizer.text_or("hud-chip-autopilot", "AUTOPILOT");
                         let ap_tip = localizer.text_or("hud-autopilot-stop", "Stop autopilot (a)");
                         if hud_chip(
                             ui,
+                            icons::AUTOPILOT,
                             &ap_label,
                             &ap_tip,
                             Some(Color32::from_rgb(130, 230, 175)),
+                            true,
                         ) {
                             action = Some(HudAction::StopAutopilot);
                         }
                     }
                     if auto_active {
                         chip_divider(ui);
-                        let auto_label = localizer.text_or("hud-chip-auto", "AUTO ×");
+                        let auto_label = localizer.text_or("hud-chip-auto", "AUTO");
                         let auto_tip = localizer.text_or(
                             "hud-autozoom-cancel",
                             "Cancel auto-zoom (Space / Esc)",
                         );
                         if hud_chip(
                             ui,
+                            icons::CENTER,
                             &auto_label,
                             &auto_tip,
                             Some(Color32::from_rgb(255, 200, 110)),
+                            true,
                         ) {
                             action = Some(HudAction::CancelAutoZoom);
                         }
@@ -315,19 +362,17 @@ pub fn show_telemetry_hud(
                     // Last, so that the rest stays in place when it comes and goes.
                     if let Some(mouse) = mouse {
                         chip_divider(ui);
-                        let text = match mouse {
-                            CanvasAction::ZoomIn => localizer.text_or("hud-mouse-zoom-in", "Zoom in"),
-                            CanvasAction::ZoomOut => localizer.text_or("hud-mouse-zoom-out", "Zoom out"),
-                            CanvasAction::Pan => localizer.text_or("hud-mouse-pan", "Pan"),
-                            CanvasAction::Rotate => localizer.text_or("hud-mouse-rotate", "Rotate"),
-                            CanvasAction::ZoomBox => localizer.text_or("hud-mouse-zoom-box", "Zoom box"),
+                        let (icon, text) = match mouse {
+                            CanvasAction::ZoomIn => (icons::ZOOM_IN, localizer.text_or("hud-mouse-zoom-in", "Zoom in")),
+                            CanvasAction::ZoomOut => (icons::ZOOM_OUT, localizer.text_or("hud-mouse-zoom-out", "Zoom out")),
+                            CanvasAction::Pan => (icons::PAN, localizer.text_or("hud-mouse-pan", "Pan")),
+                            CanvasAction::Rotate => (icons::ROTATE, localizer.text_or("hud-mouse-rotate", "Rotate")),
+                            CanvasAction::ZoomBox => (icons::ZOOM_BOX, localizer.text_or("hud-mouse-zoom-box", "Zoom box")),
                         };
-                        let text = RichText::new(text)
-                            .monospace()
-                            .size(11.5)
-                            .color(Color32::from_rgb(255, 225, 150));
+                        let color = Color32::from_rgb(255, 225, 150);
                         ui.add_space(4.0);
-                        ui.add(egui::Label::new(text).selectable(false));
+                        ui.add(egui::Label::new(hud_text(icon, color)).selectable(false));
+                        ui.add(egui::Label::new(hud_text(&text, color)).selectable(false));
                         ui.add_space(4.0);
                     }
                 });
@@ -350,10 +395,10 @@ pub fn paint_zen_hint(
     }
     let rem = until.duration_since(now).as_secs_f32();
     let alpha = (rem / 0.6).clamp(0.0, 1.0);
-    let bg = Color32::from_rgba_unmultiplied(18, 19, 24, (190.0 * alpha) as u8);
-    let fg = Color32::from_rgba_unmultiplied(235, 238, 245, (235.0 * alpha) as u8);
-    let text = localizer.text_or("ui-zen-hint", "Zen Mode — press Tab or F to restore UI");
-    let galley = painter.layout_no_wrap(text, FontId::proportional(13.0), fg);
+    let bg = surface_fill(painter.ctx(), Color32::from_rgb(18, 19, 24)).gamma_multiply(alpha);
+    let fg = Color32::from_white_alpha((255.0 * alpha) as u8);
+    let text = localizer.text_or("ui-zen-hint", "Zen Mode — press Tab to restore UI");
+    let galley = painter.layout_no_wrap(text, FontId::proportional(CONTROL_SIZE), fg);
     let pad = Vec2::new(14.0, 7.0);
     let pill_size = galley.size() + pad * 2.0;
     let pill_rect = Rect::from_center_size(
@@ -378,9 +423,9 @@ pub fn paint_status_toast(
     }
     let rem = until.duration_since(now).as_secs_f32();
     let alpha = (rem / 0.5).clamp(0.0, 1.0);
-    let bg = Color32::from_rgba_unmultiplied(22, 24, 30, (215.0 * alpha) as u8);
-    let fg = Color32::from_rgba_unmultiplied(240, 243, 250, (245.0 * alpha) as u8);
-    let galley = painter.layout_no_wrap(msg.to_string(), FontId::proportional(12.5), fg);
+    let bg = surface_fill(painter.ctx(), Color32::from_rgb(22, 24, 30)).gamma_multiply(alpha);
+    let fg = Color32::from_white_alpha((255.0 * alpha) as u8);
+    let galley = painter.layout_no_wrap(msg.to_string(), FontId::proportional(CONTROL_SIZE), fg);
     let pad = Vec2::new(12.0, 6.0);
     let pill_size = galley.size() + pad * 2.0;
     let pill_rect = Rect::from_center_size(
@@ -395,6 +440,95 @@ pub fn paint_status_toast(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_speed_chip_toggles_the_status() {
+        let ctx = egui::Context::default();
+        let _ = crate::gui::fonts::install_fallback_fonts(&ctx);
+        let session = SessionController::new();
+        let localizer = Localizer::for_locale("en-US");
+        let saved = SavedFormulas::default();
+        let mut time = 0.0;
+        let mut frame = |events: Vec<egui::Event>| {
+            // A longer press is no click.
+            time += 0.1;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 300.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut action = None;
+            let mut output = ctx.run_ui(input, |ui| {
+                let rect = ui.max_rect();
+                action = show_telemetry_hud(ui.ctx(), rect, &session, &localizer, &saved, None);
+            });
+            output.textures_delta.clear();
+            let icon = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == icons::SPEED => Some(text.pos),
+                _ => None,
+            });
+            (action, icon)
+        };
+        frame(vec![]);
+        let pos = frame(vec![]).1.unwrap() + Vec2::splat(4.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(vec![egui::Event::PointerMoved(pos)]);
+        assert_eq!(frame(vec![button(true)]).0, None);
+        assert_eq!(frame(vec![button(false)]).0, Some(HudAction::ToggleStatus));
+    }
+
+    #[test]
+    fn chips_stay_in_place_under_the_mouse() {
+        let ctx = egui::Context::default();
+        let _ = crate::gui::fonts::install_fallback_fonts(&ctx);
+        crate::gui::theme::apply_studio_theme(&ctx, crate::gui::theme::StudioTheme::default());
+        let session = SessionController::new();
+        let localizer = Localizer::for_locale("en-US");
+        let saved = SavedFormulas::default();
+        let mut time = 0.0;
+        // Where all texts are, with the mouse at `mouse`.
+        let mut places = |mouse: Pos2| {
+            let mut places = Vec::new();
+            for _ in 0..3 {
+                time += 1.0;
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 300.0))),
+                    time: Some(time),
+                    events: vec![egui::Event::PointerMoved(mouse)],
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    let rect = ui.max_rect();
+                    show_telemetry_hud(ui.ctx(), rect, &session, &localizer, &saved, None);
+                });
+                output.textures_delta.clear();
+                // Tooltips lie above the HUD.
+                places = output
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.pos.y > 256.0 => Some(text.pos),
+                        _ => None,
+                    })
+                    .collect();
+            }
+            places
+        };
+        let before = places(Pos2::new(600.0, 20.0));
+        let hud = telemetry_hud_rect(&ctx).expect("the HUD was drawn");
+        assert!(hud.min.y > 200.0 && hud.max.y < 300.0, "{hud:?}");
+        assert!(before.iter().all(|place| hud.contains(*place)), "{hud:?}");
+        assert!(before.len() >= 11, "{before:?}");
+        for place in &before {
+            assert_eq!(places(*place + Vec2::splat(3.0)), before);
+        }
+    }
 
     #[test]
     fn format_magnification_formats_shallow_and_deep_zooms() {

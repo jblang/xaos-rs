@@ -29,7 +29,7 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [18](#18-saved-formulas-freeze-the-examples) | Saved formulas freeze the examples | Design | Seen in the maintainer's preferences |
 | [19](#19-the-tiled-export-tests-repeat-their-setup) | The tiled-export tests repeat their setup | Cleanup | Read in code |
 | [20](#20-a-multi-byte-palette-colour-in-a-url-panics) | A multi-byte palette colour in a URL panics | Bug | Fixed 2026-12-25 |
-| [21](#21-loading-a-url-resets-the-navigation-preferences) | Loading a URL resets the navigation preferences | Bug | Read in code, not seen in the app |
+| [21](#21-loading-a-url-resets-the-navigation-preferences) | Loading a URL resets the navigation preferences | Bug | Fixed 2026-12-29 |
 | [22](#22-the-pointer-ignores-the-pseudo-3d-tilt) | The pointer ignores the pseudo-3D tilt | Difference from XaoS | Read in code, not seen in the app |
 | [23](#23-magnets-colors-depend-on-the-iteration-limit) | Magnet's colors depend on the iteration limit | Possible bug | Thumbnail seen by the maintainer, zoom read in code |
 | [24](#24-palette-files-of-xaos-gimp-and-fractint-dont-load) | Palette files of XaoS, GIMP and Fractint don't load | Missing format | XaoS's format tried and rejected |
@@ -48,6 +48,8 @@ Items can be done independently. The [roadmap priorities](README.md#priorities) 
 | [41](#41-most-gui-interaction-has-no-automated-test) | Most GUI interaction has no automated test | Missing tests | Counted |
 | [42](#42-the-right-wheel-speed-differs-between-computers) | The right wheel speed differs between computers | Decision | Tried by the maintainer, cause unknown |
 | [43](#43-the-zoom-refinements-need-a-review-and-a-short-check) | The zoom refinements need a review and a short check | Manual check | Automated tests only |
+| [44](#44-scripts-still-separate-palette-and-true-color-modes) | Scripts still separate palette and true-color modes | Cleanup | Read in code |
+| [45](#45-ideas-from-xaoss-wishlist) | Ideas from XaoS's wishlist | Ideas, undecided | Compared with the code |
 
 ## 1. Render-thread panics leave a frozen canvas
 
@@ -247,7 +249,7 @@ Two tests in [tiled.rs](../../crates/xaos-headless/src/export/tiled.rs) (lines 5
 
 **Seen in the [review of the zoom refinements](complete/zoom-refinements.md#code-review-before-merging), 2026-12-29:** turn on "Zoom follows the mouse wheel", zoom and undo. The preference is off again, while the settings file can still say that it is on. A test confirmed it.
 
-**Suggested fix:** move `NavigationSettings` out of `SessionState` into the controller. Preferences are never part of a scene. Then remove the workaround in `files.rs`.
+**Fixed 2026-12-29** with the [settings tab](complete/ui-refinements.md#3-settings-are-in-three-places): `SessionController` keeps `NavigationSettings` beside `SessionState`, and the workaround in `files.rs` is gone. `navigation_preferences_survive_undo_and_other_positions` covers undo, bookmarks, links and scenes.
 
 ## 22. The pointer ignores the pseudo-3D tilt
 
@@ -266,7 +268,7 @@ The core already has the port. `CoordMapping` in [filters/mod.rs](../../crates/x
 
 `Magnet` and `Magnet2` number the points that escape to infinity down from the limit: `max_iterations - steps - 1`, in `escapes_or_converges!` in [kernels/classic.rs](../../crates/xaos-core/src/fractal/kernels/classic.rs). XaoS does the same with `iter = maxiter - iter + 1`. So every escaping area changes its palette colors when the limit changes. Renders of the default view at 100, 200 and 1,000 iterations on 2026-12-25 had dark green, olive and blue-violet discs.
 
-- **Thumbnails (seen by the maintainer 2026-12-25):** the gallery draws them with 64 iterations, so the two Magnet cards don't match the picture they select, which uses 1,000. The maintainer decided against a special case for them.
+- **Thumbnails (seen by the maintainer 2026-12-25):** the gallery drew them with 64 iterations, so the two Magnet cards didn't match the picture they select. Since 2027-01-01 the previews use the settings of the session, so they have the same limit.
 - **Zooming (read in code, not seen):** the automatic limit rises with depth, and `update_max_iterations_smooth` keeps the pixels on screen with the count they have. Escaping areas could then change color or show two colors side by side. XaoS has a fixed limit, 1,000 by default, so it doesn't have the problem.
 
 **Suggested fix:**
@@ -382,7 +384,7 @@ The default speed test uses views of 800×600 pixels, and the full one adds two 
 
 `xaos-gui` has 64 tests, 15 of them for the render worker. Clicks, drags and most controls are checked by hand.
 
-**Suggested fix:** add a test with each fix or new control, as the [UI refinements](ui-refinements.md) ask, instead of catching up all at once. The number keys, the menus and the settings tab are good first candidates.
+**Suggested fix:** add a test with each fix or new control, as the [UI refinements](complete/ui-refinements.md) ask, instead of catching up all at once. The number keys, the menus and the settings tab have tests since 2026-12-29.
 
 ## 42. The right wheel speed differs between computers
 
@@ -419,3 +421,28 @@ With "Zoom follows the mouse wheel" on, the maintainer needs a different **Zoom 
 - On Windows, zoom with the wheel while "Zoom follows the mouse wheel" is off, and undo a whole zoom in one step. The maintainer finished testing on Windows, but whether that included these two isn't recorded.
 
 **Read:** the [five parts](complete/zoom-refinements.md#what-the-maintainer-reads-before-merging) picked for the maintainer, with the questions in the [learning plan](../learning-plan.md#reviewing-the-zoom-refinements). Parts 1 and 5 matter most.
+
+## 44. Scripts still separate palette and true-color modes
+
+*From the [UI refinements](complete/ui-refinements.md#9-previews-of-planes-and-coloring-modes), 2027-01-01.*
+
+**Problem:** the GUI has one list of coloring modes for each side. Scripts and scenes still have two settings for each, as in XaoS: `outside: "truecolor"` with `outsideTrueColor`, and the same for `inside`, in [scene.d.ts](../../types/scene.d.ts). The commands "Next Out Truecolor Mode" and "Next In Truecolor Mode" separate them too. The distinction only matters for importing files of XaoS. The maintainer wants them combined.
+
+**Decide first:** what happens to scripts and scenes that use the old settings. Suggestion: go on reading them, but write only the new ones, in saved scenes and recordings too.
+
+**Then:**
+
+1. Let `outside` and `inside` take the names of the true-color modes. Look for names that both kinds use.
+2. Combine the commands that step through the modes.
+3. Update the JavaScript declarations, the user guide and the bundled scenes, and test that old scenes and scripts look the same.
+
+## 45. Ideas from XaoS's wishlist
+
+*From the [UI refinements](complete/ui-refinements.md#ideas-from-xaoss-wishlist), where the rest of the wishlist is.* None of them has been decided. One that is chosen gets a plan of its own if it is large.
+
+| Idea | Now | What it would take |
+| --- | --- | --- |
+| Favorite palettes | Three presets, and files to save and load. A bookmark keeps a palette only together with its place | Keep named palettes beside the bookmarks and formulas in `UserConfig`, and show them under the presets. [Saved formulas](complete/user-formula-follow-ups.md) are the model. The best of these ideas, because a random palette that one likes is easily lost |
+| Shortcuts of one's own | Fixed in [commands.rs](../../crates/xaos-gui/src/commands.rs) | Every command has an ID, and the registry already refuses duplicates. Needs an editor, storage and a way back to the defaults. It could go into the [settings tab](complete/ui-refinements.md#3-settings-are-in-three-places) |
+| GIMP gradients (`.ggr`) | Not read. GIMP and Fractint palettes are [item 24](#24-palette-files-of-xaos-gimp-and-fractint-dont-load) | A gradient has stops, so it could fit the gradient editor better than a list of colors. Look up the format, and decide together with that loose end |
+| Animations from blocks, like Scratch or Blockly | Recording and JavaScript. A [timeline](log-polar-cinema-and-timeline.md#part-b-bidirectional-keyframe-dope-sheet--js-synchronizer) is planned | Blockly is a JavaScript library, so it fits a web page around the [canvas package](embeddable-canvas.md) and not `egui`. Interesting for schools, but large. Decide after the timeline |

@@ -210,7 +210,8 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | --- | --- |
 | [main.rs](../crates/xaos-gui/src/main.rs) | Reads the options and opens the window. |
 | [lib.rs](../crates/xaos-gui/src/lib.rs) | Library root, used by the browser and `render_icon`. |
-| [commands.rs](../crates/xaos-gui/src/commands.rs) | `Command`, `CommandSpec`, shortcut metadata, platform-specific command registries and dispatch. |
+| [commands.rs](../crates/xaos-gui/src/commands.rs) | `Command`, `CommandSpec`, shortcut metadata, the commands and shortcuts of each platform, and dispatch. |
+| [menu_layout.rs](../crates/xaos-gui/src/menu_layout.rs) | What each menu contains on each platform, and which items are checked or disabled. |
 
 #### GUI shell (`gui/`) and Inspector (`gui/inspector/`)
 
@@ -222,28 +223,34 @@ See [offline rendering and export](#offline-rendering-and-export) for the design
 | [gui/zoom_lag.rs](../crates/xaos-gui/src/gui/zoom_lag.rs) | Benchmark of the waits and coarse pictures of a zoom, for `./dev bench zoom`. Built only for tests. |
 | [gui/render_native.rs](../crates/xaos-gui/src/gui/render_native.rs) | Native render thread, coalescing mailbox, cancellation, refinement pacing, and buffer recycling. |
 | [gui/render_browser.rs](../crates/xaos-gui/src/gui/render_browser.rs) | Browser animation-frame scheduling with serial cooperative passes and automatic refinement. |
-| [gui/registry.rs](../crates/xaos-gui/src/gui/registry.rs) | `InspectorRegistry` (8 `InspectorTab`s), `OverlayRegistry` (`CanvasOverlay`), and `DropRegistry` (`DropHandler`). |
+| [gui/registry.rs](../crates/xaos-gui/src/gui/registry.rs) | `InspectorRegistry` (9 `InspectorTab`s, and the `InspectorPart`s that menu items open), `OverlayRegistry` (`CanvasOverlay`), and `DropRegistry` (`DropHandler`). |
 | [gui/tools.rs](../crates/xaos-gui/src/gui/tools.rs) | Canvas navigation: hold-to-zoom, pan, rotate and the zoom box. |
 | [gui/fonts.rs](../crates/xaos-gui/src/gui/fonts.rs) | Loads system fonts for scripts that `egui`'s own fonts don't cover. |
+| [gui/coloring.rs](../crates/xaos-gui/src/gui/coloring.rs) | The palette and true-color modes as one list for the outside and one for the inside. |
+| [gui/icons.rs](../crates/xaos-gui/src/gui/icons.rs) | The icons, their font, and the buttons and tabs that show them. |
 | [gui/frame_pace.rs](../crates/xaos-gui/src/gui/frame_pace.rs) | Even rate of new pictures and even steps of a zoom. |
 | [gui/hud.rs](../crates/xaos-gui/src/gui/hud.rs) | Telemetry HUD, Zen Mode hint and status messages. |
 | [gui/overlays.rs](../crates/xaos-gui/src/gui/overlays.rs) | `egui` painters for `OverlayScene`, plus the orbit inspector and Julia Explorer overlays and their state. |
-| [gui/menus.rs](../crates/xaos-gui/src/gui/menus.rs) | Native macOS menus, the egui menu bar on other platforms, and the Command Palette, all built from the command registry. |
+| [gui/menus.rs](../crates/xaos-gui/src/gui/menus.rs) | Native macOS menus, the egui menu bar on other platforms, and the Command Palette. |
 | [gui/js_console.rs](../crates/xaos-gui/src/gui/js_console.rs) | Interactive JavaScript REPL console backed by an isolated Boa context. |
-| [gui/prefs_dialog.rs](../crates/xaos-gui/src/gui/prefs_dialog.rs) | Preferences dialog: navigation, autopilot speed, HUD, grid, messages, theme and locale. |
+| [gui/depth_notice.rs](../crates/xaos-gui/src/gui/depth_notice.rs) | Decides when to say once that the zoom ends or that a formula turns blocky. |
+| [gui/inspector/settings.rs](../crates/xaos-gui/src/gui/inspector/settings.rs) | `Settings` tab, and when changes to it are saved. |
+| [gui/inspector/anchor.rs](../crates/xaos-gui/src/gui/inspector/anchor.rs) | Scrolls to a part of a tab that a menu item asked for and highlights it. |
 | [gui/theme.rs](../crates/xaos-gui/src/gui/theme.rs) | GUI color tokens, spacing, and typography styling. |
 | [gui/platform.rs](../crates/xaos-gui/src/gui/platform.rs) | File dialogs, clipboard and the macOS Dock icon. The browser versions report that these are unavailable. |
 | [gui/inspector/mod.rs](../crates/xaos-gui/src/gui/inspector/mod.rs) | Inspector panel host registering the built-in sections. The browser omits Export. |
 | [gui/inspector/view_section.rs](../crates/xaos-gui/src/gui/inspector/view_section.rs) | Coordinates, span, zoom, rotation, and viewport controls. |
-| [gui/inspector/formula_section.rs](../crates/xaos-gui/src/gui/inspector/formula_section.rs) | Formula selector, Parameter/Julia mode, plane transform, and `z0_offset`. |
+| [gui/inspector/formula_section.rs](../crates/xaos-gui/src/gui/inspector/formula_section.rs) | Formula list, user formula editor, Parameter/Julia mode, plane transform, and `z0_offset`. |
+| [gui/inspector/formula_gallery.rs](../crates/xaos-gui/src/gui/inspector/formula_gallery.rs) | Formula cards with their thumbnails, search and categories, shown by the popup menu for formulas. |
+| [gui/inspector/choice_row.rs](../crates/xaos-gui/src/gui/inspector/choice_row.rs) | Drop-down list with a button that opens the popup menu with previews. |
 | [gui/inspector/formula_editor.rs](../crates/xaos-gui/src/gui/inspector/formula_editor.rs) | Text fields for the active user formula, with underlined and translated errors. |
 | [gui/inspector/calc_section.rs](../crates/xaos-gui/src/gui/inspector/calc_section.rs) | Iteration limits, bailout, periodicity, solid guessing, forced perturbation, telemetry and recalculation. |
 | [gui/inspector/color_editor.rs](../crates/xaos-gui/src/gui/inspector/color_editor.rs) | Palette presets, procedural generators, gradient stop editor, cycling, `.pal`/`.toml` I/O, coloring modes. |
 | [gui/inspector/effects_stack.rs](../crates/xaos-gui/src/gui/inspector/effects_stack.rs) | All filter controls, including rotation and antialiasing. |
-| [gui/inspector/history_section.rs](../crates/xaos-gui/src/gui/inspector/history_section.rs) | Undo/redo history list in the Position tab. |
+| [gui/inspector/history_section.rs](../crates/xaos-gui/src/gui/inspector/history_section.rs) | Undo/redo history list in the History tab. |
 | [gui/inspector/bookmarks_section.rs](../crates/xaos-gui/src/gui/inspector/bookmarks_section.rs) | Saved-location thumbnail gallery, bookmark persistence, and position URL sharing. |
-| [gui/inspector/scene_gallery.rs](../crates/xaos-gui/src/gui/inspector/scene_gallery.rs) | Shared borderless cards, thumbnail cache and background thumbnail `RenderWorker` for Examples and Bookmarks. |
-| [gui/inspector/examples_section.rs](../crates/xaos-gui/src/gui/inspector/examples_section.rs) | Searchable gallery of bundled scenes. |
+| [gui/inspector/scene_gallery.rs](../crates/xaos-gui/src/gui/inspector/scene_gallery.rs) | The cards of all galleries, thumbnails of scenes from a background `RenderWorker`, and `ChoiceGallery`, which shows the active formula with each plane or coloring mode. |
+| [gui/inspector/example_gallery.rs](../crates/xaos-gui/src/gui/inspector/example_gallery.rs) | The bundled scenes in their popup menu, with a search. |
 | [gui/inspector/export_section.rs](../crates/xaos-gui/src/gui/inspector/export_section.rs) | JavaScript session recorder, script controls, and background offline image/animation export settings. |
 | [gui/inspector/export_crop.rs](../crates/xaos-gui/src/gui/inspector/export_crop.rs) | Previews export framing on the GUI canvas. |
 
@@ -395,9 +402,9 @@ A picture that is slightly late waits for the next refresh of the display. If th
 - The higher rate returns after 3 s in which its time would have sufficed. A new zoom starts at the higher rate at once if there was room.
 - Showing a large picture can take longer than one refresh, which the render thread can't see. If the interface takes longer than a picture should stay more than about a quarter of the time, `StepClock` reports it, and each picture stays for one refresh more. The higher rate returns only in a zoom that starts at least a minute later, or after the size of the picture changes.
 - A picture that is ready early waits until the last one has stayed for as many refreshes as it should. Otherwise frames that take about as long as a refresh would appear after one or two of them at random.
-- The preference **Zoom frame rate** (`zoom_refreshes`) sets for how many refreshes each picture stays at least, from 1 to 4. The rate can still fall below that in hard places, but never rises above it. A change takes effect with the next step of a zoom.
-- With the preference **Keep the processor awake while zooming** (`stay_awake`) and at least 4 threads, the render thread doesn't sleep between the frames of a zoom, until 60 ms after its last step or a little longer than the next one takes. Otherwise some processors take the pauses as a reason to lower their clock. It is on by default on Linux only.
-- Both preferences describe the computer and not the picture. So they are only in `UserConfig`, not in scenes, links or undo. The browser has neither.
+- The setting **Zoom frame rate** (`zoom_refreshes`) sets for how many refreshes each picture stays at least, from 1 to 4. The rate can still fall below that in hard places, but never rises above it. A change takes effect with the next step of a zoom.
+- With the setting **Keep the processor awake while zooming** (`stay_awake`) and at least 4 threads, the render thread doesn't sleep between the frames of a zoom, until 60 ms after its last step or a little longer than the next one takes. Otherwise some processors take the pauses as a reason to lower their clock. It is on by default on Linux only.
+- Both settings describe the computer and not the picture. So they are only in `UserConfig`, not in scenes, links or undo. The browser has neither.
 - Only a moving view waits for its turn. Color cycling at rest takes a step at each refresh and keeps its speed when frames are late.
 - After a change to a display with a lower refresh rate, pictures stay for fewer refreshes, so that none stays for more than about 50 ms.
 - Frames that go on with an unfinished picture at rest don't count. They calculate for up to 50 ms (`CONTINUED_SLICE`), because showing a large picture leaves most threads idle for 10 ms or more, and end early as soon as any request waits.
@@ -489,9 +496,10 @@ Kernels that return orbit state or distance estimates are separate functions, in
 
 ### UI registries and localization
 
-- **Commands (`commands.rs`):** The `CommandRegistry` supplies labels, shortcuts, enabled states, and dispatch across native `muda` menus on macOS, the egui menu bar elsewhere, keyboard handlers, and the `Cmd/Ctrl+K` command palette. Printable keys, with or without Shift, don't trigger commands while a text input has focus.
+- **Commands (`commands.rs`):** The `CommandRegistry` supplies labels, shortcuts and dispatch across native `muda` menus on macOS, the egui menu bar elsewhere, keyboard handlers, and the `Cmd/Ctrl+K` command palette. Printable keys, with or without Shift, don't trigger commands while a text input has focus.
+- **Menus (`menu_layout.rs`):** `menus` lists the menus of a platform as command IDs, and `item_state` says whether an item is enabled or checked. The native menu and the drawn one use both, so they can't differ. The native one is updated at the end of each frame.
 - **Extension registries (`gui/registry.rs`):**
-  - `InspectorRegistry`: Registers nine sections across eight desktop tabs. WASM omits Export.
+  - `InspectorRegistry`: Registers eight sections across eight desktop tabs. WASM omits Export. The application draws the ninth tab, `Settings`, itself, because settings aren't part of the session.
   - `OverlayRegistry`: Pluggable `CanvasOverlay` painters over the fractal canvas.
   - `DropRegistry`: Routes `.pal` / `.toml` files to `PaletteDropHandler`. `XaosApp::dispatch_dropped_file` first opens positions, scripts and exported PNGs with `FractalFile` in [files.rs](../crates/xaos-headless/src/files.rs), which the command line uses too.
 - **Localization (`i18n/mod.rs`):** Loads Fluent (`main.ftl`) bundles for 29 locales, detects the system locale and falls back to `en-US`, then to the English text at the call site. Without the `i18n` feature, a stub returns that call-site text. Changing the locale at runtime rebuilds the native macOS menu. Some toast messages are [still English-only](plans/loose-ends.md#6-some-messages-are-english-only). See [how to add text or a locale](development.md#add-interface-text-or-a-locale).

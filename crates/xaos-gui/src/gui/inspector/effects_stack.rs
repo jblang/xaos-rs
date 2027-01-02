@@ -16,7 +16,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-//! Modifier-style Effects Stack inspector section inside `Effects`,
+//! Modifier-style Effects Stack inspector section inside `Filters`,
 //! covering all 9 filters with visibility toggles, mutual exclusion for
 //! `Pseudo-3D` vs `SIRDS Stereogram`, inline parameter sliders, rotation,
 //! antialiasing, and dynamic interactive resolution controls.
@@ -27,9 +27,11 @@ use egui::{CornerRadius, DragValue, RichText, Slider, Stroke, StrokeKind};
 use xaos_core::filters::{AntialiasMode, EdgeMode, FilterConfig, RotateMode};
 use xaos_core::nav::SessionController;
 
-use crate::gui::registry::{InspectorSection, InspectorTab, InspectorUiContext};
+use super::anchor;
+use crate::gui::icons::{self, IconButton};
+use crate::gui::registry::{InspectorPart, InspectorSection, InspectorTab, InspectorUiContext};
 
-/// Blender/Photoshop-style modifier stack for the `Effects` tab.
+/// Blender/Photoshop-style modifier stack for the `Filters` tab.
 pub struct EffectsStackSection;
 
 impl Default for EffectsStackSection {
@@ -70,15 +72,15 @@ impl InspectorSection for EffectsStackSection {
     }
 
     fn tab(&self) -> InspectorTab {
-        InspectorTab::Effects
+        InspectorTab::Filters
     }
 
     fn title_key(&self) -> &'static str {
-        "inspector-section-effects-stack"
+        "inspector-tab-filters"
     }
 
     fn default_title(&self) -> &'static str {
-        "Effects Stack"
+        "Filters"
     }
 
     fn order(&self) -> i32 {
@@ -95,12 +97,12 @@ impl InspectorSection for EffectsStackSection {
         let orig = cfg;
 
         ui.horizontal(|ui| {
-            ui.heading(loc.text_or("inspector-section-effects-stack", "Effects Stack"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .add_enabled(
                         cfg.has_any_active(),
-                        egui::Button::new(loc.text_or("effects-reset-all", "Reset All")).small(),
+                        IconButton::new(icons::RESTART, loc.text_or("effects-reset-all", "Reset All"))
+                            .small(),
                     )
                     .clicked()
                 {
@@ -122,7 +124,7 @@ impl InspectorSection for EffectsStackSection {
         Self::card(ui, cfg.edge.enabled, |ui| {
             ui.checkbox(
                 &mut cfg.edge.enabled,
-                RichText::new(loc.text_or("effects-edge", "Edge Detection")).strong(),
+                RichText::new(loc.text_or("effects-edge", "Edge Detection")).heading(),
             );
             if cfg.edge.enabled {
                 ui.horizontal(|ui| {
@@ -149,7 +151,7 @@ impl InspectorSection for EffectsStackSection {
         Self::card(ui, cfg.emboss.enabled, |ui| {
             ui.checkbox(
                 &mut cfg.emboss.enabled,
-                RichText::new(loc.text_or("effects-emboss", "Emboss")).strong(),
+                RichText::new(loc.text_or("effects-emboss", "Emboss")).heading(),
             );
             if cfg.emboss.enabled {
                 ui.add(
@@ -169,7 +171,7 @@ impl InspectorSection for EffectsStackSection {
         Self::card(ui, cfg.starfield.enabled, |ui| {
             ui.checkbox(
                 &mut cfg.starfield.enabled,
-                RichText::new(loc.text_or("effects-starfield", "Starfield")).strong(),
+                RichText::new(loc.text_or("effects-starfield", "Starfield")).heading(),
             );
             if cfg.starfield.enabled {
                 ui.add(
@@ -191,7 +193,7 @@ impl InspectorSection for EffectsStackSection {
             if ui
                 .checkbox(
                     &mut on,
-                    RichText::new(loc.text_or("effects-threed", "Pseudo-3D Heightmap")).strong(),
+                    RichText::new(loc.text_or("effects-threed", "Pseudo-3D Heightmap")).heading(),
                 )
                 .changed()
             {
@@ -226,7 +228,7 @@ impl InspectorSection for EffectsStackSection {
             if ui
                 .checkbox(
                     &mut on,
-                    RichText::new(loc.text_or("effects-stereogram", "SIRDS Stereogram")).strong(),
+                    RichText::new(loc.text_or("effects-stereogram", "SIRDS Stereogram")).heading(),
                 )
                 .changed()
             {
@@ -256,7 +258,7 @@ impl InspectorSection for EffectsStackSection {
         Self::card(ui, cfg.antialias.enabled, |ui| {
             ui.checkbox(
                 &mut cfg.antialias.enabled,
-                RichText::new(loc.text_or("effects-antialias", "Antialiasing (Settled)")).strong(),
+                RichText::new(loc.text_or("effects-antialias", "Antialiasing (Settled)")).heading(),
             );
             if cfg.antialias.enabled {
                 let adaptive_lbl = loc.text_or("effects-adaptive", "Adaptive");
@@ -284,7 +286,7 @@ impl InspectorSection for EffectsStackSection {
             ui.checkbox(
                 &mut cfg.motion_blur.enabled,
                 RichText::new(loc.text_or("effects-motion-blur", "Motion Blur (Linear RGB)"))
-                    .strong(),
+                    .heading(),
             );
             if cfg.motion_blur.enabled {
                 ui.add(
@@ -297,10 +299,11 @@ impl InspectorSection for EffectsStackSection {
 
         // === Rotation ===
         Self::card(ui, cfg.rotate.enabled, |ui| {
-            ui.checkbox(
+            let switch = ui.checkbox(
                 &mut cfg.rotate.enabled,
-                RichText::new(loc.text_or("effects-rotation", "Rotation")).strong(),
+                RichText::new(loc.text_or("effects-rotation", "Rotation")).heading(),
             );
+            anchor::mark_part(ui, InspectorPart::Rotation, &switch);
             if cfg.rotate.enabled {
                 ui.horizontal_wrapped(|ui| {
                     for mode in RotateMode::ALL {
@@ -331,13 +334,19 @@ impl InspectorSection for EffectsStackSection {
                 }
                 ui.horizontal(|ui| {
                     if ui
-                        .small_button(loc.text_or("effects-reset-angle", "Reset Angle"))
+                        .add(
+                            IconButton::new(icons::RESTART, loc.text_or("effects-reset-angle", "Reset Angle"))
+                                .small(),
+                        )
                         .clicked()
                     {
                         cfg.rotate.angle_rad = 0.0;
                     }
                     if ui
-                        .small_button(loc.text_or("effects-stop-spin", "Stop Spin"))
+                        .add(
+                            IconButton::new(icons::STOP, loc.text_or("effects-stop-spin", "Stop Spin"))
+                                .small(),
+                        )
                         .clicked()
                     {
                         cfg.rotate.continuous_speed_rad = 0.0;

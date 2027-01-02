@@ -22,7 +22,7 @@
 use std::sync::{Arc, Mutex};
 
 use xaos_core::fractal::Formula;
-use xaos_core::nav::SavedFormula;
+use xaos_core::nav::{SavedFormula, SessionState};
 
 /// Writes the list to the preferences.
 pub type SavedFormulasPersistFn = Arc<dyn Fn(&[SavedFormula]) -> Result<(), String> + Send + Sync>;
@@ -30,10 +30,19 @@ pub type SavedFormulasPersistFn = Arc<dyn Fn(&[SavedFormula]) -> Result<(), Stri
 /// The most characters of a formula's text shown in place of a name.
 const SHORT_TEXT: usize = 24;
 
+#[derive(Default)]
+struct Recent {
+    /// The entry chosen or saved last. It tells which one is active if several have its text.
+    chosen: Option<SavedFormula>,
+    /// The entry deleted last.
+    deleted: Option<SavedFormula>,
+}
+
 /// The saved user formulas. Cloning shares the list.
 #[derive(Clone)]
 pub struct SavedFormulas {
     list: Arc<Mutex<Vec<SavedFormula>>>,
+    recent: Arc<Mutex<Recent>>,
     persist: Option<SavedFormulasPersistFn>,
 }
 
@@ -48,6 +57,7 @@ impl SavedFormulas {
     pub fn new(list: Vec<SavedFormula>, persist: Option<SavedFormulasPersistFn>) -> Self {
         Self {
             list: Arc::new(Mutex::new(list)),
+            recent: Arc::default(),
             persist,
         }
     }
@@ -74,11 +84,96 @@ impl SavedFormulas {
 
     /// The name of the saved entry that shows `formula`, if there is one.
     pub fn name_of(&self, formula: &Formula) -> Option<String> {
+        self.active(formula).map(|(_, saved)| saved.name)
+    }
+
+    fn chosen(&self) -> Option<SavedFormula> {
+        self.recent.lock().ok()?.chosen.clone()
+    }
+
+    /// Remembers which entry is on screen now.
+    pub(super) fn set_chosen(&self, entry: &SavedFormula) {
+        if let Ok(mut recent) = self.recent.lock() {
+            recent.chosen = Some(entry.clone());
+        }
+    }
+
+    /// The entry that shows `formula`, and its position. If there are several, it is the one
+    /// chosen last.
+    pub(super) fn active(&self, formula: &Formula) -> Option<(usize, SavedFormula)> {
         let user = formula.as_user()?;
-        let list = self.list.lock().ok()?;
-        list.iter()
-            .find(|saved| saved.shows(user))
-            .map(|saved| saved.name.clone())
+        let chosen = self.chosen();
+        let list = self.snapshot();
+        let showing = || (list.iter().enumerate()).filter(|(_, entry)| entry.shows(user));
+        showing()
+            .find(|(_, entry)| Some(*entry) == chosen.as_ref())
+            .or_else(|| showing().next())
+            .map(|(index, entry)| (index, entry.clone()))
+    }
+
+    /// The entry with this name, and its position. If there are several, it is the one chosen
+    /// last or the active one.
+    pub(super) fn named(&self, name: &str, active: &Formula) -> Option<(usize, SavedFormula)> {
+        let chosen = self.chosen();
+        let list = self.snapshot();
+        let named = || (list.iter().enumerate()).filter(|(_, entry)| entry.name == name);
+        named()
+            .find(|(_, entry)| Some(*entry) == chosen.as_ref())
+            .map(|(index, entry)| (index, entry.clone()))
+            .or_else(|| self.active(active).filter(|(_, entry)| entry.name == name))
+            .or_else(|| named().next().map(|(index, entry)| (index, entry.clone())))
+    }
+
+    /// Saves the user formula of `state` under `name`, in place of the entry with that name.
+    pub(super) fn save(&self, name: &str, state: &SessionState) -> Result<(), String> {
+        let Some(entry) = SavedFormula::from_state(name, state) else {
+            return Ok(());
+        };
+        let place = self.named(name, &state.formula);
+        self.set_chosen(&entry);
+        self.update(|list| match place {
+            Some((index, _)) if index < list.len() => list[index] = entry,
+            _ => list.push(entry),
+        })
+    }
+
+    /// Gives `entry` at `index` another name, if it is still there.
+    pub(super) fn rename(
+        &self,
+        index: usize,
+        entry: &SavedFormula,
+        name: String,
+    ) -> Result<(), String> {
+        let mut renamed = entry.clone();
+        renamed.name = name;
+        if self.chosen().as_ref() == Some(entry) {
+            self.set_chosen(&renamed);
+        }
+        self.update(|list| {
+            if list.get(index) == Some(entry) {
+                list[index] = renamed;
+            }
+        })
+    }
+
+    /// Removes `entry` at `index`, if it is still there.
+    pub(super) fn remove(&self, index: usize, entry: &SavedFormula) -> Result<(), String> {
+        if let Ok(mut recent) = self.recent.lock() {
+            recent.deleted = Some(entry.clone());
+        }
+        self.update(|list| {
+            if list.get(index) == Some(entry) {
+                list.remove(index);
+            }
+        })
+    }
+
+    /// The name `formula` had, if it was deleted last.
+    pub(super) fn deleted_name(&self, formula: &Formula) -> Option<String> {
+        let user = formula.as_user()?;
+        let recent = self.recent.lock().ok()?;
+        let deleted = recent.deleted.as_ref()?;
+        deleted.shows(user).then(|| deleted.name.clone())
     }
 
     /// The name to show for `formula`: a built-in formula's name, a saved formula's name, or

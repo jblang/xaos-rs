@@ -261,7 +261,7 @@ Which points get detection now also depends on how full the batches are, so on t
 
 ### 8. Keep or remove dynamic resolution
 
-**Removed 2026-12-29,** as the maintainer decided that day. What went, what still opens and the measurements are in [item 7 of the UI refinements](../ui-refinements.md#7-remove-dynamic-resolution), and the reasons in the [browser plan](../browser-platform.md#dynamic-resolution-was-removed).
+**Removed 2026-12-29,** as the maintainer decided that day. What went, what still opens and the measurements are in [item 7 of the UI refinements](ui-refinements.md#7-remove-dynamic-resolution), and the reasons in the [browser plan](../browser-platform.md#dynamic-resolution-was-removed).
 
 ### 9. Benchmarks for zooming
 
@@ -747,7 +747,7 @@ This benchmark opens no window, needs no administrator rights and takes about 45
 - A change takes effect in the next frame. With fewer than 4 threads, the checkbox is disabled.
 - `./dev bench clock` still compares both ways, whatever the setting is.
 - **Tried by the maintainer on the Linux computer, 2026-12-29,** both ways at 1×: zooms may have been slightly better with it, but not enough to be sure. It stays for now, because it does no harm. The gain measured in [item 20](#20-zooms-are-jerky-on-an-older-linux-computer) was larger, but from before the other two changes to the frame pacing, and the drop of the clock comes and goes.
-- [Frame pacing](../../architecture.md#frame-pacing) and the [user guide](../../user-guide.md#bookmarks-and-preferences) describe it. It moves along when the dialog becomes a [tab](../ui-refinements.md#3-settings-are-in-three-places).
+- [Frame pacing](../../architecture.md#frame-pacing) and the [user guide](../../user-guide.md#bookmarks-and-settings) describe it. It moves along when the dialog becomes a [tab](ui-refinements.md#3-settings-are-in-three-places).
 
 **Browser build:** the change touched a function that only the browser uses. `./dev web-check` passed on the MacBook Air on 2026-12-29, at `315919c`.
 
@@ -773,7 +773,7 @@ This benchmark opens no window, needs no administrator rights and takes about 45
 
 At 1×, the rate had fallen to 30 in the place of item 17 in all four runs, with 4 to 7 late pictures each.
 
-**Tests:** `the_rate_never_rises_above_the_chosen_one` in [frame_pace.rs](../../../crates/xaos-gui/src/gui/frame_pace.rs), `a_zoom_uses_the_chosen_rate_at_once` in [render_thread.rs](../../../crates/xaos-gui/src/gui/render_thread.rs), and the labels in [prefs_dialog.rs](../../../crates/xaos-gui/src/gui/prefs_dialog.rs).
+**Tests:** `the_rate_never_rises_above_the_chosen_one` in [frame_pace.rs](../../../crates/xaos-gui/src/gui/frame_pace.rs), `a_zoom_uses_the_chosen_rate_at_once` in [render_thread.rs](../../../crates/xaos-gui/src/gui/render_thread.rs), and the labels in [prefs_dialog.rs](../../../crates/xaos-gui/src/gui/inspector/settings.rs).
 
 **Tried by the maintainer on Windows, 2026-12-29:** both preferences look good.
 
